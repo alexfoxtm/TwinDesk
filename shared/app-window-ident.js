@@ -43,12 +43,12 @@ function validComponent(comp, pkg) {
   return typeof comp === 'string' && comp.startsWith(`${pkg}/`) && COMPONENT.test(comp);
 }
 
-function acceptApps(raw) {
+function acceptApps(raw, namedOnly = false) {
   if (!Array.isArray(raw)) return [];
   const apps = new Map();
   const keys = new Set();
   for (const row of raw) {
-    const { id, name, comp, icon } = row || {};
+    const { id, name: label, comp, icon } = row || {};
     if (typeof id !== 'string' || !ROW_ID.test(id) || !PKG.test(id)) continue;
     if (keys.has(id)) {
       apps.delete(id);
@@ -56,9 +56,12 @@ function acceptApps(raw) {
     }
     keys.add(id);
     if (apps.size >= 2000 || !validComponent(comp, id)) continue;
+    const name = typeof label === 'string' ? label.slice(0, 100) : '';
+    // A profile row without a display name is stripped: its package is not a name to show.
+    if (namedOnly && !name.trim()) continue;
     apps.set(id, {
       id, comp,
-      name: (typeof name === 'string' && name.slice(0, 100)) || id,
+      name: name || id,
       icon: typeof icon === 'string' && icon.length < 60000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(icon) ? icon : '',
     });
   }
@@ -72,7 +75,36 @@ function acceptProfiles(raw) {
     if (typeof row?.key === 'string' && KEY.test(row.key)) counts.set(row.key, (counts.get(row.key) || 0) + 1);
   }
   return raw.filter((row) => counts.get(row?.key) === 1 && KINDS.has(row.kind) && STATES.has(row.state))
-    .slice(0, 8).map(({ key, kind, state, apps }) => ({ key, kind, state, apps: state === 'ready' ? acceptApps(apps) : [] }));
+    .slice(0, 8).map(({ key, kind, state, apps }) => ({ key, kind, state, apps: state === 'ready' ? acceptApps(apps, true) : [] }));
+}
+
+// The Mac's availability filter: at most eight {key, kind} pairs, one per verified serial. A
+// repeated serial with a different kind is ambiguous and authorizes nothing; malformed entries
+// are dropped rather than trusted.
+function acceptProfileAccess(raw) {
+  if (!Array.isArray(raw)) return Object.freeze([]);
+  const kinds = new Map();
+  const order = [];
+  for (const row of raw.slice(0, 8)) {
+    const { key, kind } = row || {};
+    if (typeof key !== 'string' || !KEY.test(key) || !KINDS.has(kind)) continue;
+    if (!kinds.has(key)) { order.push(key); kinds.set(key, kind); }
+    else if (kinds.get(key) !== kind) kinds.set(key, null);
+  }
+  return Object.freeze(order.filter((key) => kinds.get(key)).map((key) => Object.freeze({ key, kind: kinds.get(key) })));
+}
+
+function sameProfileAccess(a, b) {
+  if (a === b) return true;
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+    a.every((row, index) => row.key === b[index].key && row.kind === b[index].kind);
+}
+
+// Only rows that carry apps need authority. A locked group exposes no app details to lose.
+function accessCovers(access, profiles) {
+  if (!Array.isArray(access)) return false;
+  const kinds = new Map(access.map(({ key, kind }) => [key, kind]));
+  return (profiles || []).every((row) => !row?.apps?.length || kinds.get(row.key) === row.kind);
 }
 
 function findProfileApp(inv, ident, expected) {
@@ -82,4 +114,4 @@ function findProfileApp(inv, ident, expected) {
   return profile?.apps.find((row) => row.id === ident.pkg && (!expected || row.comp === expected.comp)) ?? null;
 }
 
-module.exports = { makeIdent, identKey, sameIdent, identLive, stubId, acceptProfiles, findProfileApp, PKG, KEY, validComponent };
+module.exports = { makeIdent, identKey, sameIdent, identLive, stubId, acceptApps, acceptProfiles, acceptProfileAccess, sameProfileAccess, accessCovers, findProfileApp, PKG, KEY, validComponent };

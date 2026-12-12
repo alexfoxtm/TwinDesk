@@ -11,7 +11,8 @@ const { EventEmitter } = require('events');
 const { randomUUID } = require('crypto');
 const P = require('../shared/protocol.js');
 const { ingressOf } = require('../shared/hub-route.js');
-const { acceptProfiles, findProfileApp, identLive, makeIdent } = require('../shared/app-window-ident.js');
+const { acceptProfiles, acceptProfileAccess, sameProfileAccess, accessCovers, findProfileApp, identLive, makeIdent } = require('../shared/app-window-ident.js');
+const { readProfileAccess } = require('../shared/profile-launch.js');
 
 const T = P.T;
 const CONNECT_WAIT_MS = 8000; // an invited phone that doesn't say hello by then isn't coming
@@ -47,10 +48,14 @@ class Phone extends EventEmitter {
     this.appsCache = null; // shown again only after the same authenticated pairing returns
     this.appsSession = null;
     this.profileApps = null;
+    this.profileAccess = null; // the last verified availability filter for this Apps session
+    this._accessToken = 0; // a newer check, a retirement or a session end cancels older checks
+    this._bridgeKey = '';
+    this._onBridgeChange = () => this._bridgeChanged();
     this.assets = 0; // bumps when the wallpaper or the app list changed (the window fetches them: assetsView)
     this.connecting = null; // {id, name, timer}
     this.message = '';
-    this.bridge = null; // set by services.js
+    this._bridge = null; // set by services.js
     this.wired = null; // wired.js: phones on a USB cable
 
     server.on('client', (ctx) => {
@@ -65,8 +70,8 @@ class Phone extends EventEmitter {
       if (isPhone(server.current)) return;
       this._reset();
     });
-    server.on('transport', () => this._syncApps());
-    server.route?.onState?.(() => this._syncApps()); // includes same-transport socket replacements
+    server.on('transport', () => { this._syncApps(); this._revalidateProfileAccess(); });
+    server.route?.onState?.(() => { this._syncApps(); this._revalidateProfileAccess(); }); // includes same-transport socket replacements
     const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws, bytes) => isPhone(ctx) && fn(m, ctx, ws, bytes));
     on(T.PHONE_INFO, (m, ctx, ws) => {
       if (ctx.os === P.OS.IOS && (this.server.route
@@ -93,6 +98,8 @@ class Phone extends EventEmitter {
           s.profileRevision = revision;
           // Keep the first paired request on its original frame gate and deadline.
           if (!(s.status === 'loading' && s.deferred && !s.requested)) this._beginApps(s, false);
+          // A fresh grant re-evaluates which profiles this bound route can vouch for.
+          this._revalidateProfileAccess();
         }
       }
       if (wallpaper !== ((prev && prev.wallpaper) || '')) this.assets++;
@@ -173,6 +180,8 @@ class Phone extends EventEmitter {
     clearAppTimers(s);
     this.appsSession = null;
     this.profileApps = null;
+    this.profileAccess = null;
+    this._accessToken++; // stop checks that belonged to the retired catalog
     this.appsDeviceId = null;
     this.apps = [];
     this.assets++;
@@ -202,6 +211,71 @@ class Phone extends EventEmitter {
     const s = this.appsSession;
     return !!this.profileInventory && !!inventory && inventory === this.profileApps &&
       !!s?.profileRevision && inventory.revision === s.profileRevision && this._liveApps(s);
+  }
+
+  get bridge() { return this._bridge; }
+  set bridge(value) {
+    if (this._bridge === value) return;
+    if (this._bridge && typeof this._bridge.off === 'function') this._bridge.off('change', this._onBridgeChange);
+    this._bridge = value;
+    this._bridgeKey = '';
+    if (value && typeof value.on === 'function') value.on('change', this._onBridgeChange);
+    this._revalidateProfileAccess();
+  }
+
+  _bridgeChanged() {
+    const bridge = this._bridge;
+    const key = bridge ? `${bridge.state ?? ''}\0${bridge.serial ?? ''}\0${bridge._epoch ?? ''}` : '';
+    if (key === this._bridgeKey) return;
+    this._bridgeKey = key;
+    this._revalidateProfileAccess();
+  }
+
+  // The Direct Apps session's own bound ADB route: never a manual serial or another connection.
+  _profileAccessRoute() {
+    const c = this._appsConnection();
+    if (!c || c.route) return null;
+    const route = this._bridge?.captureProfileRoute?.(this.server.current);
+    return route && typeof route.adb?.shell === 'function' && route.live() === true ? route : null;
+  }
+
+  // Rebuild the availability filter on route readiness, a resumed transport, a retry or a fresh
+  // revision. Missing or ambiguous evidence retires an earlier filter; it never keeps one alive.
+  _revalidateProfileAccess() {
+    if (!this.profileInventory) return;
+    const s = this.appsSession;
+    if (!s || !s.profileRevision || !this._liveApps(s)) return this._setProfileAccess(null);
+    const route = this._profileAccessRoute();
+    if (!route) return this._setProfileAccess(null);
+    const token = ++this._accessToken;
+    const revision = s.profileRevision;
+    const live = () => token === this._accessToken && this._liveApps(s) && s.profileRevision === revision && route.live();
+    const shell = (command, options) => route.adb.shell(route.serial, command, options);
+    readProfileAccess({ shell, live }).then((access) => { if (live()) this._setProfileAccess(access); }, () => {});
+  }
+
+  _setProfileAccess(next) {
+    const value = next === null ? null : acceptProfileAccess(next);
+    if (sameProfileAccess(this.profileAccess, value)) return;
+    const previous = this.profileAccess;
+    this.profileAccess = value;
+    const inventory = this.profileApps;
+    const lost = previous !== null && inventory !== null && !accessCovers(value, inventory.profiles);
+    const gained = previous === null && value !== null;
+    if (lost) this.retireProfileCatalog(inventory);
+    else this.emit('change');
+    // A changed filter is worth one fresh request; an unchanged one is not.
+    if ((lost || gained) && value !== null && this._liveApps(this.appsSession)) this._beginApps(this.appsSession, false);
+  }
+
+  // The one public retirement: only the exact current catalog, whose pending checks stop here.
+  retireProfileCatalog(inventory = this.profileApps) {
+    if (!this.profileInventory || !inventory || inventory !== this.profileApps) return false;
+    this.profileApps = null;
+    this._accessToken++;
+    this.assets++;
+    this.emit('change');
+    return true;
   }
 
   // A fresh snapshot is a new authority even if it has the same rows.
@@ -296,10 +370,12 @@ class Phone extends EventEmitter {
     s.requestId = randomUUID();
     s.attempts++;
     const profileRevision = s.requestedProfileRevision = s.profileRevision;
+    const access = profileRevision ? this.profileAccess : null;
     const version = !profileRevision && s.pair && this.appsCache?.pair === s.pair ? this.appsCache.version : undefined;
     const compact = s.attempts === APPS_ATTEMPTS;
     const msg = { t: T.PHONE_APPS_LIST, version, requestId: s.requestId, ...(compact ? { compact } : {}),
-      ...(profileRevision ? { profileWindows: 1, profileRevision } : {}) };
+      ...(profileRevision ? { profiles: true, profileWindows: 1, profileRevision,
+        ...(access !== null ? { profileAccess: access } : {}) } : {}) };
     const route = s.route ? 'mesh' : 'direct';
     const via = ['ble', 'ip', 'usb'].includes(target.transport) ? target.transport : 'other';
     console.log(`[phone-apps] request attempt=${s.attempts} bytes=${Buffer.byteLength(JSON.stringify(msg))} requestId=${msg.requestId} compact=${compact} device=${logId(s.id)} platform=${target.os} route=${route}/${via} epoch=${s.epoch ?? '-'}`);
@@ -343,6 +419,7 @@ class Phone extends EventEmitter {
       if (hadProfiles) this.emit('change');
       this.emit('change');
     }
+    this._revalidateProfileAccess();
     return true;
   }
 

@@ -4,7 +4,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { makeIdent, identKey, sameIdent, identLive, stubId, acceptProfiles, findProfileApp } = require('../app-window-ident');
+const { makeIdent, identKey, sameIdent, identLive, stubId, acceptApps, acceptProfiles, acceptProfileAccess, accessCovers, findProfileApp } = require('../app-window-ident');
 
 const fields = { device: 'fixture-phone', pair: 'fixture-pair', profile: '12', pkg: 'com.app' };
 const current = { os: 'android', deviceId: fields.device, appsPair: fields.pair, authed: true };
@@ -25,7 +25,7 @@ test('frozen app identities distinguish profiles, devices, and pairing lifetimes
   assert.equal(identLive(work, { ...current }), true);
   assert.equal(identLive(makeIdent({ ...fields, profile: null, pair: null }), { ...current, appsPair: undefined }), true);
 
-  const extras = Array.from({ length: 2001 }, (_, index) => ({ id: `com.app${index}`, comp: `com.app${index}/.Main` }));
+  const extras = Array.from({ length: 2001 }, (_, index) => ({ id: `com.app${index}`, name: `App ${index}`, comp: `com.app${index}/.Main` }));
   const profiles = acceptProfiles([{ ...profile, apps: [row, ...extras] }, ...Array.from({ length: 8 },
     (_, index) => ({ ...profile, key: String(21 + index), state: 'paused' }))]);
   assert.equal(profiles.length, 8);
@@ -60,4 +60,28 @@ test('malformed inventory, stale identities, and ineligible rows grant no profil
   for (const changes of [{ device: 'other' }, { pair: 'new' }, { profile: '95' }, { profile: '17' }, { pkg: 'com.other' }]) {
     assert.equal(findProfileApp(inv, makeIdent({ ...fields, ...changes })), null);
   }
+});
+
+test('an unnamed profile row is stripped rather than named by its package', () => {
+  const profiles = acceptProfiles([
+    { ...profile, key: '12', apps: [{ ...row, name: '' }, { ...row, id: 'com.named', name: 'Named', comp: 'com.named/.Main' }] },
+    { ...profile, key: '13', apps: [{ ...row, name: undefined }] },
+  ]);
+  assert.deepEqual(profiles.map(({ key, apps }) => [key, apps.map(({ id }) => id)]), [['12', ['com.named']], ['13', []]]);
+  // The personal inventory keeps its package fallback.
+  assert.equal(acceptApps([{ id: 'com.app', name: '', comp: 'com.app/.Main' }])[0].name, 'com.app');
+});
+
+test('the availability filter is normalized, cannot duplicate a serial and covers only listed rows', () => {
+  assert.deepEqual(acceptProfileAccess([{ key: '12', kind: 'managed' }, { key: '95', kind: 'clone' }]),
+    [{ key: '12', kind: 'managed' }, { key: '95', kind: 'clone' }]);
+  assert.deepEqual(acceptProfileAccess([{ key: '12', kind: 'managed' }, { key: '12', kind: 'managed' }]),
+    [{ key: '12', kind: 'managed' }]);
+  assert.deepEqual(acceptProfileAccess([{ key: '12', kind: 'managed' }, { key: '12', kind: 'clone' }]), []);
+  assert.deepEqual(acceptProfileAccess([{ key: '012', kind: 'managed' }, { key: '0', kind: 'managed' },
+    { key: '12', kind: 'private' }, { key: 12, kind: 'managed' }]), []);
+  assert.equal(accessCovers(null, [{ key: '12', kind: 'managed', apps: [row] }]), false);
+  assert.equal(accessCovers(acceptProfileAccess([{ key: '12', kind: 'managed' }]), [{ key: '12', kind: 'managed', apps: [row] }]), true);
+  assert.equal(accessCovers(acceptProfileAccess([{ key: '12', kind: 'clone' }]), [{ key: '12', kind: 'managed', apps: [row] }]), false);
+  assert.equal(accessCovers(acceptProfileAccess([{ key: '12', kind: 'managed' }]), [{ key: '12', kind: 'managed', apps: [] }]), true);
 });

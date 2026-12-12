@@ -8,14 +8,14 @@ const { test } = require('node:test');
 const { Phone } = require('../../mac/phone.js');
 const { makeIdent } = require('../app-window-ident.js');
 const { checkProfile, startAppAs, COMMANDS } = require('../profile-launch.js');
-const { work, users, trust } = require('./lib/profile-launch-fixtures.js');
+const { work, users, trust, userBlock } = require('./lib/profile-launch-fixtures.js');
 const { OS, T } = require('../protocol.js');
 
 const pkg = 'fixture.chat';
 const firstRevision = '1'.repeat(32);
 const nextRevision = '2'.repeat(32);
 const caps = { sdk: 35, caps: ['apps.profiles'], profileRevision: firstRevision };
-const profiles = [{ key: '12', kind: 'clone', state: 'ready', apps: [{ id: pkg, comp: `${pkg}/.Main` }] }];
+const profiles = [{ key: '12', kind: 'clone', state: 'ready', apps: [{ id: pkg, name: 'Work Chat', comp: `${pkg}/.Main` }] }];
 const personal = [{ id: pkg, name: 'Personal Chat' }];
 
 function fixture(profileInventory = true) {
@@ -147,4 +147,69 @@ test('a new consent revision retires the original exact-app preflight without an
   assert.equal(phone.profileApp(phone.profileApps, ident, { kind: 'managed', comp: app.comp }).comp, app.comp);
   assert.equal(await startAppAs({ preflight, displayId: 7 }), 'stale');
   assert.equal(calls.length, 4, 'the retired preflight cannot issue another shell command');
+});
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('the request carries both markers and the verified filter; losing the route retires the exact catalog', async () => {
+  const { current, phone, requests, info, reply, frameReady } = fixture();
+  let lives = true;
+  const shellCalls = [];
+  const shell = async (_serial, command, { timeout }) => {
+    shellCalls.push(command);
+    assert.equal(timeout, 5000);
+    const out = { [COMMANDS.current]: '0', [COMMANDS.users]: users(work), [COMMANDS.trust]: trust() }[command];
+    return out === undefined ? { code: 99, out: '' } : { code: 0, out };
+  };
+  const bridge = Object.assign(new EventEmitter(), {
+    state: 'ready', serial: 'fixture-serial', _epoch: 1,
+    captureProfileRoute: (peer) => peer === current && lives
+      ? { adb: { shell }, serial: 'fixture-serial', live: () => lives } : null,
+  });
+  phone.bridge = bridge;
+  info(caps);
+  frameReady();
+  await tick();
+  const request = requests.at(-1);
+  assert.equal(request.profiles, true);
+  assert.equal(request.profileWindows, 1);
+  assert.equal(request.profileRevision, firstRevision);
+  assert.deepEqual(request.profileAccess, [{ key: '12', kind: 'managed' }]);
+  assert.deepEqual(shellCalls, [COMMANDS.current, COMMANDS.users, COMMANDS.trust]);
+
+  reply(request, { profiles });
+  const inventory = phone.profileApps;
+  assert.ok(inventory);
+  let changes = 0;
+  phone.on('change', () => changes++);
+  const assets = phone.assets;
+  assert.equal(phone.retireProfileCatalog({}), false, 'only the exact current catalog is retired');
+  assert.equal(phone.retireProfileCatalog(inventory), true);
+  assert.equal(phone.profileApps, null);
+  assert.equal(phone.profileLive(inventory), false);
+  assert.equal(phone.assets, assets + 1);
+  assert.equal(changes, 1);
+  assert.equal(phone.retireProfileCatalog(inventory), false);
+
+  // A fresh catalog, then the bound route goes away: the active exposure is retired.
+  phone.captureAppsRefresh()();
+  reply(requests.at(-1), { profiles });
+  assert.ok(phone.profileApps);
+  lives = false;
+  bridge._epoch = 2;
+  bridge.emit('change');
+  await tick();
+  assert.equal(phone.profileApps, null);
+  assert.equal(phone.profileAccess, null);
+
+  // The same verified list again changes nothing and starts no new request.
+  lives = true;
+  bridge._epoch = 3;
+  bridge.emit('change');
+  await tick();
+  const count = requests.length;
+  bridge._epoch = 4;
+  bridge.emit('change');
+  await tick();
+  assert.equal(requests.length, count, 'an unchanged filter does not loop');
 });

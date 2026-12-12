@@ -22,6 +22,10 @@ const COMMANDS = Object.freeze({
 });
 const PLACE_MS = 6000;
 const PLACE_POLL_MS = 275;
+const PLACE_READ_MS = 5000;
+const ACCESS_MAX = 8;
+// A resumed/top record is the foreground witness. Its presence must agree with the target.
+const FOREGROUND = /(?:^|[\s{*])(?:mResumedActivity|topResumedActivity|mFocusedApp|ResumedActivity|mFocusedActivity)\s*[=:]/;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function validId(id, min = 0) {
@@ -212,17 +216,62 @@ function componentNames(comp, pkg) {
   return names;
 }
 
+// Whitespace and brace separated fields of one record line. A component or user is an exact
+// field, never a substring of a longer one (.MainAlias, u110).
+function tokens(line) {
+  return line.split(/[\s{}]+/).map((token) => token.replace(/[),;]+$/, '')).filter(Boolean);
+}
+
+const recordUsers = (line) => tokens(line)
+  .map((token) => /^u(0|[1-9]\d*)$/.exec(token)?.[1]).filter((id) => id !== undefined).map(Number);
+const recordNames = (line, names) => tokens(line).filter((token) => names.includes(token));
+
 function placedOnDisplay(out, { displayId, user, comp, pkg }) {
-  if (typeof out !== 'string' || !validId(displayId, 1) || !validId(user, 1) || !validComponent(comp, pkg)) return false;
+  if (typeof out !== 'string' || DUMP_ERROR.test(out) || !validId(displayId, 1) || !validId(user, 1) || !validComponent(comp, pkg)) return false;
+  // One session display. A duplicate header is ambiguous, and another display proves nothing.
   const blocks = displayBlocks(out).filter((block) => block.id === displayId);
-  if (!blocks.length) return false;
+  if (blocks.length !== 1) return false;
+  const lines = blocks[0].lines;
+  const records = lines.filter((line) => line.includes('ActivityRecord{'));
   const names = componentNames(comp, pkg);
-  const records = blocks.flatMap((block) => block.lines)
-    .filter((line) => line.includes('ActivityRecord{') && names.some((name) => line.includes(name)));
-  if (!records.length) return false;
-  const token = new RegExp(`(?:^|[\\s{])u${user}(?:[\\s}]|$)`);
-  // A same-package record of another user on this display leaves the placement unproven.
-  return records.every((line) => token.test(line));
+  const named = records.filter((line) => recordNames(line, names).length === 1);
+  if (!named.length) return false;
+  // Every record naming this component must also name the checked Android user.
+  if (named.some((line) => recordUsers(line).length !== 1 || recordUsers(line)[0] !== user)) return false;
+  const foreground = lines.filter((line) => FOREGROUND.test(line));
+  if (foreground.length) {
+    // A resumed or top record that is not this exact app and user contradicts placement.
+    return foreground.every((line) => named.includes(line) && recordUsers(line)[0] === user);
+  }
+  // Without a resumed marker, the topmost activity of the session display is the witness:
+  // history order is top to bottom.
+  return records[0] === named[0];
+}
+
+// The availability filter: one entry per profile the bound route proves eligible right now.
+// A single read of each system report covers every profile, so the work is bounded. Unreadable
+// or contradictory evidence excludes a row; it never authorizes one. null means not verified.
+async function readProfileAccess({ shell, live = () => true }) {
+  if (typeof shell !== 'function' || typeof live !== 'function') return null;
+  let read = await run(shell, live, COMMANDS.current, PLACE_READ_MS, 'unsupported');
+  if (read.result !== 'ok') return null;
+  const parent = parseCurrentUser(read.out);
+  if (parent === null) return null;
+  read = await run(shell, live, COMMANDS.users, PLACE_READ_MS, 'unsupported');
+  if (read.result !== 'ok') return null;
+  const rows = parseUsers(read.out);
+  if (!rows) return null;
+  read = await run(shell, live, COMMANDS.trust, PLACE_READ_MS, 'locked');
+  if (read.result !== 'ok') return null;
+  const serials = new Map();
+  for (const row of rows) serials.set(row.serial, (serials.get(row.serial) || 0) + 1);
+  const eligible = rows.filter((row) => row.id !== parent && row.id !== 0 && row.parent === parent &&
+    (row.type === TYPES.managed || row.type === TYPES.clone) && row.running && row.unlocked &&
+    row.quiet === false && row.denied === false && serials.get(row.serial) === 1 &&
+    parseTrustLocked(read.out, row.id) === false);
+  return Object.freeze(eligible.sort((a, b) => a.id - b.id).slice(0, ACCESS_MAX).map((row) => Object.freeze({
+    key: row.serial, kind: row.type === TYPES.managed ? 'managed' : 'clone',
+  })));
 }
 
 // After the one-shot launch, prove the exact app and Android user are on the display this scrcpy
@@ -232,16 +281,22 @@ async function verifyPlaced({ ident: input, kind, comp, displayId, shell, live =
   const ident = makeIdent(input);
   if (!ident?.profile || typeof shell !== 'function' || typeof live !== 'function' ||
       typeof kind !== 'string' || !Object.hasOwn(TYPES, kind) || !validId(displayId, 1) ||
-      !validComponent(comp, ident.pkg)) return 'unsupported';
+      !Number.isFinite(waitMs) || waitMs < 0 || !validComponent(comp, ident.pkg)) return 'unsupported';
   const checked = await checkApp({ shell, ident, kind, comp, live });
   if (checked.result !== 'ok') return checked.result;
   const command = COMMANDS.activities.replace('${pkg}', ident.pkg);
   const deadline = Date.now() + waitMs;
-  while (live() && Date.now() < deadline) {
-    const read = await run(shell, live, command, 5000, 'failed');
+  while (live()) {
+    const left = deadline - Date.now();
+    if (left <= 0) break;
+    // Bound the read by the time left, and judge its answer only if it returned in time.
+    const read = await run(shell, live, command, Math.min(PLACE_READ_MS, left), 'failed');
     if (read.result !== 'ok') return read.result;
+    if (Date.now() >= deadline) break;
     if (placedOnDisplay(read.out, { displayId, user: checked.user, comp, pkg: ident.pkg })) return 'ok';
-    await pause(PLACE_POLL_MS);
+    const rest = deadline - Date.now();
+    if (rest <= 0) break;
+    await pause(Math.min(PLACE_POLL_MS, rest));
   }
   return live() ? 'failed' : 'stale';
 }
@@ -256,4 +311,4 @@ function sentenceOf(result) {
   }
 }
 
-module.exports = { checkProfile, startAppAs, verifyPlaced, placedOnDisplay, parseCurrentUser, parseUsers, parseTrustLocked, sentenceOf, TYPES, COMMANDS };
+module.exports = { checkProfile, startAppAs, verifyPlaced, readProfileAccess, placedOnDisplay, parseCurrentUser, parseUsers, parseTrustLocked, sentenceOf, TYPES, COMMANDS };

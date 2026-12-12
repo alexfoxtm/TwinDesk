@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { test } = require('node:test');
 const { userBlock, work, clone, users, trust } = require('./lib/profile-launch-fixtures');
-const { checkProfile, startAppAs, verifyPlaced, sentenceOf, COMMANDS } = require('../profile-launch');
+const { checkProfile, startAppAs, verifyPlaced, readProfileAccess, sentenceOf, COMMANDS } = require('../profile-launch');
 const { displayIdOf } = require('../appstart');
 const { makeIdent } = require('../app-window-ident');
 
@@ -31,7 +31,9 @@ function fakeShell({ overrides = {}, expireAfter = Infinity } = {}) {
     live: () => calls.length < expireAfter,
     shell: async (command, { timeout }) => {
       calls.push(command);
-      assert.equal(timeout, command.startsWith('am start ') ? 8000 : 5000);
+      // The placement poll bounds each read by the time left, never more than the ordinary read.
+      if (command.startsWith('dumpsys activity activities ')) assert.ok(timeout > 0 && timeout <= 5000);
+      else assert.equal(timeout, command.startsWith('am start ') ? 8000 : 5000);
       if (!Object.hasOwn(replies, command)) return { code: 99, out: '', err: 'Unexpected fixture command' };
       const reply = replies[command];
       if (reply instanceof Error) throw reply;
@@ -202,6 +204,12 @@ test('the placement witness needs the exact app and user on the session display'
     [records(7, 10, 'com.app/.Other'), 'failed'], // another app
     [records(0, 10, 'com.app/.Main'), 'failed'], // the physical display
     [`Display #7 (activities from top to bottom):\n    * ActivityRecord{a u10 com.app/.Main t1}\n    * ActivityRecord{b u11 com.app/.Main t2}`, 'failed'], // ambiguous
+    [records(7, 10, 'com.app/.MainAlias'), 'failed'], // a prefix is not the component
+    [`${records(7, 10, 'com.app/.Main')}\n${records(7, 10, 'com.app/.Main')}`, 'failed'], // duplicate display headers
+    [`${records(7, 10, 'com.app/.Main')}\nDUMP TIMEOUT`, 'failed'], // an incomplete dump
+    [`Display #7 (activities from top to bottom):\n  mResumedActivity: ActivityRecord{a u0 com.app/.Other t2}\n    * ActivityRecord{b u10 com.app/.Main t1}`, 'failed'], // the resumed app is another
+    [`Display #7 (activities from top to bottom):\n  topResumedActivity=ActivityRecord{b u10 com.app/.Main t1}`, 'ok'], // the foreground witness itself
+    [`Display #7 (activities from top to bottom):\n  * ActivityRecord{a u11 com.app/.Other t1}\n  * ActivityRecord{b u10 com.app/.Main t2}`, 'failed'], // a higher history record
     ['', 'failed'],
   ]) {
     replies[activities] = out;
@@ -216,4 +224,71 @@ test('the placement witness needs the exact app and user on the session display'
   let live = true;
   assert.equal(await verify({ ident, kind: 'managed', comp: request.comp, displayId,
     shell: (c, o) => { const r = shell(c, o); if (c === activities) live = false; return r; }, live: () => live }), 'stale');
+});
+
+test('the placement poll never accepts a read that ends after its deadline', async () => {
+  let now = 0;
+  let reads = 0;
+  const timeouts = [];
+  const original = Date.now;
+  Date.now = () => now;
+  try {
+    const result = await verifyPlaced({ ident, kind: 'managed', comp: request.comp, displayId, waitMs: 6000,
+      shell: async (command, { timeout }) => {
+        if (command === activities) {
+          timeouts.push(timeout);
+          now += 3200;
+          return { code: 0, out: ++reads === 1 ? '' : records(7, 10, 'com.app/.Main') };
+        }
+        const out = { [current]: '0\n', [dumpUsers]: users(work, clone), [dumpTrust]: trust(), [resolve]: 'com.app/.Main' }[command];
+        return out === undefined ? { code: 99, out: '' } : { code: 0, out };
+      } });
+    assert.equal(result, 'failed', 'evidence read after the deadline is not accepted');
+    assert.deepEqual(timeouts, [5000, 2800], 'each read is bounded by the time left');
+  } finally { Date.now = original; }
+});
+
+const trustMany = (...ids) =>
+  ids.map((id) => `User "Example profile" (id=${id}, flags=0x1030): deviceLocked=0`).join('\n');
+
+function accessShell(overrides = {}) {
+  const replies = { [current]: '0\n', [dumpUsers]: users(work, clone), [dumpTrust]: trustMany(10, 11), ...overrides };
+  const calls = [];
+  return { calls, shell: async (command, { timeout }) => {
+    calls.push(command);
+    assert.equal(timeout, 5000);
+    if (!Object.hasOwn(replies, command)) return { code: 99, out: '', err: 'Unexpected fixture command' };
+    const reply = replies[command];
+    return typeof reply === 'string' ? { code: 0, out: reply, err: '' } : reply;
+  } };
+}
+
+test('the availability filter lists only verified eligible profiles, bounded and fail-closed', async () => {
+  const { shell } = accessShell();
+  assert.deepEqual(await readProfileAccess({ shell }), [
+    { key: '12', kind: 'managed' }, { key: '95', kind: 'clone' },
+  ]);
+  for (const [overrides, expected] of [
+    [{ [dumpTrust]: `${trustMany(11)}\nUser "Example profile" (id=10, flags=0x1030): deviceLocked=1` }, [{ key: '95', kind: 'clone' }]],
+    [{ [dumpUsers]: users(userBlock({ quiet: true }), clone) }, [{ key: '95', kind: 'clone' }]],
+    [{ [dumpUsers]: users(userBlock({ restriction: 'no_debugging_features' }), clone) }, [{ key: '95', kind: 'clone' }]],
+    [{ [dumpUsers]: users(userBlock({ state: 'RUNNING_LOCKED' }), clone) }, [{ key: '95', kind: 'clone' }]],
+    [{ [dumpUsers]: users(work, userBlock({ id: 11, key: '12' })) }, []], // a duplicated serial authorizes nothing
+    [{ [dumpUsers]: 'garbage' }, null], // unreadable evidence is not an empty grant
+    [{ [dumpTrust]: 'DUMP TIMEOUT' }, []], // an unreadable lock state excludes every row
+    [{ [current]: '0\n10' }, null],
+  ]) {
+    const run = accessShell(overrides);
+    assert.deepEqual(await readProfileAccess({ shell: run.shell }), expected, JSON.stringify(overrides));
+  }
+  const many = Array.from({ length: 9 }, (_, index) => userBlock({ id: 11 + index, key: String(20 + index) }));
+  const capped = accessShell({ [dumpUsers]: users(...many), [dumpTrust]: trustMany(...many.map((_, index) => 11 + index)) });
+  assert.deepEqual((await readProfileAccess({ shell: capped.shell })).map(({ key }) => key),
+    ['20', '21', '22', '23', '24', '25', '26', '27']);
+  const empty = accessShell({ [dumpUsers]: users() });
+  assert.deepEqual(await readProfileAccess({ shell: empty.shell }), []);
+  let live = true;
+  const fading = accessShell();
+  assert.equal(await readProfileAccess({ shell: async (command, options) => { const reply = await fading.shell(command, options); live = false; return reply; }, live: () => live }), null);
+  assert.equal(await readProfileAccess({}), null);
 });
