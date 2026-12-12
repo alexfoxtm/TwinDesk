@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class PairSyncTest {
-    @Test fun reconnectRefreshesPaceWhenSwitchesMatch() {
+    @Test fun reconnectRefreshesPaceAndResolutionWhenSwitchesMatch() {
         val core = core()
         try {
             val socket = RecordingSocket()
@@ -28,6 +28,25 @@ class PairSyncTest {
             assertTrue(core.sync.onMessage(Proto.T.PAIR_SYNC, snapshot))
             assertEquals("steady", core.sync.value("pace"))
             assertEquals(before + 1, core.version.value)
+
+            assertEquals("1080", core.sync.value("res"))
+            val values = snapshot.getJSONObject("all").getJSONObject("values")
+            values.put("res", 2160)
+            assertTrue(core.sync.onMessage(Proto.T.PAIR_SYNC, snapshot))
+            assertEquals("2160", core.sync.value("res"))
+            assertEquals("resolution alone", before + 2, core.version.value)
+            assertTrue(core.sync.onMessage(Proto.T.PAIR_SYNC, snapshot))
+            assertEquals("identical replay", before + 2, core.version.value)
+
+            values.put("pace", "fast").put("res", 1440)
+            assertTrue(core.sync.onMessage(Proto.T.PAIR_SYNC, snapshot))
+            assertEquals("fast", core.sync.value("pace"))
+            assertEquals("1440", core.sync.value("res"))
+            assertEquals("both values together", before + 3, core.version.value)
+
+            assertTrue(core.sync.onMessage(Proto.T.PAIR_SYNC, JSONObject("""{"key":"res","value":1080}""")))
+            assertEquals("1080", core.sync.value("res"))
+            assertEquals("single key", before + 4, core.version.value)
             assertTrue(core.store.flag("screen.smooth", false))
             assertTrue(socket.frames.none { JSONObject(it).optString("t") == Proto.T.PAIR_SYNC })
         } finally {

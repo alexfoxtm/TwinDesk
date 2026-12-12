@@ -90,9 +90,10 @@ final class PairSync: Feature {
         if let all = m.obj("all") {
             if let vals = all["values"] as? JSON {
                 let oldPace = value("pace")
+                let oldResolution = value("res")
                 for (k, v) in vals { adoptValue(k, v) }
-                // Playback can change even when every switch below already matches.
-                if value("pace") != oldPace { core.changed() }
+                // Refresh both pickers once even when every switch below already matches.
+                if value("pace") != oldPace || value("res") != oldResolution { core.changed() }
             }
             for f in keys.keys {
                 if let v = all[f] as? JSON {
