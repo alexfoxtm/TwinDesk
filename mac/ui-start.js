@@ -459,8 +459,12 @@
 
   if (api.pageVisible) {
     const reportVis = () => {
-      api.pageVisible(document.visibilityState !== 'hidden');
-      if (document.visibilityState !== 'hidden' && UI.state) render(UI.state);
+      const hidden = document.visibilityState === 'hidden';
+      api.pageVisible(!hidden);
+      // Covered: a profile can be withdrawn or locked while nothing paints, so fence the read
+      // and drop the profile rows. The next visible render reads again.
+      if (hidden) return void UI.deviceParts?.invalidatePhoneAssets?.();
+      if (UI.state) render(UI.state);
     };
     document.addEventListener('visibilitychange', reportVis);
     reportVis();

@@ -11,6 +11,9 @@
 (function () {
   const tr = (text, vars) => window.I18n ? window.I18n.t(text, vars)
     : text.replace(/\{(\w+)\}/g, (m, k) => vars && Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m);
+  // Profile apps have no icon of their own: a compact initial stands in, and the group's label
+  // says which profile it is.
+  const initialOf = (name) => (Array.from(name.trim())[0] || '•').toUpperCase();
 
   const mac = /Mac/.test(navigator.platform);
   const linux = /Linux/.test(navigator.platform);
@@ -22,8 +25,8 @@
   // show it, and only a settled read: while an inventory refresh is pending or failed the previous
   // catalog is stale and hidden. A missing or malformed catalog means personal apps only; nothing
   // here guesses a profile, a package or a user.
-  const PROFILE_KINDS = { managed: true, clone: true };
-  const PROFILE_STATES = { ready: true, paused: true, locked: true };
+  const PROFILE_KINDS = new Set(['managed', 'clone']);
+  const PROFILE_STATES = new Set(['ready', 'paused', 'locked']);
   const profileCatalog = (assets, deviceId) => {
     if (!assets || !deviceId) return null;
     const listed = Object.prototype.hasOwnProperty.call(assets, 'appsDeviceId') ? assets.appsDeviceId : assets.deviceId;
@@ -34,7 +37,7 @@
     if (!((typeof snapshot === 'string' && snapshot) || (typeof snapshot === 'number' && Number.isFinite(snapshot)))) return null;
     const groups = [];
     for (const group of catalog.groups) {
-      if (!group || typeof group !== 'object' || !PROFILE_KINDS[group.kind] || !PROFILE_STATES[group.state]) continue;
+      if (!group || typeof group !== 'object' || !PROFILE_KINDS.has(group.kind) || !PROFILE_STATES.has(group.state)) continue;
       const apps = [];
       if (group.state === 'ready' && Array.isArray(group.apps)) {
         for (const app of group.apps) {
@@ -224,6 +227,13 @@
 
       let key = '';
       let renderedApps;
+      // A covered window can miss a withdrawal or a lock, and a read that settles while covered is
+      // not proof of the current profile set. Drop the rendered groups and the cached key; the
+      // shells fence that read and the next visible render reads again. Personal apps stay.
+      if (UI.deviceParts.onPageHidden) UI.deviceParts.onPageHidden(() => {
+        key = '';
+        if (UI.state) render(UI.state);
+      });
       function render(s) {
         adb.update(s);
         const ph = s.phone || {};
@@ -239,7 +249,7 @@
         const profileTotal = profiles ? profiles.groups.reduce((n, g) => n + g.apps.length, 0) : 0;
         const profileShown = profiles ? profiles.groups.reduce((n, g) => n + (g.state === 'ready' ? g.apps.filter((a) => matches(a.name)).length : 0), 0) : 0;
         const total = apps.length + profileTotal;
-        count.textContent = total ? tr(term ? '{shown} of {total}' : '{total} apps', { shown: shown.length + profileShown, total }) : '';
+        count.textContent = total ? tr(term ? '{shown} of {total}' : total === 1 ? '1 app' : '{total} apps', { shown: shown.length + profileShown, total }) : '';
         const inst = (ph.bridge || {}).appInstall;
         const busy = !!(inst && inst.state === 'installing');
         if (installBtn) {
@@ -247,7 +257,7 @@
           installBtn.disabled = busy;
           installBtn.textContent = busy ? (inst.total > 1 ? tr('Installing {done} of {total}…', { done: inst.done + 1, total: inst.total }) : tr('Installing…')) : tr('+ Install Apps');
         }
-        notice.update(ph, apps, ready);
+        notice.update(ph, apps, ready, '', profileTotal);
         const k = JSON.stringify([deviceId, term, ph.assets, ready, profiles]);
         if (k === key && renderedApps === UI.phoneAssets?.apps) return;
         key = k;
@@ -263,7 +273,7 @@
           const label = kindCount[g.kind] > 1
             ? tr(g.kind === 'managed' ? 'Work profile {count}' : 'Cloned app {count}', { count: kindIndex[g.kind] })
             : tr(g.kind === 'managed' ? 'Work profile' : 'Cloned app');
-          const hint = g.state === 'paused' ? tr('Work apps are paused on the phone.')
+          const hint = g.state === 'paused' ? tr(g.kind === 'clone' ? 'Cloned apps are paused on the phone.' : 'Work apps are paused on the phone.')
             : g.state === 'locked' ? tr('Unlock this profile on the phone to see its apps.') : '';
           const list = g.state === 'ready' ? (term ? g.apps.filter((a) => matches(a.name)) : g.apps).slice(0, 400) : [];
           if (g.state === 'ready' && term && !list.length) continue;
@@ -274,7 +284,7 @@
             ]),
             ...list.map((a) => {
               const openLabel = tr('Open {app} in {profile}', { app: a.name, profile: label });
-              const b = el('button', { class: 'app-tile', attrs: { 'data-literal': '', 'aria-label': openLabel }, title: openLabel, disabled: !ready }, [UI.appIcon(), el('span', { text: a.name })]);
+              const b = el('button', { class: 'app-tile', attrs: { 'data-literal': '', 'aria-label': openLabel }, title: openLabel, disabled: !ready }, [el('span', { class: `app-initial ${g.kind}`, text: initialOf(a.name), attrs: { 'aria-hidden': 'true' } }), el('span', { text: a.name })]);
               b.onclick = () => api.phoneOpenApp({ profile: a.handle, profileSnapshot: profiles.snapshot });
               if (api.phoneAppMenu) b.oncontextmenu = (e) => { e.preventDefault(); api.phoneAppMenu({ profile: a.handle, profileSnapshot: profiles.snapshot }); };
               return b;

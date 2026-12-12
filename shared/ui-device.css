@@ -87,6 +87,9 @@
 #page-papps .profile-group-head { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; padding: 0 4px; }
 #page-papps .profile-group-name { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 #page-papps .profile-group .hint { overflow-wrap: anywhere; }
+/* A profile app has no icon of its own: a compact initial in the icon slot, the group heading
+   naming the profile. */
+#page-papps .profile-group .app-initial { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; font-size: 17px; font-weight: 600; color: var(--accent); background: var(--nav-hover); border: 1px solid var(--row-line); }
 
 /* QR pairing (shared/ui-qrpair.js) and wireless debugging's QR (shared/ui-adbqr.js) */
 .qr-box { display: flex; gap: 20px; align-items: center; padding: 14px 16px; }

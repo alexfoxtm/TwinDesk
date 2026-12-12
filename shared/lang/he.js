@@ -612,6 +612,7 @@
   "This notification came from work or cloned apps on the phone. Open it on the phone.": "התראה זו הגיעה מאפליקציית עבודה או אפליקציה משוכפלת בטלפון. פתחו אותה בטלפון.",
   "Couldn’t confirm the Android user for this app. Open it on the phone.": "לא ניתן היה לאמת את משתמש Android עבור האפליקציה הזו. פתחו אותה בטלפון.",
   "Work apps are paused on the phone.": "אפליקציות העבודה מושהות בטלפון.",
+  "Cloned apps are paused on the phone.": "האפליקציות המשוכפלות מושהות בטלפון.",
   "Unlock work apps on the phone to open this app.": "כדי לפתוח את האפליקציה הזו, יש לבטל את נעילת אפליקציות העבודה בטלפון.",
   "Unlock this profile on the phone to see its apps.": "פתחו את הפרופיל הזה בטלפון כדי לראות את האפליקציות שלו.",
   "Work profile": "פרופיל עבודה",

@@ -43,6 +43,8 @@
   };
   // A button's words, its icon kept.
   const label = (b, text) => { const n = [...b.childNodes].find((x) => x.nodeType === 3); if (n) n.nodeValue = text; else b.append(text); };
+  // Grids that cache a phone projection register here: a covered window drops their rows.
+  const hiddenHooks = [];
 
   const P = {
     t, glyph, linked, viaOf,
@@ -639,7 +641,11 @@
     const deviceId = ph.connected?.id || null;
     const key = JSON.stringify([deviceId, ph.assets, ph.iosPreviews]);
     const previous = UI.phoneAssetsLoad;
-    if (!retry && previous?.key === key) return;
+    // A covered window asks once more on return even when the stored key still matches: a
+    // profile can be revoked or locked while nothing is painted.
+    const refresh = UI.phoneAssetsRefresh === true;
+    UI.phoneAssetsRefresh = false;
+    if (!retry && !refresh && previous?.key === key) return;
     clearTimeout(previous?.timer);
     if (previous?.deviceId !== deviceId) {
       UI.phoneAssets = null;
@@ -676,7 +682,7 @@
     const notice = UI.el('div', { class: 'note info', hidden: true }, retry ? [label, retry] : [label]);
     return {
       el: notice,
-      update(ph, apps, ready, setup = '') {
+      update(ph, apps, ready, setup = '', extra = 0) {
         const load = UI.phoneAssetsLoad;
         let text = setup;
         let failed = false;
@@ -689,16 +695,40 @@
           } else if (ph.appsStatus === 'timeout' || ph.appsStatus === 'error') {
             text = t(ph.appsStatus === 'timeout' ? 'The phone took too long to send its app list.' : 'Couldn’t request the phone’s apps.');
             failed = true;
-          } else if (!apps.length) {
+          } else if (!apps.length && !extra) {
             if (ph.appsStatus === 'loading' || load?.status === 'loading') text = t('Loading the phone’s apps…');
             else if (ph.appsStatus === 'ready') text = t('No launchable apps found on the phone.');
           }
-        } else if (ready && !apps.length) text = t('Loading the phone’s apps…');
+        } else if (ready && !apps.length && !extra) text = t('Loading the phone’s apps…');
         if (label.textContent !== text) label.textContent = text;
         notice.hidden = !text;
         if (retry) retry.hidden = !failed;
       },
     };
+  };
+
+  // A covered window paints nothing, yet a read started before it was covered can settle with a
+  // profile list the phone has since withdrawn or locked, and the stored revision then looks
+  // current. Fence that read, drop only the profile projection (personal apps and the wallpaper
+  // stay), and make the next visible render read again.
+  P.onPageHidden = (fn) => { hiddenHooks.push(fn); };
+  P.invalidatePhoneAssets = () => {
+    const load = UI.phoneAssetsLoad;
+    const inFlight = !!(load && load.status === 'loading');
+    const hadCatalog = !!(UI.phoneAssets && typeof UI.phoneAssets === 'object' && UI.phoneAssets.profileCatalog);
+    if (inFlight) {
+      clearTimeout(load.timer);
+      load.status = 'stale';
+      // Keep the device id so the next read does not clear personal apps and the wallpaper.
+      UI.phoneAssetsLoad = { key: load.key, deviceId: load.deviceId, status: 'stale' };
+    }
+    if (inFlight || hadCatalog) UI.phoneAssetsRefresh = true;
+    if (hadCatalog) {
+      const assets = { ...UI.phoneAssets };
+      delete assets.profileCatalog;
+      UI.phoneAssets = assets;
+      for (const fn of hiddenHooks) { try { fn(); } catch (_) {} }
+    }
   };
 
   UI.deviceParts = P;

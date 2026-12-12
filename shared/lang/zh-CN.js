@@ -621,6 +621,7 @@
   "This notification came from work or cloned apps on the phone. Open it on the phone.": "这条通知来自手机上的工作资料或分身应用。请在手机上打开。",
   "Couldn’t confirm the Android user for this app. Open it on the phone.": "无法确认此应用的 Android 用户。请在手机上打开。",
   "Work apps are paused on the phone.": "手机上的工作应用已暂停。",
+  "Cloned apps are paused on the phone.": "手机上的克隆应用已暂停。",
   "Unlock work apps on the phone to open this app.": "请在手机上解锁工作应用，然后打开此应用。",
   "Unlock this profile on the phone to see its apps.": "请在手机上解锁此资料，以查看其中的应用。",
   "Work profile": "工作资料",

@@ -146,16 +146,41 @@ test('unavailable profiles explain themselves, and a pending, failed, removed or
   UI.phoneAssets.profileCatalog = { snapshot: 'snap-2', groups: [
     { kind: 'managed', state: 'ready', apps: [{ name: 'Work Notes', handle: 'new-handle' }, { name: 'No handle' }] },
     { kind: 'personal', state: 'ready', apps: [{ name: 'Guessed', handle: 'g' }] },
+    { kind: 'constructor', state: 'ready', apps: [{ name: 'Inherited', handle: 'i' }] },
+    { kind: '__proto__', state: 'ready', apps: [{ name: 'Prototype', handle: 'p' }] },
+    { kind: ['managed'], state: 'ready', apps: [{ name: 'Array kind', handle: 'k' }] },
+    { kind: 'managed', state: 'toString', apps: [{ name: 'Inherited state', handle: 's' }] },
+    { kind: { toString: null }, state: 'ready', apps: [{ name: 'Unprintable', handle: 'u' }] },
   ] };
   render(UI.state);
-  assert.deepEqual(sections(grid).map((g) => g.attrs['aria-label']), ['Work profile'], 'unknown kinds and rows without a handle are skipped');
+  assert.deepEqual(sections(grid).map((g) => g.attrs['aria-label']), ['Work profile'], 'unknown kinds, inherited names and rows without a handle are skipped');
   tiles(sections(grid)[0])[0].onclick();
   assert.deepEqual(plain(opened), [{ profile: 'new-handle', profileSnapshot: 'snap-2' }], 'a new snapshot replaces the old one');
 });
 
+test('a paused clone is named as a clone, and a profile tile shows an app initial', () => {
+  const assets = {
+    deviceId: 'fixture', apps: [],
+    profileCatalog: { snapshot: 'snap-1', groups: [
+      { kind: 'clone', state: 'paused', apps: [{ name: 'Clone Chat', handle: 'c' }] },
+      { kind: 'managed', state: 'ready', apps: [{ name: 'Work Notes', handle: 'w' }] },
+    ] },
+  };
+  const { grid, count } = harness(assets);
+  assert.ok(texts(sections(grid)[0]).includes('Cloned apps are paused on the phone.'), 'a paused clone is not called work');
+  assert.equal(tiles(sections(grid)[0]).length, 0, 'a paused clone lists no apps');
+  const [tile] = tiles(sections(grid)[1]);
+  assert.equal(tile.children[0].tag, 'span', 'a profile app has no icon of its own');
+  assert.equal(tile.children[0].class, 'app-initial managed');
+  assert.equal(tile.children[0].text, 'W');
+  assert.equal(tile.children[0].attrs['aria-hidden'], 'true', 'the tile’s accessible name carries the app');
+  assert.equal(count.textContent, '1 app', 'one app is not “1 apps”');
+});
+
 test('the profile grid strings are in every desktop catalog with the same placeholders', () => {
   const keys = ['Work profile', 'Work profile {count}', 'Cloned app', 'Cloned app {count}',
-    'Unlock this profile on the phone to see its apps.', 'Open {app} in {profile}'];
+    'Unlock this profile on the phone to see its apps.', 'Open {app} in {profile}',
+    'Cloned apps are paused on the phone.'];
   const placeholders = (text) => (text.match(/\{\w+\}/g) || []).sort();
   const en = require('../lang/en.js');
   for (const locale of ['en', 'de', 'es', 'he', 'pt-BR', 'ru', 'tr', 'zh-CN']) {

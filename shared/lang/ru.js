@@ -621,6 +621,7 @@
   "This notification came from work or cloned apps on the phone. Open it on the phone.": "Это уведомление пришло из рабочего профиля или клонированного приложения на телефоне. Откройте его на телефоне.",
   "Couldn’t confirm the Android user for this app. Open it on the phone.": "Не удалось подтвердить пользователя Android для этого приложения. Откройте его на телефоне.",
   "Work apps are paused on the phone.": "Рабочие приложения на телефоне приостановлены.",
+  "Cloned apps are paused on the phone.": "Клонированные приложения на телефоне приостановлены.",
   "Unlock work apps on the phone to open this app.": "Разблокируйте рабочие приложения на телефоне, чтобы открыть это приложение.",
   "Unlock this profile on the phone to see its apps.": "Разблокируйте этот профиль на телефоне, чтобы увидеть его приложения.",
   "Work profile": "Рабочий профиль",
