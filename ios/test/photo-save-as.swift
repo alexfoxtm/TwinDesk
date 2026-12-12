@@ -1,0 +1,51 @@
+// TwinDesk — GPL-3.0, see LICENSE.
+// Run from the repository root on macOS. The fixture compiles the Save As request and answer
+// decisions without Photos or UIKit.
+// work=$(mktemp -d "$HOME/orca/tmp/twindesk-photo-save-as.XXXXXX")
+// xcrun swiftc -o "$work/photo-save-as" ios/TwinDesk/Core/PhotoSaveAs.swift ios/test/photo-save-as.swift && "$work/photo-save-as"
+import Foundation
+
+@main
+struct PhotoSaveAsTest {
+    static func main() {
+        var failures = 0
+        func check(_ condition: Bool, _ message: String) {
+            guard !condition else { return }
+            failures += 1
+            FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
+        }
+
+        let batch = "0b6b6f4e-2a5f-4c7d-9a4e-1c2d3e4f5a6b"
+        let good = PhotoSaveAs.Request(id: "i123", batch: batch)
+        check(PhotoSaveAs.request(id: "i123", batch: batch) == good, "a listed photo and a UUID batch")
+        check(PhotoSaveAs.request(id: "i1", batch: batch) != nil, "one digit")
+        check(PhotoSaveAs.request(id: "i" + String(repeating: "9", count: 18), batch: batch) != nil, "18 digits")
+
+        // Not a photo this session could have listed.
+        for id in ["v123", "i", "i12x", "123", "I123", "i" + String(repeating: "9", count: 19), "i" + String(repeating: "9", count: 40)] {
+            check(PhotoSaveAs.request(id: id, batch: batch) == nil, "refused id \(id)")
+        }
+        // Not a batch the Mac would name.
+        for bad in ["", "not-a-uuid", batch.uppercased(), String(batch.dropLast()), batch + "0", batch.replacingOccurrences(of: "-", with: "")] {
+            check(PhotoSaveAs.request(id: "i123", batch: bad) == nil, "refused batch \(bad)")
+        }
+
+        // What the phone does with it, on the route it came on.
+        check(PhotoSaveAs.plan(id: "i123", batch: batch, routeCurrent: true, photo: true) == .send(good), "send on a live route")
+        check(PhotoSaveAs.plan(id: "i123", batch: batch, routeCurrent: false, photo: true) == .ignore, "a stale route is ignored")
+        check(PhotoSaveAs.plan(id: "i123", batch: batch, routeCurrent: true, photo: false) == .fail(batch), "an unreadable photo answers")
+        check(PhotoSaveAs.plan(id: "v123", batch: batch, routeCurrent: true, photo: true) == .ignore, "a video is no Save As")
+        check(PhotoSaveAs.plan(id: "i123", batch: "nope", routeCurrent: true, photo: true) == .ignore, "a malformed batch is ignored")
+
+        let answer = PhotoSaveAs.failed(batch)
+        check(answer["batch"] as? String == batch, "the answer names the batch")
+        check(answer["ok"] as? Bool == false, "the answer says no")
+        check(answer.count == 2, "the answer carries nothing else")
+
+        if failures > 0 {
+            FileHandle.standardError.write(Data("\(failures) failed\n".utf8))
+            exit(1)
+        }
+        print("photo-save-as: all checks passed")
+    }
+}

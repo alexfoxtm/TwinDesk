@@ -3,7 +3,8 @@
 // switched on (its page on the computer, or here), and while it's off nothing of it runs.
 //   Photos: this iPhone's library a page at a time (media.list), small pictures for the grid
 //     (media.thumb, the ones on screen first), a big one (media.view), the files themselves to the
-//     computer (media.save, as Send), and removing them (media.delete: iOS asks here first).
+//     computer (media.save, as Send), one of them into a folder the computer picks (media.saveAs),
+//     and removing them (media.delete: iOS asks here first).
 //     Albums (media.albums) and one album's items. Photo backup (the computer's shared/photo-backup.js):
 //     media.index, media.has, media.backup; the library is watched only while hub.policy says backup.
 //   Files: TwinDesk's own folder (Files › On My iPhone › TwinDesk), folder by folder (fs.list),
@@ -70,7 +71,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         let st = msg("hub.state", [
             "calls": ["perm": "none", "missing": ["iOS keeps calls to itself"]],
             "messages": ["perm": "none", "missing": ["iOS keeps messages to itself"]],
-            "media": ["perm": PhotoAccess.now.wire, "remove": true, "backup": true],
+            "media": ["perm": PhotoAccess.now.wire, "remove": true, "backup": true, "saveAs": true],
             "files": ["perm": "ok"],
             "bt": [String: Any](),
             "opens": false,
@@ -107,6 +108,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         case "media.thumb": if mediaOn { thumbs((m["ids"] as? [String]) ?? []) }
         case "media.view": if mediaOn { let id = m.str("id", max: 40); work.async { self.view(id) } }
         case "media.save": if mediaOn { save((m["ids"] as? [String]) ?? []) }
+        case "media.saveAs": if mediaOn { saveAs(m) }
         case "media.delete": if mediaOn { delete((m["ids"] as? [String]) ?? []) }
         case "fs.list": if filesOn { work.async { self.core.send(self.fsList(m)) } }
         case "fs.do": if filesOn { work.async { self.core.send(self.fsDo(m)) } }
@@ -361,6 +363,29 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
             if urls.isEmpty { NSLog("TwinDesk: photos: none of %d could be read", list.count) }
             else { self.core.files.send(urls) }
             done()
+        }
+    }
+
+    // Save As: one original photo, into the folder the computer's dialog chose (media.saveAs). The
+    // request names the photo and the batch its file.offer carries; the answer goes back on the
+    // exact route and session it came on, never a route read again later.
+    private func saveAs(_ m: JSON) {
+        guard let route = m["_filesRoute"] as? Link.FileRoute else { return }
+        let id = m.str("id", max: 40)
+        switch PhotoSaveAs.plan(id: id, batch: m.str("batch", max: 64),
+                                routeCurrent: core.link.fileRouteCurrent(route), photo: asset(id) != nil) {
+        case .ignore:
+            return
+        case .fail(let batch):
+            _ = core.link.sendFile(msg("media.saveAs", PhotoSaveAs.failed(batch)), route: route)
+        case .send(let r):
+            let done = keepUp("TwinDesk photos")
+            originals([r.id]) { urls in
+                if urls.isEmpty || !self.core.files.send(urls, kind: "photo-save-as", route: route, batchID: r.batch) {
+                    _ = self.core.link.sendFile(msg("media.saveAs", PhotoSaveAs.failed(r.batch)), route: route)
+                }
+                done()
+            }
         }
     }
 
