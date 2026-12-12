@@ -413,6 +413,7 @@
   "No computer selected": "Nenhum computador selecionado",
   "No connection event recorded": "Nenhum evento de conexão registrado",
   "No reply measured yet": "O tempo de resposta ainda não foi medido",
+  "No reply within {seconds} seconds": "Sem resposta em {seconds} segundos",
   "No stream measured on this connection": "Ainda não há medições de transmissão nesta conexão",
   "Paired · {name}": "Emparelhado · {name}",
   "Pairing": "Emparelhamento",

@@ -413,6 +413,7 @@
   "No computer selected": "未选择电脑",
   "No connection event recorded": "暂无连接事件记录",
   "No reply measured yet": "尚未测得响应时间",
+  "No reply within {seconds} seconds": "{seconds} 秒内无响应",
   "No stream measured on this connection": "尚未测量此连接的串流",
   "Paired · {name}": "已配对 · {name}",
   "Pairing": "配对",

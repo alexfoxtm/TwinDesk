@@ -689,6 +689,7 @@
   "No pages": "אין עמודים",
   "No reachable devices": "No reachable devices",
   "No reply measured yet": "טרם נמדדה תגובה",
+  "No reply within {seconds} seconds": "אין תגובה תוך {seconds} שניות",
   "No sessions in the last 6 hours": "אין הפעלות ב-6 השעות האחרונות",
   "No shortcuts. Tap Edit to add some.": "אין קיצורי דרך. הקש על ערוך כדי להוסיף.",
   "No stream measured on this connection": "לא נמדד שידור בחיבור הזה",

@@ -665,6 +665,7 @@
   "No pages": "Keine Seiten",
   "No reachable devices": "Keine erreichbaren Geräte",
   "No reply measured yet": "Noch keine Antwort gemessen",
+  "No reply within {seconds} seconds": "Keine Antwort innerhalb von {seconds} Sekunden",
   "No shortcuts. Tap Edit to add some.": "Keine Kurzbefehle. Tippe auf „Bearbeiten“, um welche hinzuzufügen.",
   "No stream measured on this connection": "In dieser Verbindung wurde kein Stream gemessen",
   "No windows open": "Keine Fenster geöffnet",
