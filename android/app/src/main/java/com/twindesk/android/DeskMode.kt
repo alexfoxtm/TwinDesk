@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -84,12 +85,68 @@ internal object DeskActions {
     // The track's title, or the honest idle title when the computer sends no track.
     fun mediaTitle(now: PcMedia.Now?): String = now?.title?.takeIf { it.isNotEmpty() } ?: tr("Nothing playing")
 
+    // The line under the title: the artist and app, else the computer's own name; with no track
+    // it says nothing is playing on that computer.
+    fun mediaSubtitle(now: PcMedia.Now?, hostName: String): String {
+        if (now == null) return tr("No music is playing on {name}", "name" to hostName)
+        return listOfNotNull(now.artist.ifEmpty { null }, now.app.ifEmpty { null }).joinToString(" · ").ifEmpty { hostName }
+    }
+
     fun toggleLabel(now: PcMedia.Now?): String = if (now?.playing == true) tr("Pause") else tr("Play")
+
+    // A transport tap sends its own command only for the computer the control was drawn for,
+    // still connected with Media on. Returns whether it sent.
+    fun mediaCommand(shownHostId: String?, currentHostId: String?, connected: Boolean, mediaOn: Boolean, command: String, send: (String) -> Unit): Boolean {
+        if (!mediaAllowed(shownHostId, currentHostId, connected, mediaOn)) return false
+        send(command)
+        return true
+    }
+
+    // The icon on the accent fill: white unless that is under 3:1 (the green, orange and teal
+    // accents are about 2:1), then the dark ink, so a meaningful icon stays readable.
+    fun onAccent(fill: Color): Color = if (contrast(Color.White, fill) >= 3f) Color.White else Color(0xFF101014)
+
+    private fun contrast(a: Color, b: Color): Float {
+        val x = a.luminance()
+        val y = b.luminance()
+        return (maxOf(x, y) + 0.05f) / (minOf(x, y) + 0.05f)
+    }
 }
 
-// The Deck opens in this task, so Back or its × comes back to Desk mode. DeckActivity.open adds
-// NEW_TASK, which can leave the Deck in another task.
-internal fun deckIntent(context: Context): Intent = Intent(context, DeckActivity::class.java)
+// The Deck opened from Desk mode gets its own activity entry, so an existing Deck elsewhere in
+// the task cannot take Desk's place: a singleTask Deck is reused and clears everything above it.
+// It is the same Deck screen and behaviour, launched ordinarily on top, so Back and its × return
+// to the clock. Every other caller keeps the singleTask DeckActivity through its open().
+class DeskDeckActivity : DeckActivity()
+
+internal fun deckIntent(context: Context): Intent = Intent(context, DeskDeckActivity::class.java)
+
+// What the Desk screen draws, read from the live session in one Compose scope. The revision is
+// read here on purpose: host, connection, the track and the offer are plain getters, so a scope
+// that reads only them is skipped and keeps an old host, an old title or enabled-looking controls.
+internal data class DeskSnapshot(
+    val host: Host?,
+    val connected: Boolean,
+    val mediaReady: Boolean,
+    val track: PcMedia.Now?,
+    val deckReady: Boolean,
+)
+
+@Composable
+internal fun deskSnapshot(core: Core): DeskSnapshot {
+    val version by core.version.collectAsState()
+    @Suppress("UNUSED_EXPRESSION") version
+    val host = core.host
+    val connected = host != null && core.link.connected
+    val mediaReady = DeskActions.mediaReady(connected, core.moduleOn("media"))
+    return DeskSnapshot(
+        host = host,
+        connected = connected,
+        mediaReady = mediaReady,
+        track = core.pcMedia.now.takeIf { mediaReady },
+        deckReady = DeskActions.deckReady(connected, core.deck.offered, core.moduleOn("deck")),
+    )
+}
 
 @Composable
 fun DeskModeCard(core: Core) {
@@ -135,8 +192,6 @@ class DeskModeActivity : ComponentActivity() {
         TwinService.start(this)
         val fold = FoldWindow(this)
         setContent {
-            val version by core.version.collectAsState()
-            @Suppress("UNUSED_EXPRESSION") version
             val mediaEnabled = core.moduleOn("media")
             LaunchedEffect(mediaEnabled) { core.pcMedia.desk(resumed && mediaEnabled) }
             Theme { fold.Content {
@@ -192,11 +247,9 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
         }
     }
     val context = LocalContext.current
-    val host = core.host
-    val connected = host != null && core.link.connected
-    val mediaReady = DeskActions.mediaReady(connected, core.moduleOn("media"))
-    val track = core.pcMedia.now.takeIf { mediaReady }
-    val deckReady = DeskActions.deckReady(connected, core.deck.offered, core.moduleOn("deck"))
+    val shown = deskSnapshot(core)
+    val host = shown.host
+    val track = shown.track
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 650.dp
         Column(
@@ -221,26 +274,19 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
             val controls: @Composable () -> Unit = {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(host?.name ?: tr("Open TwinDesk to connect to a computer"), color = pal.muted)
-                    if (mediaReady && host != null) {
+                    if (shown.mediaReady && host != null) {
                         // As on the Media page: the transport stays usable with no track, and only
                         // the title is missing (Nothing playing), never the controls.
                         Text(DeskActions.mediaTitle(track), color = pal.text, fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
-                        val sub = listOfNotNull(track?.artist?.ifEmpty { null }, track?.app?.ifEmpty { null }).joinToString(" · ")
-                        Text(
-                            if (track == null) tr("No music is playing on {name}", "name" to host.name) else sub.ifEmpty { host.name },
-                            color = pal.muted,
-                        )
+                        Text(DeskActions.mediaSubtitle(track, host.name), color = pal.muted)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val canMedia = DeskActions.mediaAllowed(host.id, core.host?.id, core.link.connected, core.moduleOn("media"))
-                            DeskMediaButton(Ico.prev, tr("Previous"), canMedia, Modifier.weight(1f)) {
-                                if (DeskActions.mediaAllowed(host.id, core.host?.id, core.link.connected, core.moduleOn("media"))) core.pcMedia.control("previous")
+                            val command = { a: String ->
+                                DeskActions.mediaCommand(host.id, core.host?.id, core.link.connected, core.moduleOn("media"), a) { core.pcMedia.control(it) }
                             }
-                            DeskMediaButton(if (track?.playing == true) Ico.pause else Ico.play, DeskActions.toggleLabel(track), canMedia, Modifier.weight(1f), accent = true) {
-                                if (DeskActions.mediaAllowed(host.id, core.host?.id, core.link.connected, core.moduleOn("media"))) core.pcMedia.control("toggle")
-                            }
-                            DeskMediaButton(Ico.next, tr("Next track"), canMedia, Modifier.weight(1f)) {
-                                if (DeskActions.mediaAllowed(host.id, core.host?.id, core.link.connected, core.moduleOn("media"))) core.pcMedia.control("next")
-                            }
+                            DeskMediaButton(Ico.prev, tr("Previous"), canMedia, Modifier.weight(1f)) { command("previous") }
+                            DeskMediaButton(if (track?.playing == true) Ico.pause else Ico.play, DeskActions.toggleLabel(track), canMedia, Modifier.weight(1f), accent = true) { command("toggle") }
+                            DeskMediaButton(Ico.next, tr("Next track"), canMedia, Modifier.weight(1f)) { command("next") }
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -249,12 +295,12 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
                                 if (core.host?.id == host?.id && core.link.connected && core.moduleOn("remote") && core.remote.allowed != false)
                                     context.startActivity(Intent(context, RemoteActivity::class.java).putExtra("mode", "pad"))
                             },
-                            enabled = connected && core.moduleOn("remote") && core.remote.allowed != false,
+                            enabled = shown.connected && core.moduleOn("remote") && core.remote.allowed != false,
                             modifier = Modifier.weight(1f),
                         ) { Text(tr("Touchpad")) }
                         Button(onClick = files, enabled = core.moduleOn("files"), modifier = Modifier.weight(1f)) { Text(tr("Files")) }
                     }
-                    if (deckReady) {
+                    if (shown.deckReady) {
                         Button(
                             onClick = {
                                 if (DeskActions.deckAllowed(host?.id, core.host?.id, core.link.connected, core.deck.offered, core.moduleOn("deck")))
@@ -289,6 +335,6 @@ private fun DeskMediaButton(icon: ImageVector, label: String, enabled: Boolean, 
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, label, tint = if (accent) Color.White else pal.text.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(24.dp))
+        Icon(icon, label, tint = if (accent) DeskActions.onAccent(pal.accent).copy(alpha = if (enabled) 1f else 0.4f) else pal.text.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(24.dp))
     }
 }
