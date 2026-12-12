@@ -1554,6 +1554,7 @@ private fun ScreenPage(core: Core, v: Int) {
     val displays = s.displays
     val displayId = s.displayId
     val res = core.sync.value("res")
+    val pace = core.sync.value("pace")
     MacCard(tr("This screen on {name}", "name" to name)) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         MacRow(
@@ -1633,6 +1634,22 @@ private fun ScreenPage(core: Core, v: Int) {
                 val sizes = listOf(1080 to "1080p", 1440 to "1440p", 2160 to "4K", 0 to tr("Full"))
                 sizes.forEachIndexed { i, (h, label) ->
                     SegmentedButton(selected = res == h.toString(), onClick = { core.sync.setValue("res", h) }, shape = SegmentedButtonDefaults.itemShape(i, sizes.size)) { Text(label, maxLines = 1) }
+                }
+            }
+        }
+        // The pair's Playback pace (pair.sync "pace"), the same control as Playback on the iPhone's General page.
+        MacRow(
+            tr("Playback of shared screens"),
+            when (pace) {
+                "smooth" -> tr("Even motion, about one frame later")
+                "steady" -> tr("The steadiest motion, paced as a web browser plays it, a few frames later")
+                else -> tr("Each frame the moment it arrives")
+            },
+        ) {
+            PaneSegments {
+                val paces = listOf("fast" to tr("Fastest"), "smooth" to tr("Smooth"), "steady" to tr("Steady"))
+                paces.forEachIndexed { i, (key, label) ->
+                    SegmentedButton(selected = pace == key, onClick = { core.sync.setValue("pace", key) }, shape = SegmentedButtonDefaults.itemShape(i, paces.size)) { Text(label, maxLines = 1) }
                 }
             }
         }

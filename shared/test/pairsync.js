@@ -124,6 +124,23 @@ function pcs(a, b, savedA, savedB, only) {
   assert.deepStrictEqual(sent, [{ t: P.T.PAIR_SYNC, key: 'rezume', value: true }], 'on here reaches the phone');
 }
 
+// A phone's Playback pace is the pair's shared value: a listed one follows, an unlisted one is ignored.
+{
+  const server = new EventEmitter();
+  server.current = { deviceId: 'phone', os: P.OS.ANDROID, role: 'guest' };
+  server.send = () => {};
+  server.sendToClient = () => {};
+  const s = base();
+  new MacSync({ server, getSettings: () => s, saveSettings() {}, apply: () => {} });
+  server.emit('client', server.current);
+  server.emit(`t:${P.T.PAIR_SYNC}`, { key: 'pace', value: 'steady' });
+  assert.strictEqual(s.sharing.pace, 'steady', 'the phone sets the pair’s playback pace');
+  server.emit(`t:${P.T.PAIR_SYNC}`, { key: 'pace', value: 'warp' });
+  assert.strictEqual(s.sharing.pace, 'steady', 'an unlisted pace is ignored');
+  server.emit(`t:${P.T.PAIR_SYNC}`, { key: 'pace', value: 'smooth' });
+  assert.strictEqual(s.sharing.pace, 'smooth', 'another listed pace follows');
+}
+
 const meshSettings = () => ({
   pairSync: {},
   clipboard: { send: false, receive: false },

@@ -124,6 +124,7 @@ object SearchIndex {
         Entry("Fast writing", { tr("Fast writing") }, "Stylus", "Screen", ""),
         Entry("Playback", { tr("Playback") }, "", "Screen", ""),
         Entry("Resolution", { tr("Resolution") }, "Playback", "Screen", ""),
+        Entry("Playback of shared screens", { tr("Playback of shared screens") }, "Playback", "Screen", ""),
         Entry("Play the computer's sound", { tr("Play the computer's sound") }, "Playback", "Screen", ""),
         Entry("Smooth", { tr("Smooth") }, "Playback", "Screen", ""),
         Entry("Control method", { tr("Control method") }, "", "Cursor", ""),
