@@ -895,7 +895,7 @@ class PhoneViews extends EventEmitter {
       // is named, so the handoff can never be bound to whichever phone is active later.
       if (kind !== 'mic' && this.onNoAdb && this.onNoAdb({ kind, app, title, titleKey, titleName, width, height, opts, hidden,
         deviceId: this.server.current?.deviceId || '', appUser, appDeviceId, appPairId, appSerial })) return;
-      return this.bridge.emit('popup', 'home', 'Set up wireless debugging on the Phone page first');
+      return void this.bridge.emit('popup', 'home', 'Set up wireless debugging on the Phone page first'); // nothing opened: callers take a view or nothing (#469)
     }
     const id = nextId++;
     const iosScreen = ios || (usb && !opts?.control);
