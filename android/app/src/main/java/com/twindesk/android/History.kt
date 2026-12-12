@@ -50,12 +50,23 @@ class History(private val core: Core) {
             if (list.size > MAX) list.removeAt(list.lastIndex)
         }
 
-        internal fun mergeNotifs(list: MutableList<Entry>, kept: List<Entry>, now: Long) {
+        internal fun mergeNotifs(list: MutableList<Entry>, kept: List<Entry>, now: Long, savedAt: Long = 0L) {
             // Anonymous posts use the saved-history fallback key only during restore.
             fun key(e: Entry) = "${e.at}:${e.dir}:${e.sourceId}:${e.text}"
             val anonymous = list.filter { it.id.isEmpty() }.mapTo(HashSet(), ::key)
-            // Saved rows have no receipt time. Restamping them on load would renew retention.
-            list.addAll(kept.filter { it.at in 1..now && (it.id.isNotEmpty() || anonymous.add(key(it))) })
+            // Trust an ahead file clock only if a post fits even the longest retention window.
+            // Shift the whole snapshot back together so no post gets younger than it was at save.
+            val rollback = now > 0 && savedAt > now && savedAt < Long.MAX_VALUE &&
+                kept.any { it.at in (savedAt - DAYS.last() * DAY)..savedAt }
+            val offset = if (rollback) savedAt - now else 0L
+            // A future timestamp alone can't supersede an ID already valid on this clock.
+            val knownIds = if (rollback) (list + kept).filter { it.at in 1..now && it.id.isNotEmpty() }
+                .mapTo(HashSet()) { it.id } else emptySet()
+            for (post in kept) {
+                if (post.at <= 0 || (post.at > now && post.id in knownIds)) continue
+                val entry = if (rollback) post.copy(at = post.at - offset) else post
+                if (entry.at in 1..now && (entry.id.isNotEmpty() || anonymous.add(key(entry)))) list.add(entry)
+            }
             // Stable sorting keeps the session copy first on ties, even with an unordered old file.
             list.sortByDescending { it.at }
             val seen = HashSet<String>()
@@ -135,7 +146,8 @@ class History(private val core: Core) {
                 }
                 synchronized(list) {
                     if (list === notifList) {
-                        mergeNotifs(list, kept, System.currentTimeMillis())
+                        val savedAt = runCatching { f.lastModified() }.getOrDefault(0L)
+                        mergeNotifs(list, kept, System.currentTimeMillis(), savedAt)
                         return@synchronized
                     }
                     val seen = list.map { it.id.ifEmpty { "${it.at}:${it.dir}:${it.sourceId}:${it.text}" } }.toHashSet()

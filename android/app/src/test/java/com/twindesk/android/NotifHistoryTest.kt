@@ -49,6 +49,55 @@ class NotifHistoryTest {
     }
 
     @Test
+    fun rollbackPreservesPostAgesThroughRewriteAndReplacement() {
+        val savedAt = now + 2 * day
+        val recent = Entry(savedAt - 10, "recent", id = "a")
+        val older = Entry(savedAt - day, "older", id = "b")
+        val boundary = Entry(savedAt - 7 * day, "boundary", id = "c")
+        val expired = Entry(boundary.at - 1, "expired", id = "d")
+        val session = Entry(now, "session", id = "live")
+        val tie = Entry(savedAt, "tie", id = "e")
+        val rows = mutableListOf(session)
+        History.mergeNotifs(rows, listOf(older, expired, tie, recent, boundary), now, savedAt)
+        val expected = listOf(session, tie.copy(at = now), recent.copy(at = now - 10),
+            older.copy(at = now - day), boundary.copy(at = now - 7 * day))
+        // Simulate pruning and writing the list back on the corrected clock.
+        val rewritten = rows.filter { it.at >= now - 7 * day }
+        val restored = mutableListOf<Entry>()
+        History.mergeNotifs(restored, rewritten, now + day, now)
+        assertEquals(expected, restored)
+        assertEquals(expired.copy(at = now - 7 * day - 1), rows.last())
+        val replacement = recent.copy(at = now + day, text = "replacement")
+        History.insertNotif(restored, replacement)
+        assertEquals(listOf(replacement, session, tie.copy(at = now), older.copy(at = now - day)),
+            restored.filter { it.at >= now - 6 * day })
+    }
+
+    @Test
+    fun rollbackRejectsUnsubstantiatedTimesAndProtectsKnownIdsBeforeCapping() {
+        val savedAt = now + day
+        val valid = Entry(now - 1, "valid", id = "a")
+        val session = Entry(now - 2, "session", id = "b")
+        val future = Entry(savedAt, "future", id = "c")
+        val bad = listOf(future.copy(at = savedAt + 1), future.copy(at = Long.MAX_VALUE),
+            future.copy(at = 0), future.copy(at = Long.MIN_VALUE))
+        for (mtime in listOf(0L, -1L, now - 1, now, Long.MAX_VALUE)) {
+            val rows = mutableListOf<Entry>()
+            History.mergeNotifs(rows, bad + future + valid, now, mtime)
+            assertEquals(listOf(valid), rows)
+        }
+        val rows = mutableListOf(session)
+        val duplicates = listOf(future.copy(id = "a"), future.copy(id = "b"))
+        History.mergeNotifs(rows, bad + duplicates + valid + future, now, savedAt)
+        assertEquals(listOf(future.copy(at = now), session, valid.copy(at = valid.at - day)), rows)
+
+        val posts = (1..1001).map { Entry(savedAt - it, "post", id = "$it") }
+        rows.clear()
+        History.mergeNotifs(rows, bad + posts.reversed(), now, savedAt)
+        assertEquals(posts.take(1000).map { it.copy(at = it.at - day) }, rows)
+    }
+
+    @Test
     fun postTimeOrdersDelayedPostsAndReplacements() {
         val rows = mutableListOf<Entry>()
         val first = Entry(now - 10, "first", id = "a")
