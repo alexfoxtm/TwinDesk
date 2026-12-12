@@ -146,7 +146,8 @@ class Store(private val ctx: Context) {
     @Synchronized
     fun putHost(h: Host, key: String = "hosts", verifiedNode: String? = null) {
         val old = hosts(key)
-        if (key == "hosts" && old.any { it.id == h.id && !it.sameSavedPair(h) }) prefs.edit().remove("taskAlerts.${h.id}").apply()
+        if (key == "hosts" && old.any { it.id == h.id && !it.sameSavedPair(h) }) prefs.edit()
+            .remove("taskAlerts.${h.id}").remove("laptopPower.${h.id}").remove("laptopPower.fired.${h.id}").apply()
         val binding = if (key == "hosts" && h.os == "mac") verifiedNode ?:
             old.find { it.id == h.id && it.fp == h.fp && it.os == h.os }?.embeddedNode else null
         saveHosts(listOf(h.copy(embeddedNode = binding)) + old.filter { it.id != h.id }, key)
@@ -166,7 +167,7 @@ class Store(private val ctx: Context) {
 
     @Synchronized
     fun forgetHost(id: String, key: String = "hosts") {
-        if (key == "hosts") prefs.edit().remove("taskAlerts.$id").apply()
+        if (key == "hosts") prefs.edit().remove("taskAlerts.$id").remove("laptopPower.$id").remove("laptopPower.fired.$id").apply()
         saveHosts(hosts(key).filter { it.id != id }, key)
     }
 

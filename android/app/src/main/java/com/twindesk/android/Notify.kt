@@ -22,6 +22,7 @@ object Notify {
     const val CH_SCREEN = "screen"
     const val CH_ASK = "ask"
     const val CH_TASK = "task"
+    const val CH_LAPTOP_POWER = "laptop_power" // Notifications › Low laptop battery: the paired Mac's
     const val CH_REZUME = "rezume.now" // what's in use on the computer: shown with the others, no sound ("rezume", silent, hid it)
     const val CH_REZUME_SENT = "rezume.sent" // … sent on purpose (Send to), rings
     private const val CH_CHARGE_LIMIT = "charge_limit" // General › Charging limit alert: the phone's own battery
@@ -47,6 +48,7 @@ object Notify {
     private const val ID_PHOTO_MOVE_TRASH = 33 // verified Direct Move has its own pending request
     const val ID_MEDIA_TRASH = 21 // Move to Trash on the computer's Photos page (Android 11+): tap for Android's Trash confirmation (20 is PcMedia)
     internal const val ID_CHARGE_LIMIT = 23 // General › Charging limit alert (22 is Drop's NOTE_ID)
+    internal const val ID_LAPTOP_POWER = 25 // Notifications › Low laptop battery: one card per pair at a time
     private const val ID_APP_INFO = 24
     private const val ID_TASK_BASE = 900
     const val ID_SOUND = 12 // the sound capture: asking for Start, then its service's own
@@ -71,6 +73,9 @@ object Notify {
         n.createNotificationChannel(NotificationChannel(CH_COMPUTER, tr("Your computer’s notifications"), NotificationManager.IMPORTANCE_HIGH))
         n.createNotificationChannel(NotificationChannel(CH_TASK, tr("Task alerts"), NotificationManager.IMPORTANCE_DEFAULT).apply {
             lockscreenVisibility = Notification.VISIBILITY_SECRET
+        })
+        n.createNotificationChannel(NotificationChannel(CH_LAPTOP_POWER, tr("Low laptop battery"), NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = tr("When your paired Mac’s battery is low while it runs on it")
         })
         n.createNotificationChannel(NotificationChannel(CH_CHARGE_LIMIT, tr("Charging limit alert"), NotificationManager.IMPORTANCE_DEFAULT))
         n.createNotificationChannel(NotificationChannel(CH_SCREEN, tr("Shared screens"), NotificationManager.IMPORTANCE_HIGH).apply {
@@ -590,6 +595,22 @@ object Notify {
     fun cancelTask(ctx: Context) {
         for (key in 0 until 8) runCatching { nm(ctx).cancel(ID_TASK_BASE + key) }
     }
+
+    // Notifications › Low laptop battery: once per low episode, with the Mac's local name and level only.
+    internal fun laptopPower(ctx: Context, name: String, percent: Int) {
+        if (!RuntimeGrant.notificationsEnabled(ctx)) return
+        runCatching {
+            nm(ctx).notify(ID_LAPTOP_POWER, Notification.Builder(ctx, CH_LAPTOP_POWER)
+                .setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle(tr("Laptop battery low"))
+                .setContentText(tr("{name}: {percent}% left. Plug it in.", "name" to name, "percent" to percent))
+                .setContentIntent(openApp(ctx))
+                .setAutoCancel(true)
+                .build())
+        }
+    }
+
+    fun cancelLaptopPower(ctx: Context) = runCatching { nm(ctx).cancel(ID_LAPTOP_POWER) }.let { }
 
     // icon: the app's (from the computer), else TwinDesk's own shows.
     fun fromComputer(ctx: Context, key: String, app: String, title: String, body: String, computer: String, icon: android.graphics.Bitmap? = null) {

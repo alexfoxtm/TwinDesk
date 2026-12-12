@@ -59,6 +59,7 @@ internal fun runtimeGrantAction(
         results.forEach { (permission, granted) -> RuntimeGrant.record(core.store, permission, granted) }
         revision.intValue++
         if (notifications) core.taskAlerts.linkChanged()
+        if (notifications) core.laptopPower.linkChanged()
         core.changed()
         onResult()
     }
