@@ -37,7 +37,11 @@ assert.deepStrictEqual(writes, ['previous\n', 'toggle\n', 'next\n']);
 const page = fs.readFileSync(path.join(__dirname, '../../android/app/src/main/java/com/twindesk/android/MediaPage.kt'), 'utf8');
 const play = page.match(/private fun PlayTab\([\s\S]*?^}/m)[0];
 assert.match(play, /^\s*val connected = core\.host != null\s*$/m);
-const buttons = play.matchAll(/^\s*RoundButton\(.*?, connected, big = \w+\) \{ m\.control\("(\w+)"\) }/gm);
+const afterTimeline = play.split(/\bif\s*\(\s*connected\s*&&\s*now\?\.timeline\s*!=\s*null\s*\)\s*PlaybackTime\s*\([^)]*\)/)[1];
+// Match the bare Row and its body, allowing one level of braces for button callbacks.
+const row = afterTimeline?.match(/^\s*Row\s*\([^{]*\)\s*\{((?:[^{}]|\{[^{}]*})*)}/);
+assert.ok(row, 'the transport Row must follow the conditional timeline unconditionally');
+const buttons = row[1].matchAll(/^\s*RoundButton\s*\([^{]*?,\s*connected\s*,\s*big\s*=\s*\w+\s*\)\s*\{\s*m\.control\("(\w+)"\)\s*}/gm);
 assert.deepStrictEqual(Array.from(buttons, b => b[1]), transport, 'each transport button needs only a connected host');
 const round = page.match(/private fun RoundButton\([\s\S]*?^}/m)[0];
 assert.match(round, /\.clickable\(enabled = enabled, onClick = onClick\)/);
