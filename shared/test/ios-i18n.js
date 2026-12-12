@@ -124,10 +124,15 @@ for (const lp of ['zh-Hans', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he']) {
 const hubSwift = fs.readFileSync(path.join(IOS, 'TwinDesk/Core/Hub.swift'), 'utf8');
 const coreSwift = fs.readFileSync(path.join(IOS, 'TwinDesk/Core/Core.swift'), 'utf8');
 assert.ok(!/case\s+"fs\.do"/.test(hubSwift), 'Hub does not take fs.do from the feature loop');
+assert.ok(!/case\s+"fs\.list"/.test(hubSwift), 'Hub does not take fs.list from the feature loop');
 assert.ok(!hubSwift.includes('core.link.sessionID'), 'Hub reads no session of its own');
 assert.ok(hubSwift.includes('func onFsDo('), 'Hub has the typed fs.do entry');
+assert.ok(hubSwift.includes('func onFsList('), 'Hub has the typed fs.list entry');
+assert.ok(hubSwift.includes('self.core.link.send(out, session: session)'), 'Hub sends a listing only to the session that asked');
 const fsDoRoute = coreSwift.indexOf('if t == "fs.do", let session { self.hub.onFsDo(m, session: session); return }');
+const fsListRoute = coreSwift.indexOf('if t == "fs.list", let session { self.hub.onFsList(m, session: session); return }');
 const featuresLoop = coreSwift.indexOf('for f in self.features where f.onMessage(t, m)');
 assert.ok(fsDoRoute > 0 && featuresLoop > fsDoRoute, 'Core routes fs.do before the features loop');
+assert.ok(fsListRoute > 0 && featuresLoop > fsListRoute, 'Core routes fs.list before the features loop');
 
 console.log(`ios-i18n: ${wanted.length} texts in ${LANGS.length} languages, placeholders checked`);

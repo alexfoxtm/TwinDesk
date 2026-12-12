@@ -455,7 +455,7 @@
       BACKUP_STOP: 'backup.stop', // the transfer is dead; a retry uses a new request
       // Files: the phone's storage, through TwinDesk on it with All files access (no ADB). Paths are
       // relative to the phone's shared storage ('' its top, 'DCIM/Camera'), never '..'.
-      FS_LIST: 'fs.list', // computer->phone {path, hidden?} | phone->computer {path, items: [{name, dir, size, at, n? (a folder's items)}], free, total, error?}
+      FS_LIST: 'fs.list', // computer->phone {path, hidden?, ref?} | phone->computer {path, items: [{name, dir, size, at, n? (a folder's items)}], free, total, error?, ref?}: the phone echoes the ref if it got one, so a late answer is matched to its ask
       FS_DO: 'fs.do', // computer->phone {a: 'mkdir'|'rename'|'move'|'delete', path, name? (mkdir, rename), to? (move: destination folder), paths? (delete), ref}
       FS_DONE: 'fs.done', // phone->computer {ref, ok, error?, path (the folder that changed)}
       FS_SAVE: 'fs.save', // computer->phone {paths}: send these here, folders with what's in them (file.offer, drop 'send')

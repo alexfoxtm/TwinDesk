@@ -228,4 +228,33 @@ block('listing', () => {
   console.log('  listing: the phone and session are stamped, and a replaced socket is dropped');
 });
 
+// A listing answer is bound to the hub generation that asked for it: the phone echoes the ask's
+// ref, and an answer for a generation this hub has left is dropped even when the socket survived
+// (Mesh reselects a still-connected phone). An older phone echoes nothing and keeps the old stamp.
+block('generation', () => {
+  const f = fixture();
+  const got = [];
+  f.hub.on('data', (m) => got.push(m));
+  const askList = () => { f.hub.ask({ t: T.FS_LIST, path: '' }); return f.sent.filter((m) => m.t === T.FS_LIST).at(-1); };
+  const answer = (ref) => f.server.emit(`t:${T.FS_LIST}`,
+    { t: T.FS_LIST, path: '', items: [{ name: 'a.txt', dir: false }], ...(ref ? { ref } : {}) }, f.ctx, f.ctx.ws);
+  const first = askList();
+  assert.ok(typeof first.ref === 'string' && first.ref, 'a listing ask names itself');
+  answer(first.ref);
+  assert.deepStrictEqual(got.at(-1).phone, { deviceId: 'iphone', session: 1 }, 'the answer carries the asking session');
+  f.server.emit('client', f.ctx); // a new hub generation on the same socket
+  const n = got.length;
+  answer(first.ref);
+  assert.strictEqual(got.length, n, 'the earlier generation’s answer is dropped on a surviving socket');
+  answer('not-a-ref');
+  assert.strictEqual(got.length, n, 'an answer to no ask is dropped');
+  const second = askList();
+  assert.notStrictEqual(second.ref, first.ref, 'the next ask has its own ref');
+  answer(second.ref);
+  assert.deepStrictEqual(got.at(-1).phone, { deviceId: 'iphone', session: 2 }, 'the current ask is taken');
+  answer('');
+  assert.deepStrictEqual(got.at(-1).phone, { deviceId: 'iphone', session: 2 }, 'a ref-less answer keeps the old stamp');
+  console.log('  generation: a listing answer follows its ask, not the socket');
+});
+
 if (failed) process.exitCode = 1;

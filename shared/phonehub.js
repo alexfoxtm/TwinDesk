@@ -104,6 +104,7 @@ class PhoneHub extends EventEmitter {
     this.photoSavePeer = null;
     this.filesMoveSocket = null; // the outbound socket whose hub.state advertised files.move
     this.filesAskedSocket = null; // the outbound socket last asked for (or that last sent) Files state
+    this.filesListAsks = new Map(); // ref -> {session}: a listing request and the hub generation that made it
     this.call = null; // {state: 'ringing'|'offhook', number, name, photo, dir, since}
     this.ended = null; // the call that just ended {..., missed, at}
     this.unread = 0; // texts that came in since the Messages page was last looked at
@@ -288,6 +289,7 @@ class PhoneHub extends EventEmitter {
     this.loadBackup(false);
     this.policy();
     this.filesAskedSocket = this.phoneSocket;
+    this.filesListAsks.clear(); // a listing asked under the last generation is not this one's
     this.applyAudio();
     if (this.share) this.share.started();
     if (this.tether) this.tether.started();
@@ -310,6 +312,7 @@ class PhoneHub extends EventEmitter {
     this.photoSavePeer = null;
     this.filesMoveSocket = null;
     this.filesAskedSocket = null;
+    this.filesListAsks.clear(); // the session is gone: its outstanding listings are not ours
     this.call = null;
     this.pulled = false;
     this.hadHere = false;
@@ -572,8 +575,13 @@ class PhoneHub extends EventEmitter {
       case T.FS_LIST: {
         const p = phonePath(m.path);
         if (p == null) return;
-        Object.assign(out, { path: p, hidden: !!m.hidden });
-        break;
+        // A per-request reference: the phone echoes it, so an answer is matched to the ask that
+        // made it and to the hub generation of that ask, not the one connected when it arrives.
+        const ref = crypto.randomUUID();
+        Object.assign(out, { path: p, hidden: !!m.hidden, ref });
+        this.filesListAsks.set(ref, { session: this.phoneSession });
+        if (!this.server.sendToClient(out)) { this.filesListAsks.delete(ref); return false; }
+        return true;
       }
       case T.FS_DO: {
         const p = phonePath(m.path);
@@ -736,7 +744,17 @@ class PhoneHub extends EventEmitter {
       const socket = typeof this.server.outbound === 'function' ? this.server.outbound(phone) : undefined;
       const current = connectionOf(phone, socket);
       if (current ? !sameConnection(current, connectionOf(ctx, ws)) : ctx !== phone) return;
-      m = { ...m, phone: { deviceId: phone.deviceId, session: this.phoneSession } };
+      // A listing that names its request is stamped with the session that asked for it, and an
+      // answer for a generation this hub has replaced is dropped: a surviving socket is not proof
+      // that this generation asked. An older phone echoes nothing and keeps the old stamp.
+      let session = this.phoneSession;
+      if (m.t === T.FS_LIST && typeof m.ref === 'string') {
+        const ask = this.filesListAsks.get(m.ref);
+        this.filesListAsks.delete(m.ref);
+        if (!ask || ask.session !== this.phoneSession) return;
+        session = ask.session;
+      }
+      m = { ...m, phone: { deviceId: phone.deviceId, session } };
     }
     if (m.t === T.MEDIA_LIST && this.savePhotoAs) {
       const peer = this.photoSaveRoute;

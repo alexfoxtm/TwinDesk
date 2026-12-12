@@ -95,6 +95,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
 
     func fileRoute() -> FileRoute? { q.sync { fileRouteOnQueue() } }
     func fileRouteCurrent(_ expected: FileRoute) -> Bool { q.sync { fileRouteOnQueue() == expected } }
+    // The session a queued reply was asked on is still the one connected (a transport move keeps
+    // it; a close or a new welcome does not).
+    func sessionCurrent(_ expected: UUID) -> Bool { q.sync { sessionID == expected } }
 
     @discardableResult
     func sendFile(_ message: JSON, route: FileRoute, authorize: ((() -> Bool) -> Bool)? = nil) -> Bool {

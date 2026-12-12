@@ -119,7 +119,6 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         case "media.view": if mediaOn { let id = m.str("id", max: 40); work.async { self.view(id) } }
         case "media.save": if mediaOn { save((m["ids"] as? [String]) ?? []) }
         case "media.delete": if mediaOn { delete((m["ids"] as? [String]) ?? []) }
-        case "fs.list": if filesOn { work.async { self.core.send(self.fsList(m)) } }
         case "fs.save": if filesOn { fsSave((m["paths"] as? [String]) ?? []) }
         case "fs.expect": if filesOn { fsExpect(m.str("batch", max: 64), m.str("path", max: 1000)) }
         default: return false
@@ -483,6 +482,20 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         }
         out["items"] = items
         return out
+    }
+
+    // fs.list from the session Core validated. The work and its reply are bound to that one
+    // session: Link drops the reply once the session has changed, so a listing that finishes
+    // late cannot follow a replacement connection. The computer's request ref rides back so it
+    // can match this answer to the ask it made, not to whichever generation is current.
+    func onFsList(_ m: JSON, session: UUID) {
+        guard filesOn else { return }
+        work.async {
+            guard self.core.link.sessionCurrent(session) else { return } // the session ended while queued
+            var out = self.fsList(m)
+            if let ref = m.str("ref", max: 60), !ref.isEmpty { out["ref"] = ref } // an early refusal carries it too
+            self.core.link.send(out, session: session)
+        }
     }
 
     // fs.do from the session Core validated. The reply goes only to that session (Link drops it
