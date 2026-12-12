@@ -158,12 +158,14 @@ $o | ConvertTo-Json -Compress`, 15000);
           const b = await run(this._blueutil(), ['-p']);
           if (b.ok) s.bluetooth = b.out === '1';
         }
-        // A MacBook's battery; a Mac without one is asked once.
+        // Only a successful read can identify a desktop. A failed pmset can leave partial output.
         if (this.hasBattery !== false) {
           const p = await run('pmset', ['-g', 'batt']);
-          const m = /InternalBattery[^\n]*?(\d+)%;\s*([a-z ]+)/i.exec(p.out || '');
-          this.hasBattery = !!m;
-          if (m) Object.assign(s, battery(Number(m[1]), !/discharging/i.test(m[2]) && /AC Power/.test(p.out)));
+          if (p.ok) {
+            const m = /InternalBattery[^\n]*?(\d+)%;\s*([a-z ]+)/i.exec(p.out || '');
+            this.hasBattery = !!m;
+            if (m) Object.assign(s, battery(Number(m[1]), !/discharging/i.test(m[2]) && /AC Power/.test(p.out)));
+          }
         }
       } else {
         if (this.caps.volume) {
