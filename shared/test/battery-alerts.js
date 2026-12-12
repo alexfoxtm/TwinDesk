@@ -238,6 +238,24 @@ function kinds(list) {
   assert.deepStrictEqual(kinds(watch.info({ battery: 80, charging: false, plugged: true, chargeLimit: 80 }, ctx)), ['limit'], 'plugged reaches the alert through the watch');
 }
 
+// A limit edit compares the previous level with the new limit, even when the old limit was off.
+{
+  function watchEdit(before, after) {
+    const seen = [];
+    const watch = createPhoneBatteryWatch({ getEnabled: () => true, notify: (a) => seen.push([a.kind, a.battery, a.limit]) });
+    const ctx = { deviceId: 'phone-a', sessionId: 'sess-1', authed: true };
+    watch.begin(ctx);
+    for (const [battery, chargeLimit] of [[79, before], [80, after], [81, after]]) {
+      watch.info({ t: 'phone.info', battery, chargeLimit, plugged: true, charging: true }, ctx);
+    }
+    return seen;
+  }
+  assert.deepStrictEqual({ enabled: watchEdit(0, 80), lowered: watchEdit(90, 70) }, {
+    enabled: [['limit', 80, 80]],
+    lowered: [],
+  });
+}
+
 // The desktop notification speaks the phone's own charging-limit sentences.
 {
   const shown = [];

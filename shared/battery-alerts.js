@@ -53,7 +53,10 @@ function limitOf(sample) {
 }
 
 function fresh() {
-  return { lowLatched: false, fullLatched: false, fullReady: false, limitLatched: false, limitReady: false };
+  return {
+    lowLatched: false, fullLatched: false, fullReady: false,
+    lastBattery: null, lastLimit: null, limitReady: false,
+  };
 }
 
 class BatteryAlerts {
@@ -129,16 +132,18 @@ class BatteryAlerts {
       // so the first full sample of the session does not alert.
       if (!st.fullLatched && battery < FULL_AT) st.fullReady = true;
     }
-    // The phone's own saved limit: one alert per charge while plugged, re-armed only after the
-    // level drops below the limit. A limit of 0, or none, never alerts. A phone that connects
-    // already at or above its limit has not crossed it here, so the first sample is quiet.
+    // An edited limit uses the last valid level, even if the limit was off. With the same
+    // limit, reaching it unplugged leaves the alert armed until the phone is plugged in.
     const limit = limitOf(sample);
+    if (limit !== st.lastLimit) {
+      st.limitReady = limit != null && st.lastBattery != null && st.lastBattery < limit;
+    }
+    st.lastLimit = limit;
+    st.lastBattery = battery;
     if (limit != null) {
       if (battery < limit) {
-        st.limitLatched = false;
         st.limitReady = true;
-      } else if (pluggedOf(sample) && st.limitReady && !st.limitLatched) {
-        st.limitLatched = true;
+      } else if (pluggedOf(sample) && st.limitReady) {
         st.limitReady = false;
         alerts.push(this._alert('limit', sample, battery, charging));
       }
