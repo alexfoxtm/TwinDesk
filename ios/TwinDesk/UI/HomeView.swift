@@ -430,6 +430,7 @@ struct ConnectionView: View {
                 EmbeddedConnectionCard(network: core.embeddedNetwork)
             } right: {
                 usbCard
+                ConnectionDoctorCard()
             }
             // Phones and tablets (Peer), at the bottom as on Android.
             PhonesSection()
