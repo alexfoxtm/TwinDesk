@@ -233,7 +233,10 @@ function activityRecord(line) {
   if (fields.filter((field) => /^u\d+$/.test(field)).length !== 1 ||
       fields.filter((field) => /^[\w.]+\/[\w.$]+$/.test(field)).length !== 1 ||
       fields.filter((field) => /^t\d+$/.test(field)).length !== 1) return null;
-  return { id: match[1], user: Number(match[2]), component: match[3], task: match[4] };
+  return {
+    record: { id: match[1], user: Number(match[2]), component: match[3], task: match[4] },
+    prefix: line.slice(0, match.index), text: match[0],
+  };
 }
 
 function inactiveRecord(line) {
@@ -253,20 +256,28 @@ function placedOnDisplay(out, { displayId, user, comp, pkg }) {
   let foreground = null;
   let resumed = false;
   for (const line of blocks[0].lines) {
+    let details = line;
     const focus = FOREGROUND.exec(line);
     if (focus && (!/^\s*\*?\s*$/.test(line.slice(0, focus.index)) ||
         !line.slice(focus.index + focus[0].length).trimStart().startsWith('ActivityRecord{'))) return false;
     if (line.includes('ActivityRecord{')) {
-      const record = activityRecord(line);
-      if (!record) return false;
+      const parsed = activityRecord(line);
+      if (!parsed) return false;
+      const { record, prefix, text } = parsed;
       const target = names.includes(record.component);
       if (target && record.user !== user) return false;
-      current = records.get(record.id);
-      if (!current) {
-        current = { ...record, target, inactive: false };
-        records.set(record.id, current);
-      } else if (current.user !== record.user || current.task !== record.task ||
-          (current.component !== record.component && !(current.target && target))) return false;
+      let entry = records.get(record.id);
+      if (!entry) {
+        entry = { ...record, target, inactive: false };
+        records.set(record.id, entry);
+      } else if (entry.user !== record.user || entry.task !== record.task ||
+          (entry.component !== record.component && !(entry.target && target))) return false;
+      // A field such as resultTo identifies another activity but doesn't start its history.
+      // Only flags inside the braces describe that reference. Surrounding fields stay with the owner.
+      if (inactiveRecord(text)) entry.inactive = true;
+      details = line.replace(text, ' ');
+      if (focus || /^\s*(?:\*\s*)?(?:Hist\s+#\d+:\s*)?$/.test(prefix)) current = entry;
+      else if (!/(?:^|\s)\w+\s*[=:]\s*$/.test(prefix)) return false;
       if (focus) {
         if (!target || (foreground && foreground !== current)) return false;
         foreground = current;
@@ -275,7 +286,7 @@ function placedOnDisplay(out, { displayId, user, comp, pkg }) {
     }
     // Details often follow the record on separate lines. An unrelated older activity
     // may be stopped even while this one is resumed.
-    if (inactiveRecord(line)) {
+    if (inactiveRecord(details)) {
       if (!current) return false;
       current.inactive = true;
     }

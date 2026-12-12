@@ -235,6 +235,8 @@ test('foreground and history must agree on the active record within this display
   const record = 'ActivityRecord{a u10 com.app/.Main t1}';
   const resumed = '  mResumedActivity: ' + record;
   const history = '  * Hist #0: ' + record;
+  const other = 'ActivityRecord{b u10 com.app/.Other t1}';
+  const resultTo = (activity) => '    resultTo=' + activity + ' resultWho=null resultCode=0';
   const placed = (...lines) => placedOnDisplay(['Display #7 (activities from top to bottom):', ...lines].join('\n'),
     { displayId, user: 10, comp: request.comp, pkg: ident.pkg });
   assert.ok(placed(resumed, history, '    mState=RESUMED visible=true finishing=false'));
@@ -246,6 +248,10 @@ test('foreground and history must agree on the active record within this display
     assert.equal(placed(resumed, history, detail), false, flag);
     assert.equal(placed(history, detail, resumed), false, flag);
     assert.equal(placed(resumed.replace('}', ' ' + flag + '}')), false, flag);
+    assert.deepEqual([
+      placed(resumed, history, resultTo(other), detail),
+      placed(resumed, '  * Hist #1: ' + other, resultTo(record), detail),
+    ], [false, true], flag + ' belongs to the history entry that contains resultTo');
   }
   assert.equal(placed('  mFocusedApp=' + record), false, 'focus alone does not establish resume');
   assert.equal(placed(resumed, '  mFocusedApp=' + record.replace('{a ', '{b ')), false);
