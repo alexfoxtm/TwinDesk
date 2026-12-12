@@ -235,8 +235,11 @@ class Pairing extends EventEmitter {
       return this.server.fail(ctx, P.E.VERSION_MISMATCH, `Mac speaks protocol v${P.PROTOCOL_VERSION}`);
     }
     const e = this.paired.find((x) => x.id === msg.id);
-    const tokenOk = !!(e && (P.tokenMatches(msg.token, e.tokenHash) || (e.oldHashes || []).some((h) => P.tokenMatches(msg.token, h))));
-    const newTailBinding = !!(e && ctx.embeddedPeer && e.tailNode == null && e.os === P.OS.ANDROID && msg.os === P.OS.ANDROID);
+    const currentToken = !!e && P.tokenMatches(msg.token, e.tokenHash);
+    const tokenOk = currentToken || (e?.oldHashes || []).some((h) => P.tokenMatches(msg.token, h));
+    // A retained mesh token cannot establish a new transport identity.
+    const newTailBinding = currentToken && ctx.embeddedPeer && e.tailNode == null &&
+      P.isPhoneOs(e.os) && msg.os === e.os;
     const tailOk = !ctx.embeddedPeer || !!(e && (ctx.embeddedPeer === e.tailNode || newTailBinding));
     if (!tokenOk || !tailOk) {
       return this.server.fail(ctx, P.E.BAD_TOKEN, 'Not paired with this Mac');
@@ -279,7 +282,7 @@ class Pairing extends EventEmitter {
       lan: require('../../shared/lanaddrs.js').mine(), lanPort: this.server.port, // its LAN addresses: a phone on Bluetooth moves to the Wi-Fi without discovery (#287)
     }, gate);
     // Embedded HELLO authenticates synchronously. Learn its witnessed node only after admission.
-    if (newTailBinding && ctx.authed && this.paired.includes(e)) {
+    if (newTailBinding && ctx.authed && e.tailNode == null && this.paired.includes(e)) {
       e.tailNode = ctx.embeddedPeer;
       this._save();
     }

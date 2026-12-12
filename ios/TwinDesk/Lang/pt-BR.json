@@ -1047,6 +1047,8 @@
   "No answer over Tailscale.": "Sem resposta pelo Tailscale.",
   "Pair a Mac over Tailscale": "Parear um Mac pelo Tailscale",
   "Paired over Tailscale": "Pareado pelo Tailscale",
+  "Connect to verify this paired Mac over Tailscale.": "Conecte-se para verificar este Mac emparelhado pelo Tailscale.",
+  "For a new pairing or repair, scan the Pair over Tailscale QR code on the Mac.": "Para emparelhar pela primeira vez ou corrigir o pareamento, escaneie o código QR de “Pair over Tailscale” no Mac.",
   "Scan the Tailscale pairing QR code from Connection on the Mac.": "Escaneie o código QR de pareamento do Tailscale na seção Conexão do Mac.",
   "Screen sharing, computer audio, camera and shared folders require a direct connection.": "Compartilhamento de tela, áudio do computador, câmera e pastas compartilhadas exigem conexão direta.",
   "Sign in": "Entrar",

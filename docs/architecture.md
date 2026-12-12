@@ -70,7 +70,7 @@ Feature switches are per direction and per device. The selected device follows `
 
 `network/README.md` is the operator's source. The embedded engine uses its own node identities and profile directory. Sign in to the same Tailscale account on each install. The Mac's pairing QR names its stable node and pins the TwinDesk TLS certificate. The Mac approves new pairings. Each dial uses a short-lived local bridge with a one-use proof before TLS. Stop closes the bridges. Sign out removes the local TwinDesk network profile and leaves other Tailscale state alone.
 
-Already-paired Android phones can return to the exact paired Mac. Wireless debugging over that route still needs Android's own debugging approval. Screen, audio, native mirroring, and shared folders on the embedded route keep the existing screen and folder permissions. USB and Wi-Fi Direct still need the physical link.
+Already-paired Android phones, iPhones and iPads can reach the exact paired Mac over cellular without a second pairing. Wireless debugging over that route still needs Android's own debugging approval. Screen, audio, native mirroring, and shared folders on the embedded route keep the existing screen and folder permissions. USB and Wi-Fi Direct still need the physical link.
 
 ## Conditional docs this tree does not add
 

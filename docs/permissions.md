@@ -105,6 +105,7 @@ Nobody may debug a computer until Debug › This computer lists them (`mesh.debu
 |---|---|---|
 | Discover a peer | Same Tailscale account, Mac node only | A phone or tablet is not a dial target. A different account's Mac is not dialable (`network/engine/integration_test.go`) |
 | Claim ingress | The engine witnessed that loopback connection, and the claim's generation is current | Unwitnessed loopback, a stale generation, or the same claim twice |
+| First embedded route for a LAN pair | Direct or Mesh admits the current token for the saved phone ID and matching phone OS on witnessed ingress. The phone checks the saved Mac certificate before hello and Mac identity at welcome | A LAN claim, an old Mesh token or a different existing node cannot establish a new binding. Changing nodes requires explicit repair |
 | Carry TwinDesk | The approved pairing token on that witnessed route, then ordinary TLS | Wrong bridge token. `unserve` and logout close the streams |
 | Logout | Removes that device's local account directory | Does not drop the Mac's account when the phone logs out |
 

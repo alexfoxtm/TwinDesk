@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+# TwinDesk — GPL-3.0, see LICENSE.
+"""Run the actual Connect branches with synthetic networks, saved hosts and dial sinks."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from subprocess import run
+
+root = Path(__file__).resolve().parents[1]
+ios = root / 'ios/TwinDesk/Core'
+android = root / 'android/app/src/main/java/com/twindesk/android'
+
+
+def section(path, start, end):
+    text = path.read_text()
+    i = text.index(start)
+    return text[i:text.index(end, i)]
+
+
+swift = '''import Foundation
+func tr(_ key: String) -> String { key }
+enum Proto { static let phoneGrace: TimeInterval = 30 }
+enum State { case running, starting, stopped }
+class NWPathMonitor {
+    enum Status { case satisfied, unsatisfied }
+    enum Transport { case cellular, wifi, wiredEthernet }
+    var status = Status.satisfied, transport = Transport.cellular
+    var currentPath: NWPathMonitor { self }
+    func usesInterfaceType(_ type: Transport) -> Bool { type == transport }
+}
+struct NetemRoute { var peer: String; static var configured: NetemRoute? }
+''' + section(ios/'Store.swift', 'struct Computer:', 'final class Store') + '''
+let mac = Computer(id:"mac", name:"Mac", os:"mac", address:"192.0.2.1", port:47800,
+                   fp:"pin", token:"saved", lastSeen:0, tailnetNode:"bound")
+class Store {
+    var saved: Computer? = mac, lastHostId: String? = mac.id
+    let lock = NSLock()
+    func readHosts(_ list: String) -> [Computer] { saved.map { [$0] } ?? [] }
+    func writeHosts(_ hosts: [Computer]) -> Bool { saved = hosts.first; return true }
+''' + section(ios/'Store.swift', '    func welcomeTailnet', '    func forgetHost') + '''
+    func putHost(_ h:Computer, _ list:String) { fatalError("saved dial bypassed checked write") }
+    var auto = true, lastTail = false
+    func flag(_ key: String, _ value: Bool) -> Bool { key == "autoConnect" ? auto : lastTail }
+    func host(_ id: String) -> Computer? { saved?.id == id ? saved : nil }
+    func updateHostAddress(_ h: Computer, _ address: String, _ port: UInt16) -> Computer? { h }
+}
+class Discovery {
+    var beacon: Computer? = mac
+    func get(_ id: String) -> Computer? { beacon }
+    static func interfaces() -> [Int] { [] }
+}
+''' + section(ios/'Link.swift', 'final class TailnetDial', 'final class Link:') + '''
+// A bridge is just its candidate. Only the synthetic pinned endpoint reaches ready.
+enum EmbeddedNetwork {
+    static func dial(_ node:String, on: DispatchQueue, done: (String?) -> Void) { done(node) }
+}
+class EmbeddedWebSocket {
+    let node:String
+    init(bridge:String, fingerprint:String, queue:DispatchQueue) {
+        precondition(fingerprint == mac.fp)
+        node = bridge
+    }
+    var ready: (() -> Void)?
+    func start(on: DispatchQueue, ready: @escaping () -> Void, text: (String) -> Void, failed: (String?) -> Void) {
+        self.ready = ready
+    }
+    func close() {}
+}
+typealias JSON = [String:String]
+extension Dictionary where Key == String, Value == String {
+    func str(_ key: String, max:Int = 0) -> String { self[key] ?? "" }
+}
+class Link {
+    var embeddedSocket: EmbeddedWebSocket?, helloTimer: DispatchWorkItem?, netemDial: Int?
+    var nw = "", seenFp = "", pinFp = "", address = "", viaBle = false
+    var hellos = 0
+    func opened() { embeddedDial = nil; hellos += 1 }
+    func onText(_ text:String) {}
+    func findable(_ h:Computer) -> Computer { h }
+    func welcome(_ id:String) { onWelcome(["os":"mac", "macId":id]) }
+    var savedDial: TailnetDial?
+    var connected: Bool { state == "connected" }
+    var embeddedDial: UUID?, lastCode: String?, ws: URLSessionWebSocketTask?
+    var viaTailnet: Bool { embeddedTarget != nil }
+    var store = Store(), state = "idle", pair: Int?, host: Computer?, list = "hosts", mode = "session"
+    var embeddedTarget: (node:String, appID:String)?, route = "none"
+    let q = DispatchQueue(label:"fixture")
+    func connect(_ h: Computer) { route = "lan" }
+    func pairedNetemHost(_ h: Computer) -> Computer? { NetemRoute.configured?.peer == h.id ? h : nil }
+    func closeSocket() {}
+    func setState(_ s:String, _ m:String) { state = s }
+''' + section(ios/'Link.swift', '    private func openEmbedded(', '    private func receive(') + section(
+    ios/'Link.swift', '    private func onWelcome(', '        if list == "hosts" {') + '''
+    }
+    func failedBeforeHello() { onClose("identity") }
+''' + section(ios/'Link.swift', '    private func onClose(', '        let failure = discoveryMiss') + '''
+        precondition(wasTailnet)
+        route = discoveryMiss ? "miss" : "closed"
+    }
+''' + section(ios/'Link.swift', '    func connectTailnet(', '    func rejectTailnetOffer') + '''
+}
+class Core {
+    let link = Link(), discovery = Discovery()
+    var store: Store { link.store }
+    var peer: Core { self }; var usb: Core { self }; var ble: Core { self }; var embeddedNetwork: Core { self }
+    var computerId: String?, bluetooth = false, connected = false, inFront = true, online = true
+    var resumeUntil = Date.distantPast, resumeHost: Computer?, resumeLater: Computer?, message = ""
+    var state = State.running
+    var selfID: String? = "self"
+    var peers: [Peer] { online ? nodes.map { Peer(id: $0, online: true) } : [] }
+    var nodes = ["bound"]
+''' + section(ios/'Core.swift', '    private var routeRevision', '    // Quiet links') + section(
+    ios/'EmbeddedNetwork.swift', '    struct Peer:', '    enum State:') + section(
+    ios/'EmbeddedNetwork.swift', '    func isOnline(', '    func restore()') + '''
+    func local(_ transport: NWPathMonitor.Transport) { pathMonitor.transport = transport }
+    func ready() { online = true; autoConnectTailnet(); link.q.sync {} }
+    func revoke() { routeRevision += 1 }
+    func start() {}
+    func aim(_ id:String) {}
+    func has(_ id:String) -> Bool { bluetooth }
+    func connectWired(_ h: Computer, user: Bool = false) { link.route = "usb" }
+    func connectBle(_ h: Computer) { link.route = "ble" }
+''' + section(ios/'Core.swift', '    func connect(_ h:', '    private func revokeTailnet') + section(
+    ios/'Core.swift', '    private func reconnect(', '    private func retryLater') + '''
+    func dial(_ automatic: Bool, _ h: Computer = mac) -> String {
+        if automatic { reconnect(h, preferBluetooth:true) } else { connect(h) }
+        link.q.sync {}
+        return link.embeddedTarget?.node ?? link.route
+    }
+}
+var failures = 0
+for automatic in [false, true] {
+    for beacon in [false, true] {
+        let c = Core()
+        if !beacon { c.discovery.beacon = nil }
+        let result = c.dial(automatic)
+        print("iOS automatic=\\(automatic) beacon=\\(beacon) route=\\(result)")
+        if result != "bound" { failures += 1 }
+    }
+}
+for change: (Core) -> Void in [
+    { $0.store.auto = false }, { $0.store.lastHostId = nil }, { $0.store.lastHostId = "other" },
+    { $0.inFront = false }, { $0.connected = true }, { $0.link.pair = 1 },
+    { $0.online = false }, { $0.store.saved?.tailnetNode = nil }, { $0.store.saved = nil }
+] {
+    let c = Core(); change(c)
+    if c.dial(true) == "bound" { failures += 1 }
+}
+var lan = mac; lan.tailnetNode = nil
+for automatic in [false, true] {
+    let c = Core(); c.store.saved = lan
+    let result = c.dial(automatic, lan)
+    print("iOS LAN-only automatic=\\(automatic) route=\\(result)")
+    if result != "bound" { failures += 1 }
+}
+let retry = Core(); retry.nodes = ["another", "bound"]; retry.store.saved = lan
+precondition(retry.dial(false, lan) == "another")
+retry.link.failedBeforeHello()
+precondition(retry.link.embeddedTarget?.node == "bound" && retry.link.hellos == 0)
+retry.link.embeddedSocket?.ready?()
+precondition(retry.link.hellos == 1 && retry.store.saved?.tailnetNode == nil)
+retry.link.welcome(mac.id)
+precondition(retry.store.saved?.tailnetNode == "bound" && retry.store.saved?.address == mac.address)
+precondition(!retry.store.welcomeTailnet(lan, node: "different"))
+precondition(!retry.store.welcomeTailnet(mac, node: "different"))
+for change: (Core) -> Void in [
+    { $0.revoke() }, { $0.store.saved = nil }, { $0.store.saved?.tailnetNode = "changed" },
+    { $0.store.auto = false }, { $0.store.lastHostId = nil }, { $0.link.embeddedDial = nil },
+    { $0.link.savedDial?.restrict(to: []) }
+] {
+    let c = Core(); c.nodes = ["another", "bound"]; c.store.saved = lan
+    precondition(c.dial(true, lan) == "another")
+    change(c); c.link.failedBeforeHello()
+    precondition(c.link.embeddedTarget == nil && c.link.hellos == 0)
+}
+for reject in ["wrong-id", "revoked", "replaced", "stopped-before-hello"] {
+    let c = Core(); c.store.saved = lan
+    precondition(c.dial(false, lan) == "bound")
+    if reject == "stopped-before-hello" { c.revoke() }
+    c.link.embeddedSocket?.ready?()
+    if reject == "revoked" { c.revoke() }
+    if reject == "replaced" { c.store.saved?.tailnetNode = "different" }
+    if reject == "stopped-before-hello" { precondition(c.link.hellos == 0) }
+    else { c.link.welcome(reject == "wrong-id" ? "other" : mac.id) }
+    precondition(c.store.saved?.tailnetNode != "bound" && c.link.embeddedTarget == nil)
+}
+for revoke in [false, true] {
+    let c = Core(); c.online = false; c.store.saved = lan
+    precondition(c.dial(true, lan) == "none")
+    if revoke { c.revoke() }
+    c.ready()
+    precondition(c.link.embeddedTarget?.node == (revoke ? nil : "bound"))
+}
+for transport in [NWPathMonitor.Transport.wifi, .wiredEthernet] {
+    let local = Core(); local.local(transport)
+    precondition(local.dial(false) == "lan")
+}
+let bounded = Core(); bounded.nodes = ["a", "b", "c", "d", "e"]; bounded.store.saved = lan
+precondition(bounded.dial(false, lan) == "a")
+for _ in 0..<4 { bounded.link.failedBeforeHello() }
+precondition(bounded.link.embeddedTarget == nil && bounded.link.hellos == 0)
+precondition(bounded.dial(false, lan) == "e")
+let expired = Core(); expired.resumeUntil = Date().addingTimeInterval(-1)
+precondition(expired.dial(true) == "none")
+let netem = Core(); NetemRoute.configured = NetemRoute(peer: mac.id)
+precondition(netem.dial(false) == "lan")
+NetemRoute.configured = nil
+let wired = Core(); wired.computerId = mac.id
+precondition(wired.dial(false) == "usb")
+let ble = Core(); ble.bluetooth = true
+precondition(ble.dial(true) == "ble")
+exit(failures == 0 ? 0 : 1)
+'''
+
+kotlin = '''
+data class Host(val id:String="mac", val fp:String="pin", val token:String="saved", val os:String="mac",
+                val address:String="192.0.2.1", val relay:String?=null, val embeddedNode:String?="bound") {
+''' + section(android/'Store.kt', '    internal fun sameEmbeddedPair', '    internal fun sameWidgetPair') + '''
+}
+object Tailnet {
+    fun address(h:Host):String? = null
+    fun onIt() = true
+    fun isTailnet(address:String) = address == "100.64.0.1"
+}
+object NetworkCapabilities {
+    const val TRANSPORT_CELLULAR = 0; const val TRANSPORT_WIFI = 1; const val TRANSPORT_ETHERNET = 2
+}
+class ConnectivityManager {
+    var activeNetwork = 0
+    var allNetworks = listOf(0)
+    val linkAddresses = listOf(1)
+    fun hasTransport(value:Int) = activeNetwork == value
+    fun getNetworkCapabilities(n:Int):ConnectivityManager? = ConnectivityManager().apply { activeNetwork = n }
+    fun getLinkProperties(n:Int):ConnectivityManager? = this
+}
+class Core {
+    val store = this; val link = this; val ble = this; val serve = this
+    var connected = false; var host:Host? = null; var cableOnly = false; var tailscale = false
+    var saved = Host(); var beacon = true; var bluetooth = false; var bleOn = true
+    var route = "none"; var online = true
+    fun hosts() = listOf(saved)
+    fun isNear(id:String) = beacon || bluetooth
+    fun get(id:String) = if (bluetooth) id else null
+    val ctx = this
+    val cm = ConnectivityManager()
+    fun getSystemService(cls:Class<ConnectivityManager>):ConnectivityManager? = cm
+    fun stopReturn() {}
+    fun connect(h:Host, skipNet:Boolean) { route = "ordinary" }
+    fun connectEmbedded(h:Host):Boolean {
+        if (!online) return false
+        route = h.embeddedNode ?: "unbound"; return true
+    }
+''' + section(android/'Core.kt', '    private fun cellularOnly()', '    @Synchronized\n    internal fun connectFromWidget') + '''
+}
+fun main() {
+    var failures = 0
+    for (seen in listOf(false, true)) {
+        val c = Core(); c.beacon = seen; c.connect(c.saved)
+        println("Android beacon=$seen route=${c.route}")
+        if (c.route != "bound") failures++
+    }
+    for (change in listOf<Core.() -> Unit>(
+        { cm.activeNetwork = 1 }, { cm.allNetworks = listOf(0, 1) }, { cm.allNetworks = listOf(0, 2) }, { cableOnly = true }, { bluetooth = true }, { online = false },
+        { saved = saved.copy(relay = "legacy") }, { saved = saved.copy(address = "100.64.0.1") }
+    )) {
+        val c = Core(); c.change(); c.connect(c.saved)
+        check(c.route in listOf("none", "ordinary"))
+    }
+    val lan = Core(); lan.saved = lan.saved.copy(embeddedNode = null)
+    lan.connect(lan.saved)
+    println("Android LAN-only route=${lan.route}")
+    check(lan.route == "unbound")
+    check(failures == 0)
+}
+'''
+
+with TemporaryDirectory() as scratch:
+    tmp = Path(scratch)
+    (tmp/'main.swift').write_text(swift)
+    (tmp/'Connect.kt').write_text(kotlin)
+    run(['swiftc', 'main.swift', '-o', 'connect'], cwd=tmp, check=True)
+    apple = run(['./connect'], cwd=tmp)
+    run(['kotlinc', 'Connect.kt', '-include-runtime', '-d', 'connect.jar'], cwd=tmp, check=True)
+    galaxy = run(['java', '-jar', 'connect.jar'], cwd=tmp)
+    raise SystemExit(apple.returncode or galaxy.returncode)

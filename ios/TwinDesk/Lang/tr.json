@@ -1047,6 +1047,8 @@
   "No answer over Tailscale.": "Tailscale üzerinden yanıt alınamadı.",
   "Pair a Mac over Tailscale": "Tailscale üzerinden Mac eşleştir",
   "Paired over Tailscale": "Tailscale üzerinden eşleştirildi",
+  "Connect to verify this paired Mac over Tailscale.": "Bu eşleştirilmiş Mac’i Tailscale üzerinden doğrulamak için bağlanın.",
+  "For a new pairing or repair, scan the Pair over Tailscale QR code on the Mac.": "Yeni bir eşleştirme yapmak veya bağlantıyı onarmak için Mac’teki “Pair over Tailscale” QR kodunu tarayın.",
   "Scan the Tailscale pairing QR code from Connection on the Mac.": "Mac’te Bağlantı bölümünde gösterilen Tailscale eşleştirme QR kodunu tarayın.",
   "Screen sharing, computer audio, camera and shared folders require a direct connection.": "Ekran paylaşımı, bilgisayar sesi, kamera ve paylaşılan klasörler doğrudan bağlantı gerektirir.",
   "Sign in": "Oturum aç",

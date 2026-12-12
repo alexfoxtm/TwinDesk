@@ -714,20 +714,22 @@ private struct EmbeddedConnectionCard: View {
             }
             if network.state == .running {
                 DenseRow(title: tr("Pair a Mac over Tailscale"),
-                         hint: tr("Scan the Tailscale pairing QR code from Connection on the Mac."),
+                         hint: tr("For a new pairing or repair, scan the Pair over Tailscale QR code on the Mac."),
                          wrapsText: true) { PairScanButton() }
-                ForEach(core.hosts.filter { $0.tailnetNode != nil && NetemRoute.configured?.peer != $0.id }) { host in
-                    let online = host.tailnetNode.map(network.isOnline) ?? false
+                ForEach(core.hosts.filter { $0.os == "mac" && NetemRoute.configured?.peer != $0.id }) { host in
+                    let canTry = !network.candidates(for: host).isEmpty
                     let selected = core.link.viaTailnet && core.host?.id == host.id
                     DenseRow(symbol: osSymbol(host.os), title: host.name,
                              hint: selected && core.state == "connecting" ? tr("Connecting…") :
-                                 online ? tr("Available over Tailscale") : tr("Unavailable over Tailscale")) {
+                                 !canTry ? tr("Unavailable over Tailscale") :
+                                 host.tailnetNode == nil ? tr("Connect to verify this paired Mac over Tailscale.") :
+                                 tr("Available over Tailscale"), wrapsText: true) {
                         if selected && core.connected {
                             Button(tr("Disconnect")) { core.disconnect() }.secondaryButton()
                         } else if selected && core.state == "connecting" {
                             Button(tr("Cancel")) { core.disconnect() }.secondaryButton()
                         } else {
-                            Button(tr("Connect")) { core.connectTailnet(host) }.secondaryButton().disabled(!online)
+                            Button(tr("Connect")) { core.connectTailnet(host) }.secondaryButton().disabled(!canTry)
                         }
                     }
                 }

@@ -24,6 +24,45 @@ protocol LinkEvents: AnyObject {
     func linkClosed(_ host: Computer, _ code: String?)
 }
 
+// Main can revoke a queued or in-flight attempt. Only Link's queue advances
+// the candidate list. A new online snapshot can remove candidates, never add them.
+final class TailnetDial {
+    let host: Computer
+    let automatic: Bool
+    let until: Date
+    private let lock = NSLock()
+    private var eligible: Set<String>
+    private var remaining: ArraySlice<String>
+
+    init(_ host: Computer, nodes: [String], automatic: Bool, until: Date) {
+        self.host = host
+        self.automatic = automatic
+        self.until = until
+        eligible = Set(nodes)
+        remaining = nodes[...]
+    }
+
+    func restrict(to nodes: [String]) {
+        lock.lock(); defer { lock.unlock() }
+        eligible.formIntersection(nodes)
+    }
+
+    func allows(_ node: String, store: Store) -> Bool {
+        guard Date() < until, let saved = store.host(host.id), saved.sameMacPair(host),
+              host.tailnetNode == nil || host.tailnetNode == node,
+              !automatic || (store.lastHostId == host.id && store.flag("autoConnect", true)) else { return false }
+        lock.lock(); defer { lock.unlock() }
+        return eligible.contains(node)
+    }
+
+    func next(store: Store) -> String? {
+        while let node = remaining.popFirst() {
+            if allows(node, store: store) { return node }
+        }
+        return nil
+    }
+}
+
 final class Link: NSObject, URLSessionWebSocketDelegate {
     weak var events: LinkEvents?
     private let store = Store.shared
@@ -44,6 +83,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     private var ws: URLSessionWebSocketTask?
     private var embeddedSocket: EmbeddedWebSocket?
     private var embeddedDial: UUID?
+    private var savedDial: TailnetDial?
     private var embeddedTarget: (node: String, appID: String)?
     var viaTailnet: Bool { embeddedTarget != nil }
     private var netemSerial = 0
@@ -196,22 +236,19 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
-    func connectTailnet(_ h: Computer, automatic: Bool) {
+    func connectTailnet(_ dial: TailnetDial) {
         q.async {
-            guard self.list == "hosts", let saved = self.store.host(h.id), saved.os == "mac",
-                  saved.fp == h.fp, saved.token == h.token, let node = saved.tailnetNode,
-                  NetemRoute.configured?.peer != h.id else { return }
-            if automatic {
-                guard self.state == "idle", self.pair == nil, self.store.lastHostId == saved.id,
-                      self.store.flag("lastHostTailnet", false) else { return }
-            }
-            if self.embeddedTarget?.appID == h.id, self.embeddedTarget?.node == node,
-               self.mode == "session", self.state == "connecting" || self.state == "connected" { return }
-            if !automatic { self.store.lastHostId = nil }
+            let h = dial.host
+            guard self.list == "hosts", NetemRoute.configured?.peer != h.id,
+                  !dial.automatic || (self.state == "idle" && self.pair == nil),
+                  let node = dial.next(store: self.store) else { return }
+            if self.connected, self.embeddedTarget?.appID == h.id, self.embeddedTarget?.node == node { return }
+            if !dial.automatic { self.store.lastHostId = nil }
             self.closeSocket()
             self.pair = nil
-            self.host = saved
-            self.openEmbedded("session", node: node, appID: saved.id, fp: saved.fp)
+            self.host = h
+            self.savedDial = dial
+            self.openEmbedded("session", node: node, appID: h.id, fp: h.fp)
             self.setState("connecting", "")
         }
     }
@@ -437,11 +474,14 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         embeddedDial = dial
         EmbeddedNetwork.dial(node, on: q) { [weak self] bridge in
             guard let self, self.embeddedDial == dial else { return }
+            if let attempt = self.savedDial, !attempt.allows(node, store: self.store) { return self.onClose(nil) }
             guard let bridge else { return self.onClose(tr("The paired Mac is unavailable over Tailscale.")) }
             let socket = EmbeddedWebSocket(bridge: bridge, fingerprint: fp, queue: self.q)
             self.embeddedSocket = socket
             socket.start(on: self.q, ready: { [weak self, weak socket] in
                 guard let self, let socket, self.embeddedSocket === socket else { return }
+                // EmbeddedWebSocket reaches ready only after the saved TLS pin matched.
+                if let attempt = self.savedDial, !attempt.allows(node, store: self.store) { return self.onClose(nil) }
                 self.seenFp = fp
                 self.opened()
             }, text: { [weak self, weak socket] text in
@@ -452,7 +492,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
                 self.onClose(failure)
             })
         }
-        q.asyncAfter(deadline: .now() + 15) { [weak self] in
+        let timeout = min(15, max(0, savedDial?.until.timeIntervalSinceNow ?? 15))
+        q.asyncAfter(deadline: .now() + timeout) { [weak self] in
             guard let self, self.embeddedDial == dial else { return }
             self.onClose(tr("No answer over Tailscale."))
         }
@@ -702,8 +743,16 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         } else if netemDial == nil && address != "127.0.0.1" {
             h.address = address
         }
+        if let dial = savedDial {
+            guard let node = embeddedTarget?.node, dial.allows(node, store: store),
+                  store.welcomeTailnet(h, node: node) else { return onClose(nil) }
+            h.tailnetNode = node
+            savedDial = nil
+        } else {
+            // QR pairing has a new, explicitly approved token and no prior saved dial.
+            store.putHost(viaTailnet ? h : findable(h), list)
+        }
         host = h
-        store.putHost(viaTailnet ? h : findable(h), list)
         if list == "hosts" {
             store.setFlag("lastHostTailnet", viaTailnet)
             store.lastHostId = h.id
@@ -791,7 +840,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         case Proto.E.badToken:
             if viaTailnet {
                 message = tr("Scan the Tailscale pairing QR code from Connection on the Mac.")
-                if let h = host { store.clearTailnetBinding(h, list) }
+                // Retain the rejected node so discovery cannot silently replace it. Repair uses QR.
             } else {
                 message = tr("{name} forgot this {device}. Pair again.", ["name": name, "device": Device.word])
                 if let h = host { store.forgetHost(h.id, list) }
@@ -820,7 +869,17 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     private func onClose(_ failure: String?) {
         guard ws != nil || viaTailnet || state == "connected" || state == "connecting" || pair != nil else { return }
         let wasTailnet = viaTailnet
+        // opened() clears embeddedDial before hello. Never try another node
+        // after sending credentials, receiving a refusal, or starting QR pairing.
+        if embeddedDial != nil, let dial = savedDial, lastCode == nil,
+           let node = dial.next(store: store) {
+            clearEmbeddedSocket()
+            return openEmbedded("session", node: node, appID: dial.host.id, fp: dial.host.fp)
+        }
+        let discoveryMiss = embeddedDial != nil && savedDial != nil && savedDial?.host.tailnetNode == nil
+        savedDial = nil
         clearEmbeddedSocket()
+        let failure = discoveryMiss ? tr("The paired Mac is unavailable over Tailscale.") : failure
         if failure == "identity" { lastCode = "identity" }
         pinger?.cancel(); pinger = nil
         helloTimer?.cancel()
@@ -847,8 +906,11 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             setState(was == "connected" || was == "connecting" ? "idle" : was, message)
         }
         if let h = host, was == "connected" || was == "connecting" {
+            if list == "hosts", store.lastHostId == h.id,
+               (wasTailnet && lastCode != nil) || lastCode == Proto.E.released || lastCode == Proto.E.replaced {
+                store.lastHostId = nil
+            }
             if wasTailnet {
-                if lastCode != nil, store.lastHostId == h.id, store.flag("lastHostTailnet", false) { store.lastHostId = nil }
                 events?.linkClosed(h, lastCode == nil && was == "connected" ? "tailnet-dropped" : "tailnet-ended")
             } else { events?.linkClosed(h, lastCode) }
         }
@@ -858,6 +920,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         pinger?.cancel(); pinger = nil
         helloTimer?.cancel()
         let w = ws
+        savedDial = nil
         clearEmbeddedSocket()
         ws = nil
         netemDial = nil

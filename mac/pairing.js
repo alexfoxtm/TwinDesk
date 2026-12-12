@@ -221,7 +221,7 @@ class Pairing extends EventEmitter {
     }
     const e = this.paired.find((x) => x.id === msg.id);
     const newTailBinding = ctx.embeddedPeer && e?.tailNode == null &&
-      e?.os === P.OS.ANDROID && msg.os === P.OS.ANDROID;
+      P.isPhoneOs(e?.os) && msg.os === e.os;
     if (!e || !P.tokenMatches(msg.token, e.tokenHash) ||
         (ctx.embeddedPeer && ctx.embeddedPeer !== e.tailNode && !newTailBinding)) {
       return this.server.fail(ctx, P.E.BAD_TOKEN, 'Not paired with this Mac');

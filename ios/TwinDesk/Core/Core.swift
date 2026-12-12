@@ -5,6 +5,7 @@
 // thing iOS needs: the last computer is reconnected to when the app wakes in the background.
 import Foundation
 import Combine
+import Network
 
 class Feature: NSObject {
     unowned let core: Core
@@ -67,7 +68,23 @@ final class Core: ObservableObject, LinkEvents {
 
     private var resumeUntil = Date.distantPast
     private var resumeHost: Computer?
-    private var routeRevision = 0
+    private var routeRevision = 0 {
+        didSet {
+            waitingForTailnet = nil
+            tailnetDial?.restrict(to: [])
+        }
+    }
+    private weak var tailnetDial: TailnetDial?
+    private var candidateOffset = [String: Int]()
+    private var waitingForTailnet: (host: Computer, until: Date)?
+    private let pathMonitor = NWPathMonitor()
+    private var cellularOnly: Bool {
+        let path = pathMonitor.currentPath
+        // Wi-Fi without Internet can still reach a local Mac.
+        return path.status == .satisfied && path.usesInterfaceType(.cellular) &&
+            !path.usesInterfaceType(.wifi) && !path.usesInterfaceType(.wiredEthernet) &&
+            Discovery.interfaces().isEmpty
+    }
 
     // Quiet links (Link.swift, #143): what keeps the session pinging every second. Clipboard,
     // notifications and cursor sharing switched on don't (their messages make it active at once).
@@ -97,6 +114,7 @@ final class Core: ObservableObject, LinkEvents {
 
     func setFront(_ on: Bool) {
         inFront = on
+        if !on, tailnetDial?.automatic == true { tailnetDial?.restrict(to: []) }
         if on { offScreenWork?.cancel(); offScreenWork = nil; unfocused = false; Notifier.shared.cancel("net.need") }
         quietCheck()
         if on {
@@ -118,7 +136,11 @@ final class Core: ObservableObject, LinkEvents {
 
     private init() {
         link.events = self
-        embeddedNetwork.onChange = { [weak self] in self?.autoConnectTailnet() }
+        embeddedNetwork.onChange = { [weak self] in
+            guard let self else { return }
+            if let dial = self.tailnetDial { dial.restrict(to: self.embeddedNetwork.candidates(for: dial.host)) }
+            self.autoConnectTailnet()
+        }
         embeddedNetwork.onRevoke = { [weak self] in self?.revokeTailnet() }
         discovery.self_ = { [unowned self] in (self.store.deviceId, self.store.deviceName) }
         discovery.known = { [unowned self] in self.store.hosts().map { $0.address } }
@@ -133,6 +155,11 @@ final class Core: ObservableObject, LinkEvents {
         if started { return }
         started = true
         _ = Files.receivedDir // Files › On My iPad › TwinDesk › Received, there from the start
+        pathMonitor.pathUpdateHandler = { [weak self] _ in
+            guard let self, self.waitingForTailnet != nil else { return }
+            self.autoConnectTailnet()
+        }
+        pathMonitor.start(queue: .main)
         discovery.start()
         remote.watchControllers()
         ble.start()
@@ -187,18 +214,31 @@ final class Core: ObservableObject, LinkEvents {
 
     // One session at a time: a phone's (Peer) ends when this one is welcomed (linkWelcome), and
     // nothing brings a computer back by itself while a phone holds it (resume, invites, the cable).
-    func connect(_ h: Computer) {
+    func connect(_ h: Computer, automatic: Bool = false, inviteOnly: Bool = false) {
         routeRevision += 1
         if let paired = link.pairedNetemHost(h) {
             resumeUntil = .distantPast
             return link.connect(paired)
         }
         if usb.computerId == h.id { return connectWired(h, user: true) } // on the cable to it: through the cable
+        let deadline = automatic ? resumeUntil : .distantPast
         resumeUntil = .distantPast
         var h = h
         // Linked over Bluetooth and not on this network (or no network at all: discovery keeps what it
         // saw a while after Wi-Fi goes off): the session through it.
         if ble.has(h.id), discovery.get(h.id) == nil || Discovery.interfaces().isEmpty { return connectBle(h) }
+        // An invite is for its own transport. Only Connect and a selected session's
+        // foreground return may bypass a beacon left over from the previous Wi-Fi.
+        if !inviteOnly, h.os == "mac", cellularOnly {
+            if !embeddedNetwork.candidates(for: h).isEmpty {
+                return connectTailnet(h, automatic: automatic, deadline: deadline)
+            }
+            if automatic, inFront, store.lastHostId == h.id, store.flag("autoConnect", true),
+               embeddedNetwork.state == .starting || embeddedNetwork.state == .running {
+                waitingForTailnet = (h, deadline == .distantPast ? Date().addingTimeInterval(Proto.phoneGrace) : deadline)
+                return
+            }
+        }
         if let f = discovery.get(h.id) {
             guard let fresh = store.updateHostAddress(h, f.address, f.port) else { return }
             h = fresh
@@ -207,7 +247,7 @@ final class Core: ObservableObject, LinkEvents {
         // and the cable isn't in: 127.0.0.1 would only reach our own cable listener, a TLS error each
         // time. It waits for its Bluetooth link instead (linking connects it: bleLinked).
         else if h.address == "127.0.0.1" || h.address.isEmpty {
-            if h.tailnetNode != nil { return connectTailnet(h) }
+            if h.tailnetNode != nil { return connectTailnet(h, automatic: automatic) }
             NSLog("TwinDesk: %@ not on this network or the cable: waiting for Bluetooth", h.name)
             ble.start()
             return
@@ -216,10 +256,15 @@ final class Core: ObservableObject, LinkEvents {
         link.connect(h)
     }
 
-    func connectTailnet(_ h: Computer, automatic: Bool = false) {
+    func connectTailnet(_ h: Computer, automatic: Bool = false, deadline: Date = .distantPast) {
+        if automatic {
+            guard inFront, link.state == "idle", link.pair == nil, !peer.connected,
+                  store.flag("autoConnect", true), store.lastHostId == h.id,
+                  prefersTailnet(h.id) || cellularOnly else { return }
+        }
+        let nodes = embeddedNetwork.candidates(for: h)
         guard NetemRoute.configured?.peer != h.id, let saved = store.host(h.id),
-              saved.fp == h.fp, saved.token == h.token, let node = saved.tailnetNode,
-              embeddedNetwork.isOnline(node) else {
+              saved.sameMacPair(h), !nodes.isEmpty else {
             message = tr("The paired Mac is unavailable over Tailscale.")
             return
         }
@@ -227,7 +272,15 @@ final class Core: ObservableObject, LinkEvents {
         resumeUntil = .distantPast
         resumeHost = nil
         resumeLater = nil
-        link.connectTailnet(saved, automatic: automatic)
+        // Like Android, try at most four same-owner Macs per action. Rotate
+        // larger sets on later attempts, never by name or by a LAN beacon.
+        let offset = (candidateOffset[h.id] ?? 0) % nodes.count
+        let batch = (0..<min(4, nodes.count)).map { nodes[(offset + $0) % nodes.count] }
+        candidateOffset[h.id] = (offset + batch.count) % nodes.count
+        let until = deadline == .distantPast ? Date().addingTimeInterval(Proto.phoneGrace) : deadline
+        let dial = TailnetDial(saved, nodes: batch, automatic: automatic, until: until)
+        tailnetDial = dial
+        link.connectTailnet(dial)
     }
 
     private func prefersTailnet(_ id: String) -> Bool {
@@ -235,6 +288,11 @@ final class Core: ObservableObject, LinkEvents {
     }
 
     private func autoConnectTailnet() {
+        if let pending = waitingForTailnet, Date() < pending.until, cellularOnly,
+           usb.computerId != pending.host.id, !ble.has(pending.host.id),
+           !embeddedNetwork.candidates(for: pending.host).isEmpty {
+            return connectTailnet(pending.host, automatic: true, deadline: pending.until)
+        }
         guard inFront, link.state == "idle", link.pair == nil, !peer.connected,
               store.flag("autoConnect", true), let id = store.lastHostId, prefersTailnet(id),
               let h = store.host(id), let node = h.tailnetNode, embeddedNetwork.isOnline(node) else { return }
@@ -242,6 +300,11 @@ final class Core: ObservableObject, LinkEvents {
     }
 
     private func revokeTailnet() {
+        if waitingForTailnet != nil || tailnetDial != nil {
+            resumeHost = nil
+            resumeLater = nil
+            resumeUntil = .distantPast
+        }
         routeRevision += 1
         if store.flag("lastHostTailnet", false) { store.lastHostId = nil }
         link.stopTailnet()
@@ -301,7 +364,7 @@ final class Core: ObservableObject, LinkEvents {
         guard let h = store.host(id), link.pair == nil, !peer.connected,
               ReverseBle.accept(selected: store.lastHostId, invited: id, linkState: link.state, linkHost: link.host?.id),
               !prefersTailnet(id) else { return }
-        connect(h)
+        connect(h, inviteOnly: true)
     }
 
     // Off the screen, iOS's own way (General › Background › Off screen: Bluetooth, the default): the
@@ -535,6 +598,7 @@ final class Core: ObservableObject, LinkEvents {
         routeRevision += 1
         if resumeHost?.id == id { resumeHost = nil }
         if resumeLater?.id == id { resumeLater = nil }
+        candidateOffset[id] = nil
         taskAlerts.forget(id)
         link.forget(id)
     }
@@ -553,7 +617,7 @@ final class Core: ObservableObject, LinkEvents {
         if let h = store.host(f.id) {
             if link.host?.id == h.id && (link.state == "connected" || link.state == "connecting") { return }
             if peer.connected || link.viaTailnet || prefersTailnet(h.id) { return }
-            if let fresh = store.updateHostAddress(h, f.address, f.port) { connect(fresh) }
+            if let fresh = store.updateHostAddress(h, f.address, f.port) { connect(fresh, inviteOnly: true) }
             return
         }
         if link.pair != nil { return }
@@ -571,6 +635,7 @@ final class Core: ObservableObject, LinkEvents {
         DispatchQueue.main.async {
             guard session != nil, self.link.sessionID == session else { return }
             self.resumeUntil = .distantPast
+            self.waitingForTailnet = nil
             self.invite = nil
             if self.peer.connected { NSLog("TwinDesk: ending the phone session for %@", host.name); self.peer.disconnect() }
             for f in self.features { f.onWelcome(host, m) }
@@ -644,6 +709,7 @@ final class Core: ObservableObject, LinkEvents {
         }
         let until = resumeUntil
         reconnect(h, preferBluetooth: true)
+        guard resumeHost != nil else { return }
         resumeUntil = until
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.resume() }
     }
@@ -654,18 +720,21 @@ final class Core: ObservableObject, LinkEvents {
             if let saved = link.pairedNetemHost(h) { connect(saved) }
             return
         }
+        guard let fresh = store.host(h.id), fresh.os == h.os, fresh.fp == h.fp,
+              fresh.token == h.token, fresh.tailnetNode == h.tailnetNode else { return }
         if prefersTailnet(h.id) { autoConnectTailnet(); return }
-        if usb.computerId == h.id, let fresh = store.host(h.id) { connectWired(fresh) }
+        if usb.computerId == h.id { connectWired(fresh) }
         // Dropped and linked over Bluetooth: back through it at once (offBle moves it onto the network
         // again as soon as discovery sees the computer there).
-        else if preferBluetooth && ble.has(h.id) { connectBle(store.host(h.id) ?? h) }
-        else { connect(store.host(h.id) ?? h) }
+        else if preferBluetooth && ble.has(h.id) { connectBle(fresh) }
+        else { connect(fresh, automatic: true) }
     }
 
     private func retryLater(_ h: Computer) {
         if held { resumeLater = h; return }
-        guard link.state == "idle", link.pair == nil, !peer.connected, store.lastHostId == h.id, !prefersTailnet(h.id), let fresh = store.host(h.id) else { return }
-        if discovery.get(h.id) != nil || Discovery.interfaces().isEmpty == false { connect(fresh) }
+        guard link.state == "idle", link.pair == nil, !peer.connected, store.lastHostId == h.id, !prefersTailnet(h.id), store.host(h.id) != nil else { return }
+        // This is a background LAN retry after the foreground grace has expired.
+        if !cellularOnly, discovery.get(h.id) != nil || Discovery.interfaces().isEmpty == false { reconnect(h) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { self.retryLater(h) }
     }
 }

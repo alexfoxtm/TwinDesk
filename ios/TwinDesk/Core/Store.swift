@@ -18,6 +18,11 @@ struct Computer: Codable, Identifiable, Equatable {
     let token: String
     var lastSeen: Double
     var tailnetNode: String? = nil
+
+    func sameMacPair(_ other: Computer) -> Bool {
+        os == "mac" && other.os == os && !id.isEmpty && id == other.id && !fp.isEmpty && fp == other.fp &&
+            !token.isEmpty && token == other.token && tailnetNode == other.tailnetNode
+    }
 }
 
 final class Store {
@@ -88,17 +93,20 @@ final class Store {
         return (try? JSONDecoder().decode([Computer].self, from: data)) ?? []
     }
 
-    private func writeHosts(_ list: [Computer], _ account: String = "hosts") {
-        guard let data = try? JSONEncoder().encode(list) else { return }
+    @discardableResult
+    private func writeHosts(_ list: [Computer], _ account: String = "hosts") -> Bool {
+        guard let data = try? JSONEncoder().encode(list) else { return false }
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account]
         // After first unlock: the app reconnects in the background while the phone is locked.
         let attrs: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        if SecItemUpdate(q as CFDictionary, attrs as CFDictionary) == errSecItemNotFound {
+        let result = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
+        if result == errSecItemNotFound {
             var add = q
             for (k, v) in attrs { add[k] = v }
-            SecItemAdd(add as CFDictionary, nil)
+            return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
         }
+        return result == errSecSuccess
     }
 
     func host(_ id: String, _ list: String = "hosts") -> Computer? { hosts(list).first { $0.id == id } }
@@ -131,20 +139,17 @@ final class Store {
         return hosts[index]
     }
 
-    // An embedded rejection revokes only this exact transport binding, not the LAN pairing.
-    func clearTailnetBinding(_ expected: Computer, _ list: String = "hosts") {
+    // Only a pinned, welcomed session may learn a node. Keep the latest LAN
+    // endpoint and never recreate a forgotten pair or replace a different node.
+    func welcomeTailnet(_ host: Computer, node: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        var saved = readHosts(list)
-        guard let node = expected.tailnetNode, let index = saved.firstIndex(where: {
-            $0.id == expected.id && $0.fp == expected.fp && $0.token == expected.token && $0.tailnetNode == node
-        }) else { return }
-        saved[index].tailnetNode = nil
-        writeHosts(saved, list)
-        // A failed embedded return doesn't automatically reconnect over LAN.
-        if list == "hosts", lastHostId == expected.id, flag("lastHostTailnet", false) {
-            lastHostId = nil
-            setFlag("lastHostTailnet", false)
-        }
+        var saved = readHosts("hosts")
+        guard host.tailnetNode == nil || host.tailnetNode == node,
+              let index = saved.firstIndex(where: { $0.sameMacPair(host) }) else { return false }
+        saved[index].tailnetNode = node
+        saved[index].name = host.name
+        saved[index].lastSeen = host.lastSeen
+        return writeHosts(saved)
     }
 
     func forgetHost(_ id: String, _ list: String = "hosts") {

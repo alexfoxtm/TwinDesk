@@ -106,9 +106,10 @@ UI.qrPairCard = () => {
       networkState = s.embeddedTailnet;
       paintNetwork();
       row.hidden = connected;
-      if (remoteRow && connected) remoteRow.hidden = true;
       card.hidden = connected && !networkState?.available;
-      if (connected) route = '';
+      // A connected phone can still need its Tailscale binding. Keep its
+      // separate code visible until a QR request starts or the listener stops.
+      if ((connected && route === 'lan') || (route === 'embedded-tailnet' && s.pairing?.qr)) route = '';
       if (was !== route) void refresh();
     },
   };

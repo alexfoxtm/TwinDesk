@@ -23,7 +23,14 @@ class EmbeddedTailnet {
     this.dir = path.join(dir, 'twindesk-embedded-network');
     this.identity = identity;
     this.openLogin = openLogin;
-    this.onChange = onChange;
+    this.onChange = () => {
+      const state = ['stopped', 'starting', 'needsLogin', 'needsApproval', 'running', 'error'].includes(this.state)
+        ? this.state : 'unknown';
+      const line = `[network] state=${state} serveReady=${!!this.generation}`;
+      if (line !== this.lastServiceLine) console.log(line);
+      this.lastServiceLine = line;
+      onChange();
+    };
     this.remember = remember;
     this.enabled = enabled === true;
     this.available = fs.existsSync(helperPath);
@@ -34,7 +41,15 @@ class EmbeddedTailnet {
     this.sockets = new Map();
     this.proofs = new Map();
     this.media = new EmbeddedMedia(server);
-    server.on('client', (ctx) => { void this.media.start(ctx); });
+    // Direct and Mesh emit client after authentication. Only the server's ingress
+    // witness identifies embedded sessions, never a loopback address or a hello field.
+    server.on('client', (ctx) => {
+      if (ctx.authed && P.isPhoneOs(ctx.os)) {
+        const route = ctx.embeddedPeer ? 'embedded-tailnet' : ctx.transport === 'ble' ? 'ble' : 'ip';
+        console.log(`[network] phone=${ctx.os} route=${route}`);
+      }
+      void this.media.start(ctx);
+    });
     server.on('closed', (ctx) => this.media.close(ctx));
     server.on('message', (msg, ctx, ws) => {
       if (msg.t === P.T.ADB_STATE) this.media.adbState(ctx, ws, msg);

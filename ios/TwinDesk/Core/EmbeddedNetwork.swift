@@ -65,6 +65,15 @@ final class EmbeddedNetwork: ObservableObject {
         state == .running && selfID != nil && peers.contains { $0.id == node && $0.online }
     }
 
+    // The engine returns only same-owner Mac candidates. Until TLS verifies the
+    // saved pin, an online candidate says nothing about which Mac it is.
+    func candidates(for host: Computer) -> [String] {
+        guard host.os == "mac", !host.token.isEmpty, !host.fp.isEmpty, state == .running,
+              let selfID, !selfID.isEmpty else { return [] }
+        if let node = host.tailnetNode { return isOnline(node) ? [node] : [] }
+        return Set(peers.filter { $0.online && !$0.id.isEmpty && $0.id != selfID }.map(\.id)).sorted()
+    }
+
     func restore() {
         if store.flag("embeddedNetwork.logoutPending", false) { stop(signOut: true) }
         else if store.flag("embeddedNetwork.enabled", false) { start(interactive: false) }

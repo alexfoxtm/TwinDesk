@@ -6,7 +6,11 @@ Sign in to the same Tailscale account in each TwinDesk installation. The Mac's e
 
 Commands are `./build.sh mac arm64 <output>` (or `x64`), `./build.sh ios`, and `./build.sh android <output>`. Use Go from go.mod, Xcode for Apple builds, and the pinned NDK for Android.
 
-The embedded path carries TwinDesk's authenticated WebSocket. Already-paired Android phones can connect to the exact paired Mac using their saved credentials. An explicit pairing QR is available for a new pairing or to repair a stale binding.
+An Android phone, iPhone or iPad paired on the LAN can use that pairing over the embedded network. Sign in on both devices. With cellular data and no local Wi-Fi or Ethernet path, ordinary Connect can use Tailscale even when the last LAN address or beacon is still cached. A foreground iOS return can do the same after an accidental drop if Auto-connect is on and the same Mac is still selected. Stop or Sign out cancels an outstanding embedded attempt.
+
+The iOS Tailscale card lists saved Macs. A Mac without a saved node can be checked when the engine sees same-account candidates. Connect tries up to four per action, rotating larger lists. Only a matching TLS certificate allows the saved token to be sent. A matching Mac ID in the authenticated welcome is required before saving the node. A known node limits the dial to that node. Use **Pair over Tailscale** on the Mac for a new pairing or explicit repair. The QR remains available while the listener is ready, even when a phone is connected. Direct mode still enforces its single-session rules.
+
+On the Mac, local `[network]` lines report service state and `serveReady` on transitions. An authenticated phone connection reports just its OS and transport. Only witnessed ingress reports `embedded-tailnet`. The `ip` category also includes local TCP bridges.
 
 After returning to Wi-Fi, Android verifies the paired Mac's certificate over its local network before switching back to the normal connection. TwinDesk Network stays signed in for the next fallback. A manual TwinDesk Network connection on the same Wi-Fi stays on that route until the network changes.
 

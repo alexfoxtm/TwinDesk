@@ -115,6 +115,27 @@ for (const mode of ['direct', 'mesh']) {
   assert.strictEqual(embedded.fxWanted, false, 'the verified WSS tunnel does not advertise a second TCP path');
   assert.strictEqual(embedded.ilWanted, null, 'the tunnel does not advertise a direct UDP lane');
 
+  const iosToken = P.randomHex(32);
+  const oldToken = P.randomHex(32);
+  const ios = { id: 'lan-ios', name: 'Tablet', os: P.OS.IOS, tokenHash: P.sha256Hex(iosToken),
+    oldHashes: [P.sha256Hex(oldToken)] };
+  pairing.paired.push(ios);
+  const iosHello = { ...hello, id: ios.id, os: ios.os, token: iosToken };
+  const ingress = { ...ctx, embeddedPeer: 'witnessed-ios' };
+  assert.throws(() => pairing._onMessage({ ...ingress }, { ...iosHello, token: oldToken }), /Not paired/);
+  assert.throws(() => pairing._onMessage({ ...ingress }, { ...iosHello, os: P.OS.ANDROID }), /Not paired/);
+  pairing._onMessage({ ...ctx }, { ...iosHello, embeddedPeer: 'claimed-by-phone' });
+  assert.equal(ios.tailNode, undefined, 'a LAN hello cannot supply an ingress witness');
+  const authenticate = server.authenticate;
+  server.authenticate = () => {};
+  pairing._onMessage({ ...ingress }, iosHello);
+  assert.equal(ios.tailNode, undefined, 'an uncommitted session cannot bind');
+  server.authenticate = authenticate;
+  pairing._onMessage({ ...ingress }, iosHello);
+  assert.equal(ios.tailNode, ingress.embeddedPeer, mode);
+  assert.throws(() => pairing._onMessage({ ...ctx, embeddedPeer: 'changed' }, iosHello), /Not paired/);
+  assert.equal(ios.tailNode, ingress.embeddedPeer);
+
   const lanToken = P.randomHex(32);
   const lanPair = { id: 'lan-phone', name: 'LAN Phone', os: P.OS.ANDROID, tokenHash: P.sha256Hex(lanToken) };
   pairing.paired.push(lanPair);

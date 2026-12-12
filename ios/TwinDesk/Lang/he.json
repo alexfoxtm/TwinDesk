@@ -688,6 +688,8 @@
   "Saves files copied on the computer (⌃⌥C) to Files › TwinDesk": "שומר קבצים שהועתקו במחשב (⌃⌥C) בתיקייה קבצים › TwinDesk",
   "Saving to Files › TwinDesk.": "שומר בתיקייה קבצים › TwinDesk.",
   "Scan document": "סרוק מסמך",
+  "Connect to verify this paired Mac over Tailscale.": "התחבר כדי לאמת את ה-Mac המקושר דרך Tailscale.",
+  "For a new pairing or repair, scan the Pair over Tailscale QR code on the Mac.": "לקישור חדש או לתיקון הקישור, סרוק את קוד ה-QR של ״Pair over Tailscale״ ב-Mac.",
   "Scan the Tailscale pairing QR code from Connection on the Mac.": "סרוק את קוד ה-QR לקישור דרך Tailscale ממסך ״חיבור״ ב-Mac.",
   "Scan the computer’s QR code": "סרוק את קוד ה-QR של המחשב",
   "Screen": "מסך",

@@ -645,6 +645,8 @@
   "Saved sets": "Conjuntos guardados",
   "Saves files copied on the computer (⌃⌥C) to Files › TwinDesk": "Guarda los archivos copiados en el equipo (⌃⌥C) en Archivos › TwinDesk",
   "Saving to Files › TwinDesk.": "Guardando en Archivos › TwinDesk.",
+  "Connect to verify this paired Mac over Tailscale.": "Conéctate para verificar este Mac vinculado a través de Tailscale.",
+  "For a new pairing or repair, scan the Pair over Tailscale QR code on the Mac.": "Para vincular por primera vez o reparar el vínculo, escanea el código QR «Pair over Tailscale» en el Mac.",
   "Scan the Tailscale pairing QR code from Connection on the Mac.": "Escanea el código QR de vinculación por Tailscale que aparece en Conexión en el Mac.",
   "Scan the computer’s QR code": "Escanea el código QR del equipo",
   "Screen": "Pantalla",

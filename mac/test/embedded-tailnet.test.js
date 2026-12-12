@@ -253,3 +253,36 @@ test('embedded control and TURN require a current engine witness and TURN follow
   await closing;
   assert.equal(server.current.embeddedIce, null);
 });
+
+test('support lines distinguish serving from signed in and report only authenticated phone routes', async (t) => {
+  const server = new EventEmitter();
+  const lines = [];
+  t.mock.method(console, 'log', (...args) => lines.push(args.join(' ')));
+  const host = new EmbeddedTailnet({ server, dir: '.', onChange() {} });
+  t.after(() => host.close());
+  let status = { ok: true, state: 'running' };
+  host._request = async () => status;
+  host._serve = async () => {
+    host.generation = 'private-generation';
+    host.backend = { close() {} };
+    return true;
+  };
+  await host._refresh(0);
+  status.selfID = 'private-node';
+  await host._refresh(0);
+  await host._refresh(0);
+  const phone = { os: 'ios', name: 'private-name', deviceId: 'private-id', embeddedPeer: 'private-peer' };
+  server.emit('client', phone);
+  server.emit('client', { ...phone, authed: true });
+  server.emit('client', { ...phone, authed: true, os: 'android', embeddedPeer: null, transport: 'embedded-tailnet' });
+  server.emit('client', { ...phone, authed: true, os: 'private-value' });
+  status = { ok: true, state: 'private-state' };
+  await host._refresh(0);
+  assert.deepEqual(lines, [
+    '[network] state=running serveReady=false',
+    '[network] state=running serveReady=true',
+    '[network] phone=ios route=embedded-tailnet',
+    '[network] phone=android route=ip',
+    '[network] state=unknown serveReady=false',
+  ]);
+});

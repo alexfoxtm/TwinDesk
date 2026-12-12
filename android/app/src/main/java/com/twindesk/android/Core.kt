@@ -556,17 +556,38 @@ class Core private constructor(val ctx: Context) : Link.Events {
 
     fun hosts(): List<Host> = store.hosts()
 
+    // A cellular default route also matches stale LAN addresses. Keep local-only Wi-Fi
+    // and Ethernet (including networks without Internet) ahead of the embedded route.
+    @Suppress("DEPRECATION")
+    private fun cellularOnly(): Boolean = runCatching {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false
+        val active = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        active.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+            cm.allNetworks.none { network ->
+                val caps = cm.getNetworkCapabilities(network) ?: return@none false
+                (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) &&
+                    cm.getLinkProperties(network)?.linkAddresses?.isNotEmpty() == true
+            }
+    }.getOrDefault(false)
+
     // The UI's Connect prefers nearby routes. The Network card can switch this exact Mac.
     @Synchronized fun connect(h: Host) {
         if (cableOnly) return
         if (link.connected && link.host?.id == h.id && link.host?.fp == h.fp) return
         if (h.os == "mac") {
-            val saved = store.hosts().firstOrNull { it.id == h.id && it.fp == h.fp && it.token == h.token } ?: return
+            val saved = store.hosts().firstOrNull { it.sameEmbeddedPair(h) } ?: return
             // Keep the ordinary Connect action for an available legacy route; the Network card
             // always offers its own route for the selected Mac.
             val legacy = saved.relay != null ||
-                (tailscale && Tailnet.address(saved)?.let { it != saved.address } == true && Tailnet.onIt())
-            if (saved.address.isBlank() && !legacy && !isNear(saved.id) && connectEmbedded(saved)) return
+                ((Tailnet.isTailnet(saved.address) || tailscale && Tailnet.address(saved) != null) && Tailnet.onIt())
+            if (!legacy) {
+                val noAddress = saved.address.isBlank() && !isNear(saved.id)
+                // A cached beacon can outlive Wi-Fi. The embedded dial still verifies this saved pair.
+                val away = cellularOnly() &&
+                    !(bleOn && (ble.get(saved.id) != null || serve.get(saved.id) != null))
+                if ((noAddress || away) && connectEmbedded(saved)) return
+            }
         }
         stopReturn()
         connect(h, false)
