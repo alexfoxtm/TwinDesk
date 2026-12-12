@@ -17,6 +17,36 @@
   const here = mac ? tr('this Mac') : linux ? tr('this computer') : tr('this PC');
   const isPhone = (s) => !!(s && s.phone && s.phone.connected);
 
+  // A phone's profile catalog (Mac Direct, docs/profile-windows.md): labelled work and cloned
+  // profiles beside the personal apps. Only the Android device this asset set was listed for may
+  // show it, and only a settled read: while an inventory refresh is pending or failed the previous
+  // catalog is stale and hidden. A missing or malformed catalog means personal apps only; nothing
+  // here guesses a profile, a package or a user.
+  const PROFILE_KINDS = { managed: true, clone: true };
+  const PROFILE_STATES = { ready: true, paused: true, locked: true };
+  const profileCatalog = (assets, deviceId) => {
+    if (!assets || !deviceId) return null;
+    const listed = Object.prototype.hasOwnProperty.call(assets, 'appsDeviceId') ? assets.appsDeviceId : assets.deviceId;
+    if (listed !== deviceId) return null;
+    const catalog = assets.profileCatalog;
+    if (!catalog || typeof catalog !== 'object' || !Array.isArray(catalog.groups)) return null;
+    const snapshot = catalog.snapshot;
+    if (!((typeof snapshot === 'string' && snapshot) || (typeof snapshot === 'number' && Number.isFinite(snapshot)))) return null;
+    const groups = [];
+    for (const group of catalog.groups) {
+      if (!group || typeof group !== 'object' || !PROFILE_KINDS[group.kind] || !PROFILE_STATES[group.state]) continue;
+      const apps = [];
+      if (group.state === 'ready' && Array.isArray(group.apps)) {
+        for (const app of group.apps) {
+          if (!app || typeof app.name !== 'string' || !app.name || typeof app.handle !== 'string' || !app.handle) continue;
+          apps.push({ name: app.name, handle: app.handle });
+        }
+      }
+      groups.push({ kind: group.kind, state: group.state, apps });
+    }
+    return groups.length ? { snapshot, groups } : null;
+  };
+
   // Wireless debugging isn't ready: one line, with the way to Connection. used(s): it's needed here.
   const needAdb = (hint, used = () => true) => {
     const row = UI.row(tr('Wireless debugging isn’t set up'), hint, [UI.button(tr('Set Up'), () => UI.go('connection'), 'small primary')]);
@@ -198,10 +228,18 @@
         adb.update(s);
         const ph = s.phone || {};
         const ready = (ph.bridge || {}).state === 'ready';
+        const deviceId = ph.connected?.id;
         const apps = (UI.phoneAssets && UI.phoneAssets.apps) || [];
         const term = search.value.trim().toLowerCase();
         const shown = term ? apps.filter((a) => a.name.toLowerCase().includes(term)) : apps;
-        count.textContent = apps.length ? tr(term ? '{shown} of {total}' : '{total} apps', { shown: shown.length, total: apps.length }) : '';
+        const load = UI.phoneAssetsLoad;
+        const profiles = deviceId && ph.connected?.os === 'android' && (!load || load.status === 'ready')
+          ? profileCatalog(UI.phoneAssets, deviceId) : null;
+        const matches = (name) => !term || name.toLowerCase().includes(term);
+        const profileTotal = profiles ? profiles.groups.reduce((n, g) => n + g.apps.length, 0) : 0;
+        const profileShown = profiles ? profiles.groups.reduce((n, g) => n + (g.state === 'ready' ? g.apps.filter((a) => matches(a.name)).length : 0), 0) : 0;
+        const total = apps.length + profileTotal;
+        count.textContent = total ? tr(term ? '{shown} of {total}' : '{total} apps', { shown: shown.length + profileShown, total }) : '';
         const inst = (ph.bridge || {}).appInstall;
         const busy = !!(inst && inst.state === 'installing');
         if (installBtn) {
@@ -210,11 +248,39 @@
           installBtn.textContent = busy ? (inst.total > 1 ? tr('Installing {done} of {total}…', { done: inst.done + 1, total: inst.total }) : tr('Installing…')) : tr('+ Install Apps');
         }
         notice.update(ph, apps, ready);
-        const deviceId = ph.connected?.id;
-        const k = JSON.stringify([deviceId, term, ph.assets, ready]);
+        const k = JSON.stringify([deviceId, term, ph.assets, ready, profiles]);
         if (k === key && renderedApps === UI.phoneAssets?.apps) return;
         key = k;
         renderedApps = UI.phoneAssets?.apps;
+        // Profiles are separate labelled groups after the personal grid: each has its own cap, so a
+        // long personal list never starves them, and two profiles of one kind are numbered.
+        const kindCount = {};
+        if (profiles) for (const g of profiles.groups) kindCount[g.kind] = (kindCount[g.kind] || 0) + 1;
+        const kindIndex = {};
+        const profileGroups = [];
+        if (profiles) for (const g of profiles.groups) {
+          kindIndex[g.kind] = (kindIndex[g.kind] || 0) + 1;
+          const label = kindCount[g.kind] > 1
+            ? tr(g.kind === 'managed' ? 'Work profile {count}' : 'Cloned app {count}', { count: kindIndex[g.kind] })
+            : tr(g.kind === 'managed' ? 'Work profile' : 'Cloned app');
+          const hint = g.state === 'paused' ? tr('Work apps are paused on the phone.')
+            : g.state === 'locked' ? tr('Unlock this profile on the phone to see its apps.') : '';
+          const list = g.state === 'ready' ? (term ? g.apps.filter((a) => matches(a.name)) : g.apps).slice(0, 400) : [];
+          if (g.state === 'ready' && term && !list.length) continue;
+          profileGroups.push(el('section', { class: `profile-group ${g.kind} ${g.state}`, attrs: { 'aria-label': label } }, [
+            el('div', { class: 'profile-group-head' }, [
+              el('span', { class: 'profile-group-name', attrs: { role: 'heading', 'aria-level': '3' }, text: label }),
+              hint ? el('span', { class: 'hint', text: hint }) : null,
+            ]),
+            ...list.map((a) => {
+              const openLabel = tr('Open {app} in {profile}', { app: a.name, profile: label });
+              const b = el('button', { class: 'app-tile', attrs: { 'data-literal': '', 'aria-label': openLabel }, title: openLabel, disabled: !ready }, [UI.appIcon(), el('span', { text: a.name })]);
+              b.onclick = () => api.phoneOpenApp({ profile: a.handle, profileSnapshot: profiles.snapshot });
+              if (api.phoneAppMenu) b.oncontextmenu = (e) => { e.preventDefault(); api.phoneAppMenu({ profile: a.handle, profileSnapshot: profiles.snapshot }); };
+              return b;
+            }),
+          ]));
+        }
         grid.replaceChildren(...shown.slice(0, 400).map((a) => {
           const b = el('button', { class: 'app-tile', attrs: { 'data-literal': '' }, title: tr(mac ? 'Open {app} · Right-click to add it to the Dock' : menuWord ? 'Open {app} · Right-click to pin it to Start' : 'Open {app}', { app: a.name }), disabled: !ready }, [UI.appIcon(a.icon), el('span', { text: a.name })]);
           b.onclick = () => api.phoneOpenApp({ id: a.id, name: a.name });
@@ -227,7 +293,7 @@
             title: label, attrs: { 'aria-label': label, 'data-literal': '' } });
           info.onclick = () => api.phoneAppInfo({ deviceId, package: a.id });
           return el('div', { class: 'phone-app-entry' }, [b, info]);
-        }));
+        }), ...profileGroups);
       }
       return render;
     },
