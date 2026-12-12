@@ -31,11 +31,25 @@ struct PhotoSaveAsTest {
         }
 
         // What the phone does with it, on the route it came on.
-        check(PhotoSaveAs.plan(id: "i123", batch: batch, routeCurrent: true, photo: true) == .send(good), "send on a live route")
-        check(PhotoSaveAs.plan(id: "i123", batch: batch, routeCurrent: false, photo: true) == .ignore, "a stale route is ignored")
-        check(PhotoSaveAs.plan(id: "i123", batch: batch, routeCurrent: true, photo: false) == .fail(batch), "an unreadable photo answers")
-        check(PhotoSaveAs.plan(id: "v123", batch: batch, routeCurrent: true, photo: true) == .ignore, "a video is no Save As")
-        check(PhotoSaveAs.plan(id: "i123", batch: "nope", routeCurrent: true, photo: true) == .ignore, "a malformed batch is ignored")
+        check(PhotoSaveAs.plan(id: "i123", batch: batch, routeCurrent: true, photo: true, listed: true) == .send(good), "send on a live route")
+        check(PhotoSaveAs.plan(id: "i123", batch: batch, routeCurrent: false, photo: true, listed: true) == .ignore, "a stale route is ignored")
+        check(PhotoSaveAs.plan(id: "i123", batch: batch, routeCurrent: true, photo: false, listed: true) == .fail(batch), "an unreadable photo answers")
+        check(PhotoSaveAs.plan(id: "i123", batch: batch, routeCurrent: true, photo: true, listed: false) == .fail(batch), "an id this route did not list answers no")
+        check(PhotoSaveAs.plan(id: "i123", batch: batch, routeCurrent: true, photo: false, listed: false) == .fail(batch), "neither listed nor visible answers no")
+        check(PhotoSaveAs.plan(id: "v123", batch: batch, routeCurrent: true, photo: true, listed: true) == .ignore, "a video is no Save As")
+        check(PhotoSaveAs.plan(id: "i123", batch: "nope", routeCurrent: true, photo: true, listed: true) == .ignore, "a malformed batch is ignored")
+
+        // The Photos grant: valid until switched off, and a later switch-on is a new grant.
+        let grant = PhotoSaveAs.Grant()
+        let first = grant.token()
+        check(first.valid, "a fresh grant is live")
+        let same = grant.token()
+        check(same.valid, "a second token of the same grant is live")
+        grant.invalidate()
+        check(!first.valid && !same.valid, "switching Photos off ends both")
+        let later = grant.token()
+        check(later.valid, "switching back on is a new grant")
+        check(!first.valid, "the old grant never comes back")
 
         let answer = PhotoSaveAs.failed(batch)
         check(answer["batch"] as? String == batch, "the answer names the batch")

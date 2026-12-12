@@ -39,13 +39,13 @@ const end = { t: T.FILE_END, id: 'file', sha256: crypto.createHash('sha256').upd
 const chunk = { t: T.FILE_CHUNK, id: 'file', seq: 0, data: bytes.toString('base64') };
 const socket = () => ({ readyState: 1, id: crypto.randomUUID() });
 
-function setup(t, mesh, transport = 'ip') {
+function setup(t, mesh, transport = 'ip', phoneOS = OS.ANDROID) {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'td-photo-save-as-'));
   t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
   const sent = [];
   const policies = [];
   const routes = new Map();
-  const ctx = { authed: true, deviceId: 'phone', name: 'Phone', os: OS.ANDROID, transport, ws: socket(), alt: socket() };
+  const ctx = { authed: true, deviceId: 'phone', name: 'Phone', os: phoneOS, transport, ws: socket(), alt: socket() };
   const host = Object.assign(new EventEmitter(), {
     clients: new Map(),
     https: new EventEmitter(),
@@ -150,6 +150,25 @@ test('Save As publishes only the verified single photo on its direct or selected
     assert.deepEqual(fs.readdirSync(s.dir), ['picked.jpg']);
     assert(sent.some((m) => m.t === T.FILES_DONE && m.batch === request.batch && m.ok));
     assert.equal(s.settings.files.folder, s.dir);
+  }
+});
+
+test('an iPhone peer publishes Save As to the chosen destination in direct and mesh modes', async (t) => {
+  for (const mesh of [false, true]) {
+    const s = setup(t, mesh, 'ip', OS.IOS);
+    s.enable();
+    assert.ok(s.phone.view.photoSaveKey, 'an iPhone with Photos on and saveAs gets a Save As key');
+    assert.equal(s.phone.state.media.trash, false, 'iOS never exposes Trash');
+    electron.dialog.showSaveDialog = () => ({ filePath: s.target });
+    assert.equal(await s.click(), true);
+    const [request] = s.requests();
+    assert.equal(request.id, 'i123');
+    s.offer(request.batch);
+    s.receive(chunk);
+    s.receive(end);
+    await s.flush();
+    assert.deepEqual(fs.readFileSync(s.target), bytes);
+    assert(s.sent.some((m) => m.t === T.FILES_DONE && m.batch === request.batch && m.ok));
   }
 });
 
