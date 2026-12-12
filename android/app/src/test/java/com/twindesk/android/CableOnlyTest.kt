@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Looper
 import okhttp3.OkHttpClient
 import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -219,18 +220,52 @@ class CableOnlyTest {
         val link = core.link
         val (exec, tasks) = queueExec()
         val original = swapExec(link, exec)
-        val host = Host("mac-lan", "Lan Mac", "mac", "192.0.2.10", 47800, "pin", "token", 0)
+        // Keep TLS pending on the saved endpoint. Neither USB nor BLE supplies a port.
+        val lan = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val host = Host("mac-lan", "Lan Mac", "mac", "127.0.0.1", lan.localPort, "pin", "token", 0)
         try {
             assertFalse(core.store.flag(Core.CABLE_ONLY, false))
             core.store.putHost(host)
-            link.connect(host)
+            val saved = core.store.hosts().single()
+            assertEquals(host, saved)
+            link.connect(saved)
             drain(tasks)
             assertEquals("connecting", link.state)
             assertFalse(link.wired)
-            assertEquals("192.0.2.10" to 47800, link.endpoint())
+            assertFalse(link.ble)
+            assertFalse(link.embedded)
+            assertEquals(host, link.host)
+            assertEquals("127.0.0.1" to lan.localPort, link.endpoint())
             assertFalse(core.cableOnly)
         } finally {
             releaseSocket(link.read("ws") as WebSocket?)
+            lan.close()
+            original.shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    @Test fun failureBeforeSocketPublicationRetiresTheDial() {
+        val core = core()
+        val link = core.link
+        val (exec, tasks) = queueExec()
+        val original = swapExec(link, exec)
+        try {
+            val listener = Link::class.java.declaredClasses.single { it.simpleName == "Listener" }
+                .getDeclaredConstructor(Link::class.java, Function0::class.java)
+                .apply { isAccessible = true }.newInstance(link, null) as WebSocketListener
+            val dial = RecordingSocket()
+            // OkHttp can fail before newWebSocket returns to open() on the link queue.
+            link.write("mode", "session")
+            listener.onFailure(dial, java.net.ConnectException("refused"), null)
+            link.write("ws", dial)
+            link.write("state", "connecting")
+            drain(tasks)
+            assertEquals("idle", link.state)
+            assertNull(link.sessionMarker())
+            assertEquals("refused", link.message)
+        } finally {
             original.shutdownNow()
             core.bg.shutdownNow()
             core.timers.shutdownNow()

@@ -1357,9 +1357,11 @@ class Link(
         return true
     }
 
+    // OkHttp can call back before socket() returns. Queue behind publication of ws, pending
+    // or lanHandoff. Unqualified run here is Kotlin's inline scope function.
     private inner class Listener(private val fallback: (() -> WebSocket)? = null) : WebSocketListener() {
         private var opened = false
-        override fun onOpen(webSocket: WebSocket, response: Response) = run {
+        override fun onOpen(webSocket: WebSocket, response: Response) = this@Link.run {
             opened = true
             val move = lanHandoff.get()
             if (webSocket === ws) onOpen()
@@ -1368,9 +1370,10 @@ class Link(
         }
         override fun onMessage(webSocket: WebSocket, text: String) {
             val receivedAt = SystemClock.elapsedRealtime()
-            run {
-                lastRxOf[webSocket] = System.currentTimeMillis()
+            val receivedWall = System.currentTimeMillis()
+            this@Link.run {
                 if (webSocket === pending) {
+                    lastRxOf[webSocket] = receivedWall
                     val m = runCatching { JSONObject(text) }.getOrNull()
                     if (!parting && !cableOnly() && m?.optString("t") == Proto.T.WELCOME && m.optBoolean("resumed")) promote(webSocket, m)
                     else {
@@ -1379,6 +1382,7 @@ class Link(
                         webSocket.cancel()
                     }
                 } else if (webSocket === ws || webSocket === alt) {
+                    lastRxOf[webSocket] = receivedWall
                     onText(text, webSocket, receivedAt)
                 } else if (text.length <= 512) {
                     val m = runCatching { JSONObject(text) }.getOrNull()
@@ -1388,12 +1392,12 @@ class Link(
         }
         // The computer closed it (Disconnect, Forget…): answer at once. OkHttp waits for us to,
         // and until then neither side saw the session end.
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = run {
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = this@Link.run {
             webSocket.close(1000, null)
             gone(webSocket, null)
         }
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = run { gone(webSocket, null) }
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = run {
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = this@Link.run { gone(webSocket, null) }
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = this@Link.run {
             val identity = generateSequence(t) { it.cause }.any { it is CertificateException }
             if (fallback != null && (webSocket === pending || webSocket === ws) &&
                 !opened && !identity && response == null && !parting && !cableOnly() &&
@@ -1403,11 +1407,7 @@ class Link(
                 if (webSocket === pending) pending = fallback() else ws = fallback()
                 return@run
             }
-            if (webSocket !== ws) return@run gone(webSocket, t.message)
-            lastRxOf.remove(webSocket)
-            lastPeerPingOf.remove(webSocket)
-            if (state == "connected" && fallBack()) return@run
-            onClose(if (identity) "identity" else if (embedded) "embedded-unavailable" else t.message ?: "failed")
+            gone(webSocket, if (identity) "identity" else if (embedded) "embedded-unavailable" else t.message ?: "failed")
         }
     }
 
@@ -1515,7 +1515,8 @@ class Link(
             if ((t == "rtc.offer" || t == "audio.offer") &&
                 !rewriteEmbeddedOffer(m, embeddedTurn?.port ?: 0)) return
         }
-        lastRx = System.currentTimeMillis()
+        // Keep queue delay out of liveness and round-trip measurements.
+        lastRx = lastRxOf[ingress] ?: System.currentTimeMillis()
         // Other frames still arrive on the fallback socket. Backup frames do not: the socket they
         // came in on used to be discarded before Core.post, so a retired path could stop the new one.
         if (t.startsWith("backup.")) {
@@ -1541,13 +1542,13 @@ class Link(
                 if (state == "connected") {
                     // This ping already proved the socket. beat() holds our own until the interval
                     // runs out, so a live computer is the only side that pings. The pong is unchanged.
-                    lastPeerPingOf[ingress] = System.currentTimeMillis()
+                    lastPeerPingOf[ingress] = lastRx
                     raw(msg(Proto.T.PONG, "ts" to m.opt("ts")))
                     beat()
                 }
                 return
             }
-            Proto.T.PONG -> { if (m.has("ts")) rttMs = maxOf(0, System.currentTimeMillis() - m.optLong("ts")); return }
+            Proto.T.PONG -> { if (m.has("ts")) rttMs = maxOf(0, lastRx - m.optLong("ts")); return }
             QUIET_IDLE -> {
                 if (state == "connected") {
                     val wasIdle = peerIdle
