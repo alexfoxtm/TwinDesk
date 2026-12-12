@@ -460,6 +460,9 @@
   if (api.pageVisible) {
     const reportVis = () => {
       const hidden = document.visibilityState === 'hidden';
+      // This shell owns the covered-window lifecycle: the shared loader fences its reads only
+      // while Direct reports hidden, and this listener reads again on return. Mesh does not.
+      UI.deviceParts?.setDirectVisibility?.(hidden);
       api.pageVisible(!hidden);
       // Covered: a profile can be withdrawn or locked while nothing paints, so fence the read
       // and drop the profile rows. The next visible render reads again.

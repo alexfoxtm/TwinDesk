@@ -1,6 +1,6 @@
 # Profile-aware app windows
 
-Mac Direct has identity routing for profile windows. Android keeps profile discovery and capability advertising disabled, and the Mac's local profile-window launch setting defaults off. The phone consent preference has no visible control. The Apps grid renders the Direct profile catalog as labelled groups beside the personal apps when the phone grants it, drops them while the window is covered, starts no read there, and reads again on return. Offline fixtures exercise the staged routes with synthetic inventory, notifications, ADB and scrcpy.
+Mac Direct has identity routing for profile windows. Android keeps profile discovery and capability advertising disabled, and the Mac's local profile-window launch setting defaults off. The phone consent preference has no visible control. The Apps grid renders the Direct profile catalog as labelled groups beside the personal apps when the phone grants it. In Direct, a covered window drops them, starts no read there, and reads again on return; Mesh does not report visibility, so it keeps updating the active phone while covered. Offline fixtures exercise the staged routes with synthetic inventory, notifications, ADB and scrcpy.
 
 ## Identity and permissions
 

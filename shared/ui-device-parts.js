@@ -637,12 +637,18 @@
 
   // Both Mac shells fetch the same assets out of band. Fence the result to this read, including
   // switching away from and back to a device before an earlier IPC resolves.
+  // Only the Direct shell installs the visibility listener that fences a covered read and reads
+  // again on return, so only its report suppresses reads. Mesh renders while covered and keeps
+  // updating the active phone's assets; suppressing there would leave the previous phone's apps,
+  // wallpaper and handlers under the new phone's header.
+  let directHidden = null;
+  P.setDirectVisibility = (hidden) => { directHidden = hidden === true; };
   P.syncPhoneAssets = (ph, changed, retry = false) => {
-    // A covered window paints nothing, and a read started there can settle with a profile list
-    // the phone withdraws or locks before the window is shown: the stored revision would then
+    // A covered Direct window paints nothing, and a read started there can settle with a profile
+    // list the phone withdraws or locks before the window is shown: the stored revision would then
     // look current on return. Start none while covered and keep the pending refresh for the
     // first visible render, which reads again. invalidatePhoneAssets already fenced older reads.
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (directHidden) return;
     const deviceId = ph.connected?.id || null;
     const key = JSON.stringify([deviceId, ph.assets, ph.iosPreviews]);
     const previous = UI.phoneAssetsLoad;
