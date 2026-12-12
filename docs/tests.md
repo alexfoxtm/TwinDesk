@@ -47,6 +47,14 @@ xcrun swiftc -o "$fold_test_dir/fold-panes" ios/TwinDesk/UI/FoldPanes.swift ios/
   "$fold_test_dir/fold-panes"
 ```
 
+Run the offline iOS Playback pace fixture on macOS from the repository root.
+
+```sh
+pace_test_dir=$(mktemp -d "$HOME/orca/tmp/twindesk-pace.XXXXXX")
+xcrun swiftc -o "$pace_test_dir/pairsync-pace" ios/TwinDesk/Core/Proto.swift ios/TwinDesk/Core/PairSync.swift ios/test/pairsync-pace.swift &&
+  "$pace_test_dir/pairsync-pace"
+```
+
 Run the iOS Drop file-picker picture fixture on macOS from the repository root:
 
 ```sh
@@ -135,6 +143,7 @@ Use test profiles or a test peer for the pairing, Remote, and media checks. The 
 | Chat note expiry | Old chat notes go on their own | A note older than 30 days is gone when the chat list is read, a newer note stays, a note with no time stays, a chat whose notes all expired drops off the list, and Clear All still clears the rest. That read sends nothing to the phone | `shared/chats.js` · `shared/test/chats.js` | unit | existing |
 | Feature switches | Each device has its own direction | The selected device reads `settings`. Another device reads its saved pair. `set` on an unselected device persists and sends `pair.sync`. An unknown feature stays off | [permissions.md](permissions.md) · `shared/consent.js` · `shared/test/consent.test.js` | unit | existing |
 | Shared playback pace | The pair shares Playback pace independently of the Galaxy’s local Smooth switch | The Mac accepts `steady` and `smooth` from the phone and ignores `warp`. The Galaxy source guard checks the pace read, selection expression, click setter, local `screen.smooth` binding and literal `listOf` containing `fast`/Fastest, `smooth`/Smooth and `steady`/Steady. It does not check options appended outside that literal or rendered labels. The catalog test checks translation keys and the search test checks generated file consistency. In Robolectric, a reconnect snapshot changing only pace from `fast` to `steady` advances the UI revision once, preserves local Smooth and sends no `pair.sync` reply. This does not exercise a live screen. From `android/`, run `./gradlew :app:testFullDebugUnitTest --tests '*PairSyncTest' --offline` | [capabilities.md](capabilities.md) · `shared/test/pairsync.js` · `shared/test/android-i18n.js` · `shared/test/search.js` · `android/.../PairSyncTest.kt` | unit (Node and Robolectric) | existing |
+| iOS Playback pace | A pace-only reconnect snapshot refreshes Playback | After welcome, with both clipboard switches already off, production `PairSync` stores `steady` over the `fast` default and calls the Core double’s `changed()` once with `steady` already stored. Replaying the snapshot adds no call. A single-key update back to `fast` adds one call. Local Smooth stays on and no messages are sent after welcome. The fixture uses in-memory storage and does not run SwiftUI or a live connection. | `ios/TwinDesk/Core/PairSync.swift` · `ios/test/pairsync-pace.swift` | unit (Swift, local) | existing |
 | Clipboard text size | Clipboard text may be sent only when it is a string within the UTF-8 cap | Empty text and exactly 256 KiB of UTF-8 are allowed. One more ASCII byte is refused. 131,073 copies of U+00E9 are refused: `.length` is under the cap and the UTF-8 size is 262,146 bytes. A U+20AC mix of exactly 262,144 bytes is allowed. `null`, `1`, a Buffer, and a plain object are false and do not throw | [permissions.md](permissions.md) · `shared/test/clip-allowed.js` | unit (node) | existing |
 | Pinyin search | A Chinese name is found by its pinyin initials and its full syllables | 张伟 is found by `zw` and by `zhangwei`. A Latin name is matched by its own letters only. An empty query matches nothing | `shared/pinyin.js` · `shared/test/pinyin.js` | unit | existing |
 | Move windows | A device's window answer follows the move's target | A `papp.policy` is remembered per from-id, and a closed peer is forgotten. `ready` selects the target and hands over that device's answer; no selection or a refused select is false without `setAccepts`. A selected id with no answer is true without it | `shared/mesh-movewin.js` · `shared/test/mesh-movewin.js` | unit | existing |
