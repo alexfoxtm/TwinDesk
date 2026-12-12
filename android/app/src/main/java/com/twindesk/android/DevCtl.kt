@@ -62,14 +62,19 @@ class DevCtl(core: Core) : Feature(core) {
     private var torchOn = false
     private var ringtone: Ringtone? = null
     private var alarmBefore = -1
+    private var route: Link.TrustedRoute? = null
+    private var revision: Any? = null
+    internal var overviewSession = Any()
+        private set
     private val stateBuilds = DeviceStateBuilds(
         executor = Executors.newSingleThreadExecutor { Thread(it, "td-device-state").apply { isDaemon = true } },
         post = { main.post(it) },
         scheduleDeadline = { main.postDelayed(it, 20_000L) },
         cancelDeadline = { main.removeCallbacks(it) },
-        current = { if (core.link.connected) core.link.sessionMarker() else null },
+        current = { core.link.widgetRouteRevision.takeIf { core.link.connected && (route == null || revision === it) } },
         capture = ::captureState,
-        sendFor = { marker, message -> core.link.sendFor(marker, message) },
+        sendFor = { owner, message -> owner === revision && core.link.sendFor(route, message) },
+        published = ::refreshOverview,
         onTimeout = { android.util.Log.w("TwinDesk", "Device state build timed out") },
     )
 
@@ -77,20 +82,38 @@ class DevCtl(core: Core) : Feature(core) {
     @Volatile var computer: JSONObject? = null; private set
     var onComputer: (() -> Unit)? = null
 
-    override fun onWelcome(host: Host) {
-        val marker = core.link.sessionMarker()
+    override fun onWelcome(host: Host) = bindRoute(resumed = false)
+
+    // Only an authenticated promotion/fallback can keep the session's capabilities.
+    // A socket change alone (even the same pair reconnecting) is not a resume.
+    internal fun bindRoute(resumed: Boolean) {
+        val next = core.link.currentTrustedRoute() ?: return
+        val owner = core.link.widgetRouteRevision
         main.post {
-            if (marker == null || core.link.sessionMarker() !== marker) return@post
-            welcomed()
+            if (owner !== core.link.widgetRouteRevision || !core.link.accepts(next)) return@post
+            val previous = route
+            clearRoute()
+            route = next
+            revision = owner
+            if (resumed && previous?.id == next.id && previous.fp == next.fp) sendState()
+            else welcomed()
         }
     }
 
+    private fun clearRoute() {
+        main.removeCallbacks(overviewTick)
+        main.removeCallbacks(sendSoon)
+        stateBuilds.closed()
+        route = null
+        revision = null
+    }
+
     private fun welcomed() {
+        overviewSession = Any()
         computer = null
         peerAsks = false
         askedUntil = 0L
         main.removeCallbacks(askExpired)
-        stateBuilds.resetKey()
         // Until the computer's first dev.state, it may be a build that never asks. Keep today's stream.
         watchPackages(true)
         watch(true)
@@ -116,20 +139,25 @@ class DevCtl(core: Core) : Feature(core) {
     override fun onClosed() {
         main.removeCallbacks(askAgain)
         main.removeCallbacks(askExpired)
-        main.post { stateBuilds.closed() }
+        clearRoute()
         peerAsks = false
         askedUntil = 0L
         watch(false)
         watchPackages(false)
         ring(false)
         computer = null
-        main.post { onComputer?.invoke() }
+        main.post { if (route == null) onComputer?.invoke() }
     }
 
     override fun onMessage(t: String, m: JSONObject): Boolean {
         when (t) {
-            DO -> main.post { act(m) }
+            DO -> {
+                val source = route
+                main.post { if (source === route && core.link.accepts(source)) act(m) }
+            }
             STATE -> {
+                val owner = core.link.widgetRouteRevision
+                val source = core.link.sessionMarker()
                 computer = m
                 if (m.optInt("asks") == 1) peerAsks = true
                 val asking = m.optBoolean("ask")
@@ -138,8 +166,10 @@ class DevCtl(core: Core) : Feature(core) {
                     sendState()
                 }
                 refreshWatch()
+                refreshOverview()
                 core.changed()
                 main.post {
+                    if (owner !== core.link.widgetRouteRevision || !core.link.ownsVideoSession(source)) return@post
                     core.pcMedia.computerVolumeChanged(m, !asking)
                     onComputer?.invoke()
                 }
@@ -172,7 +202,8 @@ class DevCtl(core: Core) : Feature(core) {
         if (c != null && (cmd == "ring" || cmd == "ringStop")) {
             computer = JSONObject(c.toString()).put("ringing", cmd == "ring")
             core.changed()
-            main.post { onComputer?.invoke() }
+            val source = route
+            main.post { if (source === route && core.link.accepts(source)) onComputer?.invoke() }
         }
         return sent
     }
@@ -181,7 +212,45 @@ class DevCtl(core: Core) : Feature(core) {
     // recently asked). Ask for a fresh one before stepping from it; the waiter steps on the first
     // frame without ask, which every desktop version reads from the output.
     fun refreshComputer() {
-        main.post { sendState(ask = true) }
+        val owner = core.link.widgetRouteRevision
+        main.post { if (owner === core.link.widgetRouteRevision) sendState(ask = true) }
+    }
+
+    // One clock for the card and all stateful shortcuts. Replay the last complete
+    // publication, without queueing a sensor build or consuming a waiting media ask.
+    private val controls = mutableSetOf<() -> Boolean>()
+
+    internal fun observeOverview(visible: () -> Boolean): () -> Unit {
+        controls.add(visible)
+        refreshOverview()
+        return {
+            controls.remove(visible)
+            refreshOverview()
+        }
+    }
+
+    private fun looking(): Boolean {
+        val state = computer ?: return false
+        val can = state.optJSONObject("can") ?: return false
+        if (state.optInt("asks") != 1 || can.length() == 0) return false
+        // Lock and Sleep alone have no changing value to display.
+        if (!can.optBoolean("ring") && !can.optBoolean("volume") && !can.optBoolean("bluetooth") &&
+            !can.optBoolean("dnd") && state.optInt("battery", -1) !in 0..100) return false
+        return revision === core.link.widgetRouteRevision && core.link.accepts(route) &&
+            stateBuilds.last.isNotEmpty() && controls.any { it() }
+    }
+
+    private fun refreshOverview() {
+        if (!looking()) main.removeCallbacks(overviewTick)
+        else if (!main.hasCallbacks(overviewTick)) main.post(overviewTick)
+    }
+
+    private val overviewTick = object : Runnable {
+        override fun run() {
+            if (!looking()) return
+            core.link.sendFor(route, JSONObject(stateBuilds.last).put("ask", true))
+            main.postDelayed(this, 60_000)
+        }
     }
 
     // ---- what the computer asks ----
@@ -314,7 +383,9 @@ class DevCtl(core: Core) : Feature(core) {
 
     private fun granted(p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
 
-    private fun sendState(ask: Boolean = false) = stateBuilds.request(ask)
+    private fun sendState(ask: Boolean = false) {
+        if (core.link.accepts(route)) stateBuilds.request(ask)
+    }
 
     private fun captureState(ask: Boolean): () -> Pair<String, JSONObject> {
         val torch = torchOn
@@ -631,16 +702,15 @@ internal class DeviceStateBuilds<T>(
     private val capture: (Boolean) -> () -> Pair<String, T>,
     private val sendFor: (Any, T) -> Boolean,
     private val onTimeout: () -> Unit,
+    private val published: () -> Unit = {},
 ) {
     private var building = false
     private var pending: Boolean? = null
-    private var last = ""
-
-    fun resetKey() {
-        last = ""
-    }
+    var last = ""
+        private set
 
     fun closed() {
+        last = ""
         pending = null
     }
 
@@ -672,7 +742,10 @@ internal class DeviceStateBuilds<T>(
                 building = false
                 if (!expired) result.getOrNull()?.let { (key, message) ->
                     if (shouldSendDeviceState(marker, current(), last, key, ask) &&
-                        sendFor(marker, message)) last = key
+                        sendFor(marker, message)) {
+                        last = key
+                        published()
+                    }
                 }
                 val followUp = pending
                 pending = null

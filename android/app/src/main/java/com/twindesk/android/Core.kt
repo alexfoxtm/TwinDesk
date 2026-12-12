@@ -948,6 +948,11 @@ class Core private constructor(val ctx: Context) : Link.Events {
         changed()
     }
 
+    override fun onRouteResumed() {
+        dev.bindRoute(resumed = true)
+        onChange()
+    }
+
     override fun onWelcome(host: Host) {
         debugLog.record(DebugLog.Event.COMPUTER_CONNECTED)
         Log.i("TwinDesk", "session with ${host.name}")
@@ -1000,6 +1005,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
         }
         // Still the socket thread. Pointer compares this with the time it runs on its overlay worker (after the main-thread hop).
         val pointerAt = if (t == Proto.T.PHONE_POINTER) SystemClock.uptimeMillis() else -1L
+        val revision = link.widgetRouteRevision
         val posted = main.post {
             val admitted = link.acceptsPostedMessage(source, fromEmbedded, m)
             if (t == Proto.T.PHONE_APPS_LIST) {
@@ -1011,6 +1017,8 @@ class Core private constructor(val ctx: Context) : Link.Events {
                 return@post
             }
             if (!admitted) return@post
+            if ((t == DevCtl.STATE || t == DevCtl.DO) &&
+                (revision !== link.widgetRouteRevision || route?.marker !== source || !link.accepts(route))) return@post
             if (t == Proto.T.PHONE_APP_INFO) {
                 apps.openInfo(m, route)
                 return@post

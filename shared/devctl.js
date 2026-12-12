@@ -11,7 +11,7 @@
 // it's on screen (watching()), and then asks (ask: true) at once and every POLL_MS. A side whose peer
 // says asks reads its own volume, Bluetooth… (processes: PowerShell on Windows) only while asked
 // within ASKED_MS, instead of every POLL_MS for the whole session. A peer without asks (an older
-// TwinDesk, a phone): every POLL_MS as before.
+// TwinDesk or iOS): every POLL_MS as before.
 // link: on(type | 'welcome' | 'closed', fn), send(msg), current? (the session's ctx: os)
 // local: DevLocal (shared/devlocal.js); adb() → {adb, serial} while a phone's wireless debugging is
 // ready (what an app can't switch on the phone goes that way: shared/devadb.js), else null.
@@ -71,29 +71,31 @@ class DevCtl extends EventEmitter {
     super();
     Object.assign(this, { link, local, adb: adb || (() => null), version, peerName, watching, sharedLocal });
     this.rang = false; // this device started a ring here
-    this.askedAt = 0; // the other side's last ask
     this.told = new Set(); // device|version already told about this run
-    this.remote = null; // the other side's dev.state (null: nothing said yet)
-    this.mine = null; // this computer's last state, sent with it
-    this.sessionUp = false;
+    this._reset(null);
     link.on('welcome', () => {
-      this.sessionUp = true;
-      this.remote = null;
+      if (this.rang) this.local.stop();
+      this.rang = false;
+      this._reset({ socket: this._socket() });
       this._sendState(true);
       this.emit('change');
     });
-    link.on('closed', () => {
-      this.sessionUp = false;
-      this.remote = null;
+    link.on('closed', (ctx) => {
+      // Direct can finish closing the displaced client after its replacement welcomed.
+      if (ctx && ctx.ws && !('conn' in ctx) && link.current && ctx !== link.current) return;
+      this._reset(null);
       if (!this.sharedLocal || this.rang) this.local.stop();
       this.rang = false;
       this.emit('change');
     });
-    link.on(T.STATE, (m) => {
+    link.on(T.STATE, (m, ctx, ws) => {
+      if (!this._accepts(ctx, ws)) return;
+      const owner = this._owner();
       const first = !this.remote;
       if (m && m.ask === true) this.askedAt = Date.now();
       this.remote = clean(m || {});
       this.emit('change');
+      if (!owner || owner !== this._owner()) return;
       // The other side's first word in a session: ours again, so the two always have each other's
       // (one sent before the other side listened is otherwise never sent again: only changes are).
       // A window already open asks in that same reply. Without it, a peer that reads sensors only
@@ -101,13 +103,47 @@ class DevCtl extends EventEmitter {
       if (first || (m && m.ask === true)) this._sendState(true, first && this._looking()); // asked: it hasn't got ours
       if (first) this._checkApp();
     });
-    link.on(T.DO, (m) => this._asked(m || {}));
+    link.on(T.DO, (m, ctx, ws) => {
+      if (this._accepts(ctx, ws)) this._asked(m || {});
+    });
     if (local && !sharedLocal) local.onStop = () => this._sendState(true); // ringing stopped by itself
     this.timer = setInterval(() => {
-      if (!this.sessionUp) return;
+      if (!this._owner()) return;
       if (this.polls) this._sendState(false);
       if (this._looking()) this._ask();
     }, POLL_MS);
+  }
+
+  _reset(session) {
+    this.session = session;
+    this.remote = null;
+    this.mine = null;
+    this.askedAt = -Infinity;
+  }
+
+  // Mesh exposes a new view on each access. Compare the outbound socket, not the view.
+  _socket() {
+    const c = this.link.current;
+    if (c && (c.released || c.authed === false)) return null;
+    return c && ('conn' in c ? c.conn : c.ws);
+  }
+
+  _accepts(ctx, ws) {
+    if (ctx && typeof ctx === 'object' && 'ingress' in ctx) return !!ctx.ingress && ctx.ingress === this._socket();
+    return !ws || (ctx === this.link.current && ws === this._socket());
+  }
+
+  // A resume can change sockets without a new welcome. Keep peer capabilities, but
+  // retire the old socket's cached report, demand and outstanding work.
+  _owner() {
+    const socket = this._socket();
+    if (this.session && this.session.socket !== socket) {
+      this.session = { socket };
+      this.mine = null;
+      this.askedAt = -Infinity;
+    }
+    // Legacy links may omit current/ws (undefined). An explicitly absent socket is down.
+    return socket === null ? null : this.session;
   }
 
   // Our own state is read every POLL_MS only while someone may be looking at it.
@@ -116,12 +152,13 @@ class DevCtl extends EventEmitter {
   }
 
   _looking() {
-    return !!(this.watching && this.watching() && this.sessionUp && this.remote && this.remote.asks);
+    return !!(this.watching && this.watching() && this.session && this.remote && this.remote.asks);
   }
 
   // Ask the other side for a fresh state: ours again (as last sent, nothing read) with ask.
   _ask() {
-    if (!this.mine) return this._sendState(true);
+    if (!this._owner()) return;
+    if (!this.mine) return this._sendState(true, true);
     this.link.send({ ...JSON.parse(this.mine), ask: true });
   }
 
@@ -133,7 +170,8 @@ class DevCtl extends EventEmitter {
   // Overview's buttons: to the other side. A guess is shown at once; its dev.state corrects it.
   async do(cmd) {
     const c = cmd || {};
-    if (!DOS.includes(c.do) || !this.sessionUp) return;
+    const owner = this._owner();
+    if (!DOS.includes(c.do) || !owner) return;
     const msg = { t: T.DO, do: c.do };
     if (typeof c.on === 'boolean') msg.on = c.on;
     if (c.level != null) msg.level = level(c.level);
@@ -144,7 +182,9 @@ class DevCtl extends EventEmitter {
     const r0 = this.remote;
     const a = this.adb();
     const adbFirst = a && ((msg.do === 'qs' && r0 && r0.qs && r0.qs.panel[msg.id]) || (msg.do === 'lock' && !(r0 && r0.can.lock)));
-    if (!(adbFirst && await viaAdb(a.adb, a.serial, msg))) this.link.send(msg);
+    const handled = adbFirst && await viaAdb(a.adb, a.serial, msg);
+    if (owner !== this._owner()) return;
+    if (!handled) this.link.send(msg);
     else if (msg.do === 'qs' && r0 && r0.qs) r0.qs.panel[msg.id] = false; // it switched: show it at once
     const r = this.remote;
     if (!r) return;
@@ -167,7 +207,8 @@ class DevCtl extends EventEmitter {
   }
 
   async _asked(m) {
-    if (!this.local || !DOS.includes(m.do)) return;
+    const owner = this._owner();
+    if (!owner || !this.local || !DOS.includes(m.do)) return;
     if (m.do === 'ring') this.local.ringFrom = this._name(m);
     if (m.do === 'ring' || m.do === 'ringStop') this.rang = m.do === 'ring';
     try {
@@ -175,19 +216,23 @@ class DevCtl extends EventEmitter {
     } catch (e) {
       console.log('[devctl] ' + m.do + ': ' + e.message);
     }
-    setTimeout(() => this._sendState(true), m.do === 'bluetooth' ? 1500 : 300); // the radio takes a moment
+    setTimeout(() => {
+      if (owner === this._owner()) this._sendState(true);
+    }, m.do === 'bluetooth' ? 1500 : 300); // the radio takes a moment
   }
 
   // force: send even when nothing changed. ask: the copy we send says ask; this.mine stays the
   // state alone, which dedupe and _ask() read.
   async _sendState(force, ask = false) {
-    if (!this.local || !this.sessionUp) return;
+    const owner = this._owner();
+    if (!this.local || !owner) return;
     const st = await this.local.state();
+    if (owner !== this._owner()) return;
     const msg = { t: T.STATE, can: this.local.can(), ...st, ...(this.version ? { app: { v: this.version, f: AppInfo.mine() } } : {}), ...(this.watching ? { asks: 1 } : {}) };
     const k = JSON.stringify(msg);
     if (!force && k === this.mine) return;
     this.mine = k;
-    if (this.sessionUp) this.link.send(ask ? { ...msg, ask: true } : msg);
+    this.link.send(ask ? { ...msg, ask: true } : msg);
   }
 
   // The other side's TwinDesk against this one ({version, older, newer, missing}), null until it says.
@@ -216,6 +261,7 @@ class DevCtl extends EventEmitter {
 
   stop() {
     clearInterval(this.timer);
+    this._reset(null);
     if (this.local) this.local.stop();
   }
 }
