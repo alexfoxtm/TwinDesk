@@ -8,10 +8,12 @@ const { existsSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
+const { compare, parse } = require('../shared/updates.js');
 
 const TEAM = '5H4D7574Z4';
 const IDENTITY = '80F731EE19E02914C4634D57E8F7B1ADDDD63FD2';
 const APP = 'com.twindesk.ios';
+const VERSION = /^\d+(?:\.\d+){0,3}$/;
 const EXTENSIONS = [APP + '.broadcast', APP + '.share'];
 const UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;
 const CORE_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -282,10 +284,11 @@ function create({
     return pairedDevices(devices);
   }
 
-  async function apps(target, signal) {
+  async function apps(target, signal, { requireUnique = false } = {}) {
     const result = await core(signal, ['device', 'info', 'apps', '--device', target.coreId,
       '--filter', `bundleIdentifier == "${APP}"`]);
     if (!Array.isArray(result?.apps)) throw new Error('Could not check the installed app');
+    if (requireUnique && result.apps.length !== 1) return undefined;
     return result.apps.find((a) => a.bundleIdentifier === APP);
   }
 
@@ -411,8 +414,23 @@ function create({
         try { build = await extract(signal, info, 'CFBundleVersion'); } catch { signal.throwIfAborted(); }
       }
     }
-    if (!/^\d+(?:\.\d+){0,3}$/.test(version)) throw new Error('The stored TwinDesk app has no valid version');
+    if (!VERSION.test(version)) throw new Error('The stored TwinDesk app has no valid version');
     return { app, targets, version, build };
+  }
+
+  async function checkVersion(target, signal, staged) {
+    const installed = await apps(target, signal, { requireUnique: true }).catch(() => { signal.throwIfAborted(); });
+    // compare treats unparseable versions as equal. Require numeric iOS versions and exact integers first.
+    const validBuild = (value) => typeof value === 'string' && /^\d+$/.test(value) && Number.isSafeInteger(Number(value));
+    if (typeof installed?.version !== 'string' || !VERSION.test(installed.version)
+        || !parse(installed.version) || !parse(staged.version)
+        || !validBuild(installed.bundleVersion) || !validBuild(staged.build)) {
+      throw Object.assign(new Error('Could not confirm the TwinDesk versions and builds for automatic refresh'), { kind: 'version' });
+    }
+    const order = compare(staged.version, installed.version);
+    if (order < 0 || (order === 0 && Number(staged.build) < Number(installed.bundleVersion))) {
+      throw Object.assign(new Error('The stored TwinDesk build is older than the one on the device'), { kind: 'version' });
+    }
   }
 
   // The IPA the next install would use, checked with the same inventory rules: {kind, version, file,
@@ -483,7 +501,8 @@ function create({
   // renewWithin (seconds): profiles running out sooner are renewed through Xcode first (guarded,
   // mac/ios-provision-profiles.js); force: Refresh now always asks. onRenewal({state, message,
   // before, after}) hears the outcome; a blocked renewal still installs with valid cached profiles.
-  async function install(selected, signal, { minExpiry = 0, requireNewer = false, renewWithin = 3 * 86400, force = false, recheckAccount = false, onRenewal } = {}) {
+  async function install(selected, signal, { minExpiry = 0, requireNewer = false, keepNewerInstalled = false,
+    renewWithin = 3 * 86400, force = false, recheckAccount = false, onRenewal } = {}) {
     if (!selected || !UDID.test(selected.udid) || !CORE_ID.test(selected.coreId)) throw connectError(selected?.klass);
     const src = source();
     if (!src) throw new Error(NO_IPA);
@@ -493,6 +512,11 @@ function create({
     }
     const work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-developer-'));
     try {
+      // An automatic refresh must sign the exact copy checked before renewal. A manual install
+      // explicitly chooses the stored app and can still install it over a newer one.
+      const unpack = () => inventory(path.join(work, 'ipa'), signal, src.file);
+      const staged = keepNewerInstalled ? await unpack() : null;
+      if (staged) await checkVersion(target, signal, staged);
       const scan = async () => {
         const dir = await fs.mkdtemp(path.join(work, 'profiles-'));
         try { return await profiles(dir, target.udid, signal); } finally { await fs.rm(dir, { recursive: true, force: true }); }
@@ -568,7 +592,7 @@ function create({
       const expires = Math.min(...components.map((p) => p.expires));
       if (expires <= minExpiry && requireNewer) return null;
       if (expires < minExpiry) throw new Error('Xcode needs to prepare a newer copy of TwinDesk for the selected device');
-      const { app, targets, version, build } = await inventory(path.join(work, 'ipa'), signal, src.file);
+      const { app, targets, version, build } = staged || await unpack();
       const ent = path.join(work, 'entitlements.plist');
       const requirement = `=anchor apple generic and certificate leaf = H"${IDENTITY}" and certificate leaf[subject.OU] = "${TEAM}"`;
       for (const [id, bundle] of targets) {
@@ -581,6 +605,7 @@ function create({
         await command(signal, '/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R', requirement, bundle], 60000);
       }
       await verifyTarget(target, signal);
+      if (staged) await checkVersion(target, signal, staged);
       if (expires * 1000 <= Date.now()) throw new Error('Xcode needs to prepare TwinDesk for the selected device');
       let result;
       try {

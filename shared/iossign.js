@@ -1164,7 +1164,7 @@ class IosSign extends EventEmitter {
       }
       const accountRecheck = () => (this.accountWarnings.has(udid) ? { recheckAccount: true } : {});
       const options = {
-        minExpiry: previous?.expires || 0, requireNewer: automatic,
+        minExpiry: previous?.expires || 0, requireNewer: automatic, keepNewerInstalled: automatic,
         // Profiles are renewed (profile-only) when they run out within cfg.days, and always on Refresh now.
         renewWithin: (Number.isInteger(c.days) && c.days >= 1 && c.days <= 6 ? c.days : 3) * 86400, force: !automatic,
         ...accountRecheck(),
@@ -1182,14 +1182,20 @@ class IosSign extends EventEmitter {
           if (notice.command) noteFailure(notice.command);
         },
       };
-      let done = await this.developer.install(selected, controller.signal, options);
-      // A manual request joined an automatic attempt that skipped for lack of newer profiles.
+      let done, refusal;
+      try {
+        done = await this.developer.install(selected, controller.signal, options);
+      } catch (error) {
+        if (!automatic || job.automatic || error.kind !== 'version') throw error;
+        refusal = error.message;
+      }
+      // A joined manual request can still install when only an automatic check blocked the attempt.
       if (!done && automatic && !job.automatic) {
         controller.signal.throwIfAborted();
-        note('skipped, no newer profiles');
+        note(refusal ? `skipped, ${refusal}` : 'skipped, no newer profiles');
         r.automatic = false;
         r.accountWarning = null;
-        const again = { ...options, requireNewer: false, force: true, ...accountRecheck() };
+        const again = { ...options, requireNewer: false, keepNewerInstalled: false, force: true, ...accountRecheck() };
         if (!this.accountWarnings.has(udid)) delete again.recheckAccount;
         done = await this.developer.install(selected, controller.signal, again);
       }

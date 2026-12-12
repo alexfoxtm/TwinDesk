@@ -66,7 +66,7 @@ async function fixture(t) {
       const action = args.slice(1, 4).join(' ');
       if (action.startsWith('list devices')) result = { devices: f.devices };
       else if (action === 'device info lockState') result = { passcodeRequired: !!f.locked };
-      else if (action === 'device info apps') result = { apps: [] };
+      else if (action === 'device info apps') result = { apps: f.apps?.() || [] };
       else if (action === 'device install app') result = { installedApplications: [{ bundleID: APP }] };
       else assert.fail(action);
       if (!action.startsWith('list devices')) assert.equal(args[args.indexOf('--device') + 1], CORE);
@@ -104,7 +104,7 @@ async function fixture(t) {
       for (const [i, bundle] of bundles.entries()) {
         await fs.mkdir(bundle, { recursive: true });
         await fs.writeFile(path.join(bundle, 'Info.plist'), JSON.stringify({
-          CFBundleIdentifier: ids[i], CFBundleShortVersionString: '3.2.1', ...(f.build ? { CFBundleVersion: f.build } : {}), UIDeviceFamily: [1, 2],
+          CFBundleIdentifier: ids[i], CFBundleShortVersionString: f.version ?? '3.2.1', ...(f.build ? { CFBundleVersion: f.build } : {}), UIDeviceFamily: [1, 2],
         }));
       }
     }
@@ -166,7 +166,7 @@ test('a paired iPad joins USB discovery and refreshes through the pinned CoreDev
   service._auto();
   assert.equal(schedule[0].d.udid, IPAD);
   const { onRenewal, ...opts } = schedule[0].opts;
-  assert.deepEqual(opts, { minExpiry: receipt.expires, requireNewer: true, renewWithin: 3 * 86400, force: false });
+  assert.deepEqual(opts, { minExpiry: receipt.expires, requireNewer: true, keepNewerInstalled: true, renewWithin: 3 * 86400, force: false });
   assert.equal(typeof onRenewal, 'function');
   await next();
   service._auto();
@@ -443,6 +443,99 @@ test('profile-only renewal runs within cfg.days or on Refresh now and never bloc
   await assert.rejects(developer.install(target, controller.signal), { name: 'AbortError' });
 });
 
+test('automatic developer refresh refuses a stale IPA after receipt loss and honors a joined manual request', async (t) => {
+  const f = await fixture(t);
+  f.version = '3.3.4';
+  f.build = '124';
+  f.apps = () => [{ bundleIdentifier: APP, version: f.version, bundleVersion: '155' }];
+  let renewals = 0;
+  const developer = create({ exec: f.exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir],
+    renewer: { async renew() { renewals++; return { state: 'failed' }; } } });
+  let cfg = { on: false, mode: 'developer', localDevice: IPAD, auto: true,
+    localInstalls: { [IPAD]: { version: f.version, build: f.build, expires: f.ends } } };
+  const sign = new IosSign({ link: new EventEmitter(), developer, cfg: () => cfg,
+    setCfg: (x) => { cfg = { ...cfg, ...x }; } });
+  f.service = sign;
+  cfg.on = true;
+  await sign._look();
+  sign._look = () => {};
+  assert.equal(cfg.localInstalls[IPAD], undefined, 'the scan dropped the stale receipt');
+  assert.equal(await sign.devJob.promise, null);
+  assert.equal(renewals, 0);
+  assert.equal(f.calls.some((c) => c.includes('install') || c.includes('/usr/bin/codesign')), false);
+  assert.equal(cfg.localInstalls[IPAD], undefined);
+  assert.match(sign.view.devices[0].result.error.message, /older/);
+
+  // An older receipt without a build survives the scan. It cannot vouch for the device.
+  const legacy = { version: f.version, expires: f.ends - 1 };
+  cfg.localInstalls = { [IPAD]: legacy };
+  sign.tried.clear();
+  sign._auto();
+  assert.equal(await sign.devJob.promise, null);
+  assert.equal(cfg.localInstalls[IPAD], legacy);
+  assert.equal(renewals, 0);
+
+  sign.tried.clear();
+  sign._auto();
+  const joined = sign.installDeveloper(IPAD);
+  assert.equal(joined, sign.devJob.promise);
+  assert.equal((await joined).build, '124');
+  assert.equal(renewals, 1);
+  assert.equal(f.calls.filter((c) => c.includes('install')).length, 1);
+});
+
+test('automatic developer refresh compares one unpacked copy to fresh device versions before renewal and install', async (t) => {
+  const f = await fixture(t);
+  const signal = new AbortController().signal;
+  const automatic = { requireNewer: true, keepNewerInstalled: true };
+  const installed = { bundleIdentifier: APP, version: '3.3.4', bundleVersion: '155' };
+  let renewals = 0;
+  const developer = create({ exec: f.exec, ipas: [f.ipa + '.missing', f.ipa], tmp: f.temp, profileDirs: [f.profileDir],
+    renewer: { async renew() { renewals++; f.build = '1'; return { state: 'current' }; } } });
+  f.version = '3.3.4';
+  f.build = '155';
+  for (const app of [null, { ...installed, bundleVersion: undefined }, { ...installed, bundleVersion: '155x' },
+    { ...installed, version: '3.3.4-beta' }, { ...installed, version: '3.10', bundleVersion: '1' },
+    { ...installed, version: '9007199254740992' }]) {
+    f.apps = () => app ? [app] : [];
+    await assert.rejects(developer.install(target, signal, automatic), /older|could not confirm/i);
+  }
+  f.apps = () => { throw Error('private fixture detail'); };
+  await assert.rejects(developer.install(target, signal, automatic), /could not confirm/i);
+  f.apps = () => [installed, { ...installed, bundleVersion: '156' }];
+  await assert.rejects(developer.install(target, signal, automatic), /could not confirm/i);
+  const controller = new AbortController();
+  f.apps = () => { controller.abort(); return [installed]; };
+  await assert.rejects(developer.install(target, controller.signal, automatic), { name: 'AbortError' });
+  f.apps = () => [installed];
+  for (const build of ['', '155.1', '99']) {
+    f.build = build;
+    await assert.rejects(developer.install(target, signal, automatic), /older|could not confirm/i);
+  }
+  assert.equal(renewals, 0);
+  assert.equal(f.calls.some((c) => c.includes('install') || c.includes('/usr/bin/codesign')), false);
+
+  f.build = '156';
+  f.apps = () => [{ ...installed, bundleVersion: renewals ? '157' : '155' }];
+  await assert.rejects(developer.install(target, signal, automatic), /older/);
+  assert.equal(renewals, 1);
+  assert.equal(f.calls.some((c) => c.includes('install')), false);
+
+  f.apps = () => [installed];
+  for (const [version, build] of [['3.3.4', '155'], ['3.3.4.0', '1000'], ['3.10', '1']]) {
+    f.calls.length = 0;
+    f.version = version;
+    f.build = build;
+    const receipt = await developer.install(target, signal, automatic);
+    assert.equal(receipt.build, build, 'renewal cannot swap in a different IPA');
+    assert.equal(f.calls.filter((c) => c.includes('/usr/bin/ditto')).length, 1);
+    assert.equal(f.calls.filter((c) => c[4] === 'apps').length, 2);
+    assert.deepEqual(f.calls.slice(-3).map((c) => c[4]), ['lockState', 'apps', 'app']);
+  }
+  f.build = '';
+  assert.equal((await f.developer.install(target, signal)).build, '', 'manual install still permits a missing build');
+});
+
 test('automatic developer refresh: next due within cfg.days, retry rest per device, renewal options and scoping', async (t) => {
   const now = Date.parse('2026-11-26T12:00:00Z');
   let clock = now;
@@ -501,13 +594,14 @@ test('automatic developer refresh: next due within cfg.days, retry rest per devi
   await sign.installDeveloper(IPAD);
   assert.equal(installs.at(-1).force, true);
   assert.equal(installs.at(-1).requireNewer, false);
+  assert.equal(installs.at(-1).keepNewerInstalled, false);
   await sign.installDeveloper(other);
   assert.equal(installs.at(-1).udid, other, 'manual install uses its row');
   // A batch joining a conditional automatic job must still refresh if that job skips.
   const attempts = [];
   let finishAuto;
   developer.install = async (d, s, opts) => {
-    attempts.push([d.udid, opts.force, opts.requireNewer]);
+    attempts.push([d.udid, opts.force, opts.requireNewer, opts.keepNewerInstalled]);
     if (opts.requireNewer) return new Promise((resolve) => { finishAuto = resolve; });
     return { udid: d.udid, expires: at(7) };
   };
@@ -516,7 +610,7 @@ test('automatic developer refresh: next due within cfg.days, retry rest per devi
   assert.equal(sign.installDeveloper(IPAD), auto);
   finishAuto(null);
   await batch;
-  assert.deepEqual(attempts, [[IPAD, false, true], [IPAD, true, false], [other, true, false]]);
+  assert.deepEqual(attempts, [[IPAD, false, true, true], [IPAD, true, false, false], [other, true, false, false]]);
   assert.deepEqual(sign.view.batch.map((i) => i.status), ['done', 'done']);
   // A canceled run cannot report its renewal.
   sign.renewals.clear();
@@ -1160,7 +1254,7 @@ test('no receipt: the selected paired iPad with TwinDesk installed arms automati
   clock = due;
   sign._auto();
   assert.equal(installs.length, 1, 'due exactly cfg.days before the earliest profile');
-  assert.deepEqual({ ...installs[0], onRenewal: undefined }, { udid: IPAD, minExpiry: 0, requireNewer: true, renewWithin: 3 * 86400, force: false, onRenewal: undefined });
+  assert.deepEqual({ ...installs[0], onRenewal: undefined }, { udid: IPAD, minExpiry: 0, requireNewer: true, keepNewerInstalled: true, renewWithin: 3 * 86400, force: false, onRenewal: undefined });
   await settle();
   assert.equal(sign.view.devices[0].result.error.message, 'Connect or unlock the iPad', 'the existing result');
   assert.deepEqual(lines.slice(1), [`${prefix} (cached profiles): started`, `${prefix} (cached profiles): failed: Connect or unlock the iPad`]);
