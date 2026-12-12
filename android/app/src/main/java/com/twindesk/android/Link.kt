@@ -119,8 +119,9 @@ class Link(
     // tenure is separate for widget input, even when the socket object is the same.
     @Volatile internal var widgetRouteRevision = Any(); private set
     // The primary socket whose terminal callback arrived but whose queued teardown has not run
-    // yet: it can own no Check any more. Guarded by roundTripLock.
-    private var closingOwner: WebSocket? = null
+    // yet: it can own no Check or feature effect any more. Written under roundTripLock; volatile so
+    // the heartbeat path can read it without taking the lock.
+    @Volatile private var closingOwner: WebSocket? = null
     // The primary socket, its tenure and the Doctor's Check change as one transition under
     // roundTripLock. Admission (checkRoundTrip) and terminal callbacks serialize on that same
     // lock, so no tap can start between retiring the old owner and publishing the new one.
@@ -739,6 +740,14 @@ class Link(
     }
 
     fun accepts(route: TrustedRoute?): Boolean = matches(route) != null
+
+    // A route a feature may still act on: the same socket and saved pair as the one shown, its
+    // tenure unchanged, and no terminal callback received for it yet. accepts() alone cannot see
+    // the tenure or the closing socket.
+    internal fun live(route: TrustedRoute?): Boolean {
+        if (route == null || closingOwner === route.marker) return false
+        return widgetRouteRevision === route.revision && matches(route) != null
+    }
 
     internal fun acceptsDiagnostic(route: TrustedRoute?): Boolean {
         val w = matches(route) ?: return false
@@ -1456,6 +1465,8 @@ class Link(
         override fun onMessage(webSocket: WebSocket, text: String) {
             val receivedAt = SystemClock.elapsedRealtime()
             val receivedWall = System.currentTimeMillis()
+            // Captured at ingress: a feature must not act on a tenure that changed while queued.
+            val revision = widgetRouteRevision
             // The Doctor's Check is timed where its echo arrives, before any link work queues
             // behind it. Only while one waits is the frame parsed here.
             if (roundTripCheck.waiting) onRoundTripEcho(text, webSocket, receivedAt)
@@ -1471,7 +1482,7 @@ class Link(
                     }
                 } else if (webSocket === ws || webSocket === alt) {
                     lastRxOf[webSocket] = receivedWall
-                    onText(text, webSocket, receivedAt)
+                    onText(text, webSocket, receivedAt, receivedWall, revision)
                 } else if (text.length <= 512) {
                     val m = runCatching { JSONObject(text) }.getOrNull()
                     if (m?.optString("t") == Proto.T.PHONE_APPS_LIST) logInventoryDrop(m, "displaced-socket")
@@ -1605,7 +1616,7 @@ class Link(
         roundTripCheck.pong(m.opt("ts"), ingress, receivedAt)
     }
 
-    private fun onText(text: String, ingress: WebSocket, receivedAt: Long) {
+    private fun onText(text: String, ingress: WebSocket, receivedAt: Long, receivedWall: Long, ingressRevision: Any) {
         val m = runCatching { JSONObject(text) }.getOrNull() ?: return
         val t = m.optString("t")
         // Replace any wire value with the local ingress time before posting to the feature.
@@ -1652,11 +1663,15 @@ class Link(
                     // runs out, so a live computer is the only side that pings.
                     lastPeerPingOf[ingress] = lastRx
                     val pong = msg(Proto.T.PONG, "ts" to m.opt("ts"))
-                    // Extra fields only on the primary trusted route, and never in the way of the echo.
-                    val route = trustedRoute(ingress)
+                    // Extra fields only on the primary trusted route, on the tenure the frame
+                    // arrived on, and never in the way of the echo.
+                    val route = trustedRoute(ingress)?.takeIf { it.revision === ingressRevision }
                     if (route != null) laptopPower?.let { hook ->
-                        hook.watch(route, m)?.let { pong.put("laptopWatch", it) }
-                        runCatching { hook.observe(route, m) }
+                        // A sample is evidence only while this phone is watching: no watch, no effect.
+                        hook.watch(route, m)?.let { watch ->
+                            pong.put("laptopWatch", watch)
+                            runCatching { hook.observe(route, m, receivedWall) }
+                        }
                     }
                     raw(pong)
                     beat()

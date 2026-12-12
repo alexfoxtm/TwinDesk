@@ -597,17 +597,23 @@ object Notify {
     }
 
     // Notifications › Low laptop battery: once per low episode, with the Mac's local name and level only.
-    internal fun laptopPower(ctx: Context, name: String, percent: Int) {
-        if (!RuntimeGrant.notificationsEnabled(ctx)) return
-        runCatching {
-            nm(ctx).notify(ID_LAPTOP_POWER, Notification.Builder(ctx, CH_LAPTOP_POWER)
+    // True only when the OS accepted the post: the caller keeps the episode open otherwise. The
+    // channel and authorization are checked again at submission, not from a cached value.
+    internal fun laptopPower(ctx: Context, name: String, percent: Int): Boolean {
+        if (!RuntimeGrant.notificationsEnabled(ctx)) return false
+        val n = nm(ctx)
+        if (n.getNotificationChannel(CH_LAPTOP_POWER)?.importance
+                ?.let { it != NotificationManager.IMPORTANCE_NONE } != true) return false
+        return runCatching {
+            n.notify(ID_LAPTOP_POWER, Notification.Builder(ctx, CH_LAPTOP_POWER)
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(tr("Laptop battery low"))
                 .setContentText(tr("{name}: {percent}% left. Plug it in.", "name" to name, "percent" to percent))
                 .setContentIntent(openApp(ctx))
                 .setAutoCancel(true)
                 .build())
-        }
+            true
+        }.getOrDefault(false)
     }
 
     fun cancelLaptopPower(ctx: Context) = runCatching { nm(ctx).cancel(ID_LAPTOP_POWER) }.let { }

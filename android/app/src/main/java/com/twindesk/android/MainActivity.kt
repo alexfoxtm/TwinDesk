@@ -2180,17 +2180,22 @@ private fun NotificationsPage(core: Core, v: Int) {
                 }
             }
             if (core.host?.os == "mac") {
+                // The row's action belongs to what is displayed now: this route tenure and pair.
+                val laptopRoute = core.link.currentTrustedRoute()
+                val laptopHost = core.host
                 val laptopOn = core.laptopPower.enabled
                 val laptopCanNotify = core.laptopPower.canNotify
                 val laptopSupported = core.laptopPower.supported
                 val laptopHint = when {
                     !laptopCanNotify -> tr("Allow notifications in Android settings to receive battery alerts.")
-                    !laptopSupported && !laptopOn -> tr("Shows once {name} reports a laptop battery on this connection.", "name" to name)
+                    !laptopSupported -> tr("Shows once {name} reports a laptop battery on this connection.", "name" to name)
                     else -> tr("Tells you once when {name}’s battery drops to 20% while it runs on it, and again only after it charges to 25%. Works while connected; when the link is idle it can take a few minutes.", "name" to name)
                 }
-                SwitchRow(tr("Low laptop battery"), laptopHint, laptopOn) { on ->
-                    core.laptopPower.setEnabled(core.link.currentTrustedRoute(), on)
-                    if (on && !core.laptopPower.canNotify) {
+                // Unsupported states hide new grants but keep a saved one switchable off.
+                SwitchRow(tr("Low laptop battery"), laptopHint, laptopOn,
+                    enabled = laptopSupported || laptopOn, rowToggle = true) { on ->
+                    val accepted = core.laptopPower.setEnabled(laptopRoute, laptopHost, on)
+                    if (accepted && on && !core.laptopPower.canNotify) {
                         if (Build.VERSION.SDK_INT >= 33 &&
                             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
                         ) {
