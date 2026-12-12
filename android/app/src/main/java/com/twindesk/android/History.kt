@@ -34,6 +34,12 @@ class History(private val core: Core) {
         private const val DAY = 86_400_000L
         private const val ALIAS = "twindesk.history"
 
+        internal fun notifTime(message: JSONObject, receivedAt: Long): Long {
+            val at = (message.opt("at") as? Number)?.toDouble() ?: return receivedAt
+            // Check before truncating so a fractional future millisecond can't pass.
+            return if (at >= 1 && at <= receivedAt) at.toLong() else receivedAt
+        }
+
         internal fun insertNotif(list: MutableList<Entry>, entry: Entry) {
             if (entry.id.isNotEmpty()) {
                 if (list.any { it.id == entry.id && it.at > entry.at }) return
@@ -44,11 +50,12 @@ class History(private val core: Core) {
             if (list.size > MAX) list.removeAt(list.lastIndex)
         }
 
-        internal fun mergeNotifs(list: MutableList<Entry>, kept: List<Entry>) {
+        internal fun mergeNotifs(list: MutableList<Entry>, kept: List<Entry>, now: Long) {
             // Anonymous posts use the saved-history fallback key only during restore.
             fun key(e: Entry) = "${e.at}:${e.dir}:${e.sourceId}:${e.text}"
             val anonymous = list.filter { it.id.isEmpty() }.mapTo(HashSet(), ::key)
-            list.addAll(kept.filter { it.id.isNotEmpty() || anonymous.add(key(it)) })
+            // Saved rows have no receipt time. Restamping them on load would renew retention.
+            list.addAll(kept.filter { it.at in 1..now && (it.id.isNotEmpty() || anonymous.add(key(it))) })
             // Stable sorting keeps the session copy first on ties, even with an unordered old file.
             list.sortByDescending { it.at }
             val seen = HashSet<String>()
@@ -100,7 +107,7 @@ class History(private val core: Core) {
     }
 
     fun addNotif(id: String, app: String, title: String, body: String, at: Long) {
-        val entry = Entry(if (at > 0) at else System.currentTimeMillis(), body.take(2000), app = app, title = title, id = id)
+        val entry = Entry(at, body.take(2000), app = app, title = title, id = id)
         if (save) load()
         synchronized(notifList) { insertNotif(notifList, entry) }
         write()
@@ -128,7 +135,7 @@ class History(private val core: Core) {
                 }
                 synchronized(list) {
                     if (list === notifList) {
-                        mergeNotifs(list, kept)
+                        mergeNotifs(list, kept, System.currentTimeMillis())
                         return@synchronized
                     }
                     val seen = list.map { it.id.ifEmpty { "${it.at}:${it.dir}:${it.sourceId}:${it.text}" } }.toHashSet()
