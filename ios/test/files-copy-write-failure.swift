@@ -45,6 +45,14 @@ extension Files {
         }
     }
 
+    private static func classify(_ next: Files.CopyNext) -> String {
+        switch next {
+        case .accept: return "accept"
+        case .replay: return "replay"
+        case .retire: return "retire"
+        }
+    }
+
     // The receipt end() would send: it trusts the logical count and the chunks' hash, not the file.
     private static func acknowledges(_ outcome: Files.CopyOutcome) -> Bool {
         if case .done = outcome { return true }
@@ -112,6 +120,15 @@ extension Files {
         try retryHandle.close()
         let replayed = try Data(contentsOf: retryURL)
         precondition(replayed == payload)
+
+        // After the copy: a finished download retires instead of asking for a replay the computer
+        // has already retired; a failure before it finished still takes the early chunk fallback.
+        precondition(classify(Files.next(done, downloaded: true)) == "accept")
+        precondition(classify(Files.next(done, downloaded: false)) == "accept")
+        precondition(classify(Files.next(.retry, downloaded: false)) == "replay")
+        precondition(classify(Files.next(.retry, downloaded: true)) == "retire")
+        precondition(classify(Files.next(.retire, downloaded: false)) == "retire")
+        precondition(classify(Files.next(.retire, downloaded: true)) == "retire")
     }
 }
 

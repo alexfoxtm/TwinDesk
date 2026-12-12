@@ -11,6 +11,44 @@ import Foundation
 import Network
 import CryptoKit
 
+// One range's file writer. Its handle and every write live on the range's own serial queue, so
+// halt() takes that queue and returns only after the last write has finished: a handoff may then
+// reuse the file without an old range landing a late write in it. halt() must not run on the range
+// queue itself.
+final class Fx2RangeGate {
+    private let q: DispatchQueue
+    private var halted = false
+    private var handle: FileHandle?
+
+    init(_ q: DispatchQueue) { self.q = q }
+
+    // On the range queue.
+    func open(_ h: FileHandle) -> Bool {
+        if halted { return false }
+        handle = h
+        return true
+    }
+
+    // On the range queue: false once halted or on a failed write (the range stops there).
+    func write(_ d: Data) -> Bool {
+        guard !halted, let h = handle else { return false }
+        do { try h.write(contentsOf: d) } catch { return false }
+        return true
+    }
+
+    // On the range queue.
+    func close() { try? handle?.close(); handle = nil }
+
+    // From another queue: stop the writer and wait for it to finish.
+    func halt() {
+        q.sync {
+            halted = true
+            try? handle?.close()
+            handle = nil
+        }
+    }
+}
+
 enum Fx2 {
     static let path = "/twindesk/fx2/"
     static let oneRangeMax: Int64 = 8 << 20
@@ -60,7 +98,7 @@ enum Fx2 {
     static func get(_ to: To, id: String, url: URL, size: Int64, progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
         let j = Job(to, id: id, url: url, size: size, put: false, progress: progress, done: done)
         j.start()
-        return { j.cancel() }
+        return { j.stop() }
     }
 
     // Nothing through by then (a connection or TLS handshake that hangs: NWConnection has no timeout
@@ -80,6 +118,7 @@ enum Fx2 {
         private var reportAt = Date.distantPast
         private var ended = false
         private var conns: [NWConnection] = []
+        private var gates: [(q: DispatchQueue, gate: Fx2RangeGate)] = [] // a GET's range writers
 
         init(_ to: To, id: String, url: URL, size: Int64, put: Bool, progress: @escaping (Int64) -> Void, done: @escaping Done) {
             self.to = to; self.id = id; self.url = url; self.size = size; self.put = put; self.progress = progress; self.done = done
@@ -104,11 +143,21 @@ enum Fx2 {
 
         func cancel() { fail("cancelled") }
 
+        // The stop for a GET: returns only once every range writer has stopped, so the caller may
+        // rewind and replay into the same file. (cancel() alone only asks them to stop.)
+        func stop() {
+            fail("cancelled")
+            q.sync {} // waits for the failure block, which halts and drains the range queues
+        }
+
         private func fail(_ why: String) {
             q.async {
                 guard !self.ended else { return }
                 self.ended = true
                 self.conns.forEach { $0.cancel() }
+                // No range writer may still touch the file when the fallback reuses it: halting on
+                // each range's own queue waits out a write already in flight and fences the rest.
+                for g in self.gates { g.gate.halt() }
                 let f = Failure(early: self.moved == 0, why: why)
                 DispatchQueue.main.async { self.done(.failure(f)) }
             }
@@ -155,7 +204,11 @@ enum Fx2 {
             let tcp = NWProtocolTCP.Options()
             tcp.noDelay = true
             let c = NWConnection(host: NWEndpoint.Host(to.host), port: NWEndpoint.Port(rawValue: to.port)!, using: NWParameters(tls: tls, tcp: tcp))
-            q.sync { conns.append(c) }
+            let gate = Fx2RangeGate(rq)
+            q.sync {
+                conns.append(c)
+                if !put { gates.append((rq, gate)) }
+            }
             var began = false
             c.stateUpdateHandler = { [weak self] st in
                 guard let self = self else { return }
@@ -163,7 +216,7 @@ enum Fx2 {
                 case .ready:
                     if began { return }
                     began = true
-                    if self.put { self.send(c, r) } else { self.fetch(c, r) }
+                    if self.put { self.send(c, r) } else { self.fetch(c, r, gate) }
                 case .failed(let e): self.fail("\(e)")
                 case .waiting(let e): self.fail("\(e)") // unreachable: not worth waiting for
                 default: break
@@ -221,14 +274,16 @@ enum Fx2 {
             pump()
         }
 
-        // GET: the body written at the range's offset, hashed as it comes.
-        private func fetch(_ c: NWConnection, _ r: Range) {
+        // GET: the body written at the range's offset, hashed as it comes, through the gate so a
+        // handoff can wait for this writer to stop before it reuses the file.
+        private func fetch(_ c: NWConnection, _ r: Range, _ gate: Fx2RangeGate) {
             c.send(content: head("GET", r), completion: .contentProcessed { _ in })
             status(c) { code, first in
                 guard code == 200 else { return self.fail("HTTP \(code)") }
                 guard let fh = try? FileHandle(forWritingTo: self.url), (try? fh.seek(toOffset: UInt64(r.off))) != nil else {
                     return self.fail("can't write the file")
                 }
+                guard gate.open(fh) else { try? fh.close(); return } // halted: the fallback has the file
                 var h = SHA256()
                 var got: Int64 = 0
                 var pending = Data()
@@ -238,23 +293,23 @@ enum Fx2 {
                     pending.append(d)
                     got += Int64(d.count)
                     if pending.count >= Fx2.ioBytes || got == r.len {
-                        do { try fh.write(contentsOf: pending) } catch { return false }
+                        if !gate.write(pending) { gate.close(); return false }
                         self.count(pending.count)
                         pending.removeAll(keepingCapacity: true)
                     }
                     return true
                 }
                 func finish() {
-                    try? fh.close()
+                    gate.close()
                     self.rangeDone(r.i, Data(h.finalize()).hex)
                 }
-                if !first.isEmpty, !take(first) { try? fh.close(); return self.fail("too long") }
+                if !first.isEmpty, !take(first) { gate.close(); return self.fail("too long") }
                 func more() {
                     if got == r.len { return finish() }
                     c.receive(minimumIncompleteLength: 1, maximumLength: Fx2.ioBytes) { d, _, end, err in
-                        if let d = d, !d.isEmpty, !take(d) { try? fh.close(); return self.fail("too long, or no room") }
+                        if let d = d, !d.isEmpty, !take(d) { gate.close(); return self.fail("too long, or no room") }
                         if got == r.len { return finish() }
-                        if end || err != nil { try? fh.close(); return self.fail(err.map { "\($0)" } ?? "closed early") }
+                        if end || err != nil { gate.close(); return self.fail(err.map { "\($0)" } ?? "closed early") }
                         more()
                     }
                 }

@@ -12,7 +12,7 @@ import tempfile
 repo = Path(__file__).resolve().parents[2]
 source = (repo / 'ios/TwinDesk/Core/Files.swift').read_text()
 start = source.index('    private enum CopyOutcome {')
-end_marker = '        return .done(h, n)\n    }\n'
+end_marker = '        case .retry: return downloaded ? .retire : .replay\n        }\n    }\n'
 end = source.index(end_marker, start) + len(end_marker)
 # The sink in the fixture stands in for the destination handle; production keeps FileHandle.
 body = source[start:end].replace('into: FileHandle', 'into: Sink')

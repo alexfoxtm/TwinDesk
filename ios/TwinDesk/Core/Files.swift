@@ -482,6 +482,9 @@ final class Files: Feature {
             // The download's file goes away when this returns: moved aside at once (a rename), then
             // copied into ours and hashed off the session's queue.
             var kept: URL?
+            // The GET response finished: the computer has already retired its pending GET, so a
+            // {failed} pull cannot start a chunk replay any more.
+            let downloaded = error == nil && tmp != nil
             if error == nil, let tmp = tmp {
                 let k = FileManager.default.temporaryDirectory.appendingPathComponent("fx-" + UUID().uuidString)
                 if (try? FileManager.default.moveItem(at: tmp, to: k)) != nil { kept = k } else { error = "move failed" }
@@ -492,17 +495,18 @@ final class Files: Feature {
             DispatchQueue.main.async {
                 f.pulling = false
                 guard self.incoming[f.id] === f else { return }
-                switch outcome {
-                case .done(let h, let n):
+                switch Self.next(outcome, downloaded: downloaded) {
+                case .accept(let h, let n):
                     f.hash = h
                     f.got = n
                     self.addGot(f.batch, n)
                     if let e = f.heldEnd { f.heldEnd = nil; self.end(e) }
                 case .retire:
-                    // The staging could not be restored to empty: the chunk way must not append to
-                    // it, and no receipt may claim the partial file. Retire this transfer instead.
+                    // The staging could not be restored to empty, or a replay is no longer
+                    // possible: the chunk way must not append to it, and no receipt may claim
+                    // the partial file. Retire this transfer instead.
                     self.abort(f.id, "fast file: \(error ?? "the write could not be restored")", tell: true)
-                case .retry:
+                case .replay:
                     NSLog("TwinDesk: fast file %@: %@", f.name, error ?? "failed")
                     self.fxBroken = true
                     self.core.send(msg(Proto.T.filePull, ["id": f.id, "failed": true]))
@@ -607,6 +611,23 @@ final class Files: Feature {
             n += Int64(d.count)
         }
         return .done(h, n)
+    }
+
+    // What follows a fast-file copy. A failed copy may ask for a chunk replay only while the
+    // computer still holds the GET: it retires that GET when the response finishes, so after a
+    // completed download a {failed} pull is ignored and the transfer must be retired instead.
+    private enum CopyNext {
+        case accept(SHA256, Int64)
+        case replay
+        case retire
+    }
+
+    private static func next(_ outcome: CopyOutcome, downloaded: Bool) -> CopyNext {
+        switch outcome {
+        case .done(let h, let n): return .accept(h, n)
+        case .retire: return .retire
+        case .retry: return downloaded ? .retire : .replay
+        }
     }
 
     private func addGot(_ batch: String, _ n: Int64) {
