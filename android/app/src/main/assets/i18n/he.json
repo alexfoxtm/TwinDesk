@@ -1265,7 +1265,7 @@
   "When your paired Mac’s battery is low while it runs on it": "כשהסוללה של ה-Mac המזווג שלך חלשה בזמן שהוא פועל עליה",
   "Allow notifications in Android settings to receive battery alerts.": "אפשרו התראות בהגדרות Android כדי לקבל התראות סוללה.",
   "Shows once {name} reports a laptop battery on this connection.": "מופיע כשהמכשיר {name} מדווח על סוללת מחשב נייד בחיבור הזה.",
-  "Tells you once when {name}’s battery drops to 20% while it runs on it, and again only after it charges to 25%. Works while connected; when the link is idle it can take a few minutes.": "מודיע פעם אחת כשהסוללה של {name} יורדת ל-20% בזמן שהוא פועל עליה, ושוב רק לאחר טעינה ל-25%. עובד בזמן חיבור; כשהחיבור אינו פעיל זה עשוי לקחת כמה דקות.",
+  "Get one alert when {name} reaches 20% on battery power. Charges to 25% reset the alert. Idle connections can delay it.": "התראה אחת כש{name} מגיע ל־20% על סוללה. טעינה ל־25% מאפסת את ההתראה. חיבורים לא פעילים יכולים לעכב אותה.",
   "Laptop battery low": "סוללת המחשב הנייד חלשה",
   "{name}: {percent}% left. Plug it in.": "{name}: נותרו {percent}%. חברו למטען.",
   "Task completed": "המשימה הושלמה",

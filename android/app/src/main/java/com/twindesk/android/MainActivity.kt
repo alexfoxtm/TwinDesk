@@ -2180,20 +2180,24 @@ private fun NotificationsPage(core: Core, v: Int) {
                 }
             }
             if (core.host?.os == "mac") {
-                // The row's action belongs to what is displayed now: this route tenure and pair.
+                // One captured target for the name, the row values and the action: a welcome in
+                // between must not leave the row describing one Mac and switching another.
+                val laptopHost = core.host?.takeIf { it.os == "mac" }
                 val laptopRoute = core.link.currentTrustedRoute()
-                val laptopHost = core.host
-                val laptopOn = core.laptopPower.enabled
+                    ?.takeIf { laptopHost != null && it.id == laptopHost.id && it.fp == laptopHost.fp }
+                val laptopName = laptopHost?.name ?: name
+                val laptopOn = core.laptopPower.enabledFor(laptopHost)
                 val laptopCanNotify = core.laptopPower.canNotify
-                val laptopSupported = core.laptopPower.supported
+                val laptopSupported = core.laptopPower.supportedFor(laptopRoute)
+                val laptopModuleOn = core.moduleOn("notifications") && "notifications" !in Modules.off(core.store)
                 val laptopHint = when {
                     !laptopCanNotify -> tr("Allow notifications in Android settings to receive battery alerts.")
-                    !laptopSupported -> tr("Shows once {name} reports a laptop battery on this connection.", "name" to name)
-                    else -> tr("Tells you once when {name}’s battery drops to 20% while it runs on it, and again only after it charges to 25%. Works while connected; when the link is idle it can take a few minutes.", "name" to name)
+                    !laptopSupported -> tr("Shows once {name} reports a laptop battery on this connection.", "name" to laptopName)
+                    else -> tr("Get one alert when {name} reaches 20% on battery power. Charges to 25% reset the alert. Idle connections can delay it.", "name" to laptopName)
                 }
-                // Unsupported states hide new grants but keep a saved one switchable off.
+                // A saved grant can always be turned off; a new one only where it could work now.
                 SwitchRow(tr("Low laptop battery"), laptopHint, laptopOn,
-                    enabled = laptopSupported || laptopOn, rowToggle = true) { on ->
+                    enabled = laptopOn || (laptopSupported && laptopModuleOn), rowToggle = true) { on ->
                     val accepted = core.laptopPower.setEnabled(laptopRoute, laptopHost, on)
                     if (accepted && on && !core.laptopPower.canNotify) {
                         if (Build.VERSION.SDK_INT >= 33 &&

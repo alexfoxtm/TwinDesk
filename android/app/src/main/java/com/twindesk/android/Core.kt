@@ -383,6 +383,9 @@ class Core private constructor(val ctx: Context) : Link.Events {
     private fun applyCableOnly(on: Boolean) {
         if (on == store.flag(CABLE_ONLY, false)) return
         if (!store.commitFlag(CABLE_ONLY, on)) return
+        // The policy is committed first, so the laptop watch must retire on this same turn, before
+        // any queued wireless frame can still renew it.
+        laptopPower.transportChanged()
         if (on) {
             suspendWireless()
             adb.check()
@@ -551,9 +554,15 @@ class Core private constructor(val ctx: Context) : Link.Events {
         runCatching { wifiFast.hold(pcFast || peerFast) }
         runCatching { link.nudge() } // a hold started or ended: the computer hears within a tick
         requestTimers()
-        version.value++
+        uiChanged()
         MacWidget.changed(ctx)
         main.post { TwinService.refresh(ctx); if (started) bank.checkSoon() }
+    }
+
+    // A feature changed only what the screens show: redraw without nudging the computer into an
+    // extra heartbeat (Core.changed also asks the link to send).
+    fun uiChanged() {
+        version.value++
     }
 
     // Through Bluetooth, files wait for Wi-Fi (Netlink.holdOut).
@@ -1131,6 +1140,9 @@ class Core private constructor(val ctx: Context) : Link.Events {
             for (f in features) runCatching {
                 if (f === screen) screen.onLinkClosed(host, retainViewer) else f.onClosed()
             }
+            // The laptop watch is not a Feature: the primary route ended, so its tenure is retired
+            // here too (closeSocket sets idle without an onChange in some paths).
+            runCatching { laptopPower.linkChanged() }
             changed()
         }
         if (embedded && code == "route-handoff") {

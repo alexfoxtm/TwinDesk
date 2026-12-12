@@ -1224,7 +1224,7 @@
   "When your paired Mac’s battery is low while it runs on it": "Wenn der Akku deines gekoppelten Macs niedrig ist, während er damit läuft",
   "Allow notifications in Android settings to receive battery alerts.": "Erlaube Benachrichtigungen in den Android-Einstellungen, um Akkuwarnungen zu erhalten.",
   "Shows once {name} reports a laptop battery on this connection.": "Erscheint, sobald {name} in dieser Verbindung einen Laptop-Akku meldet.",
-  "Tells you once when {name}’s battery drops to 20% while it runs on it, and again only after it charges to 25%. Works while connected; when the link is idle it can take a few minutes.": "Meldet sich einmal, wenn der Akku von {name} auf 20 % fällt, während er damit läuft, und erneut erst nach dem Laden auf 25 %. Funktioniert während der Verbindung; bei untätiger Verbindung kann es ein paar Minuten dauern.",
+  "Get one alert when {name} reaches 20% on battery power. Charges to 25% reset the alert. Idle connections can delay it.": "Eine Meldung, wenn {name} im Akkubetrieb 20 % erreicht. Laden auf 25 % setzt die Meldung zurück. Bei untätiger Verbindung kann sie verzögert kommen.",
   "Laptop battery low": "Laptop-Akku schwach",
   "{name}: {percent}% left. Plug it in.": "{name}: noch {percent} %. Bitte anstecken.",
   "Task completed": "Aufgabe abgeschlossen",
