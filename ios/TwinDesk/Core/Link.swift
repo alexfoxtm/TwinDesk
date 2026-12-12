@@ -74,6 +74,11 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     private(set) var pair: PairState?
     private(set) var host: Computer?
     private(set) var rttMs: Int?
+    // The Connection Doctor's Check (Doctor.swift): one ping/pong on the live socket.
+    let roundTripCheck = RoundTripCheck()
+    // The last close of a session with a computer, for the Doctor. Kept per pair: another
+    // computer or a new pairing cannot inherit it.
+    private(set) var lastDoctorEvent: DoctorCloseEvent?
     private(set) var address = "" // where the socket goes now
     var connected: Bool { state == "connected" }
     // Through the USB cable (Usb.swift mirrors the computer's port on 127.0.0.1).
@@ -108,6 +113,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         }
     }
     private(set) var sessionID: UUID? // link queue; survives a transport move, never a new welcome
+    // The socket tenure a Doctor Check is admitted for: every open, handoff, close or replacement
+    // is a new one, so a tap from before starts nothing.
+    private var routeTenure: UInt64 = 0
     struct FileRoute: Equatable {
         let session: UUID
         let transport: UUID
@@ -320,6 +328,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             guard !self.viaTailnet, self.netemDial == nil, self.state == "connected", self.mode == "session", !self.resumeKey.isEmpty, self.host != nil else {
                 return DispatchQueue.main.async { done(false) }
             }
+            // The route is about to be replaced (even to the same computer): retire a waiting Check.
+            self.retireRoundTripCheck()
             self.dropPending(false)
             let a = address.contains(":") ? "[\(address)]" : address
             guard !address.isEmpty, port > 0, let url = URL(string: "wss://\(a):\(port)") else { return DispatchQueue.main.async { done(false) } }
@@ -365,6 +375,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     private func promote(_ t: URLSessionWebSocketTask) {
         guard let p = pending, p.task === t, state == "connected" else { return dropPending(false) }
         let old = ws
+        // A handoff, even to the same computer, is a new socket tenure: no Check from the old one.
+        retireRoundTripCheck()
         fileTransport = UUID()
         ws = t
         address = p.address
@@ -645,6 +657,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func onText(_ text: String) {
+        // The Doctor's Check is timed where its echo arrives, before the rest of the link's work.
+        let arrivedAt = DispatchTime.now().uptimeNanoseconds
         guard let m = decodeJSON(text) else { return }
         let t = m.str("t")
         lastRx = Date()
@@ -659,6 +673,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             if state == "connected" { raw(msg(Proto.T.pong, ["ts": m["ts"] ?? NSNull()])) }
             return
         case Proto.T.pong:
+            // A Check's echo is an opaque string on its own route. The heartbeat's number stays
+            // the passive sample's alone.
+            if roundTripCheck.pong(m["ts"], route: doctorRouteOnQueue(), arrivedAt: arrivedAt) { return }
             if let ts = m["ts"] as? NSNumber { rttMs = max(0, Int(Date().timeIntervalSince1970 * 1000) - ts.intValue) }
             return
         case Link.quietIdle:
@@ -1051,6 +1068,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         savedDial = nil
         clearEmbeddedSocket()
         let failure = discoveryMiss ? tr("The paired Mac is unavailable over Tailscale.") : failure
+        // A closed or replaced socket owns no Check, whatever the reason.
+        retireRoundTripCheck()
         if failure == "identity" { lastCode = "identity" }
         pinger?.cancel(); pinger = nil
         helloTimer?.cancel()
@@ -1072,6 +1091,11 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             return
         }
         let was = state
+        if let h = host, mode == "session", was == "connected" || was == "connecting" {
+            lastDoctorEvent = DoctorCloseEvent(hostId: h.id, fingerprint: h.fp,
+                                               reason: DoctorCloseReason.from(code: lastCode, identity: failure == "identity"),
+                                               at: Date())
+        }
         if failure == "identity" {
             setState("failed", tr("{name} looks different now. Forget it and pair again.", ["name": host?.name ?? tr("The computer")]))
         } else {
@@ -1090,6 +1114,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func closeSocket() {
+        retireRoundTripCheck()
         pinger?.cancel(); pinger = nil
         helloTimer?.cancel()
         let w = ws
@@ -1109,6 +1134,62 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         if wasConnected { state = "idle" }
         w?.cancel(with: .normalClosure, reason: nil)
         if wasConnected, let h = host { events?.linkClosed(h, "local") }
+    }
+
+    // ---- Connection Doctor (Doctor.swift): one explicit Check on the live socket ----
+
+    // The authenticated socket a tap is for, or nil. Read on Link's queue.
+    private func doctorRouteOnQueue() -> DoctorRoute? {
+        guard connected, let sessionID, ws != nil || embeddedSocket != nil else { return nil }
+        return DoctorRoute(session: sessionID, tenure: routeTenure)
+    }
+
+    // For the Doctor's row: what Check now would run on, from the main queue.
+    func doctorRoute() -> DoctorRoute? { q.sync { doctorRouteOnQueue() } }
+
+    // One ping with an opaque ts on the exact authenticated socket, timed by its pong. No new
+    // message type, no throughput, and the heartbeat's own timing is untouched. `route` is the one
+    // the button was shown for: a socket that left and came back is not the same route.
+    @discardableResult
+    func checkRoundTrip(_ route: DoctorRoute?) -> Bool {
+        return q.sync {
+            guard let route, doctorRouteOnQueue() == route else { return false }
+            let now = DispatchTime.now().uptimeNanoseconds
+            let token = Proto.randomHex(16)
+            guard roundTripCheck.start(route: route, token: token, now: now) else { return false }
+            // Something is going out on a quiet link: it is the documented probe.
+            if quietSince != nil && probeAt == nil { probeAt = Date() }
+            guard ws != nil || embeddedSocket != nil else {
+                roundTripCheck.sendFailed(route: route, token: token)
+                return false
+            }
+            raw(msg(Proto.T.ping, ["ts": token]))
+            scheduleRoundTripDeadline(route: route, token: token, startedAt: now)
+            return true
+        }
+    }
+
+    // The bounded wait runs on the main queue, not Link's serial queue: a busy Link must not
+    // extend it. A stale deadline is a no-op (the Check's route and token no longer match).
+    private func scheduleRoundTripDeadline(route: DoctorRoute, token: String, startedAt: UInt64) {
+        let limit = Double(roundTripCheckLimitMs) / 1000
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000_000
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, limit - elapsed)) { [weak self] in
+            guard let self else { return }
+            // The deadline carries its own instant: an echo that arrived before it but is
+            // correlated after it is still the measurement (RoundTripCheck.pong).
+            let firedAt = DispatchTime.now().uptimeNanoseconds
+            self.q.async { self.roundTripCheck.expire(route: route, token: token, now: firedAt) }
+        }
+    }
+
+    // Leaving the Doctor drops a Check still waiting; a finished result stays until the route does.
+    func dismissRoundTripCheck() { q.async { self.roundTripCheck.cancel() } }
+
+    // A new or gone socket, a handoff, a disconnect: its Check belongs to the old route.
+    private func retireRoundTripCheck() {
+        routeTenure &+= 1
+        roundTripCheck.clear()
     }
 
     private func setState(_ s: String, _ m: String) {
