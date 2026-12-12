@@ -14,17 +14,23 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,6 +41,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,6 +61,35 @@ internal class DeskScreenAwake(private val window: Window) {
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 }
+
+// What Desk mode offers, kept out of the composables so each rule is testable: a quick action
+// shows while its computer is connected and the feature is on, and a tap acts only for that same
+// computer, still connected, with the feature still on, so a stale control sends nothing.
+internal object DeskActions {
+    fun mediaReady(connected: Boolean, mediaOn: Boolean): Boolean = connected && mediaOn
+
+    fun deckReady(connected: Boolean, offered: Boolean, deckOn: Boolean): Boolean = connected && offered && deckOn
+
+    fun mediaAllowed(shownHostId: String?, currentHostId: String?, connected: Boolean, mediaOn: Boolean): Boolean =
+        allowed(shownHostId, currentHostId, connected, mediaOn)
+
+    fun deckAllowed(shownHostId: String?, currentHostId: String?, connected: Boolean, offered: Boolean, deckOn: Boolean): Boolean =
+        offered && allowed(shownHostId, currentHostId, connected, deckOn)
+
+    // The computer shown when the control was drawn is the one in front, still connected, and the
+    // feature is still on.
+    fun allowed(shownHostId: String?, currentHostId: String?, connected: Boolean, featureOn: Boolean): Boolean =
+        shownHostId != null && shownHostId == currentHostId && connected && featureOn
+
+    // The track's title, or the honest idle title when the computer sends no track.
+    fun mediaTitle(now: PcMedia.Now?): String = now?.title?.takeIf { it.isNotEmpty() } ?: tr("Nothing playing")
+
+    fun toggleLabel(now: PcMedia.Now?): String = if (now?.playing == true) tr("Pause") else tr("Play")
+}
+
+// The Deck opens in this task, so Back or its × comes back to Desk mode. DeckActivity.open adds
+// NEW_TASK, which can leave the Deck in another task.
+internal fun deckIntent(context: Context): Intent = Intent(context, DeckActivity::class.java)
 
 @Composable
 fun DeskModeCard(core: Core) {
@@ -146,17 +184,19 @@ class DeskModeActivity : ComponentActivity() {
 
 @Composable
 private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: () -> Unit, files: () -> Unit) {
-    var now by androidx.compose.runtime.remember { mutableStateOf(System.currentTimeMillis()) }
+    var clock by androidx.compose.runtime.remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
-            now = System.currentTimeMillis()
+            clock = System.currentTimeMillis()
             delay(1_000)
         }
     }
     val context = LocalContext.current
     val host = core.host
     val connected = host != null && core.link.connected
-    val playing = core.pcMedia.now.takeIf { connected && core.moduleOn("media") }
+    val mediaReady = DeskActions.mediaReady(connected, core.moduleOn("media"))
+    val track = core.pcMedia.now.takeIf { mediaReady }
+    val deckReady = DeskActions.deckReady(connected, core.deck.offered, core.moduleOn("deck"))
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 650.dp
         Column(
@@ -167,11 +207,11 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
                 Text(tr("Desk mode"), color = pal.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 TextButton(onClick = close) { Text(tr("Close")) }
             }
-            val clock: @Composable () -> Unit = {
+            val clockFace: @Composable () -> Unit = {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(android.text.format.DateFormat.getTimeFormat(context).format(Date(now)), color = pal.text,
+                    Text(android.text.format.DateFormat.getTimeFormat(context).format(Date(clock)), color = pal.text,
                         fontSize = if (wide) 76.sp else 52.sp, fontWeight = FontWeight.Light, textAlign = TextAlign.Center)
-                    Text(DateFormat.getDateInstance(DateFormat.FULL).format(Date(now)), color = pal.muted, textAlign = TextAlign.Center)
+                    Text(DateFormat.getDateInstance(DateFormat.FULL).format(Date(clock)), color = pal.muted, textAlign = TextAlign.Center)
                     battery?.let {
                         Text(tr("Battery {percent}%", "percent" to it) + if (plugged) " · " + tr("Plugged in") else "", color = pal.muted)
                     }
@@ -181,15 +221,28 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
             val controls: @Composable () -> Unit = {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(host?.name ?: tr("Open TwinDesk to connect to a computer"), color = pal.muted)
-                    if (playing != null) {
-                        Text(playing.title, color = pal.text, fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
-                        Text(playing.artist.ifEmpty { playing.app }, color = pal.muted)
+                    if (mediaReady && host != null) {
+                        // As on the Media page: the transport stays usable with no track, and only
+                        // the title is missing (Nothing playing), never the controls.
+                        Text(DeskActions.mediaTitle(track), color = pal.text, fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
+                        val sub = listOfNotNull(track?.artist?.ifEmpty { null }, track?.app?.ifEmpty { null }).joinToString(" · ")
+                        Text(
+                            if (track == null) tr("No music is playing on {name}", "name" to host.name) else sub.ifEmpty { host.name },
+                            color = pal.muted,
+                        )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { if (core.host?.id == host?.id && core.link.connected) core.pcMedia.control("previous") }, modifier = Modifier.weight(1f)) { Text(tr("Previous")) }
-                            Button(onClick = { if (core.host?.id == host?.id && core.link.connected) core.pcMedia.control("toggle") }, modifier = Modifier.weight(1f)) { Text(if (playing.playing) tr("Pause") else tr("Play")) }
-                            TextButton(onClick = { if (core.host?.id == host?.id && core.link.connected) core.pcMedia.control("next") }, modifier = Modifier.weight(1f)) { Text(tr("Next")) }
+                            val canMedia = DeskActions.mediaAllowed(host.id, core.host?.id, core.link.connected, core.moduleOn("media"))
+                            DeskMediaButton(Ico.prev, tr("Previous"), canMedia, Modifier.weight(1f)) {
+                                if (DeskActions.mediaAllowed(host.id, core.host?.id, core.link.connected, core.moduleOn("media"))) core.pcMedia.control("previous")
+                            }
+                            DeskMediaButton(if (track?.playing == true) Ico.pause else Ico.play, DeskActions.toggleLabel(track), canMedia, Modifier.weight(1f), accent = true) {
+                                if (DeskActions.mediaAllowed(host.id, core.host?.id, core.link.connected, core.moduleOn("media"))) core.pcMedia.control("toggle")
+                            }
+                            DeskMediaButton(Ico.next, tr("Next track"), canMedia, Modifier.weight(1f)) {
+                                if (DeskActions.mediaAllowed(host.id, core.host?.id, core.link.connected, core.moduleOn("media"))) core.pcMedia.control("next")
+                            }
                         }
-                    } else if (connected) Text(tr("No music is playing on {name}", "name" to host.name), color = pal.text)
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(
                             onClick = {
@@ -201,15 +254,41 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
                         ) { Text(tr("Touchpad")) }
                         Button(onClick = files, enabled = core.moduleOn("files"), modifier = Modifier.weight(1f)) { Text(tr("Files")) }
                     }
+                    if (deckReady) {
+                        Button(
+                            onClick = {
+                                if (DeskActions.deckAllowed(host?.id, core.host?.id, core.link.connected, core.deck.offered, core.moduleOn("deck")))
+                                    context.startActivity(deckIntent(context))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Ico.deck, null, modifier = Modifier.size(18.dp))
+                            Text(tr("Open Deck"), modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
                 }
             }
             if (wide) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                Column(Modifier.weight(1f)) { clock() }
+                Column(Modifier.weight(1f)) { clockFace() }
                 Column(Modifier.weight(1f)) { controls() }
             } else {
-                clock()
+                clockFace()
                 controls()
             }
         }
+    }
+}
+
+// A media transport control with a fixed size, so a larger font never pushes it off the row:
+// the icon carries the translated label as its description.
+@Composable
+private fun DeskMediaButton(icon: ImageVector, label: String, enabled: Boolean, modifier: Modifier = Modifier, accent: Boolean = false, onClick: () -> Unit) {
+    Box(
+        modifier.height(56.dp).clip(RoundedCornerShape(16.dp))
+            .background(if (accent) pal.accent.copy(alpha = if (enabled) 1f else 0.35f) else pal.chip)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, label, tint = if (accent) Color.White else pal.text.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(24.dp))
     }
 }
