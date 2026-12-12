@@ -730,7 +730,11 @@ class Kvm extends EventEmitter {
     if (first) this.input.releaseAll();
     this.drivenMouse = m.mouse !== false;
     this.drivenModifierState = m.crossingModifierV1 === true;
-    this.helper.send('crossingFlags', { flags: this.drivenModifierState && Number.isInteger(m.crossingFlags) ? m.crossingFlags & 15 : 0 });
+    // Clear any bits from an earlier crossing. A compatible driver follows the accept with a
+    // fresh watch snapshot (crossingWatch -> k.mod), the only current source: its take bits can
+    // be stale when a modifier was released while the accept was in flight. An older driver
+    // sends none, so it never had bits to keep.
+    this.helper.send('crossingFlags', { flags: 0 });
     if (m.mouse !== false) {
       if (portalAccepted) { /* the portal placement was acknowledged before accepting input */ }
       else if (typeof m.side === 'string') this.helper.send('place', { side: m.side, offset: Number(m.offset) || 0.5 });

@@ -93,6 +93,31 @@ struct PortalEdgeTest {
                  "a shorter custom cooldown is respected after inward motion")
     precondition(portalAdvanceArrival(localArr, now: 20.6, dx: 0, dy: 0, guardWindow: 0.5) == nil,
                  "arrival guard clears after guardWindow")
+
+    // An ordinary edge never takes the portal settle: full cooldown first, then the arrival guard.
+    let ordinaryArrival = PortalArrivalGuard(side: "left", at: 40.0, inward: 12.0)
+    precondition(ordinaryShouldSuppress(now: 40.08, lastCross: 40.0, cooldown: 0.25, arrival: ordinaryArrival, side: "left", guardWindow: 0.5),
+                 "ordinary edge keeps the full cooldown after inward travel")
+    precondition(!ordinaryShouldSuppress(now: 40.301, lastCross: 40.0, cooldown: 0.25, arrival: ordinaryArrival, side: "left", guardWindow: 0.5),
+                 "ordinary edge crosses after its cooldown")
+    let flickArrival = PortalArrivalGuard(side: "left", at: 40.0, inward: 0.0)
+    precondition(ordinaryShouldSuppress(now: 40.251, lastCross: 40.0, cooldown: 0.25, arrival: flickArrival, side: "left", guardWindow: 0.5),
+                 "ordinary edge holds a flick without enough inward movement")
+    precondition(!ordinaryShouldSuppress(now: 40.501, lastCross: 40.0, cooldown: 0.25, arrival: flickArrival, side: "left", guardWindow: 0.5),
+                 "ordinary guard expires at its window")
+    // One 4 pt move is 4 pt for every overlapping rule that reads the same guard.
+    var shared: PortalArrivalGuard? = PortalArrivalGuard(side: "left", at: 50.0, inward: 0)
+    shared = portalAdvanceArrival(shared, now: 50.01, dx: 4, dy: 0, guardWindow: 0.5)
+    precondition(shared?.inward == 4.0, "one move is counted once, not once per rule")
+    // A local file drag counts only when it could be handed off; it never starts a portal.
+    precondition(portalDragCountsArrival(capturing: false, edgeEnabled: true, dragFiles: true, allowed: true),
+                 "an eligible file drag counts its inward travel")
+    precondition(!portalDragCountsArrival(capturing: false, edgeEnabled: true, dragFiles: false, allowed: true),
+                 "a drag with file drags off does not count")
+    precondition(!portalDragCountsArrival(capturing: true, edgeEnabled: true, dragFiles: true, allowed: true),
+                 "a drag while capturing does not count")
+    precondition(!portalDragCountsArrival(capturing: false, edgeEnabled: true, dragFiles: true, allowed: false),
+                 "a blocked crossing does not count")
     print("shared-edge portal geometry: ok")
   }
 }

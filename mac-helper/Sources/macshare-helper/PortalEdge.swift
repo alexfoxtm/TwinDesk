@@ -43,6 +43,7 @@ func portalAdvanceArrival(_ arrival: PortalArrivalGuard?, now t: Double, dx: Dou
 /// Once the pointer has moved at least `minInward` pt away from `arrival.side`, returning through
 /// that edge is allowed after a brief settle floor (`min(cooldown, 0.04)` s) instead of waiting
 /// out the full cooldown, eliminating felt lag while still preventing ping-pong loops.
+/// Only an explicit portal reversal may use this: an ordinary edge uses `ordinaryShouldSuppress`.
 func portalShouldSuppress(now t: Double, lastCross: Double, cooldown: Double,
                           arrival: PortalArrivalGuard?, side: String, guardWindow: Double,
                           minInward: Double = 8) -> Bool {
@@ -55,6 +56,24 @@ func portalShouldSuppress(now t: Double, lastCross: Double, cooldown: Double,
     return false
   }
   return elapsed < cooldown
+}
+
+/// True while an ordinary edge must stay closed: the full cooldown after a crossing, then the
+/// arrival guard until the pointer moved `minInward` pt away from the arrival side or `guardWindow`
+/// passed. No short settle: that is only for an explicit portal reversal.
+func ordinaryShouldSuppress(now t: Double, lastCross: Double, cooldown: Double,
+                            arrival: PortalArrivalGuard?, side: String, guardWindow: Double,
+                            minInward: Double = 8) -> Bool {
+  if t - lastCross < cooldown { return true }
+  if let a = arrival, a.side == side, t - a.at < guardWindow, a.inward < minInward { return true }
+  return false
+}
+
+/// A local file drag counts its inward travel once per event, like a mouse move, but only when
+/// it could be handed off: file drags on, the edge open, and the crossing allowed. A drag never
+/// starts a portal; this only feeds the arrival guard.
+func portalDragCountsArrival(capturing: Bool, edgeEnabled: Bool, dragFiles: Bool, allowed: Bool) -> Bool {
+  !capturing && edgeEnabled && dragFiles && allowed
 }
 
 /// Maps a display-local offset from `source` range onto `target` range (matches shared/cursor-portals.js mapOffset).

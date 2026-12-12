@@ -107,13 +107,19 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
     assert.deepEqual(A.helper.commands.filter((c) => c.cmd === 'capture').at(-1).args, { on: false }, 'returns to the captured source');
   }
   // Hold-key fluidity: a portal crossed while a modifier is held carries its bits with kvm.take,
-  // so the receiving Mac can shorten its return-edge guard instead of waiting out the cooldown.
+  // and the receiving Mac learns the held modifier from the post-accept watch snapshot, so it
+  // can shorten its return-edge guard instead of waiting out the cooldown.
+  const watchesBeforeHold = A.helper.commands.filter((c) => c.cmd === 'crossingWatch').length;
   A.helper.emit('event', 'portal', { id: 'laptop', offset: 0.25, crossingFlags: 1 });
   await tick();
   assert.equal(A.kvm.mode, 'driving');
   assert.equal(B.kvm.mode, 'driven');
   assert.equal(A.server.messages.filter((m) => m.t === P.T.KVM_TAKE).at(-1).crossingFlags, 1,
     'KVM_TAKE carries the crossing modifiers held on the driver');
+  assert.equal(A.helper.commands.filter((c) => c.cmd === 'crossingWatch').length, watchesBeforeHold + 1,
+    'the accept starts the driver watch');
+  A.helper.emit('event', 'ev', { ev: { t: P.T.K_CROSSING_MODIFIERS, flags: 1 } }); // the watch's snapshot
+  await tick();
   assert.deepEqual(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args, { flags: 1 },
     'the receiving helper learns the held modifier for its return edge');
   B.helper.emit('event', 'return', { offset: 0.5 });
@@ -167,6 +173,38 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(B.kvm.mode, 'driving');
   B.kvm.mode = 'home';
   B.helper.request = originalRequest;
+
+  // A Command released while the accept is in flight is not applied to the return edge: the take's
+  // bits are cleared, and only the fresh post-accept watch snapshot may set them.
+  {
+    const watchesBefore = A.helper.commands.filter((c) => c.cmd === 'crossingWatch').length;
+    const send = B.server.sendToClient;
+    let accept;
+    B.server.sendToClient = (m) => { if (m.t === P.T.KVM_ACCEPT) { accept = m; return; } send(m); };
+    A.helper.emit('event', 'portal', { id: 'laptop', offset: 0.25, crossingFlags: 1 });
+    await tick();
+    assert.equal(B.kvm.mode, 'driven');
+    assert.equal(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args.flags, 0,
+      'the take bits are not trusted before the accept watch snapshot');
+    assert.ok(accept, 'the accept was withheld');
+    send(accept);
+    await tick();
+    assert.equal(A.helper.commands.filter((c) => c.cmd === 'crossingWatch').length, watchesBefore + 1,
+      'the accept starts the watch');
+    A.helper.emit('event', 'ev', { ev: { t: P.T.K_CROSSING_MODIFIERS, flags: 0 } });
+    await tick();
+    assert.equal(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args.flags, 0,
+      'the released Command stays released');
+    A.helper.emit('event', 'ev', { ev: { t: P.T.K_CROSSING_MODIFIERS, flags: 1 } });
+    await tick();
+    assert.equal(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args.flags, 1,
+      'a continuous hold still reaches the return edge');
+    B.helper.emit('event', 'return', { offset: 0.5 });
+    await tick();
+    assert.equal(A.kvm.mode, 'home');
+    assert.equal(B.kvm.mode, 'home');
+    B.server.sendToClient = send;
+  }
 
   A.kvm.map.onDisplays({ displays: B.kvm.map.mine, portalVersion: 2 });
   A.kvm.config();

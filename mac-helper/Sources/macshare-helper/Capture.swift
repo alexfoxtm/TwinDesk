@@ -162,8 +162,9 @@ final class Capture {
   private var lastPortalPoint: (point: CGPoint, at: Double)?
   // No new crossing within `cooldown` of the last one, either way (kvmConfig `cooldownMs`,
   // KVM_CROSS_COOLDOWN_MS). After arriving, the edge it came through stays guarded until the pointer
-  // moved 8 pt inward (then a brief 40 ms settle) or `guardWindow` passed, so the end of a flick
-  // doesn't bounce straight back.
+  // moved 8 pt inward (then a brief 40 ms settle for an explicit portal reversal) or `guardWindow`
+  // passed, so the end of a flick doesn't bounce straight back. An ordinary edge always keeps the
+  // full cooldown.
   private var cooldown = 0.25
   private let guardWindow = 0.5
   // A push crosses once it went `resistance` outward and lasted `dwell` (kvmConfig `dwellMs`,
@@ -615,7 +616,7 @@ final class Capture {
           let portal = i >= 0 && i < self.portalReturns.count ? self.portalReturns[i] : nil
           let keyed = portal.map { !$0.modifiers.isEmpty || $0.key != nil } ?? false
           let effResistance = (keyed || !self.remoteCrossingFlags.isEmpty) ? 0.0 : self.returnResistance
-          let off = self.push(&st, p, dx, dy, side, effResistance, nil, edgeOverride: onEdge)
+          let off = self.push(&st, p, dx, dy, side, effResistance, nil, edgeOverride: onEdge, fastReturn: true)
           self.retBy[key] = st
           return off
         },
@@ -696,9 +697,11 @@ final class Capture {
     guard !returnRequiresModifier || allowsCrossing(required: crossingModifier, flags: flags) else { ret.push = 0; return }
     let portalEdge: Bool? = portalReturn == nil ? nil : (portalReturnStops(for: flags).first.map { portalReturnContains(p, stop: $0) } ?? false)
     // Holding the crossing modifier (sent with the handover) crosses without resistance lag. Only a
-    // portal return is softened: an ordinary edge keeps its resistance.
-    let effResistance = (portalReturn != nil && !remoteCrossingFlags.isEmpty) ? 0.0 : returnResistance
-    guard let side = returnSide, let off = push(&ret, p, dx, dy, side, effResistance, returnZones, edgeOverride: portalEdge) else { return }
+    // return through the portal is softened: an ordinary edge keeps its resistance and full cooldown.
+    let throughPortal = portalEdge == true
+    let effResistance = (throughPortal && !remoteCrossingFlags.isEmpty) ? 0.0 : returnResistance
+    guard let side = returnSide, let off = push(&ret, p, dx, dy, side, effResistance, returnZones,
+                                               edgeOverride: portalEdge, fastReturn: throughPortal) else { return }
     returnSide = nil
     lastCross = now()
     Flash.shared.leave(at: p, side: side)
@@ -768,13 +771,20 @@ final class Capture {
   }
 
   /// Accumulate outward motion on an outer edge; returns the offset when it went through.
+  /// `fastReturn` is for an explicit portal reversal only: an ordinary edge keeps the full
+  /// cooldown and the arrival guard, whatever its resistance.
   private func push(_ st: inout (push: Double, at: Double, since: Double), _ p: CGPoint, _ dx: Double, _ dy: Double,
-                    _ side: String, _ resistance: Double, _ zones: [Zone]?, edgeOverride: Bool? = nil) -> Double? {
+                    _ side: String, _ resistance: Double, _ zones: [Zone]?, edgeOverride: Bool? = nil,
+                    fastReturn: Bool = false) -> Double? {
     let out = side == "right" ? dx : side == "left" ? -dx : side == "bottom" ? dy : -dy
     let t = now()
     if t - st.at > 0.3 { st.push = 0 }
-    if portalShouldSuppress(now: t, lastCross: lastCross, cooldown: cooldown,
-                            arrival: arrival, side: side, guardWindow: guardWindow) {
+    let suppressed = fastReturn
+      ? portalShouldSuppress(now: t, lastCross: lastCross, cooldown: cooldown,
+                             arrival: arrival, side: side, guardWindow: guardWindow)
+      : ordinaryShouldSuppress(now: t, lastCross: lastCross, cooldown: cooldown,
+                               arrival: arrival, side: side, guardWindow: guardWindow)
+    if suppressed {
       st.push = 0
       return nil
     }
@@ -841,7 +851,7 @@ final class Capture {
       // A portal with its own key chord crosses without resistance lag once that chord is held;
       // a shortcut-free portal keeps the normal edge resistance.
       let portalResistance = (portal.flags.rawValue != 0 || portal.key != nil) ? 0.0 : resistance
-      let hit = push(&state, p, dx, dy, portal.side, portalResistance, nil)
+      let hit = push(&state, p, dx, dy, portal.side, portalResistance, nil, fastReturn: true)
       portalPush[portal.id] = state
       if hit != nil { return (portal.id, portal.side, offset, nil, portal.from...portal.to, portal.localTarget) }
     }
@@ -1254,6 +1264,13 @@ final class Capture {
     if type != .mouseMoved { updateReturnPosition(e.location) }
 #endif
     let allowed = !capturing && edgeEnabled ? crossingAllowed(e.flags) : true
+    // A local file drag moves the pointer like a mouse move (which checkReturn counts): count its
+    // inward travel once per event, so dragging back through the edge is not held to the full guard
+    // window. It never starts a portal.
+    if type == .leftMouseDragged,
+       portalDragCountsArrival(capturing: capturing, edgeEnabled: edgeEnabled, dragFiles: dragFiles, allowed: allowed) {
+      arrival = portalAdvanceArrival(arrival, now: now(), dx: dx, dy: dy, guardWindow: guardWindow)
+    }
     if type == .leftMouseDown && edgeEnabled && dragFiles { dragPbCount = NSPasteboard(name: .drag).changeCount }
     // A file drag pushed through the crossing edge carries the files over.
 #if MULTI
