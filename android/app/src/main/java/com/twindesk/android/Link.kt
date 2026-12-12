@@ -96,7 +96,9 @@ class Link(
     @Volatile var rttMs: Long? = null; private set
     // The Connection Doctor's Check (ConnectionDoctor.kt): one ping/pong on the live socket.
     internal val roundTripCheck = RoundTripCheck()
-    private var roundTripTimer: ScheduledFuture<*>? = null
+    // Admission and retirement of a Check are serialized on this, so a tap cannot start one on a
+    // route tenure that a promotion, fallback or disconnect just retired.
+    private val roundTripLock = Any()
     // On a USB cable: the computer's port reached through adb reverse on this device's 127.0.0.1.
     @Volatile var wired = false; private set
     // USB-only. Loopback is also BLE, embedded and the relay, so a 127.0.0.1 address is not proof.
@@ -653,8 +655,9 @@ class Link(
         if (dial != null && state == "connecting") setState("idle", "") else events.onChange()
     }
 
-    // The socket welcome authenticated, with the pair it authenticated. A later socket is a new one.
-    class TrustedRoute(val marker: Any, val id: String, val fp: String) {
+    // The socket welcome authenticated, with the pair it authenticated. A later socket is a new
+    // one; revision names this socket's tenure, which changes even when a fallback returns to it.
+    class TrustedRoute(val marker: Any, val id: String, val fp: String, val revision: Any? = null) {
         internal fun matches(socket: Any, id: String, fp: String): Boolean =
             marker === socket && this.id == id && this.fp == fp && id.isNotEmpty() && fp.isNotEmpty()
     }
@@ -663,7 +666,7 @@ class Link(
         if (w !== ws) return null
         val h = host ?: return null
         if (parting || state != "connected" || h.id.isEmpty() || h.fp.isEmpty()) return null
-        return TrustedRoute(w, h.id, h.fp)
+        return TrustedRoute(w, h.id, h.fp, widgetRouteRevision)
     }
 
     internal fun currentTrustedRoute(): TrustedRoute? = ws?.let(::trustedRoute)
@@ -672,34 +675,38 @@ class Link(
     // its pong. No new message type, no throughput, and the heartbeat's own timing is untouched.
     // On a quiet link the ping is ordinary outgoing traffic, so the documented probe follows it.
     internal fun checkRoundTrip(route: TrustedRoute?): Boolean {
-        val w = matches(route) ?: return false
+        val now = SystemClock.elapsedRealtime()
         val token = Proto.randomHex(16)
-        if (!roundTripCheck.start(w, token, SystemClock.elapsedRealtime())) return false
-        if (!sendOn(w, msg(Proto.T.PING, "ts" to token))) {
-            roundTripCheck.cancel()
-            events.onChange()
-            return false
+        return synchronized(roundTripLock) {
+            // The route carries the tenure it was shown for: a socket that left and came back is
+            // not the same route, so a tap from before cannot start a new Check on it.
+            if (route == null || widgetRouteRevision !== route.revision) return@synchronized false
+            val w = matches(route) ?: return@synchronized false
+            if (!roundTripCheck.start(w, token, now)) return@synchronized false
+            if (!sendOn(w, msg(Proto.T.PING, "ts" to token))) {
+                roundTripCheck.sendFailed()
+                return@synchronized false
+            }
+            scheduleRoundTripDeadline(w, token, now)
+            true
         }
-        roundTripTimer?.cancel(false)
-        roundTripTimer = exec.schedule({
-            if (roundTripCheck.expire(w, token)) events.onChange()
-        }, ROUND_TRIP_CHECK_MS, TimeUnit.MILLISECONDS)
-        events.onChange()
-        return true
+    }
+
+    // The bounded wait runs on the main looper, not the link's serial executor: a busy Link must
+    // not extend it. A stale deadline is a no-op (the Check's socket and token no longer match).
+    private fun scheduleRoundTripDeadline(socket: Any, token: String, startedAt: Long) {
+        val remaining = (startedAt + ROUND_TRIP_CHECK_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        alarmHandler.postDelayed({ roundTripCheck.expire(socket, token) }, remaining)
     }
 
     // Leaving the Doctor drops a Check still waiting; a finished result stays until the route does.
     internal fun dismissRoundTripCheck() {
-        roundTripTimer?.cancel(false)
-        roundTripTimer = null
-        if (roundTripCheck.cancel()) events.onChange()
+        synchronized(roundTripLock) { roundTripCheck.cancel() }
     }
 
-    // A new or gone socket: its Check's progress and result belong to the old route.
-    private fun clearRoundTripCheck() {
-        roundTripTimer?.cancel(false)
-        roundTripTimer = null
-        roundTripCheck.clear()
+    // A new or gone socket, a disconnect: its Check belongs to the old route.
+    private fun retireRoundTripCheck() {
+        synchronized(roundTripLock) { roundTripCheck.clear() }
     }
 
     fun accepts(route: TrustedRoute?): Boolean = matches(route) != null
@@ -947,6 +954,9 @@ class Link(
     // must not re-arm that intent after Stop, Forget or another explicit connection choice.
     internal fun invalidateReturn() {
         parting = true
+        // Revoked here, synchronously with the route: a Check's queued echo or deadline must not
+        // publish a result after Stop, Forget or another connection choice.
+        retireRoundTripCheck()
         lanHandoff.getAndSet(null)?.socket?.cancel()
         lockTunnel.get()?.cancel()
         embeddedTurn?.close()
@@ -1359,7 +1369,7 @@ class Link(
         alt = ws
         altBle = ble
         ws = w
-        clearRoundTripCheck()
+        retireRoundTripCheck()
         lockTunnel.get()?.takeIf { it.marker === alt }?.cancel()
         ble = false
         requestMacNode()
@@ -1393,7 +1403,7 @@ class Link(
         val previous = ws
         alt = null
         ws = a
-        clearRoundTripCheck()
+        retireRoundTripCheck()
         lockTunnel.get()?.takeIf { it.marker === previous }?.cancel()
         ble = altBle
         requestMacNode()
@@ -1416,6 +1426,9 @@ class Link(
         override fun onMessage(webSocket: WebSocket, text: String) {
             val receivedAt = SystemClock.elapsedRealtime()
             val receivedWall = System.currentTimeMillis()
+            // The Doctor's Check is timed where its echo arrives, before any link work queues
+            // behind it. Only while one waits is the frame parsed here.
+            if (roundTripCheck.waiting) onRoundTripEcho(text, webSocket, receivedAt)
             this@Link.run {
                 if (webSocket === pending) {
                     lastRxOf[webSocket] = receivedWall
@@ -1543,6 +1556,16 @@ class Link(
         Log.w("PhoneApps", "Inventory dropped reason=$reason requestId=${phoneAppsLogId(m)} routeAccepted=false")
     }
 
+    // The echo of a Check, on the socket's own callback and before the link queue: its elapsed
+    // time is the arrival's. The Check itself refuses a foreign socket, token or a late arrival.
+    private fun onRoundTripEcho(text: String, ingress: WebSocket, receivedAt: Long) {
+        // A pong is a tiny envelope around a short token; a screen or file frame is not parsed here.
+        if (text.length > 256) return
+        val m = runCatching { JSONObject(text) }.getOrNull() ?: return
+        if (m.optString("t") != Proto.T.PONG) return
+        roundTripCheck.pong(m.opt("ts"), ingress, receivedAt)
+    }
+
     private fun onText(text: String, ingress: WebSocket, receivedAt: Long) {
         val m = runCatching { JSONObject(text) }.getOrNull() ?: return
         val t = m.optString("t")
@@ -1595,14 +1618,10 @@ class Link(
                 return
             }
             Proto.T.PONG -> {
+                // A Check's opaque echo is correlated where it arrives (Listener.onMessage), so
+                // queue delay never becomes its time. Only the heartbeat's numeric sample is here.
                 val ts = m.opt("ts")
-                if (ts is String) {
-                    // A Check's opaque echo: ours completes, any other leaves the passive round
-                    // trip as it was. Never a heartbeat sample.
-                    if (roundTripCheck.pong(ts, ingress, SystemClock.elapsedRealtime())) events.onChange()
-                    return
-                }
-                passiveRtt(lastRx, ts)?.let { rttMs = it }
+                if (ts !is String) passiveRtt(lastRx, ts)?.let { rttMs = it }
                 return
             }
             QUIET_IDLE -> {
@@ -2154,7 +2173,7 @@ class Link(
         val discoveryMiss = wasEmbedded && embeddedHost?.embeddedNode == null && !helloSent
         if (wasEmbedded && parting) lastCode = "local"
         cancelBeat()
-        clearRoundTripCheck()
+        retireRoundTripCheck()
         quietSince = 0L
         helloTimer?.cancel(false)
         reclaimHello = false
@@ -2223,7 +2242,7 @@ class Link(
         val dial = embeddedDial
         val wasEmbedded = dial != null
         cancelBeat()
-        clearRoundTripCheck()
+        retireRoundTripCheck()
         helloTimer?.cancel(false)
         reclaimHello = false
         reclaimDeadline = 0L

@@ -63,6 +63,18 @@ class ConnectionDoctorTest {
     }
 
     @Test
+    fun aReplyAtExactlyTheDeadlineIsLate() {
+        val check = RoundTripCheck()
+        val socket = Any()
+        assertTrue(check.start(socket, "probe", 1_000))
+        // The computers time out at ms >= limit (shared/connection-doctor-session.js): the same
+        // boundary here, whichever of the reply and the deadline runs first.
+        assertTrue(check.pong("probe", socket, 1_000 + ROUND_TRIP_CHECK_MS))
+        assertEquals(RoundTripCheck.Phase.FAILED, check.phase)
+        assertNull(check.ms)
+    }
+
+    @Test
     fun staleCancelledAndTimedOutChecksNeverBecomeSamples() {
         val socket = Any()
         val check = RoundTripCheck()

@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import kotlinx.coroutines.flow.MutableStateFlow
 
 internal enum class ConnectionCloseReason {
     LOCAL, INTERRUPTED, ASLEEP, REPLACED, RELEASED, BAD_PAIRING, IDENTITY, VERSION, PAUSED;
@@ -50,8 +51,17 @@ internal class ConnectionObservations {
         last?.takeIf { it.id == id && it.fingerprint == fingerprint }
 }
 
-// The Doctor's Check, at most this long (docs/protocol.md "Connection Doctor").
+// The Doctor's Check, at most this long (docs/protocol.md "Connection Doctor"). A reply at
+// exactly this age is late, the same boundary as the computers (shared/connection-doctor-session.js).
 internal const val ROUND_TRIP_CHECK_MS = 5000L
+
+// What the Doctor's round-trip row shows. Published as its own observable value: a Check's
+// progress must not go through Link.Events.onChange(), which also nudges the heartbeat.
+internal data class RoundTripView(
+    val phase: RoundTripCheck.Phase,
+    val ms: Long? = null,
+    val failure: RoundTripCheck.Failure = RoundTripCheck.Failure.NONE,
+)
 
 // One user-requested Check on the live session: a ping whose ts is an opaque token, timed by the
 // pong that echoes it, on the exact socket that carried it. The computers do the same
@@ -59,15 +69,27 @@ internal const val ROUND_TRIP_CHECK_MS = 5000L
 // can never be mistaken for it, and no echo ever replaces the passive rttMs.
 internal class RoundTripCheck {
     enum class Phase { IDLE, WAITING, MEASURED, FAILED }
+    enum class Failure { NONE, TIMEOUT, SEND }
 
     @Volatile var phase = Phase.IDLE
         private set
     @Volatile var ms: Long? = null
         private set
+    @Volatile var failure = Failure.NONE
+        private set
+
+    // Read by the Doctor in its own Compose scope. Recomposition of that row is its only effect.
+    val view = MutableStateFlow(RoundTripView(Phase.IDLE))
+
+    val waiting get() = phase == Phase.WAITING
 
     private var token = ""
     private var socket: Any? = null
     private var startedAt = 0L
+
+    private fun publish() {
+        view.value = RoundTripView(phase, ms, failure)
+    }
 
     // false while another Check is still waiting: one Check at a time.
     @Synchronized fun start(socket: Any, token: String, now: Long): Boolean {
@@ -76,23 +98,28 @@ internal class RoundTripCheck {
         this.socket = socket
         startedAt = now
         ms = null
+        failure = Failure.NONE
         phase = Phase.WAITING
+        publish()
         return true
     }
 
-    // A pong's echoed ts on the socket it arrived on. Only this Check's token, on its pinned
-    // socket and inside the deadline, is a measurement. A stale, foreign or late echo changes
-    // nothing (a late one is the deadline's failure, already recorded).
-    @Synchronized fun pong(ts: Any?, socket: Any, now: Long): Boolean {
+    // A pong's echoed ts on the socket it arrived on, at its monotonic arrival. Only this Check's
+    // token, on its pinned socket and inside the deadline, is a measurement. A stale, foreign or
+    // late echo changes nothing (a late one is the deadline's failure).
+    @Synchronized fun pong(ts: Any?, socket: Any, arrivedAt: Long): Boolean {
         if (ts !is String || ts != token) return false
         if (socket !== this.socket || phase != Phase.WAITING) return false
-        val elapsed = now - startedAt
-        if (elapsed < 0 || elapsed > ROUND_TRIP_CHECK_MS) {
+        val elapsed = arrivedAt - startedAt
+        if (elapsed < 0 || elapsed >= ROUND_TRIP_CHECK_MS) {
             phase = Phase.FAILED
+            failure = Failure.TIMEOUT
+            publish()
             return true
         }
         ms = elapsed
         phase = Phase.MEASURED
+        publish()
         return true
     }
 
@@ -100,6 +127,17 @@ internal class RoundTripCheck {
     @Synchronized fun expire(socket: Any, token: String): Boolean {
         if (phase != Phase.WAITING || socket !== this.socket || token != this.token) return false
         phase = Phase.FAILED
+        failure = Failure.TIMEOUT
+        publish()
+        return true
+    }
+
+    // The ping could not be written: say so instead of falling back to the passive reading.
+    @Synchronized fun sendFailed(): Boolean {
+        if (phase != Phase.WAITING) return false
+        phase = Phase.FAILED
+        failure = Failure.SEND
+        publish()
         return true
     }
 
@@ -109,6 +147,7 @@ internal class RoundTripCheck {
         phase = Phase.IDLE
         socket = null
         token = ""
+        publish()
         return true
     }
 
@@ -116,8 +155,10 @@ internal class RoundTripCheck {
     @Synchronized fun clear() {
         phase = Phase.IDLE
         ms = null
+        failure = Failure.NONE
         socket = null
         token = ""
+        publish()
     }
 }
 
