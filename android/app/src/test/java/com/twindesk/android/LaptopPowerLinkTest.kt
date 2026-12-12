@@ -61,7 +61,7 @@ class LaptopPowerLinkTest {
             if (ping.opt("ts") !is Number) return null
             return JSONObject().put("v", 1).put("on", true).put("epoch", "epoch-1")
         }
-        override fun observe(route: Link.TrustedRoute, ping: JSONObject) {
+        override fun observe(route: Link.TrustedRoute, ping: JSONObject, receivedWall: Long) {
             observed++
             last = route
         }
@@ -99,6 +99,7 @@ class LaptopPowerLinkTest {
         val link = Link(Store(context), events, context = context)
         private val onText = Link::class.java.getDeclaredMethod(
             "onText", String::class.java, WebSocket::class.java, Long::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType, Any::class.java,
         ).apply { isAccessible = true }
 
         init {
@@ -111,7 +112,9 @@ class LaptopPowerLinkTest {
             link.laptopPower = hook
         }
 
-        fun deliver(socket: WebSocket, text: String) = onText.invoke(link, text, socket, SystemClock.elapsedRealtime())
+        fun deliver(socket: WebSocket, text: String) = onText.invoke(
+            link, text, socket, SystemClock.elapsedRealtime(), System.currentTimeMillis(), link.widgetRouteRevision,
+        )
 
         fun drain() {
             var guard = 0

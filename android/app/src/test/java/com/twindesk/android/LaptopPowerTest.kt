@@ -85,9 +85,24 @@ class LaptopPowerTest {
             21 to "battery", 20 to "battery", 19 to "battery", 18 to "battery",
             20 to "ac", 24 to "ac", 25 to "ac", 20 to "battery",
         )
-        val alerts = journey.count { (level, source) -> latch.decide(level, source) == LaptopPowerAction.ALERT }
+        val alerts = journey.count { (level, source) ->
+            val action = latch.decide(level, source)
+            // The caller commits the fired bit only after the OS accepted the alert.
+            if (action == LaptopPowerAction.ALERT) fired = true
+            action == LaptopPowerAction.ALERT
+        }
         assertEquals(2, alerts)
         assertTrue("the last 20 is a new episode", fired)
+    }
+
+    @Test
+    fun aFailedPostLeavesTheEpisodeOpen() {
+        var fired = false
+        val latch = LaptopPowerLatch({ fired }, { fired = it })
+        assertEquals(LaptopPowerAction.ALERT, latch.decide(20, "battery"))
+        // The post failed, so the caller did not set the bit: the next low sample is the same episode.
+        assertEquals(LaptopPowerAction.ALERT, latch.decide(19, "battery"))
+        assertFalse(fired)
     }
 
     @Test
@@ -95,6 +110,7 @@ class LaptopPowerTest {
         var fired = false
         val latch = LaptopPowerLatch({ fired }, { fired = it })
         assertEquals(LaptopPowerAction.ALERT, latch.decide(20, "battery"))
+        fired = true
         assertEquals(LaptopPowerAction.CANCEL, latch.decide(20, "ac"))
         assertEquals("still latched after AC at 20", LaptopPowerAction.NONE, latch.decide(20, "battery"))
         assertEquals("jitter up does not rearm", LaptopPowerAction.NONE, latch.decide(24, "battery"))

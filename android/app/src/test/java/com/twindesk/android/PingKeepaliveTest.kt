@@ -72,9 +72,12 @@ class PingKeepaliveTest {
         }
 
         fun text(json: String) {
-            Link::class.java.getDeclaredMethod("onText", String::class.java, WebSocket::class.java, Long::class.javaPrimitiveType)
-                .apply { isAccessible = true }
-                .invoke(link, json, socket, android.os.SystemClock.elapsedRealtime())
+            Link::class.java.getDeclaredMethod(
+                "onText", String::class.java, WebSocket::class.java, Long::class.javaPrimitiveType,
+                Long::class.javaPrimitiveType, Any::class.java,
+            ).apply { isAccessible = true }
+                .invoke(link, json, socket, android.os.SystemClock.elapsedRealtime(),
+                    System.currentTimeMillis(), link.read("widgetRouteRevision"))
             exec.submit {}.get(3, TimeUnit.SECONDS)
             Link::class.java.getDeclaredMethod("cancelBeat").apply { isAccessible = true }.invoke(link)
         }
