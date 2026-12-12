@@ -31,15 +31,18 @@ class LaptopPowerGalaxyTest {
 
     private class FakeSink : LaptopPowerSink {
         var fail = false
-        // Runs inside post(), before it returns: a terminal callback or pair removal in flight.
-        var duringPost: (() -> Unit)? = null
+        var duringPreparation: (() -> Unit)? = null
+        var afterSubmission: (() -> Unit)? = null
         val posts = mutableListOf<Pair<String, Int>>()
         var cancels = 0
-        override fun post(name: String, percent: Int): Boolean {
-            duringPost?.invoke()
-            if (fail) return false
-            posts += name to percent
-            return true
+        override fun prepare(name: String, percent: Int): () -> Boolean {
+            duringPreparation?.invoke()
+            return submit@{
+                if (fail) return@submit false
+                posts += name to percent
+                afterSubmission?.invoke()
+                true
+            }
         }
         override fun cancel() { cancels++ }
     }
@@ -344,14 +347,46 @@ class LaptopPowerGalaxyTest {
     }
 
     @Test
-    fun aTerminalCallbackDuringThePostWithdrawsTheCardButKeepsTheLatch() {
+    fun aLowMustStillBeEligibleAfterNotificationPreparation() {
+        fun refused(reason: String, invalidate: (String) -> Unit) {
+            val a = connect(hostA)
+            advertiseAndEnable(hostA, a)
+            val e = requireNotNull(epoch())
+            var prepared = false
+            sink.duringPreparation = {
+                prepared = true
+                invalidate(e)
+            }
+            deliver(ping(epoch = e))
+            idle()
+            assertTrue("$reason reached preparation", prepared)
+            assertEquals("$reason must prevent submission", 0, sink.posts.size)
+            assertFalse("$reason cannot consume the episode", fired(hostA.id))
+        }
+
+        refused("terminal callback") {
+            Link::class.java.getDeclaredMethod("terminalPrimary", WebSocket::class.java)
+                .apply { isAccessible = true }.invoke(c.link, socket)
+        }
+        refused("Forget") { c.store.forgetHost(hostA.id) }
+        refused("replacement") { c.store.putHost(hostA.copy(token = "token-a2")) }
+        refused("newer sample") { deliver(ping(epoch = it, seq = 2, level = 23)) }
+        refused("expiry") { clockSkew = LaptopPowerProtocol.MAX_AGE_MS + 1 }
+        clockSkew = 0
+        refused("revoked consent") { assertTrue(laptop.setEnabled(c.link.currentTrustedRoute(), hostA, false)) }
+        refused("USB only") { c.store.setFlag(Core.CABLE_ONLY, true) }
+    }
+
+    @Test
+    fun aCompletedDisconnectAfterSubmissionWithdrawsTheCardButKeepsTheLatch() {
         val a = connect(hostA)
         advertiseAndEnable(hostA, a)
         val e = requireNotNull(epoch())
         val before = sink.cancels
-        sink.duringPost = {
-            Link::class.java.getDeclaredMethod("terminalPrimary", WebSocket::class.java)
-                .apply { isAccessible = true }.invoke(c.link, socket)
+        sink.afterSubmission = {
+            c.link.write("state", "idle")
+            assertNull(c.host)
+            laptop.linkChanged()
         }
 
         deliver(ping(epoch = e, seq = 1, level = 20))
@@ -366,7 +401,7 @@ class LaptopPowerGalaxyTest {
         val a = connect(hostA)
         advertiseAndEnable(hostA, a)
         val e = requireNotNull(epoch())
-        sink.duringPost = { c.store.forgetHost("mac-a") }
+        sink.afterSubmission = { c.store.forgetHost("mac-a") }
 
         deliver(ping(epoch = e, seq = 1, level = 20))
         idle()

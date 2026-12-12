@@ -94,14 +94,14 @@ internal class LaptopPowerLatch(private val fired: () -> Boolean) {
     }
 }
 
-// What the alert does to the OS: a fake in tests reports whether the post was accepted.
+// Finish preparation before the caller rechecks ownership. The returned function only submits.
 internal interface LaptopPowerSink {
-    fun post(name: String, percent: Int): Boolean
+    fun prepare(name: String, percent: Int): (() -> Boolean)?
     fun cancel()
 }
 
 private class AndroidLaptopPowerSink(private val ctx: Context) : LaptopPowerSink {
-    override fun post(name: String, percent: Int) = Notify.laptopPower(ctx, name, percent)
+    override fun prepare(name: String, percent: Int) = Notify.prepareLaptopPower(ctx, name, percent)
     override fun cancel() = Notify.cancelLaptopPower(ctx)
 }
 
@@ -363,9 +363,7 @@ class LaptopPower internal constructor(
         main.post { decide(route, sample) }
     }
 
-    // Runs on the main thread. The slow OS authorization read happens first; everything that can
-    // change its answer is checked again at the effect boundary, and the latch moves only after the
-    // OS accepted the alert, under the Store monitor that pair removal also takes.
+    // Runs on main. Neither preparation nor submission holds a Link or Store lock.
     private fun decide(route: Link.TrustedRoute, sample: LaptopPowerSample) {
         // The newest queued sample wins: an older queued one never re-arms, alerts or clears.
         synchronized(sampleLock) { if (latest !== sample) return }
@@ -378,21 +376,22 @@ class LaptopPower internal constructor(
             .decide(sample.level, sample.source)
         if (action == LaptopPowerAction.NONE) return
 
+        val submit = if (action == LaptopPowerAction.ALERT) sink.prepare(pair.name, sample.level) else null
         val allowed = canPost()
 
-        // Boundary: newest sample, current time, live admitted route, epoch, consent, exact pair.
+        // Preparation and Android authorization can block. Check the saved pair and consent
+        // before the final sample and transport checks, with no OS work left before notify.
+        if (!approved(route) || core.host?.sameSavedPair(pair) != true) return
         if (!synchronized(sampleLock) { latest === sample }) return
-        if (sample.epoch != epoch || !admitted(route) || !approved(route)) return
-        if (core.host?.sameSavedPair(pair) != true) return
-        if (!LaptopPowerProtocol.fresh(sample, now())) return
         if (sample.epoch == seqEpoch && sample.seq <= lastSeq) return
+        if (sample.epoch != epoch || !admitted(route) || !LaptopPowerProtocol.fresh(sample, now())) return
         if (!allowed) {
             retireNow()
             return
         }
         when (action) {
             LaptopPowerAction.ALERT -> {
-                if (!sink.post(pair.name, sample.level)) {
+                if (submit?.invoke() != true) {
                     // A channel or permission that just went away is known denial; a transient
                     // failure keeps the episode open for the next low.
                     if (!canPost()) retireNow()
@@ -403,10 +402,10 @@ class LaptopPower internal constructor(
                 // recreate the bit that Store just cleared. The card itself dies with its tenure.
                 var keepCard = false
                 synchronized(core.store) {
-                    if (core.store.savedPair(pair) != null && core.host?.sameSavedPair(pair) == true) {
+                    if (core.store.savedPair(pair) != null) {
                         core.store.setFlag(firedKey(route.id), true)
-                        lastSeq = sample.seq
-                        if (sample.epoch == epoch && admitted(route)) {
+                        if (sample.epoch == seqEpoch) lastSeq = sample.seq
+                        if (sample.epoch == epoch && admitted(route) && core.host?.sameSavedPair(pair) == true) {
                             notifiedOwner = route.id + "|" + route.fp
                             notifiedEpoch = sample.epoch
                             keepCard = true
