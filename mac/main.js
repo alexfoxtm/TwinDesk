@@ -1083,6 +1083,8 @@ app.whenReady().then(() => {
    
     link: {
       on: (ev, fn) => (ev === 'welcome' ? peer.on('client', fn) : ev === 'closed' ? peer.on('closed', fn) : peer.on('t:' + ev, fn)),
+      onMoved: (fn) => peer.on('transport', fn),
+      outbound: (ctx) => peer.outbound(ctx),
       send: (m) => peer.sendToClient(m),
       get current() { return peer.current; },
     },

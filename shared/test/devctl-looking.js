@@ -14,7 +14,8 @@ function side({ watching = null } = {}) {
   const ev = new EventEmitter();
   const sent = [];
   let reads = 0;
-  const link = { on: (e, fn) => ev.on(e, fn), send: (m) => sent.push(m), current: { os: 'mac', deviceId: 'x' } };
+  const link = { on: (e, fn) => ev.on(e, fn), onMoved: (fn) => ev.on('transport', fn),
+    send: (m) => sent.push(m), current: { os: 'mac', deviceId: 'x' } };
   const local = { can: () => ({ volume: true }), state: async () => { reads++; return { volume: 0.5, ringing: false }; }, stop() {} };
   const realSet = global.setInterval;
   let t = null;
@@ -89,6 +90,72 @@ const flush = () => new Promise((r) => setImmediate(r));
     hidden.ev.emit('dev.state', { can: {}, asks: 1 }); await flush();
     assert.strictEqual(hidden.sent.length, h + 1);
     assert.ok(!('ask' in hidden.sent[h]), 'hidden: the first reply omits ask');
+  }
+  // Direct still delivers on the fallback before the primary's close event promotes it.
+  {
+    const s = side({ watching: () => true });
+    const alt = { readyState: 1 };
+    const ctx = s.d.link.current = { deviceId: 'x', authed: true, ws: { readyState: 1 }, alt };
+    let finish;
+    const state = s.local.state;
+    s.local.state = () => new Promise((resolve) => { finish = resolve; });
+    s.ev.emit('welcome');
+    s.local.state = state;
+    ctx.ws.readyState = 2;
+    s.ev.emit('dev.state', { asks: 1, ask: true, volume: 0.4 }, ctx, alt);
+    assert.strictEqual(s.d.view?.volume, 0.4, 'fallback reports before promotion');
+    const commands = [];
+    s.local.do = async (m) => commands.push(m.do);
+    s.ev.emit('dev.do', { do: 'volume' }, ctx, alt);
+    await s.d.do({ do: 'lock' });
+    await flush();
+    assert.deepStrictEqual(commands, ['volume']);
+    assert.strictEqual(s.sent.length, 0, 'no outbound route yet');
+    assert.strictEqual(s.d.mine, null);
+    ctx.ws = alt;
+    ctx.alt = null;
+    s.ev.emit('transport', ctx);
+    finish({ volume: 0.9 });
+    await flush();
+    assert.deepStrictEqual(s.sent.map((m) => [m.volume, m.ask]), [[0.5, true]], 'fresh reply only on promotion');
+    assert.strictEqual(s.d.polls, true, 'the promoted socket keeps its own request');
+    s.d.stop();
+  }
+  // No command or deferred reply survives an invalid source, another resume or Stop.
+  {
+    const s = side();
+    const alt = { readyState: 1 };
+    const ctx = s.d.link.current = { deviceId: 'x', authed: true, ws: { readyState: 1 }, alt };
+    const commands = [];
+    s.local.do = async (m) => commands.push(m.do);
+    s.ev.emit('welcome');
+    ctx.ws.readyState = 2;
+    for (const ws of [{ ...alt, detached: true }, { ...alt, released: true }, { ...alt, authed: false },
+      { ...alt, deviceId: 'y' }, { readyState: 2 }, alt]) {
+      ctx.alt = ws === alt ? { readyState: 1 } : ws;
+      s.ev.emit('dev.do', { do: 'lock' }, ctx, ws);
+      s.ev.emit('dev.state', { volume: 0.7 }, ctx, ws);
+    }
+    assert.strictEqual(s.d.view, null);
+    ctx.alt = alt;
+    s.ev.emit('dev.state', { asks: 1, ask: true }, ctx, alt);
+    // Another resume can still route non-input traffic over alt without promoting it.
+    s.d.link.outbound = () => alt;
+    ctx.ws = { readyState: 1 };
+    s.ev.emit('transport', ctx);
+    await flush();
+    assert.strictEqual(s.d.polls, false);
+    ctx.ws.readyState = 2;
+    s.ev.emit('dev.state', { ask: true }, ctx, alt);
+    s.d.stop();
+    ctx.ws = alt;
+    ctx.alt = null;
+    s.ev.emit('transport', ctx);
+    s.ev.emit('welcome');
+    s.ev.emit('dev.do', { do: 'lock' }, ctx, alt);
+    await flush();
+    assert.deepStrictEqual(commands, []);
+    assert.deepStrictEqual(s.sent, []);
   }
   // A replacement gets its own state, even if the old read and command timer finish last.
   {

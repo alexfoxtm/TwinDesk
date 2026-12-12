@@ -129,8 +129,10 @@ the phone publishes on the new socket first. A new session waits for its own com
 Hiding the controls stops new Overview requests. Startup retries and media volume requests are
 independent. The Mac still polls once a minute for up to 150 seconds after the last request
 on that route. A replacement session inherits neither that demand nor a cached or pending reply.
-Direct accepts reports and commands on the current primary or its live fallback. Mesh checks
-the arrival against the device's session, so a host socket can receive while the guest link sends.
+Direct accepts reports and commands on the current primary or its live fallback, even while
+the primary is closing. During that gap, the Mac waits for the same fallback to become primary
+before reading and sending a fresh reply. A different resume or Stop cancels the reply.
+Mesh checks the arrival against the device's session, so a host socket can receive while the guest link sends.
 A change of outbound socket retires cached replies and pending work even without a new welcome.
 
 ## Features that say hello on their own
