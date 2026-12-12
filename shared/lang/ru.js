@@ -2042,6 +2042,7 @@
   "Input from {device} needs input access (General).": "Для ввода с {device} нужен доступ к вводу (Общие).",
   "Installs and starts OpenSSH. Asks for your password once": "Устанавливает и запускает OpenSSH. Один раз запрашивает пароль",
   "App windows": "Окна приложений",
+  "App window": "Окно приложения",
   "Edit documents in place": "Редактировать документы на месте",
   "Allow newly found apps": "Разрешать новые приложения",
   "Open the original file on the other computer, so changes are saved where it is stored. When this is off, a copy is opened and removed when TwinDesk quits.": "Открывать исходный файл на другом компьютере, чтобы изменения сохранялись там, где он хранится. Если выключено, открывается копия, которая удаляется при выходе из TwinDesk.",

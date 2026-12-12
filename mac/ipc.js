@@ -231,9 +231,19 @@ function setupIpc(ctx) {
     phoneAppMenu(arg) {
       if (arg && Object.hasOwn(arg, 'profile')) {
         const request = ctx.phoneViews.profileRow?.(arg);
-        if (request) Menu.buildFromTemplate([
-          { label: t('Open in a Window'), click: () => ctx.phoneViews.openProfileApp(request) },
-        ]).popup();
+        if (request) {
+          // The native menu outlives this event: bind the control window's frame that opened it
+          // and recheck the very same page on click, so a replaced control page starts nothing.
+          const contents = ctx.getControlWindow?.()?.webContents;
+          const frame = contents?.mainFrame;
+          Menu.buildFromTemplate([
+            { label: t('Open in a Window'), click: () => {
+              if (!contents || contents.isDestroyed?.() || ctx.getControlWindow?.()?.webContents !== contents
+                  || contents.mainFrame !== frame || frame?.url?.split(/[?#]/, 1)[0] !== controlURL) return false;
+              return ctx.phoneViews.openProfileApp(request);
+            } },
+          ]).popup();
+        }
         return;
       }
       if (!arg || typeof arg.id !== 'string' || !/^[\w.]{1,200}$/.test(arg.id)) return;

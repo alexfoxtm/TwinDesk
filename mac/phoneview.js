@@ -32,7 +32,7 @@ const { DockStub, addToDock } = require('./dockstub');
 const { AppPanel } = require('./app-panel.js');
 const { displayIdOf, startApp } = require('../shared/appstart.js');
 const { identKey, makeIdent, sameIdent, stubId } = require('../shared/app-window-ident.js');
-const { checkProfile, sentenceOf, startAppAs, verifyPlaced } = require('../shared/profile-launch.js');
+const { checkProfile, sentenceOf, startAppAs, verifyPlaced, placedOnDisplay, profileUser, COMMANDS } = require('../shared/profile-launch.js');
 const { pairedIPad, matchesIPad, stopIPad, handleIPad, installIPadQuitDrain } = require('./phoneview-ipad');
 const { runnerTemplate } = require('./iosctl-xctest');
 
@@ -41,6 +41,7 @@ const PHONEVIEW_BAR = 32; // #stage inset in phoneview.css
 const BOTTOM_NAV = 36; // #bottom-nav height in phoneview.css
 const NOTIFIED_MS = 60000; // how long a clicked notification waits for the unlock and wireless debugging
 const PROFILE_VIDEO_MS = 6000; // a profile window waits this long for its first permitted video frame before closing
+const PROFILE_PLACE_MS = 30000; // while a profile window is active, re-prove its app and user on its display this often
 // One sentence for every click whose Android user cannot be proven or bound, never a claim about
 // work profiles it cannot see. A work or clone origin keeps its own sentence (shared/notif-origin.js).
 const NOTIF_USER_KEY = 'Couldn’t confirm the Android user for this app. Open it on the phone.';
@@ -49,6 +50,12 @@ const PROFILE_KINDS = new Set(['managed', 'clone']);
 // The navigation a profile window keeps: the app's own Back/Home/Recents on its display. The
 // notification shade, rotation, screen power and volume are the phone's, not that display's.
 const PROFILE_NAV = new Set(['back', 'home', 'recents']);
+// Keys that act on the phone as a whole rather than on the selected app's display: volume,
+// media transport and power. A profile window refuses them before either the keycode or the
+// HID keyboard backend, and the renderer does not send them.
+const PHONE_WIDE_KEYS = new Set(['AudioVolumeUp', 'AudioVolumeDown', 'AudioVolumeMute',
+  'MediaPlayPause', 'MediaTrackNext', 'MediaTrackPrevious', 'MediaStop', 'MediaRecord',
+  'Power', 'Sleep', 'WakeUp', 'PrintScreen']);
 let nextId = 1;
 let quitting = false; // a camera's window hides on close, but not on quit
 app.on('before-quit', () => { quitting = true; });
@@ -132,13 +139,17 @@ class PhoneViews extends EventEmitter {
       if (m && m.open === false) {
         // Direct has one phone. Its Close also retires profile preflights with no window yet.
         // Either authenticated socket of that context counts, including the fallback kept after a
-        // resume; a stale or unrelated socket does not.
-        if (!server.route && ctx === server.current && ctx?.os === P.OS.ANDROID && ctx.authed === true && ws &&
-            (ws === (server.outbound ? server.outbound(ctx) : ctx.ws) || ws === ctx.alt)) this.profileEpoch++;
+        // resume; a stale, released or unrelated socket does not.
+        const owned = !server.route && ctx === server.current && ctx?.os === P.OS.ANDROID && ctx.authed === true
+          && ctx.released !== true && ws && (ws === (server.outbound ? server.outbound(ctx) : ctx.ws) || ws === ctx.alt);
+        if (owned) this.profileEpoch++;
         this.openingIos = null;
         // ReplayKit sends a keyed state before this legacy close message.
         for (const v of this.views.values()) {
           if (['sound', 'netsound', 'mic'].includes(v.kind)) continue;
+          // A profile window is bound to the exact context it was opened for: a released former
+          // context's late Close cannot close an allocated replacement.
+          if (v.profileLaunch && !owned) continue;
           if (ctx?.os === P.OS.IOS && (!v.ios || !v.session?.closed)) continue;
           this.close(v.id);
         }
@@ -183,8 +194,13 @@ class PhoneViews extends EventEmitter {
       // A profile window is a view of one Android display: copy, recording, drag-out and file drops
       // are the person's own files or the phone globally, so they never run from here.
       if (v.profileLaunch) {
-        if (!this._profileUsable(v) || !m || typeof m !== 'object'
-            || m.t === 'shot' || m.t === 'rec' || m.t === 'dragOut') return;
+        if (!m || typeof m !== 'object' || m.t === 'shot' || m.t === 'rec' || m.t === 'dragOut') return;
+        // While presentation waits, the decoded-frame receipt is the only message that may arrive:
+        // it proves this page decoded a post-placement keyframe for this exact window and session.
+        if (!this._profileUsable(v)) {
+          if (m.t === 'appFrame' && v.appFrame?.profile) this._input(v, m);
+          return;
+        }
         this._input(v, m);
         return;
       }
@@ -262,12 +278,17 @@ class PhoneViews extends EventEmitter {
   }
 
   list() {
-    return [...this.views.values()].filter((v) => v.kind !== 'sound' && v.kind !== 'netsound' && v.kind !== 'mic').map((v) => ({
+    let appWindow;
+    return [...this.views.values()]
+      // A profile window that is hidden, retiring or no longer usable is not a public row: its
+      // real app name stays on the authorized Dock surface.
+      .filter((v) => !v.profileLaunch || this._profileUsable(v))
+      .filter((v) => v.kind !== 'sound' && v.kind !== 'netsound' && v.kind !== 'mic').map((v) => ({
       id: v.id, kind: v.kind,
-      // A profile window's package is not public state: its title is the phone's display name and
-      // its identity stays in the opaque Dock group and the main process.
+      // A profile window's package is not public state: it gets a generic title and its identity
+      // stays in the opaque Dock group and the main process.
       app: v.profileLaunch ? null : (v.app || null),
-      title: v.title, facing: v.facing || null, torch: !!v.torch, quality: v.kind === 'camera' ? this.camMax || 1920 : undefined, screenOff: !!v.screenOff, native: !!v.native, relay: v.relay ? (v.relay.os === 'android' ? 'android' : 'ios') : '', usb: !!v.usb, shown: !!(v.win && !v.win.isDestroyed() && v.win.isVisible()), error: v.error || '' }));
+      title: v.profileLaunch ? (appWindow ??= this._i18n().t('App window')) : v.title, facing: v.facing || null, torch: !!v.torch, quality: v.kind === 'camera' ? this.camMax || 1920 : undefined, screenOff: !!v.screenOff, native: !!v.native, relay: v.relay ? (v.relay.os === 'android' ? 'android' : 'ios') : '', usb: !!v.usb, shown: !!(v.win && !v.win.isDestroyed() && v.win.isVisible()), error: v.error || '' }));
   }
 
   get focused() {
@@ -581,6 +602,12 @@ class PhoneViews extends EventEmitter {
     return !v.retired && !!v.profileReady && !v.ending && !v.session?.closed && v.profileLaunch.live();
   }
 
+  // Placement is proven and the page may receive frames, but interaction stays off until it
+  // decodes one and answers the receipt.
+  _profileArmed(v) {
+    return !v.retired && !v.ending && !v.session?.closed && v.profileArmed === true && v.profileLaunch.live();
+  }
+
   // The accepted snapshot is still the live one and was not retired for a negative result.
   _profileCatalogLive(inventory = this.phone.profileApps) {
     return !!inventory && this._catalogRetired !== inventory && this.phone.profileLive(inventory);
@@ -634,16 +661,17 @@ class PhoneViews extends EventEmitter {
     if (v.swipeRelease) { clearTimeout(v.swipeRelease); v.swipeRelease = null; }
     v.swiping = false;
     v.pendingSwipe = null;
+    v.profileArmed = false;
+    if (v.appFrame?.profile) v.appFrame = null;
+    this._clearProfilePlacement(v);
     if (v.videoWait) v.videoWait.finish(false);
-    v.heldVideo = null;
     v.videoConfig = null;
     v.queue = v.queue.filter(([channel]) => channel !== 'phoneview:video' && channel !== 'phoneview:audio');
   }
 
-  // The first real frame proves the capture is permitted and usable. A config packet is not
-  // evidence, and neither is a placement alone. The wait is bounded and cancelled on retirement.
-  _waitForVideo(v, s, live) {
-    if (s.videoStarted || v.heldVideo) return Promise.resolve(true);
+  // After placement the page gets a keyframe request and must decode one: a picture the phone
+  // sent before the app was placed is discarded, and a config or delta alone never counts.
+  _waitForProfileFrame(v, s, live) {
     return new Promise((resolve) => {
       const finish = (ok) => {
         if (!v.videoWait) return;
@@ -654,8 +682,50 @@ class PhoneViews extends EventEmitter {
       const timer = setTimeout(() => finish(false), PROFILE_VIDEO_MS);
       if (timer.unref) timer.unref();
       v.videoWait = { timer, finish };
+      v.profileArmed = true;
+      v.appFrame = { capture: s.scid, receipt: randomUUID(), profile: true };
+      this._send(v, 'phoneview:status', { appFrame: v.appFrame.receipt, freshAppFrame: true });
+      if (v.videoConfig) this._send(v, 'phoneview:video', v.videoConfig);
+      s.simple(TYPE.RESET_VIDEO);
       if (!live()) finish(false);
     });
+  }
+
+  // While the window is active, prove again that the selected app and Android user are still on
+  // the display this window launched into. A bounded single read, never a manual serial.
+  _armProfilePlacement(v) {
+    this._clearProfilePlacement(v);
+    if (!this._profileUsable(v)) return;
+    const timer = setTimeout(() => { v.placementTimer = null; this._revalidateProfilePlacement(v); }, PROFILE_PLACE_MS);
+    if (timer.unref) timer.unref();
+    v.placementTimer = timer;
+  }
+
+  _clearProfilePlacement(v) {
+    if (v.placementTimer) { clearTimeout(v.placementTimer); v.placementTimer = null; }
+  }
+
+  async _revalidateProfilePlacement(v) {
+    if (!this._profileUsable(v) || v.placing || !v.profileDisplayId) return;
+    const profile = v.profileLaunch;
+    const displayId = v.profileDisplayId;
+    const user = profileUser(profile.preflight);
+    if (!Number.isInteger(user)) return;
+    v.placing = true;
+    try {
+      const read = await profile.route.adb.shell(profile.route.serial,
+        COMMANDS.activities.replace('${pkg}', v.appIdent.pkg), { timeout: 5000 }).catch(() => null);
+      if (!this._profileUsable(v) || v.profileDisplayId !== displayId) return;
+      if (read?.code === 0 && typeof read.out === 'string' &&
+          placedOnDisplay(read.out, { displayId, user, comp: profile.request.comp, pkg: v.appIdent.pkg })) return;
+      // The app or user is no longer proven on this display: stop presentation and input now.
+      this._retireProfileCatalog(profile.request.inventory);
+      this._profileResult('failed');
+      this.close(v.id);
+    } finally {
+      v.placing = false;
+      if (this._profileUsable(v)) this._armProfilePlacement(v);
+    }
   }
 
   // Retire an identity once, when its window begins closing, so a pending open started before the
@@ -750,6 +820,7 @@ class PhoneViews extends EventEmitter {
     const route = originalRoute || this.bridge.captureProfileRoute(peer);
     if (!route?.live()) return this._profileResult(originalRoute ? 'stale' : 'unsupported');
     const epoch = this.profileEpoch;
+    const shell = (command, options) => route.adb.shell(route.serial, command, options);
     let fence = this._profileFence(ident);
     const findOpen = () => [...this.views.values()].find((v) => v.profileLaunch && !v.ending && sameIdent(v.appIdent, ident));
     const existing = findOpen();
@@ -770,7 +841,20 @@ class PhoneViews extends EventEmitter {
     }
     const open = reuse || findOpen();
     if (open?.profileLaunch.live() && !open.session?.closed) {
-      if (this._profileUsable(open)) this._showApp(open);
+      if (this._profileUsable(open)) {
+        // Reopening a row must not trust a cached ready flag: prove the app and user are still on
+        // this window's display before it is brought forward.
+        const placed = await verifyPlaced({ ident, kind, comp, displayId: open.profileDisplayId, shell, live });
+        if (!live()) return this._profileResult('stale');
+        if (placed !== 'ok') {
+          if (this._profileLost(placed)) this._retireProfileCatalog(inventory);
+          else this._profileResult(placed);
+          this.close(open.id);
+          return false;
+        }
+        this._showApp(open);
+        this._armProfilePlacement(open);
+      }
       return open;
     }
     if (open) {
@@ -1076,8 +1160,10 @@ class PhoneViews extends EventEmitter {
     win.webContents.once('did-finish-load', () => {
       v.ready = true;
       for (const [ch, m] of v.queue.splice(0)) {
-        // A retired profile window gets no media, even from a queue filled before the Close.
-        if (v.profileLaunch && v.ending && (ch === 'phoneview:video' || ch === 'phoneview:audio')) continue;
+        // A retired profile window gets no media, even from a queue filled before the Close; one
+        // waiting for its receipt still gets what it must decode.
+        const media = v.profileLaunch && (ch === 'phoneview:video' || ch === 'phoneview:audio');
+        if (media && (v.ending || !v.profileLaunch.live() || !(this._profileUsable(v) || this._profileArmed(v)))) continue;
         win.webContents.send(ch, m);
       }
       tellMinimized();
@@ -1203,14 +1289,10 @@ class PhoneViews extends EventEmitter {
       if (profile) {
         if (v.ending || v.retired) return;
         if (!this._profileUsable(v)) {
-          // Hold what proves the stream works until placement and video evidence let it show:
-          // the latest config and the latest real frame, never an unbounded backlog.
           if (p.config) v.videoConfig = p;
-          else {
-            v.heldVideo = p;
-            if (v.videoWait) v.videoWait.finish(true);
-          }
-          return;
+          // Pictures from before placement are no evidence and are never delivered. Once armed,
+          // frames go to the page for its receipt only; input stays off until it answers.
+          if (!this._profileArmed(v)) return;
         }
       }
       if (v.lockedAppDisplay && (!current() || !this.appPanel.owns(v.panelLease))) return;
@@ -1248,14 +1330,20 @@ class PhoneViews extends EventEmitter {
         return this.close(v.id);
       }
       const displayId = displayIdOf(s.log);
+      v.profileDisplayId = displayId;
       const shell = (command, options) => profile.route.adb.shell(profile.route.serial, command, options);
       const result = await startAppAs({ preflight: profile.preflight, displayId, maker: profile.maker, live });
       if (result !== 'ok' || !live()) {
-        if (live()) this._profileResult(result);
+        // A definitive loss of this profile at start retires the whole snapshot: another app of
+        // the same profile already open is no longer usable either.
+        if (live()) {
+          if (this._profileLost(result)) this._retireProfileCatalog(profile.request.inventory);
+          this._profileResult(result);
+        }
         return this.close(v.id);
       }
       // "Starting" proves neither placement nor capture: the exact app and Android user must be on
-      // this session's own display, and the session must have a real permitted frame, before the
+      // this session's own display, and the page must decode a post-placement keyframe, before the
       // window shows a frame, takes input or gets a Dock icon.
       const placed = await verifyPlaced({ ident: v.appIdent, kind: profile.request.kind, comp: profile.request.comp, displayId, shell, live });
       if (placed !== 'ok' || !live()) {
@@ -1265,18 +1353,16 @@ class PhoneViews extends EventEmitter {
         }
         return this.close(v.id);
       }
-      if (!await this._waitForVideo(v, s, live) || !live()) {
+      if (!await this._waitForProfileFrame(v, s, live) || !live()) {
         if (live()) this._profileResult('failed');
         return this.close(v.id);
       }
+      v.profileArmed = false;
       v.started = v.profileReady = true;
       this._send(v, 'phoneview:status', { ready: true, via });
-      s.simple(TYPE.RESET_VIDEO);
-      // The held config and frame came before the window was allowed to show them.
-      if (v.videoConfig) { this._send(v, 'phoneview:video', v.videoConfig); v.videoConfig = null; }
-      if (v.heldVideo) { this._send(v, 'phoneview:video', v.heldVideo); v.heldVideo = null; }
       if (v.readyToShow) v.win.show();
       this._stubs();
+      this._armProfilePlacement(v);
       return;
     }
     const panel = dark ? this.appPanel.begin(v) : null;
@@ -1574,7 +1660,11 @@ class PhoneViews extends EventEmitter {
         // Send acts on whatever app is in front there, so it is never used from here.
         a11y: v.profileLaunch ? false : this.a11y,
         phoneSend: (all) => this.server.sendToClient(all ? { t: T.PHONE_SEND, all: true } : { t: T.PHONE_SEND }),
-        tap: (k) => !s.closed && s.tap(k),
+        // A delayed key (Instagram's Tab then Enter) must still find the original usable view and
+        // session when it runs: a withdrawal or Close in between cancels it.
+        tap: (k) => v.profileLaunch
+          ? this.views.get(v.id) === v && v.session === s && this._profileUsable(v) && s.tap(k)
+          : !s.closed && s.tap(k),
         text: (t) => s.text(t),
       });
     }
@@ -1598,10 +1688,11 @@ class PhoneViews extends EventEmitter {
     if (quitting && v.ipadOwner) return;
     if (v.profileLaunch) {
       // Only operations this window's own display can carry. Copy, recording, drag-out, the
-      // notification shade, rotation, screen power and the volume keys act on the phone or the
-      // person's files, not on the selected app's display.
+      // notification shade, rotation, screen power and the volume/media keys act on the phone or
+      // the person's files, not on the selected app's display.
       if (m.t === 'shot' || m.t === 'rec' || m.t === 'dragOut') return;
       if (m.t === 'nav' && !PROFILE_NAV.has(m.key)) return;
+      if (m.t === 'key' && PHONE_WIDE_KEYS.has(m.code)) return;
     }
     if (m.t === 'mirrorPreview') return this._saveIosPreview(v, m);
     if (m.t === 'retryIpad') return this._retryIos(v);
@@ -1638,6 +1729,11 @@ class PhoneViews extends EventEmitter {
         const frame = v.appFrame;
         if (v.kind !== 'app' || v.ending || !frame || m.capture !== (frame.receipt || s.scid) || frame.capture !== s.scid) break;
         v.appFrame = null;
+        if (frame.profile) {
+          // This page decoded a post-placement keyframe for this exact window and session.
+          if (this._profileArmed(v) && v.videoWait) v.videoWait.finish(true);
+          break;
+        }
         if (frame.complete) {
           frame.complete(this.appPanel.owns(frame.panel) && !v.win.isMinimized());
           break;
@@ -1794,7 +1890,7 @@ class PhoneViews extends EventEmitter {
     s.touch(ACTION.DOWN, -2, startX, startY, w, h, 1, 0, 0);
 
     const timer = setInterval(() => {
-      if (s.closed || v.ending || this.views.get(v.id) !== v) {
+      if (s.closed || v.ending || this.views.get(v.id) !== v || (v.profileLaunch && !this._profileUsable(v))) {
         clearInterval(timer);
         v.swiping = false;
         v.swipeTimer = null;
@@ -1820,7 +1916,7 @@ class PhoneViews extends EventEmitter {
         s.touch(ACTION.UP, -2, endX, endY, w, h, 0, 0, 0);
         v.swipeRelease = setTimeout(() => {
           v.swipeRelease = null;
-          if (v.ending || this.views.get(v.id) !== v) { v.swiping = false; v.pendingSwipe = null; return; }
+          if (v.ending || this.views.get(v.id) !== v || (v.profileLaunch && !this._profileUsable(v))) { v.swiping = false; v.pendingSwipe = null; return; }
           v.swiping = false;
           if (v.pendingSwipe) {
             const next = v.pendingSwipe;

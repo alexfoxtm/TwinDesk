@@ -598,8 +598,14 @@
 
   // Keys go to the phone; ⌘W closes the window like any other. Return in a chat app and the
   // arrows that swipe are worked out in phoneview.js (shared/phonechat.js).
+  // Keys that act on the phone as a whole (volume, media transport, power) never belong to one
+  // app's display: a profile window does not send them. Main refuses them too.
+  const PHONE_WIDE_KEYS = new Set(['AudioVolumeUp', 'AudioVolumeDown', 'AudioVolumeMute',
+    'MediaPlayPause', 'MediaTrackNext', 'MediaTrackPrevious', 'MediaStop', 'MediaRecord',
+    'Power', 'Sleep', 'WakeUp', 'PrintScreen']);
   const onKey = (e) => {
     if (iosScreen || (e.metaKey && (e.code === 'KeyW' || e.code === 'KeyQ') && e.type === 'keydown')) return;
+    if (isProfile && PHONE_WIDE_KEYS.has(e.code)) { e.preventDefault(); return; }
     if (e.isComposing || e.keyCode === 229) return; // the IME's (Korean, Chinese, Japanese): its text comes from ime below
     e.preventDefault();
     api.send({ t: 'key', code: e.code, down: e.type === 'keydown', repeat: e.repeat, key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey, altGr: !!(e.getModifierState && e.getModifierState('AltGraph')) }); // key: what it types here (shared/phonetype.js)

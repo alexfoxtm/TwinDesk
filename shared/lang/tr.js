@@ -2042,6 +2042,7 @@
   "Input from {device} needs input access (General).": "{device} cihazından giriş için giriş erişimi gerekir (Genel).",
   "Installs and starts OpenSSH. Asks for your password once": "OpenSSH'i kurar ve başlatır. Bir kez parolanızı ister",
   "App windows": "Uygulama pencereleri",
+  "App window": "Uygulama penceresi",
   "Edit documents in place": "Belgeleri yerinde düzenle",
   "Allow newly found apps": "Yeni bulunan uygulamalara izin ver",
   "Open the original file on the other computer, so changes are saved where it is stored. When this is off, a copy is opened and removed when TwinDesk quits.": "Orijinal dosyayı diğer bilgisayarda açar; değişiklikler dosyanın bulunduğu yere kaydedilir. Kapalıyken bir kopya açılır ve TwinDesk kapanınca silinir.",

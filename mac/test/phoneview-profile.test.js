@@ -26,14 +26,22 @@ const app = Object.assign(new EventEmitter(), { getLocale: () => 'en', focus() {
 const ipcMain = Object.assign(new EventEmitter(), { handlers: new Map(), handle(name, fn) { this.handlers.set(name, fn); } });
 let contextMenu;
 let lastDisplay = 6;
+// Set by a fixture: when a profile asks the page for a decoded-frame receipt, deliver a
+// post-placement keyframe and answer it, as the real renderer would.
+let autoReceipt = null;
 
 class Window extends EventEmitter {
   constructor() {
     super();
     this.sent = [];
-    this.webContents = Object.assign(new EventEmitter(), { send: (channel, message) => this.sent.push([channel, message]) });
+    this.webContents = Object.assign(new EventEmitter(), { send: (channel, message) => {
+      this.sent.push([channel, message]);
+      if (channel === 'phoneview:status' && message && message.freshAppFrame && typeof message.appFrame === 'string') {
+        setImmediate(() => autoReceipt?.(this, message.appFrame));
+      }
+    } });
   }
-  loadFile() { setImmediate(() => { if (!this.closed) this.emit('ready-to-show'); }); }
+  loadFile() { setImmediate(() => { if (this.closed) return; this.emit('ready-to-show'); this.webContents.emit('did-finish-load'); }); }
   isDestroyed() { return !!this.closed; }
   isAlwaysOnTop() { return false; }
   isMinimized() { return false; }
@@ -114,7 +122,7 @@ async function eventually(assertion, attempts = 50) {
   throw error;
 }
 
-function fixture(t, profileWindows = true) {
+async function fixture(t, profileWindows = true, { autoPresent = true } = {}) {
   const peer = new EventEmitter();
   let pair = 'notif-pair';
   const current = peer.current = {
@@ -151,14 +159,21 @@ function fixture(t, profileWindows = true) {
       if (display) placed.set(display, command.includes(`--user ${user} `) ? user : 0);
       out = 'Starting: Intent { cmp=' + comp + ' }';
     } else if (command === `dumpsys activity activities ${pkg}`) {
-      out = [...placed].map(([display, user]) => `Display #${display} (activities from top to bottom):\n  * Task{1 #1 type=standard A=10123:${pkg} u${user}}\n    * ActivityRecord{abc u${user} ${comp} t1}`).join('\n');
+      out = [...placed].map(([display, user]) => `Display #${display} (activities from top to bottom):\n  mResumedActivity: ActivityRecord{r u${user} ${comp} t0}\n  * Task{1 #1 type=standard A=10123:${pkg} u${user}}\n    * ActivityRecord{abc u${user} ${comp} t1}`).join('\n');
     }
     return out == null ? { code: 1, out: '' } : { code: 0, out };
   } };
   bridge.control = { adb: bridge.adb, serial: bridge.serial, tap() {} };
+  phone.bridge = bridge; // production wires it in main.js: the profile preflight's bound route
   const phoneViews = new PhoneViews({ phone, bridge, server: peer, ...(profileWindows ? { profileWindows: true } : {}), getSettings: () => settings,
     pairLive: (id, lifetime) => id === current.deviceId && lifetime === pair });
   const notifs = new Notifs({ server: peer, helper: new EventEmitter(), getSettings: () => settings });
+  autoReceipt = autoPresent ? (win, receipt) => {
+    const view = [...phoneViews.views.values()].find((v) => v.win === win);
+    if (!view || view.appFrame?.receipt !== receipt) return;
+    view.session.emit('video', { config: false, key: true, data: Buffer.of(1) });
+    ipcMain.emit('phoneview:in', { sender: win.webContents }, { t: 'appFrame', capture: receipt });
+  } : null;
   if (clickAt !== -1) wire({ notifs, phone, phoneViews }, peer, { show: (_mode, note) => notes.push(note) });
   const controlURL = pathToFileURL(resolve(__dirname, '../control.html')).href;
   const control = { webContents: { mainFrame: { url: controlURL } } };
@@ -168,13 +183,19 @@ function fixture(t, profileWindows = true) {
   const assets = (event = assetsEvent()) => ipcMain.handlers.get('phoneAssets')(event);
   const send = (type, message, context = current, socket = current.ws) => peer.emit(`t:${type}`, message, context, socket);
   peer.emit('client', current);
-  const catalog = (profileRevision) => {
+  // Asynchronous like production: the availability preflight reads the bound route first, so the
+  // first request may be personal-only. Answer the latest request that carries the profile markers.
+  const catalog = async (profileRevision) => {
+    const from = requests.length;
     send(P.T.PHONE_INFO, { sdk: 35, maker: 'Xiaomi', caps: ['apps.profiles'], profileRevision });
     send(P.T.SCREEN_POLICY, { accept: true });
     send(P.T.PHONE_APPS_READY, {});
-    send(P.T.PHONE_APPS, { requestId: requests.at(-1).requestId, profileRevision, apps: personal, profiles });
+    await eventually(() => assert.ok(requests.slice(from).some((r) => r.profileWindows === 1 && r.profileRevision === profileRevision)));
+    const request = [...requests.slice(from)].reverse().find((r) => r.profileWindows === 1 && r.profileRevision === profileRevision);
+    send(P.T.PHONE_APPS, { requestId: request.requestId, profileRevision, apps: personal, profiles });
   };
-  catalog(revision);
+  await catalog(revision);
+  commands.length = 0; // the availability preflight reads are setup, not a test's own action
   const selection = (key = '12') => {
     const view = phoneViews.profileCatalog();
     const index = phone.profileApps?.profiles.findIndex((row) => row.key === key) ?? -1;
@@ -185,13 +206,13 @@ function fixture(t, profileWindows = true) {
       user: 'other', profile: '12', profileRevision }, context, socket);
     return show.at(-1);
   };
-  t.after(() => { phoneViews.shutdown(); ipcMain.removeAllListeners(); });
+  t.after(() => { autoReceipt = null; phoneViews.shutdown(); ipcMain.removeAllListeners(); });
   return { actions, assets, assetsEvent, bridge, catalog, commands, control, current, notes, phone, phoneViews, post, peer, peerMessages, requests, selection, send,
     setPair(lifetime) { pair = lifetime; }, settings };
 }
 
 test('Direct keeps personal, work and clone windows distinct through open, reuse, Dock close and reopen', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const { actions, phoneViews, commands } = f;
   actions.phoneOpenApp({ id: pkg, name: 'Personal Chat' });
   const personal = [...phoneViews.views.values()][0];
@@ -227,13 +248,13 @@ test('Direct keeps personal, work and clone windows distinct through open, reuse
   assert.ok(commands.every(({ serial }) => serial === 'fixture-adb'));
   assert.equal(f.peerMessages.some(({ t }) => t === P.T.PHONE_WAKE), false);
   assert.equal([workView, cloneView, reopened].some((v) => v.lockedAppDisplay || v.session.packageStarts), false);
-  f.catalog(later);
+  await f.catalog(later);
   await eventually(() => assert.ok(reopened.win.closed));
   assert.equal(personal.win.closed, undefined);
 });
 
 test('Direct publishes an opaque profile catalog only to the current control window', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const catalog = f.assets().profileCatalog;
   assert.ok(catalog);
   assert.equal(catalog.snapshot, f.phone.profileApps.requestId);
@@ -260,11 +281,11 @@ test('Direct publishes an opaque profile catalog only to the current control win
 });
 
 test('A profile window shows nothing until the app is placed on its own display for its user', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const view = await f.actions.phoneOpenApp(f.selection('12'));
   await eventually(() => assert.ok(view.profileReady));
   assert.ok(f.commands.some(({ command }) => command === `dumpsys activity activities ${pkg}`));
-  assert.ok(view.queue.some(([channel]) => channel === 'phoneview:status'));
+  assert.ok([...view.win.sent, ...view.queue].some(([channel]) => channel === 'phoneview:status'));
   // The same display with another user's copy of the app is not this launch.
   f.bridge.intercept = (command) => command === `dumpsys activity activities ${pkg}`
     ? { code: 0, out: `Display #${view.session.displayId} (activities from top to bottom):\n  * ActivityRecord{abc u11 ${comp} t1}` } : null;
@@ -279,7 +300,7 @@ test('A profile window shows nothing until the app is placed on its own display 
 });
 
 test('A profile notification click names the phone and opens nothing', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   f.post().emit('click');
   assert.equal(f.notes.at(-1).key, 'This notification came from work or cloned apps on the phone. Open it on the phone.');
   assert.equal(f.phoneViews.views.size, 0);
@@ -288,7 +309,7 @@ test('A profile notification click names the phone and opens nothing', async (t)
 
 for (const scope of ['Android', 'Mac']) {
   test(`${scope} Close cancels an in-flight profile preflight`, async (t) => {
-    const f = fixture(t);
+    const f = await fixture(t);
     const workView = await f.actions.phoneOpenApp(f.selection('12'));
     await eventually(() => assert.ok(workView.profileReady));
     const gate = Promise.withResolvers();
@@ -318,7 +339,7 @@ for (const scope of ['Android', 'Mac']) {
 }
 
 test('Mac Close retires an older concurrent open of the same profile, not a fresh one', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const gate = Promise.withResolvers();
   let held = false;
   f.bridge.intercept = (command) => {
@@ -344,7 +365,7 @@ test('Mac Close retires an older concurrent open of the same profile, not a fres
 });
 
 test('A click that replaces a same-identity window whose session ended still opens a usable window', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const first = await f.actions.phoneOpenApp(f.selection('12'));
   await eventually(() => assert.ok(first.profileReady));
   first.session.closed = true; // the session ended; its window has not finished closing
@@ -355,7 +376,7 @@ test('A click that replaces a same-identity window whose session ended still ope
 });
 
 test('reopenProfile keeps its replacement when the old window finishes closing during preflight', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const workView = await f.actions.phoneOpenApp(f.selection('12'));
   await eventually(() => assert.ok(workView.profileReady));
   const gate = Promise.withResolvers();
@@ -376,7 +397,7 @@ test('reopenProfile keeps its replacement when the old window finishes closing d
 });
 
 test('Keep panel off retries a black profile window without retiring the replacement', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const workView = await f.actions.phoneOpenApp(f.selection('12'));
   await eventually(() => assert.ok(workView.profileReady));
   workView.started = true;
@@ -392,7 +413,7 @@ test('Keep panel off retries a black profile window without retiring the replace
 });
 
 test('Android Close from the fallback socket cancels a profile open; an unrelated socket does not', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const alt = { readyState: 1 };
   f.current.alt = alt;
   let gate = Promise.withResolvers();
@@ -426,7 +447,7 @@ test('Android Close from the fallback socket cancels a profile open; an unrelate
 });
 
 test('profile open and menu IPC require the current control window and its control page', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const { webContents } = f.control;
   const frame = webContents.mainFrame;
   const other = { mainFrame: { ...frame } };
@@ -451,10 +472,19 @@ test('profile open and menu IPC require the current control window and its contr
   await eventually(() => assert.ok([...f.phoneViews.views.values()][0]?.profileReady));
   ipcMain.emit('phoneAppMenu', event, selection);
   assert.deepEqual(contextMenu.map((item) => item.label), ['Open in a Window']);
+  // The native menu outlives its event: a replaced control page cannot start anything from it.
+  const starts = f.commands.filter(({ command }) => command.startsWith('am start ')).length;
+  const click = contextMenu[0].click;
+  f.control.webContents = { mainFrame: { ...frame } };
+  assert.equal(await click(), false);
+  assert.equal(f.commands.filter(({ command }) => command.startsWith('am start ')).length, starts);
+  f.control.webContents = webContents;
+  const reused = await click();
+  assert.ok(reused && reused.profileReady);
 });
 
 test('Direct fails closed before launch on stale, denied, wrong-user or disabled routes', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const { actions, phoneViews, commands, current, bridge } = f;
   // A forged ingress and a contradictory notification key cannot confer authority.
   f.post(revision, 10, { ...current }, current.ws).emit('click');
@@ -467,11 +497,12 @@ test('Direct fails closed before launch on stale, denied, wrong-user or disabled
   const staleSelection = f.selection('12');
   actions.phoneAppMenu(staleSelection);
   const staleMenu = contextMenu[0];
-  f.catalog(later);
+  await f.catalog(later);
   staleToast.emit('click');
   assert.equal(await actions.phoneOpenApp(staleSelection), false);
   assert.equal(await staleMenu.click(), false);
 
+  await eventually(() => assert.equal(f.phone._accessCheck, null)); // no availability read still in flight
   const count = commands.length;
   ipcMain.emit('phoneOpenApp', {}, f.selection('12'));
   assert.equal(await actions.phoneOpenApp(f.selection('not-a-profile')), false);
@@ -500,6 +531,9 @@ test('Direct fails closed before launch on stale, denied, wrong-user or disabled
   assert.equal(f.notes.at(-1).key, "The phone's work policy doesn't allow opening this app from a computer.");
 
   bridge.intercept = null;
+  // A definitive loss at start retired the whole snapshot: a fresh consent revision is needed.
+  assert.equal(f.assets().profileCatalog, undefined);
+  await f.catalog('3'.repeat(32));
   const active = await actions.phoneOpenApp(f.selection('12'));
   await eventually(() => assert.ok(active.profileReady));
   const sibling = await actions.phoneOpenApp(f.selection('95'));
@@ -511,7 +545,7 @@ test('Direct fails closed before launch on stale, denied, wrong-user or disabled
   assert.equal(phoneViews.stubs.size, 0);
   assert.equal(await actions.phoneOpenApp(f.selection('12')), false);
 
-  const disabled = fixture(t, false);
+  const disabled = await fixture(t, false);
   const before = disabled.commands.length;
   assert.equal(await disabled.actions.phoneOpenApp(disabled.selection('12')), false);
   disabled.post().emit('click');
@@ -519,25 +553,29 @@ test('Direct fails closed before launch on stale, denied, wrong-user or disabled
   assert.equal(disabled.phoneViews.views.size, 0);
 });
 
-test('A profile window shows, docks and takes input only after a permitted frame follows placement', async (t) => {
-  const f = fixture(t);
+test('A profile window shows, docks and takes input only after a decoded post-placement frame follows placement', async (t) => {
+  const f = await fixture(t, true, { autoPresent: false });
   const gate = Promise.withResolvers();
   f.bridge.intercept = (command) => command === `dumpsys activity activities ${pkg}` ? gate.promise : null;
   const view = await f.actions.phoneOpenApp(f.selection('12'));
   await eventually(() => assert.ok(f.commands.some(({ command }) => command === `dumpsys activity activities ${pkg}`)));
   view.session.videoStarted = false; // the encoder has produced no frame yet
+  view.session.emit('video', { config: false, key: true, data: Buffer.of(9) }); // a picture from before placement
   let taps = 0;
   view.session.tap = () => taps++;
   ipcMain.emit('phoneview:in', { sender: view.win.webContents }, { t: 'nav', key: 'home' });
   assert.equal(taps, 0, 'no input before the window is usable');
-  gate.resolve({ code: 0, out: `Display #${view.session.displayId} (activities from top to bottom):\n  * ActivityRecord{abc u10 ${comp} t1}` });
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  // Placement succeeded, but with no permitted frame the window stays hidden, undocked and inert.
+  gate.resolve({ code: 0, out: `Display #${view.session.displayId} (activities from top to bottom):\n  mResumedActivity: ActivityRecord{r u10 ${comp} t0}\n  * ActivityRecord{abc u10 ${comp} t1}` });
+  await eventually(() => assert.ok(view.appFrame?.profile), 100);
+  // Placement succeeded, but with no decoded-frame receipt the window stays hidden, undocked and inert.
   assert.equal(view.profileReady, undefined);
   assert.equal(view.win.visible, undefined);
   assert.equal(f.phoneViews.stubs.size, 0);
-  assert.equal([...view.win.sent, ...view.queue].some(([channel]) => channel === 'phoneview:video'), false);
+  assert.equal([...view.win.sent, ...view.queue].some(([channel, m]) => channel === 'phoneview:video' && m.data?.[0] === 9), false, 'the pre-placement picture was discarded');
   view.session.emit('video', { config: false, key: true, data: Buffer.of(1) });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(view.profileReady, undefined, 'a delivered keyframe alone is not a decoded frame');
+  ipcMain.emit('phoneview:in', { sender: view.win.webContents }, { t: 'appFrame', capture: view.appFrame.receipt });
   await eventually(() => assert.ok(view.profileReady && view.win.visible));
   assert.equal(f.phoneViews.stubs.size, 1);
   ipcMain.emit('phoneview:in', { sender: view.win.webContents }, { t: 'nav', key: 'home' });
@@ -545,7 +583,7 @@ test('A profile window shows, docks and takes input only after a permitted frame
 });
 
 test('A locked answer retires the open profile window and its published catalog', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const view = await f.actions.phoneOpenApp(f.selection('12'));
   await eventually(() => assert.ok(view.profileReady));
   assert.ok(f.assets().profileCatalog);
@@ -559,7 +597,7 @@ test('A locked answer retires the open profile window and its published catalog'
 });
 
 test('A usable profile window keeps display input and refuses phone-wide, clipboard, file and export actions', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const view = await f.actions.phoneOpenApp(f.selection('12'));
   await eventually(() => assert.ok(view.profileReady));
   f.settings.phone.enterAll = true;
@@ -585,7 +623,7 @@ test('A usable profile window keeps display input and refuses phone-wide, clipbo
 });
 
 test('Close cancels a scheduled swipe and discards queued media', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const view = await f.actions.phoneOpenApp(f.selection('12'));
   await eventually(() => assert.ok(view.profileReady));
   view.size = { width: 640, height: 800 };
@@ -598,6 +636,9 @@ test('Close cancels a scheduled swipe and discards queued media', async (t) => {
     ipcMain.emit('phoneview:in', { sender: view.win.webContents }, { t: 'swipe', dir: 'down' });
   } finally { global.setInterval = orig; }
   assert.equal(typeof tick, 'function');
+  view.ready = false; // the page has not loaded yet: media waits in the queue
+  const videos = () => [...view.win.sent, ...view.queue].filter(([channel]) => channel === 'phoneview:video').length;
+  const before = videos();
   view.session.emit('video', { config: false, data: Buffer.of(2) }); // queued for a page not loaded yet
   assert.ok(view.queue.some(([channel]) => channel === 'phoneview:video'));
   const at = touches;
@@ -605,15 +646,15 @@ test('Close cancels a scheduled swipe and discards queued media', async (t) => {
   tick(); // a tick already scheduled before the Close
   view.win.webContents.emit('did-finish-load'); // the page's late load flush
   assert.equal(touches, at);
-  assert.equal([...view.win.sent, ...view.queue].filter(([channel]) => channel === 'phoneview:video').length, 0);
+  assert.equal(videos(), before);
 });
 
 test('Profile window state and catalog rows never carry the package', async (t) => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const view = await f.actions.phoneOpenApp(f.selection('12'));
   await eventually(() => assert.ok(view.profileReady));
   const rows = f.phoneViews.list();
-  assert.deepEqual(rows.map(({ app, title }) => ({ app, title })), [{ app: null, title: 'Work Chat' }]);
+  assert.deepEqual(rows.map(({ app, title }) => ({ app, title })), [{ app: null, title: 'App window' }]);
   assert.equal(JSON.stringify(rows).includes(pkg), false);
   // The accepted row's name falls back to its package: that row is left out of the catalog.
   f.phone.captureAppsRefresh()();
@@ -623,4 +664,112 @@ test('Profile window state and catalog rows never carry the package', async (t) 
   assert.ok(catalog);
   assert.deepEqual(catalog.groups.map(({ apps }) => apps.length), [0]);
   assert.equal(JSON.stringify(catalog).includes(pkg), false);
+});
+
+test('A profile window sends no phone-wide key to either key backend', async (t) => {
+  const f = await fixture(t);
+  const view = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(view.profileReady));
+  let hid = 0;
+  view.session.uhidCreate = () => { hid++; };
+  view.session.uhidInput = () => { hid++; };
+  f.settings.phone.uhid = true;
+  const send = (m) => ipcMain.emit('phoneview:in', { sender: view.win.webContents }, m);
+  send({ t: 'key', code: 'AudioVolumeUp', down: true });
+  send({ t: 'key', code: 'MediaPlayPause', down: true });
+  assert.equal(view.session.keys, undefined, 'no Android keycode for the phone-wide keys');
+  assert.equal(hid, 0, 'no HID report either');
+  f.settings.phone.uhid = false;
+  send({ t: 'key', code: 'ArrowUp', down: true });
+  assert.ok(view.session.keys?.some(([, code]) => code === 19), 'an ordinary display key still works');
+});
+
+test('A delayed Enter never reaches a retired profile session', async (t) => {
+  const f = await fixture(t);
+  const view = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(view.profileReady));
+  // Instagram's Enter without Accessibility: Tab now, Enter in 40 ms (shared/phonechat.js).
+  view.app = 'com.instagram.android';
+  ipcMain.emit('phoneview:in', { sender: view.win.webContents }, { t: 'key', code: 'Enter', down: true });
+  assert.ok(view.session.taps.includes(61), 'the first key goes at once');
+  f.setPair('forgotten');
+  f.phoneViews.closeStaleProfiles();
+  await eventually(() => assert.ok(view.ending));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(view.session.taps.includes(66), false, 'the scheduled Enter is refused by the retired view');
+});
+
+test('A released phone stops profile video and swipe before the socket closes', async (t) => {
+  const f = await fixture(t);
+  const view = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(view.profileReady));
+  view.size = { width: 640, height: 800 };
+  let touches = 0;
+  view.session.touch = () => touches++;
+  const orig = global.setInterval;
+  let tick;
+  try {
+    global.setInterval = (fn) => { tick = fn; return 1; };
+    ipcMain.emit('phoneview:in', { sender: view.win.webContents }, { t: 'swipe', dir: 'down' });
+  } finally { global.setInterval = orig; }
+  const videos = () => [...view.win.sent, ...view.queue].filter(([channel]) => channel === 'phoneview:video').length;
+  const before = videos();
+  f.current.released = true; // BYE marked the context released; its socket's closed event is still pending
+  view.session.emit('video', { config: false, key: true, data: Buffer.of(3) });
+  tick();
+  assert.equal(videos(), before, 'no queued video reaches a released session');
+  assert.equal(touches, 1, 'only the swipe start, no further touch');
+});
+
+test('Reopening a profile row re-proves placement and refuses a lost app', async (t) => {
+  const f = await fixture(t);
+  const view = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(view.profileReady));
+  assert.equal(view.win.visible, true);
+  // The app left the foreground on that display: only history remains.
+  f.bridge.intercept = (command) => command === `dumpsys activity activities ${pkg}`
+    ? { code: 0, out: `Display #${view.session.displayId} (activities from top to bottom):\n  * ActivityRecord{abc u10 ${comp} t1}` } : null;
+  assert.equal(await f.actions.phoneOpenApp(f.selection('12')), false);
+  await eventually(() => assert.ok(view.win.closed), 700); // the placement witness polls to its deadline
+  f.bridge.intercept = null;
+});
+
+test('An active profile window re-proves placement and stops on loss', async (t) => {
+  const f = await fixture(t);
+  const view = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(view.profileReady));
+  // Only history remains on that display: the active check must stop the window.
+  f.bridge.intercept = (command) => command === `dumpsys activity activities ${pkg}`
+    ? { code: 0, out: `Display #${view.session.displayId} (activities from top to bottom):\n  * ActivityRecord{abc u10 ${comp} t1}` } : null;
+  await f.phoneViews._revalidateProfilePlacement(view);
+  await eventually(() => assert.ok(view.win.closed));
+  assert.equal(f.assets().profileCatalog, undefined);
+  f.bridge.intercept = null;
+});
+
+test('A definitive lock at start retires another open app of that profile', async (t) => {  const f = await fixture(t);
+  const first = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(first.profileReady));
+  await eventually(() => assert.equal(f.phone._accessCheck, null)); // no availability read still in flight
+  let trusts = 0;
+  // The preflight's trust read succeeds; the launch's second one reports the device locked.
+  f.bridge.intercept = (command) => command === COMMANDS.trust && ++trusts === 2 ? { code: 0, out: trust(10, 1) } : null;
+  const second = await f.actions.phoneOpenApp(f.selection('95'));
+  await eventually(() => assert.ok(second.win.closed));
+  await eventually(() => assert.ok(first.win.closed));
+  assert.equal(f.assets().profileCatalog, undefined);
+  assert.equal(f.notes.at(-1).key, 'Unlock work apps on the phone to open this app.');
+  f.bridge.intercept = null;
+});
+
+test('A released former context’s late Close cannot close a profile window', async (t) => {
+  const f = await fixture(t);
+  const view = await f.actions.phoneOpenApp(f.selection('12'));
+  await eventually(() => assert.ok(view.profileReady));
+  const former = { ...f.current, released: true };
+  f.send(P.T.PHONE_MIRROR, { open: false }, former, f.current.ws);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(view.win.closed, undefined, 'the allocated window survives a released context');
+  f.send(P.T.PHONE_MIRROR, { open: false }, f.current, f.current.ws);
+  await eventually(() => assert.equal(view.win.closed, true));
 });

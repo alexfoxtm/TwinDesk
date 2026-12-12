@@ -11,6 +11,9 @@ const MAX_ID = 2147483647;
 const RESOLVE_METADATA = /^priority=-?\d+ (?:match=0x[\da-f]+|preferredOrder=-?\d+ match=0x[\da-f]+ specificIndex=-?\d+ isDefault=(?:true|false))$/;
 // Issued preflights carry private evidence and are consumed before the first launch await.
 const pending = new WeakMap();
+// The checked Android user stays private to the helper: it is not part of the preflight's public
+// shape, but a caller revalidating placement on the same display needs the exact user it proved.
+const checkedUsers = new WeakMap();
 
 const COMMANDS = Object.freeze({
   current: 'am get-current-user',
@@ -173,6 +176,7 @@ async function checkProfile({ shell, ident: input, kind, comp, allowKinds, live,
   if (!request.live()) return { result: 'stale' };
   const preflight = Object.freeze({ result: 'ok', ident, kind, comp });
   pending.set(preflight, { request, expected: checked });
+  checkedUsers.set(preflight, checked.user);
   return preflight;
 }
 
@@ -321,6 +325,12 @@ async function verifyPlaced({ ident: input, kind, comp, displayId, shell, live =
   return live() ? 'failed' : 'stale';
 }
 
+// The Android user a consumed preflight proved, for a caller that re-reads placement on the same
+// display while the window is active. null when this preflight is not one this process issued.
+function profileUser(preflight) {
+  return checkedUsers.get(preflight) ?? null;
+}
+
 function sentenceOf(result) {
   switch (result) {
     case 'paused': return 'Work apps are paused on the phone.';
@@ -331,4 +341,4 @@ function sentenceOf(result) {
   }
 }
 
-module.exports = { checkProfile, startAppAs, verifyPlaced, readProfileAccess, placedOnDisplay, parseCurrentUser, parseUsers, parseTrustLocked, sentenceOf, TYPES, COMMANDS };
+module.exports = { checkProfile, startAppAs, verifyPlaced, readProfileAccess, placedOnDisplay, parseCurrentUser, parseUsers, parseTrustLocked, profileUser, sentenceOf, TYPES, COMMANDS };

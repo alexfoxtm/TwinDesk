@@ -2044,6 +2044,7 @@
   "Input from {device} needs input access (General).": "Input from {device} needs input access (General).",
   "Installs and starts OpenSSH. Asks for your password once": "Installs and starts OpenSSH. Asks for your password once",
   "App windows": "App windows",
+  "App window": "App window",
   "Edit documents in place": "Edit documents in place",
   "Allow newly found apps": "Allow newly found apps",
   "Open the original file on the other computer, so changes are saved where it is stored. When this is off, a copy is opened and removed when TwinDesk quits.": "Open the original file on the other computer, so changes are saved where it is stored. When this is off, a copy is opened and removed when TwinDesk quits.",

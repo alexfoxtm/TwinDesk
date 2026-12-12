@@ -2042,6 +2042,7 @@
   "Input from {device} needs input access (General).": "接收来自 {device} 的输入需要输入访问权限（常规）。",
   "Installs and starts OpenSSH. Asks for your password once": "安装并启动 OpenSSH。需要输入一次密码",
   "App windows": "应用窗口",
+  "App window": "单个应用窗口",
   "Edit documents in place": "直接编辑原文件",
   "Allow newly found apps": "允许新发现的应用",
   "Open the original file on the other computer, so changes are saved where it is stored. When this is off, a copy is opened and removed when TwinDesk quits.": "在另一台电脑上打开原文件，更改会保存到文件所在位置。关闭时将打开一份副本，并在 TwinDesk 退出时删除。",

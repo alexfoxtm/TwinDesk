@@ -2029,6 +2029,7 @@
   "Input from {device} needs input access (General).": "קלט מ-{device} דורש גישת קלט (כללי).",
   "Installs and starts OpenSSH. Asks for your password once": "מתקין ומפעיל את OpenSSH. תתבקש להזין סיסמה פעם אחת",
   "App windows": "חלונות אפליקציות",
+  "App window": "חלון אפליקציה",
   "Edit documents in place": "ערוך מסמכים במקום",
   "Allow newly found apps": "אפשר אפליקציות חדשות שנמצאו",
   "Open the original file on the other computer, so changes are saved where it is stored. When this is off, a copy is opened and removed when TwinDesk quits.": "פתח את הקובץ המקורי במחשב השני, כך שהשינויים נשמרים במקום שבו הוא מאוחסן. כשכבוי, נפתח עותק שנמחק עם היציאה מ-TwinDesk.",
