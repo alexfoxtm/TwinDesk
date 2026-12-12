@@ -495,7 +495,7 @@ final class Files: Feature {
             DispatchQueue.main.async {
                 f.pulling = false
                 guard self.incoming[f.id] === f else { return }
-                switch Self.next(outcome, downloaded: downloaded) {
+                switch Self.next(outcome, downloaded: downloaded, ended: f.heldEnd != nil) {
                 case .accept(let h, let n):
                     f.hash = h
                     f.got = n
@@ -614,19 +614,21 @@ final class Files: Feature {
     }
 
     // What follows a fast-file copy. A failed copy may ask for a chunk replay only while the
-    // computer still holds the GET: it retires that GET when the response finishes, so after a
-    // completed download a {failed} pull is ignored and the transfer must be retired instead.
+    // computer still holds the GET. It retires that GET when the response finishes and sends
+    // file.end only after that, so a completed download, or an end already held while we pulled,
+    // means a {failed} pull is ignored: the transfer is retired instead. An end that comes after
+    // this decision needs no rule here: end() finds got != size and closes the file as failed.
     private enum CopyNext {
         case accept(SHA256, Int64)
         case replay
         case retire
     }
 
-    private static func next(_ outcome: CopyOutcome, downloaded: Bool) -> CopyNext {
+    private static func next(_ outcome: CopyOutcome, downloaded: Bool, ended: Bool) -> CopyNext {
         switch outcome {
         case .done(let h, let n): return .accept(h, n)
         case .retire: return .retire
-        case .retry: return downloaded ? .retire : .replay
+        case .retry: return downloaded || ended ? .retire : .replay
         }
     }
 

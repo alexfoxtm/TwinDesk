@@ -121,14 +121,19 @@ extension Files {
         let replayed = try Data(contentsOf: retryURL)
         precondition(replayed == payload)
 
-        // After the copy: a finished download retires instead of asking for a replay the computer
-        // has already retired; a failure before it finished still takes the early chunk fallback.
-        precondition(classify(Files.next(done, downloaded: true)) == "accept")
-        precondition(classify(Files.next(done, downloaded: false)) == "accept")
-        precondition(classify(Files.next(.retry, downloaded: false)) == "replay")
-        precondition(classify(Files.next(.retry, downloaded: true)) == "retire")
-        precondition(classify(Files.next(.retire, downloaded: false)) == "retire")
-        precondition(classify(Files.next(.retire, downloaded: true)) == "retire")
+        // After the copy: a finished download or an end already held retires instead of asking for
+        // a replay the computer has already retired; a failure with neither still takes the early
+        // chunk fallback.
+        for downloaded in [true, false] {
+            for ended in [true, false] {
+                precondition(classify(Files.next(done, downloaded: downloaded, ended: ended)) == "accept")
+                precondition(classify(Files.next(.retire, downloaded: downloaded, ended: ended)) == "retire")
+            }
+        }
+        precondition(classify(Files.next(.retry, downloaded: false, ended: false)) == "replay")
+        precondition(classify(Files.next(.retry, downloaded: false, ended: true)) == "retire")
+        precondition(classify(Files.next(.retry, downloaded: true, ended: false)) == "retire")
+        precondition(classify(Files.next(.retry, downloaded: true, ended: true)) == "retire")
     }
 }
 

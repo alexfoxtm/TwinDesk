@@ -194,6 +194,20 @@ enum Fx2 {
             }
         }
 
+        // A range joins the job only while it is live. Another range's early failure runs on q
+        // and may end the job while start() is still opening ranges: a range opened after that
+        // is never started, and every range that does start is one the failure block cancels
+        // and halts. (A PUT has no gate; skipping its late range only saves an upload the ended
+        // job would ignore.)
+        private func admit(_ c: NWConnection, _ rq: DispatchQueue, _ gate: Fx2RangeGate) -> Bool {
+            q.sync {
+                if ended { return false }
+                conns.append(c)
+                if !put { gates.append((rq, gate)) }
+                return true
+            }
+        }
+
         private func open(_ r: Range) {
             let rq = DispatchQueue(label: "td.fx2.range")
             let tls = NWProtocolTLS.Options()
@@ -205,10 +219,7 @@ enum Fx2 {
             tcp.noDelay = true
             let c = NWConnection(host: NWEndpoint.Host(to.host), port: NWEndpoint.Port(rawValue: to.port)!, using: NWParameters(tls: tls, tcp: tcp))
             let gate = Fx2RangeGate(rq)
-            q.sync {
-                conns.append(c)
-                if !put { gates.append((rq, gate)) }
-            }
+            guard admit(c, rq, gate) else { return } // the job already ended: never started
             var began = false
             c.stateUpdateHandler = { [weak self] st in
                 guard let self = self else { return }
