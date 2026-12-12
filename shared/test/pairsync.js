@@ -5,8 +5,12 @@
 
 const assert = require('assert');
 const { EventEmitter } = require('events');
+const fs = require('fs');
+const path = require('path');
 const { PairSync: MacSync } = require('../../mac/pairsync.js');
 const P = require('../protocol.js');
+
+const ROOT = path.join(__dirname, '../..');
 
 const apply = (settings) => (f, dir, value) => {
   if (f === 'value' && dir === 'rezume') settings.rezume.on = value;
@@ -139,6 +143,27 @@ function pcs(a, b, savedA, savedB, only) {
   assert.strictEqual(s.sharing.pace, 'steady', 'an unlisted pace is ignored');
   server.emit(`t:${P.T.PAIR_SYNC}`, { key: 'pace', value: 'smooth' });
   assert.strictEqual(s.sharing.pace, 'smooth', 'another listed pace follows');
+}
+
+// The Galaxy's Screen page offers that same pace, and its local Screen Smooth switch stays separate.
+// A source guard: MainActivity.kt is Android UI, so its behavior is read from the source, not run here.
+{
+  const kt = fs.readFileSync(path.join(ROOT, 'android/app/src/main/java/com/twindesk/android/MainActivity.kt'), 'utf8');
+  const start = kt.indexOf('private fun ScreenPage(');
+  const end = kt.indexOf('// ---- Cursor ----');
+  assert.ok(start >= 0 && end > start, 'MainActivity has the Screen page');
+  const page = kt.slice(start, end);
+  assert.match(page, /val pace = core\.sync\.value\("pace"\)/, 'the Screen page reads the pair’s pace');
+  const from = page.indexOf('tr("Playback of shared screens")');
+  const to = page.indexOf('SwitchRow(tr("Smooth")');
+  assert.ok(from > 0 && to > from, 'the Playback card has the pace picker before the Smooth switch');
+  const picker = page.slice(from, to);
+  assert.strictEqual((picker.match(/setValue\(/g) || []).length, 1, 'the pace picker has one setter');
+  assert.ok(picker.includes('onClick = { core.sync.setValue("pace", key) }'), 'the click handler sets the pair’s pace');
+  assert.ok(picker.includes('val paces = listOf("fast" to tr("Fastest"), "smooth" to tr("Smooth"), "steady" to tr("Steady"))'), 'the picker lists exactly the three paces and their labels');
+  assert.ok(picker.includes('selected = pace == key'), 'the picker marks the current pace');
+  assert.match(picker, /"steady" -> tr\("The steadiest motion/, 'the steady detail belongs to steady');
+  assert.ok(page.includes('core.store.flag("screen.smooth", false)) { s.setOpt("screen.smooth", it) }'), 'the local Screen Smooth switch stays its own knob');
 }
 
 const meshSettings = () => ({
