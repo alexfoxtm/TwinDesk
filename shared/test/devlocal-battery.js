@@ -47,7 +47,10 @@ function mac(readings) {
   let now = 1_000_000;
   function execFile(cmd, args, opts, done) {
     if (cmd === 'osascript') return done(null, '30');
-    if (cmd === 'pmset' && args.join(' ') === '-g batt') return done(...readings[reads++]);
+    if (cmd === 'pmset' && args.join(' ') === '-g batt') {
+      const reading = readings[reads++];
+      return typeof reading === 'function' ? reading(done) : done(...reading);
+    }
     throw new Error('Unexpected command: ' + cmd);
   }
   const imports = { child_process: { execFile }, fs: { existsSync: () => false, statSync: () => ({ isFile: () => false }) }, path };
@@ -114,5 +117,36 @@ function mac(readings) {
   tower.advance(refresh);
   assert.deepStrictEqual({ ...tower.local.batteryNow() }, {});
   assert.strictEqual(tower.reads(), 1, 'the roster skips a confirmed desktop');
+
+  // Start both pmset reads on the same tick. Finish the older one last.
+  for (const rosterFirst of [true, false]) {
+    for (const failed of [false, true]) {
+      let finishOlder;
+      const { local, reads, advance } = mac([
+        (done) => { finishOlder = done; },
+        failed ? [new Error('timeout'), sample(19)] : [null, "Now drawing from 'AC Power'\n -InternalBattery-0\t51%; charging;"],
+        [null, sample(52)],
+      ]);
+      if (rosterFirst) local.batteryNow();
+      const overview = local.state();
+      await flush();
+      if (!rosterFirst) local.batteryNow();
+      await flush();
+      assert.strictEqual(reads(), 2);
+      advance(1);
+      finishOlder(null, sample(50));
+      await flush();
+      const state = await overview;
+      if (rosterFirst && failed) assert.ok(!('battery' in state) && !('charging' in state));
+      const expected = failed ? { battery: 50, charging: false } : { battery: 51, charging: true };
+      assert.deepStrictEqual({ ...local.batteryNow() }, expected, 'keep the newest successful read by start order');
+      if (!failed) {
+        advance(refresh - 1);
+        local.batteryNow();
+        assert.strictEqual(reads(), 3, 'the stale result must not delay the next refresh');
+        await flush();
+      }
+    }
+  }
   console.log('devlocal-battery: ok');
 })().catch((e) => { console.error(e); process.exitCode = 1; });

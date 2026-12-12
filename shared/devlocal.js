@@ -86,6 +86,8 @@ class DevLocal {
     this.os = process.platform;
     this.macLock = macLock;
     this.ringer = null; // the ringing process
+    this.macBatteryRead = 0;
+    this.macBatteryConfirmed = 0;
     this.caps = this._caps();
   }
 
@@ -114,11 +116,22 @@ class DevLocal {
     this.battAt = now;
     if (this.os === 'linux') { this._battSeen(linuxBattery()); return this.batt || {}; }
     this.battBusy = true;
-    this._readBattery().then((b) => this._battSeen(b), () => {
+    const read = this.os === 'darwin' ? ++this.macBatteryRead : null;
+    this._readBattery().then((b) => {
+      if (read === null || this._acceptMacBattery(read)) this._battSeen(b);
+    }, () => {
       // A failed pmset tells us nothing. Keep the last sample until the next scheduled read.
       if (this.os !== 'darwin') this._battSeen({});
     }).finally(() => { this.battBusy = false; });
     return this.batt || {};
+  }
+
+  // Overview and the roster share a cache. Order pmset calls by start, but only a
+  // successful read can supersede one still in flight.
+  _acceptMacBattery(read) {
+    if (read < this.macBatteryConfirmed) return false;
+    this.macBatteryConfirmed = read;
+    return true;
   }
 
   _battSeen(b) {
@@ -166,9 +179,11 @@ $o | ConvertTo-Json -Compress`, 15000);
           if (b.ok) s.bluetooth = b.out === '1';
         }
         if (this.hasBattery !== false) {
+          const read = ++this.macBatteryRead;
           const b = await macBattery();
-          this.hasBattery = b !== null;
           if (b) Object.assign(s, b);
+          if (!this._acceptMacBattery(read)) return s; // Reply to this caller without changing the newer cache.
+          this.hasBattery = b !== null;
         }
       } else {
         if (this.caps.volume) {
