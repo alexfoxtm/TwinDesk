@@ -225,3 +225,10 @@ Upstream tag `v3.3.4` was [`d3843549af2e07544d804f8d6e0d0b0346278aee`](https://g
 | Upstream commit and author | Fork disposition |
 | --- | --- |
 | [6fd0f6864f3162857edb968ea18887bb0eb536cb](https://github.com/InukaAsith/TwinDesk/commit/6fd0f6864f3162857edb968ea18887bb0eb536cb), [@InukaAsith](https://github.com/InukaAsith), [#450](https://github.com/InukaAsith/TwinDesk/issues/450) | Ported as `90ab0adb`. A Windows pipe client uses `TWINDESK_KVM_KEY` when it is set, and `%ProgramData%\TwinDesk\kvm.key` when it is not. The fork's named-pipe hello and `TWINDESK_KVM_SOCK` are unchanged. A Unix socket still has no key file. |
+
+December 12, 2026. Fork base `b95ac97c18c2cfd3c6d33b6bf4a5906de61b1edb`.
+Upstream [PR #482](https://github.com/InukaAsith/TwinDesk/pull/482) head was [`a8d44cd243c2c15b0a3e2cec78b817f3b8b9228a`](https://github.com/InukaAsith/TwinDesk/commit/a8d44cd243c2c15b0a3e2cec78b817f3b8b9228a), whose parent is the upstream main `8172b691` recorded above.
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [a8d44cd243c2c15b0a3e2cec78b817f3b8b9228a](https://github.com/InukaAsith/TwinDesk/commit/a8d44cd243c2c15b0a3e2cec78b817f3b8b9228a), [Alex Hughes](https://github.com/hughesyadaddy), [#482](https://github.com/InukaAsith/TwinDesk/pull/482) | Adapted the cursor-map fix only. `shared/mesh-layout-api.js` reads the consent instance from its getter before setting an unselected known device's cursor pair, in both directions; the selected device still uses `syncAction`, and a missing consent instance does nothing. The PR's pair switches, sound and microphone, keyboard state and control endpoints are not ported. |

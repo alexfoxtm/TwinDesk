@@ -5,16 +5,20 @@
 const LAPI = require('./layout-api.js');
 
 function createMeshLayoutApi({ layoutSync, consent, hub, syncAction, selfId, knownIds }) {
+  // consent is a getter: the selected device's cursor switch goes through the Multi-device tab's
+  // syncAction, and every other device's through the consent instance it returns.
   const syncCursor = (id, on) => {
     if (hub && id === hub.selectedId) {
       if (syncAction) {
         syncAction('cursor', 'out', on);
         syncAction('cursor', 'in', on);
       }
-    } else if (consent) {
-      consent.set(id, 'cursor', 'out', on);
-      consent.set(id, 'cursor', 'in', on);
+      return;
     }
+    const c = consent && consent();
+    if (!c) return;
+    c.set(id, 'cursor', 'out', on);
+    c.set(id, 'cursor', 'in', on);
   };
   return {
     get: () => LAPI.getLayoutResponse(layoutSync(), consent && consent()),
