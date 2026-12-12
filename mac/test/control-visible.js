@@ -47,22 +47,25 @@ test('the page reports visibilitychange, and a hidden page does not paint', () =
   let vis = 'visible';
   const reported = [];
   const rendered = [];
+  const invalidated = [];
   vm.runInNewContext(ui.slice(start, end), {
     api: { pageVisible(v) { reported.push(v); } },
     document: {
       get visibilityState() { return vis; },
       addEventListener(type, fn) { (events[type] ||= []).push(fn); },
     },
-    UI: { state: { n: 1 } },
+    UI: { state: { n: 1 }, deviceParts: { invalidatePhoneAssets() { invalidated.push(true); } } },
     render(s) { rendered.push(s); },
   });
   assert.deepEqual(reported, [true], 'the page reports visible when it loads');
   assert.equal(rendered.length, 1, 'a visible page paints the state it already has');
+  assert.equal(invalidated.length, 0, 'a visible page keeps the phone projection');
   assert.ok(events.visibilitychange && events.visibilitychange.length === 1, 'visibilitychange is reported');
   vis = 'hidden';
   events.visibilitychange[0]();
   assert.deepEqual(reported, [true, false]);
   assert.equal(rendered.length, 1, 'a hidden page does not paint');
+  assert.equal(invalidated.length, 1, 'a covered page drops the phone projection and fences its read');
   vis = 'visible';
   events.visibilitychange[0]();
   assert.deepEqual(reported, [true, false, true]);

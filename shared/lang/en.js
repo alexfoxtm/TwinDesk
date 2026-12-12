@@ -623,6 +623,7 @@
   "This notification came from work or cloned apps on the phone. Open it on the phone.": "This notification came from work or cloned apps on the phone. Open it on the phone.",
   "Couldn’t confirm the Android user for this app. Open it on the phone.": "Couldn’t confirm the Android user for this app. Open it on the phone.",
   "Work apps are paused on the phone.": "Work apps are paused on the phone.",
+  "Cloned apps are paused on the phone.": "Cloned apps are paused on the phone.",
   "Unlock work apps on the phone to open this app.": "Unlock work apps on the phone to open this app.",
   "Unlock this profile on the phone to see its apps.": "Unlock this profile on the phone to see its apps.",
   "Work profile": "Work profile",

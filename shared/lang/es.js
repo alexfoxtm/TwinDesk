@@ -621,6 +621,7 @@
   "This notification came from work or cloned apps on the phone. Open it on the phone.": "Esta notificación vino de apps de trabajo o clonadas en el teléfono. Ábrela en el teléfono.",
   "Couldn’t confirm the Android user for this app. Open it on the phone.": "No se pudo confirmar el usuario de Android para esta app. Ábrela en el teléfono.",
   "Work apps are paused on the phone.": "Las aplicaciones de trabajo están pausadas en el teléfono.",
+  "Cloned apps are paused on the phone.": "Las aplicaciones clonadas están pausadas en el teléfono.",
   "Unlock work apps on the phone to open this app.": "Desbloquea las aplicaciones de trabajo en el teléfono para abrir esta aplicación.",
   "Unlock this profile on the phone to see its apps.": "Desbloquea este perfil en el teléfono para ver sus apps.",
   "Work profile": "Perfil de trabajo",
