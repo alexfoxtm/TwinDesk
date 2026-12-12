@@ -114,17 +114,22 @@ lacks, so it shows only that it's older.
 | Field | Sent in | Meaning | An app without it |
 |---|---|---|---|
 | `battery`, `charging` | `dev.state` (a computer's) | A laptop's battery on the other device's Overview | no battery shown |
-| `asks: 1` | `dev.state` | The sender asks for fresh controls with `ask: true` while looking. A computer asks when its window is visible. Android asks while Overview shows computer state. | The receiver keeps its minute polling as before |
+| `asks: 1` | `dev.state` | The sender supports requesting fresh controls. A Mac with a window visibility callback advertises this even while hidden. | The receiver keeps its minute polling as before |
+| `ask: true` | `dev.state` | Request a fresh report now. For Overview, the Mac asks while its window is visible and not minimized, only for the selected device in Mesh. | No refresh requested by this report |
 
 On Android, the computer card and visible Ring, Bluetooth and Do not disturb shortcuts share
 one request when they come into view or regain focus, then one per minute. This requires a
-resumed, focused Overview and a computer that advertised `asks: 1`. The request repeats the
-complete phone report last sent on that authenticated route. After a Bluetooth or Wi-Fi handoff
+resumed, focused Overview and a computer that advertised `asks: 1` with a nonempty `can` list
+and at least one changing value (ring, volume, Bluetooth, Do not disturb or battery).
+The request repeats the complete phone report last sent on that authenticated route. After a Bluetooth or Wi-Fi handoff
 the phone publishes on the new socket first. A new session waits for its own computer report.
 
 Hiding the controls stops new Overview requests. Startup retries and media volume requests are
 independent. The Mac still polls once a minute for up to 150 seconds after the last request
 on that route. A replacement session inherits neither that demand nor a cached or pending reply.
+Direct accepts reports and commands on the current primary or its live fallback. Mesh checks
+the arrival against the device's session, so a host socket can receive while the guest link sends.
+A change of outbound socket retires cached replies and pending work even without a new welcome.
 
 ## Features that say hello on their own
 

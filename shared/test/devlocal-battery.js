@@ -33,6 +33,7 @@ const { EventEmitter } = require('events');
 const { DevCtl } = require('../devctl.js');
 const ev = new EventEmitter();
 const d = new DevCtl({ link: { on: (e, fn) => ev.on(e, fn), send() {}, current: { os: 'win' } }, local: { can: () => ({}), state: async () => ({}), stop() {} } });
+ev.emit('welcome');
 ev.emit('dev.state', { can: {}, battery: 42, charging: true });
 assert.strictEqual(d.view.battery, 42);
 assert.strictEqual(d.view.charging, true);
