@@ -42,7 +42,7 @@ async function iphone() {
   assert.deepEqual(f.sent, [{ t: 'screen.textFocus', secure: false, focus: 7 }]);
 }
 async function iosRefused() {
-  // An iPad or an older iPhone sends no number; a malformed number or a secondary button asks nothing.
+  // An older iOS viewer sends no number; a malformed number or a secondary button asks nothing.
   for (const extra of [{}, { focus: 0 }, { focus: -3 }, { focus: 1.5 }, { focus: '7' }, { focus: 7, b: 2 }]) {
     const f = fixture('ios'); f.click(extra); await pause();
     assert.deepEqual(f.requests, [], `no Mac check for ${JSON.stringify(extra)}`);

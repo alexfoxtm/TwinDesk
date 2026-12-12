@@ -330,7 +330,7 @@ class Stream extends EventEmitter {
       this.audio.on = !!audio;
       if (this.session !== s || this.server.current !== peer) return;
       const detailOwner = this.server.current.os === P.OS.ANDROID ? this.server.outbound?.(this.server.current) : null;
-      this.active = { session: s, displayId: target.id, width: target.pixelWidth, height: target.pixelHeight, transport: this.server.current.transport, detailOwner };
+      this.active = { session: s, socket: peer.ws, displayId: target.id, width: target.pixelWidth, height: target.pixelHeight, transport: this.server.current.transport, detailOwner };
       Object.assign(this.view, { display: target.label, width, height, fps: 0, mbps: 0 });
       this._setStatus('starting');
       console.log(`[stream] session ${s} (${reason}): ${target.label} ${target.pixelWidth}x${target.pixelHeight} -> ${width}x${height}`);

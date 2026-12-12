@@ -375,7 +375,7 @@
   "Unlocked": "Kilidi açık",
   "Unlocked {name}": "{name} kilidi açıldı",
   "Update TwinDesk on your Mac to view its screen over Tailscale.": "Mac ekranınızı Tailscale üzerinden görmek için Mac’inizde TwinDesk’i güncelleyin.",
-  "View the Mac screen over Tailscale. Control, audio, camera and shared folders require a direct connection.": "Mac ekranınızı Tailscale üzerinden görüntüleyin. Kontrol, ses, kamera ve paylaşılan klasörler için doğrudan bağlantı gerekir.",
+  "Over Tailscale, you can control the shared screen when the Mac allows input. Audio, camera and shared folders require a direct connection.": "Mac girişe izin veriyorsa paylaşılan ekranı Tailscale üzerinden kontrol edebilirsiniz. Ses, kamera ve paylaşılan klasörler için doğrudan bağlantı gerekir.",
   "Windows": "Pencereler",
   "Your computer’s windows are one swipe away": "Bilgisayarınızın pencereleri bir kaydırma uzağınızda",
   "Swipe up or down with three fingers to reach your windows": "Pencerelerinize ulaşmak için üç parmakla yukarı ya da aşağı kaydırın",

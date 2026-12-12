@@ -4,11 +4,11 @@
 // awake while a PC is connected.
 'use strict';
 
-const { powerSaveBlocker } = require('electron');
+const { powerSaveBlocker, powerMonitor, systemPreferences } = require('electron');
 const { Helper } = require('./helper');
 const { Displays } = require('./displays');
 const { Stream } = require('./stream');
-const { Input } = require('./input');
+const { Input, screenGate, screenReply } = require('./input');
 const { SpaceSwitch, SpaceLook, DesktopRefresh } = require('./space-switch');
 const P = require('../shared/protocol.js');
 const Spaces = require('../shared/mac-spaces.js');
@@ -44,14 +44,29 @@ function startServices({ server, getSettings, pushState, onHelperReady, clipboar
     enabled: () => s().streamInput !== false && (!kvm || kvm.mode === 'home'),
     swapKeys: () => server.keySwap(s()), // never between two Macs
   });
+  let locked = powerMonitor.getSystemIdleState(1) === 'locked';
+  const embeddedView = () => {
+    if (locked || !helper.running || stream.viewer !== true || stream.view.status !== 'live' ||
+        stream.active?.session !== stream.session || stream.active?.socket !== server.current?.ws ||
+        s().sharing.remote === false || !systemPreferences.isTrustedAccessibilityClient(false) ||
+        systemPreferences.getMediaAccessStatus('screen') !== 'granted') return null;
+    const view = stream.viewedDisplay();
+    return view && view.pixelWidth === stream.active.width && view.pixelHeight === stream.active.height ? view : null;
+  };
+  stream.syncEmbeddedInput = () => input.syncEmbedded(embeddedView);
+  stream.on('change', stream.syncEmbeddedInput);
+  powerMonitor.on('lock-screen', () => { locked = true; stream.syncEmbeddedInput(); });
+  powerMonitor.on('unlock-screen', () => { locked = false; stream.syncEmbeddedInput(); });
+  const desktopGate = ({ ctx }) => screenGate(ctx, Spaces.streamInputGate(ctx, () => server.current));
+  const desktopReply = ({ ctx, request }, msg) => server.send(ctx, ctx.embeddedScreenInput ? screenReply(request, msg) : msg);
   // Previous/next desktop on the display this viewer is being shown. Same gate as stream input.
   const spaces = new SpaceSwitch({
-    listen: (fn) => server.on(`t:${P.T.SCREEN_SPACE}`, fn),
+    listen: (fn) => server.on(`t:${P.T.SCREEN_SPACE}`, (request, ctx) => fn(request, { ctx, request })),
     helper,
     enabled: () => s().streamInput !== false && (!kvm || kvm.mode === 'home'),
-    authorize: (ctx) => Spaces.streamInputGate(ctx, () => server.current),
+    authorize: desktopGate,
     targetFor: () => stream.viewedDisplay(),
-    reply: (ctx, msg) => server.send(ctx, msg),
+    reply: desktopReply,
     names: () => Spaces.catalogOffer(displays.list(), { remote: s().sharing.remote !== false, held: displays.holds.has('apps-open') }).named,
     offerDisplays: () => Spaces.catalogOffer(displays.list(), { remote: s().sharing.remote !== false, held: displays.holds.has('apps-open') }).offerDisplays,
   });
@@ -73,11 +88,11 @@ function startServices({ server, getSettings, pushState, onHelperReady, clipboar
     if (event === 'locationChanged') onHelperReady();
   });
   const desktopRefresh = new DesktopRefresh({
-    listen: (fn) => server.on(`t:${P.T.SCREEN_DESKTOPS}`, fn),
-    authorize: (ctx) => Spaces.streamInputGate(ctx, () => server.current),
+    listen: (fn) => server.on(`t:${P.T.SCREEN_DESKTOPS}`, (request, ctx) => fn(request, { ctx, request })),
+    authorize: desktopGate,
     viewFor: () => stream.viewedDisplay(),
     spaceLook,
-    reply: (ctx, msg) => server.send(ctx, msg),
+    reply: desktopReply,
   });
 
   const clipboard = new Clipboard(server, helper, s, clipboardPair);
@@ -105,6 +120,7 @@ function startServices({ server, getSettings, pushState, onHelperReady, clipboar
   fileClip.kvm = kvm; // the shortcut while the pointer is over there (keyboard not shared)
   const appSend = new AppSend({ server, helper, displays, getSettings: s }); // This Mac's apps on another computer
   const wake = new Wake({ server, getSettings: s, saveSettings: () => store.saveSettings(s()) });
+  kvm.on('change', stream.syncEmbeddedInput);
   kvm.blockEdge = () => pcView.focused || pcApps.focused; // moving inside the PC window never crosses to the PC
 
   for (const x of [stream, clipboard, kvm, terminal, drop, fileSend, smb, apps, sshClient, audio, pcView, pcApps, notifs, fileClip, wake, appSend]) x.on('change', pushState);

@@ -8,7 +8,7 @@
 'use strict';
 
 const path = require('path');
-const { BrowserWindow, ipcMain, session, desktopCapturer, webContents, systemPreferences } = require('electron');
+const { BrowserWindow, ipcMain, session, desktopCapturer, webContents, systemPreferences, powerMonitor } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
 const ScreenCodec = require('../../shared/screencodec.js');
@@ -386,7 +386,13 @@ class Stream extends EventEmitter {
 
   inputTarget() {
     const c = this.server.current;
-    if (c?.embeddedPeer && c.os === P.OS.IOS) return null;
+    if (c?.embeddedPeer && c.os === P.OS.IOS) {
+      const ctx = c.conn?.ctx, relay = ctx?.screenRelay;
+      if (!ctx?.embeddedScreenInput || !this.viewerUsesInputEpoch || !relay?.viewing ||
+          !relay.current() || relay.capture !== this.session || powerMonitor.getSystemIdleState(1) === 'locked' ||
+          !systemPreferences.isTrustedAccessibilityClient(false) ||
+          systemPreferences.getMediaAccessStatus('screen') !== 'granted') return null;
+    }
     if (!c?.conn || this.active?.socket !== c.conn || this.active.session !== this.session ||
         this.view.status !== 'live' || !this._sharing() || this.choice?.mode === 'none' ||
         this.viewer === false || this.waitingPolicy) return null;

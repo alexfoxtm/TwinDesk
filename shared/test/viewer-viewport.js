@@ -153,7 +153,7 @@ async function scopedWheelTargets() {
     // A 0.625 Fit scale keeps the drawn bounds exact in both modes.
     f.video.videoWidth = 1600;
     f.video.videoHeight = 900;
-    f.recv({ t: 'rtc.offer', session: 3, viewerGeneration: 14, sdp: 'fixture' });
+    f.recv({ t: 'rtc.offer', session: 3, viewerGeneration: 14, _embeddedOffer: touch === 'pad' ? 'offer' : undefined, sdp: 'fixture' });
     await new Promise(resolve => setImmediate(resolve));
     f.peers[0].ontrack({ track: { kind: 'video' }, receiver: {} });
     f.videoEvents.get('playing')();
@@ -175,7 +175,7 @@ async function scopedWheelTargets() {
   }
   assert.deepStrictEqual(wheels, {
     direct: [{ t: 'in.wh', dx: 0, dy: -100, x: 0.55, y: (450 - 118.75) / 562.5, session: 3, inputEpoch: 7 }],
-    pad: [{ t: 'in.wh', dx: 0, dy: -100, x: 0.86, y: 0.5, session: 3, inputEpoch: 7 }],
+    pad: [{ t: 'in.wh', dx: 0, dy: -100, x: 0.86, y: 0.5, session: 3, inputEpoch: 7, _embeddedOffer: 'offer' }],
   }, 'scoped wheel targets the Touch midpoint and Touchpad cursor');
 }
 function cancellationAndBounds() {
@@ -274,6 +274,25 @@ function tapMarks() {
   pad.recv({ t: 'opts', viewGestures: true, touch: 'pad', tap: true, tapMark: true });
   pad.pointer('pointerdown', 1, 500, 400); pad.pointer('pointerup', 1, 500, 400);
   assert.strictEqual(ups(pad).at(-1).tap, true, 'a touchpad tap is marked');
+  const mouse = { pointerType: 'mouse' };
+  f.pointer('pointerdown', 3, 500, 400, mouse); f.pointer('pointerup', 3, 500, 400, mouse);
+  assert.strictEqual(ups(f).at(-1).tap, true, 'a primary mouse click asks about the field');
+  f.sent.length = 0;
+  f.pointer('pointerdown', 3, 500, 400, mouse); f.pointer('pointermove', 3, 501, 400, mouse);
+  f.pointer('pointerup', 3, 501, 400, mouse);
+  assert.deepStrictEqual(f.sent.map(m => m.t), ['in.md', 'in.mu'], 'pixel jitter cannot cancel the Swift press');
+  assert.strictEqual(ups(f).at(-1).tap, true);
+  f.sent.length = 0;
+  f.pointer('pointerdown', 3, 500, 400, mouse); f.pointer('pointercancel', 3, 500, 400, mouse);
+  f.pointer('pointerup', 3, 500, 400, mouse);
+  assert.deepStrictEqual(f.sent.map(m => m.t), ['in.md', 'in.mu']);
+  assert.ok(!ups(f)[0].tap, 'cancel releases without a focus request');
+  const secondary = { ...mouse, button: 2 };
+  f.pointer('pointerdown', 3, 500, 400, secondary); f.pointer('pointerup', 3, 500, 400, secondary);
+  assert.ok(!ups(f).at(-1).tap);
+  f.pointer('pointerdown', 3, 500, 400, mouse); f.pointer('pointermove', 3, 700, 400, mouse);
+  f.pointer('pointerup', 3, 500, 400, mouse);
+  assert.ok(!ups(f).at(-1).tap, 'a mouse drag back to its origin is not a click');
   const plain = fixture(true, 'direct', true);
   plain.pointer('pointerdown', 1, 500, 400); plain.pointer('pointerup', 1, 500, 400);
   const up = ups(plain).at(-1);

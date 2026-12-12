@@ -421,7 +421,7 @@ function sendScreenState() {
       ? { ...msg, on: st._sharing() && st.choice?.mode !== 'none' }
       : msg;
     const offer = picker ? svc.stream.viewerOffer(st) : legacyOffer;
-    const desktopControl = st?.choice?.extra ? svc.stream.hasExtraDesktopGrant(st) : input;
+    const desktopControl = st?.choice?.extra ? svc.stream.hasScreenGrant(st) : input;
     const m = { ...state, spaces: Spaces.offerSpaces(look, viewed), input };
     if (picker) {
       Object.assign(m, { displayPicker: offer.offerDisplays, desktopControl,

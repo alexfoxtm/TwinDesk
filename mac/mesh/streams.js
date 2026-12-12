@@ -17,7 +17,7 @@ const S = require('../../shared/screen-mesh.js');
 const Spaces = require('../../shared/mac-spaces.js');
 const Picks = require('../../shared/screen-pick.js');
 const P = require('../../shared/protocol.js');
-const { IN_TYPES, focusToken, probesFocus } = require('../input.js');
+const { IN_TYPES, focusToken, probesFocus, screenGate, screenReply } = require('../input.js');
 const { ScopedPhonePeer: ScopedPeer } = require('./phones.js');
 const { channel, MAX: MAX_CH } = require('../../shared/screen-ch.js');
 const { outboundOf } = require('../../shared/hub-route.js');
@@ -177,6 +177,22 @@ class StreamSet extends EventEmitter {
       st.inputGrant = mapping ? { socket: c.conn, session: st.session, mapping, inputEpoch: ++this.inputEpoch, epochRequired, target } : null;
     }
 
+    // The relay carries only this stream's existing grant. Retiring the offer also
+    // retires a held press, even when the next offer reuses the capture number.
+    const relay = ios && c.embeddedPeer && c.conn?.ctx?.screenRelay;
+    if (relay && relay.grant !== st.inputGrant) {
+      relay.revoke();
+      const grant = st.inputGrant;
+      if (grant) {
+        grant.live = () => st.inputGrant === grant && this.hasScreenGrant(st, grant);
+        grant.release = () => {
+          if (this.inputOwner?.grant === grant) this._releaseInput();
+          if (st.inputGrant === grant) st.inputGrant = null;
+        };
+        relay.grant = grant;
+      }
+    }
+
     // Added slots need epochs so queued input cannot follow the same socket to a new slot.
     // A selected legacy iPad keeps its input path for ordinary displays.
     const on = ios ? !!st.inputGrant : allowed;
@@ -204,6 +220,7 @@ class StreamSet extends EventEmitter {
     const sameViewer = () => still() && source.ws === ws && st.peer.current?.conn === ws &&
       st.viewerSocket === ws && st.viewer === true && !!st.viewedDisplay();
     if (st?.viewerUsesDisplayPicker && !sameViewer()) return null;
+    if (source.embeddedPeer && source.os === P.OS.IOS) return screenGate(source, sameViewer);
     if (!st?.choice?.extra) return st?.viewerUsesDisplayPicker ? sameViewer : still;
     const grant = st.inputGrant;
     if (!ws || source.ws !== ws || grant?.socket !== ws) return null;
@@ -211,12 +228,12 @@ class StreamSet extends EventEmitter {
     // Each negotiated epoch has its own grant object. A queued switch cannot inherit a new one.
     const sameGrant = () => {
       if (!still() || this.byId.get(id) !== st || st.inputGrant !== grant || !st.choice?.extra) return false;
-      return this.hasExtraDesktopGrant(st, grant);
+      return this.hasScreenGrant(st, grant);
     };
     return sameGrant() ? sameGrant : null;
   }
 
-  hasExtraDesktopGrant(st, grant = st.inputGrant) {
+  hasScreenGrant(st, grant = st.inputGrant) {
     if (!grant?.epochRequired) return false;
     const { c, epochRequired, mapping } = this._screenInputMapping(st);
     return epochRequired && c?.conn === grant.socket && st.session === grant.session && mapping === grant.mapping;
@@ -237,6 +254,7 @@ class StreamSet extends EventEmitter {
     if (m.wid != null || !ws || source?.ws !== ws || this.hub.sessions.get(id)?.inbound() !== source) return;
     const st = this.byId.get(id);
     const c = st?.peer.current;
+    if (source.embeddedPeer && source.os === P.OS.IOS && !source.screenRelay?.allows(m)) return;
     if (!c || c.conn !== ws || !this._syncScreenInput(st)) return;
     const grant = st.inputGrant;
     const ios = c.os === P.OS.IOS;
@@ -279,8 +297,10 @@ class StreamSet extends EventEmitter {
     const at = asks ? this.input.missAt(m, c.os, focus, grant.target) : null;
     this.input.inject(m, grant.target, { swapKeys: this.swapKeys?.(c), meshScreen: grant.inputEpoch, scrollAt, probe: at?.probe });
     if (asks) {
-      this.input.textFocus(() => this.inputOwner === owner && st.inputGrant === grant && st.peer.current?.conn === ws &&
-        this.input.enabled() && !!st.inputTarget(), (m) => st.peer.sendToClient(m), focus, at);
+      const still = screenGate(source, () => this.inputOwner === owner && st.inputGrant === grant &&
+        st.peer.current?.conn === ws && this.input.enabled() && !!st.inputTarget());
+      if (still) this.input.textFocus(still, reply => st.peer.sendToClient(
+        source.embeddedScreenInput ? screenReply(m, reply) : reply), focus, at);
     }
   }
 
@@ -360,14 +380,16 @@ class StreamSet extends EventEmitter {
     const owns = Spaces.meshGate(() => this.hub.sessions.get(id), source);
     if (!owns || source.ws !== ws || !Number.isSafeInteger(msg.request) || msg.request <= 0) return;
     const reply = (result) => {
-      if (owns() && source.ws === ws) this.hub.bus.send(id, { t: P.T.SCREEN_PICK_RESULT, request: msg.request, ...result });
+      if (!owns() || source.ws !== ws) return;
+      const response = { t: P.T.SCREEN_PICK_RESULT, request: msg.request, ...result };
+      this.hub.bus.send(id, source.embeddedScreenInput ? screenReply(msg, response) : response);
     };
     this.pickForViewer(msg, ctx, startSlot).then(reply, () => reply({ ok: false, error: 'display' }));
   }
 
   async pickForViewer(msg, { id, source, ws }, startSlot) {
     const st = this.byId.get(id);
-    const owns = Spaces.meshGate(() => this.hub.sessions.get(id), source);
+    const owns = screenGate(source, Spaces.meshGate(() => this.hub.sessions.get(id), source));
     const allowed = () => owns?.() && source.ws === ws && this.byId.get(id) === st &&
       st?.peer.current?.conn === ws && st.viewerSocket === ws && st.viewerUsesDisplayPicker && this.viewerCanPick(st);
     if (!allowed()) return { ok: false, error: 'stale' };

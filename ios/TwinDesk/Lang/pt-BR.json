@@ -375,7 +375,7 @@
   "Unlocked": "Desbloqueado",
   "Unlocked {name}": "{name} desbloqueado",
   "Update TwinDesk on your Mac to view its screen over Tailscale.": "Atualize o TwinDesk no Mac para ver a tela pelo Tailscale.",
-  "View the Mac screen over Tailscale. Control, audio, camera and shared folders require a direct connection.": "Veja a tela do Mac pelo Tailscale. Controle, áudio, câmera e pastas compartilhadas exigem uma conexão direta.",
+  "Over Tailscale, you can control the shared screen when the Mac allows input. Audio, camera and shared folders require a direct connection.": "Pelo Tailscale, você pode controlar a tela compartilhada se o Mac permitir a entrada. Áudio, câmera e pastas compartilhadas exigem uma conexão direta.",
   "Windows": "Janelas",
   "Your computer’s windows are one swipe away": "As janelas do seu computador estão a um deslize",
   "Swipe up or down with three fingers to reach your windows": "Deslize para cima ou para baixo com três dedos para chegar às suas janelas",

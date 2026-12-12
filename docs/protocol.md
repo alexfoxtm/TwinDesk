@@ -35,6 +35,16 @@ with the key in `X-TwinDesk-Media`. Each child uses a fresh bridge to the same M
 Answers and trickled candidates belong to the active capture. The local offer identifier
 never leaves iOS. There is no LAN media fallback.
 
+Both sides must also send `esi: 1` for interactive Receive Screen. The viewer accepts with
+`screen.policy {accept: true, inputEpoch: true, displayPicker: true}`. The Mac sends
+`stream.input {on: true, session, inputEpoch}` only for its current live screen grant.
+The six pointer and key messages (`in.mm/md/mu/wh/kd/ku`), Direct display or mode changes
+(`screen.ctl`), Mesh picks (`screen.pick`), `screen.desktops` and `screen.space` carry that
+session and epoch. The Mac echoes both on their replies and on `screen.textFocus`.
+Revocation sends `stream.input` with `on: false` and a null epoch. A new offer invalidates
+the old grant even when its session number repeats. Without bilateral `esi`, the original
+video, Start, Stop and mode negotiation still work. Audio stays off.
+
 The computer can send `phone.app.info {package}` on the paired Android session to open that
 launcher app’s system App info. Older phones ignore the message.
 

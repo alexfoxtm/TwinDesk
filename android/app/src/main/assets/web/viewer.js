@@ -46,6 +46,7 @@
           video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.paused) return;
       m.session = session;
       m.inputEpoch = scopedInput.inputEpoch;
+      if (videoOwner.offer) m._embeddedOffer = videoOwner.offer; // stripped by the iOS bridge
       if (m.t === 'in.mm') m.engaged = touches.size > 0 || (m.pen && m.pen.c === true);
     }
     TD.send(JSON.stringify(m));
@@ -404,7 +405,7 @@
       note(5);
       pace(e.receiver);
       const stream = new MediaStream([e.track]);
-      videoOwner = { pc: my, stream, generation: viewerGeneration, session: msg.session, netem, expectedTurn };
+      videoOwner = { pc: my, stream, generation: viewerGeneration, session: msg.session, offer: msg._embeddedOffer, netem, expectedTurn };
       video.srcObject = stream;
       video.play().catch(() => {});
     };
@@ -1196,6 +1197,11 @@
   const BUTTONS = { 0: B.LEFT, 1: B.MIDDLE, 2: B.RIGHT, 3: 3, 4: 4 };
   const held = new Set();
   const keyHeld = new Set();
+  // Only the iOS tap-marking bridge probes physical clicks. Swallow click jitter:
+  // Swift correctly treats any transmitted move during a press as a drag.
+  let mouseClick = null;
+  const nearClick = e => mouseClick && mouseClick.id === e.pointerId &&
+    Math.hypot(e.clientX - mouseClick.x, e.clientY - mouseClick.y) <= 3;
   let mouseLast = { x: 0.5, y: 0.5 };
   function cancelInput() {
     cancelDetail();
@@ -1209,6 +1215,7 @@
     if (penNear || penLast || penHeld.size) penLeave();
     for (const b of held) send({ t: 'in.mu', ...mouseLast, b });
     held.clear();
+    mouseClick = null;
     for (const code of keyHeld) send({ t: 'in.ku', code });
     keyHeld.clear();
   }
@@ -1220,6 +1227,8 @@
     const b = BUTTONS[e.button];
     if (!p || b === undefined) return;
     mouseLast = p;
+    mouseClick = markTaps && e.pointerType === 'mouse' && b === B.LEFT && !held.size
+      ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
     held.add(b);
     send({ t: 'in.md', x: p.x, y: p.y, b });
   });
@@ -1230,6 +1239,8 @@
   window.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'pen' && penOn) return RAW ? undefined : penMove(e);
     if (e.pointerType === 'touch') return fingerMove(e);
+    if (nearClick(e)) return;
+    mouseClick = null;
     const p = norm(e.clientX, e.clientY, held.size > 0);
     if (p) { mouseLast = p; sendAt(p.x, p.y); }
   });
@@ -1240,13 +1251,19 @@
     if (!held.has(b)) return;
     held.delete(b);
     const p = norm(e.clientX, e.clientY, true);
-    if (p) send({ t: 'in.mu', x: p.x, y: p.y, b });
+    const click = b === B.LEFT && nearClick(e);
+    mouseClick = null;
+    if (p) send(click ? tapUp(p.x, p.y) : { t: 'in.mu', x: p.x, y: p.y, b });
   });
   window.addEventListener('pointercancel', (e) => {
     if (e.pointerType === 'pen') { if (penOn) penLeave(); }
     else if (e.pointerType === 'touch') {
       if (viewGestures && !real()) { cancelFinger(); touches.delete(e.pointerId); if (gesture) gesture.frozen = true; if (!touches.size) gesture = null; }
       else fingerUp(e);
+    } else if (markTaps && e.pointerType === 'mouse') {
+      mouseClick = null;
+      for (const b of held) send({ t: 'in.mu', ...mouseLast, b });
+      held.clear();
     }
   });
   document.addEventListener('visibilitychange', () => {

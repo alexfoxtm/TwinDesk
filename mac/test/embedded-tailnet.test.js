@@ -378,3 +378,81 @@ test('iOS screen relay requires the exact viewer and never enables Android side 
   ctx.canShareMacRoute = () => false;
   assert.equal(allow('screen.policy', { accept: true }), false);
 });
+
+test('interactive iOS viewer binds Direct input and display requests to one live grant', async (t) => {
+  const { EmbeddedMedia, embeddedMediaAllowed } = require('../embedded-media.js');
+  const { Input } = require('../input.js');
+  const ws = Object.assign(new EventEmitter(), { readyState: 1, OPEN: 1 });
+  let allowed = true;
+  const ctx = { ws, authed: true, os: 'ios', deviceId: 'pad', embeddedPeer: 'node',
+    embeddedScreenOnly: true, embeddedScreenInput: true, canShareMacRoute: () => true };
+  ws.ctx = ctx;
+  const sent = [], injected = [];
+  const server = Object.assign(new EventEmitter(), { current: ctx, send: (_, m) => {
+    if (!embeddedMediaAllowed(ctx, m, ws, false)) return false;
+    return !!sent.push(m);
+  }, sendToClient: m => server.send(ctx, m) });
+  const media = new EmbeddedMedia(server);
+  t.after(() => media.closeAll());
+  await media.start(ctx);
+  const target = { id: 1, bounds: { x: 0, y: 0, width: 800, height: 600 }, session: 4 };
+  const helper = { running: true, send: op => injected.push(op), request: async () => ({ text: true, secure: true }) };
+  const input = new Input(server, helper, { target: () => target }, { enabled: () => allowed });
+  const stream = Object.assign(new EventEmitter(), { session: 4, viewer: true, view: { status: 'starting' },
+    active: { session: 4, socket: ws, width: 800, height: 600 },
+    viewedDisplay: () => ({ ...target, pixelWidth: 800, pixelHeight: 600 }) });
+  const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleState: () => 'active' });
+  const wiring = fs.readFileSync(require.resolve('../services.js'), 'utf8');
+  require('node:vm').runInNewContext(wiring.slice(wiring.indexOf('  let locked ='), wiring.indexOf('  const desktopGate =')), {
+    stream, server, input, helper, powerMonitor, s: () => ({ sharing: { remote: true } }),
+    systemPreferences: { isTrustedAccessibilityClient: () => true, getMediaAccessStatus: () => 'granted' },
+  });
+  const receive = (m, owner = ws) => {
+    if (!embeddedMediaAllowed(ctx, m, owner, true)) return false;
+    server.emit('t:' + m.t, m, ctx, owner);
+    return true;
+  };
+  const click = { t: 'in.md', b: 0, x: 0.3, y: 0.5 };
+  assert.equal(receive(click), false);
+  assert.ok(receive({ t: 'screen.policy', accept: true, inputEpoch: true, displayPicker: true }));
+  assert.ok(server.sendToClient({ t: 'rtc.offer', session: 4 }));
+  assert.equal(receive(click), false);
+  const sync = () => stream.emit('change');
+  sync();
+  assert.equal(sent.at(-1).t, 'rtc.offer', 'no grant before live capture');
+  stream.view.status = 'live';
+  sync();
+  const grant = sent.at(-1);
+  assert.equal(grant.t, 'stream.input');
+  const scope = { session: grant.session, inputEpoch: grant.inputEpoch };
+  for (const m of [{ ...click, wid: 2 }, { t: 'in.other' }, { t: 'screen.any' }, { t: 'audio.offer' }]) {
+    assert.equal(receive({ ...m, ...scope }), false);
+  }
+  assert.equal(receive({ ...click, ...scope }, {}), false);
+  assert.ok(receive({ t: 'screen.ctl', share: true, displayId: '2', ...scope }));
+  assert.ok(receive({ t: 'screen.desktops', epoch: 1, ...scope }));
+  assert.ok(receive({ ...click, ...scope }));
+  assert.deepEqual(injected, ['input']);
+  assert.ok(receive({ ...click, ...scope, t: 'in.mu', focus: 9, focusMiss: true }));
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.deepEqual(sent.at(-1), { t: 'screen.textFocus', ...scope, focus: 9, secure: true });
+  assert.ok(receive({ t: 'in.kd', code: 'KeyA', ...scope }));
+  allowed = false;
+  sync();
+  assert.deepEqual(injected, ['input', 'input', 'input', 'releaseAll']);
+  allowed = true;
+  sync();
+  assert.equal(receive({ ...click, ...scope }), false);
+  const next = { ...click, session: 4, inputEpoch: sent.at(-1).inputEpoch };
+  assert.ok(receive(next));
+  assert.ok(server.sendToClient({ t: 'rtc.offer', session: 4 }));
+  assert.equal(receive(next), false);
+  assert.equal(injected.at(-1), 'releaseAll');
+  sync();
+  powerMonitor.emit('lock-screen');
+  assert.equal(sent.at(-1).on, false);
+  powerMonitor.emit('unlock-screen');
+  assert.equal(sent.at(-1).on, true);
+  ctx.canShareMacRoute = () => false;
+  assert.equal(receive({ ...next, inputEpoch: sent.at(-1).inputEpoch }), false);
+});

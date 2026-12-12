@@ -8,6 +8,7 @@ const { WebSocketServer, createWebSocketStream } = require('ws');
 const { TurnThread } = require('../shared/turn.js');
 const { NativeScreen } = require('../shared/nativescreen.js');
 const { T, OS } = require('../shared/protocol.js');
+const { IN_TYPES } = require('./input.js');
 const { embeddedFolder } = require('../shared/foldershare.js');
 
 const PORT_HOST = '127.0.0.1';
@@ -21,11 +22,11 @@ const signaling = (type) => typeof type === 'string' && (type === 'screen.policy
 
 function embeddedMediaAllowed(ctx, msg, ws, incoming) {
   const type = msg.t;
-  if (ctx.embeddedScreenOnly) {
-    if (type.startsWith('in.') || type.startsWith('cam.') || type.startsWith('audio.') ||
-        type.startsWith('phone.mirror.') || type.startsWith('rtc2.') || type === 'stream.input') return false;
-    if (type.startsWith('screen.') || type.startsWith('rtc.') || type.startsWith('stream.')) {
-      if (ws !== ctx.ws || msg.ch || msg.multi) return false;
+  if (ctx.embeddedScreenOnly || (ctx.embeddedPeer && ctx.os === OS.IOS)) {
+    if (type.startsWith('cam.') || type.startsWith('audio.') ||
+        type.startsWith('phone.mirror.') || type.startsWith('rtc2.')) return false;
+    if (type.startsWith('in.') || type.startsWith('screen.') || type.startsWith('rtc.') || type.startsWith('stream.')) {
+      if (!ctx.embeddedScreenOnly || ws !== ctx.ws || msg.ch || msg.multi || msg.wid != null) return false;
       // Initial state can precede TURN startup. It grants neither a viewer nor a media child.
       if (!incoming && type === 'screen.state') {
         if (msg.on === false) ctx.screenRelay?.retire();
@@ -34,6 +35,7 @@ function embeddedMediaAllowed(ctx, msg, ws, incoming) {
       const relay = ctx.screenRelay;
       if (!relay?.current()) return false;
       if (incoming && type === 'screen.policy' && typeof msg.accept === 'boolean') {
+        if (msg.accept && ctx.embeddedScreenInput && msg.inputEpoch !== true) return false;
         relay.viewing = msg.accept;
         if (!msg.accept) relay.retire();
         return true;
@@ -41,7 +43,13 @@ function embeddedMediaAllowed(ctx, msg, ws, incoming) {
       if (!incoming && type === 'stream.stop') { relay.retire(); return true; }
       if (!relay.viewing) return false;
       if (incoming && type === 'screen.ctl') {
-        if (msg.displayId != null || (msg.mode != null && !['mirror', 'extend'].includes(msg.mode))) return false;
+        if (msg.mode != null && !['mirror', 'extend'].includes(msg.mode)) return false;
+        if (msg.displayId != null || msg.inputEpoch != null) {
+          return ctx.embeddedScreenInput === true && msg.share === true && relay.allows(msg);
+        }
+        if (msg.share === false && msg.mode != null) return false;
+        // Keep the original Start / Stop exchange. A live interactive picture switches modes by grant.
+        if (ctx.embeddedScreenInput && msg.share !== false && (relay.capture || msg.share !== true)) return false;
         if (msg.share === false) {
           relay.viewing = false;
           relay.retire();
@@ -49,6 +57,17 @@ function embeddedMediaAllowed(ctx, msg, ws, incoming) {
         return true;
       }
       if (!incoming && type === 'stream.info') return true;
+      if (ctx.embeddedScreenInput) {
+        if (incoming && (IN_TYPES.includes(type) || [T.SCREEN_PICK, T.SCREEN_DESKTOPS, T.SCREEN_SPACE].includes(type))) {
+          return relay.allows(msg);
+        }
+        if (!incoming && type === T.STREAM_INPUT) {
+          return msg.on === true ? relay.allows(msg) : msg.on === false && msg.inputEpoch === null;
+        }
+        if (!incoming && [T.SCREEN_PICK_RESULT, T.SCREEN_DESKTOPS, T.SCREEN_SPACE_RESULT, 'screen.textFocus'].includes(type)) {
+          return relay.allows(msg);
+        }
+      }
       if (!Number.isSafeInteger(msg.session) || msg.session <= 0) return false;
       if (!incoming && type === T.RTC_OFFER) {
         relay.retire();
@@ -187,9 +206,20 @@ class EmbeddedMedia {
       if (ctx.embeddedScreenOnly) {
         ctx.screenRelay = {
           current: () => this._current(session),
-          viewing: false, capture: null,
+          viewing: false, capture: null, grant: null,
+          allows(msg) {
+            const grant = this.grant;
+            return !!grant && this.viewing && this.current() && this.capture === grant.session &&
+              msg.session === grant.session && msg.inputEpoch === grant.inputEpoch && grant.live();
+          },
+          revoke() {
+            const previous = this.grant;
+            this.grant = null;
+            previous?.release();
+          },
           retire() {
             this.capture = null;
+            this.revoke();
             for (const close of session.children) close();
           },
         };
@@ -297,6 +327,7 @@ class EmbeddedMedia {
     const session = this.sessions.get(ctx);
     if (!session) return;
     this.sessions.delete(ctx);
+    ctx.screenRelay?.retire();
     ctx.screenRelay = null;
     ctx.embeddedMediaReady = null;
     ctx.embeddedIce = null;

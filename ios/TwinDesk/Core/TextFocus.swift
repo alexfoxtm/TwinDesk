@@ -1,5 +1,5 @@
 // TwinDesk — GPL-3.0, see LICENSE.
-// The viewer's own keyboard (KeyProxy) for a Mac's screen, and on an iPhone its opening after a tap in a
+// The viewer's own keyboard (KeyProxy) for a Mac's screen, and its opening after a tap or primary click in a
 // Mac text field. Screen.swift keeps one NativeKeyboard per viewer; ios/test/text-focus.swift calls this.
 //
 // Scope: the keyboard types only into the picture it was opened for, on the same link, computer, input
@@ -8,7 +8,7 @@
 // is not sent. A key still held is released only to the link and grant its press went to (HeldKeys).
 //
 // A tap in a field: the viewer page marks a deliberate tap's release (`tap`, viewer.js), never a drag's or
-// a cancelled touch's; the iPhone numbers that release (`focus`). After injecting it the Mac checks whether
+// a cancelled touch's; the viewer numbers that release (`focus`). After injecting it the Mac checks whether
 // a text field is focused, by its role only (mac/input.js textFocus, mac-helper TextFocus.swift), and
 // answers screen.textFocus {focus, secure}. Only the latest tap's answer, on the same scope, within 2.5 s,
 // opens the keyboard, once, and right away: an answer not yet on screen when a newer press comes is dropped.
@@ -25,8 +25,7 @@
 // no third-party keyboard), now or when next opened by hand, and turns back only when the Mac confirms the
 // latest tap's field is not a password field. Keys typed meanwhile keep that check, and hiding the keyboard,
 // Stop or the answer's deadline passing keep it secure. Screen.swift decides
-// who may ask (`allowed`: an iPhone without a hardware keyboard, in front); an iPad never asks, so its
-// keyboard opens and types only by hand, as before, and never turns secure by itself.
+// who may ask (`allowed`: an iPhone or iPad without a hardware keyboard, in front).
 import Foundation
 
 struct TextFocusScope: Equatable {

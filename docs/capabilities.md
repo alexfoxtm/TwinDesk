@@ -36,7 +36,8 @@ old behaviour.
 
 | Field | Sent in | Meaning | Falls back to |
 |---|---|---|---|
-| `es: 1` | Embedded iOS hello and Mac welcome | Receive the Mac screen as video only in Direct or Mesh. The current paired iOS identity and witnessed socket are required. Android keeps its separate `em` capability | No embedded iOS viewer. Update the Mac to enable it |
+| `es: 1` | Embedded iOS hello and Mac welcome | Receive Mac screen video in Direct or Mesh. The current paired iOS identity and witnessed socket are required. Android keeps its separate `em` capability | No embedded iOS viewer. Update the Mac to enable it |
+| `esi: 1` | Embedded iOS hello and Mac welcome with `es: 1` | The viewer can use the Mac's existing live screen input grant and offered displays | View-only video if either peer omits the field |
 | `fx: 1` / `fx: token` | hello / welcome | Fast files: file bytes over HTTPS on the session's port | `file.chunk` on the session |
 | `fx2: 1` | hello and welcome | fx2: the file engine in its own process, parallel ranges | fx, then `file.chunk` |
 | `fxPlain: 1` | hello and welcome | Unencrypted file bytes allowed on the local network (Files › Encrypt file transfers off on both) | encrypted fx2 |

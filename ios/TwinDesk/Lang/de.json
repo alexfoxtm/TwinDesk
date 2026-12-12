@@ -957,7 +957,7 @@
   "Version {version} ({build})": "Version {version} ({build})",
   "Via AirPlay: TwinDesk on the computer acts as an AirPlay receiver": "Über AirPlay: TwinDesk auf dem Computer dient als AirPlay-Empfänger",
   "View": "Ansehen",
-  "View the Mac screen over Tailscale. Control, audio, camera and shared folders require a direct connection.": "Sieh dir den Mac-Bildschirm über Tailscale an. Steuerung, Audio, Kamera und freigegebene Ordner erfordern eine direkte Verbindung.",
+  "Over Tailscale, you can control the shared screen when the Mac allows input. Audio, camera and shared folders require a direct connection.": "Über Tailscale kannst du den geteilten Bildschirm steuern, wenn der Mac Eingaben erlaubt. Audio, Kamera und freigegebene Ordner erfordern eine direkte Verbindung.",
   "Voice typing": "Spracheingabe",
   "Waiting": "Wartet",
   "Waiting for Tailscale device approval": "Warte auf die Gerätefreigabe in Tailscale",

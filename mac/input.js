@@ -15,9 +15,8 @@ const P = require('../shared/protocol.js');
 const IN_TYPES = [P.T.IN_MOVE, P.T.IN_DOWN, P.T.IN_UP, P.T.IN_WHEEL, P.T.IN_KEY_DOWN, P.T.IN_KEY_UP];
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
-// The text-field check after a tap (`screen.textFocus`). Android asks after every primary release. An iPhone
-// asks only for a tap it numbered itself (`focus` on that tap's in.mu); an iPad, or an older iPhone, sends no
-// number and so is never sent the hint. The number is not a permission: the release must first be input
+// The text-field check after a tap (`screen.textFocus`). Android asks after every primary release. An iOS viewer
+// asks only for a tap it numbered itself (`focus` on that tap's in.mu). The number is not a permission: the release must first be input
 // this Mac accepted and injected.
 const focusToken = (msg) => (Number.isSafeInteger(msg?.focus) && msg.focus > 0 ? msg.focus : 0);
 const probesFocus = (os, token) => os === P.OS.ANDROID || (os === P.OS.IOS && token > 0);
@@ -47,6 +46,18 @@ const displayMapping = (target) => {
   };
 };
 
+// Retain the original grant through queued desktop reads, display starts and AX callbacks.
+function screenGate(ctx, still) {
+  if (!ctx?.embeddedPeer || ctx.os !== P.OS.IOS) return still;
+  const relay = ctx.screenRelay, grant = relay?.grant;
+  if (!still || !grant || !relay.allows(grant)) return null;
+  return () => still() && ctx.screenRelay === relay && relay.grant === grant && relay.allows(grant);
+}
+
+function screenReply(request, msg) {
+  return request?.inputEpoch == null ? msg : { ...msg, session: request.session, inputEpoch: request.inputEpoch };
+}
+
 class Input {
   constructor(server, helper, displays, { enabled = () => true, swapKeys = () => true, bus = null, takes = () => true, listen = true, webScreen = false } = {}) {
     this.server = server;
@@ -58,6 +69,7 @@ class Input {
     this.dirty = false; // something may be held in the helper
     this.from = null; // the device whose input came last (Multi-device)
     this.focusRequest = 0;
+    this.embeddedEpoch = 0;
     this.releaseProbe = Date.now() % 0x40000000; // not reused by a restarted Mac app with the same helper
 
     if (bus) {
@@ -70,16 +82,47 @@ class Input {
     server.on('client', () => { this.focusRequest++; });
     server.on('closed', () => { this.focusRequest++; });
 
-    for (const t of IN_TYPES) server.on(`t:${t}`, (msg, ctx) => this._onInput(msg, ctx));
+    for (const t of IN_TYPES) server.on(`t:${t}`, (msg, ctx, ws) => this._onInput(msg, ctx, ws));
     server.on('closed', () => {
       if (!server.current) this.releaseAll();
     });
     server.on(`t:${P.T.CLIP_REQUEST}`, () => this.releaseAll()); // Monitor 2 lost focus
   }
 
-  _onInput(msg, fromOrCtx = null) {
+  // Direct has no LAN input epochs. Bind its existing Receive input decision to the
+  // exact live picture for an embedded viewer, including the current display mapping.
+  syncEmbedded(viewFor) {
+    const ctx = this.server.current;
+    const relay = ctx?.screenRelay;
+    if (!ctx?.embeddedScreenInput || !relay) return;
+    const view = () => this.server.current === ctx && relay.current() && relay.viewing &&
+      this.enabled() && viewFor();
+    const old = relay.grant;
+    if (old && relay.allows(old)) return;
+    if (old) {
+      relay.revoke();
+      this.server.send(ctx, { t: P.T.STREAM_INPUT, on: false, session: null, inputEpoch: null });
+    }
+    const target = view();
+    if (!target || !displayMapping(target) || !relay.capture || target.session !== relay.capture) return;
+    const mapping = JSON.stringify(displayMapping(target));
+    const session = target.session, inputEpoch = ++this.embeddedEpoch;
+    relay.grant = {
+      session, inputEpoch, release: () => this.releaseAll(),
+      live: () => {
+        const now = view();
+        return now?.session === session && now.generation === target.generation &&
+          JSON.stringify(displayMapping(now)) === mapping;
+      },
+    };
+    if (!this.server.send(ctx, { t: P.T.STREAM_INPUT, on: true, session, inputEpoch })) relay.revoke();
+  }
+
+  _onInput(msg, fromOrCtx = null, ws = null) {
     if (msg.wid != null) return; // input for one app window: appsend.js
     const ctx = fromOrCtx && typeof fromOrCtx === 'object' ? fromOrCtx : null;
+    if (ctx?.embeddedPeer && ctx.os === P.OS.IOS &&
+        (ctx.ws !== ws || !ctx.screenRelay?.allows(msg))) return;
     const from = ctx ? (ctx.deviceId ?? null) : fromOrCtx;
     if (!this.enabled()) return;
     if (from !== this.from) { // another device's input: what the last one held goes
@@ -94,7 +137,8 @@ class Input {
     if (!this.inject(msg, target, { swapKeys: swap, probe: at?.probe })) return;
     const samePeer = () => ctx?.authed && ctx.ws && this.server.current?.ws === ctx.ws && this.server.current?.deviceId === ctx.deviceId;
     if (asks && samePeer()) {
-      this.textFocus(() => this.enabled() && samePeer(), (m) => this.server.sendToClient(m), focus, at);
+      const still = screenGate(ctx, () => this.enabled() && samePeer());
+      if (still) this.textFocus(still, (m) => this.server.sendToClient(ctx.embeddedScreenInput ? screenReply(msg, m) : m), focus, at);
     }
   }
 
@@ -192,4 +236,4 @@ class Input {
   }
 }
 
-module.exports = { Input, IN_TYPES, focusToken, probesFocus };
+module.exports = { Input, IN_TYPES, focusToken, probesFocus, screenGate, screenReply };

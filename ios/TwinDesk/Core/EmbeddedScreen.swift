@@ -7,7 +7,61 @@ final class EmbeddedScreen {
     var viewer: UUID?
     private var capture: (session: Int, id: String)?
 
-    func retire() { capture = nil }
+    let interactive: Bool
+    private var inputEpoch: Int?
+
+    init(interactive: Bool = false) { self.interactive = interactive }
+
+    private static func positive(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let n = value as? Int, n > 0 else { return nil }
+        return n
+    }
+
+    static func supportsInput(_ welcome: JSON) -> Bool {
+        positive(welcome["es"]) == 1 && positive(welcome["esi"]) == 1
+    }
+
+    func retire() {
+        capture = nil
+        inputEpoch = nil
+    }
+
+    // Only a policy from the Mac can give the current offer an epoch. Keep the
+    // offer identity local so queued commands cannot follow a reused session.
+    func receiveControl(_ m: JSON) -> JSON? {
+        guard interactive, let viewer, let capture else { return nil }
+        var result = m
+        switch m.str("t") {
+        case "stream.input":
+            inputEpoch = nil
+            if let on = m["on"] as? NSNumber, CFGetTypeID(on) == CFBooleanGetTypeID(), on.boolValue,
+               Self.positive(m["session"]) == capture.session, let epoch = Self.positive(m["inputEpoch"]) {
+                inputEpoch = epoch
+                result = msg("stream.input", ["on": true, "session": capture.session, "inputEpoch": epoch])
+            } else {
+                result = msg("stream.input", ["on": false, "inputEpoch": NSNull()])
+            }
+        case "screen.pick.result", "screen.desktops", "screen.space.result", "screen.textFocus":
+            guard let inputEpoch, Self.positive(m["session"]) == capture.session,
+                  Self.positive(m["inputEpoch"]) == inputEpoch else { return nil }
+        default: return nil
+        }
+        result["_viewer"] = viewer
+        result["_embeddedOffer"] = capture.id
+        return result
+    }
+
+    func control(_ m: JSON, viewer: UUID, offer: String) -> JSON? {
+        guard interactive, self.viewer == viewer, let capture, capture.id == offer, let inputEpoch,
+              Self.positive(m["session"]) == capture.session, Self.positive(m["inputEpoch"]) == inputEpoch,
+              m["wid"] == nil, m["multi"] == nil, m["ch"] == nil else { return nil }
+        switch m.str("t") {
+        case "in.mm", "in.md", "in.mu", "in.wh", "in.kd", "in.ku",
+             "screen.ctl", "screen.pick", "screen.desktops", "screen.space": return m
+        default: return nil
+        }
+    }
 
     private static func relay(_ line: String) -> Bool {
         let fields = line.split(separator: " ")

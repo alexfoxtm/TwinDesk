@@ -109,6 +109,7 @@ Nobody may debug a computer until Debug › This computer lists them (`mesh.debu
 | Refresh the saved Mac node | A current local phone session authenticated with the current token, a matching Mac welcome and certificate pin, and the same saved pair and prior binding at write time | Discovery, names, retained Mesh tokens, remote routes, retired sockets and replies from before Stop cannot update the binding |
 | Carry TwinDesk | The approved pairing token on that witnessed route, then ordinary TLS | Wrong bridge token. `unserve` and logout close the streams |
 | View a Mac screen from iOS | Current paired iOS token and witnessed node, pinned Mac, negotiated `es`, open viewer and Mac sharing permission. Each TURN child belongs to that peer and control socket | No silent viewer, input, sound, camera, mirroring, ADB or folder grant. Stop, viewer withdrawal and session loss retire the picture |
+| Control that Mac screen | Both peers negotiate `esi`. The current paired socket must own the accepted viewer, live capture and input epoch. Receive input and remote sharing must allow it, KVM must be home and macOS must permit screen capture and Accessibility. Mesh keeps its per-display and input-owner rules | A closed viewer, new offer, changed pair, lock or revoked grant retires input. No separate Remote, app-window or lock-screen authority |
 | Logout | Removes that device's local account directory | Does not drop the Mac's account when the phone logs out |
 
 ## Where this is tested

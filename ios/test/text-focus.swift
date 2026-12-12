@@ -1,5 +1,5 @@
 // TwinDesk — GPL-3.0, see LICENSE.
-// The viewer's keyboard for a Mac's screen (NativeKeyboard) and an iPhone's tap in a Mac text field
+// The viewer's keyboard for a Mac's screen (NativeKeyboard) and an iOS viewer’s tap in a Mac text field
 // (TextFocusProbe): which taps are numbered, which answers open it, when it is secure, where it may type.
 // Run: swiftc -o /tmp/text-focus ios/TwinDesk/Core/TextFocus.swift ios/test/text-focus.swift && /tmp/text-focus
 import Foundation
@@ -258,7 +258,7 @@ struct TextFocusTest {
         k.touchBegan()
         check(k.typing(in: scope, now: 21) && !k.secure, "a touch alone changes nothing else")
 
-        // An iPad (or a hardware keyboard): never asks, and a press never makes its keyboard secure.
+        // A hardware keyboard never asks, and a press never makes its keyboard secure.
         k = NativeKeyboard()
         _ = k.openByHand(scope: scope)
         k.shown()

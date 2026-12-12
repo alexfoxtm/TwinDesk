@@ -3,12 +3,12 @@
 // (screen.state), Start/Stop and Mirror/Extend (screen.ctl), and the viewer page while it's open
 // (screen.policy {accept, width, height} tells the computer to stream, sized for Extend). The
 // picture comes as WebRTC (rtc.offer/ice into viewer.html); touches, the Pencil, a mouse or
-// trackpad and the keyboard go back as in.* on direct links. Embedded Tailscale is video-only.
+// trackpad and the keyboard go back as in.* for a granted viewer. Embedded video has no sound.
 // On the USB cable the computer adds its relay (TURN).
 //
 // And the computer's sound here (audio m2w) without the screen: audio.html in a hidden page.
 //
-// The viewer's keyboard (KeyProxy) types only into the picture it was opened for, and on an iPhone a tap
+// The viewer's keyboard (KeyProxy) types only into the picture it was opened for, and on iPhone or iPad a tap
 // in a Mac text field opens it (NativeKeyboard, TextFocus.swift).
 import Foundation
 import GameController
@@ -33,6 +33,8 @@ final class Screen: Feature {
     private var lastInfo: JSON?
     private var embeddedSupported = false
     private var embeddedReady = false
+    private(set) var embeddedInteractive = false
+    private var embeddedOffer: String?
     private var embeddedViewer: (id: UUID, session: UUID)?
     private var pictureTimeout: DispatchWorkItem?
     private var wantStart = false
@@ -56,16 +58,21 @@ final class Screen: Feature {
         if core.link.viaTailnet { return embeddedReady && state?["remote"] as? Bool == true }
         return (state?["remote"] as? Bool) ?? true
     }
-    var modes: [String] { (state?["modes"] as? [String]) ?? ["mirror", "extend"] }
+    var modes: [String] {
+        if sharing && embeddedInteractive && typingScope == nil { return [] }
+        return (state?["modes"] as? [String]) ?? ["mirror", "extend"]
+    }
     // This Mac shapes Extend's display like this pane and reshapes it in place (ScreenStart.swift).
     var extendFill: Bool { state?.bool("extendFill") == true }
     private var displayPicker: Bool { state?.bool("displayPicker") == true }
     private var desktopCatalog: JSON? { state?["desktops"] as? JSON }
-    var viewedDisplay: String { desktopCatalog?.str("viewing") ?? "" }
+    var viewedDisplay: String { desktopCatalog?["viewing"] as? String ?? state?.str("displayId") ?? "" }
     var displays: [Display] {
-        if core.link.viaTailnet { return [] }
-        let legacy = (state?["displays"] as? [JSON] ?? []).map { $0.str("id") }
-        let rows = desktopCatalog?["displays"] as? [JSON] ?? []
+        if core.link.viaTailnet && typingScope == nil { return [] }
+        // Direct can offer physical displays even when Spaces has no catalog.
+        let offered = state?["displays"] as? [JSON] ?? []
+        let legacy = offered.map { $0.str("id") }
+        let rows = desktopCatalog?["displays"] as? [JSON] ?? (displayPicker ? [] : offered)
         return rows.prefix(displayPicker ? rows.count : 8).compactMap { row in
             let id = row.str("id", max: 16)
             let n = row.int("slot")
@@ -261,12 +268,14 @@ final class Screen: Feature {
         let nativeAspect = measuredViewport != nil && core.host?.os == "mac"
         var policy = msg("screen.policy", ["accept": true, "width": Int(nativeAspect ? px.width : max(px.width, px.height)),
                                            "height": Int(nativeAspect ? px.height : min(px.width, px.height)), "full": true])
+        if !core.link.viaTailnet || embeddedInteractive {
+            policy["inputEpoch"] = true
+            policy["displayPicker"] = true
+        }
         if core.link.viaTailnet {
             guard embeddedReady, let viewer = embeddedViewer else { return }
             core.link.sendScreen(policy, session: viewer.session, viewer: viewer.id)
         } else {
-            policy["inputEpoch"] = true
-            policy["displayPicker"] = true
             guard core.send(policy) else { return }
         }
         advertisedViewport = measuredViewport
@@ -275,6 +284,7 @@ final class Screen: Feature {
     override func onWelcome(_ computer: Computer, _ m: JSON) {
         embeddedSupported = core.link.viaTailnet && m["es"] as? Int == 1
         embeddedReady = false
+        embeddedInteractive = embeddedSupported && EmbeddedScreen.supportsInput(m)
         inputOn = !core.link.viaTailnet
         guard viewing, host != nil, viewerComputer == computer.id,
               core.link.state == "connected", core.link.host?.id == computer.id else { return }
@@ -320,7 +330,8 @@ final class Screen: Feature {
         focusMayChange()
         if mode == "mirror" || mode == "extend" { core.store.setString("screen.mode", mode) } // the next start's mode
         if mode == "extend", !sharing || self.mode != "extend" { flushViewport() }
-        if sharing, displayPicker, !core.link.viaTailnet { sendDisplayPick(["mode": mode]) }
+        if sharing, displayPicker { sendDisplayPick(["mode": mode]) }
+        else if sharing, core.link.viaTailnet, embeddedInteractive { sendViewer(msg("screen.ctl", ["share": true, "mode": mode])) }
         else { control(share: true, mode: mode) }
     }
 
@@ -365,10 +376,25 @@ final class Screen: Feature {
 
     private func sendViewer(_ m: JSON) {
         guard viewing, viewerComputer == core.link.host?.id, let session = core.link.sessionID else { return }
-        core.link.send(m, session: session)
+        if core.link.viaTailnet {
+            guard let viewer = embeddedViewer, viewer.session == session, let offer = embeddedOffer,
+                  let scope = typingScope, let epoch = scope.inputEpoch else { return }
+            var command = m
+            command["session"] = scope.capture
+            command["inputEpoch"] = epoch
+            core.link.sendScreen(command, session: session, viewer: viewer.id, offer: offer)
+        } else { core.link.send(m, session: session) }
     }
 
     private func retireViewerOffer() {
+        if core.link.viaTailnet {
+            inputOn = false
+            inputPolicy = nil
+            heldKeys.removeAll()
+            displayNote = ""
+            host?.post(msg("stream.input", ["on": false, "inputEpoch": NSNull()]))
+        }
+        embeddedOffer = nil
         offerCapture = nil
         decodedCapture = nil
         netemOffer = nil
@@ -376,7 +402,7 @@ final class Screen: Feature {
         applyKeyboard()
     }
 
-    // ---- the viewer's keyboard (KeyProxy), and an iPhone's tap in a Mac text field (TextFocus.swift) ----
+    // ---- the viewer's keyboard (KeyProxy), and taps in Mac text fields (TextFocus.swift) ----
 
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
@@ -386,25 +412,25 @@ final class Screen: Feature {
         guard sharing, inputOn, viewing, host != nil, let computer = viewerComputer, computer == core.link.host?.id,
               let link = core.link.sessionID, let capture = offerCapture, capture.link == link,
               decodedCapture == capture.session else { return nil }
+        if core.link.viaTailnet {
+            guard embeddedInteractive, embeddedViewer?.session == link, embeddedOffer != nil,
+                  inputPolicy?["session"] as? Int == capture.session, inputPolicy?["inputEpoch"] is Int else { return nil }
+        }
         return TextFocusScope(link: link, computer: computer, session: inputPolicy?["session"] as? Int,
                               inputEpoch: inputPolicy?["inputEpoch"] as? Int, capture: capture.session)
     }
 
-    // Only an iPhone without a hardware keyboard asks for the field under its tap, in front of the person
-    // (not an iPad, whose keyboard opens by hand only, as before, nor an iPhone app on a Mac).
+    // iPhone and iPad use the same foreground probe without a hardware keyboard.
     private var autoKeyboard: Bool {
-        !Device.isPad && !ProcessInfo.processInfo.isiOSAppOnMac && GCKeyboard.coalesced == nil &&
+        !ProcessInfo.processInfo.isiOSAppOnMac && GCKeyboard.coalesced == nil &&
             core.host?.os == "mac" && typingScope != nil && UIApplication.shared.applicationState == .active
     }
 
     var keyboardAvailable: Bool { typingScope != nil }
     var keyboardOpen: Bool { keyboard.typing(in: typingScope, now: now) }
 
-    // An iPhone's open keyboard stays up through a tap in the picture: WebKit would make the page first
-    // responder at the touch, hiding the keyboard before the page's press reaches here; that press turns it
-    // secure until the Mac answers for the new field instead. An iPad (its keyboard opens and closes by hand,
-    // as before) and a hardware keyboard (no on-screen keyboard to keep; the page takes its keys, as before) are
-    // left out. The Keyboard button, Stop, a lost picture, input off or another grant still close it.
+    // WebKit must not steal the software keyboard from KeyProxy on the next tap.
+    // Hardware key events still belong to the page.
     private var keepsKeyboard: Bool { keyProxy?.isFirstResponder == true && keyboardOpen && autoKeyboard }
 
     /// The bar's Keyboard button.
@@ -484,6 +510,7 @@ final class Screen: Feature {
         embeddedViewer = nil
         embeddedReady = false
         embeddedSupported = false
+        embeddedInteractive = false
         state = nil
         inputOn = true
         inputPolicy = nil
@@ -498,6 +525,11 @@ final class Screen: Feature {
     }
 
     override func onMessage(_ t: String, _ m: JSON) -> Bool {
+        if core.link.viaTailnet, ["stream.input", "screen.pick.result", "screen.desktops", "screen.space.result", "screen.textFocus"].contains(t) {
+            guard let viewer = embeddedViewer, viewer.session == core.link.sessionID,
+                  m["_viewer"] as? UUID == viewer.id, let offer = embeddedOffer,
+                  m["_embeddedOffer"] as? String == offer else { return true }
+        }
         switch t {
         case "embedded.media":
             guard embeddedSupported, core.link.viaTailnet else { return true }
@@ -541,13 +573,16 @@ final class Screen: Feature {
             core.changed()
         case "stream.input":
             inputOn = (m["on"] as? Bool) ?? true
-            inputPolicy = m
+            var policy = m
+            policy.removeValue(forKey: "_viewer")
+            policy.removeValue(forKey: "_embeddedOffer")
+            inputPolicy = policy
             // Input off: the Mac released every key (Direct mac/ipc.js setStreamInput, Multi-device the grant
             // gone), so a held key's late release must not land after input is back on the same link and grant.
             if !inputOn { heldKeys.removeAll() }
             keyboard.dropPending()
             applyKeyboard() // input off or another grant: the keyboard closes
-            host?.post(m)
+            host?.post(policy)
             if m.bool("refreshViewer"), viewing, viewerComputer == core.link.host?.id {
                 retireViewerOffer()
                 sendViewerPolicy(keepCapture: sharing)
@@ -565,6 +600,7 @@ final class Screen: Feature {
             guard session > 0 else { core.changed(); return true }
             var offer = m
             offer.removeValue(forKey: "_viewer")
+            embeddedOffer = offer["_embeddedOffer"] as? String
             if let dial = offer.removeValue(forKey: "_netemDial") as? Int {
                 guard core.link.netemElapsed(dial) != nil else { core.changed(); return true }
                 netemOffer = (dial, session, DispatchTime.now().uptimeNanoseconds, false)
@@ -666,17 +702,23 @@ final class Screen: Feature {
             m["session"] = owner.session
             m["inputEpoch"] = epoch
         }
+        if let embeddedOffer { m["_embeddedOffer"] = embeddedOffer }
         sendViewerInput(m, from: host)
     }
 
     func sendViewerInput(_ m: JSON, from sender: WebHost) {
-        guard !core.link.viaTailnet, inputOn, host === sender, viewing, viewerComputer == core.link.host?.id,
+        guard inputOn, host === sender, viewing, viewerComputer == core.link.host?.id,
               let linkSession = core.link.sessionID else { return }
         if let policy = inputPolicy, policy["inputEpoch"] != nil {
             guard let epoch = policy["inputEpoch"] as? Int, let session = policy["session"] as? Int,
                   m["inputEpoch"] as? Int == epoch, m["session"] as? Int == session else { return }
         }
         var out = m
+        // A WebKit event queued on the previous picture must not acquire this one's grant.
+        if core.link.viaTailnet || m["_embeddedOffer"] != nil {
+            guard core.link.viaTailnet, let embeddedOffer, typingScope != nil,
+                  out.removeValue(forKey: "_embeddedOffer") as? String == embeddedOffer else { return }
+        }
         out.removeValue(forKey: "focus") // only this numbers a tap
         out.removeValue(forKey: "focusMiss")
         out.removeValue(forKey: "tap") // the page's mark of a deliberate tap stays on this side
@@ -686,7 +728,8 @@ final class Screen: Feature {
             out["focusMiss"] = true // tell a miss too: a tap outside any field closes the keyboard the Mac opened
         }
         if keyboard.open != before { applyKeyboard(); core.changed() } // secure before the next key; an answer not yet shown dropped
-        core.link.send(out, session: linkSession)
+        if core.link.viaTailnet { sendViewer(out) }
+        else { core.link.send(out, session: linkSession) }
     }
 }
 

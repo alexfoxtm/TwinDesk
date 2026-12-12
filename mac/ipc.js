@@ -344,6 +344,7 @@ function setupIpc(ctx) {
     setSharingOpts(partial) {
       const was = { steady: settings.sharing.pace === 'steady', fps: settings.sharing.fps || 0 };
       setGroup('sharing', partial);
+      ctx.stream?.syncEmbeddedInput?.();
       ctx.pcView.applySettings(); // playback pace in the open viewer
       // Steady is set up per session (the viewer's answer, pcview-renderer.js), the frame rate too: a new one.
       if (ctx.stream && ctx.stream.active && (was.steady !== (settings.sharing.pace === 'steady') || was.fps !== (settings.sharing.fps || 0))) ctx.stream.restart('playback changed');
@@ -363,6 +364,7 @@ function setupIpc(ctx) {
       settings.streamInput = !!on;
       save();
       if (!on) ctx.input.releaseAll();
+      if (ctx.server.current?.embeddedScreenInput) return ctx.stream.syncEmbeddedInput();
       ctx.server.sendToClient({ t: P.T.STREAM_INPUT, on: !!on }); // Windows goes view-only when off
     },
     // null = the TwinDesk virtual display

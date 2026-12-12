@@ -127,8 +127,9 @@ final class WebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
                 if m.str("t") == "cam.state" { core.camera.pageStatus(m) }
                 if page == "viewer.html", m.str("t") == "rtc.answer" || m.str("t") == "rtc.ice" {
                     if message.frameInfo.isMainFrame { core.screen.viewerReply(m, from: self) }
-                } else if page == "viewer.html", m.str("t").hasPrefix("in.") { core.screen.sendViewerInput(m, from: self) }
-                else { core.send(m) }
+                } else if page == "viewer.html", m.str("t").hasPrefix("in.") {
+                    if message.frameInfo.isMainFrame { core.screen.sendViewerInput(m, from: self) }
+                } else { core.send(m) }
             }
         case "move":
             let kind = (o["kind"] as? NSNumber)?.intValue ?? 0
@@ -139,8 +140,9 @@ final class WebHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKU
             case 1: core.send(msg("remote.wh", ["dx": a, "dy": b]))
             default:
                 let m = msg("in.mm", ["x": a, "y": b])
-                if page == "viewer.html" { core.screen.sendViewerInput(m, from: self) }
-                else { core.send(m) }
+                if page == "viewer.html" {
+                    if message.frameInfo.isMainFrame { core.screen.sendViewerInput(m, from: self) }
+                } else { core.send(m) }
             }
         case "ready":
             ready = true

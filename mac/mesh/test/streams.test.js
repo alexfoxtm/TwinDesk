@@ -146,7 +146,8 @@ function receiveFixture(A, { realDisplays = false, beforeSlotStart, headless = f
       fromPartition: () => ({ setDisplayMediaRequestHandler(fn) { webDisplayRequest = fn; } }),
     },
     desktopCapturer: { getSources: async () => captureSources() },
-    systemPreferences: { getMediaAccessStatus: () => 'granted' },
+    powerMonitor: { getSystemIdleState: () => 'active' },
+    systemPreferences: { getMediaAccessStatus: () => 'granted', isTrustedAccessibilityClient: () => true },
   };
   const load = Module._load;
   const ipcPath = require.resolve('../ipc.js');  Module._load = function (request, parent, isMain) {
@@ -715,6 +716,49 @@ test('remote revocation and a Mac target set to off deny the iPad’s scoped req
     assert.strictEqual(st.active, null, 'Mac’s per-device Off overrides remote start');
     assert.strictEqual(started.length, 1);
   } finally {
+    close(A);
+  }
+});
+
+test('embedded iOS uses only the active Mesh viewer grant and releases it on withdrawal', async () => {
+  const A = await node('A');
+  const media = new (require('../../embedded-media.js').EmbeddedMedia)(A.server);
+  try {
+    const { set, settings, injected, helper } = receiveFixture(A);
+    helper.request = async () => ({ text: true, secure: false });
+    const { ipad, connect } = await ipadFixture(A);
+    const client = await connect();
+    const st = set.byId.get(ipad.id);
+    const ctx = A.server.clients.get(ipad.id);
+    Object.assign(ctx, { embeddedPeer: 'fixture', embeddedScreenOnly: true, embeddedScreenInput: true,
+      canShareMacRoute: () => true });
+    await media.start(ctx);
+    settings.sharing.on = true;
+    accept(client);
+    await waitFor(() => st.view.status === 'live', 'synthetic picture');
+    assert.strictEqual(st.inputGrant, null, 'a picture without its relay offer grants nothing');
+    assert.ok(A.server.send(ctx, { t: T.RTC_OFFER, session: st.session }));
+    set.syncScopedScreens();
+    const grant = await client.until(m => m.t === T.STREAM_INPUT && m.on && m.session === st.session);
+    const press = { t: T.IN_DOWN, session: grant.session, inputEpoch: grant.inputEpoch, x: 0.4, y: 0.5 };
+    client.send({ ...press, inputEpoch: grant.inputEpoch + 1 });
+    client.send(press);
+    await waitFor(() => injected.length > 0, 'granted press');
+    assert.deepStrictEqual(injected.map(e => e.op), ['input']);
+    client.send({ ...press, t: T.IN_UP, focus: 8, focusMiss: true });
+    const hint = await client.until(m => m.t === 'screen.textFocus');
+    assert.deepStrictEqual(hint, { t: 'screen.textFocus', session: grant.session, inputEpoch: grant.inputEpoch, focus: 8, secure: false });
+    client.send({ t: T.IN_KEY_DOWN, code: 'KeyA', session: grant.session, inputEpoch: grant.inputEpoch });
+    await waitFor(() => injected.at(-1)?.ev?.t === T.IN_KEY_DOWN, 'key belongs to the same viewer');
+    const still = set.desktopSwitchGate({ id: ipad.id, source: ctx, ws: ctx.ws });
+    assert.ok(still());
+    client.send({ t: T.SCREEN_POLICY, accept: false });
+    await waitFor(() => st.viewer === false, 'viewer withdrawn');
+    assert.strictEqual(injected.at(-1).op, 'releaseAll');
+    assert.strictEqual(st.inputGrant, null);
+    assert.ok(!still());
+  } finally {
+    media.closeAll();
     close(A);
   }
 });
@@ -2152,8 +2196,8 @@ test('added-slot desktop switches stay bound to the authenticated viewer’s inp
     assert.strictEqual(st.inputGrant, null);
 
     const services = readFileSync(require.resolve('../services.js'), 'utf8');
-    const wiring = services.slice(services.indexOf('  const spaces ='), services.indexOf('  const spaceLook ='));
-    runInNewContext(wiring, { SpaceSwitch, P, helper, stream: set, meshHub: A.hub, s: () => settings, kvm: null });
+    const wiring = services.slice(services.indexOf('  const desktopReply ='), services.indexOf('  const spaceLook ='));
+    runInNewContext(wiring, { screenReply: require('../../input.js').screenReply, SpaceSwitch, P, helper, stream: set, meshHub: A.hub, s: () => settings, kvm: null });
 
     let holdArm = false;
     let finishArm;
@@ -2184,14 +2228,14 @@ test('added-slot desktop switches stay bound to the authenticated viewer’s inp
     const android = set.byId.get(phone.id);
     assert.ok(set.setTarget(phone.id, extraChoice(extra)).ok);
     await waitFor(() => android.viewedDisplay()?.id === extra.id, 'Android has the same added-slot picture');
-    assert.strictEqual(set.hasExtraDesktopGrant(android), false, 'the picker advertises no desktop grant');
+    assert.strictEqual(set.hasScreenGrant(android), false, 'the picker advertises no desktop grant');
     assert.strictEqual((await switchDesktop(phone.client)).ok, false);
     assert.deepStrictEqual(calls, []);
     assert.strictEqual(set.viewerOffer(android).offerDisplays, true, 'display choices are still available');
 
     accept(client);
     const grant = await grantFor(client, st);
-    assert.strictEqual(set.hasExtraDesktopGrant(st), true);
+    assert.strictEqual(set.hasScreenGrant(st), true);
     const committed = await switchDesktop();
     assert.strictEqual(committed.ok, true, JSON.stringify({ committed, calls }));
     assert.deepStrictEqual(calls.splice(0), ['spacesLook', 'spacesSwitch', 'spacesCommit']);
@@ -2207,7 +2251,7 @@ test('added-slot desktop switches stay bound to the authenticated viewer’s inp
     assert.strictEqual((await pending).why, 'stale');
     assert.deepStrictEqual(calls.splice(0), ['spacesLook', 'spacesSwitch', 'spacesAbort']);
     set.lockInput(true);
-    assert.strictEqual(set.hasExtraDesktopGrant(st), false);
+    assert.strictEqual(set.hasScreenGrant(st), false);
     assert.strictEqual((await switchDesktop()).ok, false);
     assert.deepStrictEqual(calls, []);
   } finally {

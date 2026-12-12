@@ -375,7 +375,7 @@
   "Unlocked": "Разблокирован",
   "Unlocked {name}": "{name} разблокирован",
   "Update TwinDesk on your Mac to view its screen over Tailscale.": "Обновите TwinDesk на Mac, чтобы просматривать его экран через Tailscale.",
-  "View the Mac screen over Tailscale. Control, audio, camera and shared folders require a direct connection.": "Экран Mac можно просматривать через Tailscale. Для управления, звука, камеры и общих папок нужно прямое подключение.",
+  "Over Tailscale, you can control the shared screen when the Mac allows input. Audio, camera and shared folders require a direct connection.": "Через Tailscale можно управлять общим экраном, если на Mac разрешён ввод. Для звука, камеры и общих папок нужно прямое подключение.",
   "Windows": "Окна",
   "Your computer’s windows are one swipe away": "Окна вашего компьютера — в одном свайпе",
   "Swipe up or down with three fingers to reach your windows": "Проведите тремя пальцами вверх или вниз, чтобы перейти к окнам",

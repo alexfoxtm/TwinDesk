@@ -1015,7 +1015,7 @@
   "Version {version} ({build})": "גרסה {version} ({build})",
   "Via AirPlay: TwinDesk on the computer acts as an AirPlay receiver": "דרך AirPlay: TwinDesk במחשב משמש כמקלט AirPlay",
   "View": "הצג",
-  "View the Mac screen over Tailscale. Control, audio, camera and shared folders require a direct connection.": "אפשר לצפות במסך ה-Mac דרך Tailscale. שליטה, שמע, מצלמה ותיקיות משותפות דורשים חיבור ישיר.",
+  "Over Tailscale, you can control the shared screen when the Mac allows input. Audio, camera and shared folders require a direct connection.": "אפשר לשלוט במסך המשותף דרך Tailscale אם ה-Mac מאפשר קלט. שמע, מצלמה ותיקיות משותפות דורשים חיבור ישיר.",
   "Viewing": "Viewing",
   "Virtual display": "Virtual display",
   "Voice typing": "הקלדה קולית",

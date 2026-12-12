@@ -406,6 +406,7 @@ function sendScreenState() {
     screenStateKey = '';
     return;
   }
+  svc.stream?.syncEmbeddedInput?.();
   // spaces is true only when the display in this picture has its own other desktop and
   // the helper's read says the windows on screen belong to the desktops that are current.
   // A window still visible from another desktop keeps it false. The read does not open

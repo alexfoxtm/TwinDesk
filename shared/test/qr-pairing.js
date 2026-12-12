@@ -146,12 +146,18 @@ for (const mode of ['direct', 'mesh']) {
   pairing._onMessage(screen, { ...iosHello, es: 1, em: 1 });
   assert.equal(server.welcome.es, 1, mode);
   assert.equal(screen.embeddedScreenOnly, true);
+  assert.equal(server.welcome.esi, undefined);
+  const interactive = { ...ingress };
+  pairing._onMessage(interactive, { ...iosHello, es: 1, esi: 1 });
+  assert.equal(server.welcome.esi, 1, mode);
+  assert.equal(interactive.embeddedScreenInput, true);
   assert.equal(screen.embeddedMediaWanted, false);
   assert.equal(screen.ilWanted, null);
-  pairing._onMessage({ ...ctx }, { ...iosHello, es: 1 });
+  pairing._onMessage({ ...ctx }, { ...iosHello, es: 1, esi: 1 });
+  assert.equal(server.welcome.esi, undefined);
   assert.equal(server.welcome.es, undefined);
   if (mode === 'mesh') {
-    pairing._onMessage({ ...ingress }, { ...iosHello, es: 1, token: oldToken });
+    pairing._onMessage({ ...ingress }, { ...iosHello, es: 1, esi: 1, token: oldToken });
     assert.equal(server.welcome.es, undefined);
   }
   assert.throws(() => pairing._onMessage({ ...ctx, embeddedPeer: 'changed' }, iosHello), /Not paired/);

@@ -10,7 +10,7 @@ const { Helper } = require('./helper'); // Multi-device's helper (several watche
 const { Displays } = require('./displays');
 const { Stream } = require('./stream');
 const { StreamSet } = require('./streams');
-const { Input } = require('../input');
+const { Input, screenGate, screenReply } = require('../input');
 const { SpaceSwitch, SpaceLook, DesktopRefresh, meshLookOptions } = require('../space-switch');
 const Spaces = require('../../shared/mac-spaces.js');
 const { Clip } = require('./clipboard');
@@ -65,8 +65,10 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
   // Each viewer's own picture, including one that is not the shared pointer's display.
   // The bus hears every device; a phone that is not the selected computer can still switch
   // the desktop on the display it is being shown.
+  const desktopReply = (ctx, msg) => meshHub.bus.send(ctx.id,
+    ctx.source?.embeddedScreenInput ? screenReply(ctx.request, msg) : msg);
   const spaces = new SpaceSwitch({
-    listen: (fn) => meshHub.bus.on(P.T.SCREEN_SPACE, (msg, id, source, ws) => fn(msg, { id, source, ws })),
+    listen: (fn) => meshHub.bus.on(P.T.SCREEN_SPACE, (msg, id, source, ws) => fn(msg, { id, source, ws, request: msg })),
     helper,
     enabled: () => s().streamInput !== false && (!kvm || kvm.mode === 'home'),
     authorize: (ctx) => ctx.web ? ctx.still : stream.desktopSwitchGate(ctx),
@@ -75,7 +77,7 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
       const st = ctx && stream.byId.get(ctx.id);
       return st ? st.viewedDisplay() : null;
     },
-    reply: (ctx, msg) => ctx.web ? ctx.reply(msg) : meshHub.bus.send(ctx.id, msg),
+    reply: (ctx, msg) => ctx.web ? ctx.reply(msg) : desktopReply(ctx, msg),
     catalogOffer: (ctx) => ctx.web ? ctx.offer() : stream.viewerOffer(stream.byId.get(ctx.id)),
   });
   const spaceLook = new SpaceLook(helper, pushState);
@@ -97,14 +99,14 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
     if (event === 'locationChanged') onHelperReady();
   });
   const desktopRefresh = new DesktopRefresh({
-    listen: (fn) => meshHub.bus.on(P.T.SCREEN_DESKTOPS, (msg, id, source) => fn(msg, { id, source })),
-    authorize: (ctx) => Spaces.meshGate(() => meshHub.sessions.get(ctx && ctx.id), ctx && ctx.source),
+    listen: (fn) => meshHub.bus.on(P.T.SCREEN_DESKTOPS, (msg, id, source) => fn(msg, { id, source, request: msg })),
+    authorize: (ctx) => screenGate(ctx.source, Spaces.meshGate(() => meshHub.sessions.get(ctx.id), ctx.source)),
     viewFor: (ctx) => {
       const st = ctx && stream.byId.get(ctx.id);
       return st ? st.viewedDisplay() : null;
     },
     spaceLook,
-    reply: (ctx, msg) => meshHub.bus.send(ctx.id, msg),
+    reply: desktopReply,
   });
 
   // The pair a device's queued copies belong to (While away): the one its session authenticated now.

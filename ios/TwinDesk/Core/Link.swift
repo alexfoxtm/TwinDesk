@@ -437,7 +437,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     @discardableResult
     func send(_ m: JSON, session expected: UUID? = nil) -> Bool {
         guard state == "connected", let session = expected ?? sessionID, let text = encodeJSON(m),
-              !viaTailnet || !Self.directLane(m.str("t")) else { return false }
+              !viaTailnet || (!Self.directLane(m.str("t")) && !m.str("t").hasPrefix("in.")) else { return false }
         q.async {
             guard self.sessionID == session else { return }
             if self.quietSince != nil && self.probeAt == nil { self.probeAt = Date() }
@@ -627,6 +627,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
                                         "token": h.token, "fx": 1, "fx2": 1])
         if viaTailnet {
             hello["es"] = 1
+            hello["esi"] = 1
             hello.removeValue(forKey: "fx")
             hello.removeValue(forKey: "fx2")
         }
@@ -688,7 +689,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
 
     // The general send path still refuses all direct lanes. Only the current viewer can
     // accept a screen or return signaling for the offer that reached its own WebView.
-    func sendScreen(_ m: JSON, session: UUID, viewer: UUID) {
+    func sendScreen(_ m: JSON, session: UUID, viewer: UUID, offer: String? = nil) {
         q.async {
             guard self.connected, self.sessionID == session, self.embeddedSocket != nil,
                   let screen = self.embeddedScreen, self.screenKey != nil else { return }
@@ -699,12 +700,18 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
                 return
             }
             guard screen.viewer == viewer else { return }
+            if let offer {
+                guard let command = screen.control(m, viewer: viewer, offer: offer) else { return }
+                self.raw(command)
+                return
+            }
             switch m.str("t") {
             case "screen.policy":
                 self.retireScreenTurn()
                 screen.viewer = nil
                 self.raw(msg("screen.policy", ["accept": false]))
             case "screen.ctl":
+                guard m["displayId"] == nil, m["inputEpoch"] == nil else { return }
                 if m["share"] as? Bool == false { self.retireScreenTurn() }
                 self.raw(m)
             case "rtc.ice", "rtc.answer":
@@ -735,6 +742,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         case "stream.stop":
             retireScreenTurn()
             events?.linkMessage(type, m)
+        case "stream.input", "screen.pick.result", "screen.desktops", "screen.space.result", "screen.textFocus":
+            if let message = screen.receiveControl(m) { events?.linkMessage(type, message) }
         case "stream.info":
             if screen.viewer != nil { events?.linkMessage(type, m) }
         case "rtc.ice":
@@ -983,7 +992,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         }
         if viaTailnet, m["es"] as? Int == 1, list == "hosts", embeddedSocket != nil,
            embeddedTarget?.appID == h.id, h.tailnetNode == embeddedTarget?.node, seenFp == h.fp {
-            embeddedScreen = EmbeddedScreen()
+            embeddedScreen = EmbeddedScreen(interactive: EmbeddedScreen.supportsInput(m))
         }
         events?.linkWelcome(h, m)
     }

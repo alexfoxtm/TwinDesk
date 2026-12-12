@@ -24,7 +24,7 @@ An already-authorized Mac can use Android Wireless debugging through the embedde
 
 On cellular, TwinDesk can use an already-running authenticated ADB listener at the phone's loopback address. It forwards the Android authorization handshake and accepts only an existing Mac key. TwinDesk does not enable the listener or enroll keys over this route.
 
-In Direct and Multi-device mode, open Receive screen on an updated iPhone or iPad to view the paired Mac over Tailscale. The Mac must be sharing or allow the viewer to start sharing. Video uses a per-session TURN relay on the same embedded route. Viewer input, audio, camera and shared folders still require a direct connection on iOS.
+In Direct and Multi-device mode, open Receive screen on an updated iPhone or iPad to view the paired Mac over Tailscale. The Mac must be sharing or allow the viewer to start sharing. Video uses a per-session TURN relay on the same embedded route. When both apps support interactive viewing and the Mac allows screen input, you can use the keyboard and pointer and choose among the displays and desktops the Mac offers. Older viewers stay view-only. Audio, camera and shared folders still require a direct connection on iOS.
 
 Updated Macs and Android phones carry screen and audio through a per-session TURN relay. Native Android mirroring and shared folders in both directions also use the embedded route. These connections require a current pairing session and keep the existing screen and folder permissions. Ordinary file transfer and Photo Save As use the authenticated session. Automatic Direct-mode photo backup over the embedded route requires an unmetered connection.
 

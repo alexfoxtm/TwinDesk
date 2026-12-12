@@ -296,6 +296,7 @@ class Pairing extends EventEmitter {
     if (!ctx.embeddedPeer && msg.netem === 1) ctx.netemRequested = true;
     // Only the current paired iOS identity may request video. Android's broader em grant stays separate.
     ctx.embeddedScreenOnly = !!ctx.embeddedPeer && os === P.OS.IOS && !!ctx.canShareMacRoute && msg.es === 1;
+    ctx.embeddedScreenInput = ctx.embeddedScreenOnly && msg.esi === 1;
     ctx.embeddedMediaWanted = !!ctx.embeddedPeer && e.os === P.OS.ANDROID && msg.em === 1;
     ctx.fxWanted = !ctx.embeddedPeer && msg.fx === 1;
     ctx.fx2Wanted = !ctx.embeddedPeer && msg.fx2 === 1; // fast files v2 (shared/fx2.js)
@@ -318,6 +319,7 @@ class Pairing extends EventEmitter {
       ...(ctx.photoBackup && e.os === P.OS.ANDROID && this.photoBackupOn?.() === true ? { pb: 1 } : {}),
       ...(ctx.folderSync && e.os === P.OS.ANDROID ? { folderSync: 1 } : {}),
       ...(ctx.embeddedScreenOnly ? { es: 1 } : {}),
+      ...(ctx.embeddedScreenInput ? { esi: 1 } : {}),
       ...(ctx.appsPair ? { pa: 1 } : {}),
       rc: 1, // this single-session Mac accepts a paired Android's non-takeover return
       tail: require('../shared/tailnet.js').mine(), // its Tailscale addresses, for reconnecting away from this network (#161)

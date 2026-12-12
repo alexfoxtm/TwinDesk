@@ -44,9 +44,10 @@ struct ReceiveScreenView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     if core.link.viaTailnet {
-                        Text(tr("View the Mac screen over Tailscale. Control, audio, camera and shared folders require a direct connection."))
+                        Text(tr("Over Tailscale, you can control the shared screen when the Mac allows input. Audio, camera and shared folders require a direct connection."))
                             .font(.caption).foregroundStyle(.secondary)
-                    } else {
+                    }
+                    if !core.link.viaTailnet || core.screen.embeddedInteractive {
                         Text(tr("Touch")).font(.headline)
                         Picker(tr("Touch"), selection: Binding(get: { core.screen.touchpad }, set: { core.screen.setOpt("screen.touchpad", $0) })) {
                             Text(tr("Touch screen")).tag(false)
@@ -62,6 +63,8 @@ struct ReceiveScreenView: View {
                         Divider()
                         ToggleRow(title: tr("Fast writing"), detail: tr("Lines reach the computer a little sooner but can lose points along the way. Leave off for smooth drawing and handwriting"), on: opt("screen.penFast", false))
                         Divider()
+                    }
+                    if !core.link.viaTailnet {
                         ToggleRow(title: tr("Play the computer’s sound"), detail: tr("Along with the screen"), on: opt("screen.sound", false))
                         Divider()
                     }
@@ -69,7 +72,7 @@ struct ReceiveScreenView: View {
                 }
                 .glassCard()
             } right: {
-                if !core.link.viaTailnet {
+                if !core.link.viaTailnet || core.screen.embeddedInteractive {
                     VStack(alignment: .leading, spacing: 10) {
                         CardHeader(symbol: "keyboard", color: Color(white: 0.45), title: tr("Keyboard and mouse"))
                         Text(tr("A keyboard, mouse or trackpad connected to this {device} controls the computer while its screen is shown. The Keyboard button in the bar opens the on-screen keyboard.", ["device": Device.word]))
@@ -253,13 +256,13 @@ struct ViewerScreen: View {
                                   selected: s.viewScale == preset, folded: folded) { s.setViewScale(preset) }
                     }
                 }
-                if s.sharing && !s.displays.isEmpty {
+                if !dockItems.isEmpty {
                     barButton(tr("Displays & desktops"), icon: "display", selected: dock.shown, folded: folded) {
                         s.closeKeyboard()
                         dock = dock.toggle(ProcessInfo.processInfo.systemUptime)
                     }
                 }
-                if !core.link.viaTailnet {
+                if !core.link.viaTailnet || s.keyboardAvailable {
                     barButton(s.touchpad ? tr("Touchpad") : tr("Touch"), icon: s.touchpad ? "rectangle.and.hand.point.up.left" : "hand.point.up", folded: folded) {
                         s.setOpt("screen.touchpad", !s.touchpad)
                     }
