@@ -77,10 +77,13 @@ current, and no Measure. It sends one `ping` with the same opaque echo on that e
 couldn't send. The echo is timed by its monotonic arrival on the socket, before link work queues,
 and the 5 s wait runs independently of that queue; exactly 5 s is late, as on desktop. Only its own
 token, echoed on the socket that sent it, counts: a late, stale or foreign echo changes nothing,
-and no opaque echo replaces the passive heartbeat RTT. One Check runs at a time; Stop, a
-disconnect, a route change, leaving the card or the app leaving the foreground drops a waiting one,
-and a tap from before a route change starts nothing. A Check's progress is not a route change: it
-sends no heartbeat.
+an echo that arrived before the deadline is still measured when it is correlated after it, and no
+opaque echo replaces the passive heartbeat RTT. One Check runs at a time; Stop, a disconnect, a
+route change, leaving the card or the app leaving the foreground drops a waiting one, and a tap
+from before a route change starts nothing. A close or failure of the socket retires it when
+received, and a new primary socket retires it in the same change, so a closing or replaced socket
+never shows a result on the new session. A Check's progress is not a route change: it sends no
+heartbeat.
 
 ### Quiet links (#143)
 

@@ -118,12 +118,22 @@ class Link(
     // A Bluetooth fallback can return to a socket that used to be primary. Each primary
     // tenure is separate for widget input, even when the socket object is the same.
     @Volatile internal var widgetRouteRevision = Any(); private set
+    // The primary socket whose terminal callback arrived but whose queued teardown has not run
+    // yet: it can own no Check any more. Guarded by roundTripLock.
+    private var closingOwner: WebSocket? = null
+    // The primary socket, its tenure and the Doctor's Check change as one transition under
+    // roundTripLock. Admission (checkRoundTrip) and terminal callbacks serialize on that same
+    // lock, so no tap can start between retiring the old owner and publishing the new one.
     @Volatile private var ws: WebSocket? = null
         set(value) {
-            if (field !== value) {
-                widgetRouteRevision = Any()
+            synchronized(roundTripLock) {
+                if (field !== value) {
+                    widgetRouteRevision = Any()
+                }
+                field = value
+                if (closingOwner !== value) closingOwner = null
+                roundTripCheck.clear()
             }
-            field = value
         }
     private data class NetemDial(val route: NetemRoute, val socket: WebSocket, val started: Long) {
         val traceRemaining = java.util.concurrent.atomic.AtomicInteger(48)
@@ -683,6 +693,8 @@ class Link(
             // not the same route, so a tap from before cannot start a new Check on it.
             if (route == null || widgetRouteRevision !== route.revision) return@synchronized false
             val w = matches(route) ?: return@synchronized false
+            // A terminal callback may already have ended this socket while its teardown waits.
+            if (w === closingOwner) return@synchronized false
             if (!roundTripCheck.start(w, token, now)) return@synchronized false
             if (!sendOn(w, msg(Proto.T.PING, "ts" to token))) {
                 roundTripCheck.sendFailed()
@@ -697,7 +709,11 @@ class Link(
     // not extend it. A stale deadline is a no-op (the Check's socket and token no longer match).
     private fun scheduleRoundTripDeadline(socket: Any, token: String, startedAt: Long) {
         val remaining = (startedAt + ROUND_TRIP_CHECK_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-        alarmHandler.postDelayed({ roundTripCheck.expire(socket, token) }, remaining)
+        alarmHandler.postDelayed({
+            // The deadline carries its own instant: an echo that arrived before it but is
+            // correlated after it is still the measurement (RoundTripCheck.pong).
+            roundTripCheck.expire(socket, token, SystemClock.elapsedRealtime())
+        }, remaining)
     }
 
     // Leaving the Doctor drops a Check still waiting; a finished result stays until the route does.
@@ -708,6 +724,18 @@ class Link(
     // A new or gone socket, a disconnect: its Check belongs to the old route.
     private fun retireRoundTripCheck() {
         synchronized(roundTripLock) { roundTripCheck.clear() }
+    }
+
+    // A terminal callback (closing, closed, failed) ends the primary socket's Doctor ownership at
+    // receipt, not when its queued teardown runs: the main deadline must not publish a timeout for
+    // a socket that is already gone. Only the primary: a pending or alternate socket keeps its own
+    // teardown. Until the queued teardown publishes another socket, admission stays closed here.
+    private fun terminalPrimary(webSocket: WebSocket) {
+        synchronized(roundTripLock) {
+            if (webSocket !== ws) return
+            closingOwner = webSocket
+            roundTripCheck.clear()
+        }
     }
 
     fun accepts(route: TrustedRoute?): Boolean = matches(route) != null
@@ -1370,7 +1398,6 @@ class Link(
         alt = ws
         altBle = ble
         ws = w
-        retireRoundTripCheck()
         lockTunnel.get()?.takeIf { it.marker === alt }?.cancel()
         ble = false
         requestMacNode()
@@ -1404,7 +1431,6 @@ class Link(
         val previous = ws
         alt = null
         ws = a
-        retireRoundTripCheck()
         lockTunnel.get()?.takeIf { it.marker === previous }?.cancel()
         ble = altBle
         requestMacNode()
@@ -1451,22 +1477,31 @@ class Link(
         }
         // The computer closed it (Disconnect, Forget…): answer at once. OkHttp waits for us to,
         // and until then neither side saw the session end.
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = this@Link.run {
-            webSocket.close(1000, null)
-            gone(webSocket, null)
-        }
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = this@Link.run { gone(webSocket, null) }
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = this@Link.run {
-            val identity = generateSequence(t) { it.cause }.any { it is CertificateException }
-            if (fallback != null && (webSocket === pending || webSocket === ws) &&
-                !opened && !identity && response == null && !parting && !cableOnly() &&
-                (!reclaimHello || reclaimDeadline > SystemClock.elapsedRealtime()) &&
-                (mode == "pair" || host?.let { store.savedPair(it, hostsKey) } != null)) {
-                endOf.remove(webSocket)
-                if (webSocket === pending) pending = fallback() else ws = fallback()
-                return@run
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            terminalPrimary(webSocket)
+            this@Link.run {
+                webSocket.close(1000, null)
+                gone(webSocket, null)
             }
-            gone(webSocket, if (identity) "identity" else if (embedded) "embedded-unavailable" else t.message ?: "failed")
+        }
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            terminalPrimary(webSocket)
+            this@Link.run { gone(webSocket, null) }
+        }
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            terminalPrimary(webSocket)
+            this@Link.run {
+                val identity = generateSequence(t) { it.cause }.any { it is CertificateException }
+                if (fallback != null && (webSocket === pending || webSocket === ws) &&
+                    !opened && !identity && response == null && !parting && !cableOnly() &&
+                    (!reclaimHello || reclaimDeadline > SystemClock.elapsedRealtime()) &&
+                    (mode == "pair" || host?.let { store.savedPair(it, hostsKey) } != null)) {
+                    endOf.remove(webSocket)
+                    if (webSocket === pending) pending = fallback() else ws = fallback()
+                    return@run
+                }
+                gone(webSocket, if (identity) "identity" else if (embedded) "embedded-unavailable" else t.message ?: "failed")
+            }
         }
     }
 
@@ -2174,7 +2209,6 @@ class Link(
         val discoveryMiss = wasEmbedded && embeddedHost?.embeddedNode == null && !helloSent
         if (wasEmbedded && parting) lastCode = "local"
         cancelBeat()
-        retireRoundTripCheck()
         quietSince = 0L
         helloTimer?.cancel(false)
         reclaimHello = false
@@ -2243,7 +2277,6 @@ class Link(
         val dial = embeddedDial
         val wasEmbedded = dial != null
         cancelBeat()
-        retireRoundTripCheck()
         helloTimer?.cancel(false)
         reclaimHello = false
         reclaimDeadline = 0L
