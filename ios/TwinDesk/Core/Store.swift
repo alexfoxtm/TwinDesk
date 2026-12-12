@@ -116,6 +116,8 @@ final class Store {
         let hosts = readHosts(list)
         if list == "hosts", newPairing || !hosts.contains(where: { $0.id == h.id && $0.fp == h.fp && $0.os == h.os && $0.token == h.token }) {
             d.removeObject(forKey: TaskAlerts.preferenceKey(h.id))
+            d.removeObject(forKey: LaptopPower.preferenceKey(h.id))
+            d.removeObject(forKey: LaptopPower.firedKey(h.id))
         }
         var saved = h
         if let old = hosts.first(where: { $0.id == h.id && $0.fp == h.fp && $0.os == h.os }) {
@@ -174,7 +176,11 @@ final class Store {
         lock.lock(); defer { lock.unlock() }
         writeHosts(readHosts(list).filter { $0.id != id }, list)
         d.removeObject(forKey: "sync.\(id)")
-        if list == "hosts" { d.removeObject(forKey: TaskAlerts.preferenceKey(id)) }
+        if list == "hosts" {
+            d.removeObject(forKey: TaskAlerts.preferenceKey(id))
+            d.removeObject(forKey: LaptopPower.preferenceKey(id))
+            d.removeObject(forKey: LaptopPower.firedKey(id))
+        }
     }
 
     // ---- settings ----
@@ -183,6 +189,25 @@ final class Store {
     func setFlag(_ key: String, _ on: Bool) { d.set(on, forKey: key) }
     func string(_ key: String, _ def: String) -> String { d.string(forKey: key) ?? def }
     func setString(_ key: String, _ v: String) { d.set(v, forKey: key) }
+    // Writes a per-pair setting only while that exact saved pair is still the stored one, in the
+    // same lock a re-pairing replaces it under: a stale screen can never grant the old pair's
+    // choice to its replacement.
+    @discardableResult
+    func setString(_ key: String, _ v: String, ifSavedPair h: Computer) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard h.os == "mac", let saved = readHosts("hosts").first(where: { $0.id == h.id }),
+              saved.os == h.os, saved.fp == h.fp, saved.token == h.token else { return false }
+        d.set(v, forKey: key)
+        return true
+    }
+    // Clears a setting only if it still holds this exact value, indivisible with a pair replacement
+    // under the same lock, so a stale screen never clears another Mac's saved choice.
+    func clearString(_ key: String, ifValue: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard d.string(forKey: key) == ifValue else { return false }
+        d.removeObject(forKey: key)
+        return true
+    }
 
     // Two-way switches remembered per pair (pair.sync), as JSON by host id.
     func pairSync(_ hostId: String) -> JSON? { d.dictionary(forKey: "sync.\(hostId)") }

@@ -1179,5 +1179,15 @@
   "Receiving": "Alınıyor",
   "Sending": "Gönderiliyor",
   "Receiving files": "Dosyalar alınıyor",
-  "Transferring files": "Dosyalar aktarılıyor"
+  "Transferring files": "Dosyalar aktarılıyor",
+  "Low laptop battery": "Dizüstü bilgisayar pili düşük",
+  "Alerts once at 20% or below while connected to {name}. It arms again at 25%.": "{name} ile bağlıyken %20 veya altında bir kez uyarır. %25'te yeniden kurulur.",
+  "Needs a live connection: iOS may delay it on an idle link, and it can’t arrive while TwinDesk is suspended.": "Canlı bir bağlantı ister: bağlantı boştayken iOS onu geciktirebilir ve TwinDesk askıdayken ulaşamaz.",
+  "Allow notifications for TwinDesk in Settings to get this alert.": "Bu uyarıyı almak için Ayarlar'dan TwinDesk bildirimlerine izin verin.",
+  "Low battery on {name}": "{name} üzerinde pil düşük",
+  "{level}%. Connect it to power.": "%{level}. Güce bağlayın.",
+  "Notifications are off. The saved choice stays until you turn it off here.": "Bildirimler kapalı. Kaydedilen seçim, buradan kapatana kadar kalır.",
+  "Saved for {name}. Alerts only while connected.": "{name} için kaydedildi. Yalnızca bağlıyken uyarır.",
+  "Saved for {name}. Turn it off to stop its alerts.": "{name} için kaydedildi. Uyarıları durdurmak için kapatın.",
+  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk bu uyarıyı sessiz gösterebilir: duymak için Ayarlar'dan Seslere izin verin."
 }

@@ -1179,5 +1179,15 @@
   "Receiving": "接收中",
   "Sending": "发送中",
   "Receiving files": "正在接收文件",
-  "Transferring files": "正在传输文件"
+  "Transferring files": "正在传输文件",
+  "Low laptop battery": "笔记本电量低",
+  "Alerts once at 20% or below while connected to {name}. It arms again at 25%.": "连接到 {name} 时，电量降到 20% 或以下提醒一次；回升到 25% 后才会再次提醒。",
+  "Needs a live connection: iOS may delay it on an idle link, and it can’t arrive while TwinDesk is suspended.": "需要活动的连接：连接空闲时 iOS 可能延迟送达，TwinDesk 被挂起时则无法送达。",
+  "Allow notifications for TwinDesk in Settings to get this alert.": "请在设置中允许 TwinDesk 的通知，以接收此提醒。",
+  "Low battery on {name}": "{name} 电量低",
+  "{level}%. Connect it to power.": "电量 {level}%。请连接电源。",
+  "Notifications are off. The saved choice stays until you turn it off here.": "通知已关闭。在您于此处关闭之前，已保存的选择会保留。",
+  "Saved for {name}. Alerts only while connected.": "已为 {name} 保存。仅在连接时提醒。",
+  "Saved for {name}. Turn it off to stop its alerts.": "已为 {name} 保存。关闭它即可停止提醒。",
+  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk 可能以无声方式显示此提醒：在设置中允许声音即可同时听到。"
 }

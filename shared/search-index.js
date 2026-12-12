@@ -85,6 +85,7 @@ const ENTRIES = [
   { t: 'Phone notifications on the computer', page: 'notifications', dir: 'p2c', k: 'notifications on pc, alerts, mirror notifications, messages on computer' },
   { t: 'Phone battery alerts', page: 'notifications', on: 'desk', k: 'low battery, fully charged, charging, battery level' },
   { t: 'Computer notifications on the phone', page: 'notifications', dir: 'c2p', k: 'pc notifications on phone, alerts' },
+  { t: 'Low laptop battery', page: 'notifications', on: 'ios', k: 'low battery, laptop power, macbook battery, charging, 20 percent, 25 percent, battery alert' },
   { t: 'Notification history', page: 'notifications', k: 'past notifications, missed, old alerts, history' },
   { t: 'Activity', page: 'activity', k: 'activity timeline, recent activity, what happened, newest first' },
   { t: 'Send files', page: 'files', k: 'send file, transfer, share file, airdrop, drag and drop, upload, photos to pc' },

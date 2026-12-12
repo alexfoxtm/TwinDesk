@@ -679,6 +679,31 @@ struct NotificationsView: View {
                         ToggleRow(title: tr("Task alerts"), detail: tr("Receive completion alerts for tasks you start on {name}.", ["name": core.host?.name ?? tr("the computer")]),
                                   on: Binding(get: { _ = core.tick; return core.taskAlerts.enabled(core.link.host) }, set: { core.taskAlerts.setEnabled($0) }))
                     }
+                    if core.laptopPower.canOffer(core.host) {
+                        // The row is bound to the pair and route it shows, so a host switch behind
+                        // the page cannot make this toggle write another Mac's consent.
+                        let shown = core.host
+                        let shownRoute = core.link.fileRoute()
+                        // Available now: connected to this Mac and it advertised the battery. A
+                        // saved choice can still be revoked when only the consent is left.
+                        let live = core.connected && core.link.host?.id == shown?.id && core.laptopPower.supported
+                        let moduleOn = Modules.isOn(.notifications, core.store)
+                        ToggleRow(title: tr("Low laptop battery"),
+                                  detail: !moduleOn ? tr("Notifications are off. The saved choice stays until you turn it off here.")
+                                      : live ? tr("Alerts once at 20% or below while connected to {name}. It arms again at 25%.", ["name": shown?.name ?? tr("the computer")])
+                                      : tr("Saved for {name}. Alerts only while connected.", ["name": shown?.name ?? tr("the computer")]),
+                                  on: Binding(get: { _ = core.tick; return core.laptopPower.savedChoice(shown) },
+                                              set: { core.laptopPower.setEnabled($0, host: shown, route: shownRoute) }))
+                        Text(tr("Needs a live connection: iOS may delay it on an idle link, and it can’t arrive while TwinDesk is suspended."))
+                            .font(.caption).foregroundStyle(.secondary)
+                        if core.laptopPower.permissionChecked && !core.laptopPower.osAllowed {
+                            Text(tr("Allow notifications for TwinDesk in Settings to get this alert."))
+                                .font(.caption).foregroundStyle(TDColor.warn)
+                        } else if core.laptopPower.permissionChecked && !core.laptopPower.osSound {
+                            Text(tr("TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too."))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     Button(tr("Notification Settings")) { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
                         .secondaryButton()
                 }
@@ -697,6 +722,8 @@ struct NotificationsView: View {
                 RecentNotifs()
             }
         }
+        .onAppear { core.laptopPower.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in core.laptopPower.refresh() }
     }
 }
 
