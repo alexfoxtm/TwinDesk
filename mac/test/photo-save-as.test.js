@@ -1069,6 +1069,51 @@ test('a requested Mac paste follows the same authenticated session onto IP befor
   assert.equal(published.length, 2);
 });
 
+test('the phone’s Save As lifetime outlasts the Mac’s request deadline', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../ios/TwinDesk/Core/PhotoSaveAs.swift'), 'utf8');
+  const match = /static let lifetime: TimeInterval = (\d+)/.exec(source);
+  assert.ok(match, 'PhotoSaveAs.lifetime is declared');
+  assert.ok(require('../../shared/asked-send.js').DEFAULT_MS / 1000 < Number(match[1]),
+    'the phone waits past the Mac’s deadline');
+});
+
+test('the Mac ends a Save As at its deadline, stays silent to a late offer, and only an id-only cancel ends an accepted one', async (t) => {
+  for (const mesh of [false, true]) {
+    const s = setup(t, mesh, 'ip', OS.IOS);
+    s.enable();
+    electron.dialog.showSaveDialog = () => ({ filePath: s.target });
+
+    // The Mac's own timer: the request ends and a files.done {ok:false} goes out on the asked route.
+    assert.equal(await s.click(), true);
+    const [timedOut] = s.requests();
+    assert.ok(s.drop.photoRequest);
+    s.drop._finishPhoto(s.drop.photoRequest, 'timed out');
+    const done = s.sent.find((m) => m.t === T.FILES_DONE && m.batch === timedOut.batch);
+    assert.deepEqual([done.ok, done.files], [false, 0]);
+    assert.equal(s.routes.get(done), s.ctx.ws, 'the receipt goes to the phone that asked');
+
+    // An offer that arrives after the phone ended the request gets no reply at all.
+    const before = s.sent.length;
+    s.offer(timedOut.batch);
+    assert.equal(s.sent.length, before);
+    assert.equal(s.drop.active.size, 0);
+
+    // An accepted photo: the batch form is not this transfer's key, so it changes nothing.
+    assert.equal(await s.click(), true);
+    const accepted = s.requests().at(-1);
+    s.offer(accepted.batch);
+    assert.ok(s.sent.some((m) => m.t === T.FILE_ACCEPT && m.id === 'file'));
+    s.receive({ t: T.FILE_CANCEL, id: 'file', batch: accepted.batch });
+    assert.ok(s.drop.photoRequest, 'a batch-tagged cancel does not end a photo transfer');
+    // The id-only form ends it at once, with a files.done and no staged copy left.
+    s.receive({ t: T.FILE_CANCEL, id: 'file' });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(s.drop.photoRequest, null);
+    assert.ok(s.sent.some((m) => m.t === T.FILES_DONE && m.batch === accepted.batch && m.ok === false));
+    assert.deepEqual(fs.readdirSync(s.dir), [], 'the staged copy is removed');
+  }
+});
+
 test('a superseded Web shortcut cannot publish while a newer targeted paste can', async (t) => {
   electron.globalShortcut = { unregister() {}, register: () => true };
   t.after(() => { delete electron.globalShortcut; });

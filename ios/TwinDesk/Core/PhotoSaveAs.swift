@@ -83,6 +83,94 @@ enum PhotoSaveAs {
         }
     }
 
+    // The Save As copy being written from PhotoKit's data handler. A failed write is recorded,
+    // never raised (FileHandle.write(_:) raises NSException, which ends the app); later chunks
+    // are dropped and the caller cancels the PhotoKit request once. Locked, so it does not rely
+    // on PhotoKit's handler queue being serial.
+    final class Stage {
+        enum Append: Equatable { case ok, failedNow, ignored }
+
+        private let lock = NSLock()
+        private let write: (Data) throws -> Void
+        private let close: () throws -> Void
+        private var failureValue: Error?
+        private var bytes = 0
+        private var finished = false
+
+        init(write: @escaping (Data) throws -> Void, close: @escaping () throws -> Void) {
+            self.write = write
+            self.close = close
+        }
+
+        convenience init(_ h: FileHandle) {
+            self.init(write: { try h.write(contentsOf: $0) }, close: { try h.close() })
+        }
+
+        func append(_ d: Data) -> Append {
+            lock.lock()
+            defer { lock.unlock() }
+            if finished || failureValue != nil { return .ignored }
+            do {
+                try write(d)
+                bytes += d.count
+                return .ok
+            } catch {
+                failureValue = error
+                return .failedNow
+            }
+        }
+
+        // nil after the first call. true only when PhotoKit delivered, no write failed, close
+        // succeeded and at least one byte was written.
+        func finish(delivery: Error?) -> Bool? {
+            lock.lock()
+            defer { lock.unlock() }
+            if finished { return nil }
+            finished = true
+            do { try close() } catch { if failureValue == nil { failureValue = error } }
+            guard delivery == nil else { return false }
+            return failureValue == nil && bytes > 0
+        }
+
+        var failure: Error? {
+            lock.lock()
+            defer { lock.unlock() }
+            return failureValue
+        }
+    }
+
+    // One Save As, from request to its end. The phone's bound sits just past the Mac's
+    // (shared/asked-send.js DEFAULT_MS, 120 s, started before this request arrived), so it never
+    // cuts a transfer the Mac still waits for, and nothing staged outlives the Mac's request by more.
+    static let lifetime: TimeInterval = 130
+    enum Phase: Equatable { case exporting, handedOff, ended }
+    enum Event: Equatable {
+        case receiverEnded(sameRoute: Bool, ok: Bool)
+        case expired
+        case exported(handedOff: Bool)
+        case withdrawn
+    }
+    enum Action: Equatable { case cancelExport, cancelBatch }
+
+    static func next(_ p: Phase, _ e: Event) -> (Phase, [Action]) {
+        switch (p, e) {
+        case (.exporting, .receiverEnded(let sameRoute, let ok)):
+            return sameRoute && !ok ? (.ended, [.cancelExport]) : (.exporting, [])
+        case (.exporting, .expired), (.exporting, .withdrawn):
+            return (.ended, [.cancelExport])
+        case (.exporting, .exported(let handedOff)):
+            return handedOff ? (.handedOff, []) : (.ended, [])
+        case (.handedOff, .expired), (.handedOff, .withdrawn):
+            return (.ended, [.cancelBatch])
+        case (.handedOff, .receiverEnded):
+            return (.handedOff, [])
+        case (.ended, _):
+            return (.ended, [])
+        default:
+            return (p, [])
+        }
+    }
+
     private static func isBatch(_ s: String) -> Bool {
         let bytes = Array(s.utf8)
         guard bytes.count == 36 else { return false }

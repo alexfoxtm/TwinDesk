@@ -137,6 +137,14 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         case "media.save": if mediaOn { save((m["ids"] as? [String]) ?? []) }
         case "media.saveAs": if mediaOn { saveAs(m) }
         case "media.delete": if mediaOn { delete((m["ids"] as? [String]) ?? []) }
+        case "files.done":
+            // The Mac ended the Save As request. Files owns a batch it handed off, so only a job
+            // still exporting reaches here; an unknown batch stays with Files (return false).
+            let batch = m.str("batch", max: 128)
+            guard let job = saveAsJobs[batch], let route = m["_filesRoute"] as? Link.FileRoute,
+                  job.route == route, core.link.fileRouteCurrent(route) else { return false }
+            saveAsApply(batch, job: job, .receiverEnded(sameRoute: true, ok: m.bool("ok")))
+            return true
         case "drop.route":
             // The session may have moved to another transport. Not consumed: Drop reads it too.
             routeMoved(m)
@@ -434,28 +442,37 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
             let local = ids[r.id] ?? ""
             let job = SaveAsJob(batch: r.batch, route: route)
             saveAsJobs[r.batch] = job
+            armSaveAsExpiry(job)
             let done = keepUp("TwinDesk photos")
             originals([r.id], originalOnly: true, job: job) { urls in
-                if self.saveAsJobs[r.batch] === job { self.saveAsJobs.removeValue(forKey: r.batch) }
                 defer { done() }
                 if job.cancelled {
-                    // Withdrawn: no photo goes out. End the request if its route is still there; a
-                    // moved or ended route drops this answer like any other.
+                    // Withdrawn or out of time: no photo goes out. End the request if its route is
+                    // still there; a moved or ended route drops this answer like any other.
+                    if self.saveAsJobs[r.batch] === job { self.saveAsJobs.removeValue(forKey: r.batch) }
                     _ = self.core.link.sendFile(msg("media.saveAs", PhotoSaveAs.failed(r.batch)), route: route)
                     return
                 }
                 // Handoff: same Photos grant, photo still in the library, and the route still live
                 // (the send checks it again for every message).
                 let current = grant.valid && self.mediaOn && self.asset(r.id) != nil
-                let sent = current && !urls.isEmpty && self.core.files.send(
-                    urls, kind: "photo-save-as", route: route, batchID: r.batch,
-                    // Continuing access to this photo is checked with every write, under the same
-                    // lock as the switch: a withdrawal cannot land between the check and the write.
-                    fence: { body in grant.whileValid { self.visible(local) && body() } },
-                    cleanup: { if let dir = job.dir { try? FileManager.default.removeItem(at: dir) } })
-                if sent { self.saveAsBatches.insert(r.batch); return }
+                if current && !urls.isEmpty {
+                    self.saveAsJobs.removeValue(forKey: r.batch)
+                    let sent = self.core.files.send(
+                        urls, kind: "photo-save-as", route: route, batchID: r.batch,
+                        // Continuing access to this photo is checked with every write, under the same
+                        // lock as the switch: a withdrawal cannot land between the check and the write.
+                        fence: { body in grant.whileValid { self.visible(local) && body() } },
+                        cleanup: { if let dir = job.dir { try? FileManager.default.removeItem(at: dir) } })
+                    if sent {
+                        self.saveAsBatches.insert(r.batch)
+                        self.saveAsApply(r.batch, job: job, .exported(handedOff: true))
+                        return
+                    }
+                }
                 if let dir = job.dir { try? FileManager.default.removeItem(at: dir) }
                 _ = self.core.link.sendFile(msg("media.saveAs", PhotoSaveAs.failed(r.batch)), route: route)
+                self.saveAsApply(r.batch, job: job, .exported(handedOff: false))
             }
         }
     }
@@ -470,11 +487,8 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     // and cancel the sends that started under it. Their staging goes when the export calls back.
     private func withdrawPhotoGrant() {
         photoGrant.invalidate()
-        for job in saveAsJobs.values where !job.cancelled {
-            job.cancelled = true
-            if let request = job.request { PHAssetResourceManager.default().cancelDataRequest(request) }
-        }
-        for batch in Set(saveAsJobs.keys).union(saveAsBatches) { core.files.cancel(batch) }
+        for job in Array(saveAsJobs.values) { saveAsApply(job.batch, job: job, .withdrawn) }
+        for batch in saveAsBatches { core.files.cancel(batch) }
         saveAsBatches.removeAll()
     }
 
@@ -482,10 +496,50 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     // Files cancels the send bound to the old route itself (files.targets).
     private func routeMoved(_ m: JSON) {
         guard let route = m["_filesRoute"] as? Link.FileRoute else { return }
-        for job in saveAsJobs.values where job.route != route && !job.cancelled {
-            job.cancelled = true
-            if let request = job.request { PHAssetResourceManager.default().cancelDataRequest(request) }
+        for job in Array(saveAsJobs.values) where job.route != route {
+            saveAsApply(job.batch, job: job, .withdrawn)
         }
+    }
+
+    // One lifetime per Save As, ending at the latest just past the Mac's own request deadline.
+    // The item is a no-op once its job and batch are both forgotten, so a finished Save As leaves
+    // nothing behind after 130 s.
+    private func armSaveAsExpiry(_ job: SaveAsJob) {
+        let batch = job.batch
+        let expiry = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            guard self.saveAsJobs[batch] === job || self.saveAsBatches.contains(batch) else { return }
+            job.expiry = nil
+            self.saveAsApply(batch, job: job, .expired)
+        }
+        job.expiry = expiry
+        DispatchQueue.main.asyncAfter(deadline: .now() + PhotoSaveAs.lifetime, execute: expiry)
+    }
+
+    private func saveAsApply(_ batch: String, job: SaveAsJob, _ event: PhotoSaveAs.Event) {
+        let (phase, actions) = PhotoSaveAs.next(job.phase, event)
+        job.phase = phase
+        for action in actions {
+            switch action {
+            case .cancelExport:
+                cancelSaveAsExport(job)
+            case .cancelBatch:
+                core.files.cancel(batch)
+                saveAsBatches.remove(batch)
+            }
+        }
+        if phase == .ended {
+            if saveAsJobs[batch] === job { saveAsJobs.removeValue(forKey: batch) }
+            saveAsBatches.remove(batch)
+        }
+    }
+
+    // The one place an in-flight export stops. `cancelled` is set only when something outside the
+    // write ends it (withdrawal, a route move, expiry), never by a local write failure; the
+    // completion then removes the partial file and answers on the captured route once.
+    private func cancelSaveAsExport(_ job: SaveAsJob) {
+        job.cancelled = true
+        if let request = job.request { PHAssetResourceManager.default().cancelDataRequest(request) }
     }
 
     // One Save As export: the staged folder and the PhotoKit write that fills it, owned until the
@@ -496,6 +550,8 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         var dir: URL?
         var request: PHAssetResourceDataRequestID?
         var cancelled = false
+        var phase: PhotoSaveAs.Phase = .exporting
+        var expiry: DispatchWorkItem?
         init(batch: String, route: Link.FileRoute) {
             self.batch = batch
             self.route = route
@@ -555,12 +611,17 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
                 // one serial queue, so the append and the close cannot overlap.
                 guard FileManager.default.createFile(atPath: to.path, contents: nil),
                       let out = try? FileHandle(forWritingTo: to) else { got(false); continue }
+                let stage = PhotoSaveAs.Stage(out)
                 job?.request = PHAssetResourceManager.default().requestData(for: res1, options: o, dataReceivedHandler: { data in
-                    out.write(data)
+                    if stage.append(data) == .failedNow {
+                        // The copy can no longer be completed: stop the download once, on main so
+                        // the request id is the one this job set.
+                        DispatchQueue.main.async { if let id = job?.request { PHAssetResourceManager.default().cancelDataRequest(id) } }
+                    }
                 }, completionHandler: { err in
-                    try? out.close()
-                    if err == nil { return got(true) }
-                    NSLog("TwinDesk: photo original %@: %@", name, err!.localizedDescription)
+                    guard let ok = stage.finish(delivery: err) else { return }
+                    if ok { return got(true) }
+                    NSLog("TwinDesk: photo original %@: %@", name, (stage.failure ?? err)?.localizedDescription ?? "empty")
                     try? FileManager.default.removeItem(at: to)
                     viaData()
                 })
