@@ -156,19 +156,31 @@ function localNetworkEvidence() {
   const networkInterfaces = os.networkInterfaces;
   os.networkInterfaces = () => ({
     en0: [{ family: 'IPv4', address: '192.0.2.1', netmask: '255.255.255.0' }],
+    en1: [{ family: 'IPv4', address: '169.254.10.20', netmask: '255.255.0.0' }],
     utun0: [{ family: 'IPv4', address: '100.64.0.1', netmask: '255.255.255.255' }],
   });
   try {
     const discovery = new Discovery({ macId: 'fixture' });
-    let reply;
-    discovery.sock = { send: (_payload, _port, _address, cb) => cb(reply) };
+    const sent = new Set();
+    let reply = null;
+    discovery.sock = { send(_payload, _port, address, cb) { sent.add(address); cb(reply); } };
+    discovery.probe();
+    assert.deepEqual(sent, new Set(['192.0.2.255', '169.254.255.255', '100.64.0.1', '255.255.255.255']));
     reply = { code: 'ENETUNREACH' };
     discovery.probe('192.0.2.255');
     assert.equal(discovery.status.localNetwork, true, 'an unavailable route does not establish a privacy block');
     reply = { code: 'EHOSTUNREACH' };
+    discovery.probe('169.254.255.255');
+    assert.deepEqual([discovery.status.localNetwork, !!discovery.status.localNetworkWasBlocked],
+      [true, false], 'link-local failure cannot mark the LAN blocked now or previously');
     discovery.probe('192.0.2.255');
     assert.equal(discovery.status.localNetwork, false);
+    assert.equal(discovery.status.localNetworkWasBlocked, true);
     reply = null;
+    discovery.probe('169.254.255.255');
+    assert.equal(discovery.status.localNetwork, false, 'link-local success cannot clear a LAN block');
+    discovery.probe('255.255.255.255');
+    assert.equal(discovery.status.localNetwork, false, 'a wildcard broadcast does not establish LAN recovery');
     discovery.probe('100.64.0.1');
     assert.equal(discovery.status.localNetwork, false, 'a point-to-point adapter does not establish LAN recovery');
     discovery.probe('192.0.2.255');

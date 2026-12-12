@@ -178,8 +178,9 @@ class Discovery extends EventEmitter {
     this.sock.send(Buffer.from(JSON.stringify(msg)), port, address, (err) => {
       if (!err && this.status.localNetwork) return;
       // A wildcard broadcast or a unicast send to a peer (or a /32 VPN adapter) doesn't establish LAN access.
+      // A self-assigned link can succeed or fail independently of LAN permission.
       const lanBroadcast = address !== '255.255.255.255' &&
-        interfaces().some((i) => i.broadcast === address && i.address !== i.broadcast);
+        interfaces().some((i) => i.broadcast === address && i.address !== i.broadcast && !i.address.startsWith('169.254.'));
       if (!err) {
         if (lanBroadcast) {
           this.status.localNetwork = true;

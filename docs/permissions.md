@@ -67,6 +67,7 @@ The app asks when the feature is turned on. The operating system still decides.
 | macOS | Screen Recording | Capturing this Mac's screen |
 | macOS | Accessibility | Pointer and keyboard into this Mac, window moves. Electron main asks; the helper does not (`mac/test/permission-reset-entrypoints.js`) |
 | macOS | Input Monitoring | Reading this keyboard when Accessibility is not enough. The capturing helper asks |
+| macOS | Local Network | Discovery infers a block or recovery from directed LAN broadcasts. It still sends to IPv4 link-local interfaces (`169.254.0.0/16`), /32 adapters and the wildcard broadcast, but those results cannot set or clear a block (`mac/discovery.js`). |
 | iOS | Local network, camera, microphone, photo library, Face ID, location, Bluetooth | The strings in `ios/TwinDesk/Info.plist`. Face ID confirms a mesh power action or a pairing answer. Rough location (no GPS) keeps the connection while TwinDesk is off screen. Bluetooth keeps a link for background notifications and away from Wi-Fi |
 | Android | Nearby Wi-Fi / Bluetooth / location (legacy) | Discovery. The manifest sets `neverForLocation` on the modern nearby permissions |
 | Android | Notifications, contacts, call log, phone | Calls and notifications, only for those features |
