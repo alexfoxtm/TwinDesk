@@ -457,11 +457,13 @@ class Files(core: Core) : Feature(core) {
 
     private fun refuse(id: String, why: String) { core.send(msg(Proto.T.FILE_REFUSE, "id" to id, "why" to why)) }
 
-    private fun cleanSegment(s: String): String {
+    private fun sanitizeSegment(s: String): String {
         var n = s.replace(Regex("[\\u0000-\\u001f/:\\\\]"), "_").trim()
         if (n.isEmpty() || n == "." || n == "..") n = "file"
-        return n.take(200)
+        return n
     }
+
+    private fun cleanSegment(s: String) = sanitizeSegment(s).take(200)
 
     private fun offer(m: JSONObject) {
         val id = m.optString("id")
@@ -874,13 +876,24 @@ class Files(core: Core) : Feature(core) {
     // rel: where it goes, folders kept (FsBrowse's folders); empty: the name alone.
     data class Item(val uri: Uri, val name: String, val size: Long, val rel: String = "")
 
+    private fun outgoingName(raw: String): String {
+        val name = sanitizeSegment(raw)
+        if (name.length <= 200) return name
+        // Reserve the Mac's 20-unit allowance only for a complete extension. A leading dot belongs to the stem.
+        val dot = name.lastIndexOf('.')
+        val extension = if (dot > 0 && name.length - dot in 2..20) name.substring(dot) else ""
+        var end = 200 - extension.length
+        if (Character.isSurrogatePair(name[end - 1], name[end])) end--
+        return name.substring(0, end) + extension
+    }
+
     fun describe(uris: List<Uri>): List<Item> = uris.mapNotNull { uri ->
         runCatching {
             core.ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (!c.moveToFirst()) return@use null
                 val name = c.getString(0) ?: uri.lastPathSegment ?: "file"
                 val size = if (c.isNull(1)) -1L else c.getLong(1)
-                Item(uri, cleanSegment(name), size)
+                Item(uri, outgoingName(name), size)
             }
         }.getOrNull()
     }.map { if (it.size >= 0) it else it.copy(size = sizeByReading(it.uri)) }
