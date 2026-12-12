@@ -1,10 +1,13 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 package com.twindesk.android
 
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.LauncherApps
+import android.content.pm.LauncherUserInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
@@ -27,10 +30,20 @@ import java.util.concurrent.RejectedExecutionException
 
 internal const val PROFILE_APPS_CAP = "apps.profiles"
 
-// Keep discovery and its capability off until exact-user launch and capture policy pass on real devices.
-private const val PROFILE_WINDOWS_VERIFIED = false
+// Grid-only: a notification never carries a profile serial or revision in this change.
+private const val PROFILE_NOTIFICATION_ENRICHMENT = false
 
-internal fun profileAppsAvailable(): Boolean = PROFILE_WINDOWS_VERIFIED && Build.VERSION.SDK_INT >= 35
+// Discovery is available on API 35 or later, and only with a current grant for this Mac (Store).
+internal fun profileCatalogAvailable(): Boolean = Build.VERSION.SDK_INT >= 35
+internal fun profileNotificationAvailable(): Boolean = PROFILE_NOTIFICATION_ENRICHMENT && profileCatalogAvailable()
+
+// The Mac asks for profile inventory with the numeric marker, never the string "1".
+private fun profileWindowsMarker(value: Any?): Boolean = when (value) {
+    is Int -> value == 1
+    is Long -> value == 1L
+    is Double -> value == 1.0
+    else -> false
+}
 
 @RequiresApi(35)
 private class LauncherProfileSource(ctx: Context, private val pkg: String? = null) : ProfileSource<UserHandle> {
@@ -67,7 +80,7 @@ internal fun phoneAppsVersion(configuration: List<String>, packages: List<List<S
 private const val APP_PAYLOAD_BUDGET = Proto.MAX_PAYLOAD / 4
 private const val ICON_FIELD_BUDGET = 60_000
 internal data class PhoneAppRow(val id: String, val name: String)
-internal data class ProfileAppsInventory(val revision: String, val rows: JSONArray)
+internal data class ProfileAppsInventory(val revision: String, val rows: JSONArray, val entries: List<ProfileRow> = emptyList())
 
 internal fun phoneAppsResponse(
     version: String, known: String?, requestId: String? = null, budget: Int = APP_PAYLOAD_BUDGET,
@@ -136,19 +149,43 @@ internal fun phoneAppInfoIntent(value: Any?): Intent? {
 class Apps(core: Core) : Feature(core) {
     internal class ProfileGrant(val route: Link.TrustedRoute, val revision: String)
     @Volatile private var profileGrant: ProfileGrant? = null
+    @Volatile private var profileRows: List<ProfileRow> = emptyList()
+    @Volatile private var profileCheckPending = false
+    private var profileWatch: ProfileWatch? = null
 
     internal fun captureNotificationProfile(): ProfileGrant? {
         val grant = profileGrant ?: return null
-        return core.store.withProfileAppsConsent { revision ->
+        return core.store.withProfileConsent(core.link.host) { revision ->
             grant.takeIf { it === profileGrant && it.revision == revision && core.link.accepts(it.route) }
+        }
+    }
+
+    // General › Permissions: one switch, bound to the Mac it was turned on for.
+    fun setProfileConsent(on: Boolean) {
+        if (on && core.link.currentTrustedRoute() == null) return
+        if (!core.store.setProfileAppsConsent(on, core.link.host)) return
+        if (!on) synchronized(this) {
+            profileGrant = null
+            profileRows = emptyList()
+            stopProfileWatch()
+        }
+        core.changed()
+        core.info.sendInfo(false)
+    }
+
+    override fun onClosed() {
+        synchronized(this) {
+            profileGrant = null
+            profileRows = emptyList()
+            stopProfileWatch()
         }
     }
 
     internal fun sendNotification(marker: Any, payload: JSONObject, poster: UserHandle?, pkg: String,
         grant: ProfileGrant?, allowed: () -> Boolean): Boolean {
         if (grant != null && grant.route.marker === marker && core.link.accepts(grant.route) &&
-            profileAppsAvailable() && Build.VERSION.SDK_INT >= 35 && payload.opt("user") == "other" && poster != null &&
-            core.store.withProfileAppsConsent { it == grant.revision && profileGrant === grant }) {
+            profileNotificationAvailable() && Build.VERSION.SDK_INT >= 35 && payload.opt("user") == "other" && poster != null &&
+            core.store.withProfileConsent(core.link.host) { it == grant.revision && profileGrant === grant }) {
             val key = runCatching {
                 val source = LauncherProfileSource(core.ctx, pkg)
                 val rows = profileEntries(source, Build.VERSION.SDK_INT, true, core.ctx.packageName)
@@ -157,11 +194,11 @@ class Apps(core: Core) : Feature(core) {
                 }
             }.getOrNull()
             if (key != null) {
-                val sent = core.store.withProfileAppsConsent { revision ->
+                val sent = core.store.withProfileConsent(core.link.host) { revision ->
                     if (revision != grant.revision || profileGrant !== grant || !core.link.accepts(grant.route)) {
-                        return@withProfileAppsConsent null
+                        return@withProfileConsent null
                     }
-                    if (!allowed()) return@withProfileAppsConsent false
+                    if (!allowed()) return@withProfileConsent false
                     payload.put("profile", key).put("profileRevision", grant.revision)
                     core.link.sendFor(grant.route, payload)
                 }
@@ -206,9 +243,9 @@ class Apps(core: Core) : Feature(core) {
             Log.w("PhoneApps", "Inventory dropped reason=$reason requestId=${phoneAppsLogId(id)}")
             return
         }
-        val profileRevision = if (id != null && m.opt("profiles") == true && core.link.host?.os == "mac" &&
-            profileAppsAvailable()) {
-            core.store.withProfileAppsConsent { it?.takeIf { revision -> revision == m.opt("profileRevision") } }
+        val profileRevision = if (id != null && m.opt("profiles") == true && profileWindowsMarker(m.opt("profileWindows")) &&
+            core.link.host?.os == "mac" && profileCatalogAvailable()) {
+            core.store.profileConsent(core.link.host)?.takeIf { revision -> revision == m.opt("profileRevision") }
         } else null
         enqueue(Request(route, m.opt("version") as? String, id, compact, profileRevision))
     }
@@ -263,13 +300,13 @@ class Apps(core: Core) : Feature(core) {
             app.metadata(id)
         }
         val profiles = request.profileRevision?.let { revision ->
-            if (Build.VERSION.SDK_INT < 35 || !core.store.withProfileAppsConsent { it == revision } ||
+            if (!profileCatalogAvailable() || core.store.profileConsent(core.link.host) != revision ||
                 !working(request, "profiles")) return
             val ctx = core.ctx
             val entries = runCatching {
                 profileEntries(LauncherProfileSource(ctx), Build.VERSION.SDK_INT, true, ctx.packageName)
             }.getOrDefault(emptyList())
-            ProfileAppsInventory(revision, profileAppsPayload(entries))
+            ProfileAppsInventory(revision, profileAppsPayload(entries), entries)
         }
         val configuration = listOf("budget-v1", config.locales.toLanguageTags(), config.uiMode.toString(),
             config.densityDpi.toString(), config.colorMode.toString(), icons.toString())
@@ -304,13 +341,64 @@ class Apps(core: Core) : Feature(core) {
         if (aborted || !working(request, "send")) return
         val sent = if (profiles == null) core.link.sendFor(request.route, response) else synchronized(this) {
             if (!working(request, "profile-send")) return
-            core.store.publishProfileApps(profiles.revision) {
+            core.store.publishProfileApps(core.link.host, profiles.revision) {
                 if (!core.link.sendFor(request.route, response)) return@publishProfileApps false
                 profileGrant = ProfileGrant(request.route, profiles.revision)
+                startProfileWatch(request.route, profiles.revision, profiles.entries)
                 true
             }
         }
         if (!sent) Log.w("PhoneApps", "Inventory dropped reason=publication-rejected requestId=${request.logId} routeAccepted=${core.link.accepts(request.route)}")
+    }
+
+    // One bounded re-read per burst of system events. A changed visible catalog retires the
+    // published revision, so the Mac drops its snapshot before it can act on a stale row.
+    private fun startProfileWatch(route: Link.TrustedRoute, revision: String, rows: List<ProfileRow>) {
+        profileRows = rows
+        synchronized(this) {
+            if (profileWatch != null) return
+            profileWatch = ProfileWatch(core.ctx) { reason -> checkProfiles(route, revision, reason) }.also { it.start() }
+        }
+    }
+
+    private fun stopProfileWatch() {
+        profileWatch?.stop()
+        profileWatch = null
+    }
+
+    private fun checkProfiles(route: Link.TrustedRoute, revision: String, reason: String) {
+        synchronized(this) {
+            if (profileCheckPending) return
+            profileCheckPending = true
+        }
+        try {
+            core.bg.execute {
+                try {
+                    if (profileCatalogAvailable() && core.store.profileConsent(core.link.host) == revision &&
+                        core.link.accepts(route) && profileGrant?.revision == revision) {
+                        val rows = runCatching {
+                            profileEntries(LauncherProfileSource(core.ctx), Build.VERSION.SDK_INT, true, core.ctx.packageName)
+                        }.getOrDefault(emptyList())
+                        if (profileCatalogChanged(profileRows, rows)) retireProfileCatalog(route, revision, reason)
+                    }
+                } finally {
+                    synchronized(this) { profileCheckPending = false }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            synchronized(this) { profileCheckPending = false }
+        }
+    }
+
+    internal fun retireProfileCatalog(route: Link.TrustedRoute, revision: String, reason: String): Boolean = synchronized(this) {
+        if (profileGrant?.revision != revision || !core.link.accepts(route)) return@synchronized false
+        if (core.store.rotateProfileAppsConsent(core.link.host) == null) return@synchronized false
+        profileGrant = null
+        profileRows = emptyList()
+        stopProfileWatch()
+        Log.i("PhoneApps", "Profile catalog retired reason=$reason")
+        core.info.sendInfo(false)
+        true
     }
 
     @Suppress("DEPRECATION")
@@ -333,5 +421,50 @@ class Apps(core: Core) : Feature(core) {
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
         return "data:image/png;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }
+}
+
+// While a profile catalog is published, a package or profile change only asks for one bounded
+// re-read. Registration failures leave the catalog up: the next request re-discovers anyway.
+private class ProfileWatch(ctx: Context, private val event: (String) -> Unit) {
+    private val app = ctx.applicationContext
+    private val launcher = app.getSystemService(LauncherApps::class.java)
+    private val callback = object : LauncherApps.Callback() {
+        override fun onPackageAdded(packageName: String, user: UserHandle) = event("package-added")
+        override fun onPackageChanged(packageName: String, user: UserHandle) = event("package-changed")
+        override fun onPackageRemoved(packageName: String, user: UserHandle) = event("package-removed")
+        override fun onPackagesAvailable(packageNames: Array<String>, user: UserHandle, replacing: Boolean) =
+            event("packages-available")
+        override fun onPackagesUnavailable(packageNames: Array<String>, user: UserHandle, replacing: Boolean) =
+            event("packages-unavailable")
+        override fun onUserConfigChanged(user: LauncherUserInfo) = event("user-config")
+    }
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = event(intent.action.orEmpty())
+    }
+    private var started = false
+
+    fun start() {
+        if (started) return
+        started = true
+        runCatching { launcher?.registerCallback(callback) }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_MANAGED_PROFILE_ADDED)
+            addAction(Intent.ACTION_MANAGED_PROFILE_REMOVED)
+            addAction(Intent.ACTION_MANAGED_PROFILE_AVAILABLE)
+            addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE)
+            addAction(Intent.ACTION_USER_UNLOCKED)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else @Suppress("DEPRECATION") app.registerReceiver(receiver, filter)
+        }
+    }
+
+    fun stop() {
+        if (!started) return
+        started = false
+        runCatching { launcher?.unregisterCallback(callback) }
+        runCatching { app.unregisterReceiver(receiver) }
     }
 }

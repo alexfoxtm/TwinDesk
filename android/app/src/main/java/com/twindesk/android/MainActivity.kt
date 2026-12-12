@@ -2604,6 +2604,23 @@ private fun GeneralPage(core: Core, v: Int) {
                 Primary(tr("Guide")) { Guide.open.value = true }
             }
         }
+        // Apps from work and clone profiles: off until the person grants it for this Mac.
+        if (profileCatalogAvailable()) {
+            @Suppress("UNUSED_EXPRESSION") v // the grant and the connection change with Core
+            val host = core.link.host
+            val trusted = core.link.currentTrustedRoute() != null
+            val shared = core.store.profileConsent(host) != null
+            SwitchRow(
+                tr("Apps from work and clone profiles"),
+                when {
+                    shared -> tr("Shared with {name} until you turn this off or forget the computer.", "name" to name)
+                    !trusted -> tr("Connect to {name} to share apps from your work and clone profiles.", "name" to name)
+                    else -> tr("Lets {name} list and open apps from your work and clone profiles. Off unless you turn it on.", "name" to name)
+                },
+                shared,
+                enabled = trusted || shared,
+            ) { core.apps.setProfileConsent(it) }
+        }
         // Without a computer (Elevate.kt): the same grants through Shizuku, if the person has it.
         val el = remember(v) { Elevate.state(ctx) }
         if (Elevate.supported) MacRow(

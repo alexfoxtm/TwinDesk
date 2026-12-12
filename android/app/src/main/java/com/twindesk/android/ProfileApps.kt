@@ -69,6 +69,15 @@ internal fun <H> profileEntries(src: ProfileSource<H>, sdk: Int, switchOn: Boole
     }.take(8).toList()
 }
 
+// Labels can change without moving an app; the key, kind, state and exact launcher components
+// decide whether a published snapshot still describes this phone.
+internal fun profileCatalogChanged(before: List<ProfileRow>, after: List<ProfileRow>): Boolean =
+    profileCatalogKey(before) != profileCatalogKey(after)
+
+private fun profileCatalogKey(rows: List<ProfileRow>): List<List<Any?>> = rows.sortedBy { it.key }.map { row ->
+    listOf<Any?>(row.key, row.kind, row.state, row.apps.map { it.id to it.comp }.sortedBy { it.first })
+}
+
 internal fun notifProfile(entries: List<ProfileRow>, posterSerial: Long?): String? {
     if (posterSerial == null || posterSerial !in 1..MAX_PROFILE_SERIAL) return null
     return entries.singleOrNull { it.key == posterSerial.toString() }

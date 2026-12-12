@@ -42,7 +42,7 @@ class PhoneAppsDispatchTest {
     @Implements(className = "com.twindesk.android.PhoneAppsKt", isInAndroidSdk = false)
     class FixtureProfileGate {
         companion object {
-            @JvmStatic @Implementation fun profileAppsAvailable() = true
+            @JvmStatic @Implementation fun profileNotificationAvailable() = true
         }
     }
 
@@ -82,22 +82,22 @@ class PhoneAppsDispatchTest {
         val socket = Socket()
         connect(core.link, socket)
         val route = requireNotNull(core.link.currentTrustedRoute())
-        fun revision() = store.withProfileAppsConsent { it }
+        fun revision() = store.profileConsent(host)
         assertNull(revision())
-        store.setProfileAppsConsent(true)
+        store.setProfileAppsConsent(true, host)
         val original = requireNotNull(revision())
         assertTrue(Regex("[a-f0-9]{32}").matches(original))
-        store.setProfileAppsConsent(true)
+        store.setProfileAppsConsent(true, host)
         assertEquals(original, revision())
         val rows = profileAppsPayload(emptyList())
-        fun publish(revision: String, id: String) = store.publishProfileApps(revision) {
+        fun publish(revision: String, id: String) = store.publishProfileApps(host, revision) {
             core.link.sendFor(route, phoneAppsResponse("version", null, id, rows = { emptyList() },
                 profiles = ProfileAppsInventory(revision, rows)))
         }
-        otherStore.setProfileAppsConsent(false)
+        otherStore.setProfileAppsConsent(false, host)
         assertNull(revision())
         assertFalse(publish(original, "retired"))
-        otherStore.setProfileAppsConsent(true)
+        otherStore.setProfileAppsConsent(true, host)
         val fresh = requireNotNull(revision())
         assertNotEquals(original, fresh)
         assertFalse(publish(original, "retired"))
@@ -134,8 +134,8 @@ class PhoneAppsDispatchTest {
         val grant = Class.forName(Apps::class.java.name + "\$ProfileGrant").declaredConstructors.single()
             .apply { isAccessible = true }
         fun publishGrant(): String {
-            core.store.setProfileAppsConsent(true)
-            val revision = requireNotNull(core.store.withProfileAppsConsent { it })
+            core.store.setProfileAppsConsent(true, host)
+            val revision = requireNotNull(core.store.profileConsent(host))
             core.apps.write("profileGrant", grant.newInstance(core.link.currentTrustedRoute(), revision))
             return revision
         }
@@ -166,7 +166,7 @@ class PhoneAppsDispatchTest {
         assertEquals("12", stable.getString("profile"))
         assertEquals(original, stable.getString("profileRevision"))
         val changed = post(2) {
-            core.store.setProfileAppsConsent(false)
+            core.store.setProfileAppsConsent(false, host)
             assertNotEquals(original, publishGrant())
         }
         core.apps.write("profileGrant", null)
@@ -320,6 +320,77 @@ class PhoneAppsDispatchTest {
         val version = inventory("77777777-7777-4777-8777-777777777777", listOf(resource, literal))
         assertTrue(version.matches(Regex("[0-9a-f]{64}")))
         assertEquals(version, inventory("88888888-8888-4888-8888-888888888888", listOf(literal, resource)))
+    }
+
+    @Test
+    fun profileConsentBelongsToOneSavedMacPairAndRotates() = withCore { core ->
+        val store = core.store
+        assertNull(store.profileConsent(host))
+        assertFalse(store.setProfileAppsConsent(true, null))
+        assertFalse(store.setProfileAppsConsent(true, host.copy(fp = "")))
+        assertTrue(store.setProfileAppsConsent(true, host))
+        val first = requireNotNull(store.profileConsent(host))
+        assertFalse(store.setProfileAppsConsent(true, host))
+        assertEquals(first, store.profileConsent(host))
+        assertNull(store.profileConsent(host.copy(fp = "other")))
+        assertNull(store.profileConsent(host.copy(id = "other")))
+        assertNull(store.rotateProfileAppsConsent(host.copy(fp = "other")))
+        val fresh = requireNotNull(store.rotateProfileAppsConsent(host))
+        assertNotEquals(first, fresh)
+        assertEquals(fresh, store.profileConsent(host))
+        store.forgetHost(host.id)
+        assertNull(store.profileConsent(host))
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun retiringAProfileCatalogRotatesItAndRefusesAStaleGrant() = withCore { core ->
+        val socket = Socket()
+        connect(core.link, socket)
+        val route = requireNotNull(core.link.currentTrustedRoute())
+        assertTrue(core.store.setProfileAppsConsent(true, host))
+        val revision = requireNotNull(core.store.profileConsent(host))
+        val grant = Class.forName(Apps::class.java.name + "\$ProfileGrant").declaredConstructors.single()
+            .apply { isAccessible = true }
+        core.apps.write("profileGrant", grant.newInstance(route, revision))
+        assertFalse(core.apps.retireProfileCatalog(route, "0".repeat(32), "fixture-stale"))
+        assertEquals(revision, core.store.profileConsent(host))
+        assertTrue(core.apps.retireProfileCatalog(route, revision, "fixture"))
+        val fresh = requireNotNull(core.store.profileConsent(host))
+        assertNotEquals(revision, fresh)
+        assertNull(core.apps.read("profileGrant"))
+        core.bg.submit {}.get(5, TimeUnit.SECONDS)
+        val info = requireNotNull(socket.replies.poll(5, TimeUnit.SECONDS))
+        assertEquals(Proto.T.PHONE_INFO, info.getString("t"))
+        assertEquals(fresh, info.getString("profileRevision"))
+    }
+
+    @Test
+    @Config(sdk = [35], shadows = [FixtureProfileEntries::class])
+    fun profileCatalogNeedsTheNumericMarkerConsentAndRevision() = withCore { core ->
+        val socket = Socket()
+        connect(core.link, socket)
+        val route = requireNotNull(core.link.currentTrustedRoute())
+        assertFalse(core.store.setProfileAppsConsent(true, null))
+        assertTrue(core.store.setProfileAppsConsent(true, host))
+        val revision = requireNotNull(core.store.profileConsent(host))
+        fun ask(id: String, edit: JSONObject.() -> Unit = {}) {
+            val request = msg(Proto.T.PHONE_APPS_LIST, "requestId" to id, "compact" to true, "profiles" to true,
+                "profileRevision" to revision, "profileWindows" to 1).apply(edit)
+            core.onMessage(request, route, socket)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        fun reply(): JSONObject = requireNotNull(socket.replies.poll(5, TimeUnit.SECONDS))
+        ask("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa") { put("profileWindows", "1") }
+        assertFalse(reply().has("profiles"))
+        ask("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb") { remove("profileWindows") }
+        assertFalse(reply().has("profiles"))
+        ask("cccccccc-cccc-4ccc-8ccc-cccccccccccc") { put("profileRevision", "0".repeat(32)) }
+        assertFalse(reply().has("profiles"))
+        ask("dddddddd-dddd-4ddd-8ddd-dddddddddddd")
+        val accepted = reply()
+        assertEquals(revision, accepted.getString("profileRevision"))
+        assertTrue(accepted.has("profiles"))
     }
 
     private val host = Host("mac", "Mac", "mac", "192.0.2.1", 4321, "fp", "token", 0)

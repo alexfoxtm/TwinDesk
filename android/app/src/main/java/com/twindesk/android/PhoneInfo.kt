@@ -177,7 +177,7 @@ class PhoneInfo(core: Core) : Feature(core) {
             val image = if (withWallpaper && !core.link.ble) wallpaperImage() else null // too big for Bluetooth
             synchronized(this) {
                 val route = core.link.currentTrustedRoute()
-                val profileRoute = profileAppsAvailable() && route != null && core.link.host?.os == "mac"
+                val profileRoute = profileCatalogAvailable() && route != null && core.link.host?.os == "mac"
                 fun publish(revision: String?) {
                     val caps = if (revision != null) listOf("mirror.native", PROFILE_APPS_CAP) else listOf("mirror.native")
                     m.put("caps", jsonArray(caps))
@@ -192,7 +192,7 @@ class PhoneInfo(core: Core) : Feature(core) {
                         lastInfoSocket = route?.marker
                     }
                 }
-                if (profileRoute) core.store.withProfileAppsConsent(::publish) else publish(null)
+                if (profileRoute) core.store.withProfileConsent(core.link.host, ::publish) else publish(null)
             }
         }
     }

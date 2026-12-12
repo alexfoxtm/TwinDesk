@@ -63,6 +63,19 @@ class ProfileAppsTest {
         assertNull(notifProfile(rows, 23))
     }
 
+    @Test fun catalogChangesOnlyWhenAnAppOrProfileMoves() {
+        val base = listOf(
+            ProfileRow("12", "managed", "ready", listOf(ProfileAppRow("app.one", "One", "app.one/.Main"))),
+            ProfileRow("95", "clone", "locked", emptyList()),
+        )
+        assertFalse(profileCatalogChanged(base, base.reversed()))
+        assertFalse(profileCatalogChanged(base, listOf(base[0].copy(apps = listOf(base[0].apps[0].copy(name = "Renamed"))), base[1])))
+        assertTrue(profileCatalogChanged(base, listOf(base[0].copy(state = "paused"), base[1])))
+        assertTrue(profileCatalogChanged(base, listOf(base[0].copy(apps = listOf(ProfileAppRow("app.one", "One", "app.one/.Other"))), base[1])))
+        assertTrue(profileCatalogChanged(base, listOf(base[0])))
+        assertTrue(profileCatalogChanged(base, emptyList()))
+    }
+
     @Test fun refusesUnavailableAmbiguousAndExcludedProfiles() {
         val source = Source(linkedMapOf(
             "private" to Entry(13, "android.os.usertype.profile.PRIVATE"),

@@ -214,6 +214,7 @@ object SearchIndex {
         Entry("Prioritize performance over battery life", { tr("Prioritize performance over battery life") }, "Connections", "General", ""),
         Entry("Reconnect in the background", { tr("Reconnect in the background") }, "Connections", "General", ""),
         Entry("Page order", { tr("Page order") }, "", "General", ""),
+        Entry("Apps from work and clone profiles", { tr("Apps from work and clone profiles") }, "Permissions", "General", ""),
         Entry("Without a computer", { tr("Without a computer") }, "Permissions", "General", ""),
         Entry("Turn off wireless debugging when disconnected", { tr("Turn off wireless debugging when disconnected") }, "Permissions", "General", ""),
         Entry("Mouse and keyboard", { tr("Mouse and keyboard") }, "Permissions", "General", ""),

@@ -135,6 +135,8 @@ class Store(private val ctx: Context) {
     companion object {
         private const val PREFS = "twindesk"
         private const val PROFILE_APPS_REVISION = "profileApps.revision"
+        private const val PROFILE_APPS_HOST = "profileApps.host"
+        private const val PROFILE_APPS_FP = "profileApps.fp"
         private val widgetPairLock = Any()
         private val profileAppsLock = Any()
         private fun widgetPairKey(id: String) = "widget.pair.$id"
@@ -146,7 +148,10 @@ class Store(private val ctx: Context) {
     @Synchronized
     fun putHost(h: Host, key: String = "hosts", verifiedNode: String? = null) {
         val old = hosts(key)
-        if (key == "hosts" && old.any { it.id == h.id && !it.sameSavedPair(h) }) prefs.edit().remove("taskAlerts.${h.id}").apply()
+        if (key == "hosts" && old.any { it.id == h.id && !it.sameSavedPair(h) }) {
+            prefs.edit().remove("taskAlerts.${h.id}").apply()
+            clearProfileConsentFor(h.id) // a changed pair needs a fresh grant
+        }
         val binding = if (key == "hosts" && h.os == "mac") verifiedNode ?:
             old.find { it.id == h.id && it.fp == h.fp && it.os == h.os }?.embeddedNode else null
         saveHosts(listOf(h.copy(embeddedNode = binding)) + old.filter { it.id != h.id }, key)
@@ -166,7 +171,10 @@ class Store(private val ctx: Context) {
 
     @Synchronized
     fun forgetHost(id: String, key: String = "hosts") {
-        if (key == "hosts") prefs.edit().remove("taskAlerts.$id").apply()
+        if (key == "hosts") {
+            prefs.edit().remove("taskAlerts.$id").apply()
+            clearProfileConsentFor(id)
+        }
         saveHosts(hosts(key).filter { it.id != id }, key)
     }
 
@@ -176,21 +184,50 @@ class Store(private val ctx: Context) {
 
     fun setFlag(key: String, on: Boolean) = prefs.edit().putBoolean(key, on).apply()
 
-    internal fun setProfileAppsConsent(on: Boolean) = withProfileAppsConsent { revision ->
-        if (on == (revision != null)) return@withProfileAppsConsent
-        val edit = prefs.edit()
-        if (on) edit.putString(PROFILE_APPS_REVISION, Proto.randomHex(16))
-        else edit.remove(PROFILE_APPS_REVISION)
-        edit.apply()
+    // General › Permissions › Apps from work and clone profiles: one grant for the saved Mac pair
+    // it was given on. A regrant rotates the revision, and a changed pair needs a new grant.
+    internal fun setProfileAppsConsent(on: Boolean, host: Host?): Boolean = synchronized(profileAppsLock) {
+        if (!on) {
+            if (prefs.getString(PROFILE_APPS_REVISION, null) == null && prefs.getString(PROFILE_APPS_HOST, null) == null)
+                return@synchronized false
+            prefs.edit().remove(PROFILE_APPS_REVISION).remove(PROFILE_APPS_HOST).remove(PROFILE_APPS_FP).apply()
+            return@synchronized true
+        }
+        if (host == null || host.id.isEmpty() || host.fp.isEmpty()) return@synchronized false
+        if (profileConsentLocked(host) != null) return@synchronized false
+        prefs.edit().putString(PROFILE_APPS_REVISION, Proto.randomHex(16))
+            .putString(PROFILE_APPS_HOST, host.id).putString(PROFILE_APPS_FP, host.fp).apply()
+        true
     }
 
-    internal fun <T> withProfileAppsConsent(use: (String?) -> T): T = synchronized(profileAppsLock) {
-        use(prefs.getString(PROFILE_APPS_REVISION, null))
+    private fun profileConsentLocked(host: Host?): String? {
+        if (host == null || host.id.isEmpty() || host.fp.isEmpty()) return null
+        val revision = prefs.getString(PROFILE_APPS_REVISION, null) ?: return null
+        if (prefs.getString(PROFILE_APPS_HOST, null) != host.id) return null
+        if (prefs.getString(PROFILE_APPS_FP, null) != host.fp) return null
+        return revision
+    }
+
+    internal fun profileConsent(host: Host?): String? = synchronized(profileAppsLock) { profileConsentLocked(host) }
+
+    // A profile or package change retires the published catalog without a new grant.
+    internal fun rotateProfileAppsConsent(host: Host?): String? = synchronized(profileAppsLock) {
+        if (profileConsentLocked(host) == null) return@synchronized null
+        Proto.randomHex(16).also { prefs.edit().putString(PROFILE_APPS_REVISION, it).apply() }
+    }
+
+    internal fun <T> withProfileConsent(host: Host?, use: (String?) -> T): T = synchronized(profileAppsLock) {
+        use(profileConsentLocked(host))
     }
 
     // Make the final check and queue operation atomic with a local consent change.
-    internal fun publishProfileApps(revision: String, publish: () -> Boolean): Boolean =
-        withProfileAppsConsent { it == revision && publish() }
+    internal fun publishProfileApps(host: Host?, revision: String, publish: () -> Boolean): Boolean =
+        synchronized(profileAppsLock) { profileConsentLocked(host) == revision && publish() }
+
+    private fun clearProfileConsentFor(id: String) = synchronized(profileAppsLock) {
+        if (prefs.getString(PROFILE_APPS_HOST, null) == id)
+            prefs.edit().remove(PROFILE_APPS_REVISION).remove(PROFILE_APPS_HOST).remove(PROFILE_APPS_FP).apply()
+    }
 
     // General › Charging limit alert: 0 is off, else the battery percentage to alert at.
     internal var chargeLimit: Int
