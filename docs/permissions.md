@@ -58,8 +58,9 @@ Scope comes from the paired record on the host (`tokenHash` in `paired.json` or 
 Direct keeps the [profile inventory](profile-windows.md) separate from personal apps. Its profile
 open requires the current authenticated pairing, consent revision, catalog and ADB route, and the
 exact app and Android user must be placed on the scrcpy display and a post-placement keyframe must
-decode in that window before it shows anything or takes input. Reopening a row and an active window
-re-prove that placement. A profile window keeps only display-bound input: phone-wide volume, media
+decode in that window after a fresh scrcpy session header and configuration. Row reuse, Dock
+activation and periodic checks suspend the picture and input until placement and decode succeed
+again. A contradictory active read retires the catalog. A profile window keeps only display-bound input: phone-wide volume, media
 and power keys, the phone's Send, clipboard, files and exports are refused. Android policy can
 refuse the explicit-user launch. Native acceptance remains outstanding before
 distribution. Mesh, App info and permanent Dock pins refuse profile requests.

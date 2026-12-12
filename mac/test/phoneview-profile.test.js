@@ -46,7 +46,8 @@ class Window extends EventEmitter {
   isAlwaysOnTop() { return false; }
   isMinimized() { return false; }
   isVisible() { return !!this.visible; }
-  show() { this.visible = true; }
+  show() { this.visible = true; this.emit('show'); }
+  hide() { this.visible = false; this.emit('hide'); }
   focus() { this.focused = true; }
   // Electron: 'close' now, 'closed' after the page's beforeunload round trip. A prevented close
   // leaves the window open, as a camera's does.
@@ -64,11 +65,12 @@ class Session extends EventEmitter {
   constructor(adb, serial, opts) {
     super();
     Object.assign(this, { adb, serial, opts, displayId: ++lastDisplay, videoStarted: true });
+    this.scid = String(this.displayId);
     this.log = [`INFO: New display: 1080x2400/420 (id=${this.displayId})`];
   }
   async start() {}
   startApp() { this.packageStarts = (this.packageStarts || 0) + 1; }
-  simple() {}
+  simple(type) { this.reset = type; }
   tap(k) { this.taps = (this.taps || []).concat(k); }
   key(action, code) { this.keys = (this.keys || []).concat([[action, code]]); }
   text(x) { this.texts = (this.texts || []).concat(x); }
@@ -90,7 +92,7 @@ const electron = {
 const load = Module._load;
 Module._load = function (id, ...args) {
   if (id === 'electron') return electron;
-  if (id === './scrcpy') return { Session, ACTION: {}, TYPE: {} };
+  if (id === './scrcpy') return { Session, ACTION: {}, TYPE: require('../scrcpy.js').TYPE };
   if (id === './dockstub') return { DockStub: class {
     constructor(info, fire) { Object.assign(this, { info, fire }); }
     menu() {}
@@ -582,6 +584,92 @@ test('A profile window shows, docks and takes input only after a decoded post-pl
   assert.equal(taps, 1, 'display input works once the window is usable');
 });
 
+test('Only a fresh scrcpy stream and receipt publish the first profile and its Android Close', async (t) => {
+  const f = await fixture(t, true, { autoPresent: false });
+  Object.assign(f.bridge, { phone: f.phone, known: new Set(), netSound: {}, _tellPhone: PhoneBridge.prototype._tellPhone });
+  f.phone.pairing.list = () => [];
+  f.phone.discovery = { list: () => [] };
+  const messages = () => f.peerMessages.filter((m) => m.t === P.T.ADB_BRIDGE);
+  const start = Promise.withResolvers();
+  f.bridge.intercept = (command) => command.startsWith('am start ') ? start.promise : null;
+  const v = await f.actions.phoneOpenApp(f.selection());
+  await eventually(() => assert.ok(f.commands.some(({ command }) => command.startsWith('am start '))));
+  const { Session: Reader, CODEC, TYPE } = require('../scrcpy.js');
+  const stream = Object.assign(new EventEmitter(), { resume() {} });
+  Object.assign(v.session, { video: stream, _reader: Reader.prototype._reader });
+  await Reader.prototype._readStreams.call(v.session, 'video');
+  const head = Buffer.alloc(68);
+  head.writeUInt32BE(CODEC.h264, 64);
+  const session = Buffer.alloc(12);
+  session[0] = 0x80;
+  session.writeUInt32BE(640, 4);
+  session.writeUInt32BE(800, 8);
+  const packet = (flags, data) => {
+    const header = Buffer.alloc(12);
+    header.writeBigUInt64BE(flags);
+    header.writeUInt32BE(data.length, 8);
+    return Buffer.concat([header, data]);
+  };
+  const config = packet(1n << 62n, Buffer.of(0, 0, 1, 0x67, 0x42, 0, 0x1f));
+  const key = (pts) => packet((1n << 61n) | pts, Buffer.of(0, 0, 1, 0x65));
+  const feed = async (...parts) => {
+    stream.emit('data', Buffer.concat(parts));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const pictures = () => v.win.sent.filter(([ch, m]) => ch === 'phoneview:video' && !m.config).map(([, m]) => m.pts);
+  const input = (m) => ipcMain.emit('phoneview:in', { sender: v.win.webContents }, m);
+  await feed(head, session, config, key(1n).subarray(0, -1));
+  start.resolve();
+  await eventually(() => assert.equal(v.session.reset, TYPE.RESET_VIDEO));
+  const receipt = { t: 'appFrame', capture: v.appFrame.receipt };
+  await feed(key(1n).subarray(-1), key(2n));
+  assert.deepEqual(pictures(), [], 'neither the split packet nor another picture from the old encoder reaches the page');
+  input(receipt);
+  input({ t: 'nav', key: 'home' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(!v.win.visible && !v.session.taps && !f.phoneViews.stubs.size);
+  assert.equal(messages().at(-1).viewed, false);
+  await feed(session, config, key(3n));
+  assert.deepEqual(pictures(), [3]);
+  input(receipt);
+  await eventually(() => assert.equal(messages().at(-1).viewed, true));
+  assert.ok(v.win.visible);
+  assert.equal(f.phoneViews.stubs.size, 1);
+  v.win.hide();
+  assert.equal(messages().at(-1).viewed, false);
+  assert.deepEqual(f.phoneViews.list(), []);
+  v.win.show();
+  assert.equal(messages().at(-1).viewed, true);
+  assert.doesNotMatch(JSON.stringify(messages()), /com\.instagram|Work Chat|fixture-phone|fixture-adb/);
+  f.send(P.T.PHONE_MIRROR, { open: false });
+  assert.equal(messages().at(-1).viewed, false);
+  await eventually(() => assert.ok(v.win.closed));
+});
+
+test('Reuse and Dock activation cannot interact while a single placement check is outstanding', async (t) => {
+  const f = await fixture(t);
+  const v = await f.actions.phoneOpenApp(f.selection());
+  await eventually(() => assert.ok(v.profileReady));
+  const stub = [...f.phoneViews.stubs.values()][0];
+  const pending = Promise.withResolvers();
+  let reads = 0;
+  f.bridge.intercept = (command) => {
+    if (command === `dumpsys activity activities ${pkg}` && ++reads === 1) return pending.promise;
+  };
+  const reuse = f.actions.phoneOpenApp(f.selection());
+  await eventually(() => assert.equal(reads, 1));
+  const before = v.win.sent.length;
+  stub.fire('focus', 0);
+  v.session.emit('video', { key: true, data: Buffer.of(1) });
+  v.session.emit('audio', { data: Buffer.of(2) });
+  ipcMain.emit('phoneview:in', { sender: v.win.webContents }, { t: 'nav', key: 'home' });
+  pending.resolve({ code: 0, out: `Display #${v.session.displayId} (activities from top to bottom):\n  mResumedActivity: ActivityRecord{r u11 ${comp} t0}` });
+  assert.ok((await reuse) === false);
+  assert.equal(reads, 1);
+  assert.ok(v.ending && !v.win.focused && !v.session.taps);
+  assert.equal(v.win.sent.slice(before).some(([ch]) => ['phoneview:video', 'phoneview:audio'].includes(ch)), false);
+});
+
 test('A locked answer retires the open profile window and its published catalog', async (t) => {
   const f = await fixture(t);
   const view = await f.actions.phoneOpenApp(f.selection('12'));
@@ -657,8 +745,12 @@ test('Profile window state and catalog rows never carry the package', async (t) 
   assert.deepEqual(rows.map(({ app, title }) => ({ app, title })), [{ app: null, title: 'App window' }]);
   assert.equal(JSON.stringify(rows).includes(pkg), false);
   // The accepted row's name falls back to its package: that row is left out of the catalog.
+  const from = f.requests.length;
   f.phone.captureAppsRefresh()();
-  f.send(P.T.PHONE_APPS, { requestId: f.requests.at(-1).requestId, profileRevision: revision, apps: personal,
+  const fresh = () => f.requests.slice(from).find((r) => r.profileRevision === revision &&
+    r.profileWindows === 1 && r.profiles === true && r.profileAccess?.length === 2);
+  await eventually(() => assert.ok(fresh()));
+  f.send(P.T.PHONE_APPS, { requestId: fresh().requestId, profileRevision: revision, apps: personal,
     profiles: [{ ...profiles[0], apps: [{ id: pkg, comp, name: '' }] }] });
   const catalog = f.assets().profileCatalog;
   assert.ok(catalog);
@@ -730,7 +822,7 @@ test('Reopening a profile row re-proves placement and refuses a lost app', async
   f.bridge.intercept = (command) => command === `dumpsys activity activities ${pkg}`
     ? { code: 0, out: `Display #${view.session.displayId} (activities from top to bottom):\n  * ActivityRecord{abc u10 ${comp} t1}` } : null;
   assert.equal(await f.actions.phoneOpenApp(f.selection('12')), false);
-  await eventually(() => assert.ok(view.win.closed), 700); // the placement witness polls to its deadline
+  await eventually(() => assert.ok(view.win.closed)); // no retry after a negative active read
   f.bridge.intercept = null;
 });
 

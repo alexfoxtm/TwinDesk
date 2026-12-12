@@ -194,7 +194,7 @@ class PhoneViews extends EventEmitter {
       // A profile window is a view of one Android display: copy, recording, drag-out and file drops
       // are the person's own files or the phone globally, so they never run from here.
       if (v.profileLaunch) {
-        if (!m || typeof m !== 'object' || m.t === 'shot' || m.t === 'rec' || m.t === 'dragOut') return;
+        if (e.senderFrame !== e.sender.mainFrame || !m || typeof m !== 'object' || m.t === 'shot' || m.t === 'rec' || m.t === 'dragOut') return;
         // While presentation waits, the decoded-frame receipt is the only message that may arrive:
         // it proves this page decoded a post-placement keyframe for this exact window and session.
         if (!this._profileUsable(v)) {
@@ -282,7 +282,7 @@ class PhoneViews extends EventEmitter {
     return [...this.views.values()]
       // A profile window that is hidden, retiring or no longer usable is not a public row: its
       // real app name stays on the authorized Dock surface.
-      .filter((v) => !v.profileLaunch || this._profileUsable(v))
+      .filter((v) => !v.profileLaunch || (this._profileUsable(v) && v.win.isVisible()))
       .filter((v) => v.kind !== 'sound' && v.kind !== 'netsound' && v.kind !== 'mic').map((v) => ({
       id: v.id, kind: v.kind,
       // A profile window's package is not public state: it gets a generic title and its identity
@@ -599,13 +599,18 @@ class PhoneViews extends EventEmitter {
   }
 
   _profileUsable(v) {
-    return !v.retired && !!v.profileReady && !v.ending && !v.session?.closed && v.profileLaunch.live();
+    return !!v.profileReady && !v.placing && v.profileSession === v.session && this._profileCurrent(v);
+  }
+
+  _profileCurrent(v) {
+    return this.views.get(v.id) === v && !v.retired && !v.ending && !v.win.isDestroyed()
+      && !!v.session && !v.session.closed && v.profileLaunch.live();
   }
 
   // Placement is proven and the page may receive frames, but interaction stays off until it
   // decodes one and answers the receipt.
   _profileArmed(v) {
-    return !v.retired && !v.ending && !v.session?.closed && v.profileArmed === true && v.profileLaunch.live();
+    return v.profileArmed === true && v.profileSession === v.session && this._profileCurrent(v);
   }
 
   // The accepted snapshot is still the live one and was not retired for a negative result.
@@ -654,8 +659,8 @@ class PhoneViews extends EventEmitter {
   }
 
   // Stop everything a profile window still has scheduled: swipe ticks and their release, a wait for
-  // video, held frames and media queued for a page that is not loaded yet. Called when it ends, so
-  // no later callback can reach its session or its page.
+  // video and media queued for a page that is not loaded yet. Revalidation and Close both
+  // retire the current generation before any more callbacks can reach its session or page.
   _stopProfileWork(v) {
     if (v.swipeTimer) { clearInterval(v.swipeTimer); v.swipeTimer = null; }
     if (v.swipeRelease) { clearTimeout(v.swipeRelease); v.swipeRelease = null; }
@@ -666,6 +671,7 @@ class PhoneViews extends EventEmitter {
     this._clearProfilePlacement(v);
     if (v.videoWait) v.videoWait.finish(false);
     v.videoConfig = null;
+    v.profileGeneration = null;
     v.queue = v.queue.filter(([channel]) => channel !== 'phoneview:video' && channel !== 'phoneview:audio');
   }
 
@@ -674,7 +680,7 @@ class PhoneViews extends EventEmitter {
   _waitForProfileFrame(v, s, live) {
     return new Promise((resolve) => {
       const finish = (ok) => {
-        if (!v.videoWait) return;
+        if (v.videoWait?.finish !== finish) return;
         clearTimeout(v.videoWait.timer);
         v.videoWait = null;
         resolve(ok);
@@ -682,13 +688,29 @@ class PhoneViews extends EventEmitter {
       const timer = setTimeout(() => finish(false), PROFILE_VIDEO_MS);
       if (timer.unref) timer.unref();
       v.videoWait = { timer, finish };
+      v.profileSession = s;
+      v.profileGeneration = randomUUID();
       v.profileArmed = true;
-      v.appFrame = { capture: s.scid, receipt: randomUUID(), profile: true };
+      v.appFrame = { capture: s.scid, receipt: v.profileGeneration, profile: true, key: false };
+      // Fence bytes before requesting the reset. Cached decoder metadata alone cannot
+      // release a picture from the reader or satisfy the receipt.
+      if (s.video) s.fenceVideo();
+      s.simple(TYPE.RESET_VIDEO);
       this._send(v, 'phoneview:status', { appFrame: v.appFrame.receipt, freshAppFrame: true });
       if (v.videoConfig) this._send(v, 'phoneview:video', v.videoConfig);
-      s.simple(TYPE.RESET_VIDEO);
       if (!live()) finish(false);
     });
+  }
+
+  // Decode and Electron readiness can arrive in either order. Publish only after both,
+  // including when this is the first window and Android needs the viewed transition.
+  _presentProfile(v) {
+    if (!this._profileCurrent(v) || v.profileSession !== v.session || v.profileReady) return;
+    v.win.show();
+    v.profileReady = true;
+    this._stubs();
+    this.emit('change');
+    this._armProfilePlacement(v);
   }
 
   // While the window is active, prove again that the selected app and Android user are still on
@@ -705,26 +727,55 @@ class PhoneViews extends EventEmitter {
     if (v.placementTimer) { clearTimeout(v.placementTimer); v.placementTimer = null; }
   }
 
-  async _revalidateProfilePlacement(v) {
-    if (!this._profileUsable(v) || v.placing || !v.profileDisplayId) return;
+  // Reuse, Dock focus and the active timer all suspend delivery before the first await.
+  // Only initial launch may poll through a negative placement answer.
+  async _revalidateProfilePlacement(v, focus = false) {
+    if (!this._profileUsable(v)) return false;
     const profile = v.profileLaunch;
+    const { route, request, preflight } = profile;
     const displayId = v.profileDisplayId;
-    const user = profileUser(profile.preflight);
-    if (!Number.isInteger(user)) return;
+    const user = profileUser(preflight);
+    const s = v.session;
+    const live = () => this._profileCurrent(v) && v.session === s && v.profileDisplayId === displayId;
     v.placing = true;
+    this._stopProfileWork(v);
+    this._send(v, 'phoneview:status', { suspendProfile: true });
+    if (focus) v.win.hide?.();
+    this.emit('change');
     try {
-      const read = await profile.route.adb.shell(profile.route.serial,
-        COMMANDS.activities.replace('${pkg}', v.appIdent.pkg), { timeout: 5000 }).catch(() => null);
-      if (!this._profileUsable(v) || v.profileDisplayId !== displayId) return;
-      if (read?.code === 0 && typeof read.out === 'string' &&
-          placedOnDisplay(read.out, { displayId, user, comp: profile.request.comp, pkg: v.appIdent.pkg })) return;
-      // The app or user is no longer proven on this display: stop presentation and input now.
-      this._retireProfileCatalog(profile.request.inventory);
-      this._profileResult('failed');
-      this.close(v.id);
-    } finally {
+      const activities = COMMANDS.activities.replace('${pkg}', v.appIdent.pkg);
+      const resolve = COMMANDS.resolve.replace('${N}', user).replace('${pkg}', v.appIdent.pkg);
+      const shell = async (command, options) => {
+        // A serial remapped to another Android user cannot inherit the running display.
+        if (command.startsWith('cmd package resolve-activity ') && command !== resolve) throw new Error('Changed profile user');
+        const reply = await route.adb.shell(route.serial, command, options);
+        // Keep verifyPlaced's checked shell (including policy and stderr) and launch-user
+        // mapping. Turn an unproven active display into a read failure, never another poll.
+        if (command === activities && !placedOnDisplay(reply?.out,
+          { displayId, user, comp: request.comp, pkg: v.appIdent.pkg })) throw new Error('Lost profile placement');
+        return reply;
+      };
+      const result = await verifyPlaced({ ident: v.appIdent, kind: request.kind, comp: request.comp, displayId, shell, live });
+      if (!live()) return false;
+      if (result !== 'ok') {
+        this._retireProfileCatalog(request.inventory);
+        return this._profileResult(result);
+      }
+      // Discard the old decoder and any packets that arrived during the check. A fresh
+      // picture is required even when the window stayed on screen for a timer check.
+      if (!await this._waitForProfileFrame(v, s, live) || !live()) return false;
+      v.profileArmed = false;
+      if (focus) {
+        app.focus({ steal: true });
+        this._showApp(v);
+      }
       v.placing = false;
-      if (this._profileUsable(v)) this._armProfilePlacement(v);
+      this._stubs();
+      this.emit('change');
+      this._armProfilePlacement(v);
+      return true;
+    } finally {
+      if (v.placing && !v.ending) this.close(v.id);
     }
   }
 
@@ -739,6 +790,12 @@ class PhoneViews extends EventEmitter {
     if (v.fenceRetired) return;
     v.fenceRetired = true;
     this._retireProfileFence(v.appIdent);
+    if (v.profileReady) {
+      v.profileReady = false;
+      if (!v.win.isDestroyed()) v.win.hide?.();
+      this._stubs();
+      this.emit('change');
+    }
   }
 
   _profileFence(ident) {
@@ -820,7 +877,6 @@ class PhoneViews extends EventEmitter {
     const route = originalRoute || this.bridge.captureProfileRoute(peer);
     if (!route?.live()) return this._profileResult(originalRoute ? 'stale' : 'unsupported');
     const epoch = this.profileEpoch;
-    const shell = (command, options) => route.adb.shell(route.serial, command, options);
     let fence = this._profileFence(ident);
     const findOpen = () => [...this.views.values()].find((v) => v.profileLaunch && !v.ending && sameIdent(v.appIdent, ident));
     const existing = findOpen();
@@ -830,6 +886,10 @@ class PhoneViews extends EventEmitter {
       this._profileCatalogLive(inventory) &&
       (!reuse || (this.views.get(reuse.id) === reuse && !reuse.ending && !reuse.session?.closed && reuse.profileLaunch.live())) &&
       !!this.phone.profileApp(inventory, ident, request);
+    if (reuse?.profileReady) {
+      if (!live() || (posterUser != null && posterUser !== profileUser(reuse.profileLaunch.preflight))) return false;
+      return await this._revalidateProfilePlacement(reuse, true) ? reuse : false;
+    }
     const preflight = await checkProfile({ ident, kind, comp, posterUser, live, allowKinds: PROFILE_KINDS,
       shell: (command, options) => route.adb.shell(route.serial, command, options) });
     if (!live()) return this._profileResult('stale');
@@ -841,20 +901,7 @@ class PhoneViews extends EventEmitter {
     }
     const open = reuse || findOpen();
     if (open?.profileLaunch.live() && !open.session?.closed) {
-      if (this._profileUsable(open)) {
-        // Reopening a row must not trust a cached ready flag: prove the app and user are still on
-        // this window's display before it is brought forward.
-        const placed = await verifyPlaced({ ident, kind, comp, displayId: open.profileDisplayId, shell, live });
-        if (!live()) return this._profileResult('stale');
-        if (placed !== 'ok') {
-          if (this._profileLost(placed)) this._retireProfileCatalog(inventory);
-          else this._profileResult(placed);
-          this.close(open.id);
-          return false;
-        }
-        this._showApp(open);
-        this._armProfilePlacement(open);
-      }
+      if (open.profileReady && !await this._revalidateProfilePlacement(open, true)) return false;
       return open;
     }
     if (open) {
@@ -1155,7 +1202,8 @@ class PhoneViews extends EventEmitter {
     win.loadFile(path.join(__dirname, 'phoneview.html'), { query: { kind, title, titleKey, titleName, controls, deviceId: this.server.current?.deviceId || '', ...(profileLaunch ? { profile: '1' } : {}), ...(iosScreen ? { screenOS: P.OS.IOS } : {}), ...(iosPicture ? { phoneOS: P.OS.IOS } : {}), ...(kind === 'mic' ? { sink, virtual: process.platform === 'linux' ? '1' : '' } : {}), language: this._i18n().locale } });
     if (!hidden) win.once('ready-to-show', () => {
       v.readyToShow = true;
-      if (!profileLaunch || this._profileUsable(v)) win.show();
+      if (!profileLaunch) win.show();
+      else if (v.started) this._presentProfile(v);
     });
     win.webContents.once('did-finish-load', () => {
       v.ready = true;
@@ -1177,7 +1225,13 @@ class PhoneViews extends EventEmitter {
     if (kind === 'app') {
       for (const event of ['restore', 'unmaximize', 'leave-full-screen']) win.on(event, () => this._fitAppPhone(v));
     }
-    if (profileLaunch) win.on('close', () => { v.ending = true; this._endProfile(v); });
+    if (profileLaunch) {
+      win.on('close', () => this._endProfile(v));
+      // A later hide or show can change Android's Close even without a new launch.
+      for (const event of ['hide', 'show']) win.on(event, () => {
+        if (this._profileUsable(v)) this.emit('change');
+      });
+    }
     if (kind === 'screen') {
       const refit = () => {
         if (v.size && (v.ios || v.usb || require('../shared/appturn.js').autoRotate(this.getSettings()))) this._fitScreen(v, v.size);
@@ -1287,12 +1341,16 @@ class PhoneViews extends EventEmitter {
     });
     s.on('video', (p) => {
       if (profile) {
-        if (v.ending || v.retired) return;
+        if (!current() || v.retired) return;
         if (!this._profileUsable(v)) {
           if (p.config) v.videoConfig = p;
           // Pictures from before placement are no evidence and are never delivered. Once armed,
           // frames go to the page for its receipt only; input stays off until it answers.
           if (!this._profileArmed(v)) return;
+          if (v.appFrame?.profile) {
+            if (p.config) v.appFrame.key = false;
+            else if (p.key) v.appFrame.key = true;
+          }
         }
       }
       if (v.lockedAppDisplay && (!current() || !this.appPanel.owns(v.panelLease))) return;
@@ -1302,7 +1360,7 @@ class PhoneViews extends EventEmitter {
       }
       this._send(v, 'phoneview:video', p);
     });
-    s.on('audio', (p) => !p.config && (!profile || this._profileUsable(v)) && this._send(v, 'phoneview:audio', p.data));
+    s.on('audio', (p) => !p.config && (!profile || (current() && this._profileUsable(v))) && this._send(v, 'phoneview:audio', p.data));
     s.on('closed', (why, metadata) => {
       if (v.session !== s) return; // one a flip replaced
       if (profile && !v.ending) {
@@ -1358,11 +1416,9 @@ class PhoneViews extends EventEmitter {
         return this.close(v.id);
       }
       v.profileArmed = false;
-      v.started = v.profileReady = true;
+      v.started = true;
       this._send(v, 'phoneview:status', { ready: true, via });
-      if (v.readyToShow) v.win.show();
-      this._stubs();
-      this._armProfilePlacement(v);
+      if (v.readyToShow) this._presentProfile(v);
       return;
     }
     const panel = dark ? this.appPanel.begin(v) : null;
@@ -1651,6 +1707,7 @@ class PhoneViews extends EventEmitter {
       this._swipe(v, dir);
       done = true;
     } else if (chat.isEnter(code)) {
+      const generation = v.profileGeneration;
       done = chat.enter({
         on: ph.enterSends !== false,
         all: ph.enterAll === true,
@@ -1663,7 +1720,7 @@ class PhoneViews extends EventEmitter {
         // A delayed key (Instagram's Tab then Enter) must still find the original usable view and
         // session when it runs: a withdrawal or Close in between cancels it.
         tap: (k) => v.profileLaunch
-          ? this.views.get(v.id) === v && v.session === s && this._profileUsable(v) && s.tap(k)
+          ? v.profileGeneration === generation && v.session === s && this._profileUsable(v) && s.tap(k)
           : !s.closed && s.tap(k),
         text: (t) => s.text(t),
       });
@@ -1728,10 +1785,11 @@ class PhoneViews extends EventEmitter {
       case 'appFrame': {
         const frame = v.appFrame;
         if (v.kind !== 'app' || v.ending || !frame || m.capture !== (frame.receipt || s.scid) || frame.capture !== s.scid) break;
+        if (frame.profile && (frame.receipt !== v.profileGeneration || !frame.key || !this._profileArmed(v))) break;
         v.appFrame = null;
         if (frame.profile) {
           // This page decoded a post-placement keyframe for this exact window and session.
-          if (this._profileArmed(v) && v.videoWait) v.videoWait.finish(true);
+          v.videoWait?.finish(true);
           break;
         }
         if (frame.complete) {
@@ -1978,6 +2036,7 @@ class PhoneViews extends EventEmitter {
           const ws = [...this.views.values()].filter((v) => eligible(v) && groupOf(v) === key);
           if (ev === 'quit') return ws.forEach((v) => v.win.close());
           const w = ws[ev === 'focus' ? i : 0];
+          if (w?.profileLaunch) return this._revalidateProfilePlacement(w, true);
           if (w) {
             app.focus({ steal: true }); // TwinDesk has no Dock icon of its own
             w.win.show();

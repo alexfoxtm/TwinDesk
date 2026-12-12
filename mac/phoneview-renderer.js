@@ -203,7 +203,10 @@
       output: (frame) => {
         if (epoch !== videoEpoch) { frame.close(); return; }
         const pts = frame.timestamp;
-        if (kind === 'app' && minimized && !rail?.recording()) {
+        // A minimized profile being rechecked must paint the new picture before it can
+        // be restored. Other minimized apps keep their usual held-frame behavior.
+        const fresh = freshAppFrame?.epoch === epoch && pts >= freshAppFrame.pts;
+        if (kind === 'app' && minimized && !(isProfile && fresh) && !rail?.recording()) {
           releaseHeldFrame();
           heldFrame = frame;
         } else {
@@ -216,8 +219,7 @@
           } finally { frame.close(); }
         }
         if (!status.hidden) setStatus('');
-        if (kind === 'app' && appFrame && (!freshAppFrame ||
-            (!minimized && freshAppFrame.epoch === epoch && pts >= freshAppFrame.pts))) {
+        if (kind === 'app' && appFrame && (!freshAppFrame || (fresh && (isProfile || !minimized)))) {
           api.send({ t: 'appFrame', capture: appFrame });
           appFrame = null;
           freshAppFrame = null;
@@ -284,6 +286,16 @@
   });
 
   api.on('status', (s) => {
+    if (isProfile && s.suspendProfile) {
+      videoEpoch++;
+      appFrame = freshAppFrame = null;
+      releaseHeldFrame();
+      stopKeyRetry();
+      if (decoder && decoder.state !== 'closed') decoder.close();
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
     if (retry && 'retryIpad' in s) retry.hidden = !s.retryIpad;
     if (s.via) {
       const el = document.getElementById('via');

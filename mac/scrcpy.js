@@ -255,7 +255,9 @@ class Session extends EventEmitter {
   _reader(sock) {
     let buf = Buffer.alloc(0);
     let want = null;
+    let received = 0;
     sock.on('data', (d) => {
+      received += d.length;
       buf = buf.length ? Buffer.concat([buf, d]) : d;
       if (want && buf.length >= want.n) {
         const w = want;
@@ -267,7 +269,7 @@ class Session extends EventEmitter {
     });
     sock.on('close', () => want && want.reject(localError('closed')));
     sock.resume();
-    return (n) => new Promise((resolve, reject) => {
+    const read = (n) => new Promise((resolve, reject) => {
       if (buf.length >= n) {
         const out = buf.subarray(0, n);
         buf = buf.subarray(n);
@@ -275,19 +277,35 @@ class Session extends EventEmitter {
       }
       want = { n, resolve, reject };
     });
+    read.received = () => received;
+    read.offset = () => received - buf.length;
+    return read;
   }
 
   async _readStreams(firstKind) {
     const loops = [];
     if (this.video) {
       const read = this._reader(this.video);
+      // RESET_VIDEO cannot recall a packet in this socket. Count all bytes received, even a
+      // partial header or bytes buffered behind an unfinished read. Resume only at a new
+      // encoder session whose first header byte arrived after the fence, then its config.
+      let boundary = null;
+      let needConfig = false;
+      let seenConfig = false;
+      this.fenceVideo = () => { boundary = read.received(); };
       loops.push((async () => {
         if (firstKind === 'video') this.emit('name', (await read(64)).toString('utf8').replace(/\0.*$/s, ''));
         const codec = (await read(4)).readUInt32BE(0);
         if (codec !== CODEC.h264) throw codec <= 1 ? localError('The phone can’t share its screen') : localError('Unexpected video codec {codec}', { codec: codec.toString(16) });
         for (;;) {
+          const offset = read.offset();
           const h = await read(12);
           if (h[0] & 0x80) {
+            if (boundary !== null) {
+              if (offset < boundary) continue;
+              boundary = null;
+              needConfig = true;
+            }
             this.width = h.readUInt32BE(4);
             this.height = h.readUInt32BE(8);
             this.emit('size', { width: this.width, height: this.height });
@@ -297,6 +315,18 @@ class Session extends EventEmitter {
           const size = h.readUInt32BE(8);
           const data = Buffer.from(await read(size)); // own copy: it goes to the window
           const config = !!(ptsFlags & (1n << 62n));
+          if (config && !seenConfig) {
+            seenConfig = true;
+            // If placement outran stream startup, the first encoder may predate it even
+            // when its entire header arrived late. Reset again from this known baseline.
+            if (boundary !== null || needConfig) {
+              this.fenceVideo();
+              this.simple(TYPE.RESET_VIDEO);
+              continue;
+            }
+          }
+          if (boundary !== null || (needConfig && !config)) continue;
+          needConfig = false;
           if (!config && !this.videoStarted) {
             this.videoStarted = true;
             const pending = this.pendingResize;
