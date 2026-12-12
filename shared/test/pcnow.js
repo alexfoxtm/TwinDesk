@@ -6,6 +6,8 @@
 
 const assert = require('assert');
 const { EventEmitter } = require('events');
+const fs = require('fs');
+const path = require('path');
 const P = require('../protocol.js');
 const { PcNow } = require('../pcnow.js');
 
@@ -22,6 +24,23 @@ media.active = (on) => actives.push(!!on);
 server.emit(`t:${P.T.PC_MEDIA_WANT}`, { on: true }, server.current);
 assert.deepStrictEqual(actives, [true], 'asked: reading starts');
 assert.deepStrictEqual(sent.pop(), { t: P.T.PC_MEDIA, none: true }, 'nothing playing yet: none');
+
+// A player may accept commands even when it reports no title. Record the Mac stream in memory.
+const transport = ['previous', 'toggle', 'next'];
+const writes = [];
+media.proc = { stdin: { write: (line) => writes.push(line) } };
+for (const a of transport) server.emit(`t:${P.T.PC_MEDIA_CTL}`, { a }, server.current);
+media.proc = null;
+assert.deepStrictEqual(writes, ['previous\n', 'toggle\n', 'next\n']);
+
+// Galaxy source guard: follow the host check through the Play tab to Compose's click target.
+const page = fs.readFileSync(path.join(__dirname, '../../android/app/src/main/java/com/twindesk/android/MediaPage.kt'), 'utf8');
+const play = page.match(/private fun PlayTab\([\s\S]*?^}/m)[0];
+assert.match(play, /^\s*val connected = core\.host != null\s*$/m);
+const buttons = play.matchAll(/^\s*RoundButton\(.*?, connected, big = \w+\) \{ m\.control\("(\w+)"\) }/gm);
+assert.deepStrictEqual(Array.from(buttons, b => b[1]), transport, 'each transport button needs only a connected host');
+const round = page.match(/private fun RoundButton\([\s\S]*?^}/m)[0];
+assert.match(round, /\.clickable\(enabled = enabled, onClick = onClick\)/);
 
 media.now = { title: 'On & On', artist: 'Cartoon', album: '', app: 'Firefox', playing: true };
 media.emit('change');
