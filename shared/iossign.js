@@ -526,6 +526,7 @@ class IosSign extends EventEmitter {
       apps: (local ? [] : (udid && this.apps[udid]) || []).map((a) => ({ ...a, cached: !!this._cached(a.bundleId, udid) })),
       phone: !this.developer || udid === this._udid({ session: true }) ? this.phone : null,
       kept: this._factsOf(udid, { exact: !!this.developer }),
+      saved: !local && this._saved(udid) ? { email: this._saved(udid).email, other: this._saved(udid).udid !== udid } : null,
       pending: !local && !!(this.pending && this.pending.udid === udid),
       ids: local ? null : this.ids || null, twindeskIpa: !local && !!this._twindeskIpa(udid),
       update: this._update(udid), latest: this.latest, autoUpdate: c.update === true,
@@ -1223,6 +1224,37 @@ class IosSign extends EventEmitter {
     this._start({ from: 'here', udid }, req);
   }
 
+  // A saved session to install with instead of the password: this device's kept copy, else one this
+  // computer keeps for another device (the same Apple ID registers this one too). {udid, email} or null.
+  _saved(udid) {
+    if (!udid || !this._keep()) return null;
+    const ok = (f) => !!(f && f.signedIn && (!f.until || f.until > Date.now()));
+    const own = this._factsOf(udid);
+    if (ok(own)) return { udid, email: own.email || '' };
+    const all = this.cfg().keptFacts;
+    if (!all || typeof all !== 'object') return null;
+    const other = Object.keys(all).find((u) => u !== udid && ok(all[u]));
+    return other ? { udid: other, email: str(all[other].email, 200) } : null;
+  }
+
+  // Install (Install, Reinstall, an IPA chosen here) with the saved session: no Apple ID or password
+  // typed. The state it makes is this device's, kept and handed to its app as a sign-in's is.
+  installSaved() {
+    const udid = this._ready((e) => { this.last = { error: e, from: 'here' }; this.emit('change'); });
+    if (!udid) return;
+    const s = this._saved(udid);
+    const state = s && this.kept[s.udid];
+    if (!state) {
+      this.last = { error: { kind: 'auth', message: 'No saved session: sign in with your Apple ID and password' }, from: 'here' };
+      return this.emit('change');
+    }
+    const req = { op: 'install', udid, state };
+    if (this.ipa) req.ipa = this.ipa;
+    else this._twinDesk(req, udid);
+    this.ipa = '';
+    this._start({ from: 'here', udid }, req);
+  }
+
   // With this computer's kept copy, no iPhone app needed.
   refreshKept({ update = false, target, automatic = false, app = '' } = {}) {
     const udid = this._ready((e) => { this.last = { error: e, from: 'kept' }; this.emit('change'); }, target);
@@ -1477,7 +1509,7 @@ class IosSign extends EventEmitter {
     this.emit('change');
   }
 
-  // One action from the window: {a: 'look' | 'set' | 'signin' | 'refresh' | 'answer' | 'stop' | 'ipa', …}.
+  // One action from the window: {a: 'look' | 'set' | 'signin' | 'installSaved' | 'refresh' | 'answer' | 'stop' | 'ipa', …}.
   act(o) {
     if (!o || typeof o !== 'object') return;
     if (o.a === 'watch') this.setTabWatching(o.on === true);
@@ -1487,6 +1519,7 @@ class IosSign extends EventEmitter {
     else if (o.a === 'look') this.look();
     else if (o.a === 'set') this.set(o);
     else if (o.a === 'signin') this.signIn(o);
+    else if (o.a === 'installSaved' && !this._local()) this.installSaved();
     else if (o.a === 'refresh' && !this._local()) this.refresh(o.udid);
     else if (o.a === 'all') this.refreshAll(o.udid);
     else if (o.a === 'installDeveloper') this.installDeveloper(str(o.udid));
