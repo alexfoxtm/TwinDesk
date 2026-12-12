@@ -5,12 +5,18 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const Module = require('node:module');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { HistoryKeeper } = require('../../shared/histkeeper.js');
 const { test } = require('node:test');
 const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, restoreHistory, clearUnpinned } = require('../clipboard-history.js');
 
+const writes = [];
+const clipboard = { readText: async () => '', writeText(text) { writes.push(text); } };
 const electronLoad = Module._load;
 Module._load = function (id, ...args) {
-  if (id === 'electron') return { clipboard: { readText: async () => '', writeText() {} } };
+  if (id === 'electron') return { clipboard };
   return electronLoad.call(this, id, ...args);
 };
 const { Clipboard } = require('../clipboard.js');
@@ -44,6 +50,56 @@ test('Recent keeps pins outside its normal cap and reuses a pin when the text is
   assert.deepEqual(texts(trimHistory(unpinned, 2)), ['newest', 'second']);
 });
 
+function boards() {
+  const direct = new Clipboard(new EventEmitter(), new EventEmitter(), () => ({ clipboard: { historySize: 2 } }));
+  const mesh = new Clip({
+    bus: { on() {}, onPeer() {}, connectedIds: () => [], selectedId: () => null, send() { return false; } },
+    mesh: { selfId: 'mac', peers: () => [], get() { return null; } },
+    getSettings: () => ({ clipboard: { historySize: 2, enabled: false } }),
+    clipboard,
+  });
+  mesh.away.destroy();
+  return [direct, mesh];
+}
+
+test('Direct and Mesh copy whole live and restored clips, never a saved prefix', (t) => {
+  const exact = 'é'.repeat(20000);
+  const longer = exact + 'Z';
+  const wrap = { encrypt: (b) => b, decrypt: (b) => b };
+  const fresh = boards();
+  for (const [i, live] of boards().entries()) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-restore-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const keeper = new HistoryKeeper({ dir, clip: live, wrap });
+    live.history = [clip(exact, Date.now() - 1)];
+    keeper.act({ do: 'set', save: true });
+    live._remember('in', longer);
+    assert.equal(live.view.history[0].text.length, 300);
+    live.copyHistory(0);
+    assert.equal(writes.pop(), longer);
+
+    const restored = fresh[i];
+    new HistoryKeeper({ dir, clip: restored, wrap }).act({ do: 'unlock', what: 'clip' });
+    assert.equal(restored.history[0].text, exact);
+    assert.equal(restored.history[0].size, Buffer.byteLength(longer));
+    restored.copyHistory(0); // A stale renderer can still request this index.
+    assert.equal(writes.length, 0, restored.constructor.name);
+    assert.equal(restored.view.history[0].truncated, true);
+
+    restored.copyHistory(1);
+    assert.equal(writes.pop(), exact);
+    for (const size of [undefined, null, '40000', 39999]) {
+      restored.history[0].size = size;
+      assert.equal(restored.view.history[0].truncated, true);
+      restored.copyHistory(0);
+      assert.equal(writes.length, 0);
+    }
+    restored.restoreHistory([{ text: 'legacy', dir: 'in', at: Date.now() }]);
+    restored.copyHistory(0);
+    assert.equal(writes.pop(), 'legacy');
+  }
+});
+
 test('Clear drops unpinned rows and keeps pinned ones', () => {
   const picture = { image: true, at: 5, dir: 'in', pinned: true, text: 'picture' };
   const pinA = clip('pin a', 4);
@@ -62,15 +118,7 @@ test('Clear drops unpinned rows and keeps pinned ones', () => {
   kept.forEach((item, i) => assert.equal(cleared[i], item));
   assert.deepEqual(clearUnpinned([]), []);
 
-  const direct = new Clipboard(new EventEmitter(), new EventEmitter(), () => ({ clipboard: { historySize: 2 } }));
-  const mesh = new Clip({
-    bus: { on() {}, onPeer() {}, connectedIds: () => [], selectedId: () => null, send() { return false; } },
-    mesh: { selfId: 'mac', peers: () => [], get() { return null; } },
-    getSettings: () => ({ clipboard: { historySize: 2, enabled: false } }),
-    clipboard: { readText: async () => '', writeText() {} },
-  });
-  mesh.away.destroy();
-  for (const board of [direct, mesh]) {
+  for (const board of boards()) {
     board.history = history.slice();
     board.clearHistory();
     assert.equal(board.history.length, kept.length);

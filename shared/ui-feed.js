@@ -257,7 +257,7 @@
       const acts = el('div', { class: 'drop-acts' }, [el('span', { class: 'drop-time', text: time(h.at), title: new Date(h.at).toLocaleString() })]);
       const a = !h.image && api.openClip && window.ClipAct && ClipAct.of(h.text);
       if (a) acts.append(act('open', t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip(i)));
-      if (!h.image || h.image.copy) acts.append(act('copy', t('Copy'), () => api.copyHistory(i)));
+      if (h.image ? h.image.copy : !h.truncated) acts.append(act('copy', t('Copy'), () => api.copyHistory(i)));
       if (o.pinClip) {
         const pin = UI.button(t(h.pinned ? 'Unpin' : 'Pin'), () => o.pinClip({ id: h.historyId, pinned: !h.pinned }), 'small');
         pin.dataset.clipPin = h.historyId;
@@ -312,7 +312,7 @@
     let feedKey = '';
     function paint(s) {
       const items = o.kind === 'clip' ? ((s.clipboard && s.clipboard.history) || []) : ((s.notifs && s.notifs.history) || []);
-      const key = JSON.stringify([items.map((x) => [x.at, x.id, x.dir, x.from, x.on, x.historyId, x.pinned, x.to]), mesh(s)]);
+      const key = JSON.stringify([items.map((x) => [x.at, x.id, x.dir, x.from, x.on, x.historyId, x.pinned, x.to, x.truncated, x.image?.copy]), mesh(s)]);
       if (key === feedKey) return;
       feedKey = key;
       const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;

@@ -120,3 +120,13 @@ test('one clipboard Recent row paints out for dir out and in for dir in', () => 
   assert.equal(incoming.length, 1);
   assert.equal(incoming[0].class, 'hub-bubble in');
 });
+
+test('Recent refreshes Copy when only completeness changes and keeps Pin', () => {
+  const { body, render } = mount();
+  for (const truncated of [false, true, false]) {
+    render({ clipboard: { history: [{ historyId: 1, at: 1, text: 'preview', truncated }] } });
+    const actions = bubblesOf(body)[0].children.at(-1).children;
+    assert.equal(actions.some((a) => a.title === 'Copy'), !truncated);
+    assert.ok(actions.some((a) => a.text === 'Pin'));
+  }
+});

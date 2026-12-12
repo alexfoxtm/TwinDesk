@@ -141,10 +141,18 @@ UI.tab({
     function copyItem(it) {
       if (!api) return;
       const m = it.meta || {};
-      if (it.kind === 'clip' && typeof api.copyHistory === 'function' && UI.state && UI.state.clipboard && Array.isArray(UI.state.clipboard.history)) {
-        const hist = UI.state.clipboard.history;
-        const i = hist.findIndex((h) => h && h.at === it.at && (m.image ? !!h.image : typeof h.text === 'string' && (h.text === it.copyText || (it.copyText && h.text.startsWith(it.copyText.slice(0, 48))))));
-        if (i >= 0 && (!m.image || m.copy !== false)) { api.copyHistory(i); return; }
+      // File labels can be copied literally. Clipboard text is only a preview,
+      // so it must resolve to a complete history row even after the list changes.
+      if (it.kind === 'clip' && !m.file) {
+        const hist = UI.state?.clipboard?.history;
+        if (m.copy === false || typeof api.copyHistory !== 'function' || !Array.isArray(hist)) return;
+        const i = hist.findIndex((h) => {
+          if (!h || h.at !== it.at || h.truncated) return false;
+          if (m.image) return !!h.image;
+          return m.historyId != null ? h.historyId === m.historyId : !h.image && h.text === it.copyText;
+        });
+        if (i >= 0) api.copyHistory(i);
+        return;
       }
       const text = it.copyText;
       if (typeof text !== 'string' || !text) return;
@@ -164,7 +172,7 @@ UI.tab({
       if (detail) bits.push(el('span', { attrs: { 'data-literal': '' }, text: ' · ' + detail }));
       const when = typeof UI.ago === 'function' ? UI.ago(it.at) : '';
       if (when) bits.push(el('span', { text: ' · ' + when }));
-      const canCopy = it.kind !== 'file' && ((it.kind === 'clip' && m.image && m.copy !== false) || (typeof it.copyText === 'string' && it.copyText.length > 0));
+      const canCopy = it.kind !== 'file' && m.copy !== false && ((it.kind === 'clip' && m.image) || (typeof it.copyText === 'string' && it.copyText.length > 0));
       const canReveal = it.kind === 'file' && !!it.path && m.dir === 'in' && m.ok !== false;
       return el('div', { class: 'hist-item' }, [
         el('span', { class: `tl-kind ${it.kind}`, attrs: { 'aria-hidden': 'true' } }, [UI.icon(it.kind === 'notif' ? 'bell' : it.kind === 'call' ? 'call' : it.kind === 'file' ? 'files' : 'clipboard')]),
@@ -192,7 +200,8 @@ UI.tab({
       }
       const q = query.trim();
       const shownItems = TL.filter(items, { category, query: q }).slice(0, 400);
-      const key = category + '\n' + q + '\n' + shownItems.map((it) => it.id + ':' + it.at + ':' + ((it.meta && it.meta.state) || '')).join('|') + '\n' + Math.floor(Date.now() / 15000);
+      const key = JSON.stringify([category, q, Math.floor(Date.now() / 15000),
+        shownItems.map((it) => [it.id, it.at, it.meta.state, it.meta.copy, it.meta.historyId])]);
       const none = !shownItems.length;
       empty.hidden = !none;
       list.hidden = none;

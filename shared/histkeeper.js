@@ -16,7 +16,8 @@ const fs = require('fs');
 const path = require('path');
 const { HistKeep, merge, safeWrap, DAYS } = require('./histkeep.js');
 
-const pickClip = (h) => (h && !h.image && typeof h.text === 'string' ? { dir: h.dir, at: h.at, text: h.text.slice(0, 20000), size: h.size, ...(h.pinned ? { pinned: true } : {}), ...(Array.isArray(h.to) ? { to: h.to } : {}) } : null);
+const CLIP_TEXT_LIMIT = 20000;
+const pickClip = (h) => (h && !h.image && typeof h.text === 'string' ? { dir: h.dir, at: h.at, text: h.text.slice(0, CLIP_TEXT_LIMIT), size: h.size, ...(h.pinned ? { pinned: true } : {}), ...(Array.isArray(h.to) ? { to: h.to } : {}) } : null);
 const pickNotif = (n) => (n && n.at ? { id: n.id, app: n.app, appName: n.appName, title: n.title, subtitle: n.subtitle, body: n.body, at: n.at } : null);
 
 // The page's pinned rows that can be saved, each pin once. Two rows are one pin only when their
@@ -160,4 +161,4 @@ class HistoryKeeper {
   }
 }
 
-module.exports = { HistoryKeeper };
+module.exports = { HistoryKeeper, CLIP_TEXT_LIMIT };

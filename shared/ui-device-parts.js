@@ -588,7 +588,7 @@
           const cb = s.clipboard || {};
           const recent = (cb.history || []).slice(0, 4);
           clipCard.hidden = !cb.enabled || ov.clipboard === false;
-          const ck = JSON.stringify([recent.map((h) => [h.at, h.dir, !!(h.image && h.image.copy)]), cb.historySize, devName, Math.floor(Date.now() / 15000)]);
+          const ck = JSON.stringify([recent.map((h) => [h.at, h.dir, h.truncated, !!(h.image && h.image.copy)]), cb.historySize, devName, Math.floor(Date.now() / 15000)]);
           if (!clipCard.hidden && ck !== clipKey) {
             clipKey = ck;
             clipList.replaceChildren(...(recent.length ? recent.map((h, i) => el('div', { class: 'hist-item' }, [
@@ -602,7 +602,7 @@
                 const a = !h.image && api.openClip && window.ClipAct && ClipAct.of(h.text);
                 return a ? UI.button(t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip(i), 'small') : null;
               })(),
-              !h.image || h.image.copy ? UI.button(t('Copy'), () => api.copyHistory(i), 'small') : null,
+              (h.image ? h.image.copy : !h.truncated) ? UI.button(t('Copy'), () => api.copyHistory(i), 'small') : null,
             ])) : [row(cb.historySize === 0 ? t('Recent items are off') : t('Nothing yet'), cb.historySize === 0 ? t('Turn them on in Clipboard') : t('What’s copied on either side shows here'))]));
           }
 

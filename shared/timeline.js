@@ -115,7 +115,7 @@
       id: `clip:${dir}:${at}:${i}:${text.slice(0, 48)}`,
       kind: 'clip', at, title: text.trim() ? text : '', peer,
       copyText: text.length > COPY ? text.slice(0, COPY) : text,
-      meta: { blank: !String(text).trim(), dir },
+      meta: { blank: !String(text).trim(), dir, copy: !h.truncated, historyId: h.historyId },
     });
   }
 

@@ -14,7 +14,7 @@ const P = require('../../shared/protocol.js');
 const { Pool } = require('../../shared/mesh.js');
 const { Latest } = require('../../shared/clipsync.js');
 const { MeshClipImages, trimPictures } = require('../../shared/clipimage.js');
-const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned } = require('../clipboard-history.js');
+const { trimHistory, rememberHistory, historyTextTruncated, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned } = require('../clipboard-history.js');
 const { ingressOf, outboundOf } = require('../../shared/hub-route.js');
 const { bindSample, clipboardInfo, readSample } = require('../clipboard-sample.js');
 const { isSkippedApp } = require('../skip-apps.js');
@@ -533,7 +533,7 @@ class Clip extends EventEmitter {
   // Put a Recent item back on the clipboard (it then goes out by the normal rules).
   copyHistory(index) {
     const h = this.history[index];
-    if (!h) return;
+    if (!h || historyTextTruncated(h)) return;
     if (h.image) return void this.images.copy(h, h.dir).catch((e) => console.error('[clip] picture not copied:', e.message));
     require('../../shared/otp.js').invalidateQuietCopy();
     this.clipboard.writeText(h.text);

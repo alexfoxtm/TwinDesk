@@ -2,6 +2,7 @@
 'use strict';
 
 const { itemView } = require('../shared/clipimage.js');
+const { CLIP_TEXT_LIMIT } = require('../shared/histkeeper.js');
 
 const MAX_PINNED = 20;
 
@@ -26,13 +27,20 @@ function pinLimitReached(history) {
   return history.filter((h) => h.pinned).length >= MAX_PINNED;
 }
 
+// Only a row exactly at the storage limit can be a saved prefix. Shorter legacy
+// rows fit, and longer rows are still live. At the limit require the original byte count.
+function historyTextTruncated(item) {
+  return !item.image && item.text.length === CLIP_TEXT_LIMIT && item.size !== Buffer.byteLength(item.text, 'utf8');
+}
+
 // A row keeps its local ID across pin changes and re-copies, even if its index moves.
 const historyId = Symbol('clipboard history id');
 let nextHistoryId = 0;
 
 function historyItemView(item, preview) {
   item[historyId] ??= ++nextHistoryId;
-  return { ...itemView(item, preview), historyId: item[historyId], pinned: !!item.pinned };
+  const truncated = historyTextTruncated(item);
+  return { ...itemView(item, preview), truncated, historyId: item[historyId], pinned: !!item.pinned };
 }
 
 function pinHistoryItem(history, request) {
@@ -57,4 +65,4 @@ function clearUnpinned(history) {
   return history.filter((item) => item.pinned);
 }
 
-module.exports = { trimHistory, rememberHistory, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned };
+module.exports = { trimHistory, rememberHistory, historyTextTruncated, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned };

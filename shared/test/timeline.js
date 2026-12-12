@@ -443,6 +443,28 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel') {
 
 {
   const calls = [];
+  const h = harness({
+    copyHistory: (i) => calls.push(i),
+    copyLiteral: () => calls.push('literal'),
+    copyText: () => calls.push('text'),
+  });
+  const clip = { at: 1, historyId: 7, text: 'same preview' };
+  const button = () => h.list.children[0].children.find((c) => c.tag === 'button');
+  h.render({ clipboard: { history: [clip] } });
+  const stale = button();
+  h.render({ clipboard: { history: [{ ...clip, truncated: true }] } });
+  assert.ok(!button(), 'a kept prefix has no Copy');
+  stale.onclick();
+  h.render({ clipboard: { history: [] } });
+  stale.onclick();
+  assert.deepStrictEqual(calls, [], 'never fall back to copying a stale preview');
+  h.render({ clipboard: { history: [{ ...clip, historyId: 8, truncated: true }, clip] } });
+  h.list.children[1].children.find((c) => c.tag === 'button').onclick();
+  assert.deepStrictEqual(calls, [1], 'same time and preview, different history rows');
+}
+
+{
+  const calls = [];
   const h = harness({ copyText: (t) => calls.push(t) });
   h.render({ notifs: { history: [{ id: 's', at: 2, title: 'short' }] } });
   h.list.children[0].children.find((c) => c.tag === 'button').onclick();
