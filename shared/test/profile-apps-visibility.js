@@ -112,8 +112,10 @@ test('a covered window starts no asset read and keeps the pending refresh for th
   h.UI.phoneAssetsLoad = { key: 'settled', deviceId: 'fixture', status: 'ready' };
   h.render(h.UI.state);
 
-  // Covered before the initial state resolved: nothing exists yet to invalidate.
+  // Covered before the initial state resolved: nothing exists yet to invalidate. The Direct
+  // shell is the one that reports visibility and owns the hidden fence.
   h.document.visibilityState = 'hidden';
+  h.UI.deviceParts.setDirectVisibility(true);
   h.UI.phoneAssetsLoad = null;
   h.UI.phoneAssets = null;
   // A late initial state (or Go, or a retry) renders the page while covered. It must not start
@@ -135,12 +137,33 @@ test('a covered window starts no asset read and keeps the pending refresh for th
 
   // Shown: the first visible render reads again even though the stored key still matches.
   h.document.visibilityState = 'visible';
+  h.UI.deviceParts.setDirectVisibility(false);
   h.UI.deviceParts.syncPhoneAssets(h.UI.state.phone, () => h.render(h.UI.state));
   await tick();
   assert.equal(h.reads(), 1, 'the first visible render reads');
   h.pending[0]({ deviceId: 'fixture', apps: personal, profileCatalog: fresh });
   await tick();
   h.render(h.UI.state);
+  const [tile] = all(sections(h.grid)[0], (node) => node.tag === 'button');
+  tile.onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(h.opened)), [{ profile: 'new-handle', profileSnapshot: 'snap-2' }]);
+});
+
+test('a shell that does not report visibility keeps loading while covered', async () => {
+  const h = harness();
+  h.document.visibilityState = 'hidden';
+  h.UI.phoneAssets = { deviceId: 'fixture', apps: personal, wallpaper: 'data:wallpaper' };
+  h.UI.phoneAssetsLoad = { key: 'settled', deviceId: 'fixture', status: 'ready' };
+  // Mesh has no visibility listener, so it never reports through setDirectVisibility. A state push
+  // while covered must still refresh the active phone's assets: suppressing it would leave the
+  // previous phone's apps, wallpaper and handlers under the new phone's header.
+  h.UI.deviceParts.syncPhoneAssets(h.UI.state.phone, () => h.render(h.UI.state));
+  await tick();
+  assert.equal(h.reads(), 1, 'a covered shell without the Direct report still reads');
+  h.pending[0]({ deviceId: 'fixture', apps: personal, wallpaper: 'data:other', profileCatalog: fresh });
+  await tick();
+  h.render(h.UI.state);
+  assert.equal(h.UI.phoneAssets.wallpaper, 'data:other', 'the new owner’s wallpaper is applied');
   const [tile] = all(sections(h.grid)[0], (node) => node.tag === 'button');
   tile.onclick();
   assert.deepEqual(JSON.parse(JSON.stringify(h.opened)), [{ profile: 'new-handle', profileSnapshot: 'snap-2' }]);
