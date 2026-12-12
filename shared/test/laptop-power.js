@@ -152,6 +152,37 @@ assert.deepStrictEqual(watches.pop(), [false, undefined]);
   assert.strictEqual(pi(15).laptopPower, undefined, 'an older grant cannot undo a newer withdrawal');
 }
 
+// A withdrawal answers one ping: pings already sent after it stay outstanding, so a later grant
+// still counts, while an answer to an older ping is still superseded.
+{
+  const w = { OPEN: 1, readyState: 1 };
+  const c = { authed: true, os: P.OS.ANDROID, ws: w, deviceId: 'phone3' };
+  const calls = [];
+  const owners = [];
+  const l3 = new LaptopPower({
+    local: { powerSupported: () => true, batterySnapshot: (o) => { owners.push(o); return null; }, watchPower: (o, on) => calls.push([o, on]) },
+    now: () => clock,
+  });
+  const pi = (ts) => l3.ping(c, w, { t: P.T.PING, ts });
+  const po = (ts, laptopWatch) => l3.pong(c, w, { t: P.T.PONG, ts, ...(laptopWatch === undefined ? {} : { laptopWatch }) });
+  pi(1); po(1, { v: 1, on: true, epoch: E });
+  pi(2); pi(3);
+  po(2, { v: 1, on: false }); // withdraws, but ping 3 was already sent
+  po(3, { v: 1, on: true, epoch: E2 });
+  assert.deepStrictEqual(calls.map((x) => x[1]), [true, false, true], 'a withdrawal does not erase a later grant');
+  clock += 1000;
+  pi(4);
+  assert.strictEqual(owners.at(-1), w, 'the watching socket is passed to the sampler');
+  pi(5);
+  po(5, { v: 1, on: false });
+  const afterOff = calls.map((x) => x[1]);
+  assert.deepStrictEqual(afterOff, [true, false, true, false]);
+  po(4, { v: 1, on: true, epoch: E });
+  assert.deepStrictEqual(calls.map((x) => x[1]), afterOff, 'an older grant cannot undo a newer withdrawal');
+  po(5, { v: 1, on: true, epoch: E }); // the same answer again
+  assert.strictEqual(calls.length, afterOff.length, 'a duplicate answer changes nothing');
+}
+
 // No support, no advertisement.
 const off = new LaptopPower({ local: { ...local, powerSupported: () => false }, now: () => clock });
 assert.strictEqual(off.ping(ctx, ws, { t: P.T.PING, ts: clock }).laptopPowerV, undefined);

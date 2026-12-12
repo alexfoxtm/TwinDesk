@@ -148,8 +148,13 @@ the receiving device's. The Mac only samples and attaches the sample.
 
 The alert fires once at 20% or below on battery while discharging, and re-arms only at 25% or above,
 including on AC. It needs a fresh, strict sample: one internal battery line and a consistent source,
-never a UPS or a peripheral. A stale, contradictory or pre-watch reading is dropped. A phone that
-is suspended, or a quiet link, can delay it; the Mac never promises delivery.
+never a UPS or a peripheral. A stale, contradictory or pre-watch reading is dropped, and each
+watching route is judged on its own watch. A phone that is suspended, or a quiet link, can delay it;
+the Mac never promises delivery.
+
+In Mesh only the selected device's route carries the Mac's primary heartbeat, so an unselected
+phone may get no offer at all while another device is selected or the link is busy. It can still
+withdraw or revoke its own consent, and the Mac adds no ping, timer or wakeup to reach it.
 
 ## Features that say hello on their own
 
