@@ -1150,5 +1150,11 @@
   "Scroll the other way: fingers down scroll down, as a mouse wheel": "Rolar no sentido contrário: dedos para baixo rolam para baixo, como a roda do mouse",
   "Couldn’t read {names}. If it’s in iCloud, open it in Photos first.": "Não foi possível ler {names}. Se estiver no iCloud, abra primeiro no Fotos.",
   "Not found on Wi-Fi yet": "Ainda não encontrado no Wi-Fi",
-  "To connect without the cable too, join the same Wi-Fi as {name} and allow Local Network in Settings › TwinDesk.": "Para conectar também sem o cabo, entre no mesmo Wi-Fi que {name} e permita Rede Local em Ajustes › TwinDesk."
+  "To connect without the cable too, join the same Wi-Fi as {name} and allow Local Network in Settings › TwinDesk.": "Para conectar também sem o cabo, entre no mesmo Wi-Fi que {name} e permita Rede Local em Ajustes › TwinDesk.",
+  "Low laptop battery": "Bateria fraca do notebook",
+  "Alerts once at 20% while connected to {name}. It arms again at 25%.": "Avisa uma vez em 20% enquanto estiver conectado a {name}. Volta a armar em 25%.",
+  "An alert needs a live connection: iOS can delay it on an idle link, and it can’t arrive while TwinDesk is suspended.": "O aviso precisa de uma conexão ativa: o iOS pode atrasá-lo numa conexão ociosa, e ele não chega enquanto o TwinDesk estiver suspenso.",
+  "Allow notifications for TwinDesk in Settings to get this alert.": "Permita as notificações do TwinDesk nos Ajustes para receber este aviso.",
+  "Low battery on {name}": "Bateria fraca em {name}",
+  "{level}%. Connect it to power.": "{level}%. Conecte-o à energia."
 }

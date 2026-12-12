@@ -1150,5 +1150,11 @@
   "Scroll the other way: fingers down scroll down, as a mouse wheel": "Diğer yöne kaydırın: parmaklar aşağı gidince aşağı kaydırır, fare tekerleği gibi",
   "Couldn’t read {names}. If it’s in iCloud, open it in Photos first.": "{names} okunamadı. iCloud’daysa önce Fotoğraflar’da açın.",
   "Not found on Wi-Fi yet": "Henüz Wi-Fi’da bulunamadı",
-  "To connect without the cable too, join the same Wi-Fi as {name} and allow Local Network in Settings › TwinDesk.": "Kablo olmadan da bağlanmak için {name} ile aynı Wi-Fi’a katılın ve Ayarlar › TwinDesk’te Yerel Ağ’a izin verin."
+  "To connect without the cable too, join the same Wi-Fi as {name} and allow Local Network in Settings › TwinDesk.": "Kablo olmadan da bağlanmak için {name} ile aynı Wi-Fi’a katılın ve Ayarlar › TwinDesk’te Yerel Ağ’a izin verin.",
+  "Low laptop battery": "Dizüstü bilgisayar pili düşük",
+  "Alerts once at 20% while connected to {name}. It arms again at 25%.": "{name} ile bağlıyken %20'de bir kez uyarır. %25'te yeniden kurulur.",
+  "An alert needs a live connection: iOS can delay it on an idle link, and it can’t arrive while TwinDesk is suspended.": "Uyarı canlı bir bağlantı ister: bağlantı boştayken iOS onu geciktirebilir ve TwinDesk askıdayken ulaşamaz.",
+  "Allow notifications for TwinDesk in Settings to get this alert.": "Bu uyarıyı almak için Ayarlar'dan TwinDesk bildirimlerine izin verin.",
+  "Low battery on {name}": "{name} üzerinde pil düşük",
+  "{level}%. Connect it to power.": "%{level}. Güce bağlayın."
 }

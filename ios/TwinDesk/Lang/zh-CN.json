@@ -1150,5 +1150,11 @@
   "Scroll the other way: fingers down scroll down, as a mouse wheel": "反方向滚动：手指向下即向下滚动，与鼠标滚轮相同",
   "Couldn’t read {names}. If it’s in iCloud, open it in Photos first.": "无法读取 {names}。如果它在 iCloud 中，请先在“照片”中打开。",
   "Not found on Wi-Fi yet": "尚未在 Wi-Fi 上找到",
-  "To connect without the cable too, join the same Wi-Fi as {name} and allow Local Network in Settings › TwinDesk.": "要在不用数据线时也能连接，请加入与 {name} 相同的 Wi-Fi，并在“设置 › TwinDesk”中允许“本地网络”。"
+  "To connect without the cable too, join the same Wi-Fi as {name} and allow Local Network in Settings › TwinDesk.": "要在不用数据线时也能连接，请加入与 {name} 相同的 Wi-Fi，并在“设置 › TwinDesk”中允许“本地网络”。",
+  "Low laptop battery": "笔记本电量低",
+  "Alerts once at 20% while connected to {name}. It arms again at 25%.": "连接到 {name} 时，电量降到 20% 提醒一次；回升到 25% 后才会再次提醒。",
+  "An alert needs a live connection: iOS can delay it on an idle link, and it can’t arrive while TwinDesk is suspended.": "提醒需要活动的连接：连接空闲时 iOS 可能延迟送达，TwinDesk 被挂起时则无法送达。",
+  "Allow notifications for TwinDesk in Settings to get this alert.": "请在设置中允许 TwinDesk 的通知，以接收此提醒。",
+  "Low battery on {name}": "{name} 电量低",
+  "{level}%. Connect it to power.": "电量 {level}%。请连接电源。"
 }

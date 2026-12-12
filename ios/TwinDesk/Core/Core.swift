@@ -31,6 +31,7 @@ final class Core: ObservableObject, LinkEvents {
     lazy var fclip = FileClip(self)
     lazy var info = PhoneInfo(self)
     lazy var taskAlerts = TaskAlerts(self) // terminal task alerts from the computer (Notifs.swift)
+    lazy var laptopPower = LaptopPower(self) // low laptop battery alerts from a Mac (LaptopPower.swift)
     lazy var capture = Capture(self) // Camera › Take a photo / Scan document, asked by the computer (Capture.swift)
     lazy var mirror = Mirror(self)
     lazy var screen = Screen(self)
@@ -148,7 +149,7 @@ final class Core: ObservableObject, LinkEvents {
         discovery.wantSweep = { [unowned self] in !self.link.connected }
         discovery.onChange = { [unowned self] in self.refresh(); DispatchQueue.main.async { self.offBle(); self.ble.start() } }
         discovery.onInvite = { [unowned self] f in self.onInvite(f) }
-        features = [sync, clip, notifs, signer, files, fclip, info, capture, taskAlerts, mirror, screen, sound, remote, media, dev, smb, hub, camera, usb, ble, shareIn, mic, deck, videoHandoff, computers, mesh, drop, unlock]
+        features = [sync, clip, notifs, signer, files, fclip, info, capture, taskAlerts, laptopPower, mirror, screen, sound, remote, media, dev, smb, hub, camera, usb, ble, shareIn, mic, deck, videoHandoff, computers, mesh, drop, unlock]
         link.bleRx = { [unowned self] in self.ble.lastDown }
     }
 
@@ -606,6 +607,7 @@ final class Core: ObservableObject, LinkEvents {
         if resumeLater?.id == id { resumeLater = nil }
         candidateOffset[id] = nil
         taskAlerts.forget(id)
+        laptopPower.forget(id)
         link.forget(id)
     }
 

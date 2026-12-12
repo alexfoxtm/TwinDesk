@@ -6,7 +6,7 @@ import Foundation
 import UserNotifications
 import UIKit
 
-final class Notifier: NSObject, UNUserNotificationCenterDelegate {
+final class Notifier: NSObject, UNUserNotificationCenterDelegate, LaptopPowerAlerting {
     static let shared = Notifier()
     private let c = UNUserNotificationCenter.current()
 
@@ -90,6 +90,28 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     func cancel(_ id: String) { c.removeDeliveredNotifications(withIdentifiers: [id]) }
 
+    // ---- low laptop battery (LaptopPower.swift) ----
+
+    // Only the OS may post a local notification, so the alert asks it first. It is one stable id:
+    // the Mac's local name and the level only, never anything the Mac sent as text.
+    func laptopPowerAllowed(_ done: @escaping (Bool) -> Void) {
+        c.getNotificationSettings { settings in
+            let ok: Bool
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral: ok = true
+            default: ok = false
+            }
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
+    func laptopPower(computer: String, level: Int) {
+        post("laptop.power", tr("Low battery on {name}", ["name": computer]),
+             tr("{level}%. Connect it to power.", ["level": level]), sound: true, thread: "laptop.power")
+    }
+
+    func cancelLaptopPower() { c.removeDeliveredNotifications(withIdentifiers: ["laptop.power"]) }
+
     // Anything else (a one-off line from a feature).
     func note(_ id: String, _ title: String, _ body: String, sound: Bool = false) { post(id, title, body, sound: sound) }
 
@@ -123,9 +145,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
-        // In front: the app shows these itself; the computer's own notifications still show.
+        // In front: the app shows these itself; the computer's own notifications still show, and the
+        // laptop battery alert is worth a banner even while another page is open.
         let id = notification.request.identifier
-        if id.hasPrefix("n.") { done([.banner, .sound, .list]) } else { done([]) }
+        if id.hasPrefix("n.") || id == "laptop.power" { done([.banner, .sound, .list]) } else { done([]) }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,

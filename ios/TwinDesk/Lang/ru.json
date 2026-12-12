@@ -1150,5 +1150,11 @@
   "Scroll the other way: fingers down scroll down, as a mouse wheel": "Прокрутка в другую сторону: пальцы вниз — прокрутка вниз, как колёсиком мыши",
   "Couldn’t read {names}. If it’s in iCloud, open it in Photos first.": "Не удалось прочитать {names}. Если файл в iCloud, сначала откройте его в «Фото».",
   "Not found on Wi-Fi yet": "Пока не найден в Wi-Fi",
-  "To connect without the cable too, join the same Wi-Fi as {name} and allow Local Network in Settings › TwinDesk.": "Чтобы подключаться и без кабеля, подключитесь к той же сети Wi-Fi, что и {name}, и разрешите «Локальная сеть» в Настройки › TwinDesk."
+  "To connect without the cable too, join the same Wi-Fi as {name} and allow Local Network in Settings › TwinDesk.": "Чтобы подключаться и без кабеля, подключитесь к той же сети Wi-Fi, что и {name}, и разрешите «Локальная сеть» в Настройки › TwinDesk.",
+  "Low laptop battery": "Низкий заряд ноутбука",
+  "Alerts once at 20% while connected to {name}. It arms again at 25%.": "Оповещение один раз при 20 %, пока есть подключение к {name}. Снова оно взводится при 25 %.",
+  "An alert needs a live connection: iOS can delay it on an idle link, and it can’t arrive while TwinDesk is suspended.": "Для оповещения нужна активная связь: при простое iOS может задержать его, а пока TwinDesk приостановлен, оно не придёт.",
+  "Allow notifications for TwinDesk in Settings to get this alert.": "Разрешите уведомления TwinDesk в Настройках, чтобы получать это оповещение.",
+  "Low battery on {name}": "Низкий заряд на {name}",
+  "{level}%. Connect it to power.": "{level} %. Подключите устройство к питанию."
 }

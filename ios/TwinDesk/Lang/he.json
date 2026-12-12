@@ -1150,5 +1150,11 @@
   "{n} min": "{n} דק'",
   "{shown} shown this session": "{shown} הוצגו בהפעלה זו",
   "{systemName} {systemVersion}": "{systemName} {systemVersion}",
-  "{what}. Save to this {device}?": "{what}. לשמור ב-{device} זה?"
+  "{what}. Save to this {device}?": "{what}. לשמור ב-{device} זה?",
+  "Low laptop battery": "סוללת המחשב הנייד נמוכה",
+  "Alerts once at 20% while connected to {name}. It arms again at 25%.": "התראה פעם אחת ב-20% כשמחוברים אל {name}. היא מתחמשת שוב ב-25%.",
+  "An alert needs a live connection: iOS can delay it on an idle link, and it can’t arrive while TwinDesk is suspended.": "ההתראה דורשת חיבור פעיל: כשהוא רדום iOS עשויה לעכב אותה, וכשה-TwinDesk מושהה היא לא תגיע.",
+  "Allow notifications for TwinDesk in Settings to get this alert.": "אפשרו התראות ל-TwinDesk בהגדרות כדי לקבל את ההתראה הזו.",
+  "Low battery on {name}": "סוללה נמוכה ב-{name}",
+  "{level}%. Connect it to power.": "{level}%. חברו אותו לחשמל."
 }

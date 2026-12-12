@@ -52,7 +52,7 @@ struct SettingsView: View {
                         if i > 0 { Divider().padding(.leading, 46) }
                         Toggle(isOn: Binding(get: { Modules.isOn(p, core.store) }, set: { on in
                             Modules.set(p, on, core.store)
-                            if p == .notifications { core.taskAlerts.sendPolicy() }
+                            if p == .notifications { core.taskAlerts.sendPolicy(); core.laptopPower.refresh() }
                             if p == .camera { core.capture.moduleChanged(); core.info.send() }
                             core.changed()
                         })) {
@@ -177,7 +177,7 @@ struct SettingsView: View {
         }
         .onAppear { refreshNotifs() }
         .onDisappear { if name != core.store.deviceName { core.rename(name) } }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in refreshNotifs(); core.changed() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in refreshNotifs(); core.laptopPower.refresh(); core.changed() }
     }
 
     private func sync(_ f: String, _ d: String) -> Binding<Bool> {

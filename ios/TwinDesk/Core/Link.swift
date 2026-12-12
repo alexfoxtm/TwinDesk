@@ -173,6 +173,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     static let quietPing: TimeInterval = 5 * 60
     static let quietTimeout: TimeInterval = 11 * 60
     var busyHere: () -> Bool = { false }
+    // Low laptop battery (LaptopPower.swift): what a numeric pong adds for this route, read here.
+    var laptopWatch: (FileRoute?) -> JSON? = { _ in nil }
     var keepPinging = false
     private var peerIdle = false
     private var saidIdle = false
@@ -656,7 +658,19 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         case "embedded.route": return onMacNode(m)
         case Proto.T.error: return onError(m)
         case Proto.T.ping:
-            if state == "connected" { raw(msg(Proto.T.pong, ["ts": m["ts"] ?? NSNull()])) }
+            if state == "connected" {
+                // Immediate echo, as before. A numeric heartbeat may carry the Mac's laptop battery
+                // fields (LaptopPower.swift); an opaque Doctor probe is echoed untouched.
+                var pong = msg(Proto.T.pong, ["ts": m["ts"] ?? NSNull()])
+                let numeric = (m["ts"] as? NSNumber).map { CFGetTypeID($0) != CFBooleanGetTypeID() } ?? false
+                if numeric, let watch = laptopWatch(fileRouteOnQueue()) { pong["laptopWatch"] = watch }
+                raw(pong)
+                if numeric, m["laptopPowerV"] != nil || m["laptopPower"] != nil {
+                    var note = m
+                    note["_filesRoute"] = fileRouteOnQueue()
+                    events?.linkMessage("laptop.power", note)
+                }
+            }
             return
         case Proto.T.pong:
             if let ts = m["ts"] as? NSNumber { rttMs = max(0, Int(Date().timeIntervalSince1970 * 1000) - ts.intValue) }
@@ -823,7 +837,11 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             if let saved = store.host(id, list), saved.fp == h.fp, saved.token == h.token {
                 h.tailnetNode = saved.tailnetNode
             }
-        } else if list == "hosts" { store.setString(TaskAlerts.preferenceKey(id), "") }
+        } else if list == "hosts" {
+            store.setString(TaskAlerts.preferenceKey(id), "")
+            store.setString(LaptopPower.preferenceKey(id), "")
+            store.setString(LaptopPower.firedKey(id), "")
+        }
         pair = nil
         mode = "session"
         host = h

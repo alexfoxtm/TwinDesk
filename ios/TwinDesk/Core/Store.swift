@@ -116,6 +116,8 @@ final class Store {
         let hosts = readHosts(list)
         if list == "hosts", newPairing || !hosts.contains(where: { $0.id == h.id && $0.fp == h.fp && $0.os == h.os && $0.token == h.token }) {
             d.removeObject(forKey: TaskAlerts.preferenceKey(h.id))
+            d.removeObject(forKey: LaptopPower.preferenceKey(h.id))
+            d.removeObject(forKey: LaptopPower.firedKey(h.id))
         }
         var saved = h
         if let old = hosts.first(where: { $0.id == h.id && $0.fp == h.fp && $0.os == h.os }) {
@@ -174,7 +176,11 @@ final class Store {
         lock.lock(); defer { lock.unlock() }
         writeHosts(readHosts(list).filter { $0.id != id }, list)
         d.removeObject(forKey: "sync.\(id)")
-        if list == "hosts" { d.removeObject(forKey: TaskAlerts.preferenceKey(id)) }
+        if list == "hosts" {
+            d.removeObject(forKey: TaskAlerts.preferenceKey(id))
+            d.removeObject(forKey: LaptopPower.preferenceKey(id))
+            d.removeObject(forKey: LaptopPower.firedKey(id))
+        }
     }
 
     // ---- settings ----

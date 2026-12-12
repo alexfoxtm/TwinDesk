@@ -678,6 +678,17 @@ struct NotificationsView: View {
                         ToggleRow(title: tr("Task alerts"), detail: tr("Receive completion alerts for tasks you start on {name}.", ["name": core.host?.name ?? tr("the computer")]),
                                   on: Binding(get: { _ = core.tick; return core.taskAlerts.enabled(core.link.host) }, set: { core.taskAlerts.setEnabled($0) }))
                     }
+                    if core.connected, core.laptopPower.canOffer(core.host) {
+                        ToggleRow(title: tr("Low laptop battery"),
+                                  detail: tr("Alerts once at 20% while connected to {name}. It arms again at 25%.", ["name": core.host?.name ?? tr("the computer")]),
+                                  on: Binding(get: { _ = core.tick; return core.laptopPower.enabled(core.host) }, set: { core.laptopPower.setEnabled($0) }))
+                        Text(tr("An alert needs a live connection: iOS can delay it on an idle link, and it can’t arrive while TwinDesk is suspended."))
+                            .font(.caption).foregroundStyle(.secondary)
+                        if core.laptopPower.permissionChecked && !core.laptopPower.osAllowed {
+                            Text(tr("Allow notifications for TwinDesk in Settings to get this alert."))
+                                .font(.caption).foregroundStyle(TDColor.warn)
+                        }
+                    }
                     Button(tr("Notification Settings")) { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
                         .secondaryButton()
                 }
@@ -696,6 +707,8 @@ struct NotificationsView: View {
                 RecentNotifs()
             }
         }
+        .onAppear { core.laptopPower.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in core.laptopPower.refresh() }
     }
 }
 
