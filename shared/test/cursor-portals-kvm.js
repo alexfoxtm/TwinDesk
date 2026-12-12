@@ -106,9 +106,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(B.kvm.mode, 'home');
     assert.deepEqual(A.helper.commands.filter((c) => c.cmd === 'capture').at(-1).args, { on: false }, 'returns to the captured source');
   }
-  // Hold-key fluidity: a portal crossed while a modifier is held carries its bits with kvm.take,
-  // and the receiving Mac learns the held modifier from the post-accept watch snapshot, so it
-  // can shorten its return-edge guard instead of waiting out the cooldown.
+  // A portal handoff starts neutral. The post-accept watch reports a continuous hold.
   const watchesBeforeHold = A.helper.commands.filter((c) => c.cmd === 'crossingWatch').length;
   A.helper.emit('event', 'portal', { id: 'laptop', offset: 0.25, crossingFlags: 1 });
   await tick();
@@ -185,11 +183,18 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
     const send = B.server.sendToClient;
     let accept;
     B.server.sendToClient = (m) => { if (m.t === P.T.KVM_ACCEPT) { accept = m; return; } send(m); };
+    // Preserve A's actual outbound message. Only the copy delivered to B simulates build 165,
+    // which included the Command bit even when the key was released before acceptance.
+    const receiver = A.server.other;
+    A.server.other = { emit(type, m) {
+      return receiver.emit(type, m.t === P.T.KVM_TAKE ? { ...m, crossingFlags: 1 } : m);
+    } };
     A.helper.emit('event', 'portal', { id: 'laptop', offset: 0.25, crossingFlags: 1 });
     await tick();
+    A.server.other = receiver;
     assert.equal(B.kvm.mode, 'driven');
     assert.equal(A.server.messages.filter((m) => m.t === P.T.KVM_TAKE).at(-1).crossingFlags, 0,
-      'the portal take carries no held bits to a receiver that predates the watch');
+      'a current driver sends no initial portal modifiers');
     assert.deepEqual(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args, { flags: 0, pending: true },
       'the take bits are not trusted before the accept watch snapshot, but the stop stays armed');
     assert.ok(accept, 'the accept was withheld');
