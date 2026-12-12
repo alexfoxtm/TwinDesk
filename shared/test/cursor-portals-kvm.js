@@ -106,6 +106,20 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(B.kvm.mode, 'home');
     assert.deepEqual(A.helper.commands.filter((c) => c.cmd === 'capture').at(-1).args, { on: false }, 'returns to the captured source');
   }
+  // Hold-key fluidity: a portal crossed while a modifier is held carries its bits with kvm.take,
+  // so the receiving Mac can shorten its return-edge guard instead of waiting out the cooldown.
+  A.helper.emit('event', 'portal', { id: 'laptop', offset: 0.25, crossingFlags: 1 });
+  await tick();
+  assert.equal(A.kvm.mode, 'driving');
+  assert.equal(B.kvm.mode, 'driven');
+  assert.equal(A.server.messages.filter((m) => m.t === P.T.KVM_TAKE).at(-1).crossingFlags, 1,
+    'KVM_TAKE carries the crossing modifiers held on the driver');
+  assert.deepEqual(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args, { flags: 1 },
+    'the receiving helper learns the held modifier for its return edge');
+  B.helper.emit('event', 'return', { offset: 0.5 });
+  await tick();
+  assert.equal(A.kvm.mode, 'home');
+  assert.equal(B.kvm.mode, 'home');
   for (const locked of [false, true]) {
     A.helper.emit('event', 'portal', { id: 'msi', offset: 0.05 });
     await tick();

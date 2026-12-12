@@ -83,6 +83,7 @@ final class Capture {
   private var dock: (motion: Int64, progress: Double)? = nil // the dock swipe in progress
   private var pinnedAt: CGPoint?            // where the pointer stays (hidden) while it is on the other computer
   private var leftAt: CGPoint?              // where it left (pinnedAt moves with our own injected pointer)
+  private var captureSide: String?          // edge we left through, for the return arrival guard when stopCapture gets no side
   private var lastCommand = 0.0
   private var deadman: Timer?
 #if MULTI
@@ -160,8 +161,9 @@ final class Capture {
   private var portalPush: [String: (push: Double, at: Double, since: Double)] = [:]
   private var lastPortalPoint: (point: CGPoint, at: Double)?
   // No new crossing within `cooldown` of the last one, either way (kvmConfig `cooldownMs`,
-  // KVM_CROSS_COOLDOWN_MS). After arriving, the edge it came through only counts once the pointer
-  // moved 8 pt inward or `guardWindow` passed, so the end of a flick doesn't bounce straight back.
+  // KVM_CROSS_COOLDOWN_MS). After arriving, the edge it came through stays guarded until the pointer
+  // moved 8 pt inward (then a brief 40 ms settle) or `guardWindow` passed, so the end of a flick
+  // doesn't bounce straight back.
   private var cooldown = 0.25
   private let guardWindow = 0.5
   // A push crosses once it went `resistance` outward and lasted `dwell` (kvmConfig `dwellMs`,
@@ -315,11 +317,12 @@ final class Capture {
 
   // MARK: capture
 
-  func startCapture(mouse: Bool, keyboard: Bool, pin: CGPoint? = nil) {
+  func startCapture(mouse: Bool, keyboard: Bool, pin: CGPoint? = nil, side: String? = nil) {
     if capturing { stopCapture(side: nil, offset: nil) }
     capturing = true
     capMouse = mouse
     capKeyboard = keyboard
+    captureSide = side
     crossingWatch = false
     lastCross = now()
     arrival = nil
@@ -373,7 +376,9 @@ final class Capture {
     }
     swallowUps.formUnion(remoteDown)
     remoteDown.removeAll()
-    arrived(side: side)
+    let arriveSide = side ?? captureSide
+    captureSide = nil
+    arrived(side: arriveSide)
   }
 
   func watchCrossingFlags() {
@@ -430,12 +435,15 @@ final class Capture {
 #endif
   }
 
-  var portalReturnStops: [PortalReturnStop] {
+  func portalReturnStops(for flags: CGEventFlags) -> [PortalReturnStop] {
 #if MULTI
+    // The return chord is checked against this Mac's own physical keys (or asked of the driver) in
+    // evaluatePortalReturn, so every portal range still stops an injected move.
     guard !returnSides.isEmpty || !portalReturns.isEmpty else { return [] }
     return portalReturns.compactMap(Capture.stop)
 #else
-    guard let portal = portalReturn, returnSide != nil, let stop = Capture.stop(portal) else { return [] }
+    guard !returnRequiresModifier || allowsCrossing(required: crossingModifier, flags: flags),
+          let portal = portalReturn, returnSide != nil, let stop = Capture.stop(portal) else { return [] }
     return [stop]
 #endif
   }
@@ -576,6 +584,9 @@ final class Capture {
   /// Return-edge check while driven; called for local moves and for injected relative moves.
   /// Any armed side counts: the way back to the driver, or an edge that leads on to another device.
   func checkReturn(_ p: CGPoint, dx: Double, dy: Double, flags: CGEventFlags) {
+    if dx != 0 || dy != 0 {
+      arrival = portalAdvanceArrival(arrival, now: now(), dx: dx, dy: dy, guardWindow: guardWindow)
+    }
     guard !returnSides.isEmpty || !portalReturns.isEmpty else { return }
     lastReturnPoint = p
     guard !returnRequiresModifier || allowsCrossing(required: crossingModifier, flags: flags) else {
@@ -599,7 +610,12 @@ final class Capture {
         pushPortal: { i, side, onEdge in
           let key = "portal\(i)"
           var st = self.retBy[key] ?? (push: 0.0, at: 0.0, since: 0.0)
-          let off = self.push(&st, p, dx, dy, side, self.returnResistance, nil, edgeOverride: onEdge)
+          // A return portal with its own key chord crosses without resistance lag: the chord itself
+          // (held here or answered by the driver) is what gates it. A plain return keeps resistance.
+          let portal = i >= 0 && i < self.portalReturns.count ? self.portalReturns[i] : nil
+          let keyed = portal.map { !$0.modifiers.isEmpty || $0.key != nil } ?? false
+          let effResistance = (keyed || !self.remoteCrossingFlags.isEmpty) ? 0.0 : self.returnResistance
+          let off = self.push(&st, p, dx, dy, side, effResistance, nil, edgeOverride: onEdge)
           self.retBy[key] = st
           return off
         },
@@ -674,9 +690,15 @@ final class Capture {
 
   /// Return-edge check while driven; called for local moves and for injected relative moves.
   func checkReturn(_ p: CGPoint, dx: Double, dy: Double, flags: CGEventFlags) {
+    if dx != 0 || dy != 0 {
+      arrival = portalAdvanceArrival(arrival, now: now(), dx: dx, dy: dy, guardWindow: guardWindow)
+    }
     guard !returnRequiresModifier || allowsCrossing(required: crossingModifier, flags: flags) else { ret.push = 0; return }
-    let portalEdge: Bool? = portalReturn == nil ? nil : (portalReturnStops.first.map { portalReturnContains(p, stop: $0) } ?? false)
-    guard let side = returnSide, let off = push(&ret, p, dx, dy, side, returnResistance, returnZones, edgeOverride: portalEdge) else { return }
+    let portalEdge: Bool? = portalReturn == nil ? nil : (portalReturnStops(for: flags).first.map { portalReturnContains(p, stop: $0) } ?? false)
+    // Holding the crossing modifier (sent with the handover) crosses without resistance lag. Only a
+    // portal return is softened: an ordinary edge keeps its resistance.
+    let effResistance = (portalReturn != nil && !remoteCrossingFlags.isEmpty) ? 0.0 : returnResistance
+    guard let side = returnSide, let off = push(&ret, p, dx, dy, side, effResistance, returnZones, edgeOverride: portalEdge) else { return }
     returnSide = nil
     lastCross = now()
     Flash.shared.leave(at: p, side: side)
@@ -751,18 +773,10 @@ final class Capture {
     let out = side == "right" ? dx : side == "left" ? -dx : side == "bottom" ? dy : -dy
     let t = now()
     if t - st.at > 0.3 { st.push = 0 }
-    if t - lastCross < cooldown {
+    if portalShouldSuppress(now: t, lastCross: lastCross, cooldown: cooldown,
+                            arrival: arrival, side: side, guardWindow: guardWindow) {
       st.push = 0
       return nil
-    }
-    if var a = arrival, a.side == side {
-      if out < 0 { a.inward -= out }
-      if t - a.at < guardWindow && a.inward < 8 {
-        arrival = a
-        st.push = 0
-        return nil
-      }
-      arrival = nil
     }
     guard out > 0, (edgeOverride ?? Screens.isOuterEdge(p, side: side)),
           zones.map({ z in z.contains { ($0.side == nil || $0.side == side) && $0.range.contains(Screens.offset(p, side: side)) } }) ?? true else {
@@ -824,7 +838,10 @@ final class Capture {
         continue
       }
       var state = portalPush[portal.id] ?? (push: 0.0, at: 0.0, since: 0.0)
-      let hit = push(&state, p, dx, dy, portal.side, resistance, nil)
+      // A portal with its own key chord crosses without resistance lag once that chord is held;
+      // a shortcut-free portal keeps the normal edge resistance.
+      let portalResistance = (portal.flags.rawValue != 0 || portal.key != nil) ? 0.0 : resistance
+      let hit = push(&state, p, dx, dy, portal.side, portalResistance, nil)
       portalPush[portal.id] = state
       if hit != nil { return (portal.id, portal.side, offset, nil, portal.from...portal.to, portal.localTarget) }
     }
@@ -833,7 +850,7 @@ final class Capture {
 
   private func handlePortalHit(_ hit: (id: String, side: String, offset: Double, pin: CGPoint?,
                                        sourceRange: ClosedRange<Double>, localTarget: PortalTarget?),
-                               at location: CGPoint) -> Bool {
+                               at location: CGPoint, flags: CGEventFlags) -> Bool {
     if let target = hit.localTarget {
       guard CGDisplayIsActive(target.display) != 0,
             let to = portalLocalDestination(offset: hit.offset, sourceRange: hit.sourceRange,
@@ -847,9 +864,9 @@ final class Capture {
       Flash.shared.arrive(at: to, side: target.side)
       return true
     }
-    startCapture(mouse: true, keyboard: cfgKeyboard, pin: hit.pin)
+    startCapture(mouse: true, keyboard: cfgKeyboard, pin: hit.pin, side: hit.side)
     Flash.shared.leave(at: hit.pin ?? location, side: hit.side)
-    emit(["event": "portal", "id": hit.id, "offset": hit.offset])
+    emit(["event": "portal", "id": hit.id, "offset": hit.offset, "crossingFlags": crossingBits(flags)])
     return true
   }
 
@@ -1245,7 +1262,7 @@ final class Capture {
       let paths = draggedFiles()
       log("edge: drag through the edge, \(paths.count) file(s) on the drag pasteboard")
       if !paths.isEmpty {
-        startCapture(mouse: true, keyboard: cfgKeyboard)
+        startCapture(mouse: true, keyboard: cfgKeyboard, side: hit.side)
         DragIn.shared.swallowLocalDrag(at: e.location) // Finder's drag ends here, quietly
         Flash.shared.leave(at: e.location, side: hit.side)
         emit(["event": "edge", "side": hit.side, "offset": hit.offset, "drag": ["paths": paths]])
@@ -1258,7 +1275,7 @@ final class Capture {
       let paths = draggedFiles()
       log("edge: drag through the edge, \(paths.count) file(s) on the drag pasteboard")
       if !paths.isEmpty {
-        startCapture(mouse: true, keyboard: cfgKeyboard)
+        startCapture(mouse: true, keyboard: cfgKeyboard, side: side)
         DragIn.shared.swallowLocalDrag(at: e.location) // Finder's drag ends here, quietly
         Flash.shared.leave(at: e.location, side: side)
         emit(["event": "edge", "offset": off, "crossingFlags": crossingBits(e.flags), "drag": ["paths": paths]])
@@ -1274,11 +1291,11 @@ final class Capture {
       lastPortalPoint = (e.location, now())
       if !capturing, edgeEnabled, allowed, !portals.isEmpty, NSEvent.pressedMouseButtons == 0,
          let hit = portalCrossing(e, dx: dx, dy: dy, previous: previous) {
-        return handlePortalHit(hit, at: e.location)
+        return handlePortalHit(hit, at: e.location, flags: e.flags)
       }
       if !capturing, edgeEnabled, allowed, NSEvent.pressedMouseButtons == 0 || grab.grabbing,
          let hit = edgeCrossing(e.location, dx: dx, dy: dy) {
-        startCapture(mouse: true, keyboard: cfgKeyboard) // capture first, so no motion leaks
+        startCapture(mouse: true, keyboard: cfgKeyboard, side: hit.side) // capture first, so no motion leaks
         Flash.shared.leave(at: e.location, side: hit.side)
         var out: [String: Any] = ["event": "edge", "side": hit.side, "offset": hit.offset]
         let moving = grab.take(keepUp: true)
@@ -1291,13 +1308,13 @@ final class Capture {
       lastPortalPoint = (e.location, now())
       if !capturing, edgeEnabled, allowed, !portals.isEmpty, NSEvent.pressedMouseButtons == 0,
          let hit = portalCrossing(e, dx: dx, dy: dy, previous: previous) {
-        return handlePortalHit(hit, at: e.location)
+        return handlePortalHit(hit, at: e.location, flags: e.flags)
       }
       // A portal owns its range: the automatic path must not bypass its shortcut.
       if portalCovers(e.location, side: side) { checkReturn(e.location, dx: dx, dy: dy, flags: e.flags); return false }
       if !capturing, edgeEnabled, allowed, NSEvent.pressedMouseButtons == 0 || grab.grabbing,
          let off = push(&edge, e.location, dx, dy, side, resistance, edgeZones) {
-        startCapture(mouse: true, keyboard: cfgKeyboard) // capture first, so no motion leaks
+        startCapture(mouse: true, keyboard: cfgKeyboard, side: side) // capture first, so no motion leaks
         Flash.shared.leave(at: e.location, side: side)
         var out: [String: Any] = ["event": "edge", "offset": off, "crossingFlags": crossingBits(e.flags)]
         let moving = grab.take(keepUp: true)

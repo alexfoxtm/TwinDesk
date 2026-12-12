@@ -120,6 +120,12 @@ and Shift. These messages are ordered and fenced with pointer movement on tdv2, 
 key events. If the driver does not advertise the capability, the receiver leaves the return edge
 ungated so older peers cannot trap the pointer.
 
+The receiver uses those bits only on the portal it came through: after 8 pt of inward travel the
+same portal is usable again after a 40 ms settle (`min(cooldown, 0.04)`), while another edge or an
+outward flick keeps the full cooldown. A portal with its own key chord crosses without resistance
+lag. Multi-device checks that chord on the Mac's physical keyboard, or asks the driver
+(`kvm.portal.check` / `kvm.portal.chord`), instead of streaming modifier state.
+
 That's simple and reliable, but TCP delivers bytes strictly in order. On Wi-Fi:
 
 - **Head-of-line blocking.** One lost packet holds back every move behind it until it's resent,
