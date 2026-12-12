@@ -3202,6 +3202,20 @@
   "Pause Recent": "Pause Recent",
   "Copies still go across, they aren’t listed meanwhile": "Copies still go across, they aren’t listed meanwhile",
   "Move a copied item to the top": "Move a copied item to the top",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Off: the same copy again stays where it was. Pinned items always stay"
-
+  "Off: the same copy again stays where it was. Pinned items always stay": "Off: the same copy again stays where it was. Pinned items always stay",
+  "Edit portal": "編輯傳送門",
+  "Choose new target": "選擇新目標",
+  "Make room": "騰出空間",
+  "Split edge": "分割邊",
+  "Undo": "復原",
+  "Portal removed.": "已移除傳送門。",
+  "Return path is ambiguous: two portals share this destination edge.": "返回路徑不明確：兩個傳送門共用這條目標邊。",
+  "top half": "上半部",
+  "bottom half": "下半部",
+  "left half": "左半部",
+  "right half": "右半部",
+  "Editing: {portal}": "正在編輯：{portal}",
+  "Keys for this portal": "此傳送門的按鍵",
+  "Changes apply immediately to this portal.": "變更會立即套用到此傳送門。",
+  "Built-in": "內建"
 });
