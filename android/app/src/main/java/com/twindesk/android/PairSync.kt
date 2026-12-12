@@ -91,7 +91,11 @@ class PairSync(core: Core) : Feature(core) {
         }
         val all = m.optJSONObject("all")
         if (all != null) {
-            all.optJSONObject("values")?.let { vals -> for (k in vals.keys()) adoptValue(k, vals.opt(k)) }
+            all.optJSONObject("values")?.let { vals ->
+                val previousPace = value("pace")
+                for (k in vals.keys()) adoptValue(k, vals.opt(k))
+                if (value("pace") != previousPace) core.changed()
+            }
             for (f in keys.keys) all.optJSONObject(f)?.let { v ->
                 apply(f, "out", v.optBoolean("in")) // their in = our out
                 apply(f, "in", v.optBoolean("out"))
