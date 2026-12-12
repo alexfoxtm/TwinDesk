@@ -682,6 +682,14 @@ class Link(
 
     internal fun currentTrustedRoute(): TrustedRoute? = ws?.let(::trustedRoute)
 
+    // The Mac, the route and the saved pairing shown together on one consent control. Read under
+    // the tenure lock so a handoff cannot mix one Mac's name with another's switch state.
+    internal data class ConsentTarget(val host: Host?, val route: TrustedRoute?)
+    internal fun consentTarget(): ConsentTarget = synchronized(roundTripLock) {
+        val h = host
+        ConsentTarget(h, ws?.let(::trustedRoute))
+    }
+
     // The Doctor's Check: one ping with an opaque ts on the exact authenticated socket, timed by
     // its pong. No new message type, no throughput, and the heartbeat's own timing is untouched.
     // On a quiet link the ping is ordinary outgoing traffic, so the documented probe follows it.
@@ -739,6 +747,18 @@ class Link(
     }
 
     fun accepts(route: TrustedRoute?): Boolean = matches(route) != null
+
+    // accepts, plus the socket tenure the route was captured on. A Bluetooth -> Wi-Fi -> Bluetooth
+    // round trip can return to the same socket: the socket, id and fingerprint match, but the
+    // tenure does not, so work captured before it must not be queued or published after it.
+    internal fun holds(route: TrustedRoute?): Boolean = route != null && route.revision != null &&
+        route.revision === widgetRouteRevision && matches(route) != null
+
+    // Validate the displayed route and run one state change under the same lock that publishes a
+    // new socket tenure, so a handoff cannot land between the check and the write.
+    internal fun <T> onHeldRoute(route: TrustedRoute?, block: () -> T): T? = synchronized(roundTripLock) {
+        if (!holds(route)) null else block()
+    }
 
     internal fun acceptsDiagnostic(route: TrustedRoute?): Boolean {
         val w = matches(route) ?: return false

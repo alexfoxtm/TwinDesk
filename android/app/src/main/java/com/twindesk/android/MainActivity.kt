@@ -535,7 +535,8 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     if (Search.open.value) return FoldLayout(content = {
         CoreUpdates(core) { revision ->
             @Suppress("UNUSED_EXPRESSION") revision
-            SearchScreen(Tab.entries.filter { shown(core, it) }.map { it.name to it.title }, core.unlock.settingsAvailable) { name ->
+            SearchScreen(Tab.entries.filter { shown(core, it) }.map { it.name to it.title }, core.unlock.settingsAvailable,
+                profileCatalogAvailable()) { name ->
                 Tab.entries.firstOrNull { it.name == name }?.takeIf { shown(core, it) }?.let { go(it, false) }
             }
         }
@@ -2607,19 +2608,26 @@ private fun GeneralPage(core: Core, v: Int) {
         // Apps from work and clone profiles: off until the person grants it for this Mac.
         if (profileCatalogAvailable()) {
             @Suppress("UNUSED_EXPRESSION") v // the grant and the connection change with Core
-            val host = core.link.host
-            val trusted = core.link.currentTrustedRoute() != null
-            val shared = core.store.profileConsent(host) != null
+            // Name, state and callback are captured together from one displayed connection. The
+            // callback revalidates that exact saved pair and socket tenure before writing.
+            val target = core.link.consentTarget()
+            val host = target.host
+            val route = target.route
+            val shownName = host?.name ?: name
+            val shownRevision = core.store.profileConsent(host)
+            val shared = shownRevision != null
+            val trusted = route != null
             SwitchRow(
                 tr("Apps from work and clone profiles"),
                 when {
-                    shared -> tr("Shared with {name} until you turn this off or forget the computer.", "name" to name)
-                    !trusted -> tr("Connect to {name} to share apps from your work and clone profiles.", "name" to name)
-                    else -> tr("Lets {name} list and open apps from your work and clone profiles. Off unless you turn it on.", "name" to name)
+                    shared -> tr("Shared with {name} until you turn this off or forget the computer.", "name" to shownName)
+                    !trusted -> tr("Connect to {name} to share apps from your work and clone profiles.", "name" to shownName)
+                    else -> tr("Lets {name} list and open apps from your work and clone profiles. Off unless you turn it on.", "name" to shownName)
                 },
                 shared,
                 enabled = trusted || shared,
-            ) { core.apps.setProfileConsent(it) }
+                rowToggle = true,
+            ) { core.apps.setProfileConsent(it, host, route, shownRevision) }
         }
         // Without a computer (Elevate.kt): the same grants through Shizuku, if the person has it.
         val el = remember(v) { Elevate.state(ctx) }

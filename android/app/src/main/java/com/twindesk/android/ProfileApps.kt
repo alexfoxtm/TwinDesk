@@ -12,6 +12,7 @@ internal interface ProfileSource<H> {
     fun info(handle: H): Pair<String?, Long>?
     fun quiet(handle: H): Boolean
     fun unlocked(handle: H): Boolean
+    fun running(handle: H): Boolean
     fun apps(handle: H): List<ProfileAppRow>
 }
 
@@ -25,7 +26,10 @@ internal fun profileKind(type: String?): String? = when (type) {
     else -> null // Private and vendor-specific profile types are outside the supported surface.
 }
 
-internal fun <H> profileEntries(src: ProfileSource<H>, sdk: Int, switchOn: Boolean, ownPackage: String): List<ProfileRow> {
+// allowed is the Mac's separately verified profile filter (serial to kind). It can only remove
+// app details: a visible profile outside it is listed as locked, and its app list is never read.
+internal fun <H> profileEntries(src: ProfileSource<H>, sdk: Int, switchOn: Boolean, ownPackage: String,
+    allowed: Map<String, String> = emptyMap()): List<ProfileRow> {
     if (sdk < 35 || !switchOn) return emptyList()
     val (own, visible) = try {
         src.me() to src.profiles()
@@ -45,9 +49,14 @@ internal fun <H> profileEntries(src: ProfileSource<H>, sdk: Int, switchOn: Boole
             val info = src.info(handle) ?: return@mapNotNull null
             val kind = profileKind(info.first) ?: return@mapNotNull null
             if (info.second != serial) return@mapNotNull null
+            // Storage unlock is not a separate work-challenge unlock, so the Mac's verified
+            // filter and a running user are required as well before app details are read.
+            val verified = allowed[serial.toString()] == kind
             val state = when {
                 src.quiet(handle) -> "paused"
                 !src.unlocked(handle) -> "locked"
+                !src.running(handle) -> "locked"
+                !verified -> "locked"
                 else -> "ready"
             }
             val apps = if (state == "ready") src.apps(handle)

@@ -113,6 +113,7 @@ class PhoneInfo(core: Core) : Feature(core) {
     }
 
     private var lastInfoSocket: Any? = null
+    private var lastInfoTenure: Any? = null
 
     override fun onWelcome(host: Host) {
         lastSent = ""
@@ -183,13 +184,17 @@ class PhoneInfo(core: Core) : Feature(core) {
                     m.put("caps", jsonArray(caps))
                     if (revision != null) m.put("profileRevision", revision)
                     val key = m.toString()
-                    if (!withWallpaper && key == lastSent && route?.marker === lastInfoSocket) return
+                    // The tenure is part of the identity: the same socket after a promotion or
+                    // fallback must announce again.
+                    if (!withWallpaper && key == lastSent && route?.marker === lastInfoSocket &&
+                        route?.revision === lastInfoTenure) return
                     if (image != null && !core.link.ble) m.put("wallpaper", image)
                     // Grants and withdrawals share the exact Apps socket and consent lock.
                     val sent = if (profileRoute) core.link.sendFor(route, m) else core.send(m)
                     if (sent) {
                         lastSent = key
                         lastInfoSocket = route?.marker
+                        lastInfoTenure = route?.revision
                     }
                 }
                 if (profileRoute) core.store.withProfileConsent(core.link.host, ::publish) else publish(null)

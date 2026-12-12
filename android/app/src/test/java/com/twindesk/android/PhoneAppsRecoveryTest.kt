@@ -1,5 +1,7 @@
 package com.twindesk.android
 
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -79,6 +81,46 @@ class PhoneAppsRecoveryTest {
         assertFalse(namesOnly.getJSONArray("apps").getJSONObject(0).has("icon"))
         val empty = phoneAppsResponse("version", null, rows = { emptyList() })
         assertEquals(0, empty.getJSONArray("apps").length())
+    }
+
+    @Test fun profileAccessAcceptsOnlyCanonicalUniqueEntries() {
+        fun entry(key: String, kind: String) = JSONObject().put("key", key).put("kind", kind)
+        fun filter(vararg entries: JSONObject) = profileAccessFilter(JSONArray().apply { entries.forEach(::put) })
+
+        assertEquals(mapOf("12" to "managed", "95" to "clone"), filter(entry("12", "managed"), entry("95", "clone")))
+        assertTrue(profileAccessFilter(null).isEmpty())
+        assertTrue(profileAccessFilter(JSONArray()).isEmpty())
+        assertTrue(filter(entry("012", "managed")).isEmpty())
+        assertTrue(filter(entry("0", "managed")).isEmpty())
+        assertTrue(filter(entry("-1", "managed")).isEmpty())
+        assertTrue(filter(entry("12", "private")).isEmpty())
+        assertTrue("a duplicate authorizes neither kind", filter(entry("12", "managed"), entry("12", "clone")).isEmpty())
+        assertTrue("more than eight entries authorize nothing",
+            filter(*Array(9) { entry("${it + 1}", "managed") }).isEmpty())
+    }
+
+    @Test fun unstableProfileReadsAreRepeatedThenWithheld() {
+        val rows = listOf(ProfileRow("12", "managed", "ready", emptyList()))
+        var generation = 0L
+        var reads = 0
+        assertEquals(rows, stableProfileSample(read = { reads++; rows }, generation = { generation }))
+        assertEquals(1, reads)
+
+        reads = 0
+        assertNull(stableProfileSample(read = { reads++; generation++; rows }, generation = { generation }))
+        assertEquals(3, reads)
+    }
+
+    @Test fun aDirtyCheckGetsATrailingRead() {
+        val rows = listOf(ProfileRow("12", "managed", "ready", emptyList()))
+        var dirty = true
+        var reads = 0
+        assertEquals(rows, stableProfileCheck(read = { reads++; dirty = reads == 1; rows }, dirty = { dirty }))
+        assertEquals(2, reads)
+
+        reads = 0
+        assertNull(stableProfileCheck(read = { reads++; dirty = true; rows }, dirty = { dirty }))
+        assertEquals(3, reads)
     }
 
     @Test fun viewerRetriesAreBoundedAndCannotSurviveRevocationOrReplacement() {

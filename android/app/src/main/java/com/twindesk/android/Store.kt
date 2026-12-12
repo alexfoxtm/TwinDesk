@@ -9,6 +9,7 @@ import com.twindesk.android.embedded.EmbeddedNetwork
 import com.twindesk.android.embedded.stableNode
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 
 // A paired computer this phone connects to (it hosts the session).
 data class Host(
@@ -137,6 +138,7 @@ class Store(private val ctx: Context) {
         private const val PROFILE_APPS_REVISION = "profileApps.revision"
         private const val PROFILE_APPS_HOST = "profileApps.host"
         private const val PROFILE_APPS_FP = "profileApps.fp"
+        private const val PROFILE_APPS_PAIR = "profileApps.pair"
         private val widgetPairLock = Any()
         private val profileAppsLock = Any()
         private fun widgetPairKey(id: String) = "widget.pair.$id"
@@ -148,13 +150,13 @@ class Store(private val ctx: Context) {
     @Synchronized
     fun putHost(h: Host, key: String = "hosts", verifiedNode: String? = null) {
         val old = hosts(key)
-        if (key == "hosts" && old.any { it.id == h.id && !it.sameSavedPair(h) }) {
-            prefs.edit().remove("taskAlerts.${h.id}").apply()
-            clearProfileConsentFor(h.id) // a changed pair needs a fresh grant
-        }
+        val changedPair = key == "hosts" && old.any { it.id == h.id && !it.sameSavedPair(h) }
+        if (changedPair) prefs.edit().remove("taskAlerts.${h.id}").apply()
         val binding = if (key == "hosts" && h.os == "mac") verifiedNode ?:
             old.find { it.id == h.id && it.fp == h.fp && it.os == h.os }?.embeddedNode else null
         saveHosts(listOf(h.copy(embeddedNode = binding)) + old.filter { it.id != h.id }, key)
+        // After the pair is replaced: a grant for the old pairing must not survive into the new one.
+        if (changedPair) clearProfileConsentFor(h.id)
     }
 
     // Keep the latest endpoint and host ordering. A changed binding uses the normal widget revocation rule.
@@ -171,11 +173,11 @@ class Store(private val ctx: Context) {
 
     @Synchronized
     fun forgetHost(id: String, key: String = "hosts") {
-        if (key == "hosts") {
-            prefs.edit().remove("taskAlerts.$id").apply()
-            clearProfileConsentFor(id)
-        }
+        if (key == "hosts") prefs.edit().remove("taskAlerts.$id").apply()
+        // Remove the pair before clearing its grant: a late grant callback then finds no saved
+        // pair to authorize, instead of writing between the clear and the removal.
         saveHosts(hosts(key).filter { it.id != id }, key)
+        if (key == "hosts") clearProfileConsentFor(id)
     }
 
     // Settings: one boolean per switch.
@@ -185,27 +187,52 @@ class Store(private val ctx: Context) {
     fun setFlag(key: String, on: Boolean) = prefs.edit().putBoolean(key, on).apply()
 
     // General › Permissions › Apps from work and clone profiles: one grant for the saved Mac pair
-    // it was given on. A regrant rotates the revision, and a changed pair needs a new grant.
-    internal fun setProfileAppsConsent(on: Boolean, host: Host?): Boolean = synchronized(profileAppsLock) {
+    // it was given on. A regrant keeps the revision, and a changed pair needs a new grant. The
+    // grant records the whole saved-pair identity (not just id and fingerprint), so a re-pair with
+    // the same id and fingerprint but a fresh token cannot inherit it. `shownRevision` binds an
+    // "off" tap to the grant that was actually on screen.
+    internal fun setProfileAppsConsent(on: Boolean, host: Host?, shownRevision: String? = null): Boolean = synchronized(profileAppsLock) {
+        val revision = prefs.getString(PROFILE_APPS_REVISION, null)
         if (!on) {
-            if (prefs.getString(PROFILE_APPS_REVISION, null) == null && prefs.getString(PROFILE_APPS_HOST, null) == null)
-                return@synchronized false
-            prefs.edit().remove(PROFILE_APPS_REVISION).remove(PROFILE_APPS_HOST).remove(PROFILE_APPS_FP).apply()
+            if (shownRevision == null || revision != shownRevision) return@synchronized false
+            if (!storedPairMatchesLocked(host)) return@synchronized false
+            clearProfileConsentLocked()
             return@synchronized true
         }
-        if (host == null || host.id.isEmpty() || host.fp.isEmpty()) return@synchronized false
+        if (host == null || host.id.isEmpty() || host.fp.isEmpty() || host.token.isEmpty()) return@synchronized false
+        if (host.os != "mac") return@synchronized false
+        // Only the exact saved pairing may gain consent: Forget and re-pair leave no match.
+        if (hosts().none { it.sameSavedPair(host) }) return@synchronized false
         if (profileConsentLocked(host) != null) return@synchronized false
         prefs.edit().putString(PROFILE_APPS_REVISION, Proto.randomHex(16))
-            .putString(PROFILE_APPS_HOST, host.id).putString(PROFILE_APPS_FP, host.fp).apply()
+            .putString(PROFILE_APPS_HOST, host.id).putString(PROFILE_APPS_FP, host.fp)
+            .putString(PROFILE_APPS_PAIR, pairKey(host)).apply()
         true
+    }
+
+    // A digest, not the pairing token itself: the grant still names one exact saved pair
+    // (including its token, OS and diagnostic role) without keeping a copy of the token.
+    private fun pairKey(host: Host): String = MessageDigest.getInstance("SHA-256").digest(
+        listOf(host.id, host.fp, host.token, host.os, host.diagnosticOs.orEmpty())
+            .joinToString("\u0000").toByteArray()
+    ).hex()
+
+    private fun storedPairMatchesLocked(host: Host?): Boolean {
+        if (host == null || host.id.isEmpty() || host.fp.isEmpty()) return false
+        return prefs.getString(PROFILE_APPS_HOST, null) == host.id &&
+            prefs.getString(PROFILE_APPS_FP, null) == host.fp &&
+            prefs.getString(PROFILE_APPS_PAIR, null) == pairKey(host)
     }
 
     private fun profileConsentLocked(host: Host?): String? {
         if (host == null || host.id.isEmpty() || host.fp.isEmpty()) return null
         val revision = prefs.getString(PROFILE_APPS_REVISION, null) ?: return null
-        if (prefs.getString(PROFILE_APPS_HOST, null) != host.id) return null
-        if (prefs.getString(PROFILE_APPS_FP, null) != host.fp) return null
-        return revision
+        return revision.takeIf { storedPairMatchesLocked(host) }
+    }
+
+    private fun clearProfileConsentLocked() {
+        prefs.edit().remove(PROFILE_APPS_REVISION).remove(PROFILE_APPS_HOST).remove(PROFILE_APPS_FP)
+            .remove(PROFILE_APPS_PAIR).apply()
     }
 
     internal fun profileConsent(host: Host?): String? = synchronized(profileAppsLock) { profileConsentLocked(host) }
@@ -225,8 +252,7 @@ class Store(private val ctx: Context) {
         synchronized(profileAppsLock) { profileConsentLocked(host) == revision && publish() }
 
     private fun clearProfileConsentFor(id: String) = synchronized(profileAppsLock) {
-        if (prefs.getString(PROFILE_APPS_HOST, null) == id)
-            prefs.edit().remove(PROFILE_APPS_REVISION).remove(PROFILE_APPS_HOST).remove(PROFILE_APPS_FP).apply()
+        if (prefs.getString(PROFILE_APPS_HOST, null) == id) clearProfileConsentLocked()
     }
 
     // General › Charging limit alert: 0 is off, else the battery percentage to alert at.

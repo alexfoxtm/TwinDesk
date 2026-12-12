@@ -15,6 +15,7 @@ import android.service.notification.StatusBarNotification
 import okhttp3.Request
 import okhttp3.WebSocket
 import okio.ByteString
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -50,8 +51,11 @@ class PhoneAppsDispatchTest {
     internal class FixtureProfileEntries {
         companion object {
             @JvmStatic @Implementation fun profileEntries(source: ProfileSource<*>, sdk: Int, switchOn: Boolean,
-                ownPackage: String) = listOf(ProfileRow("12", "managed", "ready",
-                (1..3).map { ProfileAppRow("fixture.app$it", "Fixture", "fixture.app$it/.Main") }))
+                ownPackage: String, allowed: Map<String, String>): List<ProfileRow> {
+                val ready = allowed["12"] == "managed"
+                return listOf(ProfileRow("12", "managed", if (ready) "ready" else "locked",
+                    if (ready) (1..3).map { ProfileAppRow("fixture.app$it", "Fixture", "fixture.app$it/.Main") } else emptyList()))
+            }
         }
     }
 
@@ -81,6 +85,7 @@ class PhoneAppsDispatchTest {
         val otherStore = Store(core.ctx)
         val socket = Socket()
         connect(core.link, socket)
+        store.putHost(host)
         val route = requireNotNull(core.link.currentTrustedRoute())
         fun revision() = store.profileConsent(host)
         assertNull(revision())
@@ -94,7 +99,7 @@ class PhoneAppsDispatchTest {
             core.link.sendFor(route, phoneAppsResponse("version", null, id, rows = { emptyList() },
                 profiles = ProfileAppsInventory(revision, rows)))
         }
-        otherStore.setProfileAppsConsent(false, host)
+        otherStore.setProfileAppsConsent(false, host, revision())
         assertNull(revision())
         assertFalse(publish(original, "retired"))
         otherStore.setProfileAppsConsent(true, host)
@@ -134,9 +139,11 @@ class PhoneAppsDispatchTest {
         val grant = Class.forName(Apps::class.java.name + "\$ProfileGrant").declaredConstructors.single()
             .apply { isAccessible = true }
         fun publishGrant(): String {
+            core.store.putHost(host)
             core.store.setProfileAppsConsent(true, host)
             val revision = requireNotNull(core.store.profileConsent(host))
-            core.apps.write("profileGrant", grant.newInstance(core.link.currentTrustedRoute(), revision))
+            core.apps.write("profileGrant", grant.newInstance(core.link.currentTrustedRoute(), revision,
+                mapOf("12" to "managed")))
             return revision
         }
         fun post(id: Int, onRead: () -> Unit = {}): JSONObject {
@@ -166,7 +173,7 @@ class PhoneAppsDispatchTest {
         assertEquals("12", stable.getString("profile"))
         assertEquals(original, stable.getString("profileRevision"))
         val changed = post(2) {
-            core.store.setProfileAppsConsent(false, host)
+            core.store.setProfileAppsConsent(false, host, original)
             assertNotEquals(original, publishGrant())
         }
         core.apps.write("profileGrant", null)
@@ -328,6 +335,8 @@ class PhoneAppsDispatchTest {
         assertNull(store.profileConsent(host))
         assertFalse(store.setProfileAppsConsent(true, null))
         assertFalse(store.setProfileAppsConsent(true, host.copy(fp = "")))
+        assertFalse("a never-saved Mac grants nothing", store.setProfileAppsConsent(true, host))
+        store.putHost(host)
         assertTrue(store.setProfileAppsConsent(true, host))
         val first = requireNotNull(store.profileConsent(host))
         assertFalse(store.setProfileAppsConsent(true, host))
@@ -338,6 +347,17 @@ class PhoneAppsDispatchTest {
         val fresh = requireNotNull(store.rotateProfileAppsConsent(host))
         assertNotEquals(first, fresh)
         assertEquals(fresh, store.profileConsent(host))
+        // A tap that showed the old grant cannot remove the replacement one.
+        assertFalse(store.setProfileAppsConsent(false, host, first))
+        assertEquals(fresh, store.profileConsent(host))
+        assertTrue(store.setProfileAppsConsent(false, host, fresh))
+        assertNull(store.profileConsent(host))
+        // Re-pairing the same id and fingerprint with a fresh token inherits nothing.
+        assertTrue(store.setProfileAppsConsent(true, host))
+        store.putHost(host.copy(token = "fresh-token"))
+        assertNull(store.profileConsent(host))
+        assertNull(store.profileConsent(host.copy(token = "fresh-token")))
+        store.putHost(host)
         store.forgetHost(host.id)
         assertNull(store.profileConsent(host))
     }
@@ -348,14 +368,14 @@ class PhoneAppsDispatchTest {
         val socket = Socket()
         connect(core.link, socket)
         val route = requireNotNull(core.link.currentTrustedRoute())
+        core.store.putHost(host)
         assertTrue(core.store.setProfileAppsConsent(true, host))
         val revision = requireNotNull(core.store.profileConsent(host))
-        val grant = Class.forName(Apps::class.java.name + "\$ProfileGrant").declaredConstructors.single()
-            .apply { isAccessible = true }
-        core.apps.write("profileGrant", grant.newInstance(route, revision))
-        assertFalse(core.apps.retireProfileCatalog(route, "0".repeat(32), "fixture-stale"))
+        val grant = Apps.ProfileGrant(route, revision, emptyMap())
+        core.apps.write("profileGrant", grant)
+        assertFalse(core.apps.retireProfileCatalog(Apps.ProfileGrant(route, "0".repeat(32), emptyMap()), "fixture-stale"))
         assertEquals(revision, core.store.profileConsent(host))
-        assertTrue(core.apps.retireProfileCatalog(route, revision, "fixture"))
+        assertTrue(core.apps.retireProfileCatalog(grant, "fixture"))
         val fresh = requireNotNull(core.store.profileConsent(host))
         assertNotEquals(revision, fresh)
         assertNull(core.apps.read("profileGrant"))
@@ -372,6 +392,7 @@ class PhoneAppsDispatchTest {
         connect(core.link, socket)
         val route = requireNotNull(core.link.currentTrustedRoute())
         assertFalse(core.store.setProfileAppsConsent(true, null))
+        core.store.putHost(host)
         assertTrue(core.store.setProfileAppsConsent(true, host))
         val revision = requireNotNull(core.store.profileConsent(host))
         fun ask(id: String, edit: JSONObject.() -> Unit = {}) {
@@ -388,9 +409,98 @@ class PhoneAppsDispatchTest {
         ask("cccccccc-cccc-4ccc-8ccc-cccccccccccc") { put("profileRevision", "0".repeat(32)) }
         assertFalse(reply().has("profiles"))
         ask("dddddddd-dddd-4ddd-8ddd-dddddddddddd")
+        val unfiltered = reply()
+        assertEquals("locked", unfiltered.getJSONArray("profiles").getJSONObject(0).getString("state"))
+        assertFalse(unfiltered.getJSONArray("profiles").getJSONObject(0).has("apps"))
+        ask("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee") {
+            put("profileAccess", JSONArray().put(JSONObject().put("key", "12").put("kind", "managed")))
+        }
         val accepted = reply()
         assertEquals(revision, accepted.getString("profileRevision"))
-        assertTrue(accepted.has("profiles"))
+        assertEquals("ready", accepted.getJSONArray("profiles").getJSONObject(0).getString("state"))
+        assertEquals(3, accepted.getJSONArray("profiles").getJSONObject(0).getJSONArray("apps").length())
+    }
+
+    @Test
+    fun aDisplayedSwitchCannotGrantAfterTheConnectionChanges() = withCore { core ->
+        val link = core.link
+        val store = core.store
+        val socket = Socket()
+        connect(link, socket)
+        store.putHost(host)
+        val shownHost = requireNotNull(link.host)
+        val shownRoute = requireNotNull(link.currentTrustedRoute())
+        assertNull(store.profileConsent(shownHost))
+
+        // Mac B takes over while the switch drawn for A is still on screen.
+        setLinkField(link, "host", host.copy(id = "mac-b", fp = "fp-b", token = "token-b"))
+        setSocket(link, Socket())
+        core.apps.setProfileConsent(true, shownHost, shownRoute, null)
+
+        assertNull(store.profileConsent(shownHost))
+        assertNull(store.profileConsent(host.copy(id = "mac-b", fp = "fp-b", token = "token-b")))
+    }
+
+    @Test
+    fun aToBToAReturnsOnTheSameSocketWithANewTenure() = withCore { core ->
+        val link = core.link
+        val store = core.store
+        val socket = Socket()
+        connect(link, socket)
+        store.putHost(host)
+        val shownHost = requireNotNull(link.host)
+        val shownRoute = requireNotNull(link.currentTrustedRoute())
+        // A -> B -> A ends on the same socket and pair, but its tenure changed each time.
+        setLinkField(link, "host", host.copy(id = "mac-b", fp = "fp-b", token = "token-b"))
+        setSocket(link, Socket())
+        setLinkField(link, "host", shownHost)
+        setSocket(link, socket)
+        assertEquals(shownRoute.marker, link.currentTrustedRoute()?.marker)
+        assertNotSame(shownRoute.revision, link.currentTrustedRoute()?.revision)
+        core.apps.setProfileConsent(true, shownHost, shownRoute, null)
+        assertNull(store.profileConsent(shownHost))
+        // The current tenure still grants.
+        core.apps.setProfileConsent(true, shownHost, link.currentTrustedRoute(), null)
+        assertNotNull(store.profileConsent(shownHost))
+    }
+
+    @Test
+    fun aStaleOffKeepsAReplacementGrantAndOffWorksDisconnected() = withCore { core ->
+        val link = core.link
+        val store = core.store
+        connect(link, Socket())
+        store.putHost(host)
+        val shownHost = requireNotNull(link.host)
+        val shownRoute = requireNotNull(link.currentTrustedRoute())
+        core.apps.setProfileConsent(true, shownHost, shownRoute, null)
+        val first = requireNotNull(store.profileConsent(shownHost))
+        val replacement = requireNotNull(store.rotateProfileAppsConsent(shownHost))
+
+        core.apps.setProfileConsent(false, shownHost, shownRoute, first)
+        assertEquals(replacement, store.profileConsent(shownHost))
+
+        setLinkField(link, "state", "idle")
+        core.apps.setProfileConsent(false, shownHost, shownRoute, replacement)
+        assertNull(store.profileConsent(shownHost))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun aLateGrantAfterForgetAndRepairDoesNotInherit() = withCore { core ->
+        val link = core.link
+        val store = core.store
+        connect(link, Socket())
+        store.putHost(host)
+        val shownHost = requireNotNull(link.host)
+        val shownRoute = requireNotNull(link.currentTrustedRoute())
+        store.forgetHost(shownHost.id)
+        val repaired = shownHost.copy(token = "fresh-token")
+        store.putHost(repaired)
+
+        core.apps.setProfileConsent(true, shownHost, shownRoute, null)
+        assertNull(store.profileConsent(shownHost))
+        assertNull(store.profileConsent(repaired))
+        assertFalse("the store refuses a late write for a forgotten pair", store.setProfileAppsConsent(true, shownHost))
     }
 
     private val host = Host("mac", "Mac", "mac", "192.0.2.1", 4321, "fp", "token", 0)

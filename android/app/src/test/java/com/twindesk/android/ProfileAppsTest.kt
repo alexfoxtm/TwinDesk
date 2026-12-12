@@ -15,6 +15,7 @@ class ProfileAppsTest {
         val infoSerial: Long = serial,
         val quiet: Boolean = false,
         val unlocked: Boolean = true,
+        val running: Boolean = true,
         val hasInfo: Boolean = true,
     )
 
@@ -29,6 +30,7 @@ class ProfileAppsTest {
         }
         override fun quiet(handle: String) = entries.getValue(handle).quiet
         override fun unlocked(handle: String) = entries.getValue(handle).unlocked
+        override fun running(handle: String) = entries.getValue(handle).running
         override fun apps(handle: String): List<ProfileAppRow> {
             readApps.add(handle)
             val secondLauncher = ProfileAppRow("com.app1", "Second launcher", "com.app1/.Other")
@@ -50,7 +52,8 @@ class ProfileAppsTest {
             "quiet" to Entry(22, quiet = true, unlocked = false),
             "locked" to Entry(23, unlocked = false),
         ) + (100L..109L).associate { "work$it" to Entry(it, quiet = true) })
-        val rows = profileEntries(source, 35, true, "com.twindesk.android")
+        val rows = profileEntries(source, 35, true, "com.twindesk.android",
+            mapOf("12" to "managed", "95" to "clone"))
         assertEquals(listOf("12", "95", "22", "23", "100", "101", "102", "103"), rows.map { it.key })
         assertEquals(listOf("managed", "clone"), rows.take(2).map { it.kind })
         assertEquals(listOf("ready", "ready", "paused", "locked"), rows.take(4).map { it.state })
@@ -76,6 +79,27 @@ class ProfileAppsTest {
         assertTrue(profileCatalogChanged(base, emptyList()))
     }
 
+    @Test fun appDetailsRequireTheMacVerifiedFilterAndARunningUser() {
+        val source = Source(linkedMapOf(
+            "work" to Entry(12),
+            "unverified" to Entry(22),
+            "notRunning" to Entry(23, running = false),
+            "clone" to Entry(95, "android.os.usertype.profile.CLONE"),
+        ))
+        // A missing or empty filter never grants app metadata, even when storage is unlocked.
+        val empty = profileEntries(source, 35, true, "com.twindesk.android")
+        assertEquals(listOf("locked", "locked", "locked", "locked"), empty.map { it.state })
+        assertTrue(empty.all { it.apps.isEmpty() })
+        assertTrue(source.readApps.isEmpty())
+
+        val rows = profileEntries(source, 35, true, "com.twindesk.android",
+            mapOf("12" to "managed", "95" to "clone", "22" to "clone"))
+        assertEquals(listOf("12", "22", "23", "95"), rows.map { it.key })
+        // 22 is visible and unlocked but its kind does not match the verified entry; 23 is not listed.
+        assertEquals(listOf("ready", "locked", "locked", "ready"), rows.map { it.state })
+        assertEquals(listOf("work", "clone"), source.readApps)
+    }
+
     @Test fun refusesUnavailableAmbiguousAndExcludedProfiles() {
         val source = Source(linkedMapOf(
             "private" to Entry(13, "android.os.usertype.profile.PRIVATE"),
@@ -91,7 +115,7 @@ class ProfileAppsTest {
         assertTrue(profileEntries(source, 35, false, "com.twindesk.android").isEmpty())
         assertTrue(profileEntries(source, 34, true, "com.twindesk.android").isEmpty())
         assertTrue(source.readApps.isEmpty())
-        val rows = profileEntries(source, 35, true, "com.twindesk.android")
+        val rows = profileEntries(source, 35, true, "com.twindesk.android", mapOf("12" to "managed"))
         assertEquals(listOf("12"), rows.map { it.key })
         assertEquals(listOf("work"), source.readApps)
         assertNull(notifProfile(rows, 13))

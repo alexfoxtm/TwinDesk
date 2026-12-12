@@ -975,6 +975,10 @@ class Core private constructor(val ctx: Context) : Link.Events {
 
     override fun onRouteResumed() {
         dev.bindRoute(resumed = true)
+        // A promotion or fallback is a new socket tenure: retire catalog work captured on the
+        // old one, and let phone.info go out again on the new tenure.
+        apps.onRouteResumed()
+        info.sendInfo(false)
         onChange()
     }
 
