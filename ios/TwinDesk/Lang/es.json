@@ -1157,8 +1157,6 @@
   "No computer selected": "Ningún equipo seleccionado",
   "Connection failed": "Error de conexión",
   "Transport": "Transporte",
-  "USB": "USB",
-  "Wi-Fi": "Wi-Fi",
   "Round-trip time": "Tiempo de ida y vuelta",
   "No reply measured yet": "Aún no se midió ninguna respuesta",
   "No reply within {seconds} seconds": "Sin respuesta en {seconds} segundos",
@@ -1179,5 +1177,7 @@
   "Input": "Entrada",
   "Sending files": "Enviando archivos",
   "Receiving": "Recibiendo",
-  "Sending": "Enviando"
+  "Sending": "Enviando",
+  "Receiving files": "Recibiendo archivos",
+  "Transferring files": "Transfiriendo archivos"
 }

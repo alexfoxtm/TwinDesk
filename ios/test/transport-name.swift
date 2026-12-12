@@ -47,12 +47,16 @@ struct TransportNameTest {
         let sidebar = source(root, "ios/TwinDesk/UI/RootView.swift")
         let hero = source(root, "ios/TwinDesk/UI/HomeView.swift")
         let viewer = source(root, "ios/TwinDesk/UI/Pages.swift")
-        for (name, text) in [("RootView", sidebar), ("HomeView", hero), ("Pages", viewer)] {
+        let doctor = source(root, "ios/TwinDesk/UI/DoctorView.swift")
+        for (name, text) in [("RootView", sidebar), ("HomeView", hero), ("Pages", viewer), ("DoctorView", doctor)] {
             check(text.contains("Transport.of("), "\(name) uses the shared rule")
         }
         check(!sidebar.contains("core.link.viaTailnet ? \"Tailscale\""), "RootView has no copy of the rule")
         check(!hero.contains("core.link.viaTailnet ? \"Tailscale\""), "HomeView has no copy of the rule")
         check(!viewer.contains("core.link.viaTailnet ? \"Tailscale\""), "Pages has no copy of the rule")
+        check(!doctor.contains("doctorTransport("), "DoctorView has no copy of the rule")
+        check(!source(root, "ios/TwinDesk/Core/Doctor.swift").contains("enum DoctorTransport"),
+              "Doctor.swift keeps no second transport enum")
         // The sidebar puts the transport before the round trip, the Hero after it.
         check(sidebar.contains("[via, core.rttMs.map"), "sidebar keeps transport then RTT")
         check(hero.contains("[core.rttMs.map { \"\\($0) ms\" }, via]"), "Hero keeps RTT then transport")

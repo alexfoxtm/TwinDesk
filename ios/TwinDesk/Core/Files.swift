@@ -150,6 +150,9 @@ final class Files: Feature {
     // out) and its file.chunk stopped when the session dropped.
     private var task: UIBackgroundTaskIdentifier = .invalid
     var busy: Bool { !incoming.isEmpty || !outgoing.isEmpty }
+    // What the Doctor's Files row can truthfully name, by direction.
+    var receiving: Bool { !incoming.isEmpty }
+    var sending: Bool { !outgoing.isEmpty }
     private func keepRunning() {
         let busy = self.busy
         if busy, task == .invalid {

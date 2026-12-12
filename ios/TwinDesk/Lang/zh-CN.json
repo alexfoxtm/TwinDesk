@@ -1157,8 +1157,6 @@
   "No computer selected": "未选择电脑",
   "Connection failed": "连接失败",
   "Transport": "连接方式",
-  "USB": "USB",
-  "Wi-Fi": "Wi-Fi",
   "Round-trip time": "往返延迟",
   "No reply measured yet": "尚未测得响应时间",
   "No reply within {seconds} seconds": "{seconds} 秒内无响应",
@@ -1179,5 +1177,7 @@
   "Input": "输入",
   "Sending files": "正在发送文件",
   "Receiving": "接收中",
-  "Sending": "发送中"
+  "Sending": "发送中",
+  "Receiving files": "正在接收文件",
+  "Transferring files": "正在传输文件"
 }

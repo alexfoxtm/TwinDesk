@@ -174,18 +174,6 @@ final class RoundTripCheck: ObservableObject {
     }
 }
 
-// The route in use as one label, with the computers' precedence: Tailscale, then USB, Bluetooth,
-// Ethernet, Wi-Fi.
-enum DoctorTransport: Equatable { case tailscale, usb, bluetooth, ethernet, wifi }
-
-func doctorTransport(viaTailnet: Bool, wired: Bool, viaBle: Bool, ethernet: Bool) -> DoctorTransport {
-    if viaTailnet { return .tailscale }
-    if wired { return .usb }
-    if viaBle { return .bluetooth }
-    if ethernet { return .ethernet }
-    return .wifi
-}
-
 // Why the last session ended, from the close code (Link.lastCode), as Android's
 // ConnectionCloseReason reads it.
 enum DoctorCloseReason: Equatable {

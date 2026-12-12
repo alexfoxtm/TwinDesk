@@ -1157,8 +1157,6 @@
   "No computer selected": "לא נבחר מחשב",
   "Connection failed": "החיבור נכשל",
   "Transport": "תעבורה",
-  "USB": "USB",
-  "Wi-Fi": "Wi-Fi",
   "Round-trip time": "זמן הלוך-חזור",
   "No reply measured yet": "טרם נמדדה תגובה",
   "No reply within {seconds} seconds": "אין תגובה תוך {seconds} שניות",
@@ -1179,5 +1177,7 @@
   "Input": "קלט",
   "Sending files": "שולח קבצים",
   "Receiving": "מתקבל",
-  "Sending": "שולח"
+  "Sending": "שולח",
+  "Receiving files": "מקבל קבצים",
+  "Transferring files": "מעביר קבצים"
 }

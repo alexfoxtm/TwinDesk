@@ -116,6 +116,18 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     // The socket tenure a Doctor Check is admitted for: every open, handoff, close or replacement
     // is a new one, so a tap from before starts nothing.
     private var routeTenure: UInt64 = 0
+    // A socket whose receive failed is terminal for the Doctor at once, before its close is
+    // queued. Keyed by identity: an old socket's late failure never blocks its replacement.
+    private let terminalLock = NSLock()
+    private var terminalSocket: ObjectIdentifier?
+    private func markTerminal(_ t: URLSessionWebSocketTask) {
+        terminalLock.lock(); terminalSocket = ObjectIdentifier(t); terminalLock.unlock()
+    }
+    private func socketTerminated() -> Bool {
+        terminalLock.lock(); defer { terminalLock.unlock() }
+        guard let id = terminalSocket, let ws else { return false }
+        return id == ObjectIdentifier(ws)
+    }
     struct FileRoute: Equatable {
         let session: UUID
         let transport: UUID
@@ -309,6 +321,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
 
     func forget(_ id: String) {
         q.async {
+            // A forgotten pair cannot keep showing its old close, nor hand it to a new pairing.
+            if self.lastDoctorEvent?.hostId == id { self.lastDoctorEvent = nil }
             if self.host?.id == id || self.embeddedTarget?.appID == id {
                 if self.connected { self.raw(msg(Proto.T.bye)) }
                 self.pair = nil
@@ -405,6 +419,12 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     func disconnect(clearSelection: Bool = false) {
         q.async {
             if clearSelection { self.store.lastHostId = nil }
+            // The deliberate close is recorded here, at its origin; the cancelled socket's later
+            // callback owns nothing.
+            if self.state == "connected", let h = self.host {
+                self.lastDoctorEvent = DoctorCloseEvent(hostId: h.id, fingerprint: h.fp,
+                                                        reason: .local, at: Date())
+            }
             if self.state == "connected" { self.raw(msg(Proto.T.bye)) }
             self.pair = nil
             self.closeSocket()
@@ -509,7 +529,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
                 self.opened()
             }, text: { [weak self, weak socket] text in
                 guard let self, let socket, self.embeddedSocket === socket else { return }
-                self.onText(text)
+                // Already on Link's queue: the arrival is now, before any further link work.
+                self.onText(text, arrivedAt: DispatchTime.now().uptimeNanoseconds)
             }, failed: { [weak self, weak socket] failure in
                 guard let self, let socket, self.embeddedSocket === socket else { return }
                 self.onClose(failure)
@@ -534,13 +555,19 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
 
     private func receive(_ t: URLSessionWebSocketTask) {
         t.receive { [weak self] r in
+            // Monotonic arrival at the callback, before Link's queue: queue work between receipt and
+            // decoding must not count toward the Doctor's round trip (docs/protocol.md).
+            let arrivedAt = DispatchTime.now().uptimeNanoseconds
             guard let self = self else { return }
+            // The failure is terminal at receipt: a tap already waiting behind this callback is
+            // refused even before the close reaches the queue.
+            if case .failure = r { self.markTerminal(t) }
             self.q.async {
                 guard t === self.ws else { return }
                 switch r {
                 case .success(let m):
-                    if case .string(let s) = m { self.onText(s) }
-                    else if case .data(let d) = m, let s = String(data: d, encoding: .utf8) { self.onText(s) }
+                    if case .string(let s) = m { self.onText(s, arrivedAt: arrivedAt) }
+                    else if case .data(let d) = m, let s = String(data: d, encoding: .utf8) { self.onText(s, arrivedAt: arrivedAt) }
                     self.receive(t)
                 case .failure(let e):
                     self.onClose((e as NSError).domain == NSURLErrorDomain && (e as NSError).code == NSURLErrorServerCertificateUntrusted ? "identity" : e.localizedDescription)
@@ -549,16 +576,20 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
-    private func write(_ text: String) {
+    // `check`: the Doctor Check this write carries, so a refused write fails that Check only. A
+    // completion after the Check's route or token changed matches nothing (RoundTripCheck).
+    private func write(_ text: String, check: (route: DoctorRoute, token: String)? = nil) {
         guard ws != nil || embeddedSocket != nil else { return }
         let n = text.utf8.count
         qLock.lock(); queuedBytes += n; qLock.unlock()
-        let complete = { [weak self] in
+        let complete = { [weak self] (sent: Bool) in
             guard let self else { return }
+            // Byte accounting holds for every completion, sent or refused.
             self.qLock.lock(); self.queuedBytes -= n; self.qLock.unlock()
+            if !sent, let check { self.roundTripCheck.sendFailed(route: check.route, token: check.token) }
         }
-        if let socket = embeddedSocket { socket.send(text, complete: complete) }
-        else { ws?.send(.string(text)) { _ in complete() } }
+        if let socket = embeddedSocket { socket.send(text) { error in complete(error == nil) } }
+        else { ws?.send(.string(text)) { error in complete(error == nil) } }
     }
 
     private func raw(_ m: JSON) { if let s = encodeJSON(m) { write(s) } }
@@ -656,9 +687,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         q.asyncAfter(deadline: .now() + self.timeout, execute: w)
     }
 
-    private func onText(_ text: String) {
-        // The Doctor's Check is timed where its echo arrives, before the rest of the link's work.
-        let arrivedAt = DispatchTime.now().uptimeNanoseconds
+    // arrivedAt: the monotonic instant the socket handed this message over, captured in the receive
+    // callback (or the embedded text callback) before any hop onto Link's queue.
+    private func onText(_ text: String, arrivedAt: UInt64) {
         guard let m = decodeJSON(text) else { return }
         let t = m.str("t")
         lastRx = Date()
@@ -825,6 +856,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
 
     private func onPairOk(_ m: JSON) {
         guard let p = pair, mode == "pair", p.phase == "waiting" else { return }
+        // A new pairing is a new trust relationship: no earlier close is shown for it.
+        lastDoctorEvent = nil
         let token = m.str("token")
         let id = m.str("macId", max: 128)
         guard !token.isEmpty, !id.isEmpty else { return pairFailed(tr("The computer sent a bad pairing message.")) }
@@ -1017,6 +1050,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     private func onError(_ m: JSON) {
         let code = m.str("code")
         lastCode = code
+        // A terminal indication on the current socket: a tap already shown for it starts nothing,
+        // even before the close arrives. A replacement socket has its own tenure and Check.
+        if mode == "session" { retireRoundTripCheck() }
         if mode == "pair" {
             let known = [Proto.E.pairRefused: tr("Pairing was refused."), Proto.E.pairTimeout: tr("Pairing timed out."),
                          Proto.E.busy: tr("That computer is busy pairing with another device."),
@@ -1140,7 +1176,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
 
     // The authenticated socket a tap is for, or nil. Read on Link's queue.
     private func doctorRouteOnQueue() -> DoctorRoute? {
-        guard connected, let sessionID, ws != nil || embeddedSocket != nil else { return nil }
+        // A terminal error on this socket retires its Check at receipt; no new one is admitted on it.
+        guard connected, lastCode == nil, !socketTerminated(), let sessionID,
+              ws != nil || embeddedSocket != nil else { return nil }
         return DoctorRoute(session: sessionID, tenure: routeTenure)
     }
 
@@ -1159,18 +1197,20 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             guard roundTripCheck.start(route: route, token: token, now: now) else { return false }
             // Something is going out on a quiet link: it is the documented probe.
             if quietSince != nil && probeAt == nil { probeAt = Date() }
-            guard ws != nil || embeddedSocket != nil else {
+            guard ws != nil || embeddedSocket != nil, let text = encodeJSON(msg(Proto.T.ping, ["ts": token])) else {
                 roundTripCheck.sendFailed(route: route, token: token)
                 return false
             }
-            raw(msg(Proto.T.ping, ["ts": token]))
+            // The write's own completion reports a refusal for this route and token only.
+            write(text, check: (route: route, token: token))
             scheduleRoundTripDeadline(route: route, token: token, startedAt: now)
             return true
         }
     }
 
     // The bounded wait runs on the main queue, not Link's serial queue: a busy Link must not
-    // extend it. A stale deadline is a no-op (the Check's route and token no longer match).
+    // extend it, and "Checking…" must end at the deadline even when Link is held. RoundTripCheck
+    // locks its own state, and expire owns the Check only on the same route and token.
     private func scheduleRoundTripDeadline(route: DoctorRoute, token: String, startedAt: UInt64) {
         let limit = Double(roundTripCheckLimitMs) / 1000
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000_000
@@ -1179,7 +1219,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             // The deadline carries its own instant: an echo that arrived before it but is
             // correlated after it is still the measurement (RoundTripCheck.pong).
             let firedAt = DispatchTime.now().uptimeNanoseconds
-            self.q.async { self.roundTripCheck.expire(route: route, token: token, now: firedAt) }
+            self.roundTripCheck.expire(route: route, token: token, now: firedAt)
         }
     }
 
