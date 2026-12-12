@@ -193,6 +193,7 @@ class MainActivity : ComponentActivity() {
         core.photos.permsChanged() // photo backup stops if photo or location access changed in Settings
         Core.get(this).hub.let { if (it.callsOn || it.messagesOn || it.mediaOn || it.filesOn) it.permsChanged() }
         Core.get(this).taskAlerts.linkChanged()
+        Core.get(this).laptopPower.linkChanged()
         Core.get(this).share.let { if (it.on && it.serving != it.allowed) it.core.bg.execute { it.sync() } } // All files access just allowed (or taken away)
         Core.get(this).folderSync.foreground() // a folder pass runs only while the window is shown
         Core.get(this).unlock.opened() // opened from "is locked": the Unlock asks at once
@@ -2178,6 +2179,36 @@ private fun NotificationsPage(core: Core, v: Int) {
                     }
                 }
             }
+            if (core.host?.os == "mac") {
+                val laptopOn = core.laptopPower.enabled
+                val laptopCanNotify = core.laptopPower.canNotify
+                val laptopSupported = core.laptopPower.supported
+                val laptopHint = when {
+                    !laptopCanNotify -> tr("Allow notifications in Android settings to receive battery alerts.")
+                    !laptopSupported && !laptopOn -> tr("Shows once {name} reports a laptop battery on this connection.", "name" to name)
+                    else -> tr("Tells you once when {name}’s battery drops to 20% while it runs on it, and again only after it charges to 25%. Works while connected; when the link is idle it can take a few minutes.", "name" to name)
+                }
+                SwitchRow(tr("Low laptop battery"), laptopHint, laptopOn) { on ->
+                    core.laptopPower.setEnabled(core.link.currentTrustedRoute(), on)
+                    if (on && !core.laptopPower.canNotify) {
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                        ) {
+                            askTaskNotify()
+                        } else {
+                            val intent = if (Notify.nm(ctx).areNotificationsEnabled()) {
+                                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                                    .putExtra(Settings.EXTRA_CHANNEL_ID, Notify.CH_LAPTOP_POWER)
+                            } else {
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                            }
+                            runCatching { ctx.startActivity(intent) }
+                        }
+                    }
+                }
+            }
         }
     }
     // Each app on its own (#102): every app on the phone, as a block list or an allow list (AppCards.kt).
@@ -2425,6 +2456,7 @@ private fun ModulesCard(core: Core) {
             SwitchRow(tr(t.title), "", id !in off) {
                 Modules.set(core.store, id, it)
                 if (id == "notifications") core.taskAlerts.modulesChanged()
+                if (id == "notifications") core.laptopPower.modulesChanged()
                 off = Modules.off(core.store)
             }
         }

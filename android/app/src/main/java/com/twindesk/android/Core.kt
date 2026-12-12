@@ -181,6 +181,8 @@ class Core private constructor(val ctx: Context) : Link.Events {
     val silence = Silence(this) // Notifications › Silence together: Do not disturb here and the Mac's Focus, each way when switched on
     val pcMedia = PcMedia(this) // what plays on the computer: the Media page and a media notification here
     val taskAlerts = TaskAlerts(this) // terminal task alerts from the computer (TaskAlerts.kt, docs/local-api.md)
+    val laptopPower = LaptopPower(this) // opt-in low laptop battery from the paired Mac (LaptopPower.kt)
+    init { link.laptopPower = laptopPower }
     // Connect with Android: another phone, on a session of its own beside the computer's (Peer.kt).
     // Not a Feature: the computer's messages never reach it, nor its the computer.
     val peer = Peer(this)
@@ -921,6 +923,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
         silence.forget(id)
         companion.forget(id)
         taskAlerts.forget(id)
+        laptopPower.forget(id)
         synchronized(store) {
             if (returnHost()?.id == id || embeddedTargetId == id) stopReturn()
             link.disconnectEmbedded(id)
@@ -970,6 +973,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
         runCatching { photos.linkChanged() } // … and a camera-photo backup bound to the previous socket
         runCatching { remote.linkChanged() } // … and the Remote page's pace
         runCatching { taskAlerts.linkChanged() }
+        runCatching { laptopPower.linkChanged() }
         changed()
     }
 

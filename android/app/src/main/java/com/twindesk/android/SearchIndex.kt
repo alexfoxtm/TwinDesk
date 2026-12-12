@@ -178,6 +178,7 @@ object SearchIndex {
         Entry("Sensitive notifications", { tr("Sensitive notifications") }, "", "Notifications", ""),
         Entry("Companion approval", { tr("Companion approval") }, "", "Notifications", ""),
         Entry("Task alerts", { tr("Task alerts") }, "", "Notifications", ""),
+        Entry("Low laptop battery", { tr("Low laptop battery") }, "", "Notifications", ""),
         Entry("Apps", { tr("Apps") }, "", "Notifications", ""),
         Entry("Loading apps…", { tr("Loading apps…") }, "Apps", "Notifications", ""),
         Entry("Silence together", { tr("Silence together") }, "", "Notifications", ""),

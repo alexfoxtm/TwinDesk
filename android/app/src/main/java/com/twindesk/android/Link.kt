@@ -892,6 +892,9 @@ class Link(
     // The computer link drops backup frames that did not arrive on the primary IP socket.
     @Volatile var backupIngress: ((WebSocket, JSONObject) -> Unit)? = null
     var offerPhotoBackup: () -> Boolean = { false }
+    // Opt-in low laptop battery from the paired Mac (LaptopPower.kt): the watch rides the pong and
+    // the sample rides the ping. Null on the phone-to-phone link.
+    @Volatile internal var laptopPower: LaptopPowerHook? = null
 
     // ---- socket ----
 
@@ -1646,9 +1649,16 @@ class Link(
             Proto.T.PING -> {
                 if (state == "connected") {
                     // This ping already proved the socket. beat() holds our own until the interval
-                    // runs out, so a live computer is the only side that pings. The pong is unchanged.
+                    // runs out, so a live computer is the only side that pings.
                     lastPeerPingOf[ingress] = lastRx
-                    raw(msg(Proto.T.PONG, "ts" to m.opt("ts")))
+                    val pong = msg(Proto.T.PONG, "ts" to m.opt("ts"))
+                    // Extra fields only on the primary trusted route, and never in the way of the echo.
+                    val route = trustedRoute(ingress)
+                    if (route != null) laptopPower?.let { hook ->
+                        hook.watch(route, m)?.let { pong.put("laptopWatch", it) }
+                        runCatching { hook.observe(route, m) }
+                    }
+                    raw(pong)
                     beat()
                 }
                 return
