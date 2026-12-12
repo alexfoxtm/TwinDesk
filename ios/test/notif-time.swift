@@ -18,6 +18,16 @@ struct NotifTimeTest {
             FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
         }
 
+        // Identical previews, but only the first copy is complete.
+        let exact = String(repeating: "a", count: 20_000)
+        core.history.addClip("in", exact)
+        check(core.history.clip().first?.clipCopyable == true, "complete clip at the limit")
+        core.history.addClip("in", exact + "Z")
+        let prefix = core.history.clip().first
+        check(prefix?.text == exact && prefix?.clipCopyable == false, "prefix is preview only")
+        check(!History.Entry(at: 0, text: exact).clipCopyable, "legacy clip at the limit")
+        check(History.Entry(at: 0, text: "short").clipCopyable, "short legacy clip")
+
         func receive(_ id: String, at: Any?, title: String = "") -> Double? {
             var message: JSON = ["id": id, "title": title]
             message["at"] = at

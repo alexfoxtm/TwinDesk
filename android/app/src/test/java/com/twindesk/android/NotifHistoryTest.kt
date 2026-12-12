@@ -4,11 +4,23 @@ package com.twindesk.android
 import com.twindesk.android.History.Entry
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NotifHistoryTest {
     private val now = 1_800_000_000_000L
     private val day = 86_400_000L
+
+    @Test
+    fun onlyCompleteClipboardEntriesCanBeCopied() {
+        val exact = "a".repeat(20_000)
+        val legacy = Entry(now, exact)
+        assertTrue(legacy.copy(truncated = false).clipCopyable)
+        assertFalse(legacy.copy(truncated = true).clipCopyable)
+        assertFalse(legacy.clipCopyable)
+        assertTrue(legacy.copy(text = "short").clipCopyable)
+    }
 
     @Test
     fun incomingTimeKeepsValidMillisAndFallsBackToReceipt() {

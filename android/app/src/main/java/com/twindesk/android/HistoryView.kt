@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // History's own view (History.kt): the clipboard's or the notifications', newest first, with a
-// filter; a copied item is copied again with a tap. And the History card on the Clipboard and
+// filter; tap a complete clipboard entry to copy it. And the History card on the Clipboard and
 // Notifications pages: Keep history, for how long, Open, and a shortcut on the Overview.
 package com.twindesk.android
 
@@ -88,17 +88,18 @@ fun HistoryScreen(core: Core, v: Int, what: String) {
         if (list.isEmpty()) Text(if (all.isEmpty()) tr("Nothing yet") else tr("Nothing found"), color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(24.dp))
         LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp, vertical = 8.dp)) {
             itemsIndexed(list, key = { i, e -> "$i:${e.at}" }) { i, e ->
+                val copyable = clip && e.clipCopyable
                 Column {
                     if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .then(if (clip) Modifier.clickable { core.clip.copyAgain(Clip.Item(e.dir, e.text)) } else Modifier)
+                            .then(if (copyable) Modifier.clickable { core.clip.copyAgain(Clip.Item(e.dir, e.text)) } else Modifier)
                             .padding(horizontal = 6.dp, vertical = 11.dp),
                     ) {
                         if (!clip) Text(listOf(e.app, e.title).filter { it.isNotEmpty() }.joinToString(" · "), color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (e.text.isNotEmpty()) Text(e.text.replace('\n', ' '), color = if (clip) pal.text else pal.muted, fontSize = if (clip) 15.sp else 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         Text(
-                            (if (clip) (if (e.dir == "in") tr("From {name}", "name" to name) else tr("To {name}", "name" to name)) + " · " else "") + ago(e.at) + (if (clip) tr(" · tap to copy") else ""),
+                            (if (clip) (if (e.dir == "in") tr("From {name}", "name" to name) else tr("To {name}", "name" to name)) + " · " else "") + ago(e.at) + (if (copyable) tr(" · tap to copy") else ""),
                             color = pal.faint, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp),
                         )
                     }

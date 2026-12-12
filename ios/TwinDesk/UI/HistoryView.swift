@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // History's own view (History.swift): the clipboard's or the notifications', newest first, with a
-// filter; a copied item is copied again with a tap. And the History card on the Clipboard and
+// filter; tap a complete clipboard entry to copy it. And the History card on the Clipboard and
 // Notifications pages: Open, Keep history, for how long, and a shortcut on the Overview.
 import SwiftUI
 
@@ -23,22 +23,26 @@ struct HistoryView: View {
                     Text(all.isEmpty ? tr("Nothing yet") : tr("Nothing found")).foregroundStyle(.secondary).listRowBackground(TDColor.card)
                 }
                 ForEach(list) { e in
-                    Button { if clip { core.clip.write(e.text) } } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            if !clip {
-                                Text([e.app, e.title].filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline.weight(.semibold)).foregroundStyle(TDColor.text).lineLimit(1)
-                            }
-                            if !e.text.isEmpty {
-                                Text(e.text).font(clip ? .body : .subheadline).foregroundStyle(clip ? TDColor.text : .secondary).lineLimit(3)
-                            }
-                            Text((clip ? (e.dir == "in" ? tr("From {name}", ["name": name]) : tr("To {name}", ["name": name])) + " · " : "")
-                                 + ago(e.at) + (clip ? tr(" · tap to copy") : ""))
-                                .font(.caption).foregroundStyle(.tertiary)
+                    let copyable = clip && e.clipCopyable
+                    let row = VStack(alignment: .leading, spacing: 3) {
+                        if !clip {
+                            Text([e.app, e.title].filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline.weight(.semibold)).foregroundStyle(TDColor.text).lineLimit(1)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+                        if !e.text.isEmpty {
+                            Text(e.text).font(clip ? .body : .subheadline).foregroundStyle(clip ? TDColor.text : .secondary).lineLimit(3)
+                        }
+                        Text((clip ? (e.dir == "in" ? tr("From {name}", ["name": name]) : tr("To {name}", ["name": name])) + " · " : "")
+                             + ago(e.at) + (copyable ? tr(" · tap to copy") : ""))
+                            .font(.caption).foregroundStyle(.tertiary)
                     }
-                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Group {
+                        if copyable {
+                            Button { core.clip.write(e.text) } label: { row.contentShape(Rectangle()) }.buttonStyle(.plain)
+                        } else {
+                            row
+                        }
+                    }
                     .listRowBackground(TDColor.card)
                 }
             } footer: {
