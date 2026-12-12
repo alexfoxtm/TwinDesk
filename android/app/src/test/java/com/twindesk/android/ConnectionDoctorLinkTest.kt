@@ -240,6 +240,56 @@ class ConnectionDoctorLinkTest {
     }
 
     @Test
+    fun aReplacementRetiresTheWaitingCheckItDisplaced() {
+        val h = Harness(context)
+        try {
+            assertTrue(h.link.checkRoundTrip(h.link.currentTrustedRoute()))
+            assertEquals(RoundTripCheck.Phase.WAITING, h.link.roundTripCheck.phase)
+            // The Link thread publishes another socket while the tap's send and result are still
+            // in between: the displaced owner must not leave its failure on the new session.
+            h.setWs(h.other)
+            assertEquals("a replaced socket owns no Check", RoundTripCheck.Phase.IDLE, h.link.roundTripCheck.phase)
+            assertFalse("a displaced owner publishes no send failure", h.link.roundTripCheck.sendFailed())
+            assertEquals(RoundTripCheck.Phase.IDLE, h.link.roundTripCheck.phase)
+            val started = SystemClock.elapsedRealtime()
+            assertTrue("the new tenure still checks", h.link.checkRoundTrip(h.link.currentTrustedRoute()))
+            // The deadline and an echo can cross: an arrival before it is still the measurement,
+            // correlated after the timer (the parent had no expiry instant to compare with).
+            val token = JSONObject(h.other.frames.last()).getString("ts")
+            h.idleMain(ROUND_TRIP_CHECK_MS)
+            assertEquals(RoundTripCheck.Phase.FAILED, h.link.roundTripCheck.phase)
+            assertTrue("an arrival before the deadline survives the timer",
+                h.link.roundTripCheck.pong(token, h.other, started + ROUND_TRIP_CHECK_MS - 1))
+            assertEquals(RoundTripCheck.Phase.MEASURED, h.link.roundTripCheck.phase)
+            assertEquals(ROUND_TRIP_CHECK_MS - 1, h.link.roundTripCheck.ms)
+        } finally { h.close() }
+    }
+
+    @Test
+    fun aTerminalCallbackRetiresItsOwnerBeforeTheDeadline() {
+        val h = Harness(context)
+        try {
+            val route = h.link.currentTrustedRoute()
+            assertNotNull(route)
+            assertTrue(h.link.checkRoundTrip(route))
+            h.idleMain(4_900)
+            // The computer closed the primary; its teardown is queued behind the held Link.
+            h.listener.onFailure(h.socket, java.io.IOException("closed"), null)
+            h.idleMain(100) // the 5 s deadline runs on the main looper meanwhile
+            assertEquals("a gone socket is not a timeout", RoundTripCheck.Phase.IDLE, h.link.roundTripCheck.phase)
+            assertEquals(RoundTripCheck.Failure.NONE, h.link.roundTripCheck.failure)
+            // No readmission on the closing owner while its teardown is still queued.
+            assertFalse("a closing owner takes no new Check", h.link.checkRoundTrip(route))
+            assertEquals(RoundTripCheck.Phase.IDLE, h.link.roundTripCheck.phase)
+            // An unrelated socket's failure is not this owner's.
+            h.setWs(h.other)
+            assertTrue(h.link.checkRoundTrip(h.link.currentTrustedRoute()))
+            h.listener.onFailure(h.socket, java.io.IOException("other"), null)
+            assertEquals(RoundTripCheck.Phase.WAITING, h.link.roundTripCheck.phase)
+        } finally { h.close() }
+    }
+
+    @Test
     fun pausingTheAppDropsAWaitingCheck() {
         val app = context
         val core = core(app)

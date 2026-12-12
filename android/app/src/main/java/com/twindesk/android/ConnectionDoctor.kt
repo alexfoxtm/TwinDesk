@@ -86,6 +86,7 @@ internal class RoundTripCheck {
     private var token = ""
     private var socket: Any? = null
     private var startedAt = 0L
+    private var expiredAt = 0L
 
     private fun publish() {
         view.value = RoundTripView(phase, ms, failure)
@@ -97,6 +98,7 @@ internal class RoundTripCheck {
         this.token = token
         this.socket = socket
         startedAt = now
+        expiredAt = 0L
         ms = null
         failure = Failure.NONE
         phase = Phase.WAITING
@@ -109,23 +111,41 @@ internal class RoundTripCheck {
     // late echo changes nothing (a late one is the deadline's failure).
     @Synchronized fun pong(ts: Any?, socket: Any, arrivedAt: Long): Boolean {
         if (ts !is String || ts != token) return false
-        if (socket !== this.socket || phase != Phase.WAITING) return false
+        if (socket !== this.socket) return false
         val elapsed = arrivedAt - startedAt
-        if (elapsed < 0 || elapsed >= ROUND_TRIP_CHECK_MS) {
-            phase = Phase.FAILED
-            failure = Failure.TIMEOUT
+        if (phase == Phase.WAITING) {
+            if (elapsed < 0 || elapsed >= ROUND_TRIP_CHECK_MS) {
+                phase = Phase.FAILED
+                failure = Failure.TIMEOUT
+                publish()
+                return true
+            }
+            ms = elapsed
+            phase = Phase.MEASURED
             publish()
             return true
         }
-        ms = elapsed
-        phase = Phase.MEASURED
-        publish()
-        return true
+        // The deadline runs on the main looper while this echo is correlated on the socket's own
+        // thread. An arrival inside the deadline that is correlated after the timer is still the
+        // measurement; exactly the deadline is late either way. Only a timeout can be completed
+        // like this, and only on the socket and token the timer already named.
+        if (phase == Phase.FAILED && failure == Failure.TIMEOUT && expiredAt > 0L &&
+            arrivedAt < expiredAt && elapsed >= 0 && elapsed < ROUND_TRIP_CHECK_MS) {
+            ms = elapsed
+            failure = Failure.NONE
+            phase = Phase.MEASURED
+            publish()
+            return true
+        }
+        return false
     }
 
-    // The deadline fired: it owns the Check only if it is still the same one on the same socket.
-    @Synchronized fun expire(socket: Any, token: String): Boolean {
+    // The deadline fired at `now`: it owns the Check only if it is still the same one on the same
+    // socket. `now` lets a timely echo correlated after it still win (pong); a two-argument call
+    // carries no instant and keeps the deadline's result.
+    @Synchronized fun expire(socket: Any, token: String, now: Long = 0L): Boolean {
         if (phase != Phase.WAITING || socket !== this.socket || token != this.token) return false
+        expiredAt = now
         phase = Phase.FAILED
         failure = Failure.TIMEOUT
         publish()
@@ -147,6 +167,7 @@ internal class RoundTripCheck {
         phase = Phase.IDLE
         socket = null
         token = ""
+        expiredAt = 0L
         publish()
         return true
     }
@@ -158,6 +179,7 @@ internal class RoundTripCheck {
         failure = Failure.NONE
         socket = null
         token = ""
+        expiredAt = 0L
         publish()
     }
 }
