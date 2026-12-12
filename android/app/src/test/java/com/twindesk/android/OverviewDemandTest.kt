@@ -2,6 +2,7 @@
 package com.twindesk.android
 
 import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
@@ -9,12 +10,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.WindowRecomposerFactory
+import androidx.compose.ui.platform.WindowRecomposerPolicy
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.compose.ui.unit.dp
 import java.time.Duration
 import java.util.concurrent.Executor
+import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -48,6 +56,25 @@ class OverviewDemandTest {
         main.idle()
     }
 
+    // A test-owned frame source keeps recomposition independent of what other Compose fixtures
+    // leave in this shared Robolectric sandbox (LauncherFoldLayoutTest uses the same isolation).
+    // Each 16 ms pulse is deducted from the requested advance, so every product deadline (the
+    // 60 s Overview tick, ask expiry) still lands at the same virtual time as before.
+    private val frames = BroadcastFrameClock()
+
+    private fun settle(ms: Long) {
+        var left = ms
+        repeat(5) {
+            Snapshot.sendApplyNotifications()
+            val delta = minOf(16L, left)
+            main.idleFor(Duration.ofMillis(delta))
+            left -= delta
+            frames.sendFrame(SystemClock.uptimeMillis() * 1_000_000L)
+            main.idle()
+        }
+        if (left > 0) main.idleFor(Duration.ofMillis(left))
+    }
+
     @Before fun connect() {
         val builds = core.dev.read("stateBuilds")!!
         builds.write("executor", Executor { worker.add(it) })
@@ -70,16 +97,22 @@ class OverviewDemandTest {
         core.timers.shutdownNow()
     }
 
+    @OptIn(InternalComposeUiApi::class)
     private fun withOverview(content: @Composable () -> Unit, check: (ActivityController<ComponentActivity>) -> Unit) {
-        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { activity ->
-            // Robolectric leaves the window GONE even after it has focus.
-            val info = ReflectionHelpers.getField<Any>(activity.get().window.decorView, "mAttachInfo")
-            ReflectionHelpers.setField(info, "mWindowVisibility", android.view.View.VISIBLE)
-            activity.get().setContent(content = content)
-            main.idleFor(Duration.ofMillis(40))
-            activity.windowFocusChanged(true)
-            main.idleFor(Duration.ofMillis(100))
-            check(activity)
+        val factory = WindowRecomposerFactory { view ->
+            view.createLifecycleAwareWindowRecomposer(Dispatchers.Main.immediate + frames)
+        }
+        WindowRecomposerPolicy.withFactory(factory) {
+            Robolectric.buildActivity(ComponentActivity::class.java).setup().use { activity ->
+                // Robolectric leaves the window GONE even after it has focus.
+                val info = ReflectionHelpers.getField<Any>(activity.get().window.decorView, "mAttachInfo")
+                ReflectionHelpers.setField(info, "mWindowVisibility", android.view.View.VISIBLE)
+                activity.get().setContent(content = content)
+                settle(40)
+                activity.windowFocusChanged(true)
+                settle(100)
+                check(activity)
+            }
         }
     }
 
@@ -96,7 +129,7 @@ class OverviewDemandTest {
             }
         }) { activity ->
             fun advance(ms: Long, expected: Int) {
-                main.idleFor(Duration.ofMillis(ms))
+                settle(ms)
                 assertEquals(expected, socket.asks().size)
             }
             assertEquals(1, socket.asks().size)
@@ -141,7 +174,7 @@ class OverviewDemandTest {
             publish() // first ordinary report on the resumed route
             assertEquals(1, fallback.asks().size)
             core.link.write("parting", true)
-            main.idleFor(Duration.ofMinutes(3))
+            settle(180_000)
             assertEquals(1, fallback.asks().size)
             assertEquals(1, socket.asks().size)
 
@@ -157,14 +190,14 @@ class OverviewDemandTest {
             assertTrue(replacement.asks().isEmpty())
             core.onMessage(JSONObject("""{"t":"dev.state","can":{"ring":true}}"""),
                 core.link.currentTrustedRoute(), replacement)
-            main.idleFor(Duration.ofMinutes(2))
+            settle(120_000)
             assertTrue(replacement.asks().isEmpty()) // legacy peer
             report(35)
-            main.idleFor(Duration.ofMillis(100))
+            settle(100)
             assertEquals(1, replacement.asks().size)
             core.link.write("state", "idle")
             core.dev.onClosed()
-            main.idleFor(Duration.ofMinutes(2))
+            settle(120_000)
             assertEquals(1, replacement.asks().size)
         }
     }
