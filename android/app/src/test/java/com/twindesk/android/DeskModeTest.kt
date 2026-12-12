@@ -1,18 +1,30 @@
 package com.twindesk.android
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.os.Looper
+import android.view.View
 import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.io.File
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -20,14 +32,23 @@ class DeskModeTest {
     private fun awake(activity: Activity) =
         activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
 
-    private fun source(relative: String): String {
-        var dir: File? = File("").absoluteFile
-        while (dir != null) {
-            val file = File(dir, relative)
-            if (file.isFile) return file.readText()
-            dir = dir.parentFile
+    private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+
+    private fun withCompose(content: @Composable () -> Unit, check: () -> Unit) {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { activity ->
+            // Robolectric leaves the window GONE even after it has focus.
+            val info = ReflectionHelpers.getField<Any>(activity.get().window.decorView, "mAttachInfo")
+            ReflectionHelpers.setField(info, "mWindowVisibility", View.VISIBLE)
+            activity.get().setContent(content = content)
+            settle()
+            check()
         }
-        throw AssertionError("$relative not found")
+    }
+
+    private fun contrast(a: Color, b: Color): Double {
+        val x = a.luminance().toDouble()
+        val y = b.luminance().toDouble()
+        return (maxOf(x, y) + 0.05) / (minOf(x, y) + 0.05)
     }
 
     @Test fun optInKeepsScreenOnOnlyWhilePluggedAndResumed() {
@@ -67,6 +88,32 @@ class DeskModeTest {
         assertEquals("Nothing playing", DeskActions.mediaTitle(playing.copy(title = "")))
     }
 
+    // The line under the title: the idle one names the computer in front.
+    @Test fun theIdleLineNamesTheComputer() {
+        assertEquals("No music is playing on Mac A", DeskActions.mediaSubtitle(null, "Mac A"))
+        val playing = PcMedia.Now("Song", "Artist", "Album", "App", playing = true, timeline = null)
+        assertEquals("Artist · App", DeskActions.mediaSubtitle(playing, "Mac A"))
+        assertEquals("Mac A", DeskActions.mediaSubtitle(playing.copy(artist = "", app = ""), "Mac A"))
+    }
+
+    // Each transport control sends its own command, and only for the computer it was drawn for.
+    @Test fun eachTransportTapSendsItsOwnCommandOnlyForTheShownComputer() {
+        val sent = mutableListOf<String>()
+        fun tap(command: String, shown: String? = "mac-a", current: String? = "mac-a", connected: Boolean = true, mediaOn: Boolean = true) =
+            DeskActions.mediaCommand(shown, current, connected, mediaOn, command) { sent += it }
+
+        assertTrue(tap("previous"))
+        assertTrue(tap("toggle"))
+        assertTrue(tap("next"))
+        assertEquals(listOf("previous", "toggle", "next"), sent)
+        sent.clear()
+        assertFalse("another computer", tap("next", current = "mac-b"))
+        assertFalse("disconnected", tap("next", connected = false))
+        assertFalse("Media off", tap("next", mediaOn = false))
+        assertFalse("no computer", tap("next", shown = null))
+        assertTrue(sent.isEmpty())
+    }
+
     // The failure case: a tap for another computer, a lost connection or a feature turned off
     // sends nothing.
     @Test fun aChangedOrGoneComputerCannotDispatch() {
@@ -89,19 +136,67 @@ class DeskModeTest {
         assertFalse(DeskActions.deckReady(connected = true, offered = true, deckOn = false))
     }
 
-    @Test fun deckOpensInThisTaskSoBackReturnsToDeskMode() {
+    @Test fun deskDeckOpensInThisTaskSoBackReturnsToDeskMode() {
         val intent = deckIntent(RuntimeEnvironment.getApplication())
-        assertEquals(DeckActivity::class.java.name, intent.component?.className)
+        assertEquals(DeskDeckActivity::class.java.name, intent.component?.className)
         assertEquals(0, intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
-    // The screen itself: the transport is drawn for a connected computer with Media on, not only
-    // while a track exists, and every tap re-checks that same computer before it sends.
-    @Test fun deskMediaControlsDoNotWaitForATrack() {
-        val src = source("src/main/java/com/twindesk/android/DeskMode.kt")
-        assertFalse("the media transport is not gated on a track", src.contains("if (playing != null)"))
-        assertEquals("each transport tap re-checks the computer", 4, Regex("""DeskActions\.mediaAllowed\(""").findAll(src).count())
-        assertTrue("a Deck tap re-checks the computer", src.contains("DeskActions.deckAllowed("))
-        assertTrue("the Deck opens in this task", src.contains("deckIntent(context)"))
+    // Desk's Deck is its own ordinary activity, so a Deck already open elsewhere in the task
+    // cannot clear Desk; the shared Deck keeps the singleTask behavior every other caller uses.
+    @Config(sdk = [34], manifest = Config.DEFAULT_MANIFEST_NAME)
+    @Test fun deskDeckHasItsOwnEntryWhileTheSharedDeckStaysSingleTask() {
+        val ctx = RuntimeEnvironment.getApplication()
+        fun info(of: Class<*>) = ctx.packageManager.getActivityInfo(ComponentName(ctx, of), 0)
+        assertTrue(DeckActivity::class.java.isAssignableFrom(DeskDeckActivity::class.java))
+        assertEquals(ActivityInfo.LAUNCH_MULTIPLE, info(DeskDeckActivity::class.java).launchMode)
+        assertFalse(info(DeskDeckActivity::class.java).exported)
+        assertEquals(ActivityInfo.LAUNCH_SINGLE_TASK, info(DeckActivity::class.java).launchMode)
+    }
+
+    // The screen's snapshot follows the live revision, including idle → playing → disconnected:
+    // a plain getter change alone is skipped by Compose, and the revision is what redraws it.
+    @Test fun theScreenFollowsTheLiveRevisionFromIdleToPlayingToDisconnected() {
+        val core = core()
+        try {
+            val host = Host("mac-a", "Mac A", "mac", "192.0.2.1", 47800, "pin", "token", 0)
+            core.link.write("host", host)
+            core.link.write("state", "connected")
+            val seen = mutableListOf<DeskSnapshot>()
+            withCompose({ seen += deskSnapshot(core) }) {
+                assertEquals("Mac A", seen.last().host?.name)
+                assertTrue(seen.last().connected)
+                assertTrue(seen.last().mediaReady)
+                assertNull(seen.last().track)
+                val idle = seen.size
+                core.pcMedia.write("now", PcMedia.Now("Song", "Artist", "Album", "App", playing = true, timeline = null))
+                settle()
+                assertEquals("a plain getter change alone does not redraw", idle, seen.size)
+                core.version.value++
+                settle()
+                assertEquals("Song", seen.last().track?.title)
+                assertEquals("Pause", DeskActions.toggleLabel(seen.last().track))
+                core.link.write("state", "idle")
+                core.version.value++
+                settle()
+                assertFalse(seen.last().connected)
+                assertFalse(seen.last().mediaReady)
+                assertNull(seen.last().track)
+                assertNull(seen.last().host)
+            }
+        } finally {
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    // White is only about 2:1 on the green, orange and teal accents: the icon must pick a
+    // foreground that stays readable on every selectable accent.
+    @Test fun theAccentIconStaysReadableOnEverySelectableAccent() {
+        for (accent in Look.ACCENTS) {
+            val fill = Color(accent)
+            val ratio = contrast(DeskActions.onAccent(fill), fill)
+            assertTrue("accent ${accent.toString(16)} is $ratio:1", ratio >= 3.0)
+        }
     }
 }

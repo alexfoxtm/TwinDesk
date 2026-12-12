@@ -149,6 +149,17 @@
             android:exported="false"
             android:theme="@style/Theme.TwinDesk" />
 
+        <!-- The Deck from Desk mode: the same Deck as .DeckActivity, but an ordinary launch so it
+             stacks on Desk and Back or its × returns there even when another Deck is open. -->
+        <activity
+            android:name=".DeskDeckActivity"
+            android:exported="false"
+            android:label="@string/label_deck"
+            android:theme="@style/Theme.TwinDesk"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- The Remote page: this device as the computer's touchpad and keyboard, or gamepad. -->
         <activity
             android:name=".RemoteActivity"

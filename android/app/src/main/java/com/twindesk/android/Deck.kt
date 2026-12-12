@@ -711,7 +711,8 @@ private fun CloseButton(m: Modifier, close: () -> Unit) = Box(
 
 // The Deck full screen: no bars, the screen kept on, held the way the computer's Deck says
 // (landscape unless it's set to portrait), as the gamepad is held sideways.
-class DeckActivity : ComponentActivity() {
+// Open for DeskDeckActivity (DeskMode.kt): the same Deck screen with its own ordinary launch entry.
+open class DeckActivity : ComponentActivity() {
     companion object {
         // page: open on that page (an Overview shortcut to it), else where it was.
         fun open(ctx: Context, page: String = "") = ctx.startActivity(Intent(ctx, DeckActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("page", page))
