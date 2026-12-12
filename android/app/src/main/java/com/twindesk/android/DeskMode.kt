@@ -95,16 +95,20 @@ internal object DeskActions {
     fun toggleLabel(now: PcMedia.Now?): String = if (now?.playing == true) tr("Pause") else tr("Play")
 
     // A transport tap sends its own command only for the computer the control was drawn for,
-    // still connected with Media on. Returns whether it sent.
-    fun mediaCommand(shownHostId: String?, currentHostId: String?, connected: Boolean, mediaOn: Boolean, command: String, send: (String) -> Unit): Boolean {
+    // still connected with Media on, and only through the route captured when it was drawn:
+    // sendFor refuses a route the link has since replaced. Returns whether the sender took it.
+    fun mediaCommand(shownHostId: String?, currentHostId: String?, connected: Boolean, mediaOn: Boolean, route: Link.TrustedRoute?, command: String, send: (Link.TrustedRoute, String) -> Boolean): Boolean {
         if (!mediaAllowed(shownHostId, currentHostId, connected, mediaOn)) return false
-        send(command)
-        return true
+        if (route == null) return false
+        return send(route, command)
     }
 
     // The icon on the accent fill: white unless that is under 3:1 (the green, orange and teal
     // accents are about 2:1), then the dark ink, so a meaningful icon stays readable.
     fun onAccent(fill: Color): Color = if (contrast(Color.White, fill) >= 3f) Color.White else Color(0xFF101014)
+
+    // The same white-or-ink choice for small text, which needs 4.5:1 rather than the icon's 3:1.
+    fun onAccentText(fill: Color): Color = if (contrast(Color.White, fill) >= 4.5f) Color.White else Color(0xFF101014)
 
     private fun contrast(a: Color, b: Color): Float {
         val x = a.luminance()
@@ -126,6 +130,7 @@ internal fun deckIntent(context: Context): Intent = Intent(context, DeskDeckActi
 // that reads only them is skipped and keeps an old host, an old title or enabled-looking controls.
 internal data class DeskSnapshot(
     val host: Host?,
+    val route: Link.TrustedRoute?,
     val connected: Boolean,
     val mediaReady: Boolean,
     val track: PcMedia.Now?,
@@ -141,6 +146,9 @@ internal fun deskSnapshot(core: Core): DeskSnapshot {
     val mediaReady = DeskActions.mediaReady(connected, core.moduleOn("media"))
     return DeskSnapshot(
         host = host,
+        // The exact paired session shown: socket, host id and fingerprint. A later connection
+        // to another computer makes this route stop matching, so its commands are refused.
+        route = core.link.currentTrustedRoute(),
         connected = connected,
         mediaReady = mediaReady,
         track = core.pcMedia.now.takeIf { mediaReady },
@@ -281,8 +289,15 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
                         Text(DeskActions.mediaSubtitle(track, host.name), color = pal.muted)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val canMedia = DeskActions.mediaAllowed(host.id, core.host?.id, core.link.connected, core.moduleOn("media"))
+                            // The route captured with this snapshot, not whatever is connected when
+                            // the tap runs: a replaced session refuses the command instead of
+                            // sending it to the new computer.
+                            val route = shown.route
                             val command = { a: String ->
-                                DeskActions.mediaCommand(host.id, core.host?.id, core.link.connected, core.moduleOn("media"), a) { core.pcMedia.control(it) }
+                                DeskActions.mediaCommand(host.id, core.host?.id, core.link.connected, core.moduleOn("media"), route, a) { r, cmd ->
+                                    core.pcMedia.control(cmd, r)
+                                    true
+                                }
                             }
                             DeskMediaButton(Ico.prev, tr("Previous"), canMedia, Modifier.weight(1f)) { command("previous") }
                             DeskMediaButton(if (track?.playing == true) Ico.pause else Ico.play, DeskActions.toggleLabel(track), canMedia, Modifier.weight(1f), accent = true) { command("toggle") }
@@ -306,6 +321,9 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
                                 if (DeskActions.deckAllowed(host?.id, core.host?.id, core.link.connected, core.deck.offered, core.moduleOn("deck")))
                                     context.startActivity(deckIntent(context))
                             },
+                            // The default white label is only about 2:1 on the green, orange and
+                            // teal accents; small text needs 4.5:1.
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = DeskActions.onAccentText(pal.accent)),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(Ico.deck, null, modifier = Modifier.size(18.dp))
