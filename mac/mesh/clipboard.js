@@ -19,7 +19,6 @@ const { ingressOf, outboundOf } = require('../../shared/hub-route.js');
 const { bindSample, clipboardInfo, readSample } = require('../clipboard-sample.js');
 const { isSkippedApp } = require('../skip-apps.js');
 
-const PREVIEW = 300; // characters kept per history item for the UI
 // A Universal Clipboard item read through the helper (#364): how long a read waits for it.
 const REMOTE_READ_TIMEOUT_MS = 3000;
 
@@ -570,7 +569,7 @@ class Clip extends EventEmitter {
       imageSupport: true,
       lastSkip: this.lastSkip,
       queued: this.away.size,
-      history: this.history.map((h) => ({ ...historyItemView(h, PREVIEW), from: h.from || '' })),
+      history: this.history.map((h) => ({ ...historyItemView(h), from: h.from || '' })),
       pinLimitReached: pinLimitReached(this.history),
     };
   }

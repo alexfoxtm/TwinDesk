@@ -5,6 +5,7 @@ const { itemView } = require('../shared/clipimage.js');
 const { CLIP_TEXT_LIMIT } = require('../shared/histkeeper.js');
 
 const MAX_PINNED = 20;
+const PREVIEW = 300; // Open, Email and Call require the whole target to fit in Recent.
 
 // Recent is newest first. Pinned items have their own quota.
 function trimHistory(history, size) {
@@ -37,11 +38,11 @@ function historyTextTruncated(item) {
 const historyId = Symbol('clipboard history id');
 let nextHistoryId = 0;
 
-function historyItemView(item, preview) {
+function historyItemView(item) {
   item[historyId] ??= ++nextHistoryId;
   const truncated = historyTextTruncated(item);
-  const clipped = !item.image && typeof item.text === 'string' && item.text.length > preview;
-  return { ...itemView(item, preview), truncated, clipped, historyId: item[historyId], pinned: !!item.pinned };
+  const clipped = !item.image && typeof item.text === 'string' && item.text.length > PREVIEW;
+  return { ...itemView(item, PREVIEW), truncated, clipped, historyId: item[historyId], pinned: !!item.pinned };
 }
 
 // Only local callers can pass an index. A control-window request always names
@@ -63,7 +64,7 @@ function historyOpenItem(history, target) {
   const matches = (history || []).filter((h) => h?.[historyId] === target.id);
   if (matches.length !== 1) return;
   const item = matches[0];
-  if (item.image || typeof item.text !== 'string' || historyTextTruncated(item)) return;
+  if (item.image || typeof item.text !== 'string' || item.text.length > PREVIEW || historyTextTruncated(item)) return;
   return item;
 }
 

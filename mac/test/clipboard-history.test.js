@@ -26,7 +26,7 @@ const { Clip } = require('../mesh/clipboard.js');
 test.after(() => { Module._load = electronLoad; });
 
 const clip = (text, at, dir = 'out') => ({ text, at, dir, size: Buffer.byteLength(text) });
-const idOf = (item) => historyItemView(item, 300).historyId;
+const idOf = (item) => historyItemView(item).historyId;
 const texts = (history) => history.map((item) => item.text);
 
 test('Recent keeps pins outside its normal cap and reuses a pin when the text is copied again', () => {
@@ -227,8 +227,22 @@ test('Direct and Mesh open only the selected row by history ID', () => {
     deliver();
     assert.deepEqual(opened, [], board.constructor.name);
 
-    board.history = [{ text: 'x'.repeat(301), dir: 'in', at: 3 }];
-    assert.equal(board.view.history[0].clipped, true);
+    const fullPreview = 'https://selected.invalid/'.padEnd(300, 'a');
+    for (const [text, expected] of [
+      [fullPreview, fullPreview],
+      ['person@example.invalid', 'mailto:person@example.invalid'],
+      ['+1 (202) 555-0145', 'tel:+12025550145'],
+      [fullPreview + 'b', null],
+      [fullPreview.padEnd(2048, 'c'), null],
+    ]) {
+      board.history = [clip(text, 3, 'in')];
+      const shown = board.view.history[0];
+      assert.equal(shown.clipped, expected === null);
+      api.openClip({ id: shown.historyId });
+      board._remember('in', 'https://arrival.invalid/');
+      deliver();
+      assert.deepEqual(opened.splice(0), expected ? [expected] : [], board.constructor.name);
+    }
   }
 });
 

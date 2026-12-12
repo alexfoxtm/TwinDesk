@@ -20,7 +20,6 @@ const { isSkippedApp } = require('./skip-apps.js');
 
 // Electron 44's clipboard.readText() returns a Promise in the main process (older: a string).
 const readText = async () => String((await clipboard.readText()) || '');
-const PREVIEW = 300; // characters kept per history item for the UI
 // A Universal Clipboard item read through the helper (#364): how long a switch waits for it.
 const REMOTE_READ_TIMEOUT_MS = 3000;
 
@@ -547,7 +546,7 @@ class Clipboard extends EventEmitter {
       imageSupport: true, // the one-to-one clipboard (Multi-device's has no pictures yet)
       lastSkip: this.lastSkip,
       queued: this.queue.size,
-      history: this.history.map((h) => historyItemView(h, PREVIEW)),
+      history: this.history.map(historyItemView),
       pinLimitReached: pinLimitReached(this.history),
     };
   }
