@@ -85,6 +85,17 @@ received, and a new primary socket retires it in the same change, so a closing o
 never shows a result on the new session. A Check's progress is not a route change: it sends no
 heartbeat.
 
+iPhone and iPad offer the same **Check now** in Connection › Connection Doctor, for the paired
+computer: one existing `ping` with an opaque string `ts`, timed by the echoing `pong` on the socket
+that carried it, with the same 5 s bound, one Check at a time, and no Measure. Arrival is timed at
+the earliest point iOS hands the message to the link, and the wait runs on the main queue, so a
+busy link cannot extend it. A late, stale or foreign echo changes nothing, and an echo that arrived
+before the deadline still measures when it is correlated after it. Disconnecting, replacing or
+handing off the socket (even to the same computer), closing it, leaving the card or the app
+becoming inactive drops a waiting Check, and a tap from before a route change starts nothing. Its
+progress never sends a heartbeat, and no opaque echo replaces the passive RTT. The Doctor labels
+the route in use by precedence: Tailscale, USB, Bluetooth, Ethernet, Wi-Fi.
+
 ### Quiet links (#143)
 
 Each side pings every **PING_MS** (1 s) and closes the socket after **TIMEOUT_MS** (8 s) of silence.

@@ -310,7 +310,10 @@ function pageRoots() {
 // uses, followed in turn. A title with a {placeholder} is not a setting to look for.
 function settings(already) {
   const out = { structs: new Map(), members: new Map() };
-  parseMembers(fs.readFileSync(path.join(UI, 'HomeView.swift'), 'utf8'), null, out);
+  // HomeView draws the pages; DoctorView is the Connection page's Doctor card, followed from it.
+  for (const file of ['HomeView.swift', 'DoctorView.swift']) {
+    parseMembers(fs.readFileSync(path.join(UI, file), 'utf8'), null, out);
+  }
   const seen = new Set(already);
   const found = [];
   const add = (t, page) => {

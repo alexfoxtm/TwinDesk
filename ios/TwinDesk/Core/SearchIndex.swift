@@ -76,6 +76,17 @@ enum SearchIndex {
         Entry(en: "This device", title: { tr("This device") }, k: "", page: "connection", dir: ""),
         Entry(en: "Pair a Mac over Tailscale", title: { tr("Pair a Mac over Tailscale") }, k: "", page: "connection", dir: ""),
         Entry(en: "Files use the TwinDesk connection", title: { tr("Files use the TwinDesk connection") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Connection Doctor", title: { tr("Connection Doctor") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Pairing", title: { tr("Pairing") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Connection", title: { tr("Connection") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Transport", title: { tr("Transport") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Round-trip time", title: { tr("Round-trip time") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Last connection event", title: { tr("Last connection event") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Stream", title: { tr("Stream") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Input", title: { tr("Input") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Files", title: { tr("Files") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Clipboard", title: { tr("Clipboard") }, k: "", page: "connection", dir: ""),
+        Entry(en: "Notifications", title: { tr("Notifications") }, k: "", page: "connection", dir: ""),
     ]
 
     static let syn: [String: String] = [
