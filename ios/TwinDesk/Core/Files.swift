@@ -115,17 +115,19 @@ final class Files: Feature {
         }
         let route: Link.FileRoute?
         let deadline: TimeInterval?
-        let fence: (() -> Bool)? // a live grant (Save As's Photos switch) this file may not outlive
+        let fence: ((() -> Bool) -> Bool)? // a live grant (Save As's Photos switch) this file may not outlive
 
         private var active: Bool {
             transferState != "cancelled" && (deadline.map { ProcessInfo.processInfo.systemUptime < $0 } ?? true)
         }
 
-        // Run the final authorization and write under the same lock that cancels this file.
+        // Run the final authorization and write under the same lock that cancels this file. The
+        // fence runs the write itself, so its check cannot be split from the write it allows.
         func whileActive(_ send: () -> Bool) -> Bool {
             sendLock.lock()
             defer { sendLock.unlock() }
-            return active && (fence?() ?? true) && send()
+            guard active else { return false }
+            return fence.map { $0(send) } ?? send()
         }
         var cleanup: (() -> Void)? // ownership of a temporary capture, through the last read
         func cleanUpData() {
@@ -134,7 +136,7 @@ final class Files: Feature {
         }
         deinit { cleanUpData() }
         var stop: (() -> Void)? // the transfer under way (fx2's ranges, fx's upload)
-        init(id: String, url: URL, name: String, size: Int64, batch: String, route: Link.FileRoute?, deadline: TimeInterval?, fence: (() -> Bool)? = nil) {
+        init(id: String, url: URL, name: String, size: Int64, batch: String, route: Link.FileRoute?, deadline: TimeInterval?, fence: ((() -> Bool) -> Bool)? = nil) {
             self.id = id; self.url = url; self.name = name; self.size = size; self.batch = batch; self.route = route; self.deadline = deadline; self.fence = fence
         }
     }
@@ -666,10 +668,10 @@ final class Files: Feature {
 
     // Files picked here (document picker, photos, the share sheet's inbox): offered to the computer.
     @discardableResult
-    func send(_ urls: [URL], kind: String = "send", rels: [String]? = nil, to: String = "", route: Link.FileRoute? = nil, batchID: String? = nil, deadline: TimeInterval? = nil, fence: (() -> Bool)? = nil, cleanup: (() -> Void)? = nil) -> Bool {
+    func send(_ urls: [URL], kind: String = "send", rels: [String]? = nil, to: String = "", route: Link.FileRoute? = nil, batchID: String? = nil, deadline: TimeInterval? = nil, fence: ((() -> Bool) -> Bool)? = nil, cleanup: (() -> Void)? = nil) -> Bool {
         guard core.connected, !urls.isEmpty, cleanup == nil || urls.count == 1 else { return false }
         if let route, !core.link.fileRouteCurrent(route) { return false }
-        if let fence, !fence() { return false }
+        if let fence, !fence({ true }) { return false }
         if !to.isEmpty {
             guard kind == "send", let route, advertisedRoute == route,
                   shareTargets.contains(where: { $0.id == to }) else { return false }

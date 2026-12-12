@@ -32,10 +32,16 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     private var pumping = false
     // Save As accepts only the ids this computer's own listing issued on its current route: the
     // phone-to-phone session fills the same id table (page), but its listing is not theirs to save.
+    // The main queue owns both: reset, the listing's registration and Save As's lookup run there.
     private var listedRoute: Link.FileRoute?
     private var listedIds: Set<String> = []
     // Save As's Photos switch: an export or send started under it stops if Photos is switched off.
     private let photoGrant = PhotoSaveAs.Grant()
+    // Save As's work under way (main queue): each export can be stopped, and its staging removed,
+    // when Photos, the session or the route it began on is gone. Batches keeps the sends that
+    // already started, whose export has handed off.
+    private var saveAsJobs: [String: SaveAsJob] = [:]
+    private var saveAsBatches: Set<String> = []
 
     var photos: PhotoAccess { PhotoAccess.now }
 
@@ -47,7 +53,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         mediaOn = false
         filesOn = false
         backupOn = false
-        photoGrant.invalidate()
+        withdrawPhotoGrant()
         watchLibrary()
         lastState = ""
         ids.removeAll()
@@ -60,7 +66,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     func set(_ what: String, _ on: Bool) {
         switch what {
         case "media":
-            if mediaOn && !on { photoGrant.invalidate() }
+            if mediaOn && !on { withdrawPhotoGrant() }
             mediaOn = on
             if on { askPhotos() }
         case "files": filesOn = on
@@ -98,7 +104,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         case "hub.policy":
             peer = true
             let media = m.bool("media")
-            if mediaOn && !media { photoGrant.invalidate() }
+            if mediaOn && !media { withdrawPhotoGrant() }
             mediaOn = media
             filesOn = m.bool("files")
             backupOn = m.bool("backup")
@@ -114,7 +120,14 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         case "call.do": core.send(msg("call.done", ["a": m.str("a", max: 20), "ok": false, "error": "off"]))
         case "sms.send": core.send(msg("sms.sent", ["ref": m.str("ref", max: 60), "ok": false, "error": "off"]))
         case "call.log", "contacts", "sms.threads": core.send(msg(t, ["items": [Any]()]))
-        case "media.list": if mediaOn { work.async { self.list(m) } }
+        case "media.list":
+            // The route and Photos switch it arrived under travel with it: the worker answers on
+            // that exact route and remembers its ids only under that switch.
+            if mediaOn {
+                let route = m["_filesRoute"] as? Link.FileRoute
+                let grant = photoGrant.token()
+                work.async { self.list(m, route: route, grant: grant) }
+            }
         case "media.albums": if mediaOn { work.async { self.core.send(msg("media.albums", ["items": self.albums()])) } }
         case "media.index": if mediaOn { work.async { self.core.send(msg("media.index", self.index(m))) } }
         case "media.has": if mediaOn { let keys = (m["keys"] as? [String]) ?? []; work.async { self.has(keys) } }
@@ -124,6 +137,10 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         case "media.save": if mediaOn { save((m["ids"] as? [String]) ?? []) }
         case "media.saveAs": if mediaOn { saveAs(m) }
         case "media.delete": if mediaOn { delete((m["ids"] as? [String]) ?? []) }
+        case "drop.route":
+            // The session may have moved to another transport. Not consumed: Drop reads it too.
+            routeMoved(m)
+            return false
         case "fs.list": if filesOn { work.async { self.core.send(self.fsList(m)) } }
         case "fs.do": if filesOn { work.async { self.core.send(self.fsDo(m)) } }
         case "fs.save": if filesOn { fsSave((m["paths"] as? [String]) ?? []) }
@@ -249,17 +266,22 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     }
 
     // One page, newest first. `before` is where the last page ended (a creation time in ms).
-    private func list(_ m: JSON) {
-        let route = core.link.fileRoute()
+    // `route` and `grant` are the ones the request arrived on (Link stamps the route): the page goes
+    // back on that exact route and session, and its ids are remembered only if that send happened
+    // under that Photos switch. The send and the registration run on main, where the grant ends and
+    // reset and Save As also own the listing set, so a page can never land after a reset or under a
+    // grant that has since been replaced.
+    private func list(_ m: JSON, route: Link.FileRoute?, grant: PhotoSaveAs.Grant.Token) {
         let p = page(m)
-        // Remember what this computer's route was shown: Save As reads only from that set.
-        if let route {
+        let reply = msg("media.list", p)
+        guard let route else { return }
+        DispatchQueue.main.sync {
+            guard grant.valid, core.link.sendFile(reply, route: route) else { return }
             if listedRoute != route { listedRoute = route; listedIds = [] }
             for item in (p["items"] as? [JSON]) ?? [] {
                 if let id = item["id"] as? String { listedIds.insert(id) }
             }
         }
-        core.send(msg("media.list", p))
     }
 
     // One page (also for a phone, Peer.swift): {kind, before, items, more, next}.
@@ -409,31 +431,91 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
             // The Photos switch this started under: off (or a new session) withdraws both the export
             // and the file already being offered, and a later switch-on needs a fresh request.
             let grant = photoGrant.token()
+            let local = ids[r.id] ?? ""
+            let job = SaveAsJob(batch: r.batch, route: route)
+            saveAsJobs[r.batch] = job
             let done = keepUp("TwinDesk photos")
-            originals([r.id], originalOnly: true) { urls in
+            originals([r.id], originalOnly: true, job: job) { urls in
+                if self.saveAsJobs[r.batch] === job { self.saveAsJobs.removeValue(forKey: r.batch) }
+                defer { done() }
+                if job.cancelled {
+                    // Withdrawn: no photo goes out. End the request if its route is still there; a
+                    // moved or ended route drops this answer like any other.
+                    _ = self.core.link.sendFile(msg("media.saveAs", PhotoSaveAs.failed(r.batch)), route: route)
+                    return
+                }
                 // Handoff: same Photos grant, photo still in the library, and the route still live
                 // (the send checks it again for every message).
                 let current = grant.valid && self.mediaOn && self.asset(r.id) != nil
-                if urls.isEmpty || !current ||
-                    !self.core.files.send(urls, kind: "photo-save-as", route: route, batchID: r.batch,
-                                          fence: { grant.valid }) {
-                    _ = self.core.link.sendFile(msg("media.saveAs", PhotoSaveAs.failed(r.batch)), route: route)
-                }
-                done()
+                let sent = current && !urls.isEmpty && self.core.files.send(
+                    urls, kind: "photo-save-as", route: route, batchID: r.batch,
+                    // Continuing access to this photo is checked with every write, under the same
+                    // lock as the switch: a withdrawal cannot land between the check and the write.
+                    fence: { body in grant.whileValid { self.visible(local) && body() } },
+                    cleanup: { if let dir = job.dir { try? FileManager.default.removeItem(at: dir) } })
+                if sent { self.saveAsBatches.insert(r.batch); return }
+                if let dir = job.dir { try? FileManager.default.removeItem(at: dir) }
+                _ = self.core.link.sendFile(msg("media.saveAs", PhotoSaveAs.failed(r.batch)), route: route)
             }
+        }
+    }
+
+    // Still in the library, and still in this app's limited selection: asked again for every
+    // authorized write, so a photo withdrawn from limited access mid-send is not sent on.
+    private func visible(_ local: String) -> Bool {
+        !local.isEmpty && PHAsset.fetchAssets(withLocalIdentifiers: [local], options: nil).firstObject != nil
+    }
+
+    // The Photos switch or the session is gone: end the grant, stop the exports still writing,
+    // and cancel the sends that started under it. Their staging goes when the export calls back.
+    private func withdrawPhotoGrant() {
+        photoGrant.invalidate()
+        for job in saveAsJobs.values where !job.cancelled {
+            job.cancelled = true
+            if let request = job.request { PHAssetResourceManager.default().cancelDataRequest(request) }
+        }
+        for batch in Set(saveAsJobs.keys).union(saveAsBatches) { core.files.cancel(batch) }
+        saveAsBatches.removeAll()
+    }
+
+    // The session moved to another transport (drop.route): an export begun on the old one stops.
+    // Files cancels the send bound to the old route itself (files.targets).
+    private func routeMoved(_ m: JSON) {
+        guard let route = m["_filesRoute"] as? Link.FileRoute else { return }
+        for job in saveAsJobs.values where job.route != route && !job.cancelled {
+            job.cancelled = true
+            if let request = job.request { PHAssetResourceManager.default().cancelDataRequest(request) }
+        }
+    }
+
+    // One Save As export: the staged folder and the PhotoKit write that fills it, owned until the
+    // send has read the file for the last time, or until it is withdrawn. Main queue only.
+    final class SaveAsJob {
+        let batch: String
+        let route: Link.FileRoute
+        var dir: URL?
+        var request: PHAssetResourceDataRequestID?
+        var cancelled = false
+        init(batch: String, route: Link.FileRoute) {
+            self.batch = batch
+            self.route = route
         }
     }
 
     // The originals of these, as files in a temporary folder (main). Each: its original resource
     // (downloaded from iCloud if need be), else, for a photo, its image data as Photos hands it out.
     // `originalOnly` (Save As) never accepts that fallback: Photos' image data is the adjusted
-    // rendering for an edited photo, not the original, so a failed original export yields nothing.
-    // Always calls back (an empty list when none could be read).
-    func originals(_ list: [String], originalOnly: Bool = false, _ done: @escaping ([URL]) -> Void) {
+    // rendering for an edited photo, not the original, and fullSizePhoto is that same rendering, so
+    // a resource with original semantics is required and a failed original export yields nothing.
+    // `job` (Save As) owns the folder and the request writing it: a withdrawn Photos switch can
+    // cancel the write, and the folder is removed rather than handed over. Always calls back (an
+    // empty list when none could be read).
+    func originals(_ list: [String], originalOnly: Bool = false, job: SaveAsJob? = nil, _ done: @escaping ([URL]) -> Void) {
         let assets = list.prefix(500).compactMap { asset($0) }
         guard !assets.isEmpty else { return done([]) }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("photos-" + UUID().uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        job?.dir = dir
         var urls: [URL] = []
         var names = Set<String>()
         let group = DispatchGroup()
@@ -442,7 +524,8 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
             let res = PHAssetResource.assetResources(for: a)
             let r: PHAssetResource?
             if originalOnly {
-                r = res.first(where: { $0.type == .photo }) ?? res.first(where: { $0.type == .fullSizePhoto })
+                // Only the original: fullSizePhoto is the edited rendering, never an original.
+                r = res.first(where: { $0.type == .photo })
             } else {
                 r = res.first(where: { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo })
                     ?? res.first(where: { $0.type == .photo || $0.type == .video }) ?? res.first
@@ -466,14 +549,37 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
             guard let res1 = r else { viaData(); continue }
             let o = PHAssetResourceRequestOptions()
             o.isNetworkAccessAllowed = true
-            PHAssetResourceManager.default().writeData(for: res1, toFile: to, options: o) { err in
-                if err == nil { return got(true) }
-                NSLog("TwinDesk: photo original %@: %@", name, err!.localizedDescription)
-                try? FileManager.default.removeItem(at: to)
-                viaData()
+            if job != nil {
+                // Save As reads the resource itself, because writeData hands back no request id to
+                // cancel: this one can be stopped when Photos is switched off. The handlers run on
+                // one serial queue, so the append and the close cannot overlap.
+                guard FileManager.default.createFile(atPath: to.path, contents: nil),
+                      let out = try? FileHandle(forWritingTo: to) else { got(false); continue }
+                job?.request = PHAssetResourceManager.default().requestData(for: res1, options: o, dataReceivedHandler: { data in
+                    out.write(data)
+                }, completionHandler: { err in
+                    try? out.close()
+                    if err == nil { return got(true) }
+                    NSLog("TwinDesk: photo original %@: %@", name, err!.localizedDescription)
+                    try? FileManager.default.removeItem(at: to)
+                    viaData()
+                })
+            } else {
+                PHAssetResourceManager.default().writeData(for: res1, toFile: to, options: o) { err in
+                    if err == nil { return got(true) }
+                    NSLog("TwinDesk: photo original %@: %@", name, err!.localizedDescription)
+                    try? FileManager.default.removeItem(at: to)
+                    viaData()
+                }
             }
         }
-        group.notify(queue: .main) { done(urls.sorted { $0.path < $1.path }) }
+        group.notify(queue: .main) {
+            if let job, job.cancelled {
+                try? FileManager.default.removeItem(at: dir)
+                return done([])
+            }
+            done(urls.sorted { $0.path < $1.path })
+        }
     }
 
     // Removed from the library: iOS asks here first (Delete), so it waits for this app to be in front.
