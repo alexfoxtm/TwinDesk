@@ -1035,7 +1035,7 @@ class Drop extends EventEmitter {
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
       b = { from: source.deviceId, conn: source.conn, owner: route.owner, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : (pasted && pasted.dir) || this.cfg.folder || DOWNLOADS), app: !!(pasted && pasted.app), count, offered: 0, done: 0, ok: 0, tops: new Map(was?.tops), placed: new Map(was?.placed), failed: new Map(was?.failed), current: new Set(), transfers: new Set(),
         bytes: Number(m.bytes) > 0 ? Number(m.bytes) : 0, doneBytes: 0, at: Date.now(), cont: was ? m.cont : '', previous: was, reserved: new Set(), seen: new Set(),
-        askedGrant: asked ? this.asked.open : null, paste: pasted?.paste }; // bytes: the batch's total, when the sender says
+        flatNames: new Set(), askedGrant: asked ? this.asked.open : null, paste: pasted?.paste }; // bytes: the batch's total, when the sender says
       this.batches.set(m.batch, b);
       if (was) this._claimContinuation(b, was.pausedPaths);
       if (pasted) {
@@ -1051,6 +1051,18 @@ class Drop extends EventEmitter {
     const rel = String(m.rel || m.name);
     const segs = rel.split('/').filter(Boolean).map((part) => cleanName(part));
     if (!segs.length) segs.push(cleanName(m.name));
+    // Android numbers flat duplicates after shortening. If the cut splits that suffix,
+    // let uniquePath number the earlier safe base again, keeping rel for resume and receipts.
+    if (rel.length > 200 && !rel.includes('/')) {
+      const ext = path.extname(rel);
+      const stem = rel.slice(0, rel.length - ext.length);
+      const suffix = / ([1-9]\d*)$/.exec(stem);
+      const copy = suffix && Number(suffix[1]);
+      if (ext.length <= 20 && copy >= 2 && copy <= b.offered) {
+        const base = stem.slice(0, suffix.index) + ext;
+        if (b.flatNames.has(base)) segs[0] = base;
+      }
+    }
     const folder = segs.length > 1 ? segs[0] : '';
     let top, topKey, key, staged;
     let rec = null, resume = null;
@@ -1113,6 +1125,8 @@ class Drop extends EventEmitter {
       rec.used = true;
     }
     this.active.set(m.id, t);
+    // Only unchanged flat names below the limit can leave room for part of a suffix.
+    if (rel.length < 200 && rel === segs[0]) b.flatNames.add(rel);
     b.transfers.add(t);
     this.server.sendToClient({ t: P.T.FILE_ACCEPT, id: m.id, ...(resume ? { resume } : {}) });
     this._changed();

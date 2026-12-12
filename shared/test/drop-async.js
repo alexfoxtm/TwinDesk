@@ -65,6 +65,24 @@ const until = async (fn, ms = 5000) => {
   assert.deepStrictEqual([fs.readdirSync(dir).sort(), fs.readdirSync(path.join(dir, folder))],
     [[stem + '.pdf', folder], [leaf]]);
 
+  // Cutting after the sender numbers duplicates would leave just " " of " 2" or " 1" of " 10".
+  const copies = (base, count) => Array.from({ length: count }, (_, i) => base + (i ? ' ' + (i + 1) : '') + '.pdf');
+  const numbered = [...copies('d'.repeat(195), 3), ...copies('e'.repeat(194), 10)];
+  for (const [index, rel] of numbered.entries()) {
+    const id = 'copy-' + index;
+    emit({ t: P.T.FILE_OFFER, id, name: rel, rel, size: 1, drop: 'send', batch: 'copies', count: numbered.length });
+    assert.strictEqual(drop.active.get(id).rel, rel);
+    const byte = Buffer.from([index]);
+    emit({ t: P.T.FILE_CHUNK, id, seq: 0, data: byte });
+    emit({ t: P.T.FILE_END, id, sha256: crypto.createHash('sha256').update(byte).digest('hex') });
+  }
+  await until(() => sent.some((m) => m.t === P.T.FILES_DONE && m.batch === 'copies' && m.ok));
+  for (const [index, rel] of numbered.entries()) {
+    const done = sent.find((m) => m.t === P.T.FILE_DONE && m.id === 'copy-' + index);
+    assert.strictEqual(path.basename(done.path), rel);
+    assert.deepStrictEqual(fs.readFileSync(path.join(dir, rel)), Buffer.from([index]));
+  }
+
   // A batch file of 40 MB in 1 MB chunks: the handler never waits for the disk.
   const data = crypto.randomBytes(40 * 1024 * 1024);
   const sha256 = crypto.createHash('sha256').update(data).digest('hex');
