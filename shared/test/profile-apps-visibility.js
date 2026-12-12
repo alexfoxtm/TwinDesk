@@ -29,6 +29,7 @@ function harness() {
   const opened = [];
   const pending = [];
   let reads = 0;
+  const document = { visibilityState: 'visible' };
   const UI = {
     tab: (spec) => { if (spec.id === 'papps') tab = spec; },
     el: element,
@@ -47,7 +48,7 @@ function harness() {
     phoneAssetsLoad: null,
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-device-parts.js'), 'utf8'),
-    { UI, window: {}, setTimeout, clearTimeout });
+    { UI, window: {}, document, setTimeout, clearTimeout });
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-mirror.js'), 'utf8'),
     { UI, window: {}, navigator: { platform: 'MacIntel' } });
   const body = element('div');
@@ -56,7 +57,7 @@ function harness() {
   const notice = body.children[2];
   const search = all(body, (node) => node.tag === 'input' && node.type === 'search')[0];
   search.value = '';
-  return { UI, render, grid, notice, search, opened, pending, reads: () => reads };
+  return { UI, render, grid, notice, search, opened, pending, document, reads: () => reads };
 }
 
 const personal = [{ id: 'com.example.personal', name: 'Personal' }];
@@ -103,6 +104,73 @@ test('a covered window drops profile rows, and an in-flight read cannot restore 
   assert.equal(newTile.attrs['aria-label'], 'Open Work Notes in Work profile');
   newTile.onclick();
   assert.deepEqual(JSON.parse(JSON.stringify(h.opened)), [{ profile: 'new-handle', profileSnapshot: 'snap-2' }]);
+});
+
+test('a covered window starts no asset read and keeps the pending refresh for the first visible one', async () => {
+  const h = harness();
+  h.UI.phoneAssets = { deviceId: 'fixture', apps: personal, wallpaper: 'data:wallpaper', profileCatalog: stale };
+  h.UI.phoneAssetsLoad = { key: 'settled', deviceId: 'fixture', status: 'ready' };
+  h.render(h.UI.state);
+
+  // Covered before the initial state resolved: nothing exists yet to invalidate.
+  h.document.visibilityState = 'hidden';
+  h.UI.phoneAssetsLoad = null;
+  h.UI.phoneAssets = null;
+  // A late initial state (or Go, or a retry) renders the page while covered. It must not start
+  // a read whose answer would be the current catalog on return.
+  h.UI.deviceParts.syncPhoneAssets(h.UI.state.phone, () => h.render(h.UI.state));
+  h.UI.deviceParts.syncPhoneAssets(h.UI.state.phone, () => h.render(h.UI.state), true);
+  await tick();
+  assert.equal(h.reads(), 0, 'no read starts while covered, not even a retry');
+
+  // A settled read before the hide is fenced and its projection dropped, but the refresh stays.
+  h.UI.phoneAssets = { deviceId: 'fixture', apps: personal, wallpaper: 'data:wallpaper', profileCatalog: stale };
+  h.UI.phoneAssetsLoad = { key: 'settled', deviceId: 'fixture', status: 'ready' };
+  h.UI.deviceParts.invalidatePhoneAssets();
+  assert.equal(h.UI.phoneAssetsRefresh, true);
+  h.UI.deviceParts.syncPhoneAssets(h.UI.state.phone, () => h.render(h.UI.state));
+  await tick();
+  assert.equal(h.reads(), 0, 'the covered sync does not consume the pending refresh');
+  assert.equal(h.UI.phoneAssetsRefresh, true, 'the first visible render still owes a read');
+
+  // Shown: the first visible render reads again even though the stored key still matches.
+  h.document.visibilityState = 'visible';
+  h.UI.deviceParts.syncPhoneAssets(h.UI.state.phone, () => h.render(h.UI.state));
+  await tick();
+  assert.equal(h.reads(), 1, 'the first visible render reads');
+  h.pending[0]({ deviceId: 'fixture', apps: personal, profileCatalog: fresh });
+  await tick();
+  h.render(h.UI.state);
+  const [tile] = all(sections(h.grid)[0], (node) => node.tag === 'button');
+  tile.onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(h.opened)), [{ profile: 'new-handle', profileSnapshot: 'snap-2' }]);
+});
+
+test('a profile tile that a read replaced sends nothing', () => {
+  const h = harness();
+  h.UI.phoneAssets = { deviceId: 'fixture', apps: personal, wallpaper: '', profileCatalog: stale };
+  h.UI.phoneAssetsLoad = { key: 'settled', deviceId: 'fixture', status: 'ready' };
+  h.render(h.UI.state);
+  const oldTile = all(sections(h.grid)[0], (node) => node.tag === 'button')[0];
+  assert.equal(oldTile.attrs['aria-label'], 'Open Work Notes in Work profile');
+
+  // A new snapshot rebuilds the grid. The retained node's handlers still hold the old handle.
+  h.UI.phoneAssets = { deviceId: 'fixture', apps: personal, wallpaper: '', profileCatalog: fresh };
+  h.render(h.UI.state);
+  oldTile.onclick();
+  oldTile.oncontextmenu({ preventDefault() {} });
+  assert.deepEqual(h.opened, [], 'a replaced tile acts no more');
+
+  // The tile on screen still acts.
+  const [newTile] = all(sections(h.grid)[0], (node) => node.tag === 'button');
+  newTile.onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(h.opened)), [{ profile: 'new-handle', profileSnapshot: 'snap-2' }]);
+
+  // Even in the same build, a handle the current catalog no longer has sends nothing.
+  h.UI.phoneAssets = { deviceId: 'fixture', apps: personal, wallpaper: '', profileCatalog: { snapshot: 'snap-2', groups: [{ kind: 'managed', state: 'ready', apps: [{ name: 'Work Notes', handle: 'other-handle' }] }] } };
+  newTile.onclick();
+  newTile.oncontextmenu({ preventDefault() {} });
+  assert.equal(h.opened.length, 1, 'only the current row acts');
 });
 
 test('profile-only inventory is not announced as an empty phone', () => {

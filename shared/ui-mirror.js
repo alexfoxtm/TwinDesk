@@ -227,6 +227,9 @@
 
       let key = '';
       let renderedApps;
+      // Bumped whenever the grid is rebuilt, so a retained tile from an older build can tell it
+      // was replaced and send nothing.
+      let generation = 0;
       // A covered window can miss a withdrawal or a lock, and a read that settles while covered is
       // not proof of the current profile set. Drop the rendered groups and the cached key; the
       // shells fence that read and the next visible render reads again. Personal apps stay.
@@ -262,6 +265,8 @@
         if (k === key && renderedApps === UI.phoneAssets?.apps) return;
         key = k;
         renderedApps = UI.phoneAssets?.apps;
+        generation += 1;
+        const gen = generation;
         // Profiles are separate labelled groups after the personal grid: each has its own cap, so a
         // long personal list never starves them, and two profiles of one kind are numbered.
         const kindCount = {};
@@ -285,8 +290,19 @@
             ...list.map((a) => {
               const openLabel = tr('Open {app} in {profile}', { app: a.name, profile: label });
               const b = el('button', { class: 'app-tile', attrs: { 'data-literal': '', 'aria-label': openLabel }, title: openLabel, disabled: !ready }, [el('span', { class: `app-initial ${g.kind}`, text: initialOf(a.name), attrs: { 'aria-hidden': 'true' } }), el('span', { text: a.name })]);
-              b.onclick = () => api.phoneOpenApp({ profile: a.handle, profileSnapshot: profiles.snapshot });
-              if (api.phoneAppMenu) b.oncontextmenu = (e) => { e.preventDefault(); api.phoneAppMenu({ profile: a.handle, profileSnapshot: profiles.snapshot }); };
+              // A tile can outlive the catalog it was built from: the grid is replaced on the next
+              // read, but a retained node's handler would still send its old handle and snapshot.
+              // Act only while this build is the current one, the phone is the same, and the row
+              // is still a ready app of the current catalog.
+              const act = (send) => {
+                if (gen !== generation) return;
+                const live = deviceId && UI.state?.phone?.connected?.id === deviceId ? profileCatalog(UI.phoneAssets, deviceId) : null;
+                if (!live || live.snapshot !== profiles.snapshot) return;
+                if (!live.groups.some((x) => x.state === 'ready' && x.apps.some((y) => y.handle === a.handle))) return;
+                send(live.snapshot);
+              };
+              b.onclick = () => act((snapshot) => api.phoneOpenApp({ profile: a.handle, profileSnapshot: snapshot }));
+              if (api.phoneAppMenu) b.oncontextmenu = (e) => { e.preventDefault(); act((snapshot) => api.phoneAppMenu({ profile: a.handle, profileSnapshot: snapshot })); };
               return b;
             }),
           ]));
