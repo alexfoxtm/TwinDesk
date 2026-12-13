@@ -17,8 +17,15 @@ git init -q
 git add .
 git -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
 head=$(git rev-parse HEAD)
+git remote add origin https://github.com/alexfoxtm/TwinDesk
 unset TWINDESK_COORDINATOR_REF TWINDESK_FORK_REF
 export PATH="$WORK/repo/stub:$PATH" TWINDESK_COMPILE_SLOT="$WORK/slot" TWINDESK_COMPILE_WAIT_SECONDS=0
+# The fork check holds on the default entrypoint too, not only with a coordinator ref.
+git remote set-url origin https://github.com/InukaAsith/TwinDesk.git
+if tools/build/local-build.sh android "$head" --check; then exit 1; fi
+git remote set-url origin https://git@github.com:alexfoxtm/TwinDesk.git
+if tools/build/local-build.sh android "$head" --check; then exit 1; fi
+git remote set-url origin https://github.com/alexfoxtm/TwinDesk
 tools/build/local-build.sh android "$head" --check
 test ! -e "$TWINDESK_COMPILE_SLOT"
 if tools/build/local-build.sh android 0000000000000000000000000000000000000000 --check; then exit 1; fi
@@ -31,7 +38,6 @@ tools/build/local-build.sh android "$head"
 test ! -e "$TWINDESK_COMPILE_SLOT"
 git update-ref refs/remotes/origin/main "$head"
 git branch coordinator "$head"
-git remote add origin https://github.com/alexfoxtm/TwinDesk
 export TWINDESK_COORDINATOR_REF=refs/heads/coordinator
 tools/build/local-build.sh android "$head" --check
 git remote set-url origin https://github.com/InukaAsith/TwinDesk.git
