@@ -1282,18 +1282,24 @@
   // Keys: a hardware keyboard sends codes; the soft keyboard sends characters (mapped to keys).
   // The soft keyboard's Backspace or Enter on an empty field comes as a key, with no code sometimes.
   const keyCode = (e) => e.code || ({ Backspace: 'Backspace', Enter: 'Enter' })[e.key] || '';
+  // mods: the modifiers down here (1 Shift, 2 Control, 4 Alt, 8 Meta), so the computer lets go of one
+  // whose key-up never came (a stuck Shift typed symbols for digits and made Enter Shift+Enter).
+  const modBits = (e) => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+  // The last state a hardware key reported: the soft keyboard has no event of its own to read it
+  // from, and a tap must not settle away a modifier the person still holds.
+  let heldMods = 0;
   window.addEventListener('keydown', (e) => {
     if (!keyCode(e) || e.keyCode === 229 || e.isComposing) return; // composing on the soft keyboard: see 'input'
     e.preventDefault();
     keyHeld.add(keyCode(e));
-    // mods: the modifiers down here, so the computer lets go of one whose key-up never came (a stuck
-    // Shift typed symbols for digits and made Enter Shift+Enter).
-    send({ t: 'in.kd', code: keyCode(e), mods: (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0) });
+    heldMods = modBits(e);
+    send({ t: 'in.kd', code: keyCode(e), mods: heldMods });
   });
   window.addEventListener('keyup', (e) => {
     if (!keyCode(e) || e.keyCode === 229 || e.isComposing) return;
     e.preventDefault();
     keyHeld.delete(keyCode(e));
+    heldMods = modBits(e);
     send({ t: 'in.ku', code: keyCode(e) });
   });
 
@@ -1311,11 +1317,15 @@
     if (i >= 0) return { code: CODES[i], shift: true };
     return null;
   }
+  // A soft-keyboard key: the modifiers held on the hardware keyboard stay held (and stay known to the
+  // computer), and Shift is pressed for a shifted character only when it isn't held already.
   function tap(code, shift) {
-    if (shift) send({ t: 'in.kd', code: 'ShiftLeft', mods: 1 });
-    send({ t: 'in.kd', code, mods: shift ? 1 : 0 });
+    const held = heldMods;
+    const pressShift = shift && !(held & 1);
+    if (pressShift) send({ t: 'in.kd', code: 'ShiftLeft', mods: held | 1 });
+    send({ t: 'in.kd', code, mods: held | (shift ? 1 : 0) });
     send({ t: 'in.ku', code });
-    if (shift) send({ t: 'in.ku', code: 'ShiftLeft' });
+    if (pressShift) send({ t: 'in.ku', code: 'ShiftLeft' });
   }
   // The soft keyboard composes in the field ("h", "he", "hel", then autocorrect) and that can't be
   // prevented: what's sent is the difference from what was sent before, and the field is emptied

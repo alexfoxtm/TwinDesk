@@ -9,7 +9,7 @@ function fixture(local = true, touch = 'direct', webKit = false) {
   let now = 10000, timerId = 0;
   const video = { videoWidth: 1920, videoHeight: 1080, readyState: 2, paused: false, style: {}, play: async () => {}, requestVideoFrameCallback: fn => videoFrames.push(fn), addEventListener(k, fn) { videoEvents.set(k, fn); } };
   const ctx = { setTransform() {}, clearRect() {} };
-  const nodes = { video, audio: {}, overlay: { classList: { toggle() {} } }, kbd: { value: '', addEventListener() {}, blur() {}, focus() {} } };
+  const nodes = { video, audio: {}, overlay: { classList: { toggle() {} } }, kbd: { value: '', handlers: {}, addEventListener(k, fn) { this.handlers[k] = fn; }, blur() {}, focus() {} } };
   const window = { innerWidth: 1000, innerHeight: 800, devicePixelRatio: 1,
     addEventListener(k, fn) { events.set(k, fn); },
     TD: { send: (m) => sent.push(JSON.parse(m)), ready() {}, playing() {}, videoState: (generation, session, playing, w, h) => videoStates.push({ generation, session, playing, w, h }), haptic() {},
@@ -42,7 +42,7 @@ function fixture(local = true, touch = 'direct', webKit = false) {
     now += ms;
     for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.fn(); }
   };
-  return { window, video, peers, videoStates, tdEvents, videoFrame() { for (const fn of videoFrames.splice(0)) fn(); }, overlay: nodes.overlay, sent, pointer, touchStart, events, recv, document, docEvents, videoEvents,
+  return { kbd: nodes.kbd, window, video, peers, videoStates, tdEvents, videoFrame() { for (const fn of videoFrames.splice(0)) fn(); }, overlay: nodes.overlay, sent, pointer, touchStart, events, recv, document, docEvents, videoEvents,
     frame() { for (const fn of frames.splice(0)) fn(); },
     advance, hold() { advance(600); } };
 }
@@ -309,4 +309,31 @@ function tapMarks() {
     assert.strictEqual(ups(f).at(-1).tap, true, `${mode}: then the marked tap at the lift`);
   }
 }
-pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation and tap marks passed'); }).catch(e => { console.error(e); process.exitCode = 1; });
+// The soft keyboard has no modifier state of its own: a tap keeps the modifiers a hardware key left
+// held (Ctrl stays Ctrl), and a shifted character presses Shift only when it isn't held already.
+function softKeyboardMods() {
+  const f = fixture();
+  const key = (type, extra) => f.events.get(type)({ code: 'ControlLeft', keyCode: 17, preventDefault() {}, ...extra });
+  key('keydown', { ctrlKey: true });
+  assert.strictEqual(f.sent.at(-1).mods, 2, 'Ctrl down is sent');
+  f.sent.length = 0;
+  f.kbd.value = 'a'; f.kbd.handlers.input({ isComposing: false });
+  const a = f.sent.filter(m => m.t === 'in.kd').at(-1);
+  assert.strictEqual(a.code, 'KeyA');
+  assert.strictEqual(a.mods, 2, 'a soft-key tap keeps Ctrl held');
+  f.sent.length = 0;
+  key('keydown', { ctrlKey: true, shiftKey: true });
+  f.kbd.value = 'aA'; f.kbd.handlers.input({ isComposing: false });
+  const A = f.sent.filter(m => m.t === 'in.kd').at(-1);
+  assert.strictEqual(A.code, 'KeyA');
+  assert.strictEqual(A.mods, 3, 'Shift held is in the tap mods');
+  assert.ok(!f.sent.some(m => m.code === 'ShiftLeft'), 'no second Shift press while it is held');
+  key('keyup', {});
+  f.sent.length = 0;
+  f.kbd.value = 'aA!'; f.kbd.handlers.input({ isComposing: false });
+  const bang = f.sent.filter(m => m.t === 'in.kd').at(-1);
+  assert.deepStrictEqual(f.sent.filter(m => m.t === 'in.kd').map(m => m.code), ['ShiftLeft', 'Digit1'], 'Shift is pressed for a shifted character when nothing holds it');
+  assert.strictEqual(bang.mods, 1);
+  assert.deepStrictEqual(f.sent.filter(m => m.t === 'in.ku').map(m => m.code), ['Digit1', 'ShiftLeft'], 'and let go after');
+}
+pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); softKeyboardMods(); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation, tap marks and soft-keyboard mods passed'); }).catch(e => { console.error(e); process.exitCode = 1; });
