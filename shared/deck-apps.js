@@ -5,7 +5,7 @@
 // Wire (shared/protocol.js SCREEN_APPS, SCREEN_APPS_RESULT, SCREEN_APP_ACTIVATE,
 // SCREEN_APP_ACTIVATE_RESULT), JSON at the top level:
 //   viewer -> Mac  screen.apps {request, session, viewGen}
-//   Mac -> viewer  screen.apps.result {request, session, viewGen, ok, snapshot?, apps?, why?}
+//   Mac -> viewer  screen.apps.result {request, session, viewGen, ok, snapshot?, apps?}
 //   viewer -> Mac  screen.app.activate {request, session, viewGen, snapshot, handle}
 //   Mac -> viewer  screen.app.activate.result {request, session, viewGen, ok}
 // session is the capture session of the picture being shown and viewGen the viewed display's
@@ -136,7 +136,7 @@ function project(catalog, limits = LIMITS) {
   for (const w of Array.isArray(c.minimized) ? c.minimized : []) add(w, true);
   const order = [...groups.values()].slice(0, GROUPS).filter((g) => picker.has(g.key)).map((g) => ({ ...g, running: true }));
   const running = [...order.filter((g) => g.front), ...order.filter((g) => !g.front)];
-  const seen = new Set(running.map((g) => g.key));
+  const seen = new Set(groups.keys());
   // Dormant saved-set apps and plain app tiles already offered to this Deck, by picker identity
   // (a tile's own label is not authority), under Deck's own 60-known cap.
   const dormant = [];
@@ -147,9 +147,16 @@ function project(catalog, limits = LIMITS) {
     dormantSeen.add(key);
     dormant.push({ key, running: false, front: false, pid: 0 });
   };
+  // Deck counts its distinct, non-running saved entries before looking up their icons.
+  // A removed app still occupies its place in those first 60.
+  const known = new Set();
   for (const s of Array.isArray(c.sets) ? c.sets : []) {
-    for (const it of Array.isArray(s && s.items) ? s.items : []) offer(it && it.key);
+    for (const it of Array.isArray(s && s.items) ? s.items : []) {
+      const key = it?.key;
+      if (known.size < GROUPS && typeof key === 'string' && key && !seen.has(key)) known.add(key);
+    }
   }
+  for (const key of known) offer(key);
   for (const key of Array.isArray(c.tiles) ? c.tiles.slice(0, 400) : []) offer(key);
   // Ordinary built-in defaults, only with space left after what this Deck already offers.
   const defaults = ['com.apple.Safari', 'com.apple.Notes', 'com.apple.TextEdit', 'com.apple.calculator']
@@ -205,12 +212,17 @@ class DeckApps {
     const read = Promise.resolve().then(fn);
     const done = () => { this.reads--; };
     read.then(done, done);
+    return this._until(read, deadline);
+  }
+
+  // Discard late replies, including a native acknowledgement that outlives this tap.
+  _until(work, deadline) {
     let timer;
     const late = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error('deadline')), Math.max(0, deadline - this.now()));
       if (timer && typeof timer.unref === 'function') timer.unref();
     });
-    return Promise.race([read, late]).finally(() => clearTimeout(timer));
+    return Promise.race([work, late]).finally(() => clearTimeout(timer));
   }
 
   // ctx: {still() -> Boolean, catalog() -> Promise<catalog>, send(msg), session(), viewGen()}
@@ -225,8 +237,8 @@ class DeckApps {
     this.listing = req;
     const deadline = this.now() + this.limits.listMs;
     try {
-      const catalog = await this._read(() => ctx.catalog(), deadline);
-      if (!ctx.still() || this.generation !== gen || this.now() > deadline) return;
+      const catalog = await this._read(() => this.generation === gen && ctx.still() ? ctx.catalog() : null, deadline);
+      if (!catalog || !ctx.still() || this.generation !== gen || this.now() >= deadline) return;
       if (ctx.session() !== session || ctx.viewGen() !== viewGen) return;
       const entries = project(catalog, this.limits);
       const rows = new Map();
@@ -254,25 +266,25 @@ class DeckApps {
     if (!ctx || !ctx.still()) return;
     if (req.session !== ctx.session() || req.viewGen !== ctx.viewGen()) return;
     const snap = this.snapshot;
-    // One use: the snapshot goes before any await, whatever happens next.
-    this.snapshot = null;
     if (!snap || snap.id !== req.snapshot || snap.generation !== this.generation ||
-        snap.session !== req.session || snap.viewGen !== req.viewGen || this.now() > snap.deadline) return;
+        snap.session !== req.session || snap.viewGen !== req.viewGen || this.now() >= snap.deadline) return;
     const row = snap.rows.get(req.handle);
     if (!row) return;
+    // Consume only this snapshot. A late tap must leave a newer listing usable.
+    this.snapshot = null;
     if (this.activating) return; // one activation at a time
     // The listing's own guard still holds for this snapshot, not just the tap's context.
     const listed = () => typeof snap.still !== 'function' || snap.still();
     if (!listed()) return;
     this.activating = true;
     const gen = this.generation;
-    const deadline = this.now() + this.limits.listMs;
+    const deadline = Math.min(snap.deadline, this.now() + this.limits.listMs);
     const alive = () => ctx.still() && listed() && this.generation === gen &&
-      this.now() <= deadline && this.now() <= snap.deadline &&
+      this.now() < deadline &&
       ctx.session() === req.session && ctx.viewGen() === req.viewGen;
     try {
       let fresh = null;
-      try { fresh = await this._read(() => ctx.fresh(), deadline); } catch (_) { fresh = null; }
+      try { fresh = await this._read(() => alive() ? ctx.fresh() : null, deadline); } catch (_) { fresh = null; }
       if (!alive()) return;
       if (!fresh) { ctx.send(refusal(T.SCREEN_APP_ACTIVATE_RESULT, req)); return; }
       const still = project(fresh, this.limits).find((e) => e.key === row.key);
@@ -289,7 +301,10 @@ class DeckApps {
       }
       if (!alive()) return; // the deadline or authority moved while rechecking: no switch
       let ok = false;
-      try { ok = (await this.activate(row.key, row.running ? row.pid : null)) !== false; } catch (_) { ok = false; }
+      try {
+        const action = this.activate(row.key, row.running ? row.pid : null);
+        ok = (await this._until(action, deadline)) !== false;
+      } catch (_) { ok = false; }
       if (ok && alive()) ctx.send({ t: T.SCREEN_APP_ACTIVATE_RESULT, ...echo(req), ok: true });
       else if (!ok && alive()) ctx.send(refusal(T.SCREEN_APP_ACTIVATE_RESULT, req));
     } finally {

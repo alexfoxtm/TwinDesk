@@ -47,22 +47,30 @@ video, Start, Stop and mode negotiation still work. Audio stays off.
 
 ### The viewer's Apps row
 
-A Galaxy viewer that has a Deck and an Apps row says `dockApps: 1` in its accepted
-`screen.policy`. The Mac echoes it on that viewer's `screen.state` only while the Deck is on.
-The viewer asks `screen.apps {request, session, viewGen}`: a fresh lowercase UUID, the capture
-session of the picture it is shown, and that viewed display's generation. The Mac answers
-`screen.apps.result` with the same three fields, `ok: true`, a `snapshot` UUID and up to 12
-`apps: [{handle, name, icon, running, front}]`. Each handle is opaque and belongs to that one
-snapshot; `icon` is a PNG data URL or empty; `front` implies `running`. Names and icons are the
-Deck picker's own, never a window title, path or process name. A tap sends
-`screen.app.activate {request, session, viewGen, snapshot, handle}` and the Mac answers
-`screen.app.activate.result {request, session, viewGen, ok}`. A refusal adds only `ok: false`.
-The snapshot is used once and expires after 10 s. The Mac checks the same owner and view again
-after every await and before its one native switch: a running row activates only the same running
-process it listed (the same bundle and the process id witnessed from its own window), and is
-refused, never relaunched, if that app quit or was replaced; a dormant row opens it only if it is
-still in the picker. A mismatched session, view, owner or expired snapshot gets no switch. Older
-viewers never send these and older Macs ignore them, so `PROTOCOL_VERSION` does not change.
+A Galaxy viewer with Deck enabled includes `dockApps: 1` in its accepted
+`screen.policy`. An eligible Mac echoes it in that viewer's `screen.state` while the
+current picture, Deck and control permissions are available. Older versions ignore
+these optional fields. The protocol version stays the same.
+
+The viewer requests `screen.apps {request, session, viewGen}` for the picture it
+decoded. The request ID is a fresh lowercase UUID. The Mac echoes those fields
+in `screen.apps.result` with `ok: true`, a snapshot UUID and up to 12 entries in
+`apps`. Each entry carries `{handle, name, icon, running, front}`. The handle belongs
+to that snapshot. Names and icons come from the Deck picker. The icon is a PNG
+data URL or an empty string. A front app is also running. Window titles, file paths,
+process IDs and bundle IDs stay on the Mac.
+
+A tap sends `screen.app.activate {request, session, viewGen, snapshot, handle}`.
+The Mac can acknowledge it with `screen.app.activate.result {request, session, viewGen, ok}`.
+The snapshot is single-use and expires after ten seconds. The Mac allows five
+seconds for each request, including the wait for native acknowledgement. Timeout
+does not retry or undo an action already dispatched. Each viewer can have one
+pair of native window and icon reads in progress.
+
+The Mac checks the original owner and picture again before acting. A running choice
+can activate only the process and bundle listed. If that process has quit, the Mac
+refuses the switch. A dormant choice still in the picker may launch or focus that
+app. If macOS refuses focus, the Mac reports failure.
 
 The computer can send `phone.app.info {package}` on the paired Android session to open that
 launcher app’s system App info. Older phones ignore the message.
