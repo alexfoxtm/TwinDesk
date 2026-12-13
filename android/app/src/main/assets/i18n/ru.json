@@ -1345,6 +1345,7 @@
   "Display {n}": "Дисплей {n}",
   "Desktop {n}": "Рабочий стол {n}",
   "Current": "Сейчас",
+  "Current app": "Текущее приложение",
   "Switching to {name}": "Переключение на {name}",
   "Showing {name}": "Показан {name}",
   "Showing {name}. That desktop isn’t on this screen anymore.": "Показан {name}. Этого рабочего стола больше нет на этом экране.",
