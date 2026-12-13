@@ -312,10 +312,14 @@ class Screen(core: Core) : Feature(core) {
     private fun clearDoctor() { doctorReading = null }
 
     // Only the route that accepted the attached WebHost may receive automatic viewport updates.
-    private data class ViewportAdmission(val route: Link.TrustedRoute, val peer: Host)
-    private var viewportAdmission: ViewportAdmission? = null
-    // The route the current screen.state arrived on. The Apps permission it carries is only
-    // read while that route is the accepted one: an older or alternate socket grants nothing.
+    private class ViewportAdmission(val route: Link.TrustedRoute, val peer: Host) {
+        // Ordinary pointer input also hears the fallback socket. Only this policy's
+        // primary may change the Apps decision, including lifting a previous veto.
+        var streamInput: Boolean? = null
+    }
+    @Volatile private var viewportAdmission: ViewportAdmission? = null
+    // Each admission owns its route object. A new attachment on the same socket
+    // must hear its own state and offer before Apps can use the picture.
     @Volatile private var stateRoute: Link.TrustedRoute? = null
 
     private var wantStart = false // the viewer opened before we knew whether the Mac shares
@@ -717,14 +721,17 @@ class Screen(core: Core) : Feature(core) {
         core.changed()
     }
 
-    internal fun onOffer(m: JSONObject, route: Link.TrustedRoute?, fromEmbedded: Boolean = false) {
+    internal fun onOffer(m: JSONObject, route: Link.TrustedRoute?, fromEmbedded: Boolean = false,
+                         policy: Link.TrustedRoute? = dockAdmission()) {
         // Link's socket can change while Core hands this message to the UI thread.
         if (route == null || !core.link.accepts(route) || !core.cableMediaOk(m)) return
         viewerRetry.stopRetries(route.marker)
         resetVideo()
         videoSession = m.optInt("session", -1)
         videoMarker = route.marker
-        videoRoute = route
+        videoRoute = policy?.takeIf {
+            it.marker === route.marker && it.revision === route.revision && core.link.admitted(route)
+        }
         val offer = JSONObject(m.toString()).put("viewerGeneration", videoGeneration)
         offer.remove("_netemTurn")
         core.link.netemRoute(route.marker)?.let {
@@ -960,8 +967,7 @@ class Screen(core: Core) : Feature(core) {
     // Only while the offer that produced that picture belongs to the accepted route's tenure.
     internal fun dockFrame(route: Link.TrustedRoute): Pair<Int, Long>? {
         if (!core.link.live(route)) return null
-        val video = videoRoute ?: return null
-        if (video.marker !== route.marker || video.revision !== route.revision) return null
+        if (videoRoute !== route) return null
         val session = videoSession ?: return null
         if (session <= 0 || !videoPlaying || decodedCapture != session.toLong()) return null
         val catalog = desktopCatalog ?: return null
@@ -977,9 +983,15 @@ class Screen(core: Core) : Feature(core) {
 
     // The Mac's screen.state, only while it was delivered on this accepted route.
     internal fun stateOn(route: Link.TrustedRoute): JSONObject? {
-        val s = state ?: return null
-        val r = stateRoute ?: return null
-        return s.takeIf { r.marker === route.marker && r.revision === route.revision }
+        return state?.takeIf { stateRoute === route }
+    }
+
+    internal fun dockInput(route: Link.TrustedRoute): Boolean {
+        val policy = viewportAdmission?.takeIf { it.route === route } ?: return false
+        val input = stateOn(route)?.opt("input")
+        // Direct may send stream.input only at connection time. A current full state
+        // can establish input, but neither signal can override the other's explicit off.
+        return input != false && (policy.streamInput ?: (input == true))
     }
 
     // True when the wait was dropped. Stop, revoked input, a closed viewer, a new
@@ -1191,8 +1203,8 @@ class Screen(core: Core) : Feature(core) {
 
     override fun onMessage(t: String, m: JSONObject): Boolean = onMessage(t, m, null)
 
-    // route: the tenure this message arrived on (null for a direct call or an alternate
-    // socket). The Apps permission in screen.state is scoped to it; other state is not.
+    // Only Apps uses the accepted policy captured at ingress. Legacy state and
+    // pointer controls still receive messages without one.
     internal fun onMessage(t: String, m: JSONObject, route: Link.TrustedRoute?): Boolean {
         if (t == "screen.textFocus") {
             if (viewing && inputOn && !core.lockView.presented && core.host?.os == "mac") keyboard(true)
@@ -1235,6 +1247,7 @@ class Screen(core: Core) : Feature(core) {
             }
             "stream.input" -> {
                 inputOn = m.optBoolean("on", true)
+                viewportAdmission?.takeIf { it.route === route }?.streamInput = m.opt("on") == true
                 dockApps.onState()
                 host?.post(msg("viewer.input", "on" to pointerInput()))
                 if (!inputOn) {

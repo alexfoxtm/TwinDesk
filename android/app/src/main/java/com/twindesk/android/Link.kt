@@ -84,6 +84,9 @@ class Link(
         fun onRouteResumed() = onChange()
         fun onWelcome(host: Host)
         fun onMessage(m: JSONObject, route: TrustedRoute?, source: WebSocket)
+        fun dockAdmission(): TrustedRoute? = null
+        fun onMessage(m: JSONObject, route: TrustedRoute?, source: WebSocket, policy: TrustedRoute?) =
+            onMessage(m, route, source)
         fun onClosed(host: Host, code: String?)
         fun onEmbeddedClosed(host: Host, code: String?) = onClosed(host, code)
         fun onEmbeddedMediaReady(route: TrustedRoute) {}
@@ -1483,6 +1486,7 @@ class Link(
             val receivedWall = System.currentTimeMillis()
             // Captured at ingress: a feature must not act on a tenure that changed while queued.
             val revision = widgetRouteRevision
+            val policy = events.dockAdmission()?.takeIf { it.marker === webSocket && admitted(it) }
             // The Doctor's Check is timed where its echo arrives, before any link work queues
             // behind it. Only while one waits is the frame parsed here.
             if (roundTripCheck.waiting) onRoundTripEcho(text, webSocket, receivedAt)
@@ -1498,7 +1502,7 @@ class Link(
                     }
                 } else if (webSocket === ws || webSocket === alt) {
                     lastRxOf[webSocket] = receivedWall
-                    onText(text, webSocket, receivedAt, receivedWall, revision)
+                    onText(text, webSocket, receivedAt, receivedWall, revision, policy)
                 } else if (text.length <= 512) {
                     val m = runCatching { JSONObject(text) }.getOrNull()
                     if (m?.optString("t") == Proto.T.PHONE_APPS_LIST) logInventoryDrop(m, "displaced-socket")
@@ -1632,7 +1636,9 @@ class Link(
         roundTripCheck.pong(m.opt("ts"), ingress, receivedAt)
     }
 
-    private fun onText(text: String, ingress: WebSocket, receivedAt: Long, receivedWall: Long, ingressRevision: Any) {
+    @JvmOverloads
+    private fun onText(text: String, ingress: WebSocket, receivedAt: Long, receivedWall: Long,
+                       ingressRevision: Any, policy: TrustedRoute? = events.dockAdmission()) {
         val m = runCatching { JSONObject(text) }.getOrNull() ?: return
         val t = m.optString("t")
         // Replace any wire value with the local ingress time before posting to the feature.
@@ -1720,7 +1726,13 @@ class Link(
             if (t == Proto.T.PHONE_APPS_LIST) {
                 Log.i("PhoneApps", "Inventory wire requestId=${phoneAppsLogId(m)} primary=${ingress === ws} routeAccepted=${route != null} ble=$ble embedded=$embedded wired=$wired")
             }
-            events.onMessage(m, route, ingress)
+            // Preserve ordinary video and pointer delivery. Apps alone needs the policy
+            // observed before the link queue, even when the same socket has returned.
+            when (t) {
+                "screen.state", "stream.input", "rtc.offer", Proto.T.SCREEN_APPS_RESULT, Proto.T.SCREEN_APP_ACTIVATE_RESULT ->
+                    events.onMessage(m, route, ingress, policy?.takeIf { it.revision === ingressRevision })
+                else -> events.onMessage(m, route, ingress)
+            }
         } else if (t == Proto.T.PHONE_APPS_LIST) {
             logInventoryDrop(m, "not-connected")
         }
