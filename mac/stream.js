@@ -45,17 +45,23 @@ class Stream extends EventEmitter {
     this.view = { status: 'off', display: null, width: 0, height: 0, fps: 0, mbps: 0, encoder: '', codec: '' };
 
     session.defaultSession.setDisplayMediaRequestHandler(async (_req, cb) => {
+      // Electron's one-shot callback throws when it refuses: video was asked for and none is
+      // given, or the frame is gone. That is the refusal, not a source failure, so answer once
+      // and keep its throw out of the catch below, which would otherwise answer a second time.
+      const answer = (streams) => {
+        try { cb(streams); } catch (e) { console.error(`[stream] display request not answered: ${e.message}`); }
+      };
       try {
-        if (!this.active) return cb({});
+        if (!this.active) return answer({});
         // The sound, when asked for: Chromium's loopback (audiohub.js loopback()).
         const active = this.active, win = this.win;
         const target = this.displays.target();
-        if (!target || target.id !== active.displayId) return cb({});
+        if (!target || target.id !== active.displayId) return answer({});
         const source = await this._source(target);
-        cb(this.active === active && this.win === win && this.displays.target()?.id === target.id ? { video: source, ...(_req.audioRequested ? { audio: 'loopback' } : {}) } : {});
+        answer(this.active === active && this.win === win && this.displays.target()?.id === target.id ? { video: source, ...(_req.audioRequested ? { audio: 'loopback' } : {}) } : {});
       } catch (e) {
         console.error(`[stream] no capture source: ${e.message}`);
-        cb({});
+        answer({});
       }
     });
 

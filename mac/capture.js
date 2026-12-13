@@ -89,11 +89,11 @@ async function getStream(sourceId, width, height, fps, audio) {
 
 // Every frame matters more than the last bit of sharpness: under pressure the encoder lowers
 // quality, never the frame rate (dropped frames are what feels jagged and what adds lag).
-async function start({ session, bitrateMbps, sourceId, width, height, audio, fps = 60, ice, codec, steady, detailSource, stats }) {
+async function start({ session, bitrateMbps, sourceId, width, height, audio, fps = 60, ice, codec, steady, detailSource, stats: statsOn }) {
   close();
   const me = { session, pendingIce: [], remoteSet: false, last: null };
   // undefined: mesh, and any start that omits the flag, keeps sending every sample.
-  if (typeof stats === 'boolean') me.reportStats = stats;
+  if (typeof statsOn === 'boolean') me.reportStats = statsOn;
   cur = me;
   try {
     me.stream = await getStream(sourceId, width, height, fps, audio);
@@ -154,7 +154,7 @@ async function start({ session, bitrateMbps, sourceId, width, height, audio, fps
     const pl = /a=fmtp:\d+ .*profile-level-id=([0-9a-f]{6})/i.exec(pc.localDescription.sdp);
     console.log(`offer: first H.264 profile-level-id ${pl ? pl[1] : 'none'}`);
     api.state({ session, status: 'waiting for answer' });
-    me.statsTimer = setInterval(() => stats(me), 1000);
+    me.statsTimer = setInterval(() => stats(me).catch((e) => console.warn('screen stats unavailable:', e.message)), 1000);
   } catch (e) {
     console.error('capture start failed:', e);
     if (cur === me) api.state({ session, status: `error: ${e.message}` });

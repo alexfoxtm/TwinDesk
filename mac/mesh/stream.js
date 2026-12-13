@@ -55,19 +55,25 @@ function setHandler() {
   if (handlerSet) return;
   handlerSet = true;
   session.defaultSession.setDisplayMediaRequestHandler(async (req, cb) => {
+    // Electron's one-shot callback throws when it refuses: video was asked for and none is
+    // given, or the frame is gone. That is the refusal, not a source failure, so answer once
+    // and keep its throw out of the catch below, which would otherwise answer a second time.
+    const answer = (streams) => {
+      try { cb(streams); } catch (e) { console.error(`[stream] display request not answered: ${e.message}`); }
+    };
     try {
       const wc = req.frame ? webContents.fromFrame(req.frame) : null;
       const st = wc && byCapture.get(wc.id);
-      if (!st?.active || st.active.session !== st.session || st.win?.webContents !== wc || !st._sharing()) return cb({});
+      if (!st?.active || st.active.session !== st.session || st.win?.webContents !== wc || !st._sharing()) return answer({});
       // The sound, when asked for: Chromium's loopback (audiohub.js loopback()).
       const active = st.active, win = st.win;
       const target = st._target();
-      if (!st._captures(target, active)) return cb({});
+      if (!st._captures(target, active)) return answer({});
       const source = await st._source(target);
-      cb(st.active === active && active.session === st.session && st.win === win && st._sharing() && st._captures(st._target(), active) ? { video: source, ...(req.audioRequested ? { audio: 'loopback' } : {}) } : {});
+      answer(st.active === active && active.session === st.session && st.win === win && st._sharing() && st._captures(st._target(), active) ? { video: source, ...(req.audioRequested ? { audio: 'loopback' } : {}) } : {});
     } catch (e) {
       console.error(`[stream] no capture source: ${e.message}`);
-      cb({});
+      answer({});
     }
   });
   // Chromium gave no sound (capture.js): that window's Stream takes the helper's capture instead.
