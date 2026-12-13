@@ -49,3 +49,11 @@ internal class ViewerInput(private val menuKeys: Set<Int>, private val backKey: 
         holding = null
     }
 }
+
+// Whether a posted attach (ViewerActivity.onStart) may still run. Its WebView is only touched when
+// the viewer is started, the WebView is open (destroy sets closed), and the post is the latest one
+// asked for: onStop and onDestroy move the generation on, so a late post does nothing.
+internal object ViewerAttach {
+    fun mayAttach(started: Boolean, closed: Boolean, asked: Int, latest: Int): Boolean =
+        started && !closed && asked == latest
+}

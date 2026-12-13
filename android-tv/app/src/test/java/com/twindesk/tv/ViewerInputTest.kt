@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The viewer's input owner (ViewerInput, used by ViewerActivity): which side of the viewer gets a remote
-// key, and what a key that changes the bar owns. Four cases: cancel (Back), focus loss, a channel
-// switch (a bar button), and repeated input stopped.
+// The viewer's pure policies (ViewerInput and ViewerAttach, used by ViewerActivity): which side of the
+// viewer gets a remote key, what a key that changes the bar owns, and whether a posted attach may still
+// touch the WebView. Four input cases: cancel (Back), focus loss, a channel switch (a bar button), and
+// repeated input stopped. The attach table adds the closed-WebView and late-attach cases.
 package com.twindesk.tv
 
 import android.view.KeyEvent
@@ -71,6 +72,24 @@ class ViewerInputTest {
                 }
                 assertEquals("${c.name} (${c.what}): ${s.label} bar", s.bar, input.barShown)
             }
+        }
+    }
+
+    // A posted attach (ViewerActivity.onStart): may it touch the WebView and the session?
+    private class Attach(val name: String, val started: Boolean, val closed: Boolean, val asked: Int, val latest: Int, val may: Boolean)
+
+    private val attachCases = listOf(
+        Attach("the viewer is on screen and its WebView is open", started = true, closed = false, asked = 1, latest = 1, may = true),
+        Attach("the WebView was closed first", started = true, closed = true, asked = 1, latest = 1, may = false),
+        Attach("the viewer stopped first", started = false, closed = false, asked = 1, latest = 1, may = false),
+        Attach("a newer onStart replaced the post", started = true, closed = false, asked = 1, latest = 2, may = false),
+        Attach("stopped and started again: the newest post may", started = true, closed = false, asked = 2, latest = 2, may = true),
+    )
+
+    @Test
+    fun attachPolicy() {
+        for (c in attachCases) {
+            assertEquals(c.name, c.may, ViewerAttach.mayAttach(c.started, c.closed, c.asked, c.latest))
         }
     }
 }
