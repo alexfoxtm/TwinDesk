@@ -56,7 +56,7 @@ class ViewerDockAppsTest {
             .apply { isAccessible = true }.invoke(core.link, socket)
     }
 
-    private fun state(dockApps: Int = 1, on: Boolean = true): JSONObject {
+    private fun state(dockApps: Any = 1, on: Boolean = true): JSONObject {
         val display = JSONObject().put("id", "1").put("name", "Built-in").put("primary", true)
             .put("current", 0).put("count", 2).put("spaces", JSONArray(listOf("10", "11")))
         val desktops = JSONObject().put("rev", 7).put("viewing", "1").put("viewGen", 3).put("capture", 5)
@@ -125,9 +125,12 @@ class ViewerDockAppsTest {
 
     @Test fun listingKeepsOnlyExactUniqueBoundedRows() {
         val good = UUID.randomUUID().toString()
+        val claimed = UUID.randomUUID().toString()
         val m = listing(
             row(handle = good, name = "Safari", front = true),
             row(handle = good, name = "Duplicate"),
+            row(handle = claimed, name = "One"),
+            row(handle = claimed, name = "Malformed twin", running = "true"),
             row(name = "Front but quit", running = false, front = true),
             row(name = ""),
             row(name = "x".repeat(81)),
@@ -138,7 +141,8 @@ class ViewerDockAppsTest {
             row(name = "Finder", front = true),
         )
         val parsed = requireNotNull(DockAppsWire.parseListing(m))
-        // Both rows of a repeated handle are ambiguous, so neither is listed.
+        // Both rows of a repeated handle are ambiguous, so neither is listed: a malformed
+        // twin still claims the handle before its other fields are filtered.
         assertEquals(listOf("Notes", "Finder"), parsed.rows.map { it.name })
         assertEquals(listOf(false, true), parsed.rows.map { it.front })
     }
@@ -273,17 +277,29 @@ class ViewerDockAppsTest {
         assertFalse("a hidden row cannot be picked again", apps.activate(picked))
     }
 
-    @Test fun refusalReplacementAndLateAnswerCarryNoAuthorityForward() = withViewer(dockApps = 0) { core, socket, route, _ ->
+    @Test fun refusalReplacementAndLateAnswerCarryNoAuthorityForward() = withViewer(dockApps = 0) { core, socket, route, viewer ->
         val apps = core.screen.dockApps
         assertFalse(apps.available)
         apps.show()
         assertTrue(frames(socket, Proto.T.SCREEN_APPS).isEmpty())
 
+        // dockApps is exactly the number 1: no other number is support.
+        core.onMessage(state(dockApps = 2), route, socket)
+        idle()
+        assertFalse("dockApps 2 is not support", apps.available)
+        core.onMessage(state(dockApps = 1.5), route, socket)
+        idle()
+        assertFalse("dockApps 1.5 is not support", apps.available)
+        assertTrue(frames(socket, Proto.T.SCREEN_APPS).isEmpty())
+
+        // The open intent survives: support arriving later lists without another show().
         core.onMessage(state(dockApps = 1), route, socket)
         idle()
         assertTrue(apps.available)
-        apps.show()
+        assertEquals(1, frames(socket, Proto.T.SCREEN_APPS).size)
+        apps.show() // idempotent while open
         val ask = frames(socket, Proto.T.SCREEN_APPS).single()
+
         core.onMessage(refusal(ask.getString("request")), route, socket)
         idle()
         assertTrue(apps.rows.isEmpty())
@@ -304,20 +320,44 @@ class ViewerDockAppsTest {
         assertTrue(apps.rows.isEmpty())
         assertTrue(frames(replacement, Proto.T.SCREEN_APPS).isEmpty())
 
-        // Back on the original socket is still a new tenure (A-B-A): the old answer stays dead,
-        // and only a request made after the return can be answered.
+        // Back on the original socket is still a new tenure (A-B-A): the old answer stays dead
+        // and nothing lists on the returned tenure until a newly accepted viewer and frame.
         replaceSocket(core, socket)
+        val listed = frames(socket, Proto.T.SCREEN_APPS).size
+        apps.onState()
+        idle()
+        assertEquals("a returned socket lists nothing on its own", listed, frames(socket, Proto.T.SCREEN_APPS).size)
+        core.onMessage(listing(row(name = "Old socket"), request = second.getString("request")), route, socket)
+        idle()
+        assertTrue(apps.rows.isEmpty())
+
+        // A genuine readmission through the viewer's policy path, with a fresh picture, lists.
+        readmit(core, viewer, socket)
         apps.onState()
         idle()
         val third = frames(socket, Proto.T.SCREEN_APPS).last()
         assertNotEquals(second.getString("request"), third.getString("request"))
-        core.onMessage(listing(row(name = "Old socket"), request = second.getString("request")), route, socket)
+        core.onMessage(listing(row(name = "Fresh"), request = third.getString("request")), requireNotNull(core.link.currentTrustedRoute()), socket)
         idle()
-        assertTrue(apps.rows.isEmpty())
+        assertEquals(listOf("Fresh"), apps.rows.map { it.name })
         apps.hide()
     }
 
-    @Test fun iconDecodeIsBoundToTheListingThatAskedForIt() = withViewer { core, socket, route, _ ->
+    // A newly accepted viewer and a fresh picture on the current tenure: the only way back
+    // after a socket returns. Nothing is created here that the viewer's own path does not.
+    private fun readmit(core: Core, viewer: WebHost, socket: Socket) {
+        val route = requireNotNull(core.link.currentTrustedRoute())
+        core.onMessage(state(), route, socket)
+        idle()
+        core.screen.attach(viewer, 640, 480)
+        idle()
+        core.screen.onOffer(msg("rtc.offer", "session" to 5), route)
+        val generation = core.screen.read("videoGeneration") as Int
+        core.screen.videoState(viewer, generation, 5, true, 640, 480)
+        idle()
+    }
+
+    @Test fun iconDecodeIsBoundToTheListingThatAskedForIt() = withViewer { core, socket, route, viewer ->
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
         val finished = CountDownLatch(1)
@@ -339,21 +379,44 @@ class ViewerDockAppsTest {
         idle()
         assertTrue("a decode finishing on a retired route publishes nothing", apps.rows.isEmpty())
 
-        // A decode that finishes while the listing is still current does publish its row.
+        // A decode that finishes while the listing is still current does publish its row,
+        // after the returned socket is readmitted through the viewer's own policy path.
         replaceSocket(core, socket)
         apps.hide()
-        val back = requireNotNull(core.link.currentTrustedRoute())
+        readmit(core, viewer, socket)
         val current = ViewerDockApps(core, core.screen,
             decode = { Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888) },
             worker = Executor { it.run() },
             clock = { 1_000L })
         current.show()
         val again = frames(socket, Proto.T.SCREEN_APPS).last()
-        current.onResult(Proto.T.SCREEN_APPS_RESULT, listing(row(name = "Safari", icon = icon()), request = again.getString("request")), back)
+        current.onResult(Proto.T.SCREEN_APPS_RESULT, listing(row(name = "Safari", icon = icon()), request = again.getString("request")), requireNotNull(core.link.currentTrustedRoute()))
         idle()
         assertEquals(1, current.rows.size)
         assertNotNull(current.rows[0].icon)
         current.hide()
+
+        // A decode that finishes after the snapshot's life publishes nothing: the deadline
+        // comes from the reply's receipt and the request, not from when the icons are ready.
+        var now = 1_000L
+        val lateStarted = CountDownLatch(1)
+        val lateRelease = CountDownLatch(1)
+        val lateFinished = CountDownLatch(1)
+        val late = ViewerDockApps(core, core.screen,
+            decode = { lateStarted.countDown(); lateRelease.await(8, TimeUnit.SECONDS); lateFinished.countDown(); Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888) },
+            worker = core.bg,
+            clock = { now })
+        late.show()
+        idle()
+        val lateAsk = frames(socket, Proto.T.SCREEN_APPS).last()
+        late.onResult(Proto.T.SCREEN_APPS_RESULT, listing(row(name = "Departed", icon = icon()), request = lateAsk.getString("request")), requireNotNull(core.link.currentTrustedRoute()))
+        assertTrue("the real executor is decoding", lateStarted.await(8, TimeUnit.SECONDS))
+        now += ViewerDockApps.LIST_LIFE_MS + 1
+        lateRelease.countDown()
+        assertTrue(lateFinished.await(8, TimeUnit.SECONDS))
+        idle()
+        assertTrue("a decode finishing past the snapshot's life publishes nothing", late.rows.none { it.name == "Departed" })
+        late.hide()
     }
 
     @Test fun playbackRecoveryAndExpiryRetireRows() = withViewer { core, socket, route, viewer ->
@@ -375,6 +438,22 @@ class ViewerDockAppsTest {
         val again = frames(socket, Proto.T.SCREEN_APPS).last()
         assertNotEquals(ask.getString("request"), again.getString("request"))
         apps.hide()
+
+        // A reply consumed after the five-second request deadline is late even when its
+        // timeout callback has not run: it lists nothing and starts no retry.
+        var lateNow = 1_000L
+        val timed = ViewerDockApps(core, core.screen,
+            decode = { Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888) },
+            worker = Executor { it.run() },
+            clock = { lateNow })
+        timed.show()
+        idle()
+        val timedAsk = frames(socket, Proto.T.SCREEN_APPS).last()
+        lateNow += ViewerDockApps.LIST_TIMEOUT_MS + 1
+        timed.onResult(Proto.T.SCREEN_APPS_RESULT, listing(row(name = "Late"), request = timedAsk.getString("request")), route)
+        idle()
+        assertTrue("a reply after the request deadline lists nothing", timed.rows.isEmpty())
+        timed.hide()
 
         // Expiry retires the old actionable rows before any new snapshot can arrive.
         var now = 1_000L
