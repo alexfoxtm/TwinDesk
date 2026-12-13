@@ -37,7 +37,12 @@ class DirectDeckApps {
     this._lockLife = null; // the last actual lock lifetime seen (Stream.noteLock), not a sample
     const sync = () => this.sync();
     for (const ev of ['client', 'closed', 'transport']) peer.on(ev, sync);
-    if (stream && typeof stream.on === 'function') { stream.on('change', sync); stream.on('lock', sync); }
+    if (stream && typeof stream.on === 'function') {
+      stream.on('change', sync);
+      stream.on('lock', sync);
+      // Drop even if a request arrived before the first state sync recorded its grant.
+      stream.on('sharing-remote', (on) => on ? this.sync() : this.exchange.drop());
+    }
     if (kvm && typeof kvm.on === 'function') kvm.on('change', sync);
     peer.on(`t:${T.SCREEN_POLICY}`, (m) => { sync(); if (!m || m.accept !== true || m.dockApps !== 1) this.exchange.drop(); });
     this.sync();

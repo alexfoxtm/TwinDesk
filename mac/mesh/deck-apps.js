@@ -46,7 +46,11 @@ class MeshDeckApps {
       for (const ev of ['welcome', 'closed']) bus.onPeer(ev, (pid) => { if (pid === this.id()) sync(); });
     }
     if (this.hub && typeof this.hub.on === 'function') this.hub.on('selected', sync);
-    if (stream && typeof stream.on === 'function') stream.on('change', sync);
+    if (stream && typeof stream.on === 'function') {
+      stream.on('change', sync);
+      // Drop even if a request arrived before the first state sync recorded its grant.
+      stream.on('sharing-remote', (on) => on ? this.sync() : this.exchange.drop());
+    }
     if (kvm && typeof kvm.on === 'function') kvm.on('change', sync);
     this.sync();
   }
