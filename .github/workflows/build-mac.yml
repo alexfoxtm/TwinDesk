@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Exact existing fork version/build tag. Empty = private CI artifacts only.
+        description: Exact existing fork version/build tag. Empty = CI workflow artifacts only; nothing attached to a release.
         required: false
         default: ''
       ref:

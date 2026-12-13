@@ -17,7 +17,7 @@ git init -q
 git add .
 git -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
 head=$(git rev-parse HEAD)
-unset TWINDESK_COORDINATOR_REF
+unset TWINDESK_COORDINATOR_REF TWINDESK_FORK_REF
 export PATH="$WORK/repo/stub:$PATH" TWINDESK_COMPILE_SLOT="$WORK/slot" TWINDESK_COMPILE_WAIT_SECONDS=0
 tools/build/local-build.sh android "$head" --check
 test ! -e "$TWINDESK_COMPILE_SLOT"
@@ -35,6 +35,10 @@ export TWINDESK_COORDINATOR_REF=refs/heads/coordinator
 tools/build/local-build.sh android "$head" --check
 later=$(git -c user.name=fixture -c user.email=fixture@example.invalid commit-tree HEAD^{tree} -p HEAD -m later)
 git update-ref refs/heads/coordinator "$later"
+if tools/build/local-build.sh android "$head" --check; then exit 1; fi
+git update-ref refs/heads/coordinator "$head"
+git update-ref refs/fork-main "$later"
+export TWINDESK_FORK_REF=refs/fork-main
 if tools/build/local-build.sh android "$head" --check; then exit 1; fi
 test ! -e "$TWINDESK_COMPILE_SLOT"
 echo 'local build contract fixtures passed'

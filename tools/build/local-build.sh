@@ -16,7 +16,7 @@ verify_inputs() {
   [ -z "$state" ] || die 'commit all build inputs first'
   # A local integration may follow a coordinator branch as well as fork main.
   if [ -n "${TWINDESK_COORDINATOR_REF:-}" ]; then
-    for ref in "$TWINDESK_COORDINATOR_REF" refs/remotes/origin/main; do
+    for ref in "$TWINDESK_COORDINATOR_REF" refs/remotes/origin/main "${TWINDESK_FORK_REF:-refs/remotes/origin/main}"; do
       git merge-base --is-ancestor "$ref" "$expected" || die "missing or stale input: $ref; integrate and retest"
     done
   fi
