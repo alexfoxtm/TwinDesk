@@ -3178,5 +3178,20 @@
   "The backup didn’t finish": "La copia no terminó",
   "Disconnect alerts": "Avisos de desconexión",
   "When a connected phone drops and stays away for 5 seconds": "Cuando un teléfono conectado se desconecta y no vuelve en 5 segundos",
-  "TwinDesk connects again when it’s back.": "TwinDesk se volverá a conectar cuando vuelva."
+  "TwinDesk connects again when it’s back.": "TwinDesk se volverá a conectar cuando vuelva.",
+  "Edit portal": "Editar portal",
+  "Choose new target": "Elegir nuevo destino",
+  "Make room": "Hacer espacio",
+  "Split edge": "Dividir borde",
+  "Undo": "Deshacer",
+  "Portal removed.": "Portal eliminado.",
+  "Return path is ambiguous: two portals share this destination edge.": "La ruta de regreso es ambigua: dos portales comparten este borde de destino.",
+  "top half": "mitad superior",
+  "bottom half": "mitad inferior",
+  "left half": "mitad izquierda",
+  "right half": "mitad derecha",
+  "Editing: {portal}": "Editando: {portal}",
+  "Keys for this portal": "Teclas para este portal",
+  "Changes apply immediately to this portal.": "Los cambios se aplican de inmediato a este portal.",
+  "Built-in": "Integrada"
 });

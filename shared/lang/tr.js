@@ -3178,5 +3178,20 @@
   "The backup didn’t finish": "Yedekleme bitmedi",
   "Disconnect alerts": "Bağlantı kesilme uyarıları",
   "When a connected phone drops and stays away for 5 seconds": "Bağlı bir telefonun bağlantısı kesilip 5 saniye geri gelmediğinde",
-  "TwinDesk connects again when it’s back.": "Geri geldiğinde TwinDesk yeniden bağlanır."
+  "TwinDesk connects again when it’s back.": "Geri geldiğinde TwinDesk yeniden bağlanır.",
+  "Edit portal": "Portalı düzenle",
+  "Choose new target": "Yeni hedef seç",
+  "Make room": "Yer aç",
+  "Split edge": "Kenarı böl",
+  "Undo": "Geri al",
+  "Portal removed.": "Portal kaldırıldı.",
+  "Return path is ambiguous: two portals share this destination edge.": "Dönüş yolu belirsiz: İki portal bu hedef kenarı paylaşıyor.",
+  "top half": "üst yarı",
+  "bottom half": "alt yarı",
+  "left half": "sol yarı",
+  "right half": "sağ yarı",
+  "Editing: {portal}": "Düzenleniyor: {portal}",
+  "Keys for this portal": "Bu portal için tuşlar",
+  "Changes apply immediately to this portal.": "Değişiklikler bu portala hemen uygulanır.",
+  "Built-in": "Yerleşik"
 });

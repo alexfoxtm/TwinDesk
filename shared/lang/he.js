@@ -4061,5 +4061,20 @@
   "The backup didn’t finish": "הגיבוי לא הסתיים",
   "Disconnect alerts": "התראות ניתוק",
   "When a connected phone drops and stays away for 5 seconds": "כשטלפון מחובר מתנתק ולא חוזר תוך 5 שניות",
-  "TwinDesk connects again when it’s back.": "TwinDesk יתחבר שוב כשהוא יחזור."
+  "TwinDesk connects again when it’s back.": "TwinDesk יתחבר שוב כשהוא יחזור.",
+  "Edit portal": "ערוך שער",
+  "Choose new target": "בחר יעד חדש",
+  "Make room": "פנה מקום",
+  "Split edge": "פצל קצה",
+  "Undo": "בטל",
+  "Portal removed.": "השער הוסר.",
+  "Return path is ambiguous: two portals share this destination edge.": "דרך החזרה אינה ברורה: שני שערים חולקים את קצה היעד הזה.",
+  "top half": "חצי עליון",
+  "bottom half": "חצי תחתון",
+  "left half": "חצי שמאלי",
+  "right half": "חצי ימני",
+  "Editing: {portal}": "עורך: {portal}",
+  "Keys for this portal": "מקשים לשער זה",
+  "Changes apply immediately to this portal.": "השינויים חלים מיד על שער זה.",
+  "Built-in": "מובנית"
 });

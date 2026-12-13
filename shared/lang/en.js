@@ -3178,5 +3178,20 @@
   "The backup didn’t finish": "The backup didn’t finish",
   "Disconnect alerts": "Disconnect alerts",
   "When a connected phone drops and stays away for 5 seconds": "When a connected phone drops and stays away for 5 seconds",
-  "TwinDesk connects again when it’s back.": "TwinDesk connects again when it’s back."
+  "TwinDesk connects again when it’s back.": "TwinDesk connects again when it’s back.",
+  "Edit portal": "Edit portal",
+  "Choose new target": "Choose new target",
+  "Make room": "Make room",
+  "Split edge": "Split edge",
+  "Undo": "Undo",
+  "Portal removed.": "Portal removed.",
+  "Return path is ambiguous: two portals share this destination edge.": "Return path is ambiguous: two portals share this destination edge.",
+  "top half": "top half",
+  "bottom half": "bottom half",
+  "left half": "left half",
+  "right half": "right half",
+  "Editing: {portal}": "Editing: {portal}",
+  "Keys for this portal": "Keys for this portal",
+  "Changes apply immediately to this portal.": "Changes apply immediately to this portal.",
+  "Built-in": "Built-in"
 });

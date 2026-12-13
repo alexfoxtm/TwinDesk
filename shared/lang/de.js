@@ -3178,5 +3178,20 @@
   "The backup didn’t finish": "Die Sicherung wurde nicht abgeschlossen",
   "Disconnect alerts": "Hinweise bei Verbindungsabbruch",
   "When a connected phone drops and stays away for 5 seconds": "Wenn ein verbundenes Smartphone die Verbindung verliert und 5 Sekunden lang weg bleibt",
-  "TwinDesk connects again when it’s back.": "TwinDesk verbindet sich wieder, sobald es zurück ist."
+  "TwinDesk connects again when it’s back.": "TwinDesk verbindet sich wieder, sobald es zurück ist.",
+  "Edit portal": "Portal bearbeiten",
+  "Choose new target": "Ziel neu wählen",
+  "Make room": "Platz machen",
+  "Split edge": "Kante aufteilen",
+  "Undo": "Rückgängig",
+  "Portal removed.": "Portal entfernt.",
+  "Return path is ambiguous: two portals share this destination edge.": "Rückweg unklar: Zwei Portale teilen sich diese Zielkante.",
+  "top half": "obere Hälfte",
+  "bottom half": "untere Hälfte",
+  "left half": "linke Hälfte",
+  "right half": "rechte Hälfte",
+  "Editing: {portal}": "Bearbeitet: {portal}",
+  "Keys for this portal": "Tasten für dieses Portal",
+  "Changes apply immediately to this portal.": "Änderungen gelten sofort für dieses Portal.",
+  "Built-in": "Intern"
 });
