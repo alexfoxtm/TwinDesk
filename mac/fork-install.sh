@@ -899,9 +899,13 @@ require_physical_device() {
   case "$serial" in
     emulator-*) fail "phone: ${serial} is an emulator; --device must name a physical device" ;;
   esac
-  qemu=$(no_err_trap "$ADB" -s "$serial" shell getprop ro.kernel.qemu 2>/dev/null) || qemu=""
+  # Fail closed: an unreadable, empty or unknown answer is not "physical".
+  qemu=$(no_err_trap "$ADB" -s "$serial" shell getprop ro.kernel.qemu) ||
+    fail "phone: could not read whether ${serial} is an emulator (adb failed); nothing was installed"
   case "$qemu" in
+    0|false) ;;
     1|true) fail "phone: ${serial} is an emulator; --device must name a physical device" ;;
+    *) fail "phone: could not tell whether ${serial} is an emulator (ro.kernel.qemu='${qemu}'); nothing was installed" ;;
   esac
 }
 
@@ -1125,9 +1129,8 @@ main() {
   [ -n "$APPLICATIONS" ] || fail "FORK_INSTALL_APPLICATIONS is empty"
   if [ -n "$DEVICE" ] && [ "$DRY_RUN" -eq 0 ] && [ "$NO_INSTALL" -eq 0 ]; then
     resolve_adb
-    if [ -n "$ADB" ]; then
-      require_physical_device "$DEVICE"
-    fi
+    [ -n "$ADB" ] || fail "adb not found; --device ${DEVICE} cannot be checked or installed"
+    require_physical_device "$DEVICE"
   fi
   load_identity
   load_commit
