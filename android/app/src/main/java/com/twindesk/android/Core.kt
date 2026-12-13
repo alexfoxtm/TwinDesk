@@ -1103,6 +1103,10 @@ class Core private constructor(val ctx: Context) : Link.Events {
                             true
                         }
                         f === remote && t == Proto.T.REMOTE_STATE -> remote.onMessage(t, m, route)
+                        f === screen && (t == Proto.T.SCREEN_APPS_RESULT || t == Proto.T.SCREEN_APP_ACTIVATE_RESULT) -> {
+                            screen.dockApps.onResult(t, m, route)
+                            true
+                        }
                         f === screen && t == "screen.state" -> {
                             screen.noteSharingRoute(m, route)
                             screen.onMessage(t, m)
