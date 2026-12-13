@@ -212,9 +212,9 @@ final class Signer: Feature {
     func update() {
         guard !running, core.connected, available else { return }
         guard facts.signedIn else { needsSignIn = true; core.changed(); return }
-        guard !newer.isEmpty else { return } // only a release whose IPA is confirmed, and newer than this build
+        guard !newer.isEmpty, !core.updates.installTag.isEmpty else { return } // only a release whose IPA and exact tag are confirmed, and newer than this build
         guard !updateV || !updateTarget.isEmpty else { return } // never a new update after losing the binding
-        updateReply = (newer, updateTarget, "") // a local initiative: no request to echo
+        updateReply = (core.updates.installTag, updateTarget, "") // a local initiative: no request to echo
         updating = true
         begin()
     }
@@ -341,8 +341,12 @@ final class Signer: Feature {
             // A request or initiative bound to a binding acts only on that same one.
             if let g = grant, !g.target.isEmpty, g.target != self.updateTarget { return }
             guard Updates.agrees(mac: self.latest, promised: tag) else { return } // the computer may name another release now
-            guard Updates.installTarget(own: self.core.updates.latest, ownDownload: self.core.updates.download,
-                                        mac: tag, current: self.core.updates.current, installedBuild: self.core.updates.currentBuild) == tag else { return }
+            let own = self.core.updates.latest
+            let exact = self.core.updates.installTag // the spelling the confirmed download path has
+            guard !own.isEmpty, !exact.isEmpty,
+                  Updates.installTarget(own: own, ownDownload: self.core.updates.download,
+                                        mac: tag, current: self.core.updates.current, installedBuild: self.core.updates.currentBuild) == own,
+                  Updates.agrees(mac: tag, promised: exact) else { return }
             let unlocked = UIApplication.shared.isProtectedDataAvailable
             let active = UIApplication.shared.applicationState == .active
             let askNow = grant == nil ? ask : ask || self.updateAsk // the computer's current Ask first, never less
@@ -351,7 +355,7 @@ final class Signer: Feature {
                 self.updating = true
                 self.begin()
             } else {
-                Notifier.shared.signUpdate(version: tag, computer: self.core.host?.name ?? tr("the computer"))
+                Notifier.shared.signUpdate(version: Updates.version(tag), computer: self.core.host?.name ?? tr("the computer"))
             }
         }
     }
