@@ -1,0 +1,51 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// Who owns the remote's keys in the viewer (ViewerActivity): the bar while it is open, the picture
+// otherwise. The WebView is never focusable here, so the Activity always receives the key, and this
+// decides whether the bar or the picture side uses it.
+//
+// A key that opens or closes the bar owns its whole sequence: the repeats and the key-up go with the
+// down that changed the bar. Otherwise one OK press would open the bar and then click its first
+// button on the key-up, and one held Back would hide the bar and then close the picture.
+package com.twindesk.tv
+
+internal class ViewerInput(private val menuKeys: Set<Int>, private val backKey: Int) {
+    var barShown = false
+        private set
+
+    // The key whose down changed the bar: its repeats and up are ours until it comes up.
+    private var holding: Int? = null
+
+    // true: this side used the key (do not pass it on). false: the focused view or the Activity gets it.
+    fun key(down: Boolean, code: Int, repeat: Int): Boolean {
+        val held = holding
+        if (held != null) {
+            if (code != held) return false
+            if (down) return true // a repeat (or a second down) of the key we are holding
+            holding = null
+            return true
+        }
+        if (!down) return false
+        if (!barShown && code in menuKeys) {
+            barShown = true
+            holding = code
+            return true
+        }
+        if (barShown && code == backKey) {
+            barShown = false
+            holding = code
+            return true
+        }
+        return false
+    }
+
+    // A bar button was picked (Mirror, Extend, Stop sharing): the bar closes with it.
+    fun barAction() {
+        barShown = false
+        holding = null
+    }
+
+    // The window lost focus: a sequence cut in half must not swallow the next key when focus returns.
+    fun focusLost() {
+        holding = null
+    }
+}
