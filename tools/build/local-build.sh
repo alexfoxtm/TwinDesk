@@ -13,14 +13,20 @@ case "$mode" in ''|--check) ;; *) die 'unknown argument';; esac
 [ "$(git rev-parse HEAD)" = "$expected" ] || die 'wrong checkout commit'
 [ -z "$(git status --porcelain)" ] || die 'commit all build inputs first'
 case "$platform" in
-  android|tv) required=(java);;
-  ios) required=(go xcodebuild xcodegen zip);;
+  android) required=(java go);;
+  tv) required=(java);;
+  ios) required=(go xcodebuild xcodegen zip unzip);;
   mac) required=(go xcodebuild node cargo java);;
   *) die 'unknown platform' ;;
 esac
 for tool in "${required[@]}"; do command -v "$tool" >/dev/null || die "missing $tool"; done
 BUILD=$(sh mac/scripts/fork-build.sh .)
 printf 'commit=%s fork_build=%s platform=%s\n' "$expected" "$BUILD" "$platform"
+if [ "$platform" = mac ]; then
+  [ "$(node -p process.versions.node)" = "$(cat .node-version)" ] || die "activate Node $(cat .node-version)"
+  [ -f mac/node_modules/electron/package.json ] || die 'run npm ci in mac/ first'
+  [ -x mac/node_modules/.bin/electron-packager ] || die "run npm ci in mac/ first"
+fi
 [ "$mode" != --check ] || exit 0
 
 # Existing release adapters use this same directory. Never clear a stale-looking lock blindly.
@@ -53,8 +59,6 @@ case "$platform" in
   tv) (cd android-tv && ./gradlew assembleDebug);;
   ios) (unset BUILD_NUMBER VERSION; bash ios/build.sh);;
   mac)
-    [ "$(node -p process.versions.node)" = "$(cat .node-version)" ] || die "activate Node $(cat .node-version)"
-    [ -f mac/node_modules/electron/package.json ] || die 'run npm ci in mac/ first'
     bash mac/fork-install.sh --no-install
     ;;
 esac

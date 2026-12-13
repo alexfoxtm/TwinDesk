@@ -11,7 +11,8 @@ cp "$ROOT/mac/scripts/fork-build.sh" mac/scripts/
 printf '%s\n' 'CURRENT_PROJECT_VERSION = 168' > ios/ForkBuild.xcconfig
 printf '#!/bin/bash\nexit 0\n' > stub/java
 printf '#!/bin/bash\nexit "${FAIL_BUILD:-0}"\n' > android/gradlew
-chmod +x stub/java android/gradlew
+cp stub/java stub/go
+chmod +x stub/java stub/go android/gradlew
 git init -q
 git add .
 git -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
