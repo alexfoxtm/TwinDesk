@@ -1008,7 +1008,7 @@ struct AboutView: View {
                                 if s.running { ProgressView() }
                                 else { Button(tr("Install now")) { s.update() }.primaryButton().disabled(!s.canUpdate) }
                             }
-                            if u.available { Button(tr("Download")) { u.open() }.secondaryButton() }
+                            if u.available { Button(u.canDownload ? tr("Download") : tr("Releases")) { u.open() }.secondaryButton() }
                             if u.checking { ProgressView() } else { Button(tr("Check now")) { u.checkNow() }.secondaryButton() }
                         }
                     }
