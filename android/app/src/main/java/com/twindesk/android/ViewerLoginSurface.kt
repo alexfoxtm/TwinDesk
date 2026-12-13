@@ -140,9 +140,12 @@ internal fun ViewerWithLogin(
     ObserveViewerLogin(core, login, openLogin, closeLogin) { bar.value = true }
     val folded = LocalWindowHinge.current.value?.splitsWindow == true
     val dock = remember(core.host?.id, showLogin) { mutableStateOf(DockModel.Visibility()) }
+    val shield = remember(core.host?.id, showLogin) { DockShield() }
     ViewerFrame(core, host, close, pictureOverlay = {
         if (login) ViewerLoginSurface(lockPage, fast, bar.value && !folded, keyboard)
-        if (folded && dock.value.shown) DockPictureShield { dock.value = dock.value.outside() }
+        // The same lifetime as the Dock's own outside shield: a tap while it fades still cannot
+        // reach the Mac picture.
+        if (folded && DockModel.shield(dock.value.shown, shield.active)) DockPictureShield { dock.value = dock.value.outside() }
         pictureOverlay()
     }, rail = rail) {
         val stop: () -> Unit = { closeLogin(); core.screen.control(share = false) }
@@ -193,6 +196,7 @@ internal fun ViewerWithLogin(
             val toggleKeyboard: () -> Unit = { core.screen.keyboard(!keyboard) }
             ViewerChrome(core, host, rail, started, bar, keyboard,
                 dockState = dock,
+                dockShield = shield,
                 toggleKeyboard = toggleKeyboard,
                 stop = stop,
                 close = end,

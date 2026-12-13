@@ -132,6 +132,22 @@ object DockModel {
         return (current - whole / 2).coerceIn(0, cells - whole)
     }
 
+    // How far a list resting mid-cell moves to rest on a whole cell: offset is the first visible
+    // item's offset from the viewport start (0 at a whole cell), and the nearest boundary wins.
+    // An accessibility page is a viewport, not a whole pitch, so it lands here before settling.
+    fun snapDelta(offset: Int, pitch: Int): Int {
+        if (pitch <= 0 || offset == 0) return 0
+        val past = (-offset).mod(pitch)
+        if (past == 0) return 0
+        return if (past <= pitch / 2) -past else pitch - past
+    }
+
+    // Whether the picture pane's shield covers the Mac picture: while the Dock is shown and until
+    // its exit animation has finished. Both Fold panes read this one lifetime, so a DOWN during
+    // the dismissal cannot reach the Mac. transitionCurrent is AnimatedVisibility's
+    // currentState: it stays true through the exit and through a rapid reopen during it.
+    fun shield(shown: Boolean, transitionCurrent: Boolean): Boolean = shown || transitionCurrent
+
     // Hidden by default. lastTouch: the last touch on the Dock (or when it opened), in ms.
     data class Visibility(val shown: Boolean = false, val lastTouch: Long = 0L) {
         fun open(now: Long) = Visibility(true, now)

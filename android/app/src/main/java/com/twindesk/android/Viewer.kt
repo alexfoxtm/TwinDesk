@@ -8,9 +8,12 @@ import androidx.compose.runtime.remember
 @Composable
 internal fun Viewer(core: Core, host: WebHost, rail: MirrorRail, started: Boolean, close: () -> Unit) {
     val dock = remember(core.host?.id) { mutableStateOf(DockModel.Visibility()) }
+    val shield = remember(core.host?.id) { DockShield() }
     val folded = LocalWindowHinge.current.value?.splitsWindow == true
     ViewerFrame(core, host, close, pictureOverlay = {
-        if (folded && dock.value.shown) DockPictureShield { dock.value = dock.value.outside() }
+        // The same lifetime as the Dock's own outside shield: a tap while it fades still cannot
+        // reach the Mac picture.
+        if (folded && DockModel.shield(dock.value.shown, shield.active)) DockPictureShield { dock.value = dock.value.outside() }
     }, rail = rail) {
         val bar = remember { mutableStateOf(true) }
         val keyboard = viewerKeyboardVisible()
@@ -18,6 +21,7 @@ internal fun Viewer(core: Core, host: WebHost, rail: MirrorRail, started: Boolea
         val end: () -> Unit = { core.screen.end(); close() }
         ViewerChrome(core, host, rail, started, bar, keyboard,
             dockState = dock,
+            dockShield = shield,
             toggleKeyboard = toggleKeyboard,
             stop = { core.screen.control(share = false) },
             close = end,

@@ -24,6 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -57,11 +58,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -114,12 +120,24 @@ private val SideBySideAt = 634.dp
 
 private fun now() = android.os.SystemClock.uptimeMillis()
 
+// The lifetime the two Fold panes share. MacDock writes it from the Dock's real transition state;
+// the picture pane's shield reads it, and it clears when MacDock leaves the composition, so no
+// stale shield can outlive the Dock.
+@Stable
+internal class DockShield {
+    var active by mutableStateOf(false)
+        internal set
+}
+
 // The Dock and its handle. state: the shared visibility (the toolbar's Displays & desktops button opens
-// it). items: DockModel.items. note: why a switch is waiting or did not happen.
+// it). shield: the shared lifetime the picture pane also reads. items: DockModel.items. note: why a
+// switch is waiting or did not happen.
 @Composable
 internal fun BoxScope.MacDock(
     state: MutableState<DockModel.Visibility>,
     items: List<DockModel.Item>,
+    // The lifetime the picture pane also reads; the viewer passes its own.
+    shield: DockShield = remember { DockShield() },
     note: String,
     reduceMotion: Boolean,
     onDisplay: (String) -> Unit,
@@ -138,7 +156,10 @@ internal fun BoxScope.MacDock(
     // so a tap during the fade neither presses the Mac picture nor a Dock tile that is leaving.
     val transition = remember { MutableTransitionState(false) }
     transition.targetState = open
-    val captured = open || transition.currentState
+    val captured = DockModel.shield(open, transition.currentState)
+    // The picture pane reads the same lifetime: it stays shielded until this exit has finished.
+    SideEffect { shield.active = captured }
+    DisposableEffect(Unit) { onDispose { shield.active = false } }
     if (captured) {
         // A tap outside the Dock hides it and does not reach the Mac.
         Box(Modifier.fillMaxSize().zIndex(3f).clickable(remember { MutableInteractionSource() }, null) {
@@ -306,6 +327,11 @@ private fun DockGroup(
             val fit = DockModel.rowWindow(constraints.maxWidth, cells,
                 with(density) { Cell.roundToPx() }, with(density) { TileGap.roundToPx() })
             val overflow = fit.whole < cells
+            val pitch = with(density) { (Cell + TileGap).roundToPx() }
+            // The lane the row lives in. When it scrolls that is the whole width, so the equal
+            // margins are real layout and the edge fade sits in them, never over a tile; when it
+            // all fits it is the row's natural width, so a short group stays short.
+            val lane = if (overflow) constraints.maxWidth else fit.widthPx
             LaunchedEffect(currentIndex, list, fit) {
                 if (currentIndex < 0) return@LaunchedEffect
                 val first = list.firstVisibleItemIndex
@@ -318,19 +344,33 @@ private fun DockGroup(
                 // ordinary manual scroll alone while the current tile is still whole.
                 if (!shown) list.scrollToItem(DockModel.firstShown(currentIndex, fit.whole, cells))
             }
-            LazyRow(
-                state = list,
-                modifier = Modifier.align(Alignment.Center).width(with(density) { fit.widthPx.toDp() }),
-                horizontalArrangement = Arrangement.spacedBy(TileGap),
-                verticalAlignment = Alignment.CenterVertically,
-                userScrollEnabled = overflow,
-                // A scroll comes to rest on a tile's leading edge, never halfway through one.
-                flingBehavior = rememberSnapFlingBehavior(lazyListState = list, snapPosition = SnapPosition.Start),
-                content = content,
-            )
-            if (overflow) {
-                if (list.canScrollBackward) EdgeCue(forward = false, fadeWidth = fit.marginPx)
-                if (list.canScrollForward) EdgeCue(forward = true, fadeWidth = fit.marginPx)
+            // A scroll that rests mid-cell (an accessibility page is a viewport, not a whole
+            // pitch) moves on to the nearest whole cell. It never starts while one runs, and it
+            // never returns a manual scroll to the selected item.
+            LaunchedEffect(list, pitch, overflow) {
+                if (!overflow) return@LaunchedEffect
+                snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
+                    if (scrolling) return@collect
+                    val first = list.layoutInfo.visibleItemsInfo.firstOrNull() ?: return@collect
+                    val delta = DockModel.snapDelta(first.offset, pitch)
+                    if (delta != 0) list.scrollBy(delta.toFloat())
+                }
+            }
+            Box(Modifier.align(Alignment.Center).width(with(density) { lane.toDp() })) {
+                LazyRow(
+                    state = list,
+                    modifier = Modifier.align(Alignment.Center).width(with(density) { fit.widthPx.toDp() }),
+                    horizontalArrangement = Arrangement.spacedBy(TileGap),
+                    verticalAlignment = Alignment.CenterVertically,
+                    userScrollEnabled = overflow,
+                    // A scroll comes to rest on a tile's leading edge, never halfway through one.
+                    flingBehavior = rememberSnapFlingBehavior(lazyListState = list, snapPosition = SnapPosition.Start),
+                    content = content,
+                )
+                if (overflow) {
+                    if (list.canScrollBackward) EdgeCue(forward = false, fadeWidth = fit.marginPx)
+                    if (list.canScrollForward) EdgeCue(forward = true, fadeWidth = fit.marginPx)
+                }
             }
         }
     }

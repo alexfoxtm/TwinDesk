@@ -375,6 +375,7 @@ internal fun BoxScope.ViewerChrome(
     barState: MutableState<Boolean>,
     keyboard: Boolean,
     dockState: MutableState<DockModel.Visibility>,
+    dockShield: DockShield,
     toggleKeyboard: () -> Unit,
     stop: () -> Unit,
     close: () -> Unit,
@@ -534,6 +535,7 @@ internal fun BoxScope.ViewerChrome(
     }
     if (macViewer && dockReady) MacDock(
         state = dockState,
+        shield = dockShield,
         items = DockModel.items(desks, s.pendingDisplayId, s.desktopControl, s::canSelectDisplay),
         note = s.spaceNote,
         reduceMotion = reduceMotion,

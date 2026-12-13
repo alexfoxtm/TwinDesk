@@ -169,6 +169,27 @@ class DockModelTest {
         assertEquals("no over-scroll for pixel rounding", 307.0, (short.widthPx + 2 * short.marginPx).toDouble(), 0.001)
     }
 
+    // The Fold picture pane keeps its shield for the Dock's whole exit, not just while it is shown:
+    // a DOWN mid-fade must not reach the Mac. It is gone once the exit has finished, and a reopen
+    // during the fade keeps it.
+    @Test fun thePictureShieldOutlivesTheDockUntilItsExitFinishes() {
+        assertTrue("open", DockModel.shield(shown = true, transitionCurrent = false))
+        assertTrue("still fading out", DockModel.shield(shown = false, transitionCurrent = true))
+        assertTrue("reopened during the fade", DockModel.shield(shown = true, transitionCurrent = true))
+        assertFalse("the exit finished: normal picture input", DockModel.shield(shown = false, transitionCurrent = false))
+    }
+
+    // An accessibility page moves a viewport, not a whole pitch, so a list can rest mid-cell.
+    @Test fun aScrollThatRestsMidCellSnapsToTheNearestWholeCell() {
+        assertEquals("already whole", 0, DockModel.snapDelta(offset = 0, pitch = 52))
+        assertEquals("one pixel in", -1, DockModel.snapDelta(offset = -1, pitch = 52))
+        assertEquals("just under half goes back", -26, DockModel.snapDelta(offset = -26, pitch = 52))
+        assertEquals("just over half goes on", 25, DockModel.snapDelta(offset = -27, pitch = 52))
+        assertEquals("one pixel short of the next", 1, DockModel.snapDelta(offset = -51, pitch = 52))
+        assertEquals("a whole pitch is whole", 0, DockModel.snapDelta(offset = -52, pitch = 52))
+        assertEquals("nothing to move without a pitch", 0, DockModel.snapDelta(offset = -13, pitch = 0))
+    }
+
     @Test fun hiddenByDefaultAndHidesThreeSecondsAfterTheLastTouch() {
         var v = DockModel.Visibility()
         assertFalse(v.shown)
