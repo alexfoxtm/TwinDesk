@@ -18,7 +18,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
@@ -333,7 +332,7 @@ class Calls(private val hub: Hub, private val core: Core) {
     }
 
     private fun thumb(uri: Uri): String? = runCatching {
-        val b = ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it) } ?: return null
+        val b = Bitmaps.decode(ctx.contentResolver, uri, Bitmaps.ICON) ?: return null
         val s = Bitmap.createScaledBitmap(b, 96, 96, true)
         val out = ByteArrayOutputStream()
         s.compress(Bitmap.CompressFormat.JPEG, 80, out)

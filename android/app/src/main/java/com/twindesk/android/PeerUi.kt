@@ -7,9 +7,7 @@ package com.twindesk.android
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.os.Bundle
-import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -344,10 +342,7 @@ class PeerActivity : ComponentActivity() {
     }
 }
 
-private fun dataImage(url: String?): ImageBitmap? = runCatching {
-    val b = Base64.decode(url!!.substringAfter("base64,"), Base64.DEFAULT)
-    BitmapFactory.decodeByteArray(b, 0, b.size)!!.asImageBitmap()
-}.getOrNull()
+private fun dataImage(url: String?): ImageBitmap? = Bitmaps.dataUrl(url, Bitmaps.VIEW)?.asImageBitmap()
 
 private fun JSONArray?.objects(): List<JSONObject> = (0 until (this?.length() ?: 0)).mapNotNull { this!!.optJSONObject(it) }
 

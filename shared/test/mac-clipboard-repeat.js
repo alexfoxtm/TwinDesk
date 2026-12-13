@@ -6,7 +6,14 @@ const Module = require('module');
 const P = require('../protocol');
 let text = '', read = async () => text;
 const writeText = async value => { text = value; };
-const pngPicture = Buffer.from('89504e470d0a1a0a' + '00'.repeat(24), 'hex');
+// A PNG header (2 × 2) so the picture-size check reads it before any decode.
+const pngHead = (w = 2, h = 2) => {
+  const b = Buffer.alloc(32, 0);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b);
+  b.writeUInt32BE(13, 8); b.write('IHDR', 12, 'latin1'); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20);
+  return b;
+};
+const pngPicture = pngHead();
 const picture = {
   isEmpty: () => false, getSize: () => ({ width: 4, height: 4 }),
   resize() { return this; }, toBitmap: () => Buffer.alloc(64, 8), toPNG: () => pngPicture, toDataURL: () => '',
@@ -80,7 +87,7 @@ test('pending text does not echo after a picture replaces it', async () => {
   const pending = c.sendIfChanged('request');
   await tick();
 
-  const png = Buffer.from('89504e470d0a1a0a' + '00'.repeat(24), 'hex');
+  const png = pngHead(4, 4);
   c.images.header({ t: P.T.CLIP_IMAGE, id: 'pic', w: 4, h: 4, png: png.toString('base64') });
   await tick();
   assert.equal(c.lastSent, null);
@@ -390,7 +397,7 @@ test('a live picture that overtakes a queued paste wins', async () => {
   read = () => new Promise(resolve => { release = resolve; });
   const pending = paste();
   await tick();
-  const png = Buffer.from('89504e470d0a1a0a' + '00'.repeat(24), 'hex');
+  const png = pngHead(4, 4);
   c.images.header({ t: P.T.CLIP_IMAGE, id: 'pic', w: 4, h: 4, png: png.toString('base64') });
   await tick();
   release('before');

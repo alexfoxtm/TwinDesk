@@ -33,11 +33,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Base64
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1200,7 +1198,7 @@ internal fun DeckGlyph(icon: String, tint: Color, size: Dp) {
 
 internal val deckIconCache = BoundedIconCache<ImageBitmap?>(DECK_ICON_CACHE_MAX)
 private fun appIcon(data: String): ImageBitmap? = if (data.isEmpty()) null else deckIconCache.getOrPut(data) {
-    runCatching { val b = Base64.decode(data.substringAfter(","), Base64.DEFAULT); BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }.getOrNull()
+    Bitmaps.dataUrl(data.substringAfter(","), Bitmaps.ICON)?.asImageBitmap()
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)

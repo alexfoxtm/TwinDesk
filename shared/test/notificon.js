@@ -6,7 +6,15 @@ const assert = require('assert');
 const { IconsOut, IconsIn } = require('../notificon.js');
 
 const prefix = 'data:image/png;base64,';
-const good = prefix + 'abc+/=';
+// A PNG header (2 × 2) so the picture-size check reads it before any decode.
+const png = (w = 2, h = 2) => {
+  const b = Buffer.alloc(32, 0);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b);
+  b.writeUInt32BE(13, 8); b.write('IHDR', 12, 'latin1'); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20);
+  return b;
+};
+const good = prefix + png().toString('base64');
+const newer = prefix + png(4, 4).toString('base64');
 
 const out = new IconsOut();
 assert.strictEqual(out.take('s1', 'app', good), good);
@@ -36,6 +44,7 @@ function nativeImage() {
       this.n += 1;
       return { isEmpty() { return String(url).includes('EMPTY'); }, url, n: this.n };
     },
+    createEmpty() { return { isEmpty() { return true; } }; },
   };
   return native;
 }
@@ -68,13 +77,13 @@ assert.strictEqual(inn2.byApp.has('a200'), true);
 const native3 = nativeImage();
 const inn3 = new IconsIn(native3, 'fb');
 for (let i = 0; i < 200; i++) inn3.for({ app: 'a' + i, icon: good });
-inn3.for({ app: 'a0', icon: prefix + 'NEW' });
+inn3.for({ app: 'a0', icon: newer });
 inn3.for({ app: 'fresh', icon: good });
 assert.strictEqual(inn3.byApp.size, 200);
 assert.strictEqual(inn3.byApp.has('a0'), true);
 assert.strictEqual(inn3.byApp.has('a1'), false);
 assert.strictEqual(inn3.byApp.has('fresh'), true);
-assert.strictEqual(inn3.byApp.get('a0').url, prefix + 'NEW');
+assert.strictEqual(inn3.byApp.get('a0').url, newer);
 
 const inn4 = new IconsIn(nativeImage(), null);
 assert.strictEqual(inn4.for({ app: 'z' }), undefined);
