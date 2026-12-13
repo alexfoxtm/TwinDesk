@@ -256,13 +256,17 @@ class Clip extends EventEmitter {
     if (ev?.remote === true && Number.isInteger(ev.changeCount)) this.watchedRemoteChangeCount = ev.changeCount;
     // The app in front when the copy was seen: the first observation of a change count wins,
     // and an excluded (or unattributed) one is neither sent nor queued. An initial event (the
-    // item already there when watching started) and an empty id never attribute a copy.
+    // item already there when watching started) and an empty id never attribute a copy. A
+    // different app on the previous tick means a switch between ticks, so which app made the
+    // copy is unknown: it stays unattributed (an older helper sends no frontBefore), the same
+    // fence as Direct (mac/clipboard.js).
     const front = ev && typeof ev.front === 'string' ? ev.front : '';
+    const frontBefore = ev && typeof ev.frontBefore === 'string' ? ev.frontBefore : front;
     let attributed = false;
     if (ev && Number.isInteger(ev.changeCount) && !ev.initial && front && ev.changeCount !== this.frontChangeCount) {
-      this.frontApp = front;
+      this.frontApp = frontBefore === front ? front : '';
       this.frontChangeCount = ev.changeCount;
-      attributed = true;
+      attributed = frontBefore === front;
     }
     // The away queue keeps a refused change count (shared/clipqueue.js refusedChangeCount) so that
     // item stays out after the skip list changes. Its other writer is the away look's refused
