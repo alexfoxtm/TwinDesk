@@ -16,6 +16,7 @@ final class ShareViewController: UIViewController {
     private enum Item { case file(URL, String), text(String) }
 
     private let q = DispatchQueue(label: "td.share")
+    private let session = ShareSession()
     private var conn: NWConnection?
     private var rx = Data()
     private let card = UIView()
@@ -72,8 +73,11 @@ final class ShareViewController: UIViewController {
 
     @objc private func close() {
         conn?.cancel()
-        if finished { extensionContext?.completeRequest(returningItems: nil) }
-        else { extensionContext?.cancelRequest(withError: NSError(domain: "TwinDesk", code: 1)) }
+        if finished, session.finish() {
+            extensionContext?.completeRequest(returningItems: nil)
+        } else if session.cancel() {
+            extensionContext?.cancelRequest(withError: NSError(domain: "TwinDesk", code: 1))
+        }
     }
 
     private func show(_ title: String, _ text: String, done: Bool = false) {
@@ -94,8 +98,7 @@ final class ShareViewController: UIViewController {
         let providers = ((extensionContext?.inputItems as? [NSExtensionItem]) ?? []).flatMap { $0.attachments ?? [] }
         var out = [Item?](repeating: nil, count: providers.count)
         let g = DispatchGroup()
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        session.begin()
         for (i, p) in providers.enumerated() {
             g.enter()
             // A photo or video is always the file (Photos' items can say URL too).
@@ -124,8 +127,7 @@ final class ShareViewController: UIViewController {
             let type = pick { $0.conforms(to: .image) || $0.conforms(to: .movie) || $0.conforms(to: .audiovisualContent) }
                 ?? pick { $0.conforms(to: .data) && !$0.conforms(to: .directory) }
                 ?? (p.hasItemConformingToTypeIdentifier(UTType.image.identifier) ? UTType.image.identifier : UTType.data.identifier)
-            let dir = tmp.appendingPathComponent(String(i), isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            guard let dir = session.subdirectory(String(i)) else { g.leave(); continue }
             let suggested = p.suggestedName ?? ""
             func named(_ ext: String, _ fallback: String) -> URL {
                 var name = suggested.isEmpty ? fallback : suggested
@@ -136,19 +138,19 @@ final class ShareViewController: UIViewController {
             p.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
                 if let url = url, !((try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false) {
                     let dest = suggested.isEmpty ? dir.appendingPathComponent(url.lastPathComponent) : named(url.pathExtension, url.lastPathComponent)
-                    if (try? FileManager.default.copyItem(at: url, to: dest)) != nil { out[i] = .file(dest, dest.lastPathComponent); g.leave(); return }
+                    if self.session.stage(url, to: dest) { out[i] = .file(dest, dest.lastPathComponent); g.leave(); return }
                 }
                 // No file for it: what the item gives as such (a URL, its bytes or a picture).
                 p.loadItem(forTypeIdentifier: type) { v, _ in
                     defer { g.leave() }
                     let dest = named(ext, "Shared item")
-                    if let u = v as? URL, u.isFileURL, case let d = named(u.pathExtension, u.lastPathComponent), (try? FileManager.default.copyItem(at: u, to: d)) != nil {
+                    if let u = v as? URL, u.isFileURL, case let d = named(u.pathExtension, u.lastPathComponent), self.session.stage(u, to: d) {
                         out[i] = .file(d, d.lastPathComponent)
-                    } else if let d = v as? Data, (try? d.write(to: dest)) != nil {
+                    } else if let d = v as? Data, self.session.stage(d, to: dest) {
                         out[i] = .file(dest, dest.lastPathComponent)
                     } else if let img = v as? UIImage, let d = img.jpegData(compressionQuality: 0.92) {
                         let j = named("jpg", "Photo")
-                        if (try? d.write(to: j)) != nil { out[i] = .file(j, j.lastPathComponent) }
+                        if self.session.stage(d, to: j) { out[i] = .file(j, j.lastPathComponent) }
                     }
                 }
             }
@@ -159,6 +161,7 @@ final class ShareViewController: UIViewController {
     // ---- to the app ----
 
     private func deliver(_ items: [Item]) {
+        guard session.isOpen else { return } // a late load after Cancel sends nothing
         if items.isEmpty { return show(tr("Nothing to send"), tr("TwinDesk couldn’t read what was shared."), done: true) }
         for it in items { if case .file(let u, _) = it { total += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) } }
         let c = NWConnection(host: "127.0.0.1", port: 47833, using: .tcp)
@@ -269,7 +272,7 @@ final class ShareViewController: UIViewController {
             watchStall()
             var left = size
             func pump() {
-                if left <= 0 { try? fh.close(); try? FileManager.default.removeItem(at: u); return send(items, i + 1) }
+                if left <= 0 { try? fh.close(); session.remove(u); return send(items, i + 1) }
                 let n = Int(min(left, 1 << 20))
                 var d = (try? fh.read(upToCount: n)) ?? Data()
                 if d.count < n { d.append(Data(count: n - d.count)) } // the file shrank: its size was promised
