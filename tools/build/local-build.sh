@@ -44,8 +44,16 @@ TOKEN="twindesk-local-build.$$.$RANDOM"
 printf '%s\n' "$TOKEN" > "$LOCK/$TOKEN"
 OWN_CACHE=
 cleanup() {
-  # Only the cache this run created is removed; an explicit one is the caller's.
-  [ -z "$OWN_CACHE" ] || rm -rf "$OWN_CACHE"
+  # Only the cache this run created is removed, and only when nothing points into it any more:
+  # the iOS build links ios/Vendor/CTwinDeskNetwork.xcframework into the cache on purpose, and
+  # removing a live target would leave a dangling link. An explicit cache is the caller's.
+  if [ -n "$OWN_CACHE" ] && [ -d "$OWN_CACHE" ]; then
+    if find "$ROOT" -path "$ROOT/.git" -prune -o -path '*/node_modules' -prune -o -type l -lname "$OWN_CACHE/*" -print -quit 2>/dev/null | grep -q .; then
+      printf 'local-build: kept the cache a link still points into: %s\n' "$OWN_CACHE" >&2
+    else
+      rm -rf "$OWN_CACHE"
+    fi
+  fi
   if [ "$(cat "$LOCK/$TOKEN" 2>/dev/null || true)" = "$TOKEN" ]; then
     rm -f "$LOCK/$TOKEN"
     rmdir "$LOCK" || true

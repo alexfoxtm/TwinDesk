@@ -94,3 +94,34 @@ grep -qx "none|$EXPLICIT" "$WORK/explicit-log"
 test -f "$EXPLICIT/keep"
 test ! -e "$WORK/slot-c"
 echo 'local build contract fixtures passed'
+
+# The iOS build links ios/Vendor/CTwinDeskNetwork.xcframework into the cache on purpose: a
+# wrapper exit must keep a cache an active link points into, and a second run must leave the
+# first run's target alone. Stub tools only; nothing is compiled.
+mkdir -p ios/Vendor network
+printf '#!/bin/bash\nset -e\ncd "$(dirname "$0")"\n../network/build.sh ios\n' > ios/build.sh
+cat > network/build.sh <<'SH'
+#!/bin/bash
+set -e
+[ "${1:-}" = ios ]
+root=${TWINDESK_NETWORK_CACHE:?}
+mkdir -p "$root/payload" ../ios/Vendor
+echo payload > "$root/payload/libCTwinDeskNetwork.a"
+[ -e ../ios/Vendor/CTwinDeskNetwork.xcframework ] || ln -s "$root/payload" ../ios/Vendor/CTwinDeskNetwork.xcframework
+SH
+chmod +x ios/build.sh network/build.sh
+printf 'ios/Vendor/\n' >> .git/info/exclude # the link is a build output, not an input
+for tool in go xcodebuild xcodegen zip unzip; do cp stub/java "stub/$tool"; done
+git add -A && git -c user.name=fixture -c user.email=fixture@example.invalid commit -qm ios
+ios_head=$(git rev-parse HEAD)
+git update-ref refs/remotes/origin/main "$ios_head"
+git update-ref refs/heads/coordinator "$ios_head"
+git update-ref refs/fork-main "$ios_head"
+export TWINDESK_COORDINATOR_REF=refs/heads/coordinator TWINDESK_FORK_REF=refs/fork-main
+tools/build/local-build.sh ios "$ios_head"
+test -e ios/Vendor/CTwinDeskNetwork.xcframework || { echo 'the linked cache was removed'; exit 1; }
+first_target=$(readlink ios/Vendor/CTwinDeskNetwork.xcframework)
+tools/build/local-build.sh ios "$ios_head"
+test -e ios/Vendor/CTwinDeskNetwork.xcframework || { echo 'the second run removed the first link target'; exit 1; }
+test "$(readlink ios/Vendor/CTwinDeskNetwork.xcframework)" = "$first_target"
+echo 'ios cache ownership fixtures passed'
