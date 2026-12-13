@@ -1425,10 +1425,12 @@ app.whenReady().then(() => {
     terminal: (dir, on) => { actions.setTerminal({ [dir === 'out' ? 'allowPc' : 'connectPc']: on }); if (dir === 'in') svc.sshClient.applySettings(); }, // already set: setTerminal sees no change
     files: (dir, on) => actions.setFiles({ acceptDrops: on }),
   };
+  // The Multi-device tab's switches (shared/mesh-edges.js): the features this app has an action for.
+  const CONTROL_FEATURES = Object.fromEntries(Object.entries(PAIR_FEATURES).filter(([f]) => SYNC_ACTIONS[f]));
   // Per pair (shared/pairsync-mesh.js): every device's pair on its own session; the settings hold the pair of
   // the device the pages show (no ReZume or Remote here).
   {
-    const features = Object.fromEntries(Object.entries(PAIR_FEATURES).filter(([f]) => SYNC_ACTIONS[f]));
+    const features = CONTROL_FEATURES;
     const KVM_VALUES = ['gestures', 'keyboard', 'speed', 'reverseScroll', 'syncPads'];
     pairSync = require('../../shared/pairsync-mesh.js').pairSyncMesh({
       bus: hub.bus, hub, features, values: PAIR_VALUES, settings: () => settings, save: () => store.saveSettings(settings),
@@ -1471,6 +1473,14 @@ app.whenReady().then(() => {
       knownIds: () => [id.macId, ...hub.peers().map((p) => p.id)],
     });
     if (localApi) localApi.actions.layout = meshLayoutApi;
+    // GET/POST /v1/pair, /v1/audio, /v1/kvm (shared/mesh-control-api.js): the same switches as the tab's
+    // matrix, the selected device's through SYNC_ACTIONS and any other device's through consent.
+    if (localApi) localApi.actions.control = require('../../shared/mesh-control-api.js').createMeshControlApi({
+      hub, consent: () => consent, features: CONTROL_FEATURES,
+      syncAction: (f, dir, on) => SYNC_ACTIONS[f] && SYNC_ACTIONS[f](dir, on),
+      settings: () => settings, setAudio: (partial) => actions.setAudio(partial),
+      kvm: () => svc.kvm, knownIds: () => [id.macId, ...hub.peers().map((p) => p.id)], selfId: id.macId,
+    });
     edges = require('../../shared/mesh-edges.js').meshEdges({
       bus: hub.bus, mesh, selfId: id.macId, consent,
       features: ['clipboard', 'notifs', 'audio', 'files', 'cursor', 'terminal', 'apps'].map((key) => ({ key, dirs: { out: !!PAIR_FEATURES[key].out, in: !!PAIR_FEATURES[key].in } })),

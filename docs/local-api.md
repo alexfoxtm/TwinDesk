@@ -49,9 +49,10 @@ are refused the same way as other Local API calls.
 
 ### Pairs, sound and keyboard (live)
 
-One-to-one: the switches between this computer and the other device, this computer's sound and
-microphone, and where the keyboard and mouse are, for scripts that follow a USB switch or a dock.
-The one other device's `id` is always `"peer"`:
+The switches between this computer and each other device, this computer's sound and microphone,
+and where the keyboard and mouse are, for scripts that follow a USB switch or a dock. In
+Multi-device every device of the mesh has its own `id`; one-to-one, the one other device's is
+always `"peer"`:
 
 | Call | Body | Answer |
 |---|---|---|
@@ -61,9 +62,10 @@ The one other device's `id` is always `"peer"`:
 | `POST /v1/audio` | any of `send`, `receive`, `muteLocal`, `micSend`, `micReceive` (booleans), `volume` (0–1), `peers` (`{"peer":{"out"?:bool,"in"?:bool}}`) | the same as GET, after the change |
 | `GET /v1/kvm` | | `{"mode":"home","partner":null,"selected":"peer"}`; `mode` is `home`, `driving` (this computer's keyboard and mouse are on `partner`) or `driven` |
 
-A switch changes as it does in the app's own tab: through the settings, and pair sync tells the
-other computer. A sound switch takes effect at once. What this computer plays its sound or a
-received microphone on stays Audio's own choice.
+A switch changes as it does in the app's own tab: the selected device's through the settings, any
+other device's through its own pair, and pair sync tells that computer either way. A sound switch
+takes effect at once. What this computer plays its sound or a received microphone on stays Audio's
+own choice.
 
 TwinDesk also watches `multi.json` (debounced): if another program writes a **newer** `layout` there,
 this app adopts it and publishes to the mesh, ignoring its own writes.
