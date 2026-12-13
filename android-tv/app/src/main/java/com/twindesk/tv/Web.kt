@@ -18,7 +18,7 @@ import android.webkit.WebView
 import com.twindesk.android.msg
 import org.json.JSONObject
 
-class WebHost(ctx: Context, page: String, private val tv: Tv) {
+class WebHost(ctx: Context, private val page: String, private val tv: Tv) {
     private val main = Handler(Looper.getMainLooper())
     private var ready = false
     // Set by destroy(). The page's callbacks run on the WebView's thread and may arrive afterwards:
@@ -48,10 +48,23 @@ class WebHost(ctx: Context, page: String, private val tv: Tv) {
 
     // What the pages call (viewer.js, audio.js). No TD.tr: the pages fall back to their English.
     private inner class Bridge {
-        @JavascriptInterface fun send(json: String) { if (!closed) runCatching { tv.send(JSONObject(json)) } }
+        // The viewer's page acts on the session only while its host is attached (Screen); the audio
+        // page has no viewer attachment and sends while its host is open.
+        private fun serve(m: JSONObject) {
+            if (page == "viewer.html") tv.screen.serve(this@WebHost, m) else tv.send(m)
+        }
+        // On the main thread, where attach and detach run: the host is read and acted on together,
+        // so a detach cannot slip between the check and the send.
+        @JavascriptInterface fun send(json: String) {
+            main.post {
+                if (closed) return@post
+                runCatching { JSONObject(json) }.getOrNull()?.let { serve(it) }
+            }
+        }
         // A mouse plugged into the TV over the picture: in.mm (kind 2); the others aren't used here.
         @JavascriptInterface fun move(kind: Int, a: Double, b: Double, smooth: Boolean) {
-            if (!closed && kind == 2 && a.isFinite() && b.isFinite()) tv.send(msg("in.mm", "x" to a, "y" to b))
+            if (kind != 2 || !a.isFinite() || !b.isFinite()) return
+            main.post { if (!closed) tv.screen.serve(this@WebHost, msg("in.mm", "x" to a, "y" to b)) }
         }
         @JavascriptInterface fun ready() = main.post { if (!closed) { ready = true; for (m in queue) deliver(m); queue.clear() } }.let { }
         @JavascriptInterface fun canDecodeVideo(codec: String, width: Int, height: Int, fps: Double): Boolean {
@@ -73,7 +86,8 @@ class WebHost(ctx: Context, page: String, private val tv: Tv) {
             main.post { if (!closed) tv.screen.videoState(this@WebHost, generation, playing) }
         }
         @JavascriptInterface fun detail(generation: Int, session: Int, height: Int) {
-            if (!closed && height in 0..2160) tv.send(msg("rtc.detail", "session" to session, "height" to height))
+            if (height !in 0..2160) return
+            main.post { if (!closed) tv.screen.detail(this@WebHost, generation, msg("rtc.detail", "session" to session, "height" to height)) }
         }
         @JavascriptInterface fun videoMetrics(generation: Int, session: Int, w: Int, h: Int, fps: Int, kbps: Int, dropped: Long) {}
         @JavascriptInterface fun playing(w: Int, h: Int) {}
@@ -148,6 +162,20 @@ class Screen(private val tv: Tv) {
         }
         startedByUs = false
         tv.changed()
+    }
+
+    // The page's input (viewer.js send, move), from the WebView's thread via the main one: only the
+    // attached host may act on the session.
+    fun serve(h: WebHost, m: JSONObject) {
+        if (!ViewerAttach.mayServe(host === h, h.closed)) return
+        tv.send(m)
+    }
+
+    // The page's detail tier (viewer.js detail): as serve, and only in the generation of the offer
+    // it is playing.
+    fun detail(h: WebHost, generation: Int, m: JSONObject) {
+        if (!ViewerAttach.mayPublish(host === h, h.closed, generation, this.generation)) return
+        tv.send(m)
     }
 
     // The page's picture state (viewer.js videoState), from the WebView's thread via the main one.
