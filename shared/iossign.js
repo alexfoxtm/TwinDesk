@@ -630,9 +630,10 @@ class IosSign extends EventEmitter {
     if (has('updateRequest') && (!g || g.request !== m.updateRequest || !this._grantOk(g))) return bad('That TwinDesk update request expired');
     if (!has('updateTag')) return has('updateRequest') || has('updateV') ? bad('That TwinDesk update request has no release') : { tag: '' };
     const tag = tagOf(m.updateTag);
-    // A request's promised release, else the release this computer knows.
+    // The request's promised release and the release this computer knows now must both be the one
+    // the phone confirmed: a promise for a release since superseded cannot start either.
     const promised = has('updateRequest') && g ? g.version : '';
-    if (promised ? !sameRelease(tag, promised) : (this.latest && !sameRelease(tag, this.latest))) return bad('That TwinDesk release changed');
+    if ((promised && !sameRelease(tag, promised)) || (this.latest && !sameRelease(tag, this.latest))) return bad('That TwinDesk release changed');
     if (!this.info || this.info.updatePin !== 1) return bad('This computer can’t install that TwinDesk release');
     return { tag: str(m.updateTag, 60) }; // the exact tag, its v included when the phone named one
   }

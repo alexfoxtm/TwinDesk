@@ -424,6 +424,19 @@ const until = async (what, fn) => {
   await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5', updateTarget: want.updateTarget, updateRequest: 'short' });
   assert.strictEqual(runs2.length, 2);
 
+  // A release superseded after the want: the promise and the release known now must both agree
+  r = await pinnedRig();
+  const runs6 = [];
+  r.sign._start = (run, req) => runs6.push(req);
+  r.sign._want({ update: r.sign.latest });
+  want = r.of(T.WANT).pop();
+  r.sign.latest = '3.3.5-170'; // a newer release is found before the phone answers
+  r.sign._tellPhone();
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5-169', updateTarget: want.updateTarget, updateRequest: want.updateRequest });
+  assert.strictEqual(runs6.length, 0, 'a promise for a superseded release cannot start');
+  assert.ok(r.of(T.EV).some((e) => e.ev === 'error'), 'the refusal is said, not turned into a refresh');
+  r.sign.close();
+
   // An old phone keeps the legacy update, and a peer that understands updates is never downgraded
   r = rig({ keep: true });
   await until('the device', () => r.sign.view.udid === UDID && r.sign.view.available);
