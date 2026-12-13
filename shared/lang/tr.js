@@ -3154,5 +3154,8 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "Profillerin süresi seçilen zaman içinde dolduğunda onları Xcode ile yeniler, ardından {name} için yenileme yapar.",
   "Refresh from {name}": "{name} üzerinden yenile",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} tarafından gönderilen en yüksek çözünürlük. Bir sonraki paylaşım başlangıcında uygulanır.",
-  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} ekranı burada bir pencerede açılır. Pencereyi kapatmak oturumu sonlandırır."
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} ekranı burada bir pencerede açılır. Pencereyi kapatmak oturumu sonlandırır.",
+  "Disconnect alerts": "Bağlantı kesilme uyarıları",
+  "When a connected phone drops and stays away for 5 seconds": "Bağlı bir telefonun bağlantısı kesilip 5 saniye geri gelmediğinde",
+  "TwinDesk connects again when it’s back.": "Geri geldiğinde TwinDesk yeniden bağlanır."
 });

@@ -60,8 +60,8 @@ const SCHEMA = {
   audio: { send: bool, receive: bool, muteLocal: bool, volume: clamp(0, 1, 1), phoneMedia: bool, playOne: bool, micSend: bool, micReceive: bool, micDevice: devId, micOut: devId, routes: (v) => require('../../shared/sound-route.js').normRoutes(v), sync: bool }, // mic*: shared/mic.js; routes, sync: the mixer (shared/sound-route.js)
   terminal: { allowPc: bool, connectPc: bool },
   files: { acceptDrops: bool, reveal: bool, dragEdge: bool, shelf: bool, outboxHours: oneOf([0, 1, 24, 168], 24), clipReceived: bool, shortcuts: bool, copyKeys: accel('Control+Alt+C'), pasteKeys: accel('Control+Alt+V') },
-  notifs: { send: bool, receive: bool, hideText: bool, batteryAlerts: bool, otpShortcut: require('../otp-shortcut.js').validOtpShortcut, typeKeys: (v) => CL.validKeys(v, '') },
-  smb: { connectPc: bool },
+  notifs: { send: bool, receive: bool, hideText: bool, batteryAlerts: bool, disconnectAlerts: bool, otpShortcut: require('../otp-shortcut.js').validOtpShortcut, typeKeys: (v) => CL.validKeys(v, '') },
+  smb: { connectPc: bool, from: (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 32) : 'all') }, // from: whose shared folders connect here (File Sharing, Multi-device)
   apps: { offer: bool, onVirtual: bool, moveWindows: bool, moveKey: oneOf(['ControlRight', 'ControlLeft', 'ShiftRight', 'ShiftLeft', 'AltRight', 'AltLeft', 'MetaRight', 'MetaLeft'], 'MetaRight') }, // moveWindows: Apps › Move windows (movewin.js)
   receive: { on: bool, fullScreen: bool, input: bool, framegen: bool },
   sharing: { remote: bool, pace: oneOf(['fast', 'smooth', 'steady'], 'fast'), fps: oneOf([0, 30, 60], 0) },
@@ -583,6 +583,7 @@ function setupIpc(ctx) {
       save();
       ctx.notifs.applySettings();
       if (ctx.batteryAlerts) ctx.batteryAlerts.setting(!!settings.notifs.batteryAlerts);
+      if (ctx.disconnectAlerts && !settings.notifs.disconnectAlerts) ctx.disconnectAlerts.reset();
     },
     muteNotifApp(arg) {
       if (arg && typeof arg.app === 'string') ctx.notifs.setMuted(arg.app.slice(0, 200), !!arg.muted);

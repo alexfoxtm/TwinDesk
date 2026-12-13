@@ -4038,4 +4038,7 @@
   "Refresh from {name}": "רענון מ-{name}",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "הרזולוציה המרבית ש-{name} שולח. תחול בפעם הבאה שיתחיל שיתוף.",
   "{name}’s screen opens in a window here. Closing the window ends the session.": "המסך של {name} נפתח כאן בחלון. סגירת החלון מסיימת את ההפעלה.",
+  "Disconnect alerts": "התראות ניתוק",
+  "When a connected phone drops and stays away for 5 seconds": "כשטלפון מחובר מתנתק ולא חוזר תוך 5 שניות",
+  "TwinDesk connects again when it’s back.": "TwinDesk יתחבר שוב כשהוא יחזור."
 });

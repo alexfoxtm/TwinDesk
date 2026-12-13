@@ -3154,5 +3154,8 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "Продлевает профили через Xcode, когда срок их действия истекает в выбранный период, затем обновляет «{name}».",
   "Refresh from {name}": "Обновление с «{name}»",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "Максимальное разрешение, которое передаёт {name}. Применяется при следующем запуске показа.",
-  "{name}’s screen opens in a window here. Closing the window ends the session.": "Экран {name} открывается здесь в окне. Закрытие окна завершает сеанс."
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "Экран {name} открывается здесь в окне. Закрытие окна завершает сеанс.",
+  "Disconnect alerts": "Уведомления об отключении",
+  "When a connected phone drops and stays away for 5 seconds": "Когда подключённый телефон отключается и не возвращается 5 секунд",
+  "TwinDesk connects again when it’s back.": "TwinDesk подключится снова, когда он вернётся."
 });

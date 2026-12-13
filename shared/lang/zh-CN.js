@@ -3154,5 +3154,8 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "描述文件在所选时间内到期时，通过 Xcode 续签，然后刷新“{name}”。",
   "Refresh from {name}": "从“{name}”刷新",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} 发送的最高分辨率。下次开始共享时生效。",
-  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} 的屏幕会在这里的窗口中打开。关闭窗口即结束会话。"
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} 的屏幕会在这里的窗口中打开。关闭窗口即结束会话。",
+  "Disconnect alerts": "断开连接提醒",
+  "When a connected phone drops and stays away for 5 seconds": "已连接的手机断开且 5 秒内未恢复时",
+  "TwinDesk connects again when it’s back.": "它回来后 TwinDesk 会重新连接。"
 });

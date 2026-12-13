@@ -3731,5 +3731,8 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "Renova os perfis pelo Xcode quando eles expiram dentro do prazo escolhido e depois atualiza {name}.",
   "Refresh from {name}": "Atualizar a partir de {name}",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "A resolução mais alta que {name} envia. Aplica-se na próxima vez que começar a compartilhar.",
-  "{name}’s screen opens in a window here. Closing the window ends the session.": "A tela de {name} abre em uma janela aqui. Fechar a janela encerra a sessão."
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "A tela de {name} abre em uma janela aqui. Fechar a janela encerra a sessão.",
+  "Disconnect alerts": "Alertas de desconexão",
+  "When a connected phone drops and stays away for 5 seconds": "Quando um celular conectado cai e fica fora por 5 segundos",
+  "TwinDesk connects again when it’s back.": "O TwinDesk se conecta de novo quando ele voltar."
 });

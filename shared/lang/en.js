@@ -3154,5 +3154,8 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.",
   "Refresh from {name}": "Refresh from {name}",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "The highest resolution {name} sends. Applies the next time it starts sharing.",
-  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name}’s screen opens in a window here. Closing the window ends the session."
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name}’s screen opens in a window here. Closing the window ends the session.",
+  "Disconnect alerts": "Disconnect alerts",
+  "When a connected phone drops and stays away for 5 seconds": "When a connected phone drops and stays away for 5 seconds",
+  "TwinDesk connects again when it’s back.": "TwinDesk connects again when it’s back."
 });
