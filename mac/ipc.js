@@ -1017,6 +1017,7 @@ function setupIpc(ctx) {
     return ctx.deck?.setObs(v) ?? { on: false };
   });
   ipcMain.handle('phoneAssets', () => ctx.phone.assetsView());
+  ipcMain.handle('textBackup', () => ctx.hub().textBackup()); // Messages › Back up texts and calls (shared/textbackup.js)
   // Connection › the phone's preinstalled apps (shared/sysapps.js): list, Remove, Restore, over wireless debugging.
   let sysApps = null;
   ipcMain.handle('sysApps', async (_e, o) => {

@@ -35,6 +35,7 @@ const api = {
   phoneAssets: () => ipcRenderer.invoke('phoneAssets'),
   phoneRetryApps: (id) => ipcRenderer.invoke('phoneRetryApps', id),
   sysApps: (o) => ipcRenderer.invoke('sysApps', o), // shared/sysapps.js
+  textBackup: () => ipcRenderer.invoke('textBackup'), // shared/textbackup.js
   deckApps: () => ipcRenderer.invoke('deckApps'), // the Deck page's app picker
   soundRoute: (o) => ipcRenderer.invoke('soundRoute', o), soundSpeakers: (l) => ipcRenderer.invoke('soundSpeakers', l), soundOwn: (v) => ipcRenderer.invoke('soundOwn', v), soundVolume: (level) => ipcRenderer.invoke('soundVolume', level), // Audio › the mixer
   deckState: (obs) => ipcRenderer.invoke('deckState', obs === true || obs === 'mix' ? obs : false), // its sound, Bluetooth and display pickers (OBS's: obs)

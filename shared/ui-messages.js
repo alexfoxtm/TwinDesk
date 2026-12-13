@@ -241,6 +241,18 @@ UI.tab({
     };
     const list = el('div', { class: 'hub-threads' });
     const newBtn = UI.button(tr('New message'), () => openNew(), 'small');
+    // Back up texts and calls (shared/textbackup.js): where to save is asked, then it all goes there.
+    const backupNote = el('div', { class: 'hint hub-backup-note', attrs: { 'data-literal': '' } });
+    const backupBtn = UI.button(tr('Back up texts and calls…'), async () => {
+      if (!UI.api.textBackup) return;
+      backupBtn.disabled = true;
+      backupNote.textContent = tr('Backing up…');
+      const r = await UI.api.textBackup().catch((e) => ({ ok: false, error: String(e && e.message) }));
+      backupBtn.disabled = false;
+      backupNote.textContent = r && r.ok ? tr('Saved {messages} messages from {threads} conversations and {calls} calls', { messages: r.messages, threads: r.threads, calls: r.calls })
+        : r && r.canceled ? '' : tr(String((r && r.error) || 'The backup didn’t finish'));
+    }, 'small');
+    backupBtn.hidden = !UI.api.textBackup;
     const head = el('div', { class: 'hub-conv-head', attrs: { 'data-literal': '' } });
     const scroll = el('div', { class: 'hub-conv-scroll' });
     const more = UI.button(tr('Earlier messages'), () => loadThread(openId, true), 'small');
@@ -313,7 +325,7 @@ UI.tab({
     readBtn.title = tr('Message actions (the phone must be your texting app)');
     document.addEventListener?.('mousedown', (e) => { if (readMenu && !readMenu.contains(e.target) && e.target !== readBtn) closeReadMenu(); }, true);
     const textSideHead = el('div', { class: 'hub-side-head' }, [textSearch, newBtn]);
-    const layout = el('div', { class: 'card hub-msgs' }, [el('div', { class: 'hub-side' }, [textSideHead, list]), conv, empty]);
+    const layout = el('div', { class: 'card hub-msgs' }, [el('div', { class: 'hub-side' }, [textSideHead, list, el('div', { class: 'hub-side-foot' }, [backupBtn, backupNote])]), conv, empty]);
     // ---- chat apps in one inbox (the switch here, settings.ui.chats): pills on top ----
     // Texts are the phone's SMS and MMS (above); the chat apps are their conversations as the phone
     // sends them (s.chats: shared/chats.js), kept here, or with an older phone their notifications
