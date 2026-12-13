@@ -121,4 +121,4 @@ The person at each device confirms pairing and each feature switch. A paired pee
 ## 2.4 Status
 
 - Stage: fork maintenance. System docs for agents live in `docs/architecture.md`, `docs/permissions.md`, and `docs/tests.md`.
-- Fork release on `alexfoxtm/main` is [3.3.4 (167)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-167). Android uses version code `100167`.
+- Fork release on `alexfoxtm/main` is [3.3.4 (168)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-168). Android uses version code `100168`.

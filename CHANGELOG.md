@@ -1,6 +1,6 @@
 # Changelog
 
-## [TwinDesk fork 3.3.4 (167)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-167)
+## [TwinDesk fork 3.3.4 (168)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-168)
 
 Highlights since fork build 121
 
@@ -8,6 +8,9 @@ Highlights since fork build 121
 - On Android, iPhone and iPad, use **Check now** in Connection Doctor to measure the round trip to the paired computer. The phone can also alert you when a connected Mac laptop reaches 20% battery while discharging. Alerts are off by default.
 - Paired phones can reach the Mac over TwinDesk Network on cellular. On iPhone and iPad, the connection label reflects the active transport.
 - Mac screen sharing now answers each capture request once and keeps collecting stream statistics when a sample fails. Cursor portals support a return with the shortcut held. Clipboard actions stay with the selected item when new entries arrive.
+- In Multi-device mode, **Skip these apps** now keeps copies local when the foreground app changes between clipboard checks. Android preserves viewer reconnection when the Mac updates its pointer position.
+- On Android, turning off Folder Sync stops the active transfer. Cancel in Files or in the notification also clears any queued retry for that copy.
+- Android TV builds include the shared connection helper. The iPhone and iPad update screen links to this fork and only offers a download when a newer release includes an iOS installer.
 - The fork now targets macOS, Android, Android TV, iPhone, iPad and Web. Windows and Linux hosts have been retired. Separate Android work and clone profile windows remain disabled.
 
 This is a source release. See the [fork build instructions](README.md#build-from-source) for installation options.
