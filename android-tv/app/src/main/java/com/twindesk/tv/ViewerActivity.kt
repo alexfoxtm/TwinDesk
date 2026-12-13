@@ -20,6 +20,11 @@ class ViewerActivity : Activity() {
     private var host: WebHost? = null
     private var attached = false
     private lateinit var bar: LinearLayout
+    // The remote's keys: the bar owns them while it is open, the picture otherwise.
+    private val input = ViewerInput(
+        setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP),
+        KeyEvent.KEYCODE_BACK,
+    )
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,7 +50,7 @@ class ViewerActivity : Activity() {
             setTextColor(resources.getColorStateList(R.color.button_text, theme))
             setBackgroundResource(R.drawable.button)
             setPadding((20 * d).toInt(), (8 * d).toInt(), (20 * d).toInt(), (8 * d).toInt())
-            setOnClickListener { click(); bar.visibility = View.GONE }
+            setOnClickListener { click(); input.barAction(); bar.visibility = View.GONE }
         }.also { bar.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins((6 * d).toInt(), 0, (6 * d).toInt(), 0) }) }
         btn("Mirror") { tv.screen.pick("mirror") }
         btn("Extend") { tv.screen.pick("extend") }
@@ -84,16 +89,18 @@ class ViewerActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-        val shown = bar.visibility == View.VISIBLE
-        if (e.action == KeyEvent.ACTION_DOWN && !shown && e.keyCode in setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP)) {
-            bar.visibility = View.VISIBLE
-            bar.getChildAt(0)?.requestFocus()
-            return true
-        }
-        if (e.action == KeyEvent.ACTION_DOWN && shown && e.keyCode == KeyEvent.KEYCODE_BACK) {
-            bar.visibility = View.GONE
+        val down = e.action == KeyEvent.ACTION_DOWN
+        if ((down || e.action == KeyEvent.ACTION_UP) && input.key(down, e.keyCode, e.repeatCount)) {
+            bar.visibility = if (input.barShown) View.VISIBLE else View.GONE
+            if (input.barShown) bar.getChildAt(0)?.requestFocus()
             return true
         }
         return super.dispatchKeyEvent(e)
+    }
+
+    // A Back or OK sequence cut in half by another window must not swallow the next key.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) input.focusLost()
     }
 }
