@@ -42,7 +42,10 @@ until mkdir "$LOCK" 2>/dev/null; do
 done
 TOKEN="twindesk-local-build.$$.$RANDOM"
 printf '%s\n' "$TOKEN" > "$LOCK/$TOKEN"
+OWN_CACHE=
 cleanup() {
+  # Only the cache this run created is removed; an explicit one is the caller's.
+  [ -z "$OWN_CACHE" ] || rm -rf "$OWN_CACHE"
   if [ "$(cat "$LOCK/$TOKEN" 2>/dev/null || true)" = "$TOKEN" ]; then
     rm -f "$LOCK/$TOKEN"
     rmdir "$LOCK" || true
@@ -54,6 +57,16 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 [ "$(git rev-parse HEAD)" = "$expected" ] &&
   [ -z "$(git status --porcelain)" ] || die 'checkout changed while waiting for the compile slot'
+
+# Two concurrent candidates must not share a network cache: they would cross-contaminate and
+# could delete each other's on exit. Without an explicit cache, each run gets its own under the
+# compile slot's scratch root, keyed by commit and pid, and removes only that one.
+if [ -z "${TWINDESK_NETWORK_CACHE:-}" ]; then
+  OWN_CACHE=$(mktemp -d "$(dirname "$LOCK")/twindesk-network-cache.$expected.$$.XXXXXX")
+  TWINDESK_NETWORK_CACHE=$OWN_CACHE
+  export TWINDESK_NETWORK_CACHE
+fi
+
 case "$platform" in
   android) (cd android && ./gradlew assembleStandardDebug assembleFullDebug);;
   tv) (cd android-tv && ./gradlew assembleDebug);;
