@@ -43,12 +43,14 @@ function dropLoginItem() {
 const transient = () => app.isPackaged && /\/AppTranslocation\/|^\/Volumes\//.test(process.execPath);
 
 function apply(on) {
+  // From the disk image or translocated: the installed copy's login item and agent are left
+  // exactly as they are (turning the item off here would silently stop its auto-start).
+  if (transient()) return;
   dropLoginItem();
   if (!on) {
     fs.rmSync(PLIST, { force: true });
     return;
   }
-  if (transient()) return;
   fs.mkdirSync(path.dirname(PLIST), { recursive: true });
   fs.writeFileSync(PLIST, plist(args()));
 }

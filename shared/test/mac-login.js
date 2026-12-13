@@ -42,9 +42,15 @@ try {
   assert.strictEqual(login.isOn(), false);
 
   setExec('/private/var/folders/ab/AppTranslocation/1234/d/TwinDesk.app/Contents/MacOS/TwinDesk');
-  login.apply(true); // from a translocated copy: the agent is left as it was
+  item.openAtLogin = true; // the installed copy's login item is on
+  login.apply(true); // from a translocated copy: the agent and the login item are left as they were
   assert.ok(fs.readFileSync(PLIST, 'utf8').includes('/Applications/TwinDesk.app/'));
+  assert.strictEqual(item.openAtLogin, true, 'a translocated copy does not turn the installed login item off');
+  login.apply(false); // nor removes the installed copy's agent
+  assert.strictEqual(fs.existsSync(PLIST), true);
+  item.openAtLogin = false;
 
+  setExec('/Applications/TwinDesk.app/Contents/MacOS/TwinDesk');
   login.apply(false);
   assert.strictEqual(fs.existsSync(PLIST), false);
 
