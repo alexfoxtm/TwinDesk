@@ -120,9 +120,17 @@ final class Updates {
     // that tag's exact IPA and the computer names no other tag. A tag alone, from either side, can't
     // attest to an asset, and it is compared with the installed build, not just the version.
     static func installTarget(own: String, ownDownload: URL?, mac: String, current: String, installedBuild: Int) -> String {
-        guard !own.isEmpty, mac.isEmpty || mac == own else { return "" }
+        guard !own.isEmpty, agrees(mac: mac, promised: own) else { return "" }
         guard let url = ownDownload, ipa(url.absoluteString, tag: own) != nil else { return "" }
         return compare(own, current, installedBuild: installedBuild) > 0 ? own : ""
+    }
+
+    // Whether the computer's current release can authorize the one a request promised: an empty
+    // tag says nothing, and any other must be that same release (v aside). A differing tag, newer,
+    // equal or older, does not: the computer may have moved while the request was in flight.
+    static func agrees(mac: String, promised: String) -> Bool {
+        let m = clean(mac)
+        return m.isEmpty || m == clean(promised)
     }
 
     // ---- a managed update request ----
@@ -131,8 +139,9 @@ final class Updates {
     // newer request, a disconnect or the switch going off retires it (cancelWant).
     final class Want {
         let tag: String
+        let automatic: Bool // made by the computer by itself, not a tap or an explicit now
         fileprivate(set) var live = true
-        fileprivate init(tag: String) { self.tag = tag }
+        fileprivate init(tag: String, automatic: Bool) { self.tag = tag; self.automatic = automatic }
     }
 
     private var want: Want?
@@ -148,10 +157,10 @@ final class Updates {
     // A computer asked for this release (or a notification promised it): confirm that exact release
     // before installing it or alerting about it, then hand back its tag, or "" when it can't be
     // confirmed. A lookup already under way for the same tag is joined; a newer request retires the
-    // older one, whose answer is never handed back.
-    func wantUpdate(tag: String, act: @escaping (String) -> Void) {
+    // older one, whose answer is never handed back. An automatic one may be withdrawn below.
+    func wantUpdate(tag: String, automatic: Bool = false, act: @escaping (String) -> Void) {
         want?.live = false
-        let w = Want(tag: Self.clean(tag))
+        let w = Want(tag: Self.clean(tag), automatic: automatic)
         want = w
         guard !w.tag.isEmpty else { act(""); return }
         if Self.installTarget(own: latest, ownDownload: download, mac: w.tag, current: current, installedBuild: currentBuild) == w.tag {
@@ -174,6 +183,13 @@ final class Updates {
     func cancelWant() {
         endWant()
         cancelLookup()
+    }
+
+    // Refresh automatically went off: a request the computer made by itself may no longer act,
+    // even if the switch comes back on. A tapped notification or an explicit now request stays.
+    func cancelAutomaticWant() {
+        guard want?.automatic == true else { return }
+        cancelWant()
     }
 
     private func lookup(_ tag: String, done: @escaping (String) -> Void) {
