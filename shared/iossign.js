@@ -66,7 +66,23 @@ const RELEASE_API = 'https://api.github.com/repos/alexfoxtm/TwinDesk/releases/la
 const RELEASE_MS = 6 * 60 * 60 * 1000;
 const { compare } = require('./updates.js');
 const DEVICE_UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;
+// A release tag as the phone names it: 3.3.5, 3.3.5-169 or v3.3.5-169 (one leading v, no other punctuation).
+const UPDATE_TAG = /^v?\d{1,4}(?:\.\d{1,4}){1,3}(?:-[0-9A-Za-z][0-9A-Za-z.-]{0,40})?$/;
+const UPDATE_TOKEN = /^[a-f0-9]{16,64}$/; // an opaque target or one-shot request string
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
+// A tag without its one leading v ('' when it isn't a release tag).
+const tagOf = (v) => { const s = str(v, 60); return UPDATE_TAG.test(s) ? s.replace(/^v/, '') : ''; };
+// The same release: the exact tag, or the same marketing version when only one names a numeric build.
+const sameRelease = (a, b) => {
+  const x = tagOf(a), y = tagOf(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const build = (v) => /^\d+$/.test(v.split('-')[1] || '');
+  return x.split('-')[0] === y.split('-')[0]
+    && ((!x.includes('-') && build(y)) || (!y.includes('-') && build(x)));
+};
+const samePolicy = (a, b) => !!a && !!b && a.on === b.on && a.auto === b.auto && a.update === b.update
+  && a.ask === b.ask && a.deviceAuto === b.deviceAuto;
 const storedView = (info) => (info ? { kind: info.kind === 'bundled' ? 'bundled' : 'stored', version: str(info.version, 40), build: str(info.build, 40), valid: info.valid === true } : null);
 const b64 = (v, n) => (typeof v === 'string' && v.length <= n && /^[A-Za-z0-9+/]+=*$/.test(v) ? v : '');
 
@@ -133,7 +149,7 @@ class IosSign extends EventEmitter {
     this.info = null; // the helper's {anyIpa, anisette, version}
     this.devices = []; // [{udid, name, usb}]
     this.apps = {}; // udid -> [{bundleId, name, version, team, teamName, expires}]
-    this.phone = null; // sign.state: {signedIn, email, until, auto}
+    this.phone = null; // sign.state: {signedIn, email, until, auto, updateV}
     this.run = null; // {from: 'phone'|'here'|'kept', udid, step, percent, need, error, done, proc}
     this.last = null; // how the last run ended: {error} | {done}
     this.pending = null; // {udid, state}: made here, for the iPhone's app when it's connected
@@ -147,9 +163,14 @@ class IosSign extends EventEmitter {
     this.stopped = false;
     this.latest = ''; // TwinDesk's latest release ('' not known yet)
     this.latestAt = 0;
+    // One live automatic or explicit update promise: the session, physical target and binding
+    // lifetime it was made for, the version it promised, and the policy in force then.
+    this.binding = { key: '', target: '', lifetime: 0, token: '' };
+    this.grant = null; // {request, target, version, now, policy, lifetime}
 
     link.on('welcome', () => {
       this.phone = null;
+      this._syncBinding();
       if (this.run?.from === 'phone' && this.run.owner !== this.link.current)
         this._end({ kind: 'gone', message: 'The device disconnected' });
       this._look();
@@ -157,12 +178,13 @@ class IosSign extends EventEmitter {
     link.on('closed', () => {
       this.phone = null;
       this.phoneStart = null;
+      this._dropBinding();
       if (this.run && this.run.from === 'phone') this._end({ kind: 'gone', message: 'The iPhone disconnected' });
       this.emit('change');
     });
     const on = (t, fn) => link.on(t, (m) => !this._local() && this._ios() && m && typeof m === 'object' && fn(m));
     on(T.STATE, (m) => {
-      this.phone = { signedIn: m.signedIn === true, email: str(m.email), until: Number(m.until) || 0, auto: m.auto !== false, expires: Number(m.expires) || 0 };
+      this.phone = { signedIn: m.signedIn === true, email: str(m.email), until: Number(m.until) || 0, auto: m.auto !== false, expires: Number(m.expires) || 0, updateV: m.updateV === 1 ? 1 : 0 };
       this._handOver();
       if (this.queued && this.phone.signedIn && (!this.developer || this._udid({ session: true }) === this.queued.udid)) { this._want(this.queued); this.queued = null; }
       this._tellPhone();
@@ -190,6 +212,7 @@ class IosSign extends EventEmitter {
     });
     on(T.STOP, () => {
       this.phoneStart = null;
+      this.grant = null; // a cancellation retires the promise
       if (this.run?.from === 'phone' && this.run.owner === this.link.current) this.stop();
     });
 
@@ -203,7 +226,7 @@ class IosSign extends EventEmitter {
       this.booted = true;
       this._once({ op: 'info' }).then((v) => {
         // An older helper can still download the original app when its cache misses.
-        if (v?.ev === 'info' && v.twindeskId === DEVELOPER_APP) this.info = { anyIpa: v.anyIpa === true, anisette: str(v.anisette), version: str(v.version, 20) };
+        if (v?.ev === 'info' && v.twindeskId === DEVELOPER_APP) this.info = { anyIpa: v.anyIpa === true, anisette: str(v.anisette), version: str(v.version, 20), updatePin: v.updatePin === 1 ? 1 : 0 };
         else this.booted = false; // tried again when switched on again
         this._changed();
         this._look();
@@ -319,7 +342,19 @@ class IosSign extends EventEmitter {
     const m = { t: T.WANT, ask: c.how === 'ask', name: '' };
     if (now) m.now = true;
     if (all) m.all = true; // Refresh all
-    if (update) { m.update = update; m.name = 'TwinDesk'; } // update: the version it goes to
+    if (update) {
+      if (this.phone && this.phone.updateV === 1) {
+        // A peer that understands pinned updates: never send it a legacy update.
+        if (!this.info || this.info.updatePin !== 1) return;
+        const g = this._grant(update, now);
+        m.update = update; m.name = 'TwinDesk';
+        m.updateV = 1; m.updateTarget = g.token; m.updateRequest = g.request;
+      } else if (this.grant) {
+        return; // promised to that peer: a transient loss of its flag never downgrades the request
+      } else {
+        m.update = update; m.name = 'TwinDesk';
+      }
+    }
     if (app) {
       m.app = app;
       const a = Object.values(this.apps).flat().find((x) => x.bundleId === app);
@@ -510,6 +545,98 @@ class IosSign extends EventEmitter {
     return peer ? str((this.cfg().device || {})[peer], 64).toUpperCase() : '';
   }
 
+  // ---- the update promise ----
+  // A want for TwinDesk's release is bound to the session, the physical target and one binding
+  // lifetime. Any rebind (also A-B-A), identity change, feature off, Stop or cancellation starts a
+  // new lifetime, so an answer to the old want can no longer start an install.
+
+  _syncBinding() {
+    const session = this._ios() ? str(this.link.current.id, 64) : '';
+    const target = session ? this._boundUdid(session) : '';
+    const key = `${session}|${target}`;
+    if (key === this.binding.key) return;
+    this.binding = { key, target, lifetime: this.binding.lifetime + 1, token: '' };
+    this.grant = null;
+  }
+
+  _dropBinding() {
+    this.binding = { key: '', target: '', lifetime: this.binding.lifetime + 1, token: '' };
+    this.grant = null;
+  }
+
+  // The opaque target for this binding lifetime (stable for it, no physical identifier in it).
+  _updateTarget() {
+    this._syncBinding();
+    if (!this.binding.token) this.binding.token = crypto.randomBytes(12).toString('hex');
+    return this.binding.token;
+  }
+
+  _policy() {
+    const c = this.cfg();
+    const session = this._ios() ? this.link.current.id : '';
+    const bound = session ? this._boundUdid(session) : '';
+    const seen = this._ios() ? this._udid({ session: true }) : '';
+    const on = (u) => !u || (c.deviceAuto || {})[u] !== false;
+    return { on: c.on === true, auto: c.auto !== false, update: c.update === true, ask: c.how === 'ask',
+      deviceAuto: on(bound) && on(seen) };
+  }
+
+  // Automatic updates are permitted now: the feature, the global switch, the update setting and this device.
+  _autoUpdate() {
+    const p = this._policy();
+    return p.on && p.auto && p.update && p.deviceAuto;
+  }
+
+  // True while the promise still belongs to this binding and, for an automatic one, its policy holds.
+  // An explicit now promise survives unrelated automation changes, but not a rebind or the feature off.
+  _grantOk(g) {
+    if (!g || this.cfg().on !== true) return false;
+    if (g.lifetime !== this.binding.lifetime || g.target !== this.binding.target) return false;
+    return g.now || samePolicy(g.policy, this._policy());
+  }
+
+  _syncGrants() {
+    this._syncBinding();
+    if (this.grant && !this._grantOk(this.grant)) this.grant = null;
+  }
+
+  // The promise for this want: the same one while the binding, version, now flag and policy are
+  // unchanged (so an unchanged echo keeps its strings), else a fresh one-shot request.
+  _grant(version, now) {
+    const token = this._updateTarget();
+    const policy = this._policy();
+    const g = this.grant;
+    if (g && g.token === token && g.target === this.binding.target && g.lifetime === this.binding.lifetime
+        && g.version === version && g.now === now && samePolicy(g.policy, policy)) return g;
+    this.grant = { request: crypto.randomBytes(18).toString('hex'), token, target: this.binding.target, udid: this._udid({ session: true }), version, now, policy, lifetime: this.binding.lifetime };
+    return this.grant;
+  }
+
+  // What the phone's update start may do: {tag} ('' for a legacy start) or {error}. Present fields
+  // are checked strictly; a negotiated answer may never fall back to a plain refresh.
+  _pin(m, udid) {
+    const has = (k) => m[k] !== undefined;
+    const bad = (message, kind = 'other') => ({ error: { kind, message } });
+    if (has('updateV') && m.updateV !== 1) return bad('This computer doesn’t understand that TwinDesk update');
+    if (has('updateTarget') && (typeof m.updateTarget !== 'string' || !UPDATE_TOKEN.test(m.updateTarget))) return bad('That TwinDesk update request is malformed');
+    if (has('updateRequest') && (typeof m.updateRequest !== 'string' || !UPDATE_TOKEN.test(m.updateRequest))) return bad('That TwinDesk update request is malformed');
+    if (has('updateTag') && !tagOf(m.updateTag)) return bad('That TwinDesk release name is malformed');
+    const negotiated = has('updateV') || has('updateTarget') || has('updateRequest') || has('updateTag');
+    // A legacy start (no new field) is a plain update only when no promise is outstanding.
+    if (!negotiated) return this.grant ? bad('That TwinDesk update request expired') : { tag: '' };
+    if (!has('updateTarget') || m.updateTarget !== this._updateTarget()) return bad('Link this TwinDesk session to the iPhone or iPad on the Mac', 'device');
+    const g = this.grant;
+    if (g && g.udid && udid && g.udid !== udid) return bad('Link this TwinDesk session to the iPhone or iPad on the Mac', 'device');
+    if (has('updateRequest') && (!g || g.request !== m.updateRequest || !this._grantOk(g))) return bad('That TwinDesk update request expired');
+    if (!has('updateTag')) return has('updateRequest') || has('updateV') ? bad('That TwinDesk update request has no release') : { tag: '' };
+    const tag = tagOf(m.updateTag);
+    // A request's promised release, else the release this computer knows.
+    const promised = has('updateRequest') && g ? g.version : '';
+    if (promised ? !sameRelease(tag, promised) : (this.latest && !sameRelease(tag, this.latest))) return bad('That TwinDesk release changed');
+    if (!this.info || this.info.updatePin !== 1) return bad('This computer can’t install that TwinDesk release');
+    return { tag: str(m.updateTag, 60) }; // the exact tag, its v included when the phone named one
+  }
+
   // The picker may suggest the sole eligible device. Apple ID sessions always use their exact binding.
   _udid({ session = false } = {}) {
     const c = this.cfg();
@@ -571,6 +698,11 @@ class IosSign extends EventEmitter {
     }
     const v = this.view;
     const udid = this._udid({ session: true });
+    // A Mac whose helper downloads one exact release can negotiate a pinned update. The target is
+    // opaque and stable for this binding; the permission fields are the effective ones now.
+    const update = this.info && this.info.updatePin === 1
+      ? { updateV: 1, updateTarget: this._updateTarget(), updateAuto: this._autoUpdate(), updateAsk: this._policy().ask }
+      : {};
     this.link.send({
       // Available once switched on here: the device is looked for when a refresh starts (it may be
       // seen over Wi-Fi only then). seen: the system sees it now (cable or Wi-Fi sync).
@@ -579,6 +711,7 @@ class IosSign extends EventEmitter {
       on: v.on, switched: this.switched,
       t: T.INFO, available: v.on && v.ready, seen: !!udid, anyIpa: v.anyIpa, anisette: v.anisette, keep: v.on && v.keep && (!this.developer || !!udid), days: v.days,
       apps: (this.apps[udid] || []).map((a) => ({ ...a, cached: !!this._cached(a.bundleId, udid) })), busy: !!v.run, latest: v.latest, autoUpdate: v.autoUpdate,
+      ...update,
     });
   }
 
@@ -678,13 +811,15 @@ class IosSign extends EventEmitter {
   // A run that installs TwinDesk itself: from the kept copy, else downloaded and then kept.
   // fresh (an update, or a kept copy older than the TwinDesk on the device would be): the latest
   // release is downloaded, and kept in place of the old copy.
-  _twinDesk(req, udid, fresh = false) {
+  _twinDesk(req, udid, fresh = false, tag = '') {
     const kept = fresh || this._update(udid) ? '' : this._twindeskIpa(udid);
     if (kept) req.twindesk_ipa = kept;
     else {
       const dir = this._cacheDirectory(udid);
       if (dir && this.cfg().cache !== false) req.save_ipa = path.join(dir, TWINDESK_IPA);
     }
+    // A pinned update names the release the phone confirmed: the helper downloads that exact tag.
+    if (tag && this.info && this.info.updatePin === 1) req.update_tag = tag;
     return req;
   }
 
@@ -1024,13 +1159,17 @@ class IosSign extends EventEmitter {
     this.phoneStart = null;
     const udid = this._ready(fail, udidForPhone());
     if (!udid) return;
+    // Recheck after the wait: the binding and the policy may have moved while the device was looked for.
+    const pin = m.update === true && !m.app && !m.ipa ? this._pin(m, udid) : null;
+    if (pin?.error) return fail(pin.error);
+    if (pin && m.updateRequest !== undefined) this.grant = null; // one-shot: the request is used up
     const req = { op: 'install', sealed: true, udid };
     if (m.fresh === true) req.new_cert = true; // Start over, from the iPhone: TwinDesk's certificate revoked, a new one made
     // An app installed from here before, by its kept IPA; TwinDesk itself too when its IPA is kept
     // (a build installed from a file stays that build), else TwinDesk's latest release.
     const again = m.app ? this._cached(str(m.app), udid) : '';
     if (m.all === true) this._all(req, udid);
-    else if (m.update === true && !m.app && !m.ipa) this._twinDesk(req, udid, true); // Update TwinDesk: the release, signed and installed
+    else if (m.update === true && !m.app && !m.ipa) this._twinDesk(req, udid, true, pin?.tag || ''); // Update TwinDesk: the release, signed and installed
     else if (!m.app && !m.ipa) { this._twinDesk(req, udid); this._refreshOnly(req, udid); }
     else if (again && this.info.anyIpa) { req.ipa = again; this._refreshOnly(req, udid, str(m.app)); }
     else if (m.app && this.info.anyIpa && (this.apps[udid] || []).some((a) => a.bundleId === str(m.app))) { req.no_ipa = true; this._refreshOnly(req, udid, str(m.app)); }
@@ -1351,6 +1490,7 @@ class IosSign extends EventEmitter {
   }
 
   stop() {
+    this.grant = null; // Stop retires the promise at once
     for (const job of this.devQueue.splice(0)) {
       this.tried.set(`developer ${job.udid}`, Date.now());
       job.resolve(null);
@@ -1520,6 +1660,8 @@ class IosSign extends EventEmitter {
     const prior = this._udid();
     const priorSession = this._udid({ session: true });
     this.setCfg(patch);
+    // A rebind, an identity change or a policy withdrawal retires the outstanding update promise.
+    this._syncGrants();
     if (this.developer && prior !== this._udid()) {
       this.ipa = '';
       this.ids = null;

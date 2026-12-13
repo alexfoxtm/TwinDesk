@@ -343,6 +343,114 @@ const until = async (what, fn) => {
   r.sign.close();
   later.sign.close();
 
+  // ---- pinned updates: one exact release, one binding, one promise ----
+  const OTHER = '00008110-0002285C02BA0002';
+  const pinnedRig = async (cfg0 = {}) => {
+    const p = rig({ keep: true, auto: true, update: true, days: 6, ...cfg0 });
+    await until('the device', () => p.sign.view.udid === UDID && p.sign.view.available);
+    p.sign.info.updatePin = 1;
+    p.sign.latest = '3.3.5-169';
+    p.link.emit(T.STATE, { signedIn: true, email: 'a@b.c', until: FUTURE, auto: true, updateV: 1 });
+    return p;
+  };
+
+  // A negotiated want carries the opaque target and one-shot request; the exact tag reaches the helper
+  r = await pinnedRig();
+  const runs = [];
+  r.sign._start = (run, req) => runs.push({ run, req });
+  r.sign._want({ update: r.sign.latest });
+  let want = r.of(T.WANT).pop();
+  assert.deepStrictEqual([want.updateV, typeof want.updateTarget, typeof want.updateRequest], [1, 'string', 'string']);
+  assert.ok(!JSON.stringify(want).includes(UDID), 'the target is opaque, not a device id');
+  // The same unchanged want echoes the same strings
+  r.sign._want({ update: r.sign.latest });
+  let echo = r.of(T.WANT).pop();
+  assert.deepStrictEqual([echo.updateTarget, echo.updateRequest], [want.updateTarget, want.updateRequest]);
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5-169', updateTarget: want.updateTarget, updateRequest: want.updateRequest });
+  assert.strictEqual(runs.length, 1);
+  assert.strictEqual(runs[0].req.update_tag, 'v3.3.5-169', 'the exact tag reaches the helper');
+  // The request is one-shot: the same answer again starts nothing
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5-169', updateTarget: want.updateTarget, updateRequest: want.updateRequest });
+  assert.strictEqual(runs.length, 1, 'a used request cannot start again');
+  // A fresh want keeps the target for this binding but gets a new request
+  r.sign._want({ update: r.sign.latest });
+  echo = r.of(T.WANT).pop();
+  assert.strictEqual(echo.updateTarget, want.updateTarget);
+  assert.notStrictEqual(echo.updateRequest, want.updateRequest);
+
+  // Withdrawing the update setting retires an automatic promise: its late answer cannot start
+  r.sign.set({ update: false });
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5-169', updateTarget: echo.updateTarget, updateRequest: echo.updateRequest });
+  assert.strictEqual(runs.length, 1, 'no run after the withdrawal');
+  assert.ok(r.of(T.EV).some((e) => e.ev === 'error'), 'the refusal is said, not turned into a refresh');
+
+  // Ask first withdraws acquiescence too; an explicit now promise survives unrelated changes
+  r.sign.set({ update: true, how: 'ask' });
+  r.sign._want({ now: true, update: r.sign.latest });
+  const nowWant = r.of(T.WANT).pop();
+  r.sign.set({ days: 4 });
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: '3.3.5-169', updateTarget: nowWant.updateTarget, updateRequest: nowWant.updateRequest });
+  assert.strictEqual(runs.length, 2, 'an explicit now promise still starts');
+  assert.strictEqual(runs[1].req.update_tag, '3.3.5-169');
+
+  // A-B-A relink is a new binding lifetime: the old target and request are refused
+  r.sign._look = () => {};
+  r.sign.devices.push({ udid: OTHER, name: 'Another iPhone', muxUdid: OTHER, coreId: '', connection: 'usb' });
+  const target0 = r.sign._updateTarget();
+  r.sign.set({ udid: OTHER, bind: true, session: 'phone-1' });
+  r.sign.set({ udid: UDID, bind: true, session: 'phone-1' });
+  assert.notStrictEqual(r.sign._updateTarget(), target0);
+  const beforeRelink = runs.length;
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5-169', updateTarget: nowWant.updateTarget, updateRequest: nowWant.updateRequest });
+  assert.strictEqual(runs.length, beforeRelink, 'a stale target starts nothing');
+
+  // A disagreeing or malformed tag is refused; the v-less form and a marketing-only release are accepted
+  r = await pinnedRig();
+  const runs2 = [];
+  r.sign._start = (run, req) => runs2.push(req);
+  r.sign._want({ update: r.sign.latest });
+  want = r.of(T.WANT).pop();
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5-170', updateTarget: want.updateTarget, updateRequest: want.updateRequest });
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'not a tag', updateTarget: want.updateTarget, updateRequest: want.updateRequest });
+  assert.strictEqual(runs2.length, 0);
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: '3.3.5-169', updateTarget: want.updateTarget, updateRequest: want.updateRequest });
+  assert.strictEqual(runs2[0].update_tag, '3.3.5-169');
+  r.sign.latest = '3.3.5';
+  r.sign._want({ update: r.sign.latest });
+  want = r.of(T.WANT).pop();
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5', updateTarget: want.updateTarget, updateRequest: want.updateRequest });
+  assert.strictEqual(runs2[1].update_tag, 'v3.3.5');
+  // A malformed present field is refused too
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5', updateTarget: want.updateTarget, updateRequest: 'short' });
+  assert.strictEqual(runs2.length, 2);
+
+  // An old phone keeps the legacy update, and a peer that understands updates is never downgraded
+  r = rig({ keep: true });
+  await until('the device', () => r.sign.view.udid === UDID && r.sign.view.available);
+  r.sign.info.updatePin = 1;
+  r.sign.latest = '3.3.5-169';
+  const runs3 = [];
+  r.sign._start = (run, req) => runs3.push(req);
+  r.link.emit(T.STATE, { signedIn: true, email: 'a@b.c', until: FUTURE, auto: true });
+  r.sign._want({ update: r.sign.latest });
+  want = r.of(T.WANT).pop();
+  assert.ok(want.update && !want.updateV && !want.updateRequest, 'legacy fields only');
+  await r.sign._phoneStart({ update: true });
+  assert.ok(runs3.length === 1 && !runs3[0].update_tag, 'a legacy update stays a legacy update');
+  r.link.emit(T.STATE, { signedIn: true, email: 'a@b.c', until: FUTURE, auto: true, updateV: 1 });
+  r.sign._want({ update: r.sign.latest });
+  const n = r.of(T.WANT).length;
+  r.link.emit(T.STATE, { signedIn: true, email: 'a@b.c', until: FUTURE, auto: true }); // its flag is lost for a moment
+  r.sign._want({ update: r.sign.latest });
+  assert.strictEqual(r.of(T.WANT).length, n, 'never a legacy update after a negotiated one');
+  // Without a helper that pins, nothing is offered rather than an unpinned update
+  r.sign.info.updatePin = false;
+  r.link.emit(T.STATE, { signedIn: true, email: 'a@b.c', until: FUTURE, auto: true, updateV: 1 });
+  const m = r.of(T.WANT).length;
+  r.sign._want({ update: r.sign.latest });
+  assert.strictEqual(r.of(T.WANT).length, m);
+  r.sign.close();
+
   // On and off in step with the iPhone's App refresh
   r = rig({ on: false });
   r.link.emit(T.STATE, { signedIn: false });
