@@ -9,6 +9,8 @@
 // so an honest file lands and an offer whose digest is not the bytes' is not published.
 // Staging: moving a parent out of the destination stops writes and clears partial bytes.
 // Approval: a stale click grants nothing. A current approval grants the announced selection.
+// Cancel: an ID-only cancel during the destination hash retires the offer, so no stage or
+// acceptance follows; another socket cannot, and a grant reset clears it.
 // Run with: node shared/test/folder-sync.js
 'use strict';
 
@@ -335,6 +337,40 @@ function end(id, data) {
   assert.equal(fs.existsSync(path.join(outside, 'MovedFx2/in/new.txt')), false);
   assert.equal(fs.statSync(movedStage).size, 0,
     'the moved stage keeps neither the earlier partial upload nor the rest');
+
+  // ---- a cancel while the destination is hashed ----
+  // The offer is not active yet. An ID-only cancel from the granting socket retires it:
+  // no stage and no acceptance appear afterwards, and the receiver is not left busy.
+  const busy1 = Buffer.from('new bytes while hashing');
+  fs.writeFileSync(path.join(dest, 'Busy.txt'), 'old');
+  sent.length = 0;
+  offer(g, 'busy-1', 'Busy.txt', busy1);
+  assert.equal(drop.active.has('busy-1'), false, 'the offer hashes before it is active');
+  emit({ t: P.T.FILE_CANCEL, id: 'busy-1' });
+  await until(() => !drop.fs.pending?.has('busy-1'));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'busy-1'), false, 'a cancelled offer is not accepted');
+  assert.equal(drop.active.has('busy-1'), false);
+  assert.equal(drop.busy(), false, 'a cancelled offer does not hold the receiver');
+  assert.equal(fs.readFileSync(path.join(dest, 'Busy.txt'), 'utf8'), 'old');
+  assert.deepEqual(fs.readdirSync(dest).filter((n) => n.endsWith('.part')), []);
+
+  // Another socket cannot retire it, and a grant reset clears it: the digest's end
+  // creates nothing under a grant that is no longer the offer's.
+  const busy2 = Buffer.from('new bytes on another socket');
+  fs.writeFileSync(path.join(dest, 'Busy2.txt'), 'old');
+  sent.length = 0;
+  offer(g, 'busy-2', 'Busy2.txt', busy2);
+  emit({ t: P.T.FILE_CANCEL, id: 'busy-2' }, replaced, replaced.ws);
+  assert.equal(drop.fs.pending?.has('busy-2'), true, 'another socket cannot retire the offer');
+  g = await grant();
+  await until(() => !drop.fs.pending?.has('busy-2'));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === 'busy-2'), false, 'a grant reset retires the offer');
+  assert.equal(drop.active.has('busy-2'), false);
+  assert.equal(drop.busy(), false);
+  assert.equal(fs.readFileSync(path.join(dest, 'Busy2.txt'), 'utf8'), 'old');
+  assert.deepEqual(fs.readdirSync(dest).filter((n) => n.endsWith('.part')), []);
 
   // ---- a new source selection ----
   // A replaced socket's announce changes nothing on the current socket.

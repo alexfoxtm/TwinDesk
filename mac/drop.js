@@ -299,9 +299,10 @@ class Drop extends EventEmitter {
     // Keep folders and file receipts for an interrupted Send files batch (file.offer cont).
     this.kept = new Map();
     this.retired = new WeakMap(); // a live session cannot reopen its retired batch IDs
-    // Galaxy folder sync: the source selection announced on this socket, and the one
-    // grant the Mac gave for it. Both die with the socket.
-    this.fs = { conn: null, sel: null, want: false, on: false, grant: null };
+    // Galaxy folder sync: the source selection announced on this socket, the one
+    // grant the Mac gave for it, and the offers still hashing an existing destination
+    // before they are active. All of them die with the socket or the grant.
+    this.fs = { conn: null, sel: null, want: false, on: false, grant: null, pending: new Map() };
     if (server.fx) server.fx.pressure((id) => this.pressure(id)); // fast files wait for our disk
     // Fast files v2 (shared/fx2.js): the files engine writes the file into its tmp; we finish it.
     if (server.fx && server.fx.receiver) {
@@ -390,6 +391,7 @@ class Drop extends EventEmitter {
         return;
       }
       if (!receive(m, ctx, ws)) return;
+      this._folderSyncCancelPending(m.id, ctx, ws);
       const t = this.active.get(m.id);
       if (!m.pause || !t?.attempt) return this._abort(m.id, 'cancelled', false);
       if (!t.attempt.paused) return this._completeBatch(t.batch, t.attempt, true);
@@ -688,6 +690,7 @@ class Drop extends EventEmitter {
 
   _folderSyncRevoke(tell = false) {
     this.fs.grant = null;
+    this.fs.pending.clear();
     for (const t of [...this.active.values()]) if (t.folderSync) this._abort(t.id, 'cancelled', tell);
   }
 
@@ -696,7 +699,21 @@ class Drop extends EventEmitter {
     const conn = route?.conn || null;
     if (this.fs.conn === conn) return;
     this._folderSyncRevoke(false);
-    this.fs = { conn, sel: null, want: false, on: false, grant: null };
+    this.fs = { conn, sel: null, want: false, on: false, grant: null, pending: new Map() };
+  }
+
+  // An ID-only cancel for an offer still hashing the existing destination: it is not
+  // active yet, so retire it or it would create a stage afterwards and hold the socket.
+  // Only the session and grant it was made for may retire it.
+  _folderSyncCancelPending(id, ctx, ws) {
+    const p = this.fs.pending.get(id);
+    if (!p) return false;
+    const source = connectionOf(ctx, ws ?? undefined);
+    if (!source || source.conn !== p.conn || source.deviceId !== p.deviceId ||
+        this.fs.grant?.token !== p.grant) return false;
+    this.fs.pending.delete(id);
+    p.stopped = true;
+    return true;
   }
 
   // The grant this transfer was accepted under still holds: same grant, selection and
@@ -760,7 +777,7 @@ class Drop extends EventEmitter {
   }
 
   async _offerFolderSync(m, ctx, ws, refuse) {
-    if (typeof m.id !== 'string' || this.active.has(m.id)) return;
+    if (typeof m.id !== 'string' || this.active.has(m.id) || this.fs.pending.has(m.id)) return;
     const why = this._folderSyncWhy(ctx);
     if (why) return refuse(why);
     const g = this.fs.grant;
@@ -782,8 +799,18 @@ class Drop extends EventEmitter {
     } catch { return refuse('not_allowed'); }
     if (!this._folderSyncCurrent(g, ctx, ws) || this._folderSyncRoot() !== g.dest) return refuse('not_allowed');
     if (target.previous) {
-      const digest = await folderSync.digestOf(target.final);
+      // Not active yet: while the existing destination is hashed, an ID-only cancel or a
+      // grant reset retires this offer instead of letting a stage appear after it.
+      const pending = { id: m.id, grant: g.token, conn: ws, deviceId: ctx.deviceId, stopped: false };
+      this.fs.pending.set(m.id, pending);
+      let digest;
+      try {
+        digest = await folderSync.digestOf(target.final);
+      } finally {
+        if (this.fs.pending.get(m.id) === pending) this.fs.pending.delete(m.id);
+      }
       if (!this._folderSyncCurrent(g, ctx, ws)) return refuse('not_allowed');
+      if (pending.stopped) return; // the phone cancelled it while it hashed
       // The same bytes are already there (a lost acknowledgment): no upload.
       if (digest && digest.toLowerCase() === String(m.sha256).toLowerCase()) {
         return this.server.sendToClient({ t: P.T.FILE_DONE, id: m.id, ok: true, same: true });
