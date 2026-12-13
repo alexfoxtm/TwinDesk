@@ -496,6 +496,9 @@ class Screen(core: Core) : Feature(core) {
 
     internal fun noteSharingRoute(m: JSONObject, route: Link.TrustedRoute?) {
         if (route == null || !core.link.accepts(route)) return
+        // A pointer-only update (mac/pointer-feed.js) is the viewer's overlay, not a sharing state:
+        // it leaves the route and the retry budget alone, as viewer.js does.
+        if (m.has("pointer") && !m.has("on")) return
         val wasSharing = sharingRoute === route.marker
         sharingRoute = if (m.optBoolean("on")) route.marker else null
         if (sharingRoute == null) {
