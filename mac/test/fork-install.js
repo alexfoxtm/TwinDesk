@@ -590,7 +590,7 @@ function main() {
       }
       const noAdb = run(unreadable, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555'], { FORK_INSTALL_ADB: '/nonexistent/adb' });
       assert.notEqual(noAdb.status, 0, 'a missing adb must refuse');
-      assert.match(noAdb.stderr, /adb not found/);
+      assert.match(noAdb.stderr, /adb not found|FORK_INSTALL_ADB is not executable/);
       assert.equal(called(callsOf(unreadable.calls), 'adb').filter((line) => line.split('\t').includes('install')).length, 0, 'nothing was installed');
     } finally {
       fs.rmSync(unreadable.tmp, { recursive: true, force: true });
