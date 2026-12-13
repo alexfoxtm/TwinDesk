@@ -244,9 +244,10 @@ load_identity() {
     *[!A-Za-z0-9._-]*) fail "refusing unsafe versionName" ;;
   esac
 
-  # The team the built Mac app must be signed by. Empty means only "signed, with a
-  # team and this bundle id" can be checked. The release guard uses the same name.
-  mac_team=${EXPECTED_MAC_TEAM_ID:-${MAC_TEAM_ID:-${APPLE_TEAM_ID:-${MAC_LOCAL_TEAM_ID:-}}}}
+  # The Mac app this fork installs is always signed by team 5H4D7574Z4. A
+  # variable can override it for a test or another checkout. The release guard
+  # uses the same name.
+  mac_team=${EXPECTED_MAC_TEAM_ID:-${MAC_TEAM_ID:-${APPLE_TEAM_ID:-${MAC_LOCAL_TEAM_ID:-5H4D7574Z4}}}}
   if [ -n "$mac_team" ]; then
     case "$mac_team" in
       [A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]) ;;
@@ -891,6 +892,19 @@ $(printf '%s\n' "$out" | awk 'NR > 1 && $2 == "device" { print $1 }')
 EOF
 }
 
+# --device names the phone directly, so it gets the same physical-device check
+# the automatic selector applies: an emulator serial must not reach an install.
+require_physical_device() {
+  local serial=$1 qemu
+  case "$serial" in
+    emulator-*) fail "phone: ${serial} is an emulator; --device must name a physical device" ;;
+  esac
+  qemu=$(no_err_trap "$ADB" -s "$serial" shell getprop ro.kernel.qemu 2>/dev/null) || qemu=""
+  case "$qemu" in
+    1|true) fail "phone: ${serial} is an emulator; --device must name a physical device" ;;
+  esac
+}
+
 install_phone() {
   local apk devices=()
   local one
@@ -1109,6 +1123,12 @@ main() {
   is_pos_int "$POLL_INTERVAL" || fail "FORK_INSTALL_POLL_INTERVAL wants a positive whole number of seconds"
   is_uint "$POST_WAIT" || fail "FORK_INSTALL_POST_WAIT wants a whole number of seconds"
   [ -n "$APPLICATIONS" ] || fail "FORK_INSTALL_APPLICATIONS is empty"
+  if [ -n "$DEVICE" ] && [ "$DRY_RUN" -eq 0 ] && [ "$NO_INSTALL" -eq 0 ]; then
+    resolve_adb
+    if [ -n "$ADB" ]; then
+      require_physical_device "$DEVICE"
+    fi
+  fi
   load_identity
   load_commit
   fork_build=$(sh "$ROOT/mac/scripts/fork-build.sh" "$ROOT")
