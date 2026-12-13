@@ -38,6 +38,12 @@ function normalizeFolder(v) {
   return typeof v === 'string' && v.length <= 1000 && path.isAbsolute(v) ? v : '';
 }
 
+// A name is taken when anything is there, a link included: existsSync follows links, so a link
+// whose target is gone looked free, and a file could replace the link or be written where it pointed.
+function taken(p) {
+  try { fs.lstatSync(p); return true; } catch (e) { return e.code !== 'ENOENT'; }
+}
+
 const WIN = process.platform === 'win32';
 // The path as given is the real one (no symlink or junction on the way). Windows: case doesn't matter.
 const isReal = (file) => { const r = fs.realpathSync.native(file); return WIN ? r.toLowerCase() === file.toLowerCase() : r === file; };
@@ -112,4 +118,4 @@ async function placeFile(f, final) {
   return receipt;
 }
 
-module.exports = { placeFile, placedIdentity, removePlaced, fileIdentity, statIdentity, sameFile, receivedDir, normalizeFolder, redirectTo, redirected };
+module.exports = { placeFile, placedIdentity, removePlaced, fileIdentity, statIdentity, sameFile, receivedDir, normalizeFolder, redirectTo, redirected, taken };

@@ -29,7 +29,7 @@ const { AskedSends, connectionOf, DEFAULT_MS } = require('../shared/asked-send.j
 const photoSave = require('./photo-save-as.js');
 const photoMove = require('./photo-move-file.js');
 const { SHA256: PHOTO_SHA256 } = require('../shared/photo-move.js');
-const { statIdentity, placedIdentity, sameFile, placeFile, removePlaced } = require('../shared/received.js');
+const { statIdentity, placedIdentity, sameFile, placeFile, removePlaced, taken } = require('../shared/received.js');
 const { DragIn } = require('./dragin');
 const receiveHistory = require('../shared/receive-history.js');
 const folderSync = require('./folder-sync.js');
@@ -113,7 +113,7 @@ function uniquePath(dir, name, claim, stage = stagingDirs.get(directoryKey(dir))
       candidate = `${stem} ${suffix}${ext}`;
     }
     const p = path.join(dir, candidate);
-    if (fs.existsSync(p)) continue;
+    if (taken(p)) continue; // a link whose target is gone is taken too, never replaced or written through
     const key = photoSave.pathKey(p);
     if ((reservedPaths.has(key) && !owned?.has(key)) ||
         (stage && fs.existsSync(path.join(stage.dir, path.basename(p))))) continue;
