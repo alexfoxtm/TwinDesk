@@ -563,21 +563,36 @@ class Deck {
   _sets() { return this.layout.spaces.filter((x) => x.kind === 'windows').flatMap((x) => x.sets || []); }
 
   // The Apps row's data for this surface (shared/deck-apps.js): the same window groups, the
-  // picker's canonical apps, and the saved sets. Only while this Deck's surface is the bound one.
+  // picker's canonical apps, the saved sets, and the plain app tiles already on this Deck.
+  // Only while this Deck's surface is the bound one.
   async appsCatalog() {
     const current = this._surfaceGuard();
     const [wins, apps] = await Promise.all([this.sys.wins(), this.sys.apps().catch(() => [])]);
     if (!current()) return null;
+    const tiles = [];
+    for (const s of this.layout.spaces) {
+      if (s.kind !== 'tiles') continue;
+      for (const p of s.pages) {
+        for (const t of p.tiles) {
+          const a = t.action;
+          if (a && a.k === 'app' && typeof a.id === 'string' && a.id) tiles.push(a.id);
+        }
+      }
+    }
     return {
       windows: wins.windows || [], minimized: wins.minimized || [], front: Number(wins.front) || 0,
       apps: (Array.isArray(apps) ? apps : []).slice(0, 400).map((a) => ({ id: a.id, name: a.name, icon: a.icon || '' })),
       sets: this._sets(),
+      tiles: tiles.slice(0, 400),
     };
   }
 
-  // One native app switch for an eligible Decker pick: Deck's own openApp activates a running app
-  // and opens a dormant one. The caller has already checked which one this is.
-  activateApp(key) { return this.sys.openApp(key); }
+  // One native app switch for an eligible Decker pick: a running row names the positive process
+  // id its listing witnessed, so the helper activates that app only; null opens a dormant one.
+  activateApp(key, runningPid) {
+    const pid = Number.isInteger(runningPid) && runningPid > 0 ? runningPid : 0;
+    return this.sys.activateApp(key, pid);
+  }
 
   // Apps side by side: each item's window (the one asked for, else the app's first one not used
   // yet) into its zone of the display. An app with no window is opened, and placed once one shows.

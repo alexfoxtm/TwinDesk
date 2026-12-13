@@ -58,10 +58,11 @@ Deck picker's own, never a window title, path or process name. A tap sends
 `screen.app.activate {request, session, viewGen, snapshot, handle}` and the Mac answers
 `screen.app.activate.result {request, session, viewGen, ok}`. A refusal adds only `ok: false`.
 The snapshot is used once and expires after 10 s. The Mac checks the same owner and view again
-after every await and before its one native switch: a running row only activates that app,
-which must still be running; a dormant row opens it only if it is still in the picker. A
-mismatched session, view, owner or expired snapshot gets no switch. Older viewers never send
-these and older Macs ignore them, so `PROTOCOL_VERSION` does not change.
+after every await and before its one native switch: a running row activates only the same running
+process it listed (the same bundle and the process id witnessed from its own window), and is
+refused, never relaunched, if that app quit or was replaced; a dormant row opens it only if it is
+still in the picker. A mismatched session, view, owner or expired snapshot gets no switch. Older
+viewers never send these and older Macs ignore them, so `PROTOCOL_VERSION` does not change.
 
 The computer can send `phone.app.info {package}` on the paired Android session to open that
 launcher app’s system App info. Older phones ignore the message.

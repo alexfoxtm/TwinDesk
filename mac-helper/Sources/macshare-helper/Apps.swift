@@ -101,6 +101,20 @@ enum Apps {
     }
   }
 
+  /// The Apps row's one switch. With `pid` > 0 only that exact running process of `id` is
+  /// activated: a quit app is never opened again and a replacement instance is never activated.
+  /// `activate()` false means the request could not be sent (also after quit), so it is a failure,
+  /// never a success. Without a pid a dormant app is opened as the Dock opens it.
+  static func activate(id: String, pid: Int, done: @escaping (Result<Int, HelperError>) -> Void) {
+    guard pid > 0 else { return launch(id: id, done: done) }
+    guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+      .first(where: { Int($0.processIdentifier) == pid }) else {
+      return done(.failure(HelperError(message: "not running")))
+    }
+    guard running.activate() else { return done(.failure(HelperError(message: "could not activate"))) }
+    done(.success(pid))
+  }
+
   /// Normal on-screen windows of these processes, front to back, global CG coordinates.
   /// popups: also the app's menus and pop-ups (layers above normal windows), marked
   /// `popup`, front to back as the window server lists them.
