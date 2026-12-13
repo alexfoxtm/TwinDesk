@@ -384,7 +384,7 @@ struct KeyProxyView: UIViewRepresentable {
         let v = KeyProxy()
         let s = screen
         v.onText = { [weak s] t in s?.typeText(t) }
-        v.onKey = { [weak s] c, down in s?.key(c, down) }
+        v.onKey = { [weak s] c, down, mods in s?.key(c, down, mods: mods) }
         v.onResign = { [weak s] in s?.keyboardResigned() }
         s.keyProxy = v
         return v
