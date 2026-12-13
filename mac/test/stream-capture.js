@@ -16,7 +16,8 @@ let captureSources = [{ id: 'screen:2:0', display_id: '2' }];
 let captureLoad = null;
 let useLoopback = true;
 const windows = [];
-Module._load = function (request, parent, isMain) {
+const displayHandlers = [];
+const load = function (request, parent, isMain) {
   if (request === 'electron') return {
     BrowserWindow: class extends EventEmitter {
       constructor() {
@@ -31,17 +32,32 @@ Module._load = function (request, parent, isMain) {
       isDestroyed() { return this.destroyed; }
       destroy() { this.destroyed = true; this.emit('closed'); }
     }, ipcMain,
-    session: { defaultSession: { setDisplayMediaRequestHandler() {} } },
+    session: { defaultSession: { setDisplayMediaRequestHandler: (fn) => displayHandlers.push(fn) } },
+    webContents: { fromFrame: (frame) => frame },
     desktopCapturer: { getSources: async () => captureSources },
     systemPreferences: { getMediaAccessStatus: () => 'granted' },
   };
   if (request === './audiohub.js' || request === '../audiohub.js') return { loopback: () => useLoopback };
   return originalLoad.apply(this, arguments);
 };
+Module._load = load;
 const { Stream } = require('../stream.js');
 const { Stream: MeshStream } = require('../mesh/stream.js');
 
 Module._load = originalLoad;
+
+// Multi-device registers its display handler once per module, so a fresh copy gives the test
+// the handler that belongs to a fresh stream.
+function freshMeshStream() {
+  const file = require.resolve('../mesh/stream.js');
+  delete require.cache[file];
+  Module._load = load;
+  try {
+    return require('../mesh/stream.js').Stream;
+  } finally {
+    Module._load = originalLoad;
+  }
+}
 
 function captureFixture(Class, audio = false) {
   const server = new EventEmitter();
@@ -329,4 +345,111 @@ test('capture errors reach only the current viewer without raw error details', (
     Class.prototype._setStatus.call(context, 'error: capture ended');
     assert.equal(sent.length, 1, 'no disconnected viewer receives status');
   }
+});
+
+// Answers a display request the way Electron's one-shot callback does: a second call, and a
+// refusal of requested video, both throw. The handler must settle it at most once anyway.
+async function request(handler, stream, source, active = true) {
+  await stream._ensureWindow();
+  stream.active = active ? { session: stream.session, displayId: 2, width: 2160, height: 1600 } : null;
+  if (source) stream._source = source;
+  let calls = 0;
+  let video = false;
+  const cb = (out) => {
+    calls += 1;
+    if (calls > 1) throw new Error('One-time callback was called more than once');
+    video = !!(out && out.video);
+    if (!video) throw new Error('Video was requested, but no video stream was provided');
+  };
+  await assert.doesNotReject(handler({ frame: stream.win.webContents, audioRequested: false }, cb));
+  return { calls, video };
+}
+
+test('a display request is answered once when superseded, refused, or its source fails', async () => {
+  const direct = captureFixture(Stream);
+  const directHandler = displayHandlers.at(-1);
+  const mesh = captureFixture(freshMeshStream());
+  const meshHandler = displayHandlers.at(-1);
+  for (const [name, { stream }, handler] of [['Direct', direct, directHandler], ['Mesh', mesh, meshHandler]]) {
+    assert.deepEqual(await request(handler, stream, async () => ({ id: 'screen:2:0' })),
+      { calls: 1, video: true }, `${name}: a live request gets the picture once`);
+    assert.deepEqual(await request(handler, stream, async () => { stream.active = null; return { id: 'screen:2:0' }; }),
+      { calls: 1, video: false }, `${name}: a session replaced during the lookup is refused once`);
+    assert.deepEqual(await request(handler, stream, null, false),
+      { calls: 1, video: false }, `${name}: an early refusal answers once`);
+    assert.deepEqual(await request(handler, stream, async () => { throw new Error('no source'); }),
+      { calls: 1, video: false }, `${name}: a failed source is refused once`);
+    stream.stop();
+  }
+});
+
+test('stats polling samples, survives a getStats failure, and drops a replaced session', async () => {
+  const vm = require('node:vm');
+  const { shouldSendStats } = require('../stats-send.js');
+  let start;
+  let tick;
+  let getStats;
+  const samples = [];
+  const track = { stop() {} };
+  const api = {
+    onStart: (fn) => { start = fn; }, onStop() {}, onRemote() {}, onStatsGate() {}, onPcm() {},
+    send() {}, state() {}, stats: (s) => samples.push(s), helperAudio: async () => false,
+  };
+  class Peer {
+    addTransceiver() { return { sender: { getParameters: () => ({}), setParameters: async () => {} }, setCodecPreferences() {} }; }
+    async createOffer() { return { sdp: 'v=0\r\n' }; }
+    async setLocalDescription(desc) { this.localDescription = desc; }
+    getSenders() { return [{ track }]; }
+    async getStats() { return getStats(); }
+    close() {}
+  }
+  const report = () => [
+    { id: 'out', type: 'outbound-rtp', kind: 'video', bytesSent: 4000, framesEncoded: 25, framesPerSecond: 25, frameWidth: 720, frameHeight: 405, codecId: 'codec' },
+    { id: 'codec', type: 'codec', mimeType: 'video/H264' },
+  ];
+  getStats = async () => report();
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../capture.js'), 'utf8'), {
+    window: {
+      MacShareProtocol: { T: { RTC_OFFER: 'offer', RTC_ANSWER: 'answer', RTC_ICE: 'ice', RTC_DETAIL: 'detail' } },
+      capture: api,
+      TwinDeskStatsSend: { shouldSendStats },
+      TwinDeskScreenCodec: { order: (list) => list, RTPMAP: /a=rtpmap:(\d+) ([^/]+)\/(\d+)/ },
+    },
+    console: { log() {}, warn() {}, error() {} },
+    navigator: { mediaDevices: { getDisplayMedia: async () => ({ getVideoTracks: () => [track], getAudioTracks: () => [], getTracks: () => [track] }) } },
+    RTCPeerConnection: Peer,
+    RTCRtpSender: { getCapabilities: () => ({ codecs: [] }) },
+    setInterval: (fn) => { tick = fn; return 1; },
+    clearInterval() {},
+    performance: { now: () => 1000 },
+  }, { filename: 'capture.js' });
+  const begin = (session, stats) => start({ session, bitrateMbps: 3, sourceId: 'screen:2:0', width: 720, height: 405, audio: false, stats });
+
+  await begin(7, true);
+  await tick();
+  assert.equal(samples.length, 1, 'an enabled stats flag polls the peer connection');
+  assert.equal(samples[0].session, 7);
+  assert.equal(samples[0].fps, 25);
+
+  const unhandled = [];
+  const onUnhandled = (e) => unhandled.push(e);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    getStats = async () => { throw new Error('stats gone'); };
+    await tick();
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+  assert.deepEqual(unhandled, [], 'a failed getStats leaves no unhandled rejection');
+  assert.equal(samples.length, 1, 'a failed getStats sends no sample');
+
+  let release;
+  getStats = () => new Promise((resolve) => { release = resolve; });
+  await begin(8, true);
+  const late = tick();
+  await begin(9, true);
+  release(report());
+  await late;
+  assert.equal(samples.length, 1, 'a sample from a replaced session is dropped');
 });
