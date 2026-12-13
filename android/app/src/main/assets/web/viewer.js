@@ -1262,8 +1262,16 @@
   window.addEventListener('pointercancel', (e) => {
     if (e.pointerType === 'pen') { if (penOn) penLeave(); }
     else if (e.pointerType === 'touch') {
-      if (viewGestures && !real()) { cancelFinger(); touches.delete(e.pointerId); if (gesture) gesture.frozen = true; if (!touches.size) gesture = null; }
-      else fingerUp(e);
+      // A cancelled touch is not a lift: it never clicks, and it never carries the tap mark (the
+      // iOS app would ask this Mac about a field the person never tapped). A drag it began is
+      // released. A real touch is the computer's touch screen, which sees the finger go.
+      if (real()) fingerUp(e);
+      else {
+        cancelFinger();
+        touches.delete(e.pointerId);
+        if (gesture) gesture.frozen = true;
+        if (!touches.size) gesture = null;
+      }
     } else if (markTaps && e.pointerType === 'mouse') {
       mouseClick = null;
       for (const b of held) send({ t: 'in.mu', ...mouseLast, b });
