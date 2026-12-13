@@ -123,6 +123,6 @@ Each line is what the code does now.
 | [SECURITY.md](../SECURITY.md) | Vulnerability reports and the upstream session model |
 | [PRIVACY.md](../PRIVACY.md) | Privacy policy |
 | [UPSTREAMS.md](../UPSTREAMS.md) | Upstream commits this fork adopted or skipped |
-| [TRANSLATIONS.md](../TRANSLATIONS.md) | The seven languages and how to add one |
+| [TRANSLATIONS.md](../TRANSLATIONS.md) | The languages and how to add one |
 | [network/README.md](../network/README.md) | Embedded Tailscale (TwinDesk Network) |
 | [README.md](../README.md) | Fork overview and build entry points |

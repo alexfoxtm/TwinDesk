@@ -51,7 +51,7 @@ const wanted = keys();
 assert.ok(wanted.length > 500, 'the page wraps its text in tr()');
 const placeholders = (s) => (s.match(/\{\w+\}|%(?:\d+\$)?[@dsif]/g) || []).sort();
 const tags = (s) => (s.match(/<\/?\w+>/g) || []).sort();
-const LANGS = ['zh-CN', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he'];
+const LANGS = ['zh-CN', 'zh-TW', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he'];
 for (const lang of LANGS) {
   const m = catalog(lang);
   assert.deepStrictEqual(wanted.filter((k) => !(k in m)), [], `every text has ${lang}`);
@@ -66,7 +66,7 @@ for (const lang of LANGS) {
 
 // The picker (with flags), pick.js before the page, and the same languages in both.
 const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
-for (const [code, name, flag] of [['en', 'English', '🇬🇧'], ['zh-CN', '简体中文', '🇨🇳'], ['ru', 'Русский', '🇷🇺'], ['tr', 'Türkçe', '🇹🇷'], ['pt-BR', 'Português (Brasil)', '🇧🇷'], ['de', 'Deutsch', '🇩🇪'], ['es', 'Español', '🇪🇸'], ['he', 'עברית', '🇮🇱']]) {
+for (const [code, name, flag] of [['en', 'English', '🇬🇧'], ['zh-CN', '简体中文', '🇨🇳'], ['zh-TW', '繁體中文', ''], ['ru', 'Русский', '🇷🇺'], ['tr', 'Türkçe', '🇹🇷'], ['pt-BR', 'Português (Brasil)', '🇧🇷'], ['de', 'Deutsch', '🇩🇪'], ['es', 'Español', '🇪🇸'], ['he', 'עברית', '🇮🇱']]) {
   assert.ok(app.includes(`['${code}', '${name}', '${flag}']`), `General offers ${name} with its flag`);
 }
 const pick = fs.readFileSync(path.join(WEB, 'lang/pick.js'), 'utf8');
@@ -88,6 +88,16 @@ assert.strictEqual(selectedCatalog('hebrew', ''), 'en');
 assert.strictEqual(selectedCatalog('de-CH', 'es'), 'es');
 assert.strictEqual(selectedCatalog('es-MX', 'en'), 'en');
 assert.strictEqual(selectedCatalog('des', 'unsupported'), 'en');
+for (const system of ['zh-TW', 'zh_HK', 'zh-MO', 'zh-Hant', 'zh-Hant-TW', 'zh-Hant-HK', 'zh-Hant-MO', 'zh-Hant-CN']) {
+  assert.strictEqual(selectedCatalog(system, ''), 'zh-TW', `${system} selects Traditional Chinese`);
+}
+for (const system of ['zh', 'zh-CN', 'zh-SG', 'zh-Hans', 'zh-Hans-TW', 'zh-Hans-HK']) {
+  assert.strictEqual(selectedCatalog(system, ''), 'zh-CN', `${system} keeps Simplified Chinese`);
+}
+assert.strictEqual(selectedCatalog('zh-TW', 'en'), 'en', 'an explicit English preference wins');
+assert.strictEqual(selectedCatalog('zh-CN', 'zh-TW'), 'zh-TW');
+assert.strictEqual(selectedCatalog('zh-Hant-HK', 'zh-CN'), 'zh-CN');
+assert.strictEqual(selectedCatalog('zh-TW', '../evil'), 'zh-TW');
 const worker = fs.readFileSync(path.join(WEB, 'sw.js'), 'utf8');
 for (const asset of [...LANGS.map((lang) => `${lang}.js`), 'flags.woff2']) {
   assert.ok(worker.includes(`'/lang/${asset}'`), `the PWA includes ${asset} in its offline shell`);

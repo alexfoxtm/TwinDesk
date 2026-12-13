@@ -10,7 +10,16 @@ const I18n = require('../i18n.js');
 assert.strictEqual(I18n.resolveLanguage('', 'zh-CN'), 'zh-CN');
 assert.strictEqual(I18n.resolveLanguage('', 'zh_Hans_SG'), 'zh-CN');
 assert.strictEqual(I18n.resolveLanguage('', 'zh-SG'), 'zh-CN');
-assert.strictEqual(I18n.resolveLanguage('', 'zh-TW'), 'en');
+for (const system of ['zh-TW', 'zh_HK', 'zh-MO', 'zh-Hant', 'zh-Hant-TW', 'zh-Hant-HK', 'zh-Hant-MO', 'zh-Hant-CN', 'ZH_hant_US']) {
+  assert.strictEqual(I18n.resolveLanguage('', system), 'zh-TW', `${system} selects Traditional Chinese`);
+}
+for (const system of ['zh', 'zh-CN', 'zh-SG', 'zh-Hans', 'zh-Hans-TW', 'zh-Hans-HK']) {
+  assert.strictEqual(I18n.resolveLanguage('', system), 'zh-CN', `${system} keeps Simplified Chinese`);
+}
+assert.strictEqual(I18n.resolveLanguage('en', 'zh-TW'), 'en');
+assert.strictEqual(I18n.resolveLanguage('zh-CN', 'zh-Hant-HK'), 'zh-CN');
+assert.strictEqual(I18n.resolveLanguage('zh-TW', 'zh-CN'), 'zh-TW');
+assert.strictEqual(I18n.resolveLanguage('../zh-TW', 'zh-Hant-TW'), 'zh-TW');
 assert.strictEqual(I18n.resolveLanguage('', 'fr-FR'), 'en');
 assert.strictEqual(I18n.resolveLanguage('en', 'zh-CN'), 'en');
 assert.strictEqual(I18n.resolveLanguage('zh-CN', 'en-US'), 'zh-CN');
@@ -48,13 +57,18 @@ assert.strictEqual(zh.t('toString'), 'toString');
 assert.strictEqual(I18n.create('en', catalogs).t('hello', { name: 'PC' }), 'Hello PC');
 assert.strictEqual(I18n.create('unknown', catalogs).locale, 'en');
 
+assert.strictEqual(I18n.savedLanguage('zh-TW'), 'zh-TW', 'the Traditional Chinese preference is kept');
+assert.strictEqual(I18n.savedLanguage('zh-tw'), '', 'saved preferences are exact');
+
+
 const en = require('../lang/en.js');
 assert.ok(Object.keys(en).length > 50, 'the first pages have real translations');
 const placeholders = (s) => (s.match(/\{\w+\}|%(?:\d+\$)?[@dsif]/g) || []).sort();
 for (const locale of I18n.LANGUAGES.filter((l) => l !== 'en')) {
   const catalog = require(`../lang/${locale}.js`);
   const extraKeys = Object.keys(catalog).filter((key) => !Object.hasOwn(en, key));
-  if (!['pt-BR', 'he'].includes(locale)) assert.deepStrictEqual(extraKeys, [], `${locale} has no extra keys`);
+  // These catalogs also translate existing UI strings not yet listed in en.js.
+  if (!['zh-TW', 'pt-BR', 'he'].includes(locale)) assert.deepStrictEqual(extraKeys, [], `${locale} has no extra keys`);
   for (const [key, text] of Object.entries(en)) {
     assert.ok(typeof catalog[key] === 'string' && catalog[key].trim(), `${locale} translation for ${key}`);
     assert.deepStrictEqual(placeholders(catalog[key]), placeholders(text), `${locale} placeholders for ${key}`);
@@ -74,6 +88,7 @@ for (const locale of I18n.LANGUAGES.filter((l) => l !== 'en')) {
   assert.notStrictEqual(I18n.create(locale).t('Settings'), 'Settings', `${locale} translates Settings`);
 }
 assert.strictEqual(I18n.create('pt-BR').t('Connected to {name}', { name: 'PC {me} $&' }), 'Conectado a PC {me} $&');
+assert.strictEqual(I18n.create('zh-TW').t('Connected to {name}', { name: 'PC {me} $&' }), '已連線到 PC {me} $&');
 const ptBR = I18n.create('pt-BR');
 assert.strictEqual(ptBR.t('Signed in'), 'Com sessão iniciada');
 assert.strictEqual(ptBR.t('Remote unlock'), 'Desbloqueio remoto');
