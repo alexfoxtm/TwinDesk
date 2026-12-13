@@ -1197,6 +1197,9 @@
   const BUTTONS = { 0: B.LEFT, 1: B.MIDDLE, 2: B.RIGHT, 3: 3, 4: 4 };
   const held = new Set();
   const keyHeld = new Set();
+  // The last modifier state a hardware key reported (1 Shift, 2 Control, 4 Alt, 8 Meta): the soft
+  // keyboard has no event of its own to read it from. Cleared with the keys on cancel.
+  let heldMods = 0;
   // Only the iOS tap-marking bridge probes physical clicks. Swallow click jitter:
   // Swift correctly treats any transmitted move during a press as a drag.
   let mouseClick = null;
@@ -1218,6 +1221,7 @@
     mouseClick = null;
     for (const code of keyHeld) send({ t: 'in.ku', code });
     keyHeld.clear();
+    heldMods = 0; // the keys were just released: a later soft key must not claim they are still held
   }
   window.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'pen' && penOn) return penDown(e);
@@ -1285,9 +1289,6 @@
   // mods: the modifiers down here (1 Shift, 2 Control, 4 Alt, 8 Meta), so the computer lets go of one
   // whose key-up never came (a stuck Shift typed symbols for digits and made Enter Shift+Enter).
   const modBits = (e) => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
-  // The last state a hardware key reported: the soft keyboard has no event of its own to read it
-  // from, and a tap must not settle away a modifier the person still holds.
-  let heldMods = 0;
   window.addEventListener('keydown', (e) => {
     if (!keyCode(e) || e.keyCode === 229 || e.isComposing) return; // composing on the soft keyboard: see 'input'
     e.preventDefault();
