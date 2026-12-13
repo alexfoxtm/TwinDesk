@@ -105,13 +105,36 @@ final class Updates {
     // The managed IPA: the asset named TwinDesk.ipa, on this release's own download path. Another
     // .ipa on the release, or TwinDesk.ipa from another release, is not it.
     static func ipa(_ raw: String?, tag: String) -> URL? {
+        guard let url = forkURL(raw), ipaTag(raw, tag: tag) != nil else { return nil }
+        return url
+    }
+
+    // The exact tag a fork download path spells, when that path is TwinDesk.ipa on the same
+    // release as tag (at most one v aside): the real GitHub spelling, lowercase v or bare. A path
+    // that spells another tag names a release that may not exist, so it is refused.
+    static func ipaTag(_ raw: String?, tag: String) -> String? {
         guard let url = forkURL(raw) else { return nil }
         let want = clean(tag)
         let parts = url.path.split(separator: "/").map(String.init)
         guard !want.isEmpty, let i = parts.lastIndex(of: "download"), i + 3 == parts.count,
-              clean(parts[i + 1]) == want, parts[i + 2].lowercased() == "twindesk.ipa" else { return nil }
-        return url
+              parts[i + 2] == "TwinDesk.ipa" else { return nil }
+        let exact = parts[i + 1]
+        guard exact == want || exact == "v" + want else { return nil }
+        return exact
     }
+
+    // The exact tag of the confirmed download, for a signed install's updateTag: the spelling
+    // GitHub really has, "" when there is no such download.
+    static func exactTag(own: String, ownDownload: URL?) -> String {
+        guard let url = ownDownload else { return "" }
+        return ipaTag(url.absoluteString, tag: own) ?? ""
+    }
+
+    // The exact tag of this app's confirmed release, for a signed install, "" none.
+    var installTag: String { Self.exactTag(own: latest, ownDownload: download) }
+
+    // The display version of a tag, without its v, for UI and comparisons.
+    static func version(_ tag: String) -> String { clean(tag) }
 
     // A download is offered only for a newer release that actually has its IPA.
     static func offersDownload(available: Bool, download: URL?) -> Bool { available && download != nil }
@@ -121,7 +144,7 @@ final class Updates {
     // attest to an asset, and it is compared with the installed build, not just the version.
     static func installTarget(own: String, ownDownload: URL?, mac: String, current: String, installedBuild: Int) -> String {
         guard !own.isEmpty, agrees(mac: mac, promised: own) else { return "" }
-        guard let url = ownDownload, ipa(url.absoluteString, tag: own) != nil else { return "" }
+        guard !exactTag(own: own, ownDownload: ownDownload).isEmpty else { return "" }
         return compare(own, current, installedBuild: installedBuild) > 0 ? own : ""
     }
 
@@ -189,7 +212,7 @@ final class Updates {
         want = w
         guard !w.tag.isEmpty else { act(""); return }
         if Self.installTarget(own: latest, ownDownload: download, mac: w.tag, current: current, installedBuild: currentBuild) == w.tag {
-            deliver(w, w.tag, act)
+            deliver(w, installTag, act)
             return
         }
         lookup(w.tag) { [weak self] answer in
@@ -270,7 +293,7 @@ final class Updates {
                 if let d = data, let r = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let release = Self.read(r),
                    release.tag == tag, release.download != nil, Self.compare(tag, self.current, installedBuild: self.currentBuild) > 0 {
                     self.adopt(release)
-                    answer = tag
+                    answer = release.exact
                 }
             }
             let waiters = self.lookupWaiters
@@ -290,18 +313,23 @@ final class Updates {
         return { task.cancel() }
     }
 
-    private struct Release { let tag: String; let download: URL?; let page: URL }
+    private struct Release { let tag: String; let exact: String; let download: URL?; let page: URL }
 
-    // What one release says: its tag without v, its exact IPA, and its page.
+    // What one release says: its tag without v, the exact tag it really has, its exact IPA, and its page.
     private static func read(_ r: [String: Any]) -> Release? {
-        let raw = (r["tag_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (r["name"] as? String ?? "")
+        let raw = ((r["tag_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (r["name"] as? String ?? ""))
+            .trimmingCharacters(in: .whitespaces)
         let tag = clean(raw)
         guard !tag.isEmpty, parse(tag) != nil else { return nil }
+        // Keep only the two spellings a fork release uses: the version, or a lowercase v and it.
+        let exact = raw == tag || raw == "v" + tag ? raw : tag
         let download = (r["assets"] as? [[String: Any]] ?? []).lazy.compactMap { a -> URL? in
-            guard (a["name"] as? String ?? "").lowercased() == "twindesk.ipa" else { return nil }
-            return ipa(a["browser_download_url"] as? String, tag: tag)
+            guard (a["name"] as? String) == "TwinDesk.ipa" else { return nil }
+            let path = a["browser_download_url"] as? String
+            guard ipaTag(path, tag: exact) == exact else { return nil }
+            return forkURL(path)
         }.first
-        return Release(tag: tag, download: download, page: forkURL(r["html_url"] as? String) ?? releases)
+        return Release(tag: tag, exact: exact, download: download, page: forkURL(r["html_url"] as? String) ?? releases)
     }
 
     private func adopt(_ r: Release) {

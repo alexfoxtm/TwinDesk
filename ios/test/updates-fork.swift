@@ -93,11 +93,12 @@ struct UpdatesForkTest {
             pending.append((req, done))
             return nil
         }
-        func release(_ tag: String, _ assets: [String]) -> Data {
+        func release(_ tag: String, _ assets: [String], path: String? = nil) -> Data {
+            let pathTag = path ?? tag
             let json: [String: Any] = [
                 "tag_name": tag,
                 "html_url": "https://github.com/alexfoxtm/TwinDesk/releases/tag/\(tag)",
-                "assets": assets.map { ["name": $0, "browser_download_url": "https://github.com/alexfoxtm/TwinDesk/releases/download/\(tag)/\($0)"] },
+                "assets": assets.map { ["name": $0, "browser_download_url": "https://github.com/alexfoxtm/TwinDesk/releases/download/\(pathTag)/\($0)"] },
             ]
             return try! JSONSerialization.data(withJSONObject: json)
         }
@@ -114,8 +115,9 @@ struct UpdatesForkTest {
         answer(0, nil, 404) // the fork's tags carry v
         check(asked.count == 2 && asked[1].hasSuffix("/releases/tags/v3.3.4-168"), "the v tag is tried next")
         answer(1, release("v3.3.4-168", ["TwinDesk.ipa"]), 200)
-        check(cold == ["3.3.4-168"], "a confirmed cold request acts")
+        check(cold == ["v3.3.4-168"], "a confirmed cold request acts with the exact tag")
         check(updates.latest == "3.3.4-168" && updates.download != nil, "the confirmed release is adopted")
+        check(updates.installTag == "v3.3.4-168", "the signed install names the exact tag")
 
         // Invalidated: the answer after a cancel never acts.
         var dropped: [String] = []
@@ -134,7 +136,7 @@ struct UpdatesForkTest {
         answer(a, release("v3.3.4-169", ["TwinDesk.ipa"]), 200)
         check(first.isEmpty, "a superseded request does not act")
         answer(b, release("v3.3.4-170", ["TwinDesk.ipa"]), 200)
-        check(second == ["3.3.4-170"], "the newest request acts")
+        check(second == ["v3.3.4-170"], "the newest request acts")
 
         // Joined: the same release is looked up once, and only the live request acts.
         var older: [String] = [], newer: [String] = []
@@ -143,7 +145,7 @@ struct UpdatesForkTest {
         updates.wantUpdate(tag: "3.3.4-171") { newer.append($0) }
         check(pending.count == joined, "the same release is looked up once")
         answer(joined - 1, release("v3.3.4-171", ["TwinDesk.ipa"]), 200)
-        check(older.isEmpty && newer == ["3.3.4-171"], "only the live joined request acts")
+        check(older.isEmpty && newer == ["v3.3.4-171"], "only the live joined request acts")
 
         // A wrong asset, or a release that is not newer, confirms nothing.
         var wrong: [String] = []
@@ -168,7 +170,7 @@ struct UpdatesForkTest {
         let now = pending.count - 1
         updates.cancelAutomaticWant()
         answer(now, release("v3.3.4-174", ["TwinDesk.ipa"]), 200)
-        check(explicit == ["3.3.4-174"], "an explicit request survives the automatic switch")
+        check(explicit == ["v3.3.4-174"], "an explicit request survives the automatic switch")
 
         // A negotiated request is bound to the computer's binding and policy: a policy change
         // retires an automatic one, even when the policy comes back, while an explicit one acts.
@@ -187,7 +189,7 @@ struct UpdatesForkTest {
         let kept = pending.count - 1
         updates.adopt(grant: Updates.Grant(target: "t1", auto: false, ask: true))
         answer(kept, release("v3.3.4-176", ["TwinDesk.ipa"]), 200)
-        check(keptExplicit == ["3.3.4-176"], "an explicit negotiated request survives a policy change")
+        check(keptExplicit == ["v3.3.4-176"], "an explicit negotiated request survives a policy change")
 
         // A physical rebind retires a negotiated request of either kind.
         var rebind: [String] = []
@@ -210,7 +212,31 @@ struct UpdatesForkTest {
         let legacyLookup = pending.count - 1
         updates.adopt(grant: Updates.Grant(target: "t3", auto: false, ask: true))
         answer(legacyLookup, release("v3.3.4-179", ["TwinDesk.ipa"]), 200)
-        check(legacy == ["3.3.4-179"], "a legacy request is unchanged by a binding")
+        check(legacy == ["v3.3.4-179"], "a legacy request is unchanged by a binding")
+
+        // The exact tag is kept for a signed install: a bare release stays bare, a v release
+        // keeps its v (also from the cached answer), and a download path that spells another
+        // tag than its release is refused.
+        var bare: [String] = []
+        updates.wantUpdate(tag: "3.3.4-180") { bare.append($0) }
+        answer(pending.count - 1, release("3.3.4-180", ["TwinDesk.ipa"]), 200)
+        check(bare == ["3.3.4-180"], "a bare release tag is kept as it is")
+        var vee: [String] = []
+        updates.wantUpdate(tag: "3.3.4-181") { vee.append($0) }
+        answer(pending.count - 1, nil, 404) // GitHub doesn't know the bare form
+        answer(pending.count - 1, release("v3.3.4-181", ["TwinDesk.ipa"]), 200)
+        check(vee == ["v3.3.4-181"], "a v release tag is kept for updateTag")
+        check(updates.latest == "3.3.4-181", "the displayed version stays normalized")
+        var cachedTag: [String] = []
+        let beforeCached = pending.count
+        updates.wantUpdate(tag: "3.3.4-181") { cachedTag.append($0) }
+        check(pending.count == beforeCached, "the confirmed release needs no new lookup")
+        check(cachedTag == ["v3.3.4-181"], "the cached answer keeps the exact tag")
+        var wrongPath: [String] = []
+        updates.wantUpdate(tag: "3.3.4-182") { wrongPath.append($0) }
+        answer(pending.count - 1, nil, 404)
+        answer(pending.count - 1, release("v3.3.4-182", ["TwinDesk.ipa"], path: "3.3.4-182"), 200)
+        check(wrongPath == [""], "a download path that spells another tag is refused")
 
         if failures > 0 { exit(1) }
         print("updates-fork: fork source, build tag, source-only release, install target, asset identity and managed request passed")
