@@ -1,8 +1,9 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The viewer's pure policies (ViewerInput and ViewerAttach, used by ViewerActivity): which side of the
-// viewer gets a remote key, what a key that changes the bar owns, and whether a posted attach may still
-// touch the WebView. Four input cases: cancel (Back), focus loss, a channel switch (a bar button), and
-// repeated input stopped. The attach table adds the closed-WebView and late-attach cases.
+// viewer gets a remote key, what a key that changes the bar owns, whether a posted attach may still
+// touch the WebView, and whether a page callback may publish its playing state. Four input cases:
+// cancel (Back), focus loss, a channel switch (a bar button), and repeated input stopped. The attach
+// and publish tables add the closed-WebView, late, and detached cases.
 package com.twindesk.tv
 
 import android.view.KeyEvent
@@ -90,6 +91,23 @@ class ViewerInputTest {
     fun attachPolicy() {
         for (c in attachCases) {
             assertEquals(c.name, c.may, ViewerAttach.mayAttach(c.started, c.closed, c.asked, c.latest))
+        }
+    }
+
+    // A page callback (WebHost's videoState): may it publish its playing state to the session?
+    private class Publish(val name: String, val attachedHost: Boolean, val closed: Boolean, val generation: Int, val latest: Int, val may: Boolean)
+
+    private val publishCases = listOf(
+        Publish("the viewer is attached to that host and its offer is current", attachedHost = true, closed = false, generation = 7, latest = 7, may = true),
+        Publish("the host was detached first", attachedHost = false, closed = false, generation = 7, latest = 7, may = false),
+        Publish("a late callback from the generation before the restart", attachedHost = true, closed = false, generation = 7, latest = 8, may = false),
+        Publish("the WebView was closed first", attachedHost = true, closed = true, generation = 7, latest = 7, may = false),
+    )
+
+    @Test
+    fun publishPolicy() {
+        for (c in publishCases) {
+            assertEquals(c.name, c.may, ViewerAttach.mayPublish(c.attachedHost, c.closed, c.generation, c.latest))
         }
     }
 }

@@ -67,7 +67,11 @@ class WebHost(ctx: Context, page: String, private val tv: Tv) {
             if (width !in 1..4096 || height !in 1..2160 || !fps.isFinite() || fps !in 1.0..120.0) return false
             return decoders.any { d -> runCatching { d.getCapabilitiesForType(mime).videoCapabilities?.areSizeAndRateSupported(width, height, fps) == true }.getOrDefault(false) }
         }
-        @JavascriptInterface fun videoState(generation: Int, session: Int, playing: Boolean, w: Int, h: Int) { if (!closed) tv.screen.playing = playing }
+        // On the main thread, where attach and detach run: the host and generation are read and
+        // acted on together, so a detach cannot slip between the check and the publication.
+        @JavascriptInterface fun videoState(generation: Int, session: Int, playing: Boolean, w: Int, h: Int) {
+            main.post { if (!closed) tv.screen.videoState(this@WebHost, generation, playing) }
+        }
         @JavascriptInterface fun detail(generation: Int, session: Int, height: Int) {
             if (!closed && height in 0..2160) tv.send(msg("rtc.detail", "session" to session, "height" to height))
         }
@@ -107,6 +111,7 @@ class Screen(private val tv: Tv) {
     @Volatile var state: JSONObject? = null; private set
     @Volatile var viewing = false; private set
     @Volatile var playing = false
+        private set
     private var host: WebHost? = null
     private var lastInfo: JSONObject? = null
     private var startedByUs = false
@@ -135,6 +140,7 @@ class Screen(private val tv: Tv) {
         host = null
         viewing = false
         playing = false
+        generation++ // the detached page's callbacks carry the old generation: they publish nothing
         wantStart = false
         if (tv.link.connected) {
             tv.send(msg("screen.policy", "accept" to false))
@@ -142,6 +148,13 @@ class Screen(private val tv: Tv) {
         }
         startedByUs = false
         tv.changed()
+    }
+
+    // The page's picture state (viewer.js videoState), from the WebView's thread via the main one.
+    // Only the attached host, in the generation of the offer it is playing, may publish it.
+    fun videoState(h: WebHost, generation: Int, playing: Boolean) {
+        if (!ViewerAttach.mayPublish(host === h, h.closed, generation, this.generation)) return
+        this.playing = playing
     }
 
     // Mirror to start with (the computer's screen as it is).
