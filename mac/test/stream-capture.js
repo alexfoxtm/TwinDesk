@@ -17,6 +17,7 @@ let captureLoad = null;
 let useLoopback = true;
 const windows = [];
 const displayHandlers = [];
+let webDisplayRequest;
 const load = function (request, parent, isMain) {
   if (request === 'electron') return {
     BrowserWindow: class extends EventEmitter {
@@ -32,7 +33,10 @@ const load = function (request, parent, isMain) {
       isDestroyed() { return this.destroyed; }
       destroy() { this.destroyed = true; this.emit('closed'); }
     }, ipcMain,
-    session: { defaultSession: { setDisplayMediaRequestHandler: (fn) => displayHandlers.push(fn) } },
+    session: {
+      defaultSession: { setDisplayMediaRequestHandler: (fn) => displayHandlers.push(fn) },
+      fromPartition: () => ({ setDisplayMediaRequestHandler: (fn) => { webDisplayRequest = fn; } }),
+    },
     webContents: { fromFrame: (frame) => frame },
     desktopCapturer: { getSources: async () => captureSources },
     systemPreferences: { getMediaAccessStatus: () => 'granted' },
@@ -43,6 +47,7 @@ const load = function (request, parent, isMain) {
 Module._load = load;
 const { Stream } = require('../stream.js');
 const { Stream: MeshStream } = require('../mesh/stream.js');
+const { WebCap } = require('../../shared/web/webcap.js');
 
 Module._load = originalLoad;
 
@@ -365,12 +370,13 @@ async function request(handler, stream, source, active = true) {
   return { calls, video };
 }
 
-test('a display request is answered once when superseded, refused, or its source fails', async () => {
+test('a display request is answered once when superseded, refused, or its source fails', async (t) => {
   const direct = captureFixture(Stream);
   const directHandler = displayHandlers.at(-1);
   const mesh = captureFixture(freshMeshStream());
   const meshHandler = displayHandlers.at(-1);
   for (const [name, { stream }, handler] of [['Direct', direct, directHandler], ['Mesh', mesh, meshHandler]]) {
+    t.after(() => { stream.stop(); clearTimeout(stream.dropTimer); });
     assert.deepEqual(await request(handler, stream, async () => ({ id: 'screen:2:0' })),
       { calls: 1, video: true }, `${name}: a live request gets the picture once`);
     assert.deepEqual(await request(handler, stream, async () => { stream.active = null; return { id: 'screen:2:0' }; }),
@@ -379,8 +385,21 @@ test('a display request is answered once when superseded, refused, or its source
       { calls: 1, video: false }, `${name}: an early refusal answers once`);
     assert.deepEqual(await request(handler, stream, async () => { throw new Error('no source'); }),
       { calls: 1, video: false }, `${name}: a failed source is refused once`);
-    stream.stop();
   }
+});
+
+test('a Web capture stopped during lookup refuses video once even when Electron throws', async (t) => {
+  const capture = new WebCap({});
+  t.after(() => { capture.stop(); clearTimeout(capture.idle); });
+  await capture.start({ displayBinding: { target: () => ({ id: 2 }) } });
+  const replies = [];
+  const pending = webDisplayRequest({ audioRequested: true }, (streams) => {
+    replies.push(streams);
+    throw new Error('Video was requested, but no video stream was provided');
+  });
+  capture.stop();
+  await assert.doesNotReject(pending);
+  assert.deepEqual(replies, [{}]);
 });
 
 test('stats polling samples, survives a getStats failure, and drops a replaced session', async () => {

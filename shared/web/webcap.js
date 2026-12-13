@@ -29,17 +29,21 @@ class WebCap extends EventEmitter {
     this.active = null;
     this.ses = session.fromPartition(PARTITION);
     this.ses.setDisplayMediaRequestHandler(async (req, cb) => {
+      // Electron consumes the callback even when refusing the requested video throws.
+      const answer = (streams) => {
+        try { cb(streams); } catch (e) { console.warn('[webcap] display request ended:', e.message); }
+      };
       try {
         const a = this.active;
-        if (!a) return cb({});
+        if (!a) return answer({});
         const want = a.displayBinding ? a.displayBinding.target()
           : (this.display && (await this.display(a.mode, a.dev))) || screen.getPrimaryDisplay();
-        if (!want) return cb({});
+        if (!want) return answer({});
         const fence = this.unnamedSourceFence?.(want);
         const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
         const current = a.displayBinding?.target();
         if (this.active !== a || (a.displayBinding && (current?.id !== want.id ||
-            current.extraInstance !== want.extraInstance))) return cb({});
+            current.extraInstance !== want.extraInstance))) return answer({});
         const named = sources.find((s) => s.display_id === String(want.id));
         const unnamed = !named && sources.length === 1 && !sources[0].display_id && fence != null &&
           fence === this.unnamedSourceFence(want);
@@ -47,10 +51,10 @@ class WebCap extends EventEmitter {
         if (!src) throw new Error('no screens (Screen Recording permission?)');
         a.target = named || unnamed ? want : null;
         a.unnamedFence = unnamed ? fence : null;
-        cb({ video: src, ...(req.audioRequested ? { audio: this.muteLoopback && this.muteLoopback() ? 'loopbackWithMute' : 'loopback' } : {}) });
+        answer({ video: src, ...(req.audioRequested ? { audio: this.muteLoopback && this.muteLoopback() ? 'loopbackWithMute' : 'loopback' } : {}) });
       } catch (e) {
         console.warn('[webcap]', e.message);
-        cb({});
+        answer({});
       }
     });
     const mine = (e) => this.win && !this.win.isDestroyed() && e.sender === this.win.webContents;
