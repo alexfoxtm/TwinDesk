@@ -135,6 +135,11 @@ function main() {
   assert.equal(rejected.repo, REPO);
   assert.match(mainJs, /repo: 'alexfoxtm\/TwinDesk'/);
   assert.match(read('mac/mesh/main.js'), /repo: 'alexfoxtm\/TwinDesk'/);
+  // The updater compares by build, so the installed build from ForkBuild.xcconfig travels with it.
+  for (const updater of [mainJs, read('mac/mesh/main.js')]) {
+    assert.match(updater, /current: installedVersion\(app\.getVersion\(\), forkBuild\(\)\)/);
+  }
+  assert.match(read('shared/about.js'), /ios\/ForkBuild\.xcconfig/);
   assert.equal(LINKS.github, 'https://github.com/InukaAsith/TwinDesk');
   assert.equal(LINKS.releases, 'https://github.com/InukaAsith/TwinDesk/releases');
   for (const rel of ['mac/ipc.js', 'mac/mesh/ipc.js']) {

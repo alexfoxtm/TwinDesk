@@ -4,7 +4,7 @@
 'use strict';
 
 const assert = require('assert');
-const { Updates, pickAsset, formatReleaseNotes, compare, parse } = require('../updates.js');
+const { Updates, pickAsset, formatReleaseNotes, compare, parse, installedVersion } = require('../updates.js');
 
 const ordered = ['2.5.0-alpha', '2.5.0-alpha.1', '2.5.0-alpha.beta', '2.5.0-beta', '2.5.0-beta.2', '2.5.0-beta.10', '2.5.0-rc.1', '2.5.0'];
 for (let i = 1; i < ordered.length; i++) {
@@ -189,10 +189,10 @@ const u = new Updates({
   // The fork's update source, answered synthetically: alexfoxtm/TwinDesk and its v-prefixed
   // build tags. The installed app is 3.3.4 (build 168), which the version string does not carry.
   const forkSettings = () => ({ updates: { auto: true, notified: '', skipped: '' } });
-  const forkUpdate = (tag, extra = {}) => {
+  const forkUpdate = (tag, extra = {}, current = '3.3.4') => {
     const requests = [];
     const f = new Updates({
-      current: '3.3.4', platform: 'mac', repo: 'alexfoxtm/TwinDesk',
+      current, platform: 'mac', repo: 'alexfoxtm/TwinDesk',
       getSettings: forkSettings, save: () => {}, notify: () => {},
       fetch: async (url) => {
         requests.push(url);
@@ -211,6 +211,44 @@ const u = new Updates({
     assert.strictEqual(requests.length, 1, tag);
     assert(requests[0].startsWith('https://api.github.com/repos/alexfoxtm/TwinDesk/releases/latest?'), requests[0]);
   }
+  // The installed side carries the fork build too, so an older build is not offered over it:
+  // installed 3.3.4-172 sees 3.3.4-171 (not offered), 3.3.4-172 (not offered), 3.3.4-173 (offered),
+  // 3.3.5-1 (offered) and 3.3.3-500 (not offered, an older marketing version).
+  assert.strictEqual(installedVersion('3.3.4', '172'), '3.3.4-172');
+  assert.strictEqual(installedVersion('3.3.4', 172), '3.3.4-172');
+  for (const noBuild of ['', '0', undefined, null, 'x']) assert.strictEqual(installedVersion('3.3.4', noBuild), '3.3.4', String(noBuild));
+  for (const [tag, available] of [['v3.3.4-171', false], ['v3.3.4-172', false], ['v3.3.4-173', true], ['v3.3.5-1', true], ['v3.3.3-500', false]]) {
+    const { f } = forkUpdate(tag, {}, installedVersion('3.3.4', '172'));
+    await f.check(true);
+    assert.strictEqual(f.status.available, available, `installed 3.3.4-172 sees ${tag}`);
+  }
+  // The release's file must be on the fork's own download path for that exact tag: another tag,
+  // another repository or another host is ignored rather than offered.
+  const dmg = 'TwinDesk-3.3.4-arm64.dmg';
+  const assetFrom = (url) => [{ name: dmg, browser_download_url: url, size: 1 }];
+  const assetCases = [
+    [`https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-173/${dmg}`, true],
+    [`https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-171/${dmg}`, false],
+    [`https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4-173/${dmg}`, false],
+    [`https://example.invalid/alexfoxtm/TwinDesk/releases/download/v3.3.4-173/${dmg}`, false],
+  ];
+  for (const [url, kept] of assetCases) {
+    const f = new Updates({
+      current: '3.3.4-172', platform: 'mac', arch: 'arm64', repo: 'alexfoxtm/TwinDesk',
+      getSettings: forkSettings, save: () => {}, notify: () => {},
+      fetch: async () => ({ ok: true, status: 200, json: async () => ({ tag_name: 'v3.3.4-173', assets: assetFrom(url) }) }),
+    });
+    await f.check(true);
+    assert.strictEqual(!!f.status.download, kept, url);
+  }
+  // A release page that is not the fork's releases is not opened; the fork's own page is used.
+  const elsewhere = new Updates({
+    current: '3.3.4-172', platform: 'mac', repo: 'alexfoxtm/TwinDesk', getSettings: forkSettings,
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ tag_name: 'v3.3.4-173', html_url: 'https://example.invalid/release' }) }),
+  });
+  await elsewhere.check(true);
+  assert.strictEqual(elsewhere.status.releaseUrl, elsewhere.releasesPage);
+
   // Another repository's tag spelling, and a short answer, are ignored rather than taken as an update.
   for (const answer of ['duodesk-v3.3.4-172', '']) {
     const ignored = new Updates({

@@ -47,18 +47,20 @@ function gb(bytes) {
   return Math.round(bytes / (1024 ** 3)) + ' GB';
 }
 
+// The fork's build number (CURRENT_PROJECT_VERSION in ios/ForkBuild.xcconfig, which the Mac
+// packager ships beside shared/), or '' when this bundle has none (an older, upstream-only one).
+function forkBuild() {
+  try {
+    const config = fs.readFileSync(path.join(__dirname, '../ios/ForkBuild.xcconfig'), 'utf8');
+    return /^CURRENT_PROJECT_VERSION = ([1-9][0-9]{0,3})$/m.exec(config)?.[1] || '';
+  } catch (_) { return ''; }
+}
+
 function aboutInfo(app) {
   const cpus = os.cpus() || [];
   const v = process.versions;
   const version = app.getVersion();
-  // The Mac packager ships this build setting beside shared/ for About.
-  let build;
-  if (process.platform === 'darwin') {
-    try {
-      const config = fs.readFileSync(path.join(__dirname, '../ios/ForkBuild.xcconfig'), 'utf8');
-      build = /^CURRENT_PROJECT_VERSION = ([1-9][0-9]{0,3})$/m.exec(config)?.[1];
-    } catch (_) { /* Older bundles have only the upstream version. */ }
-  }
+  const build = process.platform === 'darwin' ? forkBuild() : '';
   return {
     app: {
       name: NAME[process.platform] || 'TwinDesk',
@@ -81,4 +83,4 @@ function aboutInfo(app) {
   };
 }
 
-module.exports = { aboutInfo, LINKS };
+module.exports = { aboutInfo, forkBuild, LINKS };
