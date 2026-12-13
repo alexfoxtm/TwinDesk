@@ -1189,5 +1189,7 @@
   "Notifications are off. The saved choice stays until you turn it off here.": "Bildirimler kapalı. Kaydedilen seçim, buradan kapatana kadar kalır.",
   "Saved for {name}. Alerts only while connected.": "{name} için kaydedildi. Yalnızca bağlıyken uyarır.",
   "Saved for {name}. Turn it off to stop its alerts.": "{name} için kaydedildi. Uyarıları durdurmak için kapatın.",
-  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk bu uyarıyı sessiz gösterebilir: duymak için Ayarlar'dan Seslere izin verin."
+  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk bu uyarıyı sessiz gösterebilir: duymak için Ayarlar'dan Seslere izin verin.",
+  "As {name} last saw them.": "{name} bunları en son gördüğü haliyle.",
+  "Refresh {name}": "{name} uygulamasını yenile"
 }

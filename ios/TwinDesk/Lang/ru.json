@@ -1189,5 +1189,7 @@
   "Notifications are off. The saved choice stays until you turn it off here.": "Уведомления выключены. Сохранённый выбор остаётся, пока вы не отключите его здесь.",
   "Saved for {name}. Alerts only while connected.": "Сохранено для {name}. Оповещения только при подключении.",
   "Saved for {name}. Turn it off to stop its alerts.": "Сохранено для {name}. Отключите, чтобы прекратить оповещения.",
-  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk может показать это оповещение без звука: разрешите звуки в Настройках, чтобы его услышать."
+  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk может показать это оповещение без звука: разрешите звуки в Настройках, чтобы его услышать.",
+  "As {name} last saw them.": "Как их в последний раз видел {name}.",
+  "Refresh {name}": "Обновить {name}"
 }

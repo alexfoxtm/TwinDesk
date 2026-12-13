@@ -1189,5 +1189,7 @@
   "Notifications are off. The saved choice stays until you turn it off here.": "ההתראות כבויות. הבחירה השמורה נשארת עד שתכבה אותה כאן.",
   "Saved for {name}. Alerts only while connected.": "נשמר עבור {name}. מתריע רק כשמחובר.",
   "Saved for {name}. Turn it off to stop its alerts.": "נשמר עבור {name}. כבה כדי להפסיק את ההתראות.",
-  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk עשוי להציג התראה זו בלי צליל: אפשר צלילים בהגדרות כדי לשמוע אותה גם כן."
+  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk עשוי להציג התראה זו בלי צליל: אפשר צלילים בהגדרות כדי לשמוע אותה גם כן.",
+  "As {name} last saw them.": "כפי ש-{name} ראה אותן לאחרונה.",
+  "Refresh {name}": "רענן {name}"
 }

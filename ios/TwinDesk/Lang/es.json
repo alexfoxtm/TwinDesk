@@ -1189,5 +1189,7 @@
   "Notifications are off. The saved choice stays until you turn it off here.": "Las notificaciones están desactivadas. La elección guardada se mantiene hasta que la desactives aquí.",
   "Saved for {name}. Alerts only while connected.": "Guardado para {name}. Solo avisa mientras está conectado.",
   "Saved for {name}. Turn it off to stop its alerts.": "Guardado para {name}. Desactívalo para detener sus avisos.",
-  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk puede mostrar este aviso sin sonido: permite Sonidos en Ajustes para oírlo también."
+  "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk puede mostrar este aviso sin sonido: permite Sonidos en Ajustes para oírlo también.",
+  "As {name} last saw them.": "Tal como {name} las vio por última vez.",
+  "Refresh {name}": "Actualizar {name}"
 }
