@@ -3160,5 +3160,7 @@
   "Pause Recent": "Приостановить «Недавние»",
   "Copies still go across, they aren’t listed meanwhile": "Скопированное по-прежнему передаётся, но пока не попадает в список",
   "Move a copied item to the top": "Перемещать повторно скопированное наверх",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Выкл.: то же самое, скопированное снова, остаётся на месте. Закреплённое остаётся всегда"
+  "Off: the same copy again stays where it was. Pinned items always stay": "Выкл.: то же самое, скопированное снова, остаётся на месте. Закреплённое остаётся всегда",
+  "Undo": "Отменить",
+  "Portal removed.": "Портал удалён."
 });

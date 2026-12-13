@@ -4043,5 +4043,7 @@
   "Pause Recent": "השהה את 'אחרונים'",
   "Copies still go across, they aren’t listed meanwhile": "העתקות עדיין עוברות, אבל לא נרשמות בינתיים",
   "Move a copied item to the top": "העבר פריט שהועתק שוב לראש הרשימה",
-  "Off: the same copy again stays where it was. Pinned items always stay": "כבוי: אותה העתקה נשארת במקומה. פריטים מוצמדים תמיד נשארים"
+  "Off: the same copy again stays where it was. Pinned items always stay": "כבוי: אותה העתקה נשארת במקומה. פריטים מוצמדים תמיד נשארים",
+  "Undo": "בטל",
+  "Portal removed.": "הפורטל הוסר."
 });

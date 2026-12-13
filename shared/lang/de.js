@@ -3160,5 +3160,7 @@
   "Pause Recent": "Zuletzt pausieren",
   "Copies still go across, they aren’t listed meanwhile": "Kopiertes wird weiter übertragen, aber in der Zeit nicht aufgelistet",
   "Move a copied item to the top": "Erneut Kopiertes nach oben verschieben",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Aus: Dasselbe erneut Kopierte bleibt, wo es war. Angeheftetes bleibt immer"
+  "Off: the same copy again stays where it was. Pinned items always stay": "Aus: Dasselbe erneut Kopierte bleibt, wo es war. Angeheftetes bleibt immer",
+  "Undo": "Rückgängig",
+  "Portal removed.": "Portal entfernt."
 });

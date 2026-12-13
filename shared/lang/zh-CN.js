@@ -3160,5 +3160,7 @@
   "Pause Recent": "暂停“最近”",
   "Copies still go across, they aren’t listed meanwhile": "复制的内容照常同步，只是暂不列出",
   "Move a copied item to the top": "再次复制的内容移到顶部",
-  "Off: the same copy again stays where it was. Pinned items always stay": "关闭时：再次复制相同内容会留在原位。置顶的项目始终保留"
+  "Off: the same copy again stays where it was. Pinned items always stay": "关闭时：再次复制相同内容会留在原位。置顶的项目始终保留",
+  "Undo": "撤销",
+  "Portal removed.": "已删除传送门。"
 });

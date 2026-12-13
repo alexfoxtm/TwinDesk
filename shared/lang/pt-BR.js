@@ -3737,5 +3737,7 @@
   "Pause Recent": "Pausar Recentes",
   "Copies still go across, they aren’t listed meanwhile": "As cópias continuam indo, mas não são listadas enquanto isso",
   "Move a copied item to the top": "Mover para o topo o que for copiado de novo",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Desligado: a mesma cópia fica onde estava. Itens fixados sempre ficam"
+  "Off: the same copy again stays where it was. Pinned items always stay": "Desligado: a mesma cópia fica onde estava. Itens fixados sempre ficam",
+  "Undo": "Desfazer",
+  "Portal removed.": "Portal removido."
 });

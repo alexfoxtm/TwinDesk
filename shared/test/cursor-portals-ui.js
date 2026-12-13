@@ -12,14 +12,18 @@ const vm = require('node:vm');
 const docListeners = {};
 class Element {
   constructor(tag) {
-    this.tag = tag; this.children = []; this.attributes = {}; this.dataset = {}; this.style = {}; this._value = '';
-    this.checked = false; this.disabled = false; this.hidden = false; this.isConnected = true; this.textContent = '';
+    this.tag = tag; this.tagName = String(tag || '').toUpperCase();
+    this.children = []; this.attributes = {}; this.dataset = {}; this.style = {}; this._value = '';
+    this.checked = false; this.disabled = false; this.hidden = false; this.isConnected = true; this._text = '';
     const cls = new Set();
     this.classList = { add: (c) => cls.add(c), toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)), contains: (c) => cls.has(c) };
   }
+  get textContent() { return this._text + this.children.map((c) => (c && c.textContent) || '').join(''); }
+  set textContent(v) { this._text = String(v == null ? '' : v); this.children = []; }
   setAttribute(name, value) { this.attributes[name] = String(value); }
+  getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null; }
   append(...nodes) { this.children.push(...nodes); if (this.tag === 'select' && !this._value && this.children[0]) this._value = this.children[0].value; }
-  replaceChildren(...nodes) { this.children = []; if (this.tag === 'select') this._value = ''; this.append(...nodes); }
+  replaceChildren(...nodes) { this.children = []; this._text = ''; if (this.tag === 'select') this._value = ''; this.append(...nodes); }
   get options() { return this.children; }
   get value() { return this._value; }
   set value(v) { this._value = String(v); }
@@ -53,14 +57,19 @@ const state = { client: { id: 'peer', os: 'windows' }, kvm: { portalsOn: false }
   input: { where: 'home', portals: { supported: true, on: false, mine, peers: [pc] } } };
 const all = (root) => [root, ...(root.children || []).flatMap(all)];
 const byLabel = (label) => all(editor.el).find((n) => n.attributes && n.attributes['aria-label'] === label);
-const byClass = (cls) => all(editor.el).find((n) => n.className && n.className.split(' ').includes(cls));
-const allByClass = (cls) => all(editor.el).filter((n) => n.className && n.className.split(' ').includes(cls));
+const classOf = (n) => (typeof n.className === 'string' && n.className) || (n.attributes && n.attributes.class) || '';
+const byClass = (cls) => all(editor.el).find((n) => classOf(n).split(' ').includes(cls));
+const allByClass = (cls) => all(editor.el).filter((n) => classOf(n).split(' ').includes(cls));
 const button = (text) => all(editor.el).find((n) => n.tag === 'button' && n.textContent === text);
 const editorEl = () => all(editor.el).find((n) => n.className === 'cp-editor');
 const status = () => all(editor.el).find((n) => n.className === 'cp-status').textContent;
 const listStatus = () => byClass('cp-list-status');
 const menuEl = () => byClass('cp-menu');
-const menuItem = (text) => all(menuEl()).find((n) => n.attributes && n.attributes.role === 'menuitem' && n.textContent === text);
+const menuItemLabel = (item) => {
+  const lbl = all(item).find((n) => n.className === 'cp-menu-label');
+  return lbl ? lbl.textContent : item.textContent;
+};
+const menuItem = (text) => all(menuEl()).find((n) => n.attributes && n.attributes.role === 'menuitem' && menuItemLabel(n) === text);
 
 // Off: the switch only; it turns them on.
 editor.update(state);
@@ -345,7 +354,83 @@ assert.ok(all(editor.el).some((n) => n.className === 'cp-rule-text' && n.textCon
   assert.equal(saved, null);
 }
 
-console.log('cursor portal editor: switch, visual pick, keys, add, remove, shared edge, old peer, phone, Multi-device, Source->Destination, context menu, local/remote reverse passed');
+// ---- Portal editor polish (upstream #475): icons, shortcuts, fine ranges, history ----
+{
+  const mk = (id, extra = {}) => ({ id, source: { display: '1', side: 'left', from: 0, to: 1 }, target: { display: '3', side: 'right', from: 0, to: 1 }, modifiers: [], key: '', ...extra });
+  const r1 = mk('pol-1');
+  const r2 = mk('pol-2', { source: { display: '2', side: 'right', from: 0, to: 1 }, target: { display: '4', side: 'top', from: 0, to: 1 } });
+  const portalState = () => ({ kvm: { portalsOn: true }, input: { where: 'home', portals: { supported: true, on: true, mine, peers: [{ ...pc, rules: [r1, r2] }] } } });
+  const press = (extra) => ({ preventDefault() {}, stopPropagation() {}, ...extra });
+
+  editor.update(portalState());
+
+  // Each row carries a display icon for both ends, and a dash instead of "No key".
+  assert.equal(allByClass('cp-disp-ico').length, 4, 'one icon per endpoint in each row');
+  assert.ok(allByClass('cp-disp-ico').every((n) => n.attributes['data-icon'] === 'monitor'), 'ordinary displays use the monitor icon');
+  const noKey = allByClass('cp-keys-none')[0];
+  assert.equal(noKey.textContent, '—');
+  assert.equal(noKey.attributes['aria-label'], 'No key');
+
+  // Drawing: a glyph on each display, by shape and by built-in name.
+  assert.equal(allByClass('cp-disp-glyph').length, 4, 'a glyph on every drawn display');
+  const extraMine = [...mine, { id: '9', name: 'Tall', x: 200, y: 0, w: 80, h: 160 }, { id: '10', name: 'Built-in Retina Display', x: 0, y: -100, w: 100, h: 100 }];
+  editor.update({ kvm: { portalsOn: true }, input: { where: 'home', portals: { supported: true, on: true, mine: extraMine, peers: [{ ...pc, rules: [] }] } } });
+  const glyphKinds = allByClass('cp-disp-glyph').map((g) => g.attributes['data-icon']);
+  assert.ok(glyphKinds.includes('portrait'), 'a tall display uses the portrait icon');
+  assert.ok(glyphKinds.includes('laptop'), 'the built-in display uses the laptop icon');
+
+  // The context menu shows icons, a label and the delete shortcut.
+  editor.update(portalState());
+  byLabel('Portal actions').click();
+  const menuIcons = all(menuEl()).filter((n) => classOf(n) === 'cp-ico').map((n) => n.attributes['data-icon']);
+  assert.deepEqual(menuIcons, ['reverse', 'trash']);
+  assert.equal(menuItem('Delete portal').attributes['aria-keyshortcuts'], 'Backspace Delete');
+  assert.equal(all(menuEl()).find((n) => n.className === 'cp-menu-hint').textContent, '⌫');
+  document.dispatchEvent('pointerdown', { target: editorEl() });
+
+  // Double-click an edge takes the whole edge; Shift+Arrow moves a handle finely; Alt+Arrow nudges the range.
+  byLabel('Other computer, display 1, right edge').onclick();
+  byLabel('Destination end').onkeydown(press({ key: 'ArrowLeft' }));
+  assert.equal(byLabel('Destination end').attributes['aria-valuenow'], '95');
+  byLabel('Other computer, display 1, right edge').ondblclick({ stopPropagation() {} });
+  assert.equal(byLabel('Destination end').attributes['aria-valuenow'], '100');
+  byLabel('Destination end').onkeydown(press({ key: 'ArrowLeft', shiftKey: true }));
+  assert.equal(byLabel('Destination end').attributes['aria-valuenow'], '99');
+  byLabel('Other computer, display 1, right edge').ondblclick({ stopPropagation() {} });
+  for (let i = 0; i < 8; i++) byLabel('Destination end').onkeydown(press({ key: 'ArrowLeft' }));
+  assert.equal(byLabel('Destination end').attributes['aria-valuenow'], '60');
+  byLabel('Destination end').onkeydown(press({ key: 'ArrowRight', altKey: true }));
+  assert.equal(byLabel('Destination start').attributes['aria-valuenow'], '5', 'nudge moves the start too');
+  assert.equal(byLabel('Destination end').attributes['aria-valuenow'], '65', 'nudge keeps the span');
+
+  // Remove is undoable from the bar, and Cmd+Z / Cmd+Shift+Z walk the history.
+  editor.update(portalState());
+  saved = null;
+  byLabel('Remove').onclick();
+  assert.equal(saved.rules.length, 1);
+  assert.equal(button('Undo').hidden, false, 'the undo button follows a removal');
+  button('Undo').click();
+  assert.equal(saved.rules.length, 2, 'undo restores the rule');
+  assert.equal(button('Undo').hidden, true);
+  byLabel('Remove').onclick();
+  document.dispatchEvent('keydown', { key: 'z', metaKey: true, target: editorEl(), preventDefault() {} });
+  assert.equal(saved.rules.length, 2, 'Cmd+Z undoes');
+  document.dispatchEvent('keydown', { key: 'z', metaKey: true, shiftKey: true, target: editorEl(), preventDefault() {} });
+  assert.equal(saved.rules.length, 1, 'Cmd+Shift+Z redoes');
+
+  // Backspace removes the focused row; Tab moves between rows.
+  editor.update(portalState());
+  const rows = allByClass('cp-rule');
+  rows[0].focus();
+  rows[0].onkeydown(press({ key: 'Tab' }));
+  assert.equal(document.activeElement, allByClass('cp-rule')[1], 'Tab moves to the next portal row');
+  saved = null;
+  rows[0].focus();
+  document.dispatchEvent('keydown', { key: 'Backspace', target: rows[0], preventDefault() {} });
+  assert.equal(saved.rules.length, 1, 'Backspace removes the focused portal');
+}
+
+console.log('cursor portal editor: switch, visual pick, keys, add, remove, shared edge, old peer, phone, Multi-device, Source->Destination, context menu, local/remote reverse, icons, shortcuts, history passed');
 
 // Windows and Linux: the state comes as s.kvmState (s.input is the mode there), with Windows' key names.
 {

@@ -3160,5 +3160,7 @@
   "Pause Recent": "Son kullanılanları duraklat",
   "Copies still go across, they aren’t listed meanwhile": "Kopyalananlar yine aktarılır ama bu sırada listelenmez",
   "Move a copied item to the top": "Yeniden kopyalananı en üste taşı",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Kapalı: aynı kopya olduğu yerde kalır. Sabitlenenler hep kalır"
+  "Off: the same copy again stays where it was. Pinned items always stay": "Kapalı: aynı kopya olduğu yerde kalır. Sabitlenenler hep kalır",
+  "Undo": "Geri al",
+  "Portal removed.": "Portal kaldırıldı."
 });

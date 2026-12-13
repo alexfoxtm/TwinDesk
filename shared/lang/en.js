@@ -3160,5 +3160,7 @@
   "Pause Recent": "Pause Recent",
   "Copies still go across, they aren’t listed meanwhile": "Copies still go across, they aren’t listed meanwhile",
   "Move a copied item to the top": "Move a copied item to the top",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Off: the same copy again stays where it was. Pinned items always stay"
+  "Off: the same copy again stays where it was. Pinned items always stay": "Off: the same copy again stays where it was. Pinned items always stay",
+  "Undo": "Undo",
+  "Portal removed.": "Portal removed."
 });
