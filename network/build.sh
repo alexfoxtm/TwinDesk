@@ -310,7 +310,8 @@ if [[ -f "$cached/NetworkNotices.txt" ]]; then
         ios) need="$cached/CTwinDeskNetwork.xcframework"
              archives=$(find "$need" -name '*.a' -type f -size +0 2>/dev/null)
              sim=$(printf '%s\n' "$archives" | grep -c 'simulator' || true)
-             if [[ -f "$need/Info.plist" ]] && [[ "$(printf '%s\n' "$archives" | grep -c .)" -ge 2 && "$sim" -ge 1 ]]; then
+             dev=$(printf '%s\n' "$archives" | grep 'ios-arm64' | grep -vc 'simulator' || true)
+             if [[ -f "$need/Info.plist" ]] && [[ "$dev" -ge 1 && "$sim" -ge 1 ]]; then
                  ok="$need"
              else
                  ok=""
