@@ -379,6 +379,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             }
             // The route is about to be replaced (even to the same computer): retire a waiting Check.
             self.retireRoundTripCheck()
+            // The current socket stays live until promotion. If the move fails or is
+            // abandoned there may never be another welcome or first RTT to refresh Core.
+            self.changed()
             self.dropPending(false)
             let a = address.contains(":") ? "[\(address)]" : address
             guard !address.isEmpty, port > 0, let url = URL(string: "wss://\(a):\(port)") else { return DispatchQueue.main.async { done(false) } }
@@ -1154,6 +1157,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         laptopPowerEnded()
         if viaTailnet, [Proto.E.badToken, Proto.E.busy, Proto.E.replaced, Proto.E.released, Proto.E.asleep].contains(code) {
             onClose(nil)
+        } else {
+            // Withdraw Check now even if the terminal socket takes time to close.
+            changed()
         }
     }
 
@@ -1264,11 +1270,12 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     // the button was shown for: a socket that left and came back is not the same route. The tap is
     // enqueued, never waited on: Link's queue may be busy, and the route is rechecked there.
     func checkRoundTrip(_ route: DoctorRoute?) {
+        let dismissalCount = roundTripCheck.dismissalCount
         q.async {
             guard let route, self.doctorRouteOnQueue() == route else { return }
             let now = DispatchTime.now().uptimeNanoseconds
             let token = Proto.randomHex(16)
-            guard self.roundTripCheck.start(route: route, token: token, now: now) else { return }
+            guard self.roundTripCheck.start(route: route, token: token, now: now, dismissalCount: dismissalCount) else { return }
             // Something is going out on a quiet link: it is the documented probe.
             if self.quietSince != nil && self.probeAt == nil { self.probeAt = Date() }
             guard self.ws != nil || self.embeddedSocket != nil, let text = encodeJSON(msg(Proto.T.ping, ["ts": token])) else {
@@ -1296,7 +1303,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
-    // Leaving the Doctor drops a Check still waiting; a finished result stays until the route does.
+    // Leaving the Doctor drops queued taps and a waiting Check. A finished result stays until the route does.
     // Cancelled here, on the caller's thread, before any deadline queued on main can run: the
     // deadline then owns nothing, so a dismissal never loses to the timeout.
     func dismissRoundTripCheck() { roundTripCheck.cancel() }

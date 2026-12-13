@@ -10,10 +10,7 @@ import Foundation
 struct DiscoveryEthernetTest {
     static func main() {
         func iface(_ name: String, _ address: String, _ mask: UInt32) -> Discovery.Iface {
-            let a = Discovery.ipv4(address)!
-            let net = a & mask
-            return Discovery.Iface(name: name, address: address, net: net, mask: mask,
-                                   broadcast: Discovery.ipString(net | ~mask), hosts: [])
+            Discovery.Iface(name: name, address: Discovery.ipv4(address)!, mask: mask)
         }
         let wifi = iface("en0", "192.0.2.2", 0xFFFF_FF00)
         let wired = iface("en2", "198.51.100.2", 0xFFFF_FF00)
@@ -28,7 +25,7 @@ struct DiscoveryEthernetTest {
         expect(!Discovery.ethernet(peer: "192.0.2.1", on: [wifi, wired]),
                "a Wi-Fi peer is not renamed by an unrelated wired adapter")
         expect(Discovery.ethernet(peer: "198.51.100.5", on: [wifi, wired]), "a wired peer is Ethernet")
-        expect(!Discovery.ethernet(peer: "192.0.2.1", on: [wifi, wired]), "the same, in the other order")
+        expect(!Discovery.ethernet(peer: "192.0.2.1", on: [wired, wifi]), "the same, in the other order")
         expect(Discovery.ethernet(peer: nil, on: [wifi, wired]), "an unknown peer keeps the old preference")
         expect(Discovery.ethernet(peer: "203.0.113.9", on: [wifi, wired]),
                "a peer on neither subnet keeps the old preference")
@@ -44,10 +41,19 @@ struct DiscoveryEthernetTest {
                "the same, in the other order")
         expect(Discovery.ethernet(peer: "10.2.3.5", on: [wifi, wideWired]),
                "a /16 wired peer is Ethernet")
-        expect(Discovery.sweepHosts(Discovery.ipv4("10.1.2.3")!, 0xFFFF_0000).count == 1022,
-               "a /16 sweep is bounded to a /22")
-        expect(Discovery.sweepHosts(Discovery.ipv4("192.0.2.2")!, 0xFFFF_FF00).count == 254,
-               "a /24 sweep keeps its subnet")
+        // Build 165 used the local /24 only for networks wider than /22. Check every
+        // nonzero prefix, including the /31 and /32 with no unicast candidates.
+        let address = Discovery.ipv4("10.1.2.3")!
+        for prefix in 1...32 {
+            let mask = UInt32.max << (32 - prefix)
+            let record = Discovery.Iface(name: "en0", address: address, mask: mask)
+            let size: UInt32 = 1 << (prefix < 22 ? 8 : 32 - prefix)
+            let first = address / size * size
+            let targets = (1..<max(1, size - 1)).map { Discovery.ipString(first + $0) }
+            expect(record.mask == mask && record.net == address & mask, "/\(prefix) retains the actual subnet")
+            expect(record.broadcast == Discovery.ipString(first + (size - 1)), "/\(prefix) broadcast")
+            expect(record.hosts == targets, "/\(prefix) sweep addresses")
+        }
 
         print("discovery-ethernet: peer subnet decides between wired and Wi-Fi; Tailscale stays first elsewhere.")
     }

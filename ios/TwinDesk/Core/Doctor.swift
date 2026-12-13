@@ -31,8 +31,8 @@ struct RoundTripView: Equatable {
 // One user-requested Check on the live session: a ping whose ts is an opaque token, timed by the
 // pong that echoes it, on the exact socket that carried it. A token is a string, so a regular
 // heartbeat's numeric ts can never be mistaken for it, and no echo ever replaces the passive rttMs.
-// Mutated only on Link's queue; the lock guards the object across the main-queue deadline, and its
-// only publication is `view` on the main queue.
+// The lock orders Link's admission and replies with dismissal and the main-queue deadline.
+// Only `view` is published, on the main queue.
 final class RoundTripCheck: ObservableObject {
     @Published private(set) var view = RoundTripView()
     private let lock = NSLock()
@@ -46,6 +46,14 @@ final class RoundTripCheck: ObservableObject {
     // Every state change takes a newer number. A publication that reaches main after a newer
     // state (a dismissal after a deadline, say) is dropped instead of drawing an obsolete view.
     private var generation: UInt64 = 0
+    // A dismissal also retires taps still queued on Link. Keep this independent of view
+    // publications so dismissing a completed Check cannot hide its pending result.
+    private var dismissals: UInt64 = 0
+
+    var dismissalCount: UInt64 {
+        lock.lock(); defer { lock.unlock() }
+        return dismissals
+    }
 
     var waiting: Bool {
         lock.lock(); defer { lock.unlock() }
@@ -68,12 +76,12 @@ final class RoundTripCheck: ObservableObject {
         if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
     }
 
-    // false while another Check is still waiting: one Check at a time.
+    // Compare the count captured at the tap under the same lock that admits the Check.
     @discardableResult
-    func start(route: DoctorRoute, token: String, now: UInt64) -> Bool {
+    func start(route: DoctorRoute, token: String, now: UInt64, dismissalCount: UInt64) -> Bool {
         guard !token.isEmpty else { return false }
         lock.lock()
-        guard phase != .waiting else { lock.unlock(); return false }
+        guard dismissalCount == dismissals, phase != .waiting else { lock.unlock(); return false }
         self.route = route
         self.token = token
         startedAt = now
@@ -161,6 +169,7 @@ final class RoundTripCheck: ObservableObject {
     @discardableResult
     func cancel() -> Bool {
         lock.lock()
+        dismissals &+= 1
         guard phase == .waiting else { lock.unlock(); return false }
         phase = .idle
         route = nil

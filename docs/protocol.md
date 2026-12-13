@@ -89,19 +89,24 @@ iPhone and iPad offer the same **Check now** in Connection › Connection Doctor
 computer: one existing `ping` with an opaque string `ts`, timed by the echoing `pong` on the socket
 that carried it, with the same 5 s bound, one Check at a time, and no Measure. Arrival is timed
 monotonically in the socket's receive callback, and the message is processed there in receive
-order on the link's own queue, so a Check tap queued behind it is never admitted first. The wait
-runs on the main queue, so a busy link neither lengthens the measurement nor extends the wait. A late, stale or foreign echo changes nothing, and an echo that arrived before the deadline
+order on the link's own queue, so a Check tap queued behind it is never admitted first. Time
+waiting for the callback counts toward the measurement. The deadline runs independently on the
+main queue. A late, stale or foreign echo changes nothing, and an echo that arrived before the deadline
 still measures when it is correlated after it. A write completion that failed is shown as a send
 failure for its own route and token only. A terminal error on the current socket retires the
 Check when it is received, so an already shown tap starts nothing before the close; an old
 socket's late failure does not retire a replacement. Disconnecting, replacing or handing off the
 socket (even to the same computer), closing it, leaving the card or the app becoming inactive
-drops a waiting Check before a deadline already queued on main can fire, and a tap from before a
-route change starts nothing. Its progress never
+drops a waiting Check before a deadline already queued on main can fire. Leaving the card or
+becoming inactive also cancels taps still queued for admission. Starting a handoff retires the
+old button and refreshes the current route, so a failed move leaves the surviving socket
+checkable without another welcome. A tap from before a route change starts nothing. Check progress never
 sends a heartbeat, and no opaque echo replaces the passive RTT. The Doctor labels the route in use
 with the same rule as every other status line, Tailscale first, then USB, Bluetooth, Ethernet,
 Wi-Fi; with both wired and Wi-Fi up, the peer address's one matching subnet decides, so an
-unrelated wired adapter cannot rename a Wi-Fi session. A deliberate Disconnect is the Doctor's
+unrelated wired adapter cannot rename a Wi-Fi session. Attribution uses the full interface
+mask. On subnets wider than /22, iOS limits both the discovery sweep and its directed broadcast
+to the local /24. A deliberate Disconnect is the Doctor's
 "Disconnected here", a forgotten computer is not still shown as paired, and a new pairing starts
 with no earlier event.
 

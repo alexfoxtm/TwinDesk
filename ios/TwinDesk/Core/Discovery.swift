@@ -1,8 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Discovery on UDP 47801, as on the computers and the Android app, with one difference: iOS lets an
 // app send broadcasts only with Apple's multicast entitlement, which a sideloaded app doesn't get.
-// So the iPhone finds computers by unicast: a probe to every address of its Wi-Fi or Ethernet
-// subnet (the computers answer a probe with their beacon, to the sender), and its own beacons go
+// So the iPhone finds computers by unicast: a bounded sweep of its Wi-Fi or Ethernet subnet
+// (the computers answer a probe with their beacon, to the sender), and its own beacons go
 // to each computer it knows of, so they list it. A computer's invite (its phone tile clicked) is
 // unicast to the address it saw us at, which works as it does on Android.
 import Foundation
@@ -270,19 +270,20 @@ final class Discovery {
         let hosts: [String] // the bounded discovery sweep of its subnet (at most a /22: 1022)
         var wired: Bool { !name.hasPrefix("en0") && name.hasPrefix("en") } // en0 is Wi-Fi; an Ethernet adapter is en2, en3…
         func contains(_ ip: UInt32) -> Bool { ip & mask == net }
-    }
 
-    // A discovery sweep never exceeds a /22 around this address, however wide the real subnet is.
-    static let sweepMask: UInt32 = 0xFFFF_FC00
-
-    // Every other address a sweep may try, bounded: a /16 or /8 network still sends at most a
-    // /22's worth. Attribution keeps the interface's actual netmask (Iface.contains).
-    static func sweepHosts(_ address: UInt32, _ mask: UInt32) -> [String] {
-        let bounded = mask < sweepMask ? sweepMask : mask
-        let net = address & bounded
-        let bc = net | ~bounded
-        guard bc > net + 1 else { return [] }
-        return ((net + 1)..<bc).map(ipString)
+        init(name: String, address: UInt32, mask: UInt32) {
+            self.name = name
+            self.address = Discovery.ipString(address)
+            self.mask = mask
+            net = address & mask
+            // Wider than /22, keep both discovery sends on our /24. Only route
+            // attribution needs to match peers anywhere on the actual subnet.
+            let discoveryMask = mask < 0xFFFF_FC00 ? 0xFFFF_FF00 : mask
+            let first = address & discoveryMask
+            let last = first | ~discoveryMask
+            broadcast = Discovery.ipString(last)
+            hosts = last - first > 1 ? ((first + 1)..<last).map(Discovery.ipString) : []
+        }
     }
 
     // Wi-Fi (en0), Ethernet adapters (en2…) and this phone's hotspot (bridge100), IPv4.
@@ -302,10 +303,7 @@ final class Discovery {
             let a = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
             let mask = nm.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
             if mask == 0 { continue }
-            let net = a & mask
-            let bc = net | ~mask
-            out.append(Iface(name: name, address: ipString(a), net: net, mask: mask, broadcast: ipString(bc),
-                             hosts: sweepHosts(a, mask)))
+            out.append(Iface(name: name, address: a, mask: mask))
         }
         return out
     }
