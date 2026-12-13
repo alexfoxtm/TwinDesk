@@ -135,13 +135,37 @@ final class Updates {
 
     // ---- a managed update request ----
 
+    // The binding and effective automatic policy a negotiated computer named (sign.info). A
+    // managed update is bound to them: it acts only on the binding it was made on, and an
+    // automatic one only while the policy it was made under still holds. Changing back does not
+    // revive it.
+    struct Grant: Equatable {
+        var target = "" // opaque, one per binding lifetime (no physical identifier)
+        var auto = false // effective automatic permission there
+        var ask = true // effective Ask first there
+    }
+    private(set) var grant = Grant()
+
+    // sign.info: the computer's current binding and policy. A different binding retires every
+    // negotiated request; a different policy retires the automatic ones, while an explicit
+    // request still acts. A request is never revived by an off/on or Ask-first change.
+    func adopt(grant g: Grant) {
+        let old = grant
+        grant = g
+        guard old != g, let w = want, w.grant != nil else { return }
+        if old.target != g.target || w.automatic { cancelWant() }
+    }
+
     // A release a computer named, or a notification promised. Only the live request may act: a
     // newer request, a disconnect or the switch going off retires it (cancelWant).
     final class Want {
         let tag: String
         let automatic: Bool // made by the computer by itself, not a tap or an explicit now
+        let grant: Grant? // a negotiated request: the binding and policy it was made under
         fileprivate(set) var live = true
-        fileprivate init(tag: String, automatic: Bool) { self.tag = tag; self.automatic = automatic }
+        fileprivate init(tag: String, automatic: Bool, grant: Grant?) {
+            self.tag = tag; self.automatic = automatic; self.grant = grant
+        }
     }
 
     private var want: Want?
@@ -157,20 +181,29 @@ final class Updates {
     // A computer asked for this release (or a notification promised it): confirm that exact release
     // before installing it or alerting about it, then hand back its tag, or "" when it can't be
     // confirmed. A lookup already under way for the same tag is joined; a newer request retires the
-    // older one, whose answer is never handed back. An automatic one may be withdrawn below.
-    func wantUpdate(tag: String, automatic: Bool = false, act: @escaping (String) -> Void) {
+    // older one, whose answer is never handed back. An automatic one may be withdrawn below, and a
+    // negotiated one only acts while its binding and policy still hold.
+    func wantUpdate(tag: String, automatic: Bool = false, grant: Grant? = nil, act: @escaping (String) -> Void) {
         want?.live = false
-        let w = Want(tag: Self.clean(tag), automatic: automatic)
+        let w = Want(tag: Self.clean(tag), automatic: automatic, grant: grant)
         want = w
         guard !w.tag.isEmpty else { act(""); return }
         if Self.installTarget(own: latest, ownDownload: download, mac: w.tag, current: current, installedBuild: currentBuild) == w.tag {
-            act(w.tag)
+            deliver(w, w.tag, act)
             return
         }
-        lookup(w.tag) { answer in
-            guard w.live else { return }
-            act(answer)
+        lookup(w.tag) { [weak self] answer in
+            guard let self else { return }
+            self.deliver(w, answer, act)
         }
+    }
+
+    // Hand an answer back only while the request may still act. A negotiated automatic one
+    // rechecks the computer's binding and policy after the wait, so a stale answer never starts.
+    private func deliver(_ w: Want, _ answer: String, _ act: (String) -> Void) {
+        guard w.live else { return }
+        if let g = w.grant, w.automatic, g != grant || !grant.auto { return }
+        act(answer)
     }
 
     // The request is over (acted on), or may no longer act (a disconnect, the switch going off, a

@@ -170,6 +170,48 @@ struct UpdatesForkTest {
         answer(now, release("v3.3.4-174", ["TwinDesk.ipa"]), 200)
         check(explicit == ["3.3.4-174"], "an explicit request survives the automatic switch")
 
+        // A negotiated request is bound to the computer's binding and policy: a policy change
+        // retires an automatic one, even when the policy comes back, while an explicit one acts.
+        let binding = Updates.Grant(target: "t1", auto: true, ask: false)
+        updates.adopt(grant: binding)
+        var negotiated: [String] = []
+        updates.wantUpdate(tag: "3.3.4-175", automatic: true, grant: binding) { negotiated.append($0) }
+        let withdrawn = pending.count - 1
+        updates.adopt(grant: Updates.Grant(target: "t1", auto: false, ask: false))
+        updates.adopt(grant: binding)
+        answer(withdrawn, release("v3.3.4-175", ["TwinDesk.ipa"]), 200)
+        check(negotiated.isEmpty, "a withdrawn negotiated automatic request does not act")
+
+        var keptExplicit: [String] = []
+        updates.wantUpdate(tag: "3.3.4-176", grant: binding) { keptExplicit.append($0) }
+        let kept = pending.count - 1
+        updates.adopt(grant: Updates.Grant(target: "t1", auto: false, ask: true))
+        answer(kept, release("v3.3.4-176", ["TwinDesk.ipa"]), 200)
+        check(keptExplicit == ["3.3.4-176"], "an explicit negotiated request survives a policy change")
+
+        // A physical rebind retires a negotiated request of either kind.
+        var rebind: [String] = []
+        updates.adopt(grant: binding)
+        updates.wantUpdate(tag: "3.3.4-177", grant: binding) { rebind.append($0) }
+        updates.adopt(grant: Updates.Grant(target: "t2", auto: true, ask: false))
+        answer(pending.count - 1, release("v3.3.4-177", ["TwinDesk.ipa"]), 200)
+        check(rebind.isEmpty, "a rebinding retires a negotiated request")
+
+        // Without current automatic permission a negotiated automatic request never acts.
+        var noPermission: [String] = []
+        updates.wantUpdate(tag: "3.3.4-178", automatic: true,
+                           grant: Updates.Grant(target: "t2", auto: false, ask: false)) { noPermission.append($0) }
+        answer(pending.count - 1, release("v3.3.4-178", ["TwinDesk.ipa"]), 200)
+        check(noPermission.isEmpty, "no automatic permission means no negotiated automatic start")
+
+        // An older computer's request has no binding and is unchanged by one.
+        var legacy: [String] = []
+        updates.wantUpdate(tag: "3.3.4-179", automatic: true) { legacy.append($0) }
+        let legacyLookup = pending.count - 1
+        updates.adopt(grant: Updates.Grant(target: "t3", auto: false, ask: true))
+        answer(legacyLookup, release("v3.3.4-179", ["TwinDesk.ipa"]), 200)
+        check(legacy == ["3.3.4-179"], "a legacy request is unchanged by a binding")
+
         if failures > 0 { exit(1) }
         print("updates-fork: fork source, build tag, source-only release, install target, asset identity and managed request passed")
     }
