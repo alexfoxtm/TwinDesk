@@ -96,6 +96,11 @@ fi
 printf '%s\\n' "\${STUB_LAUNCH_PID-6262}" > "$STUB_DIR/launched"
 `, 0o755);
   write(path.join(bin, 'codesign'), `${header}
+if [ "$1" = --display ]; then
+  # What the route reads: the identifier, the team and a real (non-adhoc) signature.
+  printf 'Identifier=io.github.alexfoxtm.twindesk\\nTeamIdentifier=5H4D7574Z4\\nSignature size=4797\\n'
+  exit 0
+fi
 if [ -n "\${STUB_CODESIGN_INSTALL_FAIL:-}" ]; then
   last=""
   for a in "$@"; do last=$a; done
