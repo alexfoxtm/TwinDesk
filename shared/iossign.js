@@ -188,6 +188,7 @@ class IosSign extends EventEmitter {
       if (this.grant && !this.grant.now && (!this.phone.auto || !this.phone.signedIn)) this.grant = null;
       this._handOver();
       if (this.queued && this.phone.signedIn && (!this.developer || this._udid({ session: true }) === this.queued.udid)) { this._want(this.queued); this.queued = null; }
+      this._remember(this._udid()); // its TwinDesk's date can tell which device it is
       this._tellPhone();
       this._auto();
       this.emit('change');
@@ -675,6 +676,10 @@ class IosSign extends EventEmitter {
       return roster[focus] ? focus : Object.keys(roster)[0] || '';
     }
     const have = new Set(this.devices.filter((d) => !this.developer || d.muxUdid).map((d) => d.udid));
+    if (!this.developer) {
+      const mine = this._byPhone(have);
+      if (mine) return mine;
+    }
     const bound = this._boundUdid();
     if (this.developer && session) return have.has(bound) ? bound : '';
     const picked = this.developer ? c.appleDevice || bound || c.alone : this._ios() ? bound : c.alone;
@@ -685,6 +690,25 @@ class IosSign extends EventEmitter {
     }
     if (have.has(exact)) return exact;
     return have.size === 1 ? [...have][0] : '';
+  }
+
+  // The connected iPhone's own device among those seen: the one whose TwinDesk runs out when the
+  // iPhone's own profile does (sign.state's expires), when exactly one does ('' otherwise).
+  _byPhone(have) {
+    const exp = this._ios() && this.phone ? this.phone.expires : 0;
+    if (!exp) return '';
+    const hits = [...have].filter((u) => (this.apps[u] || []).some((a) => a.twindesk && Math.abs(a.expires - exp) < 120));
+    return hits.length === 1 ? hits[0] : '';
+  }
+
+  // The device found for the connected iPhone is kept as its own, so its apps are listed there
+  // even while this computer doesn't see it (sign.info) and a later look starts from it. An
+  // explicit binding is never replaced: it is the person's choice, not a guess.
+  _remember(udid) {
+    const cur = this.link.current;
+    const peer = cur && (cur.deviceId || cur.id);
+    if (!udid || !this._ios() || !peer || (this.cfg().device || {})[peer]) return;
+    this.setCfg({ device: { ...(this.cfg().device || {}), [peer]: udid } });
   }
 
   _wireUdid(udid) { return this.devices.find((d) => d.udid === udid)?.muxUdid || udid; }
@@ -725,6 +749,11 @@ class IosSign extends EventEmitter {
     }
     const v = this.view;
     const udid = this._udid({ session: true });
+    // Not seen right now: the apps as last looked at on the device that is this iPhone.
+    const cur = this.link.current;
+    const peer = cur && (cur.deviceId || cur.id);
+    const known = v.udid || (peer ? (this.cfg().device || {})[peer] || '' : '');
+    const apps = known === v.udid ? v.apps : (this.apps[known] || []).map((a) => ({ ...a, cached: !!this._cached(a.bundleId, known) }));
     // A Mac whose helper downloads one exact release can negotiate a pinned update. The target is
     // opaque and stable for this binding; the permission fields are the effective ones now.
     const update = this.info && this.info.updatePin === 1
@@ -737,7 +766,7 @@ class IosSign extends EventEmitter {
       // (only then does an iPhone that is on follow it off).
       on: v.on, switched: this.switched,
       t: T.INFO, available: v.on && v.ready, seen: !!udid, anyIpa: v.anyIpa, anisette: v.anisette, keep: v.on && v.keep && (!this.developer || !!udid), days: v.days,
-      apps: (this.apps[udid] || []).map((a) => ({ ...a, cached: !!this._cached(a.bundleId, udid) })), busy: !!v.run, latest: v.latest, autoUpdate: v.autoUpdate,
+      apps, busy: !!v.run, latest: v.latest, autoUpdate: v.autoUpdate,
       ...update,
     });
   }
@@ -904,7 +933,11 @@ class IosSign extends EventEmitter {
       const udid = this._udid();
       if (this.developer && before !== udid) this.ids = null;
       if (!local && udid && (!this.developer || udid === this._udid({ session: true })) && this.seed && !this.pending) { this.pending = { udid, state: this.seed }; this.seed = null; this._handOver(); }
-      const devices = this.developer ? this.devices : this.devices.filter((d) => d.udid === udid);
+      // The apps on the device this session is with; with an iPhone connected and more than one
+      // device seen, on each (at most 5), so its TwinDesk tells which one it is (_byPhone).
+      const devices = this.developer ? this.devices
+        : this._ios() && this.devices.length > 1 ? this.devices.slice(0, 5)
+        : this.devices.filter((d) => d.udid === udid);
       for (let i = 0; i < devices.length && !signal.aborted; i += 4) {
         await Promise.all(devices.slice(i, i + 4).map(async (d) => {
           if (local) {
@@ -942,6 +975,7 @@ class IosSign extends EventEmitter {
           })).sort((p, q) => p.expires - q.expires);
         }));
       }
+      if (!local) this._remember(this._udid());
     } finally {
       this.scan = null;
     }
