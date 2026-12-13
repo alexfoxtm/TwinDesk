@@ -426,8 +426,10 @@ function sendScreenState() {
   const held = appsHeld();
   const offer = Spaces.catalogOffer(svc.displays.list(), { remote: settings.sharing.remote !== false, held });
   const msg = { t: P.T.SCREEN_STATE, on: !!settings.sharing.on, mode: displayMode(), remote: settings.sharing.remote !== false, modes: ['extend', 'mirror'], extendFill: true, spaces, ...Pick.stateFields(svc.displays.list(), svc.displays.target(), settings.sharing.remote !== false && !held) };
-  // The Apps row exists on this viewer only while its accepted policy offered it and the Deck is on.
-  if (svc.stream && svc.stream.dockAppsViewer === true && svc.deck && peer.current && peer.current.os === P.OS.ANDROID) msg.dockApps = 1;
+  // The Apps row exists on this viewer only while it is still the selected, authenticated Android
+  // viewer on its primary socket with the live picture, grant, Deck surface and accepted policy.
+  if (svc.deckApps && svc.deckApps.sync) svc.deckApps.sync();
+  if (svc.deck && svc.deckApps && svc.deckApps.offered()) msg.dockApps = 1;
   const desktops = Spaces.desktopCatalog(look, viewed, offer.named, { offerDisplays: offer.offerDisplays });
   if (desktops) msg.desktops = desktops;
   const spaceHold = Spaces.spaceHold(look);

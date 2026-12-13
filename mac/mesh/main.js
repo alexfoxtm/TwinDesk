@@ -432,8 +432,13 @@ function sendScreenState() {
     const desktops = Spaces.desktopCatalog(look, viewed, offer.named, offer);
     if (desktops) m.desktops = desktops;
     if (spaceHold) m.spaceHold = spaceHold;
-    // Its Apps row: only to that viewer, only while its policy offered it and the Deck is on.
-    if (st && st.dockAppsViewer === true && svc.deck && session && session.peerOs === P.OS.ANDROID) m.dockApps = 1;
+    // Its Apps row: only to that viewer, only while it is still the selected owner on its live
+    // socket with the live picture, grant, Deck surface and accepted policy.
+    const unit = svc.phone && svc.phone.byId ? svc.phone.byId.get(pid) : null;
+    if (unit && unit.deckApps) {
+      unit.deckApps.sync();
+      if (unit.deckApps.offered()) m.dockApps = 1;
+    }
     per.push([pid, m]);
     sockets.set(pid, st?.peer?.current?.conn);
   }
