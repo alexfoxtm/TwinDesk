@@ -48,6 +48,7 @@ final class Screen: Feature {
     private var netemOffer: (dial: Int, session: Int, started: UInt64, presented: Bool)?
     private var keyboard = NativeKeyboard()
     private var heldKeys = HeldKeys() // native key presses sent and not yet released, and whom they went to
+    var heldMods: Int { heldKeys.mods } // what a soft key keeps claimed (KeyProxy's Backspace)
     weak var keyProxy: KeyProxy? // KeyProxyView's view while the viewer is up
     // The computer started sharing by itself while we're in front: the page opens the viewer.
     var autoOpen = false
@@ -674,9 +675,12 @@ final class Screen: Feature {
     func typeText(_ text: String) {
         for ch in text {
             if let (code, shift) = Keys.forChar(ch) {
-                if shift { key("ShiftLeft", true, mods: 1) }
-                key(code, true, mods: shift ? 1 : 0); key(code, false)
-                if shift { key("ShiftLeft", false) }
+                // A soft key has no modifier flags of its own: it keeps the modifiers held (a hardware
+                // Shift, Control...) and adds Shift for a shifted character only when it is not held.
+                let soft = heldKeys.softMods(shift: shift)
+                if soft.pressShift { key("ShiftLeft", true, mods: soft.mods) }
+                key(code, true, mods: soft.mods); key(code, false)
+                if soft.pressShift { key("ShiftLeft", false) }
             }
         }
     }
@@ -854,6 +858,7 @@ enum Keys {
 final class KeyProxy: UIView, UIKeyInput {
     var onText: (String) -> Void = { _ in }
     var onKey: (String, Bool, Int?) -> Void = { _, _, _ in }
+    var onMods: () -> Int = { 0 } // the modifiers held where it types (HeldKeys.mods)
     var onResign: () -> Void = {}
     override var canBecomeFirstResponder: Bool { true }
     var hasText: Bool { true }
@@ -872,7 +877,7 @@ final class KeyProxy: UIView, UIKeyInput {
     }
 
     func insertText(_ text: String) { onText(text) }
-    func deleteBackward() { onKey("Backspace", true, 0); onKey("Backspace", false, nil) }
+    func deleteBackward() { onKey("Backspace", true, onMods()); onKey("Backspace", false, nil) }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         var handled = false
