@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -429,10 +430,18 @@ internal fun BoxScope.ViewerChrome(
     val dockApps = s.dockApps
     val lifecycleOwner = LocalLifecycleOwner.current
     val openNow by rememberUpdatedState(dockOpen)
+    // The Apps row is only offered, and only acts, while this viewer is the resumed one: a pause
+    // behind a translucent activity clears it synchronously instead of waiting for a stop.
+    var resumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    val resumedNow by rememberUpdatedState(resumed)
     DisposableEffect(lifecycleOwner, dockApps) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> if (openNow) dockApps.show()
+                Lifecycle.Event.ON_RESUME -> resumed = true
+                Lifecycle.Event.ON_PAUSE -> { resumed = false; dockApps.hide() }
+                Lifecycle.Event.ON_START -> if (openNow && resumed) dockApps.show()
                 Lifecycle.Event.ON_STOP -> dockApps.hide()
                 else -> {}
             }
@@ -443,9 +452,22 @@ internal fun BoxScope.ViewerChrome(
             dockApps.hide()
         }
     }
-    LaunchedEffect(dockOpen, dockApps) { if (dockOpen) dockApps.show() else dockApps.hide() }
+    // Visibility comes from the state, not from recomposition: a close delivered between two
+    // frames withdraws the row at once, and each opening gets a fresh client identity.
+    var appsFit by remember { mutableStateOf(false) }
+    LaunchedEffect(dockApps) {
+        snapshotFlow { dock.shown }.collect { shown ->
+            if (!shown) { dockApps.hide(); appsFit = false }
+        }
+    }
+    // Eligibility can arrive while the Dock is already open, and the measured height decides
+    // whether the row can be shown at all: show() is idempotent while open and lists once for this
+    // opening, so an ordinary redraw never retries a request.
+    LaunchedEffect(dockOpen, resumed, dockApps, dockApps.available, appsFit) {
+        if (dockOpen && resumed && appsFit) dockApps.show() else dockApps.hide()
+    }
     LaunchedEffect(dockReady, s.sharing, s.remote, s.spaces) {
-        if (!dockReady) dock = DockModel.Visibility()
+        if (!dockReady) { dock = DockModel.Visibility(); dockApps.hide(); appsFit = false }
         if ((menu == "view" && !s.sharing && !dockReady) || (menu == "display" && (dockReady || (!s.remote && !s.spaces)))) menu = ""
     }
     LaunchedEffect(dockOpen) { if (!dockOpen) action++ }
@@ -564,8 +586,10 @@ internal fun BoxScope.ViewerChrome(
         reduceMotion = reduceMotion,
         onDisplay = s::selectDisplay,
         onDesktop = { displayId, spaceId -> s.selectDesktop(displayId, spaceId) },
-        apps = if (dockApps.available) dockApps.rows else emptyList(),
-        onApp = { app -> dockApps.activate(app) },
+        apps = if (resumed && dockApps.available) dockApps.rows else emptyList(),
+        onApp = { app -> if (resumedNow) dockApps.activate(app) else false },
+        onHide = { dockApps.hide(); appsFit = false },
+        onAppsFit = { appsFit = it },
     )
 }
 
