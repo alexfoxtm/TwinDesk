@@ -1,13 +1,18 @@
+diff --git a/mac/fork-install.sh b/mac/fork-install.sh
+index dfc6d5ad..85759ada 100755
 --- a/mac/fork-install.sh
 +++ b/mac/fork-install.sh
-@@ -36,4 +36,6 @@ NEW_APK=""
+@@ -35,6 +35,8 @@ PHONE_FAILED=0
+ NEW_APK=""
  ADB=""
  serial=""
 +# The phone the automatic path chose after its fail-closed check.
 +TARGET_SERIAL=""
  
  # Identity read from the checkout (mac/build-app.sh is the bundle-id source of truth).
-@@ -893,4 +895,46 @@ EOF
+ bundle_id=""
+@@ -909,9 +911,50 @@ require_physical_device() {
+   esac
  }
  
 +# The automatic path picks the phone itself, so it gets the same fail-closed
@@ -52,17 +57,15 @@
 +  esac
 +}
 +
- # --device names the phone directly, so it gets the same physical-device check
- # the automatic selector applies: an emulator serial must not reach an install.
-@@ -911,6 +955,5 @@ require_physical_device() {
- 
  install_phone() {
 -  local apk devices=()
 -  local one
 +  local apk
    serial=""
    if [ "$NO_INSTALL" -eq 1 ]; then
-@@ -941,27 +984,11 @@ install_phone() {
+     return 0
+@@ -940,29 +983,13 @@ install_phone() {
+     step "phone: skipped (adb not found; pass --device or set ANDROID_HOME)"
      return 0
    else
 -    local listed
@@ -95,7 +98,9 @@
 +    step "phone: using ${serial}"
    fi
    if [ -z "$ADB" ]; then
-@@ -1128,4 +1155,9 @@ main() {
+     step "phone: install failed (adb not found). The Mac app was already installed."
+@@ -1127,6 +1154,11 @@ main() {
+   is_pos_int "$POLL_INTERVAL" || fail "FORK_INSTALL_POLL_INTERVAL wants a positive whole number of seconds"
    is_uint "$POST_WAIT" || fail "FORK_INSTALL_POST_WAIT wants a whole number of seconds"
    [ -n "$APPLICATIONS" ] || fail "FORK_INSTALL_APPLICATIONS is empty"
 +  if [ -z "$DEVICE" ] && [ "$DRY_RUN" -eq 0 ] && [ "$NO_INSTALL" -eq 0 ]; then
@@ -105,3 +110,4 @@
 +  fi
    if [ -n "$DEVICE" ] && [ "$DRY_RUN" -eq 0 ] && [ "$NO_INSTALL" -eq 0 ]; then
      resolve_adb
+     [ -n "$ADB" ] || fail "adb not found; --device ${DEVICE} cannot be checked or installed"

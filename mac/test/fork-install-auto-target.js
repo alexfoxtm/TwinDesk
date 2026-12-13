@@ -1,9 +1,15 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The automatic phone target fix in mac/installer-auto-target.patch, run against
-// a copy of mac/fork-install.sh with stub tools. Does not build, sign, or install.
+// The automatic phone target fix, run against the committed copy of the real
+// route installer (mac/test/route-copy/fork-install.sh, from the route checkout
+// at c9c9820a7a04be1a9c2ed8ae030c7cd7ecf5e029 with
+// mac/installer-auto-target.patch already applied) with stub tools.
+// Does not build, sign, or install.
 //
-//   node mac/test/fork-install-auto-target.js              # apply the patch, expect it to pass
-//   node mac/test/fork-install-auto-target.js --unpatched  # no patch, expect these tests to fail
+//   node mac/test/fork-install-auto-target.js
+//
+// For evidence only, FORK_INSTALL_SCRIPT may point at another copy of the
+// script (for example an unpatched one); the fixture never applies a patch.
+
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -13,13 +19,12 @@ const os = require('node:os');
 const path = require('node:path');
 
 const macDir = path.join(__dirname, '..');
-const baseScript = path.join(macDir, 'fork-install.sh');
-const gapsPatch = path.join(macDir, 'installer-gaps.patch');
-const targetingPatch = path.join(macDir, 'install-targeting.patch');
-const autoPatch = path.join(macDir, 'installer-auto-target.patch');
+const routeCopy = path.join(__dirname, 'route-copy', 'fork-install.sh');
+const scriptUnderTest = process.env.FORK_INSTALL_SCRIPT
+  ? path.resolve(process.env.FORK_INSTALL_SCRIPT)
+  : routeCopy;
 const bash = '/bin/bash';
 const pinnedTeam = '5H4D7574Z4';
-const unpatched = process.argv.includes('--unpatched') || process.env.FORK_INSTALL_AUTO_TARGET_UNPATCHED === '1';
 
 function write(file, text, mode) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -42,15 +47,6 @@ function called(calls, name) {
 
 function installs(calls) {
   return called(calls, 'adb').filter((line) => line.split('\t').includes('install'));
-}
-
-// Apply a patch to the checkout copy. The file may already carry it, so a
-// successful reverse check means it is already in the wanted state.
-function applyPatch(root, patch) {
-  const applied = spawnSync('git', ['apply', '--whitespace=nowarn', patch], { cwd: root, encoding: 'utf8' });
-  if (applied.status === 0) return;
-  const already = spawnSync('git', ['apply', '--reverse', '--check', patch], { cwd: root, encoding: 'utf8' });
-  assert.ok(already.status === 0, `${applied.stdout}${applied.stderr}`);
 }
 
 function makeStubs(bin, stubDir) {
@@ -173,13 +169,7 @@ function makeCheckout() {
   write(path.join(root, 'mac/scripts/apk-badging.sh'), fs.readFileSync(path.join(macDir, 'scripts', 'apk-badging.sh')));
   write(path.join(root, 'shared/applog.js'), "const file = (i) => path.join(folder, i ? `TwinDesk.${i}.log` : 'TwinDesk.log');\n");
   const script = path.join(root, 'mac/fork-install.sh');
-  write(script, fs.readFileSync(baseScript), 0o755);
-  // Each patch is applied only when its marker is absent: the checkout copy may
-  // already carry one, and a later patch builds on an earlier one.
-  const marked = (re) => re.test(fs.readFileSync(script, 'utf8'));
-  if (!marked(/the built Mac signature identifier/)) applyPatch(root, gapsPatch);
-  if (!marked(/5H4D7574Z4/)) applyPatch(root, targetingPatch);
-  if (!unpatched && !marked(/require_auto_target/)) applyPatch(root, autoPatch);
+  write(script, fs.readFileSync(scriptUnderTest), 0o755);
   const applications = path.join(root, 'Applications');
   fs.mkdirSync(applications);
   const mainBin = path.join(applications, 'TwinDesk Fork.app/Contents/MacOS/TwinDesk');
@@ -240,7 +230,7 @@ function main() {
     }
   }
 
-  // No --device: the automatic target must refuse before any Mac copy or install.
+  // No --device: the automatic target must refuse before any Mac copy, open or install.
 
   // 1. adb is missing.
   check('auto target, adb missing', (ctx) => {
@@ -252,9 +242,26 @@ function main() {
     assert.match(result.stderr, /adb not found; the automatic phone target cannot be checked/);
     const calls = callsOf(ctx.calls);
     assert.equal(called(calls, 'ditto').length, 0, calls.join('\n'));
+    assert.equal(called(calls, 'open').length, 0, calls.join('\n'));
+    assert.equal(installs(calls).length, 0, calls.join('\n'));
   });
 
-  // 2. One device, but getprop gives an unknown answer.
+  // 2. One device, but getprop gives an empty answer.
+  check('auto target, empty answer', (ctx) => {
+    commitApk(ctx);
+    placeBuiltApp(ctx);
+    write(path.join(ctx.stubDir, 'devices'), 'List of devices attached\n192.0.2.7:5555\tdevice\n');
+    write(path.join(ctx.stubDir, 'qemu-192.0.2.7_5555'), '');
+    const result = run(ctx, ['--skip-android', '--skip-mac']);
+    assert.notEqual(result.status, 0, 'expected a refusal');
+    assert.match(result.stderr, /could not tell whether 192\.0\.2\.7:5555 is an emulator \(ro\.kernel\.qemu=''\)/);
+    const calls = callsOf(ctx.calls);
+    assert.equal(called(calls, 'ditto').length, 0, calls.join('\n'));
+    assert.equal(called(calls, 'open').length, 0, calls.join('\n'));
+    assert.equal(installs(calls).length, 0, calls.join('\n'));
+  });
+
+  // 3. One device, but getprop gives an explicit unknown answer.
   check('auto target, unknown answer', (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
@@ -265,10 +272,11 @@ function main() {
     assert.match(result.stderr, /could not tell whether 192\.0\.2\.7:5555 is an emulator \(ro\.kernel\.qemu='unknown'\)/);
     const calls = callsOf(ctx.calls);
     assert.equal(called(calls, 'ditto').length, 0, calls.join('\n'));
+    assert.equal(called(calls, 'open').length, 0, calls.join('\n'));
     assert.equal(installs(calls).length, 0, calls.join('\n'));
   });
 
-  // 3. The only attached device is an emulator-* serial.
+  // 4. The only attached device is an emulator-* serial.
   check('auto target, emulator-* serial', (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
@@ -278,10 +286,11 @@ function main() {
     assert.match(result.stderr, /only an emulator is attached/);
     const calls = callsOf(ctx.calls);
     assert.equal(called(calls, 'ditto').length, 0, calls.join('\n'));
+    assert.equal(called(calls, 'open').length, 0, calls.join('\n'));
     assert.equal(installs(calls).length, 0, calls.join('\n'));
   });
 
-  // 4. A TCP serial that answers ro.kernel.qemu=1 is an emulator.
+  // 5. A TCP serial that answers ro.kernel.qemu=1 is an emulator.
   check('auto target, TCP emulator serial', (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
@@ -292,10 +301,11 @@ function main() {
     assert.match(result.stderr, /127\.0\.0\.1:5555 is an emulator/);
     const calls = callsOf(ctx.calls);
     assert.equal(called(calls, 'ditto').length, 0, calls.join('\n'));
+    assert.equal(called(calls, 'open').length, 0, calls.join('\n'));
     assert.equal(installs(calls).length, 0, calls.join('\n'));
   });
 
-  // 5. Two attached devices: the automatic path cannot choose.
+  // 6. Two attached devices: the automatic path cannot choose.
   check('auto target, two devices', (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
@@ -306,10 +316,11 @@ function main() {
     assert.match(result.stderr, /more than one device is attached; pass --device/);
     const calls = callsOf(ctx.calls);
     assert.equal(called(calls, 'ditto').length, 0, calls.join('\n'));
+    assert.equal(called(calls, 'open').length, 0, calls.join('\n'));
     assert.equal(installs(calls).length, 0, calls.join('\n'));
   });
 
-  // 6. Exactly one physical device: the copy and the install happen.
+  // 7. Exactly one physical device: the copy and the install happen once.
   check('auto target, one physical device', (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
@@ -324,11 +335,11 @@ function main() {
   });
 
   if (failures.length) {
-    console.error(`${failures.length} failed (${unpatched ? 'unpatched' : 'patched'}):\n${failures.join('\n')}`);
+    console.error(`${failures.length} failed:\n${failures.join('\n')}`);
     process.exitCode = 1;
     return;
   }
-  console.log(`fork-install auto target: ok (${unpatched ? 'unpatched' : 'patched'})`);
+  console.log('fork-install auto target: ok');
 }
 
 main();
