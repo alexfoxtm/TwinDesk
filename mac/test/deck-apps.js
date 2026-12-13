@@ -85,7 +85,8 @@ function direct({ os = P.OS.ANDROID, proof = () => true } = {}) {
   const activated = [];
   const deck = deckOf(activated);
   const hold = { value: '' };
-  const apps = new DirectDeckApps({ peer, stream, deck, input, kvm: kvmOf(), getSettings: settings, helper, spaceHold: () => hold.value });
+  const config = settings();
+  const apps = new DirectDeckApps({ peer, stream, deck, input, kvm: kvmOf(), getSettings: () => config, helper, spaceHold: () => hold.value });
   const deliver = (m) => server.emit('message', m, ctx, ctx.ws);
   const answers = () => sent.filter((m) => m.t === T.SCREEN_APPS_RESULT);
   return { ws, ctx, server, peer, input, stream, deck, helper, activated, apps, sent, hold, target, deliver, answers };
@@ -122,7 +123,8 @@ function mesh() {
   const helper = { running: true };
   const activated = [];
   const deck = deckOf(activated);
-  const apps = new MeshDeckApps({ hub, id: () => ctx.deviceId, deck, stream, input, kvm: kvmOf(), getSettings: settings, helper });
+  const config = settings();
+  const apps = new MeshDeckApps({ hub, id: () => ctx.deviceId, deck, stream, input, kvm: kvmOf(), getSettings: () => config, helper });
   const deliver = (m) => server.emit('message', m, ctx, ctx.ws);
   const answers = () => sent.filter((m) => m.t === T.SCREEN_APPS_RESULT);
   return { ws, ctx, server, hub, session, st, stream, input, deck, helper, activated, apps, sent, deliver, answers };
@@ -324,6 +326,7 @@ function withElectron(fn) {
   const orig = Module._load;
   Module._load = function (request, ...rest) {
     if (request === 'electron') return electron;
+    if (request === './store' && rest[0].filename.endsWith('/ipc.js')) return { saveSettings() {} };
     if (request.endsWith('/audiohub.js')) return { loopback: () => false };
     return orig.call(this, request, ...rest);
   };
@@ -331,6 +334,44 @@ function withElectron(fn) {
     return fn({ powerMonitor, electron });
   } finally {
     Module._load = orig;
+  }
+}
+
+// Run the registered setters back to back. The queued publication sees only the final value.
+async function remoteCycle() {
+  for (const [make, ipc] of [[direct, '../ipc.js'], [mesh, '../mesh/ipc.js']]) {
+    const f = make();
+    f.stream.syncScopedScreens = () => {};
+    const setRemote = withElectron(({ electron }) => {
+      require(ipc).setupIpc({
+        settings: f.apps.getSettings(), server: f.server, stream: f.stream, state: { connect: {} },
+        pcView: { applySettings() {} }, pushState() {},
+      });
+      return (remote) => electron.ipcMain.emit('setSharingOpts', {}, { remote });
+    });
+    const tap = (row, n) => f.deliver({ ...ask({ request: U(n) }), t: T.SCREEN_APP_ACTIVATE,
+      snapshot: row.snapshot, handle: row.apps[0].handle });
+    f.deliver(ask());
+    await twice();
+    const release = heldCatalog(f.deck);
+    tap(f.answers()[0], 2);
+    await twice();
+    setRemote(false);
+    assert.strictEqual(f.apps.offered(), false);
+    setRemote(true);
+    f.apps.sync();
+    release();
+    await twice();
+    assert.deepStrictEqual(f.activated, [], ipc + ': the withdrawn tap cannot dispatch');
+    assert(!f.sent.some((m) => m.request === U(2)), 'no stale acknowledgement');
+
+    f.deliver(ask({ request: U(3) }));
+    await twice();
+    setRemote(true); // an unchanged permission keeps the new snapshot
+    tap(f.answers()[1], 4);
+    await twice();
+    assert.deepStrictEqual(f.activated, [['com.example.Editor', 4242]]);
+    assert(f.sent.some((m) => m.request === U(4) && m.ok));
   }
 }
 
@@ -401,6 +442,7 @@ function realStreamPaths() {
 (async () => {
   await directPaths();
   await meshPaths();
+  await remoteCycle();
   realStreamPaths();
   console.log('mac deck-apps: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

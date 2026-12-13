@@ -84,7 +84,13 @@ function setupIpc(ctx) {
 
   function setGroup(group, partial) {
     const schema = SCHEMA[group];
-    for (const [k, v] of Object.entries(partial || {})) if (schema[k]) settings[group][k] = schema[k](v);
+    for (const [k, v] of Object.entries(partial || {})) if (schema[k]) {
+      const value = schema[k](v);
+      const remoteChanged = group === 'sharing' && k === 'remote' && (settings.sharing.remote !== false) !== value;
+      settings[group][k] = value;
+      // Remote off and on can share one queued publication. Report each change at the write.
+      if (remoteChanged) ctx.stream.emit('sharing-remote', value);
+    }
     save();
   }
 
