@@ -159,9 +159,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, LaptopPowerAle
     }
 
     // A newer TwinDesk, which the computer installs over this one (App refresh): tap to update.
+    // The release it promised travels with it, so a tap after a restart still knows it.
     func signUpdate(version: String, computer: String) {
         post("sign.update", tr("TwinDesk {version} is available", ["version": version]), tr("Tap to install it from {computer}. Your data stays.", ["computer": computer]),
-             cat: Cat.sign, info: ["app": "#update"], sound: true)
+             cat: Cat.sign, info: ["app": "#update", "update": version], sound: true)
     }
 
     func filesIn(_ name: String, ok: Bool, from: String) {
@@ -210,7 +211,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, LaptopPowerAle
         case (Cat.drop, _):
             DispatchQueue.main.async { AppUI.shared.open(.drop) }
         case (Cat.sign, _):
-            core.signer.tappedNotification(app: info["app"] as? String)
+            core.signer.tappedNotification(app: info["app"] as? String, update: info["update"] as? String)
         case (Cat.invite, _):
             if let f = core.invite { core.pair(f) }
         case (_, UNNotificationDefaultActionIdentifier) where response.notification.request.identifier == "update":

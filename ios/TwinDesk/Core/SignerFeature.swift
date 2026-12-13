@@ -65,7 +65,7 @@ final class Signer: Feature {
     private var gaveCopy = false
     private var app: String? // a run for this app, from the IPA the computer keeps
     private var fresh = false // Start over: TwinDesk's certificate revoked at Apple, a new one made
-    private var tapped: String? // the notification was tapped: this refresh ("" TwinDesk, "#update" an update) runs once it can
+    private var tapped: (id: String, update: String)? // the notification was tapped: this refresh ("" TwinDesk, "#update" an update) runs once it can
     private var updating = false // this run installs the latest release (Update TwinDesk)
     private var all = false // this run is a Refresh all
 
@@ -118,6 +118,7 @@ final class Signer: Feature {
     private func switchOn(_ v: Bool, here: Bool) {
         guard v != on else { return }
         core.store.setFlag("sign.on", v)
+        if !v { core.updates.cancelWant() } // a managed update may no longer act
         if here {
             if !v { SignerVault.signOut(everything: false) }
             core.store.setFlag("sign.sync", true) // to tell the computer
@@ -144,6 +145,7 @@ final class Signer: Feature {
 
     override func onClosed() {
         available = false
+        core.updates.cancelWant() // the request's owner is gone
         if running { finish(error: tr("The computer disconnected")) }
         core.changed()
     }
@@ -227,6 +229,7 @@ final class Signer: Feature {
 
     private func begin() {
         error = nil; doneUntil = nil; needsSignIn = false; need = nil; percent = 0; done = []; allDone = nil
+        core.updates.cancelWant() // a run started: a managed update request no longer acts
         if !all { items = [] }
         step = "start"
         var m: JSON = [:]
@@ -268,20 +271,51 @@ final class Signer: Feature {
     }
 
     // The notification was tapped: TwinDesk is in front now. The refresh runs as soon as the computer
-    // is connected and has said it can sign (sign.info), with nothing else to tap.
-    func tappedNotification(app id: String?) {
+    // is connected and has said it can sign (sign.info), with nothing else to tap. An update
+    // notification carries the release it promised, so a tap after a restart still knows it.
+    func tappedNotification(app id: String?, update: String? = nil) {
         guard on else { return }
-        tapped = id ?? ""
+        tapped = (id ?? "", update ?? "")
         AppUI.shared.open(.signing)
         core.wake()
         runTapped()
     }
 
     private func runTapped() {
-        guard let id = tapped, on, !running, core.connected, available else { return }
+        guard let t = tapped, on, !running, core.connected, available else { return }
         tapped = nil
         guard facts.signedIn else { needsSignIn = true; core.changed(); return }
-        if id == "#update" { update() } else if id == "#all" { refreshAll() } else if id.isEmpty { refresh() } else { refresh(app: id) }
+        if t.id == "#update" {
+            let tag = t.update.isEmpty ? core.updates.latest : t.update // an older notification names none: this app's last check
+            if tag.isEmpty { core.updates.checkNow() } else { wantUpdate(tag, now: true, ask: false) }
+        } else if t.id == "#all" { refreshAll() } else if t.id.isEmpty { refresh() } else { refresh(app: t.id) }
+    }
+
+    // A managed update the computer named (or a notification promised): confirm that exact release
+    // before installing it or alerting about it. When the answer comes, the same request, owner,
+    // connection and switches are checked again; a disconnect, the switch going off or a newer
+    // request retires it in Updates.
+    private func wantUpdate(_ version: String, now: Bool, ask: Bool) {
+        let owner = core.host?.id
+        core.updates.wantUpdate(tag: version) { [weak self] tag in
+            guard let self else { return }
+            defer { self.core.updates.endWant() }
+            guard !tag.isEmpty else {
+                if !self.core.updates.error.isEmpty { self.error = self.core.updates.error; self.core.changed() }
+                return
+            }
+            guard self.on, !self.running, self.core.connected, self.core.host?.id == owner, self.available, self.facts.signedIn else { return }
+            guard Updates.installTarget(own: self.core.updates.latest, ownDownload: self.core.updates.download,
+                                        mac: tag, current: self.core.updates.current, installedBuild: self.core.updates.currentBuild) == tag else { return }
+            let unlocked = UIApplication.shared.isProtectedDataAvailable
+            let active = UIApplication.shared.applicationState == .active
+            if now && unlocked || (!active && unlocked && !ask) {
+                self.updating = true
+                self.begin()
+            } else {
+                Notifier.shared.signUpdate(version: tag, computer: self.core.host?.name ?? tr("the computer"))
+            }
+        }
     }
 
     // Asked by the computer while not in front (or locked): a notification to tap.
@@ -335,8 +369,8 @@ final class Signer: Feature {
             if !version.isEmpty {
                 // An update closes the app as it installs: now when asked from the computer, or by
                 // itself while TwinDesk is in the background and unlocked; in front, a notification.
-                if m.bool("now") && unlocked || (state != .active && unlocked && !m.bool("ask")) { update() }
-                else { Notifier.shared.signUpdate(version: version, computer: core.host?.name ?? tr("the computer")) }
+                // Both wait for the release itself to be confirmed (wantUpdate).
+                wantUpdate(version, now: m.bool("now"), ask: m.bool("ask"))
                 return true
             }
             // Clicked on the computer, or TwinDesk in front: now. By itself (not Ask first) and
