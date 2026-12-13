@@ -19,6 +19,10 @@ import android.widget.LinearLayout
 class ViewerActivity : Activity() {
     private var host: WebHost? = null
     private var attached = false
+    // The attach posted from onStart carries this generation: onStop and onDestroy move it on, so a
+    // post that runs after the viewer stopped (or its WebView closed) does not touch the session.
+    private var generation = 0
+    private var started = false
     private lateinit var bar: LinearLayout
     // The remote's keys: the bar owns them while it is open, the picture otherwise.
     private val input = ViewerInput(
@@ -63,10 +67,13 @@ class ViewerActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        started = true
         val tv = Tv.get(this)
         tv.shown(true)
         val h = host ?: return
+        val asked = ++generation
         h.view.post {
+            if (!ViewerAttach.mayAttach(started, h.closed, asked, generation)) return@post
             if (attached || h.view.width <= 0) return@post
             attached = true
             // Landscape, as the computers' virtual monitors expect.
@@ -75,6 +82,8 @@ class ViewerActivity : Activity() {
     }
 
     override fun onStop() {
+        started = false
+        generation++ // a posted attach from onStart must not run after this
         val tv = Tv.get(this)
         host?.let { tv.screen.detach(it) }
         attached = false
@@ -83,6 +92,8 @@ class ViewerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        started = false
+        generation++
         host?.destroy()
         host = null
         super.onDestroy()
