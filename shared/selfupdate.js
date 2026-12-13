@@ -18,7 +18,9 @@
 //   deb       apt-get (dpkg without it) installs the .deb through pkexec (the system's password
 //             prompt), then a restart. Other Linux installs (AUR, Nix, a folder): not here.
 //
-// Each download is checked against the SHA-256 GitHub gives for the file (asset.digest), else its size.
+// Each download is checked against the SHA-256 GitHub gives for the file (asset.digest), else its size;
+// a digest that is published but can't be read is refused, never replaced by the size. A failed or
+// interrupted download removes only its own .part file.
 'use strict';
 
 const crypto = require('crypto');
@@ -36,6 +38,12 @@ const STARTED_MS = 90 * 1000; // a new Mac app that hasn't said it started by th
 const FORCE_QUIT_MS = 15000; // asked to quit and still running this long: it exits (_quit)
 const exists = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
 const writable = (p) => { try { fs.accessSync(p, fs.constants.W_OK); return true; } catch { return false; } };
+// Removes a half-written download after its stream let go of it (Windows can't unlink it open).
+async function drop(out, part) {
+  out.destroy();
+  await new Promise((resolve) => (out.closed ? resolve() : out.once('close', resolve)));
+  try { fs.rmSync(part, { force: true }); } catch {}
+}
 
 class SelfUpdate {
   // dir: where downloads go (userData/updates). app: Electron's app (quit, relaunch, isPackaged).
@@ -120,14 +128,19 @@ class SelfUpdate {
     fs.mkdirSync(this.dir, { recursive: true });
     const name = path.basename(d.name).replace(/[^\w.@+-]/g, '_');
     const file = path.join(this.dir, name);
-    if (exists(file) && (await this._ok(file, d))) return file;
-    // Older downloads go: one update's file at a time.
-    for (const f of fs.readdirSync(this.dir)) { try { fs.rmSync(path.join(this.dir, f), { recursive: true, force: true }); } catch {} }
     const part = `${file}.part`;
+    // A digest that was published but can't be read is refused: the size is not a substitute.
+    if (String(d.digest || '') && !digestOf(d)) throw new Error('The release’s file has no usable SHA-256');
+    if (exists(file) && (await this._ok(file, d))) return file;
+    // Only this update's own half-done file goes: another download's .part and a finished file stay.
+    try { fs.rmSync(part, { force: true }); } catch {}
     const res = await this.fetch(d.url, { headers: { 'User-Agent': 'TwinDesk' }, redirect: 'follow' });
     if (!res.ok || !res.body) throw new Error(`The download failed (${res.status})`);
     const total = Number(res.headers.get('content-length')) || d.size || 0;
     const out = fs.createWriteStream(part);
+    // A write error is this download's failure, not the process's: kept and thrown below.
+    let writeError = null;
+    out.on('error', (e) => { writeError = e; });
     const hash = crypto.createHash('sha256');
     let got = 0;
     let said = 0;
@@ -138,18 +151,26 @@ class SelfUpdate {
         if (done) break;
         hash.update(value);
         got += value.length;
-        if (!out.write(value)) await new Promise((r) => out.once('drain', r));
+        // An error closes the stream; writeError is thrown on the next line.
+        if (!out.write(value)) await new Promise((resolve) => {
+          if (out.closed || writeError) return resolve();
+          out.once('drain', resolve);
+          out.once('close', resolve);
+        });
+        if (writeError) throw writeError;
         if (total && onProgress && got - said > total / 200) { said = got; onProgress(Math.min(1, got / total)); }
       }
       await new Promise((resolve, reject) => out.end((e) => (e ? reject(e) : resolve())));
+      if (writeError) throw writeError;
     } catch (e) {
-      out.destroy();
-      try { fs.rmSync(part, { force: true }); } catch {}
+      await drop(out, part);
       throw e;
     }
     const want = digestOf(d);
-    if ((want && hash.digest('hex') !== want) || (!want && d.size && got !== d.size)) {
-      fs.rmSync(part, { force: true });
+    // The bytes read are not proof of the file: a write that failed late leaves it short.
+    const written = (() => { try { return fs.statSync(part).size; } catch { return -1; } })();
+    if (written !== got || (want && hash.digest('hex') !== want) || (!want && d.size && got !== d.size)) {
+      await drop(out, part);
       throw new Error('The download didn’t match the release’s file');
     }
     fs.renameSync(part, file);
@@ -159,6 +180,7 @@ class SelfUpdate {
 
   async _ok(file, d) {
     const want = digestOf(d);
+    if (String(d.digest || '') && !want) return false; // a published digest is never replaced by the size
     if (!want) return d.size ? fs.statSync(file).size === d.size : false;
     const h = crypto.createHash('sha256');
     await new Promise((resolve, reject) => fs.createReadStream(file).on('data', (c) => h.update(c)).on('end', resolve).on('error', reject));
