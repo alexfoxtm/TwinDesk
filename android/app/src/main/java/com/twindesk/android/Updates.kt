@@ -46,7 +46,9 @@ class Updates(private val core: Core) {
     private var file: File? = null
     private var fileFor = ""
 
-    val current: String get() = BuildConfig.VERSION_NAME
+    // The installed build travels with the version: a tag with an older build (3.3.4-171 over an
+    // installed 3.3.4-172) is not an update.
+    val current: String get() = installedVersion(BuildConfig.VERSION_NAME, BuildConfig.FORK_BUILD)
     var auto: Boolean
         get() = core.store.flag("updates.auto", true)
         set(on) { core.store.setFlag("updates.auto", on); start(); core.changed() }
@@ -86,11 +88,11 @@ class Updates(private val core: Core) {
                 }
                 if (!res.isSuccessful) throw Exception(if (res.code == 403) tr("GitHub is busy, try again later") else tr("GitHub answered {code}", "code" to res.code))
                 val r = JSONObject(res.body.string())
-                val tag = r.optString("tag_name").ifEmpty { r.optString("name") }.removePrefix("v").removePrefix("V")
-                if (parse(tag) == null) throw Exception(tr("The latest release has no version number"))
-                latest = tag
-                available = compare(tag, current) > 0
-                download = pickApk(r.optJSONArray("assets"), BuildConfig.NOTIF_LISTENER)
+                val rel = release(r, current, BuildConfig.NOTIF_LISTENER)
+                    ?: throw Exception(tr("The latest release has no version number"))
+                latest = rel.latest
+                available = rel.available
+                download = rel.download
                 releaseUrl = r.optString("html_url").ifEmpty { RELEASES }
                 noReleases = false
                 checkedAt = System.currentTimeMillis()
@@ -239,6 +241,9 @@ class Updates(private val core: Core) {
         installInPlace(asked = false)
     }
 
+    // What the latest release says for this app: its tag, whether it is newer, and this build's APK.
+    class Release(val latest: String, val available: Boolean, val download: Apk?)
+
     companion object {
         private const val REPO = "alexfoxtm/TwinDesk"
         private const val API = "https://api.github.com/repos/$REPO/releases/latest"
@@ -246,15 +251,24 @@ class Updates(private val core: Core) {
         private const val FIRST_DELAY = 15_000L
         private const val EVERY = 6 * 60 * 60 * 1000L
 
-        private class Version(val nums: List<Int>, val pre: String)
+        private class Version(val nums: List<Int>, val pre: String, val build: Int?)
 
-        // "v1.2.3" / "1.2" / "1.2.3-beta.1"; null when it isn't a version.
+        // "v1.2.3" / "1.2" / "1.2.3-beta.1" / the fork's "1.2.3-168" build tag; null when it isn't a version.
         private fun parse(v: String): Version? {
             val m = Regex("""^v?(\d+(?:\.\d+){0,3})(?:-([0-9A-Za-z.-]+))?""").find(v.trim()) ?: return null
-            return Version(m.groupValues[1].split('.').map { it.toInt() }, m.groupValues[2])
+            var pre = m.groupValues[2]
+            var build: Int? = null
+            // A numeric suffix is the fork's build number, not a pre-release ("-beta.1" stays one).
+            if (pre.isNotEmpty() && pre.all { it in '0'..'9' }) {
+                val n = pre.toIntOrNull()
+                if (n != null) { build = n; pre = "" }
+            }
+            return Version(m.groupValues[1].split('.').map { it.toInt() }, pre, build)
         }
 
-        // > 0 when a is newer than b. A pre-release is older than the same version without one.
+        // > 0 when a is newer than b. A pre-release is older than the same version without one, and
+        // the fork's build number is newer than the same marketing version without one (and follows
+        // its order).
         fun compare(a: String, b: String): Int {
             val x = parse(a) ?: return 0
             val y = parse(b) ?: return 0
@@ -262,10 +276,32 @@ class Updates(private val core: Core) {
                 val d = x.nums.getOrElse(i) { 0 } - y.nums.getOrElse(i) { 0 }
                 if (d != 0) return d
             }
-            if (x.pre == y.pre) return 0
-            if (x.pre.isEmpty()) return 1
-            if (y.pre.isEmpty()) return -1
-            return x.pre.compareTo(y.pre)
+            if (x.pre != y.pre) {
+                if (x.pre.isEmpty()) return 1
+                if (y.pre.isEmpty()) return -1
+                return x.pre.compareTo(y.pre)
+            }
+            if (x.pre.isNotEmpty()) return 0
+            if (x.build == null && y.build == null) return 0
+            return (x.build ?: 0).compareTo(y.build ?: 0)
+        }
+
+        // The installed side of an update check: the app's version plus its fork build ("3.3.4-172"),
+        // so a release tag with an older build is not newer. Without a usable build it stays the
+        // marketing version, exactly as before.
+        fun installedVersion(version: String, build: Int): String {
+            val v = version.trim()
+            val p = parse(v) ?: return v
+            if (p.pre.isNotEmpty() || p.build != null || build <= 0) return v
+            return "$v-$build"
+        }
+
+        // The GitHub answer for the latest release: its tag without the leading v, whether it is
+        // newer than current, and this build's APK. Null when the tag has no version number.
+        internal fun release(r: JSONObject, current: String, full: Boolean): Release? {
+            val tag = r.optString("tag_name").ifEmpty { r.optString("name") }.removePrefix("v").removePrefix("V")
+            if (parse(tag) == null) return null
+            return Release(tag, compare(tag, current) > 0, pickApk(r.optJSONArray("assets"), full))
         }
 
         // The phone APK names build-android.yml publishes, case as written there:
