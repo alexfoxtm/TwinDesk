@@ -19,7 +19,9 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class FolderSync(core: Core) : Feature(core) {
     private class Doc(val uri: Uri, val id: String, val name: String, val dir: Boolean, val size: Long, val modified: Long, val virtual: Boolean)
@@ -31,6 +33,18 @@ class FolderSync(core: Core) : Feature(core) {
     private val running = AtomicBoolean(false)
     private val waiting = ConcurrentHashMap<String, CompletableFuture<Boolean>>()
     private val waitLock = Any() // a waiter is queued and released under this
+    // One wait's liveness, on the monotonic clock: the last progress (or file.end), and whether
+    // file.end already went. Every upload route reports its bytes through Files.sentBytes.
+    private class Activity(val done: CompletableFuture<Boolean>) {
+        val last = AtomicLong(System.nanoTime())
+        val ended = AtomicBoolean(false)
+    }
+    private val activity = ConcurrentHashMap<String, Activity>()
+    // The wait's bounds. An unanswered offer, or an upload that stops advancing, is retired after
+    // idleNanos; once file.end went, the Mac's final answer gets ackNanos of its own. Tests
+    // shorten them; a healthy transfer that keeps advancing is never retired by the idle bound.
+    internal var idleNanos = TimeUnit.SECONDS.toNanos(120)
+    internal var ackNanos = TimeUnit.SECONDS.toNanos(120)
     // Bumped (under waitLock) by every cancel or explicit Cancel. A pass captures it when it
     // starts and may offer nothing once it has moved on, and a restart asked for under an older
     // generation is retired: a cancelled transfer must not start again behind the tap.
@@ -44,7 +58,19 @@ class FolderSync(core: Core) : Feature(core) {
     @Volatile var current = ""; private set
     @Volatile var copied = 0; private set
 
-    init { core.files.folderSyncHook = { id, ok, _ -> waiting.remove(id)?.complete(ok) } }
+    init {
+        core.files.folderSyncHook = { id, ok, _ ->
+            waiting.remove(id)?.complete(ok)
+            activity.remove(id)
+        }
+        // Progress on any route resets the idle clock; file.end switches the wait to its ack bound.
+        core.files.folderSyncActivity = { id, ended ->
+            activity[id]?.let { a ->
+                if (ended) a.ended.set(true)
+                a.last.set(System.nanoTime())
+            }
+        }
+    }
 
     // ---- what the page shows ----
 
@@ -201,6 +227,7 @@ class FolderSync(core: Core) : Feature(core) {
             passGen++
             for (f in waiting.values) f.complete(false)
             waiting.clear()
+            activity.clear()
         }
         if (g.isNotEmpty()) core.files.cancelFolderSync(g)
         current = ""
@@ -354,6 +381,7 @@ class FolderSync(core: Core) : Feature(core) {
         val done = CompletableFuture<Boolean>()
         val made = AtomicBoolean(false)
         var madeId = ""
+        val act = Activity(done)
         val ok = core.files.send(
             listOf(Files.Item(doc.uri, doc.name, read.size, rel)), kind = "folder-sync",
             batch = "fs-${UUID.randomUUID()}", sync = Files.SyncOffer(g, read.sha),
@@ -361,31 +389,59 @@ class FolderSync(core: Core) : Feature(core) {
             made.set(true)
             madeId = id
             // Queued only for the pass that is still live: a cancel that cleared the map
-            // meanwhile must not leave this waiter behind for its 120-second timeout.
+            // meanwhile must not leave this waiter behind for its timeout.
             synchronized(waitLock) {
                 if (gen != passGen || !current(g, socket)) done.complete(false)
-                else waiting[id] = done
+                else {
+                    activity[id] = act
+                    waiting[id] = done
+                }
             }
         }
         if (!ok || !made.get()) {
-            waiting.entries.removeIf { it.value === done }
+            forget(madeId, done)
             return false
         }
         // Withdrawn, replaced, hidden or cancelled while the offer went: stop it before it
         // uploads, even if the cancel reached the queue before this offer did.
         if (!current(g, socket) || !live(gen)) {
             core.files.cancelSyncOffer(madeId)
-            waiting.entries.removeIf { it.value === done }
+            forget(madeId, done)
             return false
         }
-        val result = try { done.get(120, TimeUnit.SECONDS) } catch (e: Exception) { null }
-        waiting.entries.removeIf { it.value === done }
-        // Nothing answered in time: retire the offer before this pass ends and a queued restart
-        // begins. Otherwise the unanswered copy can still be accepted and uploaded beside the
-        // restarted pass's copy of the same file, so two live copies exist and the late one can
-        // replace the Mac's file after an explicit Cancel.
+        val result = await(madeId, done)
+        forget(madeId, done)
+        // Nothing answered in time, or the transfer stopped advancing: retire the offer before
+        // this pass ends and a queued restart begins. Otherwise the unanswered copy can still be
+        // accepted and uploaded beside the restarted pass's copy of the same file, so two live
+        // copies exist and the late one can replace the Mac's file after an explicit Cancel.
         if (result == null) core.files.cancelSyncOffer(madeId)
         return result == true
+    }
+
+    private fun forget(id: String, done: CompletableFuture<Boolean>) {
+        if (id.isNotEmpty()) waiting.remove(id, done) else waiting.entries.removeIf { it.value === done }
+        activity.entries.removeIf { it.value.done === done }
+    }
+
+    // The Mac's answer, or the wait's own bound: elapsed monotonic time since the last progress
+    // (or since file.end, for the acknowledgement). A transfer that keeps advancing stays owned
+    // by this pass however long it takes; one that stops is retired like an unanswered offer.
+    private fun await(id: String, done: CompletableFuture<Boolean>): Boolean? {
+        while (true) {
+            val now = System.nanoTime()
+            val a = activity[id]
+            val limit = if (a?.ended?.get() == true) ackNanos else idleNanos
+            val left = limit - (now - (a?.last?.get() ?: now))
+            if (left <= 0) return null
+            try {
+                return done.get(left, TimeUnit.NANOSECONDS)
+            } catch (e: TimeoutException) {
+                // Re-read the progress: it may have moved while this slice ran.
+            } catch (e: Exception) {
+                return null
+            }
+        }
     }
 
     // ---- names ----
