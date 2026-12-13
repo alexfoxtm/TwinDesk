@@ -117,6 +117,9 @@ class Files(core: Core) : Feature(core) {
     class SyncOffer(val grant: String, val sha256: String)
     // FolderSync hears each sync file's end: (id, ok, same).
     @Volatile var folderSyncHook: ((String, Boolean, Boolean) -> Unit)? = null
+    // … and each sync file's progress or its file.end: (id, ended). Every upload route reports
+    // its bytes through sentBytes, so this is the one progress path for chunk, fx and fx2.
+    @Volatile var folderSyncActivity: ((String, Boolean) -> Unit)? = null
 
     private val awake = Awake(core.ctx) { core.link.nudge() } // the phone stays awake while file bytes move
     val moving: Boolean get() = awake.busy
@@ -1212,8 +1215,10 @@ class Files(core: Core) : Feature(core) {
     // its file.done or refusal: FolderSync waits for that answer before the next file, and the
     // FILE_DONE branch finds it only there. Anything else is finished here.
     private fun sentEnd(f: Outgoing) {
-        if (f.folderSync && outgoing.contains(f)) f.state = "ended"
-        else outgoing.remove(f)
+        if (f.folderSync && outgoing.contains(f)) {
+            f.state = "ended"
+            folderSyncActivity?.invoke(f.id, true)
+        } else outgoing.remove(f)
     }
 
     private class Early(message: String) : IOException(message)
@@ -1337,6 +1342,7 @@ class Files(core: Core) : Feature(core) {
 
     private fun sentBytes(f: Outgoing, n: Int) {
         f.sent += n
+        if (f.folderSync) folderSyncActivity?.invoke(f.id, false)
         awake.touch()
         core.net.touch("files") // a Wi-Fi Direct group made for files stays up while they move
         val b = outBatches[f.batch] ?: return

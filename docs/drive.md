@@ -175,7 +175,10 @@ sync** on the phone and **File Sharing › Folder sync** on the Mac, in a Direct
   is retired. Cancel is fenced at the tap even while unrelated incoming file I/O holds the input
   worker: the generation moves and every folder-sync offer is dropped before the slower
   notification work. A file that gets no answer within its wait is retired before a queued pass
-  runs, so the same file is never live twice. A resume or Sync now after it starts a new pass. The
+  runs, so the same file is never live twice. The wait is measured from the last progress: an
+  upload that keeps advancing is never retired however long it takes, while one that stops (or an
+  offer with no answer) is retired after 120 seconds, and the acknowledgement after `file.end`
+  has its own 120-second bound. A resume or Sync now after it starts a new pass. The
   Mac taking the grant back, picking another folder, or the window leaving also stops it; leaving
   the window keeps the grant, so the window coming back resumes it. A replaced socket's grant is
   never reused.
