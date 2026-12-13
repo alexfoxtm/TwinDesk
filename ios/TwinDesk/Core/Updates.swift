@@ -27,7 +27,7 @@ final class Updates {
     private(set) var checkedAt: Date?
 
     var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
-    private var currentBuild: Int { Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }
+    var currentBuild: Int { Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }
     var canDownload: Bool { Self.offersDownload(available: available, download: download) }
     var auto: Bool {
         get { core.store.flag("updates.auto", true) }
@@ -110,6 +110,14 @@ final class Updates {
 
     // A download is offered only for a newer release that actually has its IPA.
     static func offersDownload(available: Bool, download: URL?) -> Bool { available && download != nil }
+
+    // The release a managed install may go to: this app's own tag, only when its check confirmed
+    // that tag's IPA and the computer names no other tag. A tag alone, from either side, can't
+    // attest to an asset, and it is compared with the installed build, not just the version.
+    static func installTarget(own: String, ownDownload: URL?, mac: String, current: String, installedBuild: Int) -> String {
+        guard !own.isEmpty, ownDownload != nil, mac.isEmpty || mac == own else { return "" }
+        return compare(own, current, installedBuild: installedBuild) > 0 ? own : ""
+    }
 
     private struct Version { let nums: [Int]; let pre: String; let build: Int? }
 
