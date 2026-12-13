@@ -168,7 +168,11 @@ function makeCheckout() {
   write(script, fs.readFileSync(baseScript), 0o755);
   if (!unpatched) {
     const applied = spawnSync('git', ['apply', '--whitespace=nowarn', patchFile], { cwd: root, encoding: 'utf8' });
-    assert.equal(applied.status, 0, `${applied.stdout}${applied.stderr}`);
+    // The route's own installer may already carry the fix: then the reverse check
+    // succeeds and the copy is simply left as it is.
+    const already = applied.status !== 0 &&
+      spawnSync('git', ['apply', '--reverse', '--check', patchFile], { cwd: root, encoding: 'utf8' }).status === 0;
+    assert.ok(applied.status === 0 || already, `${applied.stdout}${applied.stderr}`);
   }
   const applications = path.join(root, 'Applications');
   fs.mkdirSync(applications);
