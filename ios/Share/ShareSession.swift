@@ -14,12 +14,20 @@ final class ShareSession {
         case timedOut // no answer, or a refused send: the card says why, then it completes
     }
 
+    /// A card update from a callback. Progress belongs to the open share; the final card
+    /// belongs to the answer that ended it, and neither outlives the request's dismissal.
+    enum Card: Equatable {
+        case progress
+        case final(End)
+    }
+
     let id: UUID
     let root: URL
     private let fm: FileManager
     private let lock = NSLock()
     private var active = false
     private var ended: End?
+    private var cardShown = false
     private var dismissed = false
 
     init(root: URL = FileManager.default.temporaryDirectory, id: UUID = UUID(), fm: FileManager = .default) {
@@ -48,6 +56,24 @@ final class ShareSession {
     func whileOpen(_ body: () -> Void) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard active else { return false }
+        body()
+        return true
+    }
+
+    /// Runs a card update only while it still belongs to this request: progress while it is
+    /// open, the final card once for the ending that won and before the request is dismissed.
+    /// A late callback gets false and its card never runs. The body must be quick and must not
+    /// call back into the session.
+    @discardableResult
+    func update(_ card: Card, _ body: () -> Void) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        switch card {
+        case .progress:
+            guard active else { return false }
+        case .final(let how):
+            guard ended == how, !cardShown, !dismissed else { return false }
+            cardShown = true
+        }
         body()
         return true
     }

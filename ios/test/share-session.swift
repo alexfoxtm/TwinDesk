@@ -138,20 +138,44 @@ struct ShareSessionTests {
         cancelled.begin()
         let e = stage(cancelled, "e.txt", "e")!
         precondition(exists(e))
+        var card = ""
+        precondition(cancelled.update(.progress) { card = "progress" } && card == "progress", "an open share shows progress")
         precondition(cancelled.end(.cancelled) == .cancelled)
         precondition(!exists(cancelled.directory), "the ending removes the staged files")
+        card = ""
+        precondition(!cancelled.update(.progress) { card = "late progress" } && card.isEmpty, "a late progress after Cancel changes no card")
+        var started = false
+        precondition(!cancelled.whileOpen { started = true } && !started, "a late callback after Cancel starts no request")
         precondition(cancelled.end(.completed) == nil, "a late success after Cancel changes nothing")
+        precondition(!cancelled.update(.final(.completed)) { card = "late success" } && card.isEmpty, "a late success after Cancel changes no card")
+        precondition(!cancelled.update(.final(.timedOut)) { card = "late timeout" } && card.isEmpty, "a late timeout after Cancel changes no card")
         precondition(cancelled.end(.cancelled) == nil, "two callbacks in a row: the second changes nothing")
+        precondition(cancelled.update(.final(.cancelled)) { card = "cancelled" } && card == "cancelled", "the winning ending shows its card")
+        precondition(!cancelled.update(.final(.cancelled)) { card = "again" } && card == "cancelled", "the final card shows once")
         precondition(cancelled.dismiss() == .cancelled)
         precondition(cancelled.dismiss() == nil, "the request is dismissed once")
+        precondition(!cancelled.update(.final(.cancelled)) { card = "after dismiss" } && card == "cancelled", "no card after the request is dismissed")
 
         // 5. A timeout ends it the same way: a late callback cannot take it over.
         let timedOut = ShareSession(root: root)
         timedOut.begin()
         precondition(timedOut.end(.timedOut) == .timedOut)
         precondition(timedOut.end(.completed) == nil, "a late callback after a timeout changes nothing")
+        card = ""
+        precondition(!timedOut.update(.final(.completed)) { card = "late success" } && card.isEmpty, "a late success after a timeout changes no card")
+        precondition(!timedOut.update(.progress) { card = "progress" } && card.isEmpty, "a timeout shows no progress")
+        precondition(timedOut.update(.final(.timedOut)) { card = "timed out" } && card == "timed out", "the timeout shows its own card")
         precondition(timedOut.dismiss() == .timedOut)
         precondition(timedOut.dismiss() == nil)
+        precondition(!timedOut.update(.final(.timedOut)) { card = "after dismiss" } && card == "timed out", "no card after the timeout is dismissed")
+
+        // The card that arrives only after the request was dismissed changes nothing either.
+        let afterDismiss = ShareSession(root: root)
+        afterDismiss.begin()
+        precondition(afterDismiss.end(.completed) == .completed)
+        precondition(afterDismiss.dismiss() == .completed)
+        card = ""
+        precondition(!afterDismiss.update(.final(.completed)) { card = "after dismiss" } && card.isEmpty, "a card after the dismissal changes nothing")
 
         // 6. Normal completion, twice: the second answer changes nothing.
         let twice = ShareSession(root: root)
