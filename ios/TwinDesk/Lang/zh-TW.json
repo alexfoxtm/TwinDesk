@@ -1189,5 +1189,7 @@
   "Your password is used once and kept nowhere. What is kept, in this {device}’s Keychain only, is Apple’s developer session (about a year; it can manage certificates and app IDs, not iCloud or purchases), the certificate’s key and a device identity. For each refresh they are sealed for the computer’s signing helper, which keeps nothing.": "Your password is used once and kept nowhere. What is kept, in this {device}’s Keychain only, is Apple’s developer session (about a year; it can manage certificates and app IDs, not iCloud or purchases), the certificate’s key and a device identity. For each refresh they are sealed for the computer’s signing helper, which keeps nothing.",
   "{level}%. Connect it to power.": "{level}%. Connect it to power.",
   "{name} (connected)": "{name} (connected)",
-  "{name} doesn’t see this {device} for installing right now. It looks again when a refresh starts; if it still can’t, connect the cable once, unlock and tap Trust, and turn on Wi-Fi sync.": "{name} doesn’t see this {device} for installing right now. It looks again when a refresh starts; if it still can’t, connect the cable once, unlock and tap Trust, and turn on Wi-Fi sync."
+  "{name} doesn’t see this {device} for installing right now. It looks again when a refresh starts; if it still can’t, connect the cable once, unlock and tap Trust, and turn on Wi-Fi sync.": "{name} doesn’t see this {device} for installing right now. It looks again when a refresh starts; if it still can’t, connect the cable once, unlock and tap Trust, and turn on Wi-Fi sync.",
+  "As {name} last saw them.": "如 {name} 上次所見。",
+  "Refresh {name}": "重新整理 {name}"
 }
