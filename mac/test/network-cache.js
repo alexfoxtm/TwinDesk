@@ -170,6 +170,11 @@ test('a warm xcframework must hold a real archive, not just the directory', { sk
       () => { fs.rmSync(xcf, { recursive: true, force: true }); fs.mkdirSync(xcf); },
       () => { fs.rmSync(archive, { force: true }); fs.mkdirSync(archive); },
       () => { fs.rmSync(path.join(xcf, 'Info.plist')); },
+      // Two simulator archives and no device one: both slices are promised.
+      () => {
+        fs.rmSync(path.join(xcf, 'ios-arm64'), { recursive: true, force: true });
+        fs.cpSync(path.join(xcf, 'ios-arm64_x86_64-simulator'), path.join(xcf, 'ios-arm64_x86_64-simulator2'), { recursive: true });
+      },
     ]) {
       restore();
       spoil();
