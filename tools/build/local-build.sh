@@ -16,7 +16,9 @@ verify_inputs() {
   [ -z "$state" ] || die 'commit all build inputs first'
   # The route is for the fork only, whatever the refs say and whichever entrypoint runs it (the
   # release guard checks this in CI): never build a checkout whose origin is another repository.
-  origin=$(git remote get-url origin 2>/dev/null || '')
+  if ! origin=$(git remote get-url origin 2>/dev/null); then
+    die 'origin is not the canonical fork (alexfoxtm/TwinDesk): no origin remote'
+  fi
   case "$origin" in
     https://github.com/alexfoxtm/TwinDesk|https://github.com/alexfoxtm/TwinDesk.git|git@github.com:alexfoxtm/TwinDesk|git@github.com:alexfoxtm/TwinDesk.git) ;;
     *) die "origin is not the canonical fork (alexfoxtm/TwinDesk): ${origin:-missing}" ;;
