@@ -4,7 +4,11 @@
 //   - builds.mac, builds.ios, builds.android and builds.tv are the source commit's
 //     ios/ForkBuild.xcconfig CURRENT_PROJECT_VERSION (Android's versionCode is 100000 more);
 //   - every artifact's sha256 is the digest of the file at its path, and the path exists;
-//   - rollback names the previous installed build and its kept artifact, which still exists.
+//   - rollback names the previous installed build and its kept artifact, which still exists;
+//   - when present, passport agrees with the record and the repository: its source is HEAD and
+//     HEAD^{tree}, its builds are ForkBuild per target, its variant is standard/full/debug/release,
+//     its artifact is a candidate artifact with that sha256, and its recovery is a Git ref (a tag,
+//     branch or bundle ref - never a local copy) that resolves in the checkout.
 // Artifact paths resolve against the evidence file's directory (absolute paths as they are).
 // Run with: node mac/test/candidate-evidence.js [evidence.json] [--repo <checkout>]
 // Without an evidence file it checks a good synthetic record and the bad variants. No device,
@@ -23,6 +27,7 @@ const TARGETS = ['mac', 'ios', 'android', 'tv'];
 const BUILD_CONFIG = 'ios/ForkBuild.xcconfig';
 const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
+const VARIANTS = ['standard', 'full', 'debug', 'release'];
 
 function git(repo, args) {
   const run = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
@@ -43,11 +48,117 @@ function exactKeys(value, allowed, at, problems) {
   }
 }
 
+function resolvesRef(repo, ref) {
+  const run = spawnSync('git', ['-C', repo, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { encoding: 'utf8' });
+  return run.status === 0;
+}
+
+// Returns every reason the passport cannot describe this candidate; empty means accepted.
+// The passport repeats the record's identity so a mixed file (source from one commit, artifact
+// from another) is refused instead of trusted.
+function verifyPassport(passport, { repo, baseDir, record, head, headTree, expectedBuild }) {
+  const problems = [];
+  if (!isObject(passport)) return ['passport must be an object'];
+  exactKeys(passport, ['source', 'builds', 'variant', 'artifact', 'recovery'], 'passport', problems);
+  const recordedSource = isObject(record.source) ? record.source : {};
+
+  if (!isObject(passport.source)) {
+    problems.push('passport.source must be an object');
+  } else {
+    exactKeys(passport.source, ['sha', 'tree'], 'passport.source', problems);
+    if (typeof passport.source.sha !== 'string' || !HEX40.test(passport.source.sha)) {
+      problems.push('passport.source.sha must be a lowercase 40-hex commit id');
+    } else {
+      if (head && passport.source.sha !== head) {
+        problems.push(`passport.source.sha ${passport.source.sha} is not HEAD ${head}`);
+      }
+      if (typeof recordedSource.sha === 'string' && passport.source.sha !== recordedSource.sha) {
+        problems.push(`passport.source.sha ${passport.source.sha} is not the evidence source ${recordedSource.sha}`);
+      }
+    }
+    if (typeof passport.source.tree !== 'string' || !HEX40.test(passport.source.tree)) {
+      problems.push('passport.source.tree must be a lowercase 40-hex tree id');
+    } else {
+      if (headTree && passport.source.tree !== headTree) {
+        problems.push(`passport.source.tree ${passport.source.tree} is not HEAD^{tree} ${headTree}`);
+      }
+      if (typeof recordedSource.tree === 'string' && passport.source.tree !== recordedSource.tree) {
+        problems.push(`passport.source.tree ${passport.source.tree} is not the evidence tree ${recordedSource.tree}`);
+      }
+    }
+  }
+
+  if (!isObject(passport.builds)) {
+    problems.push('passport.builds must be an object');
+  } else {
+    for (const key of Object.keys(passport.builds)) {
+      if (!TARGETS.includes(key)) problems.push(`passport.builds.${key} is not a target (${TARGETS.join(', ')})`);
+    }
+    const recordedBuilds = isObject(record.builds) ? record.builds : {};
+    for (const target of TARGETS) {
+      const build = passport.builds[target];
+      if (!Number.isInteger(build) || build < 1) {
+        problems.push(`passport.builds.${target} must be a positive integer`);
+        continue;
+      }
+      if (expectedBuild !== null && build !== expectedBuild) {
+        problems.push(`passport.builds.${target} ${build} disagrees with ${BUILD_CONFIG} ${expectedBuild} at ${head}`);
+      }
+      if (Number.isInteger(recordedBuilds[target]) && build !== recordedBuilds[target]) {
+        problems.push(`passport.builds.${target} ${build} is not the evidence build ${recordedBuilds[target]}`);
+      }
+    }
+  }
+
+  if (!VARIANTS.includes(passport.variant)) {
+    problems.push(`passport.variant must be one of ${VARIANTS.join(', ')}`);
+  }
+
+  if (!isObject(passport.artifact)) {
+    problems.push('passport.artifact must be an object');
+  } else {
+    exactKeys(passport.artifact, ['path', 'sha256'], 'passport.artifact', problems);
+    const artifactPath = passport.artifact.path;
+    if (typeof artifactPath !== 'string' || artifactPath === '') {
+      problems.push('passport.artifact.path must be a file path');
+    } else {
+      const file = path.resolve(baseDir, artifactPath);
+      const recorded = Array.isArray(record.artifacts)
+        ? record.artifacts.find((artifact) => isObject(artifact) && typeof artifact.path === 'string' &&
+          path.resolve(baseDir, artifact.path) === file)
+        : undefined;
+      if (!recorded) {
+        problems.push(`passport.artifact.path ${artifactPath} is not one of the candidate artifacts`);
+      } else if (recorded.sha256 !== passport.artifact.sha256) {
+        problems.push(`passport.artifact.sha256 ${passport.artifact.sha256} is not the candidate sha256 ${recorded.sha256} for ${artifactPath}`);
+      }
+      if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+        problems.push(`passport.artifact.path ${artifactPath} does not exist`);
+      } else if (typeof passport.artifact.sha256 !== 'string' || !HEX64.test(passport.artifact.sha256)) {
+        problems.push('passport.artifact.sha256 must be a lowercase sha256 digest');
+      } else if (digest(file) !== passport.artifact.sha256) {
+        problems.push(`passport.artifact.sha256 ${passport.artifact.sha256} is not the digest of ${artifactPath} (${digest(file)})`);
+      }
+    }
+  }
+
+  if (typeof passport.recovery !== 'string' || passport.recovery.trim() === '') {
+    problems.push('passport.recovery must be a Git ref');
+  } else if (path.isAbsolute(passport.recovery) ||
+    fs.existsSync(path.resolve(repo, passport.recovery)) ||
+    fs.existsSync(path.resolve(baseDir, passport.recovery))) {
+    problems.push(`passport.recovery ${passport.recovery} is a local copy, not a Git ref`);
+  } else if (!resolvesRef(repo, passport.recovery)) {
+    problems.push(`passport.recovery ${passport.recovery} does not resolve in ${repo}`);
+  }
+  return problems;
+}
+
 // Returns every reason the record cannot describe this candidate; empty means accepted.
 function verifyRecord(record, { repo, baseDir }) {
   const problems = [];
   if (!isObject(record)) return ['evidence must be one JSON object'];
-  exactKeys(record, ['schema', 'source', 'builds', 'artifacts', 'rollback'], 'evidence', problems);
+  exactKeys(record, ['schema', 'source', 'builds', 'artifacts', 'rollback', 'passport'], 'evidence', problems);
   if (record.schema !== SCHEMA) problems.push(`evidence.schema must be ${SCHEMA}`);
 
   const head = git(repo, ['rev-parse', '--verify', 'HEAD^{commit}']);
@@ -161,6 +272,10 @@ function verifyRecord(record, { repo, baseDir }) {
       }
     }
   }
+
+  if (record.passport !== undefined) {
+    problems.push(...verifyPassport(record.passport, { repo, baseDir, record, head, headTree, expectedBuild }));
+  }
   return problems;
 }
 
@@ -216,6 +331,14 @@ function fixture(repo) {
         build: build - 1,
         artifact: files.previous,
       },
+      passport: {
+        source: { sha: head, tree },
+        builds: { mac: build, ios: build, android: build, tv: build },
+        variant: 'standard',
+        artifact: { path: files.mac, sha256: digestOf(files.mac) },
+        // A ref this checkout really has, never a local artifact copy.
+        recovery: git(repo, ['rev-parse', '--symbolic-full-name', 'HEAD']) || 'HEAD',
+      },
     };
 
     const variant = (change) => {
@@ -264,6 +387,26 @@ function fixture(repo) {
       r.rollback.artifact = 'gone.dmg';
       r.rollback.label = `previous installed build ${build - 1}, kept gone.dmg`;
     }), 'rollback.artifact');
+    // The passport repeats one candidate's identity: a mixed record, a build from another
+    // source, a missing artifact and an unknown recovery ref are each refused.
+    check('a passport artifact from another candidate', variant((r) => {
+      r.passport.artifact = { path: files.previous, sha256: digestOf(files.previous) };
+    }), 'passport.artifact.path');
+    check('a passport build that disagrees with ForkBuild', variant((r) => {
+      r.passport.builds.ios = build + 1;
+    }), 'passport.builds.ios');
+    check('a passport artifact that is missing', variant((r) => {
+      r.passport.artifact.path = 'missing.dmg';
+    }), 'passport.artifact.path');
+    check('a passport recovery ref that does not resolve', variant((r) => {
+      r.passport.recovery = 'refs/tags/twindesk-candidate-no-such-ref';
+    }), 'passport.recovery');
+    check('a passport recovery that is a local copy', variant((r) => {
+      r.passport.recovery = files.mac;
+    }), 'local copy');
+    check('a passport variant that is unknown', variant((r) => {
+      r.passport.variant = 'nightly';
+    }), 'passport.variant');
 
     const write = (name, record) => {
       const file = path.join(dir, name);
@@ -278,6 +421,11 @@ function fixture(repo) {
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /refused/);
     assert.match(refused.stderr, /sha256/);
+    const passportRefused = run(write('passport-refused.json', variant((r) => {
+      r.passport.recovery = 'refs/tags/twindesk-candidate-no-such-ref';
+    })));
+    assert.equal(passportRefused.status, 1, passportRefused.stdout);
+    assert.match(passportRefused.stderr, /passport\.recovery/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
