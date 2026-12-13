@@ -74,8 +74,85 @@ struct UpdatesForkTest {
         // Only a fork release link is used.
         check(Updates.forkURL("https://github.com/InukaAsith/TwinDesk/releases/tag/v3.3.4") == nil, "an upstream link is refused")
         check(Updates.forkURL("https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-168") != nil, "a fork link is kept")
+        // Only the exact TwinDesk.ipa on that release's download path is the managed asset.
+        check(Updates.ipa("https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-168/TwinDesk.ipa", tag: "3.3.4-168") != nil, "the fork's own IPA is the managed asset")
+        check(Updates.ipa("https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-168/Other.ipa", tag: "3.3.4-168") == nil, "another IPA is not")
+        check(Updates.ipa("https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-167/TwinDesk.ipa", tag: "3.3.4-168") == nil, "another release's IPA is not")
+
+        // ---- a managed update request: cold, invalidated, superseded, joined, wrong or older ----
+        let core = Core()
+        let updates = Updates(core)
+        updates.installed = (version: "3.3.4", build: 167)
+        var asked: [String] = []
+        var pending: [(URLRequest, (Data?, Int?, Error?) -> Void)] = []
+        updates.get = { req, done in
+            asked.append(req.url?.absoluteString ?? "")
+            pending.append((req, done))
+            return nil
+        }
+        func release(_ tag: String, _ assets: [String]) -> Data {
+            let json: [String: Any] = [
+                "tag_name": tag,
+                "html_url": "https://github.com/alexfoxtm/TwinDesk/releases/tag/\(tag)",
+                "assets": assets.map { ["name": $0, "browser_download_url": "https://github.com/alexfoxtm/TwinDesk/releases/download/\(tag)/\($0)"] },
+            ]
+            return try! JSONSerialization.data(withJSONObject: json)
+        }
+        func answer(_ index: Int, _ data: Data?, _ status: Int) { pending[index].1(data, status, nil) }
+
+        // Cold: nothing checked yet, and the automatic check off, so the request itself looks up
+        // the exact release, then acts.
+        core.store.setFlag("updates.auto", false)
+        check(!updates.auto, "the automatic check is off")
+        var cold: [String] = []
+        updates.wantUpdate(tag: "3.3.4-168") { cold.append($0) }
+        check(cold.isEmpty, "a cold request waits for its lookup")
+        check(asked.count == 1, "a cold request makes one lookup")
+        answer(0, nil, 404) // the fork's tags carry v
+        check(asked.count == 2 && asked[1].hasSuffix("/releases/tags/v3.3.4-168"), "the v tag is tried next")
+        answer(1, release("v3.3.4-168", ["TwinDesk.ipa"]), 200)
+        check(cold == ["3.3.4-168"], "a confirmed cold request acts")
+        check(updates.latest == "3.3.4-168" && updates.download != nil, "the confirmed release is adopted")
+
+        // Invalidated: the answer after a cancel never acts.
+        var dropped: [String] = []
+        updates.wantUpdate(tag: "3.3.4-169") { dropped.append($0) }
+        let cancelled = pending.count - 1
+        updates.cancelWant()
+        answer(cancelled, release("v3.3.4-169", ["TwinDesk.ipa"]), 200)
+        check(dropped.isEmpty, "a cancelled request does not act")
+
+        // Superseded: the older request never acts, the newer one does.
+        var first: [String] = [], second: [String] = []
+        updates.wantUpdate(tag: "3.3.4-169") { first.append($0) }
+        let a = pending.count - 1
+        updates.wantUpdate(tag: "3.3.4-170") { second.append($0) }
+        let b = pending.count - 1
+        answer(a, release("v3.3.4-169", ["TwinDesk.ipa"]), 200)
+        check(first.isEmpty, "a superseded request does not act")
+        answer(b, release("v3.3.4-170", ["TwinDesk.ipa"]), 200)
+        check(second == ["3.3.4-170"], "the newest request acts")
+
+        // Joined: the same release is looked up once, and only the live request acts.
+        var older: [String] = [], newer: [String] = []
+        updates.wantUpdate(tag: "3.3.4-171") { older.append($0) }
+        let joined = pending.count
+        updates.wantUpdate(tag: "3.3.4-171") { newer.append($0) }
+        check(pending.count == joined, "the same release is looked up once")
+        answer(joined - 1, release("v3.3.4-171", ["TwinDesk.ipa"]), 200)
+        check(older.isEmpty && newer == ["3.3.4-171"], "only the live joined request acts")
+
+        // A wrong asset, or a release that is not newer, confirms nothing.
+        var wrong: [String] = []
+        updates.wantUpdate(tag: "3.3.4-172") { wrong.append($0) }
+        answer(pending.count - 1, release("v3.3.4-172", ["Other.ipa"]), 200)
+        check(wrong == [""], "another IPA does not confirm")
+        var old: [String] = []
+        updates.wantUpdate(tag: "3.3.4-167") { old.append($0) }
+        answer(pending.count - 1, release("v3.3.4-167", ["TwinDesk.ipa"]), 200)
+        check(old == [""], "an older release does not confirm")
 
         if failures > 0 { exit(1) }
-        print("updates-fork: fork source, build tag, source-only release, install target and link identity passed")
+        print("updates-fork: fork source, build tag, source-only release, install target, asset identity and managed request passed")
     }
 }

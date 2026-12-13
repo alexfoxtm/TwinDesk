@@ -26,8 +26,11 @@ final class Updates {
     private(set) var error = ""
     private(set) var checkedAt: Date?
 
-    var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
-    var currentBuild: Int { Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }
+    // This app's version and build, read once from its bundle. The offline fixture sets them.
+    var installed = (version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
+                     build: Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0)
+    var current: String { installed.version }
+    var currentBuild: Int { installed.build }
     var canDownload: Bool { Self.offersDownload(available: available, download: download) }
     var auto: Bool {
         get { core.store.flag("updates.auto", true) }
@@ -74,20 +77,11 @@ final class Updates {
             if manual { error = res.statusCode == 403 ? tr("GitHub is busy, try again later") : tr("GitHub answered {code}", ["code": "\(res.statusCode)"]) }
             return
         }
-        var tag = (r["tag_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (r["name"] as? String ?? "")
-        if tag.hasPrefix("v") || tag.hasPrefix("V") { tag.removeFirst() }
-        guard Self.parse(tag) != nil else {
+        guard let release = Self.read(r) else {
             if manual { error = tr("The latest release has no version number") }
             return
         }
-        latest = tag
-        available = Self.compare(tag, current, installedBuild: currentBuild) > 0
-        download = (r["assets"] as? [[String: Any]] ?? []).lazy
-            .first { ($0["name"] as? String ?? "").lowercased().hasSuffix(".ipa") }
-            .flatMap { Self.forkURL($0["browser_download_url"] as? String) }
-        releaseUrl = Self.forkURL(r["html_url"] as? String) ?? Self.releases
-        noReleases = false
-        checkedAt = Date()
+        adopt(release)
         // A source-only release keeps its page, but only an IPA is worth a download notification.
         if canDownload && core.store.string("updates.notified", "") != latest {
             core.store.setString("updates.notified", latest)
@@ -108,15 +102,173 @@ final class Updates {
         return url
     }
 
+    // The managed IPA: the asset named TwinDesk.ipa, on this release's own download path. Another
+    // .ipa on the release, or TwinDesk.ipa from another release, is not it.
+    static func ipa(_ raw: String?, tag: String) -> URL? {
+        guard let url = forkURL(raw) else { return nil }
+        let want = clean(tag)
+        let parts = url.path.split(separator: "/").map(String.init)
+        guard !want.isEmpty, let i = parts.lastIndex(of: "download"), i + 3 == parts.count,
+              clean(parts[i + 1]) == want, parts[i + 2].lowercased() == "twindesk.ipa" else { return nil }
+        return url
+    }
+
     // A download is offered only for a newer release that actually has its IPA.
     static func offersDownload(available: Bool, download: URL?) -> Bool { available && download != nil }
 
     // The release a managed install may go to: this app's own tag, only when its check confirmed
-    // that tag's IPA and the computer names no other tag. A tag alone, from either side, can't
+    // that tag's exact IPA and the computer names no other tag. A tag alone, from either side, can't
     // attest to an asset, and it is compared with the installed build, not just the version.
     static func installTarget(own: String, ownDownload: URL?, mac: String, current: String, installedBuild: Int) -> String {
-        guard !own.isEmpty, ownDownload != nil, mac.isEmpty || mac == own else { return "" }
+        guard !own.isEmpty, mac.isEmpty || mac == own else { return "" }
+        guard let url = ownDownload, ipa(url.absoluteString, tag: own) != nil else { return "" }
         return compare(own, current, installedBuild: installedBuild) > 0 ? own : ""
+    }
+
+    // ---- a managed update request ----
+
+    // A release a computer named, or a notification promised. Only the live request may act: a
+    // newer request, a disconnect or the switch going off retires it (cancelWant).
+    final class Want {
+        let tag: String
+        fileprivate(set) var live = true
+        fileprivate init(tag: String) { self.tag = tag }
+    }
+
+    private var want: Want?
+    private var lookupTag = ""
+    private var lookupWaiters: [(String) -> Void] = []
+    private var lookupCancel: (() -> Void)?
+    private var lookupID = 0
+
+    // The one HTTP request a lookup makes, and how to cancel it. The offline fixture answers it;
+    // the app leaves it nil and uses URLSession.
+    var get: ((URLRequest, @escaping (Data?, Int?, Error?) -> Void) -> (() -> Void)?)?
+
+    // A computer asked for this release (or a notification promised it): confirm that exact release
+    // before installing it or alerting about it, then hand back its tag, or "" when it can't be
+    // confirmed. A lookup already under way for the same tag is joined; a newer request retires the
+    // older one, whose answer is never handed back.
+    func wantUpdate(tag: String, act: @escaping (String) -> Void) {
+        want?.live = false
+        let w = Want(tag: Self.clean(tag))
+        want = w
+        guard !w.tag.isEmpty else { act(""); return }
+        if Self.installTarget(own: latest, ownDownload: download, mac: w.tag, current: current, installedBuild: currentBuild) == w.tag {
+            act(w.tag)
+            return
+        }
+        lookup(w.tag) { answer in
+            guard w.live else { return }
+            act(answer)
+        }
+    }
+
+    // The request is over (acted on), or may no longer act (a disconnect, the switch going off, a
+    // run starting). A lookup it waited on is dropped.
+    func endWant() {
+        want?.live = false
+        want = nil
+    }
+
+    func cancelWant() {
+        endWant()
+        cancelLookup()
+    }
+
+    private func lookup(_ tag: String, done: @escaping (String) -> Void) {
+        if lookupCancel != nil, lookupTag == tag { lookupWaiters.append(done); return }
+        cancelLookup()
+        lookupTag = tag
+        lookupWaiters = [done]
+        lookupID += 1
+        attempt(tag, form: tag, id: lookupID)
+    }
+
+    private func cancelLookup() {
+        lookupCancel?()
+        lookupCancel = nil
+        lookupTag = ""
+        lookupWaiters = []
+        lookupID += 1
+    }
+
+    // The fork's tags carry v; a computer sends the version without it. Try the named form, then
+    // the other one when GitHub doesn't know it.
+    private static func other(_ tag: String) -> String {
+        tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : "v" + tag
+    }
+
+    private func attempt(_ tag: String, form: String, id: Int) {
+        guard id == lookupID else { return }
+        var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(Self.repo)/releases/tags/\(form)")!, timeoutInterval: 20)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("TwinDesk/\(current)", forHTTPHeaderField: "User-Agent")
+        lookupCancel = request(req) { [weak self] data, status, err in
+            guard let self, id == self.lookupID else { return }
+            if err == nil, status == 404, form == tag {
+                self.attempt(tag, form: Self.other(tag), id: id)
+                return
+            }
+            self.lookupCancel = nil
+            var answer = ""
+            if err != nil || status == nil {
+                self.error = tr("Couldn’t reach GitHub")
+            } else if let code = status, code != 200 {
+                self.error = code == 403 ? tr("GitHub is busy, try again later") : tr("GitHub answered {code}", ["code": "\(code)"])
+            } else {
+                self.error = ""
+                if let d = data, let r = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let release = Self.read(r),
+                   release.tag == tag, release.download != nil, Self.compare(tag, self.current, installedBuild: self.currentBuild) > 0 {
+                    self.adopt(release)
+                    answer = tag
+                }
+            }
+            let waiters = self.lookupWaiters
+            self.lookupTag = ""
+            self.lookupWaiters = []
+            self.core.changed()
+            for w in waiters { w(answer) }
+        }
+    }
+
+    private func request(_ req: URLRequest, _ done: @escaping (Data?, Int?, Error?) -> Void) -> () -> Void {
+        if let get = get { return get(req, done) ?? {} }
+        let task = URLSession.shared.dataTask(with: req) { d, r, e in
+            DispatchQueue.main.async { done(d, (r as? HTTPURLResponse)?.statusCode, e) }
+        }
+        task.resume()
+        return { task.cancel() }
+    }
+
+    private struct Release { let tag: String; let download: URL?; let page: URL }
+
+    // What one release says: its tag without v, its exact IPA, and its page.
+    private static func read(_ r: [String: Any]) -> Release? {
+        let raw = (r["tag_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (r["name"] as? String ?? "")
+        let tag = clean(raw)
+        guard !tag.isEmpty, parse(tag) != nil else { return nil }
+        let download = (r["assets"] as? [[String: Any]] ?? []).lazy.compactMap { a -> URL? in
+            guard (a["name"] as? String ?? "").lowercased() == "twindesk.ipa" else { return nil }
+            return ipa(a["browser_download_url"] as? String, tag: tag)
+        }.first
+        return Release(tag: tag, download: download, page: forkURL(r["html_url"] as? String) ?? releases)
+    }
+
+    private func adopt(_ r: Release) {
+        latest = r.tag
+        available = Self.compare(r.tag, current, installedBuild: currentBuild) > 0
+        download = r.download
+        releaseUrl = r.page
+        noReleases = false
+        checkedAt = Date()
+        error = ""
+    }
+
+    private static func clean(_ tag: String) -> String {
+        var t = tag.trimmingCharacters(in: .whitespaces)
+        if t.hasPrefix("v") || t.hasPrefix("V") { t.removeFirst() }
+        return t
     }
 
     private struct Version { let nums: [Int]; let pre: String; let build: Int? }
