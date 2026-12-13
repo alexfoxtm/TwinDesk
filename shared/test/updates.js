@@ -14,6 +14,19 @@ for (let i = 1; i < ordered.length; i++) {
 assert.strictEqual(compare('v2.4.0+build.10', '2.4.0+build.2'), 0);
 for (const invalid of ['2.4.0junk', '2.4.0-beta..1', '2.4.0-', '2.4.0.1.2', '2.4.0-beta.01']) assert.strictEqual(parse(invalid), null, invalid);
 
+// The fork's tags are v<marketing version>-<build> (v3.3.4-172): a numeric suffix is the build
+// after that version, not a semver pre-release, so it does not lose to the installed 3.3.4.
+assert.strictEqual(compare('3.3.4-172', '3.3.4'), 1);
+assert.strictEqual(compare('3.3.4', '3.3.4-172'), -1);
+assert.strictEqual(compare('3.3.4-172', '3.3.4-168'), 1);
+assert.strictEqual(compare('3.3.4-168', '3.3.4-172'), -1);
+assert.strictEqual(compare('3.3.4-168', '3.3.4-168'), 0);
+assert.strictEqual(compare('3.3.5-1', '3.3.4-172'), 1);
+assert.strictEqual(compare('3.3.3-200', '3.3.4'), -1);
+// A named pre-release still stays older than its release, as before.
+assert(compare('3.3.4-beta.1', '3.3.4') < 0);
+assert(compare('3.3.5-beta.1', '3.3.4') > 0);
+
 const files = (...names) => names.map((name) => ({ name, browser_download_url: 'https://example.invalid/' + name, size: 1 }));
 const pick = (assets, platform, arch, prefer) => (pickAsset(assets, platform, arch, prefer) || {}).name || null;
 const OTHERS = ['TwinDesk-2.3.0-amd64.deb', 'TwinDesk-2.3.0-x86_64.AppImage', 'TwinDesk-2.3.0.apk', 'TwinDesk-2.3.0-full.apk',
@@ -172,6 +185,44 @@ const u = new Updates({
     assert.strictEqual(stalled.status.checking, false);
     assert.match(stalled.status.error, /timed out/);
   } finally { clearTimeout(keepAlive); }
+
+  // The fork's update source, answered synthetically: alexfoxtm/TwinDesk and its v-prefixed
+  // build tags. The installed app is 3.3.4 (build 168), which the version string does not carry.
+  const forkSettings = () => ({ updates: { auto: true, notified: '', skipped: '' } });
+  const forkUpdate = (tag, extra = {}) => {
+    const requests = [];
+    const f = new Updates({
+      current: '3.3.4', platform: 'mac', repo: 'alexfoxtm/TwinDesk',
+      getSettings: forkSettings, save: () => {}, notify: () => {},
+      fetch: async (url) => {
+        requests.push(url);
+        return { ok: true, status: 200, json: async () => ({ tag_name: tag, ...extra }) };
+      },
+    });
+    assert.strictEqual(f.api, 'https://api.github.com/repos/alexfoxtm/TwinDesk/releases/latest');
+    assert.strictEqual(f.releasesPage, 'https://github.com/alexfoxtm/TwinDesk/releases');
+    return { f, requests };
+  };
+  for (const [tag, available] of [['v3.3.4-172', true], ['v3.3.5-1', true], ['v3.3.3-200', false], ['v3.3.4', false]]) {
+    const { f, requests } = forkUpdate(tag);
+    await f.check(true);
+    assert.strictEqual(f.status.available, available, tag);
+    assert.strictEqual(f.status.latest, tag.slice(1), tag);
+    assert.strictEqual(requests.length, 1, tag);
+    assert(requests[0].startsWith('https://api.github.com/repos/alexfoxtm/TwinDesk/releases/latest?'), requests[0]);
+  }
+  // Another repository's tag spelling, and a short answer, are ignored rather than taken as an update.
+  for (const answer of ['duodesk-v3.3.4-172', '']) {
+    const ignored = new Updates({
+      current: '3.3.4', platform: 'mac', repo: 'alexfoxtm/TwinDesk',
+      getSettings: forkSettings,
+      fetch: async () => ({ ok: true, status: 200, json: async () => (answer ? { tag_name: answer } : {}) }),
+    });
+    await ignored.check(true);
+    assert.strictEqual(ignored.status.available, false, answer);
+    assert.strictEqual(ignored.status.latest, null, answer);
+    assert.match(ignored.status.error, /no version number/, answer);
+  }
 
   console.log('updates: ok');
 })();

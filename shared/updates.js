@@ -99,16 +99,22 @@ function formatReleaseNotes(raw) {
   return html.join('\n');
 }
 
-// "v1.2.3" / "1.2" / "1.2.3-beta.1" -> {nums: [1,2,3], pre: 'beta.1'}; null when it isn't a version.
+// "v1.2.3" / "1.2" / "1.2.3-beta.1" / the fork's "1.2.3-168" build tag -> {nums, pre, build};
+// null when it isn't a version.
 function parse(v) {
   const m = /^v?(\d+(?:\.\d+){0,3})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/i.exec(String(v || '').trim());
   if (!m) return null;
   const nums = m[1].split('.').map(Number);
   if (!nums.every(Number.isSafeInteger) || (m[2] || '').split('.').some((p) => /^0\d+$/.test(p))) return null;
-  return { nums, pre: m[2] || '' };
+  let pre = m[2] || '';
+  let build = null;
+  // A numeric suffix is the fork's build number, not a pre-release ("-beta.1" stays one).
+  if (pre && /^\d+$/.test(pre)) { build = Number(pre); pre = ''; }
+  return { nums, pre, build };
 }
 
-// > 0 when a is newer than b. A pre-release is older than the same version without one.
+// > 0 when a is newer than b. A pre-release is older than the same version without one, and the
+// fork's build number is newer than the same marketing version without one (and follows its order).
 function compare(a, b) {
   const x = parse(a);
   const y = parse(b);
@@ -117,22 +123,28 @@ function compare(a, b) {
     const d = (x.nums[i] || 0) - (y.nums[i] || 0);
     if (d) return d;
   }
-  if (x.pre === y.pre) return 0;
-  if (!x.pre) return 1;
-  if (!y.pre) return -1;
-  const aParts = x.pre.split('.');
-  const bParts = y.pre.split('.');
-  for (let i = 0; i < Math.max(aParts.length, bParts.length); i++) {
-    const a = aParts[i], b = bParts[i];
-    if (a === undefined) return -1;
-    if (b === undefined) return 1;
-    if (a === b) continue;
-    const an = /^\d+$/.test(a), bn = /^\d+$/.test(b);
-    if (an && bn) return BigInt(a) < BigInt(b) ? -1 : 1;
-    if (an !== bn) return an ? -1 : 1;
-    return a < b ? -1 : 1;
+  if (x.pre !== y.pre) {
+    if (!x.pre) return 1;
+    if (!y.pre) return -1;
+    const aParts = x.pre.split('.');
+    const bParts = y.pre.split('.');
+    for (let i = 0; i < Math.max(aParts.length, bParts.length); i++) {
+      const a = aParts[i], b = bParts[i];
+      if (a === undefined) return -1;
+      if (b === undefined) return 1;
+      if (a === b) continue;
+      const an = /^\d+$/.test(a), bn = /^\d+$/.test(b);
+      if (an && bn) return BigInt(a) < BigInt(b) ? -1 : 1;
+      if (an !== bn) return an ? -1 : 1;
+      return a < b ? -1 : 1;
+    }
+    return 0;
   }
-  return 0;
+  if (x.pre) return 0;
+  if (x.build === null && y.build === null) return 0;
+  const xb = x.build || 0;
+  const yb = y.build || 0;
+  return xb === yb ? 0 : xb > yb ? 1 : -1;
 }
 
 const ARCH_WORDS = {
