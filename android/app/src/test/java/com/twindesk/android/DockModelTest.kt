@@ -151,6 +151,24 @@ class DockModelTest {
         assertFalse("no second tap while switching", groups.displays[1].enabled)
     }
 
+    // The grouped rows keep whole cells at rest in any width: five of six on the cover, six of six
+    // when they fit, and a row one pixel short still snaps to whole cells instead of over-scrolling.
+    @Test fun wholeCellsFitAndCenterWithoutPixelOverscroll() {
+        val cover = DockModel.rowWindow(viewportPx = 280, cells = 6, cellPx = 48, gapPx = 4)
+        assertEquals(5, cover.whole)
+        assertEquals(256, cover.widthPx)
+        assertEquals(12.0, cover.marginPx.toDouble(), 0.001)
+        assertEquals("first stays at the left", 0, DockModel.firstShown(0, cover.whole, 6))
+        assertEquals("last is kept whole", 1, DockModel.firstShown(5, cover.whole, 6))
+        val exact = DockModel.rowWindow(viewportPx = 308, cells = 6, cellPx = 48, gapPx = 4)
+        assertEquals(6, exact.whole)
+        assertEquals("a row that fits keeps its natural width", 308, exact.widthPx)
+        val short = DockModel.rowWindow(viewportPx = 307, cells = 6, cellPx = 48, gapPx = 4)
+        assertEquals(5, short.whole)
+        assertEquals("whole cells only", 0, (short.widthPx + 4) % 52)
+        assertEquals("no over-scroll for pixel rounding", 307.0, (short.widthPx + 2 * short.marginPx).toDouble(), 0.001)
+    }
+
     @Test fun hiddenByDefaultAndHidesThreeSecondsAfterTheLastTouch() {
         var v = DockModel.Visibility()
         assertFalse(v.shown)

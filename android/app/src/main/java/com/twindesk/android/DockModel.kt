@@ -108,6 +108,30 @@ object DockModel {
         return Groups(displays, desktops, more, windows)
     }
 
+    // One scrolling group's geometry, in whole pixels: how many whole cells fit, the row width that
+    // leaves equal margins (so a snap at either end rests on whole cells), and that margin. A row
+    // that fits keeps its natural width, so a short group never draws a full-width empty strip.
+    // Pixels are the integers Compose actually lays out with, so rounding cannot cut a tile.
+    data class RowWindow(val whole: Int, val widthPx: Int, val marginPx: Float)
+
+    fun rowWindow(viewportPx: Int, cells: Int, cellPx: Int, gapPx: Int): RowWindow {
+        val pitch = cellPx + gapPx
+        if (cells <= 0 || pitch <= 0 || viewportPx <= 0) {
+            return RowWindow(0, 0, viewportPx.coerceAtLeast(0) / 2f)
+        }
+        val content = cells * pitch - gapPx
+        if (content <= viewportPx) return RowWindow(cells, content, (viewportPx - content) / 2f)
+        val whole = ((viewportPx - gapPx) / pitch).coerceIn(1, cells)
+        val width = whole * pitch - gapPx
+        return RowWindow(whole, width, (viewportPx - width) / 2f)
+    }
+
+    // The first tile to show so that `current` sits among `whole` visible cells, kept in range.
+    fun firstShown(current: Int, whole: Int, cells: Int): Int {
+        if (whole <= 0 || cells <= whole) return 0
+        return (current - whole / 2).coerceIn(0, cells - whole)
+    }
+
     // Hidden by default. lastTouch: the last touch on the Dock (or when it opened), in ms.
     data class Visibility(val shown: Boolean = false, val lastTouch: Long = 0L) {
         fun open(now: Long) = Visibility(true, now)

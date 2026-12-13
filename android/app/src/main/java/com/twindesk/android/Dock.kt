@@ -14,6 +14,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -23,7 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -31,17 +32,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -82,6 +87,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,8 +108,8 @@ private val Cell = 48.dp
 private val Pill = 40.dp
 private val TileGap = 4.dp
 private val GroupGap = 10.dp
-// Wide enough for two groups of six tiles, each 6 × 48 dp plus five 4 dp gaps and 2 dp edge padding:
-// 2 × 312 + the 10 dp between the groups. Below it the groups stack and use the whole width.
+// Wide enough for two groups of six tiles, each 6 × 48 dp plus five 4 dp gaps: 2 × 308 + the
+// 10 dp between the groups = 626, so 634 keeps a little room. Below it the groups stack.
 private val SideBySideAt = 634.dp
 
 private fun now() = android.os.SystemClock.uptimeMillis()
@@ -128,19 +134,29 @@ internal fun BoxScope.MacDock(
         if (visibility.due(now())) visibility = DockModel.Visibility()
     }
     BackHandler(open) { visibility = visibility.outside() }
-    if (open) {
+    // AnimatedVisibility keeps its content for the exit: the outside shield stays until it is gone,
+    // so a tap during the fade neither presses the Mac picture nor a Dock tile that is leaving.
+    val transition = remember { MutableTransitionState(false) }
+    transition.targetState = open
+    val captured = open || transition.currentState
+    if (captured) {
         // A tap outside the Dock hides it and does not reach the Mac.
         Box(Modifier.fillMaxSize().zIndex(3f).clickable(remember { MutableInteractionSource() }, null) {
             visibility = visibility.outside()
         }.semantics { contentDescription = tr("Hide Dock") })
     } else if (items.isNotEmpty()) {
-        DockHandle(Modifier.align(Alignment.BottomCenter).zIndex(3f)) { visibility = visibility.open(now()) }
+        DockHandle(
+            Modifier.align(Alignment.BottomCenter).zIndex(3f)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
+        ) { visibility = visibility.open(now()) }
     }
     AnimatedVisibility(
-        open,
+        visibleState = transition,
         enter = if (reduceMotion) EnterTransition.None else fadeIn() + slideInVertically { it / 2 },
         exit = if (reduceMotion) ExitTransition.None else fadeOut() + slideOutVertically { it / 2 },
-        modifier = Modifier.align(Alignment.BottomCenter).zIndex(4f).padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+        modifier = Modifier.align(Alignment.BottomCenter).zIndex(4f)
+            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (note.isNotEmpty()) Text(
@@ -151,8 +167,10 @@ internal fun BoxScope.MacDock(
             DockSurface(
                 items = items,
                 onTouch = { visibility = visibility.touch(now()) },
-                onDisplay = { onDisplay(it); visibility = visibility.picked() },
-                onDesktop = { d, s -> onDesktop(d, s); visibility = visibility.picked() },
+                // A pick closes the Dock first, and only acts while it is still shown: a second tap
+                // on a tile that is fading out does nothing.
+                onDisplay = { if (visibility.shown) { visibility = visibility.picked(); onDisplay(it) } },
+                onDesktop = { d, s -> if (visibility.shown) { visibility = visibility.picked(); onDesktop(d, s) } },
             )
         }
     }
@@ -184,16 +202,50 @@ private fun DockSurface(
             }
             .padding(horizontal = 8.dp, vertical = 8.dp),
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        BoxWithConstraints {
             val sideBySide = maxWidth >= SideBySideAt
             val showDisplays = groups.displays.isNotEmpty()
             val showDesktops = groups.desktops.isNotEmpty() || groups.more
-            if (sideBySide) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GroupGap)) {
-                if (showDisplays) DisplayGroup(groups.displays, Modifier.weight(1f), onDisplay)
-                if (showDesktops) DesktopGroup(groups.desktops, groups.more, Modifier.weight(1f), onDesktop)
-            } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (showDisplays) DisplayGroup(groups.displays, Modifier.fillMaxWidth(), onDisplay)
-                if (showDesktops) DesktopGroup(groups.desktops, groups.more, Modifier.fillMaxWidth(), onDesktop)
+            if (sideBySide && showDisplays && showDesktops) {
+                val density = LocalDensity.current
+                val gap = with(density) { TileGap.roundToPx() }
+                val pitch = with(density) { Cell.roundToPx() } + gap
+                val displayCells = groups.displays.size
+                val desktopCells = groups.desktops.size + if (groups.more) 1 else 0
+                val avail = constraints.maxWidth - with(density) { GroupGap.roundToPx() }
+                val natD = (displayCells * pitch - gap).coerceAtLeast(0)
+                val natK = (desktopCells * pitch - gap).coerceAtLeast(0)
+                if (natD + natK <= avail) {
+                    // Both groups are short: each wraps to its own natural width, so the surface
+                    // never draws a full-width strip of empty bar around one tile.
+                    Row(horizontalArrangement = Arrangement.spacedBy(GroupGap)) {
+                        DisplayGroup(groups.displays, Modifier, onDisplay)
+                        DesktopGroup(groups.desktops, groups.more, Modifier, onDesktop)
+                    }
+                } else {
+                    // Split the width, giving a short group what it needs and the long one the rest.
+                    val half = avail / 2
+                    var d = when {
+                        natD <= half -> natD
+                        natK <= half -> avail - natK
+                        else -> half
+                    }
+                    var k = (avail - d).coerceAtLeast(0)
+                    // Keep a caption readable: a short group still gets a minimum lane.
+                    val min = with(density) { 96.dp.roundToPx() }
+                    if (d < min && k - (min - d) >= min) { k -= min - d; d = min }
+                    else if (k < min && d - (min - k) >= min) { d -= min - k; k = min }
+                    Row(horizontalArrangement = Arrangement.spacedBy(GroupGap)) {
+                        DisplayGroup(groups.displays, Modifier.width(with(density) { d.toDp() }), onDisplay)
+                        DesktopGroup(groups.desktops, groups.more, Modifier.width(with(density) { k.toDp() }), onDesktop)
+                    }
+                }
+            } else Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (showDisplays) DisplayGroup(groups.displays, Modifier, onDisplay)
+                if (showDesktops) DesktopGroup(groups.desktops, groups.more, Modifier, onDesktop)
             }
         }
         if (groups.windows.isNotEmpty()) {
@@ -237,16 +289,7 @@ private fun DockGroup(
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     val list = rememberLazyListState()
-    LaunchedEffect(currentIndex, list) {
-        if (currentIndex < 0) return@LaunchedEffect
-        list.scrollToItem(currentIndex)
-        // Center the current item when the row is longer than its pane; a short row is already centered.
-        val info = list.layoutInfo
-        val viewport = info.viewportEndOffset - info.viewportStartOffset
-        val shown = info.visibleItemsInfo.firstOrNull { it.index == currentIndex } ?: return@LaunchedEffect
-        val wanted = (viewport - shown.size) / 2
-        if (wanted > 0 && (list.canScrollForward || list.canScrollBackward)) list.scrollBy((shown.offset - wanted).toFloat())
-    }
+    val density = LocalDensity.current
     Column(modifier) {
         Row(
             Modifier.padding(start = 6.dp, bottom = 4.dp).semantics { heading() },
@@ -256,47 +299,68 @@ private fun DockGroup(
             Text(caption, color = Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 5.dp))
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // A short group is centered by its own padding. Long groups keep a small edge padding and
-            // scroll, so the first tile is never half off at rest just because the arrangement is centered.
-            val contentWidth = if (cells == 0) 0.dp else Cell * cells + TileGap * (cells - 1)
-            val lead = ((maxWidth - contentWidth) / 2 - 2.dp).coerceAtLeast(0.dp)
+        BoxWithConstraints {
+            // Whole cells only, in pixels: the row is sized to a whole number of cells with equal
+            // margins, so a snap at either end rests on whole cells and pixel rounding cannot make
+            // a short row scroll.
+            val fit = DockModel.rowWindow(constraints.maxWidth, cells,
+                with(density) { Cell.roundToPx() }, with(density) { TileGap.roundToPx() })
+            val overflow = fit.whole < cells
+            LaunchedEffect(currentIndex, list, fit) {
+                if (currentIndex < 0) return@LaunchedEffect
+                val first = list.firstVisibleItemIndex
+                val offset = list.firstVisibleItemScrollOffset
+                // With no offset the first `whole` tiles are exactly the whole ones; with an offset
+                // the first tile is partly out.
+                val lastWhole = first + fit.whole - 1
+                val shown = currentIndex in first..lastWhole && (currentIndex > first || offset == 0)
+                // A width change can leave the current tile outside: bring it back, but leave an
+                // ordinary manual scroll alone while the current tile is still whole.
+                if (!shown) list.scrollToItem(DockModel.firstShown(currentIndex, fit.whole, cells))
+            }
             LazyRow(
                 state = list,
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 2.dp + lead),
+                modifier = Modifier.align(Alignment.Center).width(with(density) { fit.widthPx.toDp() }),
                 horizontalArrangement = Arrangement.spacedBy(TileGap),
                 verticalAlignment = Alignment.CenterVertically,
-                // A scroll comes to rest on a tile, never halfway through one.
-                flingBehavior = rememberSnapFlingBehavior(lazyListState = list),
+                userScrollEnabled = overflow,
+                // A scroll comes to rest on a tile's leading edge, never halfway through one.
+                flingBehavior = rememberSnapFlingBehavior(lazyListState = list, snapPosition = SnapPosition.Start),
                 content = content,
             )
-            if (list.canScrollBackward) EdgeCue(forward = false)
-            if (list.canScrollForward) EdgeCue(forward = true)
+            if (overflow) {
+                if (list.canScrollBackward) EdgeCue(forward = false, fadeWidth = fit.marginPx)
+                if (list.canScrollForward) EdgeCue(forward = true, fadeWidth = fit.marginPx)
+            }
         }
     }
 }
 
 // The hint that a group goes on: a fade toward the edge and a small chevron pointing that way. It is
-// decorative (no semantics) and takes no touch, so the tiles under it stay whole and usable.
+// decorative (no semantics) and takes no touch, so the tiles under it stay usable. matchParentSize
+// keeps it out of the row's height: a cue never makes the Dock taller.
 @Composable
-private fun BoxScope.EdgeCue(forward: Boolean) {
+private fun BoxScope.EdgeCue(forward: Boolean, fadeWidth: Float) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     // End is direction-aware: in RTL the list's end is on the left, so forward is the end both ways.
     val atEnd = forward
-    val align = if (atEnd) Alignment.CenterEnd else Alignment.CenterStart
-    val colors = if (atEnd) listOf(Color.Transparent, DockBar) else listOf(DockBar, Color.Transparent)
+    val physicalRight = if (rtl) !atEnd else atEnd
+    // The gradient fades into the bar at the physical edge whichever side it sits on.
+    val colors = if (physicalRight) listOf(Color.Transparent, DockBar) else listOf(DockBar, Color.Transparent)
     val arrow = when {
         forward && rtl -> Ico.left
         forward -> Ico.right
         rtl -> Ico.right
         else -> Ico.left
     }
-    Box(
-        Modifier.align(align).width(30.dp).fillMaxHeight().background(Brush.horizontalGradient(colors)),
-        contentAlignment = if (atEnd) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
-        Icon(arrow, null, tint = Muted, modifier = Modifier.padding(horizontal = 3.dp).size(12.dp))
+    val width = with(LocalDensity.current) { fadeWidth.toDp() }
+    Box(Modifier.matchParentSize(), contentAlignment = if (atEnd) Alignment.CenterEnd else Alignment.CenterStart) {
+        Box(
+            Modifier.width(width).fillMaxHeight().background(Brush.horizontalGradient(colors)),
+            contentAlignment = if (physicalRight) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            if (width >= 12.dp) Icon(arrow, null, tint = Muted, modifier = Modifier.padding(horizontal = 2.dp).size(12.dp))
+        }
     }
 }
 
@@ -397,7 +461,9 @@ private fun DisplayTile(item: DockModel.Item.Display, onClick: () -> Unit) {
         else -> ""
     }
     val description = listOf(name, kind, status).filter { it.isNotEmpty() }.joinToString(", ")
-    Tile(item.current, item.enabled, item.switching || item.starting, description, onClick) {
+    // Progress belongs to the request in flight, not to an offered slot that has not been chosen:
+    // an idle virtual slot shows its plus, and only "switching" shows a spinner.
+    Tile(item.current, item.enabled, item.switching, description, onClick) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             DockMonitor(virtual = item.virtual, tint = Ink)
             Text(item.number.toString(), color = Ink, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1)
