@@ -12,7 +12,15 @@ const os = require('os');
 const path = require('path');
 
 let WebHub;
-try { ({ WebHub } = require('../web/webhub.js')); } catch (e) { console.log('web-windows: hub skipped (' + e.message + ')'); process.exit(0); }
+try {
+  ({ WebHub } = require('../web/webhub.js'));
+} catch (e) {
+  // Only a missing ws (installed by the hosted job; a bare checkout may lack it) skips. Anything
+  // else - the hub gone, a syntax error, a missing fork module - is a failure, never a skip.
+  if (e.code !== 'MODULE_NOT_FOUND' || !/'ws'/.test(e.message)) throw e;
+  console.log('web-windows: hub skipped (' + e.message + ')');
+  process.exit(0);
+}
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-windows-'));
 const key = 'disposable-test-key';
