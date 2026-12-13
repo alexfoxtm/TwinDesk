@@ -133,11 +133,13 @@ UI.tab({
       takeAll: (on) => api.setNotifs({ takeAll: on }),
     }) : null;
     if (across) across.el.hidden = true;
-    // The phone's own battery, not the other device's notifications. Stays on the page when
-    // notification sync is off (that hides the body below).
+    // The phone's own battery and link, not the other devices' notifications: in the settings (the gear),
+    // kept at full strength while notification sync is off.
     const batSw = UI.switch((v) => api.setNotifs({ batteryAlerts: v }), { label: I18n.t('Phone battery alerts') });
+    const discSw = UI.switch((v) => api.setNotifs({ disconnectAlerts: v }), { label: I18n.t('Disconnect alerts') });
     const batCard = UI.card(I18n.t('Phone battery alerts'), [
       UI.row(I18n.t('Phone battery alerts'), I18n.t('When the phone’s battery falls to 15% or reaches 100% while charging'), [batSw]),
+      UI.row(I18n.t('Disconnect alerts'), I18n.t('When a connected phone drops and stays away for 5 seconds'), [discSw]),
     ], { cls: 'keep-on' });
 
     const otpKey = UI.keyRecorder((v) => api.setNotifs({ otpShortcut: v }));
@@ -148,24 +150,22 @@ UI.tab({
     otpKey.el.setAttribute('aria-labelledby', 'otp-shortcut-label otp-shortcut-key');
     const otpCard = UI.card('', [otpRow], { cls: 'keep-on' });
     // Messages can provide codes even when notification sharing is off.
-    if (page && body.parentNode && typeof body.parentNode.insertBefore === 'function') {
-      page.insertBefore(batCard, body);
-      page.insertBefore(otpCard, body);
-    } else body.append(batCard, otpCard);
+    if (page && body.parentNode && typeof body.parentNode.insertBefore === 'function') page.insertBefore(otpCard, body);
+    else body.append(otpCard);
 
-    body.append(
-      UI.pair(UI.dir('m2w', [sendRow, fdaRow, hideRow]), UI.dir('w2m', [recvRow, nativeRow])),
-      ...(across ? [across.el] : []),
-      ...(showing ? [showing.el] : []),
-      silCard,
-      UI.card(I18n.t('Apps'), [apps]),
-      hist.el,
-    );
+    // The page: both directions at the top (the gear at their end) and the rest below it; the phone's
+    // own battery and link in its settings, kept at full strength while notification sync is off.
+    UI.gearView(body, {
+      top: [UI.dir('m2w', [sendRow, fdaRow, hideRow]), UI.dir('w2m', [recvRow, nativeRow])],
+      main: [...(across ? [across.el] : []), ...(showing ? [showing.el] : []), silCard, UI.card(I18n.t('Apps'), [apps]), hist.el],
+      settings: [batCard],
+    });
 
     let key = '';
     return (s) => {
       const n = s.notifs;
       batSw.set(!!(n && n.batteryAlerts));
+      discSw.set(!!(n && n.disconnectAlerts));
       otpKey.set(n?.otpShortcut);
       otpClear.disabled = !n?.otpShortcut;
       otpRow.setHint(n?.otpShortcut && !n.otpShortcutRegistered ? I18n.t('Shortcut unavailable. Choose different keys.') : '');

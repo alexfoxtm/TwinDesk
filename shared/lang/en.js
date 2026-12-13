@@ -3175,5 +3175,8 @@
   "Turn on Messages or Calls first": "Turn on Messages or Calls first",
   "A backup is already under way": "A backup is already under way",
   "The phone went away": "The phone went away",
-  "The backup didn’t finish": "The backup didn’t finish"
+  "The backup didn’t finish": "The backup didn’t finish",
+  "Disconnect alerts": "Disconnect alerts",
+  "When a connected phone drops and stays away for 5 seconds": "When a connected phone drops and stays away for 5 seconds",
+  "TwinDesk connects again when it’s back.": "TwinDesk connects again when it’s back."
 });

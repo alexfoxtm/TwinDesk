@@ -3175,5 +3175,8 @@
   "Turn on Messages or Calls first": "Önce Mesajlar veya Aramalar'ı açın",
   "A backup is already under way": "Zaten bir yedekleme sürüyor",
   "The phone went away": "Telefonun bağlantısı kesildi",
-  "The backup didn’t finish": "Yedekleme bitmedi"
+  "The backup didn’t finish": "Yedekleme bitmedi",
+  "Disconnect alerts": "Bağlantı kesilme uyarıları",
+  "When a connected phone drops and stays away for 5 seconds": "Bağlı bir telefonun bağlantısı kesilip 5 saniye geri gelmediğinde",
+  "TwinDesk connects again when it’s back.": "Geri geldiğinde TwinDesk yeniden bağlanır."
 });

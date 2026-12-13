@@ -4058,5 +4058,8 @@
   "Turn on Messages or Calls first": "הפעל קודם הודעות או שיחות",
   "A backup is already under way": "גיבוי כבר מתבצע",
   "The phone went away": "הטלפון התנתק",
-  "The backup didn’t finish": "הגיבוי לא הסתיים"
+  "The backup didn’t finish": "הגיבוי לא הסתיים",
+  "Disconnect alerts": "התראות ניתוק",
+  "When a connected phone drops and stays away for 5 seconds": "כשטלפון מחובר מתנתק ולא חוזר תוך 5 שניות",
+  "TwinDesk connects again when it’s back.": "TwinDesk יתחבר שוב כשהוא יחזור."
 });

@@ -3175,5 +3175,8 @@
   "Turn on Messages or Calls first": "请先打开“信息”或“通话”",
   "A backup is already under way": "已有备份正在进行",
   "The phone went away": "手机已断开",
-  "The backup didn’t finish": "备份未完成"
+  "The backup didn’t finish": "备份未完成",
+  "Disconnect alerts": "断开连接提醒",
+  "When a connected phone drops and stays away for 5 seconds": "已连接的手机断开且 5 秒内未恢复时",
+  "TwinDesk connects again when it’s back.": "它回来后 TwinDesk 会重新连接。"
 });

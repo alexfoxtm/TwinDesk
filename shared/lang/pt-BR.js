@@ -3752,5 +3752,8 @@
   "Turn on Messages or Calls first": "Ative Mensagens ou Chamadas primeiro",
   "A backup is already under way": "Um backup já está em andamento",
   "The phone went away": "O celular se desconectou",
-  "The backup didn’t finish": "O backup não terminou"
+  "The backup didn’t finish": "O backup não terminou",
+  "Disconnect alerts": "Alertas de desconexão",
+  "When a connected phone drops and stays away for 5 seconds": "Quando um celular conectado cai e fica fora por 5 segundos",
+  "TwinDesk connects again when it’s back.": "O TwinDesk se conecta de novo quando ele voltar."
 });

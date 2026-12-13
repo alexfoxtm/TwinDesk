@@ -166,6 +166,7 @@
     const back = UI.button(t('Back'), () => show(false), 'small');
     const settings = UI.el('div', { class: 'gear-settings', hidden: true }, [UI.el('div', { class: 'feed-back' }, [back]), ...o.settings.filter(Boolean)]);
     function show(on) { settings.hidden = !on; main.hidden = on; }
+    settings.open = () => show(true); // search: a setting found in here (shared/ui-search.js)
     body.append(main, settings);
     return { show, top, main, settings };
   };

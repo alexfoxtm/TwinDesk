@@ -3175,5 +3175,8 @@
   "Turn on Messages or Calls first": "Schalte zuerst Nachrichten oder Anrufe ein",
   "A backup is already under way": "Eine Sicherung läuft bereits",
   "The phone went away": "Das Smartphone ist nicht mehr verbunden",
-  "The backup didn’t finish": "Die Sicherung wurde nicht abgeschlossen"
+  "The backup didn’t finish": "Die Sicherung wurde nicht abgeschlossen",
+  "Disconnect alerts": "Hinweise bei Verbindungsabbruch",
+  "When a connected phone drops and stays away for 5 seconds": "Wenn ein verbundenes Smartphone die Verbindung verliert und 5 Sekunden lang weg bleibt",
+  "TwinDesk connects again when it’s back.": "TwinDesk verbindet sich wieder, sobald es zurück ist."
 });

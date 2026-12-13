@@ -3175,5 +3175,8 @@
   "Turn on Messages or Calls first": "Сначала включите «Сообщения» или «Вызовы»",
   "A backup is already under way": "Резервное копирование уже идёт",
   "The phone went away": "Телефон отключился",
-  "The backup didn’t finish": "Резервное копирование не завершилось"
+  "The backup didn’t finish": "Резервное копирование не завершилось",
+  "Disconnect alerts": "Уведомления об отключении",
+  "When a connected phone drops and stays away for 5 seconds": "Когда подключённый телефон отключается и не возвращается 5 секунд",
+  "TwinDesk connects again when it’s back.": "TwinDesk подключится снова, когда он вернётся."
 });
