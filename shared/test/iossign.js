@@ -644,6 +644,18 @@ const until = async (what, fn) => {
   r.sign.close();
   delete process.env.IOSSIGN_TWO;
 
+  // The expiry match is only a suggestion: an explicit binding is never overridden by it (review
+  // finding). While the iPhone is connected, the device the person picked stays the target even
+  // when another device's cached TwinDesk expiry matches the phone's own.
+  r = rig({ device: { 'phone-1': UDID } });
+  r.sign.devices = [{ udid: UDID }, { udid: UDID2 }];
+  const exp2 = Math.floor(Date.now() / 1000) + 3 * 86400;
+  r.sign.phone = { signedIn: true, expires: exp2 };
+  r.sign.apps = { [UDID]: [], [UDID2]: [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.X', twindesk: true, expires: exp2 }] };
+  assert.strictEqual(r.sign._byPhone(new Set([UDID, UDID2])), UDID2, 'the expiry match alone suggests the other device');
+  assert.strictEqual(r.sign._udid(), UDID, 'the bound device is not overridden by the suggestion');
+  r.sign.close();
+
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('iossign: ok');
   process.exit(0);

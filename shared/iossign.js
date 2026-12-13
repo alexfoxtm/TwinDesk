@@ -691,11 +691,13 @@ class IosSign extends EventEmitter {
       return roster[focus] ? focus : Object.keys(roster)[0] || '';
     }
     const have = new Set(this.devices.filter((d) => !this.developer || d.muxUdid).map((d) => d.udid));
-    if (!this.developer) {
+    const bound = this._boundUdid();
+    // The expiry match is only a suggestion for the picker: an explicit binding is the person's
+    // choice and is never overridden by it (as _remember never replaces one).
+    if (!this.developer && !bound) {
       const mine = this._byPhone(have);
       if (mine) return mine;
     }
-    const bound = this._boundUdid();
     if (this.developer && session) return have.has(bound) ? bound : '';
     const picked = this.developer ? c.appleDevice || bound || c.alone : this._ios() ? bound : c.alone;
     const exact = str(picked, 64).toUpperCase();
