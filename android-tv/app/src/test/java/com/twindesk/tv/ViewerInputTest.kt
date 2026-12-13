@@ -1,9 +1,10 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The viewer's pure policies (ViewerInput and ViewerAttach, used by ViewerActivity): which side of the
 // viewer gets a remote key, what a key that changes the bar owns, whether a posted attach may still
-// touch the WebView, and whether a page callback may publish its playing state. Four input cases:
-// cancel (Back), focus loss, a channel switch (a bar button), and repeated input stopped. The attach
-// and publish tables add the closed-WebView, late, and detached cases.
+// touch the WebView, whether a page callback may act on the session, and whether one may publish its
+// playing state. Four input cases: cancel (Back), focus loss, a channel switch (a bar button), and
+// repeated input stopped. The attach, serve and publish tables add the closed-WebView, late, and
+// detached cases.
 package com.twindesk.tv
 
 import android.view.KeyEvent
@@ -91,6 +92,31 @@ class ViewerInputTest {
     fun attachPolicy() {
         for (c in attachCases) {
             assertEquals(c.name, c.may, ViewerAttach.mayAttach(c.started, c.closed, c.asked, c.latest))
+        }
+    }
+
+    // A page callback (WebHost's send, move or detail): may it act on the session?
+    private class Serve(val callback: String, val name: String, val attachedHost: Boolean, val closed: Boolean, val generation: Int = 0, val latest: Int = 0, val may: Boolean)
+
+    private val serveCases = listOf(
+        Serve("send", "the viewer is attached to that host", attachedHost = true, closed = false, may = true),
+        Serve("send", "the host was detached first", attachedHost = false, closed = false, may = false),
+        Serve("send", "the WebView was closed first", attachedHost = true, closed = true, may = false),
+        Serve("move", "the viewer is attached to that host", attachedHost = true, closed = false, may = true),
+        Serve("move", "the host was detached first", attachedHost = false, closed = false, may = false),
+        Serve("move", "the WebView was closed first", attachedHost = true, closed = true, may = false),
+        Serve("detail", "the viewer is attached to that host and its offer is current", attachedHost = true, closed = false, generation = 7, latest = 7, may = true),
+        Serve("detail", "the host was detached first", attachedHost = false, closed = false, generation = 7, latest = 7, may = false),
+        Serve("detail", "a late callback from the generation before the restart", attachedHost = true, closed = false, generation = 7, latest = 8, may = false),
+        Serve("detail", "the WebView was closed first", attachedHost = true, closed = true, generation = 7, latest = 7, may = false),
+    )
+
+    @Test
+    fun servePolicy() {
+        for (c in serveCases) {
+            val may = if (c.callback == "detail") ViewerAttach.mayPublish(c.attachedHost, c.closed, c.generation, c.latest)
+            else ViewerAttach.mayServe(c.attachedHost, c.closed)
+            assertEquals("${c.callback}: ${c.name}", c.may, may)
         }
     }
 

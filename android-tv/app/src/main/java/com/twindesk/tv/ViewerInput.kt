@@ -57,10 +57,15 @@ internal object ViewerAttach {
     fun mayAttach(started: Boolean, closed: Boolean, asked: Int, latest: Int): Boolean =
         started && !closed && asked == latest
 
-    // Whether a page callback (WebHost's videoState) may publish to the session. Only the host the
-    // viewer is actually attached to may, and only in the generation of the offer it is playing:
-    // detach moves the generation on, so a detached host's late callback publishes nothing, and
-    // after a restart the old generation's publishes nothing either.
+    // Whether a page callback that carries no generation (WebHost's send or move) may act on the
+    // session. Only the host the viewer is actually attached to may, and not once its WebView closed.
+    fun mayServe(attachedHost: Boolean, closed: Boolean): Boolean =
+        attachedHost && !closed
+
+    // Whether a page callback (WebHost's videoState or detail) may publish to the session. Only the
+    // host the viewer is actually attached to may, and only in the generation of the offer it is
+    // playing: detach moves the generation on, so a detached host's late callback publishes nothing,
+    // and after a restart the old generation's publishes nothing either.
     fun mayPublish(attachedHost: Boolean, closed: Boolean, generation: Int, latest: Int): Boolean =
         attachedHost && !closed && generation == latest
 }
