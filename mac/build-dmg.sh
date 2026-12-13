@@ -31,12 +31,22 @@ case "$DMG_NAME" in
   *) DMG="dist/$DMG_NAME" ;;
 esac
 VOLNAME="TwinDesk Fork $VER"
-VENV="dist/.dmgbuild"
+DIR=$(cd "$(dirname "$DMG")" && pwd -P)
+DMG="$DIR/$(basename "$DMG")"
+WORK=$(mktemp -d "$DIR/.twindesk-dmg.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+CANDIDATE="$WORK/$(basename "$DMG")"
+LOCK_HASH=$(shasum -a 256 dmg/requirements.lock | cut -c 1-16)
+VENV="dist/.dmgbuild-$LOCK_HASH"
 
-if [ ! -x "$VENV/bin/dmgbuild" ]; then
+if [ ! -x "$VENV/bin/dmgbuild" ] || [ ! -f "$VENV/.complete" ]; then
   echo "Installing dmgbuild into $VENV..."
   python3 -m venv "$VENV"
-  "$VENV/bin/pip" install --quiet --disable-pip-version-check dmgbuild
+  "$VENV/bin/pip" install --quiet --disable-pip-version-check --require-hashes --only-binary=:all: -r dmg/requirements.lock
+  touch "$VENV/.complete"
 fi
 
 # Notarization: the app first, its ticket stapled to it before it goes into the image (#75), so a copy
@@ -54,7 +64,7 @@ notarize() { # <file to submit>
 NOTARY=""
 if { [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; } || [ -n "$APPLE_KEYCHAIN_PROFILE" ]; then
   NOTARY=1
-  ZIP="dist/.notarize-app.zip"
+  ZIP="$WORK/notarize-app.zip"
   echo "Submitting $APP to Apple Notary Service..."
   rm -f "$ZIP"
   ditto -c -k --keepParent "$APP" "$ZIP"
@@ -65,24 +75,25 @@ if { [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE
 fi
 
 echo "Creating disk image $DMG..."
-rm -f "$DMG"
 "$VENV/bin/dmgbuild" -s dmg/settings.py \
   -D app="$APP" -D icon=dist/TwinDesk.icns -D background=dmg/background.tiff \
-  "$VOLNAME" "$DMG"
-
-echo "DMG created successfully: $DMG"
-ls -lh "$DMG"
+  "$VOLNAME" "$CANDIDATE"
 
 # Developer ID signing & Apple Notarization (optional, avoids Gatekeeper quarantine)
 if [ -n "$MAC_IDENTITY" ]; then
   echo "Signing $DMG with Developer ID: $MAC_IDENTITY..."
-  codesign --force --sign "$MAC_IDENTITY" --timestamp "$DMG"
+  codesign --force --sign "$MAC_IDENTITY" --timestamp "$CANDIDATE"
 fi
 
 if [ -n "$NOTARY" ]; then
   echo "Submitting $DMG to Apple Notary Service..."
-  notarize "$DMG"
+  notarize "$CANDIDATE"
   echo "Stapling notarization ticket to $DMG..."
-  xcrun stapler staple "$DMG"
+  xcrun stapler staple "$CANDIDATE"
   echo "Successfully notarized and stapled, the app inside too: Gatekeeper quarantine will not block them."
 fi
+
+hdiutil verify "$CANDIDATE"
+mv -f "$CANDIDATE" "$DMG"
+echo "DMG created successfully: $DMG"
+ls -lh "$DMG"

@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/twindesk-build-contract.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+mkdir "$WORK/repo"
+cd "$WORK/repo"
+mkdir -p tools/build ios mac/scripts android stub
+cp "$ROOT/tools/build/local-build.sh" tools/build/
+cp "$ROOT/mac/scripts/fork-build.sh" mac/scripts/
+printf '%s\n' 'CURRENT_PROJECT_VERSION = 168' > ios/ForkBuild.xcconfig
+printf '#!/bin/bash\nexit 0\n' > stub/java
+printf '#!/bin/bash\nexit "${FAIL_BUILD:-0}"\n' > android/gradlew
+cp stub/java stub/go
+chmod +x stub/java stub/go android/gradlew
+git init -q
+git add .
+git -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
+head=$(git rev-parse HEAD)
+export PATH="$WORK/repo/stub:$PATH" TWINDESK_COMPILE_SLOT="$WORK/slot" TWINDESK_COMPILE_WAIT_SECONDS=0
+tools/build/local-build.sh android "$head" --check
+test ! -e "$TWINDESK_COMPILE_SLOT"
+if tools/build/local-build.sh android 0000000000000000000000000000000000000000 --check; then exit 1; fi
+mkdir "$TWINDESK_COMPILE_SLOT"
+if tools/build/local-build.sh android "$head"; then exit 1; fi
+rmdir "$TWINDESK_COMPILE_SLOT"
+if FAIL_BUILD=11 tools/build/local-build.sh android "$head"; then exit 1; fi
+test ! -e "$TWINDESK_COMPILE_SLOT"
+tools/build/local-build.sh android "$head"
+test ! -e "$TWINDESK_COMPILE_SLOT"
+echo 'local build contract fixtures passed'

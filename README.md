@@ -77,11 +77,11 @@ The repository contains separate platform projects. The Mac app uses Node.js and
 
 ### macOS
 
-Install Xcode command-line tools and Node.js, then run the development app.
+Install Xcode command-line tools and activate the Node.js version in [`.node-version`](.node-version), then run the development app.
 
 ```sh
 cd mac
-npm install
+npm ci
 npm run build:helper
 npm start
 ```
@@ -110,6 +110,35 @@ bash ios/build.sh
 ```
 
 The output is `ios/dist/TwinDesk.ipa`. Sign it for the target device through your chosen Apple development or sideloading workflow. [`ios/ForkBuild.xcconfig`](ios/ForkBuild.xcconfig) supplies the fork build counter shared by the platform builds.
+
+### Build checks and cleanup
+
+Use a clean dedicated checkout of the exact commit. Run
+`tools/build/local-build.sh ios <full-commit> --check` for a quick preflight,
+or omit `--check` to build. Platforms are `mac`, `android`, `tv`, and `ios`.
+Prepare macOS dependencies with `npm ci` first. This entrypoint never
+installs, pushes, or publishes; the Mac candidate uses the existing local
+build signing policy, and the iOS/iPadOS IPA remains unsigned. Android
+and TV local candidates are debug builds. The compile slot is shared
+with release adapters; never delete its directory while another job may
+own it. A timed-out or crashed slot must be inspected before reuse.
+
+CI release attachments only come from a clean checkout of the current
+fork main commit under a matching existing tag. Android and the APK
+embedded in the Mac release require the existing update signing identity
+and its configured fingerprint (`ANDROID_SIGNER_SHA256`); Mac release
+attachments also require Developer ID signing, notarization, and a
+verified team (`MAC_RELEASE_TEAM_ID`). CI sideloading IPA attachment
+takes explicit opt-in and does not replace the local signed-device
+workflow. Release jobs never create tags or overwrite an existing asset.
+
+The generated IPA and Mac app are staged before replacing deliverables.
+Keep signed known-good packages, checksums and device readback outside
+temporary directories. The network cache defaults to
+`~/Library/Caches/TwinDesk/network` on macOS and can be overridden with
+`TWINDESK_NETWORK_CACHE`. Do not remove a generated Xcode network framework's
+cache target while a checkout links to it. Do not reuse the old
+release-168 scratch tree as a build recipe.
 
 ## Documentation and support
 

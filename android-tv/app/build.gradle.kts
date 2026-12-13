@@ -20,6 +20,13 @@ val sharePhone = tasks.register<Sync>("sharePhone") {
     }
 }
 
+val forkBuild = providers.fileContents(rootProject.layout.projectDirectory.file("../ios/ForkBuild.xcconfig"))
+    .asText.map { config ->
+        val assignments = Regex("(?m)^CURRENT_PROJECT_VERSION = ([1-9][0-9]{0,3})$").findAll(config).toList()
+        require(assignments.size == 1) { "Set one positive numeric build (1–9999) in ios/ForkBuild.xcconfig" }
+        assignments.single().groupValues[1].toInt()
+    }.get()
+
 android {
     namespace = "com.twindesk.tv"
     compileSdk = 37
@@ -27,7 +34,7 @@ android {
         applicationId = "com.twindesk.tv"
         minSdk = 24 // Android TV 7.0 (older TVs: received files go straight into Downloads, Files.kt)
         targetSdk = 36
-        versionCode = 30300
+        versionCode = 100_000 + forkBuild // Monotonic above the previous TV code (30300).
         versionName = "3.3.4"
     }
     sourceSets {

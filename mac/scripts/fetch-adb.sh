@@ -1,22 +1,31 @@
 #!/bin/sh
-# TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-# Fetches adb for macOS (Android platform-tools) into mac/vendor/adb/adb. build-app.sh runs it,
-# so the packaged app has adb for wireless debugging (mac/adb.js finds it there). A dev run can
-# use the Android SDK's or Homebrew's adb instead. Needs curl and unzip (both ship with macOS).
-set -e
+# Official Google Platform-Tools 37.0.1 (Darwin). Pin both archive and executable.
+set -eu
 cd "$(dirname "$0")/.."
 DEST=vendor/adb
-[ -x "$DEST/adb" ] && exit 0
-
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/twindesk-adb.XXXXXX")
-trap 'rm -rf "$TMP"' EXIT
-echo "Downloading adb (Android platform-tools)…"
-curl -fsSL -o "$TMP/platform-tools.zip" https://dl.google.com/android/repository/platform-tools-latest-darwin.zip
-unzip -q "$TMP/platform-tools.zip" -d "$TMP"
+version=37.0.1
+zip_sha=ee39ad5967e95c2a07f04dbcbde96b1a0c916ba376096db5d2f498b7727a5d1d
+adb_sha=1811e253b21b12cbfda7201ebaf86c10e7ddcb5c606a7a81f7c82b4c429c2d3b
+match() { [ -f "$2" ] && printf '%s  %s\n' "$1" "$2" | shasum -a 256 -c --status; }
+if [ -x "$DEST/adb" ] && match "$adb_sha" "$DEST/adb"; then exit 0; fi
 mkdir -p "$DEST"
-cp "$TMP/platform-tools/adb" "$DEST/adb"
-chmod +x "$DEST/adb"
-for f in NOTICE.txt source.properties; do
-  [ -f "$TMP/platform-tools/$f" ] && cp "$TMP/platform-tools/$f" "$DEST/$f"
-done
-echo "adb is in $DEST"
+TMP=$(mktemp -d "$DEST/.fetch.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}/platform-tools"
+if match "$adb_sha" "$SDK/adb" && [ -f "$SDK/NOTICE.txt" ] && [ -f "$SDK/source.properties" ]; then
+  SOURCE=$SDK
+else
+  echo "Downloading pinned Android Platform-Tools $version"
+  curl -fsSL --retry 2 --connect-timeout 15 --max-time 120 -o "$TMP/platform-tools.zip" "https://dl.google.com/android/repository/platform-tools_r$version-darwin.zip"
+  match "$zip_sha" "$TMP/platform-tools.zip" || { echo 'Android platform-tools archive SHA-256 mismatch' >&2; exit 1; }
+  unzip -q "$TMP/platform-tools.zip" -d "$TMP"
+  SOURCE="$TMP/platform-tools"
+fi
+match "$adb_sha" "$SOURCE/adb" || { echo 'adb SHA-256 mismatch' >&2; exit 1; }
+cp "$SOURCE/NOTICE.txt" "$SOURCE/source.properties" "$TMP/"
+cp "$SOURCE/adb" "$TMP/adb"
+chmod +x "$TMP/adb"
+mv -f "$TMP/NOTICE.txt" "$TMP/source.properties" "$DEST/"
+mv -f "$TMP/adb" "$DEST/adb"

@@ -773,6 +773,14 @@ function main() {
     commitApk(olderNotUsed, 'commit-apk\n');
     write(path.join(olderNotUsed.root, 'android/dist/twindesk-full-3.2.1-zzzzzzzz-full.apk'), 'older-apk\n');
     placeBuiltApp(olderNotUsed);
+    const rejected = run(olderNotUsed, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /bundled apk sha256 .* does not match/);
+    for (const command of ['osascript', 'ditto', 'open', 'adb']) {
+      assert.equal(called(callsOf(olderNotUsed.calls), command).length, 0, command);
+    }
+    fs.writeFileSync(olderNotUsed.calls, '');
+    placeBuiltApp(olderNotUsed, 'commit-apk\n');
     const result = run(olderNotUsed, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const installs = called(callsOf(olderNotUsed.calls), 'adb').filter((line) => line.split('\t').includes('install'));
@@ -859,7 +867,7 @@ function main() {
 
   const phoneFail = makeCheckout();
   try {
-    placeBuiltApp(phoneFail);
+    placeBuiltApp(phoneFail, 'commit-apk\n');
     placeInstalled(phoneFail);
     commitApk(phoneFail, 'commit-apk\n');
     write(path.join(phoneFail.stubDir, 'install-fail'), '1');
@@ -883,7 +891,7 @@ function main() {
     const result = run(skipMacDry, ['--dry-run', '--skip-mac']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /codesign/);
-    assert.doesNotMatch(result.stdout, /shasum/);
+    assert.match(result.stdout, /shasum/);
     assert.equal(called(callsOf(skipMacDry.calls), 'adb').length, 0);
     fs.writeFileSync(skipMacDry.calls, '');
     const both = run(skipMacDry, ['--dry-run', '--skip-mac', '--no-install']);

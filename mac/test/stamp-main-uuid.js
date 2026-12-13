@@ -132,7 +132,7 @@ function indexOfUuid(buf, text) {
 function main() {
   const build = fs.readFileSync(path.join(root, 'mac', 'build-app.sh'), 'utf8');
   const packed = build.indexOf('electron-packager');
-  const stamped = build.indexOf('node scripts/stamp-main-uuid.js dist/TwinDesk.app');
+  const stamped = build.indexOf('node scripts/stamp-main-uuid.js "$APP"');
   const signed = build.indexOf('codesign ');
   assert.ok(packed > 0 && stamped > packed && signed > stamped);
   assert.equal(build.split('stamp-main-uuid.js').length - 1, 1);

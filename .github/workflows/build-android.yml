@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release to put the files on (e.g. v2.0.1; made as a draft if it isn't there). Empty = run artifacts only.
+        description: Exact existing fork version/build tag. Empty = CI workflow artifacts only; nothing attached to a release.
         required: false
         default: ''
       ref:
@@ -22,9 +22,29 @@ jobs:
 
     steps:
       # main unless another branch is asked for (ref), whichever branch the run was started from.
+      - name: Require the maintained main ref for release requests
+        if: inputs.tag != ''
+        env:
+          SELECTED_REF: ${{ inputs.ref }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$SELECTED_REF" = main
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || 'main' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+
+      - name: Check release provenance
+        if: inputs.tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: bash tools/build/release-guard.sh ref "$RELEASE_TAG"
 
       - uses: actions/setup-go@v5
         with:
@@ -43,16 +63,23 @@ jobs:
       - name: Signing key
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          EXPECTED_ANDROID_SIGNER_SHA256: ${{ vars.ANDROID_SIGNER_SHA256 }}
         run: |
+          if [ -n "$RELEASE_TAG" ]; then
+            test -n "$KEYSTORE" || { echo "Release keystore required" >&2; exit 1; }
+            [[ "$EXPECTED_ANDROID_SIGNER_SHA256" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "Configure the trusted Android signer fingerprint" >&2; exit 1; }
+          fi
           if [ -z "$KEYSTORE" ]; then
             echo "::warning::No ANDROID_KEYSTORE secret: signed with the runner's debug key"
           else
+            umask 077
             mkdir -p ~/.android
             echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
           fi
 
       - name: Install Android NDK
-        run: sdkmanager "ndk;29.0.14206865"
+        run: sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;29.0.14206865"
 
       - name: Build the standard and full APKs
         working-directory: android
@@ -71,17 +98,26 @@ jobs:
           v=$(grep -m1 versionName app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
           cp app/build/outputs/apk/release/app-release.apk "../android/dist/TwinDesk-TV-$v.apk"
 
+      - name: Verify every release APK signer
+        if: inputs.tag != ''
+        env:
+          EXPECTED_ANDROID_SIGNER_SHA256: ${{ vars.ANDROID_SIGNER_SHA256 }}
+        run: |
+          export APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          for apk in android/dist/TwinDesk-*.apk; do
+            bash tools/build/release-guard.sh android "$apk"
+          done
+
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
           name: twindesk-android
           path: android/dist/TwinDesk-*.apk
+          if-no-files-found: error
 
-      # Straight onto the release, no download and re-upload.
-      - name: Upload to the release
+      - name: Attach verified files to the existing release
         if: inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view "${{ inputs.tag }}" >/dev/null 2>&1 || gh release create "${{ inputs.tag }}" --draft --target main --title "${{ inputs.tag }}" --notes "" || true
-          gh release upload "${{ inputs.tag }}" android/dist/TwinDesk-*.apk --clobber
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: gh release upload "$RELEASE_TAG" android/dist/TwinDesk-*.apk
