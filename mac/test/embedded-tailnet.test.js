@@ -399,6 +399,7 @@ test('interactive iOS viewer binds Direct input and display requests to one live
   const helper = { running: true, send: op => injected.push(op), request: async () => ({ text: true, secure: true }) };
   const input = new Input(server, helper, { target: () => target }, { enabled: () => allowed });
   const stream = Object.assign(new EventEmitter(), { session: 4, viewer: true, view: { status: 'starting' },
+    lockLifetime: 0, noteLock() { this.lockLifetime++; this.emit('lock'); },
     active: { session: 4, socket: ws, width: 800, height: 600 },
     viewedDisplay: () => ({ ...target, pixelWidth: 800, pixelHeight: 600 }) });
   const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleState: () => 'active' });
@@ -450,8 +451,10 @@ test('interactive iOS viewer binds Direct input and display requests to one live
   assert.equal(injected.at(-1), 'releaseAll');
   sync();
   powerMonitor.emit('lock-screen');
+  assert.equal(stream.lockLifetime, 1);
   assert.equal(sent.at(-1).on, false);
   powerMonitor.emit('unlock-screen');
+  assert.equal(stream.lockLifetime, 2);
   assert.equal(sent.at(-1).on, true);
   ctx.canShareMacRoute = () => false;
   assert.equal(receive({ ...next, inputEpoch: sent.at(-1).inputEpoch }), false);
