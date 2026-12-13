@@ -1,0 +1,98 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// TwinDesk Web windows: a device's pages (tabs) opening, closing and reopening. One device keeps its
+// session while any window is open, and a reopened window gets the same session back.
+// Run with: node shared/test/web-windows.js
+'use strict';
+
+const assert = require('assert');
+const { createHash } = require('crypto');
+const { EventEmitter } = require('events');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+let WebHub;
+try { ({ WebHub } = require('../web/webhub.js')); } catch (e) { console.log('web-windows: hub skipped (' + e.message + ')'); process.exit(0); }
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-windows-'));
+const key = 'disposable-test-key';
+const id = 'browser';
+
+function hubWith(opts = {}) {
+  const hub = new WebHub({
+    dir: fs.mkdtempSync(path.join(dir, 'hub-')),
+    getCfg: () => ({}),
+    self: () => ({ id: 'pc', name: 'PC', os: 'mac' }),
+    ...opts,
+  });
+  hub.devices.push({ id, name: 'browser', os: 'ios', notifs: true, keyHash: createHash('sha256').update(key).digest('hex') });
+  return hub;
+}
+
+const sockets = [];
+function open(hub) {
+  const sent = [];
+  const ws = Object.assign(new EventEmitter(), {
+    readyState: 1, sent,
+    send: (m) => sent.push(JSON.parse(m)),
+    close() { if (this.readyState === 1) { this.readyState = 3; this.emit('close'); } },
+    ping() {},
+    terminate() { this.close(); },
+  });
+  sockets.push(ws);
+  hub._socket(ws, { socket: { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' } });
+  ws.emit('message', JSON.stringify({ t: 'hello', id, key }));
+  assert.strictEqual(ws.dev, id, 'the window is welcomed');
+  return ws;
+}
+
+// Two windows on one device: closing one leaves the device and its session; the last ends it.
+function secondWindow() {
+  const wants = [];
+  const hub = hubWith({ notifSource: Object.assign(new EventEmitter(), { want: (on) => wants.push(on) }) });
+  hub.remoteBus.dev = id;
+  hub.remoteBus.current = { id, name: 'browser', os: 'android' };
+  let closed = 0;
+  hub.remoteBus.on('closed', () => closed++);
+  const first = open(hub);
+  const second = open(hub);
+  assert.strictEqual(hub.socks.get(id).size, 2, 'two windows, one device');
+  assert.strictEqual(hub._primary(id), second, 'the newest window speaks for the device');
+  first.close();
+  assert.strictEqual(hub.socks.get(id).size, 1, 'the other window stays');
+  assert.strictEqual(closed, 0, 'one window closing does not end the device session');
+  assert.strictEqual(hub.remoteBus.dev, id);
+  assert.strictEqual(wants[wants.length - 1], true, 'notifications are still wanted');
+  second.close();
+  assert.ok(!hub.socks.has(id), 'the last window closes the device');
+  assert.strictEqual(closed, 1, 'the last window ends the session');
+  assert.strictEqual(hub.remoteBus.dev, null);
+  assert.strictEqual(wants[wants.length - 1], false, 'notifications stop with the last window');
+}
+
+// Reopening after every window closed reuses the device: the same session token and the same chat.
+function reopen() {
+  const hub = hubWith();
+  hub._chatAdd(id, { from: 'phone', text: 'kept while closed' });
+  const first = open(hub);
+  const token = first.sent.find((m) => m.t === 'welcome').token;
+  first.close();
+  const again = open(hub);
+  const welcome = again.sent.find((m) => m.t === 'welcome');
+  assert.strictEqual(welcome.token, token, 'the reopened window gets the same session');
+  assert.strictEqual(hub.devices.filter((d) => d.id === id).length, 1, 'the device is reused, not paired again');
+  const chat = again.sent.find((m) => m.t === 'chat.all');
+  assert.deepStrictEqual(chat.items.map((x) => x.text), ['kept while closed'], 'the chat comes back with it');
+  assert.strictEqual(hub._send(id, { t: 'ping' }), true);
+  assert.ok(again.sent.some((m) => m.t === 'ping'), 'messages reach the reopened window');
+  again.close();
+}
+
+try {
+  secondWindow();
+  reopen();
+  console.log('web-windows: a second window keeps the session, the last ends it, reopen reuses it');
+} finally {
+  for (const ws of sockets) ws.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+}
