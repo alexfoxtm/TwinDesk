@@ -804,6 +804,16 @@ class Link(
         return widgetRouteRevision === revision && sendOn(w, m)
     }
 
+    // A feature message on the exact primary tenure it was prepared for, under the same lock as
+    // admission and terminal callbacks: a socket retired (or closing) between the caller's check
+    // and this send gets nothing. sendFor() alone checks only the socket object and the pair.
+    internal fun sendForLive(route: TrustedRoute?, m: JSONObject): Boolean = synchronized(roundTripLock) {
+        if (route == null || closingOwner === route.marker) return@synchronized false
+        if (widgetRouteRevision !== route.revision) return@synchronized false
+        val w = matches(route) ?: return@synchronized false
+        sendOn(w, m)
+    }
+
     private fun matches(route: TrustedRoute?): WebSocket? {
         if (parting || route == null) return null
         val w = ws ?: return null

@@ -125,6 +125,12 @@ object Proto {
         const val DECK_WINS = "deck.wins"
         const val DECK_PLACE = "deck.place"
         const val DECK_ARRANGE = "deck.arrange"
+        // The viewer's Apps strip (ViewerDockApps.kt): a bounded list of the Mac's real apps and
+        // one activation, bound to this viewer's capture session and viewed display.
+        const val SCREEN_APPS = "screen.apps"
+        const val SCREEN_APPS_RESULT = "screen.apps.result"
+        const val SCREEN_APP_ACTIVATE = "screen.app.activate"
+        const val SCREEN_APP_ACTIVATE_RESULT = "screen.app.activate.result"
         const val REMOTE_HELLO = "remote.hello"
         const val REMOTE_STATE = "remote.state"
         const val REMOTE_RELEASE = "remote.release"
