@@ -178,8 +178,11 @@ function main() {
     assert.equal(fs.existsSync(path.join(app, 'Contents/Resources/app/mac/STALE-STAGE')), false, 'stale stage file');
     assert.equal(fs.existsSync(path.join(app, 'STALE-APP')), false, 'stale intermediate app');
     assert.equal(fs.existsSync(path.join(app, 'Contents/Resources/app/STALE-PREVIOUS')), false, 'previous-before copy');
-    assert.equal(fs.existsSync(path.join(ctx.mac, 'dist/TwinDesk.app')), false, 'the intermediate app was cleaned');
-    assert.equal(fs.existsSync(path.join(ctx.mac, 'dist/stage')), false, 'the stage was cleaned');
+    // The packager's own work directory (the stage and the intermediate app inside it) is
+    // cleaned on exit, whatever happened: nothing named .build.* stays in dist.
+    assert.deepEqual(
+      fs.readdirSync(path.join(ctx.mac, 'dist')).filter((name) => name.startsWith('.build.')),
+      [], 'the work directory was cleaned');
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
