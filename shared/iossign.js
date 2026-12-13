@@ -727,13 +727,13 @@ class IosSign extends EventEmitter {
   }
 
   // The device found for the connected iPhone is kept as its own, so its apps are listed there
-  // even while this computer doesn't see it (sign.info) and a later look starts from it. An
-  // explicit binding is never replaced: it is the person's choice, not a guess.
+  // even while this computer doesn't see it (sign.info) and a later look starts from it. Only a
+  // live owner (an authenticated, unreleased pairing) is remembered: a forgotten one keeps no
+  // binding. An explicit binding is never replaced: it is the person's choice, not a guess.
   _remember(udid) {
-    const cur = this.link.current;
-    const peer = cur && (cur.deviceId || cur.id);
-    if (!udid || !this._ios() || !peer || (this.cfg().device || {})[peer]) return;
-    this.setCfg({ device: { ...(this.cfg().device || {}), [peer]: udid } });
+    const owner = this._owner();
+    if (!udid || !this._ios() || !owner || (this.cfg().device || {})[owner.deviceId]) return;
+    this.setCfg({ device: { ...(this.cfg().device || {}), [owner.deviceId]: udid } });
   }
 
   _wireUdid(udid) { return this.devices.find((d) => d.udid === udid)?.muxUdid || udid; }

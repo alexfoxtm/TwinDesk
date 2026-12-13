@@ -672,6 +672,24 @@ const until = async (what, fn) => {
   assert.strictEqual(r.sign._udid(), UDID2, 'no binding: the wired device is chosen');
   r.sign.close();
 
+  // A released (forgotten) pairing is no longer the owner: its binding is not read, and a look
+  // does not remember a device for it again while it is released.
+  r = rig({ on: false, device: { 'phone-1': UDID } });
+  r.link.current = { os: 'ios', deviceId: 'phone-1', pairId: 'pair-2', authed: true, released: true };
+  assert.strictEqual(r.sign._boundUdid(), '', 'a released pairing owns no binding');
+  r.sign.close();
+  r = rig({ on: false });
+  r.sign.devices = [{ udid: UDID }];
+  r.link.current = { os: 'ios', deviceId: 'phone-1', pairId: 'pair-1', authed: true, released: true };
+  r.sign._remember(r.sign._udid());
+  assert.strictEqual(r.cfg().device, undefined, 'a released pairing is remembered as no device');
+  r.sign.close();
+
+  // One iPhone's binding is never read for another.
+  r = rig({ on: false, device: { 'phone-old': UDID } });
+  assert.strictEqual(r.sign._boundUdid(), '', 'another peer’s binding is not read for this one');
+  r.sign.close();
+
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('iossign: ok');
   process.exit(0);
