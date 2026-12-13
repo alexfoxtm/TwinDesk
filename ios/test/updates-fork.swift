@@ -70,6 +70,9 @@ struct UpdatesForkTest {
         // A raw Mac tag alone can't attest to an asset or beat the confirmed one.
         check(Updates.installTarget(own: "", ownDownload: nil, mac: "3.3.4-168", current: "3.3.4", installedBuild: 167) == "", "a Mac tag alone is not installable")
         check(Updates.installTarget(own: "3.3.4-168", ownDownload: ipa, mac: "3.3.4-169", current: "3.3.4", installedBuild: 167) == "", "a newer unconfirmed Mac tag is not installable")
+        // The computer's current release agrees only when it names none or the same one.
+        check(Updates.agrees(mac: "v3.3.4-168", promised: "3.3.4-168"), "the same Mac release agrees")
+        check(!Updates.agrees(mac: "3.3.4-169", promised: "3.3.4-168"), "a different Mac release does not authorize the promised one")
 
         // Only a fork release link is used.
         check(Updates.forkURL("https://github.com/InukaAsith/TwinDesk/releases/tag/v3.3.4") == nil, "an upstream link is refused")
@@ -151,6 +154,21 @@ struct UpdatesForkTest {
         updates.wantUpdate(tag: "3.3.4-167") { old.append($0) }
         answer(pending.count - 1, release("v3.3.4-167", ["TwinDesk.ipa"]), 200)
         check(old == [""], "an older release does not confirm")
+
+        // Refresh automatically going off retires a request the computer made by itself, even if it
+        // comes back on; an explicit one still acts.
+        var automatic: [String] = []
+        updates.wantUpdate(tag: "3.3.4-173", automatic: true) { automatic.append($0) }
+        let auto = pending.count - 1
+        updates.cancelAutomaticWant()
+        answer(auto, release("v3.3.4-173", ["TwinDesk.ipa"]), 200)
+        check(automatic.isEmpty, "a withdrawn automatic request does not act")
+        var explicit: [String] = []
+        updates.wantUpdate(tag: "3.3.4-174") { explicit.append($0) }
+        let now = pending.count - 1
+        updates.cancelAutomaticWant()
+        answer(now, release("v3.3.4-174", ["TwinDesk.ipa"]), 200)
+        check(explicit == ["3.3.4-174"], "an explicit request survives the automatic switch")
 
         if failures > 0 { exit(1) }
         print("updates-fork: fork source, build tag, source-only release, install target, asset identity and managed request passed")

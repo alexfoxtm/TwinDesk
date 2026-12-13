@@ -102,7 +102,12 @@ final class Signer: Feature {
     // Refresh by itself when the computer says it's time (on).
     var auto: Bool {
         get { core.store.flag("sign.auto", true) }
-        set { core.store.setFlag("sign.auto", newValue); tell(); core.changed() }
+        set {
+            core.store.setFlag("sign.auto", newValue)
+            if !newValue { core.updates.cancelAutomaticWant() } // by itself no longer: a tapped or explicit now request stays
+            tell()
+            core.changed()
+        }
     }
 
     // Off until turned on, here (behind its warning) or on the computer (behind the same warning
@@ -293,11 +298,11 @@ final class Signer: Feature {
 
     // A managed update the computer named (or a notification promised): confirm that exact release
     // before installing it or alerting about it. When the answer comes, the same request, owner,
-    // connection and switches are checked again; a disconnect, the switch going off or a newer
-    // request retires it in Updates.
+    // connection, switches and the computer's current release are checked again; a disconnect, the
+    // switch going off, a different release or a newer request retires it in Updates.
     private func wantUpdate(_ version: String, now: Bool, ask: Bool) {
         let owner = core.host?.id
-        core.updates.wantUpdate(tag: version) { [weak self] tag in
+        core.updates.wantUpdate(tag: version, automatic: !now) { [weak self] tag in
             guard let self else { return }
             defer { self.core.updates.endWant() }
             guard !tag.isEmpty else {
@@ -305,6 +310,8 @@ final class Signer: Feature {
                 return
             }
             guard self.on, !self.running, self.core.connected, self.core.host?.id == owner, self.available, self.facts.signedIn else { return }
+            guard now || self.auto else { return } // the automatic switch may have gone off while this waited
+            guard Updates.agrees(mac: self.latest, promised: tag) else { return } // the computer may name another release now
             guard Updates.installTarget(own: self.core.updates.latest, ownDownload: self.core.updates.download,
                                         mac: tag, current: self.core.updates.current, installedBuild: self.core.updates.currentBuild) == tag else { return }
             let unlocked = UIApplication.shared.isProtectedDataAvailable
