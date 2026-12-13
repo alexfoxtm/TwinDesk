@@ -99,8 +99,10 @@ socket's late failure does not retire a replacement. Disconnecting, replacing or
 socket (even to the same computer), closing it, leaving the card or the app becoming inactive
 drops a waiting Check before a deadline already queued on main can fire. Leaving the card or
 becoming inactive also cancels taps still queued for admission. Starting a handoff retires the
-old button and refreshes the current route, so a failed move leaves the surviving socket
-checkable without another welcome. A tap from before a route change starts nothing. Check progress never
+old button and refreshes the current route. If the move times out, the surviving socket
+can be checked without another welcome. An identity mismatch during the move can still
+suspend checks and laptop battery updates on the surviving connection. A tap from before
+a route change starts nothing. Check progress never
 sends a heartbeat, and no opaque echo replaces the passive RTT. The Doctor labels the route in use
 with the same rule as every other status line, Tailscale first, then USB, Bluetooth, Ethernet,
 Wi-Fi; with both wired and Wi-Fi up, the peer address's one matching subnet decides, so an
