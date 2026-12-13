@@ -1,5 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The share extension's staging and cleanup without a device, a share sheet or the app: a
+// The share extension's staging and one ending without a device, a share sheet or the app: a
 // disposable directory of fake payloads stands in for the adapter/IO, and two sessions share it.
 import Foundation
 
@@ -47,7 +47,7 @@ struct ShareSessionTests {
         precondition(exists(a) && exists(b))
         done.remove(a) // the extension removes each file as it is sent
         precondition(!exists(a))
-        done.finish()
+        precondition(done.end(.completed) == .completed)
         precondition(!exists(done.directory), "a finished session leaves no staged files")
         precondition(!exists(b) && exists(newerFile))
 
@@ -57,7 +57,7 @@ struct ShareSessionTests {
         let c = stage(mid, "c.txt", "c")!
         let d = stage(mid, mid.subdirectory("1")!, "d.txt", "d")!
         precondition(exists(c) && exists(d))
-        mid.cancel()
+        precondition(mid.end(.cancelled) == .cancelled)
         precondition(!mid.isOpen)
         precondition(!exists(mid.directory), "a cancelled session leaves no staged files")
         precondition(exists(newerFile))
@@ -71,7 +71,7 @@ struct ShareSessionTests {
         mid.remove(newerFile)
         precondition(exists(newerFile))
         precondition(!mid.stage(late, to: newer.directory.appendingPathComponent("intruder.txt")))
-        precondition(!mid.finish() && !mid.cancel())
+        precondition(mid.end(.completed) == nil && mid.end(.cancelled) == nil, "a late callback cannot end it again")
         mid.begin()
         precondition(!mid.isOpen && !exists(mid.directory), "a late callback cannot reopen the session")
 
@@ -79,9 +79,39 @@ struct ShareSessionTests {
         precondition(!newer.stage(late, to: root.appendingPathComponent("outside.txt")))
         precondition(!newer.stage(late, to: newer.directory.appendingPathComponent("../\(mid.id.uuidString)/escape.txt")))
 
+        // 4. One ending: Cancel wins, a late success changes nothing, and the request is dismissed once.
+        let cancelled = ShareSession(root: root)
+        cancelled.begin()
+        let e = stage(cancelled, "e.txt", "e")!
+        precondition(exists(e))
+        precondition(cancelled.end(.cancelled) == .cancelled)
+        precondition(!exists(cancelled.directory), "the ending removes the staged files")
+        precondition(cancelled.end(.completed) == nil, "a late success after Cancel changes nothing")
+        precondition(cancelled.end(.cancelled) == nil, "two callbacks in a row: the second changes nothing")
+        precondition(cancelled.dismiss() == .cancelled)
+        precondition(cancelled.dismiss() == nil, "the request is dismissed once")
+
+        // 5. A timeout ends it the same way: a late callback cannot take it over.
+        let timedOut = ShareSession(root: root)
+        timedOut.begin()
+        precondition(timedOut.end(.timedOut) == .timedOut)
+        precondition(timedOut.end(.completed) == nil, "a late callback after a timeout changes nothing")
+        precondition(timedOut.dismiss() == .timedOut)
+        precondition(timedOut.dismiss() == nil)
+
+        // 6. Normal completion, twice: the second answer changes nothing.
+        let twice = ShareSession(root: root)
+        twice.begin()
+        let f = stage(twice, "f.txt", "f")!
+        precondition(exists(f))
+        precondition(twice.end(.completed) == .completed)
+        precondition(!exists(twice.directory))
+        precondition(twice.end(.completed) == nil && twice.end(.cancelled) == nil)
+        precondition(twice.dismiss() == .completed)
+
         // The newer session's own completion still works.
-        newer.finish()
+        newer.end(.completed)
         precondition(!exists(newer.directory) && !exists(newerFile))
-        print("share session: normal completion, cancel and a late callback stay in their own session")
+        print("share session: normal completion, cancel, timeout and a late callback end once")
     }
 }
