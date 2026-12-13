@@ -579,7 +579,7 @@ class Screen(core: Core) : Feature(core) {
         core.changed()
     }
 
-    private fun pointerInput(): Boolean {
+    internal fun pointerInput(): Boolean {
         val input = state?.opt("input") as? Boolean
         return when (core.host?.os) {
             "mac" -> inputOn && input != false // older Macs already report stream.input
@@ -587,6 +587,10 @@ class Screen(core: Core) : Feature(core) {
             else -> false
         }
     }
+
+    // The Mac pauses remote input during Mission Control (spaceHold: overview or accessibility).
+    // A touch must not be sent into it, and Apps must not list or activate while it is held.
+    internal fun spaceHeld(): Boolean = state?.optString("spaceHold").orEmpty().isNotEmpty()
 
     // name: the computer we're connected to, for the viewer's messages (stream.info's is the
     // display it shares, e.g. the Mac's "TwinDesk (virtual)"; a PC or Linux sends none).
@@ -687,13 +691,15 @@ class Screen(core: Core) : Feature(core) {
             core.link.appsViewerReady(videoMarker)
         }
         if (playing) decodedCapture = session.toLong() else if (decodedCapture == session.toLong()) decodedCapture = null
-        dockApps.onState()
         val nextSize = if (playing && w > 0 && height > 0) w to height else null
         if (videoPlaying != playing || decodedSize != nextSize) {
             videoPlaying = playing
             decodedSize = nextSize
             core.changed()
         }
+        // After both playback fields are committed: an Apps strip opened before the first picture,
+        // or kept open across an interruption, sees the frame only now.
+        dockApps.onState()
         if (!playing || pending == null) return
         if (dropWait(sharing)) { core.changed(); return }
         val step = DesktopSelect.onState(pending, desktopCatalog, displayId, System.currentTimeMillis(), frameFor())

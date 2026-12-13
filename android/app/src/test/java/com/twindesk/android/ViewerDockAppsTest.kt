@@ -22,8 +22,10 @@ import java.time.Duration
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -65,7 +67,7 @@ class ViewerDockAppsTest {
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
     // A connected Mac viewer that is sharing, has a decoded rtc capture and a viewed display.
-    private fun withViewer(dockApps: Int = 1, block: (Core, Socket, Link.TrustedRoute) -> Unit) {
+    private fun withViewer(dockApps: Int = 1, block: (Core, Socket, Link.TrustedRoute, WebHost) -> Unit) {
         val core = core()
         val viewer = WebHost(RuntimeEnvironment.getApplication(), "viewer.html", core)
         val socket = Socket()
@@ -79,7 +81,7 @@ class ViewerDockAppsTest {
             val generation = core.screen.read("videoGeneration") as Int
             core.screen.videoState(viewer, generation, 5, true, 640, 480)
             idle()
-            block(core, socket, route)
+            block(core, socket, route, viewer)
         } finally {
             core.screen.detach(viewer)
             viewer.destroy()
@@ -133,19 +135,25 @@ class ViewerDockAppsTest {
             row(name = "Bad handle", handle = "not-a-uuid"),
             row(name = "Extra").put("pid", 12),
             row(name = "Notes", running = true),
+            row(name = "Finder", front = true),
         )
         val parsed = requireNotNull(DockAppsWire.parseListing(m))
-        assertEquals(listOf("Safari", "Notes"), parsed.rows.map { it.name })
-        assertEquals(listOf(true, false), parsed.rows.map { it.front })
+        // Both rows of a repeated handle are ambiguous, so neither is listed.
+        assertEquals(listOf("Notes", "Finder"), parsed.rows.map { it.name })
+        assertEquals(listOf(false, true), parsed.rows.map { it.front })
     }
 
     @Test fun malformedResultIsNoResult() {
         assertNull(DockAppsWire.parseListing(listing(row()).put("snapshot", "not-a-uuid")))
         assertNull(DockAppsWire.parseListing(listing(row()).put("apps", "nope")))
         assertNull(DockAppsWire.parseListing(listing().also { it.remove("apps") }))
-        // Over twelve rows: only the first twelve are read.
-        val twelve = (1..20).map { row(name = "App $it") }.toTypedArray()
+        // An envelope with a field the agreement does not name is not a result.
+        assertNull(DockAppsWire.parseListing(listing(row()).put("pid", 12)))
+        // Twelve rows is the bound; an over-count array is malformed, not a prefix.
+        val twelve = (1..12).map { row(name = "App $it") }.toTypedArray()
         assertEquals(12, requireNotNull(DockAppsWire.parseListing(listing(*twelve))).rows.size)
+        val thirteen = (1..13).map { row(name = "App $it") }.toTypedArray()
+        assertNull(DockAppsWire.parseListing(listing(*thirteen)))
     }
 
     @Test fun aBadIconBecomesAnInitial() {
@@ -202,7 +210,7 @@ class ViewerDockAppsTest {
 
     // ---- through a real route ----
 
-    @Test fun openListsOnTheBoundCaptureAndViewAndOneTapActivatesOnce() = withViewer { core, socket, route ->
+    @Test fun openListsOnTheBoundCaptureAndViewAndOneTapActivatesOnce() = withViewer { core, socket, route, _ ->
         val policy = socket.frames.last { it.optString("t") == "screen.policy" }
         assertEquals(1, policy.optInt("dockApps"))
         val apps = core.screen.dockApps
@@ -226,6 +234,24 @@ class ViewerDockAppsTest {
         assertEquals(listOf("Safari", "Notes"), apps.rows.map { it.name })
         assertTrue(apps.rows[0].front && apps.rows[0].running)
         assertFalse(apps.rows[1].front)
+        val before = apps.rows[0]
+
+        // A hold pauses the Mac's input: the old rows retire and a held Mac takes no tap.
+        core.onMessage(state().put("spaceHold", "overview"), route, socket)
+        idle()
+        assertTrue("a hold retires the rows", apps.rows.isEmpty())
+        assertFalse("a held Mac takes no tap", apps.activate(before))
+        // Releasing asks again: the pre-hold snapshot is not reused.
+        core.onMessage(state(), route, socket)
+        idle()
+        val again = frames(socket, Proto.T.SCREEN_APPS).last()
+        assertNotEquals(ask.getString("request"), again.getString("request"))
+        core.onMessage(listing(
+            row(handle = safari, name = "Safari", running = true, front = true),
+            row(handle = notes, name = "Notes", running = true, front = false),
+            snapshot = snapshot, request = again.getString("request"),
+        ), route, socket)
+        idle()
 
         val picked = apps.rows[0]
         assertTrue(apps.activate(picked))
@@ -239,15 +265,15 @@ class ViewerDockAppsTest {
         assertTrue("the strip hides after a submitted pick", apps.rows.isEmpty())
 
         // Its acknowledgement changes nothing: no retry, no follow-up.
-        val before = socket.frames.size
+        val framesBefore = socket.frames.size
         core.onMessage(msg("screen.app.activate.result", "request" to tap.getString("request"),
             "session" to 5, "viewGen" to 3, "ok" to true), route, socket)
         idle()
-        assertEquals(before, socket.frames.size)
+        assertEquals(framesBefore, socket.frames.size)
         assertFalse("a hidden row cannot be picked again", apps.activate(picked))
     }
 
-    @Test fun refusalReplacementAndLateAnswerCarryNoAuthorityForward() = withViewer(dockApps = 0) { core, socket, route ->
+    @Test fun refusalReplacementAndLateAnswerCarryNoAuthorityForward() = withViewer(dockApps = 0) { core, socket, route, _ ->
         val apps = core.screen.dockApps
         assertFalse(apps.available)
         apps.show()
@@ -277,31 +303,97 @@ class ViewerDockAppsTest {
         idle()
         assertTrue(apps.rows.isEmpty())
         assertTrue(frames(replacement, Proto.T.SCREEN_APPS).isEmpty())
+
+        // Back on the original socket is still a new tenure (A-B-A): the old answer stays dead,
+        // and only a request made after the return can be answered.
+        replaceSocket(core, socket)
+        apps.onState()
+        idle()
+        val third = frames(socket, Proto.T.SCREEN_APPS).last()
+        assertNotEquals(second.getString("request"), third.getString("request"))
+        core.onMessage(listing(row(name = "Old socket"), request = second.getString("request")), route, socket)
+        idle()
+        assertTrue(apps.rows.isEmpty())
+        apps.hide()
     }
 
-    @Test fun iconDecodeIsBoundToTheListingThatAskedForIt() = withViewer { core, socket, route ->
-        var deferred: Runnable? = null
+    @Test fun iconDecodeIsBoundToTheListingThatAskedForIt() = withViewer { core, socket, route, _ ->
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val finished = CountDownLatch(1)
         val apps = ViewerDockApps(core, core.screen,
-            decode = { Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888) },
-            worker = Executor { deferred = it },
+            decode = { started.countDown(); release.await(8, TimeUnit.SECONDS); finished.countDown(); Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888) },
+            worker = core.bg,
             clock = { 1_000L })
         apps.show()
         val ask = frames(socket, Proto.T.SCREEN_APPS).single()
         apps.onResult(Proto.T.SCREEN_APPS_RESULT, listing(row(name = "Safari", icon = icon()), request = ask.getString("request")), route)
+        assertTrue("the real executor is decoding", started.await(8, TimeUnit.SECONDS))
         assertTrue("still decoding", apps.rows.isEmpty())
-        apps.hide()
-        requireNotNull(deferred).run()
+
+        // The route is replaced while the real worker decodes: the completion must publish nothing.
+        val replacement = Socket()
+        replaceSocket(core, replacement)
+        release.countDown()
+        assertTrue(finished.await(8, TimeUnit.SECONDS))
         idle()
-        assertTrue("a decode finishing after hide publishes nothing", apps.rows.isEmpty())
+        assertTrue("a decode finishing on a retired route publishes nothing", apps.rows.isEmpty())
 
         // A decode that finishes while the listing is still current does publish its row.
-        apps.show()
+        replaceSocket(core, socket)
+        apps.hide()
+        val back = requireNotNull(core.link.currentTrustedRoute())
+        val current = ViewerDockApps(core, core.screen,
+            decode = { Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888) },
+            worker = Executor { it.run() },
+            clock = { 1_000L })
+        current.show()
         val again = frames(socket, Proto.T.SCREEN_APPS).last()
-        apps.onResult(Proto.T.SCREEN_APPS_RESULT, listing(row(name = "Safari", icon = icon()), request = again.getString("request")), route)
-        requireNotNull(deferred).run()
+        current.onResult(Proto.T.SCREEN_APPS_RESULT, listing(row(name = "Safari", icon = icon()), request = again.getString("request")), back)
+        idle()
+        assertEquals(1, current.rows.size)
+        assertNotNull(current.rows[0].icon)
+        current.hide()
+    }
+
+    @Test fun playbackRecoveryAndExpiryRetireRows() = withViewer { core, socket, route, viewer ->
+        val apps = core.screen.dockApps
+        apps.show()
+        idle()
+        val ask = frames(socket, Proto.T.SCREEN_APPS).single()
+        core.onMessage(listing(row(name = "Safari"), request = ask.getString("request")), route, socket)
         idle()
         assertEquals(1, apps.rows.size)
-        assertNotNull(apps.rows[0].icon)
+
+        // A picture interruption retires the rows; playing again lists afresh on the new frame.
+        val generation = core.screen.read("videoGeneration") as Int
+        core.screen.videoState(viewer, generation, 5, false, 640, 480)
+        idle()
+        assertTrue("a stopped picture retires the rows", apps.rows.isEmpty())
+        core.screen.videoState(viewer, generation, 5, true, 640, 480)
+        idle()
+        val again = frames(socket, Proto.T.SCREEN_APPS).last()
+        assertNotEquals(ask.getString("request"), again.getString("request"))
         apps.hide()
+
+        // Expiry retires the old actionable rows before any new snapshot can arrive.
+        var now = 1_000L
+        val expiring = ViewerDockApps(core, core.screen,
+            decode = { Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888) },
+            worker = core.bg,
+            clock = { now })
+        expiring.show()
+        idle()
+        val request = frames(socket, Proto.T.SCREEN_APPS).last()
+        expiring.onResult(Proto.T.SCREEN_APPS_RESULT, listing(row(name = "Old"), request = request.getString("request")), route)
+        idle()
+        val old = expiring.rows.single()
+        now += ViewerDockApps.LIST_LIFE_MS + 1
+        idleFor(Duration.ofMillis(ViewerDockApps.LIST_LIFE_MS))
+        assertTrue("an expired snapshot retires its rows", expiring.rows.isEmpty())
+        assertFalse("an expired row cannot be picked", expiring.activate(old))
+        expiring.hide()
     }
+
+    private fun idleFor(duration: Duration) = shadowOf(Looper.getMainLooper()).idleFor(duration)
 }
