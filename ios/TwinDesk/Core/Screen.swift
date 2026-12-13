@@ -583,7 +583,9 @@ final class Screen: Feature {
             inputPolicy = policy
             // Input off: the Mac released every key (Direct mac/ipc.js setStreamInput, Multi-device the grant
             // gone), so a held key's late release must not land after input is back on the same link and grant.
-            if !inputOn { heldKeys.removeAll() }
+            // A new grant or picture epoch is the same: what the old one held is let go, never claimed held
+            // for a session that never saw it (the Mac releases the replaced grant's keys itself).
+            if !inputOn { heldKeys.removeAll() } else { heldKeys.retire(unless: keyOwner) }
             keyboard.dropPending()
             applyKeyboard() // input off or another grant: the keyboard closes
             host?.post(policy)
