@@ -380,6 +380,11 @@ class FolderSync(core: Core) : Feature(core) {
         }
         val result = try { done.get(120, TimeUnit.SECONDS) } catch (e: Exception) { null }
         waiting.entries.removeIf { it.value === done }
+        // Nothing answered in time: retire the offer before this pass ends and a queued restart
+        // begins. Otherwise the unanswered copy can still be accepted and uploaded beside the
+        // restarted pass's copy of the same file, so two live copies exist and the late one can
+        // replace the Mac's file after an explicit Cancel.
+        if (result == null) core.files.cancelSyncOffer(madeId)
         return result == true
     }
 

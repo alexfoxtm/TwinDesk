@@ -172,9 +172,13 @@ sync** on the phone and **File Sharing › Folder sync** on the Mac, in a Direct
   the pass's waiter; a late acceptance or end for it sends nothing. A pass keeps the generation it
   started with: after a cancel it offers nothing more, an offer that went just before the tap is
   cancelled by id too, and a restart queued before the tap (a resume or Sync now during the pass)
-  is retired. A resume or Sync now after it starts a new pass. The Mac taking the grant back,
-  picking another folder, or the window leaving also stops it; leaving the window keeps the grant,
-  so the window coming back resumes it. A replaced socket's grant is never reused.
+  is retired. Cancel is fenced at the tap even while unrelated incoming file I/O holds the input
+  worker: the generation moves and every folder-sync offer is dropped before the slower
+  notification work. A file that gets no answer within its wait is retired before a queued pass
+  runs, so the same file is never live twice. A resume or Sync now after it starts a new pass. The
+  Mac taking the grant back, picking another folder, or the window leaving also stops it; leaving
+  the window keeps the grant, so the window coming back resumes it. A replaced socket's grant is
+  never reused.
 
 The Mac side is in `mac/drop.js` with `mac/folder-sync.js`; the phone side is `FolderSync.kt`.
 `shared/test/folder-sync.js` drives the real Mac receive handler.
