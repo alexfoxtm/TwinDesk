@@ -22,6 +22,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let q = DispatchQueue(label: "td.broadcast")
     private var conn: NWConnection?
     private var session: VTCompressionSession?
+    // Every encoder release, counted where it happens. The app never reads it: the offline
+    // fixture (ios/test/broadcast-session.swift) checks that a finish releases once, not twice.
+    private(set) var encoderReleases = 0
     private var size = (w: 0, h: 0)
     private var srcSize = (w: 0, h: 0)
     private var maxSize = 1920
@@ -33,6 +36,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var inflight = 0 // bytes handed to the socket not yet sent
     private var rx = Data()
     private var active = false // this broadcast's session is current; its old callbacks are dropped
+    private var finished = false // this broadcast ended: its encoder was released; nothing runs again
     private var started = false
     private var acked = false // the app answered: it has the screen
     private var wanted = false // a computer or phone watches: encode
@@ -52,6 +56,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             // deadline, its connection) carries over, and once it is replaced its callbacks are
             // dropped by the `active` and `conn === c` checks below.
             active = true
+            finished = false
             started = false
             acked = false
             wanted = false
@@ -60,8 +65,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             lastFrame = .invalid
             forceKey = true
             sentConfig = nil
-            if let s = session { VTCompressionSessionInvalidate(s) }
-            session = nil
+            releaseSession() // a restart starts from a clean encoder, never the old one
             conn?.cancel()
             conn = c
             c.stateUpdateHandler = { [weak self] st in
@@ -86,23 +90,39 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func broadcastFinished() {
-        q.sync {
-            active = false
-            send(1, json: ["stopped": 1])
-            if let s = session { VTCompressionSessionCompleteFrames(s, untilPresentationTimeStamp: .invalid); VTCompressionSessionInvalidate(s) }
-            session = nil
-            conn?.cancel()
-            conn = nil
-        }
+        q.sync { finish(nil, "") }
     }
 
     // Ends this broadcast at most once. A callback from a connection or a deadline that is no
     // longer the session's does nothing: after a restart, or after the broadcast already ended.
     private func end(_ code: Int, _ message: String) {
-        guard active else { return }
+        finish(code, message)
+    }
+
+    // The one way a broadcast ends: a stop, an error or ReplayKit's own finish. Whichever comes
+    // first releases the encoder and closes the connection; the next (a late broadcastFinished
+    // after a stop or error, or a callback from an old session) finds it done and does nothing.
+    private func finish(_ code: Int?, _ message: String) {
+        guard !finished else { return }
+        finished = true
         active = false
+        if code == nil { send(1, json: ["stopped": 1]) } // the app hears a system-side finish
+        releaseSession()
         conn?.cancel()
-        finishBroadcastWithError(NSError(domain: "TwinDesk", code: code, userInfo: [NSLocalizedDescriptionKey: tr(message)]))
+        conn = nil
+        if let code = code {
+            finishBroadcastWithError(NSError(domain: "TwinDesk", code: code, userInfo: [NSLocalizedDescriptionKey: tr(message)]))
+        }
+    }
+
+    // Invalidates and forgets the encoder. Each session is released exactly once; a second call
+    // finds none, so a late finish cannot invalidate a freed session or the next one's.
+    private func releaseSession() {
+        guard let s = session else { return }
+        session = nil
+        VTCompressionSessionCompleteFrames(s, untilPresentationTimeStamp: .invalid)
+        VTCompressionSessionInvalidate(s)
+        encoderReleases += 1
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
@@ -184,8 +204,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     // ---- encoding ----
 
     private func makeSession(_ w: Int, _ h: Int) {
-        if let s = session { VTCompressionSessionInvalidate(s) }
-        session = nil
+        releaseSession()
         srcSize = (w, h)
         // The long side at most maxSize, even sizes (the encoder wants them).
         let k = maxSize > 0 ? min(1.0, Double(maxSize) / Double(max(w, h))) : 1.0
