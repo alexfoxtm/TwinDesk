@@ -179,6 +179,16 @@ class DockModelTest {
         assertFalse("the exit finished: normal picture input", DockModel.shield(shown = false, contentMounted = false))
     }
 
+    // The cue reserves whole pixels, so its chevron must be decided in them too: at 390 dpi the
+    // 12 dp gutter rounds to 29 px, which reads back as 11.897 dp and used to drop the arrow.
+    @Test fun anEdgeCueKeepsItsChevronAtFractionalDensities() {
+        val cue = Math.round(12 * 390 / 160f)
+        assertEquals(29, cue)
+        assertTrue("the reserved gutter is enough", DockModel.cueArrow(cue.toFloat(), cue))
+        assertFalse("one pixel short is not", DockModel.cueArrow(cue - 1f, cue))
+        assertFalse("no cue width, no arrow", DockModel.cueArrow(0f, 0))
+    }
+
     // An accessibility page moves a viewport, not a whole pitch, so a list can rest mid-cell.
     @Test fun aScrollThatRestsMidCellSnapsToTheNearestWholeCell() {
         assertEquals("already whole", 0, DockModel.snapDelta(offset = 0, pitch = 52))

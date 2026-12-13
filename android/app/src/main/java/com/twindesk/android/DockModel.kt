@@ -132,6 +132,11 @@ object DockModel {
         return (current - whole / 2).coerceIn(0, cells - whole)
     }
 
+    // Whether an edge cue's chevron fits in the width it reserves, both in whole pixels. A pixel
+    // width converted back to dp against the 12 dp constant drops the chevron at fractional
+    // densities: 12 dp at 390 dpi rounds to 29 px, which reads back as 11.897 dp.
+    fun cueArrow(reservedPx: Float, cuePx: Int): Boolean = cuePx > 0 && reservedPx >= cuePx
+
     // How far a list resting mid-cell moves to rest on a whole cell: offset is the first visible
     // item's offset from the viewport start (0 at a whole cell), and the nearest boundary wins.
     // An accessibility page is a viewport, not a whole pitch, so it lands here before settling.
