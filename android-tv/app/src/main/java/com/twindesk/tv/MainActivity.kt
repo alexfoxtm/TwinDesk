@@ -321,13 +321,17 @@ class MainActivity : Activity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun about() {
-        val version = runCatching { @Suppress("DEPRECATION") packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
+        val info = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull()
+        val code = info?.let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode.toInt() else it.versionCode }
         val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, (12 * dp).toInt()) }
         r.addView(ImageView(this).apply { setImageResource(R.drawable.twindesk_logo) }, LinearLayout.LayoutParams((88 * dp).toInt(), (88 * dp).toInt()))
         val words = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((20 * dp).toInt(), 0, 0, 0) }
         words.addView(TextView(this).apply { text = "TwinDesk TV"; textSize = 26f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD })
-        words.addView(TextView(this).apply { text = "Version $version"; textSize = 16f; setTextColor(0xFFB0B0B8.toInt()) })
+        for (line in AboutVersion.lines(info?.versionName, code)) {
+            words.addView(TextView(this).apply { text = line; textSize = 16f; setTextColor(0xFFB0B0B8.toInt()) })
+        }
         r.addView(words)
         body.addView(r)
         text("A computer’s screen, sound, files, mouse and keyboard on this TV. Works with TwinDesk on Mac, Windows and Linux.", 16f)
