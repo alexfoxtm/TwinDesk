@@ -18,6 +18,7 @@ function page() {
     keyRecorder: () => ({ el: node('button'), set() {} }),
     row(label, hint, controls) { const row = node('row', { label: node('label', { textContent: label }), hint, controls, setHint(v) { this.hint = v; } }); rows.push(row); return row; },
     pair: () => node('pair'), dir: () => node('dir'), card: () => node('card'),
+    gearView: (body, o) => { body.append(...(o.top || []), ...(o.main || []), ...(o.settings || [])); return { show() {} }; },
     historyCard: () => ({ el: node('history'), update() {} }),
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-notifs.js'), 'utf8'), { UI, window: {}, I18n: { t: (s) => s } });
