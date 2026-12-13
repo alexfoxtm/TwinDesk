@@ -4,7 +4,7 @@
 // This keeps the signing state (Signer.swift: SignerVault) and answers the computer's helper
 // through a seal made for each run (SignerSeal), so any paired computer can do a refresh and none
 // has to keep a thing.
-//   sign.state  → computer   what this holds: {signedIn, email, until, auto}
+//   sign.state  → computer   what this holds: {signedIn, email, until, auto, updateV}
 //   sign.info   ← computer   what it can do and what's sideloaded here, each with its last day
 //   sign.start  → computer   a run: it answers sign.key {pub}; this sends sign.box {pub, box}
 //   sign.ev     ← computer   the helper's events; its questions are answered with sign.box {box}
@@ -16,6 +16,10 @@
 //                            computer with Keep a copy on (said in sign.info), its copy
 //   sign.want {update: version}  a newer release: signed and installed over this one (Update
 //                            TwinDesk, by itself or tapped); sign.start {update: true} runs it.
+//                            A computer that names exact updates adds updateV, updateTarget and
+//                            updateRequest; the start echoes the tag, target and request (a tap or
+//                            a local Update echoes no request), and a changed policy or binding
+//                            retires the request before it can act.
 //   sign.start {all: true}   Refresh all: every app here in one run on the computer (one sign-in,
 //                            all the new profiles at once, as AltStore does); sign.ev {ev: "item"}
 //                            says how each app goes. sign.want {all: true}: the computer asks for it.
@@ -68,6 +72,15 @@ final class Signer: Feature {
     private var tapped: (id: String, update: String)? // the notification was tapped: this refresh ("" TwinDesk, "#update" an update) runs once it can
     private var updating = false // this run installs the latest release (Update TwinDesk)
     private var all = false // this run is a Refresh all
+    // What a negotiated computer said about managed updates (sign.info): whether it speaks
+    // updateV, its binding for this connection, and its effective automatic policy there.
+    private(set) var updateV = false
+    private(set) var updateTarget = ""
+    private(set) var updateAuto = false
+    private(set) var updateAsk = true
+    // The confirmed release this run installs, and the binding and request it answers. A local
+    // Update or a tapped notification is an initiative: no request is echoed.
+    private var updateReply: (tag: String, target: String, request: String)?
 
     // Installed by a computer's TwinDesk (its signer marks the Info.plist; AltStore and SideStore
     // don't), or refreshed by one since. Overview's refresh card and Update TwinDesk show only then.
@@ -144,6 +157,7 @@ final class Signer: Feature {
 
     override func onWelcome(_ host: Computer, _ m: JSON) {
         available = false; apps = []; gaveCopy = false
+        updateV = false; updateTarget = ""; updateAuto = false; updateAsk = true // sign.info says again
         sendSwitch() // switched here while it wasn't connected
         tell()
     }
@@ -157,11 +171,11 @@ final class Signer: Feature {
 
     private func tell() {
         let f = facts
-        core.send(msg("sign.state", ["signedIn": on && f.signedIn, "email": on ? f.email : "", "until": f.until, "auto": on && auto, "expires": Self.expires]))
+        core.send(msg("sign.state", ["signedIn": on && f.signedIn, "email": on ? f.email : "", "until": f.until, "auto": on && auto, "expires": Self.expires, "updateV": 1]))
     }
 
     private func finish(error e: String? = nil, until: Date? = nil) {
-        step = nil; need = nil; seal = nil; typed = nil; ipa = nil; app = nil; fresh = false; updating = false; all = false; percent = 0; done = []
+        step = nil; need = nil; seal = nil; typed = nil; ipa = nil; app = nil; fresh = false; updating = false; all = false; percent = 0; done = []; updateReply = nil
         error = e
         doneUntil = until
         core.changed()
@@ -199,6 +213,8 @@ final class Signer: Feature {
         guard !running, core.connected, available else { return }
         guard facts.signedIn else { needsSignIn = true; core.changed(); return }
         guard !newer.isEmpty else { return } // only a release whose IPA is confirmed, and newer than this build
+        guard !updateV || !updateTarget.isEmpty else { return } // never a new update after losing the binding
+        updateReply = (newer, updateTarget, "") // a local initiative: no request to echo
         updating = true
         begin()
     }
@@ -241,7 +257,16 @@ final class Signer: Feature {
         if let i = ipa, let p = i.path { m["ipa"] = ["path": p, "size": i.size] }
         if let a = app { m["app"] = a }
         if fresh { m["fresh"] = true }
-        if updating { m["update"] = true }
+        if updating {
+            m["update"] = true
+            // A negotiated run names the exact release, the binding and (as a reply) the request.
+            if let r = updateReply, !r.target.isEmpty {
+                m["updateV"] = 1
+                m["updateTarget"] = r.target
+                m["updateTag"] = r.tag
+                if !r.request.isEmpty { m["updateRequest"] = r.request }
+            }
+        }
         if all { m["all"] = true }
         core.send(msg("sign.start", m))
         core.changed()
@@ -292,7 +317,9 @@ final class Signer: Feature {
         guard facts.signedIn else { needsSignIn = true; core.changed(); return }
         if t.id == "#update" {
             let tag = t.update.isEmpty ? core.updates.latest : t.update // an older notification names none: this app's last check
-            if tag.isEmpty { core.updates.checkNow() } else { wantUpdate(tag, now: true, ask: false) }
+            if tag.isEmpty { core.updates.checkNow() }
+            else if updateV && updateTarget.isEmpty { return } // the binding is gone: no new update on this link
+            else { wantUpdate(tag, now: true, ask: false, grant: updateV ? Updates.Grant(target: updateTarget, auto: updateAuto, ask: updateAsk) : nil) }
         } else if t.id == "#all" { refreshAll() } else if t.id.isEmpty { refresh() } else { refresh(app: t.id) }
     }
 
@@ -300,9 +327,9 @@ final class Signer: Feature {
     // before installing it or alerting about it. When the answer comes, the same request, owner,
     // connection, switches and the computer's current release are checked again; a disconnect, the
     // switch going off, a different release or a newer request retires it in Updates.
-    private func wantUpdate(_ version: String, now: Bool, ask: Bool) {
+    private func wantUpdate(_ version: String, now: Bool, ask: Bool, grant: Updates.Grant? = nil, request: String = "") {
         let owner = core.host?.id
-        core.updates.wantUpdate(tag: version, automatic: !now) { [weak self] tag in
+        core.updates.wantUpdate(tag: version, automatic: !now, grant: grant) { [weak self] tag in
             guard let self else { return }
             defer { self.core.updates.endWant() }
             guard !tag.isEmpty else {
@@ -311,12 +338,16 @@ final class Signer: Feature {
             }
             guard self.on, !self.running, self.core.connected, self.core.host?.id == owner, self.available, self.facts.signedIn else { return }
             guard now || self.auto else { return } // the automatic switch may have gone off while this waited
+            // A request or initiative bound to a binding acts only on that same one.
+            if let g = grant, !g.target.isEmpty, g.target != self.updateTarget { return }
             guard Updates.agrees(mac: self.latest, promised: tag) else { return } // the computer may name another release now
             guard Updates.installTarget(own: self.core.updates.latest, ownDownload: self.core.updates.download,
                                         mac: tag, current: self.core.updates.current, installedBuild: self.core.updates.currentBuild) == tag else { return }
             let unlocked = UIApplication.shared.isProtectedDataAvailable
             let active = UIApplication.shared.applicationState == .active
-            if now && unlocked || (!active && unlocked && !ask) {
+            let askNow = grant == nil ? ask : ask || self.updateAsk // the computer's current Ask first, never less
+            if now && unlocked || (!active && unlocked && !askNow) {
+                self.updateReply = (tag, grant?.target ?? "", request)
                 self.updating = true
                 self.begin()
             } else {
@@ -359,6 +390,18 @@ final class Signer: Feature {
             computerKeeps = m.bool("keep")
             latest = m.str("latest", max: 40)
             computerUpdates = m.bool("autoUpdate")
+            // Exact updates, when the computer's helper supports them: its binding and effective
+            // automatic policy. A changed binding or policy retires what no longer applies.
+            let speaks = m.has("updateV") // once it speaks updateV, never fall back to a legacy update
+            let v = speaks && m.int("updateV") == 1
+            let g = Updates.Grant(target: v ? m.str("updateTarget", max: 200) : "",
+                                  auto: v && m.bool("updateAuto"),
+                                  ask: !v || !m.has("updateAsk") || m.bool("updateAsk"))
+            updateV = speaks
+            updateTarget = g.target
+            updateAuto = g.auto
+            updateAsk = g.ask
+            core.updates.adopt(grant: g)
             apps = ((m["apps"] as? [JSON]) ?? []).prefix(50).map {
                 App(id: $0.str("bundleId"), name: $0.str("name", max: 100), version: $0.str("version", max: 40), teamName: $0.str("teamName", max: 100),
                     expires: ($0["expires"] as? NSNumber)?.doubleValue ?? 0, twindesk: $0.bool("twindesk"), cached: $0.bool("cached"))
@@ -377,7 +420,18 @@ final class Signer: Feature {
                 // An update closes the app as it installs: now when asked from the computer, or by
                 // itself while TwinDesk is in the background and unlocked; in front, a notification.
                 // Both wait for the release itself to be confirmed (wantUpdate).
-                wantUpdate(version, now: m.bool("now"), ask: m.bool("ask"))
+                let named = m.has("updateV") || m.has("updateTarget") || m.has("updateRequest")
+                if named || updateV {
+                    // A negotiated want must be complete and on the current binding. A malformed
+                    // or stale one is refused, never treated as a plain refresh or a legacy update.
+                    let target = m.str("updateTarget", max: 200)
+                    let request = m.str("updateRequest", max: 200)
+                    guard m.int("updateV") == 1, !target.isEmpty, !request.isEmpty, target == updateTarget else { return true }
+                    wantUpdate(version, now: m.bool("now"), ask: m.bool("ask"),
+                               grant: Updates.Grant(target: target, auto: updateAuto, ask: updateAsk), request: request)
+                } else {
+                    wantUpdate(version, now: m.bool("now"), ask: m.bool("ask"))
+                }
                 return true
             }
             // Clicked on the computer, or TwinDesk in front: now. By itself (not Ask first) and
