@@ -114,11 +114,11 @@ const { PhoneBridge } = require('./phone-bridge');
 const { Wired } = require('./wired');
 const { PhoneViews } = require('./phoneview');
 const { PhoneDrive } = require('./phonedrive');
-const { Updates } = require('../shared/updates.js');
+const { Updates, installedVersion } = require('../shared/updates.js');
 const { BleHost, BleLook } = require('../shared/blepipe.js');
 const { wifiQuiet } = require('../shared/blepolicy.js');
 const { NetLink } = require('../shared/netlink.js');
-const { aboutInfo } = require('../shared/about.js');
+const { aboutInfo, forkBuild } = require('../shared/about.js');
 
 let win = null;
 let dropRoom = null;
@@ -1467,7 +1467,9 @@ app.whenReady().then(() => {
         : ['gestures', 'ble', 'keyboard', 'speed', 'reverseScroll', 'syncPads'].includes(dir) ? actions.setKvm({ [dir]: on }) : actions.setSharingOpts({ [dir]: on })) });
   // New releases on GitHub: a notification once per version, the menu bar item and About › Updates.
   updates = new Updates({
-    current: app.getVersion(), platform: 'mac', repo: 'alexfoxtm/TwinDesk', getSettings: () => settings, getLanguage: () => i18n.locale,
+    // The installed build travels with the version: a tag with an older build (3.3.4-171 over an
+    // installed 3.3.4-172) is not an update. ios/ForkBuild.xcconfig is the same build About shows.
+    current: installedVersion(app.getVersion(), forkBuild()), platform: 'mac', repo: 'alexfoxtm/TwinDesk', getSettings: () => settings, getLanguage: () => i18n.locale,
     save: () => store.saveSettings(settings), onChange: pushState,
     onShowModal: showUpdateWindow,
     isBusy: () => !!(peer && peer.current), // Install automatically waits for no session

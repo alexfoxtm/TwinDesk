@@ -147,6 +147,25 @@ function compare(a, b) {
   return xb === yb ? 0 : xb > yb ? 1 : -1;
 }
 
+// The installed side of an update check: the app's version plus its fork build ("3.3.4-172"), so a
+// release tag with an older build is not newer. Without a usable build (an upstream-only or older
+// bundle) it stays the marketing version, exactly as before.
+function installedVersion(version, build) {
+  const v = String(version || '').trim();
+  const n = Number(build);
+  const p = parse(v);
+  if (!p || p.pre || p.build !== null || !Number.isSafeInteger(n) || n <= 0) return v;
+  return `${v}-${n}`;
+}
+
+// An asset is this repository's own file for that exact release tag when its download URL is
+// https://github.com/<repo>/releases/download/<tag>/<file>. Another tag, repository or host is not
+// this release's file, however it is named.
+function assetFromTag(asset, repo, tag) {
+  if (!asset || typeof asset.browser_download_url !== 'string' || !tag) return false;
+  return asset.browser_download_url.startsWith(`https://github.com/${repo}/releases/download/${tag}/`);
+}
+
 const ARCH_WORDS = {
   arm64: /arm64|aarch64|apple|silicon|universal/i,
   x64: /x64|x86_64|amd64|intel|universal/i,
@@ -305,10 +324,14 @@ class Updates {
       }
       if (!res.ok) throw new Error(res.status === 403 ? 'GitHub is busy, try again later' : `GitHub answered ${res.status}`);
       const r = await res.json();
-      const latest = String(r.tag_name || r.name || '').replace(/^v/i, '');
+      // The exact tag the release really has (the v stays for the asset path), and its display form.
+      const tag = String(r.tag_name || '').trim();
+      const latest = String(tag || r.name || '').replace(/^v/i, '');
       if (!parse(latest)) throw new Error('The latest release has no version number');
       const available = compare(latest, this.current) > 0;
-      const download = pickAsset(r.assets, this.platform, this.arch, this.prefer, this.full);
+      // Only this repository's files for that exact tag: an asset from another release is not offered.
+      const assets = (r.assets || []).filter((a) => assetFromTag(a, this.repo, tag || latest));
+      const download = pickAsset(assets, this.platform, this.arch, this.prefer, this.full);
       const skipped = this.cfg.skipped === latest;
       const isNewVersion = this.cfg.notified !== latest;
       const promptUpdate = available && !skipped && (manual || isNewVersion);
@@ -320,7 +343,7 @@ class Updates {
         name: String(r.name || `TwinDesk ${latest}`),
         available,
         download,
-        releaseUrl: r.html_url || this.releasesPage,
+        releaseUrl: this._releasePage(r.html_url),
         releaseNotes: String(r.body || ''),
         publishedAt: r.published_at || '',
         noReleases: false,
@@ -350,6 +373,12 @@ class Updates {
         promptUpdate: false,
       });
     }
+  }
+
+  // The fork's release page, else its releases list: a release URL from elsewhere is never opened.
+  _releasePage(raw) {
+    const prefix = this.releasesPage;
+    return typeof raw === 'string' && (raw === prefix || raw.startsWith(prefix + '/')) ? raw : prefix;
   }
 
   // The URL to open for "Download": this platform's file, else the release page.
@@ -455,4 +484,4 @@ function makeSelf(platform, fetchFn) {
   } catch { return null; }
 }
 
-module.exports = { Updates, compare, pickAsset, parse, formatReleaseNotes, REPO };
+module.exports = { Updates, compare, pickAsset, parse, formatReleaseNotes, installedVersion, assetFromTag, REPO };
