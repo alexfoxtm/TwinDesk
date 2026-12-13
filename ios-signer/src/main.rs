@@ -6,7 +6,7 @@
 //   {"op":"devices"}               the iPhones and iPads usbmuxd sees
 //   {"op":"apps","udid":…}         the sideloaded apps on a device and when each expires
 //   {"op":"appids","state":{…}}    the Apple ID's app IDs, with a kept developer session (no password)
-//   {"op":"install","udid":…[,"ipa":path][,"twindesk_ipa":path][,"save_ipa":path][,"profile_only":bundleId[,"no_ipa":true]][,"new_cert":true][,"anisette":url]
+//   {"op":"install","udid":…[,"ipa":path][,"twindesk_ipa":path][,"save_ipa":path][,"update_tag":tag][,"profile_only":bundleId[,"no_ipa":true]][,"new_cert":true][,"anisette":url]
 //        [,"refresh_all":[{"bundle":…[,"ipa":path][,"twindesk":true]},…]] (every app at once: refresh_many) and either
 //        "sealed":true             the Apple ID comes from the iPhone, sealed for this run (below)
 //     or "email":…,"password":…[,"state":{…}]   typed on this computer, for this run only}
@@ -40,6 +40,9 @@
 // from the project's releases; a path from outside is refused. twindesk_ipa: a copy of TwinDesk the
 // app keeps (checked: its main app must be io.github.alexfoxtm.twindesk.ios), used in place of the download;
 // save_ipa: where a download is copied to, so the next refresh needn't download it again.
+// update_tag: the exact fork release tag the phone confirmed for a managed update (3.3.5-169 or
+// v3.3.5-169): only that release's TwinDesk.ipa is downloaded, with no fallback to the latest, and
+// only when it is this fork's IPA of that marketing version and build. Without it, the latest.
 // profile_only: the app is installed and this is a refresh. As AltStore does, only new provisioning
 // profiles are installed (the app and its data stay as they are) when Apple's new profiles still hold
 // the certificate the app was signed with; otherwise the app is signed and installed again.
@@ -89,7 +92,7 @@ use zeroize::Zeroizing;
 
 const MACHINE_NAME: &str = "TwinDesk";
 const TWINDESK_ID: &str = "io.github.alexfoxtm.twindesk.ios";
-const TWINDESK_IPA: &str = "https://github.com/alexfoxtm/TwinDesk/releases/latest/download/TwinDesk.ipa";
+const TWINDESK_RELEASES: &str = "https://github.com/alexfoxtm/TwinDesk/releases";
 const MAX_IPA: u64 = 1 << 30;
 const MAX_LINE: usize = 64 * 1024;
 const ASK_SECS: u64 = 10 * 60;
@@ -128,6 +131,8 @@ struct Request {
     new_cert: bool,
     anisette: Option<String>,
     refresh_all: Option<Vec<AllApp>>,
+    // The exact fork release tag a pinned update was confirmed for. Absent: the latest release.
+    update_tag: Option<String>,
 }
 
 // One app of a Refresh all: the bundle id as installed, its kept IPA (for when it has to be signed
@@ -409,10 +414,10 @@ async fn apps(udid: &str) -> Result<Value, Report> {
     Ok(json!({"ev": "apps", "apps": out.into_values().collect::<Vec<_>>()}))
 }
 
-async fn download(to: &Path) -> Result<(), Report> {
+async fn download(to: &Path, url: &str) -> Result<(), Report> {
     use tokio::io::AsyncWriteExt;
     let client = reqwest::Client::builder().https_only(true).build()?;
-    let resp = client.get(TWINDESK_IPA).send().await?.error_for_status()?;
+    let resp = client.get(url).send().await?.error_for_status()?;
     if resp.content_length().is_some_and(|n| n > MAX_IPA) {
         bail!("The download is too large");
     }
@@ -532,7 +537,14 @@ fn certs_of(d: &plist::Dictionary) -> Vec<Vec<u8>> {
 enum Source {
     Ipa(PathBuf),
     Nothing,
-    TwinDesk { cached: Option<PathBuf>, save: Option<PathBuf> },
+    TwinDesk { cached: Option<PathBuf>, save: Option<PathBuf>, release: Option<Release> },
+}
+
+// The fork's own main app, as built or with a signing team suffix.
+fn fork_bundle(id: &str) -> bool {
+    id == TWINDESK_ID || id.strip_prefix(TWINDESK_ID).and_then(|rest| rest.strip_prefix('.')).is_some_and(|team| {
+        (6..=20).contains(&team.len()) && team.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    })
 }
 
 // Only the fork, as built or with a signing team suffix, can supply TwinDesk for refresh.
@@ -550,12 +562,87 @@ fn is_twindesk(path: &Path) -> bool {
         let mut raw = Vec::new();
         std::io::Read::read_to_end(&mut std::io::Read::take(zip.by_name(&name).ok()?, 4 << 20), &mut raw).ok()?;
         let info: plist::Dictionary = plist::from_bytes(&raw).ok()?;
-        let id = info.get("CFBundleIdentifier").and_then(|v| v.as_string()).unwrap_or("");
-        Some(id == TWINDESK_ID || id.strip_prefix(TWINDESK_ID).and_then(|rest| rest.strip_prefix('.')).is_some_and(|team| {
-            (6..=20).contains(&team.len()) && team.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-        }))
+        Some(fork_bundle(info.get("CFBundleIdentifier").and_then(|v| v.as_string()).unwrap_or("")))
     };
     check().unwrap_or(false)
+}
+
+// A release tag the phone confirmed from its /releases/download/{tag}/TwinDesk.ipa URL: an optional
+// lower-case v, three numbers, and an optional -build (3.3.5-169, v3.3.5-169, or 3.3.5 alone).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Release {
+    tag: String, // exactly as confirmed, for the download URL
+    marketing: String,
+    build: Option<String>,
+}
+
+fn release_tag(tag: &str) -> Option<Release> {
+    let body = tag.strip_prefix('v').unwrap_or(tag);
+    let (marketing, build) = match body.split_once('-') {
+        Some((m, b)) => (m, Some(b)),
+        None => (body, None),
+    };
+    let number = |s: &str| (1..=6).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    let parts: Vec<&str> = marketing.split('.').collect();
+    if parts.len() != 3 || !parts.iter().all(|p| number(p)) {
+        return None;
+    }
+    if build.is_some_and(|b| !number(b)) {
+        return None;
+    }
+    Some(Release { tag: tag.to_string(), marketing: marketing.to_string(), build: build.map(str::to_string) })
+}
+
+// The exact release the phone named, or the latest when nothing was pinned.
+fn ipa_url(release: Option<&Release>) -> String {
+    match release {
+        Some(r) => format!("{TWINDESK_RELEASES}/download/{}/TwinDesk.ipa", r.tag),
+        None => format!("{TWINDESK_RELEASES}/latest/download/TwinDesk.ipa"),
+    }
+}
+
+// What a TwinDesk IPA says about itself: its main app's bundle, marketing version and build.
+struct IpaInfo {
+    bundle: String,
+    marketing: String,
+    build: String,
+}
+
+// The Info.plist of the IPA's one main app. None when there is none or more than one (only an
+// unambiguous IPA), when it is too large, or when it can't be read.
+fn ipa_info(path: &Path) -> Option<IpaInfo> {
+    let file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > MAX_IPA {
+        return None;
+    }
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
+    let main: Vec<String> = (0..zip.len())
+        .filter_map(|i| zip.name_for_index(i))
+        .filter(|n| {
+            let parts: Vec<&str> = n.split('/').collect();
+            parts.len() == 3 && parts[0] == "Payload" && parts[1].ends_with(".app") && parts[2] == "Info.plist"
+        })
+        .map(str::to_string)
+        .collect();
+    let [name] = main.as_slice() else { return None };
+    let mut raw = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(zip.by_name(name).ok()?, 4 << 20), &mut raw).ok()?;
+    let info: plist::Dictionary = plist::from_bytes(&raw).ok()?;
+    let text = |k: &str| info.get(k).and_then(|v| v.as_string()).unwrap_or("").to_string();
+    Some(IpaInfo {
+        bundle: text("CFBundleIdentifier"),
+        marketing: text("CFBundleShortVersionString"),
+        build: text("CFBundleVersion"),
+    })
+}
+
+// A pinned update may only be this fork's IPA of the tag's marketing version and, when the tag
+// names one, its build. Checked before a kept copy is used or saved, before marking or signing.
+fn pinned_ipa(path: &Path, release: &Release) -> bool {
+    let Some(info) = ipa_info(path) else { return false };
+    fork_bundle(&info.bundle)
+        && info.marketing == release.marketing
+        && release.build.as_ref().is_none_or(|b| &info.build == b)
 }
 
 // TwinDesk signed here carries "TDInstalledBy": "TwinDesk" in its Info.plist (added before signing,
@@ -618,11 +705,16 @@ async fn install_op(req: Request, lines: Lines, tmp: &Path) -> Result<Value, Rep
     let mem = Mem(Arc::new(std::sync::Mutex::new(secret.state.unwrap_or_default())));
     let password = secret.password.map(Zeroizing::new);
     let email = Some(secret.email.trim().to_string()).filter(|e| !e.is_empty()).or_else(|| mem.get(KEY_EMAIL)).unwrap_or_default();
+    let release = |tag: Option<String>| -> Result<Option<Release>, Report> {
+        tag.map(|t| release_tag(&t).ok_or_else(|| report!("The update's release tag isn't one this fork publishes"))).transpose()
+    };
     let source = match req.ipa {
-        _ if req.refresh_all.is_some() => Source::TwinDesk { cached: req.twindesk_ipa.map(PathBuf::from), save: req.save_ipa.map(PathBuf::from) },
+        _ if req.refresh_all.is_some() => {
+            Source::TwinDesk { cached: req.twindesk_ipa.map(PathBuf::from), save: req.save_ipa.map(PathBuf::from), release: release(req.update_tag)? }
+        }
         Some(p) => Source::Ipa(PathBuf::from(p)),
         None if req.no_ipa => Source::Nothing,
-        None => Source::TwinDesk { cached: req.twindesk_ipa.map(PathBuf::from), save: req.save_ipa.map(PathBuf::from) },
+        None => Source::TwinDesk { cached: req.twindesk_ipa.map(PathBuf::from), save: req.save_ipa.map(PathBuf::from), release: release(req.update_tag)? },
     };
     let result = sign_and_install(&io, &mem, &email, password, &req.udid, source, if req.new_cert { None } else { req.profile_only }, req.new_cert, req.anisette, if req.new_cert { None } else { req.refresh_all }, tmp).await;
     // Whatever happened: a certificate made, or an identity Apple now knows, has to be kept.
@@ -862,28 +954,42 @@ async fn sign_one<C: MaxCertsCallback, E: ExtensionsBehaviorCallback>(
             return Ok(json!({"ev": "error", "kind": "needipa", "message": "This app has to be signed again, and its IPA isn’t stored on this computer",
                 "detail": format!("{why} Install it again from its IPA.").trim().to_string()}));
         }
-        Source::TwinDesk { cached: Some(path), .. } if is_twindesk(&path) => {
-            emit(json!({"ev": "step", "step": "cached"}));
-            path
-        }
-        Source::TwinDesk { cached, save } => {
-            if cached.is_some() {
-                emit(json!({"ev": "note", "message": "The stored TwinDesk IPA isn't TwinDesk: downloading the release"}));
-            }
-            emit(json!({"ev": "step", "step": "download"}));
-            let to = tmp.join("TwinDesk.ipa");
-            download(&to).await.context("Couldn't download TwinDesk for iPhone")?;
-            if !is_twindesk(&to) {
-                bail!("The downloaded IPA is not this fork of TwinDesk");
-            }
-            if let Some(save) = save {
-                // Kept for the next refresh; a failed copy only means downloading again then.
-                let part = save.with_extension("part");
-                if save.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::copy(&to, &part).is_ok() {
-                    let _ = std::fs::rename(&part, &save);
+        Source::TwinDesk { cached, save, release } => {
+            // A pinned update's kept copy has to be that release too, not just TwinDesk.
+            let good = |p: &Path| match &release {
+                Some(r) => pinned_ipa(p, r),
+                None => is_twindesk(p),
+            };
+            if let Some(path) = cached.as_deref().filter(|p| good(p)) {
+                emit(json!({"ev": "step", "step": "cached"}));
+                path.to_path_buf()
+            } else {
+                if cached.is_some() {
+                    let message = if release.is_some() {
+                        "The stored TwinDesk IPA isn't this release: downloading it again"
+                    } else {
+                        "The stored TwinDesk IPA isn't TwinDesk: downloading the release"
+                    };
+                    emit(json!({"ev": "note", "message": message}));
                 }
+                emit(json!({"ev": "step", "step": "download"}));
+                let to = tmp.join("TwinDesk.ipa");
+                download(&to, &ipa_url(release.as_ref())).await.context("Couldn't download TwinDesk for iPhone")?;
+                match &release {
+                    Some(r) if !pinned_ipa(&to, r) => bail!("The downloaded IPA isn't the TwinDesk release that was asked for"),
+                    Some(_) => {}
+                    None if !is_twindesk(&to) => bail!("The downloaded IPA is not this fork of TwinDesk"),
+                    None => {}
+                }
+                if let Some(save) = save {
+                    // Kept for the next refresh; a failed copy only means downloading again then.
+                    let part = save.with_extension("part");
+                    if save.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::copy(&to, &part).is_ok() {
+                        let _ = std::fs::rename(&part, &save);
+                    }
+                }
+                to
             }
-            to
         }
     };
 
@@ -1151,6 +1257,8 @@ async fn run(tmp: &Path) -> Result<Value, Report> {
             "version": env!("CARGO_PKG_VERSION"),
             "twindeskId": TWINDESK_ID,
             "anyIpa": cfg!(feature = "any-ipa"),
+            // The Mac offers a managed update only when the helper can download one exact release.
+            "updatePin": 1,
             "anisette": DEFAULT_ANISETTE_V3_URL,
         })),
         "devices" => devices().await,
@@ -1262,5 +1370,85 @@ mod tests {
             assert!(super::is_twindesk(std::path::Path::new(&p)));
         }
         assert!(!super::is_twindesk(std::path::Path::new("Cargo.toml")));
+    }
+
+    // A disposable directory for one test.
+    fn dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("td-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    // An IPA with one main app per tuple: (app folder, bundle id, marketing version, build).
+    fn ipa(d: &std::path::Path, name: &str, apps: &[(&str, &str, &str, &str)]) -> std::path::PathBuf {
+        use std::io::Write;
+        let path = d.join(name);
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        for (folder, bundle, marketing, build) in apps {
+            let mut p = plist::Dictionary::new();
+            p.insert("CFBundleIdentifier".into(), plist::Value::String((*bundle).into()));
+            p.insert("CFBundleShortVersionString".into(), plist::Value::String((*marketing).into()));
+            p.insert("CFBundleVersion".into(), plist::Value::String((*build).into()));
+            let mut b = Vec::new();
+            plist::to_writer_xml(&mut b, &p).unwrap();
+            z.start_file(format!("Payload/{folder}/Info.plist"), o).unwrap();
+            z.write_all(&b).unwrap();
+            z.start_file(format!("Payload/{folder}/{folder}"), o).unwrap();
+            z.write_all(b"bin").unwrap();
+        }
+        z.finish().unwrap();
+        path
+    }
+
+    // Only the fork's own tag shape is a pin: three numbers, an optional v and an optional build.
+    #[test]
+    fn release_tag_grammar() {
+        for tag in ["3.3.5-169", "v3.3.5-169", "3.3.5", "v3.3.5"] {
+            assert!(super::release_tag(tag).is_some(), "{tag}");
+        }
+        for tag in ["latest", "v", "", "3.3", "3.3.5.1", "3.3.5-", "3.3.5-169-x", "3.3.5-beta.1", "v3.3.5/../x"] {
+            assert!(super::release_tag(tag).is_none(), "{tag}");
+        }
+    }
+
+    // A pinned update downloads its exact tag, never the latest release.
+    #[test]
+    fn pinned_update_downloads_its_exact_tag() {
+        let r = super::release_tag("v3.3.5-169").unwrap();
+        assert_eq!(super::ipa_url(Some(&r)), "https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.5-169/TwinDesk.ipa");
+        assert!(!super::ipa_url(Some(&r)).contains("/latest/"));
+        assert_eq!(super::ipa_url(None), "https://github.com/alexfoxtm/TwinDesk/releases/latest/download/TwinDesk.ipa");
+    }
+
+    // The pinned IPA has to be this fork's, of the tag's marketing version and build, and unambiguous.
+    #[test]
+    fn pinned_ipa_must_be_the_tagged_fork_release() {
+        let d = dir("pin");
+        let r = super::release_tag("3.3.5-169").unwrap();
+        let good = ipa(&d, "good.ipa", &[("TwinDesk.app", super::TWINDESK_ID, "3.3.5", "169")]);
+        assert!(super::pinned_ipa(&good, &r));
+        let version = ipa(&d, "version.ipa", &[("TwinDesk.app", super::TWINDESK_ID, "3.3.6", "169")]);
+        assert!(!super::pinned_ipa(&version, &r));
+        let build = ipa(&d, "build.ipa", &[("TwinDesk.app", super::TWINDESK_ID, "3.3.5", "170")]);
+        assert!(!super::pinned_ipa(&build, &r));
+        let other = ipa(&d, "other.ipa", &[("Other.app", "com.example.other", "3.3.5", "169")]);
+        assert!(!super::pinned_ipa(&other, &r));
+        let two = ipa(&d, "two.ipa", &[
+            ("TwinDesk.app", super::TWINDESK_ID, "3.3.5", "169"),
+            ("TwinDesk2.app", super::TWINDESK_ID, "3.3.5", "169"),
+        ]);
+        assert!(!super::pinned_ipa(&two, &r));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    // A genuine marketing-version-only tag checks the version and leaves the build alone.
+    #[test]
+    fn marketing_only_tag_ignores_the_build() {
+        let d = dir("marketing");
+        let r = super::release_tag("v3.3.5").unwrap();
+        let p = ipa(&d, "m.ipa", &[("TwinDesk.app", super::TWINDESK_ID, "3.3.5", "999")]);
+        assert!(super::pinned_ipa(&p, &r));
+        std::fs::remove_dir_all(&d).ok();
     }
 }
