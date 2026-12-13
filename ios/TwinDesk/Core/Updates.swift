@@ -11,9 +11,10 @@ final class Updates {
     unowned let core: Core
     init(_ core: Core) { self.core = core }
 
-    private static let repo = "InukaAsith/TwinDesk"
+    private static let repo = "alexfoxtm/TwinDesk"
     private static let api = URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!
     static let releases = URL(string: "https://github.com/\(repo)/releases")!
+    private static let releasePrefix = "https://github.com/\(repo)/releases"
     private static let every: TimeInterval = 6 * 60 * 60
 
     private(set) var checking = false
@@ -26,6 +27,8 @@ final class Updates {
     private(set) var checkedAt: Date?
 
     var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
+    private var currentBuild: Int { Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }
+    var canDownload: Bool { Self.offersDownload(available: available, download: download) }
     var auto: Bool {
         get { core.store.flag("updates.auto", true) }
         set { core.store.setFlag("updates.auto", newValue); core.changed(); if newValue { onScreen() } }
@@ -78,14 +81,15 @@ final class Updates {
             return
         }
         latest = tag
-        available = Self.compare(tag, current) > 0
+        available = Self.compare(tag, current, installedBuild: currentBuild) > 0
         download = (r["assets"] as? [[String: Any]] ?? []).lazy
             .first { ($0["name"] as? String ?? "").lowercased().hasSuffix(".ipa") }
-            .flatMap { ($0["browser_download_url"] as? String).flatMap(URL.init(string:)) }
-        releaseUrl = (r["html_url"] as? String).flatMap(URL.init(string:)) ?? Self.releases
+            .flatMap { Self.forkURL($0["browser_download_url"] as? String) }
+        releaseUrl = Self.forkURL(r["html_url"] as? String) ?? Self.releases
         noReleases = false
         checkedAt = Date()
-        if available && core.store.string("updates.notified", "") != latest {
+        // A source-only release keeps its page, but only an IPA is worth a download notification.
+        if canDownload && core.store.string("updates.notified", "") != latest {
             core.store.setString("updates.notified", latest)
             Notifier.shared.note("update", tr("TwinDesk {latest} is available", ["latest": latest]),
                                  tr("You have {current}. Tap to download the new version.", ["current": current]))
@@ -93,30 +97,57 @@ final class Updates {
     }
 
     // Download: the release's IPA, else its page.
-    var url: URL { available ? (download ?? releaseUrl) : releaseUrl }
+    var url: URL { canDownload ? (download ?? releaseUrl) : releaseUrl }
     func open() { UIApplication.shared.open(url) }
 
-    // "v1.2.3" / "1.2" / "1.2.3-beta.1"; nil when it isn't a version.
-    private static func parse(_ v: String) -> (nums: [Int], pre: String)? {
+    // Only a link on the fork's own releases is offered.
+    static func forkURL(_ raw: String?) -> URL? {
+        guard let raw = raw, let url = URL(string: raw) else { return nil }
+        let s = url.absoluteString
+        guard s == releasePrefix || s.hasPrefix(releasePrefix + "/") else { return nil }
+        return url
+    }
+
+    // A download is offered only for a newer release that actually has its IPA.
+    static func offersDownload(available: Bool, download: URL?) -> Bool { available && download != nil }
+
+    private struct Version { let nums: [Int]; let pre: String; let build: Int? }
+
+    // "v1.2.3" / "1.2" / "1.2.3-beta.1" / the fork's "1.2.3-168" build tag; nil when it isn't a version.
+    private static func parse(_ v: String) -> Version? {
         let s = v.trimmingCharacters(in: .whitespaces)
         guard let m = s.range(of: #"^v?\d+(\.\d+){0,3}(-[0-9A-Za-z.-]+)?"#, options: .regularExpression) else { return nil }
         var head = String(s[m])
         if head.hasPrefix("v") { head.removeFirst() }
         let parts = head.split(separator: "-", maxSplits: 1).map(String.init)
         let nums = parts[0].split(separator: ".").compactMap { Int($0) }
-        return (nums, parts.count > 1 ? parts[1] : "")
+        var pre = parts.count > 1 ? parts[1] : ""
+        var build: Int? = nil
+        // A numeric suffix is the fork's build number, not a pre-release ("-beta.1" stays one).
+        if !pre.isEmpty, pre.allSatisfy({ $0.isNumber }), let n = Int(pre) { build = n; pre = "" }
+        return Version(nums: nums, pre: pre, build: build)
     }
 
     // > 0 when a is newer than b. A pre-release is older than the same version without one.
-    static func compare(_ a: String, _ b: String) -> Int {
+    static func compare(_ a: String, _ b: String) -> Int { compare(a, b, installedBuild: 0) }
+
+    // The fork tags a build as "3.3.4-168"; when the versions match it is compared with the
+    // installed build, so 168 is newer than an installed 167 and 167 is not.
+    static func compare(_ a: String, _ b: String, installedBuild: Int) -> Int {
         guard let x = parse(a), let y = parse(b) else { return 0 }
         for i in 0..<max(x.nums.count, y.nums.count) {
             let d = (i < x.nums.count ? x.nums[i] : 0) - (i < y.nums.count ? y.nums[i] : 0)
             if d != 0 { return d }
         }
-        if x.pre == y.pre { return 0 }
-        if x.pre.isEmpty { return 1 }
-        if y.pre.isEmpty { return -1 }
-        return x.pre < y.pre ? -1 : 1
+        if x.pre != y.pre {
+            if x.pre.isEmpty { return 1 }
+            if y.pre.isEmpty { return -1 }
+            return x.pre < y.pre ? -1 : 1
+        }
+        if !x.pre.isEmpty { return 0 }
+        guard x.build != nil || y.build != nil else { return 0 }
+        let xb = x.build ?? 0
+        let yb = y.build ?? installedBuild
+        return xb == yb ? 0 : (xb > yb ? 1 : -1)
     }
 }
