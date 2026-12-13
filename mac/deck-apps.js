@@ -34,26 +34,38 @@ class DirectDeckApps {
     this._holdEpoch = 0;
     this._locked = false;
     this._lockEpoch = 0;
+    this._lockLife = null; // the last actual lock lifetime seen (Stream.noteLock), not a sample
     const sync = () => this.sync();
     for (const ev of ['client', 'closed', 'transport']) peer.on(ev, sync);
-    if (stream && typeof stream.on === 'function') stream.on('change', sync);
+    if (stream && typeof stream.on === 'function') { stream.on('change', sync); stream.on('lock', sync); }
     if (kvm && typeof kvm.on === 'function') kvm.on('change', sync);
     peer.on(`t:${T.SCREEN_POLICY}`, (m) => { sync(); if (!m || m.accept !== true || m.dockApps !== 1) this.exchange.drop(); });
     this.sync();
   }
 
   // Hold and lock are gates that can go on and come back off: their transitions are counted,
-  // so a return to the old value is still a new lifetime.
+  // so a return to the old value is still a new lifetime. A lock is also counted from the
+  // actual event lifetime (Stream.noteLock), because lock and unlock can both fall between
+  // two samples and the sampled state would then look unchanged.
   _observe() {
     const hold = this.spaceHold() || '';
     if (hold !== this._hold) { this._hold = hold; this._holdEpoch++; }
     const locked = !!this.isLocked();
     if (locked !== this._locked) { this._locked = locked; this._lockEpoch++; }
+    const life = this.stream && Number.isInteger(this.stream.lockLifetime) ? this.stream.lockLifetime : 0;
+    if (this._lockLife === null) this._lockLife = life;
+    else if (life !== this._lockLife) { this._lockLife = life; this._lockEpoch++; }
   }
 
-  // The viewer's own accepted policy that may ask for the row.
+  // The viewer's own accepted policy that may ask for the row. The Apps opt-in belongs to the
+  // primary socket's outbound tenure: one received on an alternate socket, or before a
+  // transport move, is not a grant for this session until a fresh policy arrives.
   _wanted() {
-    return !!(this.stream && this.stream.viewer === true && this.stream.dockAppsViewer === true);
+    const st = this.stream;
+    if (!(st && st.viewer === true && st.dockAppsViewer === true)) return false;
+    const c = this.peer.current;
+    if (!c) return false;
+    return st.dockAppsEpoch === (c.outboundEpoch || 0);
   }
 
   // Everything one request (or one offer) is authorized by, read once. null: this exact
@@ -73,12 +85,16 @@ class DirectDeckApps {
     const s = this.getSettings();
     if (!s || s.sharing.on !== true || s.sharing.remote === false) return null;
     if (!this._wanted()) return null;
-    // The live picture: this capture, on this socket, decoded into this view.
+    // The live picture: this capture, on this socket, decoded into this view. A restart in
+    // flight has advanced st.session but not active yet, so the old picture and the new target
+    // must not be mixed; the target's pixels must be the capture's own.
     const active = st.active;
     if (!active || active.socket !== ws) return null;
+    if (!Number.isInteger(active.session) || active.session !== st.session) return null;
     if (!LIVE.has(st.view && st.view.status)) return null;
     const view = st.viewedDisplay ? st.viewedDisplay() : null;
     if (!view || !view.session || !Number.isInteger(view.generation) || view.session !== active.session) return null;
+    if (view.pixelWidth !== active.width || view.pixelHeight !== active.height) return null;
     // The Deck surface bound to this same phone, still the bound one.
     const surface = this.deck && this.deck.surface;
     if (!surface || typeof this.deck._surfaceGuard !== 'function' || !this.deck._surfaceGuard()()) return null;

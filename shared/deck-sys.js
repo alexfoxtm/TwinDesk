@@ -202,8 +202,8 @@ function sys(platform, { helper, press }) {
     // ---- Windows (Mac, Windows, Linux on X11) ----
     // {windows: [{wid, pid, app, title, x, y, w, h}], minimized: [{wid, pid, app, title}], front} in
     // screen coordinates (Windows and Linux: pixels). An older helper without the minimized list: none.
-    async wins() {
-      if (platform === 'mac') { const r = await H('deckWins'); return { windows: r.windows || [], minimized: r.minimized || [], front: r.front || 0 }; }
+    async wins(timeout = 15000) {
+      if (platform === 'mac') { const r = await H('deckWins', {}, timeout); return { windows: r.windows || [], minimized: r.minimized || [], front: r.front || 0 }; }
       if (platform === 'win') {
         const [l, f, m] = await Promise.all([H('windows', {}, 15000), H('deckWinFront'), H('deckMinWins', {}, 15000).catch(() => ({}))]);
         return { windows: (l.windows || []).filter((w) => !w.popup), minimized: m.windows || [], front: f.wid || 0 };
@@ -283,10 +283,10 @@ function sys(platform, { helper, press }) {
     },
 
     // ---- Apps ----
-    async apps() {
+    async apps(timeout = 20000) {
       if (appCache && Date.now() - appAt < CACHE_MS) return appCache;
       let list;
-      if (platform === 'mac') list = ((await H('appsList', {}, 20000)).apps || []).map((a) => ({ id: a.id, name: a.name, icon: a.icon || '' }));
+      if (platform === 'mac') list = ((await H('appsList', {}, timeout)).apps || []).map((a) => ({ id: a.id, name: a.name, icon: a.icon || '' }));
       else if (platform === 'win') {
         list = ((await H('deckApps', {}, 30000)).apps || []).map((a) => ({ id: a.id, name: a.name, icon: '' }));
         for (let i = 0; i < list.length; i += 15) {
@@ -312,7 +312,7 @@ function sys(platform, { helper, press }) {
     async activateApp(id, pid = 0) {
       if (platform === 'mac') {
         if (!/^[A-Za-z0-9.-]{1,200}$/.test(id)) throw new Error('No such app on this Mac');
-        return H('appActivate', { appId: id, ...(pid > 0 ? { pid } : {}) }, 20000);
+        return H('appActivate', { appId: id, ...(pid > 0 ? { pid } : {}) }, require('./deck-apps.js').LIMITS.listMs);
       }
       throw new Error('No such app on this computer');
     },

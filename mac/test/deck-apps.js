@@ -12,6 +12,8 @@ process.env.TWINDESK_NO_FX2 = '1';
 process.env.TWINDESK_NO_IL = '1';
 process.env.TWINDESK_NO_TDFAST = '1';
 const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
 const { Peer } = require('../peer.js');
@@ -25,7 +27,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 const twice = async () => { await tick(); await tick(); };
 const ask = (o = {}) => ({ t: T.SCREEN_APPS, request: U(1), session: 5, viewGen: 7, ...o });
 const catalog = {
-  windows: [{ wid: 1, bundle: 'com.example.Editor' }], minimized: [], front: 1,
+  windows: [{ wid: 1, bundle: 'com.example.Editor', pid: 4242 }], minimized: [], front: 1,
   apps: [{ id: 'com.example.Editor', name: 'Editor', icon: '' }],
   sets: [],
 };
@@ -34,9 +36,16 @@ const kvmOf = () => Object.assign(new EventEmitter(), { mode: 'home' });
 
 // A promise the test resolves by hand: the catalog read that outlives the delivery.
 function heldCatalog(deck) {
+  const orig = deck.appsCatalog;
   let release = null;
   deck.appsCatalog = () => new Promise((r) => { release = r; });
-  return (value = catalog) => { const r = release; release = null; assert(r, 'no held read'); r(value); };
+  return (value = catalog) => {
+    const r = release;
+    release = null;
+    deck.appsCatalog = orig;
+    assert(r, 'no held read');
+    r(value);
+  };
 }
 
 function deckOf(activated) {
@@ -52,7 +61,7 @@ function deckOf(activated) {
 function direct({ os = P.OS.ANDROID, proof = () => true } = {}) {
   const ws = { readyState: 1, OPEN: 1, transport: 'ip' };
   const sent = [];
-  const ctx = { authed: true, released: false, deviceId: 'phone-1', name: 'Phone', os, ws, transport: 'ip', role: 'guest', pairId: 'pair-1', canShareMacRoute: proof };
+  const ctx = { authed: true, released: false, deviceId: 'phone-1', name: 'Phone', os, ws, transport: 'ip', role: 'guest', pairId: 'pair-1', canShareMacRoute: proof, outboundEpoch: 0 };
   ws.ctx = ctx;
   const server = Object.assign(new EventEmitter(), {
     current: ctx, clients: new Map([[ctx.deviceId, ctx]]), https: new EventEmitter(),
@@ -62,11 +71,15 @@ function direct({ os = P.OS.ANDROID, proof = () => true } = {}) {
   const peer = new Peer(server, link);
   server.emit('client', ctx);
   const input = { on: true, focusRequest: 0, enabled() { return this.on; }, releaseAll() { this.focusRequest++; } };
+  const target = { id: 2, bounds: { x: 0, y: 0, width: 800, height: 600 }, pixelWidth: 800, pixelHeight: 600 };
   const stream = Object.assign(new EventEmitter(), {
-    viewer: true, dockAppsViewer: true, policyEpoch: 0,
-    view: { status: 'live' }, session: 5, active: { session: 5, socket: ws },
-    displays: { target: () => ({ id: 2, bounds: { x: 0, y: 0, width: 800, height: 600 }, pixelWidth: 800, pixelHeight: 600 }) },
-    viewedDisplay() { return { session: this.active.session, generation: 7, id: 2 }; },
+    viewer: true, dockAppsViewer: true, dockAppsEpoch: 0, policyEpoch: 0, lockLifetime: 0,
+    view: { status: 'live' }, session: 5, active: { session: 5, socket: ws, width: 800, height: 600 },
+    displays: { target: () => target },
+    viewedDisplay() {
+      const d = this.displays.target();
+      return { session: this.active.session, generation: 7, id: d.id, pixelWidth: d.pixelWidth, pixelHeight: d.pixelHeight };
+    },
   });
   const helper = { running: true };
   const activated = [];
@@ -75,7 +88,7 @@ function direct({ os = P.OS.ANDROID, proof = () => true } = {}) {
   const apps = new DirectDeckApps({ peer, stream, deck, input, kvm: kvmOf(), getSettings: settings, helper, spaceHold: () => hold.value });
   const deliver = (m) => server.emit('message', m, ctx, ctx.ws);
   const answers = () => sent.filter((m) => m.t === T.SCREEN_APPS_RESULT);
-  return { ws, ctx, server, peer, input, stream, deck, helper, activated, apps, sent, hold, deliver, answers };
+  return { ws, ctx, server, peer, input, stream, deck, helper, activated, apps, sent, hold, target, deliver, answers };
 }
 
 // ---- Mesh: the real Hub and Session over an in-memory server ----
@@ -170,6 +183,69 @@ async function directPaths() {
     f.input.on = false;
     assert.strictEqual(f.apps.offered(), false, 'no offer without input');
   }
+  // High 2: a lock and unlock that both fall between samples still retire held work, because
+  // the actual event lifetime is counted, not only the sampled idle state.
+  {
+    const f = direct();
+    f.deliver(ask());
+    await twice();
+    const answer = f.answers().at(-1);
+    assert(answer && answer.ok, 'the listing is answered');
+    const release = heldCatalog(f.deck);
+    f.deliver({ ...ask(), t: T.SCREEN_APP_ACTIVATE, snapshot: answer.snapshot, handle: answer.apps[0].handle });
+    await twice();
+    assert.strictEqual(f.activated.length, 0, 'the switch is waiting on the fresh read');
+    f.stream.lockLifetime++; f.stream.emit('lock'); // lock-screen
+    f.stream.lockLifetime++; f.stream.emit('lock'); // unlock-screen
+    release();
+    await twice();
+    assert.strictEqual(f.activated.length, 0, 'a lock event retires a held switch even when already unlocked');
+    // A new request after the unlock is served normally.
+    f.deliver(ask());
+    await twice();
+    const again = f.answers().at(-1);
+    f.deliver({ ...ask(), t: T.SCREEN_APP_ACTIVATE, snapshot: again.snapshot, handle: again.apps[0].handle });
+    await twice();
+    assert.strictEqual(f.activated.length, 1, 'fresh work after the unlock');
+  }
+  // High 3: the Apps opt-in is bound to the primary socket's outbound tenure.
+  {
+    const f = direct();
+    f.stream.dockAppsEpoch = 1; // as if received on another socket tenure
+    assert.strictEqual(f.apps.offered(), false, 'no offer for a policy of another tenure');
+    f.stream.dockAppsEpoch = 0;
+    assert.strictEqual(f.apps.offered(), true);
+    // A move retires it; a fresh policy on the new tenure restores it.
+    const b = { readyState: 1, OPEN: 1, transport: 'ip' };
+    f.ctx.ws = b; f.ctx.outboundEpoch = 1; f.stream.active = { ...f.stream.active, socket: b };
+    f.server.emit('transport', f.ctx);
+    f.deliver(ask());
+    await twice();
+    assert.strictEqual(f.answers().length, 0, 'no listing after a move without a fresh opt-in');
+    f.stream.dockAppsEpoch = 1; // the fresh primary policy
+    f.stream.policyEpoch++;
+    f.stream.emit('change');
+    f.deliver(ask());
+    await twice();
+    assert.strictEqual(f.answers().length, 1, 'a fresh opt-in on the new tenure is served');
+  }
+  // Medium: a restart in flight, or target pixels that are not the capture's, is no mapping.
+  {
+    const f = direct();
+    f.stream.session = 6; // restart advanced the counter; active is still the old capture
+    f.deliver(ask());
+    await twice();
+    assert.strictEqual(f.answers().length, 0, 'no listing while a restart is in flight');
+    f.stream.session = 5;
+    f.target.pixelWidth = 888; // the target resized; the capture has not caught up
+    f.deliver(ask());
+    await twice();
+    assert.strictEqual(f.answers().length, 0, 'no listing when the target is not the capture');
+    f.target.pixelWidth = 800;
+    f.deliver(ask());
+    await twice();
+    assert.strictEqual(f.answers().length, 1, 'listing again once they match');
+  }
 }
 
 async function meshPaths() {
@@ -229,8 +305,102 @@ async function meshPaths() {
   }
 }
 
+// ---- Direct: the real Stream's policy receipt, and the real services lock wiring ----
+// Electron is stubbed only for the modules loaded here (they touch no real window, capture or
+// permission); the stub is removed before anything else runs.
+function withElectron(fn) {
+  const Module = require('module');
+  const powerMonitor = Object.assign(new EventEmitter(), { locked: false, getSystemIdleState() { return this.locked ? 'locked' : 'active'; } });
+  const ipcMain = Object.assign(new EventEmitter(), { handle() {} });
+  const electron = {
+    ipcMain, powerMonitor,
+    systemPreferences: { isTrustedAccessibilityClient: () => true, getMediaAccessStatus: () => 'granted' },
+    session: { defaultSession: { setDisplayMediaRequestHandler() {} } },
+    clipboard: { readText: () => '' },
+    screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }) },
+    BrowserWindow: class {},
+    desktopCapturer: { getSources: async () => [] },
+  };
+  const orig = Module._load;
+  Module._load = function (request, ...rest) {
+    if (request === 'electron') return electron;
+    if (request.endsWith('/audiohub.js')) return { loopback: () => false };
+    return orig.call(this, request, ...rest);
+  };
+  try {
+    return fn({ powerMonitor, electron });
+  } finally {
+    Module._load = orig;
+  }
+}
+
+function realStreamPaths() {
+  withElectron(({ powerMonitor, electron }) => {
+    const { Stream } = require('../stream.js');
+    const ws = { readyState: 1, OPEN: 1 };
+    const alt = { readyState: 1, OPEN: 1 };
+    const ctx = { ws, alt: null, outboundEpoch: 0, os: P.OS.ANDROID, authed: true };
+    const server = Object.assign(new EventEmitter(), {
+      current: ctx, outbound: (c) => c.ws, sendToClient() {}, send() {},
+    });
+    const displays = Object.assign(new EventEmitter(), { target: () => null, phoneView() {}, setOverride() {}, list: () => [] });
+    const stream = new Stream(server, displays, () => ({ sharing: { on: true } }), { release() {}, loopback() {}, acquire: async () => false });
+    const policy = (opts, w = ctx.ws) => server.emit(`t:${T.SCREEN_POLICY}`, { t: T.SCREEN_POLICY, accept: true, ...opts }, ctx, w);
+    // A primary policy without the row, then an opted-in policy on the authenticated
+    // alternate: the alternate is not a grant.
+    policy({ dockApps: undefined });
+    assert.strictEqual(stream.dockAppsViewer, false);
+    ctx.alt = alt;
+    policy({ dockApps: 1 }, alt);
+    assert.strictEqual(stream.dockAppsViewer, false, 'an alternate opt-in is not a grant');
+    // The primary socket's accepted opt-in, recorded with its tenure.
+    policy({ dockApps: 1 });
+    assert.strictEqual(stream.dockAppsViewer, true);
+    assert.strictEqual(stream.dockAppsEpoch, 0);
+    // An alternate socket cannot take the primary's grant away either.
+    policy({ dockApps: 1 }, alt);
+    assert.strictEqual(stream.dockAppsViewer, true, 'the alternate cannot revoke or re-grant');
+    assert.strictEqual(stream.dockAppsEpoch, 0);
+    // A move is a new tenure: the next primary policy is the fresh one.
+    ctx.ws = { readyState: 1, OPEN: 1 };
+    ctx.alt = null;
+    ctx.outboundEpoch = 1;
+    server.emit('transport', ctx);
+    policy({ dockApps: 1 });
+    assert.strictEqual(stream.dockAppsEpoch, 1);
+    // A withdrawal on the primary clears it.
+    policy({ dockApps: undefined });
+    assert.strictEqual(stream.dockAppsViewer, false);
+    assert.strictEqual(stream.dockAppsEpoch, null);
+    // Every actual lock event is a new lifetime.
+    const life = stream.lockLifetime;
+    stream.noteLock();
+    assert.strictEqual(stream.lockLifetime, life + 1);
+
+    // The real services lock wiring: the actual powerMonitor events reach the stream.
+    const services = fs.readFileSync(require.resolve('../services.js'), 'utf8');
+    const i = services.indexOf('let locked = powerMonitor');
+    const j = services.indexOf('const desktopGate', i + 1);
+    assert(i >= 0 && j > i, 'services lock wiring');
+    let locks = 0;
+    const env = {
+      powerMonitor,
+      stream: Object.assign(new EventEmitter(), { syncEmbeddedInput() {}, noteLock() { locks++; this.lockLifetime++; this.emit('lock'); } }),
+      input: { syncEmbedded() {} },
+      s: () => ({ sharing: { on: true, remote: true } }),
+      systemPreferences: electron.systemPreferences,
+      server: { current: null },
+    };
+    vm.runInNewContext(services.slice(i, j), env);
+    powerMonitor.emit('lock-screen');
+    powerMonitor.emit('unlock-screen');
+    assert.strictEqual(locks, 2, 'both actual lock events reach the lifetime');
+  });
+}
+
 (async () => {
   await directPaths();
   await meshPaths();
+  realStreamPaths();
   console.log('mac deck-apps: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

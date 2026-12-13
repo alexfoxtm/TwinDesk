@@ -55,8 +55,10 @@ function startServices({ server, getSettings, pushState, onHelperReady, clipboar
   };
   stream.syncEmbeddedInput = () => input.syncEmbedded(embeddedView);
   stream.on('change', stream.syncEmbeddedInput);
-  powerMonitor.on('lock-screen', () => { locked = true; stream.syncEmbeddedInput(); });
-  powerMonitor.on('unlock-screen', () => { locked = false; stream.syncEmbeddedInput(); });
+  // The actual lock lifetime, not only the sampled idle state: an exchange granted before a
+  // lock is dead after it even if it is already unlocked again when next sampled.
+  powerMonitor.on('lock-screen', () => { locked = true; stream.noteLock(); stream.syncEmbeddedInput(); });
+  powerMonitor.on('unlock-screen', () => { locked = false; stream.noteLock(); stream.syncEmbeddedInput(); });
   const desktopGate = ({ ctx }) => screenGate(ctx, Spaces.streamInputGate(ctx, () => server.current));
   const desktopReply = ({ ctx, request }, msg) => server.send(ctx, ctx.embeddedScreenInput ? screenReply(request, msg) : msg);
   // Previous/next desktop on the display this viewer is being shown. Same gate as stream input.
