@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "build:helper": "../mac-helper/build.sh 2>&1 | tail -30",
+    "build:helper": "../mac-helper/build.sh",
     "probe": "node dev/probe.js",
     "dist": "./build-app.sh",
     "dist:x64": "./build-app.sh x64",
