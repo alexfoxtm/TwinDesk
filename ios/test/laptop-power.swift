@@ -257,6 +257,25 @@ struct LaptopPowerTests {
             h.sink.flush()
             check(h.sink.alerts.isEmpty, "a sample that aged past 75 s while queued is not posted")
         }
+        // Move the clock during the last consent read, after the authorization and route checks.
+        for age: Int64 in [-1, 75_000, 75_001] {
+            let h = Harness()
+            h.advertise(); h.enable()
+            let key = LaptopPower.firedKey(mac.id)
+            for rearm in [false, true] {
+                h.clock = now
+                h.store.values[key] = rearm ? mac.fp : nil
+                h.sink.gate = true
+                h.sample(level: rearm ? 25 : 20, seq: rearm ? 2 : 1, source: rearm ? "ac" : "battery")
+                h.store.onConsentRead = { h.clock = now + age }
+                h.sink.flush(); drain()
+                h.store.onConsentRead = nil
+                check(h.clock == now + age, "the final consent read ran")
+                let applied = age == 75_000
+                check(h.sink.alerts.count == (applied ? 1 : 0), "post boundary at \(age) ms")
+                check((h.store.values[key] == mac.fp) == (rearm != applied), "latch at \(age) ms, rearm \(rearm)")
+            }
+        }
 
         // ---- overlapping authorization checks: the newest low still posts ----
         do {
@@ -305,6 +324,39 @@ struct LaptopPowerTests {
             h.sink.flushAdds(accepted: false); drain()
             check(h.sink.alerts.count == 2, "a rejected add retries the waiting low")
             check(h.sink.alerts.last?.level == 19, "the retry is the newest low")
+        }
+        // Reverse the order. The rejected add frees the slot while a denial is still pending.
+        do {
+            let h = Harness()
+            h.advertise(); h.enable()
+            h.sink.holdAdds = true
+            h.sample(level: 20, seq: 1)
+            h.sink.allow = false
+            h.sink.gate = true
+            h.sample(level: 19, seq: 2)
+            h.sink.flushAdds(accepted: false); drain()
+            check(h.sink.heldCount == 1 && h.sink.heldAddsCount == 0, "a retry waits for its own permission")
+            h.sink.flush(); drain()
+            check(h.epoch() == nil && h.sink.alerts.count == 1, "a denied retry never submits")
+        }
+        // Either result from the old consent must leave the new low to its own owner.
+        for accepted in [false, true] {
+            let h = Harness()
+            h.advertise(); h.enable()
+            h.sink.holdAdds = true
+            h.sample(level: 20, seq: 1)
+            h.power.setEnabled(false, host: mac, route: h.route)
+            h.enable()
+            h.sample(level: 19, seq: 1)
+            check(h.sink.heldAddsCount == 1, "the two adds remain serialized")
+            h.sink.flushAdds(accepted: accepted); drain()
+            check(h.sink.alerts.map { $0.level } == [20, 19] &&
+                  h.sink.alerts.first?.owner != h.sink.alerts.last?.owner, "the new consent owns its low")
+            check(h.store.values[LaptopPower.firedKey(mac.id)] == nil, "the retired add cannot latch")
+            h.sink.flushAdds(); drain()
+            h.sample(level: 18, seq: 2)
+            check(h.store.values[LaptopPower.firedKey(mac.id)] == mac.fp &&
+                  h.sink.alerts.count == 2, "the new acceptance latches once")
         }
         // An add that completes after the route is gone cannot latch.
         do {
@@ -542,7 +594,11 @@ final class Store {
     var values: [String: String] = [:]
     var saved: [String: Computer] = [:]
     func host(_ id: String) -> Computer? { saved[id] }
-    func string(_ key: String, _ fallback: String) -> String { values[key] ?? fallback }
+    var onConsentRead: (() -> Void)?
+    func string(_ key: String, _ fallback: String) -> String {
+        if key == LaptopPower.preferenceKey(LaptopPowerTests.mac.id) { onConsentRead?() }
+        return values[key] ?? fallback
+    }
     func setString(_ key: String, _ value: String) { values[key] = value }
     func setString(_ key: String, _ value: String, ifSavedPair h: Computer) -> Bool {
         guard let saved = saved[h.id], saved.fp == h.fp, saved.token == h.token else { return false }

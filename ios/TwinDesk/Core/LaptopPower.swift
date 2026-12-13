@@ -140,7 +140,7 @@ final class LaptopPower: Feature {
 
     // The authorization request in flight. A newer request supersedes it; its late answer is lost.
     private var authWanted: UInt64 = 0
-    private var authInFlight = false
+    private var authInFlight: UInt64?
 
     override init(_ core: Core) {
         super.init(core)
@@ -269,6 +269,7 @@ final class LaptopPower: Feature {
         generation &+= 1
         pending = nil
         submitted = nil
+        authInFlight = nil
         supportRoute = nil
         lastSeq = 0
         watch = nil
@@ -308,6 +309,7 @@ final class LaptopPower: Feature {
         // only for the saved, consented, module-on pair.
         guard outerAdvertised, let host = core.link.host, paired(host), enabled(host) else { return }
         guard let s = LaptopPowerRules.sample(m, nowMs: receivedAt) else { return }
+        let fired = core.store.string(Self.firedKey(host.id), "") == host.fp
 
         lock.lock()
         guard let w = watch, w.route == route, w.epoch == s.epoch, s.seq > lastSeq else { lock.unlock(); return }
@@ -319,7 +321,6 @@ final class LaptopPower: Feature {
             lock.unlock()
             return
         }
-        let fired = core.store.string(Self.firedKey(host.id), "") == host.fp
         let decision = LaptopPowerRules.decide(s, fired: fired)
         switch decision {
         case .alert:
@@ -328,7 +329,8 @@ final class LaptopPower: Feature {
             // trusts a cached permission: the OS is asked now, and the post happens from its answer.
             let gen: UInt64
             if let p = pending, !p.rearm { gen = p.gen }
-            else if let sub = submitted { gen = sub.gen }
+            // A retired add may still occupy the slot, but cannot own this consent's low.
+            else if let sub = submitted, sub.gen == generation { gen = sub.gen }
             else { generation &+= 1; gen = generation }
             pending = (gen: gen, sample: s, rearm: false, host: host, route: route)
             lock.unlock()
@@ -355,36 +357,29 @@ final class LaptopPower: Feature {
     // watch and route and still fresh. Expired work is released here rather than left to suppress
     // the next fresh low.
     private func runPending() {
-        let at = now()
         lock.lock()
-        guard let p = pending else { lock.unlock(); return }
-        guard submitted == nil, let w = watch, w.route == p.route, w.epoch == p.sample.epoch,
-              LaptopPowerRules.fresh(p.sample, nowMs: at) else {
-            if submitted == nil { pending = nil }
-            lock.unlock()
-            return
-        }
+        // Either callback can arrive first. Every pending decision starts a settings check.
+        // Freeing the add slot cannot spend the previous check's permission or sound setting.
+        guard let p = pending, submitted == nil, authInFlight == nil, osAllowed else { lock.unlock(); return }
         pending = nil
+        guard p.gen == generation, let w = watch, w.route == p.route,
+              w.epoch == p.sample.epoch else { lock.unlock(); return }
         let sound = osSound
-        let rearm = p.rearm
-        let host = p.host
-        let route = p.route
-        let s = p.sample
-        let gen = p.gen
         lock.unlock()
-        if rearm {
-            commit(host: host, route: route) { [weak self] in self?.setFired(host, false) }
-            cancel()
-            return
-        }
-        // The one add is recorded only where the commit runs: the route is live and the saved
-        // pair and consent still match. A skipped commit leaves nothing in flight.
-        commit(host: host, route: route) {
+        guard LaptopPowerRules.fresh(p.sample, nowMs: now()) else { return }
+        // Only here have both the queue wait and the saved-pair and consent reads finished.
+        commit(host: p.host, route: p.route) {
+            guard LaptopPowerRules.fresh(p.sample, nowMs: self.now()) else { return }
+            if p.rearm {
+                self.setFired(p.host, false)
+                self.cancel()
+                return
+            }
             self.lock.lock()
-            self.submitted = (gen: gen, sample: s, host: host, route: route)
+            self.submitted = (gen: p.gen, sample: p.sample, host: p.host, route: p.route)
             self.lock.unlock()
-            self.alerts?.laptopPower(computer: host.name, level: s.level, sound: sound, owner: gen) { accepted in
-                self.finish(gen: gen, accepted: accepted)
+            self.alerts?.laptopPower(computer: p.host.name, level: p.sample.level, sound: sound, owner: p.gen) { accepted in
+                self.finish(gen: p.gen, accepted: accepted)
             }
         }
     }
@@ -399,7 +394,7 @@ final class LaptopPower: Feature {
         let current = generation == gen
         // An accepted alert already covers the same discharge: a newer waiting low is not a second
         // alert. A waiting rearm still runs, and a rejection retries the waiting low.
-        if accepted, let p = pending, !p.rearm { pending = nil }
+        if accepted, current, pending?.gen == gen { pending = nil }
         let retry = pending != nil
         lock.unlock()
         if accepted, current {
@@ -416,7 +411,7 @@ final class LaptopPower: Feature {
         // This runs on the link's queue, so it reads only the store and never calls back into Link
         // (a q.sync there would deadlock); the route and session were already checked by the queue.
         core.link.laptopPowerCommit(route) { [weak self] in
-            guard let self, let saved = self.core.store.host(host.id), saved.fp == host.fp,
+            guard let self, let saved = self.core.store.host(host.id), saved.os == host.os, saved.fp == host.fp,
                   saved.token == host.token, Modules.isOn(.notifications, self.core.store),
                   self.core.store.string(Self.preferenceKey(host.id), "") == host.fp else { return }
             act()
@@ -451,6 +446,7 @@ final class LaptopPower: Feature {
         if old?.epoch != next?.epoch {
             generation &+= 1
             pending = nil
+            authInFlight = nil
             lastSeq = 0
         }
         lock.unlock()
@@ -466,14 +462,16 @@ final class LaptopPower: Feature {
         lock.lock()
         authWanted &+= 1
         let want = authWanted
-        if authInFlight { lock.unlock(); return want }
-        authInFlight = true
+        if authInFlight != nil { lock.unlock(); return want }
+        authInFlight = want
         lock.unlock()
         alerts?.laptopPowerAllowed { [weak self] auth in
             guard let self else { return }
             self.lock.lock()
+            // A retired watch's callback cannot clear a newer check or start one on its behalf.
+            guard self.authInFlight == want else { self.lock.unlock(); return }
             let current = self.authWanted == want
-            self.authInFlight = false
+            self.authInFlight = nil
             self.lock.unlock()
             guard current else {
                 // Superseded while it was out: ask again, then let only the fresh answer act on
