@@ -11,6 +11,7 @@
 //                     is no vault and no Keep a copy.
 // create({app, safeStorage, link, near, usbSerials, onChange}) → an IosSign; pickIpa(sign, dialog, win).
 'use strict';
+const AtomicFile = require('./atomicfile.js');
 
 const fs = require('fs');
 const path = require('path');
@@ -64,7 +65,7 @@ function create({ app, powerMonitor, safeStorage, link, near, usbSerials, onChan
     save(text) {
       try {
         if (!text) return fs.rmSync(vaultFile, { force: true });
-        if (sealed()) fs.writeFileSync(vaultFile, safeStorage.encryptString(text), { mode: 0o600 });
+        if (sealed()) AtomicFile.write(vaultFile, safeStorage.encryptString(text), { mode: 0o600 });
       } catch {}
     },
   };
@@ -79,13 +80,7 @@ function create({ app, powerMonitor, safeStorage, link, near, usbSerials, onChan
     cfg: () => cfg,
     setCfg: (patch) => {
       cfg = { ...cfg, ...patch };
-      const tmp = cfgFile + '.' + process.pid + '.tmp';
-      try {
-        fs.writeFileSync(tmp, JSON.stringify(cfg), { mode: 0o600 });
-        fs.renameSync(tmp, cfgFile);
-      } catch {
-        try { fs.rmSync(tmp, { force: true }); } catch {}
-      }
+      try { AtomicFile.write(cfgFile, JSON.stringify(cfg), { mode: 0o600 }); } catch {}
     },
   });
   if (powerMonitor) {

@@ -23,6 +23,7 @@
 // chat.conv is kept under its own id, each connected phone is told chat.want, and who() (the phone
 // the Messages page shows) is the one answered, as the page's texts are.
 'use strict';
+const AtomicFile = require('./atomicfile.js');
 
 const fs = require('fs');
 const path = require('path');
@@ -415,7 +416,7 @@ class Chats {
 
   stop() {
     clearTimeout(this.saveTimer);
-    try { fs.writeFileSync(this.file, JSON.stringify({ phones: this.phones, messaging: this.messagingPhones })); } catch {}
+    try { AtomicFile.write(this.file, JSON.stringify({ phones: this.phones, messaging: this.messagingPhones })); } catch {} // at quit: a kill now can't cut it short
   }
 }
 
