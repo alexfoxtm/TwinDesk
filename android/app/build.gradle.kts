@@ -85,6 +85,10 @@ android {
         checkReleaseBuilds = false
     }
     testOptions.unitTests.isIncludeAndroidResources = true
+    // The sharing tests build payloads at the protocol cap (MirrorDrag, base64 and JSON copies of
+    // them), which need well over the default 512m worker heap; without this a later class can
+    // run out of memory even though each test passes on its own.
+    testOptions.unitTests.all { it.maxHeapSize = "2g" }
     buildFeatures {
         compose = true
         buildConfig = true
