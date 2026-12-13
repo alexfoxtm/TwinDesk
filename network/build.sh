@@ -103,9 +103,11 @@ cached="$cache_root/$key"
 
 stage=""
 link_stage=""
+lock=""
 cleanup() {
     [[ -z "$stage" ]] || rm -rf "$stage"
     [[ -z "$link_stage" ]] || rm -rf "$link_stage"
+    [[ -z "$lock" ]] || rmdir "$lock" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -219,23 +221,59 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             # Never move over something that is not our own cache link: a file or a directory
             # there is not ours to replace, and a link that points outside the cache root is
             # not ours to trust (a later read would follow it).
+            # One build per key at a time: repairing a dangling link is a check then an unlink, and
+            # two builds racing it could remove an entry the other just published.
+            lock="$cache_root/.lock.$key"
+            locked=""
+            for _ in $(seq 1 60); do
+                if mkdir "$lock" 2>/dev/null; then locked=1; break; fi
+                sleep 1
+            done
+            [[ -n "$locked" ]] || { echo "Another build holds $lock; try again, or use a clean TWINDESK_NETWORK_CACHE." >&2; lock=""; exit 1; }
             if [[ -e "$cached" || -L "$cached" ]]; then
                 if [[ ! -L "$cached" || "$(readlink "$cached")" != "$cache_root"/* ]]; then
-                    echo "Refusing to replace $cached: it is not this cache's link." >&2
+                    echo "Refusing to use $cached: it is not this cache's link." >&2
                     exit 1
                 fi
                 # Our own link whose payload is gone (a killed build): remove the link only, so
                 # the next build publishes again instead of failing for ever.
                 [[ -e "$cached" ]] || rm -f "$cached"
             fi
-            ln -s "$stage/output" "$stage/publish"
-            replace_link "$stage/publish" "$cached"
-            # Published: the payload is the cache's now. Disarm the trap before removing the
-            # rest, so a failure or interrupt here can never delete it and leave a dangling link.
-            leftover="$stage"
-            stage=""
-            rm -rf "${leftover:?}"/{mac*,ios,sim*,lib,modules}
+            # Atomic no-replace publication: a link, never a move over an existing entry.
+            if [[ "$host_os" == Darwin ]]; then
+                publish=(ln -sh)
+            else
+                publish=(ln -sT)
+            fi
+            if "${publish[@]}" "$stage/output" "$cached"; then
+                leftover="$stage"
+                stage=""
+                rm -rf "${leftover:?}"/{mac*,ios,sim*,lib,modules}
+            else
+                [[ -f "$cached/NetworkNotices.txt" ]] || exit 1
+            fi
+            rmdir "$lock"
+            lock=""
         fi
+    fi
+fi
+
+# A warm cache is used only when it holds this mode's payload: an entry half-removed by hand or by
+# a kill fails early, with what to do, instead of copying nothing or a wrong slice.
+if [[ -f "$cached/NetworkNotices.txt" ]]; then
+    # Never read through a link that is not ours, warm or cold.
+    if [[ -L "$cached" && "$(readlink "$cached")" != "$cache_root"/* ]]; then
+        echo "Refusing to use $cached: it is not this cache's link." >&2
+        exit 1
+    fi
+    case "$mode" in
+        ios) need="$cached/CTwinDeskNetwork.xcframework"; kind=dir ;;
+        mac) need="$cached/twindesk-network"; kind=file ;;
+        android) need="$cached/jniLibs"; kind=dir ;;
+    esac
+    if [[ ( "$kind" == dir && ! -d "$need" ) || ( "$kind" == file && ! -f "$need" ) ]]; then
+        echo "Cache $cached has no $mode payload; remove it, or set TWINDESK_NETWORK_CACHE to a clean directory." >&2
+        exit 1
     fi
 fi
 

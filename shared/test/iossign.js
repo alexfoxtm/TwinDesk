@@ -656,12 +656,20 @@ const until = async (what, fn) => {
   assert.strictEqual(r.sign._udid(), UDID, 'the bound device is not overridden by the suggestion');
 
   // The bound device absent: no other one is selected silently, wired or the single remaining.
-  r.sign.devices = [{ udid: UDID2, usb: true }];
+  // usbSerials is the injected cable list the wired fallback really reads.
+  r.sign.usbSerials = () => [UDID2];
+  r.sign.devices = [{ udid: UDID2 }];
   assert.strictEqual(r.sign._udid(), '', 'an absent bound device selects nothing');
   r.sign.devices = [{ udid: UDID }];
   assert.strictEqual(r.sign._udid(), UDID, 'the bound device when it is there');
-  r.sign.devices = [{ udid: UDID, usb: false }, { udid: UDID2, usb: true }];
+  r.sign.devices = [{ udid: UDID }, { udid: UDID2 }];
   assert.strictEqual(r.sign._udid(), UDID, 'the bound device wins over a wired other one');
+  r.sign.close();
+
+  // With nothing bound, a cabled device is still found (the old convenience is kept).
+  r = rig({}, { usbSerials: () => [UDID2] });
+  r.sign.devices = [{ udid: UDID }, { udid: UDID2 }];
+  assert.strictEqual(r.sign._udid(), UDID2, 'no binding: the wired device is chosen');
   r.sign.close();
 
   fs.rmSync(dir, { recursive: true, force: true });
