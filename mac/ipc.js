@@ -1017,6 +1017,21 @@ function setupIpc(ctx) {
     return ctx.deck?.setObs(v) ?? { on: false };
   });
   ipcMain.handle('phoneAssets', () => ctx.phone.assetsView());
+  // Connection › the phone's preinstalled apps (shared/sysapps.js): list, Remove, Restore, over wireless debugging.
+  let sysApps = null;
+  ipcMain.handle('sysApps', async (_e, o) => {
+    if (!sysApps) {
+      const { SysApps } = require('../shared/sysapps.js');
+      sysApps = new SysApps({
+        adb: () => ctx.phone && ctx.phone.bridge && ctx.phone.bridge.adb,
+        serial: () => { const b = ctx.phone && ctx.phone.bridge; return b && b.state === 'ready' && b.serial ? b.serial : null; },
+      });
+    }
+    const a = o && o.a;
+    if (a === 'remove') return sysApps.remove(String(o.pkg || ''));
+    if (a === 'restore') return sysApps.restore(String(o.pkg || ''));
+    return sysApps.list();
+  });
   ipcMain.handle('phoneRetryApps', (event, id) => fromControl(event) && ctx.phone.retryApps(id));
   ipcMain.handle('qrPair', (event, route) => {
     if (!ctx.qrPair || (route === 'embedded-tailnet' && !fromControl(event))) return { url: '' };
@@ -1067,8 +1082,7 @@ function setupIpc(ctx) {
       if ((name === 'iosSign' || name === 'copyHistory' || name === 'openClip') && !fromCurrentControl(event)) return;
       fn(arg);
     });
-  }
-  return actions;
+  }  return actions;
 }
 
 module.exports = { setupIpc, TABS };

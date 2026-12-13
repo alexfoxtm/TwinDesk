@@ -3154,5 +3154,12 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "描述文件在所选时间内到期时，通过 Xcode 续签，然后刷新“{name}”。",
   "Refresh from {name}": "从“{name}”刷新",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} 发送的最高分辨率。下次开始共享时生效。",
-  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} 的屏幕会在这里的窗口中打开。关闭窗口即结束会话。"
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} 的屏幕会在这里的窗口中打开。关闭窗口即结束会话。",
+  "Preinstalled apps": "预装应用",
+  "Remove the apps the phone came with, or bring them back. Their data stays": "移除手机自带的应用，或将其恢复。应用数据会保留",
+  "Asking the phone…": "正在询问手机…",
+  "The phone didn’t answer": "手机没有响应",
+  "Restore": "恢复",
+  "Remove {app} from the phone? Restore brings it back.": "要从手机移除 {app} 吗？可用“恢复”找回。",
+  "{app}: {error}": "{app}：{error}"
 });

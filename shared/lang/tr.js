@@ -3154,5 +3154,12 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "Profillerin süresi seçilen zaman içinde dolduğunda onları Xcode ile yeniler, ardından {name} için yenileme yapar.",
   "Refresh from {name}": "{name} üzerinden yenile",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} tarafından gönderilen en yüksek çözünürlük. Bir sonraki paylaşım başlangıcında uygulanır.",
-  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} ekranı burada bir pencerede açılır. Pencereyi kapatmak oturumu sonlandırır."
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} ekranı burada bir pencerede açılır. Pencereyi kapatmak oturumu sonlandırır.",
+  "Preinstalled apps": "Önceden yüklü uygulamalar",
+  "Remove the apps the phone came with, or bring them back. Their data stays": "Telefonla gelen uygulamaları kaldırın veya geri getirin. Verileri kalır",
+  "Asking the phone…": "Telefona soruluyor…",
+  "The phone didn’t answer": "Telefon yanıt vermedi",
+  "Restore": "Geri yükle",
+  "Remove {app} from the phone? Restore brings it back.": "{app} telefondan kaldırılsın mı? Geri yükle ile geri gelir.",
+  "{app}: {error}": "{app}: {error}"
 });

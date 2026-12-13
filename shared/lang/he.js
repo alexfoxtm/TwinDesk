@@ -4038,4 +4038,11 @@
   "Refresh from {name}": "רענון מ-{name}",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "הרזולוציה המרבית ש-{name} שולח. תחול בפעם הבאה שיתחיל שיתוף.",
   "{name}’s screen opens in a window here. Closing the window ends the session.": "המסך של {name} נפתח כאן בחלון. סגירת החלון מסיימת את ההפעלה.",
+  "Preinstalled apps": "אפליקציות מותקנות מראש",
+  "Remove the apps the phone came with, or bring them back. Their data stays": "הסר את האפליקציות שהגיעו עם הטלפון, או החזר אותן. הנתונים שלהן נשמרים",
+  "Asking the phone…": "שואל את הטלפון…",
+  "The phone didn’t answer": "הטלפון לא ענה",
+  "Restore": "שחזר",
+  "Remove {app} from the phone? Restore brings it back.": "להסיר את {app} מהטלפון? 'שחזר' מחזיר אותה.",
+  "{app}: {error}": "{app}: {error}"
 });

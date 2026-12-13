@@ -3154,5 +3154,12 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "Renueva los perfiles con Xcode cuando caducan dentro del plazo elegido y después actualiza {name}.",
   "Refresh from {name}": "Actualizar desde {name}",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "La resolución más alta que envía {name}. Se aplica la próxima vez que empiece a compartir.",
-  "{name}’s screen opens in a window here. Closing the window ends the session.": "La pantalla de {name} se abre aquí en una ventana. Cerrar la ventana termina la sesión."
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "La pantalla de {name} se abre aquí en una ventana. Cerrar la ventana termina la sesión.",
+  "Preinstalled apps": "Apps preinstaladas",
+  "Remove the apps the phone came with, or bring them back. Their data stays": "Quita las apps que traía el teléfono o recupéralas. Sus datos se conservan",
+  "Asking the phone…": "Consultando al teléfono…",
+  "The phone didn’t answer": "El teléfono no respondió",
+  "Restore": "Restaurar",
+  "Remove {app} from the phone? Restore brings it back.": "¿Quitar {app} del teléfono? Restaurar la recupera.",
+  "{app}: {error}": "{app}: {error}"
 });
