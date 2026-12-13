@@ -314,7 +314,8 @@ The Ubuntu job in `test.yml` runs `mac/test/fork-links.js`, `mac/test/fork-isola
 | Name | Assert | Negative | Type |
 |---|---|---|---|
 | Quick Settings power tile | Off runs Exit: the service and its notification stop and the tile reads Off. On starts the service without opening the app and the tile reads On, or opens the app where Android refuses a tile start | A tile that reads On while the service is stopped, or one that opens the app where Android would allow the service | manual (Android Quick Settings) |
-| Viewer key modifiers | Every key-down from the Android or iOS viewer carries the modifiers held where it was typed (`in.kd` mods), and a tap carries Shift's | A stuck modifier from a key-up that never came; no test covers the viewer keyboard, and the Mac host does not read `in.kd` mods yet | unit (viewer) |
+| Multi-device control API | In Multi-device `/v1/pair`, `/v1/audio` and `/v1/kvm` answer, and a pair switch changes exactly as the Multi-device tab's: the selected device through `syncAction`, another through its consent pair | A GET for each route, a POST `/v1/pair` on both paths (the other device's change is saved and told), 401 without the key on every route, 400 for an unknown device, plus audio and KVM cases | `shared/mesh-control-api.js` · `mac/mesh/main.js` · `shared/test/mesh-control-api.js` | unit (node) | existing |
+| Viewer key modifiers | Every key-down from the Android or iOS viewer carries the modifiers held where it was typed (`in.kd` mods), and a tap carries Shift's; the Mac host lets go of one it holds that the viewer says is not down | A modifier kind physically held at this Mac is never released; a key-down without `mods`, or an explicit key-up, behaves as before; a non-modifier key settles nothing | `mac/input.js` · `mac-helper/Sources/macshare-helper/ModSettle.swift` · `mac/test/input-mods.js` · `mac-helper/test/mod-settle.swift` | unit (node) · unit (swiftc) | existing |
 
 ## Journeys
 
