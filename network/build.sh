@@ -216,10 +216,22 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
         if [[ "$host_os" == MINGW* || "$host_os" == MSYS* ]]; then
             mv -T "$stage/output" "$cached" || [[ -f "$cached/NetworkNotices.txt" ]]
         else
+            # Never move over something that is not our own cache link: a file or a directory
+            # there is not ours to replace, and a link that points outside the cache root is
+            # not ours to trust (a later read would follow it).
+            if [[ -e "$cached" || -L "$cached" ]]; then
+                if [[ ! -L "$cached" || "$(readlink "$cached")" != "$cache_root"/* ]]; then
+                    echo "Refusing to replace $cached: it is not this cache's link." >&2
+                    exit 1
+                fi
+            fi
             ln -s "$stage/output" "$stage/publish"
             replace_link "$stage/publish" "$cached"
-            rm -rf "${stage:?}"/{mac*,ios,sim*,lib,modules}
+            # Published: the payload is the cache's now. Disarm the trap before removing the
+            # rest, so a failure or interrupt here can never delete it and leave a dangling link.
+            leftover="$stage"
             stage=""
+            rm -rf "${leftover:?}"/{mac*,ios,sim*,lib,modules}
         fi
     fi
 fi
