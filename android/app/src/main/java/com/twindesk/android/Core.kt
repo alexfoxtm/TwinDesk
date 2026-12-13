@@ -972,6 +972,9 @@ class Core private constructor(val ctx: Context) : Link.Events {
         debugLog.routeChanged()
         if (link.connected && !link.ble) screen.onWifi()
         screen.doctorLinkChanged()
+        // A resume, fallback or replacement changes the route tenure under the viewer: retire
+        // Apps rows and waits bound to the old one even before the next screen.state arrives.
+        screen.dockApps.onState()
         runCatching { share.linkChanged() } // the session moved (Bluetooth <-> Wi-Fi): shared folders follow
         lockView.linkChanged()
         tether.linkChanged()

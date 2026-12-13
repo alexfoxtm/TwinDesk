@@ -75,19 +75,24 @@ internal object DockAppsWire {
     // A successful result: a snapshot and up to 12 well-formed rows. Malformed rows are dropped;
     // a bad icon becomes a null icon (the strip shows the name's initial instead).
     fun parseListing(m: JSONObject): Listing? {
+        // Exactly a successful result envelope: the four echoed fields, ok, a snapshot and apps.
+        if (m.keys().asSequence().toSet() != setOf("t", "request", "session", "viewGen", "ok", "snapshot", "apps")) return null
+        if (m.optString("t") != Proto.T.SCREEN_APPS_RESULT || m.opt("ok") != true) return null
+        if (!isUuid(m.opt("request")) || intField(m, "session", 1, 0xffffffffL) == null ||
+            intField(m, "viewGen", 0, 0xffffffffL) == null) return null
         val snapshot = m.opt("snapshot")
         if (!isUuid(snapshot)) return null
         val apps = m.opt("apps") as? JSONArray ?: return null
+        if (apps.length() > MAX_APPS) return null
         val raw = m.toString().toByteArray(Charsets.UTF_8).size
-        val rows = ArrayList<Row>(MAX_APPS)
-        val iconSizes = ArrayList<Int>(MAX_APPS)
-        val handles = HashSet<String>(MAX_APPS)
-        for (i in 0 until minOf(apps.length(), MAX_APPS)) {
+        val kept = ArrayList<Pair<Row, Int>>(MAX_APPS)
+        for (i in 0 until apps.length()) {
             val o = apps.optJSONObject(i) ?: continue
             if (o.length() != 5 || !o.has("handle") || !o.has("name") || !o.has("icon") ||
                 !o.has("running") || !o.has("front")) continue
             val handle = o.opt("handle")
-            if (!isUuid(handle) || !handles.add(handle as String)) continue
+            if (!isUuid(handle)) continue
+            val handleText = handle as String
             val name = o.opt("name")
             if (name !is String || name.length !in 1..80 || name.any { it < ' ' || it == '\u007f' }) continue
             val running = o.opt("running")
@@ -96,9 +101,13 @@ internal object DockAppsWire {
             val iconText = o.opt("icon")
             if (iconText !is String) continue
             val bytes = if (iconText.isEmpty()) null else iconBytes(iconText)
-            rows.add(Row(handle, name, bytes, running, front))
-            iconSizes.add(if (bytes != null) iconText.toByteArray(Charsets.UTF_8).size else 0)
+            kept.add(Row(handleText, name, bytes, running, front) to
+                (if (bytes != null) iconText.toByteArray(Charsets.UTF_8).size else 0))
         }
+        // A handle that appears twice names no single app: every occurrence is ambiguous and drops.
+        val counts = kept.groupingBy { it.first.handle }.eachCount()
+        val rows = kept.filter { counts[it.first.handle] == 1 }.map { it.first }.toMutableList()
+        val iconSizes = kept.filter { counts[it.first.handle] == 1 }.map { it.second }
         // The whole encoded response is capped: keep the first icons that fit, clear the rest.
         var over = raw - MAX_RESPONSE_BYTES
         for (i in rows.indices.reversed()) {
@@ -164,7 +173,7 @@ internal class ViewerDockApps(
     val available: Boolean get() = eligible()
 
     private class Entry(val app: ViewerDockApp, val handle: String)
-    private class Asking(val request: String, val session: Int, val viewGen: Long, val marker: Any, val revision: Any?)
+    private class Asking(val request: String, val session: Int, val viewGen: Long, val route: Link.TrustedRoute, val at: Long)
     private data class Identity(val marker: Any?, val revision: Any?, val session: Int, val viewGen: Long, val capture: Long, val display: String)
 
     private var open = false
@@ -176,6 +185,7 @@ internal class ViewerDockApps(
     private var snapshotAt = 0L
     private var snapshotSession = 0
     private var snapshotViewGen = 0L
+    private var snapshotRoute: Link.TrustedRoute? = null
     private var entries: List<Entry> = emptyList()
     private var listDeadline: Runnable? = null
     private var expiry: Runnable? = null
@@ -195,7 +205,9 @@ internal class ViewerDockApps(
         if (!state.optBoolean("on")) return false
         val offered = (state.opt("dockApps") as? Number)?.toInt() ?: 0
         if (offered < 1) return false
-        if (!screen.remote || !screen.inputOn) return false
+        // The Mac's current input, including an explicit off in screen.state and a hold that pauses
+        // it (Mission Control). A held or input-off Mac lists and activates nothing.
+        if (!screen.remote || !screen.pointerInput() || screen.spaceHeld()) return false
         return true
     }
 
@@ -236,19 +248,29 @@ internal class ViewerDockApps(
         open = false
         dropListing()
         snapshot = ""
+        snapshotRoute = null
         entries = emptyList()
         if (rows.isNotEmpty()) rows = emptyList()
         if (had) core.uiChanged()
     }
 
     // A tap on one row. Only the exact object still listed can act, and its snapshot must still
-    // be fresh; the message goes out before the strip hides. Returns whether it was submitted.
+    // be fresh on the route it was listed on; the message goes out before the strip hides.
+    // Returns whether it was submitted.
     fun activate(app: ViewerDockApp): Boolean {
         if (!open || !eligible() || core.lockView.locked) return false
         if (activation != null) return false
-        if (snapshot.isEmpty() || clock() - snapshotAt > LIST_LIFE_MS) { lose(); return false }
+        // A refetch in flight is not a reason to cancel it: there is simply nothing to tap yet.
+        if (snapshot.isEmpty()) return false
+        if (clock() - snapshotAt > LIST_LIFE_MS) {
+            lose()
+            load()
+            if (asking == null) hide()
+            return false
+        }
         val entry = entries.firstOrNull { it.app === app } ?: return false
-        val route = core.link.currentTrustedRoute() ?: return false
+        val route = snapshotRoute ?: return false
+        if (!core.link.live(route)) { lose(); return false }
         val (session, viewGen) = frame() ?: return false
         // The row was listed for this capture and this view; a newer picture is a new list.
         if (session != snapshotSession || viewGen != snapshotViewGen) { lose(); return false }
@@ -258,7 +280,7 @@ internal class ViewerDockApps(
             lose()
             return false
         }
-        val ask = Asking(request, session, viewGen, route.marker, route.revision)
+        val ask = Asking(request, session, viewGen, route, clock())
         activation = ask
         val deadline = Runnable {
             if (activation === ask) {
@@ -282,7 +304,7 @@ internal class ViewerDockApps(
         if (core.link.isEmbeddedRoute(route) && !core.link.embeddedMediaReady(route)) return
         val request = DockAppsWire.uuid()
         if (!core.link.sendForLive(route, DockAppsWire.request(request, session, viewGen))) return
-        val ask = Asking(request, session, viewGen, route.marker, route.revision)
+        val ask = Asking(request, session, viewGen, route, clock())
         asking = ask
         val deadline = Runnable {
             if (asking === ask) {
@@ -334,27 +356,37 @@ internal class ViewerDockApps(
     private fun takeListing(m: JSONObject, route: Link.TrustedRoute) {
         val ask = asking ?: return
         if (!open || !echoes(m, ask)) return
-        if (route.marker !== ask.marker || route.revision !== ask.revision) return
-        // Permission or the picture moved while it waited: drop it and ask again only if the
-        // current state can still list.
-        if (!eligible() || frame() != (ask.session to ask.viewGen)) { onState(); return }
+        if (route.marker !== ask.route.marker || route.revision !== ask.route.revision) return
+        // A deadline is elapsed time, not the looper's punctuality: an answer that queued behind a
+        // stalled main thread is late even when its timeout callback has not run yet.
+        if (clock() - ask.at > LIST_TIMEOUT_MS) {
+            asking = null
+            listDeadline?.let(main::removeCallbacks)
+            listDeadline = null
+            return
+        }
+        // Permission, route or the picture moved while it waited: drop it and ask again only if
+        // the current state can still list.
+        if (!core.link.live(ask.route) || !eligible() || frame() != (ask.session to ask.viewGen)) { onState(); return }
         asking = null
         listDeadline?.let(main::removeCallbacks)
         listDeadline = null
         if (m.opt("ok") != true) { hide(); return } // a refusal hides Apps; it never retries
-        val listing = DockAppsWire.parseListing(m) ?: return
-        snapshot = listing.snapshot
-        snapshotAt = clock()
-        snapshotSession = ask.session
-        snapshotViewGen = ask.viewGen
-        publish(listing, generation)
-        scheduleExpiry()
+        val listing = DockAppsWire.parseListing(m) ?: run { hide(); return }
+        // Rows, handles and the snapshot are published together, after any icon decode.
+        publish(listing, generation, ask)
     }
 
     private fun takeActivation(m: JSONObject, route: Link.TrustedRoute) {
         val ask = activation ?: return
+        if (clock() - ask.at > ACTIVATE_TIMEOUT_MS) {
+            activation = null
+            activationDeadline?.let(main::removeCallbacks)
+            activationDeadline = null
+            return
+        }
         if (!echoes(m, ask)) return
-        if (route.marker !== ask.marker || route.revision !== ask.revision) return
+        if (route.marker !== ask.route.marker || route.revision !== ask.route.revision) return
         activation = null
         activationDeadline?.let(main::removeCallbacks)
         activationDeadline = null
@@ -368,34 +400,45 @@ internal class ViewerDockApps(
         return true
     }
 
-    // Icons decode off the UI thread; the generation is checked again before anything is published.
-    private fun publish(listing: DockAppsWire.Listing, gen: Long) {
+    // Icons decode off the UI thread; the route, frame and generation are checked again before
+    // anything is published, and the snapshot becomes usable only with its rows.
+    private fun publish(listing: DockAppsWire.Listing, gen: Long, ask: Asking) {
         if (listing.rows.none { it.icon != null }) {
-            install(listing.rowsFor { null }, gen)
+            install(listing, listing.rowsFor { null }, gen, ask)
             return
         }
         worker.execute {
             val decoded = listing.rowsFor { bytes -> runCatching { decode(bytes) }.getOrNull() }
-            main.post { install(decoded, gen) }
+            main.post { install(listing, decoded, gen, ask) }
         }
     }
 
-    private fun install(next: List<Pair<ViewerDockApp, String>>, gen: Long) {
+    private fun install(listing: DockAppsWire.Listing, next: List<Pair<ViewerDockApp, String>>, gen: Long, ask: Asking) {
         if (!open || generation != gen) return
+        if (!core.link.live(ask.route) || !eligible() || frame() != (ask.session to ask.viewGen)) {
+            lose()
+            if (open && eligible()) load()
+            return
+        }
+        snapshot = listing.snapshot
+        snapshotAt = clock()
+        snapshotSession = ask.session
+        snapshotViewGen = ask.viewGen
+        snapshotRoute = ask.route
         entries = next.map { Entry(it.first, it.second) }
         rows = entries.map { it.app }
+        scheduleExpiry()
         core.uiChanged()
     }
 
-    // A snapshot is short lived: past its life, ask again with a fresh one, or hide Apps.
+    // A snapshot is short lived: past its life, retire it and ask again with a fresh one, or hide.
     private fun scheduleExpiry() {
         expiry?.let(main::removeCallbacks)
         val task = Runnable {
             expiry = null
             if (!open) return@Runnable
             if (!eligible()) { hide(); return@Runnable }
-            dropListing()
-            snapshot = ""
+            lose()
             load()
             if (asking == null) hide()
         }
@@ -416,6 +459,7 @@ internal class ViewerDockApps(
     private fun lose() {
         dropListing()
         snapshot = ""
+        snapshotRoute = null
         entries = emptyList()
         if (rows.isNotEmpty()) {
             rows = emptyList()
