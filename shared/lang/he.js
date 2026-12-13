@@ -4038,4 +4038,10 @@
   "Refresh from {name}": "רענון מ-{name}",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "הרזולוציה המרבית ש-{name} שולח. תחול בפעם הבאה שיתחיל שיתוף.",
   "{name}’s screen opens in a window here. Closing the window ends the session.": "המסך של {name} נפתח כאן בחלון. סגירת החלון מסיימת את ההפעלה.",
+  "Pin": "הצמד",
+  "Unpin": "בטל הצמדה",
+  "Pause Recent": "השהה את 'אחרונים'",
+  "Copies still go across, they aren’t listed meanwhile": "העתקות עדיין עוברות, אבל לא נרשמות בינתיים",
+  "Move a copied item to the top": "העבר פריט שהועתק שוב לראש הרשימה",
+  "Off: the same copy again stays where it was. Pinned items always stay": "כבוי: אותה העתקה נשארת במקומה. פריטים מוצמדים תמיד נשארים"
 });

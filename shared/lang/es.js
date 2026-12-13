@@ -3154,5 +3154,11 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "Renueva los perfiles con Xcode cuando caducan dentro del plazo elegido y después actualiza {name}.",
   "Refresh from {name}": "Actualizar desde {name}",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "La resolución más alta que envía {name}. Se aplica la próxima vez que empiece a compartir.",
-  "{name}’s screen opens in a window here. Closing the window ends the session.": "La pantalla de {name} se abre aquí en una ventana. Cerrar la ventana termina la sesión."
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "La pantalla de {name} se abre aquí en una ventana. Cerrar la ventana termina la sesión.",
+  "Pin": "Fijar",
+  "Unpin": "Dejar de fijar",
+  "Pause Recent": "Pausar Recientes",
+  "Copies still go across, they aren’t listed meanwhile": "Lo copiado sigue pasando, pero mientras tanto no se lista",
+  "Move a copied item to the top": "Mover arriba lo que se vuelve a copiar",
+  "Off: the same copy again stays where it was. Pinned items always stay": "Desactivado: lo mismo copiado otra vez se queda donde estaba. Lo fijado siempre se queda"
 });

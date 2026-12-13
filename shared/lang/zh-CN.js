@@ -3154,5 +3154,11 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "描述文件在所选时间内到期时，通过 Xcode 续签，然后刷新“{name}”。",
   "Refresh from {name}": "从“{name}”刷新",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} 发送的最高分辨率。下次开始共享时生效。",
-  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} 的屏幕会在这里的窗口中打开。关闭窗口即结束会话。"
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} 的屏幕会在这里的窗口中打开。关闭窗口即结束会话。",
+  "Pin": "置顶",
+  "Unpin": "取消置顶",
+  "Pause Recent": "暂停“最近”",
+  "Copies still go across, they aren’t listed meanwhile": "复制的内容照常同步，只是暂不列出",
+  "Move a copied item to the top": "再次复制的内容移到顶部",
+  "Off: the same copy again stays where it was. Pinned items always stay": "关闭时：再次复制相同内容会留在原位。置顶的项目始终保留"
 });

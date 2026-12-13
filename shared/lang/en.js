@@ -3154,5 +3154,11 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.",
   "Refresh from {name}": "Refresh from {name}",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "The highest resolution {name} sends. Applies the next time it starts sharing.",
-  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name}’s screen opens in a window here. Closing the window ends the session."
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name}’s screen opens in a window here. Closing the window ends the session.",
+  "Pin": "Pin",
+  "Unpin": "Unpin",
+  "Pause Recent": "Pause Recent",
+  "Copies still go across, they aren’t listed meanwhile": "Copies still go across, they aren’t listed meanwhile",
+  "Move a copied item to the top": "Move a copied item to the top",
+  "Off: the same copy again stays where it was. Pinned items always stay": "Off: the same copy again stays where it was. Pinned items always stay"
 });

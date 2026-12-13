@@ -3154,5 +3154,11 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "Продлевает профили через Xcode, когда срок их действия истекает в выбранный период, затем обновляет «{name}».",
   "Refresh from {name}": "Обновление с «{name}»",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "Максимальное разрешение, которое передаёт {name}. Применяется при следующем запуске показа.",
-  "{name}’s screen opens in a window here. Closing the window ends the session.": "Экран {name} открывается здесь в окне. Закрытие окна завершает сеанс."
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "Экран {name} открывается здесь в окне. Закрытие окна завершает сеанс.",
+  "Pin": "Закрепить",
+  "Unpin": "Открепить",
+  "Pause Recent": "Приостановить «Недавние»",
+  "Copies still go across, they aren’t listed meanwhile": "Скопированное по-прежнему передаётся, но пока не попадает в список",
+  "Move a copied item to the top": "Перемещать повторно скопированное наверх",
+  "Off: the same copy again stays where it was. Pinned items always stay": "Выкл.: то же самое, скопированное снова, остаётся на месте. Закреплённое остаётся всегда"
 });
