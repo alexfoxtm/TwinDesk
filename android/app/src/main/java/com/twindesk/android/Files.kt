@@ -93,7 +93,7 @@ class Files(core: Core) : Feature(core) {
         var lastNote = 0L
     }
 
-    class Outgoing(val id: String, val uri: Uri, val name: String, val size: Long, val batch: String, val photoBatch: OutBatch? = null, val route: Link.TrustedRoute? = null, val folderSync: Boolean = false, val syncGrant: String? = null) {
+    class Outgoing(val id: String, val uri: Uri, val name: String, val size: Long, val batch: String, val photoBatch: OutBatch? = null, val route: Link.TrustedRoute? = null, val folderSync: Boolean = false, val syncGrant: String? = null, val syncSocket: Any? = null) {
         val photoSocket = photoBatch?.photoSocket
         @Volatile var state = "offered" // offered | accepted | sending | ended (a folder-sync file waiting for file.done)
         var sent = 0L
@@ -133,6 +133,7 @@ class Files(core: Core) : Feature(core) {
     private val outgoing = java.util.concurrent.ConcurrentLinkedQueue<Outgoing>()
     private val outBatches = ConcurrentHashMap<String, OutBatch>()
     private val photoOut = Any() // the photo's offer, bytes, replies and cancellation are ordered on its socket
+    private val syncLock = Any() // a folder-sync file's cancel and its file.end are ordered on this
     data class RecentFile(val text: String, val at: Long)
     private val recentFiles = ArrayDeque<RecentFile>()
     fun recentActivity(): List<RecentFile> = synchronized(recentFiles) { recentFiles.toList() }
@@ -267,6 +268,26 @@ class Files(core: Core) : Feature(core) {
         offered.values.removeIf { it.first == batch }
     }
 
+    // A folder-sync file leaves the queue once, under syncLock: a cancel and a file.end can
+    // never both win, so a cancelled transfer sends no late end.
+    private fun dropSync(file: Outgoing): Boolean = synchronized(syncLock) {
+        if (!outgoing.remove(file)) return false
+        offered.remove(file.id)
+        outBatches.remove(file.batch)
+        true
+    }
+
+    private fun sendSyncCancel(file: Outgoing) {
+        val cancel = msg(Proto.T.FILE_CANCEL, "id" to file.id)
+        if (file.syncSocket != null) core.link.sendFor(file.syncSocket, cancel) else core.send(cancel)
+    }
+
+    // file.end of a folder-sync file goes only while it is still queued; the cancel takes it
+    // under the same lock. Other files keep their own path.
+    private fun sendEnd(f: Outgoing, m: JSONObject): Boolean =
+        if (!f.folderSync) sendOutgoing(f, m)
+        else synchronized(syncLock) { outgoing.contains(f) && sendOutgoing(f, m) }
+
     // Cancel (the notification, the Files page): keep an offered ID through files.done,
     // even after the upload thread has sent its last file.end.
     fun cancel(batchId: String) {
@@ -286,6 +307,27 @@ class Files(core: Core) : Feature(core) {
     private fun cancelFiles(batchId: String) {
         if (batchId.isEmpty()) return
         val out = outBatches[batchId]
+        // A folder sync's Mac entry has no batch: an id-only cancel on the granting socket
+        // aborts exactly that transfer, and the waiter hears it here (the Mac tells nobody).
+        if (out != null && out.photoSocket == null && out.kind == "folder-sync") {
+            var dropped = false
+            synchronized(syncLock) {
+                for (f in outgoing.filter { it.folderSync && it.batch == batchId }) {
+                    if (!dropSync(f)) continue
+                    dropped = true
+                    sendSyncCancel(f)
+                    folderSyncHook?.invoke(f.id, false, false)
+                }
+                if (outBatches.remove(batchId, out)) dropped = true
+            }
+            if (dropped) {
+                forgetOut(batchId)
+                Notify.cancelFiles(core.ctx, out.key)
+                cancelledSending(out)
+            }
+            core.changed()
+            return
+        }
         if (out != null && out.photoSocket == null && synchronized(out) { outBatches.remove(batchId, out) }) {
             val files = outgoing.filter { it.photoSocket == null && it.batch == batchId }
             for (f in files) outgoing.remove(f) // the upload thread sees it gone and stops
@@ -371,7 +413,11 @@ class Files(core: Core) : Feature(core) {
                 abort(m.optString("id"), "cancelled", false); cancelOut(m.optString("id"))
             }
             Proto.T.FILE_ACCEPT -> {
-                outgoing.find { it.photoSocket == null && it.id == m.optString("id") }?.let { if (it.state == "offered") it.state = "accepted" }
+                outgoing.find { it.photoSocket == null && it.id == m.optString("id") }?.let { f ->
+                    // A late acceptance of a cancelled sync file must not queue an upload.
+                    if (f.folderSync) synchronized(syncLock) { if (outgoing.contains(f) && f.state == "offered") f.state = "accepted" }
+                    else if (f.state == "offered") f.state = "accepted"
+                }
                 pump.execute { pumpNext() }
             }
             Proto.T.FILE_REFUSE -> cancelOut(m.optString("id"))
@@ -379,10 +425,7 @@ class Files(core: Core) : Feature(core) {
                 val id = m.optString("id")
                 val sync = outgoing.find { it.folderSync && it.id == id }
                 if (sync != null) {
-                    outgoing.remove(sync)
-                    offered.remove(id)
-                    outBatches.remove(sync.batch)
-                    folderSyncHook?.invoke(id, m.optBoolean("ok"), m.optBoolean("same"))
+                    if (dropSync(sync)) folderSyncHook?.invoke(id, m.optBoolean("ok"), m.optBoolean("same"))
                     core.changed()
                     return true
                 }
@@ -944,7 +987,7 @@ class Files(core: Core) : Feature(core) {
             }
             val id = UUID.randomUUID().toString()
             val rel = it.rel.ifEmpty { it.name }
-            val file = Outgoing(id, it.uri, it.name, it.size, batch, out.takeIf { photoSocket != null }, destination?.route, folderSync = sync != null, syncGrant = sync?.grant)
+            val file = Outgoing(id, it.uri, it.name, it.size, batch, out.takeIf { photoSocket != null }, destination?.route, folderSync = sync != null, syncGrant = sync?.grant, syncSocket = if (sync != null) core.link.sessionMarker() else null)
             val offer = msg(Proto.T.FILE_OFFER, "id" to id, "name" to it.name, "size" to it.size, "drop" to kind, "batch" to batch, "rel" to rel, "index" to index, "count" to unique.size, "bytes" to bytes, *more)
             if (sync != null) {
                 offer.put("grant", sync.grant)
@@ -1055,15 +1098,18 @@ class Files(core: Core) : Feature(core) {
     }
 
     private fun failOutgoingFile(file: Outgoing) {
+        if (file.folderSync) {
+            if (dropSync(file)) {
+                sendSyncCancel(file)
+                folderSyncHook?.invoke(file.id, false, false) // FolderSync stops this pass now, not after its timeout
+            }
+            return
+        }
         val batch = outBatches[file.batch] ?: return
         synchronized(batch) {
             if (outBatches[file.batch] === batch && outgoing.remove(file)) {
                 offered.remove(file.id)
                 core.send(msg(Proto.T.FILE_CANCEL, "id" to file.id))
-                if (file.folderSync) {
-                    outBatches.remove(file.batch)
-                    folderSyncHook?.invoke(file.id, false, false) // FolderSync stops this pass now, not after its timeout
-                }
             }
         }
     }
@@ -1071,6 +1117,7 @@ class Files(core: Core) : Feature(core) {
     private fun pumpNext() {
         while (true) {
             val f = outgoing.firstOrNull { it.state == "accepted" } ?: return
+            if (f.folderSync && !outgoing.contains(f)) continue // cancelled before it was queued
             f.state = "sending"
             // Save As uses only chunks on the socket that requested it.
             val fx = if (fxBroken || f.photoSocket != null || f.route != null) null else core.link.fx()
@@ -1091,7 +1138,7 @@ class Files(core: Core) : Feature(core) {
                     continue
                 }
                 if (hashes != null) {
-                    core.send(msg(Proto.T.FILE_END, "id" to f.id, "sha256" to Fx2.joined(hashes), "fx2" to org.json.JSONArray(hashes)))
+                    sendEnd(f, msg(Proto.T.FILE_END, "id" to f.id, "sha256" to Fx2.joined(hashes), "fx2" to org.json.JSONArray(hashes)))
                     sentEnd(f)
                     continue
                 }
@@ -1109,7 +1156,7 @@ class Files(core: Core) : Feature(core) {
                     continue
                 }
                 if (sha != null) {
-                    core.send(msg(Proto.T.FILE_END, "id" to f.id, "sha256" to sha))
+                    sendEnd(f, msg(Proto.T.FILE_END, "id" to f.id, "sha256" to sha))
                     sentEnd(f)
                     continue
                 }
@@ -1138,7 +1185,7 @@ class Files(core: Core) : Feature(core) {
                         else synchronized(photoOut) { if (outgoing.contains(f)) sentBytes(f, n) }
                     }
                 }
-                val sent = sendOutgoing(f, msg(Proto.T.FILE_END, "id" to f.id, "sha256" to md.digest().hex()))
+                val sent = sendEnd(f, msg(Proto.T.FILE_END, "id" to f.id, "sha256" to md.digest().hex()))
                 if (!sent && (f.photoSocket != null || f.route != null)) throw IOException("disconnected")
             } catch (e: Exception) {
                 Log.w("TwinDesk", "send ${f.name}: ${e.message}")
@@ -1313,9 +1360,7 @@ class Files(core: Core) : Feature(core) {
         offered.remove(id)
         val sync = outgoing.find { it.folderSync && it.id == id }
         if (sync != null) {
-            outgoing.remove(sync)
-            outBatches.remove(sync.batch)
-            folderSyncHook?.invoke(id, false, false)
+            if (dropSync(sync)) folderSyncHook?.invoke(id, false, false)
             return
         }
         val file = outgoing.find { it.photoSocket == null && it.id == id }
@@ -1328,11 +1373,7 @@ class Files(core: Core) : Feature(core) {
     fun cancelFolderSync(grant: String) {
         for (file in outgoing.toList()) {
             if (!file.folderSync || file.syncGrant != grant) continue
-            val b = outBatches[file.batch]
-            val removed = if (b != null) synchronized(b) {
-                if (outgoing.remove(file)) { offered.remove(file.id); outBatches.remove(file.batch, b); true } else false
-            } else outgoing.remove(file).also { if (it) offered.remove(file.id) }
-            if (removed) core.send(msg(Proto.T.FILE_CANCEL, "id" to file.id))
+            if (dropSync(file)) sendSyncCancel(file)
         }
         core.changed()
     }
