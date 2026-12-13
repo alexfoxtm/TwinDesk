@@ -781,9 +781,11 @@ function main() {
     const rejected = run(olderNotUsed, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
     assert.notEqual(rejected.status, 0);
     assert.match(rejected.stderr, /bundled apk sha256 .* does not match/);
-    for (const command of ['osascript', 'ditto', 'open', 'adb']) {
+    for (const command of ['osascript', 'ditto', 'open']) {
       assert.equal(called(callsOf(olderNotUsed.calls), command).length, 0, command);
     }
+    // The physical-device check may read a property, but a rejected package is never installed.
+    assert.equal(called(callsOf(olderNotUsed.calls), 'adb').filter((line) => line.split('\t').includes('install')).length, 0, 'no adb install');
     fs.writeFileSync(olderNotUsed.calls, '');
     placeBuiltApp(olderNotUsed, 'commit-apk\n');
     const result = run(olderNotUsed, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);

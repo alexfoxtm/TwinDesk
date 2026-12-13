@@ -166,7 +166,8 @@ function makeCheckout() {
   write(path.join(root, 'shared/applog.js'), "const file = (i) => path.join(folder, i ? `TwinDesk.${i}.log` : 'TwinDesk.log');\n");
   const script = path.join(root, 'mac/fork-install.sh');
   write(script, fs.readFileSync(baseScript), 0o755);
-  if (!unpatched) {
+  const hasGapsMarker = /the built Mac signature identifier/.test(fs.readFileSync(script, 'utf8'));
+  if (!unpatched && !hasGapsMarker) {
     const applied = spawnSync('git', ['apply', '--whitespace=nowarn', patchFile], { cwd: root, encoding: 'utf8' });
     // The route's own installer may already carry the fix: then the reverse check
     // succeeds and the copy is simply left as it is.
