@@ -3160,5 +3160,20 @@
   "Pause Recent": "Приостановить «Недавние»",
   "Copies still go across, they aren’t listed meanwhile": "Скопированное по-прежнему передаётся, но пока не попадает в список",
   "Move a copied item to the top": "Перемещать повторно скопированное наверх",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Выкл.: то же самое, скопированное снова, остаётся на месте. Закреплённое остаётся всегда"
+  "Off: the same copy again stays where it was. Pinned items always stay": "Выкл.: то же самое, скопированное снова, остаётся на месте. Закреплённое остаётся всегда",
+  "Preinstalled apps": "Предустановленные приложения",
+  "Remove the apps the phone came with, or bring them back. Their data stays": "Удаляйте приложения, которые были на телефоне с завода, или возвращайте их. Их данные сохраняются",
+  "Asking the phone…": "Запрос к телефону…",
+  "The phone didn’t answer": "Телефон не ответил",
+  "Restore": "Вернуть",
+  "Remove {app} from the phone? Restore brings it back.": "Удалить {app} с телефона? Кнопка «Вернуть» восстановит его.",
+  "{app}: {error}": "{app}: {error}",
+  "Back up texts and calls…": "Резервная копия SMS и вызовов…",
+  "Backing up…": "Создание копии…",
+  "Saved {messages} messages from {threads} conversations and {calls} calls": "Сохранено сообщений: {messages} из бесед: {threads}, вызовов: {calls}",
+  "Connect the phone first": "Сначала подключите телефон",
+  "Turn on Messages or Calls first": "Сначала включите «Сообщения» или «Вызовы»",
+  "A backup is already under way": "Резервное копирование уже идёт",
+  "The phone went away": "Телефон отключился",
+  "The backup didn’t finish": "Резервное копирование не завершилось"
 });

@@ -3737,5 +3737,20 @@
   "Pause Recent": "Pausar Recentes",
   "Copies still go across, they aren’t listed meanwhile": "As cópias continuam indo, mas não são listadas enquanto isso",
   "Move a copied item to the top": "Mover para o topo o que for copiado de novo",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Desligado: a mesma cópia fica onde estava. Itens fixados sempre ficam"
+  "Off: the same copy again stays where it was. Pinned items always stay": "Desligado: a mesma cópia fica onde estava. Itens fixados sempre ficam",
+  "Preinstalled apps": "Apps pré-instalados",
+  "Remove the apps the phone came with, or bring them back. Their data stays": "Remova os apps que vieram com o celular ou traga-os de volta. Os dados ficam",
+  "Asking the phone…": "Perguntando ao celular…",
+  "The phone didn’t answer": "O celular não respondeu",
+  "Restore": "Restaurar",
+  "Remove {app} from the phone? Restore brings it back.": "Remover {app} do celular? Restaurar traz de volta.",
+  "{app}: {error}": "{app}: {error}",
+  "Back up texts and calls…": "Fazer backup de mensagens e chamadas…",
+  "Backing up…": "Fazendo backup…",
+  "Saved {messages} messages from {threads} conversations and {calls} calls": "Salvas {messages} mensagens de {threads} conversas e {calls} chamadas",
+  "Connect the phone first": "Conecte o celular primeiro",
+  "Turn on Messages or Calls first": "Ative Mensagens ou Chamadas primeiro",
+  "A backup is already under way": "Um backup já está em andamento",
+  "The phone went away": "O celular se desconectou",
+  "The backup didn’t finish": "O backup não terminou"
 });

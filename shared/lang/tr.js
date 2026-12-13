@@ -3160,5 +3160,20 @@
   "Pause Recent": "Son kullanılanları duraklat",
   "Copies still go across, they aren’t listed meanwhile": "Kopyalananlar yine aktarılır ama bu sırada listelenmez",
   "Move a copied item to the top": "Yeniden kopyalananı en üste taşı",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Kapalı: aynı kopya olduğu yerde kalır. Sabitlenenler hep kalır"
+  "Off: the same copy again stays where it was. Pinned items always stay": "Kapalı: aynı kopya olduğu yerde kalır. Sabitlenenler hep kalır",
+  "Preinstalled apps": "Önceden yüklü uygulamalar",
+  "Remove the apps the phone came with, or bring them back. Their data stays": "Telefonla gelen uygulamaları kaldırın veya geri getirin. Verileri kalır",
+  "Asking the phone…": "Telefona soruluyor…",
+  "The phone didn’t answer": "Telefon yanıt vermedi",
+  "Restore": "Geri yükle",
+  "Remove {app} from the phone? Restore brings it back.": "{app} telefondan kaldırılsın mı? Geri yükle ile geri gelir.",
+  "{app}: {error}": "{app}: {error}",
+  "Back up texts and calls…": "Mesajları ve aramaları yedekle…",
+  "Backing up…": "Yedekleniyor…",
+  "Saved {messages} messages from {threads} conversations and {calls} calls": "{threads} konuşmadan {messages} mesaj ve {calls} arama kaydedildi",
+  "Connect the phone first": "Önce telefonu bağlayın",
+  "Turn on Messages or Calls first": "Önce Mesajlar veya Aramalar'ı açın",
+  "A backup is already under way": "Zaten bir yedekleme sürüyor",
+  "The phone went away": "Telefonun bağlantısı kesildi",
+  "The backup didn’t finish": "Yedekleme bitmedi"
 });

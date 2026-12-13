@@ -4043,5 +4043,20 @@
   "Pause Recent": "השהה את 'אחרונים'",
   "Copies still go across, they aren’t listed meanwhile": "העתקות עדיין עוברות, אבל לא נרשמות בינתיים",
   "Move a copied item to the top": "העבר פריט שהועתק שוב לראש הרשימה",
-  "Off: the same copy again stays where it was. Pinned items always stay": "כבוי: אותה העתקה נשארת במקומה. פריטים מוצמדים תמיד נשארים"
+  "Off: the same copy again stays where it was. Pinned items always stay": "כבוי: אותה העתקה נשארת במקומה. פריטים מוצמדים תמיד נשארים",
+  "Preinstalled apps": "אפליקציות מותקנות מראש",
+  "Remove the apps the phone came with, or bring them back. Their data stays": "הסר את האפליקציות שהגיעו עם הטלפון, או החזר אותן. הנתונים שלהן נשמרים",
+  "Asking the phone…": "שואל את הטלפון…",
+  "The phone didn’t answer": "הטלפון לא ענה",
+  "Restore": "שחזר",
+  "Remove {app} from the phone? Restore brings it back.": "להסיר את {app} מהטלפון? 'שחזר' מחזיר אותה.",
+  "{app}: {error}": "{app}: {error}",
+  "Back up texts and calls…": "גבה הודעות ושיחות…",
+  "Backing up…": "מגבה…",
+  "Saved {messages} messages from {threads} conversations and {calls} calls": "נשמרו {messages} הודעות מ-{threads} שיחות ו-{calls} שיחות טלפון",
+  "Connect the phone first": "חבר קודם את הטלפון",
+  "Turn on Messages or Calls first": "הפעל קודם הודעות או שיחות",
+  "A backup is already under way": "גיבוי כבר מתבצע",
+  "The phone went away": "הטלפון התנתק",
+  "The backup didn’t finish": "הגיבוי לא הסתיים"
 });

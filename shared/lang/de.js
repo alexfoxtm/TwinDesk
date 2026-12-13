@@ -3160,5 +3160,20 @@
   "Pause Recent": "Zuletzt pausieren",
   "Copies still go across, they aren’t listed meanwhile": "Kopiertes wird weiter übertragen, aber in der Zeit nicht aufgelistet",
   "Move a copied item to the top": "Erneut Kopiertes nach oben verschieben",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Aus: Dasselbe erneut Kopierte bleibt, wo es war. Angeheftetes bleibt immer"
+  "Off: the same copy again stays where it was. Pinned items always stay": "Aus: Dasselbe erneut Kopierte bleibt, wo es war. Angeheftetes bleibt immer",
+  "Preinstalled apps": "Vorinstallierte Apps",
+  "Remove the apps the phone came with, or bring them back. Their data stays": "Apps entfernen, die auf dem Smartphone vorinstalliert waren, oder zurückholen. Ihre Daten bleiben",
+  "Asking the phone…": "Smartphone wird gefragt …",
+  "The phone didn’t answer": "Das Smartphone hat nicht geantwortet",
+  "Restore": "Wiederherstellen",
+  "Remove {app} from the phone? Restore brings it back.": "{app} vom Smartphone entfernen? Mit „Wiederherstellen“ kommt es zurück.",
+  "{app}: {error}": "{app}: {error}",
+  "Back up texts and calls…": "SMS und Anrufe sichern …",
+  "Backing up…": "Wird gesichert …",
+  "Saved {messages} messages from {threads} conversations and {calls} calls": "{messages} Nachrichten aus {threads} Unterhaltungen und {calls} Anrufe gesichert",
+  "Connect the phone first": "Verbinde zuerst das Smartphone",
+  "Turn on Messages or Calls first": "Schalte zuerst Nachrichten oder Anrufe ein",
+  "A backup is already under way": "Eine Sicherung läuft bereits",
+  "The phone went away": "Das Smartphone ist nicht mehr verbunden",
+  "The backup didn’t finish": "Die Sicherung wurde nicht abgeschlossen"
 });

@@ -3160,5 +3160,20 @@
   "Pause Recent": "暂停“最近”",
   "Copies still go across, they aren’t listed meanwhile": "复制的内容照常同步，只是暂不列出",
   "Move a copied item to the top": "再次复制的内容移到顶部",
-  "Off: the same copy again stays where it was. Pinned items always stay": "关闭时：再次复制相同内容会留在原位。置顶的项目始终保留"
+  "Off: the same copy again stays where it was. Pinned items always stay": "关闭时：再次复制相同内容会留在原位。置顶的项目始终保留",
+  "Preinstalled apps": "预装应用",
+  "Remove the apps the phone came with, or bring them back. Their data stays": "移除手机自带的应用，或将其恢复。应用数据会保留",
+  "Asking the phone…": "正在询问手机…",
+  "The phone didn’t answer": "手机没有响应",
+  "Restore": "恢复",
+  "Remove {app} from the phone? Restore brings it back.": "要从手机移除 {app} 吗？可用“恢复”找回。",
+  "{app}: {error}": "{app}：{error}",
+  "Back up texts and calls…": "备份短信和通话…",
+  "Backing up…": "正在备份…",
+  "Saved {messages} messages from {threads} conversations and {calls} calls": "已保存 {threads} 个会话中的 {messages} 条消息和 {calls} 条通话记录",
+  "Connect the phone first": "请先连接手机",
+  "Turn on Messages or Calls first": "请先打开“信息”或“通话”",
+  "A backup is already under way": "已有备份正在进行",
+  "The phone went away": "手机已断开",
+  "The backup didn’t finish": "备份未完成"
 });

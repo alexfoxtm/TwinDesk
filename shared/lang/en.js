@@ -3160,5 +3160,20 @@
   "Pause Recent": "Pause Recent",
   "Copies still go across, they aren’t listed meanwhile": "Copies still go across, they aren’t listed meanwhile",
   "Move a copied item to the top": "Move a copied item to the top",
-  "Off: the same copy again stays where it was. Pinned items always stay": "Off: the same copy again stays where it was. Pinned items always stay"
+  "Off: the same copy again stays where it was. Pinned items always stay": "Off: the same copy again stays where it was. Pinned items always stay",
+  "Preinstalled apps": "Preinstalled apps",
+  "Remove the apps the phone came with, or bring them back. Their data stays": "Remove the apps the phone came with, or bring them back. Their data stays",
+  "Asking the phone…": "Asking the phone…",
+  "The phone didn’t answer": "The phone didn’t answer",
+  "Restore": "Restore",
+  "Remove {app} from the phone? Restore brings it back.": "Remove {app} from the phone? Restore brings it back.",
+  "{app}: {error}": "{app}: {error}",
+  "Back up texts and calls…": "Back up texts and calls…",
+  "Backing up…": "Backing up…",
+  "Saved {messages} messages from {threads} conversations and {calls} calls": "Saved {messages} messages from {threads} conversations and {calls} calls",
+  "Connect the phone first": "Connect the phone first",
+  "Turn on Messages or Calls first": "Turn on Messages or Calls first",
+  "A backup is already under way": "A backup is already under way",
+  "The phone went away": "The phone went away",
+  "The backup didn’t finish": "The backup didn’t finish"
 });
