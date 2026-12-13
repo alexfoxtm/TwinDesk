@@ -74,11 +74,11 @@ final class Signer: Feature {
     static let marked: Bool = (Bundle.main.object(forInfoDictionaryKey: "TDInstalledBy") as? String) == "TwinDesk"
     var mine: Bool { Self.marked || core.store.flag("sign.mine", false) }
 
-    // A newer release than this TwinDesk (the computer's lookup, or this app's own check), "" none.
+    // A newer release than this TwinDesk whose IPA this app's own check confirmed, "" none. The
+    // computer's tag alone can't attest to an asset, so it only has to agree.
     var newer: String {
-        let cur = core.updates.current
-        let best = [latest, core.updates.latest].filter { !$0.isEmpty }.max { Updates.compare($0, $1) < 0 } ?? ""
-        return !best.isEmpty && Updates.compare(best, cur) > 0 ? best : ""
+        Updates.installTarget(own: core.updates.latest, ownDownload: core.updates.download,
+                              mac: latest, current: core.updates.current, installedBuild: core.updates.currentBuild)
     }
     // Update TwinDesk can run now: installed by a computer, App refresh on and ready there, signed in.
     var canUpdate: Bool { mine && on && core.connected && available && facts.signedIn && !newer.isEmpty }
@@ -191,6 +191,7 @@ final class Signer: Feature {
     func update() {
         guard !running, core.connected, available else { return }
         guard facts.signedIn else { needsSignIn = true; core.changed(); return }
+        guard !newer.isEmpty else { return } // only a release whose IPA is confirmed, and newer than this build
         updating = true
         begin()
     }
