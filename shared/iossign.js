@@ -35,7 +35,8 @@
 // near: {list() → [{id, name, os}], invite(id)}: devices linked over Bluetooth (blepipe.js BleHost),
 // for an iPhone that isn't in a session: an invite wakes TwinDesk there, which comes back (Ble.swift).
 // bins: where the helper may be (the first that exists). usbSerials(): UDIDs on a cable whose app
-// is on this session (shared/iosnet.js). cfg()/setCfg(patch): {auto, days, keep, device: {phoneId: udid}}.
+// is on this session (shared/iosnet.js). cfg()/setCfg(patch): {auto, days, keep, device: {phoneId: udid},
+// apps: {udid: [app]} (the last look at each device's apps, so a restart still lists them)}.
 // vault: {load() → string, save(string)} sealed by the system, or null where it can't.
 // Events: 'change' (this.view).
 'use strict';
@@ -104,6 +105,20 @@ function mergeDevices(mux, core) {
 }
 
 // A state as the helper gives it: short strings by name, nothing else.
+// The apps kept in the settings, as they were looked at (anything else in there is dropped).
+function cleanApps(saved) {
+  const out = {};
+  if (!saved || typeof saved !== 'object') return out;
+  for (const [udid, list] of Object.entries(saved).slice(-5)) {
+    if (!/^[0-9A-Fa-f-]{20,64}$/.test(udid) || !Array.isArray(list)) continue;
+    out[udid] = list.slice(0, 50).filter((x) => x && typeof x.bundleId === 'string').map((x) => ({
+      bundleId: str(x.bundleId), name: str(x.name, 100), version: str(x.version, 40), team: str(x.team, 20), teamName: str(x.teamName, 100),
+      expires: Number(x.expires) || 0, twindesk: TWINDESK.test(x.bundleId),
+    }));
+  }
+  return out;
+}
+
 function cleanState(o) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
   const out = {};
@@ -145,7 +160,7 @@ class IosSign extends EventEmitter {
     this.bin = (bins || []).find((b) => { try { return fs.statSync(b).isFile(); } catch { return false; } }) || '';
     this.info = null; // the helper's {anyIpa, anisette, version}
     this.devices = []; // [{udid, name, usb}]
-    this.apps = {}; // udid -> [{bundleId, name, version, team, teamName, expires}]
+    this.apps = cleanApps(this.cfg().on === true ? this.cfg().apps : null); // udid -> [{bundleId, name, version, team, teamName, expires, twindesk}], as last looked at
     this.phone = null; // sign.state: {signedIn, email, until, auto, updateV}
     this.run = null; // {from: 'phone'|'here'|'kept', udid, step, percent, need, error, done, proc}
     this.last = null; // how the last run ended: {error} | {done}
@@ -188,6 +203,7 @@ class IosSign extends EventEmitter {
       if (this.grant && !this.grant.now && (!this.phone.auto || !this.phone.signedIn)) this.grant = null;
       this._handOver();
       if (this.queued && this.phone.signedIn && (!this.developer || this._udid({ session: true }) === this.queued.udid)) { this._want(this.queued); this.queued = null; }
+      this._remember(this._udid()); // its TwinDesk's date can tell which device it is
       this._tellPhone();
       this._auto();
       this.emit('change');
@@ -526,6 +542,7 @@ class IosSign extends EventEmitter {
       apps: (local ? [] : (udid && this.apps[udid]) || []).map((a) => ({ ...a, cached: !!this._cached(a.bundleId, udid) })),
       phone: !this.developer || udid === this._udid({ session: true }) ? this.phone : null,
       kept: this._factsOf(udid, { exact: !!this.developer }),
+      saved: !local && this._saved(udid) ? { email: this._saved(udid).email, other: this._saved(udid).udid !== udid } : null,
       pending: !local && !!(this.pending && this.pending.udid === udid),
       ids: local ? null : this.ids || null, twindeskIpa: !local && !!this._twindeskIpa(udid),
       update: this._update(udid), latest: this.latest, autoUpdate: c.update === true,
@@ -674,6 +691,10 @@ class IosSign extends EventEmitter {
       return roster[focus] ? focus : Object.keys(roster)[0] || '';
     }
     const have = new Set(this.devices.filter((d) => !this.developer || d.muxUdid).map((d) => d.udid));
+    if (!this.developer) {
+      const mine = this._byPhone(have);
+      if (mine) return mine;
+    }
     const bound = this._boundUdid();
     if (this.developer && session) return have.has(bound) ? bound : '';
     const picked = this.developer ? c.appleDevice || bound || c.alone : this._ios() ? bound : c.alone;
@@ -684,6 +705,31 @@ class IosSign extends EventEmitter {
     }
     if (have.has(exact)) return exact;
     return have.size === 1 ? [...have][0] : '';
+  }
+
+  // The apps last seen on each device, kept for the next start (the 5 last looked at).
+  _saveApps() {
+    const keep = Object.fromEntries(Object.entries(this.apps).slice(-5));
+    if (JSON.stringify(keep) !== JSON.stringify(this.cfg().apps || {})) this.setCfg({ apps: keep });
+  }
+
+  // The connected iPhone's own device among those seen: the one whose TwinDesk runs out when the
+  // iPhone's own profile does (sign.state's expires), when exactly one does ('' otherwise).
+  _byPhone(have) {
+    const exp = this._ios() && this.phone ? this.phone.expires : 0;
+    if (!exp) return '';
+    const hits = [...have].filter((u) => (this.apps[u] || []).some((a) => a.twindesk && Math.abs(a.expires - exp) < 120));
+    return hits.length === 1 ? hits[0] : '';
+  }
+
+  // The device found for the connected iPhone is kept as its own, so its apps are listed there
+  // even while this computer doesn't see it (sign.info) and a later look starts from it. An
+  // explicit binding is never replaced: it is the person's choice, not a guess.
+  _remember(udid) {
+    const cur = this.link.current;
+    const peer = cur && (cur.deviceId || cur.id);
+    if (!udid || !this._ios() || !peer || (this.cfg().device || {})[peer]) return;
+    this.setCfg({ device: { ...(this.cfg().device || {}), [peer]: udid } });
   }
 
   _wireUdid(udid) { return this.devices.find((d) => d.udid === udid)?.muxUdid || udid; }
@@ -724,6 +770,11 @@ class IosSign extends EventEmitter {
     }
     const v = this.view;
     const udid = this._udid({ session: true });
+    // Not seen right now: the apps as last looked at on the device that is this iPhone.
+    const cur = this.link.current;
+    const peer = cur && (cur.deviceId || cur.id);
+    const known = v.udid || (peer ? (this.cfg().device || {})[peer] || '' : '');
+    const apps = known === v.udid ? v.apps : (this.apps[known] || []).map((a) => ({ ...a, cached: !!this._cached(a.bundleId, known) }));
     // A Mac whose helper downloads one exact release can negotiate a pinned update. The target is
     // opaque and stable for this binding; the permission fields are the effective ones now.
     const update = this.info && this.info.updatePin === 1
@@ -736,7 +787,7 @@ class IosSign extends EventEmitter {
       // (only then does an iPhone that is on follow it off).
       on: v.on, switched: this.switched,
       t: T.INFO, available: v.on && v.ready, seen: !!udid, anyIpa: v.anyIpa, anisette: v.anisette, keep: v.on && v.keep && (!this.developer || !!udid), days: v.days,
-      apps: (this.apps[udid] || []).map((a) => ({ ...a, cached: !!this._cached(a.bundleId, udid) })), busy: !!v.run, latest: v.latest, autoUpdate: v.autoUpdate,
+      apps, busy: !!v.run, latest: v.latest, autoUpdate: v.autoUpdate,
       ...update,
     });
   }
@@ -869,7 +920,11 @@ class IosSign extends EventEmitter {
 
   async _scan() {
     if ((!this.bin && !this.developer) || this.stopped) return;
-    if (this.cfg().on !== true) { this.accountStatus = 'unknown'; this.devListError = true; this.devices = []; this.apps = {}; this.localApps = {}; this.localArm = {}; this.armFloor = {}; return this._changed(); }
+    if (this.cfg().on !== true) { // off: nothing is looked at, and the apps last seen are forgotten
+      this.accountStatus = 'unknown'; this.devListError = true; this.devices = []; this.apps = {}; this.localApps = {}; this.localArm = {}; this.armFloor = {};
+      if (this.cfg().apps) this.setCfg({ apps: undefined });
+      return this._changed();
+    }
     const controller = new AbortController();
     this.scan = controller;
     const { signal } = controller;
@@ -903,7 +958,11 @@ class IosSign extends EventEmitter {
       const udid = this._udid();
       if (this.developer && before !== udid) this.ids = null;
       if (!local && udid && (!this.developer || udid === this._udid({ session: true })) && this.seed && !this.pending) { this.pending = { udid, state: this.seed }; this.seed = null; this._handOver(); }
-      const devices = this.developer ? this.devices : this.devices.filter((d) => d.udid === udid);
+      // The apps on the device this session is with; with an iPhone connected and more than one
+      // device seen, on each (at most 5), so its TwinDesk tells which one it is (_byPhone).
+      const devices = this.developer ? this.devices
+        : this._ios() && this.devices.length > 1 ? this.devices.slice(0, 5)
+        : this.devices.filter((d) => d.udid === udid);
       for (let i = 0; i < devices.length && !signal.aborted; i += 4) {
         await Promise.all(devices.slice(i, i + 4).map(async (d) => {
           if (local) {
@@ -935,11 +994,13 @@ class IosSign extends EventEmitter {
           const a = await this._once({ op: 'apps', udid: d.muxUdid });
           if (signal.aborted || !Array.isArray(a?.apps)) return;
           // A retired copy must not re-enter Refresh all as an ordinary cached app.
-          this.apps[d.udid] = a.apps.slice(0, 50).filter((x) => x && typeof x.bundleId === 'string' && !ORIGINAL_APP.test(x.bundleId)).map((x) => ({
-            bundleId: str(x.bundleId), name: str(x.name, 100), version: str(x.version, 40), team: str(x.team, 20), teamName: str(x.teamName, 100),
-            expires: Number(x.expires) || 0, twindesk: TWINDESK.test(x.bundleId),
-          })).sort((p, q) => p.expires - q.expires);
+          this.apps[d.udid] = (cleanApps({ [d.udid]: a.apps.filter((x) => x && typeof x.bundleId === 'string' && !ORIGINAL_APP.test(x.bundleId)) })[d.udid] || [])
+            .sort((p, q) => p.expires - q.expires);
         }));
+      }
+      if (!local) {
+        this._saveApps();
+        this._remember(this._udid());
       }
     } finally {
       this.scan = null;
@@ -1223,6 +1284,37 @@ class IosSign extends EventEmitter {
     this._start({ from: 'here', udid }, req);
   }
 
+  // A saved session to install with instead of the password: this device's kept copy, else one this
+  // computer keeps for another device (the same Apple ID registers this one too). {udid, email} or null.
+  _saved(udid) {
+    if (!udid || !this._keep()) return null;
+    const ok = (f) => !!(f && f.signedIn && (!f.until || f.until > Date.now()));
+    const own = this._factsOf(udid);
+    if (ok(own)) return { udid, email: own.email || '' };
+    const all = this.cfg().keptFacts;
+    if (!all || typeof all !== 'object') return null;
+    const other = Object.keys(all).find((u) => u !== udid && ok(all[u]));
+    return other ? { udid: other, email: str(all[other].email, 200) } : null;
+  }
+
+  // Install (Install, Reinstall, an IPA chosen here) with the saved session: no Apple ID or password
+  // typed. The state it makes is this device's, kept and handed to its app as a sign-in's is.
+  installSaved() {
+    const udid = this._ready((e) => { this.last = { error: e, from: 'here' }; this.emit('change'); });
+    if (!udid) return;
+    const s = this._saved(udid);
+    const state = s && this.kept[s.udid];
+    if (!state) {
+      this.last = { error: { kind: 'auth', message: 'No saved session: sign in with your Apple ID and password' }, from: 'here' };
+      return this.emit('change');
+    }
+    const req = { op: 'install', udid, state };
+    if (this.ipa) req.ipa = this.ipa;
+    else this._twinDesk(req, udid);
+    this.ipa = '';
+    this._start({ from: 'here', udid }, req);
+  }
+
   // With this computer's kept copy, no iPhone app needed.
   refreshKept({ update = false, target, automatic = false, app = '' } = {}) {
     const udid = this._ready((e) => { this.last = { error: e, from: 'kept' }; this.emit('change'); }, target);
@@ -1477,7 +1569,7 @@ class IosSign extends EventEmitter {
     this.emit('change');
   }
 
-  // One action from the window: {a: 'look' | 'set' | 'signin' | 'refresh' | 'answer' | 'stop' | 'ipa', …}.
+  // One action from the window: {a: 'look' | 'set' | 'signin' | 'installSaved' | 'refresh' | 'answer' | 'stop' | 'ipa', …}.
   act(o) {
     if (!o || typeof o !== 'object') return;
     if (o.a === 'watch') this.setTabWatching(o.on === true);
@@ -1487,6 +1579,7 @@ class IosSign extends EventEmitter {
     else if (o.a === 'look') this.look();
     else if (o.a === 'set') this.set(o);
     else if (o.a === 'signin') this.signIn(o);
+    else if (o.a === 'installSaved' && !this._local()) this.installSaved();
     else if (o.a === 'refresh' && !this._local()) this.refresh(o.udid);
     else if (o.a === 'all') this.refreshAll(o.udid);
     else if (o.a === 'installDeveloper') this.installDeveloper(str(o.udid));
@@ -1528,10 +1621,11 @@ class IosSign extends EventEmitter {
     this.phoneStart = null;
   }
 
-  // Time for it? An app runs out within cfg.days (TwinDesk, and with cfg.which 'all' every app whose
-  // IPA is kept here): this computer's copy does it, or the iPhone's app is asked (it decides: its
-  // own switch, cfg.how, and only while it's unlocked). Not in a session but near over Bluetooth:
-  // invited, and asked once it's back.
+  // Time for it? An app runs out within cfg.days (TwinDesk, and with cfg.which 'all' every app here):
+  // this computer's copy does it, or the iPhone's app is asked (it decides: its own switch, cfg.how,
+  // and only while it's unlocked). With cfg.which 'all' and other apps installable, one due app
+  // refreshes them all, as AltStore does: one sign-in, every app's new profile. Not in a session but
+  // near over Bluetooth: invited, and asked once it's back.
   _auto() {
     const c = this.cfg();
     if (c.on !== true || c.auto === false || this.run || this.stopped) return;
@@ -1575,6 +1669,7 @@ class IosSign extends EventEmitter {
       && (!this.developer || (bound && c.deviceAuto?.[bound] !== false));
     const viaPhone = canAskPhone && (!this.developer || udid === sessionUdid);
     const hasCopy = (u) => !!this._factsOf(u, { exact: !!this.developer })?.signedIn;
+    const every = c.which !== 'twindesk' && this.info.anyIpa; // every app here, not only TwinDesk
     const dueApp = (u) => (this.apps[u] || []).find((a) => soon(a.expires) && rested(`${u} ${a.bundleId}`)
       && (a.twindesk || (c.which !== 'twindesk' && this._cached(a.bundleId, u))));
     if (this.developer) {
@@ -1601,14 +1696,15 @@ class IosSign extends EventEmitter {
       const key = `phone ${this._owner()?.deviceId || ''}`;
       if (rested(key)) {
         this.tried.set(key, Date.now());
-        return this._want({ expires: this.phone.expires });
+        return this._want({ expires: this.phone.expires, all: every }); // the iPhone knows its own apps
       }
     }
     const dues = (this.apps[udid] || []).filter(a => soon(a.expires) && rested(`${udid} ${a.bundleId}`)
-      && (a.twindesk || (c.which !== 'twindesk' && this._cached(a.bundleId, udid))));
+      && (a.twindesk || every));
     const due = dues[0];
-    if (dues.length > 1 && this.info.anyIpa && (viaCopy || viaPhone)) {
-      for (const app of dues) this.tried.set(`${udid} ${app.bundleId}`, Date.now());
+    // One due, others here: one Refresh all run, so every app gets its new profile together.
+    if (every && due && (this.apps[udid] || []).length > 1 && (viaCopy || viaPhone)) {
+      for (const app of this.apps[udid]) this.tried.set(`${udid} ${app.bundleId}`, Date.now());
       if (viaCopy) return this.refreshAll(udid, true);
       return this._want({ all: true, expires: due.expires });
     }
