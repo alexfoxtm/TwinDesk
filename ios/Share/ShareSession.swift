@@ -41,6 +41,17 @@ final class ShareSession {
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
+    /// Runs `body` only while the session is open, with the check and the body in one step: a
+    /// cancel or timeout cannot land between them, it runs after. The body must be quick and must
+    /// not call back into the session (a send only queues its bytes; a start only schedules).
+    @discardableResult
+    func whileOpen(_ body: () -> Void) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard active else { return false }
+        body()
+        return true
+    }
+
     /// A per-item folder. nil once the session closed: a late callback creates nothing.
     func subdirectory(_ name: String) -> URL? {
         lock.lock(); defer { lock.unlock() }

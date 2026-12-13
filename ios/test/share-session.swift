@@ -2,11 +2,20 @@
 // The share extension's staging and one ending without a device, a share sheet or the app: a
 // disposable directory of fake payloads stands in for the adapter/IO, and two sessions share it.
 import Foundation
+import Dispatch
 
 @main
 struct ShareSessionTests {
     static let fm = FileManager.default
     static var base: URL!
+
+    /// Two threads read what the other wrote (the start and the ending).
+    final class Box {
+        private let lock = NSLock()
+        private var values: [String: Bool] = [:]
+        func set(_ key: String, _ value: Bool) { lock.lock(); values[key] = value; lock.unlock() }
+        func get(_ key: String) -> Bool { lock.lock(); defer { lock.unlock() }; return values[key] ?? false }
+    }
 
     static func payload(_ name: String, _ text: String) -> URL {
         let url = base.appendingPathComponent("payloads").appendingPathComponent(name)
@@ -24,6 +33,51 @@ struct ShareSessionTests {
     static func stage(_ session: ShareSession, _ dir: URL, _ name: String, _ text: String) -> URL? {
         let dest = dir.appendingPathComponent(name)
         return session.stage(payload(name, text), to: dest) ? dest : nil
+    }
+
+    /// 7. The ending arrives between the connection guard and its start: whileOpen is one step,
+    /// so the start finishes first and the ending applies after it. A .ready or line callback
+    /// after that does nothing, and the ended session neither writes into nor cleans a newer one.
+    static func concurrentEnding(_ how: ShareSession.End) {
+        let root = base.appendingPathComponent("atomic-\(UUID().uuidString)")
+        try! fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let newer = ShareSession(root: root)
+        newer.begin()
+        let newerFile = stage(newer, "newer.txt", "newer")!
+
+        let s = ShareSession(root: root)
+        s.begin()
+        let box = Box()
+        let cancelTried = DispatchSemaphore(value: 0)
+        let cancel = Thread {
+            cancelTried.wait()
+            _ = s.end(how)
+            box.set("ended", true)
+        }
+        cancel.start()
+        let started = s.whileOpen {
+            box.set("started", true)
+            cancelTried.signal()
+            // The ending now waits on the session (without one step, it would already be done).
+            Thread.sleep(forTimeInterval: 0.25)
+            precondition(!box.get("ended"), "a \(how) must not land between the check and the start")
+        }
+        precondition(started && box.get("started"))
+        while !box.get("ended") { Thread.sleep(forTimeInterval: 0.01) }
+        precondition(!s.isOpen)
+
+        // The .ready callback and a line callback after the ending do nothing.
+        var ready = false
+        precondition(!s.whileOpen { ready = true } && !ready, "a .ready after the ending starts nothing")
+        var line = false
+        precondition(!s.whileOpen { line = true } && !line, "a line after the ending sends nothing")
+
+        // Nor can the ended session write into, or clean, the newer one.
+        precondition(!s.stage(payload("late.txt", "late"), to: newer.directory.appendingPathComponent("intruder.txt")))
+        precondition(!s.whileOpen { _ = try? fm.removeItem(at: newerFile) })
+        precondition(exists(newerFile))
+        precondition(s.dismiss() == how)
+        newer.end(.completed)
     }
 
     static func main() {
@@ -112,6 +166,9 @@ struct ShareSessionTests {
         // The newer session's own completion still works.
         newer.end(.completed)
         precondition(!exists(newer.directory) && !exists(newerFile))
+
+        concurrentEnding(.cancelled)
+        concurrentEnding(.timedOut)
         print("share session: normal completion, cancel, timeout and a late callback end once")
     }
 }
