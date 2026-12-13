@@ -11,6 +11,7 @@ Highlights since fork build 121
 - In Multi-device mode, **Skip these apps** now keeps copies local when the foreground app changes between clipboard checks. Android preserves viewer reconnection when the Mac updates its pointer position.
 - On Android, turning off Folder Sync stops the active transfer. Cancel in Files or in the notification also clears any queued retry for that copy.
 - Android TV builds include the shared connection helper. The iPhone and iPad update screen links to this fork and only offers a download when a newer release includes an iOS installer.
+- On updated Macs, iPhones and iPads, managed installs use the confirmed release and device. Turning off automatic updates cancels any pending automatic request.
 - The fork now targets macOS, Android, Android TV, iPhone, iPad and Web. Windows and Linux hosts have been retired. Separate Android work and clone profile windows remain disabled.
 
 This is a source release. See the [fork build instructions](README.md#build-from-source) for installation options.
