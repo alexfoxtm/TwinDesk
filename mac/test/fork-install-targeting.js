@@ -124,7 +124,7 @@ if [ "$1" = "devices" ]; then
 fi
 if [ "$1" = "-s" ] && [ "$3" = "shell" ] && [ "$4" = "getprop" ]; then
   serial=$(printf '%s' "$2" | tr ':' '_')
-  if [ -f "$STUB_DIR/qemu-$serial" ]; then cat "$STUB_DIR/qemu-$serial"; fi
+  if [ -f "$STUB_DIR/qemu-$serial" ]; then cat "$STUB_DIR/qemu-$serial"; else printf '0\\n'; fi
   exit 0
 fi
 if [ "$1" = "-s" ] && [ "$3" = "install" ]; then exit 0; fi
