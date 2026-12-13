@@ -88,6 +88,10 @@ enum Apps {
       running.activate()
       return done(.success(Int(running.processIdentifier)))
     }
+    openInstalledApp(id: id, done: done)
+  }
+
+  private static func openInstalledApp(id: String, done: @escaping (Result<Int, HelperError>) -> Void) {
     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
       return done(.failure(HelperError(message: "not installed")))
     }
@@ -106,13 +110,14 @@ enum Apps {
   /// `activate()` false means the request could not be sent (also after quit), so it is a failure,
   /// never a success. Without a pid a dormant app is opened as the Dock opens it.
   static func activate(id: String, pid: Int, done: @escaping (Result<Int, HelperError>) -> Void) {
-    guard pid > 0 else { return launch(id: id, done: done) }
-    guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
-      .first(where: { Int($0.processIdentifier) == pid }) else {
-      return done(.failure(HelperError(message: "not running")))
+    // An app that was dormant at listing time may already be running when the user taps.
+    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+      .first(where: { pid == 0 || Int($0.processIdentifier) == pid }) {
+      guard running.activate() else { return done(.failure(HelperError(message: "could not activate"))) }
+      return done(.success(Int(running.processIdentifier)))
     }
-    guard running.activate() else { return done(.failure(HelperError(message: "could not activate"))) }
-    done(.success(pid))
+    guard pid == 0 else { return done(.failure(HelperError(message: "not running"))) }
+    openInstalledApp(id: id, done: done)
   }
 
   /// Normal on-screen windows of these processes, front to back, global CG coordinates.

@@ -39,7 +39,13 @@ class Stream extends EventEmitter {
     this._statsGate = null; // last on/off told to the capture window
     this.viewer = null; // the peer's screen.policy accept; null = never said (older app: always watching)
     this.viewerFull = false; // its viewer fills the screen (screen.policy full): it wants the pointer overlay
+    // Its Apps row opt-in, and the receipt it belongs to: the primary socket and the outbound
+    // tenure it arrived on. A policy from an alternate socket, or from before a transport move,
+    // is not a grant for the session as it is now.
+    this.dockAppsViewer = false;
+    this.dockAppsEpoch = null;
     this.policyEpoch = 0; // every change of the viewer's accepted policy: an Apps snapshot of another one is dead
+    this.lockLifetime = 0; // every real lock or unlock event (noteLock): work from before it is dead
     this.pointer = new PointerFeed(() => (this.active ? this.displays.target() : null), (m) => {
       if (this.server.current) this.server.sendToClient(m);
     });
@@ -72,6 +78,7 @@ class Stream extends EventEmitter {
       this.viewer = null;
       this.viewerFull = false;
       this.dockAppsViewer = false;
+      this.dockAppsEpoch = null;
       this.policyEpoch++;
       this.pointer.stop();
       this.waitingPolicy = true;
@@ -82,7 +89,7 @@ class Stream extends EventEmitter {
       }, 1500);
       this._stopWindow(this.getSettings().sharing.on ? 'no viewer' : 'off');
     });
-    server.on(`t:${P.T.SCREEN_POLICY}`, (msg) => {
+    server.on(`t:${P.T.SCREEN_POLICY}`, (msg, ctx, ws) => {
       const on = !!msg.accept;
       // A phone's viewer says how big it is: Extend becomes a screen of that shape.
       const c = this.server.current;
@@ -95,10 +102,16 @@ class Stream extends EventEmitter {
       this.waitingPolicy = false;
       clearTimeout(this.policyTimer);
       this.viewerFull = on && msg.full === true; // only a full-screen viewer gets the pointer overlay
-      // Its Apps row: only while it says it has one (dockApps:1 on an accepted policy). Never
-      // inherited from an earlier viewer or an earlier socket.
+      // Its Apps row: only while it says it has one (dockApps:1 on an accepted policy), and only
+      // from the session's primary ingress and outbound socket. An alternate socket neither
+      // grants it nor takes the primary's grant away; the recorded tenure makes a policy from
+      // before a transport move stale until a fresh one arrives.
+      const primary = !!c && ctx === c && ws === c.ws && this.server.outbound?.(c) === c.ws;
       const wasDock = this.dockAppsViewer;
-      this.dockAppsViewer = on && msg.dockApps === 1;
+      if (primary) {
+        this.dockAppsViewer = on && msg.dockApps === 1;
+        this.dockAppsEpoch = this.dockAppsViewer ? (c.outboundEpoch || 0) : null;
+      }
       if (wasDock !== this.dockAppsViewer) { this.policyEpoch++; this.emit('change'); }
       this._syncPointer();
       if (on === this.viewer) return;
@@ -109,6 +122,7 @@ class Stream extends EventEmitter {
     server.on('closed', () => {
       this.viewerFull = false;
       this.dockAppsViewer = false;
+      this.dockAppsEpoch = null;
       this.policyEpoch++;
       this.pointer.stop();
       this.displays.phoneView?.(this, null);
@@ -303,6 +317,14 @@ class Stream extends EventEmitter {
   nudge(reason) {
     if (!this._retryN && !this.retryTimer) return;
     return this.restart(reason);
+  }
+
+  // The Mac locked or unlocked, from the real powerMonitor event (services.js), not a sampled
+  // idle state: every one is a new lifetime, so work granted before it is dead even when a
+  // later sample already reads unlocked. The Apps exchange and the embedded view recheck it.
+  noteLock() {
+    this.lockLifetime++;
+    this.emit('lock');
   }
 
   // Start a fresh WebRTC session (or stop, if sharing is off or no PC is connected).

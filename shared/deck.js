@@ -567,8 +567,21 @@ class Deck {
   // Only while this Deck's surface is the bound one.
   async appsCatalog() {
     const current = this._surfaceGuard();
-    const [wins, apps] = await Promise.all([this.sys.wins(), this.sys.apps().catch(() => [])]);
-    if (!current()) return null;
+    // A withdrawn viewer can reopen while both calls are still running. Never start
+    // a second pair on that Deck or give their results to the new viewer.
+    if (!current() || this._readingApps) return null;
+    const budget = require('./deck-apps.js').LIMITS.listMs;
+    this._readingApps = true;
+    let wins, apps;
+    try {
+      [wins, apps] = await Promise.all([
+        this.sys.wins(budget).catch(() => null),
+        this.sys.apps(budget).catch(() => []),
+      ]);
+    } finally {
+      this._readingApps = false;
+    }
+    if (!wins || !current()) return null;
     const tiles = [];
     for (const s of this.layout.spaces) {
       if (s.kind !== 'tiles') continue;

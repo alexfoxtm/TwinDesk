@@ -239,6 +239,32 @@ async function main() {
   assert.strictEqual(peak, 2);
   void h1; void h2;
 
+  // A cold catalog reads both windows and icons. Policy churn cannot double that work,
+  // and a stalled native acknowledgement must not swallow the next valid selection.
+  const { Deck } = require('../deck.js');
+  const blocked = [];
+  const cold = () => new Promise((r) => blocked.push(r));
+  const surface = { sys: { wins: cold, apps: cold }, _surfaceGuard: () => () => true,
+    layout: { spaces: [] }, _sets: () => [] };
+  const pending = [Deck.prototype.appsCatalog.call(surface), Deck.prototype.appsCatalog.call(surface)];
+  const outstanding = blocked.length;
+  blocked.forEach((resolve) => resolve([]));
+  await Promise.all(pending);
+  let replies = 0;
+  const timed = new D.DeckApps({ limits: small, activate: () => ++replies === 1 ? new Promise(() => {}) : true });
+  const next = ctx();
+  await timed.list(req(), next);
+  const firstPick = timed.activateRow(activate(next.sent[0], next.sent[0].apps[0].handle), next);
+  await new Promise((r) => setTimeout(r, 60));
+  const retry = ctx();
+  await timed.list(req({ request: U(31) }), retry);
+  await timed.activateRow(activate(retry.sent[0], retry.sent[0].apps[0].handle, 32), retry);
+  const known = [...outside(60), last].map(({ id }) => ({ key: id }));
+  const savedOnly = D.project({ apps: [last], sets: [{ items: known }] });
+  assert.deepStrictEqual({ outstanding, replies, savedOnly }, { outstanding: 2, replies: 2, savedOnly: [] });
+  await firstPick;
+  assert.strictEqual(retry.sent[1].ok, true);
+
   // The exact serialized answer fits the total budget: icons go, rows and names stay.
   const base = Buffer.from(PNG.split(',')[1], 'base64');
   const big = 'data:image/png;base64,' + Buffer.concat([base, Buffer.alloc(24558 - base.length)]).toString('base64');
