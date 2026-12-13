@@ -253,6 +253,10 @@ data class StreamDoctorSample(val width: Int, val height: Int, val fps: Int?, va
 class Screen(core: Core) : Feature(core) {
     @Volatile var state: JSONObject? = null; private set // the Mac's screen.state
 
+    // The Apps strip's client (ViewerDockApps.kt). Dock.kt reads its rows and calls show, hide and
+    // activate; nothing here is drawn.
+    internal val dockApps: ViewerDockApps = ViewerDockApps(core, this)
+
     @Volatile var videoUnavailable = false; private set
 
     @Volatile var inputOn = true; private set // the Mac's "Receive input" (stream.input)
@@ -471,7 +475,12 @@ class Screen(core: Core) : Feature(core) {
         if (state == null) wantStart = true else startIfNeeded()
     }
 
-    private fun acceptance(w: Int, h: Int) = msg("screen.policy", "accept" to true, "width" to w, "height" to h, "displayPicker" to true, "full" to true)
+    private fun acceptance(w: Int, h: Int): JSONObject {
+        val m = msg("screen.policy", "accept" to true, "width" to w, "height" to h, "displayPicker" to true, "full" to true)
+        // The Apps strip is offered only while the Deck is on. An older Mac ignores the field.
+        if (core.moduleOn("deck")) m.put("dockApps", 1)
+        return m
+    }
 
     internal fun noteSharingRoute(m: JSONObject, route: Link.TrustedRoute?) {
         if (route == null || !core.link.accepts(route)) return
@@ -543,6 +552,7 @@ class Screen(core: Core) : Feature(core) {
 
     fun detach(h: WebHost) {
         if (host !== h) return
+        dockApps.onViewerClosed()
         viewerRetry.cancel()
         viewportAdmission = null
         viewerSize = null
@@ -603,6 +613,7 @@ class Screen(core: Core) : Feature(core) {
         decodedSize = null
         val session = videoSession
         if (viewing && session != null && videoMarker != null && core.link.connected && core.link.sessionMarker() === videoMarker) host?.post(msg("viewer.probe", "session" to session, "viewerGeneration" to videoGeneration, "accept" to !locked))
+        dockApps.onState()
     }
 
     fun setOpt(key: String, on: Boolean) {
@@ -638,6 +649,7 @@ class Screen(core: Core) : Feature(core) {
         decodedSize = null
         videoUnavailable = false
         decodedCapture = null
+        dockApps.onState()
     }
 
     override fun onWelcome(host: Host) {
@@ -675,6 +687,7 @@ class Screen(core: Core) : Feature(core) {
             core.link.appsViewerReady(videoMarker)
         }
         if (playing) decodedCapture = session.toLong() else if (decodedCapture == session.toLong()) decodedCapture = null
+        dockApps.onState()
         val nextSize = if (playing && w > 0 && height > 0) w to height else null
         if (videoPlaying != playing || decodedSize != nextSize) {
             videoPlaying = playing
@@ -787,6 +800,7 @@ class Screen(core: Core) : Feature(core) {
             startedByUs = false
             resetVideo(keepDoctor = true)
             cancelDesktopWait()
+            dockApps.onState()
         }
         if (route == null) core.send(m) else core.link.sendFor(route, m)
     }
@@ -800,6 +814,7 @@ class Screen(core: Core) : Feature(core) {
         spaceNote = ""
         if (id.isEmpty() || displays.none { it.id == id }) return
         control(share = true, displayId = id)
+        dockApps.onState()
         core.changed()
     }
 
@@ -824,6 +839,7 @@ class Screen(core: Core) : Feature(core) {
         // measured last even when it was sent while this viewer was shown a real display (a rotation in Mirror).
         if (mode == "extend" && (!sharing || this.mode != "extend")) flushViewerSize(again = extendFill)
         if (displayPicker && sharing) sendDisplayPick("mode", mode) else control(share = true, mode = mode)
+        dockApps.onState()
         core.changed()
     }
 
@@ -870,6 +886,7 @@ class Screen(core: Core) : Feature(core) {
         )
         if (step.pending === pending && step.action is DesktopSelect.Action.None) return
         takeDesktop(step, "")
+        dockApps.onState()
         core.changed()
     }
 
@@ -893,6 +910,7 @@ class Screen(core: Core) : Feature(core) {
         // must not send and must not replace the wait (its revision is what the frame is compared to).
         if (step.pending === pending && step.action is DesktopSelect.Action.None) return
         takeDesktop(step, "")
+        dockApps.onState()
         core.changed()
     }
 
@@ -915,6 +933,13 @@ class Screen(core: Core) : Feature(core) {
         if (decoded != cap) return null
         return DesktopSelect.Frame(cap, gen)
     }
+
+    // The Apps strip binds to the same decoded capture and viewed display as desktop selection:
+    // the rtc session that actually decoded, and the catalog's generation for this display.
+    internal fun dockSession(): Int? = videoSession?.takeIf { it > 0 && videoPlaying && decodedCapture == it.toLong() }
+    internal fun dockDecodedCapture(): Long? = decodedCapture
+    // The route this viewer's policy was accepted on: an Apps request needs it on the same tenure.
+    internal fun dockPolicyRoute(): Any? = viewportAdmission?.route?.marker
 
     // True when the wait was dropped. Stop, revoked input, a closed viewer, a new
     // session, and a picture that landed on a different display all drop it here.
@@ -1102,6 +1127,7 @@ class Screen(core: Core) : Feature(core) {
     internal fun forgetViewerRecovery(id: String) { pendingTimer.post { viewerRetry.forget(id) } }
 
     internal fun onLinkClosed(peer: Host?, retain: Boolean) {
+        dockApps.onViewerClosed()
         Notify.cancelScreen(core.ctx)
         state = null
         sharingRoute = null
@@ -1157,10 +1183,12 @@ class Screen(core: Core) : Feature(core) {
                     stickyNote = false
                 } else if (!stickyNote && (!on || !m.optBoolean("spaces"))) spaceNote = ""
                 if (wantStart) startIfNeeded()
+                dockApps.onState()
                 core.changed()
             }
             "stream.input" -> {
                 inputOn = m.optBoolean("on", true)
+                dockApps.onState()
                 host?.post(msg("viewer.input", "on" to pointerInput()))
                 if (!inputOn) {
                     if (!desktopControl && !(displayPicker && pending?.displayOnly == true)) cancelDesktopWait()
