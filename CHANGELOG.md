@@ -1,7 +1,20 @@
 # Changelog
 
-Everything that changed in TwinDesk, newest first. Each version links to its full release notes,
-with pictures, on the [releases page](https://github.com/InukaAsith/TwinDesk/releases).
+## [TwinDesk fork 3.3.4 (167)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-167)
+
+Highlights since fork build 121
+
+- In Receive Screen on Android, tap or swipe up from the bottom handle to switch displays and desktops. With Deck enabled on both devices and Mac control allowed, you can also switch to a running Mac app or launch one from a row of up to 12 Deck choices. On short screens, the display and desktop controls take priority.
+- On Android, iPhone and iPad, use **Check now** in Connection Doctor to measure the round trip to the paired computer. The phone can also alert you when a connected Mac laptop reaches 20% battery while discharging. Alerts are off by default.
+- Paired phones can reach the Mac over TwinDesk Network on cellular. On iPhone and iPad, the connection label reflects the active transport.
+- Mac screen sharing now answers each capture request once and keeps collecting stream statistics when a sample fails. Cursor portals support a return with the shortcut held. Clipboard actions stay with the selected item when new entries arrive.
+- The fork now targets macOS, Android, Android TV, iPhone, iPad and Web. Windows and Linux hosts have been retired. Separate Android work and clone profile windows remain disabled.
+
+This is a source release. See the [fork build instructions](README.md#build-from-source) for installation options.
+
+## Upstream changelog
+
+The entries below describe the [original TwinDesk releases](https://github.com/InukaAsith/TwinDesk/releases), including features for platforms this fork no longer builds.
 
 Update every device you pair. A newer TwinDesk still talks to an older one, and a new feature
 switches on only when both sides have it ([how that's decided](docs/capabilities.md)).
