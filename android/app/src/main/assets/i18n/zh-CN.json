@@ -1345,6 +1345,7 @@
   "Display {n}": "显示器 {n}",
   "Desktop {n}": "桌面 {n}",
   "Current": "当前",
+  "Current app": "当前应用",
   "Switching to {name}": "正在切换到 {name}",
   "Showing {name}": "正在显示 {name}",
   "Showing {name}. That desktop isn’t on this screen anymore.": "正在显示 {name}。这个桌面已经不在此屏幕上。",

@@ -1,7 +1,9 @@
 // TwinDesk — GPL-3.0, see LICENSE.
 // The Mac viewer's Dock: one floating dark surface with two labelled groups, Displays and Desktops,
 // each with recognizable icons, a calm tile for every item and a short current mark (an accent fill
-// and a dot), like the macOS Dock. It switches displays and desktops (DockModel lists them). The
+// and a dot), like the macOS Dock. Above them, when this Mac offers it, a single row of real app
+// icons launches or switches apps (a dot for a running app, a wider bar for the front one). It
+// switches displays and desktops (DockModel lists them). The
 // groups sit side by side when the pane has the room (6 displays and 6 desktops fit at 680 dp) and
 // stack when it does not; each scrolls on its own, so a long desktop list never hides a display. It is
 // an overlay: it never takes room from the picture, never letterboxes it and never changes the viewer
@@ -20,13 +22,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -49,6 +55,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,6 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -71,6 +79,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -82,6 +91,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -108,6 +118,11 @@ private val Cell = 48.dp
 private val Pill = 40.dp
 private val TileGap = 4.dp
 private val GroupGap = 10.dp
+// The apps row: the same whole 48 dp target as a switch tile, with the icon drawn inside it.
+private val AppCell = 48.dp
+private val AppIcon = 38.dp
+// Below this much room the Displays and Desktops groups come first: a clipped app row is not offered.
+private val AppsMinHeight = 240.dp
 // Wide enough for two groups of six tiles, each 6 × 48 dp plus five 4 dp gaps: 2 × 308 + the
 // 10 dp between the groups = 626, so 634 keeps a little room. Below it the groups stack.
 private val SideBySideAt = 634.dp
@@ -124,6 +139,8 @@ internal fun BoxScope.MacDock(
     reduceMotion: Boolean,
     onDisplay: (String) -> Unit,
     onDesktop: (String, String) -> Unit,
+    apps: List<ViewerDockApp> = emptyList(),
+    onApp: (ViewerDockApp) -> Boolean = { false },
 ) {
     var visibility by state
     val open = visibility.shown && items.isNotEmpty()
@@ -164,14 +181,24 @@ internal fun BoxScope.MacDock(
                 modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(DockBar)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )
-            DockSurface(
-                items = items,
-                onTouch = { visibility = visibility.touch(now()) },
-                // A pick closes the Dock first, and only acts while it is still shown: a second tap
-                // on a tile that is fading out does nothing.
-                onDisplay = { if (visibility.shown) { visibility = visibility.picked(); onDisplay(it) } },
-                onDesktop = { d, s -> if (visibility.shown) { visibility = visibility.picked(); onDesktop(d, s) } },
-            )
+            BoxWithConstraints {
+                DockSurface(
+                    items = items,
+                    // A short pane keeps the two switch groups: an app row that would be clipped is
+                    // not offered at all.
+                    apps = if (maxHeight >= AppsMinHeight) apps else emptyList(),
+                    reduceMotion = reduceMotion,
+                    onTouch = { visibility = visibility.touch(now()) },
+                    // A pick closes the Dock first, and only acts while it is still shown: a second tap
+                    // on a tile that is fading out does nothing.
+                    onDisplay = { if (visibility.shown) { visibility = visibility.picked(); onDisplay(it) } },
+                    onDesktop = { d, s -> if (visibility.shown) { visibility = visibility.picked(); onDesktop(d, s) } },
+                    // An app closes it too, but only once the client took the activation: a refused
+                    // one leaves the row up. visibility is read from its state, so a queued second
+                    // tap after the first one closed the Dock does nothing.
+                    onApp = { app -> if (visibility.shown && onApp(app)) visibility = visibility.picked() },
+                )
+            }
         }
     }
 }
@@ -180,14 +207,20 @@ internal fun BoxScope.MacDock(
 @Composable
 private fun DockSurface(
     items: List<DockModel.Item>,
+    apps: List<ViewerDockApp>,
+    reduceMotion: Boolean,
     onTouch: () -> Unit,
     onDisplay: (String) -> Unit,
     onDesktop: (String, String) -> Unit,
+    onApp: (ViewerDockApp) -> Unit,
 ) {
     val groups = remember(items) { DockModel.groups(items) }
     Column(
         Modifier
             .widthIn(max = 760.dp)
+            // The surface keeps the pane's width whether or not the apps have arrived, so the two
+            // switch groups never move sideways when the app row appears.
+            .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(DockBar)
             .border(1.dp, DockLine, RoundedCornerShape(22.dp))
@@ -202,6 +235,10 @@ private fun DockSurface(
             }
             .padding(horizontal = 8.dp, vertical = 8.dp),
     ) {
+        if (apps.isNotEmpty()) {
+            AppsStrip(apps, reduceMotion, Modifier.fillMaxWidth(), onApp)
+            Box(Modifier.padding(top = 6.dp, bottom = 5.dp).fillMaxWidth().height(1.dp).background(DockLine))
+        }
         BoxWithConstraints {
             val sideBySide = maxWidth >= SideBySideAt
             val showDisplays = groups.displays.isNotEmpty()
@@ -363,6 +400,113 @@ private fun BoxScope.EdgeCue(forward: Boolean, fadeWidth: Float) {
         }
     }
 }
+
+// The apps row: one scrolling strip of real Mac app icons, whole cells at rest like the groups.
+@Composable
+private fun AppsStrip(
+    apps: List<ViewerDockApp>,
+    reduceMotion: Boolean,
+    modifier: Modifier,
+    onApp: (ViewerDockApp) -> Unit,
+) {
+    val list = rememberLazyListState()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier) {
+        val fit = DockModel.rowWindow(constraints.maxWidth, apps.size,
+            with(density) { AppCell.roundToPx() }, with(density) { TileGap.roundToPx() })
+        val overflow = fit.whole < apps.size
+        LazyRow(
+            state = list,
+            modifier = Modifier.align(Alignment.Center).width(with(density) { fit.widthPx.toDp() }),
+            horizontalArrangement = Arrangement.spacedBy(TileGap),
+            verticalAlignment = Alignment.CenterVertically,
+            userScrollEnabled = overflow,
+            flingBehavior = rememberSnapFlingBehavior(lazyListState = list, snapPosition = SnapPosition.Start),
+        ) {
+            // No key: a refreshed row updates the cell in place, so nothing slides under a finger.
+            itemsIndexed(apps) { _, app -> AppTile(app, reduceMotion) { onApp(app) } }
+        }
+        if (overflow) {
+            if (list.canScrollBackward) EdgeCue(forward = false, fadeWidth = fit.marginPx)
+            if (list.canScrollForward) EdgeCue(forward = true, fadeWidth = fit.marginPx)
+        }
+    }
+}
+
+// One app: a whole 48 dp target with its icon (or a dignified initial), a dot under a running app
+// and a wider bar under the front one. The name and what a tap does are its accessible label.
+@Composable
+private fun AppTile(app: ViewerDockApp, reduceMotion: Boolean, onTap: () -> Unit) {
+    val status = when {
+        app.front -> tr("Current app")
+        app.running -> tr("Running")
+        else -> ""
+    }
+    val description = if (status.isEmpty()) app.name else "${app.name}, $status"
+    val actionLabel = if (app.running) tr("Switch") else tr("Open")
+    // A tap retained from a row that has gone does nothing, even if the same app comes back later:
+    // the latch belongs to this cell's composition, not to the app.
+    val latch = remember(app) { TapLatch() }
+    DisposableEffect(app) { onDispose { latch.live = false } }
+    val interaction = remember { MutableInteractionSource() }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .size(AppCell)
+                // A plain press, so the tap accessibility keeps is a closure of ours: one held
+                // from a row that has gone must do nothing, and must not touch a disposed node.
+                .then(
+                    if (reduceMotion) Modifier
+                    else Modifier.indication(interaction, ripple(color = Color.White.copy(alpha = 0.18f))),
+                )
+                .pointerInput(app) {
+                    detectTapGestures(onPress = { offset ->
+                        val press = PressInteraction.Press(offset)
+                        interaction.emit(press)
+                        val released = tryAwaitRelease()
+                        interaction.emit(if (released) PressInteraction.Release(press) else PressInteraction.Cancel(press))
+                        if (released && latch.live) onTap()
+                    })
+                }
+                .semantics(mergeDescendants = true) {
+                    contentDescription = description
+                    role = Role.Button
+                    onClick(label = actionLabel) {
+                        if (!latch.live) return@onClick false
+                        onTap()
+                        true
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            val icon = app.icon?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+            if (icon != null) {
+                // The art is the tile: no generic square behind a real icon.
+                Image(icon.asImageBitmap(), null, Modifier.size(AppIcon).clip(RoundedCornerShape(9.dp)))
+            } else {
+                Box(
+                    Modifier.size(AppIcon).clip(RoundedCornerShape(9.dp)).background(TileFill),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        app.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                        color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                    )
+                }
+            }
+        }
+        Box(Modifier.height(7.dp), contentAlignment = Alignment.Center) {
+            when {
+                // A shape, not only a colour: a bar is the front app, a dot another running one.
+                app.front -> Box(Modifier.width(12.dp).height(3.dp).clip(RoundedCornerShape(1.5.dp)).background(Dot))
+                app.running -> Box(Modifier.size(4.dp).clip(CircleShape).background(Dot))
+            }
+        }
+    }
+}
+
+// Whether the tap from this cell is still live: cleared when its composition is disposed.
+private class TapLatch { var live = true }
 
 @Composable
 private fun DockHandle(modifier: Modifier, onOpen: () -> Unit) {

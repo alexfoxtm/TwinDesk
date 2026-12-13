@@ -1345,6 +1345,7 @@
   "Display {n}": "Ekran {n}",
   "Desktop {n}": "Masaüstü {n}",
   "Current": "Güncel",
+  "Current app": "Geçerli uygulama",
   "Switching to {name}": "{name} ekranına geçiliyor",
   "Showing {name}": "{name} gösteriliyor",
   "Showing {name}. That desktop isn’t on this screen anymore.": "{name} gösteriliyor. Bu masaüstü artık bu ekranda yok.",
