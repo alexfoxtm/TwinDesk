@@ -23,9 +23,12 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.InputStream
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 // Galaxy -> Mac folder sync, a whole pass: the pass captures its generation when it starts, so a
@@ -97,6 +100,32 @@ class FolderSyncPassTest {
         waitUntil("the pass to end") { !(core.folderSync.read("running") as AtomicBoolean).get() }
         assertEquals(1, offers(socket.inner).size)
         assertTrue(core.files.sending.isEmpty())
+    }
+
+    // A file that gets no answer in its 120 seconds is retired before the pass queued during it
+    // starts: the restarted pass may offer the file again, but the unanswered copy is cancelled
+    // by id and leaves the sender first, so no second live copy can be accepted later.
+    @Test fun aTimedOutOfferIsRetiredBeforeTheQueuedPassStarts() = withSync { core, socket ->
+        gate.countDown() // this test is about the wait, not the read
+        core.folderSync.onMessage(Proto.T.FOLDER_SYNC, msg(Proto.T.FOLDER_SYNC, "on" to true, "grant" to "grant-1"))
+        @Suppress("UNCHECKED_CAST")
+        val waiting = core.folderSync.read("waiting") as ConcurrentHashMap<String, CompletableFuture<Boolean>>
+        waitUntil("the first offer's waiter") { waiting.isNotEmpty() }
+        val firstId = waiting.keys.single()
+        val firstBatch = offers(socket).single().getString("batch")
+
+        // Sync now during the wait queues a restart; the wait then times out.
+        core.folderSync.syncNow()
+        assertTrue(waiting.getValue(firstId).completeExceptionally(TimeoutException()))
+
+        waitUntil("the restarted pass's offer") { offers(socket).size == 2 }
+        val frames = socket.frames.map(::JSONObject)
+        val cancel = frames.indexOfFirst { it.optString("t") == Proto.T.FILE_CANCEL && it.optString("id") == firstId }
+        val second = frames.indexOfFirst { it.optString("t") == Proto.T.FILE_OFFER && it.optString("id") != firstId }
+        assertTrue("the timed-out offer was not cancelled", cancel >= 0)
+        assertTrue("the restart was offered before the timed-out copy was retired", cancel < second)
+        assertEquals("the timed-out copy is still live beside the restart", 1, core.files.sending.size)
+        assertFalse(core.files.sending.any { it.id == firstBatch })
     }
 
     private fun offers(socket: RecordingSocket) = socket.frames.map(::JSONObject).filter { it.optString("t") == Proto.T.FILE_OFFER }

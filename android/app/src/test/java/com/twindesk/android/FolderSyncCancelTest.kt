@@ -12,7 +12,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 
 // Galaxy -> Mac folder sync: Cancel (the Files page or the notification) aborts the transfer
 // by id on the socket that granted it, without a batch, and releases its waiter. A late
@@ -68,6 +70,49 @@ class FolderSyncCancelTest {
         val cancel = frames().single { it.optString("t") == Proto.T.FILE_CANCEL }
         assertTrue(cancel.has("batch"))
         assertFalse(cancel.optString("id").isEmpty())
+    }
+
+    // The input worker is held by unrelated incoming I/O when Cancel is tapped: the fence still
+    // runs at the tap, so the pump released afterwards finds nothing to end, and the sender is
+    // already empty while that worker is still busy.
+    @Test fun cancelFencesTheSyncWhileTheInputWorkerIsHeld() = withCore { core ->
+        val socket = RecordingSocket()
+        connect(core, socket)
+        val frames = { socket.frames.map(::JSONObject) }
+        val source = File(core.ctx.cacheDir, "sync-held.txt").apply { writeText("sync") }
+        var id = ""
+        assertTrue(core.files.send(
+            listOf(Files.Item(Uri.fromFile(source), source.name, source.length(), "Docs/sync.txt")),
+            kind = "folder-sync", batch = "fs-held", sync = Files.SyncOffer("grant-1", "0".repeat(64)),
+        ) { id = it })
+
+        // Hold the input worker (Cancel's slow cleanup) and the pump (the upload).
+        val io = core.files.read("io") as ExecutorService
+        val pump = core.files.read("pump") as ExecutorService
+        val held = CountDownLatch(1)
+        val inIo = CountDownLatch(1)
+        val inPump = CountDownLatch(1)
+        io.execute { inIo.countDown(); held.await() }
+        pump.execute { inPump.countDown(); held.await() }
+        try {
+            assertTrue(inIo.await(5, TimeUnit.SECONDS))
+            assertTrue(inPump.await(5, TimeUnit.SECONDS))
+
+            core.files.onMessage(Proto.T.FILE_ACCEPT, msg(Proto.T.FILE_ACCEPT, "id" to id))
+            core.files.cancel("fs-held")
+
+            // Fenced at the tap: the batch is gone and its id-only cancel is already on the wire.
+            assertTrue("the sync was not fenced at the tap", core.files.sending.isEmpty())
+            assertTrue(frames().any { it.optString("t") == Proto.T.FILE_CANCEL && it.optString("id") == id })
+        } finally {
+            held.countDown()
+        }
+
+        val quiet = System.nanoTime() + 1_000_000_000
+        while (System.nanoTime() < quiet) {
+            assertFalse("a cancelled sync sent its end", frames().any { it.optString("t") == Proto.T.FILE_END && it.optString("id") == id })
+            Thread.sleep(10)
+        }
     }
 
     private fun connect(core: Core, socket: RecordingSocket) {

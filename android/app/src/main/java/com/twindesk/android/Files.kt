@@ -296,7 +296,37 @@ class Files(core: Core) : Feature(core) {
             if (abortPhoto(b, tell = true)) cancelledSending(b)
             return
         }
+        // A folder sync is fenced here, on the caller's thread: the input worker may be held by
+        // an unrelated incoming file, and the pump could otherwise publish this file's end after
+        // the tap. Only the notification and the log line wait for that worker.
+        if (b != null && b.kind == "folder-sync") {
+            fenceFolderSync(b)
+            return
+        }
         io.execute { cancelFiles(batchId) }
+    }
+
+    // Cancel for a folder sync, before the slow cleanup: the pass generation moves, then every
+    // folder-sync offer still queued is dropped under syncLock (the lock its file.end and pump
+    // use), its waiter released, and its id cancelled on the socket that offered it. The Mac's
+    // sync entry has no batch, so the cancel is id-only. A later Sync now or resume starts its
+    // own pass.
+    private fun fenceFolderSync(out: OutBatch) {
+        core.folderSync.onCancel()
+        val stopped = ArrayList<OutBatch>()
+        synchronized(syncLock) {
+            for (f in outgoing.filter { it.folderSync }) {
+                val b = outBatches[f.batch]
+                if (!dropSync(f)) continue
+                if (b != null) stopped.add(b)
+                sendSyncCancel(f)
+                folderSyncHook?.invoke(f.id, false, false)
+            }
+        }
+        io.execute {
+            for (b in stopped) Notify.cancelFiles(core.ctx, b.key)
+            if (stopped.isNotEmpty()) cancelledSending(out) else core.changed()
+        }
     }
 
     private fun cancelledSending(b: OutBatch) {
@@ -307,30 +337,6 @@ class Files(core: Core) : Feature(core) {
     private fun cancelFiles(batchId: String) {
         if (batchId.isEmpty()) return
         val out = outBatches[batchId]
-        // A folder sync's Mac entry has no batch: an id-only cancel on the granting socket
-        // aborts exactly that transfer, and the waiter hears it here (the Mac tells nobody).
-        if (out != null && out.photoSocket == null && out.kind == "folder-sync") {
-            // The person cancelled: end that pass and any restart queued before the tap, before
-            // its waiter is woken below (a resume or Sync now after it starts a new one).
-            core.folderSync.onCancel()
-            var dropped = false
-            synchronized(syncLock) {
-                for (f in outgoing.filter { it.folderSync && it.batch == batchId }) {
-                    if (!dropSync(f)) continue
-                    dropped = true
-                    sendSyncCancel(f)
-                    folderSyncHook?.invoke(f.id, false, false)
-                }
-                if (outBatches.remove(batchId, out)) dropped = true
-            }
-            if (dropped) {
-                forgetOut(batchId)
-                Notify.cancelFiles(core.ctx, out.key)
-                cancelledSending(out)
-            }
-            core.changed()
-            return
-        }
         if (out != null && out.photoSocket == null && synchronized(out) { outBatches.remove(batchId, out) }) {
             val files = outgoing.filter { it.photoSocket == null && it.batch == batchId }
             for (f in files) outgoing.remove(f) // the upload thread sees it gone and stops
@@ -1387,7 +1393,13 @@ class Files(core: Core) : Feature(core) {
     fun cancelSyncOffer(id: String) {
         if (id.isEmpty()) return
         val sync = outgoing.find { it.folderSync && it.id == id } ?: return
-        if (dropSync(sync)) sendSyncCancel(sync)
+        val b = outBatches[sync.batch]
+        if (dropSync(sync)) {
+            sendSyncCancel(sync)
+            // Its progress notification goes too: its Cancel would target a batch that no
+            // longer exists while the restarted pass uploads the same file.
+            if (b != null) Notify.cancelFiles(core.ctx, b.key)
+        }
         core.changed()
     }
 
