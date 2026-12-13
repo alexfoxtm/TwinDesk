@@ -571,7 +571,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
                 self.opened()
             }, text: { [weak self, weak socket] text in
                 guard let self, let socket, self.embeddedSocket === socket else { return }
-                // Already on Link's queue: the arrival is now, before any further link work.
+                // Already on Link's queue. onText's default wall clock is sampled at this call.
                 self.onText(text, arrivedAt: DispatchTime.now().uptimeNanoseconds)
             }, failed: { [weak self, weak socket] failure in
                 guard let self, let socket, self.embeddedSocket === socket else { return }
@@ -601,6 +601,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             // receipt and decoding must not count toward the Doctor's round trip
             // (docs/protocol.md).
             let arrivedAt = DispatchTime.now().uptimeNanoseconds
+            let receivedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
             guard let self = self else { return }
             // URLSession delivers this on Link's own queue (delegateQueue.underlyingQueue). The
             // message is processed here, in receive order, so a Check tap queued behind it can
@@ -611,8 +612,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             guard t === self.ws else { return }
             switch r {
             case .success(let m):
-                if case .string(let s) = m { self.onText(s, arrivedAt: arrivedAt) }
-                else if case .data(let d) = m, let s = String(data: d, encoding: .utf8) { self.onText(s, arrivedAt: arrivedAt) }
+                if case .string(let s) = m { self.onText(s, arrivedAt: arrivedAt, receivedAtMs: receivedAtMs) }
+                else if case .data(let d) = m, let s = String(data: d, encoding: .utf8) { self.onText(s, arrivedAt: arrivedAt, receivedAtMs: receivedAtMs) }
                 self.receive(t)
             case .failure(let e):
                 self.onClose((e as NSError).domain == NSURLErrorDomain && (e as NSError).code == NSURLErrorServerCertificateUntrusted ? "identity" : e.localizedDescription)
@@ -733,7 +734,10 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
 
     // arrivedAt: the monotonic instant the socket handed this message over, captured in the receive
     // callback (or the embedded text callback) before any hop onto Link's queue.
-    private func onText(_ text: String, arrivedAt: UInt64) {
+    // Battery readings use wall time at receipt. Only the embedded callback already has text
+    // and calls directly, so it can take the default before decoding or echoing a ping.
+    private func onText(_ text: String, arrivedAt: UInt64,
+                        receivedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
         guard let m = decodeJSON(text) else { return }
         let t = m.str("t")
         lastRx = Date()
@@ -757,12 +761,11 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
                 raw(pong)
                 // A strict numeric advertisement (version 1) is dispatched even before the first
                 // reading: LaptopPower learns support from it and can offer consent. A reading is
-                // validated inside it. The receipt time is captured here, before the hop to main,
-                // so a delayed sample cannot look fresher than it is.
+                // validated inside it against the local socket receipt time.
                 if numeric, lastCode == nil, LaptopPowerRules.whole(m["laptopPowerV"], 1...1) == 1 {
                     var note = m
                     note["_filesRoute"] = fileRouteOnQueue()
-                    note["_receivedAtMs"] = Int64(Date().timeIntervalSince1970 * 1000)
+                    note["_receivedAtMs"] = receivedAtMs
                     events?.linkMessage("laptop.power", note)
                 }
             }
