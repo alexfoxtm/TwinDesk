@@ -47,6 +47,24 @@ Every `id` in `cells` must already be on the layout (a device the mesh knows). C
 all devices in one connected piece. Unknown ids, overlapping edits from a web page, or a missing key
 are refused the same way as other Local API calls.
 
+### Pairs, sound and keyboard (live)
+
+One-to-one: the switches between this computer and the other device, this computer's sound and
+microphone, and where the keyboard and mouse are, for scripts that follow a USB switch or a dock.
+The one other device's `id` is always `"peer"`:
+
+| Call | Body | Answer |
+|---|---|---|
+| `GET /v1/pair` | | `{"peer":{"audio":{"out":true,"in":false},"cursor":{…},…}}` the pair's switches (clipboard, notifs, audio, files, cursor, terminal, apps) |
+| `POST /v1/pair` | `{"id":"peer","feature":"audio","dir":"out","on":true}` or `{"id":"peer","feature":"audio","out":true,"in":false}` | the pair's switches after the change |
+| `GET /v1/audio` | | `{"send":false,"receive":true,"muteLocal":false,"micSend":true,"micReceive":false,"volume":1,"peers":{"peer":{"out":false,"in":true}}}` |
+| `POST /v1/audio` | any of `send`, `receive`, `muteLocal`, `micSend`, `micReceive` (booleans), `volume` (0–1), `peers` (`{"peer":{"out"?:bool,"in"?:bool}}`) | the same as GET, after the change |
+| `GET /v1/kvm` | | `{"mode":"home","partner":null,"selected":"peer"}`; `mode` is `home`, `driving` (this computer's keyboard and mouse are on `partner`) or `driven` |
+
+A switch changes as it does in the app's own tab: through the settings, and pair sync tells the
+other computer. A sound switch takes effect at once. What this computer plays its sound or a
+received microphone on stays Audio's own choice.
+
 TwinDesk also watches `multi.json` (debounced): if another program writes a **newer** `layout` there,
 this app adopts it and publishes to the mesh, ignoring its own writes.
 
