@@ -55,6 +55,35 @@ jobs:
           node mac/mesh/test/phones.test.js
           node --test mac/test/menu-bar-title.test.js
 
+      # Direct mode pairing: real Direct host and guest on loopback sockets.
+      - name: Mac Direct pairing test
+        run: |
+          node --test mac/test/direct-pairing.test.js
+
       - name: Syntax check
         run: |
           git ls-files '*.js' ':!:**/node_modules/**' ':!:web/**' | xargs -n 1 -P 4 node --check
+
+  # network/engine/integration_test.go is Darwin-only (its build tag), so the Ubuntu
+  # job above can never run it. This job runs the Go tests with the same
+  # tags network/build.sh builds with, and the private scratch root the
+  # integration test requires instead of skipping.
+  network:
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: network/go.mod
+          cache-dependency-path: network/go.sum
+
+      - name: Embedded network tests
+        working-directory: network
+        env:
+          TWINDESK_NETWORK_TEST_ROOT: ${{ runner.temp }}/twindesk-network-test
+        run: |
+          mkdir -p "$TWINDESK_NETWORK_TEST_ROOT"
+          go test -tags 'ts_omit_logtail ts_omit_portmapper' -count=1 ./...
