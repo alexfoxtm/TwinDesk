@@ -72,7 +72,6 @@ final class ShareViewController: UIViewController {
 
     // The one ending, from the button: Cancel while the share is open, Done once it ended.
     @objc private func close() {
-        conn?.cancel()
         if session.isOpen {
             end(.cancelled, dismissAfter: 0)
         } else {
@@ -97,8 +96,9 @@ final class ShareViewController: UIViewController {
     /// answer dismisses the request, so a late callback can neither complete nor cancel again. A
     /// nil delay waits for Done (the card says why); a delay dismisses by itself.
     private func end(_ how: ShareSession.End, dismissAfter delay: TimeInterval?) {
-        conn?.cancel()
         guard session.end(how) != nil else { return }
+        // After the ending, so a connection started just before it is cancelled too.
+        conn?.cancel()
         guard let delay = delay else { return }
         if delay > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.dismiss() }
@@ -197,44 +197,51 @@ final class ShareViewController: UIViewController {
         guard session.isOpen else { return } // a late load after Cancel sends nothing
         if items.isEmpty { return finish(tr("Nothing to send"), tr("TwinDesk couldn’t read what was shared."), .completed) }
         for it in items { if case .file(let u, _) = it { total += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) } }
-        let c = NWConnection(host: "127.0.0.1", port: 47833, using: .tcp)
-        conn = c
         var started = false
-        c.stateUpdateHandler = { [weak self] st in
-            guard let self = self else { return }
-            switch st {
-            case .ready:
-                if started { return }
-                started = true
-                self.line(["t": "hello"])
-                self.readLine(timeout: 4) { o in
-                    guard let o = o, o["ok"] as? Bool == true else { return self.notRunning() }
-                    let to = (o["to"] as? String) ?? ""
-                    let on = o["connected"] as? Bool == true
-                    let targets = o["targets"] as? [[String: Any]] ?? []
-                    let filesOnly = items.allSatisfy { if case .file = $0 { return true }; return false }
-                    if on && filesOnly && !targets.isEmpty {
-                        self.chooseComputer(targets, connectedName: to) { id, name in
-                            self.line(["t": "select", "to": id])
-                            self.readLine(timeout: 4) { result in
-                                guard result?["selected"] as? Bool == true else {
-                                    return self.finish(tr("Couldn’t send"), tr("Couldn’t send to {name}", ["name": name]), .timedOut)
+        // The connection is created and started only while the session is open: the check and
+        // the start are one step, so a Cancel cannot land between them.
+        session.whileOpen {
+            let c = NWConnection(host: "127.0.0.1", port: 47833, using: .tcp)
+            conn = c
+            c.stateUpdateHandler = { [weak self] st in
+                guard let self = self else { return }
+                switch st {
+                case .ready:
+                    guard self.session.isOpen else { return } // a Cancel before .ready: nothing is sent
+                    if started { return }
+                    started = true
+                    self.line(["t": "hello"])
+                    self.readLine(timeout: 4) { o in
+                        guard let o = o, o["ok"] as? Bool == true else { return self.notRunning() }
+                        let to = (o["to"] as? String) ?? ""
+                        let on = o["connected"] as? Bool == true
+                        let targets = o["targets"] as? [[String: Any]] ?? []
+                        let filesOnly = items.allSatisfy { if case .file = $0 { return true }; return false }
+                        if on && filesOnly && !targets.isEmpty {
+                            self.chooseComputer(targets, connectedName: to) { id, name in
+                                self.line(["t": "select", "to": id])
+                                self.readLine(timeout: 4) { result in
+                                    guard result?["selected"] as? Bool == true else {
+                                        return self.finish(tr("Couldn’t send"), tr("Couldn’t send to {name}", ["name": name]), .timedOut)
+                                    }
+                                    self.show(tr("Sending to {name}", ["name": name]), self.summary(items))
+                                    self.send(items, 0)
                                 }
-                                self.show(tr("Sending to {name}", ["name": name]), self.summary(items))
-                                self.send(items, 0)
                             }
+                        } else {
+                            self.show(on ? tr("Sending to {name}", ["name": to.isEmpty ? tr("the computer") : to]) : tr("Send to Computer"),
+                                      on ? self.summary(items) : tr("TwinDesk isn’t connected: they go when it is."))
+                            self.send(items, 0)
                         }
-                    } else {
-                        self.show(on ? tr("Sending to {name}", ["name": to.isEmpty ? tr("the computer") : to]) : tr("Send to Computer"),
-                                  on ? self.summary(items) : tr("TwinDesk isn’t connected: they go when it is."))
-                        self.send(items, 0)
                     }
+                case .failed, .waiting:
+                    guard self.session.isOpen else { return } // a Cancel failed it: say nothing
+                    if !started { started = true; self.notRunning() }
+                default: break
                 }
-            case .failed, .waiting: if !started { started = true; self.notRunning() }
-            default: break
             }
+            c.start(queue: q)
         }
-        c.start(queue: q)
     }
 
     private func chooseComputer(_ targets: [[String: Any]], connectedName: String, picked: @escaping (String, String) -> Void) {
@@ -245,6 +252,7 @@ final class ShareViewController: UIViewController {
             return (id, name)
         }
         DispatchQueue.main.async {
+            guard self.session.isOpen else { return } // ended while it was choosing
             let alert = UIAlertController(title: tr("Send to"), message: nil, preferredStyle: .actionSheet)
             let connected = connectedName.isEmpty ? tr("the computer") : connectedName
             alert.addAction(UIAlertAction(title: tr("{name} (connected)", ["name": connected]), style: .default) { _ in
@@ -276,7 +284,8 @@ final class ShareViewController: UIViewController {
     private func line(_ o: [String: Any]) {
         guard var d = try? JSONSerialization.data(withJSONObject: o) else { return }
         d.append(10)
-        conn?.send(content: d, completion: .contentProcessed { _ in })
+        // A Cancel cannot land between the check and the send.
+        session.whileOpen { conn?.send(content: d, completion: .contentProcessed { _ in }) }
     }
 
     private func send(_ items: [Item], _ i: Int) {
@@ -313,15 +322,17 @@ final class ShareViewController: UIViewController {
                 var d = (try? fh.read(upToCount: n)) ?? Data()
                 if d.count < n { d.append(Data(count: n - d.count)) } // the file shrank: its size was promised
                 left -= Int64(n)
-                conn?.send(content: d, completion: .contentProcessed { [weak self] e in
-                    guard let self = self, self.session.isOpen else { return }
-                    if e != nil { return self.finish(tr("Something went wrong"), tr("TwinDesk stopped answering."), .timedOut) }
-                    self.sent += Int64(n)
-                    self.lastProgress = Date()
-                    let p = self.total > 0 ? Float(Double(self.sent) / Double(self.total)) : 0
-                    DispatchQueue.main.async { self.bar.setProgress(p, animated: true) }
-                    pump()
-                })
+                session.whileOpen {
+                    conn?.send(content: d, completion: .contentProcessed { [weak self] e in
+                        guard let self = self, self.session.isOpen else { return }
+                        if e != nil { return self.finish(tr("Something went wrong"), tr("TwinDesk stopped answering."), .timedOut) }
+                        self.sent += Int64(n)
+                        self.lastProgress = Date()
+                        let p = self.total > 0 ? Float(Double(self.sent) / Double(self.total)) : 0
+                        DispatchQueue.main.async { self.bar.setProgress(p, animated: true) }
+                        pump()
+                    })
+                }
             }
             pump()
         }
@@ -360,6 +371,7 @@ final class ShareViewController: UIViewController {
                 rx = Data(rx[(i + 1)...])
                 return answer((try? JSONSerialization.jsonObject(with: l)) as? [String: Any])
             }
+            guard !answered, session.isOpen else { return answer(nil) } // ended: consume no more lines
             conn?.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] d, _, end, err in
                 guard let self = self else { return }
                 if let d = d { self.rx.append(d) }
