@@ -489,7 +489,7 @@ build_mac() {
   else
     step "mac: npm run dist"
   fi
-  run_in "$ROOT/mac" npm run dist
+  run_in "$ROOT/mac" env "TWINDESK_FULL_APK=$NEW_APK" npm run dist
 }
 
 require_newer_fork_build() {
@@ -540,7 +540,7 @@ verify_build() {
     step "mac: would verify the signature"
     would codesign --verify --deep --strict "$built"
     step "mac: would verify build ${mac_version} (${fork_build})"
-    if [ -n "$apk_path" ] && [ "$SKIP_MAC" -eq 0 ]; then
+    if [ -n "$apk_path" ]; then
       step "mac: would verify the bundled apk"
       would shasum -a 256 "$apk_path"
       would shasum -a 256 "$bundled"
@@ -560,7 +560,7 @@ verify_build() {
   [ "$(plutil -extract CFBundleShortVersionString raw "$info")" = "$mac_version" ] &&
     [ "$(plutil -extract CFBundleVersion raw "$info")" = "$fork_build" ] ||
     fail "Mac bundle metadata must match ${mac_version} (${fork_build}); rebuild without --skip-mac"
-  if [ -n "$apk_path" ] && [ "$SKIP_MAC" -eq 0 ]; then
+  if [ -n "$apk_path" ]; then
     CURRENT_STEP="mac: bundled apk sha256"
     [ -f "$bundled" ] || fail "bundled apk not found at ${bundled}"
     [ -f "$apk_path" ] || fail "apk not found at ${apk_path}"

@@ -21,13 +21,17 @@ echo "$PWD" >> "$STAGE_COUNT"
 [ "\${STAGE_MODE:-ok}" = fail ] && { echo "build failed" >&2; exit 3; }
 W=$(mktemp -d)
 fam=",2"; [ "\${STAGE_MODE:-ok}" = invalid ] && fam=""
-mk() { mkdir -p "$1"; printf '{"CFBundleIdentifier":"%s","CFBundleShortVersionString":"%s","UIDeviceFamily":[1%s]}' "$2" "$STAGE_VERSION" "$fam" > "$1/Info.plist"; plutil -convert xml1 "$1/Info.plist"; }
+mk() { mkdir -p "$1"; printf '{"CFBundleIdentifier":"%s","CFBundleShortVersionString":"%s","CFBundleVersion":"%s","UIDeviceFamily":[1%s]}' "$2" "$STAGE_VERSION" "\${3:-168}" "$fam" > "$1/Info.plist"; plutil -convert xml1 "$1/Info.plist"; }
 A="$W/Payload/TwinDesk.app"
 ID=io.github.alexfoxtm.twindesk.ios
 [ "\${STAGE_MODE:-ok}" != original ] || ID=com.twindesk.ios
 mk "$A" "$ID"
 mk "$A/PlugIns/Share.appex" "$ID.share"
-mk "$A/PlugIns/Broadcast.appex" "$ID.broadcast"
+if [ "\${STAGE_MODE:-ok}" = wrong-build ]; then
+  mk "$A/PlugIns/Broadcast.appex" "$ID.broadcast" 167
+else
+  mk "$A/PlugIns/Broadcast.appex" "$ID.broadcast"
+fi
 mkdir -p dist
 (cd "$W" && zip -qry TwinDesk.ipa Payload)
 mv "$W/TwinDesk.ipa" dist/TwinDesk.ipa
@@ -51,7 +55,8 @@ test('staging builds once per ios/ tree, validates, replaces atomically and keep
   fs.writeFileSync(path.join(repo, 'android/app/src/main/assets/web', 'index.html'), '<p>\n');
   fs.writeFileSync(path.join(repo, 'ios', 'uncommitted.swift'), '');
   git(repo, 'init', '-q');
-  git(repo, 'add', 'ios/project.yml', 'android');
+  fs.writeFileSync(path.join(repo, 'ios', 'ForkBuild.xcconfig'), 'CURRENT_PROJECT_VERSION = 168\n');
+  git(repo, 'add', 'ios/project.yml', 'ios/ForkBuild.xcconfig', 'android');
   git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-qm', 'one');
 
   const ipa = path.join(out, 'TwinDesk.ipa');
@@ -90,7 +95,7 @@ test('staging builds once per ios/ tree, validates, replaces atomically and keep
   fs.writeFileSync(path.join(repo, 'ios', 'project.yml'), 'name: TwinDesk\n# 2\n');
   git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-qam', 'two');
   const before = [fs.readFileSync(ipa), fs.readFileSync(stamp, 'utf8')];
-  for (const mode of ['fail', 'invalid', 'original']) {
+  for (const mode of ['fail', 'invalid', 'original', 'wrong-build']) {
     r = run({ STAGE_MODE: mode, STAGE_VERSION: '3.2.2' });
     assert.equal(r.status, 1, mode);
     assert.match(r.stderr, /keeping the cached IPA \(3\.2\.1\)/, mode);

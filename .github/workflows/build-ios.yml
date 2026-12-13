@@ -9,9 +9,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release to put the IPA on (e.g. v2.6.0; made as a draft if it isn't there). Empty = run artifacts only.
+        description: Exact existing fork version/build tag. Empty = private CI artifacts only.
         required: false
         default: ''
+      attach_unsigned:
+        description: Explicitly allow an unsigned sideloading IPA on the existing tag.
+        type: boolean
+        default: false
       build_number:
         description: Optional numeric CFBundleVersion override. Empty uses the fork counter in ios/ForkBuild.xcconfig.
         required: false
@@ -28,9 +32,38 @@ jobs:
   build:
     runs-on: macos-26
     steps:
+      - name: Require the maintained main ref for release requests
+        if: inputs.tag != ''
+        env:
+          SELECTED_REF: ${{ inputs.ref }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$SELECTED_REF" = main
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+
+      - name: Check release provenance
+        if: inputs.tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: bash tools/build/release-guard.sh ref "$RELEASE_TAG"
+
+      - name: Separate release exports from unsigned test builds
+        if: inputs.tag != ''
+        env:
+          ATTACH_UNSIGNED: ${{ inputs.attach_unsigned }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          [ "$ATTACH_UNSIGNED" = true ] || { echo "Unsigned release attachment was not approved" >&2; exit 1; }
+          [ -z "$BUILD_NUMBER" ] || { echo "No build override for release attachments" >&2; exit 1; }
 
       - uses: actions/setup-go@v5
         with:
@@ -53,16 +86,19 @@ jobs:
           BUILD_NUMBER: ${{ inputs.build_number }}
         run: bash ios/build.sh
 
+      - name: Check all unsigned release component build numbers
+        if: inputs.tag != ''
+        run: node mac/ios-developer-sign.js --verify ios/dist/TwinDesk.ipa --expect-build "$(sh mac/scripts/fork-build.sh .)"
+
       - uses: actions/upload-artifact@v4
         with:
           name: TwinDesk-iOS
           path: ios/dist/TwinDesk.ipa
           if-no-files-found: error
 
-      - name: Release
-        if: ${{ inputs.tag != '' }}
+      - name: Attach verified files to the existing release
+        if: inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view "${{ inputs.tag }}" >/dev/null 2>&1 || gh release create "${{ inputs.tag }}" --draft --title "${{ inputs.tag }}" --notes ""
-          gh release upload "${{ inputs.tag }}" ios/dist/TwinDesk.ipa --clobber
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: gh release upload "$RELEASE_TAG" ios/dist/TwinDesk.ipa

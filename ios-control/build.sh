@@ -14,6 +14,7 @@ case "$(uname -s)-$ARCH" in
   *) echo "note: no iOS control helper for $(uname -s) $ARCH" >&2; exit 0 ;;
 esac
 cargo build --release --locked --target "$T"
-mkdir -p "bin/$ARCH"
-cp "target/$T/release/twindesk-ios-control" "bin/$ARCH/twindesk-ios-control"
-echo "ios-control: bin/$ARCH/twindesk-ios-control"
+OUT=${TWINDESK_HELPER_OUTPUT:-bin/$ARCH}
+mkdir -p "$OUT"
+cp "target/$T/release/twindesk-ios-control" "$OUT/twindesk-ios-control"
+echo "ios-control: $OUT/twindesk-ios-control"

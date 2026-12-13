@@ -8,9 +8,9 @@ plugins {
 
 val forkBuild = providers.fileContents(rootProject.layout.projectDirectory.file("../ios/ForkBuild.xcconfig"))
     .asText.map { config ->
-        val assignment = Regex("(?m)^CURRENT_PROJECT_VERSION = ([1-9][0-9]{0,3})$").find(config)
-        requireNotNull(assignment) { "Set a positive numeric build (1–9999) in ios/ForkBuild.xcconfig" }
-        assignment.groupValues[1].toInt()
+        val assignments = Regex("(?m)^CURRENT_PROJECT_VERSION = ([1-9][0-9]{0,3})$").findAll(config).toList()
+        require(assignments.size == 1) { "Set one positive numeric build (1–9999) in ios/ForkBuild.xcconfig" }
+        assignments.single().groupValues[1].toInt()
     }.get()
 
 android {
