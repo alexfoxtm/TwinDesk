@@ -562,6 +562,23 @@ class Deck {
 
   _sets() { return this.layout.spaces.filter((x) => x.kind === 'windows').flatMap((x) => x.sets || []); }
 
+  // The Apps row's data for this surface (shared/deck-apps.js): the same window groups, the
+  // picker's canonical apps, and the saved sets. Only while this Deck's surface is the bound one.
+  async appsCatalog() {
+    const current = this._surfaceGuard();
+    const [wins, apps] = await Promise.all([this.sys.wins(), this.sys.apps().catch(() => [])]);
+    if (!current()) return null;
+    return {
+      windows: wins.windows || [], minimized: wins.minimized || [], front: Number(wins.front) || 0,
+      apps: (Array.isArray(apps) ? apps : []).slice(0, 400).map((a) => ({ id: a.id, name: a.name, icon: a.icon || '' })),
+      sets: this._sets(),
+    };
+  }
+
+  // One native app switch for an eligible Decker pick: Deck's own openApp activates a running app
+  // and opens a dormant one. The caller has already checked which one this is.
+  activateApp(key) { return this.sys.openApp(key); }
+
   // Apps side by side: each item's window (the one asked for, else the app's first one not used
   // yet) into its zone of the display. An app with no window is opened, and placed once one shows.
   async _arrange(m) {
@@ -709,6 +726,8 @@ function startDeck(o) {
     attach(server) { if (!phone && server) { phone = new Deck({ ...base, server }); deckOne = deckOne || phone; } return api; },
     // Multi-device (mac|windows|linux/mesh): one more phone's session, a Deck of its own (each phone's buttons run here).
     add(server) { const d = new Deck({ ...base, server }); deckOne = deckOne || d; return d; },
+    // The one-to-one phone's Deck (shared/deck-apps.js uses it), once attach() made it.
+    unit: () => phone || deckOne,
     web: (bus) => new Deck({ ...base, server: bus, web: true }),
     view: () => Deck.view(),
     // This computer's Deck page: save the layout, try a tile here, its pickers' lists.

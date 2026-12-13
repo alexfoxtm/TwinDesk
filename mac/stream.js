@@ -70,6 +70,7 @@ class Stream extends EventEmitter {
     server.on('client', () => {
       this.viewer = null;
       this.viewerFull = false;
+      this.dockAppsViewer = false;
       this.pointer.stop();
       this.waitingPolicy = true;
       clearTimeout(this.policyTimer);
@@ -92,6 +93,11 @@ class Stream extends EventEmitter {
       this.waitingPolicy = false;
       clearTimeout(this.policyTimer);
       this.viewerFull = on && msg.full === true; // only a full-screen viewer gets the pointer overlay
+      // Its Apps row: only while it says it has one (dockApps:1 on an accepted policy). Never
+      // inherited from an earlier viewer or an earlier socket.
+      const wasDock = this.dockAppsViewer;
+      this.dockAppsViewer = on && msg.dockApps === 1;
+      if (wasDock !== this.dockAppsViewer) this.emit('change');
       this._syncPointer();
       if (on === this.viewer) return;
       this.viewer = on;
@@ -100,6 +106,7 @@ class Stream extends EventEmitter {
     });
     server.on('closed', () => {
       this.viewerFull = false;
+      this.dockAppsViewer = false;
       this.pointer.stop();
       this.displays.phoneView?.(this, null);
       if (!server.current || !P.isPhoneOs(server.current.os)) {

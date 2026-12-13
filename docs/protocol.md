@@ -45,6 +45,24 @@ Revocation sends `stream.input` with `on: false` and a null epoch. A new offer i
 the old grant even when its session number repeats. Without bilateral `esi`, the original
 video, Start, Stop and mode negotiation still work. Audio stays off.
 
+### The viewer's Apps row
+
+A Galaxy viewer that has a Deck and an Apps row says `dockApps: 1` in its accepted
+`screen.policy`. The Mac echoes it on that viewer's `screen.state` only while the Deck is on.
+The viewer asks `screen.apps {request, session, viewGen}`: a fresh lowercase UUID, the capture
+session of the picture it is shown, and that viewed display's generation. The Mac answers
+`screen.apps.result` with the same three fields, `ok: true`, a `snapshot` UUID and up to 12
+`apps: [{handle, name, icon, running, front}]`. Each handle is opaque and belongs to that one
+snapshot; `icon` is a PNG data URL or empty; `front` implies `running`. Names and icons are the
+Deck picker's own, never a window title, path or process name. A tap sends
+`screen.app.activate {request, session, viewGen, snapshot, handle}` and the Mac answers
+`screen.app.activate.result {request, session, viewGen, ok}`. A refusal adds only `ok: false`.
+The snapshot is used once and expires after 10 s. The Mac checks the same owner and view again
+after every await and before its one native switch: a running row only activates that app,
+which must still be running; a dormant row opens it only if it is still in the picker. A
+mismatched session, view, owner or expired snapshot gets no switch. Older viewers never send
+these and older Macs ignore them, so `PROTOCOL_VERSION` does not change.
+
 The computer can send `phone.app.info {package}` on the paired Android session to open that
 launcher app’s system App info. Older phones ignore the message.
 

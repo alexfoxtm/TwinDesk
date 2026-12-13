@@ -432,6 +432,8 @@ function sendScreenState() {
     const desktops = Spaces.desktopCatalog(look, viewed, offer.named, offer);
     if (desktops) m.desktops = desktops;
     if (spaceHold) m.spaceHold = spaceHold;
+    // Its Apps row: only to that viewer, only while its policy offered it and the Deck is on.
+    if (st && st.dockAppsViewer === true && svc.deck && session && session.peerOs === P.OS.ANDROID) m.dockApps = 1;
     per.push([pid, m]);
     sockets.set(pid, st?.peer?.current?.conn);
   }
@@ -1163,7 +1165,18 @@ app.whenReady().then(() => {
       svc.nowPlaying.unit(u);
       svc.remotes.unit(u);
       svc.anyPhone.unit(u);
-      if (svc.deck) svc.deck.add(u.link); // that phone's Deck runs here
+      if (svc.deck) {
+        u.deck = svc.deck.add(u.link); // that phone's Deck runs here
+        // Its Apps row (shared/deck-apps.js): that phone's Deck, capture and view.
+        const { MeshDeckApps } = require('./deck-apps');
+        u.deckApps = new MeshDeckApps({
+          hub, id: () => u.link.id, deck: u.deck, stream: svc.stream, input: svc.input, kvm: svc.kvm,
+          getSettings: () => settings, helper: svc.helper,
+          isLocked: () => require('electron').powerMonitor.getSystemIdleState(1) === 'locked',
+          spaceHold: () => require('../../shared/mac-spaces.js').spaceHold(svc.spaceLook ? svc.spaceLook.current() : null),
+          permissionsOk: () => systemPreferences.isTrustedAccessibilityClient(false) && systemPreferences.getMediaAccessStatus('screen') === 'granted',
+        });
+      }
       // What plays on this Mac, for that phone's Media page and its media notification (shared/pcnow.js).
       const now = new PcNow({ server: u.link, key: (code) => {
         svc.helper.send('inject', { ev: { t: P.T.K_KEY_DOWN, code } });
