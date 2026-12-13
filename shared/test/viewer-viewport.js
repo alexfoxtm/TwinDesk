@@ -335,5 +335,21 @@ function softKeyboardMods() {
   assert.deepStrictEqual(f.sent.filter(m => m.t === 'in.kd').map(m => m.code), ['ShiftLeft', 'Digit1'], 'Shift is pressed for a shifted character when nothing holds it');
   assert.strictEqual(bang.mods, 1);
   assert.deepStrictEqual(f.sent.filter(m => m.t === 'in.ku').map(m => m.code), ['Digit1', 'ShiftLeft'], 'and let go after');
+
+  // A cancel (blur, or the page hidden) releases the held keys, so the mods they left must go too:
+  // a soft key typed after it must not claim a modifier that was cancelled remotely.
+  for (const [name, cancel] of [
+    ['blur', () => f.events.get('blur')()],
+    ['hidden', () => { f.document.hidden = true; f.docEvents.get('visibilitychange')(); f.document.hidden = false; f.docEvents.get('visibilitychange')(); }],
+  ]) {
+    f.sent.length = 0;
+    key('keydown', { ctrlKey: true }); // a hardware Ctrl held again
+    cancel();
+    assert.deepStrictEqual(f.sent.filter(m => m.t === 'in.ku').map(m => m.code), ['ControlLeft'], `${name}: the held key is released`);
+    f.sent.length = 0;
+    f.kbd.value += 'b'; f.kbd.handlers.input({ isComposing: false });
+    const b = f.sent.filter(m => m.t === 'in.kd').at(-1);
+    assert.strictEqual(b.mods, 0, `${name}: a soft key after the cancel sends no stale modifier`);
+  }
 }
 pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); softKeyboardMods(); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation, tap marks and soft-keyboard mods passed'); }).catch(e => { console.error(e); process.exitCode = 1; });
