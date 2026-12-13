@@ -31,8 +31,14 @@ tools/build/local-build.sh android "$head"
 test ! -e "$TWINDESK_COMPILE_SLOT"
 git update-ref refs/remotes/origin/main "$head"
 git branch coordinator "$head"
+git remote add origin https://github.com/alexfoxtm/TwinDesk
 export TWINDESK_COORDINATOR_REF=refs/heads/coordinator
 tools/build/local-build.sh android "$head" --check
+git remote set-url origin https://github.com/InukaAsith/TwinDesk.git
+if tools/build/local-build.sh android "$head" --check; then exit 1; fi
+git remote remove origin
+if tools/build/local-build.sh android "$head" --check; then exit 1; fi
+git remote add origin https://github.com/alexfoxtm/TwinDesk
 later=$(git -c user.name=fixture -c user.email=fixture@example.invalid commit-tree HEAD^{tree} -p HEAD -m later)
 git update-ref refs/heads/coordinator "$later"
 if tools/build/local-build.sh android "$head" --check; then exit 1; fi

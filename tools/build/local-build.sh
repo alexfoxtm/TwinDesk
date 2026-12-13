@@ -19,6 +19,13 @@ verify_inputs() {
     for ref in "$TWINDESK_COORDINATOR_REF" refs/remotes/origin/main "${TWINDESK_FORK_REF:-refs/remotes/origin/main}"; do
       git merge-base --is-ancestor "$ref" "$expected" || die "missing or stale input: $ref; integrate and retest"
     done
+    # The route is for the fork only, whatever the refs say (the release guard checks this in CI):
+    # never build a checkout whose origin is another repository.
+    origin=$(git remote get-url origin 2>/dev/null || '')
+    case "$origin" in
+      https://github.com/alexfoxtm/TwinDesk|https://github.com/alexfoxtm/TwinDesk.git|git@github.com:alexfoxtm/TwinDesk|git@github.com:alexfoxtm/TwinDesk.git) ;;
+      *) die "origin is not the canonical fork (alexfoxtm/TwinDesk): ${origin:-missing}" ;;
+    esac
   fi
 }
 verify_inputs
