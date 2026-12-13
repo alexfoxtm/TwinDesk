@@ -19,7 +19,7 @@ const clipboard = {
 };
 const load = Module._load;
 Module._load = function (id, ...args) {
-  if (id === 'electron') return { clipboard, nativeImage: { createFromBuffer: () => picture } };
+  if (id === 'electron') return { clipboard, nativeImage: { createFromBuffer: () => picture, createEmpty: () => ({ isEmpty: () => true }) } };
   return load.call(this, id, ...args);
 };
 const { Clipboard } = require('../../mac/clipboard');
@@ -80,7 +80,7 @@ test('pending text does not echo after a picture replaces it', async () => {
   const pending = c.sendIfChanged('request');
   await tick();
 
-  const png = Buffer.from('89504e470d0a1a0a' + '00'.repeat(24), 'hex');
+  const png = Buffer.from('89504e470d0a1a0a' + '0000000d49484452' + '0000000400000004' + '00'.repeat(8), 'hex'); // with IHDR (4 × 4): shared/imgsize.js reads it
   c.images.header({ t: P.T.CLIP_IMAGE, id: 'pic', w: 4, h: 4, png: png.toString('base64') });
   await tick();
   assert.equal(c.lastSent, null);
@@ -390,7 +390,7 @@ test('a live picture that overtakes a queued paste wins', async () => {
   read = () => new Promise(resolve => { release = resolve; });
   const pending = paste();
   await tick();
-  const png = Buffer.from('89504e470d0a1a0a' + '00'.repeat(24), 'hex');
+  const png = Buffer.from('89504e470d0a1a0a' + '0000000d49484452' + '0000000400000004' + '00'.repeat(8), 'hex'); // with IHDR (4 × 4): shared/imgsize.js reads it
   c.images.header({ t: P.T.CLIP_IMAGE, id: 'pic', w: 4, h: 4, png: png.toString('base64') });
   await tick();
   release('before');
