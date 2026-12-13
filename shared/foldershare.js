@@ -77,6 +77,7 @@ class FolderShare extends EventEmitter {
     this.server = null;
     this.port = 0;
     this.token = crypto.randomBytes(16).toString('hex');
+    this.live = new Set(); // {rel, root, res}: files streaming to or from the phone now (_cut ends them)
     this.serveError = '';
     this.capture = null;
     this.hostSequence = 0;
@@ -351,6 +352,7 @@ class FolderShare extends EventEmitter {
 
   // Tell the phone (again): on with where, or off.
   async host() {
+    this._cut();
     const sequence = ++this.hostSequence;
     const ctx = this._ctx();
     if (ctx && this.settings.shareServe) {
@@ -424,6 +426,9 @@ class FolderShare extends EventEmitter {
 
   _serve(on) {
     if (!on) {
+      // close() only refuses new connections: a file already streaming would carry on to the end.
+      for (const l of this.live) l.res.destroy();
+      this.live.clear();
       if (this.server) {
         this.server.close();
         this.server.closeAllConnections?.();
@@ -462,10 +467,30 @@ class FolderShare extends EventEmitter {
     return !!ctx && !!a && a === String(ctx.address || '').replace(/^::ffff:/, '');
   }
 
+  _track(rel, root, res) {
+    const l = { rel, root, res, cut: false };
+    this.live.add(l);
+    return l;
+  }
+
+  // Sharing changed (off, a folder no longer shared with this phone): what streams from a folder the
+  // phone may no longer reach stops now, not when it's done.
+  async _cut() {
+    for (const l of [...this.live]) {
+      // Resolved again inside the folder this stream came from: a path that is gone, or a link
+      // now pointing out of it, is no longer reachable.
+      const at = this.settings.shareServe && this._ctx() ? await this._local(l.rel, l.root).catch(() => null) : null;
+      if (at && (at === l.root || at.startsWith(l.root + path.sep))) continue;
+      l.cut = true;
+      this.live.delete(l);
+      l.res.destroy();
+    }
+  }
+
   // A path the phone sent, inside the folder (null when it isn't). By its real path: a link inside
   // the folder that points out of it is outside. One that doesn't exist yet (a new file or
   // folder) goes by its parent's.
-  async _local(rel, folder = this.folder) {
+  async _local(rel, folder = this.folder, { entry = false } = {}) {
     const fsp = fs.promises;
     const root = await fsp.realpath(path.resolve(folder)).catch(() => null);
     if (!root) return null;
@@ -473,6 +498,11 @@ class FolderShare extends EventEmitter {
     if (parts.some((p) => p === '..' || /[\u0000-\u001f\\]/.test(p))) return null;
     const inside = (p) => p === root || p.startsWith(root + path.sep);
     const p = path.join(root, ...parts);
+    // entry: the name itself (Delete, Rename), a link included, never what the link points to.
+    if (entry && parts.length) {
+      const parent = await fsp.realpath(path.dirname(p)).catch(() => null);
+      return parent && inside(parent) ? path.join(parent, path.basename(p)) : null;
+    }
     const real = await fsp.realpath(p).catch((e) => (e.code === 'ENOENT' ? null : undefined));
     if (real === undefined) return null;
     if (real) return inside(real) ? real : null;
@@ -518,7 +548,9 @@ class FolderShare extends EventEmitter {
     const mount = capture.virtual ? parts.shift() : '';
     const chosen = capture.virtual ? capture.roots.find(root => root.name === mount) : capture.roots[0];
     if (!chosen?.real) return done(404);
-    const p = await this._local(parts.join('/'), chosen.real);
+    const rel = parts.join('/');
+    // Delete and Rename take the name itself (a link included), never what the link points to.
+    const p = await this._local(rel, chosen.real, { entry: req.method === 'POST' && (op === 'delete' || op === 'rename') });
     if (!p) return done(400);
     const root = chosen.real;
     if (p === root && !['GET list', 'GET stat'].includes(`${req.method} ${op}`)) return done(403);
@@ -573,20 +605,23 @@ class FolderShare extends EventEmitter {
         if (req.method === 'HEAD' || !len) return res.end();
         const s = fs.createReadStream(p, { start, end });
         s.on('error', () => res.destroy());
-        res.on('close', () => s.destroy());
+        const l = this._track(rel, root, res);
+        res.on('close', () => { s.destroy(); this.live.delete(l); });
         return s.pipe(res);
       }
       case 'PUT file': {
         const tmp = `${p}.twindesk-part-${crypto.randomBytes(8).toString('hex')}`;
+        const l = this._track(rel, root, res);
         const ok = await new Promise((resolve) => {
           const out = fs.createWriteStream(tmp);
           out.on('error', () => resolve(false));
-          out.on('finish', () => resolve(true));
+          out.on('finish', () => resolve(!l.cut));
           req.on('aborted', () => { out.destroy(); resolve(false); });
           res.once('close', () => { out.destroy(); resolve(false); });
           req.pipe(out);
         });
-        if (!ok || !allowed()) { fs.rm(tmp, { force: true }, () => {}); return done(409); }
+        this.live.delete(l);
+        if (!ok || !allowed()) { fs.rm(tmp, { force: true }, () => {}); return l.cut ? undefined : done(409); }
         try {
           if (!publishable()) { fs.rm(tmp, { force: true }, () => {}); return done(409); }
           fs.renameSync(tmp, p);
