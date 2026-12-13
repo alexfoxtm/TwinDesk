@@ -79,13 +79,17 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    private func show(_ title: String, _ text: String, done: Bool = false) {
+    /// The card, applied only while the request still owns it: progress while it is open, the
+    /// final card once for the ending that won. A late callback changes nothing.
+    private func show(_ title: String, _ text: String, card: ShareSession.Card = .progress) {
         DispatchQueue.main.async {
-            self.title_.text = title
-            self.detail.text = text
-            if done {
-                self.bar.isHidden = true
-                self.button.setTitle(tr("Done"), for: .normal)
+            self.session.update(card) {
+                self.title_.text = title
+                self.detail.text = text
+                if case .final = card {
+                    self.bar.isHidden = true
+                    self.button.setTitle(tr("Done"), for: .normal)
+                }
             }
         }
     }
@@ -107,10 +111,11 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    /// Says why it ended, then ends it: Done (or the delay) dismisses the request.
+    /// Says why it ended, then ends it: Done (or the delay) dismisses the request. The card is the
+    /// ending's own, so a late callback that did not end the share shows nothing.
     private func finish(_ title: String, _ text: String, _ how: ShareSession.End, dismissAfter delay: TimeInterval? = nil) {
         end(how, dismissAfter: delay)
-        show(title, text, done: true)
+        show(title, text, card: .final(how))
     }
 
     private func dismiss() {
@@ -252,19 +257,26 @@ final class ShareViewController: UIViewController {
             return (id, name)
         }
         DispatchQueue.main.async {
-            guard self.session.isOpen else { return } // ended while it was choosing
-            let alert = UIAlertController(title: tr("Send to"), message: nil, preferredStyle: .actionSheet)
-            let connected = connectedName.isEmpty ? tr("the computer") : connectedName
-            alert.addAction(UIAlertAction(title: tr("{name} (connected)", ["name": connected]), style: .default) { _ in
-                self.q.async { picked("", connected) }
-            })
-            for (id, name) in names {
-                alert.addAction(UIAlertAction(title: name, style: .default) { _ in self.q.async { picked(id, name) } })
+            // Ended while it was choosing: no alert. A row tapped just before the end starts
+            // nothing either: the request is only begun again while the session is open.
+            self.session.update(.progress) {
+                let alert = UIAlertController(title: tr("Send to"), message: nil, preferredStyle: .actionSheet)
+                let connected = connectedName.isEmpty ? tr("the computer") : connectedName
+                func choose(_ id: String, _ name: String) {
+                    self.q.async {
+                        guard self.session.isOpen else { return }
+                        picked(id, name)
+                    }
+                }
+                alert.addAction(UIAlertAction(title: tr("{name} (connected)", ["name": connected]), style: .default) { _ in choose("", connected) })
+                for (id, name) in names {
+                    alert.addAction(UIAlertAction(title: name, style: .default) { _ in choose(id, name) })
+                }
+                alert.addAction(UIAlertAction(title: tr("Cancel"), style: .cancel) { _ in self.close() })
+                alert.popoverPresentationController?.sourceView = self.card
+                alert.popoverPresentationController?.sourceRect = self.card.bounds
+                self.present(alert, animated: true)
             }
-            alert.addAction(UIAlertAction(title: tr("Cancel"), style: .cancel) { _ in self.close() })
-            alert.popoverPresentationController?.sourceView = self.card
-            alert.popoverPresentationController?.sourceRect = self.card.bounds
-            self.present(alert, animated: true)
         }
     }
 
@@ -329,7 +341,7 @@ final class ShareViewController: UIViewController {
                         self.sent += Int64(n)
                         self.lastProgress = Date()
                         let p = self.total > 0 ? Float(Double(self.sent) / Double(self.total)) : 0
-                        DispatchQueue.main.async { self.bar.setProgress(p, animated: true) }
+                        DispatchQueue.main.async { self.session.update(.progress) { self.bar.setProgress(p, animated: true) } }
                         pump()
                     })
                 }
