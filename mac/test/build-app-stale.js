@@ -1,0 +1,189 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// mac/build-app.sh against a disposable checkout and stub tools: an app, a stage and helper
+// outputs left by an earlier build must not be packaged. Does not compile, sign, or install.
+'use strict';
+
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const repoBuild = path.join(__dirname, '..', 'build-app.sh');
+const repoForkBuild = path.join(__dirname, '..', 'scripts', 'fork-build.sh');
+const repoSigner = path.join(__dirname, '..', '..', 'ios-signer', 'build.sh');
+const repoControl = path.join(__dirname, '..', '..', 'ios-control', 'build.sh');
+const bash = '/bin/bash';
+const arch = 'arm64';
+
+function write(file, text, mode) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  if (mode) fs.chmodSync(file, mode);
+}
+
+function makeCheckout() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'build-app-stale-'));
+  const root = path.join(tmp, 'checkout');
+  const bin = path.join(tmp, 'bin');
+  const mac = path.join(root, 'mac');
+  fs.mkdirSync(bin);
+  fs.mkdirSync(mac, { recursive: true });
+
+  fs.copyFileSync(repoBuild, path.join(mac, 'build-app.sh'));
+  fs.chmodSync(path.join(mac, 'build-app.sh'), 0o755);
+  write(path.join(mac, 'scripts/fork-build.sh'), fs.readFileSync(repoForkBuild), 0o755);
+  write(path.join(mac, 'scripts/stamp-main-uuid.js'),
+    fs.readFileSync(path.join(__dirname, '..', 'scripts', 'stamp-main-uuid.js')), 0o755);
+  write(path.join(root, 'ios/ForkBuild.xcconfig'), 'CURRENT_PROJECT_VERSION = 168\n');
+  write(path.join(mac, 'package.json'), JSON.stringify({
+    name: 'macshare-mac', productName: 'TwinDesk', version: '3.3.4',
+    description: 'fixture', license: 'GPL-3.0', main: 'main.js', private: true,
+    dependencies: { ws: '^8.23.0' },
+  }, null, 2));
+  write(path.join(mac, 'node_modules/electron/package.json'), '{"version":"44.10.1"}\n');
+  write(path.join(mac, 'node_modules/ws/index.js'), 'module.exports = {};\n');
+  write(path.join(mac, 'entitlements.plist'), '<?xml version="1.0"?><plist version="1.0"><dict/></plist>\n');
+  write(path.join(root, 'LICENSE'), 'GPL-3.0\n');
+  write(path.join(root, 'THIRD_PARTY_NOTICES'), 'notices\n');
+  write(path.join(root, 'shared/icon/teindesk-dark.icns'), 'icon\n');
+  for (const rel of ['shared/app.js', 'shared/app.css', 'shared/page.html', 'shared/lang/en.json',
+    'shared/web/webwire.js', 'shared/web/index.html', 'shared/localsend/localsend.js',
+    'web/index.html', 'web/viewer.js', 'android/app/src/main/assets/web/index.html']) {
+    write(path.join(root, rel), 'fixture\n');
+  }
+  for (const name of ['zh-Hans', 'zh-Hant', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he']) {
+    write(path.join(mac, `locales/${name}.lproj/Localizable.strings`), '"" = "";\n');
+  }
+  // fetch-adb.sh exits early when the binary is already there.
+  write(path.join(mac, 'scripts/fetch-adb.sh'), fs.readFileSync(path.join(__dirname, '..', 'scripts', 'fetch-adb.sh')), 0o755);
+  write(path.join(mac, 'vendor/adb/adb'), '#!/bin/bash\nexit 0\n', 0o755);
+
+  // Every native/mobile helper the staging step copies, as plain files.
+  write(path.join(root, 'mac-helper/build.sh'), `#!/bin/bash
+set -e
+cd "$(dirname "$0")"
+mkdir -p .build/release .build/embedded-network
+for f in macshare-helper macshare-helper-multi macshare-dockstub macshare-calls macshare-iosusb \\
+  libtwindesk-nowplaying.dylib twindesk-gmessages twindesk-gmessages-transport twindesk-network \\
+  twindesk-vcam twindesk-camera macshare-share; do
+  printf 'helper %s\\n' "$f" > ".build/release/$f"
+done
+printf 'network\\n' > .build/embedded-network/twindesk-network
+printf 'notices\\n' > .build/embedded-network/TwinDeskNetworkNotices.txt
+`, 0o755);
+  write(path.join(root, 'mac/gmessages/build.sh'), '#!/bin/bash\nexit 0\n', 0o755);
+  write(path.join(root, 'network/build.sh'), `#!/bin/bash
+set -e
+mkdir -p "$3"
+printf 'network\\n' > "$3/twindesk-network"
+printf 'notices\\n' > "$3/TwinDeskNetworkNotices.txt"
+`, 0o755);
+  // The real optional helper builds: without cargo they succeed without producing anything.
+  write(path.join(root, 'ios-signer/build.sh'), fs.readFileSync(repoSigner), 0o755);
+  write(path.join(root, 'ios-control/build.sh'), fs.readFileSync(repoControl), 0o755);
+  write(path.join(root, `ios-signer/bin/${arch}/twindesk-ios-signer`), 'OLD-SIGNER\n');
+  write(path.join(root, `ios-control/bin/${arch}/twindesk-ios-control`), 'OLD-CONTROL\n');
+
+  write(path.join(bin, 'go'), `#!/bin/bash
+if [ "$1" = mod ] && [ "$2" = vendor ] && [ "$3" = -o ]; then
+  mkdir -p "$4"
+  printf 'fixture\\n' > "$4/modules.txt"
+  exit 0
+fi
+echo "go stub: $*" >&2
+exit 1
+`, 0o755);
+  write(path.join(bin, 'codesign'), `#!/bin/bash
+if [ "$1" = -dr ]; then
+  echo 'designated => identifier "io.github.alexfoxtm.twindesk" and anchor apple generic' >&2
+  exit 0
+fi
+exit 0
+`, 0o755);
+  // The packager's observable output: the stage as Contents/Resources/app, a real Mach-O main
+  // executable (stamp-main-uuid.js runs on it), Electron's locales and an Info.plist.
+  write(path.join(mac, 'node_modules/.bin/electron-packager'), `#!/bin/bash
+set -e
+src=$1
+name=$2
+shift 2
+arch=""
+out=""
+for arg in "$@"; do
+  case "$arg" in
+    --arch=*) arch="\${arg#--arch=}" ;;
+    --out=*) out="\${arg#--out=}" ;;
+  esac
+done
+[ -n "$arch" ] && [ -n "$out" ] || { echo 'packager stub: no arch or out' >&2; exit 1; }
+app="$out/$name-darwin-$arch/$name.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/app"
+cp -R "$src"/. "$app/Contents/Resources/app/"
+cp /usr/bin/true "$app/Contents/MacOS/TwinDesk"
+cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>io.github.alexfoxtm.twindesk</string>
+<key>CFBundleExecutable</key><string>TwinDesk</string>
+<key>CFBundleDisplayName</key><string>TwinDesk</string>
+<key>CFBundleName</key><string>TwinDesk</string>
+<key>CFBundleShortVersionString</key><string>3.3.4</string>
+<key>CFBundleVersion</key><string>168</string>
+</dict></plist>
+PLIST
+res="$app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources"
+for l in Base en ru tr pt_BR zh_CN zh_TW de es he fr; do
+  mkdir -p "$res/$l.lproj"
+  printf 'locale\\n' > "$res/$l.lproj/locale.pak"
+done
+`, 0o755);
+
+  // Leftovers from an earlier build in every place the question names.
+  write(path.join(mac, 'dist/stage/mac/STALE-STAGE'), 'stage\n');
+  write(path.join(mac, 'dist/TwinDesk.app/STALE-APP'), 'app\n');
+  write(path.join(mac, 'dist/previous-before-deadbeef/TwinDesk Fork.app/STALE-PREVIOUS'), 'previous\n');
+  return { tmp, root, bin, mac };
+}
+
+function run(ctx) {
+  return spawnSync(bash, [path.join(ctx.mac, 'build-app.sh'), arch], {
+    env: {
+      PATH: `${ctx.bin}${path.delimiter}${path.dirname(process.execPath)}${path.delimiter}/usr/bin${path.delimiter}/bin`,
+      HOME: path.join(ctx.tmp, 'home'),
+      TMPDIR: os.tmpdir(),
+      MAC_IDENTITY: 'Fixture Identity',
+    },
+    encoding: 'utf8',
+  });
+}
+
+function main() {
+  const ctx = makeCheckout();
+  try {
+    const result = run(ctx);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const app = path.join(ctx.mac, 'dist/TwinDesk Fork.app');
+    assert.ok(fs.existsSync(path.join(app, 'Contents/MacOS/TwinDesk')), 'the app was built');
+    // A helper from an earlier build is not packaged when this build cannot make it.
+    for (const rel of [
+      `ios-signer/bin/${arch}/twindesk-ios-signer`,
+      `ios-control/bin/${arch}/twindesk-ios-control`,
+    ]) {
+      assert.equal(fs.existsSync(path.join(app, 'Contents/Resources/app', rel)), false,
+        `an earlier build's ${rel} was packaged`);
+    }
+    // The stage and the intermediate app are made anew, and a previous-before copy is not a source.
+    assert.equal(fs.existsSync(path.join(app, 'Contents/Resources/app/mac/STALE-STAGE')), false, 'stale stage file');
+    assert.equal(fs.existsSync(path.join(app, 'STALE-APP')), false, 'stale intermediate app');
+    assert.equal(fs.existsSync(path.join(app, 'Contents/Resources/app/STALE-PREVIOUS')), false, 'previous-before copy');
+    assert.equal(fs.existsSync(path.join(ctx.mac, 'dist/TwinDesk.app')), false, 'the intermediate app was cleaned');
+    assert.equal(fs.existsSync(path.join(ctx.mac, 'dist/stage')), false, 'the stage was cleaned');
+  } finally {
+    fs.rmSync(ctx.tmp, { recursive: true, force: true });
+  }
+  console.log('build-app-stale: ok');
+}
+
+main();
