@@ -603,6 +603,14 @@ func handle(_ line: String) {
       case .failure(let e): replyError(id, e.message)
       }
     }
+  case "appActivate": // the Apps row: a witnessed running process, or a dormant launch
+    let pid = (msg["pid"] as? NSNumber)?.intValue ?? 0
+    Apps.activate(id: (msg["appId"] as? String) ?? "", pid: pid) { r in
+      switch r {
+      case .success(let p): reply(id, ["pid": p])
+      case .failure(let e): replyError(id, e.message)
+      }
+    }
   case "deckAudio", "deckAudioDefault", "deckVolume", "deckBt", "deckBtRadio", "deckBtConnect", "deckBright", "deckBrightSet",
        "deckWins", "deckWinFrame", "deckWinOp", "deckSys", "deckState": // the Deck (Deck.swift)
     Deck.handle(cmd, msg, id)

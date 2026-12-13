@@ -15,12 +15,15 @@
 'use strict';
 
 const crypto = require('crypto');
+const { performance } = require('perf_hooks');
 const P = require('./protocol.js');
 
 const T = P.T;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const u32 = (v) => Number.isInteger(v) && v >= 0 && v <= 0xffffffff;
 const sessionId = (v) => Number.isInteger(v) && v >= 1 && v <= 0xffffffff;
+// Monotonic milliseconds: a clock change never extends or revives a request.
+const monotonic = () => performance.now();
 
 const LIMITS = {
   apps: 12, // rows in one answer
@@ -30,6 +33,12 @@ const LIMITS = {
   listMs: 5000, // one request's whole deadline
   snapshotMs: 10000, // a snapshot may be used this long after its answer
 };
+
+// Deck's own caps for the Apps row's source (shared/deck.js): 60 window groups, 60 known apps.
+const GROUPS = 60;
+// One helper read in flight, and one its deadline abandoned but the helper has not returned yet.
+// A dropped or expired request never piles up more than this.
+const READS = 2;
 
 const uuid = () => crypto.randomUUID();
 
@@ -95,11 +104,12 @@ function plainName(v) {
 }
 
 // The catalog rows for one surface, front first, then visible, minimized and dormant saved-set
-// apps, capped at LIMITS.apps. `catalog`:
-//   {windows: [{bundle, wid, …}], minimized: [{bundle, wid, …}], front: wid,
-//    apps: [{id, name, icon}], sets: [{items: [{key, name}]}]}
+// or plain-tile apps, capped at LIMITS.apps. `catalog`:
+//   {windows: [{bundle, wid, pid, …}], minimized: [{bundle, wid, pid, …}], front: wid,
+//    apps: [{id, name, icon}], sets: [{items: [{key, name}]}], tiles: [appId]}
 // Only a real bundle id that the Deck's own picker lists is eligible, so no window title, path,
-// process id or editable tile label ever becomes an approval. Icons may become empty; names stay.
+// process id or editable tile label ever becomes an approval. A running row keeps the process id
+// of its own window witness (never on the wire): activating it must name the same process again.
 function project(catalog, limits = LIMITS) {
   const c = catalog || {};
   const picker = new Map();
@@ -110,53 +120,65 @@ function project(catalog, limits = LIMITS) {
     picker.set(a.id, { name, icon: typeof a.icon === 'string' ? a.icon : '' });
   }
   const front = Number(c.front) || 0;
-  const seen = new Set();
-  const order = []; // {key, running, front, min}
+  // The same groups Deck's window space builds, in its order and under its own 60-group cap.
+  // The front mark is per app: a later window of an app still makes that app the front one.
+  const groups = new Map();
   const add = (w, min) => {
     const key = w && typeof w.bundle === 'string' ? w.bundle : '';
-    if (!key || seen.has(key) || !picker.has(key)) return;
-    seen.add(key);
-    order.push({ key, running: true, front: !min && !!front && Number(w.wid) === front, min });
+    if (!key) return;
+    let g = groups.get(key);
+    if (!g) { g = { key, pid: 0, front: false }; groups.set(key, g); }
+    if (!min && front && Number(w.wid) === front) g.front = true;
+    const pid = Number(w && w.pid);
+    if (!g.pid && Number.isInteger(pid) && pid > 0) g.pid = pid;
   };
   for (const w of Array.isArray(c.windows) ? c.windows : []) add(w, false);
   for (const w of Array.isArray(c.minimized) ? c.minimized : []) add(w, true);
-  // The front app's row first (it may follow a window of another app in the window list).
-  const running = [...order.filter((x) => x.front), ...order.filter((x) => !x.front)];
-  // Dormant saved-set apps already offered to this Deck, intersected with the same picker.
+  const order = [...groups.values()].slice(0, GROUPS).filter((g) => picker.has(g.key)).map((g) => ({ ...g, running: true }));
+  const running = [...order.filter((g) => g.front), ...order.filter((g) => !g.front)];
+  const seen = new Set(running.map((g) => g.key));
+  // Dormant saved-set apps and plain app tiles already offered to this Deck, by picker identity
+  // (a tile's own label is not authority), under Deck's own 60-known cap.
   const dormant = [];
   const dormantSeen = new Set();
+  const offer = (key) => {
+    if (dormant.length >= GROUPS || typeof key !== 'string' || !key) return;
+    if (seen.has(key) || dormantSeen.has(key) || !picker.has(key)) return;
+    dormantSeen.add(key);
+    dormant.push({ key, running: false, front: false, pid: 0 });
+  };
   for (const s of Array.isArray(c.sets) ? c.sets : []) {
-    for (const it of Array.isArray(s && s.items) ? s.items : []) {
-      const key = it && typeof it.key === 'string' ? it.key : '';
-      if (!key || seen.has(key) || dormantSeen.has(key) || !picker.has(key)) continue;
-      dormantSeen.add(key);
-      dormant.push({ key, running: false, front: false });
-    }
+    for (const it of Array.isArray(s && s.items) ? s.items : []) offer(it && it.key);
   }
+  for (const key of Array.isArray(c.tiles) ? c.tiles.slice(0, 400) : []) offer(key);
   // Ordinary built-in defaults, only with space left after what this Deck already offers.
   const defaults = ['com.apple.Safari', 'com.apple.Notes', 'com.apple.TextEdit', 'com.apple.calculator']
     .filter((k) => picker.has(k) && !seen.has(k) && !dormantSeen.has(k))
-    .map((key) => ({ key, running: false, front: false }));
+    .map((key) => ({ key, running: false, front: false, pid: 0 }));
   const reserved = Math.min(dormant.length, Math.floor(limits.apps / 2));
-  const rows = [...running.slice(0, limits.apps - reserved), ...dormant, ...defaults]
+  const out = [...running.slice(0, limits.apps - reserved), ...dormant, ...defaults]
     .slice(0, limits.apps)
-    .map((x) => ({ key: x.key, name: picker.get(x.key).name, icon: picker.get(x.key).icon, running: x.running, front: x.running && x.front }));
-  // One answer's byte budget: a row whose icon does not fit keeps its name and loses the icon.
-  // The bare rows (no icons) are counted first, with a little room for the answer's own fields.
-  let total = Buffer.byteLength(JSON.stringify(rows.map((r) => ({ ...r, icon: '' }))), 'utf8') + 512;
-  for (const r of rows) {
-    const bytes = r.icon ? Buffer.byteLength(r.icon, 'utf8') : 0;
-    if (r.icon && png(r.icon, limits.iconBytes) && total + bytes <= limits.totalBytes) total += bytes;
-    else r.icon = '';
+    .map((x) => ({ key: x.key, name: picker.get(x.key).name, icon: picker.get(x.key).icon, running: x.running, front: x.running && x.front, pid: x.running ? x.pid : 0 }));
+  // One icon at a time is bounded before anything decodes it; a bad one becomes none, the name stays.
+  for (const r of out) if (r.icon && !png(r.icon, limits.iconBytes, limits.pngSide)) r.icon = '';
+  return out;
+}
+
+// The whole encoded answer within the total budget: icons go from the end, never a row or name.
+function fit(answer, limits) {
+  while (Buffer.byteLength(JSON.stringify(answer), 'utf8') > limits.totalBytes) {
+    let i = answer.apps.length - 1;
+    while (i >= 0 && !answer.apps[i].icon) i--;
+    if (i < 0) break;
+    answer.apps[i].icon = '';
   }
-  return rows;
 }
 
 // One viewer's exchange: at most one listing and one activation at a time, one snapshot.
-// `activate(key)` is the single native dispatch (Deck's openApp: a running app is activated,
-// a dormant one opened). `now` is monotonic milliseconds (tests inject one).
+// `activate(key, runningPid)` is the single native dispatch: a running row's own positive
+// process id, or null for a dormant one. `now` is monotonic milliseconds (tests inject one).
 class DeckApps {
-  constructor({ activate, now = () => Date.now(), limits = LIMITS, onChange = () => {} } = {}) {
+  constructor({ activate, now = monotonic, limits = LIMITS, onChange = () => {} } = {}) {
     this.activate = activate;
     this.now = now;
     this.limits = limits;
@@ -164,7 +186,8 @@ class DeckApps {
     this.generation = 0; // bumped whenever authority may have moved; a snapshot of another one is dead
     this.listing = null; // the request being answered
     this.activating = false;
-    this.snapshot = null; // {id, generation, session, viewGen, deadline, rows: Map handle -> {key, running}}
+    this.reads = 0; // helper reads still outstanding, including ones their request abandoned
+    this.snapshot = null; // {id, generation, session, viewGen, deadline, still, rows: Map handle -> {key, running, pid}}
   }
 
   // The viewer closed, the device was replaced, or a switch moved: nothing before carries on.
@@ -172,6 +195,22 @@ class DeckApps {
     this.generation++;
     this.listing = null;
     this.snapshot = null;
+  }
+
+  // One helper read under the request deadline. A read that runs past it is abandoned (the
+  // helper's own timeout ends it) and only counts against READS until it returns.
+  _read(fn, deadline) {
+    if (this.reads >= READS) return Promise.reject(new Error('busy'));
+    this.reads++;
+    const read = Promise.resolve().then(fn);
+    const done = () => { this.reads--; };
+    read.then(done, done);
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('deadline')), Math.max(0, deadline - this.now()));
+      if (timer && typeof timer.unref === 'function') timer.unref();
+    });
+    return Promise.race([read, late]).finally(() => clearTimeout(timer));
   }
 
   // ctx: {still() -> Boolean, catalog() -> Promise<catalog>, send(msg), session(), viewGen()}
@@ -186,19 +225,23 @@ class DeckApps {
     this.listing = req;
     const deadline = this.now() + this.limits.listMs;
     try {
-      const catalog = await ctx.catalog();
+      const catalog = await this._read(() => ctx.catalog(), deadline);
       if (!ctx.still() || this.generation !== gen || this.now() > deadline) return;
       if (ctx.session() !== session || ctx.viewGen() !== viewGen) return;
       const entries = project(catalog, this.limits);
       const rows = new Map();
       const apps = entries.map((e) => {
         const handle = uuid();
-        rows.set(handle, { key: e.key, running: e.running });
+        rows.set(handle, { key: e.key, running: e.running, pid: e.pid });
         return { handle, name: e.name, icon: e.icon, running: e.running, front: e.front };
       });
       const snapshot = uuid();
-      this.snapshot = { id: snapshot, generation: gen, session, viewGen, deadline: this.now() + this.limits.snapshotMs, rows };
-      ctx.send({ t: T.SCREEN_APPS_RESULT, ...echo(req), ok: true, snapshot, apps });
+      this.snapshot = { id: snapshot, generation: gen, session, viewGen, deadline: this.now() + this.limits.snapshotMs, still: () => ctx.still(), rows };
+      const answer = { t: T.SCREEN_APPS_RESULT, ...echo(req), ok: true, snapshot, apps };
+      fit(answer, this.limits);
+      ctx.send(answer);
+    } catch (_) {
+      // A read that failed or ran past its deadline answers nothing.
     } finally {
       if (this.listing === req) this.listing = null;
     }
@@ -218,23 +261,35 @@ class DeckApps {
     const row = snap.rows.get(req.handle);
     if (!row) return;
     if (this.activating) return; // one activation at a time
+    // The listing's own guard still holds for this snapshot, not just the tap's context.
+    const listed = () => typeof snap.still !== 'function' || snap.still();
+    if (!listed()) return;
     this.activating = true;
     const gen = this.generation;
     const deadline = this.now() + this.limits.listMs;
-    const alive = () => ctx.still() && this.generation === gen && this.now() <= deadline &&
+    const alive = () => ctx.still() && listed() && this.generation === gen &&
+      this.now() <= deadline && this.now() <= snap.deadline &&
       ctx.session() === req.session && ctx.viewGen() === req.viewGen;
     try {
-      const fresh = await ctx.fresh();
+      let fresh = null;
+      try { fresh = await this._read(() => ctx.fresh(), deadline); } catch (_) { fresh = null; }
       if (!alive()) return;
+      if (!fresh) { ctx.send(refusal(T.SCREEN_APP_ACTIVATE_RESULT, req)); return; }
       const still = project(fresh, this.limits).find((e) => e.key === row.key);
-      // A running pick stays running (never a relaunch of a quit app); a dormant one stays eligible.
-      if (!still || (row.running && !still.running) || (!row.running && !(await ctx.inPicker(row.key)))) {
+      if (!still) { ctx.send(refusal(T.SCREEN_APP_ACTIVATE_RESULT, req)); return; }
+      if (row.running) {
+        // Only the very process the listing witnessed: never a relaunch, never a replacement.
+        if (!still.running || !(row.pid > 0) || still.pid !== row.pid) {
+          ctx.send(refusal(T.SCREEN_APP_ACTIVATE_RESULT, req));
+          return;
+        }
+      } else if (!(await ctx.inPicker(row.key))) {
         if (alive()) ctx.send(refusal(T.SCREEN_APP_ACTIVATE_RESULT, req));
         return;
       }
-      if (!alive()) return;
+      if (!alive()) return; // the deadline or authority moved while rechecking: no switch
       let ok = false;
-      try { ok = (await this.activate(row.key)) !== false; } catch (_) { ok = false; }
+      try { ok = (await this.activate(row.key, row.running ? row.pid : null)) !== false; } catch (_) { ok = false; }
       if (ok && alive()) ctx.send({ t: T.SCREEN_APP_ACTIVATE_RESULT, ...echo(req), ok: true });
       else if (!ok && alive()) ctx.send(refusal(T.SCREEN_APP_ACTIVATE_RESULT, req));
     } finally {

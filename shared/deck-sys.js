@@ -307,6 +307,15 @@ function sys(platform, { helper, press }) {
       if (platform === 'win') return H('deckAppOpen', { dev: id }, 20000);
       throw new Error('No such app on this computer');
     },
+    // The Apps row's one switch: with a process id only that still-running app is activated
+    // (never opened again, never a replacement); without one a dormant app is opened.
+    async activateApp(id, pid = 0) {
+      if (platform === 'mac') {
+        if (!/^[A-Za-z0-9.-]{1,200}$/.test(id)) throw new Error('No such app on this Mac');
+        return H('appActivate', { appId: id, ...(pid > 0 ? { pid } : {}) }, 20000);
+      }
+      throw new Error('No such app on this computer');
+    },
 
     // ---- Files, scripts, websites: opened as a double-click opens them ----
     async open(p) {
