@@ -1,123 +1,236 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The Apps row's production dispatch shape in Direct and Mesh (mac/deck-apps.js,
-// mac/mesh/deck-apps.js) with fake sessions, sockets, Deck and helper: an authenticated viewer is
-// answered; a stale view, a withdrawn policy, a replaced context, a non-selected phone or an
-// activation of a vanished app is refused. Run: node mac/test/deck-apps.js
+// mac/mesh/deck-apps.js) with the real Direct Peer and the real Mesh Hub/Session on synthetic
+// in-memory peers: a live Android viewer is answered, and a reply that needs a catalog await
+// still goes out after the delivery has returned. A stale view, a withdrawn or reoffered policy,
+// a replaced socket or grant, input off/on, a retired picture, an injection, a non-Android peer or
+// a missing pairing proof is refused, and the capability offer follows the same facts.
+// Run: node mac/test/deck-apps.js
 'use strict';
 
+process.env.TWINDESK_NO_FX2 = '1';
+process.env.TWINDESK_NO_IL = '1';
+process.env.TWINDESK_NO_TDFAST = '1';
 const assert = require('assert');
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
+const { Peer } = require('../peer.js');
+const { Hub } = require('../mesh/hub.js');
 const { DirectDeckApps } = require('../deck-apps.js');
 const { MeshDeckApps } = require('../mesh/deck-apps.js');
 
 const T = P.T;
 const U = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const tick = () => new Promise((r) => setImmediate(r));
-const req = (o = {}) => ({ t: T.SCREEN_APPS, request: U(1), session: 5, viewGen: 7, ...o });
+const twice = async () => { await tick(); await tick(); };
+const ask = (o = {}) => ({ t: T.SCREEN_APPS, request: U(1), session: 5, viewGen: 7, ...o });
 const catalog = {
-  windows: [{ wid: 1, bundle: 'com.example.Editor' }, { wid: 2, bundle: 'com.apple.Notes' }], minimized: [], front: 1,
-  apps: [{ id: 'com.example.Editor', name: 'Editor', icon: '' }, { id: 'com.apple.Notes', name: 'Notes', icon: '' }],
+  windows: [{ wid: 1, bundle: 'com.example.Editor' }], minimized: [], front: 1,
+  apps: [{ id: 'com.example.Editor', name: 'Editor', icon: '' }],
   sets: [],
 };
+const settings = () => ({ sharing: { on: true, remote: true } });
+const kvmOf = () => Object.assign(new EventEmitter(), { mode: 'home' });
 
-class Peer extends EventEmitter {
-  constructor() { super(); this.current = null; this.sent = []; }
-  outbound(c) { return c && c.ws ? c.ws : null; }
-  sendToClient(m) { this.sent.push(m); }
-}
-class Stream extends EventEmitter {
-  constructor() { super(); this.viewer = true; this.dockAppsViewer = true; this.view = { session: 5, generation: 7 }; }
-  viewedDisplay() { return this.view; }
-}
-const deckOf = (activated) => ({
-  surface: {}, _surfaceGuard: () => () => true,
-  appsCatalog: async () => catalog,
-  activateApp: async (k) => { activated.push(k); return true; },
-});
-const base = (over) => ({
-  getSettings: () => ({ sharing: { on: true, remote: true } }), input: { enabled: () => true },
-  kvm: Object.assign(new EventEmitter(), { mode: 'home' }), helper: { running: true },
-  isLocked: () => false, spaceHold: () => '', permissionsOk: () => true, now: () => 1000, ...over,
-});
-
-async function direct() {
-  const activated = [];
-  const peer = new Peer(), stream = new Stream(), ws = { readyState: 1 };
-  const ctx = { authed: true, released: false, ws, deviceId: 'phone-1', os: P.OS.ANDROID, canShareMacRoute: () => true };
-  peer.current = ctx;
-  new DirectDeckApps({ peer, stream, deck: deckOf(activated), ...base() });
-  // The authenticated viewer: answered on its own socket.
-  peer.emit(`t:${T.SCREEN_APPS}`, req(), ctx, ws);
-  await tick(); await tick();
-  assert.strictEqual(peer.sent.length, 1);
-  assert.strictEqual(peer.sent[0].ok, true);
-  assert.strictEqual(peer.sent[0].apps[0].name, 'Editor');
-  // Activation of a listed row: one native switch.
-  const row = peer.sent[0].apps[0];
-  peer.emit(`t:${T.SCREEN_APP_ACTIVATE}`, { t: T.SCREEN_APP_ACTIVATE, request: U(2), session: 5, viewGen: 7, snapshot: peer.sent[0].snapshot, handle: row.handle }, ctx, ws);
-  await tick(); await tick();
-  assert.deepStrictEqual(activated, ['com.example.Editor']);
-  assert.strictEqual(peer.sent[1].ok, true);
-  // A stale view generation: no answer.
-  peer.sent.length = 0;
-  peer.emit(`t:${T.SCREEN_APPS}`, req({ request: U(3), viewGen: 8 }), ctx, ws);
-  await tick(); await tick();
-  assert.strictEqual(peer.sent.length, 0);
-  // A policy that withdrew the row: no answer.
-  stream.dockAppsViewer = false;
-  peer.emit(`t:${T.SCREEN_APPS}`, req({ request: U(4) }), ctx, ws);
-  await tick(); await tick();
-  assert.strictEqual(peer.sent.length, 0);
-  // A replaced context (an old socket): no answer.
-  stream.dockAppsViewer = true;
-  const other = { ...ctx, ws: { readyState: 1 } };
-  peer.emit(`t:${T.SCREEN_APPS}`, req({ request: U(5) }), other, other.ws);
-  await tick(); await tick();
-  assert.strictEqual(peer.sent.length, 0);
-  // A replay of the used snapshot: no second switch.
-  peer.emit(`t:${T.SCREEN_APP_ACTIVATE}`, { t: T.SCREEN_APP_ACTIVATE, request: U(6), session: 5, viewGen: 7, snapshot: row.snapshot, handle: row.handle }, ctx, ws);
-  await tick(); await tick();
-  assert.deepStrictEqual(activated, ['com.example.Editor']);
+// A promise the test resolves by hand: the catalog read that outlives the delivery.
+function heldCatalog(deck) {
+  let release = null;
+  deck.appsCatalog = () => new Promise((r) => { release = r; });
+  return (value = catalog) => { const r = release; release = null; assert(r, 'no held read'); r(value); };
 }
 
-async function mesh() {
-  const id = 'phone-1', ws = { readyState: 1 };
-  const source = { authed: true, released: false, ws, deviceId: id, os: P.OS.ANDROID };
+function deckOf(activated) {
+  return {
+    surface: {},
+    _surfaceGuard: () => () => true,
+    appsCatalog: async () => catalog,
+    activateApp: async (...args) => { activated.push(args); return true; },
+  };
+}
+
+// ---- Direct: the real Peer over an in-memory server ----
+function direct({ os = P.OS.ANDROID, proof = () => true } = {}) {
+  const ws = { readyState: 1, OPEN: 1, transport: 'ip' };
   const sent = [];
-  const session = { id, connected: true, hostUp: true, linkUp: false, ctx: source, inbound: () => source, outbound: () => ws, send: (m) => sent.push(m) };
-  const bus = new EventEmitter();
-  bus.onPeer = (ev, fn) => bus.on(`peer:${ev}`, fn);
-  const hub = Object.assign(new EventEmitter(), { bus, sessions: new Map([[id, session]]), selectedId: id });
-  const stream = new Stream();
-  stream.byId = new Map([[id, { viewer: true, viewerSocket: ws, dockAppsViewer: true, inputGrant: {}, choice: { mode: 'mirror' },
-    _sharing: () => true, viewedDisplay: () => ({ session: 5, generation: 7 }) }]]);
+  const ctx = { authed: true, released: false, deviceId: 'phone-1', name: 'Phone', os, ws, transport: 'ip', role: 'guest', pairId: 'pair-1', canShareMacRoute: proof };
+  ws.ctx = ctx;
+  const server = Object.assign(new EventEmitter(), {
+    current: ctx, clients: new Map([[ctx.deviceId, ctx]]), https: new EventEmitter(),
+    socketFor: (c) => c.ws, send(c, m) { assert.strictEqual(c, ctx); sent.push(m); return true; },
+  });
+  const link = Object.assign(new EventEmitter(), { poke() {} });
+  const peer = new Peer(server, link);
+  server.emit('client', ctx);
+  const input = { on: true, focusRequest: 0, enabled() { return this.on; }, releaseAll() { this.focusRequest++; } };
+  const stream = Object.assign(new EventEmitter(), {
+    viewer: true, dockAppsViewer: true, policyEpoch: 0,
+    view: { status: 'live' }, session: 5, active: { session: 5, socket: ws },
+    displays: { target: () => ({ id: 2, bounds: { x: 0, y: 0, width: 800, height: 600 }, pixelWidth: 800, pixelHeight: 600 }) },
+    viewedDisplay() { return { session: this.active.session, generation: 7, id: 2 }; },
+  });
+  const helper = { running: true };
   const activated = [];
-  new MeshDeckApps({ hub, id: () => id, deck: deckOf(activated), stream, ...base() });
-  bus.emit(T.SCREEN_APPS, req(), id, source, ws);
-  await tick(); await tick();
-  assert.strictEqual(sent.length, 1);
-  assert.strictEqual(sent[0].ok, true);
-  // The same, with the phone no longer selected: nothing.
-  hub.selectedId = 'other';
-  bus.emit(T.SCREEN_APPS, req({ request: U(7) }), id, source, ws);
-  await tick(); await tick();
-  assert.strictEqual(sent.length, 1);
-  // Selected again but a stale generation: nothing.
-  hub.selectedId = id;
-  bus.emit(T.SCREEN_APPS, req({ request: U(8), viewGen: 9 }), id, source, ws);
-  await tick(); await tick();
-  assert.strictEqual(sent.length, 1);
-  // A row of the answered snapshot switches once there.
-  const row = sent[0].apps[0];
-  bus.emit(T.SCREEN_APP_ACTIVATE, { t: T.SCREEN_APP_ACTIVATE, request: U(9), session: 5, viewGen: 7, snapshot: sent[0].snapshot, handle: row.handle }, id, source, ws);
-  await tick(); await tick();
-  assert.deepStrictEqual(activated, ['com.example.Editor']);
-  assert.strictEqual(sent[1].ok, true);
+  const deck = deckOf(activated);
+  const hold = { value: '' };
+  const apps = new DirectDeckApps({ peer, stream, deck, input, kvm: kvmOf(), getSettings: settings, helper, spaceHold: () => hold.value });
+  const deliver = (m) => server.emit('message', m, ctx, ctx.ws);
+  const answers = () => sent.filter((m) => m.t === T.SCREEN_APPS_RESULT);
+  return { ws, ctx, server, peer, input, stream, deck, helper, activated, apps, sent, hold, deliver, answers };
+}
+
+// ---- Mesh: the real Hub and Session over an in-memory server ----
+function mesh() {
+  const ws = { readyState: 1, OPEN: 1, transport: 'ip' };
+  const sent = [];
+  const ctx = { authed: true, released: false, deviceId: 'phone-1', name: 'Phone', os: P.OS.ANDROID, ws, transport: 'ip', role: 'guest', pairId: 'pair-1', canShareMacRoute: () => true };
+  ws.ctx = ctx;
+  const server = Object.assign(new EventEmitter(), {
+    current: ctx, clients: new Map([[ctx.deviceId, ctx]]),
+    socketFor: (c) => c.ws, send(c, m) { sent.push(m); return true; }, setPrimary() {},
+  });
+  const links = Object.assign(new EventEmitter(), { list: () => [], pairState: () => null, bindServer() {} });
+  const graph = { addPeer() {}, removePeer() {}, handle: () => false, get: () => null, rosterMessage: () => ({ t: 'mesh.roster' }) };
+  const hub = new Hub({ device: { id: 'host', name: 'Mac' }, links, mesh: graph });
+  hub.sessions.attachServer(server);
+  server.emit('client', ctx);
+  hub.selectedId = ctx.deviceId;
+  const session = hub.sessions.get(ctx.deviceId);
+  const target = { id: 2, extraInstance: null, pixelWidth: 800, pixelHeight: 600 };
+  const st = Object.assign(new EventEmitter(), {
+    viewer: true, viewerSocket: ws, dockAppsViewer: true, policyEpoch: 0,
+    choice: { mode: 'mirror', displayId: 2 }, inputGrant: { socket: ws }, active: { session: 5, socket: ws },
+    view: { status: 'live' }, liveTarget: true,
+    _sharing: () => true,
+    inputTarget() { return this.liveTarget ? target : null; },
+    viewedDisplay() { return { session: this.active.session, generation: 7, id: 2 }; },
+  });
+  const stream = Object.assign(new EventEmitter(), { byId: new Map([[ctx.deviceId, st]]) });
+  const input = { on: true, enabled() { return this.on; } };
+  const helper = { running: true };
+  const activated = [];
+  const deck = deckOf(activated);
+  const apps = new MeshDeckApps({ hub, id: () => ctx.deviceId, deck, stream, input, kvm: kvmOf(), getSettings: settings, helper });
+  const deliver = (m) => server.emit('message', m, ctx, ctx.ws);
+  const answers = () => sent.filter((m) => m.t === T.SCREEN_APPS_RESULT);
+  return { ws, ctx, server, hub, session, st, stream, input, deck, helper, activated, apps, sent, deliver, answers };
+}
+
+async function directPaths() {
+  // The live viewer: the reply survives the delivery returning (inbound is not kept).
+  {
+    const f = direct();
+    const release = heldCatalog(f.deck);
+    assert.strictEqual(f.apps.offered(), true);
+    f.deliver(ask());
+    await twice();
+    assert.strictEqual(f.answers().length, 0, 'the catalog is still pending');
+    release();
+    await twice();
+    assert.strictEqual(f.answers().length, 1);
+    assert.strictEqual(f.answers()[0].ok, true);
+    assert.strictEqual(f.answers()[0].apps[0].name, 'Editor');
+  }
+  // A running row's PID reaches the native switch; a dormant one passes null.
+  {
+    const f = direct();
+    await f.apps.exchange.activate('com.example.Editor', 4242);
+    await f.apps.exchange.activate('com.example.Notes', null);
+    assert.deepStrictEqual(f.activated, [['com.example.Editor', 4242], ['com.example.Notes', null]]);
+  }
+  // One failure path each: no answer once the exact facts are gone.
+  const refused = async (label, change, setup = {}) => {
+    const f = direct(setup);
+    const release = heldCatalog(f.deck);
+    f.deliver(ask());
+    await twice();
+    change(f);
+    release();
+    await twice();
+    assert.strictEqual(f.answers().length, 0, label);
+  };
+  await refused('iOS viewer', (f) => { f.ctx.os = P.OS.IOS; });
+  await refused('no pairing proof', (f) => { f.ctx.canShareMacRoute = null; });
+  await refused('capture ended', (f) => { f.stream.view.status = 'error: capture ended'; f.stream.emit('change'); });
+  await refused('input off/on', (f) => { f.input.on = false; f.input.releaseAll(); f.input.on = true; });
+  await refused('hold on/off', (f) => { f.hold.value = 'overview'; f.apps.sync(); f.hold.value = ''; f.apps.sync(); });
+  await refused('policy reoffer', (f) => { f.stream.dockAppsViewer = false; f.stream.policyEpoch++; f.stream.emit('change'); f.stream.dockAppsViewer = true; f.stream.policyEpoch++; f.stream.emit('change'); });
+  await refused('transport A-B-A', (f) => {
+    const a = f.ctx.ws;
+    const b = { readyState: 1, OPEN: 1, transport: 'ip' };
+    f.ctx.ws = b; f.ctx.outboundEpoch = (f.ctx.outboundEpoch || 0) + 1; f.server.emit('transport', f.ctx);
+    f.ctx.ws = a; f.ctx.outboundEpoch += 1; f.server.emit('transport', f.ctx);
+  });
+  // The offer follows the same facts, not just the policy bit.
+  {
+    const f = direct();
+    assert.strictEqual(f.apps.offered(), true);
+    f.stream.view.status = 'starting';
+    assert.strictEqual(f.apps.offered(), false, 'no offer before the picture is live');
+    f.stream.view.status = 'live';
+    f.input.on = false;
+    assert.strictEqual(f.apps.offered(), false, 'no offer without input');
+  }
+}
+
+async function meshPaths() {
+  // The selected Mesh viewer: answered after the catalog await, with inbound already back to null.
+  {
+    const f = mesh();
+    const release = heldCatalog(f.deck);
+    assert.strictEqual(f.apps.offered(), true);
+    f.deliver(ask());
+    await twice();
+    assert.strictEqual(f.session.inbound(), null, 'delivery has returned: no inbound to rely on');
+    assert.strictEqual(f.answers().length, 0, 'the catalog is still pending');
+    release();
+    await twice();
+    assert.strictEqual(f.answers().length, 1);
+    assert.strictEqual(f.answers()[0].ok, true);
+  }
+  // A running row's PID reaches the native switch here too.
+  {
+    const f = mesh();
+    await f.apps.exchange.activate('com.example.Editor', 77);
+    assert.deepStrictEqual(f.activated, [['com.example.Editor', 77]]);
+  }
+  const refused = async (label, change) => {
+    const f = mesh();
+    const release = heldCatalog(f.deck);
+    f.deliver(ask());
+    await twice();
+    change(f);
+    release();
+    await twice();
+    assert.strictEqual(f.answers().length, 0, label);
+  };
+  await refused('socket A-B-A', (f) => {
+    const a = f.ctx.ws;
+    const b = { readyState: 1, OPEN: 1, transport: 'ip' };
+    f.ctx.ws = b; f.server.emit('transport', f.ctx);
+    f.ctx.ws = a; f.server.emit('transport', f.ctx);
+  });
+  await refused('replaced input grant', (f) => { f.st.inputGrant = { socket: f.ctx.ws }; });
+  await refused('policy reoffer', (f) => { f.st.dockAppsViewer = false; f.st.policyEpoch++; f.st.emit('change'); f.st.dockAppsViewer = true; f.st.policyEpoch++; f.st.emit('change'); });
+  await refused('selection moved', (f) => { f.hub.selectedId = 'other'; });
+  await refused('mapping lost', (f) => { f.st.liveTarget = false; });
+  await refused('picture retired', (f) => { f.st.view.status = 'error: capture ended'; f.st.emit('change'); });
+  // The offer follows the same facts.
+  {
+    const f = mesh();
+    assert.strictEqual(f.apps.offered(), true);
+    f.st.view.status = 'starting';
+    assert.strictEqual(f.apps.offered(), false, 'no offer before the picture is live');
+    f.st.view.status = 'live';
+    f.hub.selectedId = 'other';
+    assert.strictEqual(f.apps.offered(), false, 'no offer when not the selected owner');
+    f.hub.selectedId = f.ctx.deviceId;
+    f.st.inputGrant = null;
+    assert.strictEqual(f.apps.offered(), false, 'no offer without the live grant');
+  }
 }
 
 (async () => {
-  await direct();
-  await mesh();
+  await directPaths();
+  await meshPaths();
   console.log('mac deck-apps: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

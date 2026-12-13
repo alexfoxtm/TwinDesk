@@ -115,6 +115,7 @@ class Server extends EventEmitter {
       const old = ctx.ws;
       ctx.alt = null;
       Object.assign(ctx, { ws: alt, transport: alt.transport, address: alt.address });
+      ctx.outboundEpoch = (ctx.outboundEpoch || 0) + 1; // the primary socket changed: a held grant is stale
       this.laptopPower?.drop(old); // the route changed: the phone negotiates again
       this.laptopPower?.drop(alt);
       console.log('[server] switched to the fallback socket');
@@ -148,6 +149,7 @@ class Server extends EventEmitter {
     }
     ws.ctx = c;
     Object.assign(c, { ws, transport: ws.transport, address: ws.address });
+    c.outboundEpoch = (c.outboundEpoch || 0) + 1; // the primary socket changed: a held grant is stale
     ws.send(JSON.stringify({ t: P.T.WELCOME, v: P.PROTOCOL_VERSION, resumed: true }));
     console.log(`[server] ${c.name}: moved to ${ws.transport === 'ble' ? 'Bluetooth' : ws.address}`);
     this.emit('transport', c);

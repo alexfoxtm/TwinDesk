@@ -99,6 +99,7 @@ class Stream extends EventEmitter {
     this.viewer = null; // the peer's screen.policy accept; null = never said (older app: always watching)
     this.viewerFull = false; // its viewer fills the screen (screen.policy full): it wants the pointer overlay
     this.dockAppsViewer = false; // its viewer offered the Apps row (screen.policy dockApps:1)
+    this.policyEpoch = 0; // every change of the viewer's accepted policy: an Apps snapshot of another one is dead
     this.pointer = new PointerFeed(() => (this.active ? this._target() : null), (m) => {
       if (this.server.current) this.server.sendToClient(m);
     });
@@ -119,6 +120,7 @@ class Stream extends EventEmitter {
       this.viewer = null;
       this.viewerFull = false;
       this.dockAppsViewer = false;
+      this.policyEpoch++;
       this.pointer.stop();
       this.viewerSocket = null;
       this.viewerUsesInputEpoch = false;
@@ -159,7 +161,7 @@ class Stream extends EventEmitter {
       // Its Apps row: only while it says it has one (dockApps:1 on an accepted policy).
       const wasDock = this.dockAppsViewer;
       this.dockAppsViewer = on && msg.dockApps === 1;
-      if (wasDock !== this.dockAppsViewer) this.emit('change');
+      if (wasDock !== this.dockAppsViewer) { this.policyEpoch++; this.emit('change'); }
       this._syncPointer();
       if (!onChanged) {
         shapeSlot0(this.displays);
@@ -180,6 +182,7 @@ class Stream extends EventEmitter {
       clearTimeout(this.policyTimer);
       this.viewerFull = false;
       this.dockAppsViewer = false;
+      this.policyEpoch++;
       this.pointer.stop();
       this.displays.phoneView?.(this, null);
       this.viewer = null;

@@ -7,6 +7,15 @@ const P = require('../shared/protocol.js');
 const { DeckApps } = require('../shared/deck-apps.js');
 
 const T = P.T;
+const LIVE = new Set(['live', 'streaming']);
+
+// The display mapping an input would land on: the same fields mac/input.js injects against.
+function mappingOf(target) {
+  if (!target || target.id == null) return '';
+  const b = target.bounds;
+  if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y) || !Number.isFinite(b.width) || !Number.isFinite(b.height)) return '';
+  return [target.id, target.extra ?? '', target.extraInstance ?? '', target.pixelWidth ?? '', target.pixelHeight ?? '', [b.x, b.y, b.width, b.height].join(',')].join(':');
+}
 
 class DirectDeckApps {
   // peer: mac/peer.js; stream: mac/stream.js; deck: the phone's Deck (shared/deck.js);
@@ -14,64 +23,124 @@ class DirectDeckApps {
   // permissionsOk(): the live gates. now() is injectable for tests.
   constructor({ peer, stream, deck, input, kvm, getSettings, helper, isLocked = () => false, spaceHold = () => '', permissionsOk = () => true, now }) {
     Object.assign(this, { peer, stream, deck, input, kvm, getSettings, helper, isLocked, spaceHold, permissionsOk });
-    this.exchange = new DeckApps({ activate: (key) => this.deck.activateApp(key), ...(now ? { now } : {}) });
+    // The second argument is the running app's PID for a running-only pick; dormant picks pass null.
+    this.exchange = new DeckApps({ activate: (key, runningPid) => this.deck.activateApp(key, runningPid), ...(now ? { now } : {}) });
     peer.on(`t:${T.SCREEN_APPS}`, (m, ctx, ws) => this._list(m, ctx, ws));
     peer.on(`t:${T.SCREEN_APP_ACTIVATE}`, (m, ctx, ws) => this._activate(m, ctx, ws));
     // A new or gone session, a moved picture, a switch or a policy that withdraws the row:
     // nothing from before carries on.
-    for (const ev of ['client', 'closed']) peer.on(ev, () => this.exchange.drop());
-    // Only a moved picture (another capture session or view generation) ends what was listed;
-    // frame and level changes do not.
-    this.viewKey = '';
-    this._viewChanged = () => {
-      const v = this.stream && this.stream.viewedDisplay ? this.stream.viewedDisplay() : null;
-      const k = v && v.session ? `${v.session}:${v.generation}` : '';
-      if (k === this.viewKey) return;
-      this.viewKey = k;
-      this.exchange.drop();
-    };
-    if (stream && typeof stream.on === 'function') stream.on('change', this._viewChanged);
-    this._viewChanged();
-    if (kvm && typeof kvm.on === 'function') kvm.on('change', () => this.exchange.drop());
-    peer.on(`t:${T.SCREEN_POLICY}`, (m) => { if (!m || m.accept !== true || m.dockApps !== 1) this.exchange.drop(); });
+    this.held = null;
+    this._hold = '';
+    this._holdEpoch = 0;
+    this._locked = false;
+    this._lockEpoch = 0;
+    const sync = () => this.sync();
+    for (const ev of ['client', 'closed', 'transport']) peer.on(ev, sync);
+    if (stream && typeof stream.on === 'function') stream.on('change', sync);
+    if (kvm && typeof kvm.on === 'function') kvm.on('change', sync);
+    peer.on(`t:${T.SCREEN_POLICY}`, (m) => { sync(); if (!m || m.accept !== true || m.dockApps !== 1) this.exchange.drop(); });
+    this.sync();
   }
 
-  // The request's owner and view right now, or null: the exact current authenticated Android
-  // context on the primary ingress and outbound socket, with its pairing proof, the Deck surface
-  // of that same phone, the viewer's own accepted policy, and the live input, lock and hold gates.
+  // Hold and lock are gates that can go on and come back off: their transitions are counted,
+  // so a return to the old value is still a new lifetime.
+  _observe() {
+    const hold = this.spaceHold() || '';
+    if (hold !== this._hold) { this._hold = hold; this._holdEpoch++; }
+    const locked = !!this.isLocked();
+    if (locked !== this._locked) { this._locked = locked; this._lockEpoch++; }
+  }
+
+  // The viewer's own accepted policy that may ask for the row.
+  _wanted() {
+    return !!(this.stream && this.stream.viewer === true && this.stream.dockAppsViewer === true);
+  }
+
+  // Everything one request (or one offer) is authorized by, read once. null: this exact
+  // authenticated Android viewer on its primary socket may not use the row now.
   _facts(ctx, ws) {
+    this._observe();
     const c = this.peer.current;
     if (!c || c !== ctx || c.authed !== true || c.released === true) return null;
-    if (!this.stream) return null;
-    if (ws && ws !== c.ws) return null;
+    if (c.os !== P.OS.ANDROID) return null;
+    if (!ws || ws !== c.ws) return null; // the primary socket itself, never an injection or a fallback
+    const st = this.stream;
+    if (!st) return null;
     const out = this.peer.outbound(c);
     if (!out || out !== c.ws) return null;
-    if (typeof c.canShareMacRoute === 'function' && c.canShareMacRoute() !== true) return null;
+    // The pairing this session was admitted under, still current.
+    if (typeof c.canShareMacRoute !== 'function' || c.canShareMacRoute() !== true) return null;
     const s = this.getSettings();
     if (!s || s.sharing.on !== true || s.sharing.remote === false) return null;
-    if (this.stream.viewer !== true || this.stream.dockAppsViewer !== true) return null;
-    if (!this.deck.surface || typeof this.deck._surfaceGuard !== 'function' || !this.deck._surfaceGuard()()) return null;
+    if (!this._wanted()) return null;
+    // The live picture: this capture, on this socket, decoded into this view.
+    const active = st.active;
+    if (!active || active.socket !== ws) return null;
+    if (!LIVE.has(st.view && st.view.status)) return null;
+    const view = st.viewedDisplay ? st.viewedDisplay() : null;
+    if (!view || !view.session || !Number.isInteger(view.generation) || view.session !== active.session) return null;
+    // The Deck surface bound to this same phone, still the bound one.
+    const surface = this.deck && this.deck.surface;
+    if (!surface || typeof this.deck._surfaceGuard !== 'function' || !this.deck._surfaceGuard()()) return null;
+    // Input, and the display mapping a tap would use.
     if (!this.input || this.input.enabled() !== true) return null;
+    const target = st.displays && typeof st.displays.target === 'function' ? st.displays.target() : null;
+    const mapping = mappingOf(target);
+    if (!mapping) return null;
     if (this.kvm && this.kvm.mode !== 'home') return null;
-    if (this.isLocked() || this.spaceHold()) return null;
+    if (this._locked || this._hold) return null;
     if (!this.helper || !this.helper.running) return null;
     if (!this.permissionsOk()) return null;
-    const view = this.stream.viewedDisplay();
-    if (!view || !view.session || !Number.isInteger(view.generation)) return null;
-    return { c, view };
+    // Embedded media: the route and its TURN worker this request was admitted on.
+    const ice = c.embeddedPeer ? c.embeddedIce : null;
+    if (c.embeddedPeer && (!ice || typeof c.embeddedMediaReady !== 'function' || c.embeddedMediaReady() !== true)) return null;
+    return {
+      c, ws, out, active, surface, ice,
+      session: view.session, gen: view.generation,
+      policy: st.policyEpoch || 0,
+      grant: this.input.focusRequest || 0,
+      epoch: c.outboundEpoch || 0,
+      mapping,
+      pairId: c.pairId || '',
+      hold: this._holdEpoch,
+      lock: this._lockEpoch,
+    };
+  }
+
+  // Same exact objects and observed numbers, not merely the same booleans again.
+  _same(a, b) {
+    if (!a || !b) return a === b;
+    return a.c === b.c && a.ws === b.ws && a.out === b.out && a.active === b.active &&
+      a.surface === b.surface && a.ice === b.ice &&
+      a.session === b.session && a.gen === b.gen && a.policy === b.policy &&
+      a.grant === b.grant && a.mapping === b.mapping && a.pairId === b.pairId &&
+      a.hold === b.hold && a.lock === b.lock && a.epoch === b.epoch;
+  }
+
+  // Proactively retire a held snapshot once any lifetime fact moved (not on every stats tick).
+  sync() {
+    const c = this.peer.current;
+    const facts = c ? this._facts(c, c.ws) : null;
+    if (this._same(this.held, facts)) return;
+    this.held = facts;
+    this.exchange.drop();
+  }
+
+  // This viewer may be offered the row on screen.state now.
+  offered() {
+    const c = this.peer.current;
+    return !!(c && this._facts(c, c.ws));
   }
 
   _ctx(ctx, ws) {
     const facts = this._facts(ctx, ws);
     if (!facts) return null;
     let fresh = null;
+    const still = () => this._same(facts, this._facts(ctx, ws));
     return {
-      still: () => {
-        const now = this._facts(ctx, ws);
-        return !!now && now.view.session === facts.view.session && now.view.generation === facts.view.generation;
-      },
-      session: () => facts.view.session,
-      viewGen: () => facts.view.generation,
+      still,
+      session: () => facts.session,
+      viewGen: () => facts.gen,
       catalog: async () => {
         const c = await this.deck.appsCatalog();
         if (!c) throw new Error('no Deck surface');
@@ -79,7 +148,7 @@ class DirectDeckApps {
       },
       fresh: async () => (fresh = await this.deck.appsCatalog()),
       inPicker: async (key) => !!fresh && fresh.apps.some((a) => a.id === key),
-      send: (msg) => { if (this._facts(ctx, ws)) this.peer.sendToClient(msg); },
+      send: (msg) => { if (still()) this.peer.sendToClient(msg); },
     };
   }
 
