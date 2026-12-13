@@ -1,12 +1,14 @@
 // TwinDesk — GPL-3.0, see LICENSE.
-// The Broadcast extension's completion/cancel matrix, over loopback sockets on macOS: the fixture
-// is the app side, and the extension side is the production SampleHandler compiled against a
-// substituted ReplayKit (ios/test/replaykit-stub.swift) that records each finishBroadcastWithError
-// per handler. No screen capture, no signing, no device.
+// The Broadcast extension's completion/cancel and encoder-lifetime matrix, over loopback sockets
+// on macOS: the fixture is the app side, and the extension side is the production SampleHandler
+// compiled against a substituted ReplayKit (ios/test/replaykit-stub.swift) that records each
+// finishBroadcastWithError per handler. No screen capture, no signing, no device.
 // Run from the repository root: python3 ios/test/run-broadcast-session.py
 import Foundation
 import Network
 import ReplayKit
+import CoreMedia
+import CoreVideo
 
 func tr(_ s: String) -> String { s }
 
@@ -24,6 +26,20 @@ struct BroadcastSessionFixture {
         (try? JSONSerialization.data(withJSONObject: m)) ?? Data()
     }
 
+    // One synthetic video frame (no screen capture): a small BGRA image at a given timestamp,
+    // which the extension sizes and encodes as it would a real one.
+    static func videoFrame(_ pts: Int64) -> CMSampleBuffer? {
+        var pb: CVPixelBuffer?
+        guard CVPixelBufferCreate(nil, 64, 48, kCVPixelFormatType_32BGRA, nil, &pb) == kCVReturnSuccess, let pb else { return nil }
+        var fd: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pb, formatDescriptionOut: &fd) == noErr, let fd else { return nil }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: pts, timescale: 30), decodeTimeStamp: .invalid)
+        var sb: CMSampleBuffer?
+        guard CMSampleBufferCreateForImageBuffer(allocator: nil, imageBuffer: pb, dataReady: true, makeDataReadyCallback: nil,
+                                                 refcon: nil, formatDescription: fd, sampleTiming: &timing, sampleBufferOut: &sb) == noErr else { return nil }
+        return sb
+    }
+
     // The app's side of 127.0.0.1:47832: accepts the extension, sends what the app sends and counts
     // the stopped frames the extension sends back.
     final class AppPeer {
@@ -34,11 +50,13 @@ struct BroadcastSessionFixture {
         private var buffers: [ObjectIdentifier: Data] = [:]
         private var closedConns: Set<ObjectIdentifier> = []
         private var stoppedCount = 0
+        private var packetCount = 0
         private var isReady = false
 
         var ready: Bool { lock.lock(); defer { lock.unlock() }; return isReady }
         var conns: [NWConnection] { lock.lock(); defer { lock.unlock() }; return stored }
         var stopped: Int { lock.lock(); defer { lock.unlock() }; return stoppedCount }
+        var packets: Int { lock.lock(); defer { lock.unlock() }; return packetCount }
         func isClosed(_ c: NWConnection) -> Bool {
             lock.lock(); defer { lock.unlock() }; return closedConns.contains(ObjectIdentifier(c))
         }
@@ -93,6 +111,7 @@ struct BroadcastSessionFixture {
                 buf = buf.subdata(in: (5 + n)..<buf.endIndex)
                 if type == 1, let m = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
                    m["stopped"] != nil { stoppedCount += 1 }
+                if type == 2 { packetCount += 1 }
             }
             buffers[ObjectIdentifier(c)] = buf
         }
@@ -132,6 +151,21 @@ struct BroadcastSessionFixture {
         func start(_ h: SampleHandler) { h.broadcastStarted(withSetupInfo: nil) }
         func settle() { Thread.sleep(forTimeInterval: 0.3) }
         func ends(_ h: SampleHandler) -> [String] { RPRecorder.shared.ends(h) }
+
+        // Turns the encoder on and proves it encoded: the app asks to watch, the extension gets
+        // synthetic frames, and the app receives their packets. Retried, because `want` and the
+        // frame cross different queues.
+        func turnOn(_ h: SampleHandler, _ c: NWConnection) -> Bool {
+            let before = app.packets
+            app.send(["want": 1], on: c)
+            for i in 0..<10 {
+                Thread.sleep(forTimeInterval: 0.1)
+                guard let f = videoFrame(Int64(i + 1)) else { return false }
+                h.processSampleBuffer(f, with: .video)
+                if wait(0.3, { app.packets > before }) { return true }
+            }
+            return app.packets > before
+        }
 
         // A. A finish, then a stale callback from the same connection.
         do {
@@ -208,10 +242,71 @@ struct BroadcastSessionFixture {
             h.broadcastFinished()
         }
 
+        // F. The app's stop releases the encoder once; a late broadcastFinished does no work again.
+        do {
+            let h = handler()
+            start(h)
+            check(wait(2) { app.conns.count == 8 }, "F: the extension connects")
+            settle()
+            let c = app.conns[7]
+            check(turnOn(h, c), "F: the encoder encodes a frame")
+            let released = h.encoderReleases
+            let stopped = app.stopped
+            app.send(["stop": 1], on: c)
+            check(wait(2) { ends(h) == ["TwinDesk/3"] }, "F: the app's stop finishes the broadcast")
+            check(wait(2) { h.encoderReleases == released + 1 }, "F: the stop releases the encoder once: \(h.encoderReleases - released)")
+            h.broadcastFinished()
+            Thread.sleep(forTimeInterval: 0.3)
+            check(h.encoderReleases == released + 1, "F: the late broadcastFinished releases nothing again")
+            check(app.stopped == stopped, "F: the late broadcastFinished sends no stopped frame")
+        }
+
+        // G. A connection error releases the encoder once too; the late finish adds nothing.
+        do {
+            let h = handler()
+            start(h)
+            check(wait(2) { app.conns.count == 9 }, "G: the extension connects")
+            settle()
+            let c = app.conns[8]
+            check(turnOn(h, c), "G: the encoder encodes a frame")
+            let released = h.encoderReleases
+            app.close(c)
+            check(wait(2) { ends(h) == ["TwinDesk/2"] }, "G: the connection error finishes once")
+            check(wait(2) { h.encoderReleases == released + 1 }, "G: the error releases the encoder once")
+            h.broadcastFinished()
+            Thread.sleep(forTimeInterval: 0.3)
+            check(h.encoderReleases == released + 1, "G: the late broadcastFinished releases nothing again")
+            check(ends(h) == ["TwinDesk/2"], "G: and finishes nothing again")
+        }
+
+        // H. After a finish, the same instance starts clean: a new session, released once by its
+        // own stop, with the old finish unable to touch it.
+        do {
+            let h = handler()
+            start(h)
+            check(wait(2) { app.conns.count == 10 }, "H: the first session connects")
+            settle()
+            check(turnOn(h, app.conns[9]), "H: the first encoder encodes")
+            let first = h.encoderReleases
+            h.broadcastFinished()
+            check(wait(2) { h.encoderReleases == first + 1 }, "H: the cancel releases it once")
+            start(h)
+            check(wait(2) { app.conns.count == 11 }, "H: the restarted session connects")
+            settle()
+            check(turnOn(h, app.conns[10]), "H: the new instance encodes")
+            let second = h.encoderReleases
+            app.send(["stop": 1], on: app.conns[10])
+            check(wait(2) { ends(h) == ["TwinDesk/3"] }, "H: its own stop finishes it")
+            check(wait(2) { h.encoderReleases == second + 1 }, "H: its own stop releases once")
+            h.broadcastFinished()
+            Thread.sleep(forTimeInterval: 0.3)
+            check(h.encoderReleases == second + 1, "H: the late finish adds nothing")
+        }
+
         if failures != 0 {
             FileHandle.standardError.write(Data("broadcast-session: \(failures) failed\n".utf8))
             exit(1)
         }
-        print("broadcast-session: completion and cancel are per session; stale callbacks change nothing.")
+        print("broadcast-session: completion and cancel are per session; stale callbacks change nothing; the encoder is released once.")
     }
 }
