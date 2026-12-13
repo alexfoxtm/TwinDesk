@@ -175,7 +175,7 @@ test('a paired iPad joins USB discovery and refreshes through the pinned CoreDev
   assert.equal(service.view.devices.find((d) => d.udid === IPAD).expires, f.ends);
   await service.installDeveloper(IPAD);
   assert.equal(schedule.at(-1).d.udid, IPAD, 'manual actions target the managed row regardless of focus');
-  link.current = { os: 'ios', id: 'paired-session' };
+  link.current = { os: 'ios', deviceId: 'paired-session', authed: true };
   link.emit(T.SET, { on: false });
   assert.equal(cfg.on, true, 'the legacy wire cannot change developer mode');
 });
@@ -255,7 +255,7 @@ for (const mode of ['developer', 'apple']) test(`a sole discovered device respec
   await fs.mkdir(path.join(temp, IPHONE));
   await fs.writeFile(path.join(temp, IPHONE, 'TwinDesk.ipa'), '');
 
-  const link = Object.assign(new EventEmitter(), { current: { os: 'ios', id: 'old-phone' }, send() {} });
+  const link = Object.assign(new EventEmitter(), { current: { os: 'ios', deviceId: 'old-phone', authed: true }, send() {} });
   const config = { mode, on: false, localDevice: IPHONE, appleDevice: IPHONE, device: { 'old-phone': IPHONE } };
   let cfg = config;
   const installs = [];
@@ -320,7 +320,7 @@ for (const mode of ['developer', 'apple']) test(`a sole discovered device respec
 
 test('a bound legacy device can pause its offline refresh while another device is selected', (t) => {
   const messages = [];
-  const link = Object.assign(new EventEmitter(), { current: { os: 'ios', id: 'bound', name: 'My iPhone' }, send: (m) => messages.push(m) });
+  const link = Object.assign(new EventEmitter(), { current: { os: 'ios', deviceId: 'bound', authed: true, name: 'My iPhone' }, send: (m) => messages.push(m) });
   let cfg = { mode: 'apple', on: false, appleDevice: IPHONE, device: { bound: IPHONE } };
   const sign = new IosSign({ link, developer: { bundled: () => true }, cfg: () => cfg, setCfg: (x) => { cfg = { ...cfg, ...x }; } });
   t.after(() => sign.close());

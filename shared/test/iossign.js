@@ -62,7 +62,7 @@ function rig(cfg0 = {}, extra = {}) {
   const link = new EventEmitter();
   link.sent = [];
   link.send = (m) => link.sent.push(m);
-  link.current = { os: 'ios', id: 'phone-1', name: 'An iPhone' };
+  link.current = { os: 'ios', deviceId: 'phone-1', pairId: 'pair-1', authed: true, name: 'An iPhone' };
   let cfg = { on: true, auto: false, ...cfg0 };
   let vault = '';
   let loads = 0;
@@ -139,7 +139,7 @@ const until = async (what, fn) => {
 
   // Keep switched on: the copy is kept, refreshes without the iPhone, and goes when switched off
   r = rig({ keep: true });
-  r.link.current = { os: 'mac', id: 'x' }; // no iPhone app on the session
+  r.link.current = { os: 'mac', deviceId: 'x', authed: true }; // no iPhone app on the session
   await until('the device', () => r.sign.view.udid === UDID && r.sign.view.available);
   r.sign.signIn({ email: 'a@b.c', password: 'hunter2 "x"' });
   await until('the code is asked', () => r.sign.view.run && r.sign.view.run.need);
@@ -150,7 +150,7 @@ const until = async (what, fn) => {
   assert.strictEqual(r.sign.view.pending, true, 'and still waits for the iPhone’s app');
   r.sign.refreshKept();
   await until('refreshed from the copy', () => r.sign.view.last && r.sign.view.last.done && r.sign.view.last.done.expires === 77);
-  r.link.current = { os: 'ios', id: 'phone-1' };
+  r.link.current = { os: 'ios', deviceId: 'phone-1', pairId: 'pair-1', authed: true };
   r.link.emit(T.STATE, { signedIn: false });
   assert.strictEqual(r.of(T.KEEP).length, 1, 'handed over once its app is there');
   r.sign.set({ keep: false });
@@ -215,7 +215,7 @@ const until = async (what, fn) => {
   assert.strictEqual(r.sign.view.near.length, 1);
   r.sign.refresh();
   assert.deepStrictEqual(invited, ['phone-1']);
-  r.link.current = { os: 'ios', id: 'phone-1', name: 'An iPhone' };
+  r.link.current = { os: 'ios', deviceId: 'phone-1', pairId: 'pair-1', authed: true, name: 'An iPhone' };
   r.link.emit(T.STATE, { signedIn: true, email: 'a@b.c', until: FUTURE, auto: true });
   assert.strictEqual(r.of(T.WANT)[0].now, true);
   r.sign.close();
@@ -404,6 +404,29 @@ const until = async (what, fn) => {
   await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5-169', updateTarget: nowWant.updateTarget, updateRequest: nowWant.updateRequest });
   assert.strictEqual(runs.length, beforeRelink, 'a stale target starts nothing');
 
+  // A Mesh view is a fresh object on every read: the same authenticated owner still binds, and a
+  // replacement connection for that same device retires the promise.
+  r = await pinnedRig();
+  const runsView = [];
+  r.sign._start = (run, req) => runsView.push({ run, req });
+  r.sign._look = () => {};
+  r.sign.set({ udid: UDID, bind: true, session: 'phone-1' });
+  const socket = {};
+  let live = { os: 'ios', deviceId: 'phone-1', pairId: 'pair-1', authed: true, name: 'An iPhone', ws: socket };
+  Object.defineProperty(r.link, 'current', { configurable: true, get: () => ({ ...live }) });
+  r.sign._want({ update: r.sign.latest });
+  want = r.of(T.WANT).pop();
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5-169', updateTarget: want.updateTarget, updateRequest: want.updateRequest });
+  assert.strictEqual(runsView.length, 1, 'a fresh view of the same owner still starts');
+  r.sign._want({ update: r.sign.latest });
+  want = r.of(T.WANT).pop();
+  live = { ...live, ws: {} }; // another connection from the same device
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5-169', updateTarget: want.updateTarget, updateRequest: want.updateRequest });
+  assert.strictEqual(runsView.length, 1, 'a replacement connection retires the promise');
+  delete r.link.current;
+  r.link.current = { os: 'ios', deviceId: 'phone-1', pairId: 'pair-1', authed: true, name: 'An iPhone' };
+  r.sign.close();
+
   // A disagreeing or malformed tag is refused; the v-less form and a marketing-only release are accepted
   r = await pinnedRig();
   const runs2 = [];
@@ -415,6 +438,12 @@ const until = async (what, fn) => {
   assert.strictEqual(runs2.length, 0);
   await r.sign._phoneStart({ update: true, updateV: 1, updateTag: '3.3.5-169', updateTarget: want.updateTarget, updateRequest: want.updateRequest });
   assert.strictEqual(runs2[0].update_tag, '3.3.5-169');
+  // A marketing-only tag is a different release from one that names a build: a missing build is
+  // not a wildcard (the full label is compared, with at most one leading v).
+  r.sign._want({ update: r.sign.latest });
+  want = r.of(T.WANT).pop();
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5', updateTarget: want.updateTarget, updateRequest: want.updateRequest });
+  assert.strictEqual(runs2.length, 1, 'a missing build is not a wildcard');
   r.sign.latest = '3.3.5';
   r.sign._want({ update: r.sign.latest });
   want = r.of(T.WANT).pop();
@@ -423,6 +452,37 @@ const until = async (what, fn) => {
   // A malformed present field is refused too
   await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5', updateTarget: want.updateTarget, updateRequest: 'short' });
   assert.strictEqual(runs2.length, 2);
+  r.sign.close();
+
+  // The phone withdrawing automation retires an automatic promise even off/on while the device is
+  // being looked for; an explicit now is the person's own action and survives.
+  r = await pinnedRig();
+  const runsW = [];
+  r.sign._start = (run, req) => runsW.push({ run, req });
+  r.sign._look = () => {};
+  r.sign.set({ udid: UDID, bind: true, session: 'phone-1' });
+  r.sign._auto = () => {};
+  r.sign._want({ update: r.sign.latest });
+  want = r.of(T.WANT).pop();
+  let resume;
+  const waiting = new Promise((res) => { resume = res; });
+  const known = r.sign.devices;
+  r.sign.devices = [];
+  r.sign._look = () => waiting;
+  const starting = r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5-169', updateTarget: want.updateTarget, updateRequest: want.updateRequest });
+  r.link.emit(T.STATE, { signedIn: true, until: FUTURE, auto: false, updateV: 1 });
+  r.link.emit(T.STATE, { signedIn: true, until: FUTURE, auto: true, updateV: 1 });
+  r.sign.devices = known;
+  r.sign._look = () => Promise.resolve();
+  resume();
+  await starting;
+  assert.strictEqual(runsW.length, 0, 'automatic acquiescence withdrawn even off/on cannot start');
+  r.sign._want({ now: true, update: r.sign.latest });
+  want = r.of(T.WANT).pop();
+  r.link.emit(T.STATE, { signedIn: true, until: FUTURE, auto: false, updateV: 1 });
+  await r.sign._phoneStart({ update: true, updateV: 1, updateTag: 'v3.3.5-169', updateTarget: want.updateTarget, updateRequest: want.updateRequest });
+  assert.strictEqual(runsW.length, 1, 'an explicit now survives the phone withdrawing automation');
+  r.sign.close();
 
   // A release superseded after the want: the promise and the release known now must both agree
   r = await pinnedRig();

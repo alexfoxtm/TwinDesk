@@ -72,14 +72,11 @@ const UPDATE_TOKEN = /^[a-f0-9]{16,64}$/; // an opaque target or one-shot reques
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 // A tag without its one leading v ('' when it isn't a release tag).
 const tagOf = (v) => { const s = str(v, 60); return UPDATE_TAG.test(s) ? s.replace(/^v/, '') : ''; };
-// The same release: the exact tag, or the same marketing version when only one names a numeric build.
+// The same release: the full label, after at most one leading v. A build is part of it: 3.3.5 and
+// 3.3.5-169 are different releases, and a marketing-only release still matches itself.
 const sameRelease = (a, b) => {
   const x = tagOf(a), y = tagOf(b);
-  if (!x || !y) return false;
-  if (x === y) return true;
-  const build = (v) => /^\d+$/.test(v.split('-')[1] || '');
-  return x.split('-')[0] === y.split('-')[0]
-    && ((!x.includes('-') && build(y)) || (!y.includes('-') && build(x)));
+  return !!x && x === y;
 };
 const samePolicy = (a, b) => !!a && !!b && a.on === b.on && a.auto === b.auto && a.update === b.update
   && a.ask === b.ask && a.deviceAuto === b.deviceAuto;
@@ -171,7 +168,7 @@ class IosSign extends EventEmitter {
     link.on('welcome', () => {
       this.phone = null;
       this._syncBinding();
-      if (this.run?.from === 'phone' && this.run.owner !== this.link.current)
+      if (this.run?.from === 'phone' && this.run.owner !== this._ownerId())
         this._end({ kind: 'gone', message: 'The device disconnected' });
       this._look();
     });
@@ -185,6 +182,10 @@ class IosSign extends EventEmitter {
     const on = (t, fn) => link.on(t, (m) => !this._local() && this._ios() && m && typeof m === 'object' && fn(m));
     on(T.STATE, (m) => {
       this.phone = { signedIn: m.signedIn === true, email: str(m.email), until: Number(m.until) || 0, auto: m.auto !== false, expires: Number(m.expires) || 0, updateV: m.updateV === 1 ? 1 : 0 };
+      // The phone withdrew automation (even off/on) or its session: an automatic promise is
+      // acquiescence, so it retires here and is not revived by the next state. An explicit now
+      // promise is the person's own action and stays.
+      if (this.grant && !this.grant.now && (!this.phone.auto || !this.phone.signedIn)) this.grant = null;
       this._handOver();
       if (this.queued && this.phone.signedIn && (!this.developer || this._udid({ session: true }) === this.queued.udid)) { this._want(this.queued); this.queued = null; }
       this._tellPhone();
@@ -196,7 +197,7 @@ class IosSign extends EventEmitter {
     on(T.SET, (m) => { if (m && typeof m.on === 'boolean') this.set({ on: m.on }, { fromPhone: true }); });
     on(T.BOX, (m) => {
       const r = this.run;
-      if (!r || r.from !== 'phone' || r.owner !== this.link.current || !r.proc) return;
+      if (!r || r.from !== 'phone' || r.owner !== this._ownerId() || !r.proc) return;
       const box = b64(m.box, MAX_LINE);
       if (!box) return;
       const pub = b64(m.pub, 64);
@@ -213,7 +214,7 @@ class IosSign extends EventEmitter {
     on(T.STOP, () => {
       this.phoneStart = null;
       this.grant = null; // a cancellation retires the promise
-      if (this.run?.from === 'phone' && this.run.owner === this.link.current) this.stop();
+      if (this.run?.from === 'phone' && this.run.owner === this._ownerId()) this.stop();
     });
 
     // Off: the helper isn't run at all (not even to ask what it can do). On: it is, now and then.
@@ -345,7 +346,7 @@ class IosSign extends EventEmitter {
     if (update) {
       if (this.phone && this.phone.updateV === 1) {
         // A peer that understands pinned updates: never send it a legacy update.
-        if (!this.info || this.info.updatePin !== 1) return;
+        if (!this.info || this.info.updatePin !== 1 || !this._owner()) return;
         const g = this._grant(update, now);
         m.update = update; m.name = 'TwinDesk';
         m.updateV = 1; m.updateTarget = g.token; m.updateRequest = g.request;
@@ -519,7 +520,7 @@ class IosSign extends EventEmitter {
       keep: !local && c.keep !== false && (c.on === true ? this._vaultOk() : !!this.vault), canKeep: !local && (c.on === true ? this._vaultOk() : !!this.vault), cache: c.cache !== false,
       devices, udid, near: !local && c.on === true ? this._near() : [],
       session: !local && this._ios() ? {
-        id: str(this.link.current.id, 64), name: str(this.link.current.name, 80),
+        id: this._owner()?.deviceId || '', deviceId: this._owner()?.deviceId || '', name: str(this.link.current.name, 80),
         udid: this._udid({ session: true }), boundUdid: bound, auto: c.deviceAuto?.[bound] !== false,
       } : null,
       apps: (local ? [] : (udid && this.apps[udid]) || []).map((a) => ({ ...a, cached: !!this._cached(a.bundleId, udid) })),
@@ -541,40 +542,64 @@ class IosSign extends EventEmitter {
     };
   }
 
-  _boundUdid(peer = this._ios() ? this.link.current.id : '') {
+  // The live authenticated owner of this link, or null: a context that crossed the device
+  // boundary with a device id and a live authentication. Mesh hands a fresh view object each
+  // read, so only these fields are compared, never the object.
+  _owner() {
+    const c = this.link.current;
+    if (!c || c.authed !== true || c.released === true) return null;
+    const deviceId = str(c.deviceId, 64);
+    if (!deviceId) return null;
+    return { deviceId, pair: str(c.pairId, 200), socket: c.ws || c.conn || null };
+  }
+
+  _boundUdid(peer = this._owner()?.deviceId || '') {
     return peer ? str((this.cfg().device || {})[peer], 64).toUpperCase() : '';
   }
 
   // ---- the update promise ----
-  // A want for TwinDesk's release is bound to the session, the physical target and one binding
-  // lifetime. Any rebind (also A-B-A), identity change, feature off, Stop or cancellation starts a
-  // new lifetime, so an answer to the old want can no longer start an install.
+  // A want for TwinDesk's release is bound to the authenticated owner (its device and pairing
+  // lifetime), the physical target and one binding lifetime. Any rebind (also A-B-A), identity
+  // change or replacement connection, feature off, Stop or cancellation starts a new lifetime, so
+  // an answer to the old want can no longer start an install.
 
   _syncBinding() {
-    const session = this._ios() ? str(this.link.current.id, 64) : '';
-    const target = session ? this._boundUdid(session) : '';
-    const key = `${session}|${target}`;
-    if (key === this.binding.key) return;
-    this.binding = { key, target, lifetime: this.binding.lifetime + 1, token: '' };
+    const o = this._owner();
+    const target = o ? this._boundUdid(o.deviceId) : '';
+    const key = o ? `${o.deviceId}|${o.pair}|${target}` : '';
+    // A replacement connection for the same device and pairing is still a new owner.
+    const replaced = !!(o && o.socket && this.binding.socket && o.socket !== this.binding.socket);
+    if (key === this.binding.key && !replaced) {
+      if (o && o.socket) this.binding.socket = o.socket; // the first view that names the connection
+      return;
+    }
+    this.binding = { key, target, lifetime: this.binding.lifetime + 1, token: '', socket: o ? o.socket : null };
     this.grant = null;
   }
 
+  // The live owner's identity for a run: the binding lifetime it was started under.
+  _ownerId() {
+    this._syncBinding();
+    return this.binding.key ? `${this.binding.key}#${this.binding.lifetime}` : '';
+  }
+
   _dropBinding() {
-    this.binding = { key: '', target: '', lifetime: this.binding.lifetime + 1, token: '' };
+    this.binding = { key: '', target: '', lifetime: this.binding.lifetime + 1, token: '', socket: null };
     this.grant = null;
   }
 
   // The opaque target for this binding lifetime (stable for it, no physical identifier in it).
+  // No authenticated owner, no target: nothing can be promised.
   _updateTarget() {
     this._syncBinding();
+    if (!this.binding.key) return '';
     if (!this.binding.token) this.binding.token = crypto.randomBytes(12).toString('hex');
     return this.binding.token;
   }
 
   _policy() {
     const c = this.cfg();
-    const session = this._ios() ? this.link.current.id : '';
-    const bound = session ? this._boundUdid(session) : '';
+    const bound = this._owner() ? this._boundUdid() : '';
     const seen = this._ios() ? this._udid({ session: true }) : '';
     const on = (u) => !u || (c.deviceAuto || {})[u] !== false;
     return { on: c.on === true, auto: c.auto !== false, update: c.update === true, ask: c.how === 'ask',
@@ -1015,7 +1040,7 @@ class IosSign extends EventEmitter {
 
   _event(r, ev) {
     const toPhone = r.from === 'phone';
-    if (toPhone && r.owner !== this.link.current) return this._end({ kind: 'gone', message: 'The device disconnected' });
+    if (toPhone && r.owner !== this._ownerId()) return this._end({ kind: 'gone', message: 'The device disconnected' });
     switch (ev.ev) {
       case 'key': if (toPhone) this.link.send({ t: T.KEY, pub: b64(ev.pub, 64) }); return;
       case 'step': r.step = str(ev.step, 20); r.percent = 0; r.need = null; if (!r.seen.includes(r.step)) r.seen.push(r.step); break;
@@ -1095,8 +1120,8 @@ class IosSign extends EventEmitter {
       const app = (this.apps[r.udid] || []).find((a) => a.bundleId === done.bundleId);
       if (app && done.expires) app.expires = done.expires;
       // The device this iPhone's app is on, for the next time it isn't on its cable.
-      const cur = this.link.current;
-      if (r.from === 'phone' && cur && r.owner === cur && cur.id && this._ios() && r.udid) this.setCfg({ device: { ...(this.cfg().device || {}), [cur.id]: r.udid } });
+      const cur = this._owner();
+      if (r.from === 'phone' && cur && r.owner === this._ownerId() && this._ios() && r.udid) this.setCfg({ device: { ...(this.cfg().device || {}), [cur.deviceId]: r.udid } });
     }
     this.last = failed ? { error: failed, from: r.from } : { done: done || {}, from: r.from, at: Date.now() };
     if (r.from === 'developer' && done) this.last.refreshed = r.wasInstalled;
@@ -1141,22 +1166,22 @@ class IosSign extends EventEmitter {
   // The iPhone just came to the front for it (a notification tapped): the system may see it over
   // Wi-Fi only a moment later, so it's looked for a while first.
   async _phoneStart(m) {
-    const owner = this.link.current;
+    const owner = this._ownerId();
     const request = this.phoneStart = {};
-    const fail = (e) => { if (this.link.current === owner) this.link.send({ t: T.EV, ev: 'error', ...e }); };
+    const fail = (e) => { if (this._ownerId() === owner) this.link.send({ t: T.EV, ev: 'error', ...e }); };
     const until = Date.now() + DEVICE_WAIT_MS;
     const udidForPhone = () => this._udid({ session: true });
-    if (this.developer && !(this.cfg().device || {})[owner?.id]) {
+    if (this.developer && !(this.cfg().device || {})[this._owner()?.deviceId]) {
       this.phoneStart = null;
       return fail({ kind: 'device', message: 'Link this TwinDesk session to the iPhone or iPad on the Mac' });
     }
     while (this.info && this.cfg().on === true && !this.run && !udidForPhone()
-        && this.phoneStart === request && this.link.current === owner && !this._local() && Date.now() < until) {
+        && this.phoneStart === request && this._ownerId() === owner && !this._local() && Date.now() < until) {
       this.link.send({ t: T.EV, ev: 'step', step: 'find', percent: 0 });
       await this._look();
       if (!udidForPhone()) await new Promise((res) => setTimeout(res, 4000));
     }
-    if (this.phoneStart !== request || this.link.current !== owner || this._local()) return;
+    if (this.phoneStart !== request || this._ownerId() !== owner || this._local()) return;
     this.phoneStart = null;
     const udid = this._ready(fail, udidForPhone());
     if (!udid) return;
@@ -1573,7 +1598,7 @@ class IosSign extends EventEmitter {
     }
     // The authenticated device may become visible over Wi-Fi after receiving the request.
     if (canAskPhone && !(this.developer ? sessionUdid : udid) && soon(this.phone.expires)) {
-      const key = `phone ${this.link.current.id}`;
+      const key = `phone ${this._owner()?.deviceId || ''}`;
       if (rested(key)) {
         this.tried.set(key, Date.now());
         return this._want({ expires: this.phone.expires });
@@ -1647,13 +1672,13 @@ class IosSign extends EventEmitter {
         patch.deviceAuto = { ...this.cfg().deviceAuto, [o.udid]: o.deviceAuto };
       }
     } else if (selected) {
-      const cur = this.link.current;
+      const cur = this._owner();
       if (this._local()) {
         if (this._roster()[o.udid]) patch.localDevice = selected.udid;
       } else if (selected.muxUdid || !this.developer) {
         if (this.developer) patch.appleDevice = selected.udid;
-        if (cur && cur.id && this._ios() && (!this.developer || (o.bind === true && o.session === cur.id)))
-          patch.device = { ...(this.cfg().device || {}), [cur.id]: selected.udid };
+        if (cur && this._ios() && (!this.developer || (o.bind === true && o.session === cur.deviceId)))
+          patch.device = { ...(this.cfg().device || {}), [cur.deviceId]: selected.udid };
         else patch.alone = selected.udid;
       }
     }
