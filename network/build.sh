@@ -117,6 +117,9 @@ cleanup() {
     [[ -z "$lock" ]] || rmdir "$lock" 2>/dev/null || true
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 replace_link() {
     if [[ "$host_os" == Darwin ]]; then
@@ -229,13 +232,14 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             # cache root) is not ours to read through or replace. One build per key at a time:
             # repairing a dangling link is a check then an unlink, and two builds racing it could
             # remove an entry the other just published.
-            lock="$cache_root/.lock.$key"
-            locked=""
+            # lock is set only once it is ours: a signal while merely waiting must never let the
+            # cleanup remove the lock another publisher holds.
+            lockdir="$cache_root/.lock.$key"
             for _ in $(seq 1 60); do
-                if mkdir "$lock" 2>/dev/null; then locked=1; break; fi
+                if mkdir "$lockdir" 2>/dev/null; then lock="$lockdir"; break; fi
                 sleep 1
             done
-            [[ -n "$locked" ]] || { echo "Another build holds $lock; try again, or use a clean TWINDESK_NETWORK_CACHE." >&2; lock=""; exit 1; }
+            [[ -n "$lock" ]] || { echo "Another build holds $lockdir; try again, or use a clean TWINDESK_NETWORK_CACHE." >&2; exit 1; }
             if [[ -e "$cached" || -L "$cached" ]]; then
                 if [[ ! -L "$cached" || "$(readlink "$cached")" != "$cache_root"/* ]]; then
                     echo "Refusing to use $cached: it is not this cache's link." >&2
@@ -274,12 +278,16 @@ if [[ -f "$cached/NetworkNotices.txt" ]]; then
         echo "Refusing to use $cached: it is not this cache's link." >&2
         exit 1
     fi
+    # A directory that exists but holds nothing is not a payload either: the real slices are named.
     case "$mode" in
-        ios) need="$cached/CTwinDeskNetwork.xcframework"; kind=dir ;;
-        mac) need="$cached/twindesk-network"; kind=file ;;
-        android) need="$cached/jniLibs"; kind=dir ;;
+        ios) need="$cached/CTwinDeskNetwork.xcframework"
+             ok=$(find "$need" -name '*.a' -type f 2>/dev/null | head -1) ;;
+        mac) need="$cached/twindesk-network"
+             [[ -s "$need" ]] && ok="$need" || ok="" ;;
+        android) need="$cached/jniLibs"
+             [[ -s "$need/arm64-v8a/libtwindesk_network.so" && -s "$need/x86_64/libtwindesk_network.so" ]] && ok="$need" || ok="" ;;
     esac
-    if [[ ( "$kind" == dir && ! -d "$need" ) || ( "$kind" == file && ! -f "$need" ) ]]; then
+    if [[ -z "$ok" ]]; then
         echo "Cache $cached has no $mode payload; remove it, or set TWINDESK_NETWORK_CACHE to a clean directory." >&2
         exit 1
     fi
