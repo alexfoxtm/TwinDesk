@@ -64,6 +64,11 @@ UI.tab({
     const list = el('div', { class: 'history' });
     const clearBtn = UI.button(I18n.t('Clear'), () => api.clearHistory(), 'small');
 
+    // Recent's rules (mac/clipboard-history.js): paused, nothing listed; the same copy again moves up or stays.
+    const paused = UI.switch((v) => set({ historyPaused: v }), { label: I18n.t('Pause Recent') });
+    const pausedRow = UI.row(I18n.t('Pause Recent'), I18n.t('Copies still go across, they aren’t listed meanwhile'), [paused]);
+    const toTop = UI.switch((v) => set({ historyToTop: v }), { label: I18n.t('Move a copied item to the top') });
+    const toTopRow = UI.row(I18n.t('Move a copied item to the top'), I18n.t('Off: the same copy again stays where it was. Pinned items always stay'), [toTop]);
     const recentRow = UI.row(I18n.t('Recent items'), I18n.t('Never saved to disk'), [historySize]);
     const hist = UI.historyCard('clip');
     const grid = window.MeshMatrix ? MeshMatrix.create({ feature: 'clipboard', toggle: (id, f, dir, on) => api.setConsent(id, f, dir, on) }) : null;
@@ -83,6 +88,8 @@ UI.tab({
           UI.row(I18n.t('Skip these apps'), '', [skipApps]),
           maxKBRow,
           recentRow,
+          pausedRow,
+          toTopRow,
         ]),
         awayCard,
         skipNote, handoffNote, hist.el],
@@ -112,6 +119,8 @@ UI.tab({
       maxKB.set(c.maxKB);
       maxKBRow.setHint(c.imageSupport ? I18n.t('Longer text isn’t sent. Pictures: up to 10 MB') : I18n.t('Longer text isn’t sent'));
       historySize.set(c.historySize);
+      paused.set(!!c.historyPaused);
+      toTop.set(c.historyToTop !== false);
       awayCard.hidden = c.queued === undefined; // Multi-device: not yet
       queue.set(c.queue !== false);
       latest.set(!!c.queueLatest);

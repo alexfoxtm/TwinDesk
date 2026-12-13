@@ -14,13 +14,22 @@ function trimHistory(history, size) {
   return history.filter((item) => item.pinned ? pinned++ < MAX_PINNED : recent++ < size);
 }
 
-function rememberHistory(history, size, item) {
+// cfg: { historyPaused, historyToTop } (mac/store.js).
+// Pause Recent: copies still go across, nothing is listed meanwhile. Move a copied item to the
+// top (on): the same copy again moves up with its new time; off, it stays where it was and isn't
+// listed twice. A pinned item keeps its place when copied again.
+function rememberHistory(history, size, item, cfg = {}) {
+  if (cfg.historyPaused) return history;
   const pinned = !item.image && history.find((h) => h.pinned && h.text === item.text);
   if (pinned) {
-    return trimHistory([{ ...pinned, ...item }, ...history.filter((h) => h.text !== item.text)], size);
+    return history.map((h) => (h === pinned ? { ...pinned, ...item } : h));
   }
   if (!size) return history;
-  if (!item.image) history = history.filter((h) => h.text !== item.text || h.dir !== item.dir);
+  if (!item.image) {
+    const old = history.find((h) => !h.image && h.text === item.text && h.dir === item.dir);
+    if (old && cfg.historyToTop === false) return history;
+    history = history.filter((h) => h.text !== item.text || h.dir !== item.dir);
+  }
   return trimHistory([item, ...history], size);
 }
 

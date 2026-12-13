@@ -202,7 +202,8 @@ class Clipboard extends EventEmitter {
     if (typeof item === 'string') {
       item = { text: item, size: Buffer.byteLength(item, 'utf8') };
     }
-    this.history = rememberHistory(this.history, this.cfg.historySize, { dir, at, ...item, ...(Array.isArray(to) && to.length ? { to } : {}) });
+    // Pause Recent, Move to the top, pinned items: mac/clipboard-history.js
+    this.history = rememberHistory(this.history, this.cfg.historySize, { dir, at, ...item, ...(Array.isArray(to) && to.length ? { to } : {}) }, this.cfg);
     trimPictures(this.history);
   }
 

@@ -564,8 +564,9 @@ function trimPictures(history) {
 // A Recent item for the tab: text cut short, a picture by its preview.
 function itemView(h, preview) {
   const to = Array.isArray(h.to) ? h.to : [];
-  if (h.image) return { dir: h.dir, at: h.at, size: h.size, to, text: '', image: { w: h.w, h: h.h, thumb: h.thumb, shot: h.shot, copy: !!h.png } };
-  return { dir: h.dir, at: h.at, size: h.size, to, text: h.text.slice(0, preview) };
+  const pin = h.pinned ? { pinned: true } : {};
+  if (h.image) return { dir: h.dir, at: h.at, size: h.size, to, text: '', image: { w: h.w, h: h.h, thumb: h.thumb, shot: h.shot, copy: !!h.png }, ...pin };
+  return { dir: h.dir, at: h.at, size: h.size, to, text: h.text.slice(0, preview), ...pin };
 }
 
 module.exports = { ImageOut, ImageIn, ClipImages, MeshClipImages, pngOf, sigOf, isPng, trimPictures, itemView, readClipImage, writeClipImage };

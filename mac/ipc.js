@@ -69,7 +69,7 @@ const SCHEMA = {
   mount: { on: bool },
   clipboard: {
     enabled: bool, send: bool, receive: bool, mode: oneOf(['switch', 'instant'], 'instant'),
-    skipConcealed: bool, skipApps: require('./skip-apps.js').cleanSkipApps, maxKB: oneOf([16, 64, 256], 256), historySize: (v) => Math.round(clamp(0, 100, 20)(v)), images: bool, queue: bool, queueLatest: bool,
+    skipConcealed: bool, skipApps: require('./skip-apps.js').cleanSkipApps, maxKB: oneOf([16, 64, 256], 256), historySize: (v) => Math.round(clamp(0, 100, 20)(v)), historyPaused: bool, historyToTop: bool, images: bool, queue: bool, queueLatest: bool, // historyPaused, historyToTop: Recent's rules (mac/clipboard-history.js)
   },
 };
 

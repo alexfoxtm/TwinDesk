@@ -3154,5 +3154,11 @@
   "Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.": "Profillerin süresi seçilen zaman içinde dolduğunda onları Xcode ile yeniler, ardından {name} için yenileme yapar.",
   "Refresh from {name}": "{name} üzerinden yenile",
   "The highest resolution {name} sends. Applies the next time it starts sharing.": "{name} tarafından gönderilen en yüksek çözünürlük. Bir sonraki paylaşım başlangıcında uygulanır.",
-  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} ekranı burada bir pencerede açılır. Pencereyi kapatmak oturumu sonlandırır."
+  "{name}’s screen opens in a window here. Closing the window ends the session.": "{name} ekranı burada bir pencerede açılır. Pencereyi kapatmak oturumu sonlandırır.",
+  "Pin": "Sabitle",
+  "Unpin": "Sabitlemeyi kaldır",
+  "Pause Recent": "Son kullanılanları duraklat",
+  "Copies still go across, they aren’t listed meanwhile": "Kopyalananlar yine aktarılır ama bu sırada listelenmez",
+  "Move a copied item to the top": "Yeniden kopyalananı en üste taşı",
+  "Off: the same copy again stays where it was. Pinned items always stay": "Kapalı: aynı kopya olduğu yerde kalır. Sabitlenenler hep kalır"
 });
