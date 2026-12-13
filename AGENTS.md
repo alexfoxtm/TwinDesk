@@ -30,7 +30,7 @@ Installed packs this file routes to: `agent-instructions`, `shipping-artifacts`,
 - **Keep every fork feature.** Losing one counts as High. The owner retired Windows and Linux host features on 2026-12-11. See the standing exclusion in `UPSTREAMS.md`.
 - **Apple signing** uses the `Apple Development` certificate `86RNYWFF97`, team `5H4D7574Z4`. Ad-hoc signing is refused. `mac/build-app.sh` signs ad-hoc only when `MAC_ADHOC=1` is set and `MAC_IDENTITY` is not; `MAC_ADHOC=1` skips the pinned certificate even when it is configured. Do not set it.
 - **Bump `ios/ForkBuild.xcconfig` once, when staging a distributed build, and not otherwise.** It is `CURRENT_PROJECT_VERSION`. macOS and iOS use it as `CFBundleVersion`. Android adds 100000 for `versionCode`.
-- **On the owner's build Mac, heavy builds share one compile slot:** `mkdir ~/orca/tmp/twindesk-compile-slot` takes it (retry every 30 s while it exists) and `rmdir` releases it, also after a failure.
+- **On the owner's build Mac, heavy local candidate builds share one compile slot.** Use `tools/build/local-build.sh <platform> <full-commit>`. It waits a bounded time for `~/orca/tmp/twindesk-compile-slot` and releases its own lock after exit. Inspect before clearing a stale-looking lock; do not nest this wrapper inside an adapter that already holds the slot.
 - **Screen state never blocks a device install.** Never send screen input or taps. Never message real contacts.
 - Get the owner's clear go before anything irreversible or outward-facing: a push, a release, a public delete, or spend.
 

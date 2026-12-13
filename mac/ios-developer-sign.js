@@ -400,6 +400,7 @@ function create({
     const targets = new Map();
     let version = '';
     let build = '';
+    const componentBuilds = [];
     for (const bundle of [...entries.map((e) => path.join(plugins, e.name)), app]) {
       const info = path.join(bundle, 'Info.plist');
       const id = await extract(signal, info, 'CFBundleIdentifier');
@@ -409,13 +410,16 @@ function create({
       try { families = JSON.parse(familyJson); } catch { signal.throwIfAborted(); }
       if (!Array.isArray(families) || !families.includes(1) || !families.includes(2)) throw new Error('The bundled TwinDesk app must support iPhone and iPad');
       targets.set(id, bundle);
+      let componentBuild = '';
+      try { componentBuild = await extract(signal, info, 'CFBundleVersion'); } catch { signal.throwIfAborted(); }
+      componentBuilds.push(componentBuild);
       if (id === APP) {
         version = await extract(signal, info, 'CFBundleShortVersionString');
-        try { build = await extract(signal, info, 'CFBundleVersion'); } catch { signal.throwIfAborted(); }
+        build = componentBuild;
       }
     }
     if (!VERSION.test(version)) throw new Error('The stored TwinDesk app has no valid version');
-    return { app, targets, version, build };
+    return { app, targets, version, build, componentBuilds };
   }
 
   async function checkVersion(target, signal, staged) {
@@ -436,23 +440,25 @@ function create({
   // The IPA the next install would use, checked with the same inventory rules: {kind, version, file,
   // valid}. Remembered per file, size and time, so the page can show it without unpacking it again.
   let known = null;
-  async function stored(signal = new AbortController().signal) {
+  async function stored(signal = new AbortController().signal, includeComponents = false) {
     const src = source();
     if (!src) { known = null; return null; }
     const st = await fs.stat(src.file);
     const key = `${src.file}\0${st.size}\0${st.mtimeMs}`;
-    if (known?.key === key) return known.info;
+    const view = () => includeComponents && known.info.valid
+      ? { ...known.info, componentBuilds: known.componentBuilds } : known.info;
+    if (known?.key === key) return view();
     const work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-ipa-'));
     try {
-      const { version, build } = await inventory(work, signal, src.file);
-      known = { key, info: { kind: src.kind, version, build, file: src.file, valid: true } };
+      const { version, build, componentBuilds } = await inventory(work, signal, src.file);
+      known = { key, componentBuilds, info: { kind: src.kind, version, build, file: src.file, valid: true } };
     } catch (error) {
       signal.throwIfAborted();
       known = { key, info: { kind: src.kind, version: '', file: src.file, valid: false, error: str(error.message) } };
     } finally {
       await fs.rm(work, { recursive: true, force: true });
     }
-    return known.info;
+    return view();
   }
 
   function minimum(chosen) {
@@ -635,12 +641,17 @@ module.exports = { create, pairedDevices, pinnedIdentity, completeCause, command
 
 // node mac/ios-developer-sign.js --verify FILE.ipa: the staging script's check, same inventory rules.
 if (require.main === module) {
-  if (process.argv.length !== 4 || process.argv[2] !== '--verify') {
-    console.error('Usage: node ios-developer-sign.js --verify TwinDesk.ipa');
+  const expected = process.argv[5];
+  if (process.argv[2] !== '--verify' || (process.argv.length !== 4 &&
+      (process.argv.length !== 6 || process.argv[4] !== '--expect-build' || !/^[1-9]\d{0,3}$/.test(expected)))) {
+    console.error('Usage: node ios-developer-sign.js --verify TwinDesk.ipa [--expect-build BUILD]');
     process.exitCode = 2;
   } else {
-    create({ ipas: [path.resolve(process.argv[3])] }).stored().then((info) => {
+    create({ ipas: [path.resolve(process.argv[3])] }).stored(undefined, !!expected).then((info) => {
       if (!info?.valid) throw new Error(info?.error || 'The IPA is missing');
+      if (expected && (info.componentBuilds.length !== 3 || info.componentBuilds.some((b) => b !== expected))) {
+        throw new Error('Unexpected TwinDesk app or extension build');
+      }
       console.log(JSON.stringify({ bundleId: APP, version: info.version }));
     }).catch((error) => { console.error(error.message); process.exitCode = 1; });
   }

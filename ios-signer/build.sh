@@ -17,6 +17,7 @@ esac
 FEATURES=""
 [ -n "$TWINDESK_SIGNER_ANY_IPA" ] && FEATURES="--features any-ipa"
 cargo build --release --locked $FEATURES --target "$T"
-mkdir -p "bin/$ARCH"
-cp "target/$T/release/twindesk-ios-signer" "bin/$ARCH/twindesk-ios-signer"
-echo "ios-signer: bin/$ARCH/twindesk-ios-signer${FEATURES:+ (any IPA)}"
+OUT=${TWINDESK_HELPER_OUTPUT:-bin/$ARCH}
+mkdir -p "$OUT"
+cp "target/$T/release/twindesk-ios-signer" "$OUT/twindesk-ios-signer"
+echo "ios-signer: $OUT/twindesk-ios-signer"

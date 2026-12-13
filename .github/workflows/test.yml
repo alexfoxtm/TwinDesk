@@ -23,7 +23,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
 
       # Keep ws in the checkout even when npm finds a parent package.json.
       - name: Install test dependencies
@@ -65,6 +65,11 @@ jobs:
       - name: TwinDesk MCP client test
         run: |
           node tools/twindesk-mcp/test.js
+
+      - name: Build contract fixtures
+        run: |
+          bash tools/build/release-guard.test.sh
+          bash tools/build/local-build.test.sh
 
       - name: Syntax check
         run: |

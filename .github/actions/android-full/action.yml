@@ -9,6 +9,9 @@ inputs:
   keystore:
     required: false
     default: ''
+  required:
+    default: 'false'
+    description: Require a same-checkout build instead of an optional downloaded asset.
 runs:
   using: composite
   steps:
@@ -17,10 +20,13 @@ runs:
       shell: bash
       env:
         KEYSTORE: ${{ inputs.keystore }}
+        REQUIRED: ${{ inputs.required }}
       run: |
         if [ -z "$KEYSTORE" ]; then
+          [ "$REQUIRED" != true ] || { echo "Release requires the Android keystore" >&2; exit 1; }
           echo "have=false" >> "$GITHUB_OUTPUT"
         else
+          umask 077
           mkdir -p ~/.android
           echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
           echo "have=true" >> "$GITHUB_OUTPUT"
@@ -41,7 +47,7 @@ runs:
     - if: steps.key.outputs.have == 'true'
       name: Install Android NDK
       shell: bash
-      run: sdkmanager "ndk;29.0.14206865"
+      run: sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;29.0.14206865"
 
     - if: steps.key.outputs.have == 'true'
       name: Build the full APK into android/dist

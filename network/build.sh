@@ -4,7 +4,14 @@ set -euo pipefail
 invocation_dir="$PWD"
 source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$source_dir"
-cache_root="${TWINDESK_NETWORK_CACHE:-$HOME/orca/tmp/twindesk-network}"
+# Persistent cache: ios/Vendor can link into it; this is not scratch.
+# Keep legacy cache locations intact, because older worktrees can still reference them.
+if [[ "$(uname -s)" == Darwin ]]; then
+    default_cache="$HOME/Library/Caches/TwinDesk/network"
+else
+    default_cache="${XDG_CACHE_HOME:-$HOME/.cache}/twindesk/network"
+fi
+cache_root="${TWINDESK_NETWORK_CACHE:-$default_cache}"
 tags=ts_omit_logtail,ts_omit_portmapper
 android_ndk_version=29.0.14206865
 
