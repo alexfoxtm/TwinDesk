@@ -286,6 +286,9 @@ class Screen(core: Core) : Feature(core) {
     private var videoGeneration = 0
     private var videoSession: Int? = null
     private var videoMarker: Any? = null
+    // The route (socket and tenure) whose offer produced the picture above. A resumed or
+    // replaced socket is not it, even when it is the same socket object.
+    private var videoRoute: Link.TrustedRoute? = null
     private var netemOfferAt: Long? = null
     private var netemPresented = false
     @Volatile var videoPlaying = false; private set
@@ -311,6 +314,9 @@ class Screen(core: Core) : Feature(core) {
     // Only the route that accepted the attached WebHost may receive automatic viewport updates.
     private data class ViewportAdmission(val route: Link.TrustedRoute, val peer: Host)
     private var viewportAdmission: ViewportAdmission? = null
+    // The route the current screen.state arrived on. The Apps permission it carries is only
+    // read while that route is the accepted one: an older or alternate socket grants nothing.
+    @Volatile private var stateRoute: Link.TrustedRoute? = null
 
     private var wantStart = false // the viewer opened before we knew whether the Mac shares
     private var wantStartRoute: Link.TrustedRoute? = null
@@ -443,6 +449,8 @@ class Screen(core: Core) : Feature(core) {
         if (core.link.accepts(route)) {
             viewportAdmission = ViewportAdmission(route, peer)
             viewerRetry.opened(viewer, peer, route)
+            // A preserved open intent may list now that a policy was accepted on this tenure.
+            dockApps.onState()
         }
         return true
     }
@@ -647,6 +655,7 @@ class Screen(core: Core) : Feature(core) {
         videoGeneration++
         videoSession = null
         videoMarker = null
+        videoRoute = null
         netemOfferAt = null
         netemPresented = false
         videoPlaying = false
@@ -680,6 +689,7 @@ class Screen(core: Core) : Feature(core) {
             } else if (sendViewerSize(w, h, route)) {
                 viewportAdmission = ViewportAdmission(route, host)
                 watchOffer(viewer, route, welcomedAt)
+                dockApps.onState()
             }
         }
     }
@@ -714,6 +724,7 @@ class Screen(core: Core) : Feature(core) {
         resetVideo()
         videoSession = m.optInt("session", -1)
         videoMarker = route.marker
+        videoRoute = route
         val offer = JSONObject(m.toString()).put("viewerGeneration", videoGeneration)
         offer.remove("_netemTurn")
         core.link.netemRoute(route.marker)?.let {
@@ -940,12 +951,36 @@ class Screen(core: Core) : Feature(core) {
         return DesktopSelect.Frame(cap, gen)
     }
 
+    // The route this viewer's policy was accepted on (attach, welcome or embedded readiness).
+    // An Apps request needs exactly this tenure; a resumed or replaced socket is another one.
+    internal fun dockAdmission(): Link.TrustedRoute? = viewportAdmission?.route
+
     // The Apps strip binds to the same decoded capture and viewed display as desktop selection:
     // the rtc session that actually decoded, and the catalog's generation for this display.
-    internal fun dockSession(): Int? = videoSession?.takeIf { it > 0 && videoPlaying && decodedCapture == it.toLong() }
+    // Only while the offer that produced that picture belongs to the accepted route's tenure.
+    internal fun dockFrame(route: Link.TrustedRoute): Pair<Int, Long>? {
+        if (!core.link.live(route)) return null
+        val video = videoRoute ?: return null
+        if (video.marker !== route.marker || video.revision !== route.revision) return null
+        val session = videoSession ?: return null
+        if (session <= 0 || !videoPlaying || decodedCapture != session.toLong()) return null
+        val catalog = desktopCatalog ?: return null
+        if (catalog.viewing.isEmpty()) return null
+        val viewGen = catalog.viewGen ?: return null
+        val capture = catalog.capture ?: return null
+        if (decodedCapture != capture) return null
+        return session to viewGen
+    }
+
+    // The decoded capture is an invalidation witness only: it never grants authority by itself.
     internal fun dockDecodedCapture(): Long? = decodedCapture
-    // The route this viewer's policy was accepted on: an Apps request needs it on the same tenure.
-    internal fun dockPolicyRoute(): Any? = viewportAdmission?.route?.marker
+
+    // The Mac's screen.state, only while it was delivered on this accepted route.
+    internal fun stateOn(route: Link.TrustedRoute): JSONObject? {
+        val s = state ?: return null
+        val r = stateRoute ?: return null
+        return s.takeIf { r.marker === route.marker && r.revision === route.revision }
+    }
 
     // True when the wait was dropped. Stop, revoked input, a closed viewer, a new
     // session, and a picture that landed on a different display all drop it here.
@@ -1136,6 +1171,7 @@ class Screen(core: Core) : Feature(core) {
         dockApps.onViewerClosed()
         Notify.cancelScreen(core.ctx)
         state = null
+        stateRoute = null
         sharingRoute = null
         viewportAdmission = null
         waitWifi = waitWifi?.takeIf { retain && peer?.sameSavedPair(it) == true }
@@ -1153,7 +1189,11 @@ class Screen(core: Core) : Feature(core) {
         host?.post(msg("stream.stop"))
     }
 
-    override fun onMessage(t: String, m: JSONObject): Boolean {
+    override fun onMessage(t: String, m: JSONObject): Boolean = onMessage(t, m, null)
+
+    // route: the tenure this message arrived on (null for a direct call or an alternate
+    // socket). The Apps permission in screen.state is scoped to it; other state is not.
+    internal fun onMessage(t: String, m: JSONObject, route: Link.TrustedRoute?): Boolean {
         if (t == "screen.textFocus") {
             if (viewing && inputOn && !core.lockView.presented && core.host?.os == "mac") keyboard(true)
             return true
@@ -1168,6 +1208,7 @@ class Screen(core: Core) : Feature(core) {
                 }
                 val was = state
                 state = m
+                stateRoute = route
                 val on = m.optBoolean("on")
                 if (!on) resetVideo(keepDoctor = true)
                 host?.post(msg("viewer.input", "on" to pointerInput()))

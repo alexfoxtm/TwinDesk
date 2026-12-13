@@ -1112,7 +1112,10 @@ class Core private constructor(val ctx: Context) : Link.Events {
                         }
                         f === screen && t == "screen.state" -> {
                             screen.noteSharingRoute(m, route)
-                            screen.onMessage(t, m)
+                            // Only a state that was delivered on the tenure still current when it
+                            // is applied may scope the Apps permission; a queued old one may not.
+                            screen.onMessage(t, m,
+                                route?.takeIf { it.revision === revision && link.widgetRouteRevision === revision })
                         }
                         pointerAt >= 0L && f === pointer -> pointer.onPointer(m, pointerAt)
                         else -> f.onMessage(t, m)
