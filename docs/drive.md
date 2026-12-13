@@ -167,9 +167,11 @@ sync** on the phone and **File Sharing › Folder sync** on the Mac, in a Direct
   while it is in front, or **Sync now**. A pass runs only while the phone window is shown. The page
   shows the current folder, waiting or copying state, and the skipped count.
 - **Stopping.** Turning it off sends the withdrawal back on the socket that granted it, and the
-  file on its way stops before its `file.end`. The Mac taking the grant back, picking another
-  folder, or the window leaving also stops it; leaving the window keeps the grant, so the window
-  coming back resumes it. A replaced socket's grant is never reused.
+  file on its way stops before its `file.end`. Cancel on the Files page or the notification aborts
+  the sync file by id on that socket, with no batch (the Mac's sync entry has none), and releases
+  the pass's waiter; a late acceptance or end for it sends nothing. The Mac taking the grant back,
+  picking another folder, or the window leaving also stops it; leaving the window keeps the grant,
+  so the window coming back resumes it. A replaced socket's grant is never reused.
 
 The Mac side is in `mac/drop.js` with `mac/folder-sync.js`; the phone side is `FolderSync.kt`.
 `shared/test/folder-sync.js` drives the real Mac receive handler.

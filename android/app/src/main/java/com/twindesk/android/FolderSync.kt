@@ -30,6 +30,8 @@ class FolderSync(core: Core) : Feature(core) {
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "td-fsync").apply { isDaemon = true } }
     private val running = AtomicBoolean(false)
     private val waiting = ConcurrentHashMap<String, CompletableFuture<Boolean>>()
+    private val waitLock = Any() // a waiter is queued and released under this
+    private var passGen = 0 // bumped by every cancel: a waiter queued for an older pass is released at once
 
     @Volatile private var grant = ""
     @Volatile private var grantSocket: Any? = null
@@ -182,9 +184,12 @@ class FolderSync(core: Core) : Feature(core) {
     // Stop the files offered under this grant: the upload thread sees them gone and sends no
     // more, its file.end included. The grant's other files are untouched.
     private fun cancelActive(g: String) {
+        synchronized(waitLock) {
+            passGen++
+            for (f in waiting.values) f.complete(false)
+            waiting.clear()
+        }
         if (g.isNotEmpty()) core.files.cancelFolderSync(g)
-        for (f in waiting.values) f.complete(false)
-        waiting.clear()
         current = ""
     }
 
@@ -318,12 +323,18 @@ class FolderSync(core: Core) : Feature(core) {
         if (!current(g, socket)) return false
         val done = CompletableFuture<Boolean>()
         val made = AtomicBoolean(false)
+        val gen = synchronized(waitLock) { passGen }
         val ok = core.files.send(
             listOf(Files.Item(doc.uri, doc.name, read.size, rel)), kind = "folder-sync",
             batch = "fs-${UUID.randomUUID()}", sync = Files.SyncOffer(g, read.sha),
         ) { id ->
             made.set(true)
-            waiting[id] = done
+            // Queued only for the pass that is still live: a cancel that cleared the map
+            // meanwhile must not leave this waiter behind for its 120-second timeout.
+            synchronized(waitLock) {
+                if (gen != passGen || !current(g, socket)) done.complete(false)
+                else waiting[id] = done
+            }
         }
         if (!ok || !made.get()) {
             waiting.entries.removeIf { it.value === done }
