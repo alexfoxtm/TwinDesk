@@ -86,11 +86,11 @@ const { Adb } = require('../adb');
 const { Wired } = require('./wired');
 const { PhoneViews } = require('../phoneview');
 const { PhoneDrive } = require('../phonedrive');
-const { Updates } = require('../../shared/updates.js');
+const { Updates, installedVersion } = require('../../shared/updates.js');
 const { BleHost, BleLook } = require('../../shared/blepipe.js');
 const { wifiQuiet } = require('../../shared/blepolicy.js');
 const { NetLink } = require('../../shared/netlink.js');
-const { aboutInfo } = require('../../shared/about.js');
+const { aboutInfo, forkBuild } = require('../../shared/about.js');
 const { PeerLogs } = require('../../shared/peerlogs.js');
 const { MeshShadow } = require('../../shared/mesh-shadow.js');
 const { startDebug } = require('../../shared/debug-start.js');
@@ -1504,7 +1504,9 @@ app.whenReady().then(() => {
   }
   // New releases on GitHub: a notification once per version, the menu bar item and About › Updates.
   updates = new Updates({
-    current: app.getVersion(), platform: 'mac', repo: 'alexfoxtm/TwinDesk', getSettings: () => settings, getLanguage: () => i18n.locale,
+    // The installed build travels with the version: a tag with an older build (3.3.4-171 over an
+    // installed 3.3.4-172) is not an update. ios/ForkBuild.xcconfig is the same build About shows.
+    current: installedVersion(app.getVersion(), forkBuild()), platform: 'mac', repo: 'alexfoxtm/TwinDesk', getSettings: () => settings, getLanguage: () => i18n.locale,
     isBusy: () => !!(hub && hub.bus && hub.bus.connectedIds().length), // Install automatically waits until no device is connected
     save: () => store.saveSettings(settings), onChange: pushState,
     onShowModal: showUpdateWindow,
