@@ -169,7 +169,10 @@ sync** on the phone and **File Sharing › Folder sync** on the Mac, in a Direct
 - **Stopping.** Turning it off sends the withdrawal back on the socket that granted it, and the
   file on its way stops before its `file.end`. Cancel on the Files page or the notification aborts
   the sync file by id on that socket, with no batch (the Mac's sync entry has none), and releases
-  the pass's waiter; a late acceptance or end for it sends nothing. The Mac taking the grant back,
+  the pass's waiter; a late acceptance or end for it sends nothing. A pass keeps the generation it
+  started with: after a cancel it offers nothing more, an offer that went just before the tap is
+  cancelled by id too, and a restart queued before the tap (a resume or Sync now during the pass)
+  is retired. A resume or Sync now after it starts a new pass. The Mac taking the grant back,
   picking another folder, or the window leaving also stops it; leaving the window keeps the grant,
   so the window coming back resumes it. A replaced socket's grant is never reused.
 

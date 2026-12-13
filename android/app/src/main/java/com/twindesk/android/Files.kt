@@ -310,6 +310,9 @@ class Files(core: Core) : Feature(core) {
         // A folder sync's Mac entry has no batch: an id-only cancel on the granting socket
         // aborts exactly that transfer, and the waiter hears it here (the Mac tells nobody).
         if (out != null && out.photoSocket == null && out.kind == "folder-sync") {
+            // The person cancelled: end that pass and any restart queued before the tap, before
+            // its waiter is woken below (a resume or Sync now after it starts a new one).
+            core.folderSync.onCancel()
             var dropped = false
             synchronized(syncLock) {
                 for (f in outgoing.filter { it.folderSync && it.batch == batchId }) {
@@ -1375,6 +1378,16 @@ class Files(core: Core) : Feature(core) {
             if (!file.folderSync || file.syncGrant != grant) continue
             if (dropSync(file)) sendSyncCancel(file)
         }
+        core.changed()
+    }
+
+    // One folder-sync offer went after its pass generation was retired: take exactly that file
+    // out and tell the Mac by id, so a late acceptance cannot upload it. No hook: its waiter is
+    // already released, and a newer pass under the same grant keeps its own files.
+    fun cancelSyncOffer(id: String) {
+        if (id.isEmpty()) return
+        val sync = outgoing.find { it.folderSync && it.id == id } ?: return
+        if (dropSync(sync)) sendSyncCancel(sync)
         core.changed()
     }
 

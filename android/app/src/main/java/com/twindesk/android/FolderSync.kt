@@ -31,7 +31,10 @@ class FolderSync(core: Core) : Feature(core) {
     private val running = AtomicBoolean(false)
     private val waiting = ConcurrentHashMap<String, CompletableFuture<Boolean>>()
     private val waitLock = Any() // a waiter is queued and released under this
-    private var passGen = 0 // bumped by every cancel: a waiter queued for an older pass is released at once
+    // Bumped (under waitLock) by every cancel or explicit Cancel. A pass captures it when it
+    // starts and may offer nothing once it has moved on, and a restart asked for under an older
+    // generation is retired: a cancelled transfer must not start again behind the tap.
+    @Volatile private var passGen = 0
 
     @Volatile private var grant = ""
     @Volatile private var grantSocket: Any? = null
@@ -109,6 +112,16 @@ class FolderSync(core: Core) : Feature(core) {
         cancelActive(grant)
         if (phase == "copying") phase = "idle"
         core.changed()
+    }
+
+    // The person cancelled the file on its way (the Files page or the notification). This pass
+    // may offer nothing more, and a restart queued before the tap is retired, so nothing starts
+    // behind the cancelled transfer. A resume or Sync now after it asks again, as its own pass.
+    fun onCancel() {
+        synchronized(waitLock) {
+            passGen++
+            restart = false
+        }
     }
 
     // ---- the Mac's grant ----
@@ -207,49 +220,63 @@ class FolderSync(core: Core) : Feature(core) {
     // ---- the pass ----
 
     @Volatile private var restart = false
+    private var restartGen = 0 // the pass generation that asked for the restart
 
     private fun startPass() {
-        if (!on() || grant.isEmpty() || !MainActivity.shown) { restart = false; return }
-        if (!running.compareAndSet(false, true)) { restart = true; return } // resume when this pass ends
-        restart = false
+        if (!on() || grant.isEmpty() || !MainActivity.shown) { synchronized(waitLock) { restart = false }; return }
+        if (!running.compareAndSet(false, true)) {
+            synchronized(waitLock) { restart = true; restartGen = passGen } // resume when this pass ends
+            return
+        }
+        // The generation is this pass's own: a cancel after it makes the pass stale, and the
+        // restart below only runs if no cancel retired it since it was asked for.
+        val gen = synchronized(waitLock) { restart = false; passGen }
         val g = grant
         val socket = grantSocket
         io.execute {
-            try { copyPass(g, socket) }
+            try { copyPass(g, socket, gen) }
             catch (e: Exception) { Log.w("TwinDesk", "folder sync: ${e.message}") }
             finally {
                 running.set(false)
                 current = ""
                 if (phase == "copying") phase = "idle"
                 core.changed()
-                if (restart) { restart = false; startPass() }
+                val again = synchronized(waitLock) {
+                    val go = restart && restartGen == passGen
+                    restart = false
+                    go
+                }
+                if (again) startPass()
             }
         }
     }
 
-    private fun copyPass(g: String, socket: Any?) {
+    // The pass generation is still the live one (no cancel or explicit Cancel since it began).
+    private fun live(gen: Int): Boolean = gen == passGen
+
+    private fun copyPass(g: String, socket: Any?, gen: Int) {
         val root = tree() ?: return
-        if (!current(g, socket)) return
+        if (!current(g, socket) || !live(gen)) return
         phase = "copying"
         skipped = 0
         copied = 0
         note = ""
         core.changed()
-        walk(root, DocumentsContract.getTreeDocumentId(root), "", g, socket)
+        walk(root, DocumentsContract.getTreeDocumentId(root), "", g, socket, gen)
         core.changed()
     }
 
-    private fun walk(root: Uri, docId: String, prefix: String, g: String, socket: Any?): Boolean {
-        if (!current(g, socket)) return false
+    private fun walk(root: Uri, docId: String, prefix: String, g: String, socket: Any?, gen: Int): Boolean {
+        if (!current(g, socket) || !live(gen)) return false
         val names = HashSet<String>()
         for (doc in children(root, docId)) {
-            if (!current(g, socket)) return false
+            if (!current(g, socket) || !live(gen)) return false
             val rel = if (prefix.isEmpty()) doc.name else "$prefix/${doc.name}"
             if (ignored(doc.name) || !safe(doc.name)) { skipped++; continue }
             val key = java.text.Normalizer.normalize(doc.name, java.text.Normalizer.Form.NFC).lowercase()
             if (!names.add(key)) { skipped++; continue } // case or normalization collision
             if (doc.dir) {
-                if (!doc.virtual && !walk(root, doc.id, rel, g, socket)) return false
+                if (!doc.virtual && !walk(root, doc.id, rel, g, socket, gen)) return false
                 continue
             }
             if (doc.virtual) { skipped++; continue }
@@ -257,7 +284,7 @@ class FolderSync(core: Core) : Feature(core) {
             core.changed()
             val read = read(doc) ?: run { skipped++; continue } // unreadable, or changed while read
             if (!current(g, socket)) return false
-            if (!sendOne(doc, rel, read, g, socket)) return false
+            if (!sendOne(doc, rel, read, g, socket, gen)) return false
             copied++
             core.changed()
         }
@@ -319,16 +346,20 @@ class FolderSync(core: Core) : Feature(core) {
         }
     }.getOrNull()
 
-    private fun sendOne(doc: Doc, rel: String, read: Read, g: String, socket: Any?): Boolean {
+    private fun sendOne(doc: Doc, rel: String, read: Read, g: String, socket: Any?, gen: Int): Boolean {
         if (!current(g, socket)) return false
+        // This pass began before a cancel: it offers nothing more. The pass a resume or Sync now
+        // starts reads the file again.
+        if (!live(gen)) return false
         val done = CompletableFuture<Boolean>()
         val made = AtomicBoolean(false)
-        val gen = synchronized(waitLock) { passGen }
+        var madeId = ""
         val ok = core.files.send(
             listOf(Files.Item(doc.uri, doc.name, read.size, rel)), kind = "folder-sync",
             batch = "fs-${UUID.randomUUID()}", sync = Files.SyncOffer(g, read.sha),
         ) { id ->
             made.set(true)
+            madeId = id
             // Queued only for the pass that is still live: a cancel that cleared the map
             // meanwhile must not leave this waiter behind for its 120-second timeout.
             synchronized(waitLock) {
@@ -340,9 +371,10 @@ class FolderSync(core: Core) : Feature(core) {
             waiting.entries.removeIf { it.value === done }
             return false
         }
-        // Withdrawn, replaced or hidden while the offer went: stop it before it uploads.
-        if (!current(g, socket)) {
-            core.files.cancelFolderSync(g)
+        // Withdrawn, replaced, hidden or cancelled while the offer went: stop it before it
+        // uploads, even if the cancel reached the queue before this offer did.
+        if (!current(g, socket) || !live(gen)) {
+            core.files.cancelSyncOffer(madeId)
             waiting.entries.removeIf { it.value === done }
             return false
         }
