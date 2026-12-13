@@ -35,7 +35,8 @@
 // near: {list() → [{id, name, os}], invite(id)}: devices linked over Bluetooth (blepipe.js BleHost),
 // for an iPhone that isn't in a session: an invite wakes TwinDesk there, which comes back (Ble.swift).
 // bins: where the helper may be (the first that exists). usbSerials(): UDIDs on a cable whose app
-// is on this session (shared/iosnet.js). cfg()/setCfg(patch): {auto, days, keep, device: {phoneId: udid}}.
+// is on this session (shared/iosnet.js). cfg()/setCfg(patch): {auto, days, keep, device: {phoneId: udid},
+// apps: {udid: [app]} (the last look at each device's apps, so a restart still lists them)}.
 // vault: {load() → string, save(string)} sealed by the system, or null where it can't.
 // Events: 'change' (this.view).
 'use strict';
@@ -104,6 +105,20 @@ function mergeDevices(mux, core) {
 }
 
 // A state as the helper gives it: short strings by name, nothing else.
+// The apps kept in the settings, as they were looked at (anything else in there is dropped).
+function cleanApps(saved) {
+  const out = {};
+  if (!saved || typeof saved !== 'object') return out;
+  for (const [udid, list] of Object.entries(saved).slice(-5)) {
+    if (!/^[0-9A-Fa-f-]{20,64}$/.test(udid) || !Array.isArray(list)) continue;
+    out[udid] = list.slice(0, 50).filter((x) => x && typeof x.bundleId === 'string').map((x) => ({
+      bundleId: str(x.bundleId), name: str(x.name, 100), version: str(x.version, 40), team: str(x.team, 20), teamName: str(x.teamName, 100),
+      expires: Number(x.expires) || 0, twindesk: TWINDESK.test(x.bundleId),
+    }));
+  }
+  return out;
+}
+
 function cleanState(o) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
   const out = {};
@@ -145,7 +160,7 @@ class IosSign extends EventEmitter {
     this.bin = (bins || []).find((b) => { try { return fs.statSync(b).isFile(); } catch { return false; } }) || '';
     this.info = null; // the helper's {anyIpa, anisette, version}
     this.devices = []; // [{udid, name, usb}]
-    this.apps = {}; // udid -> [{bundleId, name, version, team, teamName, expires}]
+    this.apps = cleanApps(this.cfg().on === true ? this.cfg().apps : null); // udid -> [{bundleId, name, version, team, teamName, expires, twindesk}], as last looked at
     this.phone = null; // sign.state: {signedIn, email, until, auto, updateV}
     this.run = null; // {from: 'phone'|'here'|'kept', udid, step, percent, need, error, done, proc}
     this.last = null; // how the last run ended: {error} | {done}
@@ -692,6 +707,12 @@ class IosSign extends EventEmitter {
     return have.size === 1 ? [...have][0] : '';
   }
 
+  // The apps last seen on each device, kept for the next start (the 5 last looked at).
+  _saveApps() {
+    const keep = Object.fromEntries(Object.entries(this.apps).slice(-5));
+    if (JSON.stringify(keep) !== JSON.stringify(this.cfg().apps || {})) this.setCfg({ apps: keep });
+  }
+
   // The connected iPhone's own device among those seen: the one whose TwinDesk runs out when the
   // iPhone's own profile does (sign.state's expires), when exactly one does ('' otherwise).
   _byPhone(have) {
@@ -899,7 +920,11 @@ class IosSign extends EventEmitter {
 
   async _scan() {
     if ((!this.bin && !this.developer) || this.stopped) return;
-    if (this.cfg().on !== true) { this.accountStatus = 'unknown'; this.devListError = true; this.devices = []; this.apps = {}; this.localApps = {}; this.localArm = {}; this.armFloor = {}; return this._changed(); }
+    if (this.cfg().on !== true) { // off: nothing is looked at, and the apps last seen are forgotten
+      this.accountStatus = 'unknown'; this.devListError = true; this.devices = []; this.apps = {}; this.localApps = {}; this.localArm = {}; this.armFloor = {};
+      if (this.cfg().apps) this.setCfg({ apps: undefined });
+      return this._changed();
+    }
     const controller = new AbortController();
     this.scan = controller;
     const { signal } = controller;
@@ -969,13 +994,14 @@ class IosSign extends EventEmitter {
           const a = await this._once({ op: 'apps', udid: d.muxUdid });
           if (signal.aborted || !Array.isArray(a?.apps)) return;
           // A retired copy must not re-enter Refresh all as an ordinary cached app.
-          this.apps[d.udid] = a.apps.slice(0, 50).filter((x) => x && typeof x.bundleId === 'string' && !ORIGINAL_APP.test(x.bundleId)).map((x) => ({
-            bundleId: str(x.bundleId), name: str(x.name, 100), version: str(x.version, 40), team: str(x.team, 20), teamName: str(x.teamName, 100),
-            expires: Number(x.expires) || 0, twindesk: TWINDESK.test(x.bundleId),
-          })).sort((p, q) => p.expires - q.expires);
+          this.apps[d.udid] = (cleanApps({ [d.udid]: a.apps.filter((x) => x && typeof x.bundleId === 'string' && !ORIGINAL_APP.test(x.bundleId)) })[d.udid] || [])
+            .sort((p, q) => p.expires - q.expires);
         }));
       }
-      if (!local) this._remember(this._udid());
+      if (!local) {
+        this._saveApps();
+        this._remember(this._udid());
+      }
     } finally {
       this.scan = null;
     }
