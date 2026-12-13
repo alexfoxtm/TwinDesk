@@ -53,6 +53,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +79,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -421,6 +424,26 @@ internal fun BoxScope.ViewerChrome(
     // The bar's Displays & desktops button then opens the Dock instead of its menu.
     val dockReady = desks != null && desks.displays.isNotEmpty() && core.host?.os == "mac" && s.sharing && (s.inputOn || s.displayPicker)
     LaunchedEffect(dockOpen) { if (dockOpen) s.refreshDesktops() }
+    // The apps row follows the Dock's visibility, this composition's disposal and the viewer's
+    // lifecycle: the client keeps its own eligibility and invalidates independently of this.
+    val dockApps = s.dockApps
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val openNow by rememberUpdatedState(dockOpen)
+    DisposableEffect(lifecycleOwner, dockApps) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> if (openNow) dockApps.show()
+                Lifecycle.Event.ON_STOP -> dockApps.hide()
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            dockApps.hide()
+        }
+    }
+    LaunchedEffect(dockOpen, dockApps) { if (dockOpen) dockApps.show() else dockApps.hide() }
     LaunchedEffect(dockReady, s.sharing, s.remote, s.spaces) {
         if (!dockReady) dock = DockModel.Visibility()
         if ((menu == "view" && !s.sharing && !dockReady) || (menu == "display" && (dockReady || (!s.remote && !s.spaces)))) menu = ""
@@ -541,6 +564,8 @@ internal fun BoxScope.ViewerChrome(
         reduceMotion = reduceMotion,
         onDisplay = s::selectDisplay,
         onDesktop = { displayId, spaceId -> s.selectDesktop(displayId, spaceId) },
+        apps = if (dockApps.available) dockApps.rows else emptyList(),
+        onApp = { app -> dockApps.activate(app) },
     )
 }
 
