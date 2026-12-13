@@ -142,11 +142,8 @@ object DockModel {
         return if (past <= pitch / 2) -past else pitch - past
     }
 
-    // Whether the picture pane's shield covers the Mac picture: while the Dock is shown and until
-    // its exit animation has finished. Both Fold panes read this one lifetime, so a DOWN during
-    // the dismissal cannot reach the Mac. transitionCurrent is AnimatedVisibility's
-    // currentState: it stays true through the exit and through a rapid reopen during it.
-    fun shield(shown: Boolean, transitionCurrent: Boolean): Boolean = shown || transitionCurrent
+    // Cover the first frame on open and retain both guards until AnimatedVisibility removes its content.
+    fun shield(shown: Boolean, contentMounted: Boolean): Boolean = shown || contentMounted
 
     // Hidden by default. lastTouch: the last touch on the Dock (or when it opened), in ms.
     data class Visibility(val shown: Boolean = false, val lastTouch: Long = 0L) {

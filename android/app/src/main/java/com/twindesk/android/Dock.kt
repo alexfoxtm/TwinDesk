@@ -61,9 +61,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -81,6 +81,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -120,9 +121,7 @@ private val SideBySideAt = 634.dp
 
 private fun now() = android.os.SystemClock.uptimeMillis()
 
-// The lifetime the two Fold panes share. MacDock writes it from the Dock's real transition state;
-// the picture pane's shield reads it, and it clears when MacDock leaves the composition, so no
-// stale shield can outlive the Dock.
+// Both panes watch the lifetime of the animated content, including an interrupted entrance.
 @Stable
 internal class DockShield {
     var active by mutableStateOf(false)
@@ -142,7 +141,7 @@ internal fun BoxScope.MacDock(
     reduceMotion: Boolean,
     onDisplay: (String) -> Unit,
     onDesktop: (String, String) -> Unit,
-) {
+) = key(state, shield) {
     var visibility by state
     val open = visibility.shown && items.isNotEmpty()
     LaunchedEffect(visibility, items.isEmpty()) {
@@ -152,19 +151,10 @@ internal fun BoxScope.MacDock(
         if (visibility.due(now())) visibility = DockModel.Visibility()
     }
     BackHandler(open) { visibility = visibility.outside() }
-    // AnimatedVisibility keeps its content for the exit: the outside shield stays until it is gone,
-    // so a tap during the fade neither presses the Mac picture nor a Dock tile that is leaving.
     val transition = remember { MutableTransitionState(false) }
     transition.targetState = open
-    val captured = DockModel.shield(open, transition.currentState)
-    // The picture pane reads the same lifetime: it stays shielded until this exit has finished.
-    SideEffect { shield.active = captured }
-    DisposableEffect(Unit) { onDispose { shield.active = false } }
-    if (captured) {
-        // A tap outside the Dock hides it and does not reach the Mac.
-        Box(Modifier.fillMaxSize().zIndex(3f).clickable(remember { MutableInteractionSource() }, null) {
-            visibility = visibility.outside()
-        }.semantics { contentDescription = tr("Hide Dock") })
+    if (DockModel.shield(open, shield.active)) {
+        DockPictureShield(shield, Modifier.zIndex(3f)) { visibility = visibility.outside() }
     } else if (items.isNotEmpty()) {
         DockHandle(
             Modifier.align(Alignment.BottomCenter).zIndex(3f)
@@ -179,6 +169,12 @@ internal fun BoxScope.MacDock(
             .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
     ) {
+        // A reversed entrance can still draw tiles even when both transition states are false.
+        // Release this viewer's shield only when its content actually leaves composition.
+        DisposableEffect(shield) {
+            shield.active = true
+            onDispose { shield.active = false }
+        }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (note.isNotEmpty()) Text(
                 note, color = Ink, fontSize = 12.sp,
@@ -555,10 +551,17 @@ private fun DockMonitor(virtual: Boolean, tint: Color) {
     }
 }
 
-// A folded window: the picture is in the other pane, so a tap there hides the Dock too (and does
-// not reach the Mac) while it is open.
+// Disposal runs after composition. Recheck at placement so the old guard cannot catch a DOWN
+// in the frame between removing the Dock and recomposing this pane.
 @Composable
-internal fun DockPictureShield(onTap: () -> Unit) {
-    Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onTap)
-        .semantics { contentDescription = tr("Hide Dock") })
+internal fun DockPictureShield(shield: DockShield, modifier: Modifier = Modifier, onTap: () -> Unit) {
+    Layout(modifier = modifier, content = {
+        Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onTap)
+            .semantics { contentDescription = tr("Hide Dock") })
+    }) { children, constraints ->
+        val guard = children.single().measure(constraints)
+        layout(guard.width, guard.height) {
+            if (shield.active) guard.place(0, 0)
+        }
+    }
 }

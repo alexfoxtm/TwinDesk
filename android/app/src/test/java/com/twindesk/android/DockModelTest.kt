@@ -173,10 +173,10 @@ class DockModelTest {
     // a DOWN mid-fade must not reach the Mac. It is gone once the exit has finished, and a reopen
     // during the fade keeps it.
     @Test fun thePictureShieldOutlivesTheDockUntilItsExitFinishes() {
-        assertTrue("open", DockModel.shield(shown = true, transitionCurrent = false))
-        assertTrue("still fading out", DockModel.shield(shown = false, transitionCurrent = true))
-        assertTrue("reopened during the fade", DockModel.shield(shown = true, transitionCurrent = true))
-        assertFalse("the exit finished: normal picture input", DockModel.shield(shown = false, transitionCurrent = false))
+        assertTrue("open", DockModel.shield(shown = true, contentMounted = false))
+        assertTrue("still fading out", DockModel.shield(shown = false, contentMounted = true))
+        assertTrue("reopened during the fade", DockModel.shield(shown = true, contentMounted = true))
+        assertFalse("the exit finished: normal picture input", DockModel.shield(shown = false, contentMounted = false))
     }
 
     // An accessibility page moves a viewport, not a whole pitch, so a list can rest mid-cell.

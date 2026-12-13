@@ -145,7 +145,7 @@ internal fun ViewerWithLogin(
         if (login) ViewerLoginSurface(lockPage, fast, bar.value && !folded, keyboard)
         // The same lifetime as the Dock's own outside shield: a tap while it fades still cannot
         // reach the Mac picture.
-        if (folded && DockModel.shield(dock.value.shown, shield.active)) DockPictureShield { dock.value = dock.value.outside() }
+        if (folded && DockModel.shield(dock.value.shown, shield.active)) DockPictureShield(shield) { dock.value = dock.value.outside() }
         pictureOverlay()
     }, rail = rail) {
         val stop: () -> Unit = { closeLogin(); core.screen.control(share = false) }

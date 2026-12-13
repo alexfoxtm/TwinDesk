@@ -13,7 +13,7 @@ internal fun Viewer(core: Core, host: WebHost, rail: MirrorRail, started: Boolea
     ViewerFrame(core, host, close, pictureOverlay = {
         // The same lifetime as the Dock's own outside shield: a tap while it fades still cannot
         // reach the Mac picture.
-        if (folded && DockModel.shield(dock.value.shown, shield.active)) DockPictureShield { dock.value = dock.value.outside() }
+        if (folded && DockModel.shield(dock.value.shown, shield.active)) DockPictureShield(shield) { dock.value = dock.value.outside() }
     }, rail = rail) {
         val bar = remember { mutableStateOf(true) }
         val keyboard = viewerKeyboardVisible()

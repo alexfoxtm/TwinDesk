@@ -262,9 +262,9 @@ A macOS-like Dock replaces the Displays & desktops sheet (`android/.../Dock.kt` 
 - **Overlay**: it never takes room from the picture, never letterboxes it and never changes the viewer
   size the Mac gets. On iOS, touches on the picture outside the toolbar and Dock handle reach the
   picture while the Dock is hidden. At an active Duo hinge, viewer hits stay in their pane and the
-  crease stays clear. While the Dock shows or fades out, the picture pane's shield shares the Dock's
-  whole lifetime, so a tap during the dismissal cannot reach the Mac picture; it is gone once the exit
-  has finished, and normal picture input returns.
+  crease stays clear. On Android, the Dock blocks taps in its own pane and in the separate Fold
+  picture pane until Compose removes the animated content, even when dismissal interrupts opening.
+  Closing disables picks immediately. Once the Dock is gone, normal picture input returns.
 - **Showing and hiding** (`DockModel.Visibility`): hidden by default. A small handle at the bottom shows
   it on a tap or on an upward swipe that starts on the handle; the bar's Displays & desktops button opens
   it too. It hides 3 s after the last touch on it, right after a pick, or on a tap outside it. Touches on
