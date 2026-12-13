@@ -153,7 +153,7 @@ final class Injector {
       scroll(dx: (ev["dx"] as? NSNumber)?.doubleValue ?? 0, dy: (ev["dy"] as? NSNumber)?.doubleValue ?? 0, lines: false, at: at)
     case "in.kd", "in.ku":
       guard let code = ev["code"] as? String else { return }
-      key(code, down: t == "in.kd")
+      key(code, down: t == "in.kd", mods: (ev["mods"] as? NSNumber)?.intValue)
     default:
       log("input: unknown \(t)")
     }
@@ -194,7 +194,12 @@ final class Injector {
     post(e)
   }
 
-  func key(_ code: String, down: Bool) {
+  /// mods (in.kd from a viewer, mac/input.js): 1 Shift, 2 Control, 4 Option, 8 Command down where
+  /// the keys are typed, as this Mac's keys (after the Ctrl/Cmd swap); nil = not said.
+  func key(_ code: String, down: Bool, mods: Int? = nil) {
+    if down, let mods, mods >= 0, KeyCodes.modifiers[code] == nil, code != "Fn", code != "CapsLock" {
+      settleMods(mods)
+    }
     if let kt = KeyCodes.system[code] { return systemKey(kt, down: down) }
     if code == "Space", let space = KeyCodes.vk(code) {
       // Keep repeats and key-up on the path chosen for the first key-down.
@@ -249,6 +254,24 @@ final class Injector {
     e?.flags = flags.union(KeyCodes.keyFlags(vk))
     if repeating { e?.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
     post(e)
+  }
+
+  /// A modifier we pressed for the viewer that mods says is not down there lost its key-up on
+  /// the way: let go, by the same key-up a real release takes, before the key it would change.
+  /// Ours only (heldMods, cleared when another device's input comes), and never one the person
+  /// here holds: our events come from a .privateState source, so .hidSystemState is only theirs
+  /// (Capture.syncPhysicalKeys reads it the same way).
+  private func settleMods(_ mods: Int) {
+    let physical = { (bit: Int) -> Bool in
+      ModSettle.all.first { $0.bit == bit }?.codes.contains { code in
+        guard let vk = KeyCodes.vk(code) else { return false }
+        return CGEventSource.keyState(.hidSystemState, key: vk)
+      } ?? false
+    }
+    for code in ModSettle.releases(held: heldMods, mods: mods & 15, physical: physical) {
+      log("\(code) was still down here, not where the keys are typed: let go")
+      key(code, down: false)
+    }
   }
 
   static func kind(_ code: String) -> String {

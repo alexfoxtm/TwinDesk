@@ -15,6 +15,10 @@ const P = require('../shared/protocol.js');
 const IN_TYPES = [P.T.IN_MOVE, P.T.IN_DOWN, P.T.IN_UP, P.T.IN_WHEEL, P.T.IN_KEY_DOWN, P.T.IN_KEY_UP];
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
+// in.kd's mods (1 Shift, 2 Control, 4 Option, 8 Command) as this Mac's keys: with the Ctrl/Cmd
+// swap the viewer's Control is Command here and its Command is Control (P.mapKeyFromOtherPlatform).
+const modsHere = (mods, swap) => (swap ? (mods & 5) | ((mods & 2) << 2) | ((mods & 8) >> 2) : mods);
+
 // The text-field check after a tap (`screen.textFocus`). Android asks after every primary release. An iOS viewer
 // asks only for a tap it numbered itself (`focus` on that tap's in.mu). The number is not a permission: the release must first be input
 // this Mac accepted and injected.
@@ -191,6 +195,11 @@ class Input {
       default: // in.kd / in.ku
         if (typeof msg.code !== 'string' || msg.code.length > 32) return false;
         ev = { t: msg.t, code: swapKeys ? P.mapKeyFromOtherPlatform(msg.code) : msg.code };
+        // The modifiers down at the viewer, on key-downs only: the helper lets go of one it still
+        // holds for this input that isn't (Inject.settleMods). An older viewer sends none.
+        if (msg.t === P.T.IN_KEY_DOWN && Number.isInteger(msg.mods) && msg.mods >= 0) {
+          ev.mods = modsHere(msg.mods & 15, swapKeys);
+        }
     }
     const pen = msg.t === P.T.IN_MOVE || msg.t === P.T.IN_DOWN || msg.t === P.T.IN_UP ? P.penOf(msg.pen) : null;
     if (pen) ev.pen = pen; // a phone's stylus: a tablet pen (Inject.swift)
