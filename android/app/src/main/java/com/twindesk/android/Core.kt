@@ -1032,7 +1032,12 @@ class Core private constructor(val ctx: Context) : Link.Events {
         }
     }
 
-    override fun onMessage(m: JSONObject, route: Link.TrustedRoute?, source: okhttp3.WebSocket) {
+    override fun dockAdmission() = screen.dockAdmission()
+
+    override fun onMessage(m: JSONObject, route: Link.TrustedRoute?, source: okhttp3.WebSocket) =
+        onMessage(m, route, source, dockAdmission())
+
+    override fun onMessage(m: JSONObject, route: Link.TrustedRoute?, source: okhttp3.WebSocket, policy: Link.TrustedRoute?) {
         val fromEmbedded = link.isEmbeddedSource(source)
         val t = m.optString("t")
         if (t == Proto.T.PHONE_DBG) {
@@ -1047,6 +1052,12 @@ class Core private constructor(val ctx: Context) : Link.Events {
         // Still the socket thread. Pointer compares this with the time it runs on its overlay worker (after the main-thread hop).
         val pointerAt = if (t == Proto.T.PHONE_POINTER) SystemClock.uptimeMillis() else -1L
         val revision = link.widgetRouteRevision
+        // Keep the accepted policy across both queues. An alternate or an unrelated
+        // source can still reach the legacy viewer, but cannot speak for Apps.
+        val dock = policy?.takeIf {
+            route != null && route.marker === source && it.marker === source &&
+                route.revision === revision && it.revision === revision && link.admitted(route)
+        }
         val posted = main.post {
             val admitted = link.acceptsPostedMessage(source, fromEmbedded, m)
             if (t == Proto.T.PHONE_APPS_LIST) {
@@ -1058,6 +1069,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
                 return@post
             }
             if (!admitted) return@post
+            val currentDock = dock?.takeIf { it === dockAdmission() && link.admitted(it) }
             if ((t == DevCtl.STATE || t == DevCtl.DO) &&
                 (revision !== link.widgetRouteRevision || route?.marker !== source || !link.accepts(route))) return@post
             if (t == Proto.T.PHONE_APP_INFO) {
@@ -1098,7 +1110,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
                         f === mirror -> mirror.onMessage(t, m, route, fromEmbedded)
                         f === macSound -> macSound.onMessage(t, m, route.takeIf { fromEmbedded })
                         f === screen && t == "rtc.offer" -> {
-                            screen.onOffer(m, route, fromEmbedded)
+                            screen.onOffer(m, route, fromEmbedded, currentDock)
                             true
                         }
                         f === screen && t == "rtc.ice" && fromEmbedded -> {
@@ -1107,15 +1119,12 @@ class Core private constructor(val ctx: Context) : Link.Events {
                         }
                         f === remote && t == Proto.T.REMOTE_STATE -> remote.onMessage(t, m, route)
                         f === screen && (t == Proto.T.SCREEN_APPS_RESULT || t == Proto.T.SCREEN_APP_ACTIVATE_RESULT) -> {
-                            screen.dockApps.onResult(t, m, route)
+                            screen.dockApps.onResult(t, m, currentDock)
                             true
                         }
-                        f === screen && t == "screen.state" -> {
-                            screen.noteSharingRoute(m, route)
-                            // Only a state that was delivered on the tenure still current when it
-                            // is applied may scope the Apps permission; a queued old one may not.
-                            screen.onMessage(t, m,
-                                route?.takeIf { it.revision === revision && link.widgetRouteRevision === revision })
+                        f === screen && (t == "screen.state" || t == "stream.input") -> {
+                            if (t == "screen.state") screen.noteSharingRoute(m, route)
+                            screen.onMessage(t, m, currentDock)
                         }
                         pointerAt >= 0L && f === pointer -> pointer.onPointer(m, pointerAt)
                         else -> f.onMessage(t, m)
