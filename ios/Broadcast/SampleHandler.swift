@@ -32,6 +32,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var sentConfig: Data?
     private var inflight = 0 // bytes handed to the socket not yet sent
     private var rx = Data()
+    private var active = false // this broadcast's session is current; its old callbacks are dropped
     private var started = false
     private var acked = false // the app answered: it has the screen
     private var wanted = false // a computer or phone watches: encode
@@ -46,36 +47,62 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         let c = NWConnection(host: "127.0.0.1", port: 47832, using: .tcp)
-        conn = c
-        c.stateUpdateHandler = { [weak self] st in
-            guard let self = self else { return }
-            switch st {
-            case .ready:
-                self.started = true
-                self.read()
-                self.q.asyncAfter(deadline: .now() + 5) { [weak self] in
-                    guard let self = self, !self.acked else { return }
-                    self.finishBroadcastWithError(NSError(domain: "TwinDesk", code: 4, userInfo: [NSLocalizedDescriptionKey:
-                        tr("Open TwinDesk and connect to a computer, then share the screen again.")]))
+        q.sync {
+            // A broadcast is a session of its own: none of the old one's state (its ack, its
+            // deadline, its connection) carries over, and once it is replaced its callbacks are
+            // dropped by the `active` and `conn === c` checks below.
+            active = true
+            started = false
+            acked = false
+            wanted = false
+            rx = Data()
+            inflight = 0
+            lastFrame = .invalid
+            forceKey = true
+            sentConfig = nil
+            if let s = session { VTCompressionSessionInvalidate(s) }
+            session = nil
+            conn?.cancel()
+            conn = c
+            c.stateUpdateHandler = { [weak self] st in
+                guard let self = self, self.active, self.conn === c else { return }
+                switch st {
+                case .ready:
+                    self.started = true
+                    self.read(c)
+                    self.q.asyncAfter(deadline: .now() + 5) { [weak self] in
+                        guard let self = self, self.active, self.conn === c, !self.acked else { return }
+                        self.end(4, "Open TwinDesk and connect to a computer, then share the screen again.")
+                    }
+                case .failed, .waiting:
+                    if !self.started {
+                        self.end(1, "Open TwinDesk and connect to a computer, then share the screen again.")
+                    }
+                default: break
                 }
-            case .failed, .waiting:
-                if !self.started {
-                    self.finishBroadcastWithError(NSError(domain: "TwinDesk", code: 1, userInfo: [NSLocalizedDescriptionKey:
-                        tr("Open TwinDesk and connect to a computer, then share the screen again.")]))
-                }
-            default: break
             }
+            c.start(queue: q)
         }
-        c.start(queue: q)
     }
 
     override func broadcastFinished() {
         q.sync {
+            active = false
             send(1, json: ["stopped": 1])
             if let s = session { VTCompressionSessionCompleteFrames(s, untilPresentationTimeStamp: .invalid); VTCompressionSessionInvalidate(s) }
             session = nil
             conn?.cancel()
+            conn = nil
         }
+    }
+
+    // Ends this broadcast at most once. A callback from a connection or a deadline that is no
+    // longer the session's does nothing: after a restart, or after the broadcast already ended.
+    private func end(_ code: Int, _ message: String) {
+        guard active else { return }
+        active = false
+        conn?.cancel()
+        finishBroadcastWithError(NSError(domain: "TwinDesk", code: code, userInfo: [NSLocalizedDescriptionKey: tr(message)]))
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
@@ -84,6 +111,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let orient = (CMGetAttachment(sampleBuffer, key: RPVideoSampleOrientationKey as CFString, attachmentModeOut: nil) as? NSNumber)
             .flatMap { CGImagePropertyOrientation(rawValue: $0.uint32Value) } ?? .up
         q.sync {
+            guard active else { return }
             // At most `fps`, and never while the socket is backed up (frames dropped, not queued).
             if lastFrame.isValid, CMTimeGetSeconds(CMTimeSubtract(pts, lastFrame)) < 1.0 / Double(fps) - 0.002 { return }
             if inflight > 3 << 20 { forceKey = true; return }
@@ -98,10 +126,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 forceKey = false
                 props = [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary
             }
+            let current = conn
             VTCompressionSessionEncodeFrame(s, imageBuffer: px, presentationTimeStamp: pts, duration: .invalid,
                                             frameProperties: props, infoFlagsOut: nil) { [weak self] status, _, sb in
                 guard status == noErr, let sb = sb, let self = self else { return }
-                self.q.async { self.encoded(sb) }
+                self.q.async {
+                    guard self.active, let current = current, self.conn === current else { return }
+                    self.encoded(sb)
+                }
             }
         }
     }
@@ -261,18 +293,23 @@ final class SampleHandler: RPBroadcastSampleHandler {
         f.append(payload)
         let n = f.count
         inflight += n
-        c.send(content: f, completion: .contentProcessed { [weak self] _ in self?.q.async { self?.inflight -= n } })
+        c.send(content: f, completion: .contentProcessed { [weak self] _ in
+            self?.q.async {
+                guard let self = self, self.conn === c else { return }
+                self.inflight -= n
+            }
+        })
     }
 
-    private func read() {
-        conn?.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, done, err in
-            guard let self = self else { return }
+    private func read(_ c: NWConnection) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, done, err in
+            guard let self = self, self.active, self.conn === c else { return }
             if let d = data { self.rx.append(d); self.parse() }
             if done || err != nil {
-                self.finishBroadcastWithError(NSError(domain: "TwinDesk", code: 2, userInfo: [NSLocalizedDescriptionKey: tr("TwinDesk stopped sharing the screen.")]))
+                self.end(2, "TwinDesk stopped sharing the screen.")
                 return
             }
-            self.read()
+            if self.active, self.conn === c { self.read(c) }
         }
     }
 
@@ -285,7 +322,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             rx = rx.subdata(in: (rx.startIndex + 5 + n)..<rx.endIndex)
             guard type == 1, let m = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { continue }
             if m["stop"] != nil {
-                finishBroadcastWithError(NSError(domain: "TwinDesk", code: 3, userInfo: [NSLocalizedDescriptionKey: tr("Stopped from the computer.")]))
+                end(3, "Stopped from the computer.")
                 return
             }
             if m["ack"] != nil { acked = true }

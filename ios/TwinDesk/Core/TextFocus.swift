@@ -212,7 +212,24 @@ struct HeldKeys {
         let inputEpoch: Int?
     }
 
+    // The modifier kind (Keys.mods' bits) each modifier code is.
+    private static let modifiers: [String: Int] = ["ShiftLeft": 1, "ShiftRight": 1, "ControlLeft": 2, "ControlRight": 2,
+                                                   "AltLeft": 4, "AltRight": 4, "MetaLeft": 8, "MetaRight": 8]
+
     private var owners: [String: Owner] = [:]
+
+    /// The modifiers held where the keys are typed (1 Shift, 2 Control, 4 Option, 8 Command), read from the
+    /// presses still held: the soft keyboard has no event of its own to read them from, and a cancel that
+    /// forgets the keys forgets these with them.
+    var mods: Int { owners.keys.reduce(0) { $0 | (Self.modifiers[$1] ?? 0) } }
+
+    /// The mods a soft key carries: every held modifier stays claimed (the Mac must not settle away one
+    /// the person still holds), Shift is added for a shifted character, and pressed around it only when
+    /// it is not held already.
+    func softMods(shift: Bool) -> (pressShift: Bool, mods: Int) {
+        let held = mods
+        return (shift && held & 1 == 0, held | (shift ? 1 : 0))
+    }
 
     mutating func press(_ code: String, to owner: Owner) { owners[code] = owner }
 

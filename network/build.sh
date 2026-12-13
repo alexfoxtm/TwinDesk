@@ -112,6 +112,7 @@ stage=""
 link_stage=""
 lock=""
 lock_owner=""
+claim=""
 cleanup() {
     if [[ -n "$stage" ]]; then
         # Published already (the entry points into the stage): keep exactly its payload and drop
@@ -126,6 +127,15 @@ cleanup() {
         fi
     fi
     [[ -z "$link_stage" ]] || rm -rf "$link_stage"
+    # A claim is ours only while it holds our pid (or before the pid is written);
+    # an interrupt must not drop another's.
+    if [[ -n "$claim" ]]; then
+        local claim_owner
+        claim_owner=$(cat "$claim/owner" 2>/dev/null || true)
+        if [[ -z "$claim_owner" || "$claim_owner" = "$$" ]]; then
+            rm -rf "$claim"
+        fi
+    fi
     # Only the lock this process booked is removed; a waiting process leaves it alone.
     if [[ -n "$lock" && -n "$lock_owner" && "$(cat "$lock/owner" 2>/dev/null || true)" = "$lock_owner" ]]; then
         rm -rf "$lock"
@@ -252,6 +262,27 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             # merely waiting must never let the cleanup remove the lock another publisher holds.
             lockdir="$cache_root/.lock.$key"
             tries=${TWINDESK_NETWORK_LOCK_WAIT:-60}
+            # An abandoned lock is removed only from inside a claim directory: one claimer at a
+            # time, and no new owner can appear while it exists (taking the lock needs the
+            # directory removed first), so the owner is re-read under the claim and a lock taken
+            # meanwhile is left alone. Two recoverers can no longer both treat it as theirs.
+            claim_stale() {
+                local owner="$1" now
+                claim="$lockdir/claim"
+                if ! mkdir "$claim" 2>/dev/null; then
+                    claim=""
+                    return 1
+                fi
+                printf '%s\n' "$$" > "$claim/owner" 2>/dev/null || true
+                now=$(cat "$lockdir/owner" 2>/dev/null || true)
+                if [[ "$now" = "$owner" ]] && { [[ -z "$now" ]] || ! kill -0 "${now%% *}" 2>/dev/null; }; then
+                    rm -rf "$lockdir"
+                else
+                    rm -rf "$claim"
+                fi
+                claim=""
+                return 0
+            }
             for _ in $(seq 1 "$tries"); do
                 if mkdir "$lockdir" 2>/dev/null; then
                     lock_owner="$$ ${RANDOM}${RANDOM}"
@@ -265,11 +296,18 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                 owner=$(cat "$lockdir/owner" 2>/dev/null || true)
                 if [[ -z "$owner" ]]; then
                     sleep 2
-                    [[ -f "$lockdir/owner" ]] || rm -rf "$lockdir"
-                elif ! kill -0 "${owner%% *}" 2>/dev/null; then
-                    rm -rf "$lockdir"
-                else
+                elif kill -0 "${owner%% *}" 2>/dev/null; then
                     sleep 1
+                    continue
+                fi
+                if ! claim_stale "$owner"; then
+                    # Another process is claiming: wait, or drop a claim whose owner is gone.
+                    claimer=$(cat "$lockdir/claim/owner" 2>/dev/null || true)
+                    if [[ -n "$claimer" ]] && ! kill -0 "$claimer" 2>/dev/null; then
+                        rm -rf "$lockdir/claim"
+                    else
+                        sleep 1
+                    fi
                 fi
             done
             [[ -n "$lock" ]] || { echo "Another build holds $lockdir; try again, or use a clean TWINDESK_NETWORK_CACHE." >&2; exit 1; }
@@ -297,7 +335,10 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             else
                 [[ -f "$cached/NetworkNotices.txt" ]] || exit 1
             fi
-            rm -rf "$lock"
+            # Only the lock this process booked is removed, as in cleanup.
+            if [[ "$(cat "$lock/owner" 2>/dev/null || true)" = "$lock_owner" ]]; then
+                rm -rf "$lock"
+            fi
             lock=""
             lock_owner=""
         fi

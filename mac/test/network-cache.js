@@ -267,6 +267,98 @@ test('a kill during a build never leaves a dangling published entry', { skip: pr
   }
 });
 
+test('two builds recovering one stale lock never take a lock the other booked', { skip: process.platform !== 'darwin', timeout: 600000 }, async () => {
+  const ctx = checkout();
+  try {
+    let r = run(ctx);
+    assert.equal(r.status, 0, r.text);
+    const key = path.basename(cachedLink(ctx));
+    const lockdir = path.join(ctx.cache, `.lock.${key}`);
+    // rm yields before removing: it stands in for a process preempted between reading an
+    // owner and removing the lock it judged abandoned, which widens the recovery window.
+    fs.writeFileSync(path.join(ctx.bin, 'rm'), '#!/bin/bash\nsleep 0.3\nexec /bin/rm "$@"\n', { mode: 0o755 });
+
+    const env = {
+      PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`,
+      HOME: ctx.tmp,
+      TWINDESK_NETWORK_CACHE: ctx.cache,
+      TWINDESK_NETWORK_LOCK_WAIT: '60',
+    };
+    const spawnBuild = (buildEnv = env) => {
+      const child = spawn('bash', [path.join(ctx.root, 'network', 'build.sh'), 'mac', 'arm64', ctx.out], { env: buildEnv });
+      child.text = '';
+      child.stdout.on('data', (d) => { child.text += d; });
+      child.stderr.on('data', (d) => { child.text += d; });
+      return child;
+    };
+    const resolves = () => {
+      try { const link = cachedLink(ctx); return fs.existsSync(path.join(link, 'NetworkNotices.txt')); } catch { return false; }
+    };
+    // Our own dangling link, inside the cache: the winner has to repair it before it publishes,
+    // which is the check-then-unlink the lock exists to serialize.
+    const dangling = () => {
+      const gone = path.join(ctx.cache, 'gone');
+      fs.rmSync(gone, { recursive: true, force: true });
+      fs.mkdirSync(gone);
+      fs.rmSync(path.join(ctx.cache, key), { force: true });
+      fs.symlinkSync(gone, path.join(ctx.cache, key));
+      fs.rmdirSync(gone);
+    };
+
+    for (const kind of ['dead owner', 'no owner']) {
+      for (let round = 0; round < 3; round++) {
+        fs.rmSync(lockdir, { recursive: true, force: true });
+        dangling();
+        fs.mkdirSync(lockdir);
+        if (kind === 'dead owner') fs.writeFileSync(path.join(lockdir, 'owner'), '999999 token\n');
+        const first = spawnBuild();
+        await new Promise((resolve) => setTimeout(resolve, 150)); // it is in the recovery branch by now
+        const second = spawnBuild();
+        const exits = Promise.all([first, second].map((child) => new Promise((resolve) => child.on('exit', (code, signal) => resolve({ code, signal })))));
+
+        // Sample the lock while both run: a lock booked by a live process must not be removed
+        // or re-booked under it before that process has published.
+        const stolen = [];
+        let last = null;
+        const timer = setInterval(() => {
+          let cur = null;
+          try { cur = fs.readFileSync(path.join(lockdir, 'owner'), 'utf8').trim() || null; } catch { cur = null; }
+          if (last && last !== cur) {
+            let alive = false;
+            try { process.kill(parseInt(last, 10), 0); alive = true; } catch {}
+            if (alive && !resolves()) stolen.push(`${last} -> ${cur || 'removed'}`);
+          }
+          last = cur;
+        }, 1);
+        const [a, b] = await exits;
+        clearInterval(timer);
+
+        assert.deepEqual(stolen, [], `${kind} round ${round}: a live lock was taken: ${stolen.join(', ')}`);
+        assert.equal(a.code, 0, `${kind} round ${round}: first build exit ${a.code} ${a.signal}`);
+        assert.equal(b.code, 0, `${kind} round ${round}: second build exit ${b.code} ${b.signal}`);
+        assert.ok(resolves(), `${kind} round ${round}: the published entry resolves to a payload`);
+        assert.ok(!fs.existsSync(lockdir), `${kind} round ${round}: no lock left behind`);
+      }
+    }
+
+    // A lock held by a live process (this test) survives two builds that want it.
+    fs.rmSync(lockdir, { recursive: true, force: true });
+    fs.rmSync(path.join(ctx.cache, key), { force: true });
+    fs.mkdirSync(lockdir);
+    fs.writeFileSync(path.join(lockdir, 'owner'), `${process.pid} token\n`);
+    const shortEnv = { ...env, TWINDESK_NETWORK_LOCK_WAIT: '3' };
+    const waiting = [spawnBuild(shortEnv), spawnBuild(shortEnv)];
+    const waited = await Promise.all(waiting.map((child) => new Promise((resolve) => child.on('exit', (code) => resolve({ child, code })))));
+    for (const { child, code } of waited) {
+      assert.notEqual(code, 0);
+      assert.match(child.text, /Another build holds/);
+    }
+    assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), `${process.pid} token\n`, 'the live lock is untouched');
+  } finally {
+    fs.rmSync(ctx.tmp, { recursive: true, force: true });
+  }
+});
+
 test('a signal while waiting for the lock leaves the other publisher\'s lock', { skip: process.platform !== 'darwin', timeout: 300000 }, async () => {
   const ctx = checkout();
   try {
