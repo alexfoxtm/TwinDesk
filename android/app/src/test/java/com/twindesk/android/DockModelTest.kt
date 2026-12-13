@@ -125,6 +125,32 @@ class DockModelTest {
         assertNull(DockModel.viewed(null))
     }
 
+    // The Galaxy Fold dock: six displays and six desktops, viewing display 4 on its last desktop.
+    // The groups keep all six displays, so the desktop scroll can never cut the first monitor off.
+    @Test fun groupsKeepEveryDisplayWhenTheCurrentDesktopIsFarAlong() {
+        val rows = (1..6).map { row("$it", 6, current = if (it == 4) 5 else 0, selectable = true) }
+        val groups = DockModel.groups(DockModel.items(catalog("4", *rows.toTypedArray()), "", true, any))
+        assertEquals((1..6).toList(), groups.displays.map { it.number })
+        assertEquals(3, groups.displays.indexOfFirst { it.current })
+        assertEquals(6, groups.desktops.size)
+        assertEquals(6, groups.desktops.single { it.current }.number)
+        assertTrue(groups.desktops.all { it.displayId == "4" })
+        assertFalse(groups.more)
+        assertTrue(groups.windows.isEmpty())
+    }
+
+    // Grouping keeps what a tile says: More for a truncated display, a switch in flight, no second tap.
+    @Test fun groupsKeepMoreSwitchingAndDisabled() {
+        val wide = DesktopSelect.WireDisplay("1", "", true, 0, 70, true, (1..64).map { "10$it" })
+        val c = DesktopSelect.accept(1, "1", 1, listOf(wide, row("2", 2, selectable = true)), capture = 1)!!
+        val groups = DockModel.groups(DockModel.items(c, "2", true, canSelectDisplay = { it != "2" }))
+        assertTrue(groups.more)
+        assertEquals(64, groups.desktops.size)
+        assertTrue(groups.displays[0].current)
+        assertTrue(groups.displays[1].switching)
+        assertFalse("no second tap while switching", groups.displays[1].enabled)
+    }
+
     @Test fun hiddenByDefaultAndHidesThreeSecondsAfterTheLastTouch() {
         var v = DockModel.Visibility()
         assertFalse(v.shown)

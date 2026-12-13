@@ -257,7 +257,7 @@ A macOS-like Dock replaces the Displays & desktops sheet (`android/.../Dock.kt` 
   the real displays, the offered app-display slots and the slot 0 being viewed) and at most 64 desktops;
   it scrolls sideways, and a trailing … says the Mac has more desktops than listed. Per-app window tiles come last, only for a
   viewer that shows single app windows; no viewer does yet, so the Dock lists displays and desktops only.
-- **Look**: rounded tiles on a translucent bar along the bottom, a dot under the current item.
+- **Look**: one centered floating dark translucent surface along the bottom, holding two captioned groups with their icons, Displays and Desktops. They sit side by side when the pane has the room (6 displays and 6 desktops fit at 680, 700 and 752 dp) and stack on the cover. Every tile keeps a 48 dp hit target around a smaller-looking pill: an unselected one is quiet, and the current one is accent-filled with a dot under it, so the mark is a shape as well as a colour. Each group scrolls independently and starts at its current item, so a long desktop list never cuts off the first display. A fade and a chevron mark a group that goes on, a short group is centered, and the groups show every item, with a trailing More when the Mac lists more desktops than the Dock holds. `DockModel.groups` splits the items for this, and its captions are localized.
 - **Overlay**: it never takes room from the picture, never letterboxes it and never changes the viewer
   size the Mac gets. On iOS, touches on the picture outside the toolbar and Dock handle reach the
   picture while the Dock is hidden. At an active Duo hinge, viewer hits stay in their pane and the

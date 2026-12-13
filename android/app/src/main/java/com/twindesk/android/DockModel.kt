@@ -6,6 +6,8 @@
 // viewer shows, the current one marked. Per-app window tiles come last, after
 // another divider, only for a viewer that shows single app windows; none does yet, so the viewers pass
 // no windows and the Dock lists displays and desktops only.
+// Groups: Dock.kt draws Displays and Desktops as two groups that scroll on their own, so a long desktop
+// list can never scroll the first display off. groups() splits the same items for it.
 // Visibility: hidden by default; the handle shows it (a tap, or an upward swipe that starts on it); it
 // hides 3 s after the last touch on it, right after a pick, or on a tap outside it.
 package com.twindesk.android
@@ -79,6 +81,31 @@ object DockModel {
             for (w in windows) out += Item.Window(w.wid, w.title, w.focused)
         }
         return out
+    }
+
+    // The same items as two groups, for the grouped Dock: the displays, the viewed display's
+    // desktops (with More when the Mac has more), and any per-app window tiles. Each group keeps its
+    // own scroll, so the desktop the viewer shows never pushes the first display out of reach.
+    data class Groups(
+        val displays: List<Item.Display>,
+        val desktops: List<Item.Desktop>,
+        val more: Boolean,
+        val windows: List<Item.Window>,
+    )
+
+    fun groups(items: List<Item>): Groups {
+        val displays = ArrayList<Item.Display>()
+        val desktops = ArrayList<Item.Desktop>()
+        val windows = ArrayList<Item.Window>()
+        var more = false
+        for (item in items) when (item) {
+            is Item.Display -> displays += item
+            is Item.Desktop -> desktops += item
+            is Item.Window -> windows += item
+            Item.More -> more = true
+            Item.Divider -> {}
+        }
+        return Groups(displays, desktops, more, windows)
     }
 
     // Hidden by default. lastTouch: the last touch on the Dock (or when it opened), in ms.
