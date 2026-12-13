@@ -330,10 +330,17 @@ function main() {
     const result = run(ctx, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555'], { FORK_INSTALL_ADB: '' });
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.doesNotMatch(result.stdout, /Mac install was not changed/);
-    assert.match(result.stdout, /phone: install failed \(adb not found\)\. The Mac app was already installed\./);
     const calls = callsOf(ctx.calls);
-    assert.equal(called(calls, 'ditto').length, 1, calls.join('\n'));
-    assert.equal(called(calls, 'open').length, 1, calls.join('\n'));
+    if (/adb not found; --device/.test(fs.readFileSync(baseScript, 'utf8'))) {
+      // The device answer is checked before anything happens.
+      assert.match(result.stdout, /adb not found; --device 192\.0\.2\.1:5555 cannot be checked or installed/);
+      assert.equal(called(calls, 'ditto').length, 0, 'nothing was installed');
+      assert.equal(called(calls, 'open').length, 0, 'nothing was opened');
+    } else {
+      assert.match(result.stdout, /phone: install failed \(adb not found\)\. The Mac app was already installed\./);
+      assert.equal(called(calls, 'ditto').length, 1, calls.join('\n'));
+      assert.equal(called(calls, 'open').length, 1, calls.join('\n'));
+    }
   });
 
   // The APK disappears after the Mac install: same claim, no apk branch.
