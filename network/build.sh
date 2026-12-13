@@ -104,10 +104,25 @@ cached="$cache_root/$key"
 stage=""
 link_stage=""
 lock=""
+lock_owner=""
 cleanup() {
-    [[ -z "$stage" ]] || rm -rf "$stage"
+    if [[ -n "$stage" ]]; then
+        # Published already (the entry points into the stage): keep exactly its payload and drop
+        # the rest, so an interrupt here can never leave the published entry dangling.
+        local target="" keep=""
+        if [[ -L "$cached" ]] && target=$(readlink "$cached") && [[ "$target" == "$stage"/* ]]; then
+            keep=${target#"$stage"/}
+            keep=${keep%%/*}
+            find "$stage" -mindepth 1 -maxdepth 1 ! -name "$keep" -exec rm -rf {} + 2>/dev/null || true
+        else
+            rm -rf "$stage"
+        fi
+    fi
     [[ -z "$link_stage" ]] || rm -rf "$link_stage"
-    [[ -z "$lock" ]] || rmdir "$lock" 2>/dev/null || true
+    # Only the lock this process booked is removed; a waiting process leaves it alone.
+    if [[ -n "$lock" && -n "$lock_owner" && "$(cat "$lock/owner" 2>/dev/null || true)" = "$lock_owner" ]]; then
+        rm -rf "$lock"
+    fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -226,12 +241,29 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             # not ours to trust (a later read would follow it).
             # One build per key at a time: repairing a dangling link is a check then an unlink, and
             # two builds racing it could remove an entry the other just published.
-            # lock is set only once it is ours: a signal while merely waiting must never let the
-            # cleanup remove the lock another publisher holds.
+            # lock is set only once it is booked as ours (an owner line in it): a signal while
+            # merely waiting must never let the cleanup remove the lock another publisher holds.
             lockdir="$cache_root/.lock.$key"
-            for _ in $(seq 1 60); do
-                if mkdir "$lockdir" 2>/dev/null; then lock="$lockdir"; break; fi
-                sleep 1
+            tries=${TWINDESK_NETWORK_LOCK_WAIT:-60}
+            for _ in $(seq 1 "$tries"); do
+                if mkdir "$lockdir" 2>/dev/null; then
+                    lock_owner="$$ ${RANDOM}${RANDOM}"
+                    printf '%s\n' "$lock_owner" > "$lockdir/owner" || true
+                    lock="$lockdir"
+                    break
+                fi
+                # A lock without an owner was made but never booked (a kill in between), and
+                # one whose process is gone is abandoned: either is taken after a short grace.
+                # A live owner's is never touched.
+                owner=$(cat "$lockdir/owner" 2>/dev/null || true)
+                if [[ -z "$owner" ]]; then
+                    sleep 2
+                    [[ -f "$lockdir/owner" ]] || rm -rf "$lockdir"
+                elif ! kill -0 "${owner%% *}" 2>/dev/null; then
+                    rm -rf "$lockdir"
+                else
+                    sleep 1
+                fi
             done
             [[ -n "$lock" ]] || { echo "Another build holds $lockdir; try again, or use a clean TWINDESK_NETWORK_CACHE." >&2; exit 1; }
             if [[ -e "$cached" || -L "$cached" ]]; then
@@ -256,8 +288,9 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             else
                 [[ -f "$cached/NetworkNotices.txt" ]] || exit 1
             fi
-            rmdir "$lock"
+            rm -rf "$lock"
             lock=""
+            lock_owner=""
         fi
     fi
 fi
@@ -270,14 +303,26 @@ if [[ -f "$cached/NetworkNotices.txt" ]]; then
         echo "Refusing to use $cached: it is not this cache's link." >&2
         exit 1
     fi
-    # A directory that exists but holds nothing is not a payload either: the real slices are named.
+    # A directory that exists but holds nothing is not a payload either, and neither is a
+    # directory wearing a binary's name: each is a regular, non-empty file, and the XCFramework
+    # must have its metadata and both a device and a simulator slice.
     case "$mode" in
         ios) need="$cached/CTwinDeskNetwork.xcframework"
-             ok=$(find "$need" -name '*.a' -type f 2>/dev/null | head -1) ;;
+             archives=$(find "$need" -name '*.a' -type f -size +0 2>/dev/null)
+             sim=$(printf '%s\n' "$archives" | grep -c 'simulator' || true)
+             if [[ -f "$need/Info.plist" ]] && [[ "$(printf '%s\n' "$archives" | grep -c .)" -ge 2 && "$sim" -ge 1 ]]; then
+                 ok="$need"
+             else
+                 ok=""
+             fi ;;
         mac) need="$cached/twindesk-network"
-             [[ -s "$need" ]] && ok="$need" || ok="" ;;
+             [[ -f "$need" && -s "$need" ]] && ok="$need" || ok="" ;;
         android) need="$cached/jniLibs"
-             [[ -s "$need/arm64-v8a/libtwindesk_network.so" && -s "$need/x86_64/libtwindesk_network.so" ]] && ok="$need" || ok="" ;;
+             ok="$need"
+             for abi in arm64-v8a x86_64; do
+                 f="$need/$abi/libtwindesk_network.so"
+                 [[ -f "$f" && -s "$f" ]] || ok=""
+             done ;;
     esac
     if [[ -z "$ok" ]]; then
         echo "Cache $cached has no $mode payload; remove it, or set TWINDESK_NETWORK_CACHE to a clean directory." >&2
