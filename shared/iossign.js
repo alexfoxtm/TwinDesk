@@ -692,9 +692,11 @@ class IosSign extends EventEmitter {
     }
     const have = new Set(this.devices.filter((d) => !this.developer || d.muxUdid).map((d) => d.udid));
     const bound = this._boundUdid();
-    // The expiry match is only a suggestion for the picker: an explicit binding is the person's
-    // choice and is never overridden by it (as _remember never replaces one).
-    if (!this.developer && !bound) {
+    // An explicit pick is the only target: when that enrolled device is absent, no other device
+    // is selected silently (not a wired one, not the single remaining one) and the page asks
+    // again. The expiry match is a suggestion for the picker, and only when nothing is bound.
+    if (!this.developer && bound) return have.has(bound) ? bound : '';
+    if (!this.developer) {
       const mine = this._byPhone(have);
       if (mine) return mine;
     }

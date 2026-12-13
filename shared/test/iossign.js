@@ -654,6 +654,14 @@ const until = async (what, fn) => {
   r.sign.apps = { [UDID]: [], [UDID2]: [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.X', twindesk: true, expires: exp2 }] };
   assert.strictEqual(r.sign._byPhone(new Set([UDID, UDID2])), UDID2, 'the expiry match alone suggests the other device');
   assert.strictEqual(r.sign._udid(), UDID, 'the bound device is not overridden by the suggestion');
+
+  // The bound device absent: no other one is selected silently, wired or the single remaining.
+  r.sign.devices = [{ udid: UDID2, usb: true }];
+  assert.strictEqual(r.sign._udid(), '', 'an absent bound device selects nothing');
+  r.sign.devices = [{ udid: UDID }];
+  assert.strictEqual(r.sign._udid(), UDID, 'the bound device when it is there');
+  r.sign.devices = [{ udid: UDID, usb: false }, { udid: UDID2, usb: true }];
+  assert.strictEqual(r.sign._udid(), UDID, 'the bound device wins over a wired other one');
   r.sign.close();
 
   fs.rmSync(dir, { recursive: true, force: true });

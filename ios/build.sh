@@ -14,6 +14,14 @@ xcodebuild -project TwinDesk.xcodeproj -scheme TwinDesk -configuration Release -
   ${VERSION:+MARKETING_VERSION="$VERSION"} ${BUILD_NUMBER:+CURRENT_PROJECT_VERSION="$BUILD_NUMBER"} \
   build | (command -v xcbeautify >/dev/null && xcbeautify || cat)
 APP=build/Build/Products/Release-iphoneos/TwinDesk.app
+# The named IPA is the pinned build: the app and both extensions must carry ForkBuild.xcconfig's
+# CURRENT_PROJECT_VERSION, unless CI passed an explicit BUILD_NUMBER for all targets.
+want=${BUILD_NUMBER:-$(awk -F' = ' '/^CURRENT_PROJECT_VERSION = /{print $2; exit}' ForkBuild.xcconfig)}
+[ -n "$want" ] || { echo 'ForkBuild.xcconfig has no CURRENT_PROJECT_VERSION' >&2; exit 1; }
+for info in "$APP/Info.plist" "$APP/PlugIns/Share.appex/Info.plist" "$APP/PlugIns/Broadcast.appex/Info.plist"; do
+  got=$(plutil -extract CFBundleVersion raw "$info" 2>/dev/null) || { echo "no CFBundleVersion in $info" >&2; exit 1; }
+  [ "$got" = "$want" ] || { echo "build $got in $info is not the pinned $want" >&2; exit 1; }
+done
 mkdir -p dist/Payload
 cp -R "$APP" dist/Payload/
 (cd dist && zip -qry TwinDesk.ipa Payload && rm -rf Payload)

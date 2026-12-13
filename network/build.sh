@@ -224,6 +224,9 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                     echo "Refusing to replace $cached: it is not this cache's link." >&2
                     exit 1
                 fi
+                # Our own link whose payload is gone (a killed build): remove the link only, so
+                # the next build publishes again instead of failing for ever.
+                [[ -e "$cached" ]] || rm -f "$cached"
             fi
             ln -s "$stage/output" "$stage/publish"
             replace_link "$stage/publish" "$cached"
