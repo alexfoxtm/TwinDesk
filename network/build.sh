@@ -223,6 +223,14 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
         if [[ "$host_os" == MINGW* || "$host_os" == MSYS* ]]; then
             mv -T "$stage/output" "$cached" || [[ -f "$cached/NetworkNotices.txt" ]]
         else
+            # A cache entry that is not our own link (a file, a directory, or a link outside the
+            # cache root) is not ours to read through or replace.
+            if [[ -e "$cached" || -L "$cached" ]]; then
+                if [[ ! -L "$cached" || "$(readlink "$cached")" != "$cache_root"/* ]]; then
+                    echo "Refusing to use $cached: it is not this cache's link." >&2
+                    exit 1
+                fi
+            fi
             # Publish without replacing an existing winner or creating a link inside it.
             if [[ "$host_os" == Darwin ]]; then
                 publish=(ln -sh)
@@ -230,8 +238,11 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                 publish=(ln -sT)
             fi
             if "${publish[@]}" "$stage/output" "$cached"; then
-                rm -rf "${stage:?}"/{mac*,ios,sim*,lib,modules}
+                # Published: the payload is the cache's now. Disarm the trap before removing the
+                # rest, so a failure or interrupt here can never delete it and leave a dangling link.
+                leftover="$stage"
                 stage=""
+                rm -rf "${leftover:?}"/{mac*,ios,sim*,lib,modules}
             else
                 [[ -f "$cached/NetworkNotices.txt" ]] || exit 1
             fi

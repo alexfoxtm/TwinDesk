@@ -111,7 +111,7 @@ Upstream main was [`5eb6b39581558e6728f53d890a212e2f11aa934c`](https://github.co
 | [306dd41ce9e46fd6f629820bf306f7a08e7a6bb9](https://github.com/InukaAsith/TwinDesk/commit/306dd41ce9e46fd6f629820bf306f7a08e7a6bb9), [@InukaAsith](https://github.com/InukaAsith), [#415](https://github.com/InukaAsith/TwinDesk/pull/415) | Automatic folder mount stays quiet. Explicit Open still reveals it. Embedded ownership checks are unchanged. |
 
 
-December 3, 2026. Fork base `047c86b812e49ca427cf5020a13f0d1658ee0f72`.
+December 3, 2026. Fork base `047c86b812e49ca427cf5020a13f0d1658ee0f72`. Upstream head not recorded at the time.
 
 | Upstream commit and author | Fork disposition |
 | --- | --- |
@@ -119,6 +119,8 @@ December 3, 2026. Fork base `047c86b812e49ca427cf5020a13f0d1658ee0f72`.
 
 
 ### DuoDesk v2.5.0
+
+Fork base not recorded at the time; the release tag is the upstream reference.
 
 [00850e781](https://github.com/0xCodez/DuoDesk/releases/tag/v2.5.0), by
 [@0xCodez](https://github.com/0xCodez). Adapted the Aurora Mac installer background,
@@ -205,7 +207,7 @@ Upstream main was [`8172b691ca146d74470999b755f5e1996e2c4e5f`](https://github.co
 | [7ef8902273bd3caafad2b6b6edf3199c17163ebf](https://github.com/InukaAsith/TwinDesk/commit/7ef8902273bd3caafad2b6b6edf3199c17163ebf), inukaasith | Adapted in `755f99eb`. Updated the README release reference and incorporated the 3.3.4 AltStore entry. |
 | [7f73e9b287c0bc0ce37a855db3569d649296e673](https://github.com/InukaAsith/TwinDesk/commit/7f73e9b287c0bc0ce37a855db3569d649296e673), NAFA ULHAQ AZZAHRA, [#460](https://github.com/InukaAsith/TwinDesk/pull/460) | Ported. Patch-id equivalent to fork `943ba1df` (`git cherry` `-`); the regenerated `SearchIndex.kt` has the Reverse touchpad entry. |
 
-December 10, 2026. Fork base `a97317b23a0baffb46ad390b936efa7d91ccc121`.
+December 10, 2026. Fork base `a97317b23a0baffb46ad390b936efa7d91ccc121`. Upstream head not recorded at the time.
 
 | Upstream commit and author | Fork disposition |
 | --- | --- |
@@ -275,3 +277,5 @@ December 13, 2026. Fork base `4f7516405237cbbaf06b3a23db40a4fd3e1a3053`. Upstrea
 | [eae26a130a7f2063dea18a32718621116acc66b2](https://github.com/InukaAsith/TwinDesk/commit/eae26a130a7f2063dea18a32718621116acc66b2), [@InukaAsith](https://github.com/InukaAsith) | Adapted: App refresh lists each app with its date, a Refresh per app and Refresh all. Only the two new strings were added to the fork's seven shared languages; `zh-TW.json` was skipped (removed from the fork). |
 | [178adf4190e2e6fcb4da6e4e6e8835c9efb0b17f](https://github.com/InukaAsith/TwinDesk/commit/178adf4190e2e6fcb4da6e4e6e8835c9efb0b17f), [@InukaAsith](https://github.com/InukaAsith) | Adapted to the fork's scan: its saved apps are kept in settings for the next start and dropped when the feature is off. |
 | [edf84a7f7b16dfef252c739ad2250e38077300a3](https://github.com/InukaAsith/TwinDesk/commit/edf84a7f7b16dfef252c739ad2250e38077300a3), [@Pengusto](https://github.com/Pengusto), [#475](https://github.com/InukaAsith/TwinDesk/pull/475) | Adapted and integrated with the #474 editor. Adds icons and display glyphs, row and menu icons with hints, a no-key dash, fine and nudged handle ranges, double-click on the whole edge, per-peer undo/redo with an Undo button, focus restore, Tab between rows, and Backspace/Delete on a focused row. The two commits rewrote the same editor, so the integration kept both feature sets (18 conflicts resolved semantically) and the merged UI test keeps both suites. Deferred: focus restore onto saved SVG portal lines (the hit line is rebuilt each redraw). |
+
+The zh-TW catalog was added to the fork later on the same day (`f74a3287`, `a995a921`), so rows above that say the fork does not have zh-TW describe the state at the time that port ran.
