@@ -53,6 +53,7 @@ jobs:
           node mac/test/phoneview-minimized.js
           node --test mac/test/phoneview-fold.js
           node mac/mesh/test/phones.test.js
+          node mac/mesh/test/autojoin.test.js
           node --test mac/test/menu-bar-title.test.js
 
       # Direct mode pairing: real Direct host and guest on loopback sockets.
@@ -60,9 +61,41 @@ jobs:
         run: |
           node --test mac/test/direct-pairing.test.js
 
+      # The Local API Debug client, end to end: stdio server, loopback API and mesh nodes.
+      - name: TwinDesk MCP client test
+        run: |
+          node tools/twindesk-mcp/test.js
+
       - name: Syntax check
         run: |
           git ls-files '*.js' ':!:**/node_modules/**' ':!:web/**' | xargs -n 1 -P 4 node --check
+
+  # The Android Gradle unit test for diagnostic-log requests. buildEmbeddedNetwork
+  # (Go, through the NDK) feeds every variant's jniLibs and assets, so even this JVM
+  # test needs the Go toolchain and the pinned NDK, as build-android.yml does.
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: network/go.mod
+          cache-dependency-path: network/go.sum
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Android NDK
+        run: sdkmanager "ndk;29.0.14206865"
+
+      - name: Android diagnostic-log test
+        working-directory: android
+        run: ./gradlew --no-daemon :app:testFullDebugUnitTest --tests '*DiagnosticFilesTest'
 
   # network/engine/integration_test.go is Darwin-only (its build tag), so the Ubuntu
   # job above can never run it. This job runs the Go tests with the same
