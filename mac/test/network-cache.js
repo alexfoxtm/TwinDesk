@@ -49,8 +49,10 @@ if [ "$1" = -version ]; then echo 'Xcode fixture'; exit 0; fi
 if [ "$1" = -create-xcframework ]; then
   out=""; prev=""
   for a in "$@"; do [ "$prev" = -output ] && out="$a"; prev="$a"; done
-  mkdir -p "$out/ios-arm64"
+  mkdir -p "$out/ios-arm64" "$out/ios-arm64_x86_64-simulator"
   echo archive > "$out/ios-arm64/libCTwinDeskNetwork.a"
+  echo archive > "$out/ios-arm64_x86_64-simulator/libCTwinDeskNetwork.a"
+  echo '<plist/>' > "$out/Info.plist"
   exit 0
 fi
 exit 0
@@ -108,6 +110,12 @@ test('the network cache is used only when it is whole and is repaired when it is
 
     // A warm entry whose payload is missing, or empty, fails early with what to do.
     const payload = path.join(entry, 'twindesk-network');
+    fs.rmSync(payload);
+    fs.mkdirSync(payload); // a directory wearing the binary's name
+    r = run(ctx);
+    assert.notEqual(r.status, 0);
+    assert.match(r.text, /has no mac payload/);
+    fs.rmdirSync(payload);
     for (const spoil of [
       () => fs.rmSync(payload),
       () => fs.truncateSync(payload, 0),
@@ -148,12 +156,107 @@ test('a warm xcframework must hold a real archive, not just the directory', { sk
     const entry = cachedLink(ctx);
     const xcf = path.join(entry, 'CTwinDeskNetwork.xcframework');
     assert.ok(fs.existsSync(path.join(xcf, 'ios-arm64/libCTwinDeskNetwork.a')), 'the cold build published an archive');
-    // Empty directory: it exists but carries nothing.
-    fs.rmSync(xcf, { recursive: true, force: true });
-    fs.mkdirSync(xcf);
-    r = run(ctx, 'ios');
+    // Empty directory, a directory wearing the archive's name, and no metadata: all refused.
+    const restore = () => {
+      fs.rmSync(xcf, { recursive: true, force: true });
+      for (const slice of ['ios-arm64', 'ios-arm64_x86_64-simulator']) {
+        fs.mkdirSync(path.join(xcf, slice), { recursive: true });
+        fs.writeFileSync(path.join(xcf, slice, 'libCTwinDeskNetwork.a'), 'archive\n');
+      }
+      fs.writeFileSync(path.join(xcf, 'Info.plist'), '<plist/>\n');
+    };
+    const archive = path.join(xcf, 'ios-arm64/libCTwinDeskNetwork.a');
+    for (const spoil of [
+      () => { fs.rmSync(xcf, { recursive: true, force: true }); fs.mkdirSync(xcf); },
+      () => { fs.rmSync(archive, { force: true }); fs.mkdirSync(archive); },
+      () => { fs.rmSync(path.join(xcf, 'Info.plist')); },
+    ]) {
+      restore();
+      spoil();
+      r = run(ctx, 'ios');
+      assert.notEqual(r.status, 0);
+      assert.match(r.text, /has no ios payload/);
+    }
+  } finally {
+    fs.rmSync(ctx.tmp, { recursive: true, force: true });
+  }
+});
+
+test('an abandoned or dead lock is taken, a live one is not', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  const ctx = checkout();
+  try {
+    let r = run(ctx);
+    assert.equal(r.status, 0, r.text);
+    const key = path.basename(cachedLink(ctx));
+    const lockdir = path.join(ctx.cache, `.lock.${key}`);
+    const env = {
+      PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`,
+      HOME: ctx.tmp,
+      TWINDESK_NETWORK_CACHE: ctx.cache,
+      TWINDESK_NETWORK_LOCK_WAIT: '5',
+    };
+    const runShort = () => {
+      const out = spawnSync('bash', [path.join(ctx.root, 'network', 'build.sh'), 'mac', 'arm64', ctx.out], { env, encoding: 'utf8', timeout: 120000 });
+      return { status: out.status, text: (out.stdout || '') + (out.stderr || '') };
+    };
+    fs.rmSync(path.join(ctx.cache, key)); // it has to publish, so it has to take the lock
+    // No owner: made but never booked (a kill in between). Taken after the grace.
+    fs.mkdirSync(lockdir);
+    r = runShort();
+    assert.equal(r.status, 0, r.text);
+    // A dead owner: its process is gone.
+    fs.rmSync(lockdir, { recursive: true, force: true });
+    fs.rmSync(path.join(ctx.cache, key));
+    fs.mkdirSync(lockdir);
+    fs.writeFileSync(path.join(lockdir, 'owner'), '999999 token\n');
+    r = runShort();
+    assert.equal(r.status, 0, r.text);
+    // A live owner (this test process): never touched, and the build gives up.
+    fs.rmSync(lockdir, { recursive: true, force: true });
+    fs.rmSync(path.join(ctx.cache, key));
+    fs.mkdirSync(lockdir);
+    fs.writeFileSync(path.join(lockdir, 'owner'), `${process.pid} token\n`);
+    r = runShort();
     assert.notEqual(r.status, 0);
-    assert.match(r.text, /has no ios payload/);
+    assert.match(r.text, /Another build holds/);
+    assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), `${process.pid} token\n`, 'the live owner\'s lock is untouched');
+  } finally {
+    fs.rmSync(ctx.tmp, { recursive: true, force: true });
+  }
+});
+
+test('a kill during a build never leaves a dangling published entry', { skip: process.platform !== 'darwin', timeout: 300000 }, async () => {
+  const ctx = checkout();
+  try {
+    for (let i = 0; i < 3; i++) {
+      fs.rmSync(ctx.cache, { recursive: true, force: true }); // cold every time
+      const child = spawn('bash', [path.join(ctx.root, 'network', 'build.sh'), 'mac', 'arm64', ctx.out], {
+        env: { PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`, HOME: ctx.tmp, TWINDESK_NETWORK_CACHE: ctx.cache },
+        stdio: 'ignore',
+      });
+      const exited = new Promise((resolve) => child.on('exit', resolve));
+      // Kill right after the cache link first appears (the post-publish window), or after a while.
+      const until = Date.now() + 5000;
+      while (Date.now() < until) {
+        const link = fs.existsSync(ctx.cache)
+          ? fs.readdirSync(ctx.cache).find((n) => { try { return fs.lstatSync(path.join(ctx.cache, n)).isSymbolicLink(); } catch { return false; } })
+          : null;
+        if (link) break;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      child.kill('SIGTERM');
+      await exited;
+      const links = fs.existsSync(ctx.cache)
+        ? fs.readdirSync(ctx.cache).filter((n) => { try { return fs.lstatSync(path.join(ctx.cache, n)).isSymbolicLink(); } catch { return false; } })
+        : [];
+      for (const n of links) {
+        const link = path.join(ctx.cache, n);
+        assert.ok(fs.existsSync(link), `round ${i}: the published entry ${n} still points at a real payload`);
+      }
+      // And the next build is not blocked by a stale lock.
+      const r = run(ctx);
+      assert.equal(r.status, 0, r.text);
+    }
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
