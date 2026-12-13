@@ -21,6 +21,10 @@ import org.json.JSONObject
 class WebHost(ctx: Context, page: String, private val tv: Tv) {
     private val main = Handler(Looper.getMainLooper())
     private var ready = false
+    // Set by destroy(). The page's callbacks run on the WebView's thread and may arrive afterwards:
+    // a closed host must not touch its destroyed view or the session the page was showing.
+    @Volatile var closed = false
+        private set
     private val queue = mutableListOf<JSONObject>()
     private val decoders by lazy {
         runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder } }.getOrDefault(emptyList())
@@ -44,13 +48,14 @@ class WebHost(ctx: Context, page: String, private val tv: Tv) {
 
     // What the pages call (viewer.js, audio.js). No TD.tr: the pages fall back to their English.
     private inner class Bridge {
-        @JavascriptInterface fun send(json: String) { runCatching { tv.send(JSONObject(json)) } }
+        @JavascriptInterface fun send(json: String) { if (!closed) runCatching { tv.send(JSONObject(json)) } }
         // A mouse plugged into the TV over the picture: in.mm (kind 2); the others aren't used here.
         @JavascriptInterface fun move(kind: Int, a: Double, b: Double, smooth: Boolean) {
-            if (kind == 2 && a.isFinite() && b.isFinite()) tv.send(msg("in.mm", "x" to a, "y" to b))
+            if (!closed && kind == 2 && a.isFinite() && b.isFinite()) tv.send(msg("in.mm", "x" to a, "y" to b))
         }
-        @JavascriptInterface fun ready() = main.post { ready = true; for (m in queue) deliver(m); queue.clear() }.let { }
+        @JavascriptInterface fun ready() = main.post { if (!closed) { ready = true; for (m in queue) deliver(m); queue.clear() } }.let { }
         @JavascriptInterface fun canDecodeVideo(codec: String, width: Int, height: Int, fps: Double): Boolean {
+            if (closed) return false
             val mime = when (codec.lowercase()) {
                 "video/h264" -> "video/avc"
                 "video/h265", "video/hevc" -> "video/hevc"
@@ -62,24 +67,36 @@ class WebHost(ctx: Context, page: String, private val tv: Tv) {
             if (width !in 1..4096 || height !in 1..2160 || !fps.isFinite() || fps !in 1.0..120.0) return false
             return decoders.any { d -> runCatching { d.getCapabilitiesForType(mime).videoCapabilities?.areSizeAndRateSupported(width, height, fps) == true }.getOrDefault(false) }
         }
-        @JavascriptInterface fun videoState(generation: Int, session: Int, playing: Boolean, w: Int, h: Int) { tv.screen.playing = playing }
+        @JavascriptInterface fun videoState(generation: Int, session: Int, playing: Boolean, w: Int, h: Int) { if (!closed) tv.screen.playing = playing }
         @JavascriptInterface fun detail(generation: Int, session: Int, height: Int) {
-            if (height in 0..2160) tv.send(msg("rtc.detail", "session" to session, "height" to height))
+            if (!closed && height in 0..2160) tv.send(msg("rtc.detail", "session" to session, "height" to height))
         }
         @JavascriptInterface fun videoMetrics(generation: Int, session: Int, w: Int, h: Int, fps: Int, kbps: Int, dropped: Long) {}
         @JavascriptInterface fun playing(w: Int, h: Int) {}
         @JavascriptInterface fun haptic() {}
     }
 
-    fun post(m: JSONObject) = main.post { if (ready) deliver(m) else queue.add(m) }
+    fun post(m: JSONObject) = main.post {
+        if (closed) return@post
+        if (ready) deliver(m) else queue.add(m)
+    }
 
-    private fun deliver(m: JSONObject) { view.evaluateJavascript("window.tdRecv && window.tdRecv($m);", null) }
+    private fun deliver(m: JSONObject) {
+        if (closed) return
+        view.evaluateJavascript("window.tdRecv && window.tdRecv($m);", null)
+    }
 
-    fun destroy() = main.post {
-        ready = false
-        view.removeJavascriptInterface("TD")
-        view.loadUrl("about:blank")
-        view.destroy()
+    // Idempotent: the host is closed at once (its callbacks and posts stop), and the view is torn
+    // down on the main thread.
+    fun destroy() {
+        closed = true
+        main.post {
+            ready = false
+            queue.clear()
+            view.removeJavascriptInterface("TD")
+            view.loadUrl("about:blank")
+            view.destroy()
+        }
     }
 }
 

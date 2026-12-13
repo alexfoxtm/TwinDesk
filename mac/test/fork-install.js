@@ -112,7 +112,7 @@ root=\${STUB_ROOT}
 app="$root/mac/dist/TwinDesk Fork.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/app/mac/vendor"
 printf 'x' > "$app/Contents/MacOS/TwinDesk"
-printf 'CFBundleShortVersionString=3.2.1\\nCFBundleVersion=74\\n' > "$app/Contents/Info.plist"
+printf 'CFBundleIdentifier=io.github.alexfoxtm.twindesk\\nCFBundleShortVersionString=3.2.1\\nCFBundleVersion=74\\n' > "$app/Contents/Info.plist"
 src=\$(ls "$root"/android/dist/*-full.apk 2>/dev/null | sort | tail -1)
 dest="$app/Contents/Resources/app/mac/vendor/twindesk-android-full.apk"
 if [ -n "\${STUB_BAD_APK:-}" ]; then printf 'not-the-apk\\n' > "$dest"; else cp "$src" "$dest"; fi
@@ -294,14 +294,14 @@ function placeBuiltApp(ctx, apkBytes) {
   const vendor = path.join(ctx.root, 'mac/dist/TwinDesk Fork.app/Contents/Resources/app/mac/vendor');
   write(path.join(ctx.root, 'mac/dist/TwinDesk Fork.app/Contents/MacOS/TwinDesk'), 'x');
   write(path.join(ctx.root, 'mac/dist/TwinDesk Fork.app/Contents/Info.plist'),
-    'CFBundleShortVersionString=3.2.1\nCFBundleVersion=74\n');
+    'CFBundleIdentifier=io.github.alexfoxtm.twindesk\nCFBundleShortVersionString=3.2.1\nCFBundleVersion=74\n');
   write(path.join(vendor, 'twindesk-android-full.apk'), apkBytes || 'new-apk-bytes\n');
 }
 
 function placeInstalled(ctx, dir, build = '3.2.1') {
   const app = path.join(dir || ctx.applications, 'TwinDesk Fork.app');
   write(path.join(app, 'MARKER'), 'installed');
-  write(path.join(app, 'Contents/Info.plist'), 'CFBundleVersion=' + build + '\n');
+  write(path.join(app, 'Contents/Info.plist'), 'CFBundleIdentifier=io.github.alexfoxtm.twindesk\nCFBundleVersion=' + build + '\n');
 }
 
 function commitApk(ctx, bytes) {
@@ -965,7 +965,7 @@ function main() {
     assert.match(staleApk.stderr, /APK metadata must match 3\.2\.1 \(versionCode 100074\)/);
     assert.deepEqual(stateChanging(callsOf(reusedBuild.calls)), []);
     const installed = path.join(reusedBuild.applications, 'TwinDesk Fork.app/Contents');
-    write(path.join(installed, 'Info.plist'), 'CFBundleShortVersionString=3.2.1\nCFBundleVersion=74\n');
+    write(path.join(installed, 'Info.plist'), 'CFBundleIdentifier=io.github.alexfoxtm.twindesk\nCFBundleShortVersionString=3.2.1\nCFBundleVersion=74\n');
     const bundled = path.join(installed, 'Resources/app/mac/vendor/twindesk-android-full.apk');
     write(bundled, 'new-apk-bytes\n');
     const retry = run(reusedBuild, ['--android-only', '--device', 'galaxy']);

@@ -26,7 +26,6 @@ final class ShareViewController: UIViewController {
     private let button = UIButton(type: .system)
     private var total: Int64 = 0
     private var sent: Int64 = 0
-    private var finished = false
     private var lastProgress = Date() // q: when bytes last went (a stall ends it with a message)
 
     override func viewDidLoad() {
@@ -71,12 +70,13 @@ final class ShareViewController: UIViewController {
         collect { items in self.q.async { self.deliver(items) } }
     }
 
+    // The one ending, from the button: Cancel while the share is open, Done once it ended.
     @objc private func close() {
         conn?.cancel()
-        if finished, session.finish() {
-            extensionContext?.completeRequest(returningItems: nil)
-        } else if session.cancel() {
-            extensionContext?.cancelRequest(withError: NSError(domain: "TwinDesk", code: 1))
+        if session.isOpen {
+            end(.cancelled, dismissAfter: 0)
+        } else {
+            dismiss()
         }
     }
 
@@ -85,9 +85,42 @@ final class ShareViewController: UIViewController {
             self.title_.text = title
             self.detail.text = text
             if done {
-                self.finished = true
                 self.bar.isHidden = true
                 self.button.setTitle(tr("Done"), for: .normal)
+            }
+        }
+    }
+
+    // ---- the one ending ----
+
+    /// Ends the share once: the session decides whether this is the first answer, and only that
+    /// answer dismisses the request, so a late callback can neither complete nor cancel again. A
+    /// nil delay waits for Done (the card says why); a delay dismisses by itself.
+    private func end(_ how: ShareSession.End, dismissAfter delay: TimeInterval?) {
+        conn?.cancel()
+        guard session.end(how) != nil else { return }
+        guard let delay = delay else { return }
+        if delay > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.dismiss() }
+        } else {
+            dismiss()
+        }
+    }
+
+    /// Says why it ended, then ends it: Done (or the delay) dismisses the request.
+    private func finish(_ title: String, _ text: String, _ how: ShareSession.End, dismissAfter delay: TimeInterval? = nil) {
+        end(how, dismissAfter: delay)
+        show(title, text, done: true)
+    }
+
+    private func dismiss() {
+        DispatchQueue.main.async {
+            guard let outcome = self.session.dismiss() else { return }
+            switch outcome {
+            case .cancelled:
+                self.extensionContext?.cancelRequest(withError: NSError(domain: "TwinDesk", code: 1))
+            case .completed, .timedOut:
+                self.extensionContext?.completeRequest(returningItems: nil)
             }
         }
     }
@@ -162,7 +195,7 @@ final class ShareViewController: UIViewController {
 
     private func deliver(_ items: [Item]) {
         guard session.isOpen else { return } // a late load after Cancel sends nothing
-        if items.isEmpty { return show(tr("Nothing to send"), tr("TwinDesk couldn’t read what was shared."), done: true) }
+        if items.isEmpty { return finish(tr("Nothing to send"), tr("TwinDesk couldn’t read what was shared."), .completed) }
         for it in items { if case .file(let u, _) = it { total += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) } }
         let c = NWConnection(host: "127.0.0.1", port: 47833, using: .tcp)
         conn = c
@@ -185,7 +218,7 @@ final class ShareViewController: UIViewController {
                             self.line(["t": "select", "to": id])
                             self.readLine(timeout: 4) { result in
                                 guard result?["selected"] as? Bool == true else {
-                                    return self.show(tr("Couldn’t send"), tr("Couldn’t send to {name}", ["name": name]), done: true)
+                                    return self.finish(tr("Couldn’t send"), tr("Couldn’t send to {name}", ["name": name]), .timedOut)
                                 }
                                 self.show(tr("Sending to {name}", ["name": name]), self.summary(items))
                                 self.send(items, 0)
@@ -237,8 +270,7 @@ final class ShareViewController: UIViewController {
     }
 
     private func notRunning() {
-        conn?.cancel()
-        show(tr("TwinDesk isn’t running"), tr("Open TwinDesk, then share again. With Stay connected on (General) it keeps running in the background and this works from anywhere."), done: true)
+        finish(tr("TwinDesk isn’t running"), tr("Open TwinDesk, then share again. With Stay connected on (General) it keeps running in the background and this works from anywhere."), .timedOut)
     }
 
     private func line(_ o: [String: Any]) {
@@ -248,16 +280,20 @@ final class ShareViewController: UIViewController {
     }
 
     private func send(_ items: [Item], _ i: Int) {
+        guard session.isOpen else { return } // a late answer after the end sends nothing more
         guard i < items.count else {
             line(["t": "end"])
             return readLine(timeout: 30) { o in
                 if o?["rejected"] as? Bool == true {
-                    return self.show(tr("Couldn’t send"), tr("The connection changed. Share again to choose a computer."), done: true)
+                    return self.finish(tr("Couldn’t send"), tr("The connection changed. Share again to choose a computer."), .completed, dismissAfter: 0.9)
                 }
-                let on = o?["sent"] as? Bool == true
-                self.show(o == nil ? tr("Something went wrong") : on ? tr("Sent") : tr("Waiting to send"),
-                          o == nil ? tr("TwinDesk stopped answering.") : on ? tr("It’s on its way to the computer.") : tr("TwinDesk sends them once it’s connected."), done: true)
-                if o != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { self.close() } }
+                guard let o = o else {
+                    return self.finish(tr("Something went wrong"), tr("TwinDesk stopped answering."), .timedOut)
+                }
+                let on = o["sent"] as? Bool == true
+                self.finish(on ? tr("Sent") : tr("Waiting to send"),
+                            on ? tr("It’s on its way to the computer.") : tr("TwinDesk sends them once it’s connected."),
+                            .completed, dismissAfter: 0.9)
             }
         }
         switch items[i] {
@@ -278,8 +314,8 @@ final class ShareViewController: UIViewController {
                 if d.count < n { d.append(Data(count: n - d.count)) } // the file shrank: its size was promised
                 left -= Int64(n)
                 conn?.send(content: d, completion: .contentProcessed { [weak self] e in
-                    guard let self = self else { return }
-                    if e != nil { return self.show(tr("Something went wrong"), tr("TwinDesk stopped answering."), done: true) }
+                    guard let self = self, self.session.isOpen else { return }
+                    if e != nil { return self.finish(tr("Something went wrong"), tr("TwinDesk stopped answering."), .timedOut) }
                     self.sent += Int64(n)
                     self.lastProgress = Date()
                     let p = self.total > 0 ? Float(Double(self.sent) / Double(self.total)) : 0
@@ -298,10 +334,9 @@ final class ShareViewController: UIViewController {
         watching = true
         func check() {
             q.asyncAfter(deadline: .now() + 2) { [weak self] in
-                guard let self = self, !self.finished else { return }
+                guard let self = self, self.session.isOpen else { return }
                 if Date().timeIntervalSince(self.lastProgress) > 20 {
-                    self.conn?.cancel()
-                    return self.show(tr("TwinDesk stopped answering"), tr("iOS paused it in the background. Open TwinDesk, then share again."), done: true)
+                    return self.finish(tr("TwinDesk stopped answering"), tr("iOS paused it in the background. Open TwinDesk, then share again."), .timedOut)
                 }
                 check()
             }
@@ -311,13 +346,15 @@ final class ShareViewController: UIViewController {
 
     private func readLine(timeout: TimeInterval, _ done: @escaping ([String: Any]?) -> Void) {
         var answered = false
-        let answer = { (o: [String: Any]?) in
-            if answered { return }
+        let answer = { [weak self] (o: [String: Any]?) in
+            // Answered once. A late line after the end is dropped without touching the card.
+            guard let self = self, !answered else { return }
             answered = true
-            done(o)
+            if self.session.isOpen { done(o) }
         }
         q.asyncAfter(deadline: .now() + timeout) { answer(nil) }
         func more() {
+            if answered { return } // the timeout already answered: stop consuming lines
             if let i = rx.firstIndex(of: 10) {
                 let l = rx[rx.startIndex..<i]
                 rx = Data(rx[(i + 1)...])

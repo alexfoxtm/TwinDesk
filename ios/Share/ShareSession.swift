@@ -1,17 +1,26 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// One share-sheet session's staged files: everything it writes is under its own folder, and only
-// that folder is ever removed. Cancel closes it before the folder goes, so a provider or network
-// callback that answers late can neither write a file, finish the request, nor touch a newer
-// session's files.
+// One share-sheet session's staged files and its one ending: everything it writes is under its own
+// folder, and only that folder is ever removed. The first of completion, cancel or timeout closes
+// it, and only that answer dismisses the request, so a provider or network callback that answers
+// late can neither write a file, complete or cancel a second time, nor touch a newer session's
+// files.
 import Foundation
 
 final class ShareSession {
+    /// How the share ended. The first answer wins; every later one is ignored.
+    enum End: Equatable {
+        case completed // the share is done: the request completes
+        case cancelled // the person cancelled: the request cancels
+        case timedOut // no answer, or a refused send: the card says why, then it completes
+    }
+
     let id: UUID
     let root: URL
     private let fm: FileManager
     private let lock = NSLock()
     private var active = false
-    private var cancelled = false
+    private var ended: End?
+    private var dismissed = false
 
     init(root: URL = FileManager.default.temporaryDirectory, id: UUID = UUID(), fm: FileManager = .default) {
         self.root = root
@@ -22,12 +31,12 @@ final class ShareSession {
     /// This session's folder: the only place it writes, and the only place it removes.
     var directory: URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }
 
-    /// True until the person cancels or the request finishes.
+    /// True until the person cancels, a timeout gives up, or the request finishes.
     var isOpen: Bool { lock.lock(); defer { lock.unlock() }; return active }
 
     func begin() {
         lock.lock(); defer { lock.unlock() }
-        guard !cancelled, !active else { return }
+        guard ended == nil, !active else { return }
         active = true
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
     }
@@ -60,26 +69,26 @@ final class ShareSession {
         try? fm.removeItem(at: url)
     }
 
-    /// The person cancelled: no callback may write or complete after this, and the staged files
-    /// go. False when it was already closed, so a late callback does not act a second time.
+    /// The one ending: completion, cancel or timeout closes the session and removes its files, and
+    /// only the first answer is returned. A late callback gets nil, so it can neither complete the
+    /// request nor clean a second time.
     @discardableResult
-    func cancel() -> Bool {
+    func end(_ how: End) -> End? {
         lock.lock(); defer { lock.unlock() }
-        guard active else { return false }
+        guard active else { return nil }
         active = false
-        cancelled = true
+        ended = how
         try? fm.removeItem(at: directory)
-        return true
+        return how
     }
 
-    /// The request finished: the same close and removal, without the cancel.
-    @discardableResult
-    func finish() -> Bool {
+    /// The request's one dismissal: the first caller gets the ending, every later one nil, so the
+    /// Done tap and a delayed completion cannot both dismiss it.
+    func dismiss() -> End? {
         lock.lock(); defer { lock.unlock() }
-        guard active else { return false }
-        active = false
-        try? fm.removeItem(at: directory)
-        return true
+        guard let ended = ended, !dismissed else { return nil }
+        dismissed = true
+        return ended
     }
 
     /// The lock is held for the check only: a big copy must not block a cancel.

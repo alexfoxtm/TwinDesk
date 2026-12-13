@@ -1,6 +1,7 @@
 // TwinDesk — GPL-3.0, see LICENSE.
 // The native soft keyboard's modifier lifecycle (HeldKeys): which modifiers a soft key carries, and what
-// a modifier down before a focus loss, a rapid reopen or a key-up that never comes leaves held.
+// a modifier down before a focus loss, a rapid reopen, a new input epoch or a key-up that never comes
+// leaves held.
 // Run: swiftc -o /tmp/soft-modifiers ios/TwinDesk/Core/TextFocus.swift ios/test/soft-modifiers.swift && /tmp/soft-modifiers
 import Foundation
 
@@ -107,6 +108,24 @@ struct SoftModifiersTest {
         check(held.mods == 2, "the new grant's press")
         check(!held.release("ControlLeft", to: grant9), "the long-lost up is never sent to the new grant")
         check(held.mods == 0, "and its record goes with it")
+
+        // ---- a grant or picture change: a new input epoch ----
+        held = HeldKeys()
+        held.press("ShiftLeft", to: grant9)
+        held.press("KeyA", to: grant9)
+        check(held.mods == 1, "held in one epoch")
+        held.retire(unless: grant10) // the epoch changed: Screen.swift clears what the old one held
+        check(held.mods == 0, "an epoch change leaves nothing held")
+        k = held.softMods(shift: false)
+        check(!k.pressShift && k.mods == 0, "a key after it carries no stale mod")
+        check(!held.release("ShiftLeft", to: grant10), "and the old epoch's late up goes nowhere")
+        check(held.mods == 0, "with its record gone")
+
+        held = HeldKeys()
+        held.press("ControlLeft", to: grant10)
+        held.retire(unless: grant10)
+        check(held.mods == 2, "the same epoch keeps what it holds")
+        check(held.release("ControlLeft", to: grant10) && held.mods == 0, "and its up lets it go")
 
         // ---- Direct, and another link ----
         held = HeldKeys()

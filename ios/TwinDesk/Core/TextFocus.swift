@@ -239,5 +239,13 @@ struct HeldKeys {
         return owner == current
     }
 
+    /// The input owner changed (a new grant, epoch or link, or none): a press held for another one is let
+    /// go. The session that types now never saw it, so it must not be claimed as held there; the Mac
+    /// releases a replaced grant's keys itself (mac/mesh/streams.js _syncScreenInput, mac/input.js
+    /// releaseAll), and a late release of the old one goes nowhere.
+    mutating func retire(unless owner: Owner?) {
+        owners = owners.filter { $0.value == owner }
+    }
+
     mutating func removeAll() { owners.removeAll() }
 }
