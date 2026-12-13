@@ -435,11 +435,16 @@ internal fun BoxScope.ViewerChrome(
     var resumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
+    // A pause and a resume can both arrive before the next frame. Counting resumes gives the
+    // effect below a key that changed even when it reads the same resumed value it had before,
+    // so an immediate return re-evaluates the row (one fresh list) instead of staying hidden
+    // until some other key moves.
+    var resumes by remember(lifecycleOwner) { mutableStateOf(0) }
     val resumedNow by rememberUpdatedState(resumed)
     DisposableEffect(lifecycleOwner, dockApps) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> resumed = true
+                Lifecycle.Event.ON_RESUME -> { resumed = true; resumes++ }
                 Lifecycle.Event.ON_PAUSE -> { resumed = false; dockApps.hide() }
                 Lifecycle.Event.ON_START -> if (openNow && resumed) dockApps.show()
                 Lifecycle.Event.ON_STOP -> dockApps.hide()
@@ -455,15 +460,18 @@ internal fun BoxScope.ViewerChrome(
     // Visibility comes from the state, not from recomposition: a close delivered between two
     // frames withdraws the row at once, and each opening gets a fresh client identity.
     var appsFit by remember { mutableStateOf(false) }
-    LaunchedEffect(dockApps) {
+    // Keyed to the holder too: the login surface replaces the visibility state, and a collector
+    // left on the old one would never see the new pane close.
+    LaunchedEffect(dockApps, dock) {
         snapshotFlow { dock.shown }.collect { shown ->
             if (!shown) { dockApps.hide(); appsFit = false }
         }
     }
     // Eligibility can arrive while the Dock is already open, and the measured height decides
     // whether the row can be shown at all: show() is idempotent while open and lists once for this
-    // opening, so an ordinary redraw never retries a request.
-    LaunchedEffect(dockOpen, resumed, dockApps, dockApps.available, appsFit) {
+    // opening, so an ordinary redraw never retries a request. The resume count makes a pause and
+    // resume that coalesce before a frame re-evaluate this instead of leaving the row hidden.
+    LaunchedEffect(dockOpen, resumed, resumes, dockApps, dockApps.available, appsFit) {
         if (dockOpen && resumed && appsFit) dockApps.show() else dockApps.hide()
     }
     LaunchedEffect(dockReady, s.sharing, s.remote, s.spaces) {

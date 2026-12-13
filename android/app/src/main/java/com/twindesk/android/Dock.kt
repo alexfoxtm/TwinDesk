@@ -508,13 +508,16 @@ private fun BoxScope.EdgeCue(forward: Boolean, fadeWidth: Float) {
         rtl -> Ico.right
         else -> Ico.left
     }
-    val width = with(LocalDensity.current) { fadeWidth.toDp() }
+    val density = LocalDensity.current
+    val width = with(density) { fadeWidth.toDp() }
+    val cue = with(density) { CueWidth.roundToPx() }
     Box(Modifier.matchParentSize(), contentAlignment = if (atEnd) Alignment.CenterEnd else Alignment.CenterStart) {
         Box(
             Modifier.width(width).fillMaxHeight().background(Brush.horizontalGradient(colors)),
             contentAlignment = if (physicalRight) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
-            if (width >= 12.dp) Icon(arrow, null, tint = Muted, modifier = Modifier.padding(horizontal = 2.dp).size(12.dp))
+            // Decide in the same rounded pixels the gutter reserved, never in dp from a pixel width.
+            if (DockModel.cueArrow(fadeWidth, cue)) Icon(arrow, null, tint = Muted, modifier = Modifier.padding(horizontal = 2.dp).size(12.dp))
         }
     }
 }
