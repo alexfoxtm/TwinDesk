@@ -61,7 +61,7 @@ class ViewerDockAppsTest {
             .put("current", 0).put("count", 2).put("spaces", JSONArray(listOf("10", "11")))
         val desktops = JSONObject().put("rev", 7).put("viewing", "1").put("viewGen", 3).put("capture", 5)
             .put("displays", JSONArray(listOf(display)))
-        return msg("screen.state", "on" to on, "remote" to true, "dockApps" to dockApps, "desktops" to desktops)
+        return msg("screen.state", "on" to on, "remote" to true, "input" to true, "dockApps" to dockApps, "desktops" to desktops)
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
@@ -73,9 +73,9 @@ class ViewerDockAppsTest {
         val socket = Socket()
         try {
             val route = connect(core, socket)
-            core.onMessage(state(dockApps), route, socket)
-            idle()
             core.screen.attach(viewer, 640, 480)
+            idle()
+            core.onMessage(state(dockApps), route, socket)
             idle()
             core.screen.onOffer(msg("rtc.offer", "session" to 5), route)
             val generation = core.screen.read("videoGeneration") as Int
@@ -214,7 +214,7 @@ class ViewerDockAppsTest {
 
     // ---- through a real route ----
 
-    @Test fun openListsOnTheBoundCaptureAndViewAndOneTapActivatesOnce() = withViewer { core, socket, route, _ ->
+    @Test fun openListsOnTheBoundCaptureAndViewAndOneTapActivatesOnce() = withViewer { core, socket, route, viewer ->
         val policy = socket.frames.last { it.optString("t") == "screen.policy" }
         assertEquals(1, policy.optInt("dockApps"))
         val apps = core.screen.dockApps
@@ -225,6 +225,13 @@ class ViewerDockAppsTest {
         assertTrue(DockAppsWire.isUuid(ask.getString("request")))
         assertEquals(5, ask.getInt("session"))
         assertEquals(3L, ask.getLong("viewGen"))
+
+        // Redraws before the reply must leave the first request pending.
+        val generation = core.screen.read("videoGeneration") as Int
+        core.screen.videoState(viewer, generation, 5, true, 640, 480)
+        core.onMessage(state(), route, socket)
+        idle()
+        assertSame(ask, frames(socket, Proto.T.SCREEN_APPS).single())
 
         val snapshot = UUID.randomUUID().toString()
         val safari = UUID.randomUUID().toString()
@@ -239,6 +246,14 @@ class ViewerDockAppsTest {
         assertTrue(apps.rows[0].front && apps.rows[0].running)
         assertFalse(apps.rows[1].front)
         val before = apps.rows[0]
+        val original = apps.rows
+        core.onMessage(state(), route, socket)
+        core.screen.videoState(viewer, generation, 5, true, 640, 480)
+        core.onChange()
+        apps.show()
+        idle()
+        assertSame(original, apps.rows)
+        assertSame(ask, frames(socket, Proto.T.SCREEN_APPS).single())
 
         // A hold pauses the Mac's input: the old rows retire and a held Mac takes no tap.
         core.onMessage(state().put("spaceHold", "overview"), route, socket)
@@ -258,6 +273,13 @@ class ViewerDockAppsTest {
         idle()
 
         val picked = apps.rows[0]
+        // Legacy viewer input still follows the alternate. Apps keeps the primary decision.
+        val alternate = Socket()
+        core.link.write("alt", alternate)
+        core.onMessage(msg("stream.input", "on" to false), null, alternate)
+        idle()
+        assertFalse(core.screen.inputOn)
+        assertSame(picked, apps.rows.first())
         assertTrue(apps.activate(picked))
         val tap = frames(socket, Proto.T.SCREEN_APP_ACTIVATE).single()
         assertEquals(setOf("t", "request", "session", "viewGen", "snapshot", "handle"), tap.keys().asSequence().toSet())
@@ -310,6 +332,26 @@ class ViewerDockAppsTest {
         idle()
         assertTrue(apps.rows.isEmpty())
 
+        // A primary withdrawal survives both an alternate and an inconsistent ingress.
+        val alternate = Socket()
+        core.link.write("alt", alternate)
+        core.onMessage(msg("stream.input", "on" to false), route, socket)
+        idle()
+        apps.show()
+        val granted = msg("stream.input", "on" to true)
+        core.onMessage(granted, null, alternate)
+        core.onMessage(granted, route, alternate)
+        core.onMessage(granted, null, socket)
+        core.onMessage(state(), route, socket)
+        idle()
+        assertTrue(core.screen.inputOn)
+        assertFalse(apps.available)
+        assertEquals(1, frames(socket, Proto.T.SCREEN_APPS).size)
+        core.onMessage(granted, route, socket)
+        idle()
+        assertTrue(apps.available)
+        assertEquals(2, frames(socket, Proto.T.SCREEN_APPS).size)
+
         // A replacement socket ends the old tenure: its answer cannot list into the new one.
         apps.show()
         val second = frames(socket, Proto.T.SCREEN_APPS).last()
@@ -340,6 +382,43 @@ class ViewerDockAppsTest {
         core.onMessage(listing(row(name = "Fresh"), request = third.getString("request")), requireNotNull(core.link.currentTrustedRoute()), socket)
         idle()
         assertEquals(listOf("Fresh"), apps.rows.map { it.name })
+        val fresh = requireNotNull(core.link.currentTrustedRoute())
+        val oldRow = apps.rows.single()
+        core.onMessage(msg("stream.input", "on" to false), fresh, socket)
+        idle()
+        assertTrue(apps.rows.isEmpty())
+        assertFalse(apps.activate(oldRow))
+        // Exercise the two queues independently. Link parses after A returned, while
+        // Core can also receive a message already stamped with A's previous revision.
+        val onText = Link::class.java.getDeclaredMethod("onText", String::class.java, WebSocket::class.java,
+            Long::class.javaPrimitiveType, Long::class.javaPrimitiveType, Any::class.java).apply { isAccessible = true }
+        onText.invoke(core.link, granted.toString(), socket, android.os.SystemClock.elapsedRealtime(),
+            System.currentTimeMillis(), route.revision)
+        core.onMessage(granted, route, socket)
+        idle()
+        assertFalse(apps.available)
+        assertSame(third, frames(socket, Proto.T.SCREEN_APPS).last())
+        onText.invoke(core.link, granted.toString(), socket, android.os.SystemClock.elapsedRealtime(),
+            System.currentTimeMillis(), fresh.revision)
+        idle()
+        assertTrue(apps.available)
+        assertEquals(listed + 2, frames(socket, Proto.T.SCREEN_APPS).size)
+        core.onMessage(state().put("input", false), fresh, socket)
+        idle()
+        assertFalse(apps.available)
+
+        // Neither a queued grant from the retired viewer nor one delivered during
+        // detach may supply missing input to a new policy on this very same socket.
+        core.onMessage(granted, fresh, socket)
+        core.screen.detach(viewer)
+        core.onMessage(granted, fresh, socket)
+        core.screen.attach(viewer, 640, 480)
+        core.onMessage(state().apply { remove("input") }, fresh, socket)
+        idle()
+        assertFalse(apps.available)
+        core.onMessage(granted, fresh, socket)
+        idle()
+        assertTrue(apps.available)
         apps.hide()
     }
 
@@ -347,9 +426,9 @@ class ViewerDockAppsTest {
     // after a socket returns. Nothing is created here that the viewer's own path does not.
     private fun readmit(core: Core, viewer: WebHost, socket: Socket) {
         val route = requireNotNull(core.link.currentTrustedRoute())
-        core.onMessage(state(), route, socket)
-        idle()
         core.screen.attach(viewer, 640, 480)
+        idle()
+        core.onMessage(state(), route, socket)
         idle()
         core.screen.onOffer(msg("rtc.offer", "session" to 5), route)
         val generation = core.screen.read("videoGeneration") as Int

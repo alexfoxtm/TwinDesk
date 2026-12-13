@@ -181,7 +181,7 @@ internal class ViewerDockApps(
 
     private class Entry(val app: ViewerDockApp, val handle: String)
     private class Asking(val request: String, val session: Int, val viewGen: Long, val route: Link.TrustedRoute, val at: Long)
-    private data class Identity(val marker: Any?, val revision: Any?, val session: Int, val viewGen: Long, val capture: Long, val display: String)
+    private data class Identity(val policy: Link.TrustedRoute?, val session: Int, val viewGen: Long, val capture: Long, val display: String)
 
     private var open = false
     private var generation = 0L
@@ -225,13 +225,13 @@ internal class ViewerDockApps(
         if (!offered(state)) return false
         // The Mac's current input, including an explicit off in screen.state and a hold that pauses
         // it (Mission Control). A held or input-off Mac lists and activates nothing.
-        if (!screen.remote || !screen.pointerInput() || screen.spaceHeld()) return false
+        if (!screen.remote || !screen.dockInput(route) || screen.spaceHeld()) return false
         return true
     }
 
     private fun identityOf(route: Link.TrustedRoute?): Identity {
         val frame = route?.let { screen.dockFrame(it) }
-        return Identity(route?.marker, route?.revision, frame?.first ?: 0, frame?.second ?: 0L,
+        return Identity(route, frame?.first ?: 0, frame?.second ?: 0L,
             screen.dockDecodedCapture() ?: 0L, screen.displayId)
     }
 
@@ -244,7 +244,7 @@ internal class ViewerDockApps(
         open = true
         identity = null
         core.uiChanged()
-        load()
+        onState()
     }
 
     // Hidden, disposed or lost: cancel what waits, forget rows, snapshot and open intent.
