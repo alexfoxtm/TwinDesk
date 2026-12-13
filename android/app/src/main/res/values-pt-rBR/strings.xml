@@ -17,4 +17,5 @@
     <string name="label_clip_tile">Enviar área de transferência</string>
     <string name="mac_widget_label">Mac do TwinDesk</string>
     <string name="mac_widget_description">Conecte-se a um Mac salvo e veja o status da conexão.</string>
+    <string name="label_power_tile">TwinDesk</string>
 </resources>
