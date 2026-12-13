@@ -29,7 +29,7 @@ const { AskedSends, connectionOf, DEFAULT_MS } = require('../shared/asked-send.j
 const photoSave = require('./photo-save-as.js');
 const photoMove = require('./photo-move-file.js');
 const { SHA256: PHOTO_SHA256 } = require('../shared/photo-move.js');
-const { statIdentity, placedIdentity, sameFile, placeFile, removePlaced } = require('../shared/received.js');
+const { statIdentity, placedIdentity, sameFile, placeFile, removePlaced, taken, sweepLater } = require('../shared/received.js');
 const { DragIn } = require('./dragin');
 const receiveHistory = require('../shared/receive-history.js');
 const folderSync = require('./folder-sync.js');
@@ -113,7 +113,7 @@ function uniquePath(dir, name, claim, stage = stagingDirs.get(directoryKey(dir))
       candidate = `${stem} ${suffix}${ext}`;
     }
     const p = path.join(dir, candidate);
-    if (fs.existsSync(p)) continue;
+    if (taken(p)) continue; // a link whose target is gone is taken too, never replaced or written through
     const key = photoSave.pathKey(p);
     if ((reservedPaths.has(key) && !owned?.has(key)) ||
         (stage && fs.existsSync(path.join(stage.dir, path.basename(p))))) continue;
@@ -303,6 +303,8 @@ class Drop extends EventEmitter {
     // grant the Mac gave for it, and the offers still hashing an existing destination
     // before they are active. All of them die with the socket or the grant.
     this.fs = { conn: null, sel: null, want: false, on: false, grant: null, pending: new Map() };
+    // Half-received files a crash or a kill left behind: a day after they were last written.
+    try { sweepLater(INCOMING, this.cfg.folder || DOWNLOADS); } catch (_) { /* tests: no settings yet */ }
     if (server.fx) server.fx.pressure((id) => this.pressure(id)); // fast files wait for our disk
     // Fast files v2 (shared/fx2.js): the files engine writes the file into its tmp; we finish it.
     if (server.fx && server.fx.receiver) {

@@ -38,6 +38,12 @@ function normalizeFolder(v) {
   return typeof v === 'string' && v.length <= 1000 && path.isAbsolute(v) ? v : '';
 }
 
+// A name is taken when anything is there, a link included: existsSync follows links, so a link
+// whose target is gone looked free, and a file could replace the link or be written where it pointed.
+function taken(p) {
+  try { fs.lstatSync(p); return true; } catch (e) { return e.code !== 'ENOENT'; }
+}
+
 const WIN = process.platform === 'win32';
 // The path as given is the real one (no symlink or junction on the way). Windows: case doesn't matter.
 const isReal = (file) => { const r = fs.realpathSync.native(file); return WIN ? r.toLowerCase() === file.toLowerCase() : r === file; };
@@ -112,4 +118,35 @@ async function placeFile(f, final) {
   return receipt;
 }
 
-module.exports = { placeFile, placedIdentity, removePlaced, fileIdentity, statIdentity, sameFile, receivedDir, normalizeFolder, redirectTo, redirected };
+// What a crash or a kill left half written: TwinDesk's own temp files ("*.macshare-part", and with
+// plainPart, in TwinDesk's own incoming folder, "*.part") in dir itself, not below it, that nothing has
+// written to for a day. By when each was last written, not made: a long transfer cut off a minute ago
+// is still being resumed. Plain files only, never what a link points to. → how many went.
+const DAY = 24 * 3600 * 1000;
+function sweepParts(dir, { plainPart = false, olderMs = DAY, now = Date.now() } = {}) {
+  let n = 0;
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (_) { return 0; }
+  for (const name of names) {
+    if (!/\.macshare-part$/.test(name) && !(plainPart && /\.part$/.test(name))) continue;
+    const p = path.join(dir, name);
+    try {
+      const st = fs.lstatSync(p);
+      if (!st.isFile() || now - st.mtimeMs < olderMs) continue;
+      fs.rmSync(p, { force: true });
+      n++;
+    } catch (_) { /* gone, or not ours to remove */ }
+  }
+  return n;
+}
+
+// At start, a little later (nothing waits on it): the app's incoming folder and the received folder.
+function sweepLater(incoming, received) {
+  const t = setTimeout(() => {
+    const n = (incoming ? sweepParts(incoming, { plainPart: true }) : 0) + (received ? sweepParts(received) : 0);
+    if (n) console.log(`[files] removed ${n} half-received file${n === 1 ? '' : 's'} left from before`);
+  }, 30000);
+  if (t.unref) t.unref();
+}
+
+module.exports = { placeFile, placedIdentity, removePlaced, fileIdentity, statIdentity, sameFile, receivedDir, normalizeFolder, redirectTo, redirected, taken, sweepParts, sweepLater };
