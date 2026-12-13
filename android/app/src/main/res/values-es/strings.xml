@@ -17,4 +17,5 @@
     <string name="label_clip_tile">Enviar portapapeles</string>
     <string name="mac_widget_label">TwinDesk Mac</string>
     <string name="mac_widget_description">Conéctate a un Mac guardado y consulta el estado de la conexión.</string>
+    <string name="label_power_tile">TwinDesk</string>
 </resources>

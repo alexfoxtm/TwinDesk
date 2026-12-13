@@ -8,7 +8,14 @@ const Module = require('module');
 const P = require('../protocol.js');
 const { Mesh } = require('../mesh.js');
 
-const pngPicture = Buffer.from('89504e470d0a1a0a' + '00'.repeat(24), 'hex');
+// A PNG header (2 × 2) so the picture-size check reads it before any decode.
+const pngHead = (w = 2, h = 2) => {
+  const b = Buffer.alloc(32, 0);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b);
+  b.writeUInt32BE(13, 8); b.write('IHDR', 12, 'latin1'); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20);
+  return b;
+};
+const pngPicture = pngHead();
 const localInfo = { changeCount: 1, remote: false, concealed: false };
 
 function picture() {
@@ -218,9 +225,7 @@ test('stale read after incoming picture', async () => {
   assert.equal(reads.length, 1, 'the text read is in flight');
   let releaseWrite;
   clipboard.writeImage = () => new Promise((resolve) => { releaseWrite = resolve; });
-  const png = Buffer.alloc(32, 7);
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
-  png.writeUInt32BE(13, 8); png.write('IHDR', 12, 'latin1'); png.writeUInt32BE(2, 16); png.writeUInt32BE(2, 20); // a size to read (shared/imgsize.js)
+  const png = pngHead();
   clip.images.header({ t: P.T.CLIP_IMAGE, id: 'pic', w: 2, h: 2, png: png.toString('base64') }, 'peer');
   assert.equal(typeof releaseWrite, 'function', 'the incoming picture reached the clipboard write');
   releaseWrite();
@@ -232,7 +237,7 @@ test('stale read after incoming picture', async () => {
 });
 
 function incomingPicture(clip) {
-  const png = Buffer.from('89504e470d0a1a0a' + '0000000d49484452' + '0000000400000004' + '00'.repeat(8), 'hex'); // with IHDR (4 × 4): shared/imgsize.js reads it
+  const png = pngHead(4, 4);
   clip.images.header({ t: P.T.CLIP_IMAGE, id: 'pic', w: 4, h: 4, png: png.toString('base64') }, 'peer');
 }
 

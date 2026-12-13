@@ -7,7 +7,6 @@ package com.twindesk.android
 import android.app.Notification
 import android.content.ComponentName
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.media.AudioManager
 import android.net.Uri
@@ -944,10 +943,7 @@ class Notifs(core: Core) : Feature(core) {
         val url = m.optString("icon")
         val head = "data:image/png;base64,"
         if (url.startsWith(head) && url.length <= 48000 && app.isNotEmpty()) {
-            runCatching {
-                val b = Base64.decode(url.substring(head.length), Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(b, 0, b.size)
-            }.getOrNull()?.let { NotifIcons.remember(app, it) }
+            Bitmaps.dataUrl(url, Bitmaps.ICON)?.let { NotifIcons.remember(app, it) }
         }
         return NotifIcons.get(app)
     }
