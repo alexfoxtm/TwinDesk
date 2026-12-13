@@ -410,6 +410,30 @@ test('Multi-device: the initial copy is not queued, a new attributed copy is', a
   clip.away.destroy();
 });
 
+test('Multi-device: a front-app switch before the first watcher tick leaves the copy unattributed', async () => {
+  const { clip, seen, sentTexts } = meshSetup({ skipApps: ['com.excluded'] });
+  clip.away.known.set('gone', 'pair');
+  clip.away.seen = 'older note';
+  clipText = 'private note';
+  // Copied in the excluded app, then switched to an allowed one before the tick that saw it.
+  seen(50, 'com.allowed', { frontBefore: 'com.excluded' });
+  await settle();
+  assert.deepEqual(sentTexts(), []);
+  assert.deepEqual(clip.history, []);
+  await clip.away._look();
+  assert.equal(clip.away.size, 0, 'the away poll does not queue it either');
+  clip.away.destroy();
+});
+
+test('Multi-device: a copy from an app already in front on the previous tick is still attributed', async () => {
+  const { clip, seen, sentTexts } = meshSetup({ skipApps: ['com.excluded'] });
+  clipText = 'hello';
+  seen(51, 'com.allowed', { frontBefore: 'com.allowed' });
+  await settle();
+  assert.deepEqual(sentTexts(), ['hello']);
+  assert.equal(clip.history.length, 1);
+});
+
 test('Multi-device: the watcher stays on with a skip list and nobody connected', () => {
   const { clip, settings, watches } = meshSetup({ skipApps: ['com.excluded'], connected: [] });
   clip._applyWatch();
