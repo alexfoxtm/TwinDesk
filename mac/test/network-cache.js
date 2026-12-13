@@ -1,12 +1,13 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// network/build.sh's cache, through the real script with a stub Go toolchain (no compile):
-// a warm entry is used, a warm entry without this mode's payload fails early, a dangling own
-// link is repaired, and a foreign link is refused. Darwin only (mac mode names xcodebuild).
+// network/build.sh's cache, through the real script with stub toolchains (no compile):
+// a warm entry is used only when it is whole, an empty payload is refused, a dangling own link
+// is repaired, a foreign link is refused and left alone, and a signal while merely waiting for
+// the lock never removes another publisher's lock. Darwin only (mac mode names xcodebuild).
 // Run with: node --test mac/test/network-cache.js
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -27,12 +28,12 @@ function checkout() {
   fs.copyFileSync(buildSh, path.join(root, 'network', 'build.sh'));
   fs.writeFileSync(path.join(root, 'network', 'go.mod'), 'module fixture\n');
   fs.writeFileSync(path.join(root, 'network', 'go.sum'), '');
+  const tool = (name, body) => fs.writeFileSync(path.join(bin, name), body, { mode: 0o755 });
   // A Go that proves a version, writes the requested output and keeps the notices' sources.
-  fs.writeFileSync(path.join(bin, 'go'), `#!/bin/bash
+  tool('go', `#!/bin/bash
 if [ "$1" = version ]; then echo 'go version go1.27.5 fixture'; exit 0; fi
 if [ "$1" = env ]; then echo '${goroot}'; exit 0; fi
-if [ "$1" = mod ]; then exit 0; fi
-if [ "$1" = list ]; then exit 0; fi
+if [ "$1" = mod ] || [ "$1" = list ]; then exit 0; fi
 if [ "$1" = build ]; then
   while [ "$#" -gt 0 ]; do
     if [ "$1" = -o ]; then shift; echo payload > "$1"; break; fi
@@ -41,12 +42,35 @@ if [ "$1" = build ]; then
   exit 0
 fi
 exit 0
-`, { mode: 0o755 });
+`);
+  // The iOS slice tools: a fake xcframework with one real archive file inside.
+  tool('xcodebuild', `#!/bin/bash
+if [ "$1" = -version ]; then echo 'Xcode fixture'; exit 0; fi
+if [ "$1" = -create-xcframework ]; then
+  out=""; prev=""
+  for a in "$@"; do [ "$prev" = -output ] && out="$a"; prev="$a"; done
+  mkdir -p "$out/ios-arm64"
+  echo archive > "$out/ios-arm64/libCTwinDeskNetwork.a"
+  exit 0
+fi
+exit 0
+`);
+  tool('xcrun', `#!/bin/bash
+case "$*" in
+  *--find\\ clang*) echo /usr/bin/clang ;;
+  *--show-sdk-path*) echo / ;;
+  lipo*) out=""; prev=""
+         for a in "$@"; do [ "$prev" = -output ] && out="$a"; prev="$a"; done
+         [ -z "$out" ] || echo archive > "$out" ;;
+esac
+exit 0
+`);
   return { tmp, root, bin, cache: path.join(tmp, 'cache'), out: path.join(tmp, 'out') };
 }
 
-function run(ctx) {
-  const r = spawnSync('bash', [path.join(ctx.root, 'network', 'build.sh'), 'mac', 'arm64', ctx.out], {
+function run(ctx, mode = 'mac') {
+  const args = mode === 'ios' ? ['ios'] : ['mac', 'arm64', ctx.out];
+  const r = spawnSync('bash', [path.join(ctx.root, 'network', 'build.sh'), ...args], {
     env: {
       PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`,
       HOME: ctx.tmp,
@@ -58,11 +82,12 @@ function run(ctx) {
   return { status: r.status, text: (r.stdout || '') + (r.stderr || '') };
 }
 
-const cachedEntry = (ctx) => {
-  // The stage directories stay after a publish; the entry is the one link.
-  const entries = fs.readdirSync(ctx.cache).filter((n) => !n.startsWith('.lock.') && fs.lstatSync(path.join(ctx.cache, n)).isSymbolicLink());
-  assert.equal(entries.length, 1, 'one cache link');
-  return path.join(ctx.cache, entries[0]);
+// The stage directories stay after a publish; the entry is the one link.
+const cachedLink = (ctx) => {
+  const links = fs.readdirSync(ctx.cache)
+    .filter((n) => !n.startsWith('.lock.') && fs.lstatSync(path.join(ctx.cache, n)).isSymbolicLink());
+  assert.equal(links.length, 1, 'one cache link');
+  return path.join(ctx.cache, links[0]);
 };
 
 test('the network cache is used only when it is whole and is repaired when it is ours', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
@@ -71,27 +96,34 @@ test('the network cache is used only when it is whole and is repaired when it is
     // A cold build publishes a link to its payload.
     let r = run(ctx);
     assert.equal(r.status, 0, r.text);
-    let entry = cachedEntry(ctx);
+    let entry = cachedLink(ctx);
     assert.ok(fs.lstatSync(entry).isSymbolicLink(), 'the entry is a link');
     assert.ok(fs.existsSync(path.join(entry, 'NetworkNotices.txt')));
     assert.ok(fs.existsSync(path.join(ctx.out, 'twindesk-network')));
 
-    // A warm hit is used, not rebuilt (the payload is there).
+    // A warm hit is used, not rebuilt.
     fs.rmSync(ctx.out, { recursive: true, force: true });
     r = run(ctx);
     assert.equal(r.status, 0, r.text);
 
-    // A warm entry without this mode's payload fails early with what to do.
-    fs.rmSync(path.join(entry, 'twindesk-network'));
-    r = run(ctx);
-    assert.notEqual(r.status, 0);
-    assert.match(r.text, /has no mac payload; remove it, or set TWINDESK_NETWORK_CACHE/);
+    // A warm entry whose payload is missing, or empty, fails early with what to do.
+    const payload = path.join(entry, 'twindesk-network');
+    for (const spoil of [
+      () => fs.rmSync(payload),
+      () => fs.truncateSync(payload, 0),
+    ]) {
+      fs.writeFileSync(payload, 'payload\n');
+      spoil();
+      r = run(ctx);
+      assert.notEqual(r.status, 0);
+      assert.match(r.text, /has no mac payload; remove it, or set TWINDESK_NETWORK_CACHE/);
+    }
 
     // Our own dangling link is repaired: the payload is gone, the link points inside the cache.
     fs.rmSync(fs.readlinkSync(entry), { recursive: true, force: true });
     r = run(ctx);
     assert.equal(r.status, 0, r.text);
-    entry = cachedEntry(ctx);
+    entry = cachedLink(ctx);
     assert.ok(fs.existsSync(path.join(entry, 'twindesk-network')), 'repaired and republished');
 
     // A foreign link is refused and left alone.
@@ -103,6 +135,48 @@ test('the network cache is used only when it is whole and is repaired when it is
     assert.notEqual(r.status, 0);
     assert.match(r.text, /Refusing to use/);
     assert.equal(fs.readlinkSync(entry), elsewhere, 'the foreign link is untouched');
+  } finally {
+    fs.rmSync(ctx.tmp, { recursive: true, force: true });
+  }
+});
+
+test('a warm xcframework must hold a real archive, not just the directory', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  const ctx = checkout();
+  try {
+    let r = run(ctx, 'ios');
+    assert.equal(r.status, 0, r.text);
+    const entry = cachedLink(ctx);
+    const xcf = path.join(entry, 'CTwinDeskNetwork.xcframework');
+    assert.ok(fs.existsSync(path.join(xcf, 'ios-arm64/libCTwinDeskNetwork.a')), 'the cold build published an archive');
+    // Empty directory: it exists but carries nothing.
+    fs.rmSync(xcf, { recursive: true, force: true });
+    fs.mkdirSync(xcf);
+    r = run(ctx, 'ios');
+    assert.notEqual(r.status, 0);
+    assert.match(r.text, /has no ios payload/);
+  } finally {
+    fs.rmSync(ctx.tmp, { recursive: true, force: true });
+  }
+});
+
+test('a signal while waiting for the lock leaves the other publisher\'s lock', { skip: process.platform !== 'darwin', timeout: 300000 }, async () => {
+  const ctx = checkout();
+  try {
+    let r = run(ctx);
+    assert.equal(r.status, 0, r.text);
+    const key = path.basename(cachedLink(ctx));
+    const lockdir = path.join(ctx.cache, `.lock.${key}`);
+    fs.mkdirSync(lockdir); // another publisher holds it
+    fs.rmSync(path.join(ctx.cache, key)); // this build has to publish, so it has to wait
+    const child = spawn('bash', [path.join(ctx.root, 'network', 'build.sh'), 'mac', 'arm64', ctx.out], {
+      env: { PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`, HOME: ctx.tmp, TWINDESK_NETWORK_CACHE: ctx.cache },
+      stdio: 'ignore',
+    });
+    const exited = new Promise((resolve) => child.on('exit', resolve));
+    await new Promise((resolve) => setTimeout(resolve, 1500)); // it is in the wait loop by now
+    child.kill('SIGTERM');
+    await exited;
+    assert.ok(fs.existsSync(lockdir), 'the waiting process did not remove the lock it never owned');
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
