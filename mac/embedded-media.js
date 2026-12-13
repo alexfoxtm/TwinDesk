@@ -16,6 +16,7 @@ const MAX_FRAME = 32768;
 const MAX_SESSIONS = 8;
 const MAX_CHILDREN = 6;
 const signaling = (type) => typeof type === 'string' && (type === 'screen.policy' || type === 'screen.ctl' ||
+  type === T.SCREEN_APPS || type === T.SCREEN_APP_ACTIVATE ||
   type === T.PHONE_MIRROR_WANT ||
   type.startsWith('rtc.') || type.startsWith('rtc2.') ||
   ['audio.offer', 'audio.answer', 'audio.ice', 'audio.policy'].includes(type));
@@ -42,6 +43,11 @@ function embeddedMediaAllowed(ctx, msg, ws, incoming) {
       }
       if (!incoming && type === 'stream.stop') { relay.retire(); return true; }
       if (!relay.viewing) return false;
+      // The Apps row's asks carry no input epoch: they ride the same live capture and view as
+      // the desktop picks, so require that capture, not a stale session number.
+      if (incoming && (type === T.SCREEN_APPS || type === T.SCREEN_APP_ACTIVATE)) {
+        return relay.capture != null && Number.isSafeInteger(msg.session) && msg.session === relay.capture;
+      }
       if (incoming && type === 'screen.ctl') {
         if (msg.mode != null && !['mirror', 'extend'].includes(msg.mode)) return false;
         if (msg.displayId != null || msg.inputEpoch != null) {

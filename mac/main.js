@@ -426,6 +426,8 @@ function sendScreenState() {
   const held = appsHeld();
   const offer = Spaces.catalogOffer(svc.displays.list(), { remote: settings.sharing.remote !== false, held });
   const msg = { t: P.T.SCREEN_STATE, on: !!settings.sharing.on, mode: displayMode(), remote: settings.sharing.remote !== false, modes: ['extend', 'mirror'], extendFill: true, spaces, ...Pick.stateFields(svc.displays.list(), svc.displays.target(), settings.sharing.remote !== false && !held) };
+  // The Apps row exists on this viewer only while its accepted policy offered it and the Deck is on.
+  if (svc.stream && svc.stream.dockAppsViewer === true && svc.deck && peer.current && peer.current.os === P.OS.ANDROID) msg.dockApps = 1;
   const desktops = Spaces.desktopCatalog(look, viewed, offer.named, { offerDisplays: offer.offerDisplays });
   if (desktops) msg.desktops = desktops;
   const spaceHold = Spaces.spaceHold(look);
@@ -1327,6 +1329,14 @@ app.whenReady().then(() => {
     svc.deck = require('../shared/deck.js').startDeck({
       platform: 'mac', helper: svc.helper, server: peer, settings: () => settings, saveSettings: () => store.saveSettings(settings),
       readClipboard: () => cb.readText(), onChange: pushState,
+    });
+    // The Galaxy viewer's Apps row (shared/deck-apps.js): that phone's own Deck, capture and view.
+    const { DirectDeckApps } = require('./deck-apps');
+    svc.deckApps = new DirectDeckApps({
+      peer, stream: svc.stream, deck: svc.deck.unit(), input: svc.input, kvm: svc.kvm, getSettings: () => settings, helper: svc.helper,
+      isLocked: () => require('electron').powerMonitor.getSystemIdleState(1) === 'locked',
+      spaceHold: () => require('../shared/mac-spaces.js').spaceHold(svc.spaceLook ? svc.spaceLook.current() : null),
+      permissionsOk: () => systemPreferences.isTrustedAccessibilityClient(false) && systemPreferences.getMediaAccessStatus('screen') === 'granted',
     });
   }
   // ReZume: what's in use here goes on on the other device, and theirs here (shared/rezume.js), its
