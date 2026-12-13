@@ -133,6 +133,12 @@ if [ "$1" = "-s" ] && [ "$3" = "install" ]; then
   if [ -f ${shellQuote(path.join(stubDir, 'install-fail'))} ]; then exit 1; fi
   exit 0
 fi
+if [ "$1" = "-s" ] && [ "$3" = "shell" ] && [ "$4" = "getprop" ] && [ "$5" = "ro.kernel.qemu" ]; then
+  if [ -f ${shellQuote(path.join(stubDir, 'getprop-fail'))} ]; then exit 19; fi
+  if [ -f ${shellQuote(path.join(stubDir, 'getprop-empty'))} ]; then exit 0; fi
+  if [ -f ${shellQuote(path.join(stubDir, 'getprop-unknown'))} ]; then printf 'maybe\\n'; exit 0; fi
+  printf '0\\n'; exit 0
+fi
 if [ "$1" = "-s" ] && [ "$3" = "shell" ]; then
   if [ -f ${shellQuote(path.join(stubDir, 'phone-running'))} ]; then printf '99\\n'; exit 0; fi
   exit 1
@@ -561,6 +567,36 @@ function main() {
     assert.equal(result.stderr, '', 'an app that is not running on the phone is not a failed step');
   } finally {
     fs.rmSync(device.tmp, { recursive: true, force: true });
+  }
+
+  // The build route's installer is the one that checks the device answer; the source
+  // installer (this checkout's) does not, so these cases run where the check exists.
+  if (/could not read whether/.test(fs.readFileSync(path.join(__dirname, '..', 'fork-install.sh'), 'utf8'))) {
+    const unreadable = makeCheckout();
+    try {
+      placeBuiltApp(unreadable);
+      write(path.join(unreadable.root, 'android/dist/twindesk-full-3.2.1-aaaaaaaa-full.apk'), 'new-apk-bytes\n');
+      const cases = [
+        ['getprop-fail', 'the adb read failed'],
+        ['getprop-empty', 'an empty answer'],
+        ['getprop-unknown', 'an unknown answer'],
+      ];
+      for (const [marker, what] of cases) {
+        write(path.join(unreadable.stubDir, marker), '1');
+        const refused = run(unreadable, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
+        assert.notEqual(refused.status, 0, what + ' must refuse');
+        assert.match(refused.stderr, /could not (read|tell) whether 192\.0\.2\.1:5555 is an emulator/, what);
+        fs.rmSync(path.join(unreadable.stubDir, marker));
+      }
+      const noAdb = run(unreadable, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555'], { FORK_INSTALL_ADB: '/nonexistent/adb' });
+      assert.notEqual(noAdb.status, 0, 'a missing adb must refuse');
+      assert.match(noAdb.stderr, /adb not found/);
+      assert.equal(called(callsOf(unreadable.calls), 'adb').filter((line) => line.split('\t').includes('install')).length, 0, 'nothing was installed');
+    } finally {
+      fs.rmSync(unreadable.tmp, { recursive: true, force: true });
+    }
+  } else {
+    console.log('fork-install: device fail-closed cases skipped (this installer has no device check)');
   }
 
   const upstream = makeCheckout();
