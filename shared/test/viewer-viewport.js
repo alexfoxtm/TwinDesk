@@ -287,6 +287,20 @@ function tapMarks() {
   f.pointer('pointerup', 3, 500, 400, mouse);
   assert.deepStrictEqual(f.sent.map(m => m.t), ['in.md', 'in.mu']);
   assert.ok(!ups(f)[0].tap, 'cancel releases without a focus request');
+  // A cancelled touch is not a tap either, with or without local view gestures: it clicks nothing
+  // and carries no tap mark (that would ask the Mac about a field the person never tapped).
+  for (const [local, touch] of [[true, 'direct'], [false, 'direct'], [false, 'pad']]) {
+    const c = fixture(local, touch, true);
+    c.recv({ t: 'opts', viewGestures: local, touch, tap: true, tapMark: true });
+    c.pointer('pointerdown', 1, 500, 400);
+    c.sent.length = 0;
+    c.pointer('pointercancel', 1, 500, 400);
+    assert.deepStrictEqual(c.sent, [], `${touch} (view gestures ${local}): a cancelled touch sends no click`);
+  }
+  const drag = fixture(false, 'direct', true);
+  drag.pointer('pointerdown', 1, 500, 400); drag.pointer('pointermove', 1, 560, 400);
+  drag.sent.length = 0; drag.pointer('pointercancel', 1, 560, 400);
+  assert.deepStrictEqual(drag.sent.map(m => m.t), ['in.mu'], 'a cancelled drag still releases its button');
   const secondary = { ...mouse, button: 2 };
   f.pointer('pointerdown', 3, 500, 400, secondary); f.pointer('pointerup', 3, 500, 400, secondary);
   assert.ok(!ups(f).at(-1).tap);
