@@ -177,8 +177,11 @@ function makeCheckout() {
   write(script, fs.readFileSync(baseScript), 0o755);
   // The route copy is the base with the installer-gaps patch. Install-targeting
   // is the patch under test, so --unpatched leaves it out.
-  applyPatch(root, gapsPatch);
-  if (!unpatched) applyPatch(root, targetingPatch);
+  // Each patch is applied only when its marker is absent: the route's own file may
+  // already carry one or both, and a later patch can overlap an earlier one.
+  const marked = (re) => re.test(fs.readFileSync(path.join(root, 'mac/fork-install.sh'), 'utf8'));
+  if (!marked(/the built Mac signature identifier/)) applyPatch(root, gapsPatch);
+  if (!unpatched && !marked(/5H4D7574Z4/)) applyPatch(root, targetingPatch);
   const applications = path.join(root, 'Applications');
   fs.mkdirSync(applications);
   const mainBin = path.join(applications, 'TwinDesk Fork.app/Contents/MacOS/TwinDesk');
