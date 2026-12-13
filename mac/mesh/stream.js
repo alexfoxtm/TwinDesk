@@ -98,7 +98,10 @@ class Stream extends EventEmitter {
     this.retryTimer = null;
     this.viewer = null; // the peer's screen.policy accept; null = never said (older app: always watching)
     this.viewerFull = false; // its viewer fills the screen (screen.policy full): it wants the pointer overlay
-    this.dockAppsViewer = false; // its viewer offered the Apps row (screen.policy dockApps:1)
+    // Its viewer offered the Apps row (screen.policy dockApps:1). The opt-in belongs to the exact
+    // primary socket and outbound tenure it arrived on: a move needs a fresh one (dockAppsViewer).
+    this._dockPolicy = null; // {socket, epoch} while the opt-in is accepted
+    this._dockSeen = false; // the effective opt-in last announced (policyEpoch, 'change')
     this.policyEpoch = 0; // every change of the viewer's accepted policy: an Apps snapshot of another one is dead
     this.pointer = new PointerFeed(() => (this.active ? this._target() : null), (m) => {
       if (this.server.current) this.server.sendToClient(m);
@@ -119,7 +122,8 @@ class Stream extends EventEmitter {
     server.on('client', () => {
       this.viewer = null;
       this.viewerFull = false;
-      this.dockAppsViewer = false;
+      this._dockPolicy = null;
+      this._dockSeen = false;
       this.policyEpoch++;
       this.pointer.stop();
       this.viewerSocket = null;
@@ -158,10 +162,10 @@ class Stream extends EventEmitter {
       this.waitingPolicy = false;
       clearTimeout(this.policyTimer);
       this.viewerFull = on && msg.full === true; // only a full-screen viewer gets the pointer overlay
-      // Its Apps row: only while it says it has one (dockApps:1 on an accepted policy).
-      const wasDock = this.dockAppsViewer;
-      this.dockAppsViewer = on && msg.dockApps === 1;
-      if (wasDock !== this.dockAppsViewer) { this.policyEpoch++; this.emit('change'); }
+      // Its Apps row: only an Android viewer that says it has one, on the primary socket it arrived on.
+      const dock = on && msg.dockApps === 1 && !!c && c.os === P.OS.ANDROID && this._currentViewerMessage(ctx);
+      this._dockPolicy = dock ? { socket: c.conn, epoch: this._outboundEpoch() } : null;
+      this._syncDock();
       this._syncPointer();
       if (!onChanged) {
         shapeSlot0(this.displays);
@@ -181,7 +185,8 @@ class Stream extends EventEmitter {
     server.on('closed', () => {
       clearTimeout(this.policyTimer);
       this.viewerFull = false;
-      this.dockAppsViewer = false;
+      this._dockPolicy = null;
+      this._dockSeen = false;
       this.policyEpoch++;
       this.pointer.stop();
       this.displays.phoneView?.(this, null);
@@ -200,6 +205,7 @@ class Stream extends EventEmitter {
     // The session moved (Bluetooth -> a Wi-Fi Direct link, or back): a session offered on the old
     // path has no candidates for the new one and never connects. Start again on this one.
     server.on('transport', () => {
+      this._syncDock(); // a move is a new tenure: the Apps opt-in waits for a fresh one
       const c = server.current;
       if (!c) return;
       shapeSlot0(this.displays); // onto Bluetooth it shows no picture, back on Wi-Fi it does
@@ -250,6 +256,33 @@ class Stream extends EventEmitter {
   _currentViewerMessage(ctx) {
     const socket = this.server.current?.conn;
     return !!socket && ctx?.conn === socket;
+  }
+
+  // The outbound tenure of this viewer's session: every actual socket change advances it.
+  _outboundEpoch() {
+    const session = this.server && this.server.route ? this.server.route.session : null;
+    return (session && session.outboundEpoch) || 0;
+  }
+
+  // The Apps opt-in, only while it still belongs to the primary socket and tenure it arrived on.
+  _dockNow() {
+    const p = this._dockPolicy;
+    if (!p) return false;
+    const c = this.server.current;
+    return !!c && p.socket === c.conn && p.epoch === this._outboundEpoch();
+  }
+
+  get dockAppsViewer() {
+    return this._dockNow();
+  }
+
+  // Announce a change of the effective opt-in once: a held Apps snapshot sees a new policy epoch.
+  _syncDock() {
+    const on = this._dockNow();
+    if (on === this._dockSeen) return;
+    this._dockSeen = on;
+    this.policyEpoch++;
+    this.emit('change');
   }
 
   _sharing() {

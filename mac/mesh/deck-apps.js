@@ -88,6 +88,11 @@ class MeshDeckApps {
     if (!st || st.viewer !== true || st.viewerSocket !== ws || !st.dockAppsViewer) return null;
     if (typeof st._sharing === 'function' && !st._sharing()) return null;
     if (st.choice && st.choice.mode === 'none') return null;
+    // The Apps row is for a Galaxy (Android) viewer, and only while this Mac still allows remote control:
+    // a global share with Remote off is not remote control.
+    if (session.peerOs !== P.OS.ANDROID) return null;
+    const settings = this.getSettings ? this.getSettings() : null;
+    if (!settings || !settings.sharing || settings.sharing.remote === false) return null;
     // The input grant and mapping this request was admitted on (a replaced grant is a new object).
     const grant = st.inputGrant;
     if (!grant || grant.socket !== ws) return null;
@@ -102,13 +107,16 @@ class MeshDeckApps {
     // The decoded picture of this capture.
     const view = st.viewedDisplay ? st.viewedDisplay() : null;
     if (!view || !view.session || !Number.isInteger(view.generation)) return null;
-    if (!st.active || st.active.session !== view.session) return null;
+    if (!st.active || st.active.session !== view.session || st.active.socket !== ws) return null;
     if (!LIVE.has(st.view && st.view.status)) return null;
+    // The Deck surface bound to this same phone, still the bound one (deck.hello made it).
+    const surface = this.deck && this.deck.surface;
+    if (!surface || typeof this.deck._surfaceGuard !== 'function' || !this.deck._surfaceGuard()()) return null;
     // Embedded media: the route and its TURN worker this connection was admitted on.
     const ice = conn.embeddedPeer ? conn.embeddedIce : null;
     if (conn.embeddedPeer && (!ice || typeof conn.embeddedMediaReady !== 'function' || conn.embeddedMediaReady() !== true)) return null;
     return {
-      session, st, conn, ws, out, grant, ice,
+      session, st, conn, ws, out, grant, ice, surface,
       capture: view.session, gen: view.generation,
       policy: st.policyEpoch || 0,
       pairId: session.pairId || '',
@@ -124,7 +132,7 @@ class MeshDeckApps {
   _same(a, b) {
     if (!a || !b) return a === b;
     return a.session === b.session && a.st === b.st && a.conn === b.conn && a.ws === b.ws &&
-      a.out === b.out && a.grant === b.grant && a.ice === b.ice &&
+      a.out === b.out && a.grant === b.grant && a.ice === b.ice && a.surface === b.surface &&
       a.capture === b.capture && a.gen === b.gen && a.policy === b.policy && a.pairId === b.pairId &&
       a.choice === b.choice && a.mapping === b.mapping && a.hold === b.hold && a.lock === b.lock && a.epoch === b.epoch;
   }
