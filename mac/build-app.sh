@@ -34,6 +34,9 @@ fi
 cp "$ROOT/mac-helper/.build/embedded-network/twindesk-network" "$ROOT/mac-helper/.build/release/"
 # iPhone app signing's helper (ios-signer/, shared/iossign.js). Optional: without cargo, or its target,
 # the app leaves that page's work out.
+# Both build scripts exit 0 without output when cargo or the target is missing, so an old binary in
+# bin/ would be packaged as if this build made it: clear this architecture's first.
+rm -f "$ROOT/ios-signer/bin/$ARCH/twindesk-ios-signer" "$ROOT/ios-control/bin/$ARCH/twindesk-ios-control"
 TWINDESK_SIGNER_ANY_IPA=1 ../ios-signer/build.sh "$ARCH" || echo "note: no iOS signing helper in this build" >&2
 # A cabled iPhone's input (ios-control/, iosusb.js). Optional too: without it its screen shows, untouchable.
 ../ios-control/build.sh "$ARCH" || echo "note: no iOS control helper in this build" >&2
