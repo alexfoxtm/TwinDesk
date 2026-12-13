@@ -227,6 +227,7 @@ class MainActivity : ComponentActivity() {
         // A Check waiting while the app goes away is dropped: its result must not land unseen.
         Core.get(this).link.dismissRoundTripCheck()
         Core.get(this).background()
+        Core.get(this).folderSync.background() // the file on its way stops; the grant waits for the resume
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

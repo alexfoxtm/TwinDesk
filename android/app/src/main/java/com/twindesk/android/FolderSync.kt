@@ -83,7 +83,7 @@ class FolderSync(core: Core) : Feature(core) {
     fun setOn(on: Boolean) {
         if (on && (tree() == null || !access())) return
         store.setFlag(ON, on)
-        if (!on) stop(tr("Off."))
+        if (!on) withdraw(tr("Off."))
         else announce()
         core.changed()
     }
@@ -99,6 +99,14 @@ class FolderSync(core: Core) : Feature(core) {
         if (!on() || !peer()) return
         if (grant.isEmpty()) announce()
         else startPass()
+    }
+
+    // The window left: the file on its way stops now, but the Mac's grant stays for the resume.
+    fun background() {
+        if (grant.isEmpty()) return
+        cancelActive(grant)
+        if (phase == "copying") phase = "idle"
+        core.changed()
     }
 
     // ---- the Mac's grant ----
@@ -122,8 +130,14 @@ class FolderSync(core: Core) : Feature(core) {
         core.changed()
     }
 
-    private fun sendOff() {
-        if (core.link.connected) core.send(msg(Proto.T.FOLDER_SYNC, "sel" to sel(), "on" to false))
+    // Off, or the grant taken back: tell the Mac on the socket that granted it, and stop the
+    // file on its way. The old socket's grant is never reused.
+    private fun withdraw(why: String) {
+        val socket = grantSocket
+        if (grant.isNotEmpty() && socket != null) {
+            core.link.sendFor(socket, msg(Proto.T.FOLDER_SYNC, "sel" to sel(), "on" to false))
+        }
+        stop(why)
     }
 
     override fun onWelcome(host: Host) {
@@ -160,11 +174,18 @@ class FolderSync(core: Core) : Feature(core) {
     }
 
     private fun reset() {
+        cancelActive(grant)
         grant = ""
         grantSocket = null
-        current = ""
+    }
+
+    // Stop the files offered under this grant: the upload thread sees them gone and sends no
+    // more, its file.end included. The grant's other files are untouched.
+    private fun cancelActive(g: String) {
+        if (g.isNotEmpty()) core.files.cancelFolderSync(g)
         for (f in waiting.values) f.complete(false)
         waiting.clear()
+        current = ""
     }
 
     private fun stop(why: String) {
@@ -180,9 +201,12 @@ class FolderSync(core: Core) : Feature(core) {
 
     // ---- the pass ----
 
+    @Volatile private var restart = false
+
     private fun startPass() {
-        if (!on() || grant.isEmpty() || !MainActivity.shown) return
-        if (!running.compareAndSet(false, true)) return
+        if (!on() || grant.isEmpty() || !MainActivity.shown) { restart = false; return }
+        if (!running.compareAndSet(false, true)) { restart = true; return } // resume when this pass ends
+        restart = false
         val g = grant
         val socket = grantSocket
         io.execute {
@@ -193,6 +217,7 @@ class FolderSync(core: Core) : Feature(core) {
                 current = ""
                 if (phase == "copying") phase = "idle"
                 core.changed()
+                if (restart) { restart = false; startPass() }
             }
         }
     }
@@ -301,6 +326,12 @@ class FolderSync(core: Core) : Feature(core) {
             waiting[id] = done
         }
         if (!ok || !made.get()) {
+            waiting.entries.removeIf { it.value === done }
+            return false
+        }
+        // Withdrawn, replaced or hidden while the offer went: stop it before it uploads.
+        if (!current(g, socket)) {
+            core.files.cancelFolderSync(g)
             waiting.entries.removeIf { it.value === done }
             return false
         }

@@ -93,7 +93,7 @@ class Files(core: Core) : Feature(core) {
         var lastNote = 0L
     }
 
-    class Outgoing(val id: String, val uri: Uri, val name: String, val size: Long, val batch: String, val photoBatch: OutBatch? = null, val route: Link.TrustedRoute? = null, val folderSync: Boolean = false) {
+    class Outgoing(val id: String, val uri: Uri, val name: String, val size: Long, val batch: String, val photoBatch: OutBatch? = null, val route: Link.TrustedRoute? = null, val folderSync: Boolean = false, val syncGrant: String? = null) {
         val photoSocket = photoBatch?.photoSocket
         @Volatile var state = "offered" // offered | accepted | sending | ended (a folder-sync file waiting for file.done)
         var sent = 0L
@@ -944,7 +944,7 @@ class Files(core: Core) : Feature(core) {
             }
             val id = UUID.randomUUID().toString()
             val rel = it.rel.ifEmpty { it.name }
-            val file = Outgoing(id, it.uri, it.name, it.size, batch, out.takeIf { photoSocket != null }, destination?.route, folderSync = sync != null)
+            val file = Outgoing(id, it.uri, it.name, it.size, batch, out.takeIf { photoSocket != null }, destination?.route, folderSync = sync != null, syncGrant = sync?.grant)
             val offer = msg(Proto.T.FILE_OFFER, "id" to id, "name" to it.name, "size" to it.size, "drop" to kind, "batch" to batch, "rel" to rel, "index" to index, "count" to unique.size, "bytes" to bytes, *more)
             if (sync != null) {
                 offer.put("grant", sync.grant)
@@ -984,6 +984,8 @@ class Files(core: Core) : Feature(core) {
 
     private fun sendOutgoing(file: Outgoing, m: JSONObject): Boolean {
         file.route?.let { return core.link.sendFor(it, m) }
+        // A folder-sync file stopped (withdrawn, hidden or replaced) sends no more, its file.end included.
+        if (file.folderSync && !outgoing.contains(file)) return false
         val socket = file.photoSocket ?: return core.send(m)
         return synchronized(photoOut) {
             val sent = core.hub.photoSaveGrant != null && outgoing.contains(file) && core.link.sendPhoto(m, socket)
@@ -1319,6 +1321,20 @@ class Files(core: Core) : Feature(core) {
         val file = outgoing.find { it.photoSocket == null && it.id == id }
         if (file?.route != null) failRouted(file.batch)
         else outgoing.removeIf { it.photoSocket == null && it.id == id }
+    }
+
+    // FolderSync withdrew its grant or left the window: stop the sync files on their way for it,
+    // so their upload threads send no more file.end. Manual transfers are untouched.
+    fun cancelFolderSync(grant: String) {
+        for (file in outgoing.toList()) {
+            if (!file.folderSync || file.syncGrant != grant) continue
+            val b = outBatches[file.batch]
+            val removed = if (b != null) synchronized(b) {
+                if (outgoing.remove(file)) { offered.remove(file.id); outBatches.remove(file.batch, b); true } else false
+            } else outgoing.remove(file).also { if (it) offered.remove(file.id) }
+            if (removed) core.send(msg(Proto.T.FILE_CANCEL, "id" to file.id))
+        }
+        core.changed()
     }
 
     private fun outDone(m: JSONObject) {
