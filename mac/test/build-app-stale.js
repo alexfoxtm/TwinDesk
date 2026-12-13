@@ -166,6 +166,42 @@ function main() {
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const app = path.join(ctx.mac, 'dist/TwinDesk Fork.app');
     assert.ok(fs.existsSync(path.join(app, 'Contents/MacOS/TwinDesk')), 'the app was built');
+    // Exactly the helpers this build staged, and nothing else. build-app.sh copies this fixed
+    // list (plus notification-permission.node only when the helper build made it, which this
+    // fixture's helper stub does not); twindesk-vcam, twindesk-camera and macshare-share go
+    // elsewhere in the app, so their presence here is an extra.
+    assert.deepEqual(
+      fs.readdirSync(path.join(app, 'Contents/Resources/app/mac-helper/.build/release')).sort(),
+      [
+        'libtwindesk-nowplaying.dylib',
+        'macshare-calls',
+        'macshare-dockstub',
+        'macshare-helper',
+        'macshare-helper-multi',
+        'macshare-iosusb',
+        'twindesk-gmessages',
+        'twindesk-gmessages-transport',
+        'twindesk-network',
+      ], 'exactly the helper binaries this build staged');
+    // The app's own locales are copied as a fixed list: one extra or one missing .lproj is a
+    // packaging bug.
+    assert.deepEqual(
+      fs.readdirSync(path.join(app, 'Contents/Resources'))
+        .filter((name) => name.endsWith('.lproj')).sort(),
+      [
+        'de.lproj', 'es.lproj', 'he.lproj', 'pt-BR.lproj',
+        'ru.lproj', 'tr.lproj', 'zh-Hans.lproj', 'zh-Hant.lproj',
+      ], 'exactly the app locale directories');
+    // Electron ships more locales than the app advertises; the build keeps the advertised
+    // family (the stub ships fr, which must be removed) and requires the core eight.
+    assert.deepEqual(
+      fs.readdirSync(path.join(app,
+        'Contents/Frameworks/Electron Framework.framework/Versions/A/Resources'))
+        .filter((name) => name.endsWith('.lproj')).sort(),
+      [
+        'Base.lproj', 'de.lproj', 'en.lproj', 'es.lproj', 'he.lproj',
+        'pt_BR.lproj', 'ru.lproj', 'tr.lproj', 'zh_CN.lproj', 'zh_TW.lproj',
+      ], 'exactly the Electron locale directories');
     // A helper from an earlier build is not packaged when this build cannot make it.
     for (const rel of [
       `ios-signer/bin/${arch}/twindesk-ios-signer`,
