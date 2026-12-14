@@ -1,7 +1,9 @@
-# TwinDesk 172 rollout runbook (draft, round 1/3)
+# TwinDesk 172 rollout runbook (draft, round 2/3)
 
-Status: **draft for review. Nothing in this file has been executed.** Round 2/3 fills every
-`[FINAL-SHA]` from the final staging; round 3 verifies the file against the final artifacts.
+Status: **draft for review. Nothing in this file has been executed.** Round 2/3 added fail-closed
+guards to every pasted block, a stale-mount guard for the DMG, and pinned the `devicectl apps` row
+from lane D's verified table (`t3-readback-cmds` `ec251117`). The `[FINAL-SHA]` values stay open
+until the final staging; round 3 verifies the file against the final artifacts.
 
 Build under rollout: fork build **172** (`ios/ForkBuild.xcconfig` `CURRENT_PROJECT_VERSION`),
 version 3.3.4, Android `versionCode` **100172**, iOS app/Share/Broadcast build 172.
@@ -26,9 +28,12 @@ input or taps, messaging, pushes, releases.
 ## 0. Variables and digest ledger
 
 Run every command from the final rollout checkout (the round-3 commit on `t3-install-runbook`),
-with the 172 artifacts staged. Export once per shell:
+with the 172 artifacts staged. Export once per shell. `set -eu` is repeated at the top of every
+block, so a block pasted on its own also fails closed: a failed check stops that block before the
+next write.
 
 ```sh
+set -eu                                          # fail closed: a failed check stops the block
 FINAL="$PWD"                                    # final rollout checkout
 STAGE="$HOME/orca/tmp/t3-stage-172-receipt"      # round-1 staging dir; round 3 records the final one
 STORE="$HOME/Library/Application Support/io.github.alexfoxtm.twindesk/ios-developer"
@@ -84,6 +89,7 @@ Records at precheck time (2026-12-14): Duo `00008160-00191C692EA80036` (CoreDevi
 ## 2. Read-only pre-flight (all devices)
 
 ```sh
+set -eu
 xcrun devicectl list devices
 xcrun devicectl device info lockState --device "$UDID_DUO"
 xcrun devicectl device info lockState --device "$UDID_IPAD"
@@ -106,6 +112,7 @@ ls "$HOME/Library/MobileDevice/.twindesk-profile-renew.lock" 2>/dev/null || echo
 UDID resolver used by the iOS installs (B2 §9, verbatim; needs `jq`):
 
 ```sh
+set -eu
 udid() {
   xcrun devicectl list devices --json-output - 2>/dev/null | jq -r --arg n "$1" '
     .result.devices[]
@@ -117,7 +124,10 @@ udid() {
     | select((($p.connection.state // $p.connection.tunnelState) // "connected") | IN("connected", "disconnected"))
     | $p.hardware.udid' | head -1
 }
-[ "$(udid 'iPhone Duo')" = "$UDID_DUO" ] && [ "$(udid 'MJ iPad')" = "$UDID_IPAD" ] && echo "UDIDs match"
+# Each test is its own command, so a mismatch aborts the block instead of being skipped.
+[ "$(udid 'iPhone Duo')" = "$UDID_DUO" ]
+[ "$(udid 'MJ iPad')" = "$UDID_IPAD" ]
+echo "UDIDs match"
 ```
 
 ---
@@ -127,6 +137,7 @@ udid() {
 The stored iOS IPA is the 168 one until §5 stages 172. Back it up first:
 
 ```sh
+set -eu
 mkdir -p "$RB168/ios"
 cp "$STORE/TwinDesk.ipa" "$RB168/ios/TwinDesk.ipa"
 cp "$STORE/TwinDesk.ipa.stamp" "$RB168/ios/TwinDesk.ipa.stamp" 2>/dev/null || true
@@ -153,9 +164,14 @@ DMG digest matches §0.
 **Install**
 
 ```sh
+set -eu
 osascript -e 'if application id "io.github.alexfoxtm.twindesk" is running then tell application id "io.github.alexfoxtm.twindesk" to quit'
 while pgrep -f "/Applications/TwinDesk Fork.app/Contents/MacOS/TwinDesk" >/dev/null; do sleep 1; done
+# A leftover mount of an older DMG would become the ditto source: refuse it, then prove the
+# mounted app is this 172 build before anything is moved.
+[ ! -e "/Volumes/TwinDesk Fork 3.3.4" ] || { echo "/Volumes/TwinDesk Fork 3.3.4 is mounted; detach it first" >&2; exit 1; }
 hdiutil attach "mac/dist/TwinDesk-Fork-3.3.4-arm64.dmg" -nobrowse -readonly
+[ "$(plutil -extract CFBundleVersion raw "/Volumes/TwinDesk Fork 3.3.4/TwinDesk Fork.app/Contents/Info.plist")" = 172 ] || { echo "the mounted app is not build 172; wrong or stale DMG" >&2; exit 1; }
 mkdir -p "$RB172/mac"
 [ -e "/Applications/TwinDesk Fork.app" ] && mv "/Applications/TwinDesk Fork.app" "$RB172/mac/TwinDesk Fork.app.replaced"
 ditto "/Volumes/TwinDesk Fork 3.3.4/TwinDesk Fork.app" "/Applications/TwinDesk Fork.app"
@@ -166,6 +182,7 @@ open "/Applications/TwinDesk Fork.app"
 **Readback**
 
 ```sh
+set -eu
 codesign --verify --deep --strict "/Applications/TwinDesk Fork.app" && echo "signature OK"
 codesign -dvvv "/Applications/TwinDesk Fork.app" 2>&1 | grep -E 'Identifier=|CDHash=|Authority=|TeamIdentifier='
 plutil -extract CFBundleShortVersionString raw "/Applications/TwinDesk Fork.app/Contents/Info.plist"   # 3.3.4
@@ -178,6 +195,7 @@ The bundled APK digest must equal the §0 Android APK digest (same 100172 build)
 **Rollback (to 168)**
 
 ```sh
+set -eu
 osascript -e 'if application id "io.github.alexfoxtm.twindesk" is running then tell application id "io.github.alexfoxtm.twindesk" to quit'
 while pgrep -f "/Applications/TwinDesk Fork.app/Contents/MacOS/TwinDesk" >/dev/null; do sleep 1; done
 mv "/Applications/TwinDesk Fork.app" "$RB172/mac/TwinDesk Fork.app.172"
@@ -196,16 +214,19 @@ Preconditions: device authorized, awake and unlocked (§1 rows 2 and 11).
 **Install** (one device at a time; `-r` keeps data)
 
 ```sh
+set -eu
 adb devices -l
 SERIAL=192.168.4.222:5555
 APK=$(ls android/dist/twindesk-full-3.3.4-*-full.apk)
-[ "$(printf '%s\n' "$APK" | wc -l)" -eq 1 ] || echo "expected exactly one 172 APK"
+# Exactly one 172 APK, or stop before the install.
+[ "$(printf '%s\n' "$APK" | wc -l | tr -d ' ')" -eq 1 ] || { echo "expected exactly one 172 APK" >&2; exit 1; }
 adb -s "$SERIAL" install -r "$APK"
 ```
 
 **Readback**
 
 ```sh
+set -eu
 adb -s "$SERIAL" shell dumpsys package io.github.alexfoxtm.twindesk.android | grep -E 'versionCode|versionName|lastUpdateTime'
 pkg_path=$(adb -s "$SERIAL" shell pm path io.github.alexfoxtm.twindesk.android | tr -d '\r' | sed 's/^package://')
 adb -s "$SERIAL" exec-out cat "$pkg_path" | shasum -a 256
@@ -216,6 +237,7 @@ Expect `versionCode=100172`, `versionName=3.3.4`, and the §0 APK digest.
 **Rollback (to 168)** (a downgrade, so `-d`)
 
 ```sh
+set -eu
 adb -s "$SERIAL" install -r -d "$RB168/galaxy/twindesk-android-full-100168.apk"
 ```
 
@@ -234,6 +256,7 @@ first. Install **one iOS device at a time**.
 `$STORE/TwinDesk.ipa` or `mac/ios-developer/TwinDesk.ipa`; the stored one wins)
 
 ```sh
+set -eu
 cp "$STAGE/artifacts/ios/TwinDesk.ipa" "$STORE/TwinDesk.ipa"
 cp "$STAGE/artifacts/ios/TwinDesk.ipa.stamp" "$STORE/TwinDesk.ipa.stamp"
 node mac/ios-developer-sign.js --verify "$STORE/TwinDesk.ipa" --expect-build 172
@@ -245,6 +268,7 @@ If the final staged IPA is missing, rebuild it from the tree under the compile s
 **Install**
 
 ```sh
+set -eu
 node shared/iossign-host.js --install-developer "$UDID_DUO"
 ```
 
@@ -254,15 +278,34 @@ message leaves behind.
 **Readback**
 
 ```sh
+set -eu
 xcrun devicectl device info lockState --device "$UDID_DUO"
-xcrun devicectl device info apps --device "$UDID_DUO" --bundle-id io.github.alexfoxtm.twindesk.ios --columns '*'
+xcrun devicectl device info apps --device "$UDID_DUO" | grep -i -B2 -A6 -E "twindesk|duodesk|alexfoxtm"
 ```
+
+Expected row, in this column order (lane D's verified default table, `ec251117`; it read build
+168 before this rollout):
+
+```text
+TwinDesk     io.github.alexfoxtm.twindesk.ios   3.3.4     172
+```
+
+The columns are app name, bundle identifier, short version, build. The spacing is column padding,
+so match the four fields, not the spaces: name `TwinDesk`, bundle id
+`io.github.alexfoxtm.twindesk.ios`, short version `3.3.4`, build `172`. No such row means the app is
+not installed. `--columns '*'` adds fields; the four above are the install signal.
 
 **Rollback (to 168)**
 
 ```sh
+set -eu
 cp "$RB168/ios/TwinDesk.ipa" "$STORE/TwinDesk.ipa"
-cp "$RB168/ios/TwinDesk.ipa.stamp" "$STORE/TwinDesk.ipa.stamp"
+# A stale 172 stamp beside a 168 IPA is worse than none: restore the 168 one, else drop it.
+if [ -f "$RB168/ios/TwinDesk.ipa.stamp" ]; then
+  cp "$RB168/ios/TwinDesk.ipa.stamp" "$STORE/TwinDesk.ipa.stamp"
+else
+  rm -f "$STORE/TwinDesk.ipa.stamp"
+fi
 node mac/ios-developer-sign.js --verify "$STORE/TwinDesk.ipa" --expect-build 168
 node shared/iossign-host.js --install-developer "$UDID_DUO"
 ```
@@ -277,15 +320,21 @@ Same artifact, staging and rollback as §6, with `$UDID_IPAD` (CoreDevice
 **Install**
 
 ```sh
+set -eu
 node shared/iossign-host.js --install-developer "$UDID_IPAD"
 ```
 
 **Readback**
 
 ```sh
+set -eu
 xcrun devicectl device info lockState --device "$UDID_IPAD"
-xcrun devicectl device info apps --device "$UDID_IPAD" --bundle-id io.github.alexfoxtm.twindesk.ios --columns '*'
+xcrun devicectl device info apps --device "$UDID_IPAD" | grep -i -B2 -A6 -E "twindesk|duodesk|alexfoxtm"
 ```
+
+Same expected row as §6: `TwinDesk  io.github.alexfoxtm.twindesk.ios  3.3.4  172` (name, bundle id,
+short version, build; the spacing is padding).
+
 
 **Rollback (to 168)**: the §6 rollback commands with `$UDID_IPAD`.
 
@@ -310,5 +359,5 @@ xcrun devicectl device info apps --device "$UDID_IPAD" --bundle-id io.github.ale
 | iOS IPA sha256 | §0 ledger | round 2/3 final staging |
 | Final staging directory (`STAGE`) | §0 | round 3 |
 | Final rollout checkout commit | §0 | round 3 |
-| `devicectl apps --columns '*'` field names confirmed on a live device | §6, §7 | round 2 (no device in round 1) |
-| iPad OS version in the device record | §1 | round 2 (absent from the precheck) |
+| `devicectl apps` row format | §6, §7 | pinned in round 2 from lane D's verified table (`t3-readback-cmds` `ec251117`): name, bundle id, short version, build |
+| iPad OS version in the device record | §1 | round 3 (absent from the precheck; needs a device) |
