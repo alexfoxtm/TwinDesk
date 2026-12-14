@@ -745,6 +745,8 @@ app.whenReady().then(() => {
     hostPairing: pairing,
     resolveAddress: (macId) => discovery.get(macId),
   });
+  // A host that just woke invites the guests it had: resume a link paused on its sleep.
+  discovery.on('invite', (d) => { if (d) links.wake(d.id); });
   links.on('change', pushState);
   links.on('request', showWindow);
   hub = new Hub({ device: { id: id.macId, name: id.macName }, links, mesh, server, pairing });

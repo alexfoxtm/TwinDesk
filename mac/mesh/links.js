@@ -81,6 +81,12 @@ class LinkManager extends EventEmitter {
     for (const link of this.links.values()) if (!link.authed) link.poke();
   }
 
+  // The host woke and invited us: resume the link that paused on its sleep.
+  wake(id) {
+    const link = this.links.get(id);
+    if (link) link.wake();
+  }
+
   get(id) {
     return this.links.get(id) || null;
   }

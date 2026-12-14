@@ -59,6 +59,8 @@ class Link extends EventEmitter {
     // Disconnect here, or the host let us go / another device took over: no reconnecting by itself
     // until connect(). {why: 'local' | released | replaced, message}
     this.stopped = null;
+    // The host reported it is asleep: no retries until it invites us after waking (or Connect).
+    this.asleep = false;
     this.takeover = false; // the next hello takes the session from whoever has it (Take over, an invite)
     this.busyBy = ''; // the host is in use by someone else: tried again now and then
     this.attempt = 0;
@@ -142,6 +144,7 @@ class Link extends EventEmitter {
   connect(takeover = false) {
     if (!this.pairing || this.pairState) return;
     this.stopped = null;
+    this.asleep = false;
     this.takeover = !!takeover;
     this.attempt = 0;
     this._connect('session');
@@ -379,7 +382,11 @@ class Link extends EventEmitter {
     if (code === P.E.REPLACED || code === P.E.RELEASED) {
       this.stopped = { why: code, message: String(msg.message || (code === P.E.RELEASED ? 'Disconnected' : 'Another device took over')).slice(0, 120) };
     } else if (code === P.E.BUSY) this.lastError = this.busyBy = String(msg.message || 'In use by another device').slice(0, 120);
-    else this.lastError = `Closed (${code})`;
+    else if (code === P.E.ASLEEP) {
+      // The protocol says don't come back on your own: the host invites us when it wakes.
+      this.asleep = true;
+      this.lastError = 'Computer asleep';
+    } else this.lastError = `Closed (${code})`;
     // The host closes the socket after an error; _onClose reconnects.
   }
 
@@ -422,10 +429,20 @@ class Link extends EventEmitter {
     }
   }
 
+  // The host said it was asleep and now invites us (it woke): try again from the first delay.
+  wake() {
+    if (!this.asleep) return;
+    this.asleep = false;
+    this.attempt = 0;
+    this._scheduleReconnect(0);
+  }
+
   _scheduleReconnect(delayMs) {
     if (this.destroyed) return;
     clearTimeout(this.timers.reconnect);
     if (this.stopped) return this._setStatus('stopped', this.stopped.message);
+    // Asleep: the host wakes us with an invite, so no timer and no backoff grows meanwhile.
+    if (this.asleep) return this._setStatus('stopped', this.lastError || 'Computer asleep');
     const delays = P.RECONNECT_MS;
     // In use by another device: now and then (and at once when the host says it's free: poke).
     const delay = delayMs !== undefined ? delayMs : this.busyBy ? 10000 : delays[Math.min(this.attempt, delays.length - 1)];
