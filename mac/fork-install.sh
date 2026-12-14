@@ -44,6 +44,7 @@ exe_name=""
 apk_dest=""
 version_name=""
 mac_version=""
+mac_team=""
 fork_build=""
 log_folder=""
 log_file=""
@@ -242,6 +243,17 @@ load_identity() {
   case "$version_name" in
     *[!A-Za-z0-9._-]*) fail "refusing unsafe versionName" ;;
   esac
+
+  # The Mac app this fork installs is always signed by team 5H4D7574Z4. A
+  # variable can override it for a test or another checkout. The release guard
+  # uses the same name.
+  mac_team=${EXPECTED_MAC_TEAM_ID:-${MAC_TEAM_ID:-${APPLE_TEAM_ID:-${MAC_LOCAL_TEAM_ID:-5H4D7574Z4}}}}
+  if [ -n "$mac_team" ]; then
+    case "$mac_team" in
+      [A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]) ;;
+      *) fail "Mac signing team '${mac_team}' is not a 10-character team id" ;;
+    esac
+  fi
 
   APPLICATIONS=$(normalize_dir "$APPLICATIONS")
   [ -n "$APPLICATIONS" ] || fail "FORK_INSTALL_APPLICATIONS is empty"
@@ -452,13 +464,17 @@ build_android() {
 
 verify_android_build() {
   [ "$DRY_RUN" -eq 0 ] || return 0
-  local apk="$1" badging expected_code actual_code actual_name
+  local apk="$1" badging expected_code actual_code actual_name actual_pkg
   CURRENT_STEP="android: verify apk version"
   expected_code=$((100000 + fork_build))
   badging=$(sh "$ROOT/mac/scripts/apk-badging.sh" "$apk") ||
     fail "could not read metadata for $apk"
   actual_code=$(sed -n "s/^package: .* versionCode='\([0-9]*\)'.*/\1/p" <<<"$badging")
   actual_name=$(sed -n "s/^package: .* versionName='\([^']*\)'.*/\1/p" <<<"$badging")
+  actual_pkg=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<<"$badging")
+  # An APK of another app can carry the same versionCode and versionName.
+  [ "$actual_pkg" = "$application_id" ] ||
+    fail "APK package '${actual_pkg}' is not '${application_id}'; rebuild without --skip-android"
   [ "$actual_code" = "$expected_code" ] && [ "$actual_name" = "$version_name" ] ||
     fail "APK metadata must match $version_name (versionCode $expected_code); rebuild without --skip-android"
 }
@@ -525,7 +541,7 @@ verify_android_retry() {
 }
 
 verify_build() {
-  local built bundled want got apk_path info
+  local built bundled want got apk_path info built_id sig sig_id team
   built="$ROOT/mac/dist/${app_name}"
   if [ "$SKIP_MAC" -eq 1 ] && [ "$NO_INSTALL" -eq 1 ]; then
     return 0
@@ -557,6 +573,25 @@ verify_build() {
   fi
   step "mac: signature ok"
   info="$built/Contents/Info.plist"
+  built_id=$(plutil -extract CFBundleIdentifier raw "$info" 2>/dev/null) || built_id=""
+  [ "$built_id" = "$bundle_id" ] ||
+    fail "Mac bundle identifier '${built_id}' is not '${bundle_id}'; rebuild without --skip-mac"
+  # codesign --verify accepts an ad-hoc signature and any team's signature.
+  sig=$(codesign --display --verbose=4 "$built" 2>&1) ||
+    fail "could not read the built Mac signature"
+  case "$sig" in
+    *Signature=adhoc*) fail "the built Mac app is ad-hoc signed; use a real signing identity" ;;
+  esac
+  sig_id=$(printf '%s\n' "$sig" | sed -n 's/^Identifier=//p' | head -n 1)
+  [ "$sig_id" = "$bundle_id" ] ||
+    fail "the built Mac signature identifier '${sig_id}' is not '${bundle_id}'"
+  team=$(printf '%s\n' "$sig" | sed -n 's/^TeamIdentifier=//p' | head -n 1)
+  case "$team" in
+    ''|'not set') fail "the built Mac app has no signing team; use a real signing identity" ;;
+  esac
+  if [ -n "$mac_team" ] && [ "$team" != "$mac_team" ]; then
+    fail "the built Mac app is signed by team ${team}, not ${mac_team}"
+  fi
   [ "$(plutil -extract CFBundleShortVersionString raw "$info")" = "$mac_version" ] &&
     [ "$(plutil -extract CFBundleVersion raw "$info")" = "$fork_build" ] ||
     fail "Mac bundle metadata must match ${mac_version} (${fork_build}); rebuild without --skip-mac"
@@ -781,11 +816,11 @@ install_mac() {
     dest=$(archive_dir installed)
     archived_dir=$dest
     CURRENT_STEP="mac: move installed app aside"
-    step "mac: moving installed app to ${dest}"
     mkdir -p "$dest"
     require_main_stopped
     mv "$installed" "${dest}/"
     moved_aside=1
+    step "mac: moved installed app to ${dest}"
   fi
   CURRENT_STEP="mac: ditto to ${APPLICATIONS}"
   step "mac: installing into ${APPLICATIONS}" || true
@@ -835,12 +870,39 @@ resolve_adb() {
 }
 
 physical_serials() {
-  local out
+  local out serial qemu
   if ! out=$(no_err_trap "$ADB" devices 2>&1); then
     printf 'fork-install: adb devices failed\n%s\n' "$out" >&2
     return 1
   fi
-  printf '%s\n' "$out" | awk 'NR > 1 && $2 == "device" && $1 !~ /^emulator-/ { print $1 }'
+  while IFS= read -r serial; do
+    [ -n "$serial" ] || continue
+    case "$serial" in
+      emulator-*) continue ;;
+    esac
+    # A TCP serial can be an emulator too (for example 127.0.0.1:5555).
+    # ro.kernel.qemu is 1 there and empty or 0 on a real phone, even over TCP.
+    qemu=$(no_err_trap "$ADB" -s "$serial" shell getprop ro.kernel.qemu 2>/dev/null) || qemu=""
+    case "$qemu" in
+      1|true) continue ;;
+    esac
+    printf '%s\n' "$serial"
+  done <<EOF
+$(printf '%s\n' "$out" | awk 'NR > 1 && $2 == "device" { print $1 }')
+EOF
+}
+
+# --device names the phone directly, so it gets the same physical-device check
+# the automatic selector applies: an emulator serial must not reach an install.
+require_physical_device() {
+  local serial=$1 qemu
+  case "$serial" in
+    emulator-*) fail "phone: ${serial} is an emulator; --device must name a physical device" ;;
+  esac
+  qemu=$(no_err_trap "$ADB" -s "$serial" shell getprop ro.kernel.qemu 2>/dev/null) || qemu=""
+  case "$qemu" in
+    1|true) fail "phone: ${serial} is an emulator; --device must name a physical device" ;;
+  esac
 }
 
 install_phone() {
@@ -891,7 +953,7 @@ EOF
       serial=${devices[0]}
       step "phone: using ${serial}"
     elif [ "${#devices[@]}" -eq 0 ]; then
-      step "phone: skipped (no physical device attached; emulator-* is ignored)"
+      step "phone: skipped (no physical device attached; emulators are ignored)"
       return 0
     else
       step "phone: skipped (more than one physical device: ${devices[*]}; pass --device)"
@@ -899,13 +961,13 @@ EOF
     fi
   fi
   if [ -z "$ADB" ]; then
-    step "phone: install failed (adb not found). The Mac install was not changed."
+    step "phone: install failed (adb not found). The Mac app was already installed."
     PHONE_FAILED=1
     serial=""
     return 0
   fi
   if [ -z "$apk" ] || [ ! -f "$apk" ]; then
-    step "phone: install failed (no apk to install). The Mac install was not changed."
+    step "phone: install failed (no apk to install). The Mac app was already installed."
     PHONE_FAILED=1
     return 0
   fi
@@ -1061,6 +1123,12 @@ main() {
   is_pos_int "$POLL_INTERVAL" || fail "FORK_INSTALL_POLL_INTERVAL wants a positive whole number of seconds"
   is_uint "$POST_WAIT" || fail "FORK_INSTALL_POST_WAIT wants a whole number of seconds"
   [ -n "$APPLICATIONS" ] || fail "FORK_INSTALL_APPLICATIONS is empty"
+  if [ -n "$DEVICE" ] && [ "$DRY_RUN" -eq 0 ] && [ "$NO_INSTALL" -eq 0 ]; then
+    resolve_adb
+    if [ -n "$ADB" ]; then
+      require_physical_device "$DEVICE"
+    fi
+  fi
   load_identity
   load_commit
   fork_build=$(sh "$ROOT/mac/scripts/fork-build.sh" "$ROOT")
