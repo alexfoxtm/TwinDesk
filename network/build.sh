@@ -266,6 +266,17 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             # time, and no new owner can appear while it exists (taking the lock needs the
             # directory removed first), so the owner is re-read under the claim and a lock taken
             # meanwhile is left alone. Two recoverers can no longer both treat it as theirs.
+            # A pid answers kill -0 only when this user may signal it; a live process of
+            # another user answers EPERM. ps still sees it, so a lock it holds is not
+            # mistaken for an abandoned one.
+            process_alive() {
+                local pid="$1"
+                [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+                if kill -0 "$pid" 2>/dev/null; then
+                    return 0
+                fi
+                ps -p "$pid" >/dev/null 2>&1
+            }
             claim_stale() {
                 local owner="$1" now
                 claim="$lockdir/claim"
@@ -273,9 +284,14 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                     claim=""
                     return 1
                 fi
-                printf '%s\n' "$$" > "$claim/owner" 2>/dev/null || true
+                # A claim whose owner line did not land is not ours to act on: another
+                # recoverer may have removed it between mkdir and this write.
+                if ! printf '%s\n' "$$" > "$claim/owner" 2>/dev/null; then
+                    claim=""
+                    return 1
+                fi
                 now=$(cat "$lockdir/owner" 2>/dev/null || true)
-                if [[ "$now" = "$owner" ]] && { [[ -z "$now" ]] || ! kill -0 "${now%% *}" 2>/dev/null; }; then
+                if [[ "$now" = "$owner" ]] && { [[ -z "$now" ]] || ! process_alive "${now%% *}"; }; then
                     rm -rf "$lockdir"
                 else
                     rm -rf "$claim"
@@ -286,9 +302,13 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             for _ in $(seq 1 "$tries"); do
                 if mkdir "$lockdir" 2>/dev/null; then
                     lock_owner="$$ ${RANDOM}${RANDOM}"
-                    printf '%s\n' "$lock_owner" > "$lockdir/owner" || true
-                    lock="$lockdir"
-                    break
+                    # Book it only if the owner line is new: a process that created this
+                    # directory just before it was reclaimed must not overwrite the owner
+                    # that took it since. Unbooked, we keep waiting.
+                    if ( set -o noclobber; printf '%s\n' "$lock_owner" > "$lockdir/owner" ) 2>/dev/null; then
+                        lock="$lockdir"
+                        break
+                    fi
                 fi
                 # A lock without an owner was made but never booked (a kill in between), and
                 # one whose process is gone is abandoned: either is taken after a short grace.
@@ -296,14 +316,21 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                 owner=$(cat "$lockdir/owner" 2>/dev/null || true)
                 if [[ -z "$owner" ]]; then
                     sleep 2
-                elif kill -0 "${owner%% *}" 2>/dev/null; then
+                elif process_alive "${owner%% *}"; then
                     sleep 1
                     continue
                 fi
                 if ! claim_stale "$owner"; then
                     # Another process is claiming: wait, or drop a claim whose owner is gone.
                     claimer=$(cat "$lockdir/claim/owner" 2>/dev/null || true)
-                    if [[ -n "$claimer" ]] && ! kill -0 "$claimer" 2>/dev/null; then
+                    if [[ -z "$claimer" ]]; then
+                        # A claimer killed between mkdir and its owner line leaves the claim
+                        # unowned for ever; give it the lock's grace, then drop it only while
+                        # it is still empty (rmdir fails once an owner line has appeared).
+                        sleep 2
+                        claimer=$(cat "$lockdir/claim/owner" 2>/dev/null || true)
+                        [[ -n "$claimer" ]] || rmdir "$lockdir/claim" 2>/dev/null || true
+                    elif ! process_alive "$claimer"; then
                         rm -rf "$lockdir/claim"
                     else
                         sleep 1
