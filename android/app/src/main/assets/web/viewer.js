@@ -2,10 +2,12 @@
 // The Mac's screen on the phone (like windows/monitor.js): answers the Mac's WebRTC offer and
 // plays the picture (and its sound), and sends input back as in.* (normalized 0–1):
 //   touch   touchpad (opts.touch 'pad', the default): slide = move the pointer (never clicks) ·
-//           tap = left click ("Tap to click", on unless switched off) · hold = right click ·
+//           tap = left click ("Tap to click", on unless switched off) · hold = right click (the
+//           right button stays down: a slide after it right-drags) ·
 //           Android/Mac: two fingers scroll, pinch zooms, three fingers pan the view
 //           non-Mac touchpad: pinch zooms without a detail tier; while zoomed, hold then slide to drag
-//           direct ('direct'): tap = click · hold = right click · drag = drag
+//           direct ('direct'): tap = click · drag = drag · hold = right click, and a slide after
+//           the hold right-drags (the button stays down until the lift)
 //           (the Mac's pointer follows the finger, so it is a touch screen for the Mac)
 //   mouse   and a hardware keyboard work as on a computer
 //   stylus  a pen on the computer: where it points, with its pressure, tilt, eraser and side button
@@ -611,12 +613,18 @@
   let two = null; // {x, y} average of the two fingers
   const SLOP = 10;
   let gesture = null;
+  // Let go of what one finger holds: a drag's left button, or the right press a hold left down.
+  // A hold that then slides is a right-drag, so its right button stays down until the lift.
+  function releaseOne() {
+    if (!one) return;
+    clearTimeout(one.timer);
+    const at = touchMode === 'pad' ? cur : one.p;
+    if (one.right) send({ t: 'in.mu', x: at.x, y: at.y, b: B.RIGHT });
+    if (one.dragging) send({ t: 'in.mu', x: at.x, y: at.y, b: B.LEFT });
+  }
   function cancelFinger() {
     hidePointerCue();
-    if (one) {
-      clearTimeout(one.timer);
-      if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
-    }
+    releaseOne();
     one = null; two = null;
   }
   function cancelViewTouch() { cancelFinger(); gesture = null; touches.clear(); }
@@ -755,17 +763,15 @@
       if (!p) return;
       one = { sx: e.clientX, sy: e.clientY, p, moved: false, dragging: false, right: false };
       sendAt(p.x, p.y);
-      one.timer = setTimeout(() => { // held still: a right click
+      one.timer = setTimeout(() => { // held still: a right press, kept down for a right-drag
         if (!one || one.moved) return;
         one.right = true;
         send({ t: 'in.md', x: one.p.x, y: one.p.y, b: B.RIGHT });
-        send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.RIGHT });
         TD.haptic();
       }, 550);
     } else if (touches.size === 2) {
       if (one) {
-        clearTimeout(one.timer);
-        if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
+        releaseOne();
         one = null;
       }
       const [a, b] = [...touches.values()];
@@ -818,8 +824,8 @@
     if (!one) return;
     if (touchMode === 'pad') return padUp(e);
     clearTimeout(one.timer);
-    if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
-    else if (!one.right && !one.moved) {
+    if (one.right || one.dragging) releaseOne();
+    else if (!one.moved) {
       send({ t: 'in.md', x: one.p.x, y: one.p.y, b: B.LEFT });
       send(tapUp(one.p.x, one.p.y));
     }
@@ -827,7 +833,8 @@
   }
 
   // Touchpad: the pointer moves by how far the finger slides (faster flicks go further) and the
-  // finger never clicks; held still it right-clicks. cur is the pointer, normalized like in.mm.
+  // finger never clicks; held still it presses the right button, and slides after that right-drag.
+  // cur is the pointer, normalized like in.mm.
   const cur = { x: 0.5, y: 0.5 };
   let cueFrame = null, cueTimer = null;
   let shareAllowsCue = false, inputAllowsCue = false;
@@ -886,8 +893,9 @@
 
   function padDown(e) {
     if (touches.size === 1) {
-      // Mac view gestures keep an immediate right-click. A non-Mac touchpad, while zoomed, holds
-      // the drag until the finger slides, and clicks the visible point when the cursor is offscreen.
+      // A held finger presses the right button; a slide after it right-drags. A non-Mac touchpad,
+      // while zoomed, holds the drag until the finger slides, and clicks the visible point when
+      // the cursor is offscreen.
       const zoomed = touchpadZoom && !macViewGestures && zoom > 1;
       const r = zoomed ? drawn() : null;
       const x = e.clientX, y = e.clientY;
@@ -900,14 +908,13 @@
       one.timer = setTimeout(() => {
         if (!one || one.moved) return;
         if (zoomed) one.held = true;
-        else padRightClick();
+        else padRightDown(); // kept down: a slide after it right-drags
         TD.haptic();
       }, 550);
     } else if (touches.size === 2) {
       hidePointerCue();
       if (one) {
-        clearTimeout(one.timer);
-        if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
+        releaseOne();
         one = null;
       }
       const [a, b] = [...touches.values()];
@@ -919,10 +926,13 @@
     Object.assign(cur, one.reposition);
     one.reposition = null;
   }
-  function padRightClick() {
+  function padRightDown() {
     one.right = true;
     placePadPointer();
     send({ t: 'in.md', x: cur.x, y: cur.y, b: B.RIGHT });
+  }
+  function padRightClick() {
+    padRightDown();
     send({ t: 'in.mu', x: cur.x, y: cur.y, b: B.RIGHT });
   }
   function padMove(e) {
@@ -957,8 +967,9 @@
     hidePointerCue();
     if (one.dragging) { cancelFinger(); return; }
     clearTimeout(one.timer);
-    if (one.held) padRightClick();
-    else if (tapClick && !one.moved && !one.right && performance.now() - one.t0 < 300) {
+    if (one.right) send({ t: 'in.mu', x: cur.x, y: cur.y, b: B.RIGHT });
+    else if (one.held) padRightClick();
+    else if (tapClick && !one.moved && performance.now() - one.t0 < 300) {
       placePadPointer();
       send({ t: 'in.md', x: cur.x, y: cur.y, b: B.LEFT });
       send(tapUp(cur.x, cur.y));
@@ -1024,10 +1035,7 @@
     if (!penNear) { // the hand comes with it: let go of what fingers were doing
       penNear = true;
       hidePointerCue();
-      if (one) {
-        clearTimeout(one.timer);
-        if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
-      }
+      releaseOne();
       one = null;
       two = null;
       gesture = null;
@@ -1210,10 +1218,7 @@
   function cancelInput() {
     cancelDetail();
     hidePointerCue();
-    if (one) {
-      clearTimeout(one.timer);
-      if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
-    }
+    releaseOne();
     one = two = null; gesture = null; touches.clear();
     if (slots.size) { slots.clear(); tcSend(); }
     if (penNear || penLast || penHeld.size) penLeave();
