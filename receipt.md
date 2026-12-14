@@ -1,3 +1,43 @@
+# Integration receipt: t3-integrated-final2 (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-integrated-final2`
+- branch: `t3-integrated-final2`, base `3f174670` (`alexfoxtm/main`, checked with `git ls-remote alexfoxtm refs/heads/main`)
+- round 1/3. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Item | SHA | Result |
+|---|---|---|---|
+| 1 | crash-test lane `t3-crashpath-test` | `34f2a25d` | **skipped: already an ancestor of main** `3f174670`. Its diff is `shared/test/applog.js` and `receipt.md` only |
+| 2 | docs-crashpath | `906f9cde` | **skipped: already an ancestor**. The Crash report row is on main |
+| 3 | docs-applog | `8416e20f` | **skipped: already an ancestor**. The App log files and Main-thread watchdog rows are on main |
+| 4 | docs-turn | `7c45015e` | **skipped: already an ancestor**. The Embedded session attach row is on main |
+
+Each tip exists as a commit, and `git merge-base --is-ancestor <sha> 3f174670` returned 0 for all four, so nothing was merged and there were no conflicts. `receipt.md` keeps the base's stack unchanged.
+
+## Content check (items already in the tree)
+
+- Item 1: `shared/test/applog.js` asserts `crash.log` exists, the renderer line, `[crash] child-process-gone: Utility Network Service: crashed (exit 9)`, and no GPU text for a clean exit.
+- Item 4: `mac/test/embedded-tailnet.test.js` asserts the owning session's `/embedded/turn` dial gets the worker's `0x0101` reply and `result.subarray(8, 20)` equals the request's transaction id, matching the row.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` at the coordinator worktree's `node_modules` (no install here).
+
+| Check | Command | Exit |
+|---|---|---|
+| Shared fixture (all) | every `shared/test/*.js` except `movebench.js` (372 files) | 0 (`files run: 372, failed: 0`, log `~/orca/tmp/final2-shared-fixture-2.log`) |
+| Mac gate | every `mac/test/*.js` and `mac/mesh/test/*.js` except `mirror-toolbar-electron.js` and `wake-watch.js`, plus `tools/twindesk-mcp/test.js` (125 runs) | 123 pass; 2 blocked: `mesh-5.test.js` and `pooled.test.js` both `Cannot find module 'electron'` from `mac/mesh/notifs.js` (no electron installed). Not a code failure |
+| Syntax | `node --check` on 1108 tracked `*.js` outside `web/` | 0 (1108 checked, 0 failed) |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+A first shared run under the concurrent Mac sweep failed `shared/test/iossign.js` once (a timing race at line 621); it passes standalone and the full run alone is green.
+
+## Unresolved
+
+- `mac/mesh/test/mesh-5.test.js` and `mac/mesh/test/pooled.test.js` need the `electron` module, which is not installed in this checkout; CI's macOS job installs it. Not run here.
+- Nothing is pushed.
+
 # Integration receipt: t3-integrated-mergefinal (SubQ writer, round 1/3)
 
 - worktree: `~/orca/tmp/t3-integrated-mergefinal`
