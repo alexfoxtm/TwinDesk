@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const I18n = require('./i18n.js');
 const REPO = 'InukaAsith/TwinDesk';
+const MAC_FORK_REPO = 'alexfoxtm/twindesk';
 const API = `https://api.github.com/repos/${REPO}/releases/latest`;
 const RELEASES = `https://github.com/${REPO}/releases`;
 const FIRST_DELAY = 15 * 1000;
@@ -152,6 +153,13 @@ function compare(a, b) {
   return xb === yb ? 0 : xb > yb ? 1 : -1;
 }
 
+function forkBuildVersion(version) {
+  const m = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-([1-9]\d{0,3})$/.exec(version);
+  // The fork uses one build counter across marketing versions; accept the same canonical
+  // 1–9999 build range as its release scripts and Android client.
+  return m && m[0] === version && m.slice(1, 4).every((n) => Number(n) <= 2147483647) ? Number(m[4]) : null;
+}
+
 // The installed side of an update check: the app's version plus its fork build ("3.3.4-172"), so a
 // release tag with an older build is not newer. Without a usable build (an upstream-only or older
 // bundle) it stays the marketing version, exactly as before.
@@ -243,6 +251,7 @@ class Updates {
     this.prefer = opts.prefer || '';
     const repo = typeof opts.repo === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(opts.repo) ? opts.repo : REPO;
     this.repo = repo;
+    this.strictMacFork = this.platform === 'mac' && repo.toLowerCase() === MAC_FORK_REPO;
     this.api = `https://api.github.com/repos/${repo}/releases/latest`;
     this.releasesPage = `https://github.com/${repo}/releases`;
     this.full = !!opts.full;
@@ -353,13 +362,23 @@ class Updates {
       if (!res.ok) throw new Error(res.status === 403 ? 'GitHub is busy, try again later' : `GitHub answered ${res.status}`);
       const r = await res.json();
       // The exact tag the release really has (the v stays for the asset path), and its display form.
-      const tag = String(r.tag_name || '').trim();
+      const rawTag = typeof r.tag_name === 'string' ? r.tag_name : '';
+      const tag = rawTag.trim();
       const latest = String(tag || r.name || '').replace(/^v/i, '');
-      if (!parse(latest)) throw new Error('The latest release has no version number');
-      const available = compare(latest, this.current) > 0;
+      if (!parse(latest)) {
+        if (this.strictMacFork) {
+          this._set({ latest: null, available: false, download: null, releaseUrl: this._releasePage(r.html_url) });
+        }
+        throw new Error('The latest release has no version number');
+      }
+      const offeredBuild = this.strictMacFork && rawTag[0] === 'v' ? forkBuildVersion(rawTag.slice(1)) : null;
+      const installedBuild = this.strictMacFork ? forkBuildVersion(this.current) : null;
+      const comparable = offeredBuild !== null && installedBuild !== null;
+      const available = this.strictMacFork ? comparable && offeredBuild > installedBuild : compare(latest, this.current) > 0;
       // Only this repository's files for that exact tag: an asset from another release is not offered.
+      // An unverified fork version may be inspected on its release page, but isn't a download offer.
       const assets = (r.assets || []).filter((a) => assetFromTag(a, this.repo, tag || latest));
-      const download = pickAsset(assets, this.platform, this.arch, this.prefer, this.full);
+      const download = !this.strictMacFork || available ? pickAsset(assets, this.platform, this.arch, this.prefer, this.full) : null;
       const skipped = this.cfg.skipped === latest;
       const isNewVersion = this.cfg.notified !== latest;
       const promptUpdate = available && !skipped && (manual || isNewVersion);
@@ -374,6 +393,7 @@ class Updates {
         releaseUrl: this._releasePage(r.html_url),
         releaseNotes: String(r.body || ''),
         publishedAt: r.published_at || '',
+        error: this.strictMacFork && !comparable && manual ? 'Couldn’t verify the installed and release build numbers' : '',
         noReleases: false,
         checkedAt: Date.now(),
         skipped,
