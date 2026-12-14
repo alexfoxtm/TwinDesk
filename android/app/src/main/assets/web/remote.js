@@ -245,6 +245,10 @@
   let one = null; // one finger: {id, sx, sy, lx, ly, t0, moved, right, timer}
   let two = null; // two fingers: {x, y, t0, moved}
   let hoverX = null, hoverY = null; // a trackpad or mouse pointer, which moves without touching
+  // A mouse press is a hover held down: the next hover starts where the press ended, so the
+  // pointer does not jump by the press travel when the button comes up. A touch contact stays
+  // on the touch path and never moves the hover point.
+  const hoverAt = (e) => { if (e.pointerType === 'mouse') { hoverX = e.clientX; hoverY = e.clientY; } };
   // Phone pixels to the computer's: 1× when slow (fine aim), up to 2× for a quick flick. The
   // computer also scales by its display scaling, so this stays gentle.
   const gain = (d) => opts.speed * (1 + Math.min(1, d / 30));
@@ -313,6 +317,7 @@
 
   function lift(e) {
     if (!fingers.delete(e.pointerId)) return;
+    hoverAt(e);
     if (two) {
       if (fingers.size > 0) return;
       // A two-finger tap: a right click; three fingers: a middle click.

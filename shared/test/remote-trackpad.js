@@ -146,6 +146,35 @@ function fixture() {
   assert.deepEqual(f.moves, [], 'leaving the pad forgets the last hover point');
 }
 
+// A press is a hover held down: after pressing and sliding, the next hover resumes from where
+// the press ended, not from where it began (the press travel must not jump the pointer).
+{
+  const f = fixture();
+  f.pointer('pointermove', 100, 100, { pointerType: 'mouse', buttons: 0 });
+  f.pointer('pointerdown', 100, 100, { pointerType: 'mouse' });
+  f.pointer('pointermove', 200, 150, { pointerType: 'mouse' });
+  f.pointer('pointerup', 200, 150, { pointerType: 'mouse' });
+  f.frame();
+  f.moves.length = 0;
+  f.pointer('pointermove', 210, 150, { pointerType: 'mouse', buttons: 0 });
+  f.frame();
+  assert.deepEqual(f.moves, [[0, 10, 0, true]], 'the hover after a press resumes where the press ended');
+}
+
+// A touch press and lift leaves the mouse hover alone: the next hover is not measured from it.
+{
+  const f = fixture();
+  f.pointer('pointermove', 100, 100, { pointerType: 'mouse', buttons: 0 });
+  f.pointer('pointerdown', 400, 400);
+  f.pointer('pointermove', 500, 450);
+  f.pointer('pointerup', 500, 450);
+  f.frame();
+  f.moves.length = 0;
+  f.pointer('pointermove', 110, 100, { pointerType: 'mouse', buttons: 0 });
+  f.frame();
+  assert.deepEqual(f.moves, [[0, 10, 0, true]], 'a touch between hovers does not move the hover point');
+}
+
 // A wheel (the trackpad's two-finger scroll) scrolls the page, and is not left to the browser.
 {
   const f = fixture();

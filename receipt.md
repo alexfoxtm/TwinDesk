@@ -1,3 +1,46 @@
+# Receipt: trackpad on the Remote touchpad, press then hover (SubQ writer FIX, round 2/3)
+
+- worktree: `~/orca/tmp/t3-trackpad-fix2`
+- branch: `t3-trackpad-fix2`, base `300ce5f9` (round 1)
+- head: written in the commit message (this receipt is in the commit it describes)
+
+## Review finding fixed
+
+Grok (High): after a press-and-move on the pad, the next hover jumped the remote pointer by the
+whole press travel. `pointerdown` stores the id in `fingers`, so the press `pointermove` takes the
+touch path and never updates `hoverX`/`hoverY`; `lift` left them stale; `pointerleave` does not
+fire while the press stays inside `#pad`; and the round-1 test never sent `pointerdown`.
+
+## Change
+
+- `android/app/src/main/assets/web/remote.js`: `hoverAt(e)` sets the hover point to the event's
+  position for a `mouse` pointer, and `lift` calls it. The next hover after a press measures from
+  where the press ended. A touch contact never moves the hover point (it stays on the touch path).
+- `shared/test/remote-trackpad.js`: the missing case first: pointerdown → move → lift → hover
+  moves by 10, not by the 110/50 press travel; plus a touch press between two hovers leaves the
+  hover point alone.
+- `docs/tests.md`: the Trackpad on the Remote touchpad row says both.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| red before the fix | `node shared/test/remote-trackpad.js` | 1 (`the hover after a press resumes where the press ended`: actual `[0, 110, 50, true]`, expected `[0, 10, 0, true]`) |
+| green, host Node 26.15.0 | `node shared/test/remote-trackpad.js` | 0 (`remote-trackpad: hover, wheel and touch passed`) |
+| touchpad strip | `node shared/test/remote-scroll-strip.js` | 0 (2 pass, 0 fail) |
+| phone remote pad | `node shared/test/phone-remote-pad.js` | 0 (`phone-remote-pad: passed`) |
+| syntax | `node --check` on both changed JS files | 0 each |
+
+## Mutant (applied alone, run, then reverted; exit 1)
+
+| Mutant | Caught by |
+|---|---|
+| `hoverAt(e)` removed from `lift` | `the hover after a press resumes where the press ended` |
+
+No push, no device, no build.
+
+---
+
 # Receipt: trackpad on the Remote touchpad (SubQ writer FIX, round 1/3)
 
 - worktree: `~/orca/tmp/t3-trackpad-remote`
