@@ -269,10 +269,12 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             # 0 = alive, 1 = proven absent, 2 = unknown. A pid answers kill -0 only when this
             # user may signal it; a live process of another user answers EPERM, exactly like a
             # gone process answers ESRCH. Only ps may then prove absence, and only with a clean
-            # no-match from an observer that is known to work: exit 1 and no output at all. A
-            # diagnostic (a denial included), an unavailable ps, or a quiet exit 1 from a ps
-            # that cannot even see this shell is unknown: the caller keeps the lock and waits,
-            # because removing a live owner's lock is worse than waiting.
+            # no-match from an observer that is known to work: exit 1, no output at all, and ps
+            # also sees init (pid 1). A ps restricted to the caller still shows this shell, so
+            # the shell is no witness; hidepid hides init with everything else. A diagnostic (a
+            # denial included), an unavailable ps, or a quiet exit 1 from a ps that cannot see
+            # init is unknown: the caller keeps the lock and waits, because removing a live
+            # owner's lock is worse than waiting.
             process_state() {
                 local pid="$1" status text
                 # A line that is not a pid is not proof of absence: it may be a corrupted
@@ -289,11 +291,11 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                     *) return 2 ;; # ps unavailable or failed: unknown, never treated as absent
                 esac
                 # A quiet no-match proves absence only from an observer that can see a
-                # process known to exist (this shell). A restricted ps that sees nothing
-                # answers 1 for every pid, which must not read as absence. On Linux,
-                # hidepid can hide other users' processes while this shell stays visible,
-                # so init is hidden too and a no-match proves nothing.
-                ps -p $$ -o pid= >/dev/null 2>&1 || return 2
+                # process known to exist and that is not the caller: init (pid 1). A
+                # restricted ps that shows only this shell answers 1 for the hidden
+                # target too, so seeing the shell proves nothing. On Linux, hidepid can
+                # hide other users' processes, init included, so /proc/1 must exist too.
+                ps -p 1 -o pid= >/dev/null 2>&1 || return 2
                 [[ ! -d /proc || -d /proc/1 ]] || return 2
                 return 1
             }

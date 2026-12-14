@@ -4,8 +4,9 @@
 // is repaired, a foreign link is refused and left alone, and a signal while merely waiting for
 // the lock never removes another publisher's lock. A live owner this user may not signal is
 // not stolen, a late booking never overwrites a live owner, and an ownerless claim does not
-// wedge the lock. Only a verified ps no-match proves an owner absent: a denial, a quiet ps
-// that sees nothing, a malformed owner line and an unreadable owner file all keep the lock.
+// wedge the lock. Only a verified ps no-match proves an owner or claimer absent: a denial, a
+// quiet ps that sees the shell but not init, a malformed owner line and an unreadable owner
+// file all keep the lock.
 // Darwin only (mac mode names xcodebuild).
 // Run with: node --test mac/test/network-cache.js
 'use strict';
@@ -505,6 +506,12 @@ ${body}
 `, { mode: 0o755 });
 }
 
+// Whether pid 1 is live but unsignalable for this user: the only live target a fixture can
+// name whose kill -0 answer is EPERM, exactly like a build of another user sharing the cache.
+function pidOneDenied() {
+  try { process.kill(1, 0); return false; } catch (e) { return e.code === 'EPERM'; }
+}
+
 const assertKept = (ownerLine) => (r, lockdir) => {
   assert.notEqual(r.status, 0);
   assert.match(r.text, /Another build holds/);
@@ -512,7 +519,7 @@ const assertKept = (ownerLine) => (r, lockdir) => {
 };
 
 test('a working observer proves a dead owner absent and the lock is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  // The witness (this shell) is visible, so a quiet no-match for the dead pid is proof.
+  // The observer sees init (pid 1) and this shell, so a quiet no-match for the dead pid is proof.
   ownerScenario('999999 token\n', (ctx) => fakeObserver(ctx, `if [ "$pid" = 999999 ]; then exit 1; fi
 printf '%s\\n' "$pid"
 exit 0`), (r, lockdir) => {
@@ -521,8 +528,18 @@ exit 0`), (r, lockdir) => {
   });
 });
 
+test('an observer that sees the shell but not the owner keeps the lock', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // A ps restricted to the caller shows this shell and hides every other process, init
+  // included. The shell is no witness: pid 1 is live (this user may not signal it) and must
+  // not be read as absent because ps cannot see it.
+  if (!pidOneDenied()) return; // root can signal pid 1; there is nothing to prove here
+  ownerScenario('1 token\n', (ctx) => fakeObserver(ctx, `if [ "$pid" = 1 ]; then exit 1; fi
+printf '%s\\n' "$pid"
+exit 0`), assertKept('1 token\n'));
+});
+
 test('a quiet ps is not proof of absence', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  // Exit 1 with no output, but the observer cannot see even this shell: unknown.
+  // Exit 1 with no output, but the observer cannot see init: unknown.
   ownerScenario('999999 token\n', (ctx) => fakeObserver(ctx, 'exit 1'), assertKept('999999 token\n'));
 });
 
@@ -567,6 +584,71 @@ test('an ownerless lock keeps the grace and is taken', { skip: process.platform 
 
 test('a live owner is preserved', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
   ownerScenario(`${process.pid} token\n`, null, assertKept(`${process.pid} token\n`));
+});
+
+// A claim scenario: a warm build, an ownerless lock (so the claim is reached after the grace),
+// a claim with the given owner (null = no owner file), optional setup, and one build with a
+// short lock wait. TEMP cache, fake tools only.
+function claimScenario(claimer, before, check) {
+  const ctx = checkout();
+  try {
+    const warm = run(ctx);
+    assert.equal(warm.status, 0, warm.text);
+    const key = path.basename(cachedLink(ctx));
+    const lockdir = path.join(ctx.cache, `.lock.${key}`);
+    fs.rmSync(path.join(ctx.cache, key)); // it has to publish, so it has to take the lock
+    fs.mkdirSync(lockdir);
+    fs.mkdirSync(path.join(lockdir, 'claim'));
+    if (claimer !== null) fs.writeFileSync(path.join(lockdir, 'claim', 'owner'), claimer);
+    if (before) before(ctx, lockdir);
+    check(run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '5' }), lockdir, ctx);
+  } finally {
+    fs.rmSync(ctx.tmp, { recursive: true, force: true });
+  }
+}
+
+const assertClaimKept = (claimerLine) => (r, lockdir) => {
+  assert.notEqual(r.status, 0);
+  assert.match(r.text, /Another build holds/);
+  assert.equal(fs.readFileSync(path.join(lockdir, 'claim', 'owner'), 'utf8'), claimerLine, 'the unknown claimer\'s claim is untouched');
+};
+
+test('an observer that sees the shell but not the claimer keeps the claim', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // The same restricted observer: it shows this shell, hides init, and so hides the live
+  // claimer (pid 1, unsignalable by this user). Its claim must not be dropped.
+  if (!pidOneDenied()) return; // root can signal pid 1; there is nothing to prove here
+  claimScenario('1\n', (ctx) => fakeObserver(ctx, `if [ "$pid" = 1 ]; then exit 1; fi
+printf '%s\\n' "$pid"
+exit 0`), assertClaimKept('1\n'));
+});
+
+test('a working observer proves a dead claimer absent and the claim is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // The observer sees init and this shell: the dead claimer's quiet no-match is proof.
+  const dead = deadPid();
+  claimScenario(`${dead}\n`, (ctx) => fakeObserver(ctx, `if [ "$pid" = ${dead} ]; then exit 1; fi
+printf '%s\\n' "$pid"
+exit 0`), (r, lockdir) => {
+    assert.equal(r.status, 0, r.text);
+    assert.ok(!fs.existsSync(lockdir), 'the proven-dead claimer\'s claim and lock were recovered');
+  });
+});
+
+test('a live claimer is preserved', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  claimScenario(`${process.pid}\n`, null, assertClaimKept(`${process.pid}\n`));
+});
+
+test('a dead claimer is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  claimScenario(`${deadPid()}\n`, null, (r, lockdir) => {
+    assert.equal(r.status, 0, r.text);
+    assert.ok(!fs.existsSync(lockdir), 'the dead claimer\'s claim and lock were recovered');
+  });
+});
+
+test('an ownerless claim gets its grace and is dropped', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  claimScenario(null, null, (r, lockdir) => {
+    assert.equal(r.status, 0, r.text);
+    assert.ok(!fs.existsSync(lockdir), 'the ownerless claim and lock were taken after the grace');
+  });
 });
 
 test('an ownerless claim does not wedge two reclaimers', { skip: process.platform !== 'darwin', timeout: 300000 }, async () => {
