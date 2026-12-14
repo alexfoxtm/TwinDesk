@@ -1,3 +1,100 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 8f)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-8f`
+- branch: `t3-integrated-candidate-8f`, base `8cd90aae` (M8d head)
+- head: `4f91fdd3` before this receipt (this receipt is the commit after it)
+- direction: two Grok-cleared lanes, `t3-wfd-listener` `9db66384` (fix `7aa11433`) and `t3-i18n-cleanup` `9c2057f1`. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-wfd-listener` | `9db66384` (fix `7aa11433`) | `a355ac52` | `receipt.md` only; union keeps the lane receipt above the candidate stack |
+| 2 | `t3-i18n-cleanup` | `9c2057f1` | `4f91fdd3` | `receipt.md` only; union keeps the lane's two i18n sections and drops its stale inherited stack |
+
+No code conflict. Merge 1 carried `Netlink.kt`, `NetlinkGroupLostTest.kt` and `docs/tests.md`; merge 2 carried `shared/lang/he.js`, `shared/lang/pt-BR.js`, `shared/lang/zh-TW.js`, `shared/test/i18n.js` and `shared/test/i18n-extra-keys.json`.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Netlink group loss + Link reconnect group | `cd android && ./gradlew :app:testFullDebugUnitTest --tests '*NetlinkGroupLostTest' --tests '*LinkReconnectTest' --tests '*LanTest' --offline` | 0 (BUILD SUCCESSFUL; 4 / 8 / 3 tests, 0 failures) |
+| i18n node suites (18) | the `node shared/test/*.js` list in `docs/i18n.md` | 0 each |
+| i18n Electron windows (4) | `i18n-mac-window`, `i18n-player-window`, `i18n-hud-window`, `i18n-callpop-window`, run with another checkout's Electron because this one has no `mac/node_modules` | 0 each |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+The Gradle run held the compile slot (`~/orca/tmp/twindesk-compile-slot`) and released it after exit.
+
+## Unresolved
+
+None.
+
+---
+
+# Receipt: shared locale extra-key allowlist (round 1/3)
+
+- Worktree: `~/orca/tmp/t3-shared-reverse`
+- Branch: `t3-shared-reverse`, base `962b448f`
+- Files: `shared/test/i18n.js`, `shared/test/i18n-extra-keys.json` (new), this receipt.
+
+## What changed
+
+The reverse assert exempted `zh-TW`, `pt-BR` and `he` wholesale, so their extra keys
+(47 / 583 / 889) were allowed but never listed. `shared/test/i18n.js` now requires every
+extra key to be in a per-catalog allowlist, `shared/test/i18n-extra-keys.json`, seeded
+from today's catalogs (zh-TW's 47 included). A key outside the allowlist fails
+(`<locale> has no unlisted extra keys`), and a catalog with no allowlist entry allows no
+extra at all. The test also asserts the guard is not vacuous.
+
+## Exits
+
+- `node shared/test/i18n.js` -> 0 (`i18n: language selection, fallback, interpolation and 3185 catalog entries passed`)
+- Mutant: one unlisted key added to `shared/lang/zh-TW.js` -> 1 (`zh-TW has no unlisted extra keys`, actual `['A mutant key nobody listed']`); the catalog was restored.
+
+No push, no device, no build.
+
+---
+
+# Receipt: i18n extra-key cleanup (round 1/3)
+
+- Worktree: `~/orca/tmp/t3-i18n-cleanup`
+- Branch: `t3-i18n-cleanup`, base `962b448f`; `78653adf` (the reviewed allowlist commit) is cherry-picked as `ff0c8a37`
+- head: `688b7925` before this receipt (this receipt is the commit after it)
+- Files: `shared/lang/zh-TW.js`, `shared/lang/pt-BR.js`, `shared/lang/he.js`, `shared/test/i18n-extra-keys.json`, this receipt.
+
+## What was removed
+
+Every allowlisted extra key was searched as an exact string in all tracked sources
+(excluding the catalogs and the allowlist itself). For keys with no hit, each
+placeholder boundary was checked for dynamic construction (`${…}`, `' +`, `+ '`)
+with at least 12 fixed characters adjacent. Near-miss fragments were read in context:
+
+| Candidate | Fragment found | Verdict |
+|---|---|---|
+| `AirPlay from {device}` | `Using AirPlay from Control Center` (Pages.swift) | different sentence, no reference |
+| `Then add {computer} below.` | `Then add {computer} under Biometric unlock on this computer.` | stale wording |
+| `Whoever can sign in on {computer} with Windows Hello, its PIN or Touch ID …` | same sentence without `its PIN` | stale wording |
+| `{name} is playing on this computer` | `What is playing on this computer, with play, pause and skip.` | different sentence |
+| `Add a phone`, `Ask the phone when the lock screen opens`, `Receive AirPlay` | CHANGELOG release notes only | not source |
+
+Removed from the catalogs and the allowlist: **11 zh-TW** (47 -> 36), **78 pt-BR**
+(583 -> 505), **114 he** (889 -> 775). The 775 Hebrew extras that remain include the
+live-but-not-in-`en.js` keys; none of them was touched. Most removed keys are retired
+Windows and Linux strings (AppImage, `TwinDesk Setup (x64 or ARM)`, WASAPI, uinput,
+polkit, Wayland, Windows Hello variants). After the edit the allowlist equals each
+catalog's extras exactly (asserted by the cleanup script).
+
+## Exits
+
+- `node shared/test/i18n.js` -> 0 (`i18n: language selection, fallback, interpolation and 3185 catalog entries passed`)
+- The other i18n suites named in `docs/i18n.md` -> 0 each: `lang-pick`, `i18n-callaudio`, `i18n-mac`, `i18n-mac-features`, `i18n-mac-general`, `i18n-mac-shell`, `i18n-player-owners`, `i18n-phone-errors`, `i18n-hud`, `i18n-callpop-owner`, `i18n-update-notifications`, `traymenu`, `packaging`, `android-i18n`, `ios-i18n`, `web-i18n`, and the four Electron window suites (`i18n-mac-window`, `i18n-player-window`, `i18n-hud-window`, `i18n-callpop-window`, run with another worktree's Electron because this one has no `mac/node_modules`).
+- Mutant: one unlisted key added to `shared/lang/zh-TW.js` -> 1 (`zh-TW has no unlisted extra keys`); the catalog was restored.
+- Note: the guard is one-directional. A stale allowlist entry whose key is still in the catalog is not caught (mutant exit 0); the equality is asserted here by the cleanup script only.
+
+No push, no device, no build.
+
+---
+
 # Receipt: Wi-Fi Direct group-loss listener (SubQ writer, round 1/3)
 
 - Worktree: `~/orca/tmp/t3-wfd-listener`
@@ -549,67 +646,3 @@ None.
 | reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
 
 Docs only; no code changed. Unresolved: none.
-
----
-
-# Receipt: shared locale extra-key allowlist (round 1/3)
-
-- Worktree: `~/orca/tmp/t3-shared-reverse`
-- Branch: `t3-shared-reverse`, base `962b448f`
-- Files: `shared/test/i18n.js`, `shared/test/i18n-extra-keys.json` (new), this receipt.
-
-## What changed
-
-The reverse assert exempted `zh-TW`, `pt-BR` and `he` wholesale, so their extra keys
-(47 / 583 / 889) were allowed but never listed. `shared/test/i18n.js` now requires every
-extra key to be in a per-catalog allowlist, `shared/test/i18n-extra-keys.json`, seeded
-from today's catalogs (zh-TW's 47 included). A key outside the allowlist fails
-(`<locale> has no unlisted extra keys`), and a catalog with no allowlist entry allows no
-extra at all. The test also asserts the guard is not vacuous.
-
-## Exits
-
-- `node shared/test/i18n.js` -> 0 (`i18n: language selection, fallback, interpolation and 3185 catalog entries passed`)
-- Mutant: one unlisted key added to `shared/lang/zh-TW.js` -> 1 (`zh-TW has no unlisted extra keys`, actual `['A mutant key nobody listed']`); the catalog was restored.
-
-No push, no device, no build.
-
----
-
-# Receipt: i18n extra-key cleanup (round 1/3)
-
-- Worktree: `~/orca/tmp/t3-i18n-cleanup`
-- Branch: `t3-i18n-cleanup`, base `962b448f`; `78653adf` (the reviewed allowlist commit) is cherry-picked as `ff0c8a37`
-- head: `688b7925` before this receipt (this receipt is the commit after it)
-- Files: `shared/lang/zh-TW.js`, `shared/lang/pt-BR.js`, `shared/lang/he.js`, `shared/test/i18n-extra-keys.json`, this receipt.
-
-## What was removed
-
-Every allowlisted extra key was searched as an exact string in all tracked sources
-(excluding the catalogs and the allowlist itself). For keys with no hit, each
-placeholder boundary was checked for dynamic construction (`${…}`, `' +`, `+ '`)
-with at least 12 fixed characters adjacent. Near-miss fragments were read in context:
-
-| Candidate | Fragment found | Verdict |
-|---|---|---|
-| `AirPlay from {device}` | `Using AirPlay from Control Center` (Pages.swift) | different sentence, no reference |
-| `Then add {computer} below.` | `Then add {computer} under Biometric unlock on this computer.` | stale wording |
-| `Whoever can sign in on {computer} with Windows Hello, its PIN or Touch ID …` | same sentence without `its PIN` | stale wording |
-| `{name} is playing on this computer` | `What is playing on this computer, with play, pause and skip.` | different sentence |
-| `Add a phone`, `Ask the phone when the lock screen opens`, `Receive AirPlay` | CHANGELOG release notes only | not source |
-
-Removed from the catalogs and the allowlist: **11 zh-TW** (47 -> 36), **78 pt-BR**
-(583 -> 505), **114 he** (889 -> 775). The 775 Hebrew extras that remain include the
-live-but-not-in-`en.js` keys; none of them was touched. Most removed keys are retired
-Windows and Linux strings (AppImage, `TwinDesk Setup (x64 or ARM)`, WASAPI, uinput,
-polkit, Wayland, Windows Hello variants). After the edit the allowlist equals each
-catalog's extras exactly (asserted by the cleanup script).
-
-## Exits
-
-- `node shared/test/i18n.js` -> 0 (`i18n: language selection, fallback, interpolation and 3185 catalog entries passed`)
-- The other i18n suites named in `docs/i18n.md` -> 0 each: `lang-pick`, `i18n-callaudio`, `i18n-mac`, `i18n-mac-features`, `i18n-mac-general`, `i18n-mac-shell`, `i18n-player-owners`, `i18n-phone-errors`, `i18n-hud`, `i18n-callpop-owner`, `i18n-update-notifications`, `traymenu`, `packaging`, `android-i18n`, `ios-i18n`, `web-i18n`, and the four Electron window suites (`i18n-mac-window`, `i18n-player-window`, `i18n-hud-window`, `i18n-callpop-window`, run with another worktree's Electron because this one has no `mac/node_modules`).
-- Mutant: one unlisted key added to `shared/lang/zh-TW.js` -> 1 (`zh-TW has no unlisted extra keys`); the catalog was restored.
-- Note: the guard is one-directional. A stale allowlist entry whose key is still in the catalog is not caught (mutant exit 0); the equality is asserted here by the cleanup script only.
-
-No push, no device, no build.
