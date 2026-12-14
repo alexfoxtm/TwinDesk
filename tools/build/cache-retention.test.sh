@@ -14,6 +14,7 @@
 #   a pattern-shaped directory the link never pointed at never removed;
 #   a cache another live run leased (reverse borrower) never removed by its owner;
 #   a cache whose link scan fails (find exits nonzero) never removed;
+#   a lease created during the link scan keeps the cache;
 #   the run's own unlinked cache removed while its owner marker proves it ours;
 #   a relative spelling of a link protects its target like an absolute one.
 set -euo pipefail
@@ -250,6 +251,32 @@ assert_dir "$cache_s"
 chmod 755 blocked
 rm -rf blocked
 echo 'ok: failed link scan keeps the cache'
+
+# A lease that lands while removal scans must survive: lease acquisition and
+# removal share one per-cache lock, and the lease check runs again under it
+# after the scan. The stub find writes the lease on its first call, then runs
+# the real find, so the lease appears exactly in the scan window.
+REAL_FIND=$(command -v find)
+cat > stub/find <<SH
+#!/bin/bash
+if [ -n "\${SCAN_LEASE_MARKER:-}" ] && [ ! -e "\$SCAN_LEASE_MARKER" ]; then
+  : > "\$SCAN_LEASE_MARKER"
+  cache=\$(cd "\$TWINDESK_NETWORK_CACHE" && pwd -P)
+  [ -d "\$cache.lock" ] || { echo 'scan ran outside the cache lock' >&2; exit 3; }
+  printf '%s\n' stub > "\$cache/.twindesk-cache-lease.stub.\$\$"
+fi
+exec "$REAL_FIND" "\$@"
+SH
+chmod +x stub/find
+printf 'stub/find\n' >> .git/info/exclude
+run_build l none "$WORK/slot-l" "SCAN_LEASE_MARKER=$WORK/scan-lease-marker"
+cache_l=$(cache_of l)
+[ -n "$cache_l" ] || fail 'scan-lease run recorded no cache'
+assert_dir "$cache_l"
+ls "$cache_l"/.twindesk-cache-lease.stub.* >/dev/null 2>&1 ||
+  fail 'lease written during the scan was removed with the cache'
+echo 'ok: lease written during the scan keeps the cache'
+rm -f stub/find
 
 # Two checkouts sharing one scratch root. Ownership is recorded inside the cache,
 # so A using B's cache explicitly does not make it A's: when A moves its link
