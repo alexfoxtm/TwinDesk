@@ -21,7 +21,7 @@ const { diagnosticRole, guestPair } = require('../../shared/debug-pair.js');
 const T = P.T;
 // A host without `os` is an older Mac.
 const osOf = (o) => (Object.values(P.OS).includes(o) ? o : P.OS.MAC);
-const KEEPALIVE_TICK_MS = 250; // how often the keep-alive decides whether to ping
+const KEEPALIVE_TICK_MS = P.PING_MS; // how often the keep-alive decides whether to ping: Direct mode's link cadence (mac/link.js)
 
 const PAIR_ERRORS = {
   [P.E.PAIR_REFUSED]: 'Pairing was refused.',

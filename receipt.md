@@ -1825,3 +1825,66 @@ Command: `node --test mac/test/embedded-tailnet.test.js` from the worktree root.
 
 The two cancelled tests were `:350` ("iOS screen relay requires the exact viewer…") and
 `:382` ("interactive iOS viewer binds Direct input…").
+
+# Receipt: SubQ writer fix, round 1/3 (P3 perf) — mesh 4 Hz timers
+
+- Worktree: `~/orca/tmp/t3-perf-timers`, branch `t3-perf-timers`, base `eef91d92` (candidate 13).
+- Date: 2026-12-14. No push, no devices.
+- Finding: audit `t3-audit-perf`, P3 "Mesh mode keeps 4 Hz timers that Direct mode stops" (`PERF-AUDIT-172.md`).
+
+## Root cause
+
+In the mesh app, the KVM keep-alive ticker was armed unconditionally at construction and
+never cleared (`mac/mesh/kvm.js`), the server's liveness ticker was armed for the whole
+process even with no sockets (`mac/mesh/server.js`), and each authenticated link's
+keep-alive decided at 250 ms (`mac/mesh/link.js`). Direct mode arms the KVM ticker only
+while input is shared (`mac/kvm.js:448-449`), the server liveness only while sockets
+exist (`mac/server.js:217-221`), and a link's keep-alive at `P.PING_MS` (`mac/link.js:321`).
+
+## Fix
+
+- `mac/mesh/kvm.js`: `this.ticker` is armed in `_setMode` only when the mode is not
+  `home`, cleared on returning home, and cleared in `shutdown()`.
+- `mac/mesh/server.js`: `_arm()` / `_disarm()`; armed on the first socket
+  (`_onConnection`), disarmed when the last closes (`_onSocketClose`) or on `close()`.
+  `tick: false` (tests with a fake clock) never arms.
+- `mac/mesh/link.js`: `KEEPALIVE_TICK_MS = P.PING_MS` (1 Hz), Direct's cadence; the timer
+  was already created on welcome and cleared with the socket.
+- `mac/mesh/test/perf-timers.test.js` (new): fake timers assert no 250 ms timer at home,
+  one driving/driven, none after; no liveness timer without sockets, one with a socket,
+  none after it closes; and on real loopback nodes the link decides at `P.PING_MS` and is
+  destroyed with the link.
+- `docs/tests.md`: the new coverage row.
+
+## Timer counts (fake timers, idle/Direct-like state, one link)
+
+| Tree | KVM at home | Server idle | Link period | 4 Hz timers |
+|---|---|---|---|---|
+| Base `eef91d92` | 1 | 1 | 250 ms | 3 |
+| Fixed | 0 | 0 | 1000 ms | 0 |
+
+Measured with `~/orca/tmp/t3-perf-timers-count.js` (scratch, not committed); while driving
+the KVM count is 1 in both trees.
+
+## Test results (exit code read from the log)
+
+Runtime: Node 22.24.0 from `~/orca/tmp/node-22.24.0/bin`; `ws` from
+`NODE_PATH=/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-dec11-coordinator-ba-4c6183476d125dfa/node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| new suite, fixed | `node mac/mesh/test/perf-timers.test.js` | 0 (3 passed) |
+| new suite, base tree | same, production files stashed | 1 (3 FAILED: KVM ticker at home; socket never arms liveness; server timer before connect) |
+| kvm-edges | `node mac/mesh/test/kvm-edges.test.js` | 0 |
+| kvm-lock | `node mac/mesh/test/kvm-lock.test.js` | 0 |
+| kvm-selection | `node mac/mesh/test/kvm-selection.test.js` | 0 |
+| kvm-portals | `node mac/mesh/test/kvm-portals.test.js` | 0 |
+| kvm-portal-return | `node mac/mesh/test/kvm-portal-return.test.js` | 0 |
+| kvm-chain | `node mac/mesh/test/kvm-chain.test.js` | 0 |
+| server-links | `node mac/mesh/test/server-links.test.js` | 0 |
+| sleepwake | `node mac/mesh/test/sleepwake.test.js` | 0 |
+| phones | `node mac/mesh/test/phones.test.js` | 0 |
+| autojoin | `node mac/mesh/test/autojoin.test.js` | 0 |
+| switch | `node mac/mesh/test/switch.test.js` | 0 |
+| storage | `node mac/mesh/test/storage.test.js` | 0 |
+| load-all | `node mac/mesh/test/load-all.js` | 0 (109 modules, 36 classes) |
