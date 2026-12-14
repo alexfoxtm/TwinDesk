@@ -44,8 +44,12 @@ TOKEN="twindesk-local-build.$$.$RANDOM"
 printf '%s\n' "$TOKEN" > "$LOCK/$TOKEN"
 OWN_CACHE=
 CACHE_LEASE=
+CACHE_LOCK=
+LEASE_CACHE=
 CACHE_OWNER_MARKER=.twindesk-cache-owner
 CACHE_LEASE_PREFIX=.twindesk-cache-lease.
+CACHE_LOCK_WAIT=${TWINDESK_CACHE_LOCK_WAIT_SECONDS:-300}
+[[ "$CACHE_LOCK_WAIT" =~ ^[0-9]{1,5}$ ]] || die 'invalid cache lock wait limit'
 canon_path() {
   # Canonical absolute form of $1, so an absolute and a relative spelling of the same target
   # compare equal. The existing part of the path is resolved physically.
@@ -98,15 +102,47 @@ cache_has_user() {
   done
   return 1
 }
+cache_lock() {
+  # One critical section per cache, shared by lease creation and cache removal. The lock
+  # is a mkdir beside the cache, never inside the directory removal deletes, and both
+  # sides take it, so no lease can appear between removal's last check and its delete.
+  local lock="$1.lock" wait=$CACHE_LOCK_WAIT owner
+  while ! mkdir "$lock" 2>/dev/null; do
+    if [ "$wait" -le 0 ]; then
+      owner=$(cat "$lock/owner" 2>/dev/null || true)
+      printf 'local-build: cache lock busy%s: %s\n' "${owner:+ (pid $owner)}" "$lock" >&2
+      return 1
+    fi
+    wait=$((wait - 1))
+    sleep 1
+  done
+  printf '%s\n' "$$" > "$lock/owner" 2>/dev/null || true
+  CACHE_LOCK=$lock
+}
+cache_unlock() {
+  [ -z "$CACHE_LOCK" ] || rm -rf "$CACHE_LOCK"
+  CACHE_LOCK=
+}
 remove_cache_if_proven_removable() {
   # The one place that decides and deletes, called with the compile slot still held.
-  # Every proof is re-checked at that moment: this checkout wrote the cache's owner
-  # marker, no lease says another run uses it, and a complete link scan found no
-  # reference. Everything else is kept: a caller's explicit cache, another checkout's
-  # cache, one with no marker, one another run leased, or one the scan could not read.
-  local cache=$1 owner scan
+  # Every proof is re-checked under the cache lock at that moment: this checkout wrote
+  # the cache's owner marker, no lease says another run uses it, and a complete link
+  # scan found no reference. Everything else is kept: a caller's explicit cache, another
+  # checkout's cache, one with no marker, one another run leased, or one the scan could
+  # not read.
+  local cache=$1
   [ -n "$cache" ] && [ -d "$cache" ] || return 0
   cache=$(canon_path "$cache") || return 0
+  if ! cache_lock "$cache"; then
+    printf 'local-build: kept the cache: its lock is busy: %s\n' "$cache" >&2
+    return 0
+  fi
+  remove_cache_under_lock "$cache" || true
+  cache_unlock
+}
+remove_cache_under_lock() {
+  local cache=$1 owner scan
+  [ -d "$cache" ] || return 0
   owner=$(cache_owner "$cache")
   if [ -z "$owner" ] || [ "$owner" != "$ROOT" ]; then
     printf 'local-build: kept a cache this checkout does not own: %s\n' "$cache" >&2
@@ -126,6 +162,12 @@ remove_cache_if_proven_removable() {
     printf 'local-build: kept the cache: the link scan could not prove it unlinked: %s\n' "$cache" >&2
     return 0
   fi
+  # A lease created during the scan took the same lock, so this check under the lock is
+  # final: no lease can appear between it and the delete.
+  if cache_has_user "$cache"; then
+    printf 'local-build: kept the cache another run leased during the scan: %s\n' "$cache" >&2
+    return 0
+  fi
   rm -rf "$cache"
   printf 'local-build: removed the unreferenced cache this checkout owned: %s\n' "$cache" >&2
 }
@@ -136,7 +178,13 @@ cleanup() {
   # ios/Vendor/CTwinDeskNetwork.xcframework into the cache on purpose, and removing a
   # live target would leave a dangling link. An explicit cache is the caller's.
   [ -z "$CACHE_LEASE" ] || rm -f "$CACHE_LEASE"
-  remove_cache_if_proven_removable "$OWN_CACHE"
+  if [ -z "$CACHE_LOCK" ]; then
+    remove_cache_if_proven_removable "$OWN_CACHE"
+  else
+    # An interrupted removal still holds the lock: release it and keep the cache rather
+    # than re-enter the same critical section.
+    cache_unlock
+  fi
   if [ "$(cat "$LOCK/$TOKEN" 2>/dev/null || true)" = "$TOKEN" ]; then
     rm -f "$LOCK/$TOKEN"
     rmdir "$LOCK" || true
@@ -163,9 +211,16 @@ fi
 
 # Lease the cache for as long as this run uses it, explicit ones included: another
 # checkout may be its owner, and its exit must not remove a cache a live run is using.
+# The lease is taken under the same per-cache lock as removal, so a lease this run
+# creates is either seen by removal or arrives after the cache is already gone.
 if [ -d "$TWINDESK_NETWORK_CACHE" ]; then
-  CACHE_LEASE="$TWINDESK_NETWORK_CACHE/$CACHE_LEASE_PREFIX$$.$RANDOM"
-  printf '%s\n' "$ROOT" > "$CACHE_LEASE" 2>/dev/null || CACHE_LEASE=
+  LEASE_CACHE=$(canon_path "$TWINDESK_NETWORK_CACHE") || LEASE_CACHE=$TWINDESK_NETWORK_CACHE
+  cache_lock "$LEASE_CACHE" || die "cache lease lock busy: $LEASE_CACHE.lock"
+  if [ -d "$LEASE_CACHE" ]; then
+    CACHE_LEASE="$LEASE_CACHE/$CACHE_LEASE_PREFIX$$.$RANDOM"
+    printf '%s\n' "$ROOT" > "$CACHE_LEASE" 2>/dev/null || CACHE_LEASE=
+  fi
+  cache_unlock
 fi
 
 case "$platform" in
