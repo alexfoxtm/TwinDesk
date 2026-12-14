@@ -10,16 +10,18 @@
 //     one Payload/<app>.app, whose Info.plist and the Share/Broadcast extension Info.plists under
 //     that exact app are read with plutil (each extension must repeat the app's bundle id
 //     prefix, marketing version and build); an .apk's package line with aapt2 (or aapt); and
-//     an .dmg must pass hdiutil imageinfo. Text renamed to a package is refused;
+//     an .dmg must pass hdiutil imageinfo and hold one app whose Info.plist reports the target's
+//     own bundle id and a numeric CFBundleVersion (attached read-only, never written, detached).
+//     Text renamed to a package is refused;
 //   - the package id the artifact reports is the target's own (a handset APK is not a TV one).
 //     Its build and variant are the metadata's, the build must be ios/ForkBuild.xcconfig at the
 //     source commit (an APK's versionCode is 100000 more), and the record's build and variant
 //     must repeat them. A version name with no suffix is 'unknown', not 'standard': the full and
 //     standard packages share one package id and version name, so neither a file name nor a
 //     missing line proves the flavor. A record naming a specific variant is refused when the
-//     metadata is unknown; 'unknown' is accepted only where the record asks for it. A format
-//     with no read-only metadata parser (.dmg) is reported as not verified; a sidecar is never
-//     accepted in its place;
+//     metadata is unknown; 'unknown' is accepted only where the record asks for it. A .dmg's
+//     variant stays unverified (its app has no flavor suffix); a sidecar is never accepted in
+//     its place;
 //   - recovery is a fully specified 40-hex commit id (not a branch, tag or HEAD) that resolves
 //     to an ancestor of the candidate whose ForkBuild is lower. A local artifact copy is refused.
 // Artifact paths resolve against the evidence file's directory (absolute paths as they are).
@@ -354,8 +356,12 @@ function inspectApkFlavor(file, result) {
   }
 }
 
-// hdiutil imageinfo reads the image header without attaching it. The bundle inside cannot be
-// read without mounting, which is not done here, so its metadata is reported as not verified.
+// hdiutil imageinfo reads the image header, then the app inside is read by attaching the image
+// read-only to a private mountpoint and detaching it in a finally: nothing is written and no
+// device is touched. The embedded CFBundleIdentifier and CFBundleVersion are the image's own
+// metadata, so a stale or missing build is refused here instead of being skipped by
+// verifyTarget's build comparison: this function never leaves build null without a problem.
+// The variant stays a note, because the app inside a .dmg has no flavor suffix.
 function inspectMacImage(file, result) {
   result.format = 'dmg';
   const info = spawnSync('hdiutil', ['imageinfo', file], { encoding: 'utf8', maxBuffer: MAX_BUFFER });
@@ -363,7 +369,55 @@ function inspectMacImage(file, result) {
     result.problems.push('is not a disk image (hdiutil imageinfo failed)');
     return;
   }
-  result.notes.push('build and variant not verified: reading a .dmg needs a mount, which is not allowed');
+  const mount = fs.mkdtempSync(path.join(os.tmpdir(), 'candidate-evidence-dmg-'));
+  const attached = spawnSync('hdiutil',
+    ['attach', file, '-nobrowse', '-readonly', '-noautoopen', '-noverify', '-mountpoint', mount],
+    { encoding: 'utf8', maxBuffer: MAX_BUFFER });
+  if (attached.status !== 0) {
+    try { fs.rmdirSync(mount); } catch {}
+    result.problems.push('cannot read the image contents (hdiutil attach read-only failed)');
+    return;
+  }
+  try {
+    let entries = null;
+    try {
+      entries = fs.readdirSync(mount);
+    } catch {
+      // Attached but not listable; the finally below still detaches it.
+    }
+    const apps = entries === null ? [] : entries.filter((name) => /\.app$/i.test(name));
+    if (entries === null) {
+      result.problems.push('cannot list the image contents');
+    } else if (apps.length === 0) {
+      result.problems.push('has no .app bundle to verify');
+    } else if (apps.length > 1) {
+      result.problems.push(`is ambiguous: ${apps.length} .app bundles`);
+    } else {
+      inspectMacApp(path.join(mount, apps[0]), result);
+    }
+  } finally {
+    spawnSync('hdiutil', ['detach', mount, '-force'], { encoding: 'utf8', maxBuffer: MAX_BUFFER });
+    try { fs.rmdirSync(mount); } catch {}
+  }
+}
+
+// One app's Info.plist, the same fields the iOS receipt reads: its bundle id, its numeric build,
+// and the variant note no .dmg can prove.
+function inspectMacApp(app, result) {
+  let plist = null;
+  try {
+    plist = fs.readFileSync(path.join(app, 'Contents', 'Info.plist'));
+  } catch {}
+  if (plist === null) {
+    result.problems.push(`has no ${path.basename(app)}/Contents/Info.plist`);
+    return;
+  }
+  result.id = plistValue(plist, 'CFBundleIdentifier');
+  const rawBuild = plistValue(plist, 'CFBundleVersion');
+  result.build = /^[1-9][0-9]*$/.test(rawBuild || '') ? Number(rawBuild) : null;
+  if (result.id === null) result.problems.push('Info.plist has no CFBundleIdentifier');
+  if (result.build === null) result.problems.push('Info.plist has no numeric CFBundleVersion');
+  result.notes.push('variant not verified: a .dmg app has no flavor suffix');
 }
 
 // --- record checks -------------------------------------------------------------------------
@@ -674,16 +728,23 @@ function fixture() {
     files['TwinDesk-168.zip'] = path.join(dir, 'TwinDesk-168.zip');
     fs.copyFileSync(files['TwinDesk-168-ios.ipa'], files['TwinDesk-168.zip']);
 
-    // A real .dmg proves the format path; its metadata stays unverified. makehybrid builds it
-    // without mounting anything, and hdiutil is standard on macOS.
+    // Real .dmg cases prove the format path end to end: the app inside carries the same id and
+    // build as the record, or one build behind it. makehybrid builds them without mounting
+    // anything, and hdiutil is standard on macOS.
     let dmg = null;
+    let staleDmg = null;
     if (which('hdiutil')) {
-      const source = path.join(stage, 'dmg-source');
-      fs.mkdirSync(source, { recursive: true });
-      fs.writeFileSync(path.join(source, 'TwinDesk.txt'), 'candidate\n');
-      dmg = path.join(dir, 'TwinDesk-168-mac.dmg');
-      const made = spawnSync('hdiutil', ['makehybrid', '-quiet', '-hfs', '-o', dmg, source], { encoding: 'utf8' });
-      if (made.status !== 0) dmg = null;
+      const makeDmg = (name, buildNumber) => {
+        const source = fs.mkdtempSync(path.join(stage, 'dmg-'));
+        fs.mkdirSync(path.join(source, 'TwinDesk.app', 'Contents'), { recursive: true });
+        fs.writeFileSync(path.join(source, 'TwinDesk.app', 'Contents', 'Info.plist'),
+          plist(TARGET_ID.mac, buildNumber, '3.3.4'));
+        const file = path.join(dir, name);
+        const made = spawnSync('hdiutil', ['makehybrid', '-quiet', '-hfs', '-o', file, source], { encoding: 'utf8' });
+        return made.status === 0 ? file : null;
+      };
+      dmg = makeDmg('TwinDesk-168-mac.dmg', build);
+      staleDmg = makeDmg('TwinDesk-167-mac.dmg', build - 1);
     }
 
     // Real APKs from aapt2 and android.jar, when the SDK is present: a handset one and a TV one.
@@ -715,7 +776,10 @@ function fixture() {
 
     // The cases below are meant to run, not to pass by being skipped.
     assert.ok(files['TwinDesk-168-ios.ipa']);
-    if (which('hdiutil')) assert.ok(dmg, 'the dmg fixture should be present');
+    if (which('hdiutil')) {
+      assert.ok(dmg, 'the dmg fixture should be present');
+      assert.ok(staleDmg, 'the stale dmg fixture should be present');
+    }
     if (aapt && jar) assert.ok(handset && television, 'the apk fixtures should be present');
 
     const digestOf = (name) => digest(files[name]);
@@ -728,6 +792,7 @@ function fixture() {
       files['TwinDesk-168-mac.dmg'] = dmg;
       targets.mac = { artifact: artifact('TwinDesk-168-mac.dmg'), build, variant: 'standard' };
     }
+    if (staleDmg) files['TwinDesk-167-mac.dmg'] = staleDmg;
     if (handset) targets.android = { artifact: artifact('TwinDesk-168-android.apk'), build, variant: 'debug' };
     // The TV APK's version name has no suffix, so its flavor is unknown, not standard.
     if (television) targets.tv = { artifact: artifact('TwinDesk-168-tv.apk'), build, variant: 'unknown' };
@@ -807,6 +872,11 @@ function fixture() {
     check('text instead of a DMG', variant((r) => {
       r.targets = { mac: { artifact: artifact('TwinDesk-text.dmg'), build, variant: 'standard' } };
     }), 'not a disk image');
+    if (staleDmg) {
+      check('a DMG built from another source', variant((r) => {
+        r.targets = { mac: { artifact: artifact('TwinDesk-167-mac.dmg'), build, variant: 'standard' } };
+      }), `metadata build ${build - 1}`);
+    }
     check('text instead of an APK', variant((r) => {
       r.targets = { android: { artifact: artifact('TwinDesk-text.apk'), build, variant: 'standard' } };
     }), 'not a zip');
@@ -862,7 +932,7 @@ function fixture() {
     assert.equal(accepted.status, 0, accepted.stderr);
     assert.match(accepted.stdout, /accepted/);
     assert.match(accepted.stdout, new RegExp(`targets: ${covered.join(', ')}`));
-    if (dmg) assert.match(accepted.stdout, /not verified: targets\.mac/);
+    if (dmg) assert.match(accepted.stdout, /not verified: targets\.mac: variant not verified/);
     const partial = run(write('partial.json', variant((r) => {
       r.targets = Object.fromEntries(keep.map((target) => [target, r.targets[target]]));
     })));
