@@ -1364,3 +1364,32 @@ The four Electron window suites (`i18n-mac-window`, `i18n-player-window`, `i18n-
 ## Unresolved
 
 None. No push, no device, no build.
+---
+
+# Receipt: upstream intake round 1/3 rescan-5 (read-only)
+
+- worktree: `~/orca/tmp/t3-upstream-diff-5`
+- branch: `t3-upstream-diff-5`, base `local/release-168-integrated` at `8ce203a7`
+- deliverable: `upstream-intake.md` (this receipt is the only other file)
+- baseline: diff-4 at `8f5a8b9d`
+- scope: `git ls-remote` only. No fetch, pull, push or port.
+
+## Commands and results
+
+| Command | Result |
+| --- | --- |
+| `git ls-remote upstream refs/heads/* refs/tags/*` | `main` = `178adf41`, newest tag `v3.3.4` = `d3843549` |
+| `git ls-remote duodesk refs/heads/* refs/tags/*` | `main` = `50125ca0`, newest tag `v2.5.0` = `00850e78` |
+| `git ls-remote upstream 'refs/pull/*'` | 196 entries, same as baseline |
+| `git ls-remote duodesk 'refs/pull/*'` | 14 entries, same as baseline |
+| plugin chain heads (#497/#493/#498/#504) | `46863c3b` / `3c7b3350` / `d5c5960b` / `ef63bd5e`, all unchanged |
+| `git merge-base --is-ancestor <head> upstream/main` | all four: not an ancestor |
+
+Remote tag names were compared against local tags: no NEW remote tag on either
+upstream. Local refs `upstream/main` and `duodesk/main` still equal the remote
+heads, so nothing new was fetched elsewhere either.
+
+## Unresolved
+
+- `ls-remote` cannot show whether a PR is open or closed; only the unchanged
+  head SHA and the unchanged ref count support "no movement".
