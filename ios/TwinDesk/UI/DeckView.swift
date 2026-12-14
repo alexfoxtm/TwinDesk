@@ -930,10 +930,13 @@ struct DeckWidget: View {
                     HStack {
                         Spacer()
                         Button { core.media.ctl("prev") } label: { DeckGlyph(icon: "prev", size: 18).frame(width: 36, height: 36) }
+                            .accessibilityLabel(tr("Previous"))
                         Spacer()
                         Button { core.media.ctl("toggle") } label: { DeckGlyph(icon: playing ? "pause" : "play", size: 24).frame(width: 40, height: 40) }
+                            .accessibilityLabel(tr(playing ? "Pause" : "Play"))
                         Spacer()
                         Button { core.media.ctl("next") } label: { DeckGlyph(icon: "next", size: 18).frame(width: 36, height: 36) }
+                            .accessibilityLabel(tr("Next track"))
                         Spacer()
                     }.buttonStyle(.plain)
                 }.foregroundStyle(fg).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
