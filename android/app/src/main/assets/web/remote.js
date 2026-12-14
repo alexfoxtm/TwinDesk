@@ -244,6 +244,7 @@
   const fingers = new Map(); // pointerId -> {x, y}
   let one = null; // one finger: {id, sx, sy, lx, ly, t0, moved, right, timer}
   let two = null; // two fingers: {x, y, t0, moved}
+  let hoverX = null, hoverY = null; // a trackpad or mouse pointer, which moves without touching
   // Phone pixels to the computer's: 1× when slow (fine aim), up to 2× for a quick flick. The
   // computer also scales by its display scaling, so this stays gentle.
   const gain = (d) => opts.speed * (1 + Math.min(1, d / 30));
@@ -269,7 +270,17 @@
 
   pad.addEventListener('pointermove', (e) => {
     const f = fingers.get(e.pointerId);
-    if (!f) return;
+    if (!f) {
+      // A trackpad or mouse hovering over the pad (a touch never does): the pointer follows it 1:1,
+      // with the system's own acceleration; only a pointer with no button down moves.
+      if (e.pointerType === 'mouse') {
+        const dx = hoverX === null ? 0 : e.clientX - hoverX, dy = hoverY === null ? 0 : e.clientY - hoverY;
+        hoverX = e.clientX;
+        hoverY = e.clientY;
+        if (e.buttons === 0 && (dx || dy)) move(dx, dy);
+      }
+      return;
+    }
     f.x = e.clientX;
     f.y = e.clientY;
     if (two) {
@@ -316,6 +327,13 @@
   }
   pad.addEventListener('pointerup', lift);
   pad.addEventListener('pointercancel', lift);
+  pad.addEventListener('pointerleave', () => { hoverX = hoverY = null; });
+  // A trackpad's two-finger scroll arrives as a wheel, not as a second finger: same direction as
+  // the two-finger slide (Reverse scrolling included), in the page's pixels.
+  pad.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    scroll(e.deltaX, e.deltaY);
+  }, { passive: false });
 
   // A button held down for as long as it's touched (Left click + a slide on the pad = a drag).
   function holdable(el, code) {

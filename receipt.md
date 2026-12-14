@@ -1,3 +1,38 @@
+# Receipt: trackpad on the Remote touchpad (SubQ writer FIX, round 1/3)
+
+- worktree: `~/orca/tmp/t3-trackpad-remote`
+- branch: `t3-trackpad-remote`, base `eef91d92` (candidate 13)
+- head: written in the commit message (this receipt is in the commit it describes)
+- Fixes PT-2 (audit `t3-audit-ipad`): a trackpad gave no hover movement and no wheel scrolling on the Remote touchpad.
+
+## Change
+
+- `android/app/src/main/assets/web/remote.js`: a pointermove from a `mouse` pointer (the trackpad's hover) that is not a finger down moves the computer's pointer by its delta, 1:1 (the system already accelerates it), only with no button down; `pointerleave` forgets the last point. A `wheel` listener on the pad takes the event (`preventDefault`, `passive: false`) and feeds `scroll()`, the same path as the two-finger slide, so Reverse scrolling applies and the deltas stay pixels. The touch path is untouched: a finger still moves only while down, with the touch gain.
+- `shared/test/remote-trackpad.js` (new): loads the real page in a vm with a stub DOM and dispatches faked pointer and wheel events.
+- `docs/tests.md`: the Trackpad on the Remote touchpad row.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| before the fix | `node shared/test/remote-trackpad.js` on the base `remote.js` | 1 (`a hover moves by its delta, unscaled`: actual `[]`) |
+| green, host Node 26.15.0 | `node shared/test/remote-trackpad.js` | 0 (`remote-trackpad: hover, wheel and touch passed`) |
+| green, pinned Node 22.24.0 | same, `~/orca/tmp/node-22.24.0/bin` first in PATH | 0 (same line) |
+| touchpad strip | `node shared/test/remote-scroll-strip.js` | 0 (2 pass, 0 fail) |
+| phone remote pad | `node shared/test/phone-remote-pad.js` | 0 (`phone-remote-pad: passed`) |
+| syntax | `node --check` on both changed JS files | 0 each |
+
+## Mutants (each applied alone, run, then reverted; all exit 1)
+
+| Mutant | Caught by |
+|---|---|
+| the wheel listener removed | `the wheel is taken` |
+| the hover block removed | `a hover moves by its delta, unscaled` |
+
+No push, no device, no build.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 13)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-13`
