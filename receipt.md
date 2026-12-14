@@ -884,3 +884,36 @@ The four Electron window suites (`i18n-mac-window`, `i18n-player-window`, `i18n-
 ## Unresolved
 
 None. No push, no device, no build.
+
+# Receipt: 172 release dossier (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-release-dossier`, branch `t3-release-dossier`, from `9db270e0`
+  (the pushed build-172 bump on `2612912e`)
+- files: new `release-dossier-172.md`, plus this receipt section. `CHANGELOG.md` untouched
+  (its 172 entry already exists on main). No push, no device, no install, no build, no sign.
+- task: compile one dossier from existing records; this lane re-verified no artifact.
+
+## Sources read (cited in the dossier)
+
+- pushed source: `9db270e0` (tree `37410ff4`, parent `2612912e`); record commit `85945786`
+  has the same parent and tree.
+- staged digests: `~/orca/tmp/t3-record-verified/receipt.md` (lane head `927aa508`) and
+  `~/orca/tmp/t3-record-ipa/receipt.md` (lane head `7ff08613`, the delivered IPA
+  `2f2885c0…` superseding the route copy `c8b4a345…`).
+- device installs and readbacks: `~/orca/tmp/t3-push-gate-17/install-runbook-172.md`
+  (round 3/3 final): Mac 3.3.4 (172) pid 33415, Galaxy `100172`, Duo and iPad
+  `3.3.4 172` by name.
+- push gate verdicts 1-15: each gate worktree's `gate-push*.md` (links in the dossier).
+
+## Gap found while compiling
+
+- Gate 12 (`t3-push-gate-12`, head `a4b25ba4`) has no recorded gate verdict: no
+  `gate-push*.md` in the worktree and no `PUSH-` line in its receipt. The dossier marks
+  the row "not recorded" rather than inferring a verdict.
+- Gates 16-17 exist beyond the requested 1-15 range (16 NO-GO, 17 PUSH-GO); noted in one
+  line, not compiled.
+
+## Unresolved
+
+The dossier lists the open owner items (TV bundle id, VAPID SUBJECT, web licence link,
+IPA signing, x64 DMG, 168 rollback IPA, profile/Xcode dates) without answering them.
