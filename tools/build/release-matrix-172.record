@@ -14,6 +14,14 @@
 # and Broadcast all covered; their team profiles expire 2026-12-19). Re-check before
 # tagging: the IPA is unsigned and the x64 DMG is not staged.
 #
+# The IPA row names the copy delivered to the devices: 2f2885c0, rebuilt by
+# mac/scripts/stage-ios-ipa.sh from 9db270e0 and staged at
+# ~/Library/Application Support/io.github.alexfoxtm.twindesk/ios-developer/TwinDesk.ipa.
+# 9db270e0 has this commit's exact source tree (37410ff4; ios tree 7c90cf8e), so it is
+# the same release source, but IPA builds are not byte-reproducible. The route-built
+# copy at ios/dist/TwinDesk.ipa (c8b4a345) is superseded: same tree, different bytes.
+# Both are build 172, version 3.3.4, unsigned.
+#
 # Signing identities: Apple targets are Apple Development 86RNYWFF97, team 5H4D7574Z4.
 # Android targets use the debug keystore. The staged IPA is unsigned (no _CodeSignature
 # entries); it must be signed before release and its digest re-recorded then.
@@ -30,7 +38,7 @@ previous io.github.alexfoxtm.twindesk.android 100168
 previous com.twindesk.tv 100168
 target mac mac "mac/dist/TwinDesk Fork.app" cdhash:cd4a9ac5bfb15315f210b1b1210adf30559b06d1 apple-development:86RNYWFF97:5H4D7574Z4 apple-mac 172
 target mac mac mac/dist/TwinDesk-Fork-3.3.4-arm64.dmg sha256:ca24e051fff1f42e4ba782e167a160c999e0ef1bc416299038a092471bc2b51e apple-development:86RNYWFF97:5H4D7574Z4 apple-mac 172
-target ios ios ios/dist/TwinDesk.ipa sha256:c8b4a345c3b3e6b8196a5759fc3432bdc48c39b717629a819d43531838890136 apple-development:86RNYWFF97:5H4D7574Z4 apple-ios 172
+target ios ios ios/dist/TwinDesk.ipa sha256:2f2885c08c132435b25fdd8c46621a658a44da1c0210d63f20a7065295237809 apple-development:86RNYWFF97:5H4D7574Z4 apple-ios 172
 target android android android/dist/TwinDesk-3.3.4.apk sha256:6906729be8b1932d65db7736379562af4ad5df9c75c02f72b34ec77278da2340 android-debug io.github.alexfoxtm.twindesk.android 100172
 target android android android/dist/TwinDesk-3.3.4-full.apk sha256:4cd4b152599f097e80e7d07bee41538ad4f41723cf85131732fea8b10e57f5cf android-debug io.github.alexfoxtm.twindesk.android 100172
 target android-tv android-tv android-tv/dist/TwinDesk-TV-3.3.4.apk sha256:9718db98c9e94c2365a889f586bef9939dfcc73d48b5fdcc9ee11bc041fb4214 android-debug com.twindesk.tv 100172
