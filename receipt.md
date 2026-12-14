@@ -524,6 +524,23 @@ Read from each lane branch; no lane file was merged.
 
 ---
 
+# Receipt — SubQ writer docs, round 1/3: AGENTS.md status for 172
+
+- Worktree: `~/orca/tmp/t3-agents-status`
+- Branch: `t3-agents-status`, base `9db270e0` (`build: bump fork build counter to 172`)
+- Changed: `AGENTS.md` § 2.4 (one line added), this receipt. No other file.
+- No push.
+
+## What changed
+
+`ios/ForkBuild.xcconfig` at the base reads `CURRENT_PROJECT_VERSION = 172`, and the 168 release line is kept. § 2.4 gains one line: `main` carries the 172 build bump, untagged, with all four devices verified on 172. No tag was cut for 172, so none is claimed.
+
+## Run
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` -> exit 0 (`scope: docs - 26 files, 26 reachable, 0 not`).
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 8h)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-8h`
