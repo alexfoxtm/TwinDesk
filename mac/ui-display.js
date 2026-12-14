@@ -3,6 +3,10 @@
 // input from Monitor 2, live stats.
 'use strict';
 
+// Screen Recording refused (denied or restricted): no picture can be captured. An absent state,
+// 'unknown' or 'not-determined' is not a refusal: sharing may still ask macOS.
+const screenDenied = (s) => ['denied', 'restricted'].includes(s && s.permissions && s.permissions.screen);
+
 UI.tab({
   id: 'share',
   group: 'Display',
@@ -12,7 +16,9 @@ UI.tab({
   icon: 'display',
   desc: I18n.t('Use {me} as a second screen for {name}.'),
   color: 'linear-gradient(#5ac8fa, #0a84ff)',
-  master: { get: (s) => s.sharing && s.sharing.on, set: (v) => UI.api.setSharing(v) },
+  // Without Screen Recording the switch starts nothing and is disabled; while sharing is on it
+  // stays usable, as it is the way to stop.
+  master: { get: (s) => s.sharing && s.sharing.on, set: (v) => UI.api.setSharing(v), disabled: (s) => screenDenied(s) && !(s.sharing && s.sharing.on) },
   badge: (s) => (s.sharing && s.sharing.on ? 'on' : ''),
   build(body) {
     const { el, api } = UI;
@@ -29,6 +35,23 @@ UI.tab({
     };
 
     const helperNote = UI.note('bad', I18n.t('Something went wrong in the background. Restart TwinDesk.'));
+    // Screen Recording refused: what is wrong in plain words, the System Settings pane that fixes
+    // it, and every other control on the page inert until it is allowed.
+    const permText = el('div', { class: 'hub-top-text' });
+    const permOpen = UI.button(I18n.t('Open System Settings'), () => api.openSettings('screen'), 'primary');
+    const permGate = el('div', { class: 'note bad hub-top' }, [
+      el('div', { class: 'hub-top-body' }, [permText]),
+      el('div', { class: 'hub-top-actions' }, [permOpen]),
+    ]);
+    permGate.hidden = true;
+    const gate = (s) => {
+      const denied = screenDenied(s);
+      permGate.hidden = !denied;
+      permOpen.disabled = !denied;
+      if (denied) permText.textContent = I18n.t('Screen Recording isn’t allowed, so this Mac’s screen can’t be shared. Allow TwinDesk in System Settings › Privacy & Security › Screen Recording.');
+      for (const child of body.children) if (child !== permGate) child.inert = denied;
+      return denied;
+    };
 
     const mode = UI.segmented([
       { value: 'extend', label: I18n.t('Extend') },
@@ -96,6 +119,7 @@ UI.tab({
     }));
 
     body.append(
+      permGate,
       helperNote,
       UI.groupedSections([
         { id: 'screens', title: I18n.t('Screens'), cards: [UI.card(I18n.t('Screen'), [modeRow, displayRow]), UI.card(I18n.t('Virtual display'), [virtRow, sizeRow])] },
@@ -106,6 +130,7 @@ UI.tab({
     );
 
     return (s) => {
+      gate(s);
       helperNote.hidden = !!(s.helper && s.helper.running);
       const sh = s.sharing;
       if (!sh) return;
