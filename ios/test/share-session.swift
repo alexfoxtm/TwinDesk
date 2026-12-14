@@ -191,6 +191,29 @@ struct ShareSessionTests {
         newer.end(.completed)
         precondition(!exists(newer.directory) && !exists(newerFile))
 
+        // 8. The deferred picker of an older generation: chooseComputer's pending main-queue
+        //    presentation (and an alert row's start) run only after that generation was
+        //    cancelled and a newer share began. The old continuation presents and starts
+        //    nothing, and leaves the new generation open under its own ending.
+        let oldGeneration = ShareSession(root: root)
+        oldGeneration.begin()
+        var oldPresented = false
+        let deferredPicker = { _ = oldGeneration.update(.progress) { oldPresented = true } }
+        precondition(oldGeneration.end(.cancelled) == .cancelled)
+        precondition(oldGeneration.dismiss() == .cancelled)
+        let newGeneration = ShareSession(root: root)
+        newGeneration.begin()
+        var newPresented = false
+        precondition(newGeneration.update(.progress) { newPresented = true } && newPresented, "the new generation presents its own picker")
+        deferredPicker()
+        precondition(!oldPresented, "the old generation's deferred picker after a second Cancel presents nothing")
+        var oldStarted = false
+        precondition(!oldGeneration.whileOpen { oldStarted = true } && !oldStarted, "an old alert row after a second Cancel starts nothing")
+        precondition(oldGeneration.end(.cancelled) == nil && oldGeneration.dismiss() == nil, "the old generation cannot end or dismiss again")
+        precondition(newGeneration.isOpen, "the old generation's continuation does not cancel the new one")
+        precondition(newGeneration.end(.completed) == .completed && newGeneration.dismiss() == .completed, "the new generation still ends with its own ending")
+        precondition(oldGeneration.dismiss() == nil, "the old generation dismisses nothing of the new one's")
+
         concurrentEnding(.cancelled)
         concurrentEnding(.timedOut)
         print("share session: normal completion, cancel, timeout and a late callback end once")
