@@ -1070,3 +1070,36 @@ Each new refusal is its own class with its own message: `bundle missing: ...Ghos
 Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
+
+---
+
+# Receipt — SubQ writer docs, round 1/3: pin-fixture rows
+
+- Worktree: `~/orca/tmp/t3-docs-pins`
+- Branch: `t3-docs-pins`, base `962b448f` (integrated candidate 6)
+- Changed: `docs/tests.md` (three rows added, the About fork links row updated), this receipt. No other file.
+- No push, no upstream, no install, no device.
+
+## Read
+
+- `t3-ios-keys-pin` `4ff0d2fd`: `shared/test/viewer-key-mods-parity.js` in full, its commit message and receipt.
+- `t3-mesh-wire-pin` `d9cc0a7b`: `mac/mesh/test/phone-apps-wire.test.js` in full, its commit message and receipt.
+- `t3-tile-pin` `83c4f093`: `shared/test/android-power-tile.js` in full, its commit message.
+- `t3-licence-pin` `67aa52cd`: the `mac/test/about-fork-link.js` diff, its commit message and receipt.
+
+Each row was written from the fixture source, not copied from a branch docs hunk.
+
+## Rows
+
+1. **Viewer key-modifier bits** (added, `new`): the parity fixture reads Android's `modBits`, the Mac viewer's `mods`, iOS `Keys.mods` and `HeldKeys.modifiers` as written and requires each to equal Android's Shift 1, Control 2, Alt 4, Meta 8 mapping, with eight held keys and one bit per modifier.
+2. **Mesh phone apps and text backup wiring** (added, `new`): the real `mac/mesh/ipc.js` and `preload-control.js` against a fake Electron and phone bridge; both routes registered and exposed, list/remove/restore dispatched to the active serial, a needed package refused before adb, the bridge read at call time (off, then a new serial), and `textBackup` reaching the phone hub once.
+3. **Quick Settings power tile wiring** (added, `new`): the real manifest and `Services.kt` pass; the tile service is exported with its permission, one action and toggleable meta-data, and `onClick()` runs Exit, starts `TwinService` and falls back to the app. Manifest-only and Kotlin-only mutants each fail.
+4. **About fork links** (updated, `existing`): the handset GNU General Public License v3 row must open the upstream licence blob, and a missing row fails at `handset About licence link`.
+
+The three pin fixtures are not in this base; the rows describe them for the candidate that merges the pins.
+
+## Run
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .`
+
+Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
