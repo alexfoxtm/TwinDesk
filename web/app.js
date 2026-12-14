@@ -2307,7 +2307,7 @@
       ]),
       card(tr('Made by'), [
         row('Inuka Asith', tr('Designed and built TwinDesk · inukaasith.vercel.app'), [chev()], go('https://inukaasith.vercel.app')),
-        row(tr('Source code'), 'github.com/InukaAsith/TwinDesk', [chev()], go('https://github.com/InukaAsith/TwinDesk')),
+        row(tr('Source code'), 'github.com/alexfoxtm/TwinDesk', [chev()], go('https://github.com/alexfoxtm/TwinDesk')),
         row(tr('All releases'), tr('Free and open source under GPL-3.0'), [chev()], go('https://github.com/alexfoxtm/TwinDesk/releases')),
         row(tr('Report a problem'), tr('Issues on GitHub'), [chev()], go('https://github.com/InukaAsith/TwinDesk/issues')),
       ]),

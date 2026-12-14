@@ -28,6 +28,13 @@ function facts() {
   const ui = read('mac/ui-about.js');
   const tv = read('android-tv/app/src/main/java/com/twindesk/tv/MainActivity.kt');
   const ipc = [read('mac/ipc.js'), read('mac/mesh/ipc.js')];
+  const web = read('web/app.js');
+  const webAbout = (() => {
+    const start = web.indexOf('  BUILD.about = (page) => {');
+    const end = web.indexOf('\n  };', start);
+    assert.ok(start >= 0 && end > start, 'Web has an About page');
+    return web.slice(start, end);
+  })();
   return {
     sharedGithub: LINKS.github,
     sharedReleases: LINKS.releases,
@@ -44,6 +51,8 @@ function facts() {
       assert.ok(start >= 0 && end > start, 'TV has an About page');
       return tv.slice(start, end);
     })(),
+    webSourceText: grab(webAbout, /row\(tr\('Source code'\),\s*'([^']+)'/, 'Web About Source row'),
+    webSourceUrl: grab(webAbout, /row\(tr\('Source code'\),\s*'[^']+',\s*\[chev\(\)\],\s*go\('([^']+)'\)/, 'Web About Source row link'),
     version: grab(read('ios/ForkBuild.xcconfig'), /CURRENT_PROJECT_VERSION = (\d+)/, 'fork build number'),
   };
 }
@@ -71,6 +80,12 @@ function check(f) {
   assert.ok(!f.tvAbout.includes('InukaAsith'), 'TV About carries no upstream URL');
   assert.doesNotMatch(f.tvAbout, /Intent|startActivity|Uri\.parse|ACTION_VIEW|setOnClickListener|openUrl|browser/i,
     'TV About stays inert: a browser route there must be added with its fork-URL check');
+  // The Web About names and opens the fork as the app source. Its origin credits (the maker's
+  // portfolio and the upstream licence) are separate items and are not the app's source.
+  assert.equal(f.webSourceText, FORK_TEXT, 'Web About Source code row shows the fork');
+  assert.equal(f.webSourceUrl, FORK, 'Web About Source opens the fork');
+  assert.ok(!f.webSourceText.includes('InukaAsith') && !f.webSourceUrl.includes('InukaAsith'),
+    'no upstream URL as the Web app source');
   assert.equal(f.version, VERSION_UNCHANGED, 'version string untouched');
 }
 
@@ -84,6 +99,8 @@ assert.throws(() => check({ ...real, tvSourceText: 'github.com/InukaAsith/TwinDe
 assert.throws(() => check({ ...real, version: '169' }), /version/, 'a version change fails');
 assert.throws(() => check({ ...real, tvAbout: real.tvAbout.replace('github.com/alexfoxtm/TwinDesk', 'github.com/InukaAsith/TwinDesk') }), /fork/, 'an upstream TV About fails');
 assert.throws(() => check({ ...real, tvAbout: real.tvAbout + '\nstartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/alexfoxtm/TwinDesk")))' }), /inert/, 'a TV About browser route fails until it names its URL check');
+assert.throws(() => check({ ...real, webSourceText: 'github.com/InukaAsith/TwinDesk' }), /Web About Source/, 'an upstream Web source text fails');
+assert.throws(() => check({ ...real, webSourceUrl: UPSTREAM }), /fork/, 'an upstream Web source URL fails even though the text names the fork');
 
 // The About opener from both Mac ipc files, run against a browser stub. A stub's claim that
 // it can open a page is not evidence (it may do nothing), and a stub that would send the page
