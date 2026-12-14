@@ -1,0 +1,29 @@
+# TwinDesk release matrix record for release 3.3.4 (172), staged from the build-172 lane.
+# Check it with:
+#
+#   tools/build/release-matrix.sh f329ecf12f3bfe43077eeb46578d91105a830e04 \
+#     tools/build/release-matrix-172.record --artifacts <staging artifacts>
+#
+# Read-only. The artifacts were built at f329ecf1 (962b448f plus the fork build bump
+# to 172). The Mac app is a bundle: its identity is the CDHash from codesign -dvvv.
+#
+# Signing identities: Apple targets are Apple Development 86RNYWFF97, team 5H4D7574Z4.
+# Android targets use the debug keystore. The staged IPA is unsigned (no _CodeSignature
+# entries); it must be signed before release and its digest re-recorded then.
+#
+# Id spaces are per app: apple-mac, apple-ios, io.github.alexfoxtm.twindesk.android
+# (phone), com.twindesk.tv. Two artifacts of one app may share a build; two different
+# apps may not.
+commit f329ecf12f3bfe43077eeb46578d91105a830e04
+version 3.3.4
+# The last fork release is 3.3.4 (168). Every id space moves strictly above it.
+previous apple-mac 168
+previous apple-ios 168
+previous io.github.alexfoxtm.twindesk.android 100168
+previous com.twindesk.tv 100168
+target mac-app mac "mac/dist/TwinDesk Fork.app" cdhash:4be902eb298c02a3b3467a072d70cca9ef32334a apple-development:86RNYWFF97:5H4D7574Z4 apple-mac 172
+target mac-dmg mac mac/dist/TwinDesk-Fork-3.3.4-arm64.dmg sha256:377758b96452f1368490e600a6d1eeba8e37a53d2a84951b2e8abc68388ba5ea apple-development:86RNYWFF97:5H4D7574Z4 apple-mac 172
+target ios ios artifacts/ios/TwinDesk.ipa sha256:f921bb39b7136f48f23e89db2d58d599d7268249d8f769ac2fb80fea71f51abe apple-development:86RNYWFF97:5H4D7574Z4 apple-ios 172
+target android-full android android/dist/twindesk-full-3.3.4-f329ecf1-full.apk sha256:9610c3f204ac1d5cc7d8c6b12fafe27da2c324a9a4c7846bd80061b0e88f93ca android-debug io.github.alexfoxtm.twindesk.android 100172
+# Not staged in this lane: the TV APK, the standard phone APK, the x64 DMG. PENDING is refused.
+target android-tv android-tv android-tv/dist/TwinDesk-TV-3.3.4.apk sha256:PENDING android-debug com.twindesk.tv 100172

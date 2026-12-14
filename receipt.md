@@ -1,60 +1,43 @@
-# Receipt: harden the release-matrix draft gate (lane AA, writer, round 1/3)
+# Receipt: release-matrix record for build 172 (SubQ writer, round 1/3)
 
-- Worktree: `~/orca/tmp/t3-matrix-harden`
-- Branch: `t3-matrix-harden`, from `t3-release-matrix` head `1932e425` (`Add the release-matrix receipt`), based on `c29b69c9`
-- Code head: `71ad2de5` (`Quote record fields and identify .app bundles by CDHash`)
-- Files changed (3): `tools/build/release-matrix.sh`, `tools/build/release-matrix.test.sh`, `docs/tests.md`
-- Read-only: no push, no upstream, no build, no sign, no install, no device, no tag, no release.
+- Worktree: `~/orca/tmp/t3-record-172`
+- Branch: `t3-record-172`, from `23350a9f` (hardened validator head)
+- Record commit: `f329ecf12f3bfe43077eeb46578d91105a830e04` = `962b448f` + the bump (`ios/ForkBuild.xcconfig` 168 -> 172)
+- Files: `tools/build/release-matrix-172.record` (new) and this receipt
+- Read-only: no push, no sign, no install, no device, no tag, no release
 
-## Lane AA findings, fixed
+## Artifacts
 
-The lane AA receipt (`t3-release-record` head `a5ee8145`) listed three draft-gate problems:
+Digests were re-read from the staged files here, not copied from the staging receipt.
 
-| Finding | Fix |
-|---|---|
-| (a) A path with a space cannot be expressed (the record is whitespace-separated) | `parse_record_line` replaces `set -- $line`. It honours double quotes, single quotes and backslash escapes, and stops at an unquoted `#`. `TwinDesk Fork.app`, `'TwinDesk Fork.app'` and `TwinDesk\ Fork.app` are all one field. An unterminated quote or a trailing backslash is refused. |
-| (b) `.app` bundles are directories, and their identity is a CDHash, not a sha256 | A `*.app` row is checked as a directory. Its digest must be `cdhash:<40 or 64 hex>`, read from `codesign -dvvv` by `cdhash_of`. A sha256 on a bundle, a CDHash on a regular file, an unsigned bundle, and a missing bundle are each refused. |
-| (c) Clear distinct errors per failure class | Every class has its own message: missing artifact, missing bundle, artifact is not a regular file, bundle is not a directory, malformed sha256, malformed cdhash, wrong identity kind, sha256 mismatch, CDHash mismatch, codesign unavailable or failing, unterminated quote, trailing backslash. Every refusal still exits 1 (`die`). |
+| Artifact | Staged path | Digest / identity |
+|---|---|---|
+| Mac app | `mac/dist/TwinDesk Fork.app` | `cdhash:4be902eb298c02a3b3467a072d70cca9ef32334a`; Apple Development 86RNYWFF97, team 5H4D7574Z4; 3.3.4 (172) |
+| DMG (arm64) | `mac/dist/TwinDesk-Fork-3.3.4-arm64.dmg` | `sha256:377758b96452f1368490e600a6d1eeba8e37a53d2a84951b2e8abc68388ba5ea` |
+| Phone APK (full) | `android/dist/twindesk-full-3.3.4-f329ecf1-full.apk` | `sha256:9610c3f204ac1d5cc7d8c6b12fafe27da2c324a9a4c7846bd80061b0e88f93ca`; versionCode 100172, versionName 3.3.4 |
+| iOS IPA | `~/orca/tmp/t3-stage-172-receipt/artifacts/ios/TwinDesk.ipa` | `sha256:f921bb39b7136f48f23e89db2d58d599d7268249d8f769ac2fb80fea71f51abe`; unsigned (no `_CodeSignature` entries), build 172 |
 
-## Kept
+The first three are in `~/Projects/mj/bobo-audio/twindesk-build`.
 
-- Distinct counters are valid: Apple `168` with Android `100168`, and `169` with `100169`.
-- The monotonic, duplicate, signer and digest refusals are unchanged.
-- The record format and existing sha256 rows still parse; the real record reaches its own `sha256:PENDING` refusal.
+## Validator
 
-## Fixtures and exits
-
-`bash tools/build/release-matrix.test.sh` (also `/bin/bash` 3.2.57), exit 0:
+Artifacts mirror: `~/orca/tmp/t3-record-172-artifacts` symlinks the staged `mac/dist`, `android/dist` and `artifacts/ios`.
 
 ```
-accepted (exit 0): valid matrix; distinct Apple 168 and Android 100168 counters; web included
-refused (exit 1): shipped platform android-tv missing from the matrix -- missing platform in the matrix: android-tv
-refused (exit 1): iPhone user-visible version differs from the Mac -- ios version 3.3.5 differs from 3.3.4
-accepted (exit 0): distinct valid counters accepted: iOS 169 and Android 100169
-refused (exit 1): duplicate build in one id space: TV shares the phone app id -- duplicate build 100168 in io.github.alexfoxtm.twindesk.android: android and android-tv
-refused (exit 1): artifact digest differs from the record -- ios: digest mismatch for ios/dist/TwinDesk.ipa: record sha256:0000000000000000000000000000000000000000000000000000000000000000, file sha256:8e98d08544b03fad70290032b18eb52b028aa26e36bed413889357313e80c827
-refused (exit 1): Android TV signed as Apple -- android-tv: signing identity apple-development:86RNYWFF97:5H4D7574Z4, expected android-debug for android-tv
-refused (exit 1): iOS build is not above the previous release -- ios: build 168 is not above the previous apple-ios build 168
-accepted (exit 0): artifact path with a space, written in double quotes
-accepted (exit 0): artifact path with a space, escaped by backslashes
-accepted (exit 0): .app bundle verified by CDHash via codesign; path with a space
-refused (exit 1): bundle CDHash differs from the record -- ios: CDHash mismatch for ios/dist/TwinDesk Fork.app: record cdhash:00000000c485f87eb3307af60f0cdf6e629ce868, bundle cdhash:c0b70d54c485f87eb3307af60f0cdf6e629ce868
-refused (exit 1): a .app bundle is refused a sha256 identity -- ios: a .app bundle is identified by cdhash, not: sha256:8e98d08544b03fad70290032b18eb52b028aa26e36bed413889357313e80c827
-refused (exit 1): codesign cannot read an unsigned bundle -- ios: codesign cannot read the bundle: .../artifacts/ios/dist/Broken.app
-refused (exit 1): a regular file is refused a CDHash identity -- ios: a regular file is identified by sha256, not cdhash
-refused (exit 1): a .app bundle that does not exist -- ios: bundle missing: .../artifacts/ios/dist/Ghost.app
-refused (exit 1): an unterminated quote in the record -- record line 3: unterminated " quote
-release matrix fixtures passed
-```
-
-The two `.app` accepts and refusals use a `codesign` stub on `PATH` (fixed CDHash, and a
-failure for `Broken.app`); nothing is signed. The real `codesign` extraction was checked
-read-only against `/Applications/1Password for Safari.app`.
-
-Real record, expected refusal (digests are PENDING):
-
-```
-$ bash tools/build/release-matrix.sh c29b69c9 tools/build/release-matrix.record
-release-matrix: mac: digest is not recorded yet
+$ bash tools/build/release-matrix.sh f329ecf12f3bfe43077eeb46578d91105a830e04 \
+    tools/build/release-matrix-172.record --artifacts ~/orca/tmp/t3-record-172-artifacts
+release-matrix: android-tv: digest is not recorded yet
 (exit 1)
 ```
+
+The four staged rows pass (bundle CDHash through `codesign -dvvv`, DMG, IPA and APK sha256). The TV APK is the only `sha256:PENDING` row and is the first refusal.
+
+Fixtures at the same head: `bash tools/build/release-matrix.test.sh` -> exit 0, `release matrix fixtures passed`.
+
+## Gaps
+
+- The Android TV APK was not staged in this lane; its row stays `sha256:PENDING`, which the validator refuses.
+- The standard phone APK and the x64 DMG were not staged; only the full APK and the arm64 DMG are recorded.
+- The staged IPA is unsigned. It must be signed with 86RNYWFF97 and its digest re-recorded before release.
+
+Committed on `t3-record-172`; not pushed.
