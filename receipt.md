@@ -791,3 +791,43 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+---
+
+# Receipt: harden the Android power-tile test (round 2/3)
+
+- Worktree: `~/orca/tmp/t3-tile-harden`
+- Branch: `t3-tile-harden`, base `83c4f093` (round 1 pinned the tile)
+- Scope: `shared/test/android-power-tile.js` and this receipt only. No push, no device, no Gradle.
+
+## Why
+
+Round-1 review found the static parse unfaithful: single-quoted attributes were missed by the
+double-quote regex, a second action or intent-filter failed though valid, `</service>` inside a
+comment truncated the block, and commenting out the service stayed green.
+
+## Change
+
+The manifest is now read with the repository's existing fail-closed XML parser (the one in
+`shared/test/fork-scheme.js`), copied into this test because that file does not export it and no
+package may be added. The parser handles both attribute quotes,
+skips comments, CDATA, processing instructions and declarations, and matches close tags, so a
+commented `</service>` is not a close tag and a commented-out service is not an element.
+
+The same tile assertions are kept: exactly one `<service>` resolves to `<package>.PowerTile`,
+`android:exported="true"`, `android:permission=BIND_QUICK_SETTINGS_TILE`, the QS tile action is
+present among the service's intent-filter actions (extra filters or actions are allowed), and
+`TOGGLEABLE_TILE=true`. The Services.kt class and onClick checks are unchanged.
+
+## Fixtures
+
+The original 12 mutants still fail. Added: a commented-out tile service must fail; single-quoted
+attributes, a second intent-filter/action, and a comment containing `</service>` must pass.
+
+Against the `83c4f093` check: single quotes FAIL, second filter FAIL, comment FAIL, commented-out
+service PASSES (the reported bug). With this change all four are as intended.
+
+## Exit
+
+`node shared/test/android-power-tile.js` -> exit 0 (`android-power-tile: ok`); `node --check` on
+the file -> exit 0.

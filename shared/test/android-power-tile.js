@@ -29,37 +29,143 @@ function problem(file, line, message) {
   return line ? `${file}:${line} ${message}` : `${file} ${message}`;
 }
 
-function androidAttr(tag, name) {
-  const match = new RegExp(`\\bandroid:${name}\\s*=\\s*"([^"]*)"`).exec(tag);
-  return match ? match[1] : undefined;
-}
+// ---------------------------------------------------------------- XML
+//
+// The fail-closed XML parser is the one shared/test/fork-scheme.js uses, copied here because
+// that file does not export it and this test must run with plain `node` and no packages.
+// Every `<` must be a comment, a processing instruction, CDATA, a declaration, a matching
+// close tag, or a well-formed open tag. Attributes may use either quote, and comments are
+// skipped, so `</service>` inside a comment cannot end an element.
 
-// Every <service> element as its opening tag and inner markup. A manifest cannot nest
-// <service> elements, so the next close tag ends the block.
-function serviceBlocks(source) {
-  const blocks = [];
-  const open = /<service\b[^>]*?(\/?)>/g;
-  let match;
-  while ((match = open.exec(source))) {
-    if (match[1] === '/') {
-      blocks.push({ head: match[0], body: '', start: match.index, bodyStart: open.lastIndex });
-      continue;
+function decodeXml(text) {
+  return text.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (match, entity) => {
+    if (entity === 'lt') return '<';
+    if (entity === 'gt') return '>';
+    if (entity === 'amp') return '&';
+    if (entity === 'quot') return '"';
+    if (entity === 'apos') return "'";
+    if (entity[0] === '#') {
+      const code = entity[1] === 'x' || entity[1] === 'X' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
+      if (Number.isFinite(code)) return String.fromCodePoint(code);
     }
-    const end = source.indexOf('</service>', open.lastIndex);
-    if (end === -1) throw new Error(`unclosed <service> at line ${lineAt(source, match.index)}`);
-    blocks.push({ head: match[0], body: source.slice(open.lastIndex, end), start: match.index, bodyStart: open.lastIndex });
-    open.lastIndex = end + '</service>'.length;
-  }
-  return blocks;
+    return match;
+  });
 }
 
-function tags(source, name) {
-  const found = [];
-  const re = new RegExp(`<${name}\\b[^>]*>`, 'g');
-  let match;
-  while ((match = re.exec(source))) found.push(match[0]);
-  return found;
+function localName(name) {
+  return name.split(':').pop().toLowerCase();
 }
+
+function parseXml(source) {
+  const root = { name: '#document', attrs: [], children: [], text: '', line: 1, start: 0, end: source.length };
+  const stack = [root];
+  const length = source.length;
+  let i = 0;
+
+  const fail = (message, at) => {
+    const err = new Error(message);
+    err.line = lineAt(source, at === undefined ? i : at);
+    throw err;
+  };
+
+  while (i < length) {
+    const open = source.indexOf('<', i);
+    if (open === -1) {
+      stack[stack.length - 1].text += decodeXml(source.slice(i));
+      break;
+    }
+    if (open > i) stack[stack.length - 1].text += decodeXml(source.slice(i, open));
+    i = open;
+
+    if (source.startsWith('<!--', i)) {
+      const end = source.indexOf('-->', i + 4);
+      if (end === -1) fail('unclosed comment');
+      i = end + 3;
+    } else if (source.startsWith('<?', i)) {
+      const end = source.indexOf('?>', i + 2);
+      if (end === -1) fail('unclosed processing instruction');
+      i = end + 2;
+    } else if (source.startsWith('<![CDATA[', i)) {
+      const end = source.indexOf(']]>', i + 9);
+      if (end === -1) fail('unclosed CDATA');
+      stack[stack.length - 1].text += source.slice(i + 9, end);
+      i = end + 3;
+    } else if (source.startsWith('<!', i)) {
+      const end = source.indexOf('>', i + 2);
+      if (end === -1) fail('unclosed declaration');
+      i = end + 1;
+    } else if (source.startsWith('</', i)) {
+      const match = /^<\/\s*([A-Za-z_][\w.:-]*)\s*>/.exec(source.slice(i));
+      if (!match) fail('bad close tag');
+      const top = stack[stack.length - 1];
+      if (stack.length === 1 || localName(top.name) !== localName(match[1])) {
+        fail(`mismatched close tag </${match[1]}>`);
+      }
+      stack.pop();
+      top.end = i + match[0].length;
+      i += match[0].length;
+    } else {
+      const match = /^<([A-Za-z_][\w.:-]*)/.exec(source.slice(i));
+      if (!match) fail('bad open tag');
+      const name = match[1];
+      const start = i;
+      let j = i + match[0].length;
+      const attrs = [];
+      let selfClose = false;
+      for (;;) {
+        while (j < length && /\s/.test(source[j])) j++;
+        if (j >= length) fail('unclosed open tag', i);
+        if (source[j] === '>') {
+          j++;
+          break;
+        }
+        if (source[j] === '/' && source[j + 1] === '>') {
+          j += 2;
+          selfClose = true;
+          break;
+        }
+        const attr = /^([A-Za-z_][\w.:-]*)/.exec(source.slice(j));
+        if (!attr) fail('bad attribute', j);
+        const attrName = attr[1];
+        j += attr[0].length;
+        while (j < length && /\s/.test(source[j])) j++;
+        if (source[j] !== '=') fail(`attribute ${attrName} has no value`, j);
+        j++;
+        while (j < length && /\s/.test(source[j])) j++;
+        const quote = source[j];
+        if (quote !== '"' && quote !== "'") fail(`attribute ${attrName} is not quoted`, j);
+        const end = source.indexOf(quote, j + 1);
+        if (end === -1) fail(`attribute ${attrName} is unclosed`, j);
+        if (attrs.some((a) => localName(a.name) === localName(attrName))) fail(`duplicate attribute ${attrName}`, j);
+        attrs.push({ name: attrName, value: decodeXml(source.slice(j + 1, end)) });
+        j = end + 1;
+      }
+      const element = { name, attrs, children: [], text: '', line: lineAt(source, start), start, end: j, parent: stack[stack.length - 1] };
+      stack[stack.length - 1].children.push(element);
+      if (!selfClose) stack.push(element);
+      i = j;
+    }
+  }
+
+  if (stack.length !== 1) fail(`unclosed element <${stack[stack.length - 1].name}>`, length);
+  return root;
+}
+
+function elements(node, out = []) {
+  for (const child of node.children) {
+    out.push(child);
+    elements(child, out);
+  }
+  return out;
+}
+
+// The exact namespaced attribute, as Android reads it (android:name, not any :name).
+function androidAttr(element, name) {
+  const attr = element.attrs.find((entry) => entry.name === `android:${name}`);
+  return attr ? attr.value : undefined;
+}
+
+// ---------------------------------------------------------------- Kotlin
 
 // The contents of the brace block that opens at `open`, matched by depth.
 function braceBlock(source, open) {
@@ -113,26 +219,33 @@ function check(manifest, services) {
   }
 
   // AndroidManifest.xml: the service Android binds for that class.
-  let blocks;
+  let root;
   try {
-    blocks = serviceBlocks(manifest);
+    root = parseXml(manifest);
   } catch (err) {
-    problems.push(problem(MANIFEST, null, err.message));
+    problems.push(problem(MANIFEST, err.line, err.message));
     return problems;
   }
-  const declared = blocks.filter((block) => resolveComponent(pkg, androidAttr(block.head, 'name') || '') === component);
+  const declared = elements(root)
+    .filter((element) => localName(element.name) === 'service')
+    .filter((element) => resolveComponent(pkg, androidAttr(element, 'name') || '') === component);
   if (declared.length !== 1) {
     problems.push(problem(MANIFEST, null, declared.length
       ? `${declared.length} services declare ${component}`
       : `no <service> declares ${component} (${COMPONENT} in package ${pkg})`));
   }
   for (const block of declared) {
-    const line = lineAt(manifest, block.start);
-    if (androidAttr(block.head, 'exported') !== 'true') problems.push(problem(MANIFEST, line, 'tile service must be exported for the system to bind it'));
-    if (androidAttr(block.head, 'permission') !== TILE_PERMISSION) problems.push(problem(MANIFEST, line, `tile service permission must be ${TILE_PERMISSION}`));
-    const actions = tags(block.body, 'action').map((tag) => androidAttr(tag, 'name'));
-    if (actions.length !== 1 || actions[0] !== TILE_ACTION) problems.push(problem(MANIFEST, line, `tile intent-filter must be exactly [${TILE_ACTION}], not ${JSON.stringify(actions)}`));
-    const toggle = tags(block.body, 'meta-data').find((tag) => androidAttr(tag, 'name') === TOGGLEABLE);
+    const line = block.line;
+    if (androidAttr(block, 'exported') !== 'true') problems.push(problem(MANIFEST, line, 'tile service must be exported for the system to bind it'));
+    if (androidAttr(block, 'permission') !== TILE_PERMISSION) problems.push(problem(MANIFEST, line, `tile service permission must be ${TILE_PERMISSION}`));
+    const actions = block.children
+      .filter((child) => localName(child.name) === 'intent-filter')
+      .flatMap((filter) => filter.children.filter((child) => localName(child.name) === 'action'))
+      .map((action) => androidAttr(action, 'name'));
+    // A tile service may declare more than one filter or action; what matters is that the
+    // tile action is among them.
+    if (!actions.includes(TILE_ACTION)) problems.push(problem(MANIFEST, line, `tile intent-filter must declare ${TILE_ACTION}, not ${JSON.stringify(actions)}`));
+    const toggle = elements(block).find((element) => localName(element.name) === 'meta-data' && androidAttr(element, 'name') === TOGGLEABLE);
     if (!toggle || androidAttr(toggle, 'value') !== 'true') problems.push(problem(MANIFEST, line, `tile must declare ${TOGGLEABLE}=true`));
   }
   return problems;
@@ -149,14 +262,24 @@ if (require.main === module) {
     assert.ok(problems.length > 0, `fixture did not fail: ${label}`);
   }
 
+  function mustPass(label, [m, s]) {
+    assert.deepStrictEqual(check(m, s), [], `fixture did not pass: ${label}`);
+  }
+
+  // The one tile <service> element, located by the parser rather than by text.
+  function tileService(source) {
+    const root = parseXml(source);
+    const found = elements(root).filter((element) => localName(element.name) === 'service' && androidAttr(element, 'name') === COMPONENT);
+    assert.strictEqual(found.length, 1, 'fixture: expected exactly one PowerTile service');
+    return found[0];
+  }
+
   function withTileService(source, change) {
-    const block = serviceBlocks(source).find((b) => androidAttr(b.head, 'name') === COMPONENT);
-    assert.ok(block, 'fixture: PowerTile service not found');
-    const end = block.bodyStart + block.body.length + '</service>'.length;
-    const text = source.slice(block.start, end);
+    const block = tileService(source);
+    const text = source.slice(block.start, block.end);
     const changed = change(text);
     assert.notStrictEqual(changed, text, 'fixture did not change the tile service');
-    return source.slice(0, block.start) + changed + source.slice(end);
+    return source.slice(0, block.start) + changed + source.slice(block.end);
   }
 
   function withPowerTile(source, change) {
@@ -179,6 +302,13 @@ if (require.main === module) {
   mustFail('manifest: not exported', [withTileService(manifest, (t) => t.replace('android:exported="true"', 'android:exported="false"')), services]);
   mustFail('manifest: no longer toggleable', [withTileService(manifest, (t) => t.replace(/\s*<meta-data\b[^>]*TOGGLEABLE_TILE[^>]*\/>/, '')), services]);
   mustFail('manifest: unclosed service', [manifest + '<service android:name=".Broken">', services]);
+  mustFail('manifest: tile service commented out', [withTileService(manifest, (t) => `<!--${t}-->`), services]);
+
+  // Valid manifests the old regex parse wrongly rejected, plus a comment that only a real
+  // parser can tell from a close tag.
+  mustPass('manifest: single-quoted attributes', [withTileService(manifest, (t) => t.replace(/"/g, "'")), services]);
+  mustPass('manifest: a second intent-filter and action', [withTileService(manifest, (t) => t.replace('</service>', '<intent-filter>\n                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />\n            </intent-filter>\n        </service>')), services]);
+  mustPass('manifest: a comment containing </service>', [withTileService(manifest, (t) => t.replace('>', '>\n            <!-- </service> -->')), services]);
 
   mustFail('Services.kt: class renamed', [manifest, services.replace('class PowerTile : TileService()', 'class PowerTileOld : TileService()')]);
   mustFail('Services.kt: onClick removed', [manifest, withPowerTile(services, (b) => b.replace('override fun onClick() {', 'fun tap() {'))]);
