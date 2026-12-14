@@ -1,3 +1,49 @@
+# Fix receipt: SubQ writer (round 1/3, voice note rotation)
+
+- worktree: `~/orca/tmp/t3-voicenote-rotate`, branch `t3-voicenote-rotate`, base `eef91d92`
+  (candidate 13 integration).
+- head: this commit (the receipt is committed with it).
+- finding: F1 (High) of the fold audit, `FOLD-AUDIT-R1.md`: a recording voice note was deleted by a
+  rotation or fold. A recreated `VoiceNoteActivity` finished at once, `onStop` skipped the send
+  while `isChangingConfigurations`, and `onDestroy` then discarded and deleted the MediaStore
+  entry. The manifest declared no `configChanges`.
+
+## Fix
+
+- `android/app/src/main/AndroidManifest.xml`: `.VoiceNoteActivity` declares
+  `configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboardHidden"`,
+  so a rotation, a fold or a move between panels updates the activity in place: the dialog and the
+  recorder keep running.
+- `android/app/src/main/java/com/twindesk/android/VoiceNote.kt` `onDestroy`: a destroy that is a
+  configuration change now keeps the note (`finishNote(send = isChangingConfigurations)`, sending
+  as `onStop` does) instead of discarding it. An ordinary destroy still discards. The header
+  comment says both.
+
+## Test
+
+`VoiceNoteTest.aConfigurationChangeMidRecordingKeepsTheNoteInsteadOfDeletingIt` records, adds a
+marker, then calls Robolectric's `ActivityController.recreate()` (the configuration-change
+recreate: sets `isChangingConfigurations`, pauses, stops, saves state, destroys, and creates the
+new instance with that state). It asserts the audio entry is not deleted, is published, and that
+the audio plus its marker text go to the computer in one batch. The existing tests still pass.
+
+## Test results (exit read from the log)
+
+Compile slot `~/orca/tmp/twindesk-compile-slot` taken and released around each run, by hand with
+the `tools/build/local-build.sh` lock protocol (that script only builds APKs). From
+`~/orca/tmp/t3-voicenote-rotate/android`:
+
+| Check | Command | Exit |
+|---|---|---|
+| voice note tests (fix) | `./gradlew :app:testFullDebugUnitTest --tests '*VoiceNote*' --offline` | 0 (VoiceNoteTest: 3 tests, 0 failures, 0 errors) |
+| rotation test (mutant: `onDestroy` back to `finishNote(send = false)`) | `./gradlew :app:testFullDebugUnitTest --tests '*VoiceNoteTest.aConfigurationChangeMidRecordingKeepsTheNoteInsteadOfDeletingIt' --offline` | 1 (`AssertionError` at `VoiceNoteTest.kt:244`: "the recorded note was deleted") |
+
+Logs: `~/orca/tmp/voicenote-green.log` (the fixed tree, re-run after the mutant was restored) and
+`~/orca/tmp/voicenote-mutant.log`. No push, no device, no APK build. `docs/tests.md` has no
+voice-note row to correct.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 13)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-13`
