@@ -1070,3 +1070,28 @@ Each new refusal is its own class with its own message: `bundle missing: ...Ghos
 Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
+
+---
+
+# Receipt — locale key-set sync audit (round 1/3)
+
+- Worktree: `~/orca/tmp/t3-locale-sync`, branch `t3-locale-sync`, base `962b448f`
+  (`git worktree add -b t3-locale-sync ~/orca/tmp/t3-locale-sync 962b448f`).
+- Task: do the per-platform suites keep the same key set in sync across `shared/lang`,
+  `web/lang`, `ios/TwinDesk/Lang`, `mac/locales` and Android assets? Audit only.
+- Sources read: `AGENTS.md` in the coordinator worktree; `docs/i18n.md`,
+  `docs/tests.md` (translation rows), `TRANSLATIONS.md`, `UPSTREAMS.md` (`a758c50b` row).
+- Files changed: `locale-key-sync-audit.md` (the audit), this section of `receipt.md`.
+  No other file in the worktree was changed.
+- Checks run (all in the worktree):
+  - `node shared/test/i18n.js` exit 0 (3185 catalog entries).
+  - `node shared/test/ios-i18n.js` exit 0 (1193 texts, 8 languages).
+  - `node shared/test/android-i18n.js` exit 0 (1716 texts, 8 languages).
+  - `node shared/test/web-i18n.js` exit 0 (630 texts, 8 languages).
+  - Parsed every catalog to compare sets across languages and platforms; compared the
+    `.lproj` and `values-*/strings.xml` label sets; scanned Mac JS for `tr()` literals
+    against `shared/lang/en.js`.
+- Result: per-platform sync YES; cross-platform identity is not expected (subsets) and has
+  no test. Hole: `mac/mesh/ui-start.js:362` uses two keys absent from `en.js`, caught by no
+  suite. Verdict: FIX the Mac scan gap, ACCEPT the subset design.
+- Push: none.
