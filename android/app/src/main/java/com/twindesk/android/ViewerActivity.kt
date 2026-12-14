@@ -124,7 +124,11 @@ class ViewerActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         val core = Core.get(this)
-        rail = MirrorRail(this, orient = { on -> ViewerOrientation.requested(core.host?.os, on) })
+        rail = MirrorRail(this, orient = { on ->
+            ViewerOrientation.requested(core.host?.os, on,
+                getSharedPreferences(ViewerOrientation.PREFS, android.content.Context.MODE_PRIVATE)
+                    .getInt(ViewerOrientation.LOCKED, 0))
+        })
         val h = WebHost(this, "viewer.html", core) { ev, data ->
             if (ev == "playing" && data != null) core.screen.playing(data.optInt("w"), data.optInt("h"))
             if (ev == "videoState" && data != null) host?.let {
@@ -294,11 +298,13 @@ class ViewerActivity : ComponentActivity() {
         LaunchedEffect(revision) {
             readComputerVolume(core)
             // A singleTask viewer is reused after the connected computer changes. Reapply the
-            // rail's choice with the host rule: a lock stays locked, a Mac may be portrait,
-            // and any other computer stays landscape.
-            val auto = getSharedPreferences(ViewerOrientation.PREFS, android.content.Context.MODE_PRIVATE)
-                .getBoolean(ViewerOrientation.AUTO, true)
-            val orientation = ViewerOrientation.apply(requestedOrientation, core.host?.os, auto)
+            // rail's choice with the host rule: a lock stays on the picture it was taken on (a
+            // fold may have changed the window's rotation since), a Mac may be portrait, and
+            // any other computer stays landscape.
+            val prefs = getSharedPreferences(ViewerOrientation.PREFS, android.content.Context.MODE_PRIVATE)
+            val auto = prefs.getBoolean(ViewerOrientation.AUTO, true)
+            val orientation = ViewerOrientation.apply(requestedOrientation, core.host?.os, auto,
+                prefs.getInt(ViewerOrientation.LOCKED, 0))
             if (requestedOrientation != orientation) requestedOrientation = orientation
         }
     }

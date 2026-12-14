@@ -2,11 +2,18 @@
 package com.twindesk.android
 
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
+private data class FoldRow(val os: String?, val shown: Int, val foldedTo: Int, val expected: Int)
+private data class AutoRow(val os: String?, val locked: Int, val expected: Int?)
+
 class ViewerOrientationTest {
+    private val portrait = Configuration.ORIENTATION_PORTRAIT
+    private val landscape = Configuration.ORIENTATION_LANDSCAPE
+
     @Test
     fun macCanBePortraitAndOtherComputersStayLandscape() {
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, ViewerOrientation.requested("mac", true))
@@ -32,5 +39,41 @@ class ViewerOrientationTest {
         // No computer yet: auto on does not throw away a lock or a landscape hold.
         assertEquals(locked, ViewerOrientation.apply(locked, null, true))
         assertEquals(landscape, ViewerOrientation.apply(landscape, "", true))
+    }
+
+    // The Galaxy Fold table: folding and unfolding changes the display's own rotation between the
+    // cover and the inner screen. A picture saved when the person turned Auto-rotate off is kept:
+    // the host (Mac, PC or none) and the rotation the fold left behind never replace it.
+    @Test
+    fun aSavedLockKeepsItsPictureAcrossAFold() {
+        val rows = listOf(
+            FoldRow("mac", portrait, ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT),
+            FoldRow("mac", landscape, ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE),
+            FoldRow("windows", portrait, ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT),
+            FoldRow("linux", landscape, ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE),
+            FoldRow(null, portrait, ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT),
+            FoldRow("", landscape, ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE),
+        )
+        for (row in rows) {
+            assertEquals("lock on ${row.os} at ${row.shown}", row.expected, ViewerOrientation.requested(row.os, auto = false, locked = row.shown))
+            assertEquals("fold on ${row.os} at ${row.shown}", row.expected, ViewerOrientation.apply(row.foldedTo, row.os, auto = false, locked = row.shown))
+        }
+        // Nothing saved yet (a viewer locked before the picture was remembered): the old sentinel.
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_LOCKED, ViewerOrientation.lock(Configuration.ORIENTATION_UNDEFINED))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_LOCKED, ViewerOrientation.requested("mac", auto = false, locked = 0))
+    }
+
+    // Auto on is the old rule; a saved picture is not consulted while it is on.
+    @Test
+    fun autoOnStillFollowsTheComputer() {
+        val rows = listOf(
+            AutoRow("mac", portrait, ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED),
+            AutoRow("mac", landscape, ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED),
+            AutoRow("windows", portrait, ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE),
+            AutoRow("linux", landscape, ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE),
+            AutoRow(null, portrait, null),
+            AutoRow("", landscape, null),
+        )
+        for (row in rows) assertEquals("auto on ${row.os}", row.expected, ViewerOrientation.requested(row.os, auto = true, locked = row.locked))
     }
 }

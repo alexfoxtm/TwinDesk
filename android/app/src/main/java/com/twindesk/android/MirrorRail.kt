@@ -127,6 +127,14 @@ class MirrorRail(
 
     private fun setAuto(on: Boolean, quiet: Boolean = false) {
         autoRotate = on
+        // A lock remembers the picture it was taken on: a fold or a resize must bring that back,
+        // not whatever shape the window has next. Auto on drops it. Another phone's screen has no
+        // saved lock of its own here (it turns with this one).
+        if (orient != null) {
+            if (on) prefs.edit().remove(ViewerOrientation.LOCKED).apply()
+            else if (!prefs.contains(ViewerOrientation.LOCKED)) prefs.edit()
+                .putInt(ViewerOrientation.LOCKED, activity.resources.configuration.orientation).apply()
+        }
         // Off: locked the way it is now (Android keeps the current orientation).
         // The computer viewer supplies the host rule. Another phone's screen turns with this one.
         val chosen = if (orient != null) orient.invoke(on)
