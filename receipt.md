@@ -1,3 +1,43 @@
+# Receipt: viewer multi-finger taps (SubQ writer FIX, round 1/3)
+
+- worktree: `~/orca/tmp/t3-multifinger`
+- branch: `t3-multifinger`, base `eef91d92` (integrated candidate 13)
+- head: this commit (the receipt is committed with it)
+- finding (audit `t3-audit-input`): two- and three-finger taps did nothing in the screen viewer, though the Remote page maps them to right and middle click.
+- files: `android/app/src/main/assets/web/viewer.js`, `shared/test/viewer-viewport.js`, `docs/tests.md`, this receipt. No push, no device, no build.
+
+## Fix
+
+`viewer.js` tracks a multi-finger tap beside the existing one/two-finger state. On the second finger down it records the time and every finger's start point; a third finger raises `n`; a move past `SLOP`, a committed scroll, or a latched pinch/scroll/pan marks it moved; when the last finger lifts within 350 ms without movement it sends `in.md`+`in.mu` with b 1 (right) for two fingers or b 2 (middle) for three. It runs before the mode branches, so Touch and Touchpad are covered, with and without Mac view gestures; the click lands on the touchpad cursor or at the lifted point. A cancel or pen proximity drops it without a click.
+
+## Tests
+
+`shared/test/viewer-viewport.js` gains `multiFingerTaps()`: for [pad, direct] × [view gestures off, on], a two-finger tap is a right click, three fingers a middle click, a moved two-finger gesture clicks nothing and a 400 ms hold clicks nothing; plus the Touch click point (0.6, 0.5), the Touchpad click on its cursor, a cancelled multi-touch with no click, and a one-finger tap still left. `docs/tests.md` gains the Viewer multi-finger taps row.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| viewer viewport | `node shared/test/viewer-viewport.js` (Node 22.24.0) | 0 |
+| related viewer suites | `viewer-zoom-detail`, `viewer-es2019`, `viewer-key-mods-parity`, `trackpad-cue`, `viewer-metrics`, `viewer-lock-revocation`, `viewer-pointer`, `viewer-capture-unavailable` | 0 each |
+| syntax | `node --check` on both changed JS files | 0 each |
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+## Mutants (each applied alone, run, then reverted; all exit 1)
+
+| Mutant | Caught by |
+|---|---|
+| the multi click removed (`if (!tap) return;` → `return;`) | `pad (view gestures false): a two-finger tap is a right click` |
+| `multi.n >= 3 ? B.MIDDLE : B.RIGHT` → `B.RIGHT` | `pad (view gestures false): a three-finger tap is a middle click` |
+| `!multi.moved &&` removed | `pinch sends no wheel or click, including on lift` |
+| the `MULTI_TAP_MS` check removed | `pad (view gestures false): a held two-finger touch is not a tap` |
+
+## Unresolved
+
+None. The mapping is asserted only in the web page's fixture, not on a device (none touched).
+
+---
+
 # Integration receipt: t3-integrated-mergefinal (SubQ writer, round 1/3)
 
 - worktree: `~/orca/tmp/t3-integrated-mergefinal`
