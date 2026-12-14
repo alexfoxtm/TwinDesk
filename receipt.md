@@ -1,3 +1,37 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 9)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-9`
+- branch: `t3-integrated-candidate-9`, base `2612912e` (M8h head)
+- head: `2612912e` before this receipt (this receipt is the commit after it)
+- direction: three Grok-cleared lanes, each already integrated into 8h: `t3-wfd-listener` `9db66384` (fix `7aa11433`), `t3-i18n-cleanup` `9c2057f1`, `t3-enjs-backfill` `0f78a948`. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-wfd-listener` | `9db66384` (fix `7aa11433`) | none: `git merge` said "Already up to date" | none |
+| 2 | `t3-i18n-cleanup` | `9c2057f1` | none: "Already up to date" | none |
+| 3 | `t3-enjs-backfill` | `0f78a948` | none: "Already up to date" | none |
+
+All three are ancestors of `2612912e` (`git merge-base --is-ancestor` -> 0), so the diff against the base is empty. No `receipt.md` conflict occurred; the existing union of the 8f/8g/8h stack receipts is preserved below this section.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Netlink group loss + siblings | `cd android && ./gradlew :app:testFullDebugUnitTest --tests '*NetlinkGroupLostTest' --tests '*LinkReconnectTest' --tests '*LanTest' --offline` | 0 (`BUILD SUCCESSFUL in 49s`; compile slot taken and released) |
+| i18n node suites (18) | the `node shared/test/*.js` list in `docs/i18n.md` | 0 each (`i18n` 3893 catalog entries; `android-i18n` 1716 texts; `ios-i18n` 1193 texts; `web-i18n` 630 texts) |
+| netlink node siblings | `node shared/test/netlink-fallback.js` · `node shared/test/netlink-regressions.js` | 0 each |
+| i18n Electron windows (4) | `i18n-mac-window`, `i18n-player-window`, `i18n-hud-window`, `i18n-callpop-window`, run with the aurora checkout's Electron because this worktree has no `mac/node_modules` | 0 each |
+| packaging | `node shared/test/packaging.js` | 0 (`190 shared modules required, all staged`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+## Unresolved
+
+None. Candidate 9 is byte-identical to the 8h head; every requested lane was already in it.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 8h)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-8h`
