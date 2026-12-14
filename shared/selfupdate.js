@@ -4,7 +4,8 @@
 //
 //   mac       the DMG is mounted read-only, its TwinDesk.app copied next to this one and checked:
 //             a valid signature, the same bundle id, the release's marketing version and build in
-//             the app and each extension, and above all the same designated requirement as this
+//             the app, each extension and any system extension, and above all the same designated
+//             requirement as this
 //             app (the "TwinDesk Self-Signed" certificate). macOS
 //             keeps Screen Recording, Accessibility and the other permissions by that requirement
 //             and the app's path, so the new app is swapped in at the same path once this one has
@@ -38,6 +39,11 @@ const run = (cmd, args, opts = {}) => new Promise((resolve) => {
 });
 const STARTED_MS = 90 * 1000; // a new Mac app that hasn't said it started by then is taken back (#204)
 const FORCE_QUIT_MS = 15000; // asked to quit and still running this long: it exits (_quit)
+// The canonical Mac app: the fork's bundle id, the Share extension every Mac build ships, and the
+// optional Camera system extension (only a build with the Camera profile carries it).
+const FORK_ID = 'io.github.alexfoxtm.twindesk';
+const SHARE_EXTENSION = 'MacShareShare';
+const CAMERA_EXTENSION = `${FORK_ID}.camera`;
 const exists = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
 const writable = (p) => { try { fs.accessSync(p, fs.constants.W_OK); return true; } catch { return false; } };
 // Removes a half-written download after its stream let go of it (Windows can't unlink it open).
@@ -288,11 +294,45 @@ class SelfUpdate {
     const same = await run('/usr/bin/codesign', ['--verify', '--test-requirement', `=${req}`, staged]);
     if (same.code !== 0) throw new Error('The new version is signed differently: macOS would ask for its permissions again, so update it from the disk image');
     const plist = path.join(staged, 'Contents', 'Info.plist');
-    const id = (await run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', plist])).out.trim();
-    const mine = (await run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', path.join(app, 'Contents', 'Info.plist')])).out.trim();
+    const id = await plistField(plist, 'CFBundleIdentifier');
+    const mine = await plistField(path.join(app, 'Contents', 'Info.plist'), 'CFBundleIdentifier', 'This TwinDesk’s');
     if (!id || id !== mine) throw new Error('The disk image holds another app');
-    if (!version) return;
-    for (const bundle of await bundleVersions(staged, plistField)) {
+    // Every extension this TwinDesk ships must still be there: an update that silently dropped
+    // one would install an app less capable than the one it replaces.
+    const stagedBundles = bundleDirs(staged, { strict: true });
+    // The canonical Mac build always ships the Share extension. An older installed TwinDesk may
+    // predate it, so the fork's flavor itself requires it, not only what the old app happens to
+    // have: an update must never install the fork's app without it.
+    if (id === FORK_ID && !stagedBundles.some((bundle) => bundle.kind === 'appex' && bundle.name === SHARE_EXTENSION)) {
+      throw new Error(`The disk image is missing the ${SHARE_EXTENSION} extension`);
+    }
+    for (const name of requiredExtensions(app)) {
+      if (!stagedBundles.some((bundle) => bundle.kind === 'appex' && bundle.name.toLowerCase() === name.toLowerCase())) {
+        throw new Error(`The disk image is missing the ${name} extension`);
+      }
+    }
+    // The Camera system extension is optional: only a profile with the Camera entitlement carries
+    // it, so it is required only when this TwinDesk has it, never on a profile where it is absent.
+    for (const name of requiredSystemExtensions(app)) {
+      if (!stagedBundles.some((bundle) => bundle.kind === 'systemextension' && bundle.name === name)) {
+        throw new Error(`The disk image is missing the ${name} system extension`);
+      }
+    }
+    // One that is there must be TwinDesk Camera: another identity would install someone else's
+    // extension under this app's approval. Its version fields are checked with the other bundles.
+    for (const bundle of stagedBundles.filter((b) => b.kind === 'systemextension')) {
+      const extensionID = await plistField(path.join(bundle.dir, 'Contents', 'Info.plist'), 'CFBundleIdentifier');
+      if (extensionID !== CAMERA_EXTENSION) {
+        throw new Error(`The disk image’s system extension is ${extensionID || 'unnamed'}, not TwinDesk Camera`);
+      }
+    }
+    // The marketing field is read even without a tag, so a malformed or unreadable plist is a
+    // refusal rather than a skip. CFBundleVersion is read only when the release tag names a build:
+    // on a marketing-only or no-tag flow an absent build is allowed, as it was before the
+    // exact-build rule, and the comparison is skipped when no release is named.
+    const want = releaseFields(version);
+    for (const bundle of await bundleVersions(staged, plistField, { strict: true, build: !!(want && want.build !== null) })) {
+      if (!version) continue;
       const why = releaseMismatch(version, bundle);
       if (why) throw new Error(`The disk image's ${bundle.name} ${why}`);
     }
@@ -340,34 +380,79 @@ class SelfUpdate {
   }
 }
 
-// One field of a bundle's Info.plist, from the Mac's plist tool.
-const plistField = async (plist, key) =>
-  (await run('/usr/bin/plutil', ['-extract', key, 'raw', plist])).out.trim();
+// One field of a bundle's Info.plist, from the Mac's plist tool. A plist that can't be read is a
+// refusal naming the bundle, never an empty value that a version comparison might skip.
+const plistField = async (plist, key, whose = 'The disk image’s') => {
+  const r = await run('/usr/bin/plutil', ['-extract', key, 'raw', plist]);
+  if (r.code !== 0) {
+    const bundle = path.basename(path.dirname(path.dirname(plist))).replace(/\.(appex|app|systemextension)$/i, '') || 'TwinDesk';
+    throw new Error(`${whose} ${bundle} Info.plist can’t be read (${key}): ${(r.err || r.out).trim() || `plutil exited ${r.code}`}`);
+  }
+  return r.out.trim();
+};
 
-// The app and every extension inside it: the bundles whose version fields an update must match.
-// An extension is a .appex under Contents/PlugIns, whatever its name (Share, Broadcast, ...).
-function bundleDirs(app) {
-  const dirs = [{ name: 'TwinDesk', dir: app }];
-  let names = [];
-  try { names = fs.readdirSync(path.join(app, 'Contents', 'PlugIns')); } catch {}
-  for (const name of names.sort()) {
-    if (/\.appex$/i.test(name)) {
-      dirs.push({ name: name.replace(/\.appex$/i, ''), dir: path.join(app, 'Contents', 'PlugIns', name) });
+// The app and every bundle an update must carry: the .appex extensions under Contents/PlugIns and
+// the .systemextension system extensions under Contents/Library/SystemExtensions. An extension is
+// any bundle with that suffix, whatever its name (MacShareShare, the Camera, ...).
+function bundleDirs(app, { strict = false } = {}) {
+  const dirs = [{ name: 'TwinDesk', dir: app, kind: 'app' }];
+  for (const [folder, suffix, kind, label] of [
+    [path.join('Contents', 'PlugIns'), /\.appex$/i, 'appex', 'extensions'],
+    [path.join('Contents', 'Library', 'SystemExtensions'), /\.systemextension$/i, 'systemextension', 'system extensions'],
+  ]) {
+    let names = [];
+    try {
+      names = fs.readdirSync(path.join(app, folder));
+    } catch (e) {
+      // No such folder is an app without those bundles. One that exists but can't be listed is an
+      // inspection error: a strict caller refuses instead of checking the app without them.
+      if (strict && e.code !== 'ENOENT') throw new Error(`The disk image’s ${label} can’t be read: ${e.message}`);
+      continue;
+    }
+    for (const name of names.sort()) {
+      if (suffix.test(name)) {
+        dirs.push({ name: name.replace(suffix, ''), dir: path.join(app, folder, name), kind });
+      }
     }
   }
   return dirs;
 }
 
+// The bundle names with this suffix in one of the app's folders. A folder that can't be read is a
+// refusal, never an app checked as if it shipped nothing.
+function shippedNames(app, folder, suffix, label) {
+  let names;
+  try {
+    names = fs.readdirSync(path.join(app, folder));
+  } catch (e) {
+    if (e.code === 'ENOENT') return [];
+    throw new Error(`This TwinDesk’s ${label} can’t be read: ${e.message}`);
+  }
+  return names.filter((name) => suffix.test(name)).map((name) => name.replace(suffix, ''));
+}
+
+// The extensions this TwinDesk ships: the update must carry every one of them.
+function requiredExtensions(app) {
+  return shippedNames(app, path.join('Contents', 'PlugIns'), /\.appex$/i, 'extensions');
+}
+
+// The system extensions this TwinDesk ships: only a profile with the Camera entitlement has one.
+function requiredSystemExtensions(app) {
+  return shippedNames(app, path.join('Contents', 'Library', 'SystemExtensions'), /\.systemextension$/i, 'system extensions');
+}
+
 // Both version fields of each bundle. read(plist, key) is the platform's plist reader; a fixture
-// can pass its own, so the comparison is tested without a signed app.
-async function bundleVersions(app, read) {
+// can pass its own, so the comparison is tested without a signed app. build: false reads only the
+// marketing field: a release tag without a build never requires CFBundleVersion, so a bundle that
+// genuinely has none is not a refusal there.
+async function bundleVersions(app, read, { build = true, ...opts } = {}) {
   const out = [];
-  for (const bundle of bundleDirs(app)) {
+  for (const bundle of bundleDirs(app, opts)) {
     const plist = path.join(bundle.dir, 'Contents', 'Info.plist');
     out.push({
       name: bundle.name,
       short: await read(plist, 'CFBundleShortVersionString'),
-      build: await read(plist, 'CFBundleVersion'),
+      build: build ? await read(plist, 'CFBundleVersion') : null,
     });
   }
   return out;
@@ -381,9 +466,12 @@ function releaseFields(tag) {
   return p && !p.pre ? { marketing: p.nums.join('.'), build: p.build } : null;
 }
 
+// A build Apple accepts and the only spelling of it: decimal, 1..9999, no leading zero.
+const canonicalBuild = (b) => /^[1-9]\d{0,3}$/.test(b);
+
 // '' when a bundle's version fields are the release tag's, else what differs. The marketing
-// version always has to match exactly, and the build must be at least the tag's whenever the tag
-// names one (a higher build is still this release's app); a marketing-only release leaves the
+// version must match exactly, and a tag that names a build needs that exact build, canonically
+// spelled; a higher build is another release, not this one. A marketing-only release leaves the
 // build alone.
 function releaseMismatch(tag, { short, build } = {}) {
   const s = String(short == null ? '' : short).trim();
@@ -391,8 +479,10 @@ function releaseMismatch(tag, { short, build } = {}) {
   const want = releaseFields(tag);
   if (!want) return s === String(tag || '').trim() ? '' : `has version ${s || 'none'}, not ${tag}`;
   if (s !== want.marketing) return `has version ${s || 'none'}, not ${want.marketing}`;
-  if (want.build !== null && (!/^\d+$/.test(b) || Number(b) < want.build)) {
-    return `has build ${b || 'none'}, older than ${want.build}`;
+  if (want.build !== null) {
+    if (!canonicalBuild(String(want.build))) return `cannot match the release build ${want.build}, outside 1..9999`;
+    if (!canonicalBuild(b)) return `has build ${b || 'none'}, not ${want.build}`;
+    if (Number(b) !== want.build) return `has build ${b}, not ${want.build}`;
   }
   return '';
 }
