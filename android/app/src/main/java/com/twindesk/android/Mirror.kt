@@ -147,6 +147,13 @@ object Capture {
 // The screen, encoded and sent while the computer shows it. Lives with the capture (SoundService):
 // its virtual display stays (Android 14 lets a grant make only one), and stopping only detaches it.
 class ScreenStreamer(private val ctx: Context, private val projection: MediaProjection, private val core: Core) {
+    // The one virtual display this grant can make, kept for the grant's life. It is never
+    // re-created: MediaProjection fixes the display it mirrors when the grant is made (its
+    // mDisplayId is final, set in the constructor, and createVirtualDisplay copies it into every
+    // VirtualDisplayConfig), so a second one from the same projection would mirror the same panel
+    // again, and Android 14+ refuses a second recording on one grant. A fold resizes this display
+    // and re-encodes: the picture's geometry and metadata follow the panel in use, its pixels stay
+    // whatever display the grant mirrors.
     private var display: VirtualDisplay? = null
     private var codec: MediaCodec? = null
     private var surface: Surface? = null
@@ -267,7 +274,11 @@ class ScreenStreamer(private val ctx: Context, private val projection: MediaProj
         surface = input
         val d = display
         if (d == null) display = projection.createVirtualDisplay("TwinDesk", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, input, null, null)
-        else { d.resize(w, h, dpi); d.surface = input }
+        else {
+            // A fold: the panel in use changed, but the grant's mirror source cannot (see the
+            // display field), so only the size, density and stream metadata follow it.
+            d.resize(w, h, dpi); d.surface = input
+        }
         core.mirror.size = intArrayOf(w, h, sw, sh)
         put(sessionPacket(w, h), true)
         val my = ++gen

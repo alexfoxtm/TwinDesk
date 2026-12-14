@@ -57,6 +57,17 @@ internal fun activeDisplayId(screens: List<ScreenState>, defaultId: Int = Displa
 internal fun displayChangeMatters(id: Int, activeId: Int, defaultId: Int = Display.DEFAULT_DISPLAY): Boolean =
     id == activeId || id == defaultId
 
+// A running screen share: the virtual display it keeps, the display its MediaProjection mirrors,
+// and the panel its geometry and stream metadata follow. A fold changes only the last:
+// MediaProjection fixes the mirror when the grant is made (Mirror.kt), and the one virtual
+// display is resized, never re-created.
+internal data class ShareDisplay(val virtualId: Int, val mirrorId: Int, val followId: Int)
+
+// The share after a display event: the panel in use is followed while the virtual display and
+// the grant's mirror stay. The running share reads the panel itself; this is the rule it keeps.
+internal fun ShareDisplay.following(screens: List<ScreenState>, defaultId: Int = Display.DEFAULT_DISPLAY): ShareDisplay =
+    copy(followId = activeDisplayId(screens, defaultId))
+
 // The active display, from DisplayManager. Null when it has none.
 internal fun activeDisplay(manager: DisplayManager?): Display? {
     val displays = manager?.displays ?: return null

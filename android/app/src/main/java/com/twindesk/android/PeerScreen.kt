@@ -835,7 +835,11 @@ class PeerCaptureService : Service() {
         surface = input
         val d = display
         if (d == null) display = pr.createVirtualDisplay("TwinDesk peer", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, input, null, null)
-        else { d.resize(w, h, dpi); d.surface = input }
+        else {
+            // A fold: only the size, density and metadata follow the panel in use; the grant's
+            // mirror source cannot change, so the display is resized, never re-created.
+            d.resize(w, h, dpi); d.surface = input
+        }
         PeerScreen.put(ScreenStreamer.sessionPacket(w, h), true, session = true)
         val my = ++gen
         Thread({ drain(codec, my) }, "td-peer-enc").start()
