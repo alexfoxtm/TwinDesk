@@ -1861,3 +1861,28 @@ The two cancelled tests were `:350` ("iOS screen relay requires the exact viewer
 
 - Static and Robolectric checks only. No screen reader, device or simulator was run, so what TalkBack or VoiceOver says in a session is not measured here.
 - The source checks read call sites, not rendered instances: one `SwitchRow` stands for the 76 switches it draws.
+
+---
+
+# Receipt: iOS switch labels, round 2/3 (SubQ writer)
+
+- Worktree: `~/orca/tmp/t3-a11y-switches-2`
+- Branch: `t3-a11y-switches-2`, base `e07d294f` (round 1/3)
+- Files: `ios/TwinDesk/UI/Glass.swift`, `ios/test/switch-labels.swift`, `docs/tests.md` (the Settings switches row), this receipt. No push, no device, no build.
+
+## Review finding fixed
+
+Grok review (High): `ToggleRow` set `.accessibilityLabel(title)` (`Glass.swift:472`), which replaces the default label and drops `detail`. The saved-Mac rows in `SettingsView.swift` share the title "Low laptop battery" and differ only by detail ("Saved for {name}…"), so every saved Mac announced identically and the wrong Mac's alerts could be turned off.
+
+The label now composes title and detail: `.accessibilityLabel(detail.map { "\(title), \($0)" } ?? title)`. No other `accessibilityLabel` site had a detail to drop.
+
+## Test
+
+`ios/test/switch-labels.swift` keeps the round-1 checks and adds: `ToggleRow`'s label argument must reference both `title` and `detail`; and no two `ToggleRow` call sites with one title and different details may announce the same label. A duplicate with the same title and detail (the photos row, drawn in two branches that never show together) is allowed.
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `xcrun swiftc ios/test/switch-labels.swift` then `switch-labels .` | 0 (`7 Toggle calls, 56 ToggleRow calls, 54 ToggleRow labels, 0 unnamed`) |
+| Same, with the label mutant reverted to `title` | 1 (`ToggleRow's accessibility label drops the detail`, plus 3 duplicate-label failures including `Low laptop battery` with 2 different details) |

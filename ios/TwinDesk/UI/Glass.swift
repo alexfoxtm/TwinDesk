@@ -469,7 +469,10 @@ struct ToggleRow: View {
             }
         }
         // The switch names the setting, in the row's own words, for VoiceOver's controls rotor.
-        .accessibilityLabel(title)
+        // The detail belongs in the name too: one row per saved Mac shares the title, and a
+        // title-only label makes every one of them announce the same, so the wrong Mac's
+        // choice could be turned off. The comma is punctuation, not a translated sentence.
+        .accessibilityLabel(detail.map { "\(title), \($0)" } ?? title)
     }
 }
 
