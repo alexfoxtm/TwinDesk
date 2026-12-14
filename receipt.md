@@ -518,6 +518,48 @@ The mutants were compiled from copies in a scratch dir; the tree keeps the fix. 
 - No iOS app build ran here: `ios/Vendor` (the network XCFramework) is not in this worktree, and a full `local-build.sh ios` candidate build waits on the shared compile slot. The changed model is compiled by the fixture; the two UI files are parse-checked only.
 
 ---
+# Receipt: cold start, P1 (SubQ writer FIX, round 1/3)
+
+- Worktree: `~/orca/tmp/t3-perf-coldstart`
+- Branch: `t3-perf-coldstart`, base `eef91d92` (candidate 13)
+- Files: `mac/main.js`, `mac/test/startup-order.js` (new), `docs/tests.md` (one row), this receipt. No push, no build, no device.
+- Finding: `PERF-AUDIT-172.md` P1 in `~/orca/tmp/t3-audit-perf` (129 eager main requires, 57 blocking renderer scripts, all before `createWindow()`).
+
+## Change (main process)
+
+1. `createWindow()` now runs right after the identity/state setup, before the rest of the `whenReady` wiring (server, discovery, services, net, hub, web, IPC, timers). That wiring is unchanged and still runs synchronously in the same turn, so nothing the renderer sends can be handled differently: IPC is a queue answered only when the loop turns, and `pushState` is `setImmediate`. The renderer starts loading ~60 ms earlier while main finishes.
+2. The modules only that later wiring uses (`P`, `Server`, `Peer`, `Link`, `Pairing`, `startServices`, `setupIpc`, `Hud`, `Phone*`, `PhoneViews`, `PhoneDrive`, `Updates`, `BleHost`, `NetLink`, `wakePace`, ...) moved from top-level `const` requires into `loadLater()`, called right after the window. `wifiQuiet` stays eager: a module-level line reads it at load. A `let` in its TDZ throws on any use before the load, so a missed move fails loudly instead of reading undefined.
+3. Not changed: `control.html`. The 57 blocking scripts must run in order before `ui-start.js`; `modload.js` writes the 40 module scripts with `document.write` during parsing, so a blanket `defer` either reorders them or breaks the writes after parse, and `en.js` is read when i18n loads. Trimming page scripts needs a lazy tab registry. Next round's lane.
+
+## Test (fails before the fix)
+
+`mac/test/startup-order.js`: static scan of `mac/main.js`. It checks that the window call precedes the server, discovery, services, net and IPC setup, that `loadLater()` follows it, that no module it loads is also required before it, and that the declaration and load list agree. Three mutants must fail it: the window created after the wiring, `NetLink` required eagerly again, `NetLink` never loaded. The `NetLink`-eager mutant is the exact `wifiQuiet` regression found while building this.
+
+## Exits (read from the logs, pinned Node 22.24.0)
+
+| Check | Exit |
+|---|---|
+| `node mac/test/startup-order.js` | 0 (`startup-order: ok`) |
+| Related Mac suites (35 total, each `node mac/test/<file>.js`): build-app-stale, call-pause-owner, control-visible, file-shelf-receipts, focus-quit, fork-identity, fork-install*, fork-isolation, fork-links, fx2-session, hud-idle, identity-storage.test, notif-launch.test, notif-open-app.test, notif-reply.test, page-idle, permission-reset-entrypoints, pushstate-headless, quit-no-revive, space-look-demand, startup-order, stream-capture, stream-retry, wake-pace, win-chrome, win-idle, win-visible, clipboard-history.test, otp-privacy.test, phoneview-profile.test, menu-bar-title.test, and `shared/test/traymenu.js` | 0 each (35 pass, 0 fail) |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 |
+
+## Measurement (dev app, Electron 44.10.1, same machine)
+
+Method: the real `mac/` app with a disposable profile, temporary timing marks (not committed) at main start, top-level requires, window creation, and `ready-to-show`, plus the renderer's paint entries. 5 interleaved before/after pairs (same session, same profile); paired median. Machine load average was 18-44 during the runs (other work), so absolute times are inflated; the pairing is what compares.
+
+| Metric (ms) | Before | After | Paired delta |
+|---|---|---|---|
+| Top-level requires | 29.7 | 9.0 | -21.0 |
+| Window created (main) | 245.8 | 183.3 | **-62.5** (5/5 pairs) |
+| Renderer first contentful paint, absolute | 357.8 | 343.4 | -11.1 |
+| `ready-to-show` (first frame) | 492.9 | 472.4 | +2.9 |
+
+What it says: the window is created 41-187 ms earlier in every pair, and 21 ms less work runs before it. End-to-end first frame did not improve on this machine: the renderer's script evaluation now overlaps main's remaining wiring, and on a CPU-saturated host it slows by about the amount the window moved early, so the two cancel. On an idle host the renderer would not slow, and the gain should be the window move; that was not verifiable here and stays open.
+
+## Unresolved
+
+1. Renderer half (57 scripts, ~1.0 MB): blocked by `modload.js`'s `document.write` ordering and i18n's eager `en.js`; needs the lazy tab registry.
+2. Idle-machine end-to-end confirmation of the ~60 ms main gain (this host was loaded).
 
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 13)
 
