@@ -1,3 +1,36 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 12c)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-12c`
+- branch: `t3-integrated-candidate-12c`, base `8ce203a7` (pushed M12b head)
+- head: `356cd7a0` before this receipt (this receipt is the commit after it)
+- direction: three Grok-cleared docs lanes, `t3-docs-headless` `a189a168`, `t3-runbook-final` `11751131`, `t3-agents-status` `e81f78bc`. Docs/markdown only. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-docs-headless` | `a189a168` | `dc58c220` | None. `docs/tests.md` and `receipt.md` auto-merged. The row's suite `shared/test/iossign-headless.js` is already in the base (`0360a9ff`) |
+| 2 | `t3-runbook-final` | `11751131` | `0607f45c` | `receipt.md` only; union keeps the runbook round-3 receipt and the i18n/docs receipts once each |
+| 3 | `t3-agents-status` | `e81f78bc` | `356cd7a0` | `receipt.md` only; union keeps the 17-line agents-status receipt once. `AGENTS.md` § 2.4 auto-merged (the 172 line) |
+
+All three lane SHAs are ancestors of HEAD (`git merge-base --is-ancestor` -> 0 each).
+
+## Test results (exit read from the log)
+
+The pinned interpreter is `~/orca/tmp/t3-stage-172-node/node-v22.24.0-darwin-arm64/bin` prepended to PATH; this Mac's route `node` is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+| headless install contract (the row added by lane 1) | `node shared/test/iossign-headless.js` | 0 (`iossign-headless: ok`) |
+
+## Unresolved
+
+1. The runbook's install and device commands stay unexecuted here; it is a document, and no device was touched.
+2. Inherited from 12b: the headless contract models `install()` rather than running the real one (needs a signed IPA, certificates and devicectl).
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12b)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-12b`
