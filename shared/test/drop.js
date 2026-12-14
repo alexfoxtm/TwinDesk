@@ -451,3 +451,34 @@ test('Drop shows a program from another device in its folder instead of opening 
   assert.equal(pdf.shown, false);
   assert.deepEqual(did.map(d => d[0]), ['reveal', 'open']);
 });
+
+test('Drop saves a file beside a link in Downloads, never over it or where it points', async t => {
+  const { EventEmitter } = require('node:events');
+  const { dropHost } = require('../drop-host.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-drop-save-'));
+  const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'td-drop-dl-'));
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(downloads, { recursive: true, force: true });
+  });
+  const link = new EventEmitter();
+  const revealed = [];
+  const host = dropHost({
+    dir, link, selfId: 'H', name: () => 'H', os: 'mac',
+    settings: () => ({ drop: { on: true } }), push() {}, save() {},
+    downloads: () => downloads,
+    reveal: (p) => revealed.push(p),
+  });
+  t.after(() => host.flush());
+  const posted = host.room.post({ to: '*', file: { name: 'a.txt', mime: 'text/plain', data: Buffer.from('saved').toString('base64') } });
+  assert.equal(posted.ok, true);
+  const outside = path.join(downloads, 'outside.txt');
+  fs.symlinkSync(outside, path.join(downloads, 'a.txt'));
+  const r = await host.act({ do: 'save', id: posted.id });
+  assert.equal(r.ok, true);
+  assert.equal(path.basename(r.path), 'a (2).txt');
+  assert.deepEqual(revealed, [r.path]);
+  assert.equal(fs.readFileSync(r.path, 'utf8'), 'saved');
+  assert.ok(fs.lstatSync(path.join(downloads, 'a.txt')).isSymbolicLink(), 'the link is left as it was');
+  assert.ok(!fs.existsSync(outside), 'nothing written where the link pointed');
+});

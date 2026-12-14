@@ -65,6 +65,7 @@ const { WebPush } = require('./webpush.js');
 const { ifaceFor, kindOf, isUsbLink, refreshPorts } = require('../lantype.js');
 const Spaces = require('../mac-spaces.js');
 const Picks = require('../screen-pick.js');
+const { taken } = require('../received.js');
 
 // ws: beside shared/ in a build (app/node_modules); in a checkout, the platform app's own.
 let WS;
@@ -137,18 +138,34 @@ function writeJson(file, value) {
   fs.renameSync(tmp, file);
 }
 
-// A name not taken in that folder: "photo.jpg", "photo 2.jpg", …
+// A name not taken in that folder: "photo.jpg", "photo 2.jpg", … A link is taken even when its
+// target is gone (taken in shared/received.js): the name is never handed out to be written through.
 function freeName(dir, name, unavailable = () => false) {
   const safe = path.basename(String(name || 'file')).replace(/[\u0000-\u001f/\\:*?"<>|]/g, '_').slice(0, 180) || 'file';
   const ext = path.extname(safe);
   const stem = safe.slice(0, safe.length - ext.length);
   for (let i = 1; i < 10000; i++) {
     const p = path.join(dir, i === 1 ? safe : `${stem} ${i}${ext}`);
-    if (!fs.existsSync(p) && !unavailable(p)) return p;
+    if (!taken(p) && !unavailable(p)) return p;
   }
   const fallback = path.join(dir, `${stem} ${Date.now()}${ext}`);
-  if (unavailable(fallback)) throw new Error('No unused name for the received file');
+  if (taken(fallback) || unavailable(fallback)) throw new Error('No unused name for the received file');
   return fallback;
+}
+
+// The finished upload to its name: never over something already there, a link included (a rename
+// would replace it, and a copy would write where it points). Linked, then the part unlinked; copied
+// exclusively where the folder refuses hard links.
+function publishUpload(part, dest, cb) {
+  fs.link(part, dest, (e) => {
+    if (!e) return fs.unlink(part, () => cb());
+    if (e.code === 'EEXIST') return cb(e);
+    if (e.code !== 'EXDEV' && e.code !== 'EPERM' && e.code !== 'ENOSYS' && e.code !== 'EMLINK') return cb(e);
+    fs.copyFile(part, dest, fs.constants.COPYFILE_EXCL, (e2) => {
+      if (e2) return cb(e2);
+      fs.unlink(part, () => cb());
+    });
+  });
 }
 
 class WebHub extends EventEmitter {
@@ -498,7 +515,7 @@ class WebHub extends EventEmitter {
     out.on('error', (e) => { error = e; });
     out.on('close', () => {
       if (!out.writableFinished || req.aborted || error) return discard(error);
-      fs.rename(part, dest, (e) => {
+      publishUpload(part, dest, (e) => {
         if (e) return discard(e);
         write?.release();
         if (req.aborted) return;
@@ -1476,4 +1493,4 @@ class WebHub extends EventEmitter {
   }
 }
 
-module.exports = { WebHub, DEFAULT_PORT, freeName };
+module.exports = { WebHub, DEFAULT_PORT, freeName, publishUpload };
