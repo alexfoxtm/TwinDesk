@@ -8,7 +8,7 @@ package com.twindesk.android
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,15 +46,44 @@ class UpdatesReleaseTest {
         for ((tag, offered) in listOf(
             "v3.3.4-171" to false,
             "v3.3.4-172" to false,
+            "v3.3.5-172" to false, // equal build: the higher marketing version is not an update
             "v3.3.4-173" to true, // a valid forward
-            "v3.3.4" to false,
             "v3.3.5-1" to false, // 1 <= 172: the newer marketing version does not make it an update
             "v3.3.3-200" to true, // the build is global: 200 > 172, whatever the marketing version
         )) {
             val r = requireNotNull(Updates.release(release(tag, phone(tag)), current172, full = false)) { tag }
             assertEquals(tag, offered, r.available)
             assertEquals(tag, tag.removePrefix("v"), r.latest)
+            if (!offered) assertNull(tag, r.download) // no APK is picked when it is not an update
         }
+    }
+
+    @Test fun anEqualBuildIsNotAnUpdateWhateverTheMarketingVersion() {
+        for (tag in listOf("v3.3.5-172", "v3.3.4-172", "v3.3.3-172", "v3.3.4-171")) {
+            val r = requireNotNull(Updates.release(release(tag, phone(tag)), current172, full = false)) { tag }
+            assertFalse(tag, r.available)
+            assertNull(tag, r.download)
+        }
+    }
+
+    @Test fun aTagWithoutAValidForkBuildNamesNoRelease() {
+        for (tag in listOf(
+            "v3.3.5",                // no build
+            "v3.3.4-0",              // below the 1-9999 range
+            "v3.3.4-10000",          // above the range
+            "v3.3.4-999999999999",   // the build overflows an Int
+            "v3.3.4-0173",           // a leading zero is not the canonical number
+            "v999999999999.3.4-173", // a marketing part overflows an Int
+            "v3.3.x-173",            // not numeric
+            "3.3.4.5-173",           // four parts and no leading v
+        )) assertNull(tag, Updates.release(release(tag, phone(tag)), current172, full = false))
+    }
+
+    @Test fun theValidForwardIsOfferedWithItsApk() {
+        val r = requireNotNull(Updates.release(release("v3.3.4-173", phone("v3.3.4-173")), current172, full = false))
+        assertTrue(r.available)
+        assertEquals("3.3.4-173", r.latest)
+        assertEquals("TwinDesk-3.3.4.apk", r.download?.name)
     }
 
     @Test fun onlyAStrictForkTagNamesABuild() {
@@ -67,11 +96,13 @@ class UpdatesReleaseTest {
             "V3.3.4-173", // uppercase V
             "v3.3.4.1-173", // not major.minor.patch
             "v3.3.4-173-full",
+            "v3.3.x-173", // not numeric
         )) {
             assertNull(tag, Updates.release(release(tag, phone("v3.3.4-173")), current172, full = false))
         }
-        // A marketing-only tag and a named pre-release are not fork builds and still parse.
-        assertNotNull(Updates.release(release("v3.3.4-beta.1", phone("v3.3.4-beta.1")), current172, full = false))
+        // A marketing-only tag and a named pre-release are not fork builds either.
+        assertNull(Updates.release(release("v3.3.4-beta.1", phone("v3.3.4-beta.1")), current172, full = false))
+        assertNull(Updates.release(release("v3.3.5", phone("v3.3.5")), current172, full = false))
     }
 
     @Test fun theApkMustBelongToTheChosenTagAndVariant() {
