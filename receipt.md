@@ -1,3 +1,31 @@
+# Receipt: i18n extra-key allowlist regeneration (round 1/3)
+
+- Worktree: `~/orca/tmp/t3-allowlist-regen`
+- Branch: `t3-allowlist-regen`, base `2612912e` (M8h head); this receipt is part of the commit it describes
+- Files: `shared/test/i18n-extra-keys.json`, this receipt.
+
+## What changed
+
+The allowlist was seeded before the M8h catalog backfill, so most of its entries are now real
+English keys. Regenerated from the current catalogs as exactly each catalog's extra keys (present
+in the catalog, absent from `shared/lang/en.js`), sorted: 1316 entries before (zh-TW 36, pt-BR 505,
+he 775) -> 149 after (zh-TW 4, pt-BR 78, he 67). The 1167 dropped entries are now covered by
+`en.js` (32 zh-TW, 427 pt-BR, 708 he). No key was added: every current extra was already listed.
+`shared/test/i18n.js` is unchanged, including the non-vacuous guard.
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/i18n.js` | 0 (`3893 catalog entries passed`) |
+| `android-i18n`, `ios-i18n`, `web-i18n`, `mac-i18n`, `lang-pick`, `i18n-callaudio`, `i18n-mac`, `i18n-mac-features`, `i18n-mac-general`, `i18n-mac-shell`, `i18n-mac-window`, `i18n-player-owners`, `i18n-player-window`, `i18n-phone-errors`, `i18n-hud`, `i18n-hud-window`, `i18n-callpop-owner`, `i18n-callpop-window`, `i18n-update-notifications`, `traymenu` | 0 each (the four window suites self-skip: `run with Electron`) |
+| `node --check shared/lang/*.js` | 0 each |
+| Mutant: one unlisted key appended to `shared/lang/zh-TW.js` | 1 (`zh-TW has no unlisted extra keys`); the catalog was restored |
+
+No push, no device, no build.
+
+---
+
 # Receipt: docs lane, four coverage rows (SubQ writer, round 1/3)
 
 - worktree: `~/orca/tmp/t3-docs-pins-3`
