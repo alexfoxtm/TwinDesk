@@ -1,3 +1,37 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 8g)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-8g`
+- branch: `t3-integrated-candidate-8g`, base `de05abbe` (M8f head)
+- head: `137dd317` before this receipt (this receipt is the commit after it)
+- direction: one already-green, separately gated lane, `t3-integrated-candidate-8e` `3e6c4573` (M8e docs rows). No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-integrated-candidate-8e` | `3e6c4573` | `137dd317` | `receipt.md` only; union keeps the 8e integration receipt, the 8f stack, and the docs-pins-2 lane receipt, each once |
+
+`docs/tests.md` auto-merged (the M8e rows). No code carried: the lane is docs and receipts only.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+| version-code | `node shared/test/version-code.js` | 0 (`3.3.4 (168); phone and TV codes are 100168`) |
+| notif-gear | `node mac/test/notif-gear-settings.js` | 0 (`notif-gear-settings: ok`) |
+| search-opens-gear | `node shared/test/search-opens-gear.js` | 0 |
+| mac-i18n | `node shared/test/mac-i18n.js` | 0 |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+`NODE_PATH` pointed at the coordinator checkout's `node_modules`; nothing was installed in this worktree.
+
+## Unresolved
+
+None.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 8e)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-8e`
