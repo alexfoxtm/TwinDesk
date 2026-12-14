@@ -1,3 +1,41 @@
+# Port receipt: imgsize (SubQ writer round 1/3)
+
+- worktree: `~/orca/tmp/t3-port-imgsize`
+- branch: `t3-port-imgsize`, base `962b448f`
+- direction: port upstream `d065fe61` + test `5b9ee815`. No push, no upstream, no install, no device.
+
+## Result
+
+Already present in the base tree; no code change. The content check's premise ("no size-before-decode
+in tree") does not hold at `962b448f`: the port is integrated as `e3b449be` (cherry pick of
+`d065fe61`), with both `UPSTREAMS.md` rows already recorded (commits `d065fe61` and `5b9ee815`).
+
+- `shared/imgsize.js` and `shared/test/imgsize.js` are byte-identical to upstream.
+- Callers are wired: `shared/clipimage.js` (two `Img.fromBuffer` sites), `shared/notificon.js`,
+  `shared/phonehub.js`, `shared/phonephoto.js`, `shared/rezume-shelf.js`.
+- Android `Bitmaps.kt` and `BitmapsTest.kt` exist and are used by `Calls.kt`, `Clip.kt`, `Deck.kt`,
+  `Messages.kt`, `Notifs.kt`, `PcMedia.kt`, `PeerUi.kt`.
+- `windows/` and `linux/` hunks are skipped per UPSTREAMS rule 9 (`skipped: Windows/Linux`).
+- No duplicate `UPSTREAMS.md` row was added.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| the new test | `node shared/test/imgsize.js` | 0 (`imgsize: ok`) |
+| neighbour | `node shared/test/clipimage.js` | 0 (`clipimage: ok`) |
+| neighbour | `node shared/test/notificon.js` | 0 (`notificon: ok`) |
+| neighbour | `node shared/test/mac-clipboard-repeat.js` | 0 |
+| neighbour | `node shared/test/mac-mesh-clipboard.js` | 0 |
+| neighbour | `node shared/test/phonephoto.js` | 0 (`phonephoto: ok`) |
+| mutant: `fits` drops the pixel limit | scratch copy of `imgsize.js` + test | 1 (`AssertionError`, oversize PNG accepted) |
+
+## Unresolved
+
+None.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 6)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-6`
