@@ -8,19 +8,22 @@
 # cache, slot, or checkout is touched.
 #
 # Matrix:
-#   linked cache kept while still linked; live target kept;
-#   unreferenced own predecessor removed once the link moves away from it;
+#   linked cache kept while still linked;
+#   a predecessor cache never swept: no run removes another run's cache;
 #   an explicit (unknown) cache never removed, even unreferenced;
 #   a pattern-shaped directory the link never pointed at never removed;
-#   a predecessor whose owner run is still alive never removed;
-#   another checkout's cache never removed, even after this one used it;
+#   a cache another live run leased (reverse borrower) never removed by its owner;
+#   a cache whose link scan fails (find exits nonzero) never removed;
+#   the run's own unlinked cache removed while its owner marker proves it ours;
 #   a relative spelling of a link protects its target like an absolute one.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/twindesk-cache-retention.XXXXXX")
-bg_pid=""
+bg_pids=()
 cleanup() {
-  [ -z "$bg_pid" ] || kill "$bg_pid" 2>/dev/null || true
+  local pid
+  for pid in "${bg_pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+  chmod -R u+rwX "$WORK" 2>/dev/null || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -60,6 +63,7 @@ case "${STUB_LINK:-replace}" in
   none)    ;;
   *) echo "unknown STUB_LINK" >&2; exit 1 ;;
 esac
+if [ -n "${SCAN_TRAP:-}" ]; then mkdir -p ../blocked; chmod 000 ../blocked; fi
 if [ -n "${HOLD:-}" ]; then
   while [ ! -e "$HOLD" ]; do sleep 0.1; done
 fi
@@ -71,7 +75,7 @@ printf 'ios/Vendor/\n' >> .git/info/exclude
 git add .
 git -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
 head=$(git rev-parse HEAD)
-unset TWINDESK_NETWORK_CACHE HOLD STUB_LABEL STUB_LINK CACHE_LOG FAIL_BUILD
+unset TWINDESK_NETWORK_CACHE HOLD STUB_LABEL STUB_LINK CACHE_LOG FAIL_BUILD SCAN_TRAP
 export PATH="$WORK/repo/stub:$PATH" TWINDESK_COMPILE_WAIT_SECONDS=0
 
 run_build() {
@@ -111,20 +115,20 @@ assert_live_link
 [ "$(link_target)" = "$cache_a/payload-a" ] || fail 'run A target mismatch'
 echo 'ok: linked cache kept while still linked'
 
-# Run B: the Vendor target changes A -> B. On exit B is the live target and is
-# kept; A is unreferenced, ours (this checkout's previous link), and dead.
+# Run B: the Vendor target changes A -> B. B is live and kept. A is now
+# unreferenced but is another run's cache, so it is never swept.
 run_build b replace "$WORK/slot-b"
 cache_b=$(cache_of b)
 [ -n "$cache_b" ] && [ "$cache_b" != "$cache_a" ] || fail 'run B did not get its own cache'
 assert_dir "$cache_b"
 assert_live_link
 [ "$(link_target)" = "$cache_b/payload-b" ] || fail 'run B target mismatch'
-assert_gone "$cache_a"
+assert_dir "$cache_a"
 assert_dir "$TRAP"
-echo 'ok: unreferenced own predecessor removed, live target kept'
+echo 'ok: predecessor kept, live target kept'
 
-# Run U: explicit cache is the caller's. The link moves B -> U; B (own) goes,
-# U stays as the live target.
+# Run U: explicit cache is the caller's. The link moves B -> U; B (another
+# run's) stays, U stays as the live target.
 UNKNOWN="$WORK/unknown-cache"
 mkdir -p "$UNKNOWN"
 touch "$UNKNOWN/keep"
@@ -133,11 +137,11 @@ assert_live_link
 [ "$(link_target)" = "$UNKNOWN/payload-u" ] || fail 'run U target mismatch'
 assert_dir "$UNKNOWN"
 [ -f "$UNKNOWN/keep" ] || fail 'explicit cache contents removed'
-assert_gone "$cache_b"
-echo 'ok: explicit live cache kept, previous own cache removed'
+assert_dir "$cache_b"
+echo 'ok: explicit live cache kept, previous cache never swept'
 
 # Run D: the link moves U -> D. D is live and kept; U is now unreferenced but
-# unknown, so it is never removed.
+# caller-owned, so it is never removed.
 run_build d replace "$WORK/slot-d"
 cache_d=$(cache_of d)
 assert_dir "$cache_d"
@@ -149,29 +153,29 @@ assert_dir "$TRAP"
 echo 'ok: unknown cache kept even when unreferenced'
 
 # Run E: no link change. This run's own cache is unreferenced and removed on
-# exit; the live predecessor D is kept.
+# exit; the still-linked predecessor D is kept.
 run_build e none "$WORK/slot-e"
 cache_e=$(cache_of e)
 assert_gone "$cache_e"
 assert_dir "$cache_d"
 assert_live_link
-echo 'ok: unreferenced own cache removed, still-linked predecessor kept'
+echo 'ok: own unlinked cache removed, still-linked cache kept'
 
 # Run F: link points at the cache root itself. A live target is never removed,
-# exact target included; D is now unreferenced and is removed.
+# exact target included; D is now unreferenced and is never swept.
 run_build f exact "$WORK/slot-f"
 cache_f=$(cache_of f)
 assert_dir "$cache_f"
 assert_live_link
 [ "$(link_target)" = "$cache_f" ] || fail 'run F exact target mismatch'
-assert_gone "$cache_d"
+assert_dir "$cache_d"
 echo 'ok: exact live target kept'
 
-# Run H (held open) then run I moves the link H -> I. I must not remove H
-# while its owner run is still alive. When H exits, H is unreferenced own and
-# is removed, and H's own predecessor F (exact target) is swept.
+# Run H (held open) then run I moves the link H -> I. H keeps its own cache
+# while it runs; when H exits its cache is unreferenced and its own cleanup
+# removes it. F, the previous target, is never swept.
 run_build h replace "$WORK/slot-h" "HOLD=$WORK/hold-h" &
-bg_pid=$!
+bg_pids+=("$!")
 for _ in $(seq 1 100); do
   [ -n "$(cache_of h)" ] && break
   sleep 0.1
@@ -186,25 +190,66 @@ assert_live_link
 [ "$(link_target)" = "$cache_i/payload-i" ] || fail 'run I target mismatch'
 assert_dir "$cache_h"
 touch "$WORK/hold-h"
-wait "$bg_pid"
-bg_pid=""
+wait "${bg_pids[0]}"
+bg_pids=()
 assert_gone "$cache_h"
-assert_gone "$cache_f"
+assert_dir "$cache_f"
 assert_dir "$cache_i"
-echo 'ok: live-owner predecessor kept, then removed with its own exit'
+echo 'ok: held cache removed only by its own exit, predecessor kept'
 
-# Run J: the link moves I -> J; I is unreferenced own with a dead owner.
+# Run J: the link moves I -> J; I is unreferenced but never swept.
 run_build j replace "$WORK/slot-j"
 cache_j=$(cache_of j)
 assert_dir "$cache_j"
 assert_live_link
 [ "$(link_target)" = "$cache_j/payload-j" ] || fail 'run J target mismatch'
-assert_gone "$cache_i"
+assert_dir "$cache_i"
 assert_dir "$UNKNOWN"
 [ -f "$UNKNOWN/keep" ] || fail 'unknown cache removed at the end'
 assert_dir "$TRAP"
 [ -f "$TRAP/keep" ] || fail 'unlinked pattern-shaped directory was swept'
-echo 'ok: final predecessor removed, unknown and unlinked caches kept'
+echo 'ok: final predecessor kept, unknown and unlinked caches kept'
+
+# Reverse borrower: B explicitly uses A's cache through another compile slot
+# while A is still running, and A's own link never points into it. On exit A
+# must keep it: B's lease proves a live run is using it.
+rm -f ios/Vendor/CTwinDeskNetwork.xcframework
+run_build a4 none "$WORK/slot-a4" "HOLD=$WORK/hold-a4" &
+bg_pids+=("$!")
+for _ in $(seq 1 100); do
+  [ -n "$(cache_of a4)" ] && break
+  sleep 0.1
+done
+cache_a4=$(cache_of a4)
+[ -n "$cache_a4" ] || fail 'reverse borrower: A recorded no cache'
+run_build b4 replace "$WORK/slot-b4" "TWINDESK_NETWORK_CACHE=$cache_a4" "HOLD=$WORK/hold-b4" &
+bg_pids+=("$!")
+for _ in $(seq 1 100); do
+  [ -n "$(cache_of b4)" ] && break
+  sleep 0.1
+done
+[ "$(cache_of b4)" = "$cache_a4" ] || fail 'reverse borrower: B did not use A cache'
+touch "$WORK/hold-a4"
+wait "${bg_pids[0]}"
+bg_pids=("${bg_pids[1]}")
+assert_dir "$cache_a4"
+[ -e ios/Vendor/CTwinDeskNetwork.xcframework ] || fail 'reverse borrower: B link broke when A exited'
+touch "$WORK/hold-b4"
+wait "${bg_pids[0]}"
+bg_pids=()
+assert_dir "$cache_a4"
+echo 'ok: reverse borrower cache kept when its owner exits'
+
+# A scan that errors is not proof of "no reference": the stub leaves an
+# unreadable directory in the checkout, so find exits nonzero and the cache
+# stays instead of being read as unlinked.
+run_build s none "$WORK/slot-s" "SCAN_TRAP=1"
+cache_s=$(cache_of s)
+[ -n "$cache_s" ] || fail 'failed-scan run recorded no cache'
+assert_dir "$cache_s"
+chmod 755 blocked
+rm -rf blocked
+echo 'ok: failed link scan keeps the cache'
 
 # Two checkouts sharing one scratch root. Ownership is recorded inside the cache,
 # so A using B's cache explicitly does not make it A's: when A moves its link
@@ -238,8 +283,8 @@ assert_dir "$cache_b1"
 echo 'ok: another checkout cache kept even after explicit use'
 
 # An equivalent relative spelling of the link is a live reference, not a
-# replacement: the cache it resolves into must be kept, then swept once the
-# link moves away from it.
+# replacement: the cache it resolves into must be kept, and stays kept once
+# the link moves away.
 run_build r1 replace "$WORK/slot-rel"
 cache_r1=$(cache_of r1)
 assert_dir "$cache_r1"
@@ -252,7 +297,7 @@ assert_dir "$cache_r1"
 [ -e ios/Vendor/CTwinDeskNetwork.xcframework ] || fail 'relative link target was removed'
 echo 'ok: equivalent relative link counted as a reference'
 run_build r3 replace "$WORK/slot-rel"
-assert_gone "$cache_r1"
+assert_dir "$cache_r1"
 assert_live_link
-echo 'ok: own unreferenced cache removed once the relative link moves'
+echo 'ok: relative-link target kept once the link moves'
 echo 'cache retention fixtures passed'
