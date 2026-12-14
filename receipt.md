@@ -1,3 +1,50 @@
+# Receipt: port-coverage gap 1/3 - iOS BLE server (BleServe.swift)
+
+- Worktree: `~/orca/tmp/t3-ble-serve-pin`
+- Branch: `t3-ble-serve-pin`, base `eef91d92` (pushed main, candidate 13)
+- Files: `shared/test/ble-serve.js` (new), this receipt. No product code changed, no push, no device, no build.
+- Gap source: `PORT-COVERAGE-AUDIT-OLD-R1.md` in `~/orca/tmp/t3-port-cover-old`, gap #1 (`2100c2fc`, upstream `b6e2ba03`, `4c7b776b`, `e5a8a39c`, `098bb62e`).
+
+## What is pinned
+
+Only the shared `blepipe` half was pinned. `ios/TwinDesk/Core/BleServe.swift` (the 351-line GATT
+server the iPhone advertises when a computer can't) had nothing. The new Node test reads the
+sources and holds the iOS server to `P.BLE` in `shared/protocol.js`, to the Android sibling
+(`BleServe.kt`, the same protocol per its header), and to what `BlePhones` consumes:
+
+| Contract | Assertions |
+|---|---|
+| GATT identity | `phoneService`/`PHONE_SERVICE` and `Ble.infoId/ctrlId/upId/downId`/`Ble.INFO..DOWN` equal `P.BLE.PHONE_SERVICE/INFO/CTRL/UP/DOWN`; the advertisement and the served `CBMutableService`/`BluetoothGattService` use that phone service |
+| Served shape | exactly INFO (read), CTRL (write+notify), UP (write+writeWithoutResponse), DOWN (notify) are added to the service, on both phones |
+| CTRL vocabulary | handles exactly `hello`, `open`, `close`; notifies exactly `want`, `closed`; hello `id` cut at 64, `name` at 100, empty name `"Computer"` |
+| Frame format | INFO and CTRL are JSON (`JSONSerialization`/`JSONObject`), UP and DOWN stay raw bytes; INFO carries `id`, `name`, `os`, and `os` is `ios` on iOS, `android` on Android |
+| Pipe framing | chunk clamp `20..512` of the MTU, 64 queued notifications, 1 MiB held before the socket |
+
+## Mutants
+
+The test carries 22 in-memory mutants of the real sources (changed service UUID on either phone,
+dropped `notify`, an unserved DOWN, a renamed CTRL op, a dropped `os`, caps 32/1024/128/2 MiB, ...);
+each must make `check()` report a problem, and two reordered-property controls must still pass. A
+real-file mutant was also run: `B7F30006` -> `B7F30005` in `BleServe.swift` turned the test red,
+and `git checkout` restored it.
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/ble-serve.js` (Node 22.24.0, the pin) | 0 (`ble-serve: ok (22 mutants caught, 2 reordered controls pass)`) |
+| the same with `phoneService` mutated to `...0005` | 1 (`BleServe.phoneService is b7f30005-..., not P.BLE.PHONE_SERVICE (b7f30006-...)`) |
+| the same after reverting | 0 |
+| `node --check shared/test/ble-serve.js` (both Node 22.24.0 and 26.15.0) | 0 |
+
+## Not done
+
+No `docs/tests.md` row: this round was limited to the new test file and this receipt. The
+coordinator should add one (e.g. "Phone BLE server contract - `shared/test/ble-serve.js`"). No
+push, as asked.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 13)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-13`
