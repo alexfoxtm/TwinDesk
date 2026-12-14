@@ -791,3 +791,30 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+
+---
+
+# Receipt (zh-TW cover audit, round 1/3)
+
+- Task: SubQ writer audit, round 1/3. Does `shared/test/ios-i18n.js` (after `28c3e6dd`) cover the
+  zh-TW keys ported from `a758c50b` on iOS, mac, web and Android?
+- Source read: `AGENTS.md` in `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-dec11-coordinator-ba-4c6183476d125dfa`.
+- Worktree: `git worktree add -b t3-zhtw-cover ~/orca/tmp/t3-zhtw-cover af6eaabd`.
+- Commits read: `a758c50b` (upstream port), `f74a3287` (fork port), `a995a921`, `1ccf3aa6`,
+  `28c3e6dd` (M2 fix), `0d617429` (UPSTREAMS ledger), `2a9303f5` (earlier zh-TW audit).
+- Checks run (all in the worktree):
+  - `node shared/test/ios-i18n.js` exit 0: `1193 texts in 8 languages`.
+  - `node shared/test/android-i18n.js` exit 0: `1716 texts in 8 languages`.
+  - `node shared/test/web-i18n.js` exit 0: `630 texts in 8 languages`.
+  - `node shared/test/i18n.js` exit 0: `3185 catalog entries`.
+  - `node shared/test/i18n-mac.js`, `i18n-mac-general.js`, `lang-pick.js` exit 0.
+  - `node shared/test/ios-i18n.js --keys` contains both Broadcast end texts; `zh-TW.json` has
+    1193 keys and translates both.
+  - Key counts: `shared/lang/en.js` 3185, `zh-TW.js` 3232 (47 extra, exempt at
+    `shared/test/i18n.js:71`); the 16 keys added by `a995a921` are in both.
+- Result: `ios-i18n.js` covers iOS only (JSON catalog plus `zh-Hant.lproj`); mac, web and
+  Android catalogs are covered by their own tests, each including `zh-TW`. No ported key slips
+  through the suite. Verdict: accept.
+- Files changed: `ios-i18n-cover-audit.md`, `receipt.md` (this section appended; the round-3
+  integration receipt above is kept). No push.
