@@ -791,3 +791,42 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+---
+
+# Lane L fix receipt: the About fork-link fixture stops pinning build 168
+
+- Worktree: `~/orca/tmp/t3-version-pin`
+- Branch: `t3-version-pin`
+- Base: `af6eaabd`
+- Lane: L review fix, writer SubQ Savant, round 1/3
+- Scope: fix and test only; no push, no upstream, no install, no device
+
+## Bug
+
+`mac/test/about-fork-link.js` held `VERSION_UNCHANGED = '168'` and ended with
+`assert.equal(f.version, VERSION_UNCHANGED, 'version string untouched')`. Every fork-build
+bump in `ios/ForkBuild.xcconfig` broke the fixture for an About-link test that has nothing
+to do with the build number.
+
+## Fix
+
+- Removed the literal. A `forkBuild(config)` helper parses `ios/ForkBuild.xcconfig` with the
+  same regex the Gradle builds use (`^CURRENT_PROJECT_VERSION = ([1-9][0-9]{0,3})$`, exactly
+  one assignment), so a missing, duplicated or out-of-range value fails loudly.
+- `facts(buildConfig)` reads that file at runtime (default: the real one) and `check()`
+  compares the About build against `forkBuild()` read now, not a pinned number.
+- Mutants that must fail: a wrong xcconfig build (`otherBuild`, one above today's), a zero
+  build, and two assignments. The valid-but-wrong value is also run through `facts()` so the
+  mismatch is between two reads of the config, not a hardcoded pair.
+
+## Exits
+
+| Run | Command | Exit |
+|---|---|---|
+| Base fixture, xcconfig temporarily 169 | `node mac/test/about-fork-link.js` (old file) | 1, `AssertionError: version string untouched` |
+| Fixed fixture, xcconfig temporarily 169 | `node mac/test/about-fork-link.js` | 0, `about-fork-link: ok` |
+| Fixed fixture, real xcconfig 168 | `node mac/test/about-fork-link.js` | 0, `about-fork-link: ok` |
+
+The temporarily bumped `ios/ForkBuild.xcconfig` was restored; `git status` shows only the
+fixture and this receipt.

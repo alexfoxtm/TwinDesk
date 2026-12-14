@@ -16,7 +16,6 @@ const FORK = 'https://github.com/alexfoxtm/TwinDesk';
 const FORK_RELEASES = 'https://github.com/alexfoxtm/TwinDesk/releases';
 const FORK_TEXT = 'github.com/alexfoxtm/TwinDesk';
 const UPSTREAM = 'https://github.com/InukaAsith/TwinDesk';
-const VERSION_UNCHANGED = '168'; // ios/ForkBuild.xcconfig at the time of this fixture
 
 function grab(text, re, label) {
   const m = re.exec(text);
@@ -24,12 +23,21 @@ function grab(text, re, label) {
   return m[1];
 }
 
+// The fork build, parsed the way the Gradle builds parse ios/ForkBuild.xcconfig: exactly one
+// positive numeric assignment (1–9999). An absent, duplicated or out-of-range value fails
+// loudly here instead of being read as some number.
+function forkBuild(config = read('ios/ForkBuild.xcconfig')) {
+  const assignments = [...config.matchAll(/^CURRENT_PROJECT_VERSION = ([1-9][0-9]{0,3})$/gm)];
+  assert.equal(assignments.length, 1, 'Set one positive numeric build (1–9999) in ios/ForkBuild.xcconfig');
+  return assignments[0][1];
+}
+
 // Every GitHub URL a page can open, in the order it appears.
 function githubUrls(text) {
   return [...text.matchAll(/https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[^\s"')]*)?/g)].map((m) => m[0]);
 }
 
-function facts() {
+function facts(buildConfig = read('ios/ForkBuild.xcconfig')) {
   const { LINKS } = require('../../shared/about.js');
   const ui = read('mac/ui-about.js');
   const tv = read('android-tv/app/src/main/java/com/twindesk/tv/MainActivity.kt');
@@ -78,7 +86,7 @@ function facts() {
     })(),
     webSourceText: grab(webAbout, /row\(tr\('Source code'\),\s*'([^']+)'/, 'Web About Source row'),
     webSourceUrl: grab(webAbout, /row\(tr\('Source code'\),\s*'[^']+',\s*\[chev\(\)\],\s*go\('([^']+)'\)/, 'Web About Source row link'),
-    version: grab(read('ios/ForkBuild.xcconfig'), /CURRENT_PROJECT_VERSION = (\d+)/, 'fork build number'),
+    version: forkBuild(buildConfig),
   };
 }
 
@@ -131,7 +139,7 @@ function check(f) {
     assert.ok([FORK, FORK_RELEASES, UPSTREAM + '/releases', UPSTREAM + '/blob/main/LICENSE'].includes(url),
       `handset About opens no upstream link except its credited rows: ${url}`);
   }
-  assert.equal(f.version, VERSION_UNCHANGED, 'version string untouched');
+  assert.equal(f.version, forkBuild(), 'version string is the build in ios/ForkBuild.xcconfig');
 }
 
 check(facts());
@@ -141,7 +149,12 @@ const real = facts();
 assert.throws(() => check({ ...real, sharedGithub: UPSTREAM }), /fork/, 'upstream shared github URL fails');
 assert.throws(() => check({ ...real, ipcGithub: [UPSTREAM, real.ipcGithub[1]] }), /fork/, 'upstream ipc github URL fails');
 assert.throws(() => check({ ...real, tvSourceText: 'github.com/InukaAsith/TwinDesk', tvUpstreamCount: 1 }), /TV About/, 'upstream TV source fails');
-assert.throws(() => check({ ...real, version: '169' }), /version/, 'a version change fails');
+// A wrong xcconfig value fails: the check compares with the file read now, not a pinned number.
+const otherBuild = real.version === '9999' ? '9998' : String(Number(real.version) + 1);
+assert.throws(() => check({ ...real, version: otherBuild }), /version/, 'a version change fails');
+assert.throws(() => check(facts(`CURRENT_PROJECT_VERSION = ${otherBuild}`)), /version/, 'a wrong xcconfig build fails');
+assert.throws(() => facts('CURRENT_PROJECT_VERSION = 0'), /ForkBuild/, 'a zero build fails loudly');
+assert.throws(() => facts('CURRENT_PROJECT_VERSION = 168\nCURRENT_PROJECT_VERSION = 169'), /ForkBuild/, 'two builds fail loudly');
 assert.throws(() => check({ ...real, tvAbout: real.tvAbout.replace('github.com/alexfoxtm/TwinDesk', 'github.com/InukaAsith/TwinDesk') }), /fork/, 'an upstream TV About fails');
 assert.throws(() => check({ ...real, tvAbout: real.tvAbout + '\nstartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/alexfoxtm/TwinDesk")))' }), /inert/, 'a TV About browser route fails until it names its URL check');
 assert.throws(() => check({ ...real, webSourceText: 'github.com/InukaAsith/TwinDesk' }), /Web About Source/, 'an upstream Web source text fails');
