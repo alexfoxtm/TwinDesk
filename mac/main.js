@@ -53,6 +53,7 @@ const { lanType } = require('../shared/lantype.js'); // Wi-Fi or Ethernet for Ov
 const path = require('path');
 const { app, ipcMain, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut } = require('electron');
 const Look = require('../shared/look.js');
+const { RttSend } = require('./rtt-send.js'); // the ping time alone: not a whole-state push
 
 // Electron names its macOS Keychain item "<app name> Safe Storage" and its logs ~/Library/Logs/<app name>.
 // This points the fork at its own service and log folder without migrating upstream data.
@@ -400,6 +401,20 @@ function pushState() {
   });
 }
 
+// The ping time changes every second while connected. Rebuilding and cloning the whole
+// state for it put a full page re-render on the same main loop that times pointer work
+// (docs: mac/rtt-send.js). The window gets just the numbers; only the texts that show
+// them are repainted (UI.rttView in mac/control.js).
+const rttSend = new RttSend((m) => {
+  if (win && !win.isDestroyed() && controlWatch.watching(win)) win.webContents.send('rtt', m);
+});
+function pushRtt(ctx) {
+  const c = (ctx && ctx.deviceId ? ctx : null) || (peer && peer.current);
+  const ph = svc && svc.phone && svc.phone.view.connected;
+  const lane = peer && peer.lane ? peer.lane() : null;
+  rttSend.push(c ? c.rttMs : null, ph ? ph.rttMs : null, c ? c.deviceId : '', lane && typeof lane.rttMs === 'number' ? Math.round(lane.rttMs) : null);
+}
+
 // Tell the viewer what we share, so it can show Start / Extend / Mirror itself
 // (screen.state); only when something changed or the peer is new.
 let screenStateKey = '';
@@ -708,7 +723,7 @@ function applyShelfWatch() {
 
 // Menu bar: the app mark as a template icon; its menu by kind (shared/traymenu.js), only connecting
 // while nothing is connected. Set again only when what it shows changes: a menu replaced while it's open closes (or its click
-// goes nowhere), and the state is pushed every second (the ping time isn't in it for that reason).
+// goes nowhere). The ping time is not in it: it is sent alone, without a state push (mac/rtt-send.js).
 let trayKey = '';
 let trayPct = '';
 let lastTrayTitle = '';
@@ -854,7 +869,7 @@ app.whenReady().then(() => {
   });
   server.on('rtt', (ctx) => {
     if (process.env.MACSHARE_DEBUG_STATS) console.log(`[server] rtt ${ctx.rttMs} ms`);
-    pushState();
+    pushRtt(ctx);
   });
 
   discovery = new Discovery(id, server.port, { rc: true }); // Android may reclaim after the grace window (#192)
@@ -909,7 +924,7 @@ app.whenReady().then(() => {
     pushState();
   });
   peer.on('closed', () => pushState());
-  peer.on('rtt', pushState);
+  peer.on('rtt', pushRtt);
 
   svc = startServices({ server: peer, getSettings: () => settings, pushState, onHelperReady: refreshPermissions,
     clipboardPair: (ctx) => !ctx ? null : ctx.role === 'host'

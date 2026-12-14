@@ -147,6 +147,13 @@ UI.tab({
     let foundKey = '';
     let pairedKey = '';
     let devicesKey = '';
+    const deviceRows = new Map(); // id -> the row, for the ping-only repaint
+    const deviceHint = (dv) => {
+      const direct = Array.isArray(dv.direct) ? dv.direct.length : 0;
+      const state = dv.state === 'via' ? tr('via {name}', { name: (dv.via || []).join(', ') || tr('another device') }) : dv.connected ? (dv.rtt != null ? `${dv.rtt} ms` : tr('Connected'))
+        : dv.state === 'waiting' ? tr('Waiting for it to connect') : dv.state === 'connecting' || dv.state === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
+      return [state, dv.connected && direct ? tr(direct === 1 ? '{count} direct link' : '{count} direct links', { count: direct }) : ''].filter(Boolean).join(', ');
+    };
     return (s) => {
       if (doctor) doctor.update(s);
       if (webCard) webCard.render(s);
@@ -161,19 +168,17 @@ UI.tab({
       if (devKey !== devicesKey) {
         devicesKey = devKey;
         const devs = s.peers || [];
+        deviceRows.clear();
         devicesList.replaceChildren(...(devs.length
           ? devs.map((dv) => {
-            const direct = Array.isArray(dv.direct) ? dv.direct.length : 0;
-            const state = dv.state === 'via' ? tr('via {name}', { name: (dv.via || []).join(', ') || tr('another device') }) : dv.connected ? (dv.rtt != null ? `${dv.rtt} ms` : tr('Connected'))
-              : dv.state === 'waiting' ? tr('Waiting for it to connect') : dv.state === 'connecting' || dv.state === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
-            const hint = [state, dv.connected && direct ? tr(direct === 1 ? '{count} direct link' : '{count} direct links', { count: direct }) : ''].filter(Boolean).join(', ');
-            const r = UI.row(dv.name || tr('Device'), hint, [
+            const r = UI.row(dv.name || tr('Device'), deviceHint(dv), [
               dv.selected ? el('span', { class: 'pill good', text: tr('In use') }) : null,
               dv.connected && !dv.selected ? UI.button(tr('Use'), () => UI.selectMeshPeer(dv.id), 'small') : null,
               dv.state === 'via' ? el('span', { class: 'pill muted', text: tr('via {name}', { name: (dv.via || [])[0] || tr('device') }) }) : UI.button(tr('Forget'), () => api.forgetPeer(dv.id), 'small'),
             ], { literal: true });
             r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(dv) : dv.os));
             r.classList.add('with-ico');
+            deviceRows.set(dv.id, r);
             return r;
           })
           : [UI.row(tr('No devices yet'), tr('Pair with a computer in Nearby.'))]));
@@ -234,6 +239,17 @@ UI.tab({
       const connecting = ['connecting', 'reconnecting'].includes(g.status.state);
       linkText.textContent = c ? `${c.rttMs != null ? `${c.rttMs} ms, ` : ''}${UI.via(s)}`
         : s.pairing || gp ? tr('Pairing…') : connecting ? tr('Connecting…') : tr('Not connected');
+      // The ping numbers alone: these lines are repainted, not the page.
+      UI.rttView?.('overview-link', (st) => {
+        const cc = st.client;
+        if (cc) linkText.textContent = `${cc.rttMs != null ? `${cc.rttMs} ms, ` : ''}${UI.via(st)}`;
+      });
+      UI.rttView?.('overview-devices', (st) => {
+        for (const dv of st.peers || []) {
+          const r = deviceRows.get(dv.id);
+          if (r) r.setHint(deviceHint(dv));
+        }
+      });
       const inp = s.input || { where: 'home' };
       const bad = s.serverError || (g.status.state === 'identity_changed' && tr(g.status.message || ''));
       status.textContent = bad

@@ -3,7 +3,7 @@
 // pinning, pairing as the initiator, hello, busy-aware liveness, reconnect. Port of
 // windows/link.js; links.js (LinkManager) keeps one Link per host in hosts.json.
 //
-// Events (EventEmitter): 'welcome' (msg), 'closed' ({}), 'request' (a pairing code is ready).
+// Events (EventEmitter): 'welcome' (msg), 'closed' ({}), 'rtt' (ms: a pong, the ping alone), 'request' (a pairing code is ready).
 // After `welcome`, messages go to onAny(msg, ws) when it is set (session.js), else to 'message'.
 // ws is this socket, so a reconnect that replaces this.ws does not rewrite a message already read.
 // onState(fn) is called on every status or pairing change.
@@ -284,8 +284,11 @@ class Link extends EventEmitter {
       case T.ERROR: return this._onError(msg);
       case T.PING: return this.authed && this._raw({ t: T.PONG, ts: msg.ts });
       case T.PONG:
-        if (typeof msg.ts === 'number') this.status.rtt = Math.max(0, Date.now() - msg.ts);
-        return this._changed();
+        if (typeof msg.ts === 'number') {
+          this.status.rtt = Math.max(0, Date.now() - msg.ts);
+          this.emit('rtt', this.status.rtt); // the routes hear it alone, not a whole-state change (hub.js)
+        }
+        return;
     }
     if (!this.authed) return;
     if (this.onAny) return this.onAny(msg, this.ws);

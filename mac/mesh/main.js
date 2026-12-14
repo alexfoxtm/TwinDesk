@@ -54,6 +54,7 @@ const CL = require('../../shared/cursorlock.js');
 const trayMenu = require('../../shared/traymenu.js');
 const I18n = require('../../shared/i18n.js');
 const Look = require('../../shared/look.js');
+const { RttSend } = require('../rtt-send.js'); // the ping time alone: not a whole-state push
 let pcNowRef = null; // what plays here (shared/pcnow.js), for Calls › Pause what plays here
 let i18n = I18n.create('en');
 const t = (...args) => i18n.t(...args);
@@ -364,6 +365,19 @@ function publishState() {
     if (web?.hub.screen.video) web.hub.refreshScreen();
     if (win && !win.isDestroyed()) win.webContents.send('state', state);
     updateTray();
+}
+
+// The ping time changes every second while connected: it goes alone, without rebuilding
+// and cloning the state or re-rendering the page (mac/rtt-send.js).
+const rttSend = new RttSend((m) => {
+  if (win && !win.isDestroyed()) win.webContents.send('rtt', m);
+});
+function pushRtt(ctx) {
+  const id = (ctx && ctx.deviceId) || (peer && peer.current && peer.current.deviceId) || '';
+  const rtt = ctx && ctx.rttMs != null ? ctx.rttMs : peer && peer.current ? peer.current.rttMs : null;
+  const ph = svc && svc.phone && svc.phone.view.connected;
+  const lane = hub && hub.facade.session ? hub.facade.session.lane() : null;
+  rttSend.push(rtt, ph ? ph.rttMs : null, id, lane && typeof lane.rttMs === 'number' ? Math.round(lane.rttMs) : null);
 }
 
 // Tell the viewer what we share, so it can show Start / Extend / Mirror itself
@@ -715,11 +729,6 @@ app.whenReady().then(() => {
     if (ctx.authed) console.log(`[server] ${ctx.name} disconnected`);
     pushState();
   });
-  server.on('rtt', (ctx) => {
-    if (process.env.MACSHARE_DEBUG_STATS) console.log(`[server] rtt ${ctx.rttMs} ms`);
-    pushState();
-  });
-
   discovery = new Discovery(id, server.port, { rc: true });
   require('../../shared/sleepwake.js').sleepWake({
     powerMonitor: require('electron').powerMonitor, server: () => server, discovery: () => discovery,
@@ -809,7 +818,7 @@ app.whenReady().then(() => {
     pushState();
   });
   hub.bus.onPeer('closed', () => pushState());
-  peer.on('rtt', pushState);
+  hub.on('rtt', pushRtt); // every device's ping, sent alone: no state build, no page render
   // Overview's controls of the selected device, and this Mac's for it (shared/devctl.js).
   {
     const { DevCtl } = require('../../shared/devctl.js');
