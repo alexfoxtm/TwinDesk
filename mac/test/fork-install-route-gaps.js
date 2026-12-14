@@ -1,9 +1,11 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The installer gaps fixed by mac/installer-gaps.patch, run against a copy of
-// mac/fork-install.sh with stub tools. Does not build, sign, or install.
+// The installer gaps, live in mac/fork-install.sh, run against a copy of that
+// script with stub tools. Does not build, sign, or install.
 //
-//   node mac/test/fork-install-route-gaps.js              # apply the patch, expect it to pass
-//   node mac/test/fork-install-route-gaps.js --unpatched  # no patch, expect these tests to fail
+//   node mac/test/fork-install-route-gaps.js
+//
+// The gaps are live, so this fixture never applies a patch. A gap that regresses
+// makes its test below fail.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -14,9 +16,7 @@ const path = require('node:path');
 
 const macDir = path.join(__dirname, '..');
 const baseScript = path.join(macDir, 'fork-install.sh');
-const patchFile = path.join(macDir, 'installer-gaps.patch');
 const bash = '/bin/bash';
-const unpatched = process.argv.includes('--unpatched') || process.env.FORK_INSTALL_GAPS_UNPATCHED === '1';
 
 function write(file, text, mode) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -94,8 +94,10 @@ if [ "$display" = 1 ]; then
   printf 'Identifier=%s\\n' "\${STUB_CODESIGN_ID:-io.github.alexfoxtm.twindesk}"
   if [ -n "\${STUB_CODESIGN_ADHOC:-}" ]; then
     printf 'Signature=adhoc\\nTeamIdentifier=not set\\n'
+  elif [ -n "\${STUB_CODESIGN_NO_TEAM:-}" ]; then
+    printf 'TeamIdentifier=not set\\n'
   else
-    printf 'Authority=Apple Development: Test (ABCDE12345)\\nTeamIdentifier=%s\\n' "\${STUB_CODESIGN_TEAM:-ABCDE12345}"
+    printf 'Authority=Apple Development: Test (5H4D7574Z4)\\nTeamIdentifier=%s\\n' "\${STUB_CODESIGN_TEAM:-5H4D7574Z4}"
   fi
 fi
 exit 0
@@ -166,15 +168,6 @@ function makeCheckout() {
   write(path.join(root, 'shared/applog.js'), "const file = (i) => path.join(folder, i ? `TwinDesk.${i}.log` : 'TwinDesk.log');\n");
   const script = path.join(root, 'mac/fork-install.sh');
   write(script, fs.readFileSync(baseScript), 0o755);
-  const hasGapsMarker = /the built Mac signature identifier/.test(fs.readFileSync(script, 'utf8'));
-  if (!unpatched && !hasGapsMarker) {
-    const applied = spawnSync('git', ['apply', '--whitespace=nowarn', patchFile], { cwd: root, encoding: 'utf8' });
-    // The route's own installer may already carry the fix: then the reverse check
-    // succeeds and the copy is simply left as it is.
-    const already = applied.status !== 0 &&
-      spawnSync('git', ['apply', '--reverse', '--check', patchFile], { cwd: root, encoding: 'utf8' }).status === 0;
-    assert.ok(applied.status === 0 || already, `${applied.stdout}${applied.stderr}`);
-  }
   const applications = path.join(root, 'Applications');
   fs.mkdirSync(applications);
   const mainBin = path.join(applications, 'TwinDesk Fork.app/Contents/MacOS/TwinDesk');
@@ -197,7 +190,6 @@ function run(ctx, args, extra) {
       FORK_INSTALL_ADB: path.join(ctx.bin, 'adb'),
       AAPT: path.join(ctx.bin, 'aapt'),
       FORK_INSTALL_LOG_DIR: path.join(ctx.root, 'mac/dist'),
-      EXPECTED_MAC_TEAM_ID: 'ABCDE12345',
       ...extra,
     },
     encoding: 'utf8',
@@ -273,7 +265,25 @@ function main() {
     placeBuiltApp(ctx);
     const result = run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_TEAM: 'OTHERTEAM1' });
     assert.notEqual(result.status, 0, 'expected a refusal');
-    assert.match(result.stderr, /signed by team OTHERTEAM1, not ABCDE12345/);
+    assert.match(result.stderr, /signed by team OTHERTEAM1, not 5H4D7574Z4/);
+    assert.equal(called(callsOf(ctx.calls), 'ditto').length, 0);
+  });
+
+  check('wrong-id Mac signature', (ctx) => {
+    commitApk(ctx);
+    placeBuiltApp(ctx);
+    const result = run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_ID: 'com.example.other' });
+    assert.notEqual(result.status, 0, 'expected a refusal');
+    assert.match(result.stderr, /signature identifier 'com\.example\.other' is not 'io\.github\.alexfoxtm\.twindesk'/);
+    assert.equal(called(callsOf(ctx.calls), 'ditto').length, 0);
+  });
+
+  check('Mac app without a signing team', (ctx) => {
+    commitApk(ctx);
+    placeBuiltApp(ctx);
+    const result = run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_NO_TEAM: '1' });
+    assert.notEqual(result.status, 0, 'expected a refusal');
+    assert.match(result.stderr, /no signing team/);
     assert.equal(called(callsOf(ctx.calls), 'ditto').length, 0);
   });
 
@@ -358,11 +368,11 @@ function main() {
   });
 
   if (failures.length) {
-    console.error(`${failures.length} failed (${unpatched ? 'unpatched' : 'patched'}):\n${failures.join('\n')}`);
+    console.error(`${failures.length} failed:\n${failures.join('\n')}`);
     process.exitCode = 1;
     return;
   }
-  console.log(`fork-install route gaps: ok (${unpatched ? 'unpatched' : 'patched'})`);
+  console.log('fork-install route gaps: ok');
 }
 
 main();
