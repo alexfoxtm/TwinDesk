@@ -1,9 +1,11 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The installer targeting fixes in mac/install-targeting.patch, run against a
-// copy of mac/fork-install.sh with stub tools. Does not build, sign, or install.
+// The installer targeting checks, run against a copy of mac/fork-install.sh
+// with stub tools. Does not build, sign, or install.
 //
-//   node mac/test/fork-install-targeting.js              # apply the patch, expect it to pass
-//   node mac/test/fork-install-targeting.js --unpatched  # no patch, expect these tests to fail
+//   node mac/test/fork-install-targeting.js
+//
+// The checks are live in mac/fork-install.sh. --unpatched is refused because it
+// cannot undo the live pin; use git history for the pre-fix script.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -14,11 +16,13 @@ const path = require('node:path');
 
 const macDir = path.join(__dirname, '..');
 const baseScript = path.join(macDir, 'fork-install.sh');
-const gapsPatch = path.join(macDir, 'installer-gaps.patch');
-const targetingPatch = path.join(macDir, 'install-targeting.patch');
 const bash = '/bin/bash';
 const pinnedTeam = '5H4D7574Z4';
-const unpatched = process.argv.includes('--unpatched') || process.env.FORK_INSTALL_TARGETING_UNPATCHED === '1';
+
+if (process.argv.includes('--unpatched') || process.env.FORK_INSTALL_TARGETING_UNPATCHED === '1') {
+  console.error('--unpatched is gone: the targeting checks are live in mac/fork-install.sh. Use git history for the pre-fix script.');
+  process.exit(2);
+}
 
 function write(file, text, mode) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -41,16 +45,6 @@ function called(calls, name) {
 
 function installs(calls) {
   return called(calls, 'adb').filter((line) => line.split('\t').includes('install'));
-}
-
-// Apply a patch to the checkout copy. The copy may already carry it (the route
-// checkout is read-only and may be patched), so a successful reverse check
-// means the file is already in the wanted state.
-function applyPatch(root, patch) {
-  const applied = spawnSync('git', ['apply', '--whitespace=nowarn', patch], { cwd: root, encoding: 'utf8' });
-  if (applied.status === 0) return;
-  const already = spawnSync('git', ['apply', '--reverse', '--check', patch], { cwd: root, encoding: 'utf8' });
-  assert.ok(already.status === 0, `${applied.stdout}${applied.stderr}`);
 }
 
 function makeStubs(bin, stubDir) {
@@ -175,13 +169,6 @@ function makeCheckout() {
   write(path.join(root, 'shared/applog.js'), "const file = (i) => path.join(folder, i ? `TwinDesk.${i}.log` : 'TwinDesk.log');\n");
   const script = path.join(root, 'mac/fork-install.sh');
   write(script, fs.readFileSync(baseScript), 0o755);
-  // The route copy is the base with the installer-gaps patch. Install-targeting
-  // is the patch under test, so --unpatched leaves it out.
-  // Each patch is applied only when its marker is absent: the route's own file may
-  // already carry one or both, and a later patch can overlap an earlier one.
-  const marked = (re) => re.test(fs.readFileSync(path.join(root, 'mac/fork-install.sh'), 'utf8'));
-  if (!marked(/the built Mac signature identifier/)) applyPatch(root, gapsPatch);
-  if (!unpatched && !marked(/5H4D7574Z4/)) applyPatch(root, targetingPatch);
   const applications = path.join(root, 'Applications');
   fs.mkdirSync(applications);
   const mainBin = path.join(applications, 'TwinDesk Fork.app/Contents/MacOS/TwinDesk');
@@ -300,11 +287,11 @@ function main() {
   });
 
   if (failures.length) {
-    console.error(`${failures.length} failed (${unpatched ? 'unpatched' : 'patched'}):\n${failures.join('\n')}`);
+    console.error(`${failures.length} failed:\n${failures.join('\n')}`);
     process.exitCode = 1;
     return;
   }
-  console.log(`fork-install targeting: ok (${unpatched ? 'unpatched' : 'patched'})`);
+  console.log('fork-install targeting: ok');
 }
 
 main();
