@@ -1459,3 +1459,50 @@ The suite is not in this base; the row describes it for the candidate that merge
 `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .`
 
 Summary line: `entries: AGENTS.md, CLAUDE.md` then `scope: docs - 26 files, 26 reachable, 0 not` (exit 0).
+
+# Receipt: 172 rollout runbook (SubQ writer docs, round 3/3)
+
+- Worktree: `~/orca/tmp/t3-runbook-final`
+- Branch: `t3-runbook-final`, created from `fc5bb1e2` (round 2/3)
+- Deliverable: `install-runbook-172.md` (final) and this receipt. No other file.
+- Sources read: the final staging record `~/orca/tmp/t3-stage-172-final-receipt` (`summary.md`,
+  `sha256.txt`, `codesign-app.txt`, `apk-badging.txt`, `ipa-inventory.txt`); the verified
+  release-record receipts `~/orca/tmp/t3-record-final`, `t3-record-verified` and `t3-record-ipa`;
+  the stored IPA `~/Library/Application Support/io.github.alexfoxtm.twindesk/ios-developer/TwinDesk.ipa`
+  (re-hashed); `/Applications/TwinDesk Fork.app` (`codesign -dvvv`, Info.plist, bundled APK);
+  AGENTS.md § 1.
+
+## Filled (verified actuals)
+
+| Item | Value |
+|---|---|
+| Mac app CDHash | `cd4a9ac5bfb15315f210b1b1210adf30559b06d1` |
+| Mac bundle-tree digest | `86d129a9fbdf64e8b6d238c747d35c1ea9186f4caa1286691f725dc11b9edf9b` |
+| DMG sha256 | `ca24e051fff1f42e4ba782e167a160c999e0ef1bc416299038a092471bc2b51e` |
+| Phone APK / full APK | `6906729b…2340` / `4cd4b152…f5cf`, both `versionCode 100172` |
+| TV APK | `9718db98c9e94c2365a889f586bef9939dfcc73d48b5fdcc9ee11bc041fb4214`, `versionCode 100172` |
+| Delivered iOS IPA | `2f2885c0…7809` (`…/ios-developer/TwinDesk.ipa` + stamp), 3.3.4 (172), unsigned |
+| Device readbacks | Mac 3.3.4 (172), running; Galaxy 100172; Duo and iPad `TwinDesk io.github.alexfoxtm.twindesk.ios 3.3.4 172` by name |
+| Profiles | valid to 2026-12-19 |
+
+The round-2 device-confirmation items are marked CLOSED in §9 (`devicectl` rows verified; the iPad OS
+string is not part of the install signal).
+
+## Corrected while finalizing
+
+- §3 and the §6 rollback: the stored IPA is now the delivered 172 copy, so it can no longer serve as the 168 backup. The 168 IPA is not on disk; the old copy would have saved the 172 IPA into the 168 rollback dir (then failed its 168 verify). Both blocks now refuse without a rebuilt 168 IPA first.
+- §6 staging: the old step copied `$STAGE/artifacts/ios/TwinDesk.ipa` over the stored IPA. That copy is the stale `f921bb39` IPA, so the step is now a digest check of the delivered `2f2885c0` copy.
+- §5 install names the final APK paths; the round-2 glob no longer matches the final filenames.
+
+## Verification status
+
+- Digests: VERIFIED. The release record carries three independent confirmations; this round re-hashed the delivered IPA and read the installed Mac app's CDHash and bundled APK locally, both matching the ledger.
+- Device rows: verified by the coordinator's `devicectl` rows; this round ran no device command.
+- Placeholders left: none (`[FINAL-SHA]` count 0).
+
+## Did not
+
+- No build, sign, install, device command, taps, or push. Only local read-only checks.
+
+---
+
