@@ -90,9 +90,9 @@ class Pointer(core: Core) : Feature(core) {
 
     @Volatile private var worker: Handler? = null
 
-    // The display the arrow is placed on (DeX's external display while DeX is on, else the
-    // tablet). Kept until the display list changes: asking DisplayManager per pointer message
-    // would put a binder call in every move.
+    // The display the arrow is placed on (DeX's external display while DeX is on, else the panel
+    // in use: a foldable's cover display while folded). Kept until the display list changes:
+    // asking DisplayManager per pointer message would put a binder call in every move.
     @Volatile private var targetDisplay = Display.DEFAULT_DISPLAY
 
     init {
