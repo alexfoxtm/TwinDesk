@@ -40,8 +40,7 @@ const HOOK = `
 `;
 
 // A WebSocket the test opens, answers and closes by hand, and a clock with real timers on top of it.
-class Socket {
-  static CONNECTING = 0;
+class Socket {  static CONNECTING = 0;
   static OPEN = 1;
   static CLOSING = 2;
   static CLOSED = 3;
@@ -77,7 +76,17 @@ class Socket {
   }
 }
 
-function harness(source) {
+// A dead socket whose close() never delivers onclose: a browser can keep calling it OPEN until the
+// handshake or TCP wait ends. The page must not depend on that callback to recover.
+class StuckSocket extends Socket {
+  close() {
+    if (this.readyState > 1) return;
+    this.readyState = 3;
+    this.closes++;
+  }
+}
+
+function harness(source, SocketClass = Socket) {
   Socket.all = [];
   let now = 1000;
   let nextId = 0;
@@ -118,7 +127,7 @@ function harness(source) {
   const storage = () => ({ getItem: () => null, setItem() {}, removeItem() {} });
   const listeners = {};
   const context = {
-    WebSocket: Socket,
+    WebSocket: SocketClass,
     URLSearchParams,
     TextEncoder,
     AbortController,
@@ -173,6 +182,24 @@ function welcome(h) {
   assert.ok(pings() >= 3, 'it pinged each heartbeat before giving up');
 }
 
+// A dead socket whose close() never delivers onclose (the browser still calls it OPEN until the
+// handshake or TCP wait ends): the page must leave Online and redial anyway, promptly, and a late
+// onclose must not dial a second time.
+{
+  const h = harness(app, StuckSocket);
+  const sock = welcome(h);
+  const pings = () => sock.sent.filter((m) => m.t === 'ping').length;
+  h.tick(15000);
+  assert.ok(sock.closes > 0, 'the silent socket is closed after the deadline');
+  assert.notEqual(h.td.conn, 'online', 'the page stops saying Online with no onclose');
+  h.tick(1000);
+  assert.equal(Socket.all.length, 2, 'a new socket is dialed without waiting for onclose');
+  assert.ok(pings() >= 3, 'it pinged each heartbeat before giving up');
+  if (sock.onclose) sock.onclose({ code: 1006 });
+  h.tick(10000);
+  assert.equal(Socket.all.length, 2, 'a late onclose after the direct reconnect is a no-op');
+}
+
 // An answered heartbeat keeps the socket: no false deadline while pongs arrive.
 {
   const h = harness(app);
@@ -205,6 +232,19 @@ assert.match(app, DEADLINE, 'the deadline constant is still in web/app.js');
   h.tick(15000);
   assert.equal(sock.closes, 0, 'without the deadline the socket is never closed');
   assert.equal(h.td.conn, 'online', 'without the deadline the page keeps saying Online');
+}
+
+// The mutation: a silent drop that only closes and waits for onclose. A stuck socket then never
+// reconnects, so the prompt-redial case above turns red. If the direct path is removed from the
+// app, this replace stops matching and the test fails.
+const DIRECT = /\n    lostSocket\(dead, 1006, true\);/;
+assert.match(app, DIRECT, 'the direct reconnect is still in web/app.js');
+{
+  const h = harness(app.replace(DIRECT, ''), StuckSocket);
+  welcome(h);
+  h.tick(15000);
+  h.tick(1000);
+  assert.equal(Socket.all.length, 1, 'waiting for onclose leaves a stuck socket unreconnected');
 }
 
 console.log('web-socket-liveness: a silently dead socket is detected, surfaced and redialed');

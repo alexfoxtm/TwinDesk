@@ -484,7 +484,6 @@
   const DEAD_MS = 15000; // three missed heartbeats
   const CABLE_MS = 8000; // on the USB-C cable, shorter: the cable may have come out
   let probeBy = 0; // after a sleep or a network change, one heartbeat to answer before the deadline
-  let silentDrop = false; // the close now coming is ours: the socket missed its deadline
   // A send with no open socket fails (false) instead of waiting in a queue: a stale action (lock the
   // computer, start the camera) must not fire minutes later when the socket comes back.
   const send = (m) => {
@@ -499,13 +498,20 @@
   function silent() {
     return !prev && !!ws && ws.readyState === 1 && lastPong > 0 && performance.now() >= (probeBy || lastHeard());
   }
-  // Say it is offline now, then close: onclose's usual reconnect path dials again.
+  // Say it is offline now and take the reconnect path directly. Do not wait for onclose: a dead
+  // socket can stay OPEN, and its close may never deliver onclose until the browser's handshake or
+  // TCP wait ends, which is exactly the wait this skips. onclose stays a guarded second trigger.
   function dropSilent() {
     if (!silent()) return false;
-    silentDrop = true;
     probeBy = 0;
+    const dead = ws;
+    if (!dead) return false;
     if (S.creds) S.conn = 'offline';
-    try { ws.close(); } catch (_) { silentDrop = false; }
+    // A zombie socket must not open, deliver, or act on the page after it is dropped.
+    dead.onopen = null;
+    dead.onmessage = null;
+    lostSocket(dead, 1006, true);
+    try { dead.close(); } catch (_) {}
     return true;
   }
   // The page slept or the network changed: the old clock says nothing about this socket. Ask now and
@@ -585,34 +591,39 @@
     };
     sock.onclose = (e) => {
       if (prev && prev.sock === sock) { if (ws && ws.readyState === 1) return; prev = null; return; }
-      if (ws !== sock) return;
-      ws = null;
-      const silent = silentDrop;
-      silentDrop = false;
-      if (prev && moveBack()) return render();
-      // The cable came out under it: straight back on the page's own address.
-      if (via && e.code !== 4001 && e.code !== 4002 && !S.paused) {
-        resumeScreen = overlay?.kind === 'viewer';
-        if (resumeScreen) { retireViewerOffer(); paintBar(); }
-        via = ''; tries = 0; return connect(true);
-      }
-      if (e.code === 4001) return dropCreds(tr('This device was removed on the computer. Pair again to reconnect.'));
-      if (e.code === 4002 || S.paused) { // Disconnect, here or on the computer: off until Connect
-        S.paused = S.paused || 'computer';
-        S.conn = 'paused';
-        stopCam(true); stopMic(true);
-        closeOverlay(true);
-        keepAlive(false);
-        return render();
-      }
-      if (S.creds) {
-        S.conn = silent || tries > 1 ? 'offline' : 'connecting';
-        stopCam(true); stopMic(true);
-        closeOverlay(true);
-        render();
-      }
-      retry = setTimeout(connect, Math.min(10000, 800 * 2 ** tries++));
+      lostSocket(sock, e.code, false);
     };
+  }
+
+  // One socket is gone, closed by the browser or declared dead here: flip the page and take the
+  // usual reconnect path. Guarded on ws === sock so a second trigger (a late onclose after a silent
+  // drop already reconnected) is a no-op and never dials twice.
+  function lostSocket(sock, code, silent) {
+    if (ws !== sock) return;
+    ws = null;
+    if (prev && moveBack()) return render();
+    // The cable came out under it: straight back on the page's own address.
+    if (via && code !== 4001 && code !== 4002 && !S.paused) {
+      resumeScreen = overlay?.kind === 'viewer';
+      if (resumeScreen) { retireViewerOffer(); paintBar(); }
+      via = ''; tries = 0; return connect(true);
+    }
+    if (code === 4001) return dropCreds(tr('This device was removed on the computer. Pair again to reconnect.'));
+    if (code === 4002 || S.paused) { // Disconnect, here or on the computer: off until Connect
+      S.paused = S.paused || 'computer';
+      S.conn = 'paused';
+      stopCam(true); stopMic(true);
+      closeOverlay(true);
+      keepAlive(false);
+      return render();
+    }
+    if (S.creds) {
+      S.conn = silent || tries > 1 ? 'offline' : 'connecting';
+      stopCam(true); stopMic(true);
+      closeOverlay(true);
+      render();
+    }
+    retry = setTimeout(connect, Math.min(10000, 800 * 2 ** tries++));
   }
 
   // Disconnect (the Overview's button): closed until Connect, still paired.
