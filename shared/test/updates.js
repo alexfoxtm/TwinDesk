@@ -21,7 +21,7 @@ assert.strictEqual(compare('3.3.4', '3.3.4-172'), -1);
 assert.strictEqual(compare('3.3.4-172', '3.3.4-168'), 1);
 assert.strictEqual(compare('3.3.4-168', '3.3.4-172'), -1);
 assert.strictEqual(compare('3.3.4-168', '3.3.4-168'), 0);
-assert.strictEqual(compare('3.3.5-1', '3.3.4-172'), 1);
+assert.strictEqual(compare('3.3.5-1', '3.3.4-172'), -1); // the global build decides: 1 is not above 172
 assert.strictEqual(compare('3.3.3-200', '3.3.4'), -1);
 // A named pre-release still stays older than its release, as before.
 assert(compare('3.3.4-beta.1', '3.3.4') < 0);
@@ -213,11 +213,12 @@ const u = new Updates({
   }
   // The installed side carries the fork build too, so an older build is not offered over it:
   // installed 3.3.4-172 sees 3.3.4-171 (not offered), 3.3.4-172 (not offered), 3.3.4-173 (offered),
-  // 3.3.5-1 (offered) and 3.3.3-500 (not offered, an older marketing version).
+  // 3.3.5-1 (not offered: the global build decides, 1 is not above 172) and 3.3.3-500 (offered: the
+  // build is global, 500 is above 172, even though the marketing string is lower).
   assert.strictEqual(installedVersion('3.3.4', '172'), '3.3.4-172');
   assert.strictEqual(installedVersion('3.3.4', 172), '3.3.4-172');
   for (const noBuild of ['', '0', undefined, null, 'x']) assert.strictEqual(installedVersion('3.3.4', noBuild), '3.3.4', String(noBuild));
-  for (const [tag, available] of [['v3.3.4-171', false], ['v3.3.4-172', false], ['v3.3.4-173', true], ['v3.3.5-1', true], ['v3.3.3-500', false]]) {
+  for (const [tag, available] of [['v3.3.4-171', false], ['v3.3.4-172', false], ['v3.3.4-173', true], ['v3.3.5-1', false], ['v3.3.3-500', true]]) {
     const { f } = forkUpdate(tag, {}, installedVersion('3.3.4', '172'));
     await f.check(true);
     assert.strictEqual(f.status.available, available, `installed 3.3.4-172 sees ${tag}`);
@@ -260,6 +261,18 @@ const u = new Updates({
     assert.strictEqual(ignored.status.available, false, answer);
     assert.strictEqual(ignored.status.latest, null, answer);
     assert.match(ignored.status.error, /no version number/, answer);
+  }
+
+  // Moved from mac/test/updates-fork-build.js when the build-precedence fix landed.
+  for (const [a, b, want, why] of [
+    ['3.3.5-1', '3.3.4-172', -1, 'a lower global build is not an update despite higher marketing'],
+    ['3.3.4-173', '3.3.4-172', 1, 'the next build is an update'],
+    ['3.3.5-1', '3.3.4-168', -1, 'build 1 is not above 168'],
+    ['3.3.5', '3.3.4-172', 1, 'an upstream release without a fork build still compares by semver'],
+    ['3.3.4', '3.3.4-172', -1, 'the same marketing version without a build is not above the fork build'],
+    ['3.3.4-172', '3.3.4-172', 0, 'the same is not newer'],
+  ]) {
+    assert.equal(Math.sign(compare(a, b)), want, `${a} over ${b}: ${why}`);
   }
 
   console.log('updates: ok');

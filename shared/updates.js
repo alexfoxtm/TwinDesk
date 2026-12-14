@@ -121,6 +121,9 @@ function compare(a, b) {
   const x = parse(a);
   const y = parse(b);
   if (!x || !y) return 0;
+  // The fork build number is global and monotonic: when both sides carry one it decides first,
+  // and the marketing version only orders equal builds (3.3.5-1 is not above 3.3.4-172).
+  if (x.build !== null && y.build !== null && x.build !== y.build) return x.build > y.build ? 1 : -1;
   for (let i = 0; i < Math.max(x.nums.length, y.nums.length); i++) {
     const d = (x.nums[i] || 0) - (y.nums[i] || 0);
     if (d) return d;

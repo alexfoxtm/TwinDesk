@@ -21,7 +21,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 let n = 0;
 const fileOf = (text) => { const p = path.join(root, `file-${++n}.dmg`); fs.writeFileSync(p, text); return p; };
 const URL_A = 'https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-173/TwinDesk-3.3.4-arm64.dmg';
-const URL_B = 'https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.5-1/TwinDesk-3.3.5-arm64.dmg';
+const URL_B = 'https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-174/TwinDesk-3.3.4-arm64.dmg';
 const asset = (tag, name, text) => ({
   name,
   browser_download_url: `https://github.com/alexfoxtm/TwinDesk/releases/download/${tag}/${name}`,
@@ -135,7 +135,7 @@ async function race(name, body) {
     holdReads();
     const installing = f.u.install();
     await waitFor(() => held.length === 1, 'the final hash read');
-    f.release(release('v3.3.5-1', 'TwinDesk-3.3.5-arm64.dmg', next));
+    f.release(release('v3.3.4-174', 'TwinDesk-3.3.4-arm64.dmg', next)); // a genuinely newer tag: 174 > 172
     await f.u.check(true);
     releaseOne();
     await installing;
@@ -144,7 +144,7 @@ async function race(name, body) {
     await waitFor(() => held.length === 1, 'the retry’s hash read');
     releaseOne();
     await retry;
-    assert.deepStrictEqual(f.installs.map((i) => [i.bytes, i.version]), [[next, '3.3.5-1']], 'the retry installs the new tag');
+    assert.deepStrictEqual(f.installs.map((i) => [i.bytes, i.version]), [[next, '3.3.4-174']], 'the retry installs the new tag');
   });
 
   // A 404 while the hash runs: no null version reaches the installer.
