@@ -1008,3 +1008,36 @@ an upstream source, releases or licence link fails.
 `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .`
 
 Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
+
+---
+
+# Receipt — SubQ writer docs micro-lane, round 1/3: Release matrix row
+
+- Worktree: `~/orca/tmp/t3-docs-validator-row`
+- Branch: `t3-docs-validator-row`, base `41ab8ae8` (round-5 integration receipt)
+- Changed: `docs/tests.md` (Release matrix row updated), this receipt. No other file.
+- Closes round-5 M5: the row no longer describes the pre-hardening fixture.
+
+## Read
+
+- `23350a9f` (`t3-matrix-harden` head), `tools/build/release-matrix.test.sh` in full (209 lines). The same file at `71ad2de5` and at the base `41ab8ae8` is byte-identical (`diff` clean), so the row describes the code in this tree. `71ad2de5`'s commit message and its own `docs/tests.md` hunk were read; the row below was written from the test file, not copied.
+
+## Row
+
+**Release matrix** (updated, `new`): the rule now also says a .app bundle is identified by CDHash and a file by sha256. The assertion text keeps the accepted 168/100168 matrix (web included) and the accepted 169/100169 counters, and adds the accepted space path in double quotes and with backslash escapes. It records the .app bundle accepted through codesign's CDHash, and the refusals: a sha256 identity on a bundle, a differing CDHash, an unsigned bundle, a CDHash on a regular file, and a missing bundle. The older refusals stay: missing android-tv platform, iPhone 3.3.5 beside the Mac's 3.3.4, a TV build duplicating the phone app's id space, a changed IPA digest, an Android TV row signed as Apple, and an iOS build equal to the previous release. An unterminated quote is added. The kind names the codesign stub.
+
+## Run
+
+`bash tools/build/release-matrix.test.sh` -> exit 0, `release matrix fixtures passed` (17 fixtures: 5 accepted, 12 refused). The new ones, quoted:
+
+- `accepted (exit 0): artifact path with a space, written in double quotes`
+- `accepted (exit 0): artifact path with a space, escaped by backslashes`
+- `accepted (exit 0): .app bundle verified by CDHash via codesign; path with a space`
+
+Each new refusal is its own class with its own message: `bundle missing: ...Ghost.app`, `a .app bundle is identified by cdhash, not: sha256:...`, `a regular file is identified by sha256, not cdhash`, `codesign cannot read the bundle: ...Broken.app`, `CDHash mismatch for ios/dist/TwinDesk Fork.app: record cdhash:00000000..., bundle cdhash:c0b70d54...`, and `record line 3: unterminated " quote`. The fixture asserts the nonzero exit; the messages were read from this run.
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .`
+
+Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
+
+No push, no build, no install, no device.
