@@ -1,3 +1,44 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 8d)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-8d`
+- branch: `t3-integrated-candidate-8d`, base `d410be30` (M8d-mini head)
+- head: `1e245910` before this receipt (this receipt is the commit after it)
+- direction: one Grok-reviewed lane, `t3-port-recvlink` `0c572e05` (PASS). No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-port-recvlink` | `0c572e05` (tip `c2752580` is receipt-only) | `1e245910` | none; `UPSTREAMS.md` and `docs/tests.md` auto-merged |
+
+Only the lane's seven files carried: `UPSTREAMS.md`, `docs/tests.md`, `shared/drop-host.js`, `shared/web/webhub.js`, and the tests `shared/test/drop.js`, `shared/test/drop-async.js`, `shared/test/web-upload.js`. The lane's receipt commit `c2752580` was not merged, per brief. `0c572e05` is an ancestor of HEAD (`git merge-base --is-ancestor` -> 0).
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| foldershare-links | `node shared/test/foldershare-links.js` | 0 (`foldershare-links: ok`) |
+| foldershare-folders | `node shared/test/foldershare-folders.js` | 0 |
+| foldershare-multiple | `node shared/test/foldershare-multiple.js` | 0 |
+| foldershare-quiet | `node shared/test/foldershare-quiet.js` | 0 |
+| foldermenu | `node shared/test/foldermenu.js` | 0 |
+| folder-sync | `node shared/test/folder-sync.js` | 0 |
+| drop | `node shared/test/drop.js` | 0 (9 tests, 9 pass, 0 fail) |
+| drop-async (received filenames) | `node shared/test/drop-async.js` | 0 (`drop-async: ok`) |
+| drop-routes | `node shared/test/drop-routes.js` | 0 |
+| filedrop-mesh | `node shared/test/filedrop-mesh.js` | 0 |
+| received-names | `node shared/test/received-names.js` | 0 (`received-names: ok`) |
+| web-upload | `node shared/test/web-upload.js` | 0 (`web-upload: ok`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+`NODE_PATH` pointed at the coordinator checkout's `node_modules` (`ws`); nothing was installed in this worktree.
+
+## Unresolved
+
+None.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 8d-mini)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-8d-mini`
