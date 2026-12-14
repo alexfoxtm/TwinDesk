@@ -1,17 +1,15 @@
-# Receipt — lane W round 1/3: docs rows for the newest fixtures
+# Receipt — lane W round 2/3: DMG-tightening row and gap-row update
 
-- Worktree: `~/orca/tmp/t3-docs-new-fixtures`
-- Branch: `t3-docs-new-fixtures`, base `local/release-168-integrated` (`c29b69c9`)
-- Changed: `docs/tests.md` (two rows appended to Existing coverage), this receipt. No other file.
-- Sources read from their lane branches, not copied:
-  - `shared/test/updater-precedence.js` from `t3-updater-precedence-test`, head `ea4edb23`.
-  - `mac/test/candidate-evidence-dmg-gap.js` from `t3-dmg-gap-test`, head `92663623`.
-- Omitted: the pending DMG-tightening fix on `t3-dmg-verify-fix` has not landed (that branch has no commits beyond the base), so no row documents its test run.
+- Worktree: `~/orca/tmp/t3-docs-new-fixtures-2`
+- Branch: `t3-docs-new-fixtures-2`, base `1bdd1805` (successor of lane W round 1)
+- Changed: `docs/tests.md` (one row updated, one added in Existing coverage), this receipt. No other file.
+- Integration-risk probe (coordinator repo): `t3-dmg-verify-fix`, `t3-mesh-ref-fix` and `t3-updater-precedence-test` are all visible; `t3-dmg-verify-fix` and `64df928f` both resolve to `64df928f fix(mac): verify the .dmg's embedded app build`. Lane U's work is present, so this does not block lane A's merges. Round 1's receipt said that branch had no commits beyond the base; that was wrong.
+- Read from `64df928f`: `mac/test/candidate-evidence-dmg-gap.js` (tightened), `mac/test/candidate-evidence.js` (fix and stale-DMG fixture case), and the commit message.
 
-## Rows added
+## Rows
 
-1. **Mac updater precedence** (`new`): the offer gate needs a strictly higher fork build; the install gate needs the tag's marketing version to match exactly and its build to be no higher than the staged bundle. Includes the build-before-marketing refusal that pins today's behaviour, and the marketing mismatch at install.
-2. **DMG build trust** (`gap evidence (fails on purpose)`): the candidate-evidence verifier accepts a `.dmg` record on trust when the image embeds a stale build or no app `Info.plist`; each test proves the acceptance, then fails naming the assertion to tighten.
+1. **DMG build trust** (updated, `existing`): now describes the tightened test's current assertions. A stale embedded build (167 against a record's 168) is refused naming `metadata build 167`, a bare image is refused for `has no .app bundle`, and a consistent image is accepted with only the variant left as a note. It no longer "fails on purpose"; it is a regression test.
+2. **DMG embedded build** (added, `existing`): the fix attaches the image read-only, reads the one app's `Info.plist`, detaches it, and compares the record's build with the image's own. The main fixture refuses a 167 image for a 168 record, accepts a consistent one with only `variant not verified`, and still refuses text renamed to a `.dmg`.
 
 ## Run
 
