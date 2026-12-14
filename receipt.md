@@ -1,3 +1,21 @@
+# Receipt: 172 rollout runbook (SubQ writer docs, round 1/3)
+
+- Worktree: `~/orca/tmp/t3-install-runbook`
+- Branch: `t3-install-runbook`, created from `2612912e` (candidate 8h)
+- Deliverable: `install-runbook-172.md` (new) and this receipt. No other file.
+- Sources read: lane B2 `ios-headless-install-developer.md` @ `77af854a` (branch `t3-headless-verify`);
+  the 168 precheck `rollout-precheck-168.md` @ `bf25f153` (branch `t3-rollout-precheck`); the staging-1
+  receipt `~/orca/tmp/t3-stage-172-receipt/receipt.md`; `mac/fork-install.sh`, `mac/build-dmg.sh`,
+  `mac/scripts/stage-ios-ipa.sh` and `mac/build-app.sh` in this tree.
+- Drafted: per-device Mac, Galaxy, iPhone Duo and MJ iPad sections with exact install commands
+  (`shared/iossign-host.js --install-developer`, `adb install -r`, DMG install), UDIDs/serials,
+  preconditions (unlock, Developer Mode, profiles to 2026-12-19, Xcode boundary 2026-12-16), a
+  readback per device, and rollback to the 168 artifacts.
+- Open: the four `[FINAL-SHA]` digests, the final staging path and the final checkout commit.
+- Did not: execute any command, install, sign, build, touch a device, modify any existing file, or push.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 8h)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-8h`
