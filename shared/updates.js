@@ -282,6 +282,7 @@ class Updates {
       store: this.store,
     };
     this.file = '';
+    this.installPromise = null;
     this.timer = null;
     this.first = null;
   }
@@ -429,20 +430,40 @@ class Updates {
     return !!(this.self && this.self.kind && s.available && s.download && this.self.fits(s.download));
   }
 
-  // Download (or reuse the download) and install now.
-  async install() {
+  // Download (or reuse the download) and install now. One transaction at a time: a second call
+  // while one runs joins it instead of dispatching the installer again.
+  install() {
+    if (this.installPromise) return this.installPromise;
     if (!this._installable() || this.status.stage === 'downloading' || this.status.stage === 'installing') return;
+    this.installPromise = this._install().finally(() => { this.installPromise = null; });
+    return this.installPromise;
+  }
+
+  async _install() {
     try {
+      // Getting the file is not the transaction: it dispatches nothing, and it re-downloads when
+      // the ready file's identity no longer matches the release. The transaction is captured
+      // below, before the hash await that can race it.
       await this._fetchFile();
+      // ONE transaction: the asset, its version and the file, frozen. The hash below yields, and a
+      // check may replace any of them meanwhile; the installer is given only this snapshot,
+      // never the mutable latest.
+      const tx = this._transaction();
+      if (!tx) throw new Error('The update isn’t ready to install');
       // The bytes are checked once more against the release's digest and size before an installer
       // sees them: a ready file is never installed on the strength of its name alone.
-      if (!(await fileMatches(this.file, this.status.download))) {
+      if (!(await fileMatches(tx.file, tx.asset))) {
         this.file = '';
         this.readyIdentity = '';
         throw new Error('The downloaded update doesn’t match the release’s file');
       }
+      // A check that ran during the hash may have refreshed the asset (same tag, a new digest or
+      // size), moved to a new tag, or found no release (404). Only the release that is current
+      // now, and exactly this snapshot of it, may be installed: never the old bytes under a new
+      // version, an empty path or a null version. A retry picks the new asset up.
+      if (!this._sameTransaction(tx)) throw new Error('The update changed while it was being checked. Try again.');
       this._set({ stage: 'installing', installError: '' });
-      await this.self.install(this.file, this.status.latest);
+      await this.self.install(tx.file, tx.version);
       // Windows: the installer closes this app; if its UAC prompt is declined, this one carries on.
       if (this.platform === 'win') setTimeout(() => { if (this.status.stage === 'installing') this._set({ stage: 'ready' }); }, 120000);
     } catch (e) {
@@ -450,12 +471,42 @@ class Updates {
     }
   }
 
+  // The install's one transaction: the release's asset, its version and the ready file, frozen
+  // with the identity (tag, URL, digest and size) that ties them together.
+  _transaction() {
+    const s = this.status;
+    const d = s.download;
+    const version = String(s.latest || '');
+    const file = String(this.file || '');
+    if (!version || !file || !d || !d.url) return null;
+    const asset = Object.freeze({
+      name: String(d.name || ''),
+      url: String(d.url),
+      size: Number(d.size) || 0,
+      digest: String(d.digest || '').toLowerCase(),
+    });
+    return Object.freeze({ tag: version, version, file, asset, identity: assetIdentity(asset, version) });
+  }
+
+  // The release is still exactly this transaction: eligible now, and the same tag, URL, digest and size.
+  _sameTransaction(tx) {
+    const s = this.status;
+    return !!(tx && this._installable() && s.download && assetIdentity(s.download, s.latest) === tx.identity);
+  }
+
   async _fetchFile() {
     const d = this.status.download;
     const identity = assetIdentity(d, this.status.latest);
     if (this.file && this.status.stage === 'ready' && this.readyIdentity === identity) return;
     this._set({ stage: 'downloading', progress: 0, installError: '' });
-    this.file = await this.self.download(d, (f) => this._set({ progress: f }));
+    const file = await this.self.download(d, (f) => this._set({ progress: f }));
+    // The release may have been replaced while the bytes came in: those bytes are not this
+    // release's file, so they are never made ready under its identity.
+    if (assetIdentity(this.status.download, this.status.latest) !== identity) {
+      this._set({ stage: '', progress: 0 });
+      throw new Error('The update changed while it was downloading. Try again.');
+    }
+    this.file = file;
     this.readyIdentity = identity;
     this._set({ stage: 'ready', progress: 1 });
   }
