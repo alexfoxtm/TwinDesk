@@ -173,6 +173,7 @@ class ScreenStreamer(private val ctx: Context, private val projection: MediaProj
     }
     @Volatile var running = false; private set
     private var gen = 0 // encoder generation: a rotation makes a new one
+    private var captureId = Display.DEFAULT_DISPLAY // the display the picture is sized from
     private val main = Handler(Looper.getMainLooper())
     private val dm = ctx.getSystemService(DisplayManager::class.java)
 
@@ -183,11 +184,13 @@ class ScreenStreamer(private val ctx: Context, private val projection: MediaProj
             if (!running) return
             // The fold turns the inner panel off as the cover (id 1 on Samsung) comes on, and
             // either event may arrive first, so both the active and the default id count.
-            val active = activeDisplay(dm)?.displayId ?: Display.DEFAULT_DISPLAY
+            val active = captureDisplay(dm)?.displayId ?: Display.DEFAULT_DISPLAY
             if (!displayChangeMatters(id, active)) return
-            val (sw, sh) = screen()
+            val (sw, sh) = screen().let { it.first to it.second }
             val s = core.mirror.size
-            if (sw != s[2] || sh != s[3]) runCatching { encode() }.onFailure { fail(it) }
+            // A fold can hand the picture to a panel of the same pixel size: the display id
+            // counts too, so the size, density and stream metadata are the new panel's.
+            if (active != captureId || sw != s[2] || sh != s[3]) runCatching { encode() }.onFailure { fail(it) }
         }
     }
 
@@ -239,7 +242,7 @@ class ScreenStreamer(private val ctx: Context, private val projection: MediaProj
     @Suppress("DEPRECATION")
     private fun screen(): Triple<Int, Int, Int> {
         val m = DisplayMetrics()
-        val d = activeDisplay(dm) ?: dm?.getDisplay(Display.DEFAULT_DISPLAY) ?: return Triple(0, 0, 0)
+        val d = captureDisplay(dm) ?: return Triple(0, 0, 0)
         d.getRealMetrics(m)
         return Triple(m.widthPixels, m.heightPixels, m.densityDpi)
     }
@@ -247,6 +250,7 @@ class ScreenStreamer(private val ctx: Context, private val projection: MediaProj
     // A new encoder at the screen's size now (first, and after each turn), into the virtual display.
     private fun encode() {
         stopEncoder()
+        captureId = captureDisplay(dm)?.displayId ?: Display.DEFAULT_DISPLAY
         val (sw, sh, dpi) = screen()
         val long = maxOf(sw, sh)
         val want = core.mirror.maxSize.let { if (it in 1 until long) it else minOf(long, 1920) }

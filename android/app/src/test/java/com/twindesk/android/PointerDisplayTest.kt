@@ -152,6 +152,35 @@ class PointerDisplayTest {
         )
     }
 
+    @Test fun theCaptureSourceFollowsTheActiveDisplay() {
+        // Folded: the cover (id 1) is on, the inner panel off. The shared picture is sized and
+        // its stream metadata set from the cover, not the dark inner panel.
+        assertEquals(1, captureDisplayId(listOf(ScreenState(0, on = false), ScreenState(1, on = true))))
+        // Unfolded: the inner panel wins while it is on.
+        assertEquals(0, captureDisplayId(listOf(ScreenState(0, on = true), ScreenState(1, on = true))))
+        // Nothing says which is in use: the default.
+        assertEquals(0, captureDisplayId(listOf(ScreenState(0, on = false), ScreenState(1, on = false))))
+        // A screen-share mirror is on while it runs and never becomes the capture source.
+        assertEquals(
+            1,
+            captureDisplayId(listOf(ScreenState(0, on = false), ScreenState(1, on = true), ScreenState(2, on = true, virtual = true))),
+        )
+    }
+
+    @Test fun aVirtualDisplayIsNeverThePointerTargetEvenWhenOn() {
+        val inner = PointerScreen(0, 400, 800, 0, 160, isDefault = true, presentation = false, appWindow = false, on = false)
+        val cover = PointerScreen(1, 360, 780, 0, 160, isDefault = false, presentation = false, appWindow = false, on = true)
+        // The screen-share mirror keeps running with the inner panel off, and Android reports it
+        // STATE_ON: it is the app's own display, not the panel in use.
+        val mirror = PointerScreen(2, 640, 480, 0, 160, isDefault = false, presentation = false, appWindow = false, on = true, virtual = true)
+        assertEquals(cover, pointerDisplay(listOf(inner, cover, mirror), deskMode = false))
+        // Only the mirror says it is on: the default keeps the pointer, never the mirror.
+        assertEquals(inner, pointerDisplay(listOf(inner, mirror), deskMode = false))
+        // scrcpy's app window is public (no private flag), but it is still a virtual display.
+        val app = mirror.copy(id = 3, appWindow = true, presentation = true)
+        assertEquals(inner, pointerDisplay(listOf(inner, app), deskMode = false))
+    }
+
     @Test fun aDisplayChangeMattersForTheActiveAndTheDefaultDisplay() {
         // Folded, the cover is active: its change and the inner panel's both re-encode.
         assertTrue(displayChangeMatters(1, activeId = 1))
@@ -190,6 +219,31 @@ class PointerDisplayTest {
             cover.setState(Display.STATE_OFF)
             inner.setState(Display.STATE_ON)
             ShadowDisplayManager.removeDisplay(coverId)
+        }
+    }
+
+    @Test fun aPrivateMirrorDisplayIsNotTheCaptureSourceOrThePointer() {
+        val manager = context.getSystemService(DisplayManager::class.java)
+        val inner = shadowOf(manager.getDisplay(Display.DEFAULT_DISPLAY))
+        val mirrorId = ShadowDisplayManager.addDisplay("w640dp-h480dp-mdpi")
+        val mirror = shadowOf(manager.getDisplay(mirrorId))
+        try {
+            inner.setState(Display.STATE_OFF)
+            // A screen-share mirror is a private virtual display, and Android reports it on
+            // while it runs.
+            mirror.setFlags(Display.FLAG_PRIVATE)
+            mirror.setState(Display.STATE_ON)
+            assertEquals(Display.DEFAULT_DISPLAY, captureDisplay(manager)?.displayId)
+            assertEquals(Display.DEFAULT_DISPLAY, pointerDisplay(context)?.id)
+            // A real panel that is on is the panel in use.
+            mirror.setFlags(0)
+            assertEquals(mirrorId, captureDisplay(manager)?.displayId)
+            assertEquals(mirrorId, pointerDisplay(context)?.id)
+        } finally {
+            mirror.setFlags(0)
+            mirror.setState(Display.STATE_OFF)
+            inner.setState(Display.STATE_ON)
+            ShadowDisplayManager.removeDisplay(mirrorId)
         }
     }
 }

@@ -787,16 +787,20 @@ class PeerCaptureService : Service() {
 
     private val rotation = object : DisplayManager.DisplayListener {
         private var last = Pair(0, 0)
+        private var lastId = Display.DEFAULT_DISPLAY
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
         override fun onDisplayChanged(id: Int) {
             // The fold turns the inner panel off as the cover (id 1 on Samsung) comes on, and
             // either event may arrive first, so both the active and the default id count.
-            val active = activeDisplay(dm)?.displayId ?: Display.DEFAULT_DISPLAY
+            val active = captureDisplay(dm)?.displayId ?: Display.DEFAULT_DISPLAY
             if (!displayChangeMatters(id, active)) return
             val (w, h) = screen().let { it.first to it.second }
-            if (last != Pair(w, h)) {
+            // A fold can hand the picture to a panel of the same pixel size: the display id
+            // counts too, so the size, density and stream metadata are the new panel's.
+            if (last != Pair(w, h) || lastId != active) {
                 last = Pair(w, h)
+                lastId = active
                 if (PeerScreen.screenActive && codec != null) runCatching { encode() }
             }
         }
@@ -807,7 +811,7 @@ class PeerCaptureService : Service() {
     @Suppress("DEPRECATION")
     private fun screen(): Triple<Int, Int, Int> {
         val m = DisplayMetrics()
-        val d = activeDisplay(dm) ?: dm?.getDisplay(Display.DEFAULT_DISPLAY) ?: return Triple(0, 0, 0)
+        val d = captureDisplay(dm) ?: return Triple(0, 0, 0)
         d.getRealMetrics(m)
         return Triple(m.widthPixels, m.heightPixels, m.densityDpi)
     }
