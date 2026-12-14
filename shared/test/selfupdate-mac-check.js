@@ -1,7 +1,12 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// shared/selfupdate.js _macCheck: the actual inspection seam, driven with fake codesign/plutil
-// and disposable bundles. An official fork asset is exactly the release tag's marketing version
-// and build, canonically spelled; a malformed, unreadable or missing piece refuses, never passes.
+// shared/selfupdate.js _macCheck against the real Mac bundle layout, driven with fake
+// codesign/plutil and disposable bundles: TwinDesk Fork.app, its MacShareShare extension under
+// Contents/PlugIns and, only on a Camera profile, the Camera system extension under
+// Contents/Library/SystemExtensions. The canonical Mac build always ships MacShareShare, even when
+// the installed app predates it; the Camera system extension is optional and checked only when it
+// is there; Broadcast is not a Mac extension. An official fork asset is exactly the release tag's
+// marketing version and build, canonically spelled; a malformed, unreadable or missing piece
+// refuses, never passes.
 'use strict';
 const fs = require('fs');
 const Module = require('module');
@@ -12,6 +17,12 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'selfupdate-mac-check-'));
 process.on('exit', () => fs.rmSync(root, { recursive: true, force: true }));
 const shared = path.join(__dirname, '..');
 const file = path.join(shared, 'selfupdate.js');
+
+const ID = 'io.github.alexfoxtm.twindesk';
+const SHARE = 'MacShareShare';
+const CAMERA = `${ID}.camera`;
+const shareDir = (app) => path.join(app, 'Contents', 'PlugIns', `${SHARE}.appex`);
+const cameraDir = (app) => path.join(app, 'Contents', 'Library', 'SystemExtensions', `${CAMERA}.systemextension`);
 
 // The fake /usr/bin/plutil: reads the fixture's JSON Info.plist, and fails like plutil on a
 // missing file, invalid JSON or an absent key.
@@ -34,7 +45,7 @@ function fakeTools() {
       if (typeof opts === 'function') { cb = opts; opts = {}; }
       let r;
       if (cmd === '/usr/bin/codesign') {
-        r = { code: 0, out: args[0] === '-d' ? 'designated => identifier "io.github.alexfoxtm.twindesk" and anchor apple generic\n' : '', err: '' };
+        r = { code: 0, out: args[0] === '-d' ? `designated => identifier "${ID}" and anchor apple generic\n` : '', err: '' };
       } else if (cmd === '/usr/bin/plutil') {
         r = plutil(args);
       } else {
@@ -63,60 +74,107 @@ function bundle(dir, info) {
   fs.mkdirSync(path.join(dir, 'Contents'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'Contents', 'Info.plist'), JSON.stringify(info));
 }
-const ID = 'io.github.alexfoxtm.twindesk';
-// A TwinDesk.app with Share and Broadcast extensions, all at the release's fields unless changed.
-function makeApp(dir, { short = '3.3.4', build = '173', extensions = ['Share', 'Broadcast'] } = {}) {
-  bundle(dir, { CFBundleIdentifier: ID, CFBundleShortVersionString: short, CFBundleVersion: build });
-  for (const name of extensions) {
-    bundle(path.join(dir, 'Contents', 'PlugIns', `${name}.appex`), {
-      CFBundleIdentifier: `${ID}.${name.toLowerCase()}`,
-      CFBundleShortVersionString: short,
-      CFBundleVersion: build,
-    });
+
+// A TwinDesk Fork.app as the Mac build makes it: the fork's app id, its MacShareShare extension,
+// and (only on a Camera profile) the Camera system extension, all at the release's fields unless
+// changed. There is no Broadcast extension on the Mac.
+function makeApp(dir, { short = '3.3.4', build = '173', share = true, camera = false,
+  cameraID = CAMERA, cameraShort = short, cameraBuild = build } = {}) {
+  bundle(dir, { CFBundleIdentifier: ID, CFBundleName: 'TwinDesk Fork', CFBundlePackageType: 'APPL', CFBundleShortVersionString: short, CFBundleVersion: build });
+  if (share) {
+    bundle(shareDir(dir), { CFBundleIdentifier: `${ID}.share`, CFBundleName: 'TwinDesk Fork', CFBundlePackageType: 'XPC!', CFBundleShortVersionString: short, CFBundleVersion: build });
+  }
+  if (camera) {
+    bundle(cameraDir(dir), { CFBundleIdentifier: cameraID, CFBundleName: 'TwinDesk Camera', CFBundlePackageType: 'SYSX', CFBundleShortVersionString: cameraShort, CFBundleVersion: cameraBuild });
   }
 }
-function setField(dir, name, key, value) {
-  const plist = path.join(name ? path.join(dir, 'Contents', 'PlugIns', `${name}.appex`) : dir, 'Contents', 'Info.plist');
+
+// One field of a named bundle's Info.plist; undefined removes the key.
+function setField(dir, key, value) {
+  const plist = path.join(dir, 'Contents', 'Info.plist');
   const info = JSON.parse(fs.readFileSync(plist, 'utf8'));
-  info[key] = value;
+  if (value === undefined) delete info[key];
+  else info[key] = value;
   fs.writeFileSync(plist, JSON.stringify(info));
 }
+const malformed = (dir) => fs.writeFileSync(path.join(dir, 'Contents', 'Info.plist'), '{ not a plist');
+const unreadable = (dir) => {
+  const plist = path.join(dir, 'Contents', 'Info.plist');
+  fs.rmSync(plist);
+  fs.symlinkSync('missing', plist);
+};
 
 const cases = [
-  { name: 'exact marketing version and build', tag: '3.3.4-173', expect: null },
+  // The tag's own fields, and the ways a bundle can differ.
+  { name: 'the canonical Mac app at the release tag', tag: '3.3.4-173', expect: null },
   { name: 'a higher build is another release', tag: '3.3.4-173',
-    change: (staged) => setField(staged, '', 'CFBundleVersion', '174'), expect: /has build 174, not 173/ },
+    change: (staged) => setField(staged, 'CFBundleVersion', '174'), expect: /has build 174, not 173/ },
   { name: 'a leading-zero build is not canonical', tag: '3.3.4-173',
-    change: (staged) => setField(staged, '', 'CFBundleVersion', '0173'), expect: /has build 0173, not 173/ },
+    change: (staged) => setField(staged, 'CFBundleVersion', '0173'), expect: /has build 0173, not 173/ },
   { name: 'a build above 9999 is out of range', tag: '3.3.4-173',
-    change: (staged) => setField(staged, '', 'CFBundleVersion', '10000'), expect: /has build 10000, not 173/ },
+    change: (staged) => setField(staged, 'CFBundleVersion', '10000'), expect: /has build 10000, not 173/ },
+  { name: 'a different marketing version refuses', tag: '3.3.4-173',
+    change: (staged) => setField(staged, 'CFBundleShortVersionString', '3.3.5'), expect: /has version 3\.3\.5, not 3\.3\.4/ },
+  { name: 'the MacShareShare build is checked too', tag: '3.3.4-173',
+    change: (staged) => setField(shareDir(staged), 'CFBundleVersion', '172'), expect: /MacShareShare has build 172, not 173/ },
+
+  // A malformed or unreadable plist is a refusal naming the bundle, never a skip.
   { name: 'a malformed app plist refuses', tag: '3.3.4-173',
-    change: (staged) => fs.writeFileSync(path.join(staged, 'Contents', 'Info.plist'), '{ not a plist'),
-    expect: /Staged TwinDesk Info\.plist can’t be read \(CFBundleIdentifier\)/ },
-  { name: 'a malformed extension plist refuses', tag: '3.3.4-173',
-    change: (staged) => fs.writeFileSync(path.join(staged, 'Contents', 'PlugIns', 'Share.appex', 'Contents', 'Info.plist'), '{ not a plist'),
-    expect: /Share Info\.plist can’t be read/ },
-  { name: 'an unreadable extension plist refuses', tag: '3.3.4-173',
-    change: (staged) => {
-      const plist = path.join(staged, 'Contents', 'PlugIns', 'Broadcast.appex', 'Contents', 'Info.plist');
-      fs.rmSync(plist);
-      fs.symlinkSync('missing', plist);
-    },
-    expect: /Broadcast Info\.plist can’t be read/ },
+    change: (staged) => malformed(staged), expect: /Staged TwinDesk Info\.plist can’t be read \(CFBundleIdentifier\)/ },
+  { name: 'a malformed MacShareShare plist refuses', tag: '3.3.4-173',
+    change: (staged) => malformed(shareDir(staged)), expect: /MacShareShare Info\.plist can’t be read/ },
+  { name: 'an unreadable MacShareShare plist refuses', tag: '3.3.4-173',
+    change: (staged) => unreadable(shareDir(staged)), expect: /MacShareShare Info\.plist can’t be read/ },
   { name: 'an extension list that cannot be read refuses', tag: '3.3.4-173',
     change: (staged) => { fs.rmSync(path.join(staged, 'Contents', 'PlugIns'), { recursive: true }); fs.writeFileSync(path.join(staged, 'Contents', 'PlugIns'), ''); },
     expect: /extensions can’t be read/ },
-  { name: 'a missing required extension refuses', tag: '3.3.4-173',
-    change: (staged) => fs.rmSync(path.join(staged, 'Contents', 'PlugIns', 'Broadcast.appex'), { recursive: true }),
-    expect: /missing the Broadcast extension/ },
+  { name: 'a system extension list that cannot be read refuses', tag: '3.3.4-173',
+    change: (staged) => { fs.mkdirSync(path.join(staged, 'Contents', 'Library'), { recursive: true }); fs.writeFileSync(path.join(staged, 'Contents', 'Library', 'SystemExtensions'), ''); },
+    expect: /system extensions can’t be read/ },
+
+  // The canonical Mac build always has MacShareShare, even if the installed app predates it.
+  { name: 'an old app without MacShareShare still updates to one', tag: '3.3.4-173', app: { share: false }, expect: null },
+  { name: 'the canonical build needs MacShareShare even when the old app lacks it', tag: '3.3.4-173',
+    app: { share: false }, staged: { share: false }, expect: /missing the MacShareShare extension/ },
+  { name: 'an installed MacShareShare cannot be dropped', tag: '3.3.4-173',
+    staged: { share: false }, expect: /missing the MacShareShare extension/ },
+
+  // The Camera system extension is optional: never required where it is absent, and when it is
+  // there it must be TwinDesk Camera with the release's version fields.
+  { name: 'a Camera profile app is accepted with its system extension', tag: '3.3.4-173', staged: { camera: true }, expect: null },
+  { name: 'a Camera system extension with another identity refuses', tag: '3.3.4-173',
+    staged: { camera: true, cameraID: 'com.example.camera' }, expect: /system extension is com\.example\.camera, not TwinDesk Camera/ },
+  { name: 'a malformed Camera system extension plist refuses', tag: '3.3.4-173',
+    staged: { camera: true }, change: (staged) => malformed(cameraDir(staged)), expect: /io\.github\.alexfoxtm\.twindesk\.camera Info\.plist can’t be read/ },
+  { name: 'a Camera system extension build is checked', tag: '3.3.4-173',
+    staged: { camera: true, cameraBuild: '172' }, expect: /io\.github\.alexfoxtm\.twindesk\.camera has build 172, not 173/ },
+  { name: 'a Camera system extension marketing version is checked', tag: '3.3.4-173',
+    staged: { camera: true, cameraShort: '3.3.5' }, expect: /io\.github\.alexfoxtm\.twindesk\.camera has version 3\.3\.5, not 3\.3\.4/ },
+  { name: 'an installed Camera system extension cannot be dropped', tag: '3.3.4-173',
+    app: { camera: true }, expect: /missing the io\.github\.alexfoxtm\.twindesk\.camera system extension/ },
+
+  // The no-fork-tag / marketing-only debug flow still ignores the build, but does not skip the
+  // structure checks: fields are read, and the canonical extension is still required.
+  { name: 'a marketing-only tag leaves the build alone', tag: '3.3.4',
+    change: (staged) => setField(shareDir(staged), 'CFBundleVersion', '172'), expect: null },
+  { name: 'a marketing-only tag accepts an empty build', tag: '3.3.4',
+    change: (staged) => setField(shareDir(staged), 'CFBundleVersion', ''), expect: null },
+  { name: 'no tag leaves the build alone', tag: '',
+    change: (staged) => setField(shareDir(staged), 'CFBundleVersion', '172'), expect: null },
+  { name: 'no tag still refuses a malformed MacShareShare plist', tag: '',
+    change: (staged) => malformed(shareDir(staged)), expect: /MacShareShare Info\.plist can’t be read/ },
+  { name: 'no tag still needs the canonical MacShareShare', tag: '',
+    app: { share: false }, staged: { share: false }, expect: /missing the MacShareShare extension/ },
+  { name: 'a fork tag still refuses an empty build', tag: '3.3.4-173',
+    change: (staged) => setField(shareDir(staged), 'CFBundleVersion', ''), expect: /MacShareShare has build none, not 173/ },
 ];
 
 async function runCase(c) {
   const dir = fs.mkdtempSync(path.join(root, 'case-'));
   const app = path.join(dir, 'TwinDesk Fork.app');
   const staged = path.join(dir, 'Staged TwinDesk.app');
-  makeApp(app);
-  makeApp(staged);
+  makeApp(app, c.app);
+  makeApp(staged, c.staged);
   if (c.change) c.change(staged, app);
   tools = fakeTools();
   const { SelfUpdate } = load();

@@ -1,7 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // shared/selfupdate.js: a Mac update is the release tag's marketing version and build, compared
-// separately with CFBundleShortVersionString and CFBundleVersion of the app and each extension
-// (Share, Broadcast), never the whole tag against the marketing field alone.
+// separately with CFBundleShortVersionString and CFBundleVersion of the app and each bundle
+// (extensions and system extensions), never the whole tag against the marketing field alone.
 'use strict';
 const assert = require('assert');
 const fs = require('fs');

@@ -4,7 +4,8 @@
 //
 //   mac       the DMG is mounted read-only, its TwinDesk.app copied next to this one and checked:
 //             a valid signature, the same bundle id, the release's marketing version and build in
-//             the app and each extension, and above all the same designated requirement as this
+//             the app, each extension and any system extension, and above all the same designated
+//             requirement as this
 //             app (the "TwinDesk Self-Signed" certificate). macOS
 //             keeps Screen Recording, Accessibility and the other permissions by that requirement
 //             and the app's path, so the new app is swapped in at the same path once this one has
@@ -38,6 +39,11 @@ const run = (cmd, args, opts = {}) => new Promise((resolve) => {
 });
 const STARTED_MS = 90 * 1000; // a new Mac app that hasn't said it started by then is taken back (#204)
 const FORCE_QUIT_MS = 15000; // asked to quit and still running this long: it exits (_quit)
+// The canonical Mac app: the fork's bundle id, the Share extension every Mac build ships, and the
+// optional Camera system extension (only a build with the Camera profile carries it).
+const FORK_ID = 'io.github.alexfoxtm.twindesk';
+const SHARE_EXTENSION = 'MacShareShare';
+const CAMERA_EXTENSION = `${FORK_ID}.camera`;
 const exists = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
 const writable = (p) => { try { fs.accessSync(p, fs.constants.W_OK); return true; } catch { return false; } };
 // Removes a half-written download after its stream let go of it (Windows can't unlink it open).
@@ -294,9 +300,30 @@ class SelfUpdate {
     // Every extension this TwinDesk ships must still be there: an update that silently dropped
     // one would install an app less capable than the one it replaces.
     const stagedBundles = bundleDirs(staged, { strict: true });
+    // The canonical Mac build always ships the Share extension. An older installed TwinDesk may
+    // predate it, so the fork's flavor itself requires it, not only what the old app happens to
+    // have: an update must never install the fork's app without it.
+    if (id === FORK_ID && !stagedBundles.some((bundle) => bundle.kind === 'appex' && bundle.name === SHARE_EXTENSION)) {
+      throw new Error(`The disk image is missing the ${SHARE_EXTENSION} extension`);
+    }
     for (const name of requiredExtensions(app)) {
-      if (!stagedBundles.some((bundle) => bundle.name.toLowerCase() === name.toLowerCase())) {
+      if (!stagedBundles.some((bundle) => bundle.kind === 'appex' && bundle.name.toLowerCase() === name.toLowerCase())) {
         throw new Error(`The disk image is missing the ${name} extension`);
+      }
+    }
+    // The Camera system extension is optional: only a profile with the Camera entitlement carries
+    // it, so it is required only when this TwinDesk has it, never on a profile where it is absent.
+    for (const name of requiredSystemExtensions(app)) {
+      if (!stagedBundles.some((bundle) => bundle.kind === 'systemextension' && bundle.name === name)) {
+        throw new Error(`The disk image is missing the ${name} system extension`);
+      }
+    }
+    // One that is there must be TwinDesk Camera: another identity would install someone else's
+    // extension under this app's approval. Its version fields are checked with the other bundles.
+    for (const bundle of stagedBundles.filter((b) => b.kind === 'systemextension')) {
+      const extensionID = await plistField(path.join(bundle.dir, 'Contents', 'Info.plist'), 'CFBundleIdentifier');
+      if (extensionID !== CAMERA_EXTENSION) {
+        throw new Error(`The disk image’s system extension is ${extensionID || 'unnamed'}, not TwinDesk Camera`);
       }
     }
     // Both fields are read even without a tag, so a malformed or unreadable plist is a refusal
@@ -355,43 +382,60 @@ class SelfUpdate {
 const plistField = async (plist, key, whose = 'The disk image’s') => {
   const r = await run('/usr/bin/plutil', ['-extract', key, 'raw', plist]);
   if (r.code !== 0) {
-    const bundle = path.basename(path.dirname(path.dirname(plist))).replace(/\.(appex|app)$/i, '') || 'TwinDesk';
+    const bundle = path.basename(path.dirname(path.dirname(plist))).replace(/\.(appex|app|systemextension)$/i, '') || 'TwinDesk';
     throw new Error(`${whose} ${bundle} Info.plist can’t be read (${key}): ${(r.err || r.out).trim() || `plutil exited ${r.code}`}`);
   }
   return r.out.trim();
 };
 
-// The app and every extension inside it: the bundles whose version fields an update must match.
-// An extension is a .appex under Contents/PlugIns, whatever its name (Share, Broadcast, ...).
+// The app and every bundle an update must carry: the .appex extensions under Contents/PlugIns and
+// the .systemextension system extensions under Contents/Library/SystemExtensions. An extension is
+// any bundle with that suffix, whatever its name (MacShareShare, the Camera, ...).
 function bundleDirs(app, { strict = false } = {}) {
-  const dirs = [{ name: 'TwinDesk', dir: app }];
-  let names = [];
-  try {
-    names = fs.readdirSync(path.join(app, 'Contents', 'PlugIns'));
-  } catch (e) {
-    // No PlugIns folder is an app with no extensions. One that exists but can't be listed is an
-    // inspection error: a strict caller refuses instead of checking the app without them.
-    if (strict && e.code !== 'ENOENT') throw new Error(`The disk image’s extensions can’t be read: ${e.message}`);
-    return dirs;
-  }
-  for (const name of names.sort()) {
-    if (/\.appex$/i.test(name)) {
-      dirs.push({ name: name.replace(/\.appex$/i, ''), dir: path.join(app, 'Contents', 'PlugIns', name) });
+  const dirs = [{ name: 'TwinDesk', dir: app, kind: 'app' }];
+  for (const [folder, suffix, kind, label] of [
+    [path.join('Contents', 'PlugIns'), /\.appex$/i, 'appex', 'extensions'],
+    [path.join('Contents', 'Library', 'SystemExtensions'), /\.systemextension$/i, 'systemextension', 'system extensions'],
+  ]) {
+    let names = [];
+    try {
+      names = fs.readdirSync(path.join(app, folder));
+    } catch (e) {
+      // No such folder is an app without those bundles. One that exists but can't be listed is an
+      // inspection error: a strict caller refuses instead of checking the app without them.
+      if (strict && e.code !== 'ENOENT') throw new Error(`The disk image’s ${label} can’t be read: ${e.message}`);
+      continue;
+    }
+    for (const name of names.sort()) {
+      if (suffix.test(name)) {
+        dirs.push({ name: name.replace(suffix, ''), dir: path.join(app, folder, name), kind });
+      }
     }
   }
   return dirs;
 }
 
-// The extensions this TwinDesk ships: the update must carry every one of them.
-function requiredExtensions(app) {
+// The bundle names with this suffix in one of the app's folders. A folder that can't be read is a
+// refusal, never an app checked as if it shipped nothing.
+function shippedNames(app, folder, suffix, label) {
   let names;
   try {
-    names = fs.readdirSync(path.join(app, 'Contents', 'PlugIns'));
+    names = fs.readdirSync(path.join(app, folder));
   } catch (e) {
     if (e.code === 'ENOENT') return [];
-    throw new Error(`This TwinDesk’s extensions can’t be read: ${e.message}`);
+    throw new Error(`This TwinDesk’s ${label} can’t be read: ${e.message}`);
   }
-  return names.filter((name) => /\.appex$/i.test(name)).map((name) => name.replace(/\.appex$/i, ''));
+  return names.filter((name) => suffix.test(name)).map((name) => name.replace(suffix, ''));
+}
+
+// The extensions this TwinDesk ships: the update must carry every one of them.
+function requiredExtensions(app) {
+  return shippedNames(app, path.join('Contents', 'PlugIns'), /\.appex$/i, 'extensions');
+}
+
+// The system extensions this TwinDesk ships: only a profile with the Camera entitlement has one.
+function requiredSystemExtensions(app) {
+  return shippedNames(app, path.join('Contents', 'Library', 'SystemExtensions'), /\.systemextension$/i, 'system extensions');
 }
 
 // Both version fields of each bundle. read(plist, key) is the platform's plist reader; a fixture
