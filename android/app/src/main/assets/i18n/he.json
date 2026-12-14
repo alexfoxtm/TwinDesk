@@ -1707,5 +1707,12 @@
   "One tap away when the bar has room. Off: under View options or More": "בהקשה אחת כשהסרגל פנוי. כבוי: תחת View options או עוד",
   "One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops": "בהקשה אחת כשהסרגל פנוי וה-Mac מאפשר לטלפון הזה להחליף שולחנות עבודה. כבוי: תחת עוד או צגים ושולחנות עבודה",
   "Previous and next desktop": "שולחן העבודה הקודם והבא",
-  "Viewer controls": "בקרות הצפייה"
+  "Viewer controls": "בקרות הצפייה",
+  "Last seen {ago}": "נראה לאחרונה: {ago}",
+  "just now": "עכשיו",
+  "{count} h ago": "לפני {count} ש׳",
+  "1 day ago": "לפני יום",
+  "{count} days ago": "לפני {count} ימים",
+  "Not seen yet": "טרם נראה",
+  "Disconnected just now": "התנתק עכשיו"
 }

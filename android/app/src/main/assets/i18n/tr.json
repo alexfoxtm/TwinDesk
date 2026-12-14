@@ -1707,5 +1707,12 @@
   "One tap away when the bar has room. Off: under View options or More": "Çubukta yer varken tek dokunuş uzakta. Kapalı: Görünüm seçenekleri veya Diğer altında",
   "One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops": "Çubukta yer varken ve Mac bu telefona masaüstü değiştirme izni verdiğinde tek dokunuş uzakta. Kapalı: Diğer veya Ekranlar ve masaüstleri altında",
   "Previous and next desktop": "Önceki ve sonraki masaüstü",
-  "Viewer controls": "Görüntüleyici denetimleri"
+  "Viewer controls": "Görüntüleyici denetimleri",
+  "Last seen {ago}": "Son görülme: {ago}",
+  "just now": "az önce",
+  "{count} h ago": "{count} sa önce",
+  "1 day ago": "1 gün önce",
+  "{count} days ago": "{count} gün önce",
+  "Not seen yet": "Henüz görülmedi",
+  "Disconnected just now": "Az önce bağlantı kesildi"
 }

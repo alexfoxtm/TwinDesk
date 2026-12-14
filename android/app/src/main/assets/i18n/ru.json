@@ -1707,5 +1707,12 @@
   "One tap away when the bar has room. Off: under View options or More": "В одно касание, когда на панели есть место. Выкл.: в «Параметры просмотра» или «Ещё»",
   "One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops": "В одно касание, когда на панели есть место и Mac разрешает этому телефону переключать рабочие столы. Выкл.: в «Ещё» или «Дисплеи и рабочие столы»",
   "Previous and next desktop": "Предыдущий и следующий рабочий стол",
-  "Viewer controls": "Элементы управления просмотром"
+  "Viewer controls": "Элементы управления просмотром",
+  "Last seen {ago}": "Последний раз: {ago}",
+  "just now": "только что",
+  "{count} h ago": "{count} ч назад",
+  "1 day ago": "1 день назад",
+  "{count} days ago": "{count} дн. назад",
+  "Not seen yet": "Ещё не появлялся",
+  "Disconnected just now": "Только что отключено"
 }

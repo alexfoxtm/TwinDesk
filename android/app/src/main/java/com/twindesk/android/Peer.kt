@@ -127,6 +127,9 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     private fun defaultCaps(os: String) = if (os == "ios") setOf("clip", "notifs", "files", "screen", "photos")
         else setOf("clip", "notifs", "files", "screen", "photos", "messages", "fs", "sound")
     @Volatile var message = ""; private set
+    // When this run's session with the last phone ended: Connect with Android says "Disconnected
+    // just now" for it instead of drawing it like a pairing not used in months.
+    @Volatile var endedAt = 0L; private set
 
     // ---- pairing, as the host (mac/pairing.js) ----
     class PairReq(val ws: PeerServer.Ws, val id: String, val name: String, val commit: String, val nm: String) {
@@ -498,6 +501,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
 
     private fun ended() {
         Log.i("TwinDesk", "peer: session with $peerName ended")
+        endedAt = System.currentTimeMillis()
         role = ""
         synchronized(recentActivity) { recentActivity.clear() }
         key = ""

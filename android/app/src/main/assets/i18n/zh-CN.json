@@ -1707,5 +1707,12 @@
   "One tap away when the bar has room. Off: under View options or More": "栏中有空间时一键可达。关闭：在查看选项或更多中",
   "One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops": "栏中有空间且 Mac 允许此手机切换桌面时一键可达。关闭：在更多或显示器和桌面中",
   "Previous and next desktop": "上一个和下一个桌面",
-  "Viewer controls": "查看器控件"
+  "Viewer controls": "查看器控件",
+  "Last seen {ago}": "上次出现：{ago}",
+  "just now": "刚刚",
+  "{count} h ago": "{count} 小时前",
+  "1 day ago": "1 天前",
+  "{count} days ago": "{count} 天前",
+  "Not seen yet": "尚未出现",
+  "Disconnected just now": "刚刚断开连接"
 }

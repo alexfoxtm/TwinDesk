@@ -1707,5 +1707,12 @@
   "{name} was silenced already": "{name} was silenced already",
   "{name}: {percent}% left. Plug it in.": "{name}: {percent}% left. Plug it in.",
   "{time} remaining": "{time} remaining",
-  "{time} total": "{time} total"
+  "{time} total": "{time} total",
+  "Last seen {ago}": "上次出現：{ago}",
+  "just now": "剛剛",
+  "{count} h ago": "{count} 小時前",
+  "1 day ago": "1 天前",
+  "{count} days ago": "{count} 天前",
+  "Not seen yet": "尚未出現",
+  "Disconnected just now": "剛剛中斷連線"
 }

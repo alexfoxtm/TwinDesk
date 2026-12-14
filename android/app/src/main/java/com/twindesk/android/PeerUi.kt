@@ -119,6 +119,7 @@ fun AndroidSection(core: Core, v: Int) {
     // One card: the switch, then the phones found (nearby first, then paired ones that aren't).
     val paired = peer.paired()
     val near = peer.nearby()
+    val now = System.currentTimeMillis()
     var looking by remember { mutableStateOf(false) }
     LaunchedEffect(looking) { if (looking) { kotlinx.coroutines.delay(1500); looking = false } }
     MacCard(tr("Phones, tablets and TVs"), action = {
@@ -138,14 +139,22 @@ fun AndroidSection(core: Core, v: Int) {
                 f.port > 0 -> if (isPaired) tr("Paired · Ready") else tr("Ready to pair")
                 else -> if (isPaired) tr("Paired · Nearby") else tr("Nearby · Requires approval on that device")
             }
-            MacRow(f.name, if (f.tv) tr("TV, {state}", "state" to hint) else hint) {
+            PeerMarkRow(
+                f.name,
+                if (f.tv) tr("TV, {state}", "state" to hint) else hint,
+                PeerMark(connected = here, paired = isPaired, lastSeen = f.lastSeen, endedAt = if (peer.peerId == f.id) peer.endedAt else 0L),
+                now,
+            ) {
                 if (isPaired && !here) PButton(tr("Forget"), color = pal.muted) { peer.forget(f.id) }
                 if (peer.waitingFor == f.id) PButton(tr("Cancel")) { peer.cancelWait() }
                 else if (!here) PButton(if (isPaired) tr("Connect") else tr("Pair"), true) { peer.connect(f) }
             }
         }
         if (peer.on) for (h in paired.filter { h -> near.none { it.id == h.id } }) {
-            MacRow(h.name, tr("Paired · Not nearby")) { PButton(tr("Forget"), color = pal.muted) { peer.forget(h.id) } }
+            val mark = PeerMark(paired = true, lastSeen = h.lastSeen, endedAt = if (peer.peerId == h.id) peer.endedAt else 0L)
+            PeerMarkRow(h.name, if (peerPresence(mark, now) == PeerPresence.Dormant) tr("Paired") else tr("Paired · Not nearby"), mark, now) {
+                PButton(tr("Forget"), color = pal.muted) { peer.forget(h.id) }
+            }
         }
         if (peer.on && near.isEmpty() && paired.isEmpty()) MacRow(tr("Looking for phones…"), tr("Open TwinDesk on the other phone, on the same Wi-Fi network or hotspot."))
     }
