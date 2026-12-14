@@ -1,3 +1,35 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 10)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-10`
+- branch: `t3-integrated-candidate-10`, base `2612912e` (M8h head, pushed)
+- head: `cfff9f36` before this receipt (this receipt is the commit after it)
+- direction: two Grok-cleared lanes, `t3-docs-pins-3` `f1f84602` (docs rows) and `t3-allowlist-regen` `488d55f3` (test data). No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-docs-pins-3` | `f1f84602` | `0a9e99cc` | `docs/tests.md` and `receipt.md`. The branch's three new rows auto-merged; the Wi-Fi Direct row conflict kept the base's newer wording (already in 8h). `receipt.md` union keeps the 8h receipt, the lane receipt under it, and the stack once |
+| 2 | `t3-allowlist-regen` | `488d55f3` | `cfff9f36` | none; `receipt.md` auto-merged, `shared/test/i18n-extra-keys.json` regenerated |
+
+Both lane SHAs are ancestors of HEAD (`git merge-base --is-ancestor` -> 0).
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+| i18n full set (21 suites) | `node shared/test/<suite>.js` for i18n.js, i18n-mac, i18n-mac-features, i18n-mac-general, i18n-mac-shell, i18n-callaudio, i18n-callpop-owner, i18n-hud, i18n-phone-errors, i18n-player-owners, i18n-update-notifications, mac-i18n, lang-pick, traymenu, android-i18n, ios-i18n, web-i18n, and the four window suites | 0 each; `i18n-mac-window`, `i18n-player-window`, `i18n-hud-window`, `i18n-callpop-window` self-skip (`run with Electron`, no `mac/node_modules`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+`i18n.js` reports 3893 catalog entries; android 1716, iOS 1193, web 630 texts in 8 languages.
+
+## Unresolved
+
+1. The i18n guard stays one-directional: a stale allowlist entry whose key is still in the catalog is not caught by `shared/test/i18n.js` (inherited from the docs lane receipt).
+
+---
+
 # Receipt: i18n extra-key allowlist regeneration (round 1/3)
 
 - Worktree: `~/orca/tmp/t3-allowlist-regen`
