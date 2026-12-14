@@ -145,6 +145,84 @@ Both appended to the Existing coverage table, each written from a full read of t
 | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`entries: AGENTS.md, CLAUDE.md`, `scope: docs - 26 files, 26 reachable, 0 not`) |
 
 ---
+# Receipt: trackpad on the Remote touchpad, press then hover (SubQ writer FIX, round 2/3)
+
+- worktree: `~/orca/tmp/t3-trackpad-fix2`
+- branch: `t3-trackpad-fix2`, base `300ce5f9` (round 1)
+- head: written in the commit message (this receipt is in the commit it describes)
+
+## Review finding fixed
+
+Grok (High): after a press-and-move on the pad, the next hover jumped the remote pointer by the
+whole press travel. `pointerdown` stores the id in `fingers`, so the press `pointermove` takes the
+touch path and never updates `hoverX`/`hoverY`; `lift` left them stale; `pointerleave` does not
+fire while the press stays inside `#pad`; and the round-1 test never sent `pointerdown`.
+
+## Change
+
+- `android/app/src/main/assets/web/remote.js`: `hoverAt(e)` sets the hover point to the event's
+  position for a `mouse` pointer, and `lift` calls it. The next hover after a press measures from
+  where the press ended. A touch contact never moves the hover point (it stays on the touch path).
+- `shared/test/remote-trackpad.js`: the missing case first: pointerdown → move → lift → hover
+  moves by 10, not by the 110/50 press travel; plus a touch press between two hovers leaves the
+  hover point alone.
+- `docs/tests.md`: the Trackpad on the Remote touchpad row says both.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| red before the fix | `node shared/test/remote-trackpad.js` | 1 (`the hover after a press resumes where the press ended`: actual `[0, 110, 50, true]`, expected `[0, 10, 0, true]`) |
+| green, host Node 26.15.0 | `node shared/test/remote-trackpad.js` | 0 (`remote-trackpad: hover, wheel and touch passed`) |
+| touchpad strip | `node shared/test/remote-scroll-strip.js` | 0 (2 pass, 0 fail) |
+| phone remote pad | `node shared/test/phone-remote-pad.js` | 0 (`phone-remote-pad: passed`) |
+| syntax | `node --check` on both changed JS files | 0 each |
+
+## Mutant (applied alone, run, then reverted; exit 1)
+
+| Mutant | Caught by |
+|---|---|
+| `hoverAt(e)` removed from `lift` | `the hover after a press resumes where the press ended` |
+
+No push, no device, no build.
+
+---
+
+# Receipt: trackpad on the Remote touchpad (SubQ writer FIX, round 1/3)
+
+- worktree: `~/orca/tmp/t3-trackpad-remote`
+- branch: `t3-trackpad-remote`, base `eef91d92` (candidate 13)
+- head: written in the commit message (this receipt is in the commit it describes)
+- Fixes PT-2 (audit `t3-audit-ipad`): a trackpad gave no hover movement and no wheel scrolling on the Remote touchpad.
+
+## Change
+
+- `android/app/src/main/assets/web/remote.js`: a pointermove from a `mouse` pointer (the trackpad's hover) that is not a finger down moves the computer's pointer by its delta, 1:1 (the system already accelerates it), only with no button down; `pointerleave` forgets the last point. A `wheel` listener on the pad takes the event (`preventDefault`, `passive: false`) and feeds `scroll()`, the same path as the two-finger slide, so Reverse scrolling applies and the deltas stay pixels. The touch path is untouched: a finger still moves only while down, with the touch gain.
+- `shared/test/remote-trackpad.js` (new): loads the real page in a vm with a stub DOM and dispatches faked pointer and wheel events.
+- `docs/tests.md`: the Trackpad on the Remote touchpad row.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| before the fix | `node shared/test/remote-trackpad.js` on the base `remote.js` | 1 (`a hover moves by its delta, unscaled`: actual `[]`) |
+| green, host Node 26.15.0 | `node shared/test/remote-trackpad.js` | 0 (`remote-trackpad: hover, wheel and touch passed`) |
+| green, pinned Node 22.24.0 | same, `~/orca/tmp/node-22.24.0/bin` first in PATH | 0 (same line) |
+| touchpad strip | `node shared/test/remote-scroll-strip.js` | 0 (2 pass, 0 fail) |
+| phone remote pad | `node shared/test/phone-remote-pad.js` | 0 (`phone-remote-pad: passed`) |
+| syntax | `node --check` on both changed JS files | 0 each |
+
+## Mutants (each applied alone, run, then reverted; all exit 1)
+
+| Mutant | Caught by |
+|---|---|
+| the wheel listener removed | `the wheel is taken` |
+| the hover block removed | `a hover moves by its delta, unscaled` |
+
+No push, no device, no build.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 13)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-13`
