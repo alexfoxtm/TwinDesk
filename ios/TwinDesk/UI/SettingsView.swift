@@ -84,7 +84,9 @@ struct SettingsView: View {
                                     .frame(width: 28, height: 28).background(p.color, in: RoundedRectangle(cornerRadius: 7))
                                 Text(p.title)
                             }
-                        }.padding(.vertical, 6)
+                        }
+                        .accessibilityLabel(p.title)
+                        .padding(.vertical, 6)
                     }
                 }
                 .glassCard()

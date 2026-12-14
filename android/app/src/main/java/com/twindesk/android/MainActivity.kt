@@ -1506,7 +1506,7 @@ private fun SharedFolders(core: Core, v: Int) {
             @Suppress("UNUSED_EXPRESSION") v // the controls lambda is remembered separately
             if (pc != null) Primary(tr("Open")) { openPcShare(ctx) }
             else if (ble && sh.pcServe && !sh.opening) Primary(tr("Open")) { sh.openOverWifi() }
-            MacSwitch(pcServe, { sh.setPcServe(it) })
+            MacSwitch(pcServe, { sh.setPcServe(it) }, label = tr("{name}’s shared folder", "name" to name))
         }
     }
 }

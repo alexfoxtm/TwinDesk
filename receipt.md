@@ -2944,3 +2944,64 @@ Command: `node --test mac/test/embedded-tailnet.test.js` from the worktree root.
 
 The two cancelled tests were `:350` ("iOS screen relay requires the exact viewer…") and
 `:382` ("interactive iOS viewer binds Direct input…").
+
+---
+
+# Receipt: settings switches named for the screen reader (SubQ writer, round 1/3)
+
+- Worktree `~/orca/tmp/t3-a11y-switches`, branch `t3-a11y-switches`, base `eef91d92`.
+- Finding: audit 172, P1-1 (audit worktree `~/orca/tmp/t3-audit-a11y`, `audit-172-a11y.md`).
+- Deliverable: the fix, its tests and this receipt. No push, no device, no build artifact.
+
+## Change
+
+- Android `Ui.kt`: `MacSwitch` takes an optional `label` and sets it as the switch's `contentDescription`. `SwitchRow`'s default path passes the row's own label, so each of the 76 switches that are their own node is named in the words the row already shows. The `rowToggle` path still passes none: the row is the one toggle node and already carries the label. `PageHead`'s master switch takes the page title (2 call sites).
+- Android, standalone switches: shared-folder switch (`MainActivity.kt`), Search button (`Arrange.kt`), app row (`AppCards.kt`) take the text beside them.
+- iOS: `ToggleRow` applies `.accessibilityLabel(title)` (56 call sites); the Modules toggle takes `p.title`; the hidden Host toggle (`PeerViews.swift`) gets its visible row title as its label. No new copy: every label is the text already on screen.
+- No visual or text change beyond accessibility properties.
+
+## Tests
+
+| Check | Command | Exit |
+|---|---|---|
+| Android semantics and source check, 5 tests | from `android/`: `./gradlew :app:testFullDebugUnitTest --tests '*SwitchRowSemanticsTest' --tests '*SwitchLabelTest' --offline` | 0 (BUILD SUCCESSFUL; 3 + 2 tests, 0 failures) |
+| iOS source check, 63 switch sites | `xcrun swiftc -o <tmp>/switch-labels ios/test/switch-labels.swift && <tmp>/switch-labels .` | 0 (`7 Toggle calls, 56 ToggleRow calls, 0 unnamed`) |
+
+- `SwitchRowSemanticsTest` now also renders the default row and `PageHead` and asserts their switch node's `ContentDescription` is the row label or page title; the existing `rowToggle` case still asserts one named node that toggles.
+- `SwitchLabelTest` scans the main Kotlin sources: every `SwitchRow` label is non-empty, and every `MacSwitch` outside a toggleable row passes a non-empty label.
+- `ios/test/switch-labels.swift` scans `ios/TwinDesk/UI`: every `Toggle` has a non-empty literal label or an explicit `.accessibilityLabel`, and no `ToggleRow` title is empty.
+
+## Mutant
+
+- iOS: removed `.accessibilityLabel(title)` from `ToggleRow` in a copy of the UI tree. The check failed: `FAIL Glass.swift:465: Toggle has no name for VoiceOver: Toggle(isOn: $on) {` (`7 Toggle calls, 56 ToggleRow calls, 1 unnamed`, exit 1).
+- Android: removed `label = label` from `SwitchRow`'s default path. `SwitchRowSemanticsTest > defaultRowNamesItsSwitchFromTheRowLabel` and `SwitchLabelTest > everyStandaloneSwitchNamesItself` failed (`5 tests completed, 2 failed`, BUILD FAILED). Restored, then reran green.
+
+## Limits
+
+- Static and Robolectric checks only. No screen reader, device or simulator was run, so what TalkBack or VoiceOver says in a session is not measured here.
+- The source checks read call sites, not rendered instances: one `SwitchRow` stands for the 76 switches it draws.
+
+---
+
+# Receipt: iOS switch labels, round 2/3 (SubQ writer)
+
+- Worktree: `~/orca/tmp/t3-a11y-switches-2`
+- Branch: `t3-a11y-switches-2`, base `e07d294f` (round 1/3)
+- Files: `ios/TwinDesk/UI/Glass.swift`, `ios/test/switch-labels.swift`, `docs/tests.md` (the Settings switches row), this receipt. No push, no device, no build.
+
+## Review finding fixed
+
+Grok review (High): `ToggleRow` set `.accessibilityLabel(title)` (`Glass.swift:472`), which replaces the default label and drops `detail`. The saved-Mac rows in `SettingsView.swift` share the title "Low laptop battery" and differ only by detail ("Saved for {name}…"), so every saved Mac announced identically and the wrong Mac's alerts could be turned off.
+
+The label now composes title and detail: `.accessibilityLabel(detail.map { "\(title), \($0)" } ?? title)`. No other `accessibilityLabel` site had a detail to drop.
+
+## Test
+
+`ios/test/switch-labels.swift` keeps the round-1 checks and adds: `ToggleRow`'s label argument must reference both `title` and `detail`; and no two `ToggleRow` call sites with one title and different details may announce the same label. A duplicate with the same title and detail (the photos row, drawn in two branches that never show together) is allowed.
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `xcrun swiftc ios/test/switch-labels.swift` then `switch-labels .` | 0 (`7 Toggle calls, 56 ToggleRow calls, 54 ToggleRow labels, 0 unnamed`) |
+| Same, with the label mutant reverted to `title` | 1 (`ToggleRow's accessibility label drops the detail`, plus 3 duplicate-label failures including `Low laptop battery` with 2 different details) |
