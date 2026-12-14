@@ -1,3 +1,33 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 8e)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-8e`
+- branch: `t3-integrated-candidate-8e`, base `d410be30` (M8d-mini head)
+- direction: one Grok-reviewed lane, `t3-docs-pins-2` `93088e38`. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Conflicts / resolution |
+|---|---|---|---|
+| 1 | `t3-docs-pins-2` | `93088e38` | conflict in `receipt.md` only; the candidate receipt stack kept, the lane receipt placed under it. `docs/tests.md` auto-merged; the lane's Mac translations row duplicated one the base already had from `t3-mac-trscan`, so it is kept once |
+
+`docs/tests.md` rows only: new rows for the phone camera without wireless debugging, the iOS signer view, the notification gear, the feed double-click copy, the glass update banner, the Android version code and the fork bundle ids; the Mac received filenames and Received names rows extended for `t3-port-recvlink`. No code.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+| version-code | `node shared/test/version-code.js` | 0 (`3.3.4 (168); phone and TV codes are 100168`) |
+| notif-gear | `node mac/test/notif-gear-settings.js` | 0 (`notif-gear-settings: ok`) |
+| search-opens-gear | `node shared/test/search-opens-gear.js` | 0 (4 tests, 0 fail) |
+| mac-i18n | `node shared/test/mac-i18n.js` | 0 |
+
+## Unresolved
+
+None.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 8d-mini)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-8d-mini`
@@ -1624,3 +1654,36 @@ No push, no device, no build.
   push, no devices.
 - Unresolved: the test pins the bit mappings, not the UIKit event wiring
   (`KeyProxy.pressesBegan`/`pressesEnded` → `onKey` → `key()`); that still needs a simulator or device.
+
+---
+
+# Receipt: docs pins for the port-coverage, version, bundle, i18n and recv-link lanes (SubQ writer docs, round 1/3)
+
+- worktree: `~/orca/tmp/t3-docs-pins-2`, branch `t3-docs-pins-2`, base `962b448f`.
+- Scope: `docs/tests.md` and this receipt only. No push.
+- Suites were read from their lane branches: `t3-gaps-456` (a880c245), `t3-gaps-789` (e8af6ea8) with the gap 7 hardening (86da6307), `t3-vercode-pin` (5907544e), `t3-bundle-pin` (64f47e30), `t3-mac-trscan` (5aed05bc), `t3-port-recvlink` (c2752580).
+
+## Rows added to docs/tests.md
+
+| Row | Source suite(s) |
+|---|---|
+| Mac phone camera without wireless debugging | `mac/test/phoneview-camera-no-adb.js` |
+| iOS signer app list and Refresh all | `ios/test/run-signer-view.py` |
+| Phone notification settings in the gear (hardened at 86da6307) | `mac/test/notif-gear-settings.js` · `shared/test/search-opens-gear.js` |
+| Recent double-click copy | `shared/test/ui-feed-dblclick.js` |
+| Glass update banner | `shared/test/ui-glass-updater-banner.js` |
+| Android version code contract | `shared/test/version-code.js` |
+| Fork bundle and package ids | `mac/test/fork-bundle-ids.js` |
+| Mac translations | `shared/test/mac-i18n.js` |
+
+Two existing rows were extended for `t3-port-recvlink`: Mac received filenames (`shared/test/drop-async.js`), and Received names (`shared/test/web-upload.js` · `shared/test/drop.js`).
+
+Each row describes what its suite asserts, read from the lane branch, not from its receipt.
+
+## Reachability
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` exit 0:
+
+`scope: docs - 26 files, 26 reachable, 0 not`
+
+No test was run here: this is a docs-only tree, and the lane receipts hold the suite exits.
