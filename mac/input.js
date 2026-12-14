@@ -12,7 +12,7 @@
 
 const P = require('../shared/protocol.js');
 
-const IN_TYPES = [P.T.IN_MOVE, P.T.IN_DOWN, P.T.IN_UP, P.T.IN_WHEEL, P.T.IN_KEY_DOWN, P.T.IN_KEY_UP];
+const IN_TYPES = [P.T.IN_MOVE, P.T.IN_DOWN, P.T.IN_UP, P.T.IN_WHEEL, P.T.IN_KEY_DOWN, P.T.IN_KEY_UP, P.T.IN_TEXT];
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 // in.kd's mods (1 Shift, 2 Control, 4 Option, 8 Command) as this Mac's keys: with the Ctrl/Cmd
@@ -191,6 +191,12 @@ class Input {
         break;
       case P.T.IN_WHEEL:
         ev = { t: msg.t, dx: num(msg.dx), dy: num(msg.dy), ...scrollAt };
+        break;
+      case P.T.IN_TEXT:
+        // Text no US key types (another alphabet, an accent, CJK, an emoji): the helper types it as
+        // it is (Inject.type). Same 64-character limit the helper applies, in UTF-16 units.
+        if (typeof msg.text !== 'string' || !msg.text.length || msg.text.length > 64) return false;
+        ev = { t: msg.t, text: msg.text };
         break;
       default: // in.kd / in.ku
         if (typeof msg.code !== 'string' || msg.code.length > 32) return false;

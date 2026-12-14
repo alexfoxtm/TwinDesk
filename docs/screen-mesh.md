@@ -241,8 +241,10 @@ gives it an app display).
   only when the Mac confirms the latest tap's field is not a password field. A tap the Mac never answers
   (plain text, an older Mac) leaves it secure, also after hiding it, Stop or the answer's time passing. A tap
   in the picture keeps the software keyboard up: the page's web view may not take it from KeyProxy at the
-  touch (`PageWebView` in `Web.swift`), so it turns secure without hiding and typing goes on. The page's own
-  input (pointer, the page's hardware keys) is unchanged.
+  touch (`PageWebView` in `Web.swift`), so it turns secure without hiding and typing goes on. A character
+  no US key types (another alphabet, an accent, CJK, an emoji) goes as `in.text` under the same scope and
+  grant, and the Mac's helper types it as it is by its unicode string (`Inject.type`); text keeps no
+  modifiers. The page's own input (pointer, the page's hardware keys) is unchanged.
 
 ## Dock (Android and iOS viewers of a Mac)
 

@@ -154,6 +154,11 @@ final class Injector {
     case "in.kd", "in.ku":
       guard let code = ev["code"] as? String else { return }
       key(code, down: t == "in.kd", mods: (ev["mods"] as? NSNumber)?.intValue)
+    case "in.text":
+      // Characters no key types on a US layout (another alphabet, an accent, CJK, an emoji), typed
+      // as they are by their unicode string (type). mac/input.js sends at most 64 UTF-16 units.
+      guard let text = ev["text"] as? String else { return }
+      type(text)
     default:
       log("input: unknown \(t)")
     }

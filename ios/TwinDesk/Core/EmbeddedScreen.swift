@@ -57,7 +57,7 @@ final class EmbeddedScreen {
               Self.positive(m["session"]) == capture.session, Self.positive(m["inputEpoch"]) == inputEpoch,
               m["wid"] == nil, m["multi"] == nil, m["ch"] == nil else { return nil }
         switch m.str("t") {
-        case "in.mm", "in.md", "in.mu", "in.wh", "in.kd", "in.ku",
+        case "in.mm", "in.md", "in.mu", "in.wh", "in.kd", "in.ku", "in.text",
              "screen.ctl", "screen.pick", "screen.desktops", "screen.space": return m
         default: return nil
         }

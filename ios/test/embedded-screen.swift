@@ -47,7 +47,7 @@ struct ScreenFixture {
         let command = msg("in.md", ["session": 8, "inputEpoch": 17])
         precondition(controls.control(command, viewer: viewer, offer: first) == nil)
         precondition(controls.receiveControl(input)?.bool("on") == true)
-        for type in ["in.md", "in.mm", "in.mu", "in.wh", "in.kd", "in.ku", "screen.pick", "screen.ctl", "screen.desktops", "screen.space"] {
+        for type in ["in.md", "in.mm", "in.mu", "in.wh", "in.kd", "in.ku", "in.text", "screen.pick", "screen.ctl", "screen.desktops", "screen.space"] {
             precondition(controls.control(msg(type, ["session": 8, "inputEpoch": 17]), viewer: viewer, offer: first) != nil)
         }
         precondition(controls.control(command, viewer: UUID(), offer: first) == nil)
