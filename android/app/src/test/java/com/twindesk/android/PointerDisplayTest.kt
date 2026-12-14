@@ -167,6 +167,21 @@ class PointerDisplayTest {
         )
     }
 
+    @Test fun aFoldFollowsTheCoverMetadataButNotTheGrantsMirrorOrItsDisplay() {
+        // The share has virtual display 7, and the projection was granted while the inner panel
+        // (the default, id 0) was in use. Folded: the cover (id 1) is on, the inner panel off.
+        val open = ShareDisplay(virtualId = 7, mirrorId = 0, followId = 0)
+        val folded = open.following(listOf(ScreenState(0, on = false), ScreenState(1, on = true)))
+        // The picture's size, density and stream metadata follow the panel in use...
+        assertEquals(1, folded.followId)
+        // ...while the pixels stay the grant's display, carried by the same virtual display:
+        // MediaProjection fixes the mirrored display at grant time, so re-creating the display
+        // would mirror the same panel again (and Android 14+ refuses a second recording on one
+        // grant).
+        assertEquals(0, folded.mirrorId)
+        assertEquals(7, folded.virtualId)
+    }
+
     @Test fun aVirtualDisplayIsNeverThePointerTargetEvenWhenOn() {
         val inner = PointerScreen(0, 400, 800, 0, 160, isDefault = true, presentation = false, appWindow = false, on = false)
         val cover = PointerScreen(1, 360, 780, 0, 160, isDefault = false, presentation = false, appWindow = false, on = true)

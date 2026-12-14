@@ -66,6 +66,17 @@ internal fun captureDisplayId(screens: List<ScreenState>, defaultId: Int = Displ
 internal fun displayChangeMatters(id: Int, activeId: Int, defaultId: Int = Display.DEFAULT_DISPLAY): Boolean =
     id == activeId || id == defaultId
 
+// A running screen share: the virtual display it keeps, the display its MediaProjection mirrors,
+// and the panel its geometry and stream metadata follow. A fold changes only the last:
+// MediaProjection fixes the mirror when the grant is made (Mirror.kt), and the one virtual
+// display is resized, never re-created.
+internal data class ShareDisplay(val virtualId: Int, val mirrorId: Int, val followId: Int)
+
+// The share after a display event: the panel in use is followed while the virtual display and
+// the grant's mirror stay. The running share reads the panel itself; this is the rule it keeps.
+internal fun ShareDisplay.following(screens: List<ScreenState>, defaultId: Int = Display.DEFAULT_DISPLAY): ShareDisplay =
+    copy(followId = captureDisplayId(screens, defaultId))
+
 // A display an app made: a screen-share mirror is a private virtual display, and scrcpy's app
 // window is public but still not a panel. Android reports either on while it runs.
 internal fun Display.madeByApp(): Boolean =
