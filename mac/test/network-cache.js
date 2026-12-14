@@ -72,13 +72,14 @@ exit 0
   return { tmp, root, bin, cache: path.join(tmp, 'cache'), out: path.join(tmp, 'out') };
 }
 
-function run(ctx, mode = 'mac') {
+function run(ctx, mode = 'mac', extraEnv = {}) {
   const args = mode === 'ios' ? ['ios'] : ['mac', 'arm64', ctx.out];
   const r = spawnSync('bash', [path.join(ctx.root, 'network', 'build.sh'), ...args], {
     env: {
       PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`,
       HOME: ctx.tmp,
       TWINDESK_NETWORK_CACHE: ctx.cache,
+      ...extraEnv,
     },
     encoding: 'utf8',
     timeout: 120000,
@@ -416,6 +417,54 @@ test('a live owner this user may not signal is not stolen', { skip: process.plat
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
+});
+
+test('unknown liveness is kept, proven death is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // The liveness probe has three answers: alive, proven absent, unknown. Unknown (kill -0
+  // denied and ps unable to prove absence) must never be read as absent: that would delete
+  // a live build's lock. pid 1 stands in for a build of another user, which this user may
+  // not signal; the ps stub stands in for ps being unavailable.
+  let denied = false;
+  try { process.kill(1, 0); } catch (e) { denied = e.code === 'EPERM'; }
+  const scenario = (owner, before, check) => {
+    const ctx = checkout();
+    try {
+      const warm = run(ctx);
+      assert.equal(warm.status, 0, warm.text);
+      const key = path.basename(cachedLink(ctx));
+      const lockdir = path.join(ctx.cache, `.lock.${key}`);
+      fs.rmSync(path.join(ctx.cache, key)); // it has to publish, so it has to take the lock
+      fs.mkdirSync(lockdir);
+      if (owner !== null) fs.writeFileSync(path.join(lockdir, 'owner'), owner);
+      if (before) before(ctx);
+      check(run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '5' }), lockdir);
+    } finally {
+      fs.rmSync(ctx.tmp, { recursive: true, force: true });
+    }
+  };
+  const kept = (r, lockdir) => {
+    assert.notEqual(r.status, 0);
+    assert.match(r.text, /Another build holds/);
+    assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), '1 token\n', 'the unknown owner\'s lock is untouched');
+  };
+  if (denied) {
+    // (a) kill -0 denied and ps unavailable: unknown, so the live owner's lease survives.
+    scenario('1 token\n', (ctx) => {
+      fs.writeFileSync(path.join(ctx.bin, 'ps'), '#!/bin/bash\nexit 127\n', { mode: 0o755 });
+    }, kept);
+    // (b) kill -0 denied but ps shows the owner: alive.
+    scenario('1 token\n', null, kept);
+  }
+  // (c) an ordinary dead owner is still recovered.
+  scenario('999999 token\n', null, (r, lockdir) => {
+    assert.equal(r.status, 0, r.text);
+    assert.ok(!fs.existsSync(lockdir), 'the dead owner\'s lock was recovered');
+  });
+  // (d) a lock with no owner is still taken after the grace.
+  scenario(null, null, (r, lockdir) => {
+    assert.equal(r.status, 0, r.text);
+    assert.ok(!fs.existsSync(lockdir), 'the ownerless lock was taken');
+  });
 });
 
 test('an ownerless claim does not wedge two reclaimers', { skip: process.platform !== 'darwin', timeout: 300000 }, async () => {

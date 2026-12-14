@@ -266,19 +266,27 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             # time, and no new owner can appear while it exists (taking the lock needs the
             # directory removed first), so the owner is re-read under the claim and a lock taken
             # meanwhile is left alone. Two recoverers can no longer both treat it as theirs.
-            # A pid answers kill -0 only when this user may signal it; a live process of
-            # another user answers EPERM. ps still sees it, so a lock it holds is not
-            # mistaken for an abandoned one.
-            process_alive() {
-                local pid="$1"
+            # 0 = alive, 1 = proven absent, 2 = unknown. A pid answers kill -0 only when this
+            # user may signal it; a live process of another user answers EPERM, exactly like a
+            # gone process answers ESRCH. Only ps may then prove absence, and when ps is
+            # unavailable or fails for another reason the answer is unknown: the caller keeps
+            # the lock and waits, because removing a live owner's lock is worse than waiting.
+            process_state() {
+                local pid="$1" status
                 [[ "$pid" =~ ^[0-9]+$ ]] || return 1
                 if kill -0 "$pid" 2>/dev/null; then
                     return 0
                 fi
                 ps -p "$pid" >/dev/null 2>&1
+                status=$?
+                case "$status" in
+                    0) return 0 ;; # ps sees it: alive (kill -0 was denied, not absent)
+                    1) return 1 ;; # ps ran and found no such process: proven absent
+                    *) return 2 ;; # ps unavailable or failed: unknown, never treated as absent
+                esac
             }
             claim_stale() {
-                local owner="$1" now
+                local owner="$1" now state
                 claim="$lockdir/claim"
                 if ! mkdir "$claim" 2>/dev/null; then
                     claim=""
@@ -291,7 +299,12 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                     return 1
                 fi
                 now=$(cat "$lockdir/owner" 2>/dev/null || true)
-                if [[ "$now" = "$owner" ]] && { [[ -z "$now" ]] || ! process_alive "${now%% *}"; }; then
+                # An unbooked lock has no owner to protect; an unknown owner keeps the lock.
+                state=1
+                if [[ -n "$now" ]]; then
+                    process_state "${now%% *}" && state=0 || state=$?
+                fi
+                if [[ "$now" = "$owner" && "$state" -eq 1 ]]; then
                     rm -rf "$lockdir"
                 else
                     rm -rf "$claim"
@@ -311,14 +324,19 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                     fi
                 fi
                 # A lock without an owner was made but never booked (a kill in between), and
-                # one whose process is gone is abandoned: either is taken after a short grace.
-                # A live owner's is never touched.
+                # one whose process is proven gone is abandoned: either is taken after a short
+                # grace. A live owner's is never touched, and an owner whose liveness cannot
+                # be determined is waited for and then refused, not reclaimed.
                 owner=$(cat "$lockdir/owner" 2>/dev/null || true)
                 if [[ -z "$owner" ]]; then
                     sleep 2
-                elif process_alive "${owner%% *}"; then
-                    sleep 1
-                    continue
+                else
+                    owner_state=1
+                    process_state "${owner%% *}" && owner_state=0 || owner_state=$?
+                    if [[ "$owner_state" -ne 1 ]]; then
+                        sleep 1
+                        continue
+                    fi
                 fi
                 if ! claim_stale "$owner"; then
                     # Another process is claiming: wait, or drop a claim whose owner is gone.
@@ -330,10 +348,14 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                         sleep 2
                         claimer=$(cat "$lockdir/claim/owner" 2>/dev/null || true)
                         [[ -n "$claimer" ]] || rmdir "$lockdir/claim" 2>/dev/null || true
-                    elif ! process_alive "$claimer"; then
-                        rm -rf "$lockdir/claim"
                     else
-                        sleep 1
+                        claimer_state=1
+                        process_state "$claimer" && claimer_state=0 || claimer_state=$?
+                        if [[ "$claimer_state" -eq 1 ]]; then
+                            rm -rf "$lockdir/claim"
+                        else
+                            sleep 1
+                        fi
                     fi
                 fi
             done
