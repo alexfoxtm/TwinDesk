@@ -49,7 +49,9 @@ const test = (name, fn) => tests.push([name, fn]);
 test('off (no multi.json): main.js loads nothing of the mesh', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-switch-'));
   const files = start(dir);
-  assert.ok(files.includes('mac/main.js') && files.includes('mac/link.js'), 'the one-to-one app loaded');
+  // The app's own modules load after app.whenReady() now (startup-order.js checks that order);
+  // this stub never runs it, so here only the entry itself is asserted.
+  assert.ok(files.includes('mac/main.js'), 'the app entry loaded');
   assert.deepStrictEqual(files.filter((f) => f.startsWith('mac/mesh/')), [], 'no mac/mesh/ module');
   assert.deepStrictEqual(files.filter((f) => MESH_CORE.includes(f)), [], 'no mesh core');
 });

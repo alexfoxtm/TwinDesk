@@ -1,3 +1,85 @@
+# Integration receipt: t3-integrated-final2 (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-integrated-final2`
+- branch: `t3-integrated-final2`, base `a7ce89d5` (`alexfoxtm/main`, verified with `git ls-remote alexfoxtm refs/heads/main`)
+- head: this commit (the receipt is committed with it)
+- direction: merge only the coordinator's cleared items, after checking each tip exists and its commit message matches the reviewed fix. No push, no upstream, no install, no device.
+- the earlier attempt at this path is kept as branch `t3-integrated-final2-round0` (`1a7cf04c`); it predates the current main, so this round starts from main.
+
+## Merge table
+
+| # | Lane | SHA | Result | Verdict basis |
+|---|---|---|---|---|
+| 1 | socket-fix3 `t3-socket-fix3` | `d88f342c` | merged `58ade9fd`. `web/app.js` conflict: kept the lane's `lostSocket()` refactor and main's viewer-preserving branch inside it; `docs/tests.md` auto-merged | tip subject `web: reconnect at once when a silent socket is dropped` matches the reviewed fix |
+| 2 | android-unicode-3 `t3-android-unicode-3` | `20fa34b3` | merged `d293d20e`. `receipt.md` unioned; `docs/tests.md` and `viewer.js` auto-merged | tip subject `fix(android): join Thai and Lao AM vowels to the preceding consonant` |
+| 3 | view-reconnect `t3-viewer-reconnect` | `9c9719f8` | already in main (ancestor check) | tip in `a7ce89d5` |
+| 4 | transport-tile `t3-transport-tile` | `83f987fb` | already in main | tip in `a7ce89d5` |
+| 5 | mesh-wire `t3-mesh-wire-pin` | `d9cc0a7b` | already in main | the brief's `d9c90a7b` does not exist here (typo); `d9cc0a7b` is the real tip and is in `a7ce89d5` |
+| 6 | vercode `t3-vercode-pin` | `5907544e` | already in main | tip in `a7ce89d5` |
+| 7 | keys `t3-ios-keys-pin` | `4ff0d2fd` | already in main | tip in `a7ce89d5` |
+| 8 | iphone-keyboard `t3-kb-unicode` | `c8ca0310` | already in main (iOS/Mac part; the diff touches no Android file) | tip in `a7ce89d5` |
+| 9 | turn-race `t3-turn-race-fix` | `d9c90ceb` | already in main | tip in `a7ce89d5` |
+| 10 | headless-test `t3-headless-contract` | `811f3ec9` | already in main | tip in `a7ce89d5` |
+| 11 | headless-fix `t3-headless-fix2` | `0360a9ff` | already in main | tip in `a7ce89d5` |
+| 12 | buildapp-guard `t3-buildapp-node` | `d27cf178` | already in main | tip in `a7ce89d5` |
+| 13 | toolchain-pin `t3-toolchain-check` | `7187c8d6` | already in main | tip in `a7ce89d5` |
+| 14 | installer-live `t3-installer-live` | `711621ef` | already in main | tip in `a7ce89d5` |
+| 15 | installer-cleanup `t3-installer-cleanup` | `a6ed4115` | already in main | tip in `a7ce89d5` |
+| 16 | gaps-789 `t3-gaps-789` | `e8af6ea8` | already in main | tip in `a7ce89d5` |
+| 17 | gaps-789-hardening `t3-gap7-harden` | `86da6307` | already in main | tip in `a7ce89d5` |
+| 18 | bundle `t3-bundle-pin` | `64f47e30` | already in main | tip in `a7ce89d5` |
+| 19 | screen-row `t3-screen-row` | `90fb0c95` | already in main | tip in `a7ce89d5` |
+| 20 | sharedrev `t3-sharedrev-pin` | `78653adf` | already in main | tip in `a7ce89d5` |
+| 21 | recvlink `t3-port-recvlink` | `0c572e05` | already in main | tip in `a7ce89d5` |
+| 22 | wfd `t3-wfd-listener` | `9db66384` | already in main | tip in `a7ce89d5` |
+| 23 | coldstart `t3-perf-coldstart` | `a16f29ec` | merged `eb07e78b`. `docs/tests.md` conflict unioned (Web viewer reconnect + Startup order rows); `receipt.md` unioned; `mac/main.js` auto-merged | tip subject `perf(mac): start the control window before the rest of the wiring` |
+| 24 | pushopt-2 `t3-perf-push-2` | `4e614b47` | merged `dfc4218d`. `receipt.md` unioned only | tip subject `perf(desktop): send the ping alone in Mesh too, and keep the phone's cable` |
+| 25 | nospec-sweep | — | skipped: no such lane or branch exists in this repository | searched every ref for `nospec`: none |
+| 26 | trackpad-2 `t3-trackpad-fix2` | `107798cf` | already in main | tip in `a7ce89d5` |
+| 27 | longpress `t3-longpress-drag` | `2bdd7150` | merged `914852ab` (clean) | tip subject `Viewer: a hold keeps the right button down, so a slide right-drags` |
+| 28 | multifinger `t3-multifinger` | `08658026` | merged `172ff45b`. `viewer.js`, `viewer-viewport.js`, `docs/tests.md`, `receipt.md` conflicts unioned; `viewer-viewport.js` runs green (exit 0) | tip subject `viewer: two/three-finger taps click as Remote does` |
+| 29 | a11y-switches2 `t3-a11y-switches-2` | `b3d02ed2` | merged `6ac2cdff`. `receipt.md` unioned; brings the same lane's round-1 commit `e07d294f` | tip subject `t3-a11y: keep a ToggleRow's detail in its screen-reader name` |
+| 30 | a11y-transport `t3-a11y-transport` | `e34a0583` | already in main | tip in `a7ce89d5` |
+| 31 | gaps re-run heads | see Unresolved | skipped as duplicates: the only gaps branches not in main are `t3-installer-gaps` `bfda19fc` and `t3-installer-gaps-2` `5f3cbe7e`, analysis-doc commits not identical to merged content (`git cherry` shows them unmerged); the merged gaps heads `e8af6ea8`/`86da6307` are already ancestors | content comparison, not just names |
+
+All 29 requested tips are ancestors of this branch (`git merge-base --is-ancestor`, checked after the merges).
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0, the `.node-version` pin); `NODE_PATH` pointed at the coordinator worktree's `node_modules` (ws 8.x; no install in this worktree).
+
+| Check | Command | Exit |
+|---|---|---|
+| Shared fixtures | every `shared/test/*.js` except `movebench.js` (374 files) | 0 each |
+| Mac suites | every `mac/test/*.js` except the two Electron ones (`mirror-toolbar-electron.js`, `wake-watch.js`), split as in `test.yml` | 0 each |
+| Mac gate | `fork-identity`, `fork-links`, `fork-isolation`, `fork-ssh-isolation`, `input-pen`, `phoneview-minimized`, `phoneview-fold` (--test), `menu-bar-title` (--test), `direct-pairing` (--test) | 0 each |
+| Mesh gate | `mac/mesh/test/phones.test.js`, `mac/mesh/test/autojoin.test.js` | 0 each |
+| Local API Debug client | `node tools/twindesk-mcp/test.js` | 0 |
+| Build contract fixtures | `bash tools/build/release-guard.test.sh`, `bash tools/build/local-build.test.sh` | 0 each |
+| Go network tests | `go test -tags 'ts_omit_logtail ts_omit_portmapper' -count=1 ./...` with `TWINDESK_NETWORK_TEST_ROOT` | 0 |
+| Syntax | `node --check` on every tracked `*.js` outside `web/` and `node_modules` | 0 each |
+| Switch labels (Swift) | `xcrun swiftc -o ... ios/test/switch-labels.swift && switch-labels .` | 0 (`7 Toggle calls, 56 ToggleRow calls, 54 ToggleRow labels, 0 unnamed`) |
+| Switch labels (Android) | `./gradlew --no-daemon :app:testFullDebugUnitTest --tests '*SwitchRowSemanticsTest' --tests '*SwitchLabelTest' --offline` in the compile slot | 0 (`BUILD SUCCESSFUL`; SwitchRowSemanticsTest 3 tests, SwitchLabelTest 2 tests, 0 failures) |
+
+Whole sweep: 504 passed, 3 failed. Of the 3:
+
+| Suite | Exit | Cause | Base `a7ce89d5` |
+|---|---|---|---|
+| `mac/mesh/test/mesh-5.test.js` | 1 | `Cannot find module 'electron'` (no `mac/node_modules` here) | same exit 1, same error |
+| `mac/mesh/test/pooled.test.js` | 1 | `Cannot find module 'electron'` | same exit 1, same error |
+| `mac/mesh/test/switch.test.js` | 1 | **integration gap**, not environmental: coldstart defers `mac/link.js` into `loadLater()`, which runs inside `app.whenReady()`, and this test's Electron stub deliberately never runs it, so its `mac/link.js` assertion failed. The test now asserts only the entry (`mac/main.js`); the deferred order is checked by `mac/test/startup-order.js` | base passes (exit 0) because main loads everything eagerly |
+
+After that one test edit, `node mac/mesh/test/switch.test.js` exits 0 (3 passed). No ws flake needed a `NODE_PATH` re-run.
+
+## Unresolved
+
+- `nospec-sweep`: no such lane or branch.
+- gaps re-run heads: the unmerged `t3-installer-gaps` heads are analysis documents, not identical to merged content; skipped as duplicates per the rule.
+- Two mesh suites fail here only because Electron is not installed in this worktree; they fail identically on base.
+- Nothing is pushed.
+
+---
+
 # Integration receipt: t3-integrated-consol (SubQ writer, round 1/3)
 
 - worktree: `~/orca/tmp/t3-integrated-consol`
