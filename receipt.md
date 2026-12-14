@@ -1,3 +1,70 @@
+# Integration receipt: t3-integrated-mopup (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-integrated-mopup`
+- branch: `t3-integrated-mopup`, base `3f174670` (`alexfoxtm/main`)
+- head: this commit (the receipt is committed with it)
+- direction: the coordinator's candidate list, in its order. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | SHA-or-tip | Result |
+|---|---|---|---|
+| 1 | coldstart | `a5a9eef1` | **MISSING**: not in this repository (`git cat-file -e` fails, and no ref contains it). `t3-perf-coldstart`'s tip is `a16f29ec`; the brief gives no fallback, so nothing was merged |
+| 2 | push-opt round2 | `4e614b47` | merged (`--no-ff`). 31 files; `receipt.md` unioned (the lane's two P2 ping-push receipts appended once) |
+| 3 | trackpad-fix2 | `107798cf` | already-in: ancestor of the base |
+| 4 | orient | `cc46e5bd` → `cc46e5ed` | listed SHA **MISSING**; merged the `t3-orient-race` tip `cc46e5ed` (`fix(ios): roll back the orientation mask a window refuses`), whose message is the reviewed fix. 6 files; `receipt.md` unioned |
+| 5 | socket-timeout | `00159ce1` → `00159ce8` | listed SHA **MISSING**; resolved `t3-socket-timeout` to `00159ce8` (`web: declare a silently dead socket after missed heartbeats`), the reviewed fix. 3 files; no conflict |
+| 6 | cover-display | `b7987b08` | merged. 7 files; `receipt.md` unioned |
+| 7 | kb-unicode | `c8ca0310` | merged. 14 files; `receipt.md` unioned |
+| 8 | android-unicode | `46212531` | merged. 4 files; `receipt.md` unioned |
+| 9 | view-reconnect | `9c9719f8` | already-in: ancestor of the base |
+| 10 | transport-tile | `83f987fb` | already-in: ancestor of the base |
+| 11 | mesh-wire | `d9c90a7b` | **MISSING**: not in this repository. `t3-mesh-wire-pin`'s tip is `d9cc0a7b`; the brief gives no fallback, so nothing was merged |
+| 12 | longpress | `2bdd7150` | merged. 3 files |
+| 13 | multifinger | `08658026` | merged. 4 files; conflicts resolved as the union: `viewer.js` keeps `releaseOne()` beside the multi-finger tap and `cancelInput()` does both; `docs/tests.md` keeps every row and adds the multi-finger row; `receipt.md` unioned; `viewer-viewport.js` runs both suites |
+| 14 | a11y-switches-2 | `b3d02ed2` | merged. 12 files; `receipt.md` unioned |
+| 15 | a11y-transport | `e34a0583` | already-in: ancestor of the base |
+| 16 | docs-pins-2 | `93088e38` | already-in: ancestor of the base |
+| 17 | docs-headless | `a189a168` | already-in: ancestor of the base |
+| 18 | gaps-789 | `e8af6ea8` | already-in: ancestor of the base |
+| 19 | gaps-789-hardening | `86da6307` | already-in: ancestor of the base |
+| 20 | bundle-pin | `64f47e30` | already-in: ancestor of the base |
+| 21 | screen-row | `90fb0c95` | already-in: ancestor of the base |
+| 22 | shared-reverse | `78653adf` | already-in: ancestor of the base |
+| 23 | vercode | `5907544e` | already-in: ancestor of the base |
+| 24 | keys-i18n | `4ff0d2fd` | already-in: ancestor of the base |
+| 25 | M8e | `3e6c4573` | already-in: ancestor of the base (content check: `git diff` vs base is empty) |
+| 26 | M12d | `14c0fb9c` | already-in: ancestor of the base (content check: `git diff` vs base is empty) |
+
+Exclusions: `52f0b101` (unknown; absent from the repository) and `t3-pin-updater` `00715fee` (excluded; it is already an ancestor of the base) were not merged. No record draft and no unlisted integration branch was merged. No merged lane touches iOS signing, product identity or bundle ids beyond the reviewed test files.
+
+`receipt.md` is the union of the merged lane receipts, each once, plus this table.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules` (no install in this worktree).
+
+| Check | Command | Exit |
+|---|---|---|
+| Full shared sweep | every `shared/test/*.js` except `movebench.js` (374 files) | 0 (374 runs, 0 failures; log `~/orca/tmp/mopup-shared-sweep.log`) |
+| Mac gate | `fork-identity`, `fork-links`, `fork-isolation`, `fork-ssh-isolation.test`, `input-pen`, `phoneview-minimized`, `phoneview-fold`, `menu-bar-title.test`, `phones`, `autojoin`, `twindesk-mcp/test`, `direct-pairing` | 0 each |
+| Affected Mac suites | `rtt-send`, `pcs-rtt`, `pushstate-headless`, `win-visible`, `mesh/rtt-push.test`, `control-visible`, `page-idle`, `wake-pace`, `input-text`, `mesh/streams.test` | 0 each |
+| Web socket liveness | `node shared/test/web-socket-liveness.js` | 0 |
+| Viewer viewport and hold-drag | `node shared/test/viewer-viewport.js`, `node shared/test/viewer-hold-drag.js` | 0 each |
+| Orientation ask | `xcrun swiftc ios/TwinDesk/UI/OrientationAsk.swift ios/test/orientation-ask.swift && run` | 0 (`a refused turn rolls the mask back and ends the wait`) |
+| Soft keys | `xcrun swiftc ios/TwinDesk/Core/SoftKeys.swift ios/test/soft-keys.swift && run` | 0 (`soft-keys: ok`) |
+| Embedded screen | `xcrun swiftc ios/TwinDesk/Core/Proto.swift ios/TwinDesk/Core/EmbeddedScreen.swift ios/test/embedded-screen.swift && run` | 0 |
+| Switch labels | `xcrun swiftc ios/test/switch-labels.swift && switch-labels .` | 0 (`7 Toggle calls, 56 ToggleRow calls, 54 ToggleRow labels, 0 unnamed`) |
+| Android affected (compile slot held, then released) | from `android/`: `./gradlew :app:testFullDebugUnitTest --tests '*PointerDisplayTest' --tests '*SwitchLabelTest' --tests '*SwitchRowSemanticsTest' --offline` | 0 (`BUILD SUCCESSFUL`; 9 + 2 + 3 tests, 0 failures) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 |
+
+## Unresolved
+
+- coldstart: `a5a9eef1` is not in the repository. The `t3-perf-coldstart` tip is `a16f29ec`; no fallback was authorized, so the lane waits on the coordinator.
+- mesh-wire: `d9c90a7b` is not in the repository. The `t3-mesh-wire-pin` tip is `d9cc0a7b`; no fallback was authorized, so the lane waits on the coordinator.
+- orient and socket-timeout were merged from their branch tips, each one hex digit off the listed SHA; both tip messages name the reviewed fix. Confirm if the listed SHAs were typos.
+- Nothing is pushed.
+
 # Receipt: viewer multi-finger taps (SubQ writer FIX, round 1/3)
 
 - worktree: `~/orca/tmp/t3-multifinger`
