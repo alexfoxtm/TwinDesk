@@ -14,7 +14,7 @@ Add the second remote with `git remote add duodesk https://github.com/0xCodez/Du
 1. **Take the better of the two.** For each area (a feature, a screen, a fix), compare TwinDesk, DuoDesk and what the fork has, and bring in the one that works best for the owner's devices. When both changed the same thing, don't merge both: pick one and say why in the table below. When neither is better than the fork, skip it and record that.
 2. **Port into the fork; don't merge branches.** Bring a change in as a port or an adaptation on a fork branch. Don't `git merge` an upstream branch into `main`, because both upstreams rewrite files the fork has changed.
 3. **Fork features win.** A port must keep every fork feature: the fork's app identities and the `alexfoxtm-twindesk://` scheme, fork-scoped SSH entries, the embedded network, Apple device support, and the owner's Mac, iPhone, iPad and Galaxy fixes. Losing one is a High finding. If an upstream change can't fit without losing one, adapt it or skip it.
-4. **Skip what isn't ours.** Leave out upstream changelog hunks, release banners, version bumps, update channels, and signing or store settings. The fork keeps its own build number in `ios/ForkBuild.xcconfig`.
+4. **Skip what isn't ours.** Leave out upstream changelog hunks, release banners, build-number and version-code bumps, update channels, and signing or store settings. The fork keeps its own build number in `ios/ForkBuild.xcconfig`. A marketing version or release notes are taken only when a row below records it after a runtime parity check.
 5. **Record every decision here.** One table row per upstream commit or release: the commit link, its author, and what the fork did (ported, adapted, or skipped, with the reason). Give the fork base and the upstream head you compared against. Keep the original authors' credit in the row and the licence headers in the files.
 6. **Check before porting.** Fetch both remotes and compare from the last head recorded below, so nothing is ported twice or missed.
 7. **Review and test like any other change.** A port gets one review, and its affected tests run before it reaches `main`. Anything that changes what the owner sees goes on the test list.
@@ -111,7 +111,7 @@ Upstream main was [`5eb6b39581558e6728f53d890a212e2f11aa934c`](https://github.co
 | [306dd41ce9e46fd6f629820bf306f7a08e7a6bb9](https://github.com/InukaAsith/TwinDesk/commit/306dd41ce9e46fd6f629820bf306f7a08e7a6bb9), [@InukaAsith](https://github.com/InukaAsith), [#415](https://github.com/InukaAsith/TwinDesk/pull/415) | Automatic folder mount stays quiet. Explicit Open still reveals it. Embedded ownership checks are unchanged. |
 
 
-December 3, 2026. Fork base `047c86b812e49ca427cf5020a13f0d1658ee0f72`. Upstream head not recorded at the time.
+December 3, 2026. Fork base `047c86b812e49ca427cf5020a13f0d1658ee0f72`. Upstream head not recorded at the time; accepted exception, since the last head recorded before it is `b0c41dab` and the next is `5eb6b395`.
 
 | Upstream commit and author | Fork disposition |
 | --- | --- |
@@ -120,7 +120,7 @@ December 3, 2026. Fork base `047c86b812e49ca427cf5020a13f0d1658ee0f72`. Upstream
 
 ### DuoDesk v2.5.0
 
-Fork base not recorded at the time; the release tag is the upstream reference.
+Fork base `9c0eb4837a69a8e0da40eaa658987e4257d440b7` (the parent of the DuoDesk 2.5.0 port `57b07f50`); the release tag is the upstream reference.
 
 [00850e781](https://github.com/0xCodez/DuoDesk/releases/tag/v2.5.0), by
 [@0xCodez](https://github.com/0xCodez). Adapted the Aurora Mac installer background,
@@ -141,7 +141,7 @@ For keyed return portals, a capable Multi-device receiver asks the current drivi
 | [86baa29abbf42d157f7dde39a5f2643a1c3e7bae](https://github.com/InukaAsith/TwinDesk/commit/86baa29abbf42d157f7dde39a5f2643a1c3e7bae), [@InukaAsith](https://github.com/InukaAsith) | Skipped. Mac, Windows and Linux packages keep bundling the fork-signed full APK (`io.github.alexfoxtm.twindesk.android`). The upstream installer would download a differently signed upstream APK. |
 | [366c5ae12c1f9bdb97a5222501fb120a95c4c86d](https://github.com/InukaAsith/TwinDesk/commit/366c5ae12c1f9bdb97a5222501fb120a95c4c86d), [@InukaAsith](https://github.com/InukaAsith) | Skipped upstream 3.3.3 README download links and AltStore source. |
 
-Open upstream pull requests #423 and #424 were not merged upstream and were not taken.
+As of December 4, upstream pull requests #423 and #424 were still open and were not taken. Both are merged in upstream/main now (`76473199`, `5317df76`) and were adapted on December 7; see their rows below.
 
 The [upstream 3.3.3 version change](https://github.com/InukaAsith/TwinDesk/commit/f7481c94) remains on a separate candidate. This reconciliation retains the installed 3.3.2 marketing version and build 115.
 
@@ -207,7 +207,7 @@ Upstream main was [`8172b691ca146d74470999b755f5e1996e2c4e5f`](https://github.co
 | [7ef8902273bd3caafad2b6b6edf3199c17163ebf](https://github.com/InukaAsith/TwinDesk/commit/7ef8902273bd3caafad2b6b6edf3199c17163ebf), inukaasith | Adapted in `755f99eb`. Updated the README release reference and incorporated the 3.3.4 AltStore entry. |
 | [7f73e9b287c0bc0ce37a855db3569d649296e673](https://github.com/InukaAsith/TwinDesk/commit/7f73e9b287c0bc0ce37a855db3569d649296e673), NAFA ULHAQ AZZAHRA, [#460](https://github.com/InukaAsith/TwinDesk/pull/460) | Ported. Patch-id equivalent to fork `943ba1df` (`git cherry` `-`); the regenerated `SearchIndex.kt` has the Reverse touchpad entry. |
 
-December 10, 2026. Fork base `a97317b23a0baffb46ad390b936efa7d91ccc121`. Upstream head not recorded at the time.
+December 10, 2026. Fork base `a97317b23a0baffb46ad390b936efa7d91ccc121`. Upstream head not recorded at the time; accepted exception, since the `v3.3.4` tag was `d3843549` (recorded in the next section) and the ported `df9a5b42` is after it.
 
 | Upstream commit and author | Fork disposition |
 | --- | --- |
@@ -277,5 +277,24 @@ December 13, 2026. Fork base `4f7516405237cbbaf06b3a23db40a4fd3e1a3053`. Upstrea
 | [eae26a130a7f2063dea18a32718621116acc66b2](https://github.com/InukaAsith/TwinDesk/commit/eae26a130a7f2063dea18a32718621116acc66b2), [@InukaAsith](https://github.com/InukaAsith) | Adapted: App refresh lists each app with its date, a Refresh per app and Refresh all. Only the two new strings were added to the fork's seven shared languages; `zh-TW.json` was skipped (removed from the fork). |
 | [178adf4190e2e6fcb4da6e4e6e8835c9efb0b17f](https://github.com/InukaAsith/TwinDesk/commit/178adf4190e2e6fcb4da6e4e6e8835c9efb0b17f), [@InukaAsith](https://github.com/InukaAsith) | Adapted to the fork's scan: its saved apps are kept in settings for the next start and dropped when the feature is off. |
 | [edf84a7f7b16dfef252c739ad2250e38077300a3](https://github.com/InukaAsith/TwinDesk/commit/edf84a7f7b16dfef252c739ad2250e38077300a3), [@Pengusto](https://github.com/Pengusto), [#475](https://github.com/InukaAsith/TwinDesk/pull/475) | Adapted and integrated with the #474 editor. Adds icons and display glyphs, row and menu icons with hints, a no-key dash, fine and nudged handle ranges, double-click on the whole edge, per-peer undo/redo with an Undo button, focus restore, Tab between rows, and Backspace/Delete on a focused row. The two commits rewrote the same editor, so the integration kept both feature sets (18 conflicts resolved semantically) and the merged UI test keeps both suites. Deferred: focus restore onto saved SVG portal lines (the hit line is rebuilt each redraw). |
+| [a758c50b02f893b0d9e980cfb7eb6d76a6294a96](https://github.com/InukaAsith/TwinDesk/commit/a758c50b02f893b0d9e980cfb7eb6d76a6294a96), poychang, [#335](https://github.com/InukaAsith/TwinDesk/pull/335) | Ported later the same day as `f74a3287`. Traditional Chinese on every app: the shared and web catalogs, Android `i18n/zh-TW.json` with `values-b+zh+Hant`, iOS `zh-TW.json` and the `zh-Hant` resources, the Mac locale, and the i18n tests. The Windows and Linux UI lines were skipped (retired hosts). |
+| [2c769aa0f1370da60227be93d5f01be5dd52c6b5](https://github.com/InukaAsith/TwinDesk/commit/2c769aa0f1370da60227be93d5f01be5dd52c6b5), inukaasith | Ported later the same day as `a995a921`. The #474/#475 cursor portal editor strings in `shared/lang/zh-TW.js`. |
+| [007d302894bd28dab0cfbc5ef21db13fa5e2dc90](https://github.com/InukaAsith/TwinDesk/commit/007d302894bd28dab0cfbc5ef21db13fa5e2dc90), Inuka Asith | Skipped: Windows/Linux. Linux notifications with buttons wait for a click at most an hour, 20 at a time; only `shared/linuxnotify.js`. |
+| [9a8c18cce7915cd5d17279ae4e8d744ebd37ae94](https://github.com/InukaAsith/TwinDesk/commit/9a8c18cce7915cd5d17279ae4e8d744ebd37ae94), Yallah Habibi | Skipped: Windows/Linux. The notification action listener stays alive until the desktop closes it; only `shared/linuxnotify.js`. |
+| [65930c6570dfbcb6ca0a4334df61b5ad3738cec9](https://github.com/InukaAsith/TwinDesk/commit/65930c6570dfbcb6ca0a4334df61b5ad3738cec9), Yallah Habibi | Skipped: Windows/Linux. The desktop decides how long a notification stays; only `shared/linuxnotify.js`. |
+| [b09f3961c0f0f0aa4b1088305e37c7534dd79dcd](https://github.com/InukaAsith/TwinDesk/commit/b09f3961c0f0f0aa4b1088305e37c7534dd79dcd), sandalisithara2004 | Skipped: Windows/Linux. The media tray icon and Play/Pause live in `shared/mediatray.js` and `shared/ui-nowplaying.js` with their Windows and Linux wiring; the locale hunks are that tray's strings. |
+| [fe47080eab1c86d8c8e66b5b35504c02df200476](https://github.com/InukaAsith/TwinDesk/commit/fe47080eab1c86d8c8e66b5b35504c02df200476), sandalisithara2004 | Skipped: Windows/Linux. Linux opens `sms:` and `tel:` links; `shared/phonelinks.js`, the Messages and Calls wiring and the Nix entry serve the Linux host. |
+| [d9eba161e8479382cd51611e780c8efb2a5d2343](https://github.com/InukaAsith/TwinDesk/commit/d9eba161e8479382cd51611e780c8efb2a5d2343), inukaasith | Skipped: Windows/Linux. Windows helper cursor restore on a capture stop that captured nothing. |
+| [6cbc1c8a778be4d771a0344b81aa40fc98b3a33b](https://github.com/InukaAsith/TwinDesk/commit/6cbc1c8a778be4d771a0344b81aa40fc98b3a33b), Yallah Habibi | Skipped: Windows/Linux. The Linux mesh keeps last known displays; only `linux/mesh/layout-sync.js`. |
+| [399f9ad60341dbf05c9dcb2a18eac6609d207a45](https://github.com/InukaAsith/TwinDesk/commit/399f9ad60341dbf05c9dcb2a18eac6609d207a45), Yallah Habibi | Skipped: Windows/Linux. The Windows mesh keeps last known displays; only `windows/mesh/layout-sync.js`. |
+| [6cff1b9adcc24192ceed4cb7c5f758b0920a1026](https://github.com/InukaAsith/TwinDesk/commit/6cff1b9adcc24192ceed4cb7c5f758b0920a1026), Yallah Habibi | Skipped: Windows/Linux. Windows helper restores the cursor when another agent hid it. |
+| [8a721c48a55ee9f17a0e331c0dc030520ba39ad4](https://github.com/InukaAsith/TwinDesk/commit/8a721c48a55ee9f17a0e331c0dc030520ba39ad4), inukaasith | Skipped: Windows/Linux. Windows right-click menu package and mark; only `windows/shellmenu.js`. |
+| [4f0425432fa79af3e763eb92270c185233a0b5fb](https://github.com/InukaAsith/TwinDesk/commit/4f0425432fa79af3e763eb92270c185233a0b5fb), inukaasith | Skipped: Windows/Linux. Linux `wl-paste` windows; only `linux/wlclip.js` and its test. |
+| [e7d035892242da155e44abfa87398544680b905e](https://github.com/InukaAsith/TwinDesk/commit/e7d035892242da155e44abfa87398544680b905e), inukaasith | Skipped: Windows/Linux. Windows Num Lock injection in the helper. |
+| [fa8c41c1a3a5edfd1e52d070054181e8075cdbf0](https://github.com/InukaAsith/TwinDesk/commit/fa8c41c1a3a5edfd1e52d070054181e8075cdbf0), inukaasith | Skipped: Windows/Linux. The Windows helper reports its portal version. |
+| [119b10d75846fab7f6008c345bc4bc982757601b](https://github.com/InukaAsith/TwinDesk/commit/119b10d75846fab7f6008c345bc4bc982757601b), sagasm | Skipped: Windows/Linux. Full KVM capture-state regression tests for the Windows tree. |
+| [328dd6ce615f0847d6fd7dc09242410f34a27cf1](https://github.com/InukaAsith/TwinDesk/commit/328dd6ce615f0847d6fd7dc09242410f34a27cf1), sagasm | Skipped: Windows/Linux. Full KVM capture state after a desktop switch; only `windows/kvm.js`. |
+| [6fc9d9f2ea79eeefe32f94e5becbe39c4a2edc0a](https://github.com/InukaAsith/TwinDesk/commit/6fc9d9f2ea79eeefe32f94e5becbe39c4a2edc0a), Yallah Habibi | Skipped: Windows/Linux. The Windows shell menu test; `shared/test/shellmenu-classic.js` serves that host. |
+| [44f525080d9c9bd8898e86653ab08141cbfc46e5](https://github.com/InukaAsith/TwinDesk/commit/44f525080d9c9bd8898e86653ab08141cbfc46e5), Yallah Habibi | Skipped: Windows/Linux. Windows shell menu removal bookkeeping; only `windows/shellmenu.js`. |
 
-The zh-TW catalog was added to the fork later on the same day (`f74a3287`, `a995a921`), so rows above that say the fork does not have zh-TW describe the state at the time that port ran.
+The zh-TW catalog was added to the fork later on the same day (`f74a3287`, `a995a921`, recorded for `a758c50b` and `2c769aa0`), so rows above that say the fork does not have zh-TW describe the state at the time that port ran.
