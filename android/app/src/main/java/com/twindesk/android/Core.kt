@@ -1177,6 +1177,10 @@ class Core private constructor(val ctx: Context) : Link.Events {
         val embeddedDenial = embedded && code in setOf(Proto.E.BUSY, Proto.E.PAIR_REFUSED)
         val revoked = embeddedDenial || link.state == "failed" ||
             code in setOf("reclaim", "bad_message", Proto.E.VERSION_MISMATCH, Proto.E.RELEASED, Proto.E.REPLACED, Proto.E.BAD_TOKEN)
+        // A manual Stop already cleared the resume. This close was queued on Link's thread before
+        // the stop landed, so re-arming here would capture the already-bumped generation and pass
+        // the fence in resume().
+        if (link.isParting()) { resumeHost = null; return }
         if (cableOnly) {
             // A toggle or cable loss suspends returns. A replacement or Stop on the computer still
             // retires the saved intent, so taking the cable-only switch off cannot revive it.
