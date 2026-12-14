@@ -185,11 +185,13 @@
       v.wifiNote.render(s, off);
       v.body.inert = off; // shown as it is; it works again on Wi-Fi
     }
+    let masterBlocked = false;
     if (v.master) {
       const on = !!v.def.master.get(s);
       v.master.set(on);
       const d = v.def.master.disabled; // a boolean, or (s) => boolean (ReZume, Remote): a function itself isn't "disabled"
-      v.master.disable(!!(typeof d === 'function' ? d(s) : d));
+      masterBlocked = !!(typeof d === 'function' ? d(s) : d);
+      v.master.disable(masterBlocked);
       v.page.classList.toggle('off', !on);
     }
     if (v.art) { // while the page's switch is off; on a page without one, until dismissed
@@ -198,7 +200,10 @@
         if (v.def.master) off = !v.def.master.get(s);
       } catch (e) { /* its state isn't there yet */ }
       if (!off && v.art.seen) v.art.seen(); // turned on once: Share screen's introduction is done
-      v.art.set(off);
+      // The introduction stands in for the settings only while the switch can be turned on. A switch
+      // that can't (a refused permission disables it) leaves the settings in view: they say what is
+      // wrong and hold the button that fixes it.
+      v.art.set(off && !masterBlocked);
       v.body.hidden = !v.art.el.hidden;
     }
     try {
