@@ -1,3 +1,65 @@
+# Port receipt: upstream 64dcaebf (SubQ writer PORT, round 1/3)
+
+- worktree: `~/orca/tmp/t3-port-recvlink`
+- branch: `t3-port-recvlink`, base `962b448f`
+- head: `0c572e05` before this receipt (this receipt is the commit after it)
+- direction: port upstream [64dcaebf](https://github.com/InukaAsith/TwinDesk/commit/64dcaebf926040789f9c2c49099a33aea9a7b723) into the fork. No push, no upstream, no install, no device.
+
+## State found
+
+`962b448f` already carried the first half of the port as `0ec77cf5` (adapted to the fork):
+
+- `shared/received.js` `taken()`: lstat, so a dangling link counts as taken.
+- `mac/drop.js` `uniquePath` skips a taken name, and its staging claim is `openSync(tmp, 'wx')`; the staging directory and `reservedPaths` already number names that clean up alike.
+- `placeFile` is the fork's async, identity-checked version: it links, or opens the destination `'wx'`, so a taken name is refused, never replaced.
+- `shared/test/received-names.js` pins the link rule and `placeFile`; `UPSTREAMS.md` and `docs/tests.md` rows were present.
+
+## Missing part ported
+
+Two shared receive paths the Mac app still runs asked `fs.existsSync`, which follows a link, so a link whose target was gone looked free:
+
+- TwinDesk Web uploads into the received folder (`shared/web/webhub.js` `freeName`) could be renamed over the link. `freeName` now uses `taken`, and the finished part is published with `publishUpload`: it links to the name (copying exclusively where hard links are refused) instead of renaming over it, so a link that appears after the name was chosen is refused.
+- Drop's Save to Downloads (`shared/drop-host.js` `unique`) could copy through the link and create its target. `unique` now uses `taken`, and the copy is `COPYFILE_EXCL` with a bounded retry of the next name.
+
+The fork's batch staging already delivers the second behavior; `shared/test/drop-async.js` now pins it (`x:y.txt`, `x\y.txt` and `X_y.txt` each land at their own path with their own bytes).
+
+`fs.existsSync` in `mac/drop.js` at the private staging check and the part-file check was left: those are TwinDesk's own 0700 staging paths, and the subsequent `'wx'` open refuses a name that appears anyway.
+
+## Test results (exit read from the log)
+
+`NODE_PATH` was the coordinator repo's `node_modules` for `ws`; nothing was installed in this worktree.
+
+| Check | Command | Exit |
+|---|---|---|
+| web upload | `node shared/test/web-upload.js` | 0 (`web-upload: ok`) |
+| Drop host Save | `node shared/test/drop.js` | 0 (9 pass, 0 fail) |
+| Mac received filenames | `node shared/test/drop-async.js` | 0 (`drop-async: ok`) |
+| received names | `node shared/test/received-names.js` | 0 (`received-names: ok`) |
+| web windows | `node shared/test/web-windows.js` | 0 |
+| web USB-C | `node shared/test/web-usbc.js` | 0 |
+| web send | `node shared/test/web-send.js` | 0 |
+| web i18n | `node shared/test/web-i18n.js` | 0 |
+
+## Mutants (the test must fail; exit read from the log)
+
+| Mutant | Exit |
+|---|---|
+| `freeName` back to `fs.existsSync` | 1 (upload refused at the link: 500, expected 200) |
+| the finished upload renamed over its name (the base code) | 1 (late link replaced: 200, expected 500) |
+| Drop's Save `unique` back to `fs.existsSync` | 1 (Save refused, `ok` false) |
+| Drop's Save as it was (`existsSync` and a plain copy) | 1 (saved at `a.txt`, expected `a (2).txt`) |
+| Mac staging existence guard removed, claim kept exclusive | 0 (the `'wx'` claim still numbers) |
+| Mac claim opened truncating, staging guard kept | 0 (the guard still numbers) |
+| both of those at once | 1 (timed out; the `copies` batch broke) |
+
+The two single Mac mutants survive because the staging guard and the exclusive claim cover each other; the double mutant shows the test depends on that pair.
+
+## Unresolved
+
+None.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 6)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-6`
