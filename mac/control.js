@@ -49,6 +49,22 @@ const UI = {
   P: window.MacShareProtocol,
   tabs: [],
   state: null,
+  // key -> fn(state): the few texts that show the ping time, repainted by the small
+  // 'rtt' push without a page render (mac/rtt-send.js). Each page registers while it renders.
+  rttViews: new Map(),
+  rttView(key, fn) {
+    if (fn) this.rttViews.set(key, fn);
+    else this.rttViews.delete(key);
+  },
+  paintRtt(s) {
+    for (const [key, fn] of this.rttViews) {
+      try {
+        fn(s);
+      } catch (e) {
+        this.rttViews.delete(key); // a page rebuilt meanwhile: its next render registers it again
+      }
+    }
+  },
 
   el(tag, props = {}, children = []) {
     const e = document.createElement(tag);

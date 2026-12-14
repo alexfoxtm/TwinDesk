@@ -13,7 +13,7 @@
 // the inbound link before dialling itself. A link that has an inbound link never dials a second one.
 // A one-way pairing never waits.
 //
-// Events: 'add' (link), 'remove' (id), 'change' (link), 'welcome' (link, msg), 'closed' (link, msg).
+// Events: 'add' (link), 'remove' (id), 'change' (link), 'rtt' (link, ms), 'welcome' (link, msg), 'closed' (link, msg).
 'use strict';
 
 const { EventEmitter } = require('events');
@@ -242,6 +242,7 @@ class LinkManager extends EventEmitter {
     link.on('welcome', (msg) => this.emit('welcome', link, msg));
     link.on('closed', (msg) => this.emit('closed', link, msg));
     link.onState(() => this.emit('change', link));
+    link.on('rtt', (rtt) => this.emit('rtt', link, rtt)); // the ping alone: hub.js sends it without a state push
     link.on('request', () => this.emit('request', link)); // a pairing code is ready: show the window
     return link;
   }
