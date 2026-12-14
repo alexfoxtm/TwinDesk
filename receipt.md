@@ -3887,3 +3887,38 @@ The label now composes title and detail: `.accessibilityLabel(detail.map { "\(ti
 
 Both runs held the compile slot (`~/orca/tmp/twindesk-compile-slot`) around Gradle and
 released it after.
+
+# Integration receipt: t3-integrated-final3 (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-integrated-final3`
+- branch: `t3-integrated-final3`, base `a8362645` (`alexfoxtm/main`, verified with `git ls-remote alexfoxtm refs/heads/main`)
+- head: this commit (the receipt is committed with it)
+- direction: merge only the coordinator's cleared items, after checking each tip exists and its commit message matches the reviewed fix. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | SHA | Result | Verdict basis |
+|---|---|---|---|---|
+| 1 | consolidation head `t3-integrated-final2` | `96e2241f` | merged `17c6dfe3`. Not a no-op: not an ancestor of main; base `20fa34b3`; `git cherry main 96e2241f` marks only `d88f342c` and `96e2241f` patch-unique (the other 7 tips are in main by patch-id). The diff file list vs main is not empty beyond receipts: `d88f342c` (web reconnect on a silent socket drop), its liveness test, its docs row, and an intermediate `switch.test.js` relaxation superseded by item 3. Conflicts: `receipt.md` union; `docs/tests.md` append-only, main already carries every row it adds; `shared/test/viewer-viewport.js` kept main's newer log text (test bodies identical) | tip subject `web: reconnect at once when a silent socket is dropped` |
+| 2 | cover-display round 3 `t3-cover-display-3` | `bf7b2d11` | cherry-picked `035ea127`, not merged: the branch (base `b7987b08`) holds round 2 `4ea166b7`, whose Mirror/PeerScreen capture rewiring was rejected. Kept bf7b2d11's own delta: comment-only hunks in Mirror/PeerScreen, `ShareDisplay` + `following()` (no production caller), the `aFold…` boundary test, and a boundary sentence on main's docs row. Excluded `madeByApp`, round 2's capture-source test and its docs claims | round 3 is the boundary documentation and test |
+| 3 | switch-test fix `t3-switchtest-fix` | `428dabea` | merged `58da272d`. The brief's `428dabe1` does not exist here (typo); `428dabea` is the real tip and its subject matches. `switch.test.js` took the tip's version; `docs/tests.md` kept main's (the tip adds no row main lacks); `receipt.md` union | tip subject `test(mesh): drive whenReady in the Multi-device switch test` |
+| 4 | headless-contract `t3-headless-contract` + fix | `811f3ec9`, `0360a9ff` | skipped: both are already ancestors of main `a8362645` (verified CLOSED); base compatibility is therefore trivial | ancestor check exit 0 for each |
+
+## Sweep
+
+Full shared sweep: every `shared/test/*.js` except `movebench.js`, with
+`NODE_PATH` at an existing checkout's `node_modules` (this fresh worktree has none).
+374 runs, 373 passed, 1 failed. The one failure is environmental:
+`shared/test/toolchain-pins.js` reports `running Node 26.15.0 but the pin is 22.24.0`.
+It fails identically at base `a8362645` (`~/orca/tmp/t3-push-gate-27`), and a re-run on the
+available Node 22.22.3 still fails because the pin is exactly 22.24.0. No other node version is installed.
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| shared sweep, 374 files (`~/orca/tmp/final3-shared-sweep.log`) | 1; only `shared/test/toolchain-pins.js` (same at base) |
+| `NODE_PATH=… node mac/mesh/test/switch.test.js` | 0 (3 passed) |
+| `./gradlew :app:testFullDebugUnitTest --tests '*PointerDisplayTest' --offline` (from `android/`) | 0 (10 tests, 0 failures; `aFoldFollowsTheCoverMetadataButNotTheGrantsMirrorOrItsDisplay` present) |
+
+No push, no device, no install.
