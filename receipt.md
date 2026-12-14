@@ -1,3 +1,32 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 6)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-6`
+- branch: `t3-integrated-candidate-6`, base `41ab8ae8` (round-5 integration receipt)
+- head: `ed83f141` before this receipt (this receipt is the commit after it)
+- direction: one docs lane, then this receipt. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane branch | Lane SHA | Merge commit | Conflicts | Resolution |
+|---|---|---|---|---|---|
+| 1 | `t3-docs-validator-row` | `d55246d0` | `ed83f141` | none | Only `docs/tests.md` (Release matrix row) and the lane receipt in `receipt.md` carried. No other file changed. |
+
+`d55246d0` is an ancestor of HEAD (`git merge-base --is-ancestor` -> 0). This closes round-5 M5: the Release matrix row now describes the hardened fixture.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| release-matrix suite | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+| about-fork-link | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+
+## Unresolved
+
+None.
+
+---
+
 # Integration receipt: SubQ writer (round 5/3, integrated candidate 5)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-5`
