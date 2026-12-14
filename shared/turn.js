@@ -321,17 +321,23 @@ class TurnThread {
       const w = new Worker(__filename, { workerData: { turn: { port: this.port, host: this.host,
         password: this.password, allocationsOnly: this.allocationsOnly } } });
       this.worker = w;
+      // The worker stays ref'ed until it answers: unref'ed before readiness, a caller whose only
+      // pending work is this start() lets the event loop drain and start() never settles.
       w.once('message', (m) => {
+        w.unref(); // never keeps the app from quitting
         if (this.worker !== w || !m?.ok) return reject(new Error(m?.error || 'relay failed'));
         this.port = m.port;
         resolve();
       });
-      w.once('error', reject);
+      w.once('error', (e) => {
+        w.unref();
+        reject(e);
+      });
       w.once('exit', () => {
+        w.unref();
         if (this.worker === w) this.worker = null;
         reject(new Error('relay stopped'));
       });
-      w.unref(); // never keeps the app from quitting
     });
   }
 
