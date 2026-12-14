@@ -2,7 +2,9 @@
 // network/build.sh's cache, through the real script with stub toolchains (no compile):
 // a warm entry is used only when it is whole, an empty payload is refused, a dangling own link
 // is repaired, a foreign link is refused and left alone, and a signal while merely waiting for
-// the lock never removes another publisher's lock. Darwin only (mac mode names xcodebuild).
+// the lock never removes another publisher's lock. A live owner this user may not signal is
+// not stolen, a late booking never overwrites a live owner, and an ownerless claim does not
+// wedge the lock. Darwin only (mac mode names xcodebuild).
 // Run with: node --test mac/test/network-cache.js
 'use strict';
 
@@ -377,6 +379,176 @@ test('a signal while waiting for the lock leaves the other publisher\'s lock', {
     child.kill('SIGTERM');
     await exited;
     assert.ok(fs.existsSync(lockdir), 'the waiting process did not remove the lock it never owned');
+  } finally {
+    fs.rmSync(ctx.tmp, { recursive: true, force: true });
+  }
+});
+
+test('a live owner this user may not signal is not stolen', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // A live process of another user answers kill -0 with EPERM, not success. pid 1 is such a
+  // process for a non-root user, standing in for a build of another user sharing the cache:
+  // reading EPERM as death would delete that build's lock while it runs.
+  let unreadable = false;
+  try { process.kill(1, 0); } catch (e) { unreadable = e.code === 'EPERM'; }
+  if (!unreadable) return; // root can signal pid 1; there is nothing to prove here
+  const ctx = checkout();
+  try {
+    let r = run(ctx);
+    assert.equal(r.status, 0, r.text);
+    const key = path.basename(cachedLink(ctx));
+    const lockdir = path.join(ctx.cache, `.lock.${key}`);
+    fs.rmSync(path.join(ctx.cache, key)); // it has to publish, so it has to take the lock
+    fs.mkdirSync(lockdir);
+    fs.writeFileSync(path.join(lockdir, 'owner'), '1 token\n');
+    const out = spawnSync('bash', [path.join(ctx.root, 'network', 'build.sh'), 'mac', 'arm64', ctx.out], {
+      env: {
+        PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`,
+        HOME: ctx.tmp,
+        TWINDESK_NETWORK_CACHE: ctx.cache,
+        TWINDESK_NETWORK_LOCK_WAIT: '3',
+      },
+      encoding: 'utf8',
+      timeout: 120000,
+    });
+    assert.notEqual(out.status, 0);
+    assert.match((out.stdout || '') + (out.stderr || ''), /Another build holds/);
+    assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), '1 token\n', 'the live owner\'s lock is untouched');
+  } finally {
+    fs.rmSync(ctx.tmp, { recursive: true, force: true });
+  }
+});
+
+test('an ownerless claim does not wedge two reclaimers', { skip: process.platform !== 'darwin', timeout: 300000 }, async () => {
+  const ctx = checkout();
+  try {
+    let r = run(ctx);
+    assert.equal(r.status, 0, r.text);
+    const key = path.basename(cachedLink(ctx));
+    const lockdir = path.join(ctx.cache, `.lock.${key}`);
+    fs.rmSync(path.join(ctx.cache, key)); // both have to publish, so both need the lock
+    fs.mkdirSync(lockdir);
+    fs.writeFileSync(path.join(lockdir, 'owner'), '999999 token\n'); // a dead owner
+    fs.mkdirSync(path.join(lockdir, 'claim')); // a claimer killed before writing its owner
+    const env = {
+      PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`,
+      HOME: ctx.tmp,
+      TWINDESK_NETWORK_CACHE: ctx.cache,
+      TWINDESK_NETWORK_LOCK_WAIT: '10',
+    };
+    const spawnBuild = () => {
+      const child = spawn('bash', [path.join(ctx.root, 'network', 'build.sh'), 'mac', 'arm64', ctx.out], { env });
+      child.text = '';
+      child.stdout.on('data', (d) => { child.text += d; });
+      child.stderr.on('data', (d) => { child.text += d; });
+      return child;
+    };
+    const exits = [spawnBuild(), spawnBuild()].map((child) => new Promise((resolve) => child.on('exit', (code, signal) => resolve({ child, code, signal }))));
+    const results = await Promise.all(exits);
+    for (const { child, code, signal } of results) {
+      assert.equal(code, 0, `exit ${code} ${signal}: ${child.text}`);
+    }
+    assert.ok(fs.existsSync(path.join(cachedLink(ctx), 'NetworkNotices.txt')), 'the published entry resolves to a payload');
+    assert.ok(!fs.existsSync(lockdir), 'no lock left behind');
+  } finally {
+    fs.rmSync(ctx.tmp, { recursive: true, force: true });
+  }
+});
+
+test('a late booking never overwrites a live owner', { skip: process.platform !== 'darwin', timeout: 300000 }, async () => {
+  const ctx = checkout();
+  try {
+    let r = run(ctx);
+    assert.equal(r.status, 0, r.text);
+    const key = path.basename(cachedLink(ctx));
+    const lockdir = path.join(ctx.cache, `.lock.${key}`);
+    fs.rmSync(path.join(ctx.cache, key)); // both have to publish, so both need the lock
+    const waitFor = async (predicate, what) => {
+      const until = Date.now() + 15000;
+      while (Date.now() < until) {
+        if (predicate()) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      throw new Error(`timed out waiting for ${what}`);
+    };
+    // The first mkdir of the lock creates it and then yields: a process preempted between
+    // booking the lock directory and writing its owner line.
+    fs.writeFileSync(path.join(ctx.tmp, 'delay-once'), '');
+    fs.writeFileSync(path.join(ctx.bin, 'mkdir'), `#!/bin/bash
+/bin/mkdir "$@" || exit $?
+if [ "$1" = '${lockdir}' ] && [ -f '${ctx.tmp}/delay-once' ]; then rm -f '${ctx.tmp}/delay-once'; /bin/sleep 8; fi
+`, { mode: 0o755 });
+    // The ownerless grace holds until the test releases it, so the second build books while
+    // the first is still sleeping in mkdir.
+    fs.writeFileSync(path.join(ctx.bin, 'sleep'), `#!/bin/bash
+if [ "$1" = 2 ] && [ -f '${ctx.tmp}/block-grace' ]; then
+  rm -f '${ctx.tmp}/block-grace'
+  : > '${ctx.tmp}/grace-blocked'
+  while [ ! -f '${ctx.tmp}/grace-release' ]; do /bin/sleep 0.05; done
+  exit 0
+fi
+exec /bin/sleep "$@"
+`, { mode: 0o755 });
+    // A publish slow enough that the first owner is still booked when the second books.
+    fs.writeFileSync(path.join(ctx.bin, 'ln'), '#!/bin/bash\n/bin/sleep 5\nexec /bin/ln "$@"\n', { mode: 0o755 });
+    // A build slow enough that the first owner is still working when the second books.
+    fs.writeFileSync(path.join(ctx.bin, 'go'), `#!/bin/bash
+if [ "$1" = version ]; then echo 'go version go1.27.5 fixture'; exit 0; fi
+if [ "$1" = env ]; then echo '${ctx.tmp}/goroot'; exit 0; fi
+if [ "$1" = mod ] || [ "$1" = list ]; then exit 0; fi
+if [ "$1" = build ]; then
+  /bin/sleep 5
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = -o ]; then shift; echo payload > "$1"; break; fi
+    shift
+  done
+  exit 0
+fi
+exit 0
+`, { mode: 0o755 });
+    const env = {
+      PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`,
+      HOME: ctx.tmp,
+      TWINDESK_NETWORK_CACHE: ctx.cache,
+      TWINDESK_NETWORK_LOCK_WAIT: '30',
+    };
+    const spawnBuild = () => {
+      const child = spawn('bash', [path.join(ctx.root, 'network', 'build.sh'), 'mac', 'arm64', ctx.out], { env });
+      child.text = '';
+      child.stdout.on('data', (d) => { child.text += d; });
+      child.stderr.on('data', (d) => { child.text += d; });
+      return child;
+    };
+    const first = spawnBuild();
+    await waitFor(() => fs.existsSync(lockdir) && !fs.existsSync(path.join(lockdir, 'owner')), 'the delayed booking');
+    fs.writeFileSync(path.join(ctx.tmp, 'block-grace'), '');
+    const second = spawnBuild();
+    await waitFor(() => fs.existsSync(path.join(ctx.tmp, 'grace-blocked')), 'the second build in the grace sleep');
+    fs.writeFileSync(path.join(ctx.tmp, 'grace-release'), '');
+    const exits = Promise.all([first, second].map((child) => new Promise((resolve) => child.on('exit', (code, signal) => resolve({ child, code, signal })))));
+    // An owner line replaced while its process was alive and had not published is a steal.
+    const stolen = [];
+    const resolves = () => {
+      try { const link = cachedLink(ctx); return fs.existsSync(path.join(link, 'NetworkNotices.txt')); } catch { return false; }
+    };
+    let last = null;
+    const timer = setInterval(() => {
+      let cur = null;
+      try { cur = fs.readFileSync(path.join(lockdir, 'owner'), 'utf8').trim() || null; } catch { cur = null; }
+      if (last && last !== cur) {
+        let alive = false;
+        try { process.kill(parseInt(last, 10), 0); alive = true; } catch {}
+        if (alive && !resolves()) stolen.push(`${last} -> ${cur || 'removed'}`);
+      }
+      last = cur;
+    }, 1);
+    const results = await exits;
+    clearInterval(timer);
+    assert.deepEqual(stolen, [], `a live owner's line was replaced: ${stolen.join(', ')}`);
+    for (const { child, code, signal } of results) {
+      assert.equal(code, 0, `exit ${code} ${signal}: ${child.text}`);
+    }
+    assert.ok(resolves(), 'the published entry resolves to a payload');
+    assert.ok(!fs.existsSync(lockdir), 'no lock left behind');
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
