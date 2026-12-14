@@ -307,6 +307,7 @@
         <!-- The notification's Voice note (VoiceNote.kt): records while on screen, then to the computer -->
         <activity
             android:name=".VoiceNoteActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboardHidden"
             android:exported="false"
             android:theme="@style/Theme.TwinDesk.Invisible"
             android:excludeFromRecents="true"

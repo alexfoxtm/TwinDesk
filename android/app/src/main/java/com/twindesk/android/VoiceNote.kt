@@ -5,7 +5,8 @@
 // Download/TwinDesk when markers exist) goes to the computer in one batch as Send files does (it
 // waits under Waiting to send when the computer isn't connected). A copy stays in Recordings/TwinDesk.
 // Leaving the dialog sends what was recorded: Android lets only an app on screen use the microphone,
-// so nothing records in the background.
+// so nothing records in the background. A rotation or fold keeps the recording: the activity handles
+// those configuration changes, and one it can't handle still keeps the note instead of deleting it.
 package com.twindesk.android
 
 import android.Manifest
@@ -272,7 +273,10 @@ class VoiceNoteActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (!done) finishNote(send = false)
+        // A configuration change recreates the activity and the recorder can't move to the new
+        // instance, so keep what was recorded (send, as onStop does) instead of deleting it. The
+        // declared configChanges keep rotation and folding from getting here at all.
+        if (!done) finishNote(send = isChangingConfigurations)
         super.onDestroy()
     }
 }
