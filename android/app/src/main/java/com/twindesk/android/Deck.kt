@@ -984,8 +984,8 @@ private fun WidgetFace(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
         "media" -> {
             val n = d.core.pcMedia.now
             val playing = n?.playing == true
-            val btn = @Composable { icon: String, act: String, size: Dp ->
-                Box(Modifier.size(size + 14.dp).clip(CircleShape).clickable { d.core.pcMedia.control(act) }, contentAlignment = Alignment.Center) { DeckGlyph(icon, fg, size) }
+            val btn = @Composable { icon: String, act: String, label: String, size: Dp ->
+                Box(Modifier.size(size + 14.dp).clip(CircleShape).clickable { d.core.pcMedia.control(act) }.semantics { contentDescription = label }, contentAlignment = Alignment.Center) { DeckGlyph(icon, fg, size) }
             }
             if (!big) Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 DeckGlyph(if (playing) "pause" else "play", fg, 24.dp)
@@ -1008,9 +1008,9 @@ private fun WidgetFace(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
                     if (sub.isNotEmpty()) Text(sub, color = tint.copy(alpha = 0.72f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    btn("prev", "prev", 20.dp)
-                    btn(if (playing) "pause" else "play", "toggle", 26.dp)
-                    btn("next", "next", 20.dp)
+                    btn("prev", "prev", tr("Previous"), 20.dp)
+                    btn(if (playing) "pause" else "play", "toggle", if (playing) tr("Pause") else tr("Play"), 26.dp)
+                    btn("next", "next", tr("Next track"), 20.dp)
                 }
             }
             }

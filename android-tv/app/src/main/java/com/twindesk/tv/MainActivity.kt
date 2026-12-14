@@ -371,9 +371,9 @@ class MainActivity : Activity() {
         choices("Play ${h.name}’s sound here", listOf("on" to "On", "off" to "Off"), if (tv.store.sound) "on" else "off") { tv.setSound(it == "on") }
         heading("Volume")
         val r = row(
-            button("−", "vol-") { tv.setVolume(tv.store.volume - 10) },
+            button("−", "vol-", "Volume down") { tv.setVolume(tv.store.volume - 10) },
             TextView(this).apply { text = "${tv.store.volume}%"; textSize = 22f; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER; minWidth = (90 * dp).toInt() },
-            button("+", "vol+") { tv.setVolume(tv.store.volume + 10) },
+            button("+", "vol+", "Volume up") { tv.setVolume(tv.store.volume + 10) },
         )
         r.tag = "volrow"
         text("Over the TV’s own volume. The computer keeps playing on its own speakers too unless you mute it there.", 15f)
@@ -464,9 +464,10 @@ class MainActivity : Activity() {
         return r
     }
 
-    private fun button(label: String, id: String, click: () -> Unit) = Button(this).apply {
+    private fun button(label: String, id: String, description: String? = null, click: () -> Unit) = Button(this).apply {
         text = label
         tag = id
+        description?.let { contentDescription = it }
         isAllCaps = false
         textSize = 18f
         setTextColor(resources.getColorStateList(R.color.button_text, theme))

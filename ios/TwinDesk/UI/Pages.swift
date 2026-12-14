@@ -807,8 +807,11 @@ struct MediaView: View {
                     }
                     HStack(spacing: 44) {
                         Button { core.media.ctl("prev") } label: { Image(systemName: "backward.fill").font(.title) }
+                            .accessibilityLabel(tr("Previous"))
                         Button { core.media.ctl("toggle") } label: { Image(systemName: core.media.now?.playing == true ? "pause.fill" : "play.fill").font(.system(size: 44)) }
+                            .accessibilityLabel(tr(core.media.now?.playing == true ? "Pause" : "Play"))
                         Button { core.media.ctl("next") } label: { Image(systemName: "forward.fill").font(.title) }
+                            .accessibilityLabel(tr("Next track"))
                     }
                     .buttonStyle(.plain)
                     .disabled(!core.connected)

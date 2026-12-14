@@ -263,6 +263,50 @@ the `tools/build/local-build.sh` lock protocol (that script only builds APKs). F
 Logs: `~/orca/tmp/voicenote-green.log` (the fixed tree, re-run after the mutant was restored) and
 `~/orca/tmp/voicenote-mutant.log`. No push, no device, no APK build. `docs/tests.md` has no
 voice-note row to correct.
+# Receipt: media transport labels (SubQ writer fix, round 1/3)
+
+- Worktree: `~/orca/tmp/t3-a11y-transport`
+- Branch: `t3-a11y-transport`, base `eef91d92` (integrated candidate 13)
+- Files: the iOS media transport views, the Android Deck media tile, the TV Sound volume buttons, one new source-check test, its `docs/tests.md` row, and this receipt. No push, no device, no build.
+
+## Finding fixed
+
+`t3-audit-a11y` P1-2: media transport controls are unlabeled on all three platforms.
+
+| Platform | Site | What a screen reader gets now |
+|---|---|---|
+| iOS | `ios/TwinDesk/UI/HomeView.swift:388-393` | Previous · Pause/Play · Next track |
+| iOS | `ios/TwinDesk/UI/Pages.swift:809-814` | Previous · Pause/Play · Next track |
+| iOS | `ios/TwinDesk/UI/DeckView.swift:932-940` | Previous · Pause/Play · Next track (the same unlabeled class; the audit table omitted it) |
+| Android | `android/app/src/main/java/com/twindesk/android/Deck.kt:987-989,1011-1013` | the clickable box's content description: Previous · Pause/Play · Next track |
+| Android TV | `android-tv/app/src/main/java/com/twindesk/tv/MainActivity.kt:374,376` | Volume down · Volume up |
+
+The wording reuses strings already in the catalogs: iOS and Android already carry `Previous`, `Next track`, `Play` and `Pause`; the TV takes the phone app's `Volume down`/`Volume up`. `RoundButton` on `MediaPage.kt` already labeled its controls, so that page is unchanged.
+
+## Test
+
+`shared/test/a11y-transport-labels.js` reads the sources: each iOS transport Button must chain `.accessibilityLabel(tr(…))` (9 sites) and its play/pause label must name both states; the Android tile helper must put `contentDescription` on the clickable box and each of its three calls must pass a localized label; the TV button helper must keep its description and the two volume buttons must pass one.
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/a11y-transport-labels.js` | 0 (`a11y-transport-labels: ok`) |
+| Mutant: iOS Next label removed | 1 (`HomeView.swift: the next transport button has no translated accessibility label`) |
+| Mutant: Android `.semantics { contentDescription = label }` removed | 1 (`the transport box carries no content description`) |
+| Mutant: TV `description?.let { contentDescription = it }` removed | 1 (`the TV button helper drops its description`) |
+| Each mutant reverted, test again | 0 |
+| `node shared/test/ios-i18n.js` | 0 (`1193 texts in 8 languages, placeholders checked`) |
+| `node shared/test/android-i18n.js` | 0 (`1716 texts in 8 languages, placeholders and Android's labels checked`) |
+| `node shared/test/pcnow.js` | 0 (`pcnow ok`) |
+| `xcrun swiftc -parse` on the three iOS files | 0 |
+
+Node is the host v26.15.0; the pin is 22.24.0 (`.node-version`) and these shared tests carry no pin guard. No Kotlin compile or device run: the change is static a11y props, and the audit's own method was a static read.
+
+## Unresolved
+
+- No VoiceOver/TalkBack run and no Kotlin build; the source check proves the names exist and are translated, not how they are announced.
+- The Android Deck tile's small (non-big) form draws a play/pause glyph that is not a control; it stays decorative.
 
 ---
 
@@ -2158,3 +2202,37 @@ worktree's `node_modules` via `NODE_PATH` (no install in this worktree).
 Docs: `docs/tests.md` gained the "Mac guest sleep pause" row.
 
 No push, no devices.
+---
+
+# Receipt: Deck media tile accessibility (SubQ writer fix, round 2/3)
+
+- Worktree: `~/orca/tmp/t3-transport-tile`
+- Branch: `t3-transport-tile`, base `e34a0583` (round-1 head)
+- Files: `ios/TwinDesk/UI/DeckView.swift`, `shared/test/a11y-transport-labels.js`, its `docs/tests.md` row, and this receipt. No push, no device, no build.
+
+## Finding fixed (Grok, High)
+
+`DeckTile` applied `.accessibilityElement(children: .combine)` to every tile (`DeckView.swift:855`). The large media tile contains three working buttons, Previous, Play/Pause and Next track (`:933-939`), but the tile tap only sends `toggle` (`:799`). VoiceOver therefore got one control whose name promised Previous/Next skipping that activating it does not perform.
+
+## Fix
+
+`mediaBig` marks the widget media tile that is wider or taller than one cell. That tile now uses `children: .contain`, so each transport button stays its own accessible element, and it drops the `.isButton` trait, which belonged to the tile's toggle tap. Every other tile keeps `.combine` and its verified combined name. No visual or text change.
+
+## Test
+
+`shared/test/a11y-transport-labels.js` now reads the `DeckTile` source and requires `mediaBig` to test widget, media and the large size, and the element to be `children: mediaBig ? .contain : .combine`. The round-1 iOS, Android and TV label checks are unchanged.
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/a11y-transport-labels.js` (Node v22.24.0, the pin) | 0 (`a11y-transport-labels: ok`) |
+| Mutant: `.accessibilityElement(children: .combine)` restored unconditionally | 1 (`the large media tile is combined into one VoiceOver control`) |
+| Mutant reverted, test again | 0 |
+| `xcrun swiftc -parse ios/TwinDesk/UI/DeckView.swift` | 0 |
+| `xcrun swiftc -typecheck` on the conditional `children:` and trait expressions | 0 |
+
+## Unresolved
+
+- No VoiceOver run and no device; the static check proves the tile is no longer combined, not how VoiceOver groups it.
+- Other widget tiles (mixer, agents, quota, build) still combine their children into one element; their inner controls have the same class of issue and were not in this finding.
