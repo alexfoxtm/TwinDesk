@@ -1,3 +1,49 @@
+# Receipt: headless install contract pinned (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-headless-contract`
+- branch: `t3-headless-contract`, base `9db270e0`
+- head: this commit (the receipt is committed with the test)
+- direction: pin the release-critical headless path `shared/iossign-host.js --install-developer` (verified by B2 and runbook reviews, no automated pin). No push, no install, no signing, no device.
+
+## What changed
+
+One new test, `shared/test/iossign-headless.js`, and this receipt. No product code.
+
+The test drives the real CLI entry (`require.main` argv gate and `installFromCommand`) in child processes. The accepted run loads a stand-in through `--require`: it answers as a Mac, gives the host a fixture developer (`list`/`apps`/`install`), and makes `mac/ios-provision-profiles.js` return a null renewer. Nothing reaches devicectl, the signing helper or the network.
+
+## Contract pinned
+
+| Case | Pinned |
+|---|---|
+| Exact UDID | `00008110-0002285C02BA801E` with an absolute `--user-data` exits 0 and prints a receipt for that UDID |
+| Malformed UDID | `00008110-0002285C02BA801` exits 1 with `Use --install-developer with the exact iPhone or iPad UDID on a Mac`, and installs nothing |
+| `--user-data` absolute | a relative path exits 1 with the usage line, and installs nothing |
+| No Apple sign-in | the host passes `renewer: null`; the Mac developer built with `renewer: null` offers no `accountStatus`/`watchAccount` |
+| Manual-install defaults | `force: true`, `keepNewerInstalled: false`, `requireNewer: false`, `minExpiry: 0`, `renewWithin: 3 * 86400` |
+
+## Exits (read from the logs)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/iossign-headless.js` | 0 (`iossign-headless: ok`) |
+
+Per-case mutants, each applied alone and reverted, all red (exit 1):
+
+| Mutant | Caught by |
+|---|---|
+| `force: !automatic` -> `false` | `a headless install is a manual install` |
+| `keepNewerInstalled: automatic` -> `true` | `it installs over whatever is there` |
+| `requireNewer: automatic` -> `true` | `requireNewer` strict equal |
+| renewer `.create()` -> `{}` | `no Apple sign-in: the renewer is absent` |
+| UDID `{16}` -> `{15}` | malformed case's stderr match |
+| `path.isAbsolute(argv[3])` -> `true` | `a relative --user-data fails` |
+
+## Unresolved
+
+None. No push, no device, no build.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 8h)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-8h`
