@@ -1,15 +1,65 @@
+
+# Integration receipt: t3-integrated-final (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-integrated-final`
+- branch: `t3-integrated-final`, base `17c2f1c6` (`alexfoxtm/main`, M15 / integrated candidate 15)
+- head: this commit (the receipt is committed with it)
+- direction: merge the coordinator's Grok-cleared items only. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Item | SHA | Result |
+|---|---|---|---|
+| 1 | M14 `t3-docs-turn` | `6ca88946` | merged. `receipt.md` unioned; `docs/tests.md` auto-merged |
+| 2 | M16 `t3-docs-crashpath` | `f93cb514` | merged. `receipt.md` unioned; `docs/tests.md` auto-merged |
+| 3 | `t3-docs-applog` | `8416e20f` | merged. `receipt.md` and `docs/tests.md` unioned; App log files and Main-thread watchdog rows, no duplicates |
+| 4 | `t3-trackpad-fix2` (trackpad-2) | `107798cf` | merged. `receipt.md` unioned; `docs/tests.md` auto-merged |
+| 5 | socket-timeout | `00159ce1` | **skipped: commit missing**. The `t3-socket-timeout` tip is `00159ce8` (one hex digit off); not merged without confirmation |
+| 6 | `t3-guest-retry` | `66aacd9f` | merged. `receipt.md` and `docs/tests.md` auto-merged |
+| 7 | `t3-voicenote-rotate` | `adb25432` | merged. `receipt.md` unioned |
+| 8 | `t3-transport-tile` | `83f987fb` | merged. `receipt.md` unioned; `docs/tests.md` auto-merged |
+| 9 | `t3-viewer-reconnect` | `9c9719f8` | merged. `receipt.md` and `docs/tests.md` unioned; Web viewer reconnect row, no duplicates |
+| 10 | orient | `cc46e5bd` | **skipped: commit missing**. The `t3-orient-race` tip is `cc46e5ed`, which the brief explicitly excludes |
+| 11 | M15 | `17c2f1c6` | already in: it is the base |
+
+`receipt.md` is the union of every merged lane receipt, deduplicated line-wise. `docs/tests.md` gained one row per merged docs item; the two pre-existing duplicate first-column names (`Phone update asset`, `Photo thumbnails on disconnect`) are on main already and were left alone.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules` (no install in this worktree).
+
+| Check | Command | Exit |
+|---|---|---|
+| applog | `node shared/test/applog.js` | 0 (`applog: ok`) |
+| watchdog | `node shared/test/watchdog.js` | 0 (`watchdog: ok`) |
+| embedded control and TURN | `node --test mac/test/embedded-tailnet.test.js` | 0 (6 pass) |
+| Remote trackpad | `node shared/test/remote-trackpad.js` | 0 (`hover, wheel and touch passed`) |
+| Media transport labels | `node shared/test/a11y-transport-labels.js` | 0 (`ok`) |
+| Web viewer reconnect | `node shared/test/web-viewer-reconnect.js` | 0 (survives a flap, closes on a deliberate stop) |
+| Mac guest sleep pause | `node --test mac/test/link-asleep.test.js` | 0 (3 pass) |
+| Android voice note | `./gradlew :app:testFullDebugUnitTest --tests '*VoiceNoteTest' --offline` (from `android/`) | 0 (`BUILD SUCCESSFUL`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+## Unresolved
+
+- socket-timeout: `00159ce1` is not in this repository. The branch tip `00159ce8` is the only candidate; the coordinator should confirm.
+- orient: `cc46e5bd` is not in this repository. The branch tip `cc46e5ed` is real but the brief says not to merge it.
+- Nothing is pushed.
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 15)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-15`
 - branch: `t3-integrated-candidate-15`, base `eef91d92` (pushed main, candidate 13 head)
 - head: this commit (the receipt is committed with it)
 - direction: one Grok-reviewed lane, `t3-crashpath-test` `34f2a25d`. No push, no upstream, no install, no device.
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 14)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-14`
 - branch: `t3-integrated-candidate-14`, base `eef91d92` (pushed main, candidate 13 head)
 - head: this commit (the receipt is committed with it)
 - direction: one Grok-cleared lane, `t3-docs-turn` `7c45015e`. No push, no upstream, no install, no device.
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 16)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-16`
@@ -145,6 +195,7 @@ Both appended to the Existing coverage table, each written from a full read of t
 | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`entries: AGENTS.md, CLAUDE.md`, `scope: docs - 26 files, 26 reachable, 0 not`) |
 
 ---
+
 # Receipt: trackpad on the Remote touchpad, press then hover (SubQ writer FIX, round 2/3)
 
 - worktree: `~/orca/tmp/t3-trackpad-fix2`
@@ -220,6 +271,7 @@ No push, no device, no build.
 | the hover block removed | `a hover moves by its delta, unscaled` |
 
 No push, no device, no build.
+
 # Fix receipt: SubQ writer (round 1/3, voice note rotation)
 
 - worktree: `~/orca/tmp/t3-voicenote-rotate`, branch `t3-voicenote-rotate`, base `eef91d92`
@@ -263,6 +315,7 @@ the `tools/build/local-build.sh` lock protocol (that script only builds APKs). F
 Logs: `~/orca/tmp/voicenote-green.log` (the fixed tree, re-run after the mutant was restored) and
 `~/orca/tmp/voicenote-mutant.log`. No push, no device, no APK build. `docs/tests.md` has no
 voice-note row to correct.
+
 # Receipt: media transport labels (SubQ writer fix, round 1/3)
 
 - Worktree: `~/orca/tmp/t3-a11y-transport`
@@ -422,6 +475,7 @@ Node on this Mac is v26.15.0 (the pin is 22.24.0); these three shared tests carr
 > scope: docs - 26 files, 26 reachable, 0 not
 
 ---
+
 # Receipt: crash-report row, round 1/3 (SubQ writer docs)
 
 - Worktree: `~/orca/tmp/t3-docs-crashpath`
