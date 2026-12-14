@@ -1,3 +1,33 @@
+# Assessment receipt: SubQ writer (round 1/3, disconnect alerts)
+
+- worktree: `~/orca/tmp/t3-assess-disconnect`
+- branch: `t3-assess-disconnect`, base `962b448f`
+- head: `962b448f` before this receipt (this receipt is the commit after it)
+- candidate: upstream `058ca3d5`, disconnect alerts (phone drops, 5 s)
+- verdict: **SKIP**, already in the fork from `9fe3d68a`
+- direction: assessment only. No code change, no push.
+
+## Finding
+
+The fork already notifies: `shared/disconnect-alerts.js` and `shared/test/disconnect-alerts.js`
+are byte-identical to the upstream versions (`git diff` empty), wired in `mac/main.js` (Direct)
+and `mac/mesh/main.js` (Multi-device), with the setting in `mac/store.js`, the schema in
+`mac/ipc.js` and `mac/mesh/ipc.js`, the switch in `mac/ui-notifs.js`, and the catalog keys in
+`shared/lang/*.js`. The upstream `windows/` and `linux/` changes fall under the standing
+exclusion (hosts retired 2026-12-11).
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| disconnect-alerts unit | `node shared/test/disconnect-alerts.js` | 0 (`disconnect-alerts: ok`) |
+
+## Unresolved
+
+None.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 6)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-6`
