@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Looper
 import okhttp3.OkHttpClient
 import okhttp3.WebSocket
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -159,6 +160,106 @@ class LinkReconnectTest {
             original.shutdownNow()
             core.bg.shutdownNow()
             core.timers.shutdownNow()
+        }
+    }
+
+    // The old socket's close callback can be queued on Link's thread before Disconnect's own body.
+    // It arrives after Stop cleared the resume, and must not arm a new dial: resume() would capture
+    // the already-bumped generation and pass the fence.
+    @Test fun aLateCloseAfterDisconnectDoesNotScheduleAResume() {
+        val core = core()
+        val h = host()
+        val bg = CaptureExec()
+        val (exec, linkTasks) = queueExec()
+        val original = swapExec(core.link, exec)
+        setFinal(core, "bg", bg.exec)
+        try {
+            core.store.putHost(h)
+            core.disconnect()
+            drop(core, h) // the close callback from the session Stop ended
+
+            assertNull("a late close re-armed the resume host", core.read("resumeHost"))
+            assertNull("a late close re-armed the parked resume", core.read("resumeLater"))
+            assertEquals("a late close re-armed the resume window", 0L, core.read("resumeUntil"))
+            bg.runAll()
+            drain(linkTasks)
+
+            assertEquals("idle", core.link.state)
+            assertNull(core.link.endpoint())
+        } finally {
+            release(core)
+            original.shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    // In the background the late close parks itself in resumeLater; opening the app then dials it.
+    @Test fun foregroundAfterDisconnectDoesNotDialALateBackgroundClose() {
+        val core = core()
+        val h = host()
+        val bg = CaptureExec()
+        val (exec, linkTasks) = queueExec()
+        val original = swapExec(core.link, exec)
+        setFinal(core, "bg", bg.exec)
+        try {
+            core.reconnectBg = false
+            core.store.putHost(h)
+            core.disconnect()
+            drop(core, h) // the close callback from the session Stop ended
+            core.foreground()
+
+            bg.runAll()
+            drain(linkTasks)
+
+            assertEquals("idle", core.link.state)
+            assertNull(core.link.endpoint())
+        } finally {
+            release(core)
+            original.shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    // An older Mac's welcome carries no macId. A fenced resume dial to the saved pairing is already
+    // bound by the pair and the pinned certificate, so the missing field must not read as a mismatch.
+    @Test fun aLegacyMacIdPairingResumesWhenTheWelcomeOmitsTheId() {
+        val store = Store(context)
+        val link = Link(store, object : Link.Events {
+            override fun onChange() {}
+            override fun onWelcome(host: Host) {}
+            override fun onMessage(m: JSONObject, route: Link.TrustedRoute?, source: WebSocket) {}
+            override fun onClosed(host: Host, code: String?) {}
+        })
+        val exec = link.read("exec") as ScheduledExecutorService
+        var cancelled = false
+        val socket = Proxy.newProxyInstance(WebSocket::class.java.classLoader, arrayOf(WebSocket::class.java)) { _, method, _ ->
+            when (method.name) {
+                "hashCode" -> 1
+                "cancel" -> { cancelled = true; null }
+                else -> error(method.name)
+            }
+        } as WebSocket
+        try {
+            val legacy = Host("6f9619ff-8b86-d011-b42d-00c04fc964ff", "Old Mac", "mac",
+                "127.0.0.1", lan.localPort, "pin", "token", 0)
+            store.putHost(legacy)
+            link.write("state", "connecting")
+            link.write("mode", "session")
+            link.write("helloSent", true)
+            link.write("host", legacy)
+            link.write("ws", socket)
+            val admit: () -> Boolean = { true }
+            link.write("dialAdmit", admit)
+            val welcome = Link::class.java.getDeclaredMethod("onWelcome", JSONObject::class.java).apply { isAccessible = true }
+
+            welcome.invoke(link, msg(Proto.T.WELCOME, "os" to "mac")) // the old Mac: no macId
+
+            assertFalse("the legacy Mac's welcome was refused", cancelled)
+            assertTrue("the legacy pairing did not become a session", link.connected)
+        } finally {
+            exec.shutdownNow()
         }
     }
 

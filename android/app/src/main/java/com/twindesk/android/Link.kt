@@ -207,6 +207,10 @@ class Link(
 
     internal fun embeddedPairRejected(pair: Host) = rejectedEmbeddedPair?.sameEmbeddedPair(pair) == true
 
+    // An explicit Stop, Forget or connection choice ended the automatic return; Core reads this to
+    // refuse a close callback that was already queued on this link's thread when that happened.
+    internal fun isParting() = parting
+
     private var mode = "" // session | pair
     private var nw = ""
     private var pairNonce = "" // pairing through the cable: the nonce the computer sent us over adb
@@ -1910,8 +1914,10 @@ class Link(
                 return
             }
         }
-        // Some older hosts omit the ID. Only an exact, explicit ID can authorize diagnostics.
-        if ((m.has("macId") || reclaimHello || dialAdmit != null || netemDial != null || embedded) &&
+        // Some older hosts omit the ID. An explicit ID, when sent, must still agree; a fenced
+        // resume dial is already bound by its saved pair and the pinned certificate, so it does
+        // not turn a legacy welcome with no ID into a mismatch.
+        if ((m.has("macId") || reclaimHello || netemDial != null || embedded) &&
             m.opt("macId") != h.id) {
             lastCode = "reclaim"
             message = tr("{name} didn’t confirm this pairing. Use Connect to try again.", "name" to h.name)
