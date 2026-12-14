@@ -1,3 +1,24 @@
+# Audit receipt: Galaxy Fold audit, round 1/3
+
+- Worktree: `~/orca/tmp/t3-audit-fold`, branch `t3-audit-fold`, base `8bc38b07` (candidate 12f,
+  fork build 172).
+- Read: coordinator `AGENTS.md` at
+  `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-dec11-coordinator-ba-4c6183476d125dfa`
+  (same master rules as this tree's).
+- Output: `FOLD-AUDIT-R1.md` (one findings file). This section is the only change to `receipt.md`;
+  the earlier receipts below are kept.
+- Device: Galaxy Z Fold `SM-F976U`, Android 17 (SDK 37), installed fork `versionCode=100172`,
+  `versionName=3.3.4`. Inner 2256x2504 @480 dpi (752x835 dp, display 0); cover 1080x2520 @480 dpi
+  (360x840 dp, display 1); hinge states CLOSED/TENT/HALF_OPENED/OPENED.
+- adb used, read-only: `getprop`, `wm size`, `wm density`, `dumpsys display`,
+  `dumpsys device_state`, `dumpsys window displays`, `dumpsys activity`, `dumpsys package`,
+  `pm list packages`, `logcat -d`. No input or taps, no install, no app launch.
+- Findings: 7 (2 High, 4 Medium, 1 Low).
+- No push. Commit: `git log -1 --stat` in the worktree shows the two-file commit
+  (`FOLD-AUDIT-R1.md`, `receipt.md`).
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12f)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-12f`
