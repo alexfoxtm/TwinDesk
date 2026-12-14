@@ -1,0 +1,34 @@
+# TwinDesk release matrix record for release 3.3.4 (172), staged from the build-172 lane.
+# Check it with:
+#
+#   tools/build/release-matrix.sh 85945786b93e8fe498da81830fc4fd22c072b0b0 \
+#     tools/build/release-matrix-172.record --artifacts <staged artifacts>
+#
+# Read-only. The artifacts were built at 85945786 (2612912e plus the fork build bump to
+# 172). The Mac app is a bundle: its identity is the CDHash from codesign -dvvv.
+#
+# UNVERIFIED: every digest below comes from the staging lane's final receipt
+# (~/orca/tmp/t3-stage-172-final-receipt) and was re-hashed from the staged files. The
+# independent verify lane has published no MATCH for these artifacts, so do not tag from
+# this record until it does.
+#
+# Signing identities: Apple targets are Apple Development 86RNYWFF97, team 5H4D7574Z4.
+# Android targets use the debug keystore. The staged IPA is unsigned (no _CodeSignature
+# entries); it must be signed before release and its digest re-recorded then.
+#
+# Id spaces are per app: apple-mac, apple-ios, io.github.alexfoxtm.twindesk.android
+# (phone), com.twindesk.tv. Two artifacts of one app share a target name and a build;
+# two different apps may not share a build.
+commit 85945786b93e8fe498da81830fc4fd22c072b0b0
+version 3.3.4
+# The last fork release is 3.3.4 (168). Every id space moves strictly above it.
+previous apple-mac 168
+previous apple-ios 168
+previous io.github.alexfoxtm.twindesk.android 100168
+previous com.twindesk.tv 100168
+target mac mac "mac/dist/TwinDesk Fork.app" cdhash:cd4a9ac5bfb15315f210b1b1210adf30559b06d1 apple-development:86RNYWFF97:5H4D7574Z4 apple-mac 172
+target mac mac mac/dist/TwinDesk-Fork-3.3.4-arm64.dmg sha256:ca24e051fff1f42e4ba782e167a160c999e0ef1bc416299038a092471bc2b51e apple-development:86RNYWFF97:5H4D7574Z4 apple-mac 172
+target ios ios ios/dist/TwinDesk.ipa sha256:c8b4a345c3b3e6b8196a5759fc3432bdc48c39b717629a819d43531838890136 apple-development:86RNYWFF97:5H4D7574Z4 apple-ios 172
+target android android android/dist/TwinDesk-3.3.4.apk sha256:6906729be8b1932d65db7736379562af4ad5df9c75c02f72b34ec77278da2340 android-debug io.github.alexfoxtm.twindesk.android 100172
+target android android android/dist/TwinDesk-3.3.4-full.apk sha256:4cd4b152599f097e80e7d07bee41538ad4f41723cf85131732fea8b10e57f5cf android-debug io.github.alexfoxtm.twindesk.android 100172
+target android-tv android-tv android-tv/dist/TwinDesk-TV-3.3.4.apk sha256:9718db98c9e94c2365a889f586bef9939dfcc73d48b5fdcc9ee11bc041fb4214 android-debug com.twindesk.tv 100172
