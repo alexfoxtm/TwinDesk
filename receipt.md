@@ -791,3 +791,13 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+---
+
+# Receipt: patch stacking check (installer-gaps + install-targeting)
+
+- Worktree: `~/orca/tmp/t3-patch-stack`, branch `t3-patch-stack`, candidate `af6eaabd93c38d16feef5ca3f4ba866238ce2b69`.
+- Verify-only: both patches target `mac/fork-install.sh`; nothing was applied to the worktree (file sha `eb3796f2...` unchanged). Apply tests ran on `/tmp/td-patch-stack` throwaway copies only. No push, no install, no device, no route port.
+- Result: `installer-gaps.patch` alone applies; `install-targeting.patch` alone fails hunk #1 (`mac/fork-install.sh:244`) and hunk #2 (`:889`); gaps then targeting applies cleanly. Targeting first is not a valid order.
+- Recommendation: apply gaps, then targeting.
+- Full detail: `patch-stacking-report.md`.
