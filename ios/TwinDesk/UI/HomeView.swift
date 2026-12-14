@@ -386,8 +386,11 @@ struct NowPlayingCard: View {
             }
             Spacer()
             Button { core.media.ctl("prev") } label: { Image(systemName: "backward.fill") }.buttonStyle(.plain)
+                .accessibilityLabel(tr("Previous"))
             Button { core.media.ctl("toggle") } label: { Image(systemName: now.playing ? "pause.fill" : "play.fill").font(.title2) }.buttonStyle(.plain)
+                .accessibilityLabel(tr(now.playing ? "Pause" : "Play"))
             Button { core.media.ctl("next") } label: { Image(systemName: "forward.fill") }.buttonStyle(.plain)
+                .accessibilityLabel(tr("Next track"))
         }
         .glassCard()
     }

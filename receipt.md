@@ -1,3 +1,85 @@
+# Integration receipt: t3-integrated-mergefinal (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-integrated-mergefinal`
+- branch: `t3-integrated-mergefinal`, base `dc39d1e2` (pushed main)
+- merged: `t3-integrated-final` `6275b350`
+- head: this commit (the receipt is committed with it)
+- round 1/3. No push, no upstream, no install, no device.
+
+## Merge
+
+| # | Item | SHA | Result |
+|---|---|---|---|
+| 1 | `t3-integrated-final` | `6275b350` | merged (`--no-ff`). Conflicts: `receipt.md` (union of both stacks, rebuilt section by section) and `docs/tests.md` (union: the Web viewer reconnect row added; the Trackpad on the Remote touchpad row auto-merged). `web/app.js` auto-merged: main did not touch it since the merge base `8416e20f`, so it carries the branch's viewer-reconnect change unchanged |
+
+The three files `t3-integrated-final` lacks that `dc39d1e2` added (`DiscoveryLanBlockedTest.kt`, `mac/test/displays-config-id.js`, `shared/test/ble-serve.js`) stay: they are main's additions after the merge base, so the merge keeps them.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules` (no install in this worktree).
+
+| Check | Command | Exit |
+|---|---|---|
+| Remote trackpad | `node shared/test/remote-trackpad.js` | 0 (`hover, wheel and touch passed`) |
+| Web viewer reconnect | `node shared/test/web-viewer-reconnect.js` | 0 (survives a flap, closes on a deliberate stop) |
+| Media transport labels | `node shared/test/a11y-transport-labels.js` | 0 (`ok`) |
+| Mac guest sleep pause | `node --test mac/test/link-asleep.test.js` | 0 (3 pass) |
+| Web suites (7) | `shared/test/web-fork-links.js`, `web-i18n`, `web-send`, `web-upload`, `web-usbc`, `web-viewer-reconnect`, `web-windows` | 0 each |
+| Full shared fixture | every `shared/test/*.js` except `movebench.js` | 0 (`372 files run, 0 failed`; log `~/orca/tmp/mergefinal-shared-fixture.log`) |
+| Mac gate | `fork-identity`, `fork-links`, `fork-isolation`, `fork-ssh-isolation`, `input-pen`, `phoneview-minimized`, `phoneview-fold`, `menu-bar-title`, `phones`, `autojoin`, `twindesk-mcp`, `direct-pairing` | 0 each |
+| Syntax | `node --check` on the 12 changed `.js` | 0 each |
+
+## Unresolved
+
+- The Android Gradle tests were not run here; this merge changes `VoiceNote.kt` and `VoiceNoteTest.kt`, and the lane receipt recorded `BUILD SUCCESSFUL`. No Android device or build.
+- Nothing is pushed.
+# Integration receipt: t3-integrated-final (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-integrated-final`
+- branch: `t3-integrated-final`, base `17c2f1c6` (`alexfoxtm/main`, M15 / integrated candidate 15)
+- head: this commit (the receipt is committed with it)
+- direction: merge the coordinator's Grok-cleared items only. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Item | SHA | Result |
+|---|---|---|---|
+| 1 | M14 `t3-docs-turn` | `6ca88946` | merged. `receipt.md` unioned; `docs/tests.md` auto-merged |
+| 2 | M16 `t3-docs-crashpath` | `f93cb514` | merged. `receipt.md` unioned; `docs/tests.md` auto-merged |
+| 3 | `t3-docs-applog` | `8416e20f` | merged. `receipt.md` and `docs/tests.md` unioned; App log files and Main-thread watchdog rows, no duplicates |
+| 4 | `t3-trackpad-fix2` (trackpad-2) | `107798cf` | merged. `receipt.md` unioned; `docs/tests.md` auto-merged |
+| 5 | socket-timeout | `00159ce1` | **skipped: commit missing**. The `t3-socket-timeout` tip is `00159ce8` (one hex digit off); not merged without confirmation |
+| 6 | `t3-guest-retry` | `66aacd9f` | merged. `receipt.md` and `docs/tests.md` auto-merged |
+| 7 | `t3-voicenote-rotate` | `adb25432` | merged. `receipt.md` unioned |
+| 8 | `t3-transport-tile` | `83f987fb` | merged. `receipt.md` unioned; `docs/tests.md` auto-merged |
+| 9 | `t3-viewer-reconnect` | `9c9719f8` | merged. `receipt.md` and `docs/tests.md` unioned; Web viewer reconnect row, no duplicates |
+| 10 | orient | `cc46e5bd` | **skipped: commit missing**. The `t3-orient-race` tip is `cc46e5ed`, which the brief explicitly excludes |
+| 11 | M15 | `17c2f1c6` | already in: it is the base |
+
+`receipt.md` is the union of every merged lane receipt, deduplicated line-wise. `docs/tests.md` gained one row per merged docs item; the two pre-existing duplicate first-column names (`Phone update asset`, `Photo thumbnails on disconnect`) are on main already and were left alone.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules` (no install in this worktree).
+
+| Check | Command | Exit |
+|---|---|---|
+| applog | `node shared/test/applog.js` | 0 (`applog: ok`) |
+| watchdog | `node shared/test/watchdog.js` | 0 (`watchdog: ok`) |
+| embedded control and TURN | `node --test mac/test/embedded-tailnet.test.js` | 0 (6 pass) |
+| Remote trackpad | `node shared/test/remote-trackpad.js` | 0 (`hover, wheel and touch passed`) |
+| Media transport labels | `node shared/test/a11y-transport-labels.js` | 0 (`ok`) |
+| Web viewer reconnect | `node shared/test/web-viewer-reconnect.js` | 0 (survives a flap, closes on a deliberate stop) |
+| Mac guest sleep pause | `node --test mac/test/link-asleep.test.js` | 0 (3 pass) |
+| Android voice note | `./gradlew :app:testFullDebugUnitTest --tests '*VoiceNoteTest' --offline` (from `android/`) | 0 (`BUILD SUCCESSFUL`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+## Unresolved
+
+- socket-timeout: `00159ce1` is not in this repository. The branch tip `00159ce8` is the only candidate; the coordinator should confirm.
+- orient: `cc46e5bd` is not in this repository. The branch tip `cc46e5ed` is real but the brief says not to merge it.
+- Nothing is pushed.
+
 # Integration receipt: SubQ integrator (round 1/3, t3-integrated-next)
 
 - worktree: `~/orca/tmp/t3-integrated-next`
@@ -126,6 +208,38 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0)
 
 `docs/tests.md` has no crash-report row; a row covering applog and watchdog would make the
 map match the tree. Left out of this round because no new test file was added.
+| 1 | `t3-docs-turn` | `7c45015e` | this commit | none; the lane touches only `docs/tests.md` (the Embedded session attach row: a `/embedded/turn` dial is destroyed for a non-media peer, and a two-part TURN binding request gets the real worker's `0x0101` reply with the request transaction id). `docs/tests.md` auto-merged; no `receipt.md` change in the lane |
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0) prepended to PATH; the host node is 26.15.0. `NODE_PATH` pointed at the coordinator worktree's `node_modules` (no install in this worktree).
+
+| Check | Command | Exit |
+|---|---|---|
+| embedded-tailnet | `node --test mac/test/embedded-tailnet.test.js` | 0 (6 tests, 6 pass, 0 fail, 0 cancelled) |
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+## Unresolved
+
+None from this merge. The candidate-13 stack's unresolved items are inherited below.
+| 1 | `t3-docs-crashpath` | `906f9cde` | `f7a0868c` | `docs/tests.md` and `receipt.md` (content); union. `docs/tests.md` keeps the candidate rows (Pairing time limits, Peer logs, Tailnet address choice) and appends the Crash report row once. `receipt.md` keeps the candidate-13 stack and appends the crashpath receipt once |
+
+Lane ancestry: `git merge-base --is-ancestor 906f9cde HEAD` -> 0. The lane's diff from its merge base is `docs/tests.md` (+1 row) and `receipt.md` only.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); the host node is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+| applog | `node shared/test/applog.js` | 0 (`applog: ok`) |
+
+## Unresolved
+
+None from this merge.
+
+---
 
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 16)
 
@@ -2185,3 +2299,317 @@ The source files were restored after each mutant (`git status` shows only the ne
 
 `docs/tests.md` is not updated; the brief limited this change to the test and this receipt.
 No push, no device.
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 16)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-16`
+- branch: `t3-integrated-candidate-16`, base `eef91d92` (pushed main)
+- head: `f7a0868c` before this receipt (this receipt is the commit after it)
+- direction: one Grok-cleared docs lane, `t3-docs-crashpath` `906f9cde`. Docs + receipt only. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Source | SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-crashpath-test` | `34f2a25d` | this commit | none (auto-merged; the base is the candidate-13 head). `receipt.md` auto-resolved to the lane's 45-line receipt and dropped the prior stack, so the union is rebuilt by hand: this receipt, the crashpath receipt once, then the full candidate-13 stack. `shared/test/applog.js` auto-merged |
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules` (no install in this worktree).
+
+| Check | Command | Exit |
+|---|---|---|
+| applog | `node shared/test/applog.js` | 0 (`applog: ok`) |
+| watchdog | `node shared/test/watchdog.js` | 0 (`watchdog: ok`) |
+| peer logs | `node shared/test/peerlogs.test.js` | 0 (`peerlogs: all passed`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+## Unresolved
+
+None from this merge. The applog test now asserts the helper-process crash branch; `docs/tests.md` still has no applog or watchdog row (the lane receipt says so). The candidate-13 unresolved items are inherited in the stack below.
+
+# Receipt: trackpad on the Remote touchpad, press then hover (SubQ writer FIX, round 2/3)
+
+- worktree: `~/orca/tmp/t3-trackpad-fix2`
+- branch: `t3-trackpad-fix2`, base `300ce5f9` (round 1)
+- head: written in the commit message (this receipt is in the commit it describes)
+
+## Review finding fixed
+
+Grok (High): after a press-and-move on the pad, the next hover jumped the remote pointer by the
+whole press travel. `pointerdown` stores the id in `fingers`, so the press `pointermove` takes the
+touch path and never updates `hoverX`/`hoverY`; `lift` left them stale; `pointerleave` does not
+fire while the press stays inside `#pad`; and the round-1 test never sent `pointerdown`.
+
+## Change
+
+- `android/app/src/main/assets/web/remote.js`: `hoverAt(e)` sets the hover point to the event's
+  position for a `mouse` pointer, and `lift` calls it. The next hover after a press measures from
+  where the press ended. A touch contact never moves the hover point (it stays on the touch path).
+- `shared/test/remote-trackpad.js`: the missing case first: pointerdown → move → lift → hover
+  moves by 10, not by the 110/50 press travel; plus a touch press between two hovers leaves the
+  hover point alone.
+- `docs/tests.md`: the Trackpad on the Remote touchpad row says both.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| red before the fix | `node shared/test/remote-trackpad.js` | 1 (`the hover after a press resumes where the press ended`: actual `[0, 110, 50, true]`, expected `[0, 10, 0, true]`) |
+| green, host Node 26.15.0 | `node shared/test/remote-trackpad.js` | 0 (`remote-trackpad: hover, wheel and touch passed`) |
+| touchpad strip | `node shared/test/remote-scroll-strip.js` | 0 (2 pass, 0 fail) |
+| phone remote pad | `node shared/test/phone-remote-pad.js` | 0 (`phone-remote-pad: passed`) |
+| syntax | `node --check` on both changed JS files | 0 each |
+
+## Mutant (applied alone, run, then reverted; exit 1)
+
+| Mutant | Caught by |
+|---|---|
+| `hoverAt(e)` removed from `lift` | `the hover after a press resumes where the press ended` |
+
+No push, no device, no build.
+
+---
+
+# Receipt: trackpad on the Remote touchpad (SubQ writer FIX, round 1/3)
+
+- worktree: `~/orca/tmp/t3-trackpad-remote`
+- branch: `t3-trackpad-remote`, base `eef91d92` (candidate 13)
+- head: written in the commit message (this receipt is in the commit it describes)
+- Fixes PT-2 (audit `t3-audit-ipad`): a trackpad gave no hover movement and no wheel scrolling on the Remote touchpad.
+
+## Change
+
+- `android/app/src/main/assets/web/remote.js`: a pointermove from a `mouse` pointer (the trackpad's hover) that is not a finger down moves the computer's pointer by its delta, 1:1 (the system already accelerates it), only with no button down; `pointerleave` forgets the last point. A `wheel` listener on the pad takes the event (`preventDefault`, `passive: false`) and feeds `scroll()`, the same path as the two-finger slide, so Reverse scrolling applies and the deltas stay pixels. The touch path is untouched: a finger still moves only while down, with the touch gain.
+- `shared/test/remote-trackpad.js` (new): loads the real page in a vm with a stub DOM and dispatches faked pointer and wheel events.
+- `docs/tests.md`: the Trackpad on the Remote touchpad row.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| before the fix | `node shared/test/remote-trackpad.js` on the base `remote.js` | 1 (`a hover moves by its delta, unscaled`: actual `[]`) |
+| green, host Node 26.15.0 | `node shared/test/remote-trackpad.js` | 0 (`remote-trackpad: hover, wheel and touch passed`) |
+| green, pinned Node 22.24.0 | same, `~/orca/tmp/node-22.24.0/bin` first in PATH | 0 (same line) |
+| touchpad strip | `node shared/test/remote-scroll-strip.js` | 0 (2 pass, 0 fail) |
+| phone remote pad | `node shared/test/phone-remote-pad.js` | 0 (`phone-remote-pad: passed`) |
+| syntax | `node --check` on both changed JS files | 0 each |
+
+## Mutants (each applied alone, run, then reverted; all exit 1)
+
+| Mutant | Caught by |
+|---|---|
+| the wheel listener removed | `the wheel is taken` |
+| the hover block removed | `a hover moves by its delta, unscaled` |
+
+No push, no device, no build.
+
+# Fix receipt: SubQ writer (round 1/3, voice note rotation)
+
+- worktree: `~/orca/tmp/t3-voicenote-rotate`, branch `t3-voicenote-rotate`, base `eef91d92`
+  (candidate 13 integration).
+- head: this commit (the receipt is committed with it).
+- finding: F1 (High) of the fold audit, `FOLD-AUDIT-R1.md`: a recording voice note was deleted by a
+  rotation or fold. A recreated `VoiceNoteActivity` finished at once, `onStop` skipped the send
+  while `isChangingConfigurations`, and `onDestroy` then discarded and deleted the MediaStore
+  entry. The manifest declared no `configChanges`.
+
+## Fix
+
+- `android/app/src/main/AndroidManifest.xml`: `.VoiceNoteActivity` declares
+  `configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboardHidden"`,
+  so a rotation, a fold or a move between panels updates the activity in place: the dialog and the
+  recorder keep running.
+- `android/app/src/main/java/com/twindesk/android/VoiceNote.kt` `onDestroy`: a destroy that is a
+  configuration change now keeps the note (`finishNote(send = isChangingConfigurations)`, sending
+  as `onStop` does) instead of discarding it. An ordinary destroy still discards. The header
+  comment says both.
+
+## Test
+
+`VoiceNoteTest.aConfigurationChangeMidRecordingKeepsTheNoteInsteadOfDeletingIt` records, adds a
+marker, then calls Robolectric's `ActivityController.recreate()` (the configuration-change
+recreate: sets `isChangingConfigurations`, pauses, stops, saves state, destroys, and creates the
+new instance with that state). It asserts the audio entry is not deleted, is published, and that
+the audio plus its marker text go to the computer in one batch. The existing tests still pass.
+
+## Test results (exit read from the log)
+
+Compile slot `~/orca/tmp/twindesk-compile-slot` taken and released around each run, by hand with
+the `tools/build/local-build.sh` lock protocol (that script only builds APKs). From
+`~/orca/tmp/t3-voicenote-rotate/android`:
+
+| Check | Command | Exit |
+|---|---|---|
+| voice note tests (fix) | `./gradlew :app:testFullDebugUnitTest --tests '*VoiceNote*' --offline` | 0 (VoiceNoteTest: 3 tests, 0 failures, 0 errors) |
+| rotation test (mutant: `onDestroy` back to `finishNote(send = false)`) | `./gradlew :app:testFullDebugUnitTest --tests '*VoiceNoteTest.aConfigurationChangeMidRecordingKeepsTheNoteInsteadOfDeletingIt' --offline` | 1 (`AssertionError` at `VoiceNoteTest.kt:244`: "the recorded note was deleted") |
+
+Logs: `~/orca/tmp/voicenote-green.log` (the fixed tree, re-run after the mutant was restored) and
+`~/orca/tmp/voicenote-mutant.log`. No push, no device, no APK build. `docs/tests.md` has no
+voice-note row to correct.
+
+# Receipt: media transport labels (SubQ writer fix, round 1/3)
+
+- Worktree: `~/orca/tmp/t3-a11y-transport`
+- Branch: `t3-a11y-transport`, base `eef91d92` (integrated candidate 13)
+- Files: the iOS media transport views, the Android Deck media tile, the TV Sound volume buttons, one new source-check test, its `docs/tests.md` row, and this receipt. No push, no device, no build.
+
+## Finding fixed
+
+`t3-audit-a11y` P1-2: media transport controls are unlabeled on all three platforms.
+
+| Platform | Site | What a screen reader gets now |
+|---|---|---|
+| iOS | `ios/TwinDesk/UI/HomeView.swift:388-393` | Previous · Pause/Play · Next track |
+| iOS | `ios/TwinDesk/UI/Pages.swift:809-814` | Previous · Pause/Play · Next track |
+| iOS | `ios/TwinDesk/UI/DeckView.swift:932-940` | Previous · Pause/Play · Next track (the same unlabeled class; the audit table omitted it) |
+| Android | `android/app/src/main/java/com/twindesk/android/Deck.kt:987-989,1011-1013` | the clickable box's content description: Previous · Pause/Play · Next track |
+| Android TV | `android-tv/app/src/main/java/com/twindesk/tv/MainActivity.kt:374,376` | Volume down · Volume up |
+
+The wording reuses strings already in the catalogs: iOS and Android already carry `Previous`, `Next track`, `Play` and `Pause`; the TV takes the phone app's `Volume down`/`Volume up`. `RoundButton` on `MediaPage.kt` already labeled its controls, so that page is unchanged.
+
+## Test
+
+`shared/test/a11y-transport-labels.js` reads the sources: each iOS transport Button must chain `.accessibilityLabel(tr(…))` (9 sites) and its play/pause label must name both states; the Android tile helper must put `contentDescription` on the clickable box and each of its three calls must pass a localized label; the TV button helper must keep its description and the two volume buttons must pass one.
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/a11y-transport-labels.js` | 0 (`a11y-transport-labels: ok`) |
+| Mutant: iOS Next label removed | 1 (`HomeView.swift: the next transport button has no translated accessibility label`) |
+| Mutant: Android `.semantics { contentDescription = label }` removed | 1 (`the transport box carries no content description`) |
+| Mutant: TV `description?.let { contentDescription = it }` removed | 1 (`the TV button helper drops its description`) |
+| Each mutant reverted, test again | 0 |
+| `node shared/test/ios-i18n.js` | 0 (`1193 texts in 8 languages, placeholders checked`) |
+| `node shared/test/android-i18n.js` | 0 (`1716 texts in 8 languages, placeholders and Android's labels checked`) |
+| `node shared/test/pcnow.js` | 0 (`pcnow ok`) |
+| `xcrun swiftc -parse` on the three iOS files | 0 |
+
+Node is the host v26.15.0; the pin is 22.24.0 (`.node-version`) and these shared tests carry no pin guard. No Kotlin compile or device run: the change is static a11y props, and the audit's own method was a static read.
+
+## Unresolved
+
+- No VoiceOver/TalkBack run and no Kotlin build; the source check proves the names exist and are translated, not how they are announced.
+- The Android Deck tile's small (non-big) form draws a play/pause glyph that is not a control; it stays decorative.
+
+---
+
+# Receipt: Mac guest sleep pause (SubQ writer FIX, round 1/3)
+
+- Worktree: `~/orca/tmp/t3-guest-retry`, branch `t3-guest-retry`, base `eef91d92`.
+- Finding R-2 (audit `t3-audit-reconnect`): the Mac guest retried forever at ≤3 s after the host
+  reported it was asleep, in Direct (`mac/link.js`) and Mesh (`mac/mesh/link.js`).
+
+## Fix
+
+- `P.E.ASLEEP` in `_onError` now sets `asleep` with the message `Computer asleep` instead of
+  `Closed (asleep)`.
+- `_scheduleReconnect` returns while `asleep`: no timer is scheduled and `attempt` does not grow.
+  The status is `stopped`, so the UI offers Connect instead of claiming it is reconnecting.
+- `wake()` clears `asleep`, resets `attempt` to 0 and retries at once; `connect()` clears it too.
+- Direct: the existing discovery `invite` handler calls `connect(true)`, which resumes.
+- Mesh: `LinkManager.wake(id)` and `discovery.on('invite')` in `mac/mesh/main.js` resume the
+  paused link when the host invites its former guests after waking.
+
+## Test (exit read from the log)
+
+New `mac/test/link-asleep.test.js` drives the production `_onError`/`_onClose` handlers with a
+faked host state for both links: asleep stops retries and backoff growth, the wake invite retries
+at once from the first delay, and a deliberate Disconnect is not resumed by an invite.
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node --test mac/test/link-asleep.test.js` | 0 (3 pass, 0 fail) |
+| Mutant: asleep early return disabled in both links, then restored | `node --test mac/test/link-asleep.test.js` | 1 (3 fail) |
+| Direct pairing regression | `node --test mac/test/direct-pairing.test.js` | 0 (5 pass) |
+| Mesh tie-break regression | `node --test mac/mesh/test/mesh-tiebreak.test.js` | 0 (4 checks pass) |
+| Mesh connect plan | `node --test mac/mesh/test/connect-plan.test.js` | 0 |
+| Syntax | `node --check` on the five changed JS files | 0 |
+
+Runtime: Node 22.24.0 from `~/orca/tmp/node-22.24.0/bin`; `ws` from the coordinator
+worktree's `node_modules` via `NODE_PATH` (no install in this worktree).
+
+Docs: `docs/tests.md` gained the "Mac guest sleep pause" row.
+
+No push, no devices.
+---
+
+# Receipt: Deck media tile accessibility (SubQ writer fix, round 2/3)
+
+- Worktree: `~/orca/tmp/t3-transport-tile`
+- Branch: `t3-transport-tile`, base `e34a0583` (round-1 head)
+- Files: `ios/TwinDesk/UI/DeckView.swift`, `shared/test/a11y-transport-labels.js`, its `docs/tests.md` row, and this receipt. No push, no device, no build.
+
+## Finding fixed (Grok, High)
+
+`DeckTile` applied `.accessibilityElement(children: .combine)` to every tile (`DeckView.swift:855`). The large media tile contains three working buttons, Previous, Play/Pause and Next track (`:933-939`), but the tile tap only sends `toggle` (`:799`). VoiceOver therefore got one control whose name promised Previous/Next skipping that activating it does not perform.
+
+## Fix
+
+`mediaBig` marks the widget media tile that is wider or taller than one cell. That tile now uses `children: .contain`, so each transport button stays its own accessible element, and it drops the `.isButton` trait, which belonged to the tile's toggle tap. Every other tile keeps `.combine` and its verified combined name. No visual or text change.
+
+## Test
+
+`shared/test/a11y-transport-labels.js` now reads the `DeckTile` source and requires `mediaBig` to test widget, media and the large size, and the element to be `children: mediaBig ? .contain : .combine`. The round-1 iOS, Android and TV label checks are unchanged.
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/a11y-transport-labels.js` (Node v22.24.0, the pin) | 0 (`a11y-transport-labels: ok`) |
+| Mutant: `.accessibilityElement(children: .combine)` restored unconditionally | 1 (`the large media tile is combined into one VoiceOver control`) |
+| Mutant reverted, test again | 0 |
+| `xcrun swiftc -parse ios/TwinDesk/UI/DeckView.swift` | 0 |
+| `xcrun swiftc -typecheck` on the conditional `children:` and trait expressions | 0 |
+
+## Unresolved
+
+- No VoiceOver run and no device; the static check proves the tile is no longer combined, not how VoiceOver groups it.
+- Other widget tiles (mixer, agents, quota, build) still combine their children into one element; their inner controls have the same class of issue and were not in this finding.
+---
+
+# Receipt: SubQ writer fix, round 1/3 (web viewer reconnect)
+
+- worktree: `~/orca/tmp/t3-viewer-reconnect`
+- branch: `t3-viewer-reconnect`, base `eef91d92` (integrated candidate 13)
+- head: this commit (the receipt is committed with it)
+- scope: `web/app.js`, `shared/test/web-viewer-reconnect.js`, `docs/tests.md`, this receipt. No push, no device.
+
+## Finding fixed
+
+Reconnect audit R-3 (Medium), `web/app.js:566-577`: `sock.onclose` closed the screen viewer on
+every ordinary reconnect. Only a USB-C cable move set `resumeScreen`, so a Wi-Fi blip or a
+computer restart ended the picture and the person had to reopen the viewer.
+
+## Fix
+
+- The ordinary close branch now keeps a viewer overlay open, retires the old offer and repaints
+  the bar; it sets the existing `resumeScreen` flag, which `welcome` already consumes by sending
+  `screen.start` on the new socket. Other overlays still close.
+- `dropCreds` closes the viewer: a removed or forgotten pairing has nothing left to reconnect to.
+- Deliberate stops still close it: the viewer's Close, a 4002 disconnect, and `S.paused`.
+
+## Tests (exit read from the log)
+
+`node shared/test/web-viewer-reconnect.js` runs the real `web/app.js` definitions up to the
+`start` marker in a VM with a faked DOM, socket and timers, drives flaps, and asserts retention,
+re-offer and the deliberate closes.
+
+| Tree | Exit | Where it failed |
+|---|---|---|
+| base `eef91d92`, before the fix | 1 | `an ordinary close keeps the viewer open` (actual null) |
+| mutant: viewer kept but no `resumeScreen` | 1 | `the stream is asked for again on the new socket` (0 !== 1) |
+| mutant: no `closeOverlay` in `dropCreds` | 1 | `a removed pairing closes the viewer` |
+| fixed tree | 0 | `web-viewer-reconnect: the viewer survives an ordinary flap and closes on a deliberate stop` |
+
+Also on the fixed tree: `node --check web/app.js` 0, `node shared/test/web-send.js` 0,
+`node shared/test/web-i18n.js` 0, `node shared/test/web-fork-links.js` 0.
+
+## Docs
+
+`docs/tests.md` gains the Web viewer reconnect row. No other doc line described the old
+behaviour.
+
+## Unresolved
+
+None. The USB-C move race (old socket closing before the new one is welcomed) is unchanged.

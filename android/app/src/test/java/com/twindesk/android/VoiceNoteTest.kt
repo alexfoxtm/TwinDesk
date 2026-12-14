@@ -223,6 +223,32 @@ class VoiceNoteTest {
         assertEquals(1, core.files.waiting.single().items.size)
     }
 
+    @Test fun aConfigurationChangeMidRecordingKeepsTheNoteInsteadOfDeletingIt() = withVoiceEnv { core, provider ->
+        var elapsed = 100_000L
+        val controller = Robolectric.buildActivity(VoiceNoteActivity::class.java)
+        controller.get().elapsedNow = { elapsed }
+        controller.get().createRecorder = { FakeMediaRecorder() }
+        controller.create().start().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        val dlg = ShadowAlertDialog.getLatestDialog() as AlertDialog
+        elapsed = 104_000L
+        dlg.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+
+        // Rotation or fold: the activity is destroyed for a configuration change and recreated
+        // with its saved state. The recorder can't move to the new instance, but the note must not
+        // be lost: it is sent (and kept) as onStop does, never deleted.
+        controller.recreate()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue("a recreated activity finishes instead of recording again", controller.get().isFinishing)
+        assertTrue("the recorded note was deleted", provider.deleted.isEmpty())
+        val audio = provider.audioEntries().single()
+        assertEquals(0, audio.values.getAsInteger(MediaStore.MediaColumns.IS_PENDING))
+        val marker = provider.downloadEntries().single()
+        val batch = core.files.waiting.single()
+        assertEquals(listOf(audio.uri, marker.uri), batch.items.map { it.uri })
+    }
+
     @Test fun cancelShortAndPartialMarkerFailurePreserveInvariantsAndGiveFeedback() = withVoiceEnv { core, provider ->
         var elapsed = 10_000L
 

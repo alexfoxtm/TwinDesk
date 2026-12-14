@@ -832,6 +832,10 @@ struct DeckTile: View {
         let value = drag ?? level(a, d.state)
         let sub = slider ? (value.map(pct) ?? "") : stateText(a, d.state)
         let label = deckLabel(tile, d.platform)
+        // The large media tile holds three working buttons. Combining it into one element
+        // promises Previous/Next in a control whose tap only toggles, so its children stay
+        // separate elements; every other tile is one control and keeps its combined name.
+        let mediaBig = a.str("k") == "widget" && a.str("what") == "media" && (w > 1 || h > 1)
         let width = cw * CGFloat(w) + gap * CGFloat(w - 1), height = ch * CGFloat(h) + gap * CGFloat(h - 1)
         Group {
             if a.str("k") == "widget" { DeckWidget(action: a, w: w, h: h, fg: fg, id: id) }
@@ -852,8 +856,8 @@ struct DeckTile: View {
             }.onEnded { _ in drag = nil } : nil)
             .onTapGesture { if !slider { onTap() } }
             .offset(x: (cw + gap) * CGFloat(tile.int("x")), y: (ch + gap) * CGFloat(tile.int("y")))
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
+            .accessibilityElement(children: mediaBig ? .contain : .combine)
+            .accessibilityAddTraits(mediaBig ? [] : .isButton)
     }
 
     @ViewBuilder
@@ -930,10 +934,13 @@ struct DeckWidget: View {
                     HStack {
                         Spacer()
                         Button { core.media.ctl("prev") } label: { DeckGlyph(icon: "prev", size: 18).frame(width: 36, height: 36) }
+                            .accessibilityLabel(tr("Previous"))
                         Spacer()
                         Button { core.media.ctl("toggle") } label: { DeckGlyph(icon: playing ? "pause" : "play", size: 24).frame(width: 40, height: 40) }
+                            .accessibilityLabel(tr(playing ? "Pause" : "Play"))
                         Spacer()
                         Button { core.media.ctl("next") } label: { DeckGlyph(icon: "next", size: 18).frame(width: 36, height: 36) }
+                            .accessibilityLabel(tr("Next track"))
                         Spacer()
                     }.buttonStyle(.plain)
                 }.foregroundStyle(fg).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
