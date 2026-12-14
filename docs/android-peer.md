@@ -15,6 +15,14 @@ never in place of it: a phone can be connected to a computer and to another phon
 - **Screen**: the other phone's screen, to look at only. There is no control. The other phone taps
   Start (Android's own prompt).
 
+## In the list
+
+Each phone under Connect with Android is drawn from what the app already knows, so an old row does
+not look as ready as a live one. A session now reads Connected. One that just ended reads
+Disconnected just now. A phone or saved pairing not heard for a while carries its age (Last seen 3 h
+ago, 40 days ago), and a pairing not used for a month reads as dormant. A pairing is never called
+offline or expired: its token works until Forget, and Connect stays available.
+
 ## Who hosts
 
 The phone that taps Connect is the guest, and the other phone is the host.

@@ -1707,5 +1707,12 @@
   "One tap away when the bar has room. Off: under View options or More": "A un toque cuando la barra tiene espacio. Desactivado: en Opciones de visualización o Más",
   "One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops": "A un toque cuando la barra tiene espacio y el Mac permite que este teléfono cambie de escritorio. Desactivado: en Más o Pantallas y escritorios",
   "Previous and next desktop": "Escritorio anterior y siguiente",
-  "Viewer controls": "Controles del visor"
+  "Viewer controls": "Controles del visor",
+  "Last seen {ago}": "Visto por última vez: {ago}",
+  "just now": "ahora mismo",
+  "{count} h ago": "hace {count} h",
+  "1 day ago": "hace 1 día",
+  "{count} days ago": "hace {count} días",
+  "Not seen yet": "Aún no visto",
+  "Disconnected just now": "Desconectado ahora mismo"
 }

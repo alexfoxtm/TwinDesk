@@ -1707,5 +1707,12 @@
   "One tap away when the bar has room. Off: under View options or More": "Mit einem Tipp erreichbar, wenn die Leiste Platz hat. Aus: unter Ansichtsoptionen oder Mehr",
   "One tap away when the bar has room and the Mac lets this phone switch desktops. Off: under More or Displays & desktops": "Mit einem Tipp erreichbar, wenn die Leiste Platz hat und der Mac diesem Telefon das Wechseln der Schreibtische erlaubt. Aus: unter Mehr oder Bildschirme & Schreibtische",
   "Previous and next desktop": "Vorheriger und nächster Schreibtisch",
-  "Viewer controls": "Betrachter-Steuerung"
+  "Viewer controls": "Betrachter-Steuerung",
+  "Last seen {ago}": "Zuletzt gesehen: {ago}",
+  "just now": "gerade eben",
+  "{count} h ago": "vor {count} Std.",
+  "1 day ago": "vor 1 Tag",
+  "{count} days ago": "vor {count} Tagen",
+  "Not seen yet": "Noch nicht gesehen",
+  "Disconnected just now": "Gerade getrennt"
 }
