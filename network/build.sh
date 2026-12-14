@@ -268,36 +268,32 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             # meanwhile is left alone. Two recoverers can no longer both treat it as theirs.
             # 0 = alive, 1 = proven absent, 2 = unknown. A pid answers kill -0 only when this
             # user may signal it; a live process of another user answers EPERM, exactly like a
-            # gone process answers ESRCH. Only ps may then prove absence, and only with a clean
-            # no-match from an observer that is known to work: exit 1, no output at all, and ps
-            # also sees init (pid 1). A ps restricted to the caller still shows this shell, so
-            # the shell is no witness; hidepid hides init with everything else. A diagnostic (a
-            # denial included), an unavailable ps, or a quiet exit 1 from a ps that cannot see
-            # init is unknown: the caller keeps the lock and waits, because removing a live
-            # owner's lock is worse than waiting.
+            # gone process answers ESRCH, and the shell does not expose which errno it was.
+            # Only a probe that reports the errno for this exact pid can prove absence:
+            # absence_state uses perl's kill and its %! errno names (POSIX kill(2): ESRCH = no
+            # such process, EPERM = it exists but is not ours). An explicit ESRCH is proof;
+            # EPERM, a missing probe or any other errno is unknown: the caller keeps the lock
+            # and waits, because removing a live owner's lock is worse than waiting. ps is no
+            # witness: a filtered or restricted ps shows nothing for a live pid, exactly like
+            # a gone one, so an empty ps answer is never absence.
+            absence_state() {
+                local pid="$1" state
+                command -v perl >/dev/null 2>&1 || return 2
+                state=0
+                perl -e 'my $pid = shift; exit 0 if kill 0, $pid; exit 1 if $!{ESRCH}; exit 2' "$pid" 2>/dev/null || state=$?
+                case "$state" in
+                    0) return 0 ;; # it exists after all: a race with the kill -0 failure
+                    1) return 1 ;;
+                    *) return 2 ;;
+                esac
+            }
             process_state() {
-                local pid="$1" status text
+                local pid="$1"
                 # A line that is not a pid is not proof of absence: it may be a corrupted
                 # owner whose build is alive, so it keeps the lock like any unknown owner.
                 [[ "$pid" =~ ^[0-9]+$ ]] || return 2
-                if kill -0 "$pid" 2>/dev/null; then
-                    return 0
-                fi
-                text="$(ps -p "$pid" -o pid= 2>&1)"
-                status=$?
-                case "$status" in
-                    0) return 0 ;; # ps sees it: alive (kill -0 was denied, not absent)
-                    1) [[ -z "$text" ]] || return 2 ;; # a diagnostic is a denial, not a no-match
-                    *) return 2 ;; # ps unavailable or failed: unknown, never treated as absent
-                esac
-                # A quiet no-match proves absence only from an observer that can see a
-                # process known to exist and that is not the caller: init (pid 1). A
-                # restricted ps that shows only this shell answers 1 for the hidden
-                # target too, so seeing the shell proves nothing. On Linux, hidepid can
-                # hide other users' processes, init included, so /proc/1 must exist too.
-                ps -p 1 -o pid= >/dev/null 2>&1 || return 2
-                [[ ! -d /proc || -d /proc/1 ]] || return 2
-                return 1
+                kill -0 "$pid" 2>/dev/null && return 0
+                absence_state "$pid"
             }
             # read_owner FILE: prints the owner line; 0 = read (it may be empty), 1 = no file,
             # 2 = the file exists but cannot be read. A read error is never an empty owner.

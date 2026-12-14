@@ -4,9 +4,9 @@
 // is repaired, a foreign link is refused and left alone, and a signal while merely waiting for
 // the lock never removes another publisher's lock. A live owner this user may not signal is
 // not stolen, a late booking never overwrites a live owner, and an ownerless claim does not
-// wedge the lock. Only a verified ps no-match proves an owner or claimer absent: a denial, a
-// quiet ps that sees the shell but not init, a malformed owner line and an unreadable owner
-// file all keep the lock.
+// wedge the lock. Only an explicit ESRCH for the exact pid proves an owner or claimer absent:
+// EPERM, an observer that sees init but hides the target, an unavailable probe, a malformed
+// owner line and an unreadable owner file all keep the lock.
 // Darwin only (mac mode names xcodebuild).
 // Run with: node --test mac/test/network-cache.js
 'use strict';
@@ -455,11 +455,11 @@ test('unknown liveness is kept, proven death is recovered', { skip: process.plat
     assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), '1 token\n', 'the unknown owner\'s lock is untouched');
   };
   if (denied) {
-    // (a) kill -0 denied and ps unavailable: unknown, so the live owner's lease survives.
+    // (a) kill -0 denied and the errno probe cannot answer: unknown, so the lease survives.
     scenario('1 token\n', (ctx) => {
-      fs.writeFileSync(path.join(ctx.bin, 'ps'), '#!/bin/bash\nexit 127\n', { mode: 0o755 });
+      fakeProbe(ctx, 'exit 127');
     }, kept);
-    // (b) kill -0 denied but ps shows the owner: alive.
+    // (b) kill -0 denied and the probe names EPERM (it exists, not ours): unknown, kept.
     scenario('1 token\n', null, kept);
   }
   // (c) an ordinary dead owner is still recovered.
@@ -494,7 +494,8 @@ function ownerScenario(owner, before, check) {
 }
 
 // A fake ps observer: it reads the -p pid argument and runs body. No system process is
-// signalled; a stub that exits 1 stands in for a restricted observer.
+// signalled. ps is no longer the liveness witness (absence needs an explicit ESRCH for the
+// exact pid), so a ps stub now only shows what the old witness would have believed.
 function fakeObserver(ctx, body) {
   fs.writeFileSync(path.join(ctx.bin, 'ps'), `#!/bin/bash
 pid=""
@@ -506,10 +507,15 @@ ${body}
 `, { mode: 0o755 });
 }
 
-// Whether pid 1 is live but unsignalable for this user: the only live target a fixture can
-// name whose kill -0 answer is EPERM, exactly like a build of another user sharing the cache.
-function pidOneDenied() {
-  try { process.kill(1, 0); return false; } catch (e) { return e.code === 'EPERM'; }
+// A fake errno probe: the last argument is the pid and the body answers like the real
+// probe: exit 0 = alive, 1 = ESRCH (proven absent), 2 = EPERM (it exists, not ours), 3 =
+// any other errno. It stands in for an observer that cannot prove the exact target gone.
+function fakeProbe(ctx, body) {
+  fs.writeFileSync(path.join(ctx.bin, 'perl'), `#!/bin/bash
+pid=""
+for a in "$@"; do pid="$a"; done
+${body}
+`, { mode: 0o755 });
 }
 
 const assertKept = (ownerLine) => (r, lockdir) => {
@@ -518,34 +524,44 @@ const assertKept = (ownerLine) => (r, lockdir) => {
   assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), ownerLine, 'the unknown owner\'s lock is untouched');
 };
 
-test('a working observer proves a dead owner absent and the lock is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  // The observer sees init (pid 1) and this shell, so a quiet no-match for the dead pid is proof.
-  ownerScenario('999999 token\n', (ctx) => fakeObserver(ctx, `if [ "$pid" = 999999 ]; then exit 1; fi
-printf '%s\\n' "$pid"
-exit 0`), (r, lockdir) => {
+test('a ps that sees init but hides the owner keeps the lock', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // The old witness: a quiet ps no-match plus a visible init. An observer can see init and
+  // still hide the owner (a filter, a namespace, hidepid on one user), so init says nothing
+  // about the target. The errno probe answers EPERM: it exists but is not ours -> unknown.
+  ownerScenario('999999 token\n', (ctx) => {
+    fakeObserver(ctx, `if [ "$pid" = 1 ]; then printf '%s\\n' 1; exit 0; fi
+exit 1`);
+    fakeProbe(ctx, 'exit 2');
+  }, assertKept('999999 token\n'));
+});
+
+test('an observer that sees the exact target keeps the lock', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // Positive identity: both observers answer alive for this exact pid. Alive is never absence.
+  ownerScenario('999999 token\n', (ctx) => {
+    fakeObserver(ctx, `if [ "$pid" = 999999 ]; then printf '%s\\n' 999999; exit 0; fi
+exit 1`);
+    fakeProbe(ctx, 'exit 0');
+  }, assertKept('999999 token\n'));
+});
+
+test('an explicit ESRCH proves the owner absent and the lock is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // A dead pid: the probe names ESRCH for the exact target, which is target-specific absence.
+  const dead = deadPid();
+  ownerScenario(`${dead} token\n`, null, (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
-    assert.ok(!fs.existsSync(lockdir), 'the proven-dead owner\'s lock was recovered');
+    assert.ok(!fs.existsSync(lockdir), 'the ESRCH-proven owner\'s lock was recovered');
   });
 });
 
-test('an observer that sees the shell but not the owner keeps the lock', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  // A ps restricted to the caller shows this shell and hides every other process, init
-  // included. The shell is no witness: pid 1 is live (this user may not signal it) and must
-  // not be read as absent because ps cannot see it.
-  if (!pidOneDenied()) return; // root can signal pid 1; there is nothing to prove here
-  ownerScenario('1 token\n', (ctx) => fakeObserver(ctx, `if [ "$pid" = 1 ]; then exit 1; fi
-printf '%s\\n' "$pid"
-exit 0`), assertKept('1 token\n'));
+test('a dead pid the probe reports as EPERM is unknown, not absent', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // Same dead pid, but the probe cannot prove it gone (EPERM): it exists but is not ours.
+  // Absence is never inferred from a no-match; only the errno decides.
+  const dead = deadPid();
+  ownerScenario(`${dead} token\n`, (ctx) => fakeProbe(ctx, 'exit 2'), assertKept(`${dead} token\n`));
 });
 
-test('a quiet ps is not proof of absence', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  // Exit 1 with no output, but the observer cannot see init: unknown.
-  ownerScenario('999999 token\n', (ctx) => fakeObserver(ctx, 'exit 1'), assertKept('999999 token\n'));
-});
-
-test('a ps denial is unknown, not absence', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  ownerScenario('999999 token\n', (ctx) => fakeObserver(ctx, `echo 'ps: cannot read the process table: Operation not permitted' >&2
-exit 1`), assertKept('999999 token\n'));
+test('a probe that cannot name the errno is unknown', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  ownerScenario('999999 token\n', (ctx) => fakeProbe(ctx, 'exit 3'), assertKept('999999 token\n'));
 });
 
 test('a malformed nonempty owner is unknown, not ownerless', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
@@ -613,23 +629,22 @@ const assertClaimKept = (claimerLine) => (r, lockdir) => {
   assert.equal(fs.readFileSync(path.join(lockdir, 'claim', 'owner'), 'utf8'), claimerLine, 'the unknown claimer\'s claim is untouched');
 };
 
-test('an observer that sees the shell but not the claimer keeps the claim', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  // The same restricted observer: it shows this shell, hides init, and so hides the live
-  // claimer (pid 1, unsignalable by this user). Its claim must not be dropped.
-  if (!pidOneDenied()) return; // root can signal pid 1; there is nothing to prove here
-  claimScenario('1\n', (ctx) => fakeObserver(ctx, `if [ "$pid" = 1 ]; then exit 1; fi
-printf '%s\\n' "$pid"
-exit 0`), assertClaimKept('1\n'));
+test('a ps that sees init but hides the claimer keeps the claim', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // The same old witness, for the claim: init is visible while the claimer is hidden. The
+  // errno probe answers EPERM, so the claimer is unknown and its claim must not be dropped.
+  claimScenario('999999\n', (ctx) => {
+    fakeObserver(ctx, `if [ "$pid" = 1 ]; then printf '%s\\n' 1; exit 0; fi
+exit 1`);
+    fakeProbe(ctx, 'exit 2');
+  }, assertClaimKept('999999\n'));
 });
 
-test('a working observer proves a dead claimer absent and the claim is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  // The observer sees init and this shell: the dead claimer's quiet no-match is proof.
+test('an explicit ESRCH proves a dead claimer absent and the claim is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // The probe names ESRCH for the exact dead claimer: target-specific absence.
   const dead = deadPid();
-  claimScenario(`${dead}\n`, (ctx) => fakeObserver(ctx, `if [ "$pid" = ${dead} ]; then exit 1; fi
-printf '%s\\n' "$pid"
-exit 0`), (r, lockdir) => {
+  claimScenario(`${dead}\n`, null, (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
-    assert.ok(!fs.existsSync(lockdir), 'the proven-dead claimer\'s claim and lock were recovered');
+    assert.ok(!fs.existsSync(lockdir), 'the ESRCH-proven claimer\'s claim and lock were recovered');
   });
 });
 
