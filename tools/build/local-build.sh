@@ -43,8 +43,9 @@ done
 TOKEN="twindesk-local-build.$$.$RANDOM"
 printf '%s\n' "$TOKEN" > "$LOCK/$TOKEN"
 OWN_CACHE=
-PREV_LINK_TARGET=
+CACHE_LEASE=
 CACHE_OWNER_MARKER=.twindesk-cache-owner
+CACHE_LEASE_PREFIX=.twindesk-cache-lease.
 canon_path() {
   # Canonical absolute form of $1, so an absolute and a relative spelling of the same target
   # compare equal. The existing part of the path is resolved physically.
@@ -65,29 +66,45 @@ link_canonical_target() {
   esac
   canon_path "$target"
 }
-cache_is_linked() {
-  # A link at the cache itself counts as much as a link into it, and a link spelled
-  # relatively counts like any other: compare canonical targets, never link text.
-  local cache link target
-  cache=$(canon_path "$1") || return 1
+cache_link_scan() {
+  # 0: a link resolves into the cache; 1: a complete scan found none; 2: the scan
+  # could not finish. Only 1 proves the cache unlinked: an unreadable directory makes
+  # find exit nonzero, and that is not evidence of no reference. A link at the cache
+  # itself counts as much as a link into it, and a relative spelling counts like any
+  # other: compare canonical targets, never link text.
+  local cache link target links
+  cache=$(canon_path "$1") || return 2
+  links=$(find "$ROOT" -path "$ROOT/.git" -prune -o -path '*/node_modules' -prune \
+    -o -type l -print 2>/dev/null) || return 2
   while IFS= read -r link; do
+    [ -n "$link" ] || continue
     target=$(link_canonical_target "$link") || continue
     case "$target" in
       "$cache"|"$cache"/*) return 0 ;;
     esac
-  done < <(find "$ROOT" -path "$ROOT/.git" -prune -o -path '*/node_modules' -prune -o -type l -print 2>/dev/null)
+  done <<< "$links"
   return 1
 }
 cache_owner() {
   [ -f "$1/$CACHE_OWNER_MARKER" ] || return 0
   head -n 1 "$1/$CACHE_OWNER_MARKER" 2>/dev/null || true
 }
+cache_has_user() {
+  # Any lease keeps the cache: a live one names a run using it right now, and a stale
+  # one is not proof nobody is, so it is left rather than guessed away.
+  local lease
+  for lease in "$1/$CACHE_LEASE_PREFIX"*; do
+    [ -f "$lease" ] && return 0
+  done
+  return 1
+}
 remove_cache_if_proven_removable() {
-  # The one place that decides and deletes, called with the compile slot still held. Both
-  # proofs are re-checked at that moment: this checkout wrote the cache's owner marker, and
-  # no link resolves into it. Everything else is kept: a caller's explicit cache, another
-  # checkout's cache, or one with no marker at all.
-  local cache=$1 mode=$2 owner pid
+  # The one place that decides and deletes, called with the compile slot still held.
+  # Every proof is re-checked at that moment: this checkout wrote the cache's owner
+  # marker, no lease says another run uses it, and a complete link scan found no
+  # reference. Everything else is kept: a caller's explicit cache, another checkout's
+  # cache, one with no marker, one another run leased, or one the scan could not read.
+  local cache=$1 owner scan
   [ -n "$cache" ] && [ -d "$cache" ] || return 0
   cache=$(canon_path "$cache") || return 0
   owner=$(cache_owner "$cache")
@@ -95,46 +112,31 @@ remove_cache_if_proven_removable() {
     printf 'local-build: kept a cache this checkout does not own: %s\n' "$cache" >&2
     return 0
   fi
-  if [ "$mode" = predecessor ]; then
-    [ "$(dirname "$cache")" = "$(canon_path "$(dirname "$LOCK")")" ] || return 0
-    pid=${cache##*/}
-    pid=${pid#twindesk-network-cache.}
-    pid=${pid#*.}
-    pid=${pid%%.*}
-    [[ $pid =~ ^[0-9]+$ ]] || return 0
-    if kill -0 "$pid" 2>/dev/null; then return 0; fi
+  if cache_has_user "$cache"; then
+    printf 'local-build: kept the cache another run is using: %s\n' "$cache" >&2
+    return 0
   fi
-  if cache_is_linked "$cache"; then
+  scan=0
+  cache_link_scan "$cache" || scan=$?
+  if [ "$scan" = 0 ]; then
     printf 'local-build: kept the cache a link still points into: %s\n' "$cache" >&2
+    return 0
+  fi
+  if [ "$scan" != 1 ]; then
+    printf 'local-build: kept the cache: the link scan could not prove it unlinked: %s\n' "$cache" >&2
     return 0
   fi
   rm -rf "$cache"
   printf 'local-build: removed the unreferenced cache this checkout owned: %s\n' "$cache" >&2
 }
 cleanup() {
-  # Only a cache this checkout provably owns and nothing points into is removed: the iOS
-  # build links ios/Vendor/CTwinDeskNetwork.xcframework into the cache on purpose, and
-  # removing a live target would leave a dangling link. An explicit cache is the caller's.
-  remove_cache_if_proven_removable "$OWN_CACHE" self
-  # The build may have moved that link to this run's cache, orphaning the cache it pointed at
-  # when the run started. Sweep that predecessor only through the same guard: it must carry
-  # this checkout's owner marker, its owner run must have exited, and no link here may
-  # resolve into it. A cache no link here ever pointed at is never swept.
-  if [ -n "$PREV_LINK_TARGET" ]; then
-    cand=$PREV_LINK_TARGET
-    case "$cand" in
-      /*) ;;
-      *) cand="$ROOT/ios/Vendor/$cand" ;;
-    esac
-    cand=$(canon_path "$cand" 2>/dev/null || printf '%s' "$cand")
-    while [ -n "$cand" ] && [ "$cand" != / ]; do
-      if [[ ${cand##*/} =~ ^twindesk-network-cache\.[0-9a-f]{40}\.[0-9]+\.[A-Za-z0-9]+$ ]]; then
-        remove_cache_if_proven_removable "$cand" predecessor
-        break
-      fi
-      cand=${cand%/*}
-    done
-  fi
+  # A lease names this run while it uses a cache, so drop it first and let the own-cache
+  # check see only other users. Only a cache this checkout provably owns, no other run
+  # leases, and a complete scan proves unlinked is removed: the iOS build links
+  # ios/Vendor/CTwinDeskNetwork.xcframework into the cache on purpose, and removing a
+  # live target would leave a dangling link. An explicit cache is the caller's.
+  [ -z "$CACHE_LEASE" ] || rm -f "$CACHE_LEASE"
+  remove_cache_if_proven_removable "$OWN_CACHE"
   if [ "$(cat "$LOCK/$TOKEN" 2>/dev/null || true)" = "$TOKEN" ]; then
     rm -f "$LOCK/$TOKEN"
     rmdir "$LOCK" || true
@@ -153,15 +155,17 @@ trap 'exit 129' HUP
 if [ -z "${TWINDESK_NETWORK_CACHE:-}" ]; then
   OWN_CACHE=$(mktemp -d "$(dirname "$LOCK")/twindesk-network-cache.$expected.$$.XXXXXX")
   # Record the canonical owner inside the cache. Using a cache explicitly never transfers
-  # it: a later run sweeps a predecessor only when this marker names its own checkout.
+  # it: removal is allowed only when this marker names the removing checkout.
   printf '%s\n' "$ROOT" > "$OWN_CACHE/$CACHE_OWNER_MARKER"
   TWINDESK_NETWORK_CACHE=$OWN_CACHE
   export TWINDESK_NETWORK_CACHE
 fi
 
-# Remember where the Vendor link pointed before this run's build may move it.
-if [ "$platform" = ios ] && [ -L ios/Vendor/CTwinDeskNetwork.xcframework ]; then
-  PREV_LINK_TARGET=$(readlink ios/Vendor/CTwinDeskNetwork.xcframework || true)
+# Lease the cache for as long as this run uses it, explicit ones included: another
+# checkout may be its owner, and its exit must not remove a cache a live run is using.
+if [ -d "$TWINDESK_NETWORK_CACHE" ]; then
+  CACHE_LEASE="$TWINDESK_NETWORK_CACHE/$CACHE_LEASE_PREFIX$$.$RANDOM"
+  printf '%s\n' "$ROOT" > "$CACHE_LEASE" 2>/dev/null || CACHE_LEASE=
 fi
 
 case "$platform" in
