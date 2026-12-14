@@ -1,3 +1,42 @@
+# Integration receipt: SubQ writer (round 5/3, integrated candidate 5)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-5`
+- branch: `t3-integrated-candidate-5`, base `02f18b07` (round-4 integration receipt)
+- head: `6e7c86c9` before this receipt (this receipt is the commit after it)
+- direction: five lanes one at a time in brief order, all Grok-reviewed clear. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane branch | Lane SHA | Merge commit | Conflicts | Resolution |
+|---|---|---|---|---|---|
+| 1 | `t3-matrix-harden` | `71ad2de5` (code; tip `23350a9f` is receipt-only) | `532c9146` (file checkout, not a merge) | none | Only `tools/build/release-matrix.sh` and `tools/build/release-matrix.test.sh` carried, per the brief, so no base history. The lane's `docs/tests.md` row and receipt were not carried. |
+| 2 | `t3-upstreams-fix` | `0d617429` | `ac20d4cc` | `receipt.md` (add/add) | Candidate receipt kept (candidate wins); `UPSTREAMS.md` merged cleanly. |
+| 3 | `t3-version-pin` | `5a5ca88c` | `09caaf9a` | `mac/test/about-fork-link.js` (content), `receipt.md` (content) | The handset row checks stayed and the pinned version assertion became `forkBuild()`, so every check survives; candidate receipt kept. |
+| 4 | `t3-ios-about-2` | `1c1b2428` | `877fb615` | `receipt.md` (content) | Candidate receipt kept; `about-fork-link.js` auto-merged with the iOS hint and credit checks, and the eight Swift catalogs and `Pages.swift` merged cleanly. |
+| 5 | `t3-tv-about-pin` | `35d07cc2` | `6e7c86c9` | `mac/test/about-fork-link.js` (content), `receipt.md` (content) | `urls`/`isSourceOrRelease` kept beside the `facts(buildConfig)` signature, and the TV URL checks and mutants kept; candidate receipt kept. |
+
+The four merged lane tips are ancestors of HEAD (`git merge-base --is-ancestor` -> 0). `23350a9f` and `71ad2de5` are not, by design: only the two validator files were checked out. No check was dropped.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| release-matrix suite | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+| about-fork-link | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+| ios-i18n | `node shared/test/ios-i18n.js` | 0 (`ios-i18n: 1193 texts in 8 languages, placeholders checked`) |
+| i18n sibling | `node shared/test/i18n.js` | 0 (language selection, fallback, interpolation and 3185 catalog entries passed) |
+| web-i18n sibling | `node shared/test/web-i18n.js` | 0 (`web-i18n: 630 texts in 8 languages, placeholders and <b> checked`) |
+| android-i18n sibling | `node shared/test/android-i18n.js` | 0 (`android-i18n: 1716 texts in 8 languages, placeholders and Android's labels checked`) |
+| web-fork-links | `node shared/test/web-fork-links.js` | 0 (`web-fork-links: ok`) |
+| candidate-evidence | `node mac/test/candidate-evidence.js` | 0 (`candidate-evidence: ok`) |
+
+## Unresolved
+
+1. `docs/tests.md` still describes the pre-hardening Release matrix fixture (no CDHash row, no quoted-path cases), because lane 1 was limited to the two validator files. The code and its fixture are green; the doc row needs the owner or a docs lane to update it.
+2. Lane receipts were not appended: each merge's `receipt.md` conflict was resolved to the candidate's text, per "candidate wins conflicts".
+
+---
+
 # Integration receipt: SubQ writer (round 4/3, integrated candidate 4)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-4`
