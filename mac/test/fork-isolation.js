@@ -140,8 +140,8 @@ function main() {
     assert.match(updater, /current: installedVersion\(app\.getVersion\(\), forkBuild\(\)\)/);
   }
   assert.match(read('shared/about.js'), /ios\/ForkBuild\.xcconfig/);
-  assert.equal(LINKS.github, 'https://github.com/InukaAsith/TwinDesk');
-  assert.equal(LINKS.releases, 'https://github.com/InukaAsith/TwinDesk/releases');
+  assert.equal(LINKS.github, 'https://github.com/alexfoxtm/TwinDesk');
+  assert.equal(LINKS.releases, 'https://github.com/alexfoxtm/TwinDesk/releases');
   for (const rel of ['mac/ipc.js', 'mac/mesh/ipc.js']) {
     const ipc = read(rel);
     assert.match(ipc, /github: 'https:\/\/github\.com\/alexfoxtm\/TwinDesk'/);
