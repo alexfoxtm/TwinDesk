@@ -1880,3 +1880,58 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` po
 - The tray's ping text (Mesh menu) still refreshes only when the menu is rebuilt, as before: the tray key never included rtt.
 - The audit's P2 also named the O(n) page signatures; they stay in the full render, which no longer runs once a second.
 
+
+# Receipt: P2 ping push, round 2/3 (SubQ writer fix)
+
+- Worktree: `~/orca/tmp/t3-perf-push-2`
+- Branch: `t3-perf-push-2`, base `17bb5d47` (round-1 head)
+- Head: this commit (the receipt is committed with it)
+- Round 1's benchmark claim (pointer wait p99 from 10 pushes) is superseded by the measured numbers below. No push, no device, no build.
+
+## The three defects, fixed
+
+1. **CI breakage.** `mac/test/win-visible.js` now tests the new contract: an rtt sends the numbers alone through `RttSend`, never `pushState`; nothing is rebuilt (no tray, screen, lock view or page state), no whole state is sent, and the `rtt` message reaches only a watched window. `mac/test/rtt-push-bench.js` moved to `mac/bench/rtt-push-bench.js`, so CI's `mac/test/*.js` glob no longer runs a benchmark as a test; `docs/tests.md` names the new path.
+2. **Mesh still pushed the full state.** `mac/mesh/hub.js` no longer calls `_change()` for a server rtt; it emits one `rtt` event `{deviceId, rttMs}` and refreshes the routes. `mac/mesh/link.js`'s PONG updates the ping and emits `rtt` without `_changed()`; `mac/mesh/links.js` carries it up, and `mac/mesh/main.js` sends it with `pushRtt`. The event covers every device, not only the selected one, so the Overview rows keep their numbers.
+3. **Broken Mesh Phone subtitle.** `mac/ui-phone.js`'s ping patch reads `st.phone.connected` (not `st.client`, which may be a computer) and shows the USB cable again.
+
+## Benchmark
+
+`node mac/bench/rtt-push-bench.js 10` (5 × 10 s per phase, median; state ~481 KB). The main-loop lag is Node's own event-loop histogram at 2 ms resolution, at least 3737 samples per run; the push work is timed directly (n = 10 pushes per run).
+
+| mode | full pushes/s | rtt patches/s | push work p50 / max (ms) | loop lag p50 / p99 / max (ms) |
+|---|---|---|---|---|
+| before | 1.00 | 0.00 | 1.069 / 1.739 | 2.53 / 3.40 / 8.37 |
+| after | 0.00 | 1.00 | 0.005 / 0.011 | 2.53 / 3.39 / 8.65 |
+
+Honest reading: the synchronous stall one push adds to the loop fell about 200× (1.069 → 0.005 ms median). The overall loop-lag percentiles did not move, because the harness baseline (2.53 ms p50) is larger than one 1 ms push per second; this does not claim a loop-lag improvement. The state is synthetic, the IPC clone is faked with `structuredClone`, and the page render is faked with its O(n) signatures.
+
+## Test results (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| window visibility and rtt path | `node mac/test/win-visible.js` | 0 (6 tests) |
+| Mesh ping path | `node mac/mesh/test/rtt-push.test.js` | 0 |
+| phone line and i18n render | `node shared/test/i18n-mac-features.js` | 0 |
+| ping send and Direct wiring | `node --test mac/test/rtt-send.js` | 0 |
+| pcs tile ping | `node --test mac/test/pcs-rtt.js` | 0 |
+| headless push | `node mac/test/pushstate-headless.js` | 0 |
+| Mesh phone pages | `NODE_PATH=… node mac/mesh/test/phones.test.js` | 0 |
+| Mesh auto-join | `NODE_PATH=… node mac/mesh/test/autojoin.test.js` | 0 |
+| Direct and Mesh shells first run | `node shared/test/ui-mac-shell-first-run.js` | 0 |
+| window visibility | `node mac/test/control-visible.js` | 0 |
+| page build order | `node mac/test/page-idle.js` | 0 |
+| timer pacing | `node mac/test/wake-pace.js` | 0 |
+| menu bar title | `node --test mac/test/menu-bar-title.test.js` | 0 |
+| CI-equivalent glob: `for f in mac/test/*.js` with test.yml's exclusions | 75 files | 0 |
+| full `mac/mesh/test/*.js` | 40 files | 38 pass; `pooled.test.js` and `mesh-5.test.js` fail on `Cannot find module 'electron'`, the same at base `17bb5d47` |
+| ping-push benchmark | `node mac/bench/rtt-push-bench.js 10` | 0 |
+
+Both regression tests were run against the base first: `rtt-push.test.js` failed on `a pong is not a state change` and the phone assertion failed on the USB cable, then passed with the fix.
+
+## Unresolved
+
+- The benchmark is synthetic and runs in Node, not on a device: no Electron or device profiling was done here.
+- The two mesh suites that need `electron` stay unrun in a plain node shell, as before this change.
+- The tray's ping text (Mesh menu) still refreshes only when the menu is rebuilt, as before.

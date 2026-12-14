@@ -1,28 +1,29 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// A benchmark, not part of the test run: the 1 Hz ping push on the main loop.
-//   node mac/test/rtt-push-bench.js [seconds]
+// A benchmark, not part of the test run (it is outside mac/test/, which CI runs):
+// the 1 Hz ping push on the main loop.
+//   node mac/bench/rtt-push-bench.js [seconds]
 //
 // Before: every ping rebuilt the state and sent it, so the main process cloned the whole
 // state (Electron's IPC structured clone, faked here with structuredClone) and the window
 // rendered a page (faked with the O(n) signatures a page rebuild makes). After: the ping
 // numbers alone go (mac/rtt-send.js) and only the texts showing them are repainted.
 //
-// The input latency proxy is the real pointer sum shared/kvm-moves.js: a pointer move is
-// added at the start of each push, so it waits for the push to finish before its send runs
-// on the next turn of the loop. That wait is the worst case a pointer feels, and it is
-// measured, not estimated. The state is synthetic (a phone-connected window with long
-// lists, message threads and app icons), so absolute numbers are a proxy; the before/after
-// difference is what this shows. Each phase runs several times and the median is printed,
-// since one run's tail is mostly garbage collection.
+// The main-loop lag is measured, not modelled: Node's own event-loop histogram samples the
+// loop every couple of milliseconds through the whole phase, so each run has thousands of
+// samples, not the ten pushes it contains. The push work is timed directly and reported with
+// its sample count. The state is synthetic (a phone-connected window with long lists,
+// message threads and app icons), so its absolute cost is a proxy for the real window; the
+// before/after difference and the loop lag are what this shows.
 'use strict';
 
+const { monitorEventLoopDelay } = require('node:perf_hooks');
 const { RttSend } = require('../rtt-send.js');
-const { KvmMoves } = require('../../shared/kvm-moves.js');
 
 const now = () => performance.now();
 const args = process.argv.slice(2);
 const SECONDS = Math.max(2, Number(args.find((a) => /^\d+$/.test(a))) || 4);
 const RUNS = 5;
+const RESOLUTION_MS = 2;
 
 function makeState() {
   const icon = 'data:image/png;base64,' + 'A'.repeat(4096);
@@ -63,21 +64,15 @@ const pct = (a, p) => {
   return v[Math.min(v.length - 1, Math.floor((p / 100) * v.length))];
 };
 const median = (a) => pct(a, 50);
-const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 
 async function phase(mode, state) {
-  const waits = [];
+  const lag = monitorEventLoopDelay({ resolution: RESOLUTION_MS });
   const workMs = [];
-  let pendingAt = 0;
-  const probe = new KvmMoves({ send: () => waits.push(now() - pendingAt) });
   let fulls = 0;
   let patches = 0;
   const rtt = new RttSend(() => { patches++; });
-  const t0 = now();
   let n = 0;
   const work = () => {
-    pendingAt = now();
-    probe.add(1, 0); // a pointer move arriving in the push's turn: it goes on the next one
     const a = now();
     if (mode === 'before') {
       render(structuredClone(state)); // the IPC clone then the page render
@@ -87,13 +82,27 @@ async function phase(mode, state) {
     }
     workMs.push(now() - a);
   };
+  lag.enable();
   work(); // the first second's push, so N seconds hold N pushes
   const tick = setInterval(work, 1000);
+  const t0 = now();
   await new Promise((r) => setTimeout(r, SECONDS * 1000));
   clearInterval(tick);
   await new Promise((r) => setImmediate(r));
+  lag.disable();
   const seconds = (now() - t0) / 1000;
-  return { mode, fulls: fulls / seconds, patches: patches / seconds, p50: pct(waits, 50), p99: pct(waits, 99), max: Math.max(0, ...waits), workP99: pct(workMs, 99) };
+  return {
+    mode,
+    fulls: fulls / seconds,
+    patches: patches / seconds,
+    samples: lag.count,
+    p50: lag.percentile(50) / 1e6,
+    p99: lag.percentile(99) / 1e6,
+    max: lag.max / 1e6,
+    workP50: pct(workMs, 50),
+    workMax: Math.max(0, ...workMs),
+    workN: workMs.length,
+  };
 }
 
 (async () => {
@@ -104,10 +113,12 @@ async function phase(mode, state) {
     runs.before.push(await phase('before', state));
     runs.after.push(await phase('after', state));
   }
+  const samples = Math.min(...runs.before.concat(runs.after).map((x) => x.samples));
   console.log(`rtt-push-bench: ${RUNS} × ${SECONDS} s per phase, state ~${kb} KB, median of the runs`);
-  console.log('mode    full pushes/s  rtt patches/s  push p99 (ms)  pointer wait p50 / p99 / max (ms)');
+  console.log(`main-loop lag: Node's event-loop histogram, ${RESOLUTION_MS} ms resolution, at least ${samples} samples per run`);
+  console.log('mode    full pushes/s  rtt patches/s  push work p50/max (ms, n)  loop lag p50/p99/max (ms)');
   for (const mode of ['before', 'after']) {
     const r = runs[mode];
-    console.log(`${mode.padEnd(7)} ${mean(r.map((x) => x.fulls)).toFixed(2).padStart(14)} ${mean(r.map((x) => x.patches)).toFixed(2).padStart(14)} ${median(r.map((x) => x.workP99)).toFixed(2).padStart(14)}   ${median(r.map((x) => x.p50)).toFixed(2)} / ${median(r.map((x) => x.p99)).toFixed(2)} / ${median(r.map((x) => x.max)).toFixed(2)}`);
+    console.log(`${mode.padEnd(7)} ${median(r.map((x) => x.fulls)).toFixed(2).padStart(14)} ${median(r.map((x) => x.patches)).toFixed(2).padStart(14)}   ${median(r.map((x) => x.workP50)).toFixed(3)} / ${median(r.map((x) => x.workMax)).toFixed(3)} (${median(r.map((x) => x.workN))})   ${median(r.map((x) => x.p50)).toFixed(2)} / ${median(r.map((x) => x.p99)).toFixed(2)} / ${median(r.map((x) => x.max)).toFixed(2)}`);
   }
 })();

@@ -17,8 +17,8 @@
 //
 // The server and the host pairing may arrive later: attachHost(server, pairing).
 //
-// Events: 'change' (anything the UI shows), 'selected' (id or null), 'peerAdded' (id),
-// 'peerRemoved' (id).
+// Events: 'change' (anything the UI shows), 'rtt' ({deviceId, rttMs}: a ping alone, no state
+// change), 'selected' (id or null), 'peerAdded' (id), 'peerRemoved' (id).
 'use strict';
 
 const { EventEmitter } = require('events');
@@ -78,6 +78,7 @@ class Hub extends EventEmitter {
     links.on('add', () => this._change());
     links.on('remove', () => this._change());
     links.on('change', () => this._change());
+    links.on('rtt', (link, rtt) => this._rtt(link && link.pairing ? link.pairing.macId : null, rtt)); // a guest link's pong
 
     this.sessions.on('session', (s) => this._attach(s));
     for (const s of this.sessions.list()) this._attach(s);
@@ -151,10 +152,7 @@ class Hub extends EventEmitter {
       };
       this._change();
     });
-    server.on('rtt', (ctx) => {
-      for (const r of this.routes) r.rtt(ctx.deviceId);
-      this._change();
-    });
+    server.on('rtt', (ctx) => this._rtt(ctx.deviceId, ctx.rttMs));
     if (this.pairing) {
       this.pairing.on('change', () => this._change());
       this.pairing.on('request', () => this._change());
@@ -526,6 +524,16 @@ class Hub extends EventEmitter {
 
   _change() {
     this.emit('change');
+  }
+
+  // A ping time changed (a server ctx or a guest link's pong). The routes that follow that device
+  // hear it, and 'rtt' carries the numbers alone: main sends them without rebuilding or cloning
+  // the state or re-rendering the page (mac/rtt-send.js, P2 of the performance audit).
+  _rtt(id, rtt) {
+    if (!id) return;
+    if (process.env.MACSHARE_DEBUG_STATS) console.log(`[rtt] ${id} ${rtt} ms`);
+    for (const r of this.routes) r.rtt(id);
+    this.emit('rtt', { deviceId: id, rttMs: rtt });
   }
 
   // A message as if device `id` had sent it (a phone's copy that scrcpy reported for it).

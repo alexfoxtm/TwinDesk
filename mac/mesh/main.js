@@ -729,11 +729,6 @@ app.whenReady().then(() => {
     if (ctx.authed) console.log(`[server] ${ctx.name} disconnected`);
     pushState();
   });
-  server.on('rtt', (ctx) => {
-    if (process.env.MACSHARE_DEBUG_STATS) console.log(`[server] rtt ${ctx.rttMs} ms`);
-    pushRtt(ctx);
-  });
-
   discovery = new Discovery(id, server.port, { rc: true });
   require('../../shared/sleepwake.js').sleepWake({
     powerMonitor: require('electron').powerMonitor, server: () => server, discovery: () => discovery,
@@ -821,7 +816,7 @@ app.whenReady().then(() => {
     pushState();
   });
   hub.bus.onPeer('closed', () => pushState());
-  peer.on('rtt', pushRtt);
+  hub.on('rtt', pushRtt); // every device's ping, sent alone: no state build, no page render
   // Overview's controls of the selected device, and this Mac's for it (shared/devctl.js).
   {
     const { DevCtl } = require('../../shared/devctl.js');
