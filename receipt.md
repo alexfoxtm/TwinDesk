@@ -1,3 +1,45 @@
+# Integration receipt: lane M1 writer (round 2/3)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-2`
+- branch: `t3-integrated-candidate-2`, base `t3-integrated-candidate` (`f4d92680`, round 1)
+- direction: four lanes one at a time in brief order; `t3-ios-about-fork` NOT merged (review pending). No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane branch | Lane SHA | Merge commit | Conflicts | Resolution |
+|---|---|---|---|---|---|
+| 1 | `t3-dmg-verify-fix` | `64df928f` | `875dd2f9` | `mac/test/candidate-evidence.js` (header comment), `receipt.md` add/add | candidate IPA wording kept and the lane's DMG clause appended; receipt accumulator + lane receipt appended |
+| 2 | `t3-docs-rows` | `812d22fb` | `137dd302` | `docs/tests.md` row block, `receipt.md` add/add | 28 lane rows appended after the candidate's rollback row; no duplicate row introduced; receipt + lane receipt appended |
+| 3 | `t3-arch-tv-mention` | `16d81398` | `c1bcbada` | `docs/architecture.md` line 25, `receipt.md` add/add | candidate sentence kept, the TV gradle link and "(phone and TV)" taken from the lane; receipt + lane receipt appended |
+| 4 | `t3-docs-new-fixtures-2` | `742fb1fc` | `6965fea6` | `docs/tests.md` row block, `receipt.md` add/add | 3 lane rows appended (Mac updater precedence, DMG build trust, DMG embedded build); receipt + lane receipt appended |
+
+Each lane tip is an ancestor of HEAD (`git merge-base --is-ancestor`). No lane check was dropped: the only code conflict was the shared header comment, and both sides' parsers are present.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| dmg-gap | `node --test mac/test/candidate-evidence-dmg-gap.js` | 0 (3 tests, 3 pass, 0 fail) |
+| full candidate-evidence | `node mac/test/candidate-evidence.js` | 0 (`candidate-evidence: ok`) |
+| about-fork-link | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+| updater-precedence | `node shared/test/updater-precedence.js` | 0 (3 tests, 3 pass, 0 fail) |
+| mesh phones | `NODE_PATH=<coordinator>/node_modules node mac/mesh/test/phones.test.js` | 0 (6 passed, 0 failed) |
+| mesh autojoin | same, `autojoin.test.js` | 0 (6 passed, 0 failed) |
+| mesh kvm-portals | same, `kvm-portals.test.js` | 0 (4 passed, 0 failed) |
+| mesh kvm-portal-return | same, `kvm-portal-return.test.js` | 0 (18 passed, 0 failed) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+| release-verify | `bash tools/build/release-verify.test.sh` | 0 (`release verification fixtures passed`) |
+| rollback-check | `bash tools/build/rollback-check.test.sh` | 0 (`rollback check fixtures passed`) |
+
+`ws` came from the coordinator repo's `node_modules` via `NODE_PATH`; nothing was installed in this worktree.
+
+## Unresolved
+
+1. `t3-ios-about-fork`: not merged, its review is pending (per the brief). Not a defect found here.
+2. `shared/test/ios-i18n.js` still exits 1 (3 unused zh-CN strings) exactly as round 1 recorded on the base; no merged lane touches ios or translations. Pre-existing, needs an owner decision.
+
+---
+
 # Integration receipt: lane A writer (round 1/3) + carry-ins S, Q
 
 - worktree: `~/orca/tmp/t3-integrated-candidate`
