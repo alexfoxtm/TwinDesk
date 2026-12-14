@@ -791,3 +791,43 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+---
+
+# Receipt: port-coverage gaps 7, 8, 9 pinned
+
+- Worktree: `~/orca/tmp/t3-gaps-789`
+- Branch: `t3-gaps-789`, base `af6eaabd` (the round-3 integration candidate)
+- Audit read: `PORT-COVERAGE-AUDIT-R1.md` in `~/orca/tmp/t3-port-coverage` (head `4c44d9a2`, base `af6eaabd`)
+- Direction: gaps #7, #8, #9 in the audit's risk order. New test files only, plus this receipt. No product code changed, no push, no device.
+
+## Gaps pinned
+
+| # | Risk | Port commit (upstream) | Pinned by | What must fail if it regresses |
+|---|---|---|---|---|
+| 7 | Low-Med | `9873ee99` (`d4f1c0b3`) | `mac/test/notif-gear-settings.js`, `shared/test/search-opens-gear.js` | The phone battery/disconnect card is in `UI.gearView`'s settings (never in top or main), holds both alert rows, and each switch saves its own key and value. A setting found by search inside a hidden `.feed-settings`/`.gear-settings` opens it first; an already shown one, or one outside settings, is left alone. |
+| 8 | Low | `6d7910f5` (`b898e251`) | `shared/test/ui-feed-dblclick.js` | A double-click on a Recent bubble copies by history ID (and clears the selection); a double-click on a button or link inside it does not; an image row takes it only when it can be copied. |
+| 9 | Low | `7ab50c83` (`42525c2f`) | `shared/test/ui-glass-updater-banner.js` | The update banner is sticky, and the Glass rule for it sets `-webkit-backdrop-filter` and `backdrop-filter` to the same real blur (`blur(24px)`). |
+
+## Mutants (each test red, then the source restored)
+
+| Test | Mutant | Exit |
+|---|---|---|
+| `mac/test/notif-gear-settings.js` | `batCard` moved from `settings: [batCard]` into `main`, settings empty | 1 (`the settings hold the phone battery and disconnect card`) |
+| `shared/test/search-opens-gear.js` | the `closest('.feed-settings, .gear-settings')` + `settings.open()` lines removed from `shared/ui-search.js` | 1 (opened `[]`, expected `['open']`) |
+| `shared/test/ui-feed-dblclick.js` | the `b.ondblclick = ...` line removed from `shared/ui-feed.js` | 1 (the bubble takes no double-click) |
+| `shared/test/ui-glass-updater-banner.js` | `.glass .updater-banner { ... }` removed from `shared/ui-glass.css` | 1 (`one Glass rule for the banner`) |
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| gap 7a | `node mac/test/notif-gear-settings.js` | 0 (`notif-gear-settings: ok`) |
+| gap 7b | `node shared/test/search-opens-gear.js` | 0 (3 pass) |
+| gap 8 | `node shared/test/ui-feed-dblclick.js` | 0 (4 pass) |
+| gap 9 | `node shared/test/ui-glass-updater-banner.js` | 0 (2 pass) |
+| neighbours | `node shared/test/ui-feed.js`, `node shared/test/search.js`, `node mac/test/notification-permission.js` | 0 each |
+
+## Open
+
+`docs/tests.md` rows for these four fixtures are not added here: the brief limits this lane to new test files and this receipt. The coordinating lane should add them.
