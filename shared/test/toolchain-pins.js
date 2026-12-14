@@ -15,6 +15,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const REAL_ROOT = path.join(__dirname, '..', '..');
+const NODE_GUARD = 'mac/scripts/check-node-version.sh';
 
 // The published SHA-256 of gradle-9.8.1-bin.zip. A wrapper that declares a checksum for
 // another distribution version is only format-checked and warned about.
@@ -146,6 +147,17 @@ function parseActiveNode(report) {
   }
 }
 
+// mac/build-app.sh is the path `npm run dist` takes, so it must run the Node guard itself:
+// parseActiveNode only covers the interpreter that runs this gate.
+function parseBuildAppGuard(report) {
+  const rel = 'mac/build-app.sh';
+  const text = readFile(report.root, rel);
+  if (text === null) return report.warnings.push(`${rel}: missing`);
+  if (!text.includes('scripts/check-node-version.sh')) {
+    report.errors.push(`${rel}: does not run ${NODE_GUARD}; a direct npm run dist would bypass .node-version`);
+  }
+}
+
 function parseGoMod(report, rel) {
   const text = readFile(report.root, rel);
   if (text === null) return report.warnings.push(`${rel}: missing`);
@@ -236,6 +248,7 @@ function runCheck(root) {
   parseAndroidApp(report, 'android-tv/app/build.gradle.kts', 'android-tv');
   parseNodeVersion(report);
   parseActiveNode(report);
+  parseBuildAppGuard(report);
   parseGoMod(report, 'network/go.mod');
   for (const rel of listWorkflows(root)) parseWorkflow(report, rel);
   crossCheck(report);
@@ -340,7 +353,8 @@ const FIXTURE = {
     ')',
     ''
   ].join('\n'),
-  '.github/workflows/test.yml': fixtureWorkflow()
+  '.github/workflows/test.yml': fixtureWorkflow(),
+  'mac/build-app.sh': '#!/bin/sh\nsh scripts/check-node-version.sh\n'
 };
 
 function writeTree(root, files) {
@@ -382,6 +396,12 @@ function selfTest() {
       files: { '.node-version': '0.0.1\n' },
       exit: 1,
       includes: ['running Node', 'pin is 0.0.1']
+    },
+    {
+      name: 'buildapp-guard-removed',
+      files: { 'mac/build-app.sh': '#!/bin/sh\n' },
+      exit: 1,
+      includes: ['does not run mac/scripts/check-node-version.sh']
     },
     {
       name: 'sku-alias',
@@ -427,6 +447,45 @@ function selfTest() {
         failures.push(`${testCase.name}: exit ${code} != ${testCase.exit}`);
       }
       console.log(`self-test ${testCase.name}: exit ${code} (expected ${testCase.exit}) ${ok ? 'ok' : 'FAIL'}`);
+      if (!ok) console.log(`${run.stdout}${run.stderr}`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // The guard itself is run against a fixture pin with a stub node: the real comparison,
+  // never a build. A matching stub is green; a wrong one must fail with the loud message.
+  const guardPin = '9.8.7';
+  const guardCases = [
+    { name: 'node-guard-match', running: guardPin, exit: 0 },
+    { name: 'node-guard-mismatch', running: '0.0.1', exit: 1, includes: [`build-app: activate Node ${guardPin}`] }
+  ];
+  for (const guardCase of guardCases) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `toolchain-pins-${guardCase.name}-`));
+    try {
+      writeTree(dir, {
+        '.node-version': `${guardPin}\n`,
+        'bin/node': `#!/bin/sh\nprintf '%s\\n' '${guardCase.running}'\n`,
+        [NODE_GUARD]: fs.readFileSync(path.join(REAL_ROOT, NODE_GUARD), 'utf8')
+      });
+      fs.chmodSync(path.join(dir, 'bin/node'), 0o755);
+      const run = spawnSync('sh', [path.join(dir, NODE_GUARD)], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}` }
+      });
+      const code = run.status === null ? `signal ${run.signal}` : run.status;
+      let ok = code === guardCase.exit;
+      if (ok) {
+        for (const needle of guardCase.includes || []) {
+          if (!run.stderr.includes(needle)) {
+            ok = false;
+            failures.push(`${guardCase.name}: output is missing ${JSON.stringify(needle)}`);
+          }
+        }
+      } else {
+        failures.push(`${guardCase.name}: exit ${code} != ${guardCase.exit}`);
+      }
+      console.log(`self-test ${guardCase.name}: exit ${code} (expected ${guardCase.exit}) ${ok ? 'ok' : 'FAIL'}`);
       if (!ok) console.log(`${run.stdout}${run.stderr}`);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

@@ -1,3 +1,32 @@
+# Receipt: Node pin guard on the direct Mac build path (SubQ writer FIX, round 1/3)
+
+- worktree: `~/orca/tmp/t3-buildapp-node`
+- branch: `t3-buildapp-node`, base `a4b25ba4` (integrated candidate 12a)
+- head: written in the commit message (this receipt is in the commit it describes)
+- Fixes M12a: `mac/build-app.sh` had no Node-version check, so a direct `npm run dist` bypassed the `.node-version` pin that `shared/test/toolchain-pins.js` asserts.
+
+## Change
+
+- `mac/scripts/check-node-version.sh` (new): reads the pin from the checkout's `.node-version`, compares it to `node -p process.versions.node` exactly (the same comparison `tools/build/local-build.sh` makes), and fails with `build-app: activate Node <pin>` on stderr, exit 1.
+- `mac/build-app.sh`: runs the guard right after `cd`/`ROOT`, before any build step.
+- `shared/test/toolchain-pins.js`: `parseBuildAppGuard` requires `mac/build-app.sh` to run the guard (self-test mutant `buildapp-guard-removed` is red); two new self-test cases run the real guard against a fixture pin with a stub `node` — matching version green, wrong version red with the message. No build is run.
+- `mac/test/build-app-stale.js`: its disposable checkout writes `.node-version` for the running node and copies the guard, so the packaging fixture still runs `build-app.sh`.
+- `docs/tests.md`: Toolchain pins row describes the build-path guard.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| toolchain pins (green) | `node shared/test/toolchain-pins.js` (Node 22.24.0) | 0 (`ok, 34 pins, 0 warnings`) |
+| self-test | `node shared/test/toolchain-pins.js --self-test` | 0 (incl. `node-guard-mismatch: exit 1 (expected 1)`) |
+| packaging fixture | `node mac/test/build-app-stale.js` | 0 (`build-app-stale: ok`) |
+| guard under the pin | `sh mac/scripts/check-node-version.sh` | 0 |
+| mutant: wrong Node | same, stub `node` printing `0.0.1` | 1 (`build-app: activate Node 22.24.0`) |
+
+No push, no device, no install, no full build.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12a)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-12a`
