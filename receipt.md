@@ -1,3 +1,41 @@
+# Integration receipt: SubQ writer (round 4/3, integrated candidate 4)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-4`
+- branch: `t3-integrated-candidate-4`, base `af6eaabd` (round-3 integration receipt)
+- direction: three lanes one at a time in brief order; all merged. No push, no upstream, no install, no device.
+- Not merged, per the brief: validator hardening and the UPSTREAMS fix (reviews/rounds pending).
+
+## Merge table
+
+| # | Lane branch | Lane SHA | Merge commit | Conflicts | Resolution |
+|---|---|---|---|---|---|
+| 1 | `t3-web-fork-links` | `1dcb5063` | `7337c3de` | `receipt.md` (add/add) | Candidate text kept and the lane receipt appended; `web/app.js`, `shared/ui-updater-modal.js`, `shared/test/web-fork-links.js` and the `docs/tests.md` row merged cleanly |
+| 2 | `t3-handset-about` | `5626eea5` | `00a3eef2` | `mac/test/about-fork-link.js` (content), `receipt.md` (add/add) | Candidate's Web and iOS About checks kept, the lane's per-row handset opens, its sorted URL set and its releases mutant added, so every Mac, TV, Web, iOS and handset assertion survives; candidate receipt kept and the lane receipt appended |
+| 3 | `t3-docs-about-rows` | `786459de` | `039e8937` | `receipt.md` (add/add) | `docs/tests.md` auto-merged with no exact row-name duplicate; candidate receipt kept and the lane receipt appended |
+
+All three lane tips are ancestors of HEAD (`git merge-base --is-ancestor`). No check was dropped.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| web-fork-links | `node shared/test/web-fork-links.js` | 0 (`web-fork-links: ok`) |
+| about-fork-link | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+| ios-i18n | `node shared/test/ios-i18n.js` | 0 (`ios-i18n: 1193 texts in 8 languages, placeholders checked`) |
+| i18n sibling | `node shared/test/i18n.js` | 0 (language selection, fallback, interpolation and 3185 catalog entries passed) |
+| web-i18n sibling | `node shared/test/web-i18n.js` | 0 (`web-i18n: 630 texts in 8 languages, placeholders and <b> checked`) |
+| android-i18n sibling | `node shared/test/android-i18n.js` | 0 (`android-i18n: 1716 texts in 8 languages, placeholders and Android's labels checked`) |
+| candidate-evidence | `node mac/test/candidate-evidence.js` | 0 (`candidate-evidence: ok`) |
+
+The three i18n siblings were taken as the catalogs the merged code touches: shared (`i18n.js`), Web (`web-i18n.js`) and Android (`android-i18n.js`). The other i18n suites were not rerun.
+
+## Unresolved
+
+1. `docs/tests.md` now carries overlapping coverage rows from different rounds: `Mac About fork link` and the docs lane's `About fork links`, and `iPhone translations` and its `iOS translations`. No exact row name is duplicated. Neither row is a check, so nothing was dropped; the owner may want to consolidate them.
+2. The validator hardening and UPSTREAMS fix are deliberately absent (reviews pending), so this candidate does not carry them.
+
+---
+
 # Integration receipt: lane M3 writer (round 3/3)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-3`
