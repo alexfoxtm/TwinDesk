@@ -1,3 +1,32 @@
+# Receipt: docs lane, four coverage rows (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-docs-pins-3`
+- branch: `t3-docs-pins-3`, base `962b448f`; the four rows and this receipt are one commit
+- files: `docs/tests.md`, `receipt.md`. No push, no device, no build.
+
+## Rows added
+
+| Lane branch | Lane SHA | Row | Claim |
+|---|---|---|---|
+| `t3-wfd-listener` | `9db66384` | Wi-Fi Direct group loss | `NetlinkGroupLostTest` (4 Robolectric tests): a gone group returns `hosting`/`joined` to `idle`, one report per group, none after `unwatch()`, and a still-needed link restarts through the ask path |
+| `t3-shared-reverse` | `78653adf` | Shared catalog extra keys | `shared/test/i18n.js` allows an extra catalog key only when it is listed for that locale in `i18n-extra-keys.json`; an unlisted key fails, a locale with no entry allows none, and the guard is asserted not vacuous |
+| `t3-enjs-backfill` | `0f78a948` | Shared English catalog key source | Data change: en.js 3185 -> 3893 (+708), no removals or changed values; the same 708 in the five mirror catalogs, +676 zh-TW, +281 pt-BR; he.js unchanged |
+| `t3-i18n-cleanup` | `9c2057f1` | Shared catalog sourceless extra keys | 203 unreferenced extras removed (11 zh-TW, 78 pt-BR, 114 he); the allowlist equals each catalog afterwards |
+
+Read from each lane branch; no lane file was merged.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+## Unresolved
+
+1. The i18n guard is one-directional: a stale allowlist entry whose key is still in the catalog is not caught by `shared/test/i18n.js` (noted in the cleanup row).
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 6)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-6`
