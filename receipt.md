@@ -1181,3 +1181,16 @@ The four Electron window suites (`i18n-mac-window`, `i18n-player-window`, `i18n-
 ## Unresolved
 
 None. No push, no device, no build.
+
+---
+
+# Receipt — upstream port intake (round 1/3 rescan-4)
+
+- Worktree: `~/orca/tmp/t3-upstream-diff-4`, branch `t3-upstream-diff-4` (from `local/release-168-integrated` at `a4b25ba4`).
+- Files added: `upstream-intake.md`; this receipt appended below the existing integration receipt. No other file touched.
+- Method: `git ls-remote` only (`refs/heads/*`, `refs/tags/*`, `refs/pull/*` on both upstreams); ancestry checked against local objects. No fetch, pull or push.
+- Heads read: upstream `refs/heads/main` = `178adf4190e2e6fcb4da6e4e6e8835c9efb0b17f`; duodesk `refs/heads/main` = `50125ca0c4f73ab3253e739dd8a6ec9cf1a8444b`. Both unchanged from the baseline.
+- Tags: TwinDesk newest `v3.3.4` (`d3843549`); DuoDesk `v2.5.0` (`00850e78`) plus betas. Every remote tag is already local; none new.
+- Pull refs: upstream 196, duodesk 14, the same totals as the baseline intake.
+- Plugin chain `#497`/`#493`/`#498`/`#504`: heads `46863c3b`, `3c7b3350`, `d5c5960b`, `ef63bd5e`, all unchanged, all still open, none an ancestor of `main`.
+- Nothing ported; intake only.
