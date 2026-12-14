@@ -50,6 +50,43 @@ function fixture(local = true, touch = 'direct', webKit = false, segments = true
     advance, hold() { advance(600); } };
 }
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`);
+// Two- and three-finger taps click as on the Remote page's touchpad: two fingers right, three
+// middle; a moved gesture, a held touch or a cancel is not a tap. Both the plain touch path and
+// the Mac view-gesture path map them.
+function multiFingerTaps() {
+  const clicks = (f) => f.sent.filter(m => m.t === 'in.md' || m.t === 'in.mu').map(m => [m.t, m.b]);
+  const down = (f, n) => { for (let id = 1; id <= n; id++) f.pointer('pointerdown', id, 300 + id * 100, 400); };
+  const up = (f, n) => { for (let id = n; id >= 1; id--) f.pointer('pointerup', id, 300 + id * 100, 400); };
+  for (const [local, touch] of [[false, 'pad'], [false, 'direct'], [true, 'pad'], [true, 'direct']]) {
+    const f = fixture(local, touch, true);
+    down(f, 2); up(f, 2);
+    assert.deepStrictEqual(clicks(f), [['in.md', 1], ['in.mu', 1]], `${touch} (view gestures ${local}): a two-finger tap is a right click`);
+    f.sent.length = 0;
+    down(f, 3); up(f, 3);
+    assert.deepStrictEqual(clicks(f), [['in.md', 2], ['in.mu', 2]], `${touch} (view gestures ${local}): a three-finger tap is a middle click`);
+    f.sent.length = 0;
+    down(f, 2); f.pointer('pointermove', 1, 400, 440); f.pointer('pointermove', 2, 500, 440); f.frame(); up(f, 2);
+    assert.deepStrictEqual(clicks(f), [], `${touch} (view gestures ${local}): a moved two-finger gesture does not click`);
+    f.sent.length = 0;
+    down(f, 2); f.advance(400); up(f, 2);
+    assert.deepStrictEqual(clicks(f), [], `${touch} (view gestures ${local}): a held two-finger touch is not a tap`);
+  }
+  const at = fixture(false, 'direct', true);
+  at.pointer('pointerdown', 1, 400, 400); at.pointer('pointerdown', 2, 600, 400);
+  at.pointer('pointerup', 1, 400, 400); at.pointer('pointerup', 2, 600, 400);
+  const right = at.sent.find(m => m.t === 'in.md');
+  near(right.x, 0.6); near(right.y, 0.5);
+  const pad = fixture(false, 'pad', true);
+  pad.pointer('pointerdown', 1, 400, 400); pad.pointer('pointerdown', 2, 600, 400);
+  pad.pointer('pointerup', 1, 400, 400); pad.pointer('pointerup', 2, 600, 400);
+  assert.deepStrictEqual([pad.sent.find(m => m.t === 'in.md').x, pad.sent.find(m => m.t === 'in.md').y], [0.5, 0.5], 'the touchpad right click lands on its cursor');
+  const cancel = fixture(false, 'direct', true);
+  down(cancel, 2); cancel.pointer('pointercancel', 1, 400, 400); cancel.pointer('pointercancel', 2, 500, 400); cancel.advance(400);
+  assert.deepStrictEqual(clicks(cancel), [], 'a cancelled multi-touch clicks nothing');
+  const single = fixture(false, 'direct', true);
+  single.pointer('pointerdown', 1, 500, 400); single.pointer('pointerup', 1, 500, 400);
+  assert.deepStrictEqual(clicks(single), [['in.md', 0], ['in.mu', 0]], 'a one-finger tap stays a left click');
+}
 async function pinchPanAndControl() {
   const playback = fixture();
   playback.recv({ t: 'rtc.offer', session: 1, viewerGeneration: 10, sdp: 'fixture' });
@@ -481,4 +518,4 @@ function softKeyboardText(f, name) {
   next();
 }
 
-pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); softKeyboardMods(); softKeyboardText(fixture(), 'segmenter'); softKeyboardText(fixture(true, 'direct', false, false), 'fallback'); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation, tap marks, soft-keyboard mods and text passed'); }).catch(e => { console.error(e); process.exitCode = 1; });
+pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); softKeyboardMods(); multiFingerTaps(); softKeyboardText(fixture(), 'segmenter'); softKeyboardText(fixture(true, 'direct', false, false), 'fallback'); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation, tap marks, soft-keyboard mods, multi-finger taps and text passed'); }).catch(e => { console.error(e); process.exitCode = 1; });
