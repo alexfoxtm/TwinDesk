@@ -4,10 +4,11 @@
 // is repaired, a foreign link is refused and left alone, and a signal while merely waiting for
 // the lock never removes another publisher's lock. A live owner this user may not signal is
 // not stolen, a late booking never overwrites a live owner, and an ownerless claim does not
-// wedge the lock. Only a successful probe that prints one typed answer naming the exact
-// validated pid ("absent PID") proves an owner or claimer absent: a launcher error, a quiet or
-// diagnostic exit, EPERM, another pid's answer, a group or out-of-range id, a foreign pid
-// namespace, a malformed owner line and an unreadable owner file all keep the lock.
+// wedge the lock. Only a successful probe with clean stderr that prints one typed answer
+// naming the exact validated pid ("absent PID") proves an owner or claimer absent: a launcher
+// error, a quiet or diagnostic exit, a diagnostic on stderr, EPERM, another pid's answer, a
+// group or out-of-range id, a foreign or unreadable pid namespace, a malformed owner line and
+// an unreadable owner file all keep the lock.
 // Darwin only (mac mode names xcodebuild).
 // Run with: node --test mac/test/network-cache.js
 'use strict';
@@ -477,7 +478,8 @@ test('unknown liveness is kept, proven death is recovered', { skip: process.plat
 
 // A lock scenario: a warm build, then a lock with the given owner (null = no owner file),
 // optional setup, and one build with a short lock wait. TEMP cache, fake tools only.
-function ownerScenario(owner, before, check) {
+// extraEnv (an object or a function of ctx) is added to the final build's environment only.
+function ownerScenario(owner, before, check, extraEnv = {}) {
   const ctx = checkout();
   try {
     const warm = run(ctx);
@@ -488,10 +490,22 @@ function ownerScenario(owner, before, check) {
     fs.mkdirSync(lockdir);
     if (owner !== null) fs.writeFileSync(path.join(lockdir, 'owner'), owner);
     if (before) before(ctx, lockdir);
-    check(run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '5' }), lockdir, ctx);
+    const env = typeof extraEnv === 'function' ? extraEnv(ctx) : extraEnv;
+    check(run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '5', ...env }), lockdir, ctx);
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
+}
+
+// The exact function text from build.sh, so a unit case runs the shipped code, not a copy.
+function extractFunction(name) {
+  const lines = fs.readFileSync(buildSh, 'utf8').split('\n');
+  const start = lines.findIndex((l) => l.trim().startsWith(`${name}() {`));
+  assert.notEqual(start, -1, `${name} exists in build.sh`);
+  const indent = lines[start].match(/^\s*/)[0];
+  const end = lines.findIndex((l, i) => i > start && l === `${indent}}`);
+  assert.notEqual(end, -1, `${name} is closed`);
+  return lines.slice(start, end + 1).join('\n');
 }
 
 // A fake ps observer: it reads the -p pid argument and runs body. No system process is
@@ -580,6 +594,9 @@ test('only a typed answer for the exact owner proves absence', { skip: process.p
     'printf "alive %s\\n" "$pid"', // it is alive
     'printf "unknown %s\\n" "$pid"', // any other errno
     'printf "absent %s\\nabsent %s\\n" "$pid" "$pid"', // two answers are not one
+    'printf "absent %s\\nextra\\n" "$pid"', // extra output after the answer
+    'printf "absent"', // a partial answer names no pid
+    'printf "absent %s\\n" "$pid"; exit 1', // a receipt over a failed exit is not a success
   ]) {
     ownerScenario(owner, (ctx) => fakeProbe(ctx, body), assertKept(owner));
   }
@@ -588,6 +605,61 @@ test('only a typed answer for the exact owner proves absence', { skip: process.p
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the typed ESRCH receipt recovered the lock');
   });
+});
+
+test('an absence receipt must have clean stderr', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // A launcher can print the exact typed answer and still diagnose something on stderr.
+  // Discarding stderr would read that as absence; only a clean stderr is a receipt.
+  const dead = deadPid();
+  const owner = `${dead} token\n`;
+  ownerScenario(owner, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"; printf "Use of uninitialized value\\n" >&2'), assertKept(owner));
+  // The same answer with clean stderr is still the one that recovers.
+  ownerScenario(owner, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
+    assert.equal(r.status, 0, r.text);
+    assert.ok(!fs.existsSync(lockdir), 'a clean typed receipt recovered the lock');
+  });
+});
+
+test('a poisoned interpreter environment cannot answer the probe', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // PERL5OPT/PERL5LIB must not reach the probe. A user module that answers for `perl -e`
+  // claims the live pid 1 is absent: reading it would steal a live owner's lock, so the
+  // probe runs from a fixed minimal environment and the owner stays. The module is scoped
+  // to -e so the Perl shasum the build itself uses is unaffected.
+  ownerScenario('1 token\n', (ctx) => {
+    const lib = path.join(ctx.tmp, 'perl-lib');
+    fs.mkdirSync(lib);
+    fs.writeFileSync(path.join(lib, 'TwinDeskPoison.pm'), 'package TwinDeskPoison; BEGIN { if ($0 eq q(-e)) { print "absent 1\\n"; exit 0 } } 1;\n');
+  }, assertKept('1 token\n'), (ctx) => ({ PERL5OPT: '-MTwinDeskPoison', PERL5LIB: path.join(ctx.tmp, 'perl-lib') }));
+});
+
+test('an unreadable namespace is unknown, never a legacy empty record', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // The shipped functions, not a copy. On Linux a failed read of /proc/self/ns/pid leaves no
+  // namespace id, and a legacy owner line has no field either: they must never be equal.
+  // Only a platform with no pid namespaces ("-") may read a legacy record as its own.
+  const fns = [extractFunction('line_namespace'), extractFunction('same_namespace')].join('\n');
+  const same = (nsId, line) => {
+    const script = `${fns}\nns_id=${JSON.stringify(nsId)}\nsame_namespace "$1"\nprintf '%s' $?\n`;
+    const r = spawnSync('bash', ['-c', script, 'bash', line], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  assert.equal(same('', '999999 token'), '1', 'an empty (unreadable) namespace is not the legacy record');
+  assert.equal(same('?', '999999 token'), '1', 'an unknown namespace is not the legacy record');
+  assert.equal(same('-', '999999 token'), '0', 'a platform without namespaces reads a legacy record');
+  assert.equal(same('pid:[42]', '999999 token pid:[42]'), '0', 'the same namespace matches');
+  assert.equal(same('pid:[42]', '999999 token'), '1', 'a legacy record is invisible on a namespace platform');
+  assert.equal(same('pid:[42]', '999999 token pid:[43]'), '1', 'another namespace does not match');
+});
+
+test('the namespace reader never answers empty', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  const fn = extractFunction('namespace_id');
+  const ns = (hostOs) => {
+    const r = spawnSync('bash', ['-c', `${fn}\nhost_os=${hostOs}\nnamespace_id`], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  assert.equal(ns('Darwin'), '-', 'Darwin has no pid namespaces');
+  assert.equal(ns('Linux'), '?', 'a namespace platform with no readable namespace is unknown, not "none"');
 });
 
 test('a group, non-canonical or out-of-range owner id never reaches the observer', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {

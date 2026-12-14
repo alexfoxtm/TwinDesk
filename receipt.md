@@ -1,54 +1,49 @@
-# t3-liveness-typed
+# t3-liveness-clean
 
-Worktree: `/Users/AleksandrSlobodanyuk/orca/tmp/t3-liveness-typed`
-Branch: `t3-liveness-typed`
-Base: `8aa3e20f1db176a242fbcdc996e2d2e5ad94ad3b` (HOLD: a bare exit 1 could remove a live owner or claimer)
+Worktree: `/Users/AleksandrSlobodanyuk/orca/tmp/t3-liveness-clean`
+Branch: `t3-liveness-clean`
+Base: `a39f5ed63f49866fdd8fa1280ae6939da371d685` (typed, target-bound probe receipt)
 
-## Typed, target-bound absence contract
+## The tightened contract
 
-A pid is only a target when it is canonical (digits, no sign, no leading zero) and inside
-pid_t's positive range. 0 and negative numbers address process groups, and an id above
-2147483647 can be truncated by kill to a different process or group, so this validation runs
-before any observer: none of them is ever handed to the probe.
+`process_state` accepts absence only from a probe that exits 0, writes **nothing** to
+stderr, and prints exactly one typed line for the same validated pid: `absent PID`
+(ESRCH). Any stderr text, extra output, a partial answer, a non-zero exit, `alive`,
+`denied` (EPERM) or any other errno is Unknown and keeps the lock or claim.
 
-`process_state` accepts absence only from a successful probe (exit 0) that prints exactly one
-line `absent PID`, where PID is the same validated target. The observer is perl's kill for the
-exact pid and the caller matches the typed answer against the pid it validated:
+- stderr is captured to a temp file, never discarded: the base read `absent PID` on stdout
+  as absence even when the launcher also diagnosed on stderr.
+- The interpreter starts from `env -i PATH=... LC_ALL=C`: a user `PERL5OPT`, `PERL5LIB`
+  or locale cannot change the answer. A user module claiming a live pid absent was
+  enough to steal a live owner's lock on the base.
+- ESRCH and EPERM are compared through `Errno` symbols, not the numbers 3 and 1.
 
-- `absent PID` (ESRCH) -> proven absent: the only answer that can reclaim a lock or claim.
-- `alive PID` -> alive, kept.
-- `denied PID` (EPERM) -> unknown, kept.
-- anything else -> unknown, kept: a launcher failure, a quiet exit 1, a diagnostic on
-  stdout, extra output, two answers, an answer for another pid, an unknown errno, or a probe
-  that exits non-zero even after printing a receipt.
+## The namespace rule
 
-A bare exit status is never absence: it cannot tell a failed launcher from ESRCH, which was
-the HOLD.
+A pid means something only in the namespace that wrote it. `namespace_id` answers
+`pid:[N]` when readable, `-` where the platform has no pid namespaces, and `?` whenever
+the platform has them but the read fails or comes back empty (the base returned `""` after
+a failed `readlink`). `same_namespace` treats `""` and `?` as Unknown and never equal to a
+legacy record; only `-` (no namespaces) may read a legacy empty record as its own, and a
+readable namespace matches only the exact recorded one.
 
-## Namespace
+## Cases (`mac/test/network-cache.js`, fake tools only, temp cache, no real signal)
 
-A pid only means something in the pid namespace that wrote it. Owner and claim lines record
-the writer's namespace: `-` where the platform has none (Darwin, Windows), `pid:[N]` on
-Linux, `?` when it cannot be read. A caller reclaims only when its own namespace matches the
-recorded one, or when the line predates the field and the platform has no namespaces at all.
-A mismatch, a missing record on a namespace platform, or an unreadable own namespace keeps
-the lock: caller visibility is required and is never assumed.
+- clean stderr + exact `absent PID` -> recovered.
+- exact `absent PID` on stdout + a diagnostic on stderr -> kept.
+- a poisoned `PERL5OPT`/`PERL5LIB` claiming the live pid 1 absent -> kept.
+- empty (unreadable) or `?` namespace vs a legacy empty record -> kept; `-` vs legacy ->
+  matches; `pid:[42]` vs legacy or `pid:[43]` -> kept; `pid:[42]` vs `pid:[42]` -> matches.
+- live owner -> kept; ownerless lock -> grace, then taken.
 
-## Cases (`mac/test/network-cache.js`, fake observer only, temp cache, no real signal)
-
-Owner and claimer: typed ESRCH for the exact validated pid -> recovered; launcher error ->
-kept; quiet exit 1 -> kept; diagnostic text -> kept; EPERM -> kept; answer for another pid ->
-kept; group (0 / -1), non-canonical (000123) and overflow (2^32, 20-digit) id -> kept and the
-observer never runs; foreign namespace -> kept and the observer never runs; matching
-namespace with typed ESRCH -> recovered; live -> kept; ownerless -> grace. The stock
-real-process controls (dead pid, live test pid, pid 1) still pass with the real probe.
+Each defect case fails on `a39f5ed6` for its reason: the stderr and poison builds exit 0
+(the lock is reclaimed) and the namespace case returns `0` (empty matches legacy).
 
 ## Exits
 
-- Base 8aa3e20f: the typed-owner control, run against the base build.sh with fake tools,
-  fails at the quiet exit 1 case: the base reads the status as ESRCH, removes the owner's
-  lock and exits 0 instead of "Another build holds". A diagnostic exit 1 is the same.
-- Fixed tree: `node --test mac/test/network-cache.js` -> exit 0, 31 pass / 0 fail.
+- Defect cases against the base `a39f5ed6` build.sh: 3 fail (clean stderr, poisoned
+  environment, unreadable namespace), 1 passes (the namespace reader model).
+- Fixed tree: `node --test mac/test/network-cache.js` -> exit 0, 35 pass / 0 fail.
 
-No real kill, live cache, shared checkout, package, signing, device, deployment, push or
-release was used. The shared checkout was not modified; the work is in the isolated worktree.
+No real kill, live cache, shared checkout, package, signing, device or release was used.
+The shared checkout was not modified; the work is in the isolated worktree.

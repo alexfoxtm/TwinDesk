@@ -289,9 +289,17 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             # Caller visibility is therefore required - owner and claim lines record their
             # namespace, and a mismatch, a missing record on a namespace platform, or an
             # unreadable own namespace keeps the lock instead of reclaiming it.
+            # A read that fails or comes back empty is "?" (Unknown), never "": an empty
+            # namespace must never be equal to a legacy line that has no namespace field.
             namespace_id() {
+                local ns
                 if [[ -e /proc/self/ns/pid ]]; then
-                    readlink /proc/self/ns/pid 2>/dev/null || true
+                    ns="$(readlink /proc/self/ns/pid 2>/dev/null)" || ns=''
+                    if [[ -n "$ns" ]]; then
+                        printf '%s' "$ns"
+                    else
+                        printf '%s' '?'
+                    fi
                 elif [[ "$host_os" == Linux ]]; then
                     printf '%s' '?'
                 else
@@ -309,33 +317,48 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                 local theirs
                 theirs="$(line_namespace "$1")"
                 case "$ns_id" in
-                    '?') return 1 ;;
+                    # Unknown: an unreadable own namespace proves nothing about a recorded
+                    # one, and a legacy empty record is not a licence to reclaim.
+                    ''|'?') return 1 ;;
+                    # No pid namespaces on this platform: a legacy line (no field) is the
+                    # only record that can apply here, besides an explicit "-".
                     '-') [[ -z "$theirs" || "$theirs" = '-' ]] ;;
-                    *) [[ "$theirs" = "$ns_id" ]] ;;
+                    # A namespace platform: only the exact recorded namespace matches; a
+                    # legacy line with no record is not visible to the caller.
+                    *) [[ -n "$theirs" && "$theirs" = "$ns_id" ]] ;;
                 esac
             }
             ns_id="$(namespace_id)"
-            # One observer, one typed answer. The probe must succeed and print exactly one
-            # line naming the same validated pid: "alive PID", "absent PID" (ESRCH) or
-            # "denied PID" (EPERM). Only an ESRCH for the exact target proves absence. A
-            # launcher or runtime failure, a quiet or diagnostic exit, extra output, a
-            # response for another pid, EPERM or any other errno is unknown: a bare exit
-            # status is never absence, because a failed launcher shares exit 1 with ESRCH.
+            # One observer, one typed answer. The probe must succeed, write nothing to stderr
+            # and print exactly one line naming the same validated pid: "alive PID",
+            # "absent PID" (ESRCH) or "denied PID" (EPERM). Only an ESRCH for the exact target
+            # proves absence. A launcher or runtime failure, a quiet or diagnostic exit, any
+            # stderr text, extra output, a response for another pid, EPERM or any other errno
+            # is unknown: a bare exit status is never absence, because a failed launcher
+            # shares exit 1 with ESRCH. The interpreter starts from a fixed minimal
+            # environment so a user's PERL5OPT, PERL5LIB or locale cannot change the answer,
+            # and ESRCH/EPERM are compared by Errno symbol, not by a platform number.
             process_state() {
-                local line="$1" pid answer
+                local line="$1" pid answer err status=0
                 pid="${line%% *}"
                 target_pid "$pid" || return 2
                 same_namespace "$line" || return 2
                 command -v perl >/dev/null 2>&1 || return 2
-                answer=$(perl -e '
+                err="$(mktemp "${TMPDIR:-/tmp}/twindesk-probe.XXXXXX")" || return 2
+                answer=$(env -i PATH="$PATH" LC_ALL=C perl -e '
+                    use Errno qw(ESRCH EPERM);
                     my $pid = shift;
                     exit 64 unless defined $pid && $pid =~ /\A[1-9][0-9]*\z/ && $pid <= 2147483647;
                     if (kill 0, $pid) { print "alive $pid\n"; exit 0 }
-                    my $errno = 0 + $!;
-                    if ($errno == 3) { print "absent $pid\n"; exit 0 }  # ESRCH
-                    if ($errno == 1) { print "denied $pid\n"; exit 0 }  # EPERM
+                    if ($! == ESRCH) { print "absent $pid\n"; exit 0 }
+                    if ($! == EPERM) { print "denied $pid\n"; exit 0 }
                     print "unknown $pid\n"; exit 0;
-                ' "$pid" 2>/dev/null) || return 2
+                ' "$pid" 2>"$err") || status=$?
+                if [[ "$status" -ne 0 || -s "$err" ]]; then
+                    rm -f "$err"
+                    return 2
+                fi
+                rm -f "$err"
                 case "$answer" in
                     "alive $pid") return 0 ;;
                     "absent $pid") return 1 ;;
