@@ -1,3 +1,38 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 11)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-11`
+- branch: `t3-integrated-candidate-11`, base `9db270e0` (pushed main)
+- head: `086f75e3` before this receipt (this receipt is the commit after it)
+- direction: four Grok-cleared lanes, `t3-docs-pins-3` `f1f84602` (docs rows), `t3-allowlist-regen` `488d55f3` (test data), `t3-runbook-harden` `fc5bb1e2` (runbook, docs only) and `t3-changelog-fix` `2b425817` (CHANGELOG wording). No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-docs-pins-3` | `f1f84602` | `13b0d531` | `docs/tests.md` and `receipt.md`. The Wi-Fi Direct row conflict kept the base's newer wording (already on main); the other three rows merged cleanly. `receipt.md` union keeps the 8h receipt and the lane receipt once each |
+| 2 | `t3-allowlist-regen` | `488d55f3` | `e91fc754` | `receipt.md` only; union. `shared/test/i18n-extra-keys.json` auto-merged |
+| 3 | `t3-runbook-harden` | `fc5bb1e2` | `2f8be88e` | `receipt.md` only; union. `install-runbook-172.md` added |
+| 4 | `t3-changelog-fix` | `2b425817` | `086f75e3` | `receipt.md` only; union. `CHANGELOG.md` auto-merged |
+
+All four lane SHAs are ancestors of HEAD (`git merge-base --is-ancestor` -> 0 each).
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+| i18n full set (21 suites) | `node shared/test/<suite>.js` for i18n.js, i18n-mac, i18n-mac-features, i18n-mac-general, i18n-mac-shell, i18n-callaudio, i18n-callpop-owner, i18n-hud, i18n-phone-errors, i18n-player-owners, i18n-update-notifications, mac-i18n, lang-pick, traymenu, android-i18n, ios-i18n, web-i18n, and the four window suites | 0 each; `i18n-mac-window`, `i18n-player-window`, `i18n-hud-window`, `i18n-callpop-window` self-skip (`run with Electron`, no `mac/node_modules`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+`i18n.js` reports 3893 catalog entries; android 1716, iOS 1193, web 630 texts in 8 languages.
+
+## Unresolved
+
+1. The docs lane's Wi-Fi Direct row text was older than main's; main's wording kept (inherited from candidate 10).
+2. The i18n guard stays one-directional: a stale allowlist entry whose key is still in the catalog is not caught by `shared/test/i18n.js` (inherited).
+
+---
+
 # Receipt: CHANGELOG 3.3.4-172 entry (SubQ writer docs, round 2/3)
 
 - worktree: `~/orca/tmp/t3-changelog-fix`
