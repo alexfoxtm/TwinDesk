@@ -9,8 +9,103 @@ import Network
 import ReplayKit
 import CoreMedia
 import CoreVideo
+import VideoToolbox
+import Darwin
 
 func tr(_ s: String) -> String { s }
+
+// ---- the fake encoder ----
+// Two VideoToolbox calls decide whether an encoder's output is admissible, and the fixture
+// substitutes exactly those: creation (which can be made to fail) and frame submission (whose
+// completion it can hold). The rest is the production SampleHandler and the real session it
+// creates.
+
+// Create attempts to fail before VideoToolbox is asked again.
+var fakeCreateFailures = 0
+var fakeCreateAttempts = 0
+// While set, an encode's completion is held until its session is released; CompleteFrames then
+// delivers it, as a real encoder's queued output would arrive.
+var fakeHoldEncodes = false
+var fakeHeld: [ObjectIdentifier: [() -> Void]] = [:]
+
+typealias CreateFn = @convention(c) (CFAllocator?, Int32, Int32, UInt32, CFDictionary?, CFDictionary?,
+                                     CFAllocator?, VTCompressionOutputCallback?, UnsafeMutableRawPointer?,
+                                     UnsafeMutablePointer<VTCompressionSession?>) -> OSStatus
+
+func VTCompressionSessionCreate(allocator: CFAllocator?, width: Int32, height: Int32, codecType: UInt32,
+                                encoderSpecification: CFDictionary?, imageBufferAttributes: CFDictionary?,
+                                compressedDataAllocator: CFAllocator?, outputCallback: VTCompressionOutputCallback?,
+                                refcon: UnsafeMutableRawPointer?,
+                                compressionSessionOut: UnsafeMutablePointer<VTCompressionSession?>) -> OSStatus {
+    fakeCreateAttempts += 1
+    if fakeCreateFailures > 0 {
+        fakeCreateFailures -= 1
+        compressionSessionOut.pointee = nil
+        return -1
+    }
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "VTCompressionSessionCreate") else { return -1 }
+    return unsafeBitCast(sym, to: CreateFn.self)(allocator, width, height, codecType, encoderSpecification,
+                                                imageBufferAttributes, compressedDataAllocator, outputCallback,
+                                                refcon, compressionSessionOut)
+}
+
+func VTCompressionSessionEncodeFrame(_ session: VTCompressionSession, imageBuffer: CVImageBuffer,
+                                     presentationTimeStamp: CMTime, duration: CMTime, frameProperties: CFDictionary?,
+                                     infoFlagsOut: UnsafeMutablePointer<VTEncodeInfoFlags>?,
+                                     outputHandler: @escaping (OSStatus, VTEncodeInfoFlags, CMSampleBuffer?) -> Void) -> OSStatus {
+    let sb = encodedSample(presentationTimeStamp)
+    if fakeHoldEncodes {
+        fakeHeld[ObjectIdentifier(session), default: []].append { outputHandler(noErr, [], sb) }
+    } else {
+        outputHandler(noErr, [], sb)
+    }
+    return noErr
+}
+
+func VTCompressionSessionCompleteFrames(_ session: VTCompressionSession,
+                                        untilPresentationTimeStamp: CMTime) -> OSStatus {
+    // Every encode went to the fake, so the real session has nothing to finish: this only
+    // delivers what the fake holds, inside releaseSession, before any replacement is attempted.
+    for deliver in fakeHeld.removeValue(forKey: ObjectIdentifier(session)) ?? [] { deliver() }
+    return noErr
+}
+
+// One synthetic compressed keyframe: a real H.264 format description (SPS/PPS) and one AVCC NAL,
+// so the handler's own packet builder runs exactly as it does on a device.
+func encodedSample(_ pts: CMTime) -> CMSampleBuffer? {
+    let sps: [UInt8] = [0x67, 0x42, 0x00, 0x0a, 0xf8, 0x41, 0xa2]
+    let pps: [UInt8] = [0x68, 0xce, 0x38, 0x80]
+    var fd: CMFormatDescription?
+    let made = sps.withUnsafeBufferPointer { sp in
+        pps.withUnsafeBufferPointer { pp -> OSStatus in
+            var ptrs: [UnsafePointer<UInt8>] = [sp.baseAddress!, pp.baseAddress!]
+            var sizes: [Int] = [sps.count, pps.count]
+            return CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: nil, parameterSetCount: 2,
+                                                                      parameterSetPointers: &ptrs, parameterSetSizes: &sizes,
+                                                                      nalUnitHeaderLength: 4, formatDescriptionOut: &fd)
+        }
+    }
+    guard made == noErr, let fd else { return nil }
+    let avcc = Data([0, 0, 0, 4, 0x65, 0x11, 0x22, 0x33])
+    var bb: CMBlockBuffer?
+    guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
+                                            blockLength: avcc.count, blockAllocator: kCFAllocatorDefault,
+                                            customBlockSource: nil, offsetToData: 0, dataLength: avcc.count,
+                                            flags: 0, blockBufferOut: &bb) == noErr, let bb else { return nil }
+    let copied = avcc.withUnsafeBytes {
+        CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: bb, offsetIntoDestination: 0,
+                                      dataLength: avcc.count)
+    }
+    guard copied == noErr else { return nil }
+    var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
+    var size = avcc.count
+    var sb: CMSampleBuffer?
+    guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: bb, formatDescription: fd, sampleCount: 1,
+                                    sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+                                    sampleSizeEntryCount: 1, sampleSizeArray: &size,
+                                    sampleBufferOut: &sb) == noErr else { return nil }
+    return sb
+}
 
 @main
 struct BroadcastSessionFixture {
@@ -417,6 +512,44 @@ struct BroadcastSessionFixture {
             }
             check(ok, "K: the resized encoder encodes once watched")
             check(wait(1) { app.hellos.count == hello0 + 2 }, "K: watching starts no second encoder")
+            h.broadcastFinished()
+        }
+
+        // L. A replacement whose two create attempts both fail: the old encoder is retired
+        // before its held output can be delivered, so no stale packet is sent, no encoder is
+        // announced, and the next successful retry starts one clean encoder with its own hello.
+        do {
+            let base = app.conns.count
+            let h = handler()
+            start(h)
+            check(wait(2) { app.conns.count == base + 1 }, "L: the extension connects")
+            settle()
+            let c = app.conns[base]
+            check(turnOn(h, c), "L: the first encoder encodes")
+            Thread.sleep(forTimeInterval: 0.3) // let the first keyframe's packets drain before the baseline
+            let hello0 = app.hellos.count
+            let pk0 = app.packets
+            let rel0 = h.encoderReleases
+            fakeHoldEncodes = true
+            if let f = videoFrame(100) { h.processSampleBuffer(f, with: .video) } // held, not sent
+            fakeCreateAttempts = 0
+            fakeCreateFailures = 2
+            if let f = videoFrame(101, 96, 64) { h.processSampleBuffer(f, with: .video) } // release flushes it, both creates fail
+            Thread.sleep(forTimeInterval: 0.4)
+            check(fakeCreateAttempts == 2, "L: both create attempts were made: \(fakeCreateAttempts)")
+            check(app.packets == pk0, "L: a failed replacement sends no stale old-encoder output: \(app.packets - pk0)")
+            check(app.hellos.count == hello0, "L: a failed replacement announces no encoder: \(app.hellos.count - hello0)")
+            check(h.encoderReleases == rel0 + 1, "L: a failed replacement releases the old encoder once: \(h.encoderReleases - rel0)")
+            fakeHoldEncodes = false
+            let pk1 = app.packets
+            var retryOk = false
+            for i in 110...117 {
+                if let f = videoFrame(Int64(i), 96, 64) { h.processSampleBuffer(f, with: .video) }
+                if wait(0.3, { app.hellos.count == hello0 + 1 && app.packets > pk1 }) { retryOk = true; break }
+            }
+            check(retryOk, "L: the retry starts an encoder and encodes")
+            check(app.hellos.count == hello0 + 1, "L: the retry starts exactly one encoder: \(app.hellos.count - hello0)")
+            check(app.hellos.last == [96, 64, 96, 64], "L: the retry's hello is the new size: \(app.hellos.last ?? [])")
             h.broadcastFinished()
         }
 

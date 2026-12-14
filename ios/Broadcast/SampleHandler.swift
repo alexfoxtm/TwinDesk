@@ -25,9 +25,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
     // Every encoder release, counted where it happens. The app never reads it: the offline
     // fixture (ios/test/broadcast-session.swift) checks that a finish releases once, not twice.
     private(set) var encoderReleases = 0
-    // Bumped at every new encoder (configure). An encode completion carries the generation it was
-    // submitted under; one from a replaced encoder (a size or settings change, a restart) is
-    // dropped instead of being sent under the new session's hello and config.
+    // Bumped whenever an encoder is retired (releaseSession), before its queued output is
+    // flushed. An encode completion carries the generation it was submitted under; one from a
+    // replaced encoder (a size or settings change, a restart) -- even when the replacement could
+    // not be created -- is dropped instead of being sent under the next session's hello and config.
     private var encoderGeneration = 0
     private var size = (w: 0, h: 0)
     private var srcSize = (w: 0, h: 0)
@@ -130,6 +131,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private func releaseSession() {
         guard let s = session else { return }
         session = nil
+        // Retire this encoder's generation first: CompleteFrames below can deliver its queued
+        // output, and a replacement that fails must leave none of that output admissible.
+        encoderGeneration += 1
         VTCompressionSessionCompleteFrames(s, untilPresentationTimeStamp: .invalid)
         VTCompressionSessionInvalidate(s)
         encoderReleases += 1
@@ -256,7 +260,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
         VTCompressionSessionPrepareToEncodeFrames(s)
         session = s
-        encoderGeneration += 1
         size = (w, h)
         forceKey = true
         sentConfig = nil
