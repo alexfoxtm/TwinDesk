@@ -19,7 +19,9 @@
 # Every line is answered on its own line: OK, or REFUSED with the reason
 # (missing artifact, invalid signature seal, wrong version/build, unreadable
 # metadata, hash mismatch). An app bundle must pass codesign --verify before
-# its CDHash is read.
+# its CDHash is read, and a CDHash is only read from a codesign display that
+# exited 0. Display text is not identity: the bundle and team are verified
+# independently for a real release.
 # Exit 0 when every line matches, 1 when any line is refused, 2 on usage or
 # record errors.
 #
@@ -163,7 +165,20 @@ while IFS= read -r line || [ -n "$line" ]; do
 
   case "$hash_kind" in
     cdhash)
-      actual_hash=$(codesign -dvvv "$path" 2>&1 | sed -n 's/^CDHash=//p')
+      # -dvvv prints the recorded CDHash even when codesign fails, and with
+      # buffered output the CDHash can arrive on stdout while the error goes
+      # to stderr. Read the exit status first and refuse on it; the printed
+      # text alone is not evidence that the bundle is the recorded one.
+      display_out=$(codesign -dvvv "$path" 2>"$tmp/codesign-display.err")
+      display_status=$?
+      display_err=$(cat "$tmp/codesign-display.err" 2>/dev/null || true)
+      if [ "$display_status" -ne 0 ]; then
+        reason=${display_err%%$'\n'*}
+        [ -n "$reason" ] || reason=${display_out%%$'\n'*}
+        refuse "codesign --display exited $display_status${reason:+: $reason}"
+        continue
+      fi
+      actual_hash=$(printf '%s\n%s\n' "$display_out" "$display_err" | sed -n 's/^CDHash=//p')
       [ -n "$actual_hash" ] || { refuse "no CDHash from codesign"; continue; }
       ;;
     sha256)

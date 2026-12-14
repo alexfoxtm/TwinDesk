@@ -25,7 +25,26 @@ done
 case "$1" in
   -dvvv)
     [ -f "$path/.cdhash" ] || exit 1
-    printf 'CDHash=%s\n' "$(cat "$path/.cdhash")"
+    # CODESIGN_DISPLAY models how codesign -dvvv exits. fail-with-hash prints
+    # the recorded CDHash first and then fails with the error on stderr: the
+    # hash is already buffered on stdout, so a checker that reads text alone
+    # would accept it. silent exits 0 with no CDHash at all.
+    case "${CODESIGN_DISPLAY:-ok}" in
+      ok)
+        printf 'CDHash=%s\n' "$(cat "$path/.cdhash")"
+        ;;
+      fail-with-hash)
+        printf 'CDHash=%s\n' "$(cat "$path/.cdhash")"
+        printf 'codesign: the signature is invalid\n' >&2
+        exit 1
+        ;;
+      silent)
+        exit 0
+        ;;
+      *)
+        exit 1
+        ;;
+    esac
     ;;
   --verify)
     [ -f "$path/.seal" ] || exit 1
@@ -119,6 +138,18 @@ record "$WORK/records/mac-missing" mac app 3.3.4 168 cdhash cdhash-mac "mac/Gone
 record "$WORK/records/mac-version" mac app 3.3.4 167 cdhash cdhash-mac "mac/TwinDesk Fork.app"
 record "$WORK/records/mac-hash" mac app 3.3.4 168 cdhash deadbeef "mac/TwinDesk Fork.app"
 pass "$WORK/records/mac-ok" 'mac app matches'
+
+# Display exit status: a matching CDHash printed before codesign fails must
+# not pass. The hash is on stdout, the error on stderr.
+CODESIGN_DISPLAY=fail-with-hash
+export CODESIGN_DISPLAY
+refuse "$WORK/records/mac-ok" 'codesign --display exited 1'
+# An exit 0 display with no CDHash is still refused: there is no hash to match.
+CODESIGN_DISPLAY=silent
+export CODESIGN_DISPLAY
+refuse "$WORK/records/mac-ok" 'no CDHash from codesign'
+unset CODESIGN_DISPLAY
+pass "$WORK/records/mac-ok" 'mac app matches with the normal stub'
 refuse "$WORK/records/mac-missing" 'missing artifact'
 refuse "$WORK/records/mac-version" 'version 3.3.4 (168), recorded 3.3.4 (167)'
 refuse "$WORK/records/mac-hash" 'hash mismatch'
