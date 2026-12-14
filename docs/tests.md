@@ -49,6 +49,14 @@ xcrun swiftc -o "$fold_test_dir/fold-panes" ios/TwinDesk/UI/FoldPanes.swift ios/
   "$fold_test_dir/fold-panes"
 ```
 
+Run the iOS orientation mask fixture on macOS from the repository root.
+
+```sh
+orientation_test_dir=$(mktemp -d "$HOME/orca/tmp/twindesk-orientation.XXXXXX")
+xcrun swiftc -o "$orientation_test_dir/orientation-ask" ios/TwinDesk/UI/OrientationAsk.swift ios/test/orientation-ask.swift &&
+  "$orientation_test_dir/orientation-ask"
+```
+
 Run the iOS transport-name fixture on macOS from the repository root.
 
 ```sh
@@ -239,6 +247,7 @@ Use test profiles or a test peer for the pairing, Remote, and media checks. The 
 | Mesh auto-join | An already paired hub can introduce two guests with no second code | With auto-join on, M and P (each paired only to W) get a direct link and M stores P. With it off, there is no M–P link and no intro message. A forged grant is ignored | [multi-device.md](multi-device.md) · `mac/mesh/test/autojoin.test.js` | integration (loopback, test certs) | existing |
 | Certificate fingerprint | A Node fingerprint becomes lowercase hex | `AB:CD:EF:01` becomes `abcdef01`. The colon form of the 32-byte sample becomes `3f9a0c7e5b21d84f6a0e93c2b7154d8e0a6f3c91d2e47b58c06a19f3e8d27b40`. An already lowercase value stays. `AB CD` keeps the space. `null`, `undefined`, a missing argument, and `''` are empty and do not throw | [architecture.md](architecture.md) · `shared/protocol.js` · `shared/test/norm-fingerprint.js` | unit (node) | existing |
 | iOS fold viewer | Keep picture and viewer controls interactive in their intended areas | The picture center receives hits on the cover and inner screen with the toolbar open or closed and the Dock handle present. In tabletop and narrow book layouts, picture and controls receive hits in their own panes and the crease has no target. | [fold-panes.swift](../ios/test/fold-panes.swift) | SwiftUI hit testing (macOS hosting fixture) | existing |
+| iOS orientation ask | A turn the window refuses is never committed | A taken turn keeps the mask. A refused one puts back the mask from before the ask, widened to allow where the window already is (a portrait ask refused by a landscape window allows both), and moves the refusal count a waiting page reads. | [orientation-ask.swift](../ios/test/orientation-ask.swift) | unit (swiftc) | existing |
 | Android text selection | Send selected text through the clipboard share | The text/plain selection action resolves to exported ShareActivity. A styled selection reaches the connected computer as one clipboard message and shows the copied toast. An empty selection is silent. A nonempty selection with no computer shows the existing not-connected toast. An ordinary send is not treated as a selection | [ShareActivityTest.kt](../android/app/src/test/java/com/twindesk/android/ShareActivityTest.kt) | Robolectric (local) | existing |
 | Hotkey label | A modifier code is named for the computer | MetaLeft on mac is `Left Command`. Meta with no side is `Command (either side)`. AltLeft with no os is `Left Option`. MetaRight on win and android is `Right Windows key`. An empty code and KeyA on mac are `Right Option`. null on win is `Right Alt` | [troubleshooting.md](guide/troubleshooting.md) · `shared/protocol.js` · `shared/test/hotkey-name.js` | unit (node) | existing |
 | Android fold layout | Keep the viewer and launcher state while changing panes | A viewer and its editor keep their identity. Navigation and a Deck editor draft survive tabletop, book and flat. Back on the flat inner window returns to More. A keyboard-sized window keeps the bottom bar clear of the hinge. Remote keeps the same page when a keyboard resize or a simulated IME inset moves it into the upper pane. It stays below when an undersized upper pane would offer less room. A peer picture's measured size matches the frame | [FoldLayoutTest.kt](../android/app/src/test/java/com/twindesk/android/FoldLayoutTest.kt) · [LauncherFoldLayoutTest.kt](../android/app/src/test/java/com/twindesk/android/LauncherFoldLayoutTest.kt) | Robolectric (local) | existing |
