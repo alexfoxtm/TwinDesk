@@ -1,3 +1,14 @@
+# Route receipt: stage 172 IPA resync (supersede)
+
+- route worktree: `~/Projects/mj/bobo-audio/twindesk-build`
+- branch: `t3-stage-172-ipa-resync`, base `t3-stage-172-final` (`85945786`)
+- supersede: `ios/dist/TwinDesk.ipa` held `c8b4a345c3b3e6b8196a5759fc3432bdc48c39b717629a819d43531838890136`; it is now `2f2885c08c132435b25fdd8c46621a658a44da1c0210d63f20a7065295237809`, the IPA rebuilt from pushed main `9db270e0` (already verified, in userData and on both Apple devices).
+- no rebuild: the bytes came from `~/Library/Application Support/io.github.alexfoxtm.twindesk/ios-developer/TwinDesk.ipa` (its `TwinDesk.ipa.stamp` records the same sha256).
+- verification on the route copy (read from the command output): sha256 matches; embedded `CFBundleVersion` 172 (`CFBundleShortVersionString` 3.3.4); unsigned (no `_CodeSignature`, no `embedded.mobileprovision`, `codesign` says "not signed at all").
+- note: `ios/dist/` is gitignored (`ios/.gitignore:3`), so the IPA bytes are not in this commit; only this receipt is.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 8h)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-8h`
