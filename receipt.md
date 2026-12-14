@@ -1,3 +1,55 @@
+# Integration receipt: SubQ writer (round 1/3, bump 172 verify)
+
+- worktree: `~/orca/tmp/t3-bump-172-check`
+- branch: `t3-bump-172-check`, base `962b448f` (integrated candidate 6)
+- head: `962b448f` before this receipt (this receipt is the commit after it)
+- direction: verify-only. No push, build, sign, install or device.
+
+## Cherry-pick check
+
+| Check | Command | Result |
+|---|---|---|
+| staged 172 bump | `git cherry-pick -n 761a5db3` | CONFLICT (content) in `ios/ForkBuild.xcconfig`, exit 1 |
+| applies cleanly | | **NO** |
+
+The conflicting hunk is the only line the commit touches. The base (`962b448f`) has `CURRENT_PROJECT_VERSION = 168`; `761a5db3` changes `171` to `172`. Both sides changed the same line, so a 3-way merge cannot pick a side:
+
+```
+<<<<<<< HEAD
+CURRENT_PROJECT_VERSION = 168
+=======
+CURRENT_PROJECT_VERSION = 172
+>>>>>>> 761a5db3... Stage local test candidate build 172
+```
+
+After the check: `git cherry-pick --quit` (exit 0; the conflicted index entry stayed), then `git reset --hard HEAD` to restore the worktree, and `git status --short` was empty.
+
+## Test results (exit read from the log)
+
+Not run: the brief runs the directly-affected version assertions only when the cherry-pick is clean. They are:
+
+| Check | Command |
+|---|---|
+| about-fork-link | `node mac/test/about-fork-link.js` |
+| release-matrix suite | `bash tools/build/release-matrix.test.sh` |
+| TV/phone gradle parse | from `android/` and `android-tv/`: `./gradlew :app:help --offline` (both `app/build.gradle.kts` files parse `../ios/ForkBuild.xcconfig` and require exactly one assignment) |
+
+## Recommended staging command (release time)
+
+```sh
+git show 761a5db3:ios/ForkBuild.xcconfig > ios/ForkBuild.xcconfig
+git add ios/ForkBuild.xcconfig
+git commit -C 761a5db3
+```
+
+This writes the exact four-line file at `172` and reuses the original message and author. If the release base already carries a build above `172`, write the next unused number instead of `172`. Then run the three checks above.
+
+## Unresolved
+
+None. The bump is not a plain cherry-pick onto candidate 6; it must be re-staged as above.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 6)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-6`
