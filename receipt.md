@@ -1242,3 +1242,44 @@ No push, no device, no build.
   push, no devices.
 - Unresolved: the test pins the bit mappings, not the UIKit event wiring
   (`KeyProxy.pressesBegan`/`pressesEnded` → `onKey` → `key()`); that still needs a simulator or device.
+
+# Port receipt: upstream 902af2f4 (SubQ writer PORT, round 1/3)
+
+- worktree: `~/orca/tmp/t3-port-sharedlink`
+- branch: `t3-port-sharedlink`, base `962b448f`
+- head: `4c64fa37` before this receipt (this receipt is the commit after it)
+- direction: port upstream [902af2f4](https://github.com/InukaAsith/TwinDesk/commit/902af2f4db3b470b1ca49e726c475f9c9c1827e9) into the fork. No push, no upstream, no install, no device.
+
+## State found
+
+`962b448f` already carried the port as `49255563` (adapted to the fork): entry-mode `_local`, `live` tracking, `_cut`, `_serve(false)` closing live connections, the handler's entry option for Delete and Rename, and `shared/test/foldershare-links.js`. Its `UPSTREAMS.md` and `docs/tests.md` rows were present too.
+
+## Missing part ported
+
+`_cut` re-resolved a streaming path against the root it started in without checking that root was still shared with the phone. Unsharing one Drive folder left its download or upload running, while turning the main folder off cut streams from folders still shared. It now builds the phone's current roots (`_roots()`) and keeps a stream only when its root is among them and the path still resolves inside it.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| foldershare-links | `node shared/test/foldershare-links.js` | 0 (`foldershare-links: ok`) |
+| foldershare-folders | `node shared/test/foldershare-folders.js` | 0 (`foldershare-folders: ok`) |
+| foldershare-multiple | `node shared/test/foldershare-multiple.js` | 0 |
+| foldershare-quiet | `node shared/test/foldershare-quiet.js` | 0 (`foldershare-quiet: ok`) |
+| folder-sync | `node shared/test/folder-sync.js` | 0 (`folder-sync: ok`) |
+
+## Mutants (the test must fail; exit read from the log)
+
+| Mutant | Exit |
+|---|---|
+| entry mode disabled in `_local` | 1 |
+| `_cut` checks `shareServe` instead of the phone's roots (the base logic) | 1 (`folder still shared: carries on`) |
+| `_cut` stops destroying the response | 1 |
+| `_serve(false)` stops destroying live streams | 1 |
+| handler stops passing entry mode for Delete and Rename | 1 |
+
+## Unresolved
+
+None.
+
+---
