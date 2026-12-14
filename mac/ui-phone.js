@@ -142,6 +142,12 @@ UI.tab({
       desc.textContent = [info.maker && info.model ? `${info.maker} ${info.model}` : info.model, info.release && `${ios ? (info.platform === 'ipados' ? 'iPadOS' : 'iOS') : 'Android'} ${info.release}`].filter(Boolean).join(', ');
       name.textContent = c.name;
       sub.textContent = [c.usb ? I18n.t('USB cable') : '', UI.state.client && UI.state.client.transport === 'ble' ? I18n.t('Bluetooth') : '', c.rttMs != null ? `${c.rttMs} ms` : I18n.t('Connected'), info.battery != null ? I18n.t(info.charging ? 'Battery {percent}%, charging' : 'Battery {percent}%', { percent: info.battery }) : ''].filter(Boolean).join(', ');
+      // The ping changes every second: this line alone is repainted, not the page.
+      UI.rttView?.('phone-sub', (st) => {
+        const cc = st.client;
+        if (!cc) return;
+        sub.textContent = [cc.usb ? I18n.t('USB cable') : '', cc.transport === 'ble' ? I18n.t('Bluetooth') : '', cc.rttMs != null ? `${cc.rttMs} ms` : I18n.t('Connected'), info.battery != null ? I18n.t(info.charging ? 'Battery {percent}%, charging' : 'Battery {percent}%', { percent: info.battery }) : ''].filter(Boolean).join(', ');
+      });
       dev.classList.remove('ios-frame', 'has-preview');
       if (ios) UI.deviceParts.iosPic(dev, info, UI.deviceParts.iosPreview(ph, c.id), 108);
       else if (UI.phoneWall) dev.style.setProperty('--phone-wall', UI.phoneWall)

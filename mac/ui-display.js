@@ -174,6 +174,11 @@ UI.tab({
       statVals.picture.textContent = live ? `${st.width} × ${st.height}, ${st.fps} fps` : '';
       statVals.rate.textContent = live ? (st.targetMbps ? I18n.t('{mbps} Mbps of {targetMbps}', { mbps: st.mbps, targetMbps: st.targetMbps }) : `${st.mbps} Mbps`) : '';
       statVals.rtt.textContent = c && c.rttMs != null ? `${c.rttMs} ms` : '';
+      // The ping changes every second: the row alone is repainted, not the page.
+      UI.rttView?.('share-rtt', (st) => {
+        statVals.rtt.textContent = st.client && st.client.rttMs != null ? `${st.client.rttMs} ms` : '';
+        stats.rtt.hidden = !statVals.rtt.textContent;
+      });
       statVals.codec.textContent = live && st.codec ? st.codec : '';
       statVals.encoder.textContent = live && st.encoder ? st.encoder : '';
       statVals.encode.textContent = live && st.encodeMs != null ? `${st.encodeMs} ms` + (st.limit && st.limit !== 'none' ? I18n.t(' · limited by {limit}', { limit: I18n.t(st.limit) }) : '') : '';

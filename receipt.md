@@ -1825,3 +1825,58 @@ Command: `node --test mac/test/embedded-tailnet.test.js` from the worktree root.
 
 The two cancelled tests were `:350` ("iOS screen relay requires the exact viewer…") and
 `:382` ("interactive iOS viewer binds Direct input…").
+
+# Receipt: P2 ping push, round 1/3 (SubQ writer fix)
+
+- Worktree: `~/orca/tmp/t3-perf-push`
+- Branch: `t3-perf-push`, base `eef91d92` (candidate 13)
+- Head: this commit (the receipt is committed with it)
+- Finding: P2 of the performance audit (`PERF-AUDIT-172.md`): the 1 Hz whole-state push and page re-render while connected, on the main loop that times pointer work. No push, no device, no build.
+
+## What changed
+
+`mac/rtt-send.js` (new): `RttSend` sends `{id, client, phone, lane}` only when one of those numbers changed, and `reset()` after the window was not looking.
+
+- `mac/main.js` and `mac/mesh/main.js`: both rtt sources (`server.on('rtt')`, `peer.on('rtt')`) now call `pushRtt(ctx)`, which sends that patch. They no longer call `pushState`, so nothing rebuilds `interfaces()`, the tray key or the state object, nothing is cloned over IPC, and no page renders.
+- `mac/preload-control.js`, `mac/mesh/preload-control.js`: `onRtt` beside `onState`.
+- `mac/control.js`: `UI.rttView(key, fn)` / `UI.paintRtt(state)`, the few texts that show a ping. Registered by the sidebar peer line, phone and computer tiles, the Overview link and device rows, the Direct/Share/Phone/Engines stats, and the Android/TV/PC/iPhone device cards. The full render still registers them, so a page rebuilt by a full state is covered again.
+- `mac/test/pcs-rtt.js`: slices the named `paintPcsSub` function instead of a comment, and calls it.
+- `docs/tests.md`: the coverage row and the benchmark command.
+
+## Benchmark
+
+`node mac/test/rtt-push-bench.js 10` (5 × 10 s per phase, median; state ~481 KB; the IPC clone is faked with `structuredClone`, the page render with its O(n) signatures, and the pointer wait is the real `shared/kvm-moves.js` sum with one move added at the start of each push).
+
+| mode | full pushes/s | rtt patches/s | push p99 (ms) | pointer wait p50 / p99 / max (ms) |
+|---|---|---|---|---|
+| before | 1.00 | 0.00 | 1.21 | 1.22 / 1.40 / 1.40 |
+| after | 0.00 | 1.00 | 0.01 | 0.08 / 0.16 / 0.16 |
+
+The state is synthetic, so the absolute numbers are a proxy; the before/after difference is what it shows.
+
+## Test results (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules` for the mesh socket suites.
+
+| Check | Command | Exit |
+|---|---|---|
+| ping send and rtt wiring | `node --test mac/test/rtt-send.js` | 0 (2 tests) |
+| pcs tile ping | `node --test mac/test/pcs-rtt.js` | 0 (1 test) |
+| headless push | `node mac/test/pushstate-headless.js` | 0 |
+| Direct and Mesh shells first run | `node shared/test/ui-mac-shell-first-run.js` | 0 (8 pass) |
+| Mac features render | `node shared/test/i18n-mac-features.js` | 0 |
+| General/About/Setup render | `node shared/test/i18n-mac-general.js` | 0 |
+| window visibility | `node mac/test/control-visible.js` | 0 (4 pass) |
+| page build order | `node mac/test/page-idle.js` | 0 (2 pass) |
+| timer pacing | `node mac/test/wake-pace.js` | 0 (7 pass) |
+| menu bar title | `node --test mac/test/menu-bar-title.test.js` | 0 |
+| Mesh phone pages | `NODE_PATH=… node mac/mesh/test/phones.test.js` | 0 |
+| Mesh auto-join | `NODE_PATH=… node mac/mesh/test/autojoin.test.js` | 0 |
+| ping-push benchmark | `node mac/test/rtt-push-bench.js 10` | 0 |
+
+## Unresolved
+
+- The benchmark is synthetic and runs in Node, not on a device: no Electron or device profiling was done here.
+- The tray's ping text (Mesh menu) still refreshes only when the menu is rebuilt, as before: the tray key never included rtt.
+- The audit's P2 also named the O(n) page signatures; they stay in the full render, which no longer runs once a second.
+

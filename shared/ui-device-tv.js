@@ -57,6 +57,12 @@
         const rtt = c && c.rttMs;
         const via = D.viaOf(s);
         hero.sub.textContent = [t('Connected'), via, rtt != null ? t('{value} ms', { value: rtt }) : ''].filter(Boolean).join(', ');
+        // The ping changes every second: this line alone is repainted, not the page.
+        UI.rttView?.('device-tv-sub', (st) => {
+          const cc = st.phone && st.phone.connected;
+          if (!cc) return;
+          hero.sub.textContent = [t('Connected'), D.viaOf(st), cc.rttMs != null ? t('{value} ms', { value: cc.rttMs }) : ''].filter(Boolean).join(', ');
+        });
         hero.battery(null);
         const d = info.display;
         hero.setFacts([

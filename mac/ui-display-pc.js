@@ -86,6 +86,11 @@ UI.tab({
       vals.picture.textContent = isLive ? `${st.width} × ${st.height}, ${st.fps} fps` : '';
       vals.rate.textContent = isLive ? `${st.mbps} Mbps` : '';
       vals.rtt.textContent = s.client && s.client.rttMs != null ? `${s.client.rttMs} ms` : '';
+      // The ping changes every second: the row alone is repainted, not the page.
+      UI.rttView?.('display-rtt', (st) => {
+        vals.rtt.textContent = st.client && st.client.rttMs != null ? `${st.client.rttMs} ms` : '';
+        live.rtt.hidden = !vals.rtt.textContent;
+      });
       vals.codec.textContent = isLive && st.codec ? st.codec : '';
       vals.decoder.textContent = isLive && st.decoder ? st.decoder.endsWith(' (hw)') ? UI.codecImpl(st.decoder.slice(0, -5), true) : st.decoder : '';
       vals.delay.textContent = isLive && st.bufferMs != null ? I18n.t('{buffer} ms buffer · {decode} ms decode', { buffer: st.bufferMs, decode: st.decodeMs }) : '';

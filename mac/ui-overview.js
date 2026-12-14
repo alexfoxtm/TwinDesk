@@ -257,6 +257,11 @@ UI.tab({
       const connecting = ['connecting', 'reconnecting'].includes(g.status.state);
       linkText.textContent = c ? `${c.rttMs != null ? `${c.rttMs} ms, ` : ''}${UI.via(s)}`
         : s.pairing || gp ? tr('Pairing…') : connecting ? tr('Connecting…') : tr('Not connected');
+      // The ping changes every second: this line alone is repainted, not the page.
+      UI.rttView?.('overview-link', (st) => {
+        const cc = st.client;
+        if (cc) linkText.textContent = `${cc.rttMs != null ? `${cc.rttMs} ms, ` : ''}${UI.via(st)}`;
+      });
       const inp = s.input || { where: 'home' };
       const bad = s.serverError || (g.status.state === 'identity_changed' && tr(g.status.message || ''));
       status.textContent = bad

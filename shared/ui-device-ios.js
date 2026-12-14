@@ -63,6 +63,13 @@
         const via = c && c.usb ? 'USB' : D.viaOf(s);
         desc.textContent = [info.maker && info.model ? `${info.maker} ${info.model}` : info.model, info.release && `${info.platform === 'ipados' ? 'iPadOS' : 'iOS'} ${info.release}`].filter(Boolean).join(', ');
         hero.sub.textContent = [t('Connected'), via, rtt != null ? t('{value} ms', { value: rtt }) : ''].filter(Boolean).join(', ');
+        // The ping changes every second: this line alone is repainted, not the page.
+        UI.rttView?.('device-ios-sub', (st) => {
+          const cc = st.phone && st.phone.connected;
+          if (!cc) return;
+          const v = cc.usb ? 'USB' : D.viaOf(st);
+          hero.sub.textContent = [t('Connected'), v, cc.rttMs != null ? t('{value} ms', { value: cc.rttMs }) : ''].filter(Boolean).join(', ');
+        });
         hero.battery(info.battery, info.charging);
         const ble = !!(UI.onBle && UI.onBle(s));
         showBtn.disabled = ble; // its Share Screen needs Wi-Fi or the cable
