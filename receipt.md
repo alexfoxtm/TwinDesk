@@ -1,3 +1,33 @@
+# Receipt: Android viewer soft-keyboard text (SubQ writer FIX, round 1/3)
+
+- worktree: `~/orca/tmp/t3-android-unicode`
+- branch: `t3-android-unicode`, base `eef91d92` (candidate 13)
+- head: written in the commit message (this receipt is in the commit it describes)
+- Completes the input-audit High on Galaxy: the Android viewer dropped every character no US key types. The iOS/Mac/Mesh path is `c8ca0310`; this lane mirrors its policy (`SoftKeys.events`: a US key where one types the character, the rest as `in.text`) in the viewer page.
+
+## Change
+
+- `android/app/src/main/assets/web/viewer.js`: `sync()` diffs the field against what was sent by code point (`Array.from`, so an emoji is never split), sends a Backspace for each deleted grapheme start, and plans the added text as keys plus text: `keyFor(ch)` stays `tap` (`in.kd`/`in.ku`, Latin unchanged), every other non-control character joins a pending `in.text` batch of at most 64 UTF-16 units, flushed before the next key and at the end. `backspaces()` counts one per grapheme start: a combining mark, variation selector, skin tone, what a zero-width joiner joins and the second half of a flag add none, nor does a control character that was never sent. No protocol file changed on this base: the viewer sends the literal type, and an older Mac ignores it.
+- `shared/test/viewer-viewport.js`: `softKeyboardText()` types Cyrillic, Hebrew, CJK, an emoji and `café` (keys stay keys, the accent goes as text), checks a key after text arrives after it, the 64-unit split of 33 emoji joins back, deleting `a😀é` is three Backspaces, `❤️` one, and a tab none.
+- `docs/tests.md`: Android viewer soft-keyboard text row.
+
+## Exits (read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0) prepended to PATH; the host node is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| viewer fixture (green) | `node shared/test/viewer-viewport.js` | 0 (`... soft-keyboard mods and text passed`) |
+| mutant: text dropped (`pendingText += ch` removed) | same | 1 (`Cyrillic goes as one text message`) |
+| restored | same | 0 |
+| viewer parses ES2019 | `node shared/test/viewer-es2019.js` | 0 |
+| key-mod parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
+| the other viewer suites | `trackpad-cue · viewer-capture-unavailable · viewer-lock-revocation · viewer-metrics · viewer-pointer · viewer-zoom-detail` | 0 each |
+
+No push, no device, no install, no build.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 13)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-13`

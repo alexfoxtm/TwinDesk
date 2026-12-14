@@ -366,4 +366,63 @@ function softKeyboardMods() {
     assert.strictEqual(b.mods, 0, `${name}: a soft key after the cancel sends no stale modifier`);
   }
 }
-pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); softKeyboardMods(); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation, tap marks and soft-keyboard mods passed'); }).catch(e => { console.error(e); process.exitCode = 1; });
+// What no US key types goes as text (in.text), batched at 64 UTF-16 units and in order with the keys
+// around it; the Latin path stays keys, and deleting text the Mac received backspaces it.
+function softKeyboardText() {
+  const f = fixture();
+  const type = (value) => { f.kbd.value = value; f.kbd.handlers.input({ isComposing: false }); };
+  // settle() empties the field and what was sent, so the next case starts from nothing.
+  const next = () => { f.advance(0); f.sent.length = 0; };
+  const texts = () => f.sent.filter(m => m.t === 'in.text').map(m => m.text);
+
+  type('привет');
+  assert.deepStrictEqual(texts(), ['привет'], 'Cyrillic goes as one text message');
+  assert.ok(!f.sent.some(m => m.t === 'in.kd'), 'no key is invented for Cyrillic');
+  next();
+  type('שלום');
+  assert.deepStrictEqual(texts(), ['שלום'], 'Hebrew goes as text');
+  next();
+  type('日本語');
+  assert.deepStrictEqual(texts(), ['日本語'], 'CJK goes as text');
+  next();
+  type('😀');
+  assert.deepStrictEqual(texts(), ['😀'], 'an emoji goes as text');
+
+  next();
+  type('café');
+  assert.deepStrictEqual(f.sent.filter(m => m.t === 'in.kd').map(m => m.code), ['KeyC', 'KeyA', 'KeyF'], 'Latin stays keys');
+  assert.deepStrictEqual(texts(), ['é'], 'an accent no US key types goes as text');
+
+  // A key after text flushes the text first, so the Mac receives them in the order typed.
+  next();
+  type('café!');
+  const order = f.sent.map(m => m.t + (m.text ? ':' + m.text : ':' + m.code));
+  assert.ok(order.indexOf('in.text:é') > order.indexOf('in.ku:KeyF'), 'text comes after the keys it follows');
+  assert.ok(order.indexOf('in.text:é') < order.indexOf('in.kd:Digit1'), 'text comes before the key after it');
+
+  // 64 UTF-16 units per message: 33 emoji are 66 units, so 32 then 1.
+  next();
+  type('😀'.repeat(33));
+  assert.deepStrictEqual(texts().map(s => s.length), [64, 2], 'a batch stays at or under 64 UTF-16 units');
+  assert.strictEqual(texts().join(''), '😀'.repeat(33), 'the batches join back to the input');
+
+  // Deleting what was sent removes it on the Mac too: one Backspace per grapheme, never for a
+  // control character that was never sent.
+  next();
+  type('a😀é');
+  f.sent.length = 0;
+  f.kbd.value = '';
+  f.kbd.handlers.input({ isComposing: false });
+  assert.strictEqual(f.sent.filter(m => m.t === 'in.kd' && m.code === 'Backspace').length, 3, 'one Backspace per deleted grapheme');
+  f.sent.length = 0;
+  type('❤️');
+  f.sent.length = 0;
+  f.kbd.value = '';
+  f.kbd.handlers.input({ isComposing: false });
+  assert.strictEqual(f.sent.filter(m => m.t === 'in.kd' && m.code === 'Backspace').length, 1, 'a variation selector adds no Backspace');
+  f.sent.length = 0;
+  type('\t');
+  assert.deepStrictEqual(f.sent, [], 'a control character no key types is dropped');
+}
+
+pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); softKeyboardMods(); softKeyboardText(); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation, tap marks, soft-keyboard mods and text passed'); }).catch(e => { console.error(e); process.exitCode = 1; });
