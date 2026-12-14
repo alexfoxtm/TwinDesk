@@ -1,3 +1,78 @@
+# Receipt: CHANGELOG 3.3.4-172 entry (SubQ writer docs, round 2/3)
+
+- worktree: `~/orca/tmp/t3-changelog-fix`
+- branch: `t3-changelog-fix`, base `dc9f03b2` (the round-1 entry)
+- head: written in the commit message (this receipt is in the commit it describes)
+- Files: `CHANGELOG.md` (the 3.3.4 (172) entry only), this receipt. No push, no build, no install, no device.
+
+## Review finding fixed
+
+Round-1 review (Grok) found the About bullet overclaimed: it said every app opens source, releases and issues. Rewritten per platform, read from this tree:
+
+| App | Source | Releases | Issues | Source of the links |
+|---|---|---|---|---|
+| iPhone, iPad | fork | fork | fork | `ios/TwinDesk/UI/Pages.swift:965-967`, `985-992` |
+| TwinDesk Web | fork | fork | fork | `web/app.js:2315-2317` |
+| Mac | fork | fork | none | `mac/ui-about.js:72-74` |
+| Android handset | fork | fork | none | `android/app/.../MainActivity.kt:2937-2939` |
+| Android TV | fork URL as inert text | none | none | `android-tv/app/.../MainActivity.kt:345` (`fact("Source", …)`, no button) |
+
+The author's portfolio (`https://inukaasith.vercel.app`) and the upstream licence (`InukaAsith/TwinDesk/blob/main/LICENSE`) are unchanged (`shared/about.js:16-17`, and the same rows on each app). Download and update links point at the fork's releases (`shared/ui-updater-modal.js:223`, `mac/ipc.js:15`, `web/app.js:1294`).
+
+## Omitted item added
+
+Traditional Chinese, verified before writing:
+
+- `f74a3287` "Traditional Chinese (zh-TW) on every app (#335): the computers, Android, iPhone and iPad, and TwinDesk Web" is in the 172 range and not in 168 (`git merge-base --is-ancestor f74a3287 2612912e` -> 0; against `e345b749` -> 1).
+- The J audit `2a9303f5` (`audit-zh-tw.md`) found zh-TW present on every platform that holds the other eight languages (macOS, Android, iPhone/iPad, Web) and no missing spot; it notes Android TV has no per-language resources and is outside the nine-language claim, so the bullet lists the apps that have translations instead of saying "every app".
+- This tree has `shared/lang/zh-TW.js`, `web/lang/zh-TW.js`, `ios/TwinDesk/Lang/zh-TW.json`, `android/.../assets/i18n/zh-TW.json`, `values-b+zh+Hant/strings.xml`, `ios/TwinDesk/zh-Hant.lproj/`, `mac/locales/zh-Hant.lproj/`; `android-tv/app/src/main/res/` has only `values`.
+
+## Checks
+
+No test run: the CHANGELOG has no suite. Reachability not run: no new file was added (the `agent-instructions` row asks for it only when a doc under `docs/` is added).
+
+---
+
+# Receipt: CHANGELOG 3.3.4-172 entry (SubQ writer docs, round 1/3)
+
+- worktree: `~/orca/tmp/t3-changelog-172`
+- branch: `t3-changelog-172`, base `2612912e`
+- head: `2612912e` before this receipt (this receipt is in the commit after it)
+- Files: `CHANGELOG.md`, this receipt. No push, no build, no install, no device.
+
+## Convention found
+
+Per-release entries, newest first, under `# Changelog`:
+`## [TwinDesk fork X.Y.Z (N)](https://github.com/alexfoxtm/TwinDesk/releases/tag/vX.Y.Z-N)`, then
+`Highlights since fork build M`, a bullet list, and the source-release line. The upstream changelog
+sits below the fork entries under `## Upstream changelog`. The 168 entry was at the top, so the 172
+entry is added above it.
+
+## Scope mapping (range `e345b749..2612912e`)
+
+| Scope item | Commits read | In the entry |
+|---|---|---|
+| fork About links (all platforms) | `8dd61fbd`, `1dcb5063`, `5626eea5` | yes, with the iOS row below |
+| DMG verification | `64df928f` | yes |
+| updater precedence pin | `ff7d03d0`, `1e9297f1` | no: test-only lane (`1e9297f1` carries the test only); no user-visible change |
+| mesh harness fix | `23723a4d` | no: test sandbox only |
+| iOS About fork URLs | `2362f144` | yes, in the About bullet |
+| i18n scan/cleanup/backfill | `5aed05bc`, `688b7925`, `0f78a948` | no: catalog and test maintenance; the removed keys are unreferenced and the added English entries equal the fallback, so nothing changes on screen |
+| signing batch refresh | `e648b91c`, `4a921bc2` | yes |
+| disconnect alerts | `9fe3d68a` | yes |
+| partial-file sweeps | `a437ab9a` (`sweepParts`) | yes |
+| WifiP2p group-loss listener | `7aa11433` | yes |
+
+## Run
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` -> exit 0:
+`scope: docs - 26 files, 26 reachable, 0 not`
+
+No test was run: the CHANGELOG has no suite, and the entry was written from the commit messages and
+diffs of the commits in the table.
+
+---
+
 # Receipt: 172 rollout runbook (SubQ writer docs, round 1/3)
 
 - Worktree: `~/orca/tmp/t3-install-runbook`

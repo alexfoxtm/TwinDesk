@@ -1,5 +1,19 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (172)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-172)
+
+Highlights since fork build 168
+
+- The About page on every app names this fork. iPhone, iPad and TwinDesk Web open its source, releases and issues; the Mac and the Android handset open its source and releases, with no issues link; Android TV prints its address as plain text that opens nothing. Download and update links go to the fork's releases, and the author's portfolio and the upstream licence stay as they were.
+- Traditional Chinese (繁體中文, with Taiwan wording) joins the other eight languages on every app that has translations: the Mac, the Android phone, iPhone and iPad, and TwinDesk Web.
+- Mac updates that arrive as a disk image are checked before they install: TwinDesk reads the app's own build from inside the image, so a stale or mismatched one is refused.
+- On iPhone and iPad, signing can refresh every app on the device at once: Refresh all is on the App refresh page whenever other apps can be signed, even before the computer has listed them, and an automatic refresh renews them together instead of only the one running out.
+- Every computer's Notifications settings has Disconnect alerts, off at first beside Phone battery alerts: a connected phone that drops and stays away for 5 seconds notifies you; a short blip, or a session this computer ended itself, says nothing; the phone coming back takes it away, and clicking it opens TwinDesk.
+- Received files left half-written by a crash, a kill or a shutdown are cleared: half a minute after start, TwinDesk removes what nothing has written to for a day, in Downloads (or the chosen received folder) and in its own incoming folder. It goes by when each was last written, so a long transfer cut off lately can still carry on.
+- Android: when Wi-Fi Direct's group goes away under a session (Android tore it down, Wi-Fi went off), TwinDesk used to believe the link was still up; it now notices, and if files or a screen are still waiting it starts the link again the same way it does for a first request.
+
+This is a source release. See the [fork build instructions](README.md#build-from-source) for installation options.
+
 ## [TwinDesk fork 3.3.4 (168)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-168)
 
 Highlights since fork build 121
