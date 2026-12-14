@@ -3,15 +3,16 @@
 - worktree: `~/orca/tmp/t3-integrated-candidate-13`
 - branch: `t3-integrated-candidate-13`, base `8bc38b07` (pushed main, candidate 12f head)
 - head: this commit (the receipt is committed with it)
-- direction: one Grok-cleared lane, `t3-turn-race-fix` `d9c90ceb`. No push, no upstream, no install, no device.
+- direction: two Grok-cleared lanes, `t3-turn-race-fix` `d9c90ceb` and `t3-pairing-row-fix` `42b6e140`. No push, no upstream, no install, no device.
 
 ## Merge table
 
 | # | Source | SHA | Merge commit | Conflicts / resolution |
 |---|---|---|---|---|
-| 1 | `t3-turn-race-fix` | `d9c90ceb` | this commit | `receipt.md` only; union keeps the full 12f stack and appends the turn-race receipt once. `shared/turn.js` auto-merged |
+| 1 | `t3-turn-race-fix` | `d9c90ceb` | `c120bb80` | `receipt.md` only; union keeps the full 12f stack and appends the turn-race receipt once. `shared/turn.js` auto-merged |
+| 2 | `t3-pairing-row-fix` | `42b6e140` | this commit | `receipt.md` only; union keeps the candidate-13 receipt and appends the pairing-row and docs-gaps receipts. `docs/tests.md` auto-merged |
 
-Lane ancestry: `t3-turn-race-fix` branched at `9db270e0` (build counter 172), which the base descends from; after this merge `git merge-base --is-ancestor d9c90ceb HEAD` -> 0.
+Lane ancestry: `t3-turn-race-fix` branched at `9db270e0` (build counter 172), which the base descends from; after merge 1 `git merge-base --is-ancestor d9c90ceb HEAD` -> 0. `t3-pairing-row-fix` includes `t3-docs-gaps` `6d3cea3e`; `git merge-base --is-ancestor 6d3cea3e 42b6e140` -> 0 (verified), and its only diff from the merge base `8bc38b07` is `docs/tests.md` and `receipt.md`.
 
 ## Test results (exit read from the log)
 
@@ -23,9 +24,90 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0) prepended to P
 | release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
 | about-fork-link | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
 
+After merge 2, re-run on the merged tree with the same pinned interpreter:
+
+| Check | Command | Exit |
+|---|---|---|
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+| pairing time limits | `node shared/test/pairlimit.js` | 0 (`pairlimit: ok`) |
+| peer logs | `node shared/test/peerlogs.test.js` | 0 (`peerlogs: all passed`) |
+| tailnet address choice | `node shared/test/tailnet.js` | 0 (`tailnet: addresses, the alternate attempt and every app wired`) |
+
 ## Unresolved
 
-None from this merge. The fix defers `unref` to readiness (message, error and exit), so `start()` stays alive until it answers and the worker still never keeps the app from quitting. Grok review PASS with no High. The 12f unresolved items are inherited in the stack below.
+None from these merges. The turn fix defers `unref` to readiness (message, error and exit), so `start()` stays alive until it answers and the worker still never keeps the app from quitting; Grok review PASS with no High. The pairing-row fix closed its Grok High by dropping the unasserted older-host case from the row. The 12f unresolved items are inherited in the stack below.
+
+# Receipt: test-map gaps, round 2/3 (SubQ writer docs)
+
+- Worktree: `~/orca/tmp/t3-pairing-row-fix`
+- Branch: `t3-pairing-row-fix`, base `6d3cea3e` (round 1/3)
+- Files: `docs/tests.md` (the Pairing time limits row only), this receipt. No push, no device, no build.
+
+## Review finding fixed
+
+Grok review (High): the row said "an older one says to update the other side", but that assert is `shared/test/pairlimit.js:17`, guarded by `if (P.PROTOCOL_VERSION > 1)`, and `shared/protocol.js:10` sets `PROTOCOL_VERSION: 1`. So `node shared/test/pairlimit.js` never checks the older-host string. The newer-host (`PROTOCOL_VERSION + 1`) and both null cases do run (lines 16, 18, 19), as do the reason texts and the fake-timer behaviour.
+
+The row now says only what the test checks: "A host speaking a newer protocol says to update this TwinDesk, and other or absent text gives null."
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/pairlimit.js` | 0 (`pairlimit: ok`) |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+---
+
+# Receipt: test-map gaps, round 1/3 (SubQ writer docs)
+
+- Worktree: `~/orca/tmp/t3-docs-gaps`
+- Branch: `t3-docs-gaps`, base `8bc38b07106e92347babcf3846695338b1d9c528` (integrated main, candidate 12f)
+- Files: `docs/tests.md`, this receipt. No push, no device, no build.
+
+## Verified-uncovered tests (the audit's top 3)
+
+The audit is `docs-coverage-audit.md` in `~/orca/tmp/t3-docs-coverage-2`. For each of its first three names I searched every table row of `docs/tests.md` (not only the basename) and read the test:
+
+| Test | Row? | Nearest existing rows | Verdict |
+|---|---|---|---|
+| `shared/test/pairlimit.js` | none | Pairing lockout (`shared/test/pairfail.js`: five failures lock an address) | uncovered: time limits and version messages, not failure lockout |
+| `shared/test/peerlogs.test.js` | none | none mentions peer logs (`docs/peer-logs.md` names the test, `docs/tests.md` does not) | uncovered |
+| `shared/test/tailnet.js` | none | Embedded tailnet rows (`network/engine/integration_test.go`), Mac Tailscale QR, iPhone transport names | uncovered: `shared/tailnet.js` address choice and dial picking, not the embedded engine |
+
+## Rows added (3)
+
+Each describes the assertions in the test it cites, appended to the Existing coverage table:
+
+- Pairing time limits - `shared/pairlimit.js` · `shared/test/pairlimit.js`
+- Peer logs - `shared/peerlogs.js` · `shared/test/peerlogs.test.js` · `docs/peer-logs.md`
+- Tailnet address choice - `shared/tailnet.js` · `shared/test/tailnet.js`
+
+## Stale-row sample (5 of the 31)
+
+| Row | Audit's test change | Verdict |
+|---|---|---|
+| 125 Mac packaging inputs | `build-app-stale.js` +3 +3 | **truly stale**. `53065d6f` added exact-set assertions for the packaged helper binaries, app `.lproj`s and filtered Electron locales; `2f4ab23e` replaced the stage/intermediate-app deletes with "no `.build.*` stays in `dist`". Fixed. |
+| 184 Local API | `localapi.js` +7 +2 | **truly stale**. `9067148e` added GET/POST `/v1/layout`; `d5c42752` added GET `/v1/pair`/`/v1/audio`/`/v1/kvm`, POST audio and pair, pair 400, kvm POST 404, kvm 401 without key. Fixed. |
+| 155 Mac clipboard pins | `clipboard-history.test.js` +16 | **truly stale**. `6d7910f5` changed the pinned recopy from moving to the front to keeping its place (`['newest','second','keep me']`). Fixed with "in its old place". |
+| 120 Mac iOS signing identity | `iossign.js` +3 +1 +3 | **truly stale**. `7e769133`, `0a936c9a`, `14f83d09` (and `235114ce`) pin device binding: a released pairing owns none, another peer's is not read, an explicit binding beats a wired device and an expiry match, an absent bound device selects nothing, no binding still finds a wired one. No other row or doc covers it. Fixed. |
+| 297 Dock visibility | `DockModelTest.kt` +10, `dock-model.swift` +8 | **not stale**. `5af21e30` (Keep every Multi-device display in the Dock) is a Dock *contents* change; row 295 Dock items already records the display tiles and desktops, and row 297's visibility assertions did not move. Not fixed. |
+
+## Exits (read from the logs)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/pairlimit.js` | 0 (`pairlimit: ok`) |
+| `node shared/test/peerlogs.test.js` | 0 (`peerlogs: all passed`) |
+| `node shared/test/tailnet.js` | 0 (`tailnet: addresses, the alternate attempt and every app wired`) |
+
+Node on this Mac is v26.15.0 (the pin is 22.24.0); these three shared tests carry no pin guard and pass under it.
+
+## Reachability
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` -> exit 0:
+
+> entries: AGENTS.md, CLAUDE.md
+> scope: docs - 26 files, 26 reachable, 0 not
 
 ---
 
