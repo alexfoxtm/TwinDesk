@@ -790,7 +790,10 @@ class PeerCaptureService : Service() {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
         override fun onDisplayChanged(id: Int) {
-            if (id != Display.DEFAULT_DISPLAY) return
+            // The fold turns the inner panel off as the cover (id 1 on Samsung) comes on, and
+            // either event may arrive first, so both the active and the default id count.
+            val active = activeDisplay(dm)?.displayId ?: Display.DEFAULT_DISPLAY
+            if (!displayChangeMatters(id, active)) return
             val (w, h) = screen().let { it.first to it.second }
             if (last != Pair(w, h)) {
                 last = Pair(w, h)
@@ -799,10 +802,13 @@ class PeerCaptureService : Service() {
         }
     }
 
+    // The panel in use (the cover display while folded), never blindly the inner one. The
+    // default is the fallback when no display says it is on.
     @Suppress("DEPRECATION")
     private fun screen(): Triple<Int, Int, Int> {
         val m = DisplayMetrics()
-        dm.getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(m)
+        val d = activeDisplay(dm) ?: dm?.getDisplay(Display.DEFAULT_DISPLAY) ?: return Triple(0, 0, 0)
+        d.getRealMetrics(m)
         return Triple(m.widthPixels, m.heightPixels, m.densityDpi)
     }
 

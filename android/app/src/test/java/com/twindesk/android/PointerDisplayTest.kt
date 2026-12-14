@@ -10,8 +10,10 @@ import android.view.Display
 import android.view.WindowManager
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -133,5 +135,61 @@ class PointerDisplayTest {
         // A real DeX monitor still wins over them.
         val dex = PointerScreen(3, 1920, 1080, 0, 320, isDefault = false, presentation = true, appWindow = false)
         assertEquals(dex, pointerDisplay(listOf(tablet, mirror, peer, dex), deskMode = true))
+    }
+
+    @Test fun thePanelInUseIsTheOneAndroidReportsOnAndTheDefaultIsTheFallback() {
+        // Folded: the cover display (id 1 on Samsung) is on, the inner panel off.
+        assertEquals(1, activeDisplayId(listOf(ScreenState(0, on = false), ScreenState(1, on = true))))
+        // Unfolded: the inner panel is on, and it stays the one used while it is.
+        assertEquals(0, activeDisplayId(listOf(ScreenState(0, on = true), ScreenState(1, on = true))))
+        // Nothing says which is in use: the default display.
+        assertEquals(0, activeDisplayId(listOf(ScreenState(0, on = false), ScreenState(1, on = false))))
+        assertEquals(0, activeDisplayId(emptyList()))
+        // A display the app made itself (the mirror) is on whenever it runs, and never counts.
+        assertEquals(
+            2,
+            activeDisplayId(listOf(ScreenState(0, on = false), ScreenState(1, on = true, virtual = true), ScreenState(2, on = true))),
+        )
+    }
+
+    @Test fun aDisplayChangeMattersForTheActiveAndTheDefaultDisplay() {
+        // Folded, the cover is active: its change and the inner panel's both re-encode.
+        assertTrue(displayChangeMatters(1, activeId = 1))
+        assertTrue(displayChangeMatters(0, activeId = 1))
+        assertFalse(displayChangeMatters(2, activeId = 1))
+        // Open, the inner panel is active: the cover turning off changes nothing.
+        assertTrue(displayChangeMatters(0, activeId = 0))
+        assertFalse(displayChangeMatters(1, activeId = 0))
+    }
+
+    @Test fun thePointerFollowsTheCoverDisplayWhenTheInnerPanelIsOff() {
+        val inner = PointerScreen(0, 400, 800, 0, 160, isDefault = true, presentation = false, appWindow = false, on = false)
+        val cover = PointerScreen(1, 360, 780, 0, 160, isDefault = false, presentation = false, appWindow = false, on = true)
+        assertEquals(cover, pointerDisplay(listOf(inner, cover), deskMode = false))
+        // Both off: nothing says which is in use, so the default keeps the pointer.
+        assertEquals(inner, pointerDisplay(listOf(inner, cover.copy(on = false)), deskMode = false))
+        // The inner panel on again wins back.
+        assertEquals(inner.copy(on = true), pointerDisplay(listOf(inner.copy(on = true), cover), deskMode = false))
+    }
+
+    @Test fun theCoverDisplayIsUsedFromTheRealDisplayList() {
+        val manager = context.getSystemService(DisplayManager::class.java)
+        val inner = shadowOf(manager.getDisplay(Display.DEFAULT_DISPLAY))
+        val coverId = ShadowDisplayManager.addDisplay("w360dp-h780dp-mdpi")
+        val cover = shadowOf(manager.getDisplay(coverId))
+        try {
+            inner.setState(Display.STATE_OFF)
+            cover.setState(Display.STATE_ON)
+            assertEquals(coverId, activeDisplay(manager)?.displayId)
+            assertEquals(coverId, pointerDisplay(context)?.id)
+            // No state says which is in use: the default display.
+            cover.setState(Display.STATE_OFF)
+            assertEquals(Display.DEFAULT_DISPLAY, activeDisplay(manager)?.displayId)
+            assertEquals(Display.DEFAULT_DISPLAY, pointerDisplay(context)?.id)
+        } finally {
+            cover.setState(Display.STATE_OFF)
+            inner.setState(Display.STATE_ON)
+            ShadowDisplayManager.removeDisplay(coverId)
+        }
     }
 }

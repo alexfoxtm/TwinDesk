@@ -1825,3 +1825,53 @@ Command: `node --test mac/test/embedded-tailnet.test.js` from the worktree root.
 
 The two cancelled tests were `:350` ("iOS screen relay requires the exact viewer…") and
 `:382` ("interactive iOS viewer binds Direct input…").
+
+---
+
+# Receipt: SubQ writer fix, round 1/3 — foldable cover display ignored
+
+- Worktree: `~/orca/tmp/t3-cover-display`, branch `t3-cover-display`, base `eef91d92` (candidate 13).
+- Date: 2026-12-14. No push, no install, no device, no Gradle build (only the unit test task).
+
+## Finding F2
+
+Mirror, peer screen and shared pointer always read `Display.DEFAULT_DISPLAY` (the inner panel),
+never the cover display, and the display listeners ignored id 1
+(`Mirror.kt:234-236`, `PeerScreen.kt:803-805`, `PointerDisplay.kt:37-51`, `Pointer.kt:96-113`).
+
+## Fix
+
+`PointerDisplay.kt` now owns the choice. `activeDisplayId` takes each display's id and whether
+Android reports it on (`Display.STATE_ON`): the default display wins while it is on, another
+display counts only when the default is off (folded, the cover display is on and the inner one
+off), and the default is the fallback when nothing says it is on or the list is empty. Displays
+the app made itself (`FLAG_PRIVATE`, the mirror's and peer screen's virtual displays) never
+count. `activeDisplay(DisplayManager)` applies it to the real list.
+
+- `Mirror.kt` and `PeerScreen.kt`: `screen()` reads the active display's real metrics, and the
+  listener accepts a change for the active id or the default id (`displayChangeMatters`), so the
+  fold's id 1 event re-encodes while an unrelated virtual display's does not.
+- `Pointer.kt` / `PointerDisplay.kt`: `PointerScreen` carries `on`, and `pointerDisplay` follows
+  the panel in use (DeX's presentation monitor still wins in DeX mode). The pointer's display
+  listener already refreshed on every id, so it now moves the arrow to the cover display.
+
+## Test results (exit code read from the log)
+
+From `android/`: `./gradlew :app:testFullDebugUnitTest --tests '*PointerDisplayTest' --tests '*PointerTest' --offline`.
+
+| Tree | Result |
+|---|---|
+| Mutant (`activeDisplayId` reverted to the old default-only rule) | exit 1 — 9 tests, 3 failed (`thePanelInUseIsTheOneAndroidReportsOnAndTheDefaultIsTheFallback`, `thePointerFollowsTheCoverDisplayWhenTheInnerPanelIsOff`, `theCoverDisplayIsUsedFromTheRealDisplayList`) |
+| Fixed | exit 0 — `BUILD SUCCESSFUL`; PointerDisplayTest 9 tests 0 failures, PointerTest 11 tests 0 failures |
+
+The fake displays come from `PointerScreen`/`ScreenState` values and from
+`ShadowDisplayManager` + `ShadowDisplay.setState`: cover (id 1) on with the inner panel off
+selects the cover; both off falls back to the default; the inner panel on wins over an external
+one.
+
+## Docs
+
+`docs/tests.md`: new coverage row "Foldable display in use", and the foldable Closed pose now
+says mirroring and the shared pointer use the cover display. `PointerDisplay.kt`'s header comment
+was updated for the same behaviour.
+

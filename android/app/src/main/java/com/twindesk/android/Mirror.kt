@@ -180,7 +180,11 @@ class ScreenStreamer(private val ctx: Context, private val projection: MediaProj
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
         override fun onDisplayChanged(id: Int) {
-            if (id != Display.DEFAULT_DISPLAY || !running) return
+            if (!running) return
+            // The fold turns the inner panel off as the cover (id 1 on Samsung) comes on, and
+            // either event may arrive first, so both the active and the default id count.
+            val active = activeDisplay(dm)?.displayId ?: Display.DEFAULT_DISPLAY
+            if (!displayChangeMatters(id, active)) return
             val (sw, sh) = screen()
             val s = core.mirror.size
             if (sw != s[2] || sh != s[3]) runCatching { encode() }.onFailure { fail(it) }
@@ -229,11 +233,14 @@ class ScreenStreamer(private val ctx: Context, private val projection: MediaProj
         core.mirror.failed(e.message ?: "couldn’t share the screen")
     }
 
-    // The screen's real size now (it turns with the phone), and its density.
+    // The screen's real size now (it turns with the phone, and a fold swaps the panel), and its
+    // density. The panel Android reports as on is the one being shared; the default is only the
+    // fallback when no display says it is on.
     @Suppress("DEPRECATION")
     private fun screen(): Triple<Int, Int, Int> {
         val m = DisplayMetrics()
-        dm.getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(m)
+        val d = activeDisplay(dm) ?: dm?.getDisplay(Display.DEFAULT_DISPLAY) ?: return Triple(0, 0, 0)
+        d.getRealMetrics(m)
         return Triple(m.widthPixels, m.heightPixels, m.densityDpi)
     }
 
