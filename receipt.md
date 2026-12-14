@@ -1,3 +1,35 @@
+# Receipt: re-validate the 172 release-matrix record on pushed main
+
+- worktree: `~/orca/tmp/t3-record-revalidate`, branch `t3-record-revalidate`
+- base: `8ce203a7bcfbf707cfbe0326aa94cd07e32cad99` (pushed main)
+- record under test: `tools/build/release-matrix-172.record` from `t3-record-ipa` head `7ff08613` (shipped-IPA record)
+- files added: `tools/build/release-matrix-172-verification.md` and this receipt section
+- read-only otherwise: no push, no sign, no install, no device, no tag, no release
+
+## Validator and fixtures
+
+| Check | Command | Exit |
+|---|---|---|
+| validator | `bash tools/build/release-matrix.sh 8ce203a7 … --artifacts <route dist + userData IPA>` | 0 (`release matrix OK: 3.3.4 at 8ce203a7…`, six rows at 172 / 100172: Mac CDHash `cd4a9ac5`, DMG `ca24e051`, IPA `2f2885c0`, APKs `6906729b` / `4cd4b152`, TV `9718db98`) |
+| fixtures | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+Logs: `~/orca/tmp/t3-record-revalidate-validate.log`, `~/orca/tmp/t3-record-revalidate-fixtures.log`.
+
+## Pointer
+
+The draft record's commit line moved from `85945786` to `8ce203a7`, nothing else. The
+validator passes with that pointer, so the update is justified. No digest was re-derived
+or invented. Drafts stay out of tree: the updated copy is at
+`~/orca/tmp/t3-record-revalidate-release-matrix-172.record`.
+
+## Worktree base
+
+The brief said `23350a9f`, but that head is release-168 lineage (`ForkBuild` 168), which
+fails the brief's own "ForkBuild == 172 and marketing == 3.3.4 in your worktree" check.
+Pushed main `8ce203a7` has the identical hardened `release-matrix.sh` / `.test.sh` (empty
+endpoint diff) and the 172 / 3.3.4 inputs, so this branch was based on it. `23350a9f` is
+untouched on `t3-matrix-harden`.
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12b)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-12b`
