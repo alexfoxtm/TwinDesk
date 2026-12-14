@@ -50,10 +50,104 @@
 |---|---|---|---|---|---|
 | Android Stop and legacy resume | Stop is final for a resume already queued, and an old Mac without macId still resumes | After a late close following Disconnect, no resume host, parked resume or window is armed and no dial opens; opening the app dials nothing. A legacy pairing keyed by its macId becomes a session when its welcome omits the ID on an admitted resume, while a reclaim, netem or embedded dial still requires a matching explicit ID. | `android/app/src/test/java/com/twindesk/android/LinkReconnectTest.kt` | unit (Robolectric, fake transport and queued executors) | new |
 
+
 ---
 
 # Receipt: Mac updater bundle version check
 
+Base: `53388dee`. Branch: `t3-mac-updater-cfbundle`.
+
+## Seam
+
+`shared/updates.js` hands the whole release tag (`tx.version`, e.g. `3.3.4-173`) to
+`SelfUpdate.install()` for the Mac DMG. `_macCheck` compared that whole tag with
+`CFBundleShortVersionString` alone, so a fork tag with a build suffix could never match, and
+`CFBundleVersion` was never read.
+
+Now `_macCheck` splits the tag with the existing `parse()` from `shared/updates.js` (no new
+comparator) and checks each bundle's two fields separately:
+
+- `CFBundleShortVersionString` must equal the tag's marketing version exactly.
+- `CFBundleVersion` must be at least the tag's build, when the tag names one (a higher build is
+  accepted, as the task asks; a missing or non-numeric build is refused).
+- A marketing-only tag keeps the old behaviour for the build; a pre-release tag is still
+  compared whole, as before; no tag (Debug install) checks nothing.
+
+Bundles checked: the app plus every `.appex` under `Contents/PlugIns` - Share and Broadcast in
+the fixture, `MacShareShare.appex` in a real Mac build. Helpers `bundleDirs`, `bundleVersions`,
+`releaseFields`, `releaseMismatch` are exported for the fixture; `plistField` is the real plutil
+reader.
+
+## Fixture
+
+`shared/test/selfupdate-mac-version.js` builds a disposable `TwinDesk Fork.app` with
+`Share.appex` and `Broadcast.appex` (JSON Info.plists, read by an injected reader so no macOS
+tool is needed) and synthetic tags. Accepted: `3.3.4-173`, `3.3.4-172` (higher build), `v3.3.4-172`,
+`3.3.4`, no tag. Refused: `3.3.4-174` (same marketing, lower build), `3.3.5-173` (different
+marketing), `3.3.4-beta.1`, a Share build below the tag, a Broadcast marketing mismatch, a
+Broadcast without a build, and an app build below the tag.
+
+## Checks
+
+```
+node shared/test/selfupdate-mac-version.js                      # exit 0
+node shared/test/selfupdate-started.js                          # exit 0
+node shared/test/selfupdate-download.js                         # exit 0
+node shared/test/updates.js                                     # exit 0
+node shared/test/updates-install-race.js                        # exit 0
+node --check shared/selfupdate.js                               # exit 0
+```
+
+Against the base `shared/selfupdate.js`, the fixture exits 1 (`bundleVersions is not a function`),
+and the old predicate refuses `3.3.4-173` for a `3.3.4` bundle. No signing, provisioning, install,
+device, network, build, CI or version bump was used. `docs/tests.md` has the new coverage row.
+
+
 ---
 
 # Receipt: Mac updater _macCheck and an absent CFBundleVersion
+
+Base: `d641d219` (Mac updater: require the canonical Share extension, check the Camera one).
+Branch: `t3-maccheck-tagless`. Worktree: `~/orca/tmp/t3-maccheck-tagless`.
+
+## Rule
+
+`shared/selfupdate.js` `_macCheck`, for the canonical owned fork flavor (`CFBundleIdentifier`
+`io.github.alexfoxtm.twindesk`):
+
+- `CFBundleVersion` is read only when the release tag names a build. A no-tag (debug) or
+  marketing-only flow does not read or require it, so a genuinely absent key is accepted there,
+  exactly as an absent build was allowed before the exact-build rule. The marketing field is still
+  read from every bundle, so a malformed or unreadable plist is still a refusal, never a skip.
+- A fork tag that names a build keeps the exact, canonical comparison: decimal, 1..9999, no leading
+  zero, and a higher or lower build is another release.
+- Unchanged: the signature and designated-requirement checks, the app identifier, the required
+  MacShareShare extension in `Contents/PlugIns`, every installed `.appex`, and the Camera system
+  extension. The installed Camera inventory is discovered by PATH (this TwinDesk's
+  `Contents/Library/SystemExtensions`); the staged Camera's `CFBundleIdentifier` is validated as
+  TwinDesk Camera when it is present, and its version fields are checked like every other bundle.
+- Broadcast is not a Mac requirement.
+
+## Fixture
+
+`shared/test/selfupdate-mac-check.js` drives the real `_macCheck` with fake codesign/plutil and
+disposable named bundles. The no-build cases remove the key entirely (`setField(dir,
+'CFBundleVersion', undefined)`) on the app and on MacShareShare as separate cases, for both the
+marketing-only and no-tag flows, alongside the present-empty and malformed-plist cases. No disk
+image is mounted, signed, downloaded or installed.
+
+## Cases and exits
+
+Green: `node shared/test/selfupdate-mac-check.js` -> exit 0, 33 ok. `node
+shared/test/selfupdate-mac-version.js` -> exit 0; it adds a `build: false` reader that throws if
+`CFBundleVersion` is read.
+
+Red: `SELFUPDATE_JS=<d641d219:shared/selfupdate.js> node shared/test/selfupdate-mac-check.js` ->
+exit 1, 29 ok, 4 refused-by-nothing: the app and MacShareShare with the key omitted, on the
+marketing-only and no-tag flows. The present-empty cases passed on the base, which is why they did
+not catch this.
+
+Other checks, all exit 0: `selfupdate-started`, `selfupdate-download`, `updates`,
+`updates-install-race`, `mac/test/fork-identity.js`, and `node --check` on the changed files.
+
+No real package, update, installation, network, push or merge was used.
