@@ -1171,3 +1171,40 @@ It pins:
 - Source restored, test green again → exit 0.
 
 No push, no device, no build.
+
+---
+
+# Receipt: pin the iOS viewer key-modifier mapping
+
+- Round 1/3 of the SubQ writer test. Worktree `~/orca/tmp/t3-ios-keys-pin`, branch `t3-ios-keys-pin`, base `af6eaabd`.
+- Gap 1 from the port-coverage audit (`t3-port-coverage` @ `4c44d9a2`, `PORT-COVERAGE-AUDIT-R1.md`):
+  iOS viewer key modifiers (port `c7d886b4` of upstream `9683e3cf`) had no pinning test; only the
+  Android half was covered by `shared/test/viewer-viewport.js`.
+- New test: `shared/test/viewer-key-mods-parity.js`. It reads each source as written and fails on
+  drift, a missing or duplicated modifier, or a shared bit.
+
+## Mapping pinned
+
+| Modifier | Android `viewer.js` `modBits` | iOS `Screen.swift` `Keys.mods` | iOS `TextFocus.swift` `HeldKeys.modifiers` | Mac `viewer-keys.js` `mods` |
+|---|---|---|---|---|
+| Shift | `shiftKey` → 1 | `.shift` → 1 | `ShiftLeft`/`ShiftRight` → 1 | `shift` → 1 |
+| Control | `ctrlKey` → 2 | `.control` → 2 | `ControlLeft`/`ControlRight` → 2 | `control` → 2 |
+| Alt/Option | `altKey` → 4 | `.alternate` → 4 | `AltLeft`/`AltRight` → 4 | `alt` → 4 |
+| Command/Meta | `metaKey` → 8 | `.command` → 8 | `MetaLeft`/`MetaRight` → 8 | `meta` → 8 |
+
+## Exits
+
+- `node --check shared/test/viewer-key-mods-parity.js` → 0.
+- `node shared/test/viewer-key-mods-parity.js` → 0
+  (`viewer-key-mods-parity: iOS and Mac modifier bits match the Android viewer`).
+- Mutant: `Keys.mods` `.command ? 8 : 0` changed to `? 4 : 0` in `Screen.swift` →
+  `node shared/test/viewer-key-mods-parity.js` exit 1 (`AssertionError: Keys.mods is the Android
+  viewer's mapping`, `meta: 4` vs `8`). Source restored with `git checkout --`; mutant not committed.
+- `node shared/test/viewer-viewport.js` → 0 (the existing Android pin still passes).
+
+## Scope
+
+- Files: the new test and this receipt only. No product code, no docs (the task's file scope), no
+  push, no devices.
+- Unresolved: the test pins the bit mappings, not the UIKit event wiring
+  (`KeyProxy.pressesBegan`/`pressesEnded` → `onKey` → `key()`); that still needs a simulator or device.
