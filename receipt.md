@@ -29,6 +29,41 @@ The pinned interpreter is `~/orca/tmp/t3-stage-172-node/node-v22.24.0-darwin-arm
 1. The runbook's install and device commands stay unexecuted here; it is a document, and no device was touched.
 2. Inherited from 12b: the headless contract models `install()` rather than running the real one (needs a signed IPA, certificates and devicectl).
 
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 12d)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-12d`
+- branch: `t3-integrated-candidate-12d`, base `8ce203a7` (pushed M12b head)
+- head: `c10bffdf` before this receipt (this receipt is the commit after it)
+- direction: five Grok-cleared lanes, in brief order: `t3-bundle-pin` `64f47e30`, `t3-screen-row` `90fb0c95`, `t3-docs-headless` `a189a168`, `t3-runbook-final` `11751131`, `t3-agents-status` `e81f78bc`. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-bundle-pin` | `64f47e30` | `9c9afb84` | `receipt.md` only; union keeps the candidate 12b receipt intact with this lane's receipt after it. `mac/test/fork-bundle-ids.js` added |
+| 2 | `t3-screen-row` | `90fb0c95` | `8ffe2b2d` | `receipt.md` only; union. `docs/permissions.md` auto-merged |
+| 3 | `t3-docs-headless` | `a189a168` | `335cc0d6` | `receipt.md` only; union. `docs/tests.md` auto-merged |
+| 4 | `t3-runbook-final` | `11751131` | `f38b7ae7` | `receipt.md` only; union. `install-runbook-172.md` auto-merged |
+| 5 | `t3-agents-status` | `e81f78bc` | `c10bffdf` | `receipt.md` only; union. `AGENTS.md` auto-merged |
+
+All five lane SHAs are ancestors of HEAD (`git merge-base --is-ancestor` -> 0 each). Excluded per brief: `t3-gaps-789` and `t3-shared-reverse` (reviews pending). No check was dropped.
+
+## Test results (exit read from the log)
+
+The pinned interpreter is `~/orca/tmp/t3-stage-172-node/node-v22.24.0-darwin-arm64/bin` prepended to PATH; this Mac's route `node` is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| fork bundle ids | `node mac/test/fork-bundle-ids.js` | 0 (`fork-bundle-ids: ok`) |
+| syntax | `node --check mac/test/fork-bundle-ids.js` | 0 |
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`entries: AGENTS.md, CLAUDE.md`, `scope: docs - 26 files, 26 reachable, 0 not`) |
+
+The other four lanes change docs only (a permissions row, a tests row, the rollout runbook, the AGENTS status line); reachability is their suite. `docs/tests.md` already carries the Fork bundle and package ids row.
+
+## Unresolved
+
+1. Accepted as-is per the brief: Android TV stays `com.twindesk.tv`, and `shared/web/webpush.js` VAPID `SUBJECT` stays the upstream URL. The bundle test pins the TV id exactly and leaves the SUBJECT out.
+
 ---
 
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12b)
@@ -1484,3 +1519,74 @@ The suite is not in this base; the row describes it for the candidate that merge
 `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .`
 
 Summary line: `entries: AGENTS.md, CLAUDE.md` then `scope: docs - 26 files, 26 reachable, 0 not` (exit 0).
+
+---
+
+# Implementation receipt: bundle-id parity pin (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-bundle-pin`
+- branch: `t3-bundle-pin`, base `962b448f`
+- head before this change: `962b448f`
+- change: one new test file, `mac/test/fork-bundle-ids.js`, and this receipt. No product file changed, per the brief; `docs/tests.md` is not updated for the same reason. No push, no device.
+
+## What is pinned
+
+| Surface | Source read | Id |
+|---|---|---|
+| Mac app | `mac/build-app.sh` (`--app-bundle-id`) | `io.github.alexfoxtm.twindesk` |
+| Mac helper | `mac/build-app.sh` (`--helper-bundle-id`) | `io.github.alexfoxtm.twindesk.helper` |
+| Mac Share extension | `mac/build-app.sh` plist | `io.github.alexfoxtm.twindesk.share` |
+| Mac Camera system extension | `mac/build-app.sh` plist | `io.github.alexfoxtm.twindesk.camera` |
+| Mac codesign Identifier | every `codesign … -i` in `mac/build-app.sh` (3) | `io.github.alexfoxtm.twindesk` |
+| Mac native helper | `mac-helper/Sources/macshare-helper/Info.plist` | `io.github.alexfoxtm.twindesk.native-helper` |
+| Mac calls helper | `mac-helper/Sources/macshare-calls/Info.plist` | `io.github.alexfoxtm.twindesk.calls` |
+| Android phone | `android/app/build.gradle.kts` · `shortcuts.xml` · `mac/phone-bridge.js` | `io.github.alexfoxtm.twindesk.android` |
+| Android TV | `android-tv/app/build.gradle.kts` | `com.twindesk.tv` (see below) |
+| iOS app | `ios/project.yml` · `ios/build.sh` | `io.github.alexfoxtm.twindesk.ios` |
+| iOS Broadcast | `ios/project.yml` · `ios/build.sh` | `io.github.alexfoxtm.twindesk.ios.broadcast` |
+| iOS Share | `ios/project.yml` · `ios/build.sh` | `io.github.alexfoxtm.twindesk.ios.share` |
+| Web origins | `web/app.js` (IPA cache, release API, downloads, About) · `web/index.html` | `github.com/alexfoxtm/TwinDesk` |
+
+Upstream ids the scan refuses: `org.macshare.mac*`, `com.twindesk.android*`, `com.twindesk.ios*`, `com.github.Electron`.
+
+## Where the tree differs from the brief
+
+- **Android TV is `com.twindesk.tv`, not `io.github.alexfoxtm.twindesk.*`.** It was introduced in the fork under that id and has no upstream app. The test pins it exactly and keeps it off the phone's id; moving it under the fork namespace is a product change the owner decides.
+- **`shared/web/webpush.js` VAPID `SUBJECT` is `https://github.com/InukaAsith/TwinDesk`.** It is a push-service contact, not an origin; left unchanged and outside this test.
+- **`web/app.js`'s licence row links upstream's LICENSE** (`InukaAsith/TwinDesk/blob/main/LICENSE`). GPL attribution; it is the only upstream link the web scan allows.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| green | `node mac/test/fork-bundle-ids.js` | 0 (`fork-bundle-ids: ok`) |
+| syntax | `node --check mac/test/fork-bundle-ids.js` | 0 |
+| mutant: `android/app/build.gradle.kts` `applicationId` → `org.macshare.mac.android` | `TWINDESK_ROOT=<mutated copy of the scanned files> node mac/test/fork-bundle-ids.js` | 1 (`Android phone: org.macshare.mac.android is not under io.github.alexfoxtm.twindesk`) |
+
+## Unresolved
+
+None for the pin. The TV id and the two web upstream references above wait on the owner.
+
+---
+
+# Receipt — SubQ writer docs micro-fix, round 1/3: screen-sharing row
+
+- Worktree: `~/orca/tmp/t3-screen-row`
+- Branch: `t3-screen-row`, base `962b448f`
+- Changed: `docs/permissions.md` (the screen-sharing row), this receipt. No other file.
+
+## Read
+
+- `mac/stream.js` at the base. `restart()` (`:335`) returns on `!this.getSettings().sharing.on`: the sharing switch checks only the feature switch. `_source()` (`:218`) throws `Screen Recording permission required` when `systemPreferences.getMediaAccessStatus('screen') !== 'granted'`, and `_source()` runs at capture start (`:67`, `:379`). So the OS permission is enforced when capture starts, not at the toggle.
+
+## Row
+
+**Screen, input, files, clipboard, notifications** (updated, in the resource table): the Allowed cell now adds that, for a screen, the OS permission is checked at capture start, not when the switch is turned on (`mac/stream.js`). The switch, pairing and capability text are unchanged.
+
+## Run
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .`
+
+Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
+
+No push, no build, no install, no device.
