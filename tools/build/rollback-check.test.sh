@@ -14,9 +14,28 @@ cd "$WORK"
 
 cat >"$WORK/stubs/codesign" <<'STUB'
 #!/bin/sh
-[ "$1" = -dvvv ] || exit 1
-[ -f "$2/.cdhash" ] || exit 1
-printf 'CDHash=%s\n' "$(cat "$2/.cdhash")"
+# -dvvv prints the recorded CDHash. --verify checks the synthetic seal: a
+# digest of the bundle's files other than .cdhash and .seal. A tampered copy
+# keeps the CDHash but no longer matches the seal.
+path=
+for arg in "$@"; do
+  case "$arg" in -*) ;; *) path=$arg ;; esac
+done
+[ -n "$path" ] || exit 1
+case "$1" in
+  -dvvv)
+    [ -f "$path/.cdhash" ] || exit 1
+    printf 'CDHash=%s\n' "$(cat "$path/.cdhash")"
+    ;;
+  --verify)
+    [ -f "$path/.seal" ] || exit 1
+    want=$(cat "$path/.seal")
+    got=$(cd "$path" && find . -type f ! -name .cdhash ! -name .seal | LC_ALL=C sort |
+      while IFS= read -r f; do shasum -a 256 "$f"; done | shasum -a 256 | awk '{print $1}')
+    [ "$want" = "$got" ]
+    ;;
+  *) exit 1 ;;
+esac
 STUB
 cat >"$WORK/stubs/apkanalyzer" <<'STUB'
 #!/bin/sh
@@ -48,6 +67,17 @@ plist "$WORK/mac/TwinDesk Fork.app/Contents/Info.plist" 3.3.4 168
 plist "$WORK/ios/TwinDesk.app/Info.plist" 3.3.4 168
 printf '%s\n' cdhash-mac >"$WORK/mac/TwinDesk Fork.app/.cdhash"
 printf '%s\n' cdhash-ios >"$WORK/ios/TwinDesk.app/.cdhash"
+
+# The seal is what --verify checks; the CDHash alone does not cover content.
+seal() { # bundle
+  (cd "$1" && find . -type f ! -name .cdhash ! -name .seal | LC_ALL=C sort |
+    while IFS= read -r f; do shasum -a 256 "$f"; done | shasum -a 256 |
+    awk '{print $1}') >"$1/.seal"
+}
+mkdir -p "$WORK/mac/TwinDesk Fork.app/Contents/MacOS"
+printf 'mac binary\n' >"$WORK/mac/TwinDesk Fork.app/Contents/MacOS/TwinDesk"
+seal "$WORK/mac/TwinDesk Fork.app"
+seal "$WORK/ios/TwinDesk.app"
 
 APK="$WORK/galaxy/twindesk-android-full-100168.apk"
 printf 'not a real apk\n' >"$APK"
@@ -92,6 +122,17 @@ pass "$WORK/records/mac-ok" 'mac app matches'
 refuse "$WORK/records/mac-missing" 'missing artifact'
 refuse "$WORK/records/mac-version" 'version 3.3.4 (168), recorded 3.3.4 (167)'
 refuse "$WORK/records/mac-hash" 'hash mismatch'
+
+# Seal: a disposable copy with one appended byte keeps the recorded CDHash,
+# so only the signature verification can refuse it. The intact copy passes.
+cp -R "$WORK/mac/TwinDesk Fork.app" "$WORK/mac/TwinDesk Fork copy.app"
+record "$WORK/records/mac-seal-ok" mac app 3.3.4 168 cdhash cdhash-mac "mac/TwinDesk Fork copy.app"
+pass "$WORK/records/mac-seal-ok" 'intact copy verifies'
+printf x >>"$WORK/mac/TwinDesk Fork copy.app/Contents/MacOS/TwinDesk"
+[ "$("$WORK/stubs/codesign" -dvvv "$WORK/mac/TwinDesk Fork copy.app" | sed -n 's/^CDHash=//p')" = cdhash-mac ] ||
+  { echo 'tampered copy lost its CDHash; the fixture cannot distinguish' >&2; exit 1; }
+record "$WORK/records/mac-seal-bad" mac app 3.3.4 168 cdhash cdhash-mac "mac/TwinDesk Fork copy.app"
+refuse "$WORK/records/mac-seal-bad" 'signature seal invalid'
 
 # Galaxy APK: versionCode/versionName and sha256.
 APK_SHA=$(sha "$APK")

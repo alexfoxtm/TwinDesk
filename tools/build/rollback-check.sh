@@ -17,7 +17,9 @@
 #   artifact   path, relative to ROOT (ROOT defaults to the current directory)
 #
 # Every line is answered on its own line: OK, or REFUSED with the reason
-# (missing artifact, wrong version/build, unreadable metadata, hash mismatch).
+# (missing artifact, invalid signature seal, wrong version/build, unreadable
+# metadata, hash mismatch). An app bundle must pass codesign --verify before
+# its CDHash is read.
 # Exit 0 when every line matches, 1 when any line is refused, 2 on usage or
 # record errors.
 #
@@ -106,6 +108,14 @@ while IFS= read -r line || [ -n "$line" ]; do
   case "$kind" in
     app)
       [ -d "$path" ] || { refuse "missing artifact $path"; continue; }
+      # codesign -dvvv only prints the recorded CDHash; it does not check that
+      # the bundle still matches its signature. Verify the seal first, or a
+      # copy with one appended byte would pass with the original CDHash.
+      if ! verify_out=$(codesign --verify --deep --strict "$path" 2>&1); then
+        reason=${verify_out%%$'\n'*}
+        refuse "signature seal invalid${reason:+: $reason}"
+        continue
+      fi
       ;;
     *)
       { [ -f "$path" ] && [ -s "$path" ]; } || { refuse "missing artifact $path"; continue; }
