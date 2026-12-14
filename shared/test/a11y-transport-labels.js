@@ -31,6 +31,21 @@ for (const rel of ['ios/TwinDesk/UI/HomeView.swift', 'ios/TwinDesk/UI/Pages.swif
 }
 assert.strictEqual(iosButtons, 9, `iOS transport buttons checked: ${iosButtons}`);
 
+// iOS Deck media tile: each transport button does its own action, so the tile must not fold
+// them into one combined VoiceOver control whose name would promise Previous/Next that its
+// tap cannot perform (the tile tap only toggles).
+const deckView = read('ios/TwinDesk/UI/DeckView.swift');
+const tileStart = deckView.indexOf('struct DeckTile: View');
+const tileEnd = deckView.indexOf('struct DeckWidget: View');
+assert.ok(tileStart !== -1 && tileEnd > tileStart, 'the iOS Deck tile was not found');
+const tile = deckView.slice(tileStart, tileEnd);
+const mediaBig = tile.match(/let mediaBig = ([^\n]+)/);
+assert.ok(mediaBig, 'the iOS Deck tile does not mark the large media tile');
+assert.match(mediaBig[1], /"widget"/, 'mediaBig does not test for a widget tile');
+assert.match(mediaBig[1], /"media"/, 'mediaBig does not test for the media widget');
+assert.match(mediaBig[1], /w > 1 \|\| h > 1/, 'mediaBig does not test for the large tile');
+assert.match(tile, /\.accessibilityElement\(children: mediaBig \? \.contain : \.combine\)/, 'the large media tile is combined into one VoiceOver control');
+
 // Android: the Deck media tile's helper puts the label on the clickable box, and each of its
 // three calls passes a localized one.
 const deck = read('android/app/src/main/java/com/twindesk/android/Deck.kt');

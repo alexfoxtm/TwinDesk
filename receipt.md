@@ -1872,3 +1872,38 @@ Command: `node --test mac/test/embedded-tailnet.test.js` from the worktree root.
 
 The two cancelled tests were `:350` ("iOS screen relay requires the exact viewer…") and
 `:382` ("interactive iOS viewer binds Direct input…").
+
+---
+
+# Receipt: Deck media tile accessibility (SubQ writer fix, round 2/3)
+
+- Worktree: `~/orca/tmp/t3-transport-tile`
+- Branch: `t3-transport-tile`, base `e34a0583` (round-1 head)
+- Files: `ios/TwinDesk/UI/DeckView.swift`, `shared/test/a11y-transport-labels.js`, its `docs/tests.md` row, and this receipt. No push, no device, no build.
+
+## Finding fixed (Grok, High)
+
+`DeckTile` applied `.accessibilityElement(children: .combine)` to every tile (`DeckView.swift:855`). The large media tile contains three working buttons, Previous, Play/Pause and Next track (`:933-939`), but the tile tap only sends `toggle` (`:799`). VoiceOver therefore got one control whose name promised Previous/Next skipping that activating it does not perform.
+
+## Fix
+
+`mediaBig` marks the widget media tile that is wider or taller than one cell. That tile now uses `children: .contain`, so each transport button stays its own accessible element, and it drops the `.isButton` trait, which belonged to the tile's toggle tap. Every other tile keeps `.combine` and its verified combined name. No visual or text change.
+
+## Test
+
+`shared/test/a11y-transport-labels.js` now reads the `DeckTile` source and requires `mediaBig` to test widget, media and the large size, and the element to be `children: mediaBig ? .contain : .combine`. The round-1 iOS, Android and TV label checks are unchanged.
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/a11y-transport-labels.js` (Node v22.24.0, the pin) | 0 (`a11y-transport-labels: ok`) |
+| Mutant: `.accessibilityElement(children: .combine)` restored unconditionally | 1 (`the large media tile is combined into one VoiceOver control`) |
+| Mutant reverted, test again | 0 |
+| `xcrun swiftc -parse ios/TwinDesk/UI/DeckView.swift` | 0 |
+| `xcrun swiftc -typecheck` on the conditional `children:` and trait expressions | 0 |
+
+## Unresolved
+
+- No VoiceOver run and no device; the static check proves the tile is no longer combined, not how VoiceOver groups it.
+- Other widget tiles (mixer, agents, quota, build) still combine their children into one element; their inner controls have the same class of issue and were not in this finding.
