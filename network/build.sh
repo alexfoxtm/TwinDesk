@@ -268,25 +268,48 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             # meanwhile is left alone. Two recoverers can no longer both treat it as theirs.
             # 0 = alive, 1 = proven absent, 2 = unknown. A pid answers kill -0 only when this
             # user may signal it; a live process of another user answers EPERM, exactly like a
-            # gone process answers ESRCH. Only ps may then prove absence, and when ps is
-            # unavailable or fails for another reason the answer is unknown: the caller keeps
-            # the lock and waits, because removing a live owner's lock is worse than waiting.
+            # gone process answers ESRCH. Only ps may then prove absence, and only with a clean
+            # no-match from an observer that is known to work: exit 1 and no output at all. A
+            # diagnostic (a denial included), an unavailable ps, or a quiet exit 1 from a ps
+            # that cannot even see this shell is unknown: the caller keeps the lock and waits,
+            # because removing a live owner's lock is worse than waiting.
             process_state() {
-                local pid="$1" status
-                [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+                local pid="$1" status text
+                # A line that is not a pid is not proof of absence: it may be a corrupted
+                # owner whose build is alive, so it keeps the lock like any unknown owner.
+                [[ "$pid" =~ ^[0-9]+$ ]] || return 2
                 if kill -0 "$pid" 2>/dev/null; then
                     return 0
                 fi
-                ps -p "$pid" >/dev/null 2>&1
+                text="$(ps -p "$pid" -o pid= 2>&1)"
                 status=$?
                 case "$status" in
                     0) return 0 ;; # ps sees it: alive (kill -0 was denied, not absent)
-                    1) return 1 ;; # ps ran and found no such process: proven absent
+                    1) [[ -z "$text" ]] || return 2 ;; # a diagnostic is a denial, not a no-match
                     *) return 2 ;; # ps unavailable or failed: unknown, never treated as absent
                 esac
+                # A quiet no-match proves absence only from an observer that can see a
+                # process known to exist (this shell). A restricted ps that sees nothing
+                # answers 1 for every pid, which must not read as absence. On Linux,
+                # hidepid can hide other users' processes while this shell stays visible,
+                # so init is hidden too and a no-match proves nothing.
+                ps -p $$ -o pid= >/dev/null 2>&1 || return 2
+                [[ ! -d /proc || -d /proc/1 ]] || return 2
+                return 1
+            }
+            # read_owner FILE: prints the owner line; 0 = read (it may be empty), 1 = no file,
+            # 2 = the file exists but cannot be read. A read error is never an empty owner.
+            read_owner() {
+                local text
+                if text="$(cat "$1" 2>/dev/null)"; then
+                    printf '%s' "$text"
+                    return 0
+                fi
+                [[ -e "$1" ]] && return 2
+                return 1
             }
             claim_stale() {
-                local owner="$1" now state
+                local owner="$1" now="" read_state state
                 claim="$lockdir/claim"
                 if ! mkdir "$claim" 2>/dev/null; then
                     claim=""
@@ -298,13 +321,23 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                     claim=""
                     return 1
                 fi
-                now=$(cat "$lockdir/owner" 2>/dev/null || true)
-                # An unbooked lock has no owner to protect; an unknown owner keeps the lock.
+                # Re-read the owner under the claim. An unreadable owner file is unknown,
+                # never an ownerless lock.
+                if now=$(read_owner "$lockdir/owner"); then
+                    read_state=0
+                else
+                    read_state=$?
+                    now=""
+                fi
+                # An unbooked lock has no owner to protect; an owner we cannot read or
+                # identify keeps the lock.
                 state=1
-                if [[ -n "$now" ]]; then
+                if [[ "$read_state" -eq 2 ]]; then
+                    state=2
+                elif [[ -n "$now" ]]; then
                     process_state "${now%% *}" && state=0 || state=$?
                 fi
-                if [[ "$now" = "$owner" && "$state" -eq 1 ]]; then
+                if [[ "$read_state" -ne 2 && "$now" = "$owner" && "$state" -eq 1 ]]; then
                     rm -rf "$lockdir"
                 else
                     rm -rf "$claim"
@@ -327,7 +360,19 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                 # one whose process is proven gone is abandoned: either is taken after a short
                 # grace. A live owner's is never touched, and an owner whose liveness cannot
                 # be determined is waited for and then refused, not reclaimed.
-                owner=$(cat "$lockdir/owner" 2>/dev/null || true)
+                owner=""
+                if owner=$(read_owner "$lockdir/owner"); then
+                    :
+                else
+                    owner_state=$?
+                    owner=""
+                    # An owner file that exists but cannot be read is not ownerless: keep
+                    # the lock and wait, exactly as for an unidentifiable owner.
+                    if [[ "$owner_state" -eq 2 ]]; then
+                        sleep 1
+                        continue
+                    fi
+                fi
                 if [[ -z "$owner" ]]; then
                     sleep 2
                 else
@@ -340,14 +385,30 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                 fi
                 if ! claim_stale "$owner"; then
                     # Another process is claiming: wait, or drop a claim whose owner is gone.
-                    claimer=$(cat "$lockdir/claim/owner" 2>/dev/null || true)
-                    if [[ -z "$claimer" ]]; then
+                    claimer=""
+                    claimer_state=0
+                    if claimer=$(read_owner "$lockdir/claim/owner"); then
+                        :
+                    else
+                        claimer_state=$?
+                        claimer=""
+                    fi
+                    if [[ "$claimer_state" -eq 2 ]]; then
+                        # An unreadable claimer is unknown: keep the claim and wait.
+                        sleep 1
+                    elif [[ -z "$claimer" ]]; then
                         # A claimer killed between mkdir and its owner line leaves the claim
                         # unowned for ever; give it the lock's grace, then drop it only while
                         # it is still empty (rmdir fails once an owner line has appeared).
                         sleep 2
-                        claimer=$(cat "$lockdir/claim/owner" 2>/dev/null || true)
-                        [[ -n "$claimer" ]] || rmdir "$lockdir/claim" 2>/dev/null || true
+                        claimer=""
+                        if claimer=$(read_owner "$lockdir/claim/owner"); then
+                            [[ -n "$claimer" ]] || rmdir "$lockdir/claim" 2>/dev/null || true
+                        elif [[ "$?" -eq 1 ]]; then
+                            rmdir "$lockdir/claim" 2>/dev/null || true
+                        else
+                            sleep 1
+                        fi
                     else
                         claimer_state=1
                         process_state "$claimer" && claimer_state=0 || claimer_state=$?

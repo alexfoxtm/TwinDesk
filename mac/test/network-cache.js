@@ -4,7 +4,9 @@
 // is repaired, a foreign link is refused and left alone, and a signal while merely waiting for
 // the lock never removes another publisher's lock. A live owner this user may not signal is
 // not stolen, a late booking never overwrites a live owner, and an ownerless claim does not
-// wedge the lock. Darwin only (mac mode names xcodebuild).
+// wedge the lock. Only a verified ps no-match proves an owner absent: a denial, a quiet ps
+// that sees nothing, a malformed owner line and an unreadable owner file all keep the lock.
+// Darwin only (mac mode names xcodebuild).
 // Run with: node --test mac/test/network-cache.js
 'use strict';
 
@@ -71,6 +73,10 @@ exit 0
 `);
   return { tmp, root, bin, cache: path.join(tmp, 'cache'), out: path.join(tmp, 'out') };
 }
+
+// A pid that was valid and is now gone: ps answers it with a clean no-match, unlike a
+// pid above the platform maximum, which ps diagnoses (and an unknown keeps the lock).
+const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
 
 function run(ctx, mode = 'mac', extraEnv = {}) {
   const args = mode === 'ios' ? ['ios'] : ['mac', 'arm64', ctx.out];
@@ -216,7 +222,7 @@ test('an abandoned or dead lock is taken, a live one is not', { skip: process.pl
     fs.rmSync(lockdir, { recursive: true, force: true });
     fs.rmSync(path.join(ctx.cache, key));
     fs.mkdirSync(lockdir);
-    fs.writeFileSync(path.join(lockdir, 'owner'), '999999 token\n');
+    fs.writeFileSync(path.join(lockdir, 'owner'), `${deadPid()} token\n`);
     r = runShort();
     assert.equal(r.status, 0, r.text);
     // A live owner (this test process): never touched, and the build gives up.
@@ -313,7 +319,7 @@ test('two builds recovering one stale lock never take a lock the other booked', 
         fs.rmSync(lockdir, { recursive: true, force: true });
         dangling();
         fs.mkdirSync(lockdir);
-        if (kind === 'dead owner') fs.writeFileSync(path.join(lockdir, 'owner'), '999999 token\n');
+        if (kind === 'dead owner') fs.writeFileSync(path.join(lockdir, 'owner'), `${deadPid()} token\n`);
         const first = spawnBuild();
         await new Promise((resolve) => setTimeout(resolve, 150)); // it is in the recovery branch by now
         const second = spawnBuild();
@@ -456,7 +462,7 @@ test('unknown liveness is kept, proven death is recovered', { skip: process.plat
     scenario('1 token\n', null, kept);
   }
   // (c) an ordinary dead owner is still recovered.
-  scenario('999999 token\n', null, (r, lockdir) => {
+  scenario(`${deadPid()} token\n`, null, (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the dead owner\'s lock was recovered');
   });
@@ -465,6 +471,102 @@ test('unknown liveness is kept, proven death is recovered', { skip: process.plat
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the ownerless lock was taken');
   });
+});
+
+// A lock scenario: a warm build, then a lock with the given owner (null = no owner file),
+// optional setup, and one build with a short lock wait. TEMP cache, fake tools only.
+function ownerScenario(owner, before, check) {
+  const ctx = checkout();
+  try {
+    const warm = run(ctx);
+    assert.equal(warm.status, 0, warm.text);
+    const key = path.basename(cachedLink(ctx));
+    const lockdir = path.join(ctx.cache, `.lock.${key}`);
+    fs.rmSync(path.join(ctx.cache, key)); // it has to publish, so it has to take the lock
+    fs.mkdirSync(lockdir);
+    if (owner !== null) fs.writeFileSync(path.join(lockdir, 'owner'), owner);
+    if (before) before(ctx, lockdir);
+    check(run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '5' }), lockdir, ctx);
+  } finally {
+    fs.rmSync(ctx.tmp, { recursive: true, force: true });
+  }
+}
+
+// A fake ps observer: it reads the -p pid argument and runs body. No system process is
+// signalled; a stub that exits 1 stands in for a restricted observer.
+function fakeObserver(ctx, body) {
+  fs.writeFileSync(path.join(ctx.bin, 'ps'), `#!/bin/bash
+pid=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = -p ]; then pid="$2"; shift; fi
+  shift
+done
+${body}
+`, { mode: 0o755 });
+}
+
+const assertKept = (ownerLine) => (r, lockdir) => {
+  assert.notEqual(r.status, 0);
+  assert.match(r.text, /Another build holds/);
+  assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), ownerLine, 'the unknown owner\'s lock is untouched');
+};
+
+test('a working observer proves a dead owner absent and the lock is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // The witness (this shell) is visible, so a quiet no-match for the dead pid is proof.
+  ownerScenario('999999 token\n', (ctx) => fakeObserver(ctx, `if [ "$pid" = 999999 ]; then exit 1; fi
+printf '%s\\n' "$pid"
+exit 0`), (r, lockdir) => {
+    assert.equal(r.status, 0, r.text);
+    assert.ok(!fs.existsSync(lockdir), 'the proven-dead owner\'s lock was recovered');
+  });
+});
+
+test('a quiet ps is not proof of absence', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // Exit 1 with no output, but the observer cannot see even this shell: unknown.
+  ownerScenario('999999 token\n', (ctx) => fakeObserver(ctx, 'exit 1'), assertKept('999999 token\n'));
+});
+
+test('a ps denial is unknown, not absence', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  ownerScenario('999999 token\n', (ctx) => fakeObserver(ctx, `echo 'ps: cannot read the process table: Operation not permitted' >&2
+exit 1`), assertKept('999999 token\n'));
+});
+
+test('a malformed nonempty owner is unknown, not ownerless', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  ownerScenario('not-a-pid token\n', null, assertKept('not-a-pid token\n'));
+});
+
+test('an unreadable owner file is unknown, not ownerless', { skip: process.platform !== 'darwin' || (process.getuid && process.getuid() === 0), timeout: 300000 }, () => {
+  // Root can read a 000 file; for everyone else the read error must not become an
+  // empty owner and start the ownerless grace.
+  ownerScenario('999999 token\n', (ctx, lockdir) => fs.chmodSync(path.join(lockdir, 'owner'), 0o000), (r, lockdir) => {
+    assert.notEqual(r.status, 0);
+    assert.match(r.text, /Another build holds/);
+    fs.chmodSync(path.join(lockdir, 'owner'), 0o600);
+    assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), '999999 token\n', 'the unreadable owner\'s lock is untouched');
+  });
+});
+
+test('an unreadable claimer keeps its claim', { skip: process.platform !== 'darwin' || (process.getuid && process.getuid() === 0), timeout: 300000 }, () => {
+  ownerScenario('999999 token\n', (ctx, lockdir) => {
+    fs.mkdirSync(path.join(lockdir, 'claim'));
+    fs.writeFileSync(path.join(lockdir, 'claim', 'owner'), '1 token\n');
+    fs.chmodSync(path.join(lockdir, 'claim', 'owner'), 0o000);
+  }, (r, lockdir) => {
+    assert.notEqual(r.status, 0);
+    assert.match(r.text, /Another build holds/);
+    assert.ok(fs.existsSync(path.join(lockdir, 'claim')), 'the unreadable claim is kept');
+  });
+});
+
+test('an ownerless lock keeps the grace and is taken', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  ownerScenario(null, null, (r, lockdir) => {
+    assert.equal(r.status, 0, r.text);
+    assert.ok(!fs.existsSync(lockdir), 'the ownerless lock was taken');
+  });
+});
+
+test('a live owner is preserved', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  ownerScenario(`${process.pid} token\n`, null, assertKept(`${process.pid} token\n`));
 });
 
 test('an ownerless claim does not wedge two reclaimers', { skip: process.platform !== 'darwin', timeout: 300000 }, async () => {
@@ -476,7 +578,7 @@ test('an ownerless claim does not wedge two reclaimers', { skip: process.platfor
     const lockdir = path.join(ctx.cache, `.lock.${key}`);
     fs.rmSync(path.join(ctx.cache, key)); // both have to publish, so both need the lock
     fs.mkdirSync(lockdir);
-    fs.writeFileSync(path.join(lockdir, 'owner'), '999999 token\n'); // a dead owner
+    fs.writeFileSync(path.join(lockdir, 'owner'), `${deadPid()} token\n`); // a dead owner
     fs.mkdirSync(path.join(lockdir, 'claim')); // a claimer killed before writing its owner
     const env = {
       PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`,
