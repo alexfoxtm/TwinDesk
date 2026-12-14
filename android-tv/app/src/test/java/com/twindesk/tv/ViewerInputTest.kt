@@ -105,6 +105,12 @@ class ViewerInputTest {
         Serve("move", "the viewer is attached to that host", attachedHost = true, closed = false, may = true),
         Serve("move", "the host was detached first", attachedHost = false, closed = false, may = false),
         Serve("move", "the WebView was closed first", attachedHost = true, closed = true, may = false),
+        Serve("send", "stale offer after the same WebView re-attached", attachedHost = true, closed = false, generation = 7, latest = 8, may = false),
+        Serve("move", "stale offer after the same WebView re-attached", attachedHost = true, closed = false, generation = 7, latest = 8, may = false),
+        Serve("send", "current offer after re-attach", attachedHost = true, closed = false, generation = 9, latest = 9, may = true),
+        Serve("move", "current offer after re-attach", attachedHost = true, closed = false, generation = 9, latest = 9, may = true),
+        Serve("send", "detached, its offer generation is current", attachedHost = false, closed = false, generation = 9, latest = 9, may = false),
+        Serve("move", "detached, its offer generation is current", attachedHost = false, closed = false, generation = 9, latest = 9, may = false),
         Serve("detail", "the viewer is attached to that host and its offer is current", attachedHost = true, closed = false, generation = 7, latest = 7, may = true),
         Serve("detail", "the host was detached first", attachedHost = false, closed = false, generation = 7, latest = 7, may = false),
         Serve("detail", "a late callback from the generation before the restart", attachedHost = true, closed = false, generation = 7, latest = 8, may = false),
@@ -115,7 +121,7 @@ class ViewerInputTest {
     fun servePolicy() {
         for (c in serveCases) {
             val may = if (c.callback == "detail") ViewerAttach.mayPublish(c.attachedHost, c.closed, c.generation, c.latest)
-            else ViewerAttach.mayServe(c.attachedHost, c.closed)
+            else ViewerAttach.mayServe(c.attachedHost, c.closed, c.generation, c.latest)
             assertEquals("${c.callback}: ${c.name}", c.may, may)
         }
     }

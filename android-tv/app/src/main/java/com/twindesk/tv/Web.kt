@@ -25,6 +25,10 @@ class WebHost(ctx: Context, private val page: String, private val tv: Tv) {
     // a closed host must not touch its destroyed view or the session the page was showing.
     @Volatile var closed = false
         private set
+    // The generation of the last offer delivered to the page (Screen puts viewerGeneration on
+    // rtc.offer). Bridge captures it when a callback arrives, its own generation for mayServe:
+    // TD.send/TD.move carry none. Set in deliver(), on the main thread.
+    @Volatile private var offerGeneration = 0
     private val queue = mutableListOf<JSONObject>()
     private val decoders by lazy {
         runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder } }.getOrDefault(emptyList())
@@ -50,21 +54,25 @@ class WebHost(ctx: Context, private val page: String, private val tv: Tv) {
     private inner class Bridge {
         // The viewer's page acts on the session only while its host is attached (Screen); the audio
         // page has no viewer attachment and sends while its host is open.
-        private fun serve(m: JSONObject) {
-            if (page == "viewer.html") tv.screen.serve(this@WebHost, m) else tv.send(m)
+        private fun serve(m: JSONObject, generation: Int) {
+            if (page == "viewer.html") tv.screen.serve(this@WebHost, generation, m) else tv.send(m)
         }
         // On the main thread, where attach and detach run: the host is read and acted on together,
-        // so a detach cannot slip between the check and the send.
+        // so a detach cannot slip between the check and the send. The generation is captured here,
+        // when the page calls, not in the posted runnable: a re-attach and its new offer move the
+        // session on in between, and a late runnable must not borrow the new offer's generation.
         @JavascriptInterface fun send(json: String) {
+            val generation = offerGeneration
             main.post {
                 if (closed) return@post
-                runCatching { JSONObject(json) }.getOrNull()?.let { serve(it) }
+                runCatching { JSONObject(json) }.getOrNull()?.let { serve(it, generation) }
             }
         }
         // A mouse plugged into the TV over the picture: in.mm (kind 2); the others aren't used here.
         @JavascriptInterface fun move(kind: Int, a: Double, b: Double, smooth: Boolean) {
             if (kind != 2 || !a.isFinite() || !b.isFinite()) return
-            main.post { if (!closed) tv.screen.serve(this@WebHost, msg("in.mm", "x" to a, "y" to b)) }
+            val generation = offerGeneration
+            main.post { if (!closed) tv.screen.serve(this@WebHost, generation, msg("in.mm", "x" to a, "y" to b)) }
         }
         @JavascriptInterface fun ready() = main.post { if (!closed) { ready = true; for (m in queue) deliver(m); queue.clear() } }.let { }
         @JavascriptInterface fun canDecodeVideo(codec: String, width: Int, height: Int, fps: Double): Boolean {
@@ -101,6 +109,7 @@ class WebHost(ctx: Context, private val page: String, private val tv: Tv) {
 
     private fun deliver(m: JSONObject) {
         if (closed) return
+        if (m.has("viewerGeneration")) offerGeneration = m.optInt("viewerGeneration")
         view.evaluateJavascript("window.tdRecv && window.tdRecv($m);", null)
     }
 
@@ -165,9 +174,11 @@ class Screen(private val tv: Tv) {
     }
 
     // The page's input (viewer.js send, move), from the WebView's thread via the main one: only the
-    // attached host may act on the session.
-    fun serve(h: WebHost, m: JSONObject) {
-        if (!ViewerAttach.mayServe(host === h, h.closed)) return
+    // attached host, in the generation of the offer it delivered, may act on the session. After a
+    // detach and re-attach of the same WebView the generation has moved on, so the old offer's
+    // send/move are refused until the new offer arrives.
+    fun serve(h: WebHost, generation: Int, m: JSONObject) {
+        if (!ViewerAttach.mayServe(host === h, h.closed, generation, this.generation)) return
         tv.send(m)
     }
 
