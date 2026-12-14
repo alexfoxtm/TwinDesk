@@ -25,8 +25,16 @@ final class SampleHandler: RPBroadcastSampleHandler {
     // Every encoder release, counted where it happens. The app never reads it: the offline
     // fixture (ios/test/broadcast-session.swift) checks that a finish releases once, not twice.
     private(set) var encoderReleases = 0
+    // Bumped at every new encoder (configure). An encode completion carries the generation it was
+    // submitted under; one from a replaced encoder (a size or settings change, a restart) is
+    // dropped instead of being sent under the new session's hello and config.
+    private var encoderGeneration = 0
     private var size = (w: 0, h: 0)
     private var srcSize = (w: 0, h: 0)
+    // The raw buffer size/orientation the current encoder was sized from. While nobody watches,
+    // a frame is compared against these (no transfer, no rotation) to spot a size change.
+    private var rawSize = (w: 0, h: 0)
+    private var rawOrient: UInt32 = CGImagePropertyOrientation.up.rawValue
     private var maxSize = 1920
     private var bitrate = 8_000_000
     private var fps = 30
@@ -65,6 +73,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
             lastFrame = .invalid
             forceKey = true
             sentConfig = nil
+            rawSize = (0, 0)
+            rawOrient = CGImagePropertyOrientation.up.rawValue
             releaseSession() // a restart starts from a clean encoder, never the old one
             conn?.cancel()
             conn = c
@@ -135,9 +145,20 @@ final class SampleHandler: RPBroadcastSampleHandler {
             // At most `fps`, and never while the socket is backed up (frames dropped, not queued).
             if lastFrame.isValid, CMTimeGetSeconds(CMTimeSubtract(pts, lastFrame)) < 1.0 / Double(fps) - 0.002 { return }
             if inflight > 3 << 20 { forceKey = true; return }
-            if !wanted && session != nil { return } // sized and said (hello); nothing to encode for
+            if !wanted && session != nil {
+                // Nobody watches yet: the screen is only sized (hello), nothing encoded. A size
+                // change is still tracked -- from the raw buffer's size and orientation, which
+                // costs nothing -- so the old encoder ends and the new size is said now, not
+                // whenever a watcher happens to arrive. A frame captured before a change that
+                // arrives after it carries an earlier timestamp than the change frame and is
+                // dropped by the rate check above, so it cannot flip the size back.
+                if CVPixelBufferGetWidth(raw) == rawSize.w, CVPixelBufferGetHeight(raw) == rawSize.h,
+                   orient.rawValue == rawOrient { return }
+            }
             lastFrame = pts
             guard let px = upright(raw, orient) else { return }
+            rawSize = (CVPixelBufferGetWidth(raw), CVPixelBufferGetHeight(raw))
+            rawOrient = orient.rawValue
             let w = CVPixelBufferGetWidth(px), h = CVPixelBufferGetHeight(px)
             if session == nil || w != srcSize.w || h != srcSize.h { makeSession(w, h) }
             guard let s = session, wanted else { return }
@@ -147,11 +168,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 props = [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary
             }
             let current = conn
+            let gen = encoderGeneration
             VTCompressionSessionEncodeFrame(s, imageBuffer: px, presentationTimeStamp: pts, duration: .invalid,
                                             frameProperties: props, infoFlagsOut: nil) { [weak self] status, _, sb in
                 guard status == noErr, let sb = sb, let self = self else { return }
                 self.q.async {
-                    guard self.active, let current = current, self.conn === current else { return }
+                    guard self.active, self.encoderGeneration == gen, let current = current, self.conn === current else { return }
                     self.encoded(sb)
                 }
             }
@@ -234,6 +256,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
         VTCompressionSessionPrepareToEncodeFrames(s)
         session = s
+        encoderGeneration += 1
         size = (w, h)
         forceKey = true
         sentConfig = nil

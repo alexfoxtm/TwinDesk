@@ -28,9 +28,9 @@ struct BroadcastSessionFixture {
 
     // One synthetic video frame (no screen capture): a small BGRA image at a given timestamp,
     // which the extension sizes and encodes as it would a real one.
-    static func videoFrame(_ pts: Int64) -> CMSampleBuffer? {
+    static func videoFrame(_ pts: Int64, _ w: Int = 64, _ h: Int = 48) -> CMSampleBuffer? {
         var pb: CVPixelBuffer?
-        guard CVPixelBufferCreate(nil, 64, 48, kCVPixelFormatType_32BGRA, nil, &pb) == kCVReturnSuccess, let pb else { return nil }
+        guard CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, nil, &pb) == kCVReturnSuccess, let pb else { return nil }
         var fd: CMVideoFormatDescription?
         guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pb, formatDescriptionOut: &fd) == noErr, let fd else { return nil }
         var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: pts, timescale: 30), decodeTimeStamp: .invalid)
@@ -51,12 +51,16 @@ struct BroadcastSessionFixture {
         private var closedConns: Set<ObjectIdentifier> = []
         private var stoppedCount = 0
         private var packetCount = 0
+        private var helloSizes: [[Int]] = []
+        private var eventLog: [String] = [] // "hello" / "pkt", wire order, all connections
         private var isReady = false
 
         var ready: Bool { lock.lock(); defer { lock.unlock() }; return isReady }
         var conns: [NWConnection] { lock.lock(); defer { lock.unlock() }; return stored }
         var stopped: Int { lock.lock(); defer { lock.unlock() }; return stoppedCount }
         var packets: Int { lock.lock(); defer { lock.unlock() }; return packetCount }
+        var hellos: [[Int]] { lock.lock(); defer { lock.unlock() }; return helloSizes }
+        var events: [String] { lock.lock(); defer { lock.unlock() }; return eventLog }
         func isClosed(_ c: NWConnection) -> Bool {
             lock.lock(); defer { lock.unlock() }; return closedConns.contains(ObjectIdentifier(c))
         }
@@ -111,7 +115,12 @@ struct BroadcastSessionFixture {
                 buf = buf.subdata(in: (5 + n)..<buf.endIndex)
                 if type == 1, let m = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
                    m["stopped"] != nil { stoppedCount += 1 }
-                if type == 2 { packetCount += 1 }
+                if type == 1, let m = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+                   m["hello"] != nil {
+                    helloSizes.append([m["w"] as? Int ?? -1, m["h"] as? Int ?? -1, m["sw"] as? Int ?? -1, m["sh"] as? Int ?? -1])
+                    eventLog.append("hello")
+                }
+                if type == 2 { packetCount += 1; eventLog.append("pkt") }
             }
             buffers[ObjectIdentifier(c)] = buf
         }
@@ -303,10 +312,118 @@ struct BroadcastSessionFixture {
             check(h.encoderReleases == second + 1, "H: the late finish adds nothing")
         }
 
+        // I. A resolution change in the same session: the old encoder ends exactly once, exactly
+        // one new encoder starts (one hello, at the new size), and a frame captured before the
+        // change that arrives after it does nothing -- while the new encoder keeps encoding.
+        do {
+            let base = app.conns.count
+            let h = handler()
+            start(h)
+            check(wait(2) { app.conns.count == base + 1 }, "I: the extension connects")
+            settle()
+            let c = app.conns[base]
+            let hello0 = app.hellos.count
+            check(turnOn(h, c), "I: the first size encodes")
+            check(wait(1) { app.hellos.count == hello0 + 1 }, "I: one hello for the first size: \(app.hellos.count - hello0)")
+            check(app.hellos.last == [64, 48, 64, 48], "I: the first hello carries the first size: \(app.hellos.last ?? [])")
+            let relA = h.encoderReleases
+            let pk1 = app.packets
+            var bOk = false
+            for i in 20...27 {
+                if let f = videoFrame(Int64(i), 96, 64) { h.processSampleBuffer(f, with: .video) }
+                if wait(0.3, { app.hellos.count == hello0 + 2 && app.packets > pk1 }) { bOk = true; break }
+            }
+            check(bOk, "I: the new size encodes")
+            Thread.sleep(forTimeInterval: 0.4)
+            check(app.hellos.count == hello0 + 2, "I: exactly one new hello for the new size: \(app.hellos.count - hello0)")
+            check(app.hellos.last == [96, 64, 96, 64], "I: the new hello carries the new size: \(app.hellos.last ?? [])")
+            check(h.encoderReleases == relA + 1, "I: the change releases the old encoder exactly once: \(h.encoderReleases - relA)")
+            let pkB = app.packets, relB = h.encoderReleases, helloB = app.hellos.count
+            // A frame captured before the change (pts 5, before the new size's 20+) delivered
+            // after it: it must not end the new encoder, start another, or send a packet.
+            if let f = videoFrame(5) { h.processSampleBuffer(f, with: .video) }
+            Thread.sleep(forTimeInterval: 0.4)
+            check(h.encoderReleases == relB, "I: a late old-size frame releases nothing")
+            check(app.hellos.count == helloB, "I: a late old-size frame starts no encoder")
+            check(app.packets == pkB, "I: a late old-size frame sends no packet")
+            let pk2 = app.packets
+            var stillOk = false
+            for i in 30...37 {
+                if let f = videoFrame(Int64(i), 96, 64) { h.processSampleBuffer(f, with: .video) }
+                if wait(0.3, { app.packets > pk2 }) { stillOk = true; break }
+            }
+            check(stillOk, "I: the new encoder keeps encoding after the late frame")
+            check(h.encoderReleases == relB, "I: and still no second release")
+            h.broadcastFinished()
+            check(wait(1) { h.encoderReleases == relB + 1 }, "I: the finish releases the new encoder once")
+        }
+
+        // J. A late encoded frame from the old encoder: an old-size frame is submitted, then the
+        // size changes before its completion lands. Its packet (config + frame) must not be sent
+        // under the new hello -- only the new keyframe's config and frame follow that hello.
+        do {
+            let base = app.conns.count
+            let event0 = app.events.count
+            let h = handler()
+            start(h)
+            check(wait(2) { app.conns.count == base + 1 }, "J: the extension connects")
+            settle()
+            let c = app.conns[base]
+            app.send(["want": 1], on: c)
+            Thread.sleep(forTimeInterval: 0.2)
+            if let f = videoFrame(1) { h.processSampleBuffer(f, with: .video) }
+            if let f = videoFrame(10, 96, 64) { h.processSampleBuffer(f, with: .video) }
+            func afterLastHello() -> Int {
+                let ev = Array(app.events[event0...])
+                guard let last = ev.lastIndex(of: "hello") else { return -1 }
+                return ev[(last + 1)...].filter { $0 == "pkt" }.count
+            }
+            check(wait(2) { afterLastHello() >= 2 }, "J: the new encoder's keyframe arrives: \(afterLastHello())")
+            Thread.sleep(forTimeInterval: 0.4)
+            check(Array(app.events[event0...]).filter { $0 == "hello" }.count == 2, "J: exactly two hellos: \(app.events[event0...])")
+            check(afterLastHello() == 2, "J: only the new keyframe's config and frame follow the new hello: \(afterLastHello())")
+            check(h.encoderReleases == 1, "J: the change released the old encoder once: \(h.encoderReleases)")
+            h.broadcastFinished()
+            check(wait(1) { h.encoderReleases == 2 }, "J: the finish releases the new encoder once")
+        }
+
+        // K. A resolution change while nobody watches (sizing only): it still ends the old
+        // encoder once and says the new size once; the same size again does nothing, and the
+        // resized encoder encodes once a watcher arrives.
+        do {
+            let base = app.conns.count
+            let h = handler()
+            start(h)
+            check(wait(2) { app.conns.count == base + 1 }, "K: the extension connects")
+            settle()
+            let c = app.conns[base]
+            let hello0 = app.hellos.count
+            if let f = videoFrame(1) { h.processSampleBuffer(f, with: .video) }
+            check(wait(1) { app.hellos.count == hello0 + 1 }, "K: the first size is sized while unwatched")
+            let relA = h.encoderReleases
+            if let f = videoFrame(2) { h.processSampleBuffer(f, with: .video) }
+            Thread.sleep(forTimeInterval: 0.3)
+            check(app.hellos.count == hello0 + 1 && h.encoderReleases == relA, "K: the same size again while unwatched does nothing")
+            if let f = videoFrame(10, 96, 64) { h.processSampleBuffer(f, with: .video) }
+            check(wait(1) { app.hellos.count == hello0 + 2 }, "K: an unwatched change says the new size once: \(app.hellos.count - hello0)")
+            check(app.hellos.last == [96, 64, 96, 64], "K: the unwatched hello carries the new size: \(app.hellos.last ?? [])")
+            check(h.encoderReleases == relA + 1, "K: an unwatched change releases the old encoder once: \(h.encoderReleases - relA)")
+            let pk0 = app.packets
+            app.send(["want": 1], on: c)
+            var ok = false
+            for i in 20...27 {
+                if let f = videoFrame(Int64(i), 96, 64) { h.processSampleBuffer(f, with: .video) }
+                if wait(0.3, { app.packets > pk0 }) { ok = true; break }
+            }
+            check(ok, "K: the resized encoder encodes once watched")
+            check(wait(1) { app.hellos.count == hello0 + 2 }, "K: watching starts no second encoder")
+            h.broadcastFinished()
+        }
+
         if failures != 0 {
             FileHandle.standardError.write(Data("broadcast-session: \(failures) failed\n".utf8))
             exit(1)
         }
-        print("broadcast-session: completion and cancel are per session; stale callbacks change nothing; the encoder is released once.")
+        print("broadcast-session: completion and cancel are per session; stale callbacks change nothing; the encoder is released once; a size change ends the old encoder and starts exactly one new one.")
     }
 }
