@@ -1,4 +1,35 @@
-# Integration receipt: lane M1 writer (round 2/3)
+# Integration receipt: lane M3 writer (round 3/3)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-3`
+- branch: `t3-integrated-candidate-3`, base `t3-integrated-candidate-2` (`cf3dae4a`, round 2)
+- direction: two lanes one at a time in brief order; both merged. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane branch | Lane SHA | Merge commit | Conflicts | Resolution |
+|---|---|---|---|---|---|
+| 1 | `t3-ios-about-fork` | `2362f144` | `779d1f2d` | `mac/test/about-fork-link.js` (content), `receipt.md` (add/add) | Candidate's Web About checks kept and the lane's iOS About + handset About checks added, so the fixture keeps every Mac, TV, Web, iOS and handset assertion; the accumulator receipt keeps the M2 text and appends the lane receipt |
+| 2 | `t3-ios-i18n-fix` | `28c3e6dd` | `d49857c0` | none | clean merge (`ios/Broadcast/SampleHandler.swift` only) |
+
+Both lane tips are ancestors of HEAD. No check was dropped.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| about-fork-link | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+| ios-i18n | `node shared/test/ios-i18n.js` | 0 (`ios-i18n: 1193 texts in 8 languages, placeholders checked`) |
+| i18n siblings (17) | `node shared/test/{i18n,lang-pick,i18n-callaudio,i18n-mac,i18n-mac-features,i18n-mac-general,i18n-mac-shell,i18n-player-owners,i18n-phone-errors,i18n-hud,i18n-callpop-owner,i18n-update-notifications,android-i18n,web-i18n,traymenu,packaging,fork-scheme}.js` | 0 each (18/18 including ios-i18n) |
+| updater-precedence | `node shared/test/updater-precedence.js` | 0 (3 tests, 3 pass, 0 fail) |
+| candidate-evidence | `node mac/test/candidate-evidence.js` | 0 (`candidate-evidence: ok`) |
+| mesh phones | `NODE_PATH=<coordinator>/node_modules node mac/mesh/test/phones.test.js` | 0 (6 passed, 0 failed) |
+
+`ws` came from the coordinator repo's `node_modules` via `NODE_PATH`; nothing was installed in this worktree.
+
+## Unresolved
+
+None. The M2 receipt's open `ios-i18n` failure (3 unused zh-CN strings) is closed by merge 2: it now exits 0.
+
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-2`
 - branch: `t3-integrated-candidate-2`, base `t3-integrated-candidate` (`f4d92680`, round 1)
