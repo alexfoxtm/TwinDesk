@@ -985,7 +985,7 @@ struct AboutView: View {
                     DenseRow(symbol: "chevron.left.forwardslash.chevron.right", title: tr("Source code"), hint: "github.com/alexfoxtm/TwinDesk") {
                         Button("GitHub") { openURL(Self.github) }.secondaryButton()
                     }
-                    DenseRow(symbol: "arrow.down.circle", title: tr("All releases"), hint: tr("TwinDesk for macOS, Windows and Linux")) {
+                    DenseRow(symbol: "arrow.down.circle", title: tr("All releases"), hint: tr("Downloads for this fork")) {
                         Button(tr("Releases")) { openURL(Self.releases) }.secondaryButton()
                     }
                     DenseRow(symbol: "ladybug", title: tr("Report a problem"), hint: tr("Issues on GitHub")) {
