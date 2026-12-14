@@ -831,3 +831,33 @@ plist DTD). Nothing to fix there.
 ## Open
 
 `docs/tests.md` rows for these four fixtures are not added here: the brief limits this lane to new test files and this receipt. The coordinating lane should add them.
+
+---
+
+# Receipt: port-coverage gap 7 hardened (round 2/3)
+
+- Worktree: `~/orca/tmp/t3-gap7-harden`
+- Branch: `t3-gap7-harden`, base `e8af6ea8` (the gap 7/8/9 pin)
+- Scope: only the gap 7 test files (`mac/test/notif-gear-settings.js`, `shared/test/search-opens-gear.js`) and this receipt. No product code, push or device.
+
+## Review holes, fixed
+
+1. **The not-above walk skipped lists.** `find()` recursed only into `.children`, but `gear.top` and `gear.main` are arrays, so it returned nothing and "the card is not above the settings" could never fail. It now walks arrays as well as node children, so a card in either list is found.
+2. **The search stub had no parent chain.** `row.parentElement` was `null`, so `ui-search.js`'s hidden-ancestor walk never reached the hidden `.gear-settings`, and a row that the real search skips was modelled as a result. The row now chains row -> settings -> page. A row under a closed gear is skipped (not offered); a row found while the gear was open still reopens it when the gear closes before the pick.
+
+## Mutants (source mutated, test red, then restored)
+
+| Test | Mutant | Exit |
+|---|---|---|
+| `mac/test/notif-gear-settings.js` | `batCard` also placed in `gear.main` (kept in settings) | 1 (`the card is not above the settings`, 1 !== 0) |
+| `shared/test/search-opens-gear.js` | the `closest('.feed-settings, .gear-settings')` + `settings.open()` lines removed from `shared/ui-search.js` | 1 (`a setting whose gear closes before the pick reopens it`: opened `[]`, expected `['open']`) |
+
+The earlier "card only moved to main" mutant also exits 1, now on the settings-length assertion.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| gap 7a | `node mac/test/notif-gear-settings.js` | 0 (`notif-gear-settings: ok`) |
+| gap 7b | `node shared/test/search-opens-gear.js` | 0 (4 pass) |
+| neighbours | `node shared/test/ui-feed.js`, `node shared/test/search.js`, `node mac/test/notification-permission.js` | 0 each |

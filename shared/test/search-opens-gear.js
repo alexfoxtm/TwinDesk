@@ -30,11 +30,14 @@ function el(tag, props = {}, children = []) {
 }
 
 // One search over a page 'x' whose one row ('Battery alerts') lives in a settings view.
-function search({ settingsHidden = true, inSettings = true } = {}) {
+// The row has the real parent chain (row -> settings -> page): ui-search.js walks it and skips a
+// row hidden under the settings, so a closed gear's rows are never offered. `closeBeforePick`
+// hides the settings after the results are drawn, the one way a found row meets a closed gear.
+function search({ settingsHidden = true, inSettings = true, closeBeforePick = false } = {}) {
   const opened = [];
   const went = [];
   const queued = [];
-  const settings = { hidden: settingsHidden, open() { opened.push('open'); } };
+  const settings = { hidden: settingsHidden, parentElement: null, open() { opened.push('open'); } };
   const row = {
     dataset: {}, parentElement: null, hidden: false,
     closest: (sel) => (inSettings && sel === '.feed-settings, .gear-settings' ? settings : null),
@@ -43,6 +46,8 @@ function search({ settingsHidden = true, inSettings = true } = {}) {
     scrollIntoView() {}, classList: { add() {}, remove() {} },
   };
   const pageX = { querySelectorAll: (sel) => (sel === '.row' ? [row] : []) };
+  row.parentElement = inSettings ? settings : pageX;
+  settings.parentElement = pageX;
   const navItem = { dataset: { base: 'x' }, querySelector: () => ({ textContent: 'Page X' }), closest: () => null };
   let tab;
   const UI = {
@@ -61,17 +66,25 @@ function search({ settingsHidden = true, inSettings = true } = {}) {
     window: { TDSearch: S, addEventListener() {}, matchMedia: () => ({ matches: true }) },
   });
   UI.search();
-  const box = document.body.children[0].children[0].children.at(-1).children.at(-1); // overlay > pop > bar > input
+  const pop = document.body.children[0].children[0]; // overlay > pop
+  const list = pop.children[0];
+  const box = pop.children.at(-1).children.at(-1); // bar > input
   box.value = 'battery';
   box.listeners.input();
-  const item = document.body.children[0].children[0].children[0].children[0]; // overlay > pop > list > li
-  item.onclick();
+  const results = list.children;
+  if (closeBeforePick) settings.hidden = true;
+  if (results[0]) results[0].onclick();
   for (const fn of queued.splice(0)) fn();
-  return { opened, went };
+  return { opened, went, results };
 }
 
-test('a setting inside the gear opens the settings before it is lit', () => {
-  const { opened, went } = search();
+test('a setting in a closed gear is skipped, not offered', () => {
+  const { results } = search({ settingsHidden: true });
+  assert.equal(results.length, 0, 'the row hidden under the settings is not a result');
+});
+
+test('a setting whose gear closes before the pick reopens it', () => {
+  const { opened, went } = search({ settingsHidden: false, closeBeforePick: true });
   assert.deepEqual(went, ['x']);
   assert.deepEqual(opened, ['open']);
 });

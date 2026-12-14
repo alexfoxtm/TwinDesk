@@ -42,8 +42,12 @@ function page() {
   return { gear, switches, saved };
 }
 
+// The gear view holds its parts both ways: `top` and `main` arrive as lists (UI.gearView takes
+// arrays) while built nodes hold `.children`. Walk both, so a card moved into either list is
+// really found and the "not above the settings" check below can fail.
 const find = (n, pred, out = []) => {
   if (!n || typeof n !== 'object') return out;
+  if (Array.isArray(n)) { for (const c of n) find(c, pred, out); return out; }
   if (pred(n)) out.push(n);
   for (const c of n.children || []) find(c, pred, out);
   return out;
