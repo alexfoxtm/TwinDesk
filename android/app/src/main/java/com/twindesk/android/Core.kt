@@ -470,7 +470,10 @@ class Core private constructor(val ctx: Context) : Link.Events {
         if (link.connected || link.state == "connecting" || link.pair != null || peer.connected) return
         val known = store.hosts().find { it.id == h.id } ?: return
         Log.i("TwinDesk", "opened: reconnecting to ${known.name}")
-        bg.execute { connect(known, false) }
+        // The dial runs later on bg and Link's queue. Disconnect or another connection choice
+        // after this point bumps returnGeneration, so the queued resume must not dial then.
+        val generation = returnGeneration
+        bg.execute { connect(known, false) { generation == returnGeneration } }
     }
     fun background() {
         if ((link.embedded && link.host != null) || (returnHost() != null && inBackground())) link.pauseConnecting()
@@ -1449,7 +1452,12 @@ class Core private constructor(val ctx: Context) : Link.Events {
         val known = store.hosts().find { it.id == h.id } ?: return
         val seen = discovery.found[h.id]
         val changedAddress = seen != null && (seen.address != known.address || seen.port != known.port)
-        connect(known, triedNet && !changedAddress)
+        // The dial runs later on Link's queue, so check the intent again there: Disconnect or
+        // another connection choice since this callback must cancel it, not only clear resumeHost.
+        val generation = returnGeneration
+        connect(known, triedNet && !changedAddress) {
+            generation == returnGeneration && resumeHost?.let { it.id == h.id && it.fp == h.fp } == true
+        }
         resumeUntil = until // connect() clears it; keep the window open for the next drop
     }
 
