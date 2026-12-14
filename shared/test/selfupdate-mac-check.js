@@ -5,8 +5,8 @@
 // Contents/Library/SystemExtensions. The canonical Mac build always ships MacShareShare, even when
 // the installed app predates it; the Camera system extension is optional and checked only when it
 // is there; Broadcast is not a Mac extension. An official fork asset is exactly the release tag's
-// marketing version and build, canonically spelled; a malformed, unreadable or missing piece
-// refuses, never passes.
+// marketing version and build, canonically spelled; a malformed or unreadable plist refuses, never
+// passes, and a tag without a build accepts a bundle whose CFBundleVersion is absent.
 'use strict';
 const fs = require('fs');
 const Module = require('module');
@@ -153,14 +153,29 @@ const cases = [
   { name: 'an installed Camera system extension cannot be dropped', tag: '3.3.4-173',
     app: { camera: true }, expect: /missing the io\.github\.alexfoxtm\.twindesk\.camera system extension/ },
 
-  // The no-fork-tag / marketing-only debug flow still ignores the build, but does not skip the
-  // structure checks: fields are read, and the canonical extension is still required.
+  // The no-fork-tag / marketing-only debug flow ignores the build and never reads CFBundleVersion,
+  // so a genuinely absent key is accepted there; the marketing field is still read and checked,
+  // and the canonical extension is still required.
   { name: 'a marketing-only tag leaves the build alone', tag: '3.3.4',
     change: (staged) => setField(shareDir(staged), 'CFBundleVersion', '172'), expect: null },
   { name: 'a marketing-only tag accepts an empty build', tag: '3.3.4',
     change: (staged) => setField(shareDir(staged), 'CFBundleVersion', ''), expect: null },
+  { name: 'a marketing-only tag accepts an empty app build', tag: '3.3.4',
+    change: (staged) => setField(staged, 'CFBundleVersion', ''), expect: null },
+  { name: 'a marketing-only tag accepts an app with no build', tag: '3.3.4',
+    change: (staged) => setField(staged, 'CFBundleVersion', undefined), expect: null },
+  { name: 'a marketing-only tag accepts a MacShareShare with no build', tag: '3.3.4',
+    change: (staged) => setField(shareDir(staged), 'CFBundleVersion', undefined), expect: null },
+  { name: 'a marketing-only tag still refuses a malformed MacShareShare plist', tag: '3.3.4',
+    change: (staged) => malformed(shareDir(staged)), expect: /MacShareShare Info\.plist can’t be read/ },
   { name: 'no tag leaves the build alone', tag: '',
     change: (staged) => setField(shareDir(staged), 'CFBundleVersion', '172'), expect: null },
+  { name: 'no tag accepts an empty app build', tag: '',
+    change: (staged) => setField(staged, 'CFBundleVersion', ''), expect: null },
+  { name: 'no tag accepts an app with no build', tag: '',
+    change: (staged) => setField(staged, 'CFBundleVersion', undefined), expect: null },
+  { name: 'no tag accepts a MacShareShare with no build', tag: '',
+    change: (staged) => setField(shareDir(staged), 'CFBundleVersion', undefined), expect: null },
   { name: 'no tag still refuses a malformed MacShareShare plist', tag: '',
     change: (staged) => malformed(shareDir(staged)), expect: /MacShareShare Info\.plist can’t be read/ },
   { name: 'no tag still needs the canonical MacShareShare', tag: '',

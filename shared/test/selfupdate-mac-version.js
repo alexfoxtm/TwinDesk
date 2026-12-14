@@ -75,6 +75,13 @@ async function verdict(tag) {
   assert.strictEqual(await verdict('3.3.4-173'), 'Broadcast has build none, not 173',
     'a tag that names a build needs the extension’s build too');
   assert.strictEqual(await verdict('3.3.4'), '', 'without a build in the tag, a missing build is fine');
+  // A tag without a build never reads CFBundleVersion at all: an absent key is not a refusal.
+  const noBuild = async (plist, key) => {
+    if (key === 'CFBundleVersion') throw new Error('CFBundleVersion must not be read without a build in the tag');
+    return JSON.parse(fs.readFileSync(plist, 'utf8'))[key] || '';
+  };
+  assert.deepStrictEqual((await bundleVersions(app, noBuild, { build: false })).map((b) => b.build), [null, null, null],
+    'build: false reads only the marketing field');
   write('TwinDesk', '3.3.4', '172');
   assert.strictEqual(await verdict('3.3.4-173'), 'TwinDesk has build 172, not 173');
   console.log('selfupdate-mac-version: ok');
