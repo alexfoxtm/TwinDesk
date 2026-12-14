@@ -1,3 +1,50 @@
+# Integration receipt: SubQ writer (round 1/3, t3-integrated-next2)
+
+- worktree: `~/orca/tmp/t3-integrated-next2`
+- branch: `t3-integrated-next2`, base `eef91d92` (pushed main, candidate 13 head)
+- head: `231a7660` before this receipt (the receipt is committed with it)
+- direction: seven cleared lanes, in merge order: M14 `6ca88946`, M15 `17c2f1c6`, M16 `f93cb514`, `t3-docs-applog` `8416e20f`, `t3-display-pin` `2055dfc9`, `t3-ble-serve-pin` `5c8380cd`, `t3-eperm-pin` `b5323588`. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | SHA | Merge commit | Verdict source | Exits (candidate receipt) |
+|---|---|---|---|---|---|
+| 1 | `t3-integrated-candidate-14` (M14; contains `t3-docs-turn` `7c45015e`) | `6ca88946` | `525702c3` | Grok review "Review TURN row fix": "Verdict: pass. No High finding."; M14 receipt: "one Grok-cleared lane" | embedded tailnet 0 (6 pass), reachability 0 |
+| 2 | `t3-integrated-candidate-15` (M15; contains `t3-crashpath-test` `34f2a25d`) | `17c2f1c6` | `1d0e8ca6` | Grok review "Review crash-path test": "Verdict: Pass. No High finding."; M15 receipt: "one Grok-reviewed lane" | applog 0, watchdog 0, peer logs 0, release matrix 0 |
+| 3 | `t3-integrated-candidate-16` (M16; contains `t3-docs-crashpath` `906f9cde`) | `f93cb514` | `0430289f` | Grok review "Review crash docs row": "Verdict: accurate. No real High finding."; M16 receipt: "one Grok-cleared docs lane" | reachability 0, applog 0 |
+| 4 | `t3-docs-applog` | `8416e20f` | `b7d61caa` | Grok review "Review applog docs rows": "Verdict: pass. No REAL High finding." | applog 0, watchdog 0, reachability 0 |
+| 5 | `t3-display-pin` | `2055dfc9` | `789ccd93` | Grok review "Review display pin": "Verdict: no REAL High." | displays-config-id 0 (2 pass), mutants 1 |
+| 6 | `t3-ble-serve-pin` | `5c8380cd` | `6cc09ea5` | Grok review "Review BLE pin": "Verdict: pass. No High." | ble-serve 0 (22 mutants caught), mutant 1, revert 0, node --check 0 |
+| 7 | `t3-eperm-pin` | `b5323588` | `231a7660` | Grok review "Review EPERM pin": "Verdict: Accept. High: none." | Gradle 0 (BUILD SUCCESSFUL, 3 tests, 0 failures), mutant red 1 |
+
+The Grok verdicts above are read from the round's receipt at `t3-integrated-next` `dc39d1e2`, which quotes each review; the lane receipts themselves state no verdict except M14/M15/M16 ("Grok-cleared"/"Grok-reviewed"). Ancestry before merging: `git merge-base --is-ancestor <lane> eef91d92` -> 1 for each row; after merging, 0.
+
+Scope: every merged lane changes only test files, `docs/tests.md` and `receipt.md`; no product code. `docs/tests.md` had one conflict (row 4, applog): resolved as the union (Crash report kept, App log files and Main-thread watchdog added). Every `receipt.md` conflict was resolved to ours and the union is rebuilt below, each section once.
+
+## Re-run on the integrated tree
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| applog | `node shared/test/applog.js` | 0 (`applog: ok`) |
+| watchdog | `node shared/test/watchdog.js` | 0 (`watchdog: ok`) |
+| peer logs | `node shared/test/peerlogs.test.js` | 0 (`peerlogs: all passed`) |
+| display config id | `node --test mac/test/displays-config-id.js` | 0 (2 pass, 0 fail) |
+| BLE serve pin | `node shared/test/ble-serve.js` | 0 (`ble-serve: ok (22 mutants caught, 2 reordered controls pass)`) |
+| embedded tailnet | `node --test mac/test/embedded-tailnet.test.js` | 0 (6 pass, 0 fail) |
+| EPERM (Gradle, compile slot held) | from `android/`: `./gradlew :app:testFullDebugUnitTest --tests '*DiscoveryLanBlockedTest' --offline` | 0 (`BUILD SUCCESSFUL in 30s`) |
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+## Blocked
+
+- `t3-perf-timers` `e54d8374` - no Grok PASS verdict is recorded. Its receipt (`~/orca/tmp/t3-perf-timers/receipt.md`) has exits but no review, and the round receipt says "fix lanes still in flight; no Grok review recorded". The brief says the review just completed clean, but until the verdict is written into a receipt the gate keeps it out.
+- `t3-mesh-wire` `d9c90a7b` - that commit does not exist in the repository; the nearest is `d9cc0a7b` on `t3-mesh-wire-pin`. It needs the corrected SHA and a recorded verdict.
+
+## Already in base (skipped)
+
+`t3-gaps-789` `e8af6ea8`, `t3-gap7-harden` `86da6307` (base already has it; it adds nothing), `t3-bundle-pin` `64f47e30`, `t3-screen-row` `90fb0c95`, `t3-shared-reverse` `78653adf`, `t3-headless-test` `811f3ec9`, `t3-headless-fix` `0360a9ff`, `t3-turn-race` `d9c90ceb`, `t3-vercode` `5907544e`, `t3-keys` `4ff0d2fd`, `t3-pin-updater` `00715fee`, M17 `09496f0d`. `t3-docs-turn` `7c45015e` and `t3-docs-crashpath` `906f9cde` became ancestors through rows 1 and 3.
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 14)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-14`
@@ -23,6 +70,186 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0) prepended to P
 ## Unresolved
 
 None from this merge. The candidate-13 stack's unresolved items are inherited below.
+
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 15)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-15`
+- branch: `t3-integrated-candidate-15`, base `eef91d92` (pushed main, candidate 13 head)
+- head: this commit (the receipt is committed with it)
+- direction: one Grok-reviewed lane, `t3-crashpath-test` `34f2a25d`. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Source | SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-crashpath-test` | `34f2a25d` | this commit | none (auto-merged; the base is the candidate-13 head). `receipt.md` auto-resolved to the lane's 45-line receipt and dropped the prior stack, so the union is rebuilt by hand: this receipt, the crashpath receipt once, then the full candidate-13 stack. `shared/test/applog.js` auto-merged |
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules` (no install in this worktree).
+
+| Check | Command | Exit |
+|---|---|---|
+| applog | `node shared/test/applog.js` | 0 (`applog: ok`) |
+| watchdog | `node shared/test/watchdog.js` | 0 (`watchdog: ok`) |
+| peer logs | `node shared/test/peerlogs.test.js` | 0 (`peerlogs: all passed`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+## Unresolved
+
+None from this merge. The applog test now asserts the helper-process crash branch; `docs/tests.md` still has no applog or watchdog row (the lane receipt says so). The candidate-13 unresolved items are inherited in the stack below.
+
+# Receipt: crash-report path test-check, round 1/3 (SubQ writer)
+
+- Worktree: `~/orca/tmp/t3-crashpath-test`
+- Branch: `t3-crashpath-test`, base `eef91d92` (integrated candidate 13)
+- Files: `shared/test/applog.js`, this receipt. No push, no device, no build.
+
+## What was checked
+
+| Path | Test | Verdict |
+|---|---|---|
+| `render-process-gone` -> `crash.log` | `shared/test/applog.js` | covered |
+| `child-process-gone` non-clean (helper crash) -> `crash.log` | none | **not covered** |
+| `child-process-gone` clean exit -> no line | `shared/test/applog.js` | covered |
+| watchdog stall -> `crash.log` fields | `shared/test/watchdog.js` | covered |
+| peer copies `crash.log` | `shared/test/peerlogs.test.js` | covered |
+| `DebugLocal.files()` lists `crash.log` | none | not covered (listing only, not the report) |
+
+The renderer crash was asserted, but the helper branch of the same handler was only
+asserted as the clean-exit negative. `docs/tests.md` has no row for applog or watchdog
+crash reports at all.
+
+## Change
+
+`shared/test/applog.js`: assert `crash.log` exists, keep the renderer assertion with its
+`[crash]` prefix, and emit a synthetic `child-process-gone` (`Utility`, `Network Service`,
+`crashed`, exit 9) and assert the kind, process name, reason and exit code are in the line.
+Nothing crashes for real; both events are `app.emit`.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0).
+
+| Tree | Command | Exit |
+|---|---|---|
+| Pre-change | `node shared/test/applog.js` | 0 (`applog: ok`) |
+| With the new assertions | `node shared/test/applog.js` | 0 (`applog: ok`) |
+| Mutant: `child-process-gone` handler always returns | `node shared/test/applog.js` | 1 (`AssertionError: a helper crash: ...`) |
+| Mutant reverted | `node shared/test/applog.js` | 0 (`applog: ok`) |
+| Adjacent | `node shared/test/watchdog.js` | 0 (`watchdog: ok`) |
+| Adjacent | `node shared/test/peerlogs.test.js` | 0 (`peerlogs: all passed`) |
+
+## Unresolved
+
+`docs/tests.md` has no crash-report row; a row covering applog and watchdog would make the
+map match the tree. Left out of this round because no new test file was added.
+
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 16)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-16`
+- branch: `t3-integrated-candidate-16`, base `eef91d92` (pushed main)
+- head: `f7a0868c` before this receipt (this receipt is the commit after it)
+- direction: one Grok-cleared docs lane, `t3-docs-crashpath` `906f9cde`. Docs + receipt only. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Source | SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-docs-crashpath` | `906f9cde` | `f7a0868c` | `docs/tests.md` and `receipt.md` (content); union. `docs/tests.md` keeps the candidate rows (Pairing time limits, Peer logs, Tailnet address choice) and appends the Crash report row once. `receipt.md` keeps the candidate-13 stack and appends the crashpath receipt once |
+
+Lane ancestry: `git merge-base --is-ancestor 906f9cde HEAD` -> 0. The lane's diff from its merge base is `docs/tests.md` (+1 row) and `receipt.md` only.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); the host node is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+| applog | `node shared/test/applog.js` | 0 (`applog: ok`) |
+
+## Unresolved
+
+None from this merge.
+
+---
+
+# Receipt: app log and watchdog coverage rows (SubQ writer docs, round 1/3)
+
+- worktree: `~/orca/tmp/t3-docs-applog`
+- branch: `t3-docs-applog`, base `eef91d92` (integrated candidate 13)
+- files: `docs/tests.md`, this receipt. No push, no device, no build.
+- head: this commit (the receipt is committed with it)
+
+## Rows added (2)
+
+Both appended to the Existing coverage table, each written from a full read of the test in this tree:
+
+| Row | Test | Asserted, not more |
+|---|---|---|
+| App log files | `shared/test/applog.js` | the start line; formatted log and warn; a 150-time repeat written once, counted at 10/100, and the total on the next line; exact three-file rotation over the cap; crash.log gets the uncaught-exception stack, the rejection and a renderer-gone line but no clean-exit GPU; a repeated crash counted at milestones, a new one stacked; crash.log capped with one older file; EPIPE written once then silent; the link line only in link-stats.log while connected, none after, never in TwinDesk.log |
+| Main-thread watchdog | `shared/test/watchdog.js` | Judge decisions for held/near miss/stuck/report-once and the asleep tick, the start rules (nothing before the first beat, a 6 s start said once, 4x the limit stuck), and the real worker: crash.log and TwinDesk.log lines, pid/uptime, process metrics (`Browser ... there`, `GPU ... gone`), the dry-run line, and the console near miss |
+
+## Not claimed
+
+`t3-crashpath-test` `34f2a25d` adds a crashed Utility child-process assertion to `shared/test/applog.js`, but it is not an ancestor of this base (`git merge-base --is-ancestor 34f2a25d HEAD` -> 1). The applog row describes only this tree; merge that lane before the docs claim the helper-process crash.
+
+## Exits (read from the log, pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/applog.js` | 0 (`applog: ok`) |
+| `node shared/test/watchdog.js` | 0 (`watchdog: ok`) |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`entries: AGENTS.md, CLAUDE.md`, `scope: docs - 26 files, 26 reachable, 0 not`) |
+
+---
+# Receipt: port-coverage gap 1/3 - iOS BLE server (BleServe.swift)
+
+- Worktree: `~/orca/tmp/t3-ble-serve-pin`
+- Branch: `t3-ble-serve-pin`, base `eef91d92` (pushed main, candidate 13)
+- Files: `shared/test/ble-serve.js` (new), this receipt. No product code changed, no push, no device, no build.
+- Gap source: `PORT-COVERAGE-AUDIT-OLD-R1.md` in `~/orca/tmp/t3-port-cover-old`, gap #1 (`2100c2fc`, upstream `b6e2ba03`, `4c7b776b`, `e5a8a39c`, `098bb62e`).
+
+## What is pinned
+
+Only the shared `blepipe` half was pinned. `ios/TwinDesk/Core/BleServe.swift` (the 351-line GATT
+server the iPhone advertises when a computer can't) had nothing. The new Node test reads the
+sources and holds the iOS server to `P.BLE` in `shared/protocol.js`, to the Android sibling
+(`BleServe.kt`, the same protocol per its header), and to what `BlePhones` consumes:
+
+| Contract | Assertions |
+|---|---|
+| GATT identity | `phoneService`/`PHONE_SERVICE` and `Ble.infoId/ctrlId/upId/downId`/`Ble.INFO..DOWN` equal `P.BLE.PHONE_SERVICE/INFO/CTRL/UP/DOWN`; the advertisement and the served `CBMutableService`/`BluetoothGattService` use that phone service |
+| Served shape | exactly INFO (read), CTRL (write+notify), UP (write+writeWithoutResponse), DOWN (notify) are added to the service, on both phones |
+| CTRL vocabulary | handles exactly `hello`, `open`, `close`; notifies exactly `want`, `closed`; hello `id` cut at 64, `name` at 100, empty name `"Computer"` |
+| Frame format | INFO and CTRL are JSON (`JSONSerialization`/`JSONObject`), UP and DOWN stay raw bytes; INFO carries `id`, `name`, `os`, and `os` is `ios` on iOS, `android` on Android |
+| Pipe framing | chunk clamp `20..512` of the MTU, 64 queued notifications, 1 MiB held before the socket |
+
+## Mutants
+
+The test carries 22 in-memory mutants of the real sources (changed service UUID on either phone,
+dropped `notify`, an unserved DOWN, a renamed CTRL op, a dropped `os`, caps 32/1024/128/2 MiB, ...);
+each must make `check()` report a problem, and two reordered-property controls must still pass. A
+real-file mutant was also run: `B7F30006` -> `B7F30005` in `BleServe.swift` turned the test red,
+and `git checkout` restored it.
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/ble-serve.js` (Node 22.24.0, the pin) | 0 (`ble-serve: ok (22 mutants caught, 2 reordered controls pass)`) |
+| the same with `phoneService` mutated to `...0005` | 1 (`BleServe.phoneService is b7f30005-..., not P.BLE.PHONE_SERVICE (b7f30006-...)`) |
+| the same after reverting | 0 |
+| `node --check shared/test/ble-serve.js` (both Node 22.24.0 and 26.15.0) | 0 |
+
+## Not done
+
+No `docs/tests.md` row: this round was limited to the new test file and this receipt. The
+coordinator should add one (e.g. "Phone BLE server contract - `shared/test/ble-serve.js`"). No
+push, as asked.
+
+---
 
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 13)
 
@@ -136,6 +363,32 @@ Node on this Mac is v26.15.0 (the pin is 22.24.0); these three shared tests carr
 > scope: docs - 26 files, 26 reachable, 0 not
 
 ---
+# Receipt: crash-report row, round 1/3 (SubQ writer docs)
+
+- Worktree: `~/orca/tmp/t3-docs-crashpath`
+- Branch: `t3-docs-crashpath`, base `8bc38b07106e92347babcf3846695338b1d9c528` (integrated main, candidate 12f)
+- Read: lane `t3-crashpath-test` head `34f2a25d` (`test(applog): a helper process crash is in crash.log too`)
+- Files: `docs/tests.md`, this receipt. No push, no device, no build.
+
+## Row added
+
+`Crash report` at the end of the Existing coverage table: the renderer line
+`[crash] render-process-gone: crashed (exit 11) file:///app.html`, a synthetic crashed
+utility process (`Utility`, `Network Service`, reason `crashed`, exit 9) writing
+`[crash] child-process-gone: Utility Network Service: crashed (exit 9)`, `crash.log`
+existing, the uncaught-exception stack and unhandled rejection, no GPU text for a clean
+exit, and the mutant: with the `child-process-gone` handler returning early the
+helper-crash assertion fails.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| applog at the lane head | `~/orca/tmp/node-22.24.0/bin/node shared/test/applog.js` in `~/orca/tmp/t3-crashpath-test` | 0 (`applog: ok`) |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+The mutant exit (1, `AssertionError: a helper crash`) is quoted from the lane receipt at
+`34f2a25d`; this docs-only lane did not rerun it.
 
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12f)
 
@@ -1889,3 +2142,36 @@ The source files were restored after each mutant (`git status` shows only the ne
 
 `docs/tests.md` is not updated; the brief limited this change to the test and this receipt.
 No push, no device.
+
+---
+
+# Receipt: Android 17 EPERM path pin (SubQ writer, round 1/3)
+
+- Worktree: `~/orca/tmp/t3-eperm-pin`
+- Branch: `t3-eperm-pin`, base `eef91d92` (pushed main)
+- Files: `android/app/src/test/java/com/twindesk/android/DiscoveryLanBlockedTest.kt` (new), this receipt section. No push, no device, no Gradle assemble.
+- Gap 3 of the port-coverage audit (`t3-port-cover-old`): the EPERM path ported in `f992ba05` (upstream `d419ad22`) had only its manifest permission contract pinned by `shared/test/android-lnp.js`.
+
+## What is pinned
+
+`Discovery.beacon()` is driven with a fake `DatagramSocket` whose `send` throws, so the whole ported chain runs: exception -> `refusedByAndroid` -> `Sent.REFUSED` -> `blocked()` -> `lanBlocked`. `lanBlocked` is what shows `LanBlockedNote` and swaps the Nearby devices grant for "Open permissions" (`MainActivity.kt:834`, `:1042`, `:2679-2686`).
+
+| Test | Asserts |
+|---|---|
+| `epermIsAndroidRefusingInEveryShapeItArrives` | EPERM as `ErrnoException.errno`, inside the message, and as a wrapped cause all raise `lanBlocked` |
+| `otherSendErrorsAreNotAndroidRefusing` | `ENETUNREACH`, `EACCES`, "Network is unreachable", and a wrapped `ENETUNREACH` do not |
+| `aRefusalShowsTheNoteOnceAndADeliveredPacketClearsIt` | the refusal sets `lanBlocked` and fires `onChange` once (a repeat fires none), and a delivered packet clears it with a second redraw |
+
+## Exits (read from the log)
+
+| Run | Command | Exit |
+|---|---|---|
+| Green | from `android/`: `./gradlew :app:testFullDebugUnitTest --tests '*DiscoveryLanBlockedTest' --offline` | 0 (`BUILD SUCCESSFUL`; XML `tests="3" skipped="0" failures="0" errors="0"`) |
+| Mutant red | same, with `Discovery.kt:362` `OsConstants.EPERM` temporarily changed to `ENETUNREACH` (reverted after) | 1 (`1 failed`: `otherSendErrorsAreNotAndroidRefusing`, `3 tests completed, 1 failed`) |
+
+Both Gradle runs held `~/orca/tmp/twindesk-compile-slot` and released it on exit.
+
+## Unresolved
+
+- `docs/tests.md` has no row for this test: the brief limits the change to the new test file and this receipt. The row is still owed.
+- The "Open permissions" tap itself is inside a file-private composable, so this pins the state it branches on, not the click.
