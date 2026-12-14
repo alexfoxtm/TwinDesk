@@ -1,3 +1,29 @@
+# Receipt: embedded tailnet under Node 22 (round 1/3, diagnosis)
+
+- Worktree: `~/orca/tmp/t3-tailnet-flake`
+- Branch: `t3-tailnet-flake`, base `9db270e0`
+- head: `9db270e0` before this receipt (this receipt is the commit after it)
+- Files: `tailnet-node22-diagnosis.md` (new), this receipt.
+- Direction: diagnosis only. No code or test change, no push, no device.
+
+## What was found
+
+`node --test mac/test/embedded-tailnet.test.js` on Node v22.24.0: 4 pass, 2 cancelled, 0 fail. The cancelled tests are `:350` and `:382`, each `cancelledByParent` with `Promise resolution is still pending but the event loop has already resolved`. On v26.15.0: 6/6 pass.
+
+Root cause is `shared/turn.js:334`: `TurnThread.start()` unrefs its worker before the readiness message. Both tests await `media.start()` with no other ref'ed handle, so the loop drains. Node 22.24.0's `test_runner/harness.js` exit handler then posts `kCancelledByParent` at once; Node 26.15.0 added a keep-alive interval and awaits pending subtests, which masks it.
+
+## Exits (read from the log)
+
+- Full file, Node 22.24.0 -> 1 (`# pass 4`, `# cancelled 2`, `# fail 0`); Node 26.15.0 -> 0 (`6/6`).
+- Test at `:350` alone, 5 runs each: Node 22 all cancelled, Node 26 all pass; 8 parallel Node 26 runs all pass; 6 parallel Node 22 full-file runs all 4 pass / 2 cancelled.
+- Bare `TurnThread.start()` with no other handle exits pending on both versions; one ref'ed timer resolves it on both; a scratch copy with `w.unref()` moved into the readiness handler resolves on both.
+
+## Recommendation
+
+Fix `shared/turn.js` (unref after readiness). Keep the test. Not resource contention, not a lock, not test ordering. `docs/tests.md` rows 229/232/233/234 call this suite `existing` coverage; under the pinned runtime two tests do not execute. The owner decides.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 8h)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-8h`
