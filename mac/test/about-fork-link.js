@@ -29,6 +29,17 @@ function githubUrls(text) {
   return [...text.matchAll(/https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[^\s"')]*)?/g)].map((m) => m[0]);
 }
 
+// Every http(s) URL a page can show, in the order it appears.
+function urls(text) {
+  return [...text.matchAll(/https?:\/\/[^\s"')]+/g)].map((m) => m[0]);
+}
+
+// A GitHub page that is an app's source repository or one of its release pages.
+function isSourceOrRelease(url) {
+  const m = /^https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(\/.*)?$/.exec(url);
+  return !!m && (!m[1] || m[1] === '/' || m[1] === '/releases' || m[1].startsWith('/releases/'));
+}
+
 function facts() {
   const { LINKS } = require('../../shared/about.js');
   const ui = read('mac/ui-about.js');
@@ -43,6 +54,12 @@ function facts() {
     assert.ok(start >= 0 && end > start, 'Web has an About page');
     return web.slice(start, end);
   })();
+  const tvAbout = (() => {
+    const start = tv.indexOf('    private fun about() {');
+    const end = tv.indexOf('    private fun screen() {', start);
+    assert.ok(start >= 0 && end > start, 'TV has an About page');
+    return tv.slice(start, end);
+  })();
   return {
     sharedGithub: LINKS.github,
     sharedReleases: LINKS.releases,
@@ -53,12 +70,8 @@ function facts() {
     uiForkTextCount: ui.split(FORK_TEXT).length - 1,
     tvSourceText: grab(tv, /fact\("Source",\s*"([^"]+)"\)/, 'TV About Source fact'),
     tvUpstreamCount: tv.split('github.com/InukaAsith/TwinDesk').length - 1,
-    tvAbout: (() => {
-      const start = tv.indexOf('    private fun about() {');
-      const end = tv.indexOf('    private fun screen() {', start);
-      assert.ok(start >= 0 && end > start, 'TV has an About page');
-      return tv.slice(start, end);
-    })(),
+    tvAbout,
+    tvAboutUrls: urls(tvAbout),
     iosGithub: grab(ios, /private static let github = URL\(string: "([^"]+)"\)!/, 'iOS About github link'),
     iosReleases: grab(ios, /private static let releases = URL\(string: "([^"]+)"\)!/, 'iOS About releases link'),
     iosIssues: grab(ios, /private static let issues = URL\(string: "([^"]+)"\)!/, 'iOS About issues link'),
@@ -105,6 +118,10 @@ function check(f) {
   assert.ok(!f.tvAbout.includes('InukaAsith'), 'TV About carries no upstream URL');
   assert.doesNotMatch(f.tvAbout, /Intent|startActivity|Uri\.parse|ACTION_VIEW|setOnClickListener|openUrl|browser/i,
     'TV About stays inert: a browser route there must be added with its fork-URL check');
+  // Nor is a release or source URL carried as text: the fork is a fact, not a link.
+  for (const url of f.tvAboutUrls) {
+    assert.ok(!isSourceOrRelease(url), `TV About carries no outbound release or source URL: ${url}`);
+  }
   // The Web About names and opens the fork as the app source. Its origin credits (the maker's
   // portfolio and the upstream licence) are separate items and are not the app's source.
   assert.equal(f.webSourceText, FORK_TEXT, 'Web About Source code row shows the fork');
@@ -144,6 +161,8 @@ assert.throws(() => check({ ...real, tvSourceText: 'github.com/InukaAsith/TwinDe
 assert.throws(() => check({ ...real, version: '169' }), /version/, 'a version change fails');
 assert.throws(() => check({ ...real, tvAbout: real.tvAbout.replace('github.com/alexfoxtm/TwinDesk', 'github.com/InukaAsith/TwinDesk') }), /fork/, 'an upstream TV About fails');
 assert.throws(() => check({ ...real, tvAbout: real.tvAbout + '\nstartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/alexfoxtm/TwinDesk")))' }), /inert/, 'a TV About browser route fails until it names its URL check');
+assert.throws(() => check({ ...real, tvAboutUrls: [FORK_RELEASES] }), /TV About/, 'a TV About release URL fails');
+assert.throws(() => check({ ...real, tvAboutUrls: [FORK] }), /TV About/, 'a TV About source URL fails');
 assert.throws(() => check({ ...real, webSourceText: 'github.com/InukaAsith/TwinDesk' }), /Web About Source/, 'an upstream Web source text fails');
 assert.throws(() => check({ ...real, webSourceUrl: UPSTREAM }), /fork/, 'an upstream Web source URL fails even though the text names the fork');
 assert.throws(() => check({ ...real, iosGithub: UPSTREAM }), /iOS About/, 'upstream iOS source fails');

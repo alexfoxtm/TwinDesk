@@ -791,3 +791,42 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+---
+
+# Receipt: TV About carries no release or source URL
+
+- Worktree: `~/orca/tmp/t3-tv-about-pin`
+- Branch: `t3-tv-about-pin`, base `af6eaabd`
+- Files: `mac/test/about-fork-link.js` (fixture only), this receipt. No product code, no push, no device.
+
+## Gap
+
+The TV `about()` adds text and facts only; it carries no URL at all. The fixture checked the fork's
+Source fact text, the absence of `InukaAsith`, and the absence of a browser route, but nothing
+asserted the absence of a release or source URL. A row could add
+`https://github.com/alexfoxtm/TwinDesk/releases` as plain text and stay green.
+
+## Fixture extension
+
+- `facts()` now returns `tvAboutUrls`: every http(s) URL in the TV `about()` slice. The slice
+  itself is unchanged (moved above the return so both facts read the same text).
+- `check()` refuses any URL that is a GitHub source repository or release page
+  (`isSourceOrRelease`), fork or upstream. A credited non-source page, such as a licence URL, is
+  not classified as either.
+- Mutants: a release URL and a source URL in `tvAboutUrls` each make `check()` throw with a
+  `TV About` message.
+
+`docs/tests.md`'s TV About row already says the fork is an inert fact with no browser route; this
+extension does not make that line false, so it is unchanged.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| about-fork-link | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+| syntax | `node --check mac/test/about-fork-link.js` | 0 |
+| source mutant (temporary `text(.../releases...)` in TV About, reverted) | `node mac/test/about-fork-link.js` | 1 (`TV About carries no outbound release or source URL: https://github.com/alexfoxtm/TwinDesk/releases`) |
+| restored | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+
+No push, no build, no install, no device.
