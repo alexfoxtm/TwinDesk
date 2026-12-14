@@ -1070,3 +1070,29 @@ Each new refusal is its own class with its own message: `bundle missing: ...Ghos
 Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
+
+---
+
+# Receipt — SubQ writer port lane, round 1/3: upstream 314c79c9 half-received files
+
+- Worktree: `~/orca/tmp/t3-port-partial`
+- Branch: `t3-port-partial`, base `962b448f`
+- Upstream: [314c79c9](https://github.com/InukaAsith/TwinDesk/commit/314c79c9d600d3238950e7ddfa8ea30a7b05965c), [@sandalisithara2004](https://github.com/sandalisithara2004)
+- Disposition: **already equivalent**. No code change; this receipt is the only commit.
+
+## Check
+
+- The fork already carries the change as `a437ab9a` ("Received files: half-received files a crash left behind are cleared a day after they were last written"). `git merge-base --is-ancestor a437ab9a 962b448f` -> exit 0, so it is in this base.
+- `shared/received.js` `sweepParts` / `sweepLater` are line-identical to upstream: the `DAY` age by `mtimeMs`, `lstatSync` and `isFile` only (never a link's target), `rmSync(force)`, `*.macshare-part` always and `*.part` only with `plainPart`, and an unref'd 30 s timer.
+- `shared/test/received-names.js` has the same sweep block: an old `*.macshare-part` goes from a person's folder, an old `*.part` goes only from TwinDesk's incoming folder, a fresh file, a plain file and a directory named `*.macshare-part` stay, and a missing folder sweeps 0.
+- `mac/drop.js:307` is the fork's adaptation: `sweepLater(INCOMING, this.cfg.folder || DOWNLOADS)` in a try/catch. The upstream `linux/filerecv.js` and `windows/filerecv.js` hunks are skipped: those hosts are retired (UPSTREAMS rule 9, owner decision 2026-12-11) and their trees are absent here.
+- No UPSTREAMS row was added: the existing row for 314c79c9 is at `UPSTREAMS.md:264`. `docs/tests.md:316` already has the "Half-received files" row. No duplicate.
+
+## Runs
+
+| Check | Command | Exit |
+|---|---|---|
+| green | `node shared/test/received-names.js` | 0 (`received-names: ok`) |
+| mutant | drop the age guard: `if (!st.isFile() \|\| now - st.mtimeMs < olderMs)` -> `if (!st.isFile())` | 1 (assertion at `received-names.js:46`: actual 2, expected 1) |
+
+The mutant was restored with `git checkout -- shared/received.js`; the tree was clean again before this commit. No push, no install, no device.
