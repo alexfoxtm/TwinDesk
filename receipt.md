@@ -1,3 +1,28 @@
+# Receipt: switch test drives whenReady, round 1/3 (SubQ writer FIX)
+
+- Worktree: `~/orca/tmp/t3-switchtest-fix`
+- Branch: `t3-switchtest-fix`, base `168e7ee6` (perf batch head; the coldstart change `a16f29ec` is merged in)
+- Files: `mac/mesh/test/switch.test.js`, this receipt. No product code, no push, no device.
+
+## Finding
+
+After the reviewed coldstart change (`a16f29ec`), `mac/link.js` loads in `loadLater()` inside the `whenReady` callback. `switch.test.js` stubbed `whenReady().then` to never call its callback, so `mac/link.js` stayed unloaded and "the one-to-one app loaded" failed. It fails the same at `a16f29ec` alone and passes at the base.
+
+## Fix (the test, not the coldstart change)
+
+`start()` now records the `whenReady` callback and, by default, runs it, returning the module graph before and after (`before`, `after`, `error`). The off cases assert `mac/link.js` is absent at startup and present once ready, and keep the no-mesh checks on the startup graph. The on case passes `ready: false`, since `mesh/main.js` owns its own callback. The child exits after the snapshot, as startup leaves timers and listeners.
+
+## Exits (read from the log)
+
+`NODE_PATH` pointed at a Mac checkout's `mac/node_modules` (no install in this worktree).
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node mac/mesh/test/switch.test.js` | 0 (3 passed) |
+| Mutant: original test restored | the same | 1 (`the one-to-one app loaded`) |
+
+---
+
 # Integration receipt: t3-integrated-perf (SubQ writer, round 1/3)
 
 - worktree: `~/orca/tmp/t3-integrated-perf`
