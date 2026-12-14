@@ -1,0 +1,32 @@
+# TwinDesk release matrix record for release 3.3.4 (168), prepared at the integrated
+# release commit. Check it with:
+#
+#   tools/build/release-matrix.sh <commit> tools/build/release-matrix.record
+#
+# Read-only: it reads the commit's version sources and these rows. Fill each artifact's
+# sha256 when the artifact is staged, then run it before tagging. A digest still marked
+# PENDING is refused, and so is an artifact path that does not exist.
+#
+# Signing identities: Apple targets are Apple Development 86RNYWFF97, team 5H4D7574Z4.
+# Android and Android TV use the debug keystore (signingConfig "debug" in
+# android/app/build.gradle.kts until a release key exists). Web has no signature.
+#
+# Id spaces are per app: apple-mac, apple-ios, io.github.alexfoxtm.twindesk.android
+# (phone), com.twindesk.tv. Two artifacts of one app may share a build; two different
+# apps may not.
+commit c29b69c91c35a72ba59a476c4e3b06e6230c3e80
+version 3.3.4
+# The last release's native builds. Every id space moves strictly above them.
+previous apple-mac 167
+previous apple-ios 167
+previous android-phone 100167
+previous android-tv 100167
+target mac mac mac/dist/TwinDesk-3.3.4-arm64.dmg sha256:PENDING apple-development:86RNYWFF97:5H4D7574Z4 apple-mac 168
+target mac mac mac/dist/TwinDesk-3.3.4-x64.dmg sha256:PENDING apple-development:86RNYWFF97:5H4D7574Z4 apple-mac 168
+target ios ios ios/dist/TwinDesk.ipa sha256:PENDING apple-development:86RNYWFF97:5H4D7574Z4 apple-ios 168
+target android android android/dist/TwinDesk-3.3.4.apk sha256:PENDING android-debug io.github.alexfoxtm.twindesk.android 100168
+target android android android/dist/TwinDesk-3.3.4-full.apk sha256:PENDING android-debug io.github.alexfoxtm.twindesk.android 100168
+target android-tv android-tv android/dist/TwinDesk-TV-3.3.4.apk sha256:PENDING android-debug com.twindesk.tv 100168
+# Web carries no version of its own (web/ has no version constant). Add a row when web
+# ships as its own artifact:
+# target web web web/index.html sha256:<digest> none - -
