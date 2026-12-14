@@ -468,6 +468,8 @@ struct ToggleRow: View {
                 if let d = detail { Text(d).font(.caption).foregroundStyle(.secondary) }
             }
         }
+        // The switch names the setting, in the row's own words, for VoiceOver's controls rotor.
+        .accessibilityLabel(title)
     }
 }
 

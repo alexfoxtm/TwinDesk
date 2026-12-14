@@ -125,7 +125,7 @@ fun ArrangeDialog(store: Store, items: List<ArrangeItem>, barNow: Int, onClose: 
                 }
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(tr("Search button"), color = pal.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    MacSwitch(search, { search = it })
+                    MacSwitch(search, { search = it }, label = tr("Search button"))
                 }
                 list.forEachIndexed { i, it ->
                     if (i == bar) Text(tr("Under More"), color = pal.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
