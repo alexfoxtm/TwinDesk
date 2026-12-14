@@ -1825,3 +1825,36 @@ Command: `node --test mac/test/embedded-tailnet.test.js` from the worktree root.
 
 The two cancelled tests were `:350` ("iOS screen relay requires the exact viewer…") and
 `:382` ("interactive iOS viewer binds Direct input…").
+
+---
+
+# Receipt: Android 17 EPERM path pin (SubQ writer, round 1/3)
+
+- Worktree: `~/orca/tmp/t3-eperm-pin`
+- Branch: `t3-eperm-pin`, base `eef91d92` (pushed main)
+- Files: `android/app/src/test/java/com/twindesk/android/DiscoveryLanBlockedTest.kt` (new), this receipt section. No push, no device, no Gradle assemble.
+- Gap 3 of the port-coverage audit (`t3-port-cover-old`): the EPERM path ported in `f992ba05` (upstream `d419ad22`) had only its manifest permission contract pinned by `shared/test/android-lnp.js`.
+
+## What is pinned
+
+`Discovery.beacon()` is driven with a fake `DatagramSocket` whose `send` throws, so the whole ported chain runs: exception -> `refusedByAndroid` -> `Sent.REFUSED` -> `blocked()` -> `lanBlocked`. `lanBlocked` is what shows `LanBlockedNote` and swaps the Nearby devices grant for "Open permissions" (`MainActivity.kt:834`, `:1042`, `:2679-2686`).
+
+| Test | Asserts |
+|---|---|
+| `epermIsAndroidRefusingInEveryShapeItArrives` | EPERM as `ErrnoException.errno`, inside the message, and as a wrapped cause all raise `lanBlocked` |
+| `otherSendErrorsAreNotAndroidRefusing` | `ENETUNREACH`, `EACCES`, "Network is unreachable", and a wrapped `ENETUNREACH` do not |
+| `aRefusalShowsTheNoteOnceAndADeliveredPacketClearsIt` | the refusal sets `lanBlocked` and fires `onChange` once (a repeat fires none), and a delivered packet clears it with a second redraw |
+
+## Exits (read from the log)
+
+| Run | Command | Exit |
+|---|---|---|
+| Green | from `android/`: `./gradlew :app:testFullDebugUnitTest --tests '*DiscoveryLanBlockedTest' --offline` | 0 (`BUILD SUCCESSFUL`; XML `tests="3" skipped="0" failures="0" errors="0"`) |
+| Mutant red | same, with `Discovery.kt:362` `OsConstants.EPERM` temporarily changed to `ENETUNREACH` (reverted after) | 1 (`1 failed`: `otherSendErrorsAreNotAndroidRefusing`, `3 tests completed, 1 failed`) |
+
+Both Gradle runs held `~/orca/tmp/twindesk-compile-slot` and released it on exit.
+
+## Unresolved
+
+- `docs/tests.md` has no row for this test: the brief limits the change to the new test file and this receipt. The row is still owed.
+- The "Open permissions" tap itself is inside a file-private composable, so this pins the state it branches on, not the click.
