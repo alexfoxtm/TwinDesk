@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// About's source link must name this fork, never upstream, on Mac and TV. The upstream
-// `upstream` releases key (a different app, per its About row) and the credited
-// portfolio/licence/sponsor links are separate items and are not the app's source.
+// About's source link must name this fork, never upstream, on Mac, TV, Web, the iOS app and
+// the Android handset. The upstream `upstream` releases key (a different app, per its About
+// row) and the credited portfolio/licence/sponsor links are separate items and are not the
+// app's source.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -23,10 +24,17 @@ function grab(text, re, label) {
   return m[1];
 }
 
+// Every GitHub URL a page can open, in the order it appears.
+function githubUrls(text) {
+  return [...text.matchAll(/https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[^\s"')]*)?/g)].map((m) => m[0]);
+}
+
 function facts() {
   const { LINKS } = require('../../shared/about.js');
   const ui = read('mac/ui-about.js');
   const tv = read('android-tv/app/src/main/java/com/twindesk/tv/MainActivity.kt');
+  const ios = read('ios/TwinDesk/UI/Pages.swift');
+  const handset = read('android/app/src/main/java/com/twindesk/android/MainActivity.kt');
   const ipc = [read('mac/ipc.js'), read('mac/mesh/ipc.js')];
   const web = read('web/app.js');
   const webAbout = (() => {
@@ -50,6 +58,23 @@ function facts() {
       const end = tv.indexOf('    private fun screen() {', start);
       assert.ok(start >= 0 && end > start, 'TV has an About page');
       return tv.slice(start, end);
+    })(),
+    iosGithub: grab(ios, /private static let github = URL\(string: "([^"]+)"\)!/, 'iOS About github link'),
+    iosReleases: grab(ios, /private static let releases = URL\(string: "([^"]+)"\)!/, 'iOS About releases link'),
+    iosIssues: grab(ios, /private static let issues = URL\(string: "([^"]+)"\)!/, 'iOS About issues link'),
+    iosLicence: grab(ios, /private static let licence = URL\(string: "([^"]+)"\)!/, 'iOS About licence link'),
+    iosSourceText: grab(ios, /title: tr\("Source code"\),\s*hint: "([^"]+)"/, 'iOS About Source code hint'),
+    iosAbout: (() => {
+      const start = ios.indexOf('struct AboutView: View {');
+      assert.ok(start >= 0, 'iOS has an About view');
+      return ios.slice(start);
+    })(),
+    handsetSourceText: grab(handset, /MacRow\(tr\("Source code"\), "([^"]+)"\)/, 'handset About Source code row'),
+    handsetAbout: (() => {
+      const start = handset.indexOf('private fun AboutPage(');
+      const end = handset.indexOf('private fun ForkUpdateCard(', start);
+      assert.ok(start >= 0 && end > start, 'handset has an About page');
+      return handset.slice(start, end);
     })(),
     webSourceText: grab(webAbout, /row\(tr\('Source code'\),\s*'([^']+)'/, 'Web About Source row'),
     webSourceUrl: grab(webAbout, /row\(tr\('Source code'\),\s*'[^']+',\s*\[chev\(\)\],\s*go\('([^']+)'\)/, 'Web About Source row link'),
@@ -86,6 +111,26 @@ function check(f) {
   assert.equal(f.webSourceUrl, FORK, 'Web About Source opens the fork');
   assert.ok(!f.webSourceText.includes('InukaAsith') && !f.webSourceUrl.includes('InukaAsith'),
     'no upstream URL as the Web app source');
+
+  // iOS About: source, releases and issues are this fork; only the credited portfolio and
+  // the upstream licence may still be the author's.
+  assert.equal(f.iosGithub, FORK, 'iOS About source link names the fork');
+  assert.equal(f.iosReleases, FORK_RELEASES, 'iOS About releases link names the fork');
+  assert.equal(f.iosIssues, FORK + '/issues', 'iOS About issues link names the fork');
+  assert.equal(f.iosSourceText, FORK_TEXT, 'iOS About Source code row shows the fork');
+  assert.equal(f.iosLicence, UPSTREAM + '/blob/main/LICENSE', 'iOS About keeps the credited upstream licence');
+  for (const url of githubUrls(f.iosAbout)) {
+    assert.ok([FORK, FORK_RELEASES, FORK + '/issues', UPSTREAM + '/blob/main/LICENSE'].includes(url),
+      `iOS About opens no upstream link except the credited licence: ${url}`);
+  }
+
+  // The Android handset About already names the fork; its upstream rows are the separate
+  // different-app releases and the credited licence, never the app's own source.
+  assert.equal(f.handsetSourceText, FORK_TEXT, 'handset About Source code row shows the fork');
+  for (const url of githubUrls(f.handsetAbout)) {
+    assert.ok([FORK, FORK_RELEASES, UPSTREAM + '/releases', UPSTREAM + '/blob/main/LICENSE'].includes(url),
+      `handset About opens no upstream link except its credited rows: ${url}`);
+  }
   assert.equal(f.version, VERSION_UNCHANGED, 'version string untouched');
 }
 
@@ -101,6 +146,12 @@ assert.throws(() => check({ ...real, tvAbout: real.tvAbout.replace('github.com/a
 assert.throws(() => check({ ...real, tvAbout: real.tvAbout + '\nstartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/alexfoxtm/TwinDesk")))' }), /inert/, 'a TV About browser route fails until it names its URL check');
 assert.throws(() => check({ ...real, webSourceText: 'github.com/InukaAsith/TwinDesk' }), /Web About Source/, 'an upstream Web source text fails');
 assert.throws(() => check({ ...real, webSourceUrl: UPSTREAM }), /fork/, 'an upstream Web source URL fails even though the text names the fork');
+assert.throws(() => check({ ...real, iosGithub: UPSTREAM }), /iOS About/, 'upstream iOS source fails');
+assert.throws(() => check({ ...real, iosReleases: UPSTREAM + '/releases' }), /iOS About/, 'upstream iOS releases fails');
+assert.throws(() => check({ ...real, iosSourceText: 'github.com/InukaAsith/TwinDesk' }), /iOS About/, 'upstream iOS source text fails');
+assert.throws(() => check({ ...real, iosAbout: real.iosAbout.replace('https://github.com/alexfoxtm/TwinDesk"', 'https://github.com/InukaAsith/TwinDesk"') }), /iOS About/, 'an upstream iOS About link fails');
+assert.throws(() => check({ ...real, handsetSourceText: 'github.com/InukaAsith/TwinDesk' }), /handset About/, 'upstream handset source fails');
+assert.throws(() => check({ ...real, handsetAbout: real.handsetAbout.replace('open("https://github.com/alexfoxtm/TwinDesk")', 'open("https://github.com/InukaAsith/TwinDesk")') }), /handset About/, 'an upstream handset About link fails');
 
 // The About opener from both Mac ipc files, run against a browser stub. A stub's claim that
 // it can open a page is not evidence (it may do nothing), and a stub that would send the page

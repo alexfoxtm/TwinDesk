@@ -960,9 +960,11 @@ struct AboutView: View {
     @State private var copied = false
 
     private static let portfolio = URL(string: "https://inukaasith.vercel.app")!
-    private static let github = URL(string: "https://github.com/InukaAsith/TwinDesk")!
-    private static let releases = URL(string: "https://github.com/InukaAsith/TwinDesk/releases")!
-    private static let issues = URL(string: "https://github.com/InukaAsith/TwinDesk/issues")!
+    // Source, releases and issues name this fork; the credited portfolio and the upstream
+    // licence stay the author's, as on the Mac and TV About.
+    private static let github = URL(string: "https://github.com/alexfoxtm/TwinDesk")!
+    private static let releases = URL(string: "https://github.com/alexfoxtm/TwinDesk/releases")!
+    private static let issues = URL(string: "https://github.com/alexfoxtm/TwinDesk/issues")!
     private static let licence = URL(string: "https://github.com/InukaAsith/TwinDesk/blob/main/LICENSE")!
 
     private var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
@@ -980,7 +982,7 @@ struct AboutView: View {
                     DenseRow(symbol: "person.crop.circle", title: "Inuka Asith", hint: tr("Designed and built TwinDesk · inukaasith.vercel.app"), divider: false) {
                         Button(tr("Portfolio")) { openURL(Self.portfolio) }.secondaryButton()
                     }
-                    DenseRow(symbol: "chevron.left.forwardslash.chevron.right", title: tr("Source code"), hint: "github.com/InukaAsith/TwinDesk") {
+                    DenseRow(symbol: "chevron.left.forwardslash.chevron.right", title: tr("Source code"), hint: "github.com/alexfoxtm/TwinDesk") {
                         Button("GitHub") { openURL(Self.github) }.secondaryButton()
                     }
                     DenseRow(symbol: "arrow.down.circle", title: tr("All releases"), hint: tr("TwinDesk for macOS, Windows and Linux")) {
