@@ -1,3 +1,33 @@
+# Receipt: accessibility audit 172 (SubQ writer, round 1/3)
+
+- Worktree `~/orca/tmp/t3-audit-a11y`, branch `t3-audit-a11y`, base `8bc38b07`; this receipt is committed with the findings.
+- Deliverable: `audit-172-a11y.md` (new) and this receipt. No other file, no code change, no push, no device.
+- Scope: VoiceOver labels/hints/traits on iOS, TalkBack `contentDescription` on Android phone and TV, Dynamic Type/font scaling, contrast-critical text.
+- Method: static read of the Swift and Kotlin sources in this tree only. No build, no screen reader, no device. Counts are code sites, not rendered instances.
+
+## Result
+
+- 25 unlabeled interactive sites: 12 iOS, 12 Android phone, 1 TV. Plus 76 `SwitchRow` switches unnamed by default (`Ui.kt:446`, only 3 of 79 call sites pass `rowToggle`), a gesture-only TV trackpad (`PeerUi.kt:606`), and 2 iOS permission status icons (`SettingsView.swift:229,233`).
+- Contrast, measured from the tokens: accent `#0A84FF` on white 3.65:1 (orange 2.06, green 2.02); faint `#A1A1A6` on white 2.57:1, dark `#6C6C70` on card 2.74:1; Deck sub-labels at 72% white over accent tiles 1.6–3.4:1. `muted` passes.
+- Dynamic Type: 33 fixed-size iOS `Text` views, `DeckView.swift:842` overrides the user's size category, no `@ScaledMetric`; Android text scales but 96 labels are `maxLines = 1` in fixed-height rows, and the Deck look scale can shrink the user's size to 0.8 (`Deck.kt:179,936`).
+- TV: 0 semantics in 14 files; volume −/+ are symbol-only (`MainActivity.kt:374,376`).
+
+## Checked
+
+| Check | Exit |
+|---|---|
+| Static greps over `ios/`, `android/app/src/main`, `android-tv/app/src/main` (counts reproduced in the findings) | n/a (no runnable suite) |
+| Contrast ratios computed from the token hex values | n/a |
+
+No test was run: this is a read-only audit and no code changed.
+
+## Unresolved
+
+1. No device or screen-reader pass; the findings are static and must be confirmed with VoiceOver/TalkBack in round 2.
+2. Web surfaces and the Share/Broadcast extensions were not audited this round.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12f)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-12f`
