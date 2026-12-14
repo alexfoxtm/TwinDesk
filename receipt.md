@@ -1,49 +1,52 @@
-# t3-liveness-clean
+# t3-liveness-bytes
 
-Worktree: `/Users/AleksandrSlobodanyuk/orca/tmp/t3-liveness-clean`
-Branch: `t3-liveness-clean`
-Base: `a39f5ed63f49866fdd8fa1280ae6939da371d685` (typed, target-bound probe receipt)
+Worktree: `/Users/AleksandrSlobodanyuk/orca/tmp/t3-liveness-bytes`
+Branch: `t3-liveness-bytes`
+Base: `c795552eb0c24cb85c84a69caf4f5eb34d5328c4` (reject an ambiguous successful probe)
 
 ## The tightened contract
 
 `process_state` accepts absence only from a probe that exits 0, writes **nothing** to
 stderr, and prints exactly one typed line for the same validated pid: `absent PID`
-(ESRCH). Any stderr text, extra output, a partial answer, a non-zero exit, `alive`,
-`denied` (EPERM) or any other errno is Unknown and keeps the lock or claim.
+(ESRCH), ended by exactly one newline and nothing else. Any stderr text, extra output, a
+partial answer, a non-zero exit, `alive`, `denied` (EPERM) or any other errno is Unknown
+and keeps the lock or claim.
 
-- stderr is captured to a temp file, never discarded: the base read `absent PID` on stdout
-  as absence even when the launcher also diagnosed on stderr.
-- The interpreter starts from `env -i PATH=... LC_ALL=C`: a user `PERL5OPT`, `PERL5LIB`
-  or locale cannot change the answer. A user module claiming a live pid absent was
-  enough to steal a live owner's lock on the base.
-- ESRCH and EPERM are compared through `Errno` symbols, not the numbers 3 and 1.
+## How the bytes are validated
 
-## The namespace rule
+The base captured stdout with `answer=$(...)`. Command substitution trims **every**
+trailing newline, so `absent PID\n\n` (an empty extra line) and `absent PID` (no terminal
+newline) both read back as the same `absent PID` receipt. The fixed function redirects the
+probe's stdout to a temp file and compares that file byte for byte with `cmp -s` against
+`printf 'alive %s\n' "$pid"` and `printf 'absent %s\n' "$pid"`. Only the exact bytes
+return 0 (alive) or 1 (absent); anything else returns 2 (Unknown, keep).
 
-A pid means something only in the namespace that wrote it. `namespace_id` answers
-`pid:[N]` when readable, `-` where the platform has no pid namespaces, and `?` whenever
-the platform has them but the read fails or comes back empty (the base returned `""` after
-a failed `readlink`). `same_namespace` treats `""` and `?` as Unknown and never equal to a
-legacy record; only `-` (no namespaces) may read a legacy empty record as its own, and a
-readable namespace matches only the exact recorded one.
+Reproduction with the exact base `process_state`, a fake interpreter only, stdout
+`absent 12345\n\n`, exit 0, clean stderr: base returned 1 (absent); fixed returns 2.
+The same with no terminal newline: base 1, fixed 2.
 
-## Cases (`mac/test/network-cache.js`, fake tools only, temp cache, no real signal)
+## Cases (`mac/test/network-cache.js`, fake interpreter/observer only, temp cache)
 
-- clean stderr + exact `absent PID` -> recovered.
-- exact `absent PID` on stdout + a diagnostic on stderr -> kept.
-- a poisoned `PERL5OPT`/`PERL5LIB` claiming the live pid 1 absent -> kept.
-- empty (unreadable) or `?` namespace vs a legacy empty record -> kept; `-` vs legacy ->
-  matches; `pid:[42]` vs legacy or `pid:[43]` -> kept; `pid:[42]` vs `pid:[42]` -> matches.
-- live owner -> kept; ownerless lock -> grace, then taken.
+- exact `absent PID\n` -> recovered.
+- extra trailing blank line (`absent PID\n\n`) -> kept.
+- no terminal newline (`absent PID`) -> kept.
+- another pid's answer -> kept.
+- a diagnostic after the answer -> kept.
+- live owner -> kept.
+- ownerless lock -> grace, then taken.
 
-Each defect case fails on `a39f5ed6` for its reason: the stderr and poison builds exit 0
-(the lock is reclaimed) and the namespace case returns `0` (empty matches legacy).
+Each defect case fails on `c795552e` for its reason: the two newline defects are accepted
+as absence there (the build reclaims the lock and exits 0), so `keptFor` fails on
+`notEqual(r.status, 0)`. On the base test copy the extra-blank case fails first, and with
+it removed the no-terminal-newline case fails next. Wrong pid, diagnostic and live were
+already kept on the base.
 
 ## Exits
 
-- Defect cases against the base `a39f5ed6` build.sh: 3 fail (clean stderr, poisoned
-  environment, unreadable namespace), 1 passes (the namespace reader model).
-- Fixed tree: `node --test mac/test/network-cache.js` -> exit 0, 35 pass / 0 fail.
+- Base `c795552e` build.sh with the new test: exit 1 (1 fail: extra trailing blank; then
+  1 fail: no terminal newline when run alone).
+- Fixed tree: `node --test mac/test/network-cache.js` -> exit 0, 36 pass / 0 fail.
 
-No real kill, live cache, shared checkout, package, signing, device or release was used.
-The shared checkout was not modified; the work is in the isolated worktree.
+No real process probes beyond `deadPid()`, no live cache, shared checkout, device,
+signing or release was used. The shared checkout was not modified; the work is in the
+isolated worktree.

@@ -4,9 +4,10 @@
 // is repaired, a foreign link is refused and left alone, and a signal while merely waiting for
 // the lock never removes another publisher's lock. A live owner this user may not signal is
 // not stolen, a late booking never overwrites a live owner, and an ownerless claim does not
-// wedge the lock. Only a successful probe with clean stderr that prints one typed answer
-// naming the exact validated pid ("absent PID") proves an owner or claimer absent: a launcher
-// error, a quiet or diagnostic exit, a diagnostic on stderr, EPERM, another pid's answer, a
+// wedge the lock. Only a successful probe with clean stderr that prints exactly one typed
+// answer, byte for byte, naming the exact validated pid ("absent PID") with one terminating
+// newline proves an owner or claimer absent: a launcher error, a quiet or diagnostic exit, a
+// doubled or missing terminal newline, a diagnostic on stderr, EPERM, another pid's answer, a
 // group or out-of-range id, a foreign or unreadable pid namespace, a malformed owner line and
 // an unreadable owner file all keep the lock.
 // Darwin only (mac mode names xcodebuild).
@@ -617,6 +618,37 @@ test('an absence receipt must have clean stderr', { skip: process.platform !== '
   ownerScenario(owner, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'a clean typed receipt recovered the lock');
+  });
+});
+
+test('a receipt is exactly one line and one terminating newline', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // The raw stdout bytes are the receipt. Command substitution trims every trailing
+  // newline, so a doubled newline (an empty extra line) or a missing one reads as the
+  // same one-line answer: each defect below must keep the lock.
+  const dead = deadPid();
+  const owner = `${dead} token\n`;
+  const keptFor = (why) => (r, lockdir) => {
+    assert.notEqual(r.status, 0, why);
+    assert.match(r.text, /Another build holds/, why);
+    assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), owner, `${why}: the lock is untouched`);
+  };
+  for (const [why, body] of [
+    ['an extra trailing blank line', 'printf "absent %s\\n\\n" "$pid"'],
+    ['no terminal newline', 'printf "absent %s" "$pid"'],
+    ['another pid\'s answer', 'printf "absent %s\\n" "$((pid + 1))"'],
+    ['a diagnostic after the answer', 'printf "absent %s\\n" "$pid"; printf "diagnostic\\n"'],
+    ['a live owner', 'printf "alive %s\\n" "$pid"'],
+  ]) {
+    ownerScenario(owner, (ctx) => fakeProbe(ctx, body), keptFor(why));
+  }
+  // The one exact receipt recovers, and an ownerless lock still gets its grace.
+  ownerScenario(owner, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
+    assert.equal(r.status, 0, r.text);
+    assert.ok(!fs.existsSync(lockdir), 'the exact receipt recovered the lock');
+  });
+  ownerScenario(null, null, (r, lockdir) => {
+    assert.equal(r.status, 0, r.text);
+    assert.ok(!fs.existsSync(lockdir), 'the ownerless lock was taken after the grace');
   });
 });
 

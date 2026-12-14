@@ -331,21 +331,25 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             ns_id="$(namespace_id)"
             # One observer, one typed answer. The probe must succeed, write nothing to stderr
             # and print exactly one line naming the same validated pid: "alive PID",
-            # "absent PID" (ESRCH) or "denied PID" (EPERM). Only an ESRCH for the exact target
-            # proves absence. A launcher or runtime failure, a quiet or diagnostic exit, any
-            # stderr text, extra output, a response for another pid, EPERM or any other errno
-            # is unknown: a bare exit status is never absence, because a failed launcher
-            # shares exit 1 with ESRCH. The interpreter starts from a fixed minimal
-            # environment so a user's PERL5OPT, PERL5LIB or locale cannot change the answer,
-            # and ESRCH/EPERM are compared by Errno symbol, not by a platform number.
+            # "absent PID" (ESRCH) or "denied PID" (EPERM), each ended by exactly one
+            # newline and nothing else. Only an ESRCH for the exact target proves absence.
+            # A launcher or runtime failure, a quiet or diagnostic exit, any stderr text,
+            # extra output, a response for another pid, EPERM or any other errno is unknown:
+            # a bare exit status is never absence, because a failed launcher shares exit 1
+            # with ESRCH. The interpreter starts from a fixed minimal environment so a
+            # user's PERL5OPT, PERL5LIB or locale cannot change the answer, and ESRCH/EPERM
+            # are compared by Errno symbol, not by a platform number. The answer is kept in
+            # a file and compared byte for byte: command substitution trims every trailing
+            # newline, so a missing or a doubled one would read as the same one receipt.
             process_state() {
-                local line="$1" pid answer err status=0
+                local line="$1" pid err out status=0
                 pid="${line%% *}"
                 target_pid "$pid" || return 2
                 same_namespace "$line" || return 2
                 command -v perl >/dev/null 2>&1 || return 2
                 err="$(mktemp "${TMPDIR:-/tmp}/twindesk-probe.XXXXXX")" || return 2
-                answer=$(env -i PATH="$PATH" LC_ALL=C perl -e '
+                out="$(mktemp "${TMPDIR:-/tmp}/twindesk-probe.XXXXXX")" || { rm -f "$err"; return 2; }
+                env -i PATH="$PATH" LC_ALL=C perl -e '
                     use Errno qw(ESRCH EPERM);
                     my $pid = shift;
                     exit 64 unless defined $pid && $pid =~ /\A[1-9][0-9]*\z/ && $pid <= 2147483647;
@@ -353,17 +357,22 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                     if ($! == ESRCH) { print "absent $pid\n"; exit 0 }
                     if ($! == EPERM) { print "denied $pid\n"; exit 0 }
                     print "unknown $pid\n"; exit 0;
-                ' "$pid" 2>"$err") || status=$?
+                ' "$pid" >"$out" 2>"$err" || status=$?
                 if [[ "$status" -ne 0 || -s "$err" ]]; then
-                    rm -f "$err"
+                    rm -f "$err" "$out"
                     return 2
                 fi
                 rm -f "$err"
-                case "$answer" in
-                    "alive $pid") return 0 ;;
-                    "absent $pid") return 1 ;;
-                    *) return 2 ;;
-                esac
+                if printf 'alive %s\n' "$pid" | cmp -s - "$out"; then
+                    rm -f "$out"
+                    return 0
+                fi
+                if printf 'absent %s\n' "$pid" | cmp -s - "$out"; then
+                    rm -f "$out"
+                    return 1
+                fi
+                rm -f "$out"
+                return 2
             }
             # read_owner FILE: prints the owner line; 0 = read (it may be empty), 1 = no file,
             # 2 = the file exists but cannot be read. A read error is never an empty owner.
