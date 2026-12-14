@@ -1,3 +1,57 @@
+# Receipt: 172 rollout runbook (SubQ writer docs, round 1/3)
+
+- Worktree: `~/orca/tmp/t3-install-runbook`
+- Branch: `t3-install-runbook`, created from `2612912e` (candidate 8h)
+- Deliverable: `install-runbook-172.md` (new) and this receipt. No other file.
+- Sources read: lane B2 `ios-headless-install-developer.md` @ `77af854a` (branch `t3-headless-verify`);
+  the 168 precheck `rollout-precheck-168.md` @ `bf25f153` (branch `t3-rollout-precheck`); the staging-1
+  receipt `~/orca/tmp/t3-stage-172-receipt/receipt.md`; `mac/fork-install.sh`, `mac/build-dmg.sh`,
+  `mac/scripts/stage-ios-ipa.sh` and `mac/build-app.sh` in this tree.
+- Drafted: per-device Mac, Galaxy, iPhone Duo and MJ iPad sections with exact install commands
+  (`shared/iossign-host.js --install-developer`, `adb install -r`, DMG install), UDIDs/serials,
+  preconditions (unlock, Developer Mode, profiles to 2026-12-19, Xcode boundary 2026-12-16), a
+  readback per device, and rollback to the 168 artifacts.
+- Open: the four `[FINAL-SHA]` digests, the final staging path and the final checkout commit.
+- Did not: execute any command, install, sign, build, touch a device, modify any existing file, or push.
+
+---
+
+# Receipt: 172 rollout runbook (SubQ writer docs, round 2/3)
+
+- Worktree: `~/orca/tmp/t3-runbook-harden`
+- Branch: `t3-runbook-harden`, created from `8466cd8b` (round 1/3)
+- Deliverable: `install-runbook-172.md` (hardened) and this receipt. No other file.
+- Sources read: lane D `rollout-readback-commands.md` @ `ec251117` (branch `t3-readback-cmds`);
+  the round-1 runbook and its receipt; AGENTS.md § 1.
+
+## Review notes fixed
+
+1. **Pasted blocks lacked `set -e`.** Every `sh` block now starts with `set -eu`, so a failed check
+   stops that block instead of falling through to the install. Two checks that only echoed were
+   made fail-closed: the APK count in §5 is now `[ "$(… | wc -l)" -eq 1 ]` before `adb install`,
+   and the UDID resolver's `&&` chain in §2 became one test per line. §4's install verifies the
+   mounted app's `CFBundleVersion` is 172 before it moves anything.
+2. **A leftover mounted volume could become the ditto source.** §4 now refuses a pre-existing
+   `/Volumes/TwinDesk Fork 3.3.4` (`[ ! -e … ]`) and, after `hdiutil attach`, checks the mounted
+   app is build 172 before `ditto`.
+3. **`devicectl apps` columns.** Lane D's verified default table (`ec251117`) has four columns:
+   name, bundle id, short version, build, e.g. `TwinDesk     io.github.alexfoxtm.twindesk.ios   3.3.4     168`
+   (168 at the time). §6/§7 now use that verified command and pin the 172 row; the unverified
+   `--columns '*'` is gone. The §9 row is marked pinned.
+
+## Also
+
+- §6 rollback: a missing 168 stamp now drops the stored 172 stamp instead of leaving a mismatched
+  one beside a 168 IPA.
+- §9: the iPad OS row is marked round 3 (it needs a device).
+
+## Did not
+
+- Execute any command, attach a DMG, install, sign, build, touch a device, or push. The four
+  `[FINAL-SHA]` digests, the final staging path and the final checkout commit stay open.
+
+---
+
 # Receipt: i18n extra-key allowlist regeneration (round 1/3)
 
 - Worktree: `~/orca/tmp/t3-allowlist-regen`
