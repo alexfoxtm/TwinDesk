@@ -1,3 +1,44 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 8h)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-8h`
+- branch: `t3-integrated-candidate-8h`, base `bd8c2abe` (M8g head)
+- head: `b9223c05` before this receipt (this receipt is the commit after it)
+- direction: one already-green, Grok-reviewed lane, `t3-enjs-backfill` `0f78a948` (catalog additions). No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-enjs-backfill` | `0f78a948` | `b9223c05` | `receipt.md` only; union keeps the candidate stack and the lane's three receipts, each once. The eight catalogs auto-merged |
+
+`0f78a948` is an ancestor of HEAD (`git merge-base --is-ancestor` -> 0).
+
+## What carried
+
+708 source-referenced keys backfilled into `shared/lang/en.js` and the sibling catalogs (de, es, pt-BR, ru, tr, zh-CN, zh-TW). No catalog entry was removed or changed: the one deleted line per catalog is the file's last entry gaining its trailing comma.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| i18n | `node shared/test/i18n.js` | 0 (`3893 catalog entries passed`) |
+| android-i18n | `node shared/test/android-i18n.js` | 0 (`1716 texts in 8 languages`) |
+| ios-i18n | `node shared/test/ios-i18n.js` | 0 (`1193 texts in 8 languages`) |
+| web-i18n | `node shared/test/web-i18n.js` | 0 (`630 texts in 8 languages`) |
+| lang-pick, i18n-callaudio, i18n-mac, i18n-mac-features, i18n-mac-general, i18n-mac-shell, i18n-player-owners, i18n-phone-errors, i18n-hud, i18n-callpop-owner, i18n-update-notifications, mac-i18n, traymenu | `node shared/test/<name>.js` | 0 each |
+| i18n-mac-window, i18n-player-window, i18n-hud-window, i18n-callpop-window | `node shared/test/<name>.js` | 0 each, self-skipped (`run with Electron`) |
+| catalogs | `node --check` on all nine `shared/lang/*.js` | 0 |
+| packaging | `node shared/test/packaging.js` | 0 (`190 shared modules required, all staged`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+`mac/node_modules` is absent in this worktree, so the four Electron window suites self-skip; this lane installs nothing.
+
+## Unresolved
+
+None.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 8g)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-8g`
