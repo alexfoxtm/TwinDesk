@@ -1,0 +1,22 @@
+{
+  "task": "t3-tv-apk",
+  "branch": "t3-tv-apk",
+  "head": "02f18b075f45a8d6462c9738120566d9a0856553",
+  "builtAt": "2026-12-14",
+  "buildCommand": "./gradlew :app:assembleDebug (in android-tv/)",
+  "exitCode": 0,
+  "apk": {
+    "path": "android-tv/app/build/outputs/apk/debug/app-debug.apk",
+    "file": "app-debug.apk",
+    "sizeBytes": 1974381,
+    "sha256": "69b9fe1ea8dccafcc49dbd65d23ea88d21a006ade131dcbaf812499a4fa03199",
+    "package": "com.twindesk.tv",
+    "versionName": "3.3.4",
+    "versionCode": 100168,
+    "forkBuild": 168,
+    "versionCodeRule": "100000 + ForkBuild (ios/ForkBuild.xcconfig CURRENT_PROJECT_VERSION)",
+    "minSdk": 24,
+    "targetSdk": 36,
+    "signing": "debug"
+  }
+}

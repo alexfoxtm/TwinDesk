@@ -969,3 +969,18 @@ an upstream source, releases or licence link fails.
 `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .`
 
 Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
+
+---
+
+# Receipt: Android TV debug APK (SubQ writer BUILD, round 1/3)
+
+- worktree: `~/orca/tmp/t3-tv-apk`, branch `t3-tv-apk`, from `02f18b07`
+- Head: `02f18b075f45a8d6462c9738120566d9a0856553`
+- Build: `cd android-tv && ./gradlew :app:assembleDebug` → **exit 0** (`BUILD SUCCESSFUL in 9s`, 37 tasks), log `~/orca/tmp/t3-tv-apk-build-logs/assembleDebug.log`
+- APK: `android-tv/app/build/outputs/apk/debug/app-debug.apk` (debug-signed; not a release, not installed, not pushed)
+- Size: 1,974,381 bytes
+- SHA-256: `69b9fe1ea8dccafcc49dbd65d23ea88d21a006ade131dcbaf812499a4fa03199`
+- `aapt2 dump badging`: package `com.twindesk.tv`, versionName `3.3.4`, versionCode `100168`, minSdk 24, targetSdk 36
+- versionCode check: `100168 == 100000 + 168`, and `ios/ForkBuild.xcconfig` is `CURRENT_PROJECT_VERSION = 168` → **confirmed**
+- Manifest of the build: `t3-tv-apk.manifest.json` (binaries are not committed; `android-tv/.gitignore` ignores `build/`)
+- Context: record-v2 (head `4018d51a`) proved no TV APK exists, blocking the android-tv matrix row. This APK is the artifact for that row at this head.
