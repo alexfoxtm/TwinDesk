@@ -136,5 +136,69 @@ const updater = (d, fetch) => new SelfUpdate({ platform: 'mac', dir: d, app: nul
     }
   }
 
+  // The ready download is pinned to the release's asset identity (tag, URL, digest and size), not
+  // to the tag and URL: an asset replaced under the same tag and URL is fetched again and the old
+  // bytes are never installed, while an unchanged identity reuses the ready file. A ready file
+  // that is not the release's bytes is refused at the install seam.
+  {
+    const calls = [];
+    let served = '';
+    let failInstall = true;
+    const self = {
+      kind: 'mac', fits: () => true,
+      download: async (d) => {
+        calls.push(`download ${d.digest}`);
+        const file = path.join(root, `ready-${calls.length}.dmg`);
+        fs.writeFileSync(file, served);
+        return file;
+      },
+      install: async (file) => {
+        calls.push(`install ${fs.readFileSync(file, 'utf8')}`);
+        if (failInstall) { failInstall = false; throw new Error('the installer did not start'); }
+      },
+    };
+    const url = 'https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-173/TwinDesk.dmg';
+    let asset;
+    const u = new Updates({
+      current: '3.3.4-172', platform: 'mac', repo: 'alexfoxtm/TwinDesk',
+      getSettings: () => ({ updates: { auto: true, notified: '', skipped: '', install: false } }),
+      save: () => {}, notify: () => {}, selfUpdate: self,
+      fetch: async () => ({ ok: true, status: 200, json: async () => ({ tag_name: 'v3.3.4-173', assets: [asset] }) }),
+    });
+    const first = 'the first bytes';
+    served = first;
+    asset = { name: 'TwinDesk.dmg', size: first.length, digest: 'sha256:' + sha(first), browser_download_url: url };
+    await u.check(true);
+    await u.install(); // downloaded; the installer fails, so the first file stays ready
+    assert.deepStrictEqual(calls, [`download ${asset.digest}`, `install ${first}`]);
+    assert.strictEqual(u.status.stage, 'ready');
+
+    // Same tag and URL, a changed SHA-256: a second fetch, and the first bytes are never installed.
+    const second = 'the second bytes!';
+    served = second;
+    failInstall = true;
+    asset = { ...asset, size: second.length, digest: 'sha256:' + sha(second) };
+    await u.check(true);
+    await u.install();
+    assert.strictEqual(calls.filter((c) => c.startsWith('download')).length, 2, 'the changed digest downloads again');
+    assert.strictEqual(calls.at(-1), `install ${second}`, 'the new bytes are installed, never the first');
+
+    // The same identity again: the ready file is reused, with no third fetch.
+    failInstall = true;
+    await u.check(true);
+    await u.install();
+    assert.strictEqual(calls.filter((c) => c.startsWith('download')).length, 2, 'an unchanged identity reuses the ready file');
+    assert.strictEqual(calls.at(-1), `install ${second}`);
+
+    // A ready file that is not the release's bytes: the install seam refuses it, install is not called.
+    served = 'tampered bytes';
+    asset = { ...asset, size: served.length, digest: 'sha256:' + sha('what the release has') };
+    await u.check(true);
+    await u.install();
+    assert.strictEqual(calls.at(-1), `download ${asset.digest}`, 'the mismatched file is never installed');
+    assert.match(u.status.installError, /doesn’t match/);
+    assert.strictEqual(u.status.stage, '', 'nothing is left ready to install');
+  }
+
   console.log('selfupdate-download: ok');
 })().catch((e) => { console.error(e); process.exit(1); });
