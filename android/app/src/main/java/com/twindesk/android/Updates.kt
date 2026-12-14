@@ -46,8 +46,9 @@ class Updates(private val core: Core) {
     private var file: File? = null
     private var fileFor = ""
 
-    // The installed build travels with the version: a tag with an older build (3.3.4-171 over an
-    // installed 3.3.4-172) is not an update.
+    // The installed build travels with the version: the fork's build number is global, so a tag
+    // with an older build (3.3.4-171 or 3.3.5-1 over an installed 3.3.4-172) is not an update,
+    // whatever its marketing version.
     val current: String get() = installedVersion(BuildConfig.VERSION_NAME, BuildConfig.FORK_BUILD)
     var auto: Boolean
         get() = core.store.flag("updates.auto", true)
@@ -266,12 +267,20 @@ class Updates(private val core: Core) {
             return Version(m.groupValues[1].split('.').map { it.toInt() }, pre, build)
         }
 
-        // > 0 when a is newer than b. A pre-release is older than the same version without one, and
-        // the fork's build number is newer than the same marketing version without one (and follows
-        // its order).
+        // > 0 when a is newer than b. A pre-release is older than the same version without one.
+        // A fork build number is global across the fork, so when both sides carry one it decides
+        // first: v3.3.5-1 is not newer than an installed build 172 (1 <= 172) even though 3.3.5
+        // sorts above 3.3.4, and marketing only orders tags with the same build. A tag without a
+        // build is not a fork build, so it still compares by marketing version.
         fun compare(a: String, b: String): Int {
             val x = parse(a) ?: return 0
             val y = parse(b) ?: return 0
+            val xb = x.build
+            val yb = y.build
+            if (xb != null && yb != null) {
+                val d = xb.compareTo(yb)
+                if (d != 0) return d
+            }
             for (i in 0 until maxOf(x.nums.size, y.nums.size)) {
                 val d = x.nums.getOrElse(i) { 0 } - y.nums.getOrElse(i) { 0 }
                 if (d != 0) return d
@@ -296,31 +305,51 @@ class Updates(private val core: Core) {
             return "$v-$build"
         }
 
+        // A fork release's tag is exactly v<major>.<minor>.<patch>-<build>, digits only and with no
+        // trailing text: v3.3.4-173, never 3.3.4-173 (no v), v3.3.4-173x, v3.3.4-173.1 or
+        // "v3.3.4-173 extra". A suffix that starts with a digit is a fork build and must match this
+        // exactly; a marketing-only tag or a named pre-release is not one and is read as before.
+        private val FORK_TAG = Regex("""^v\d+\.\d+\.\d+-\d+$""")
+
+        private fun forkTag(tag: String): Boolean {
+            val suffix = tag.substringAfter('-', "")
+            if (suffix.isEmpty() || suffix[0] !in '0'..'9') return true
+            return FORK_TAG.matches(tag)
+        }
+
         // The GitHub answer for the latest release: its tag without the leading v, whether it is
-        // newer than current, and this build's APK. Null when the tag has no version number.
+        // newer than current, and this build's APK. Null when the tag has no usable version number.
         internal fun release(r: JSONObject, current: String, full: Boolean): Release? {
-            val tag = r.optString("tag_name").ifEmpty { r.optString("name") }.removePrefix("v").removePrefix("V")
+            val raw = r.optString("tag_name").ifEmpty { r.optString("name") }
+            if (!forkTag(raw)) return null
+            val tag = raw.removePrefix("v").removePrefix("V")
             if (parse(tag) == null) return null
-            return Release(tag, compare(tag, current) > 0, pickApk(r.optJSONArray("assets"), full))
+            return Release(tag, compare(tag, current) > 0, pickApk(r.optJSONArray("assets"), full, raw))
         }
 
         // The phone APK names build-android.yml publishes, case as written there:
         // TwinDesk-<versionName>.apk (standard) and TwinDesk-<versionName>-full.apk (full).
-        // TwinDesk-TV-<versionName>.apk is the separate TV app and matches neither, nor does any other .apk.
-        // A pre-release suffix may not start with "full", so TwinDesk-3.3.4-fullest.apk is neither build.
-        private const val APK_VERSION = """\d+(?:\.\d+)*(?:-(?!full)[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?"""
-        private val STANDARD_APK = Regex("""TwinDesk-$APK_VERSION\.apk""")
-        private val FULL_APK = Regex("""TwinDesk-$APK_VERSION-full\.apk""")
-
-        internal fun pickApk(assets: org.json.JSONArray?, full: Boolean): Apk? {
+        // TwinDesk-TV-<versionName>.apk is the separate TV app and matches neither, nor does any
+        // other .apk. The file must sit on this exact tag's download path, so an asset of another
+        // release is refused however it is named, and a size that is given must be a positive whole
+        // number.
+        internal fun pickApk(assets: org.json.JSONArray?, full: Boolean, tag: String): Apk? {
             if (assets == null) return null
-            val want = if (full) FULL_APK else STANDARD_APK
+            val version = tag.removePrefix("v").removePrefix("V").substringBefore('-')
+            val name = if (full) "TwinDesk-$version-full.apk" else "TwinDesk-$version.apk"
             for (i in 0 until assets.length()) {
                 val a = assets.optJSONObject(i) ?: continue
-                val name = a.optString("name")
+                if (a.optString("name") != name) continue
                 val url = a.optString("browser_download_url")
-                if (url.isEmpty() || !want.matches(name)) continue
-                return Apk(name, url, a.optLong("size"), a.optString("digest"))
+                if (url != "$RELEASES/download/$tag/$name") continue
+                val sizeValue = a.opt("size")
+                var size = 0L
+                if (sizeValue != null && sizeValue != JSONObject.NULL) {
+                    val n = sizeValue as? Number ?: continue
+                    size = n.toLong()
+                    if (!n.toDouble().isFinite() || n.toDouble() != size.toDouble() || size <= 0) continue
+                }
+                return Apk(name, url, size, a.optString("digest"))
             }
             return null
         }
