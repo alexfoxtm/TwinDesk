@@ -1268,8 +1268,12 @@
   let ipaAsk = null;
   function latestIpa() {
     if (ipaAsk) return ipaAsk;
-    try { const k = sessionStorage.getItem('twindesk.web.ipa'); if (k) return (ipaAsk = Promise.resolve(k)); } catch (_) {}
-    ipaAsk = fetch('https://api.github.com/repos/InukaAsith/TwinDesk/releases?per_page=15', { headers: { Accept: 'application/vnd.github+json' } })
+    // An IPA cached before this card named the fork is upstream's: not reused.
+    try {
+      const k = sessionStorage.getItem('twindesk.web.ipa');
+      if (k && k.startsWith('https://github.com/alexfoxtm/TwinDesk/')) return (ipaAsk = Promise.resolve(k));
+    } catch (_) {}
+    ipaAsk = fetch('https://api.github.com/repos/alexfoxtm/TwinDesk/releases?per_page=15', { headers: { Accept: 'application/vnd.github+json' } })
       .then((r) => (r.ok ? r.json() : []))
       .then((list) => {
         for (const rel of Array.isArray(list) ? list : []) {
@@ -1287,18 +1291,19 @@
 
   function downloads() {
     const v = (S.pc && S.pc.version) || (S.serving && S.serving.version) || '';
-    const R = 'https://github.com/InukaAsith/TwinDesk/releases';
-    const f = (name) => (v ? `${R}/download/v${v}/${name.replace(/\{v\}/g, v)}` : `${R}/latest`);
+    const R = 'https://github.com/alexfoxtm/TwinDesk/releases';
+    // The fork's releases publish source archives under a tag with a build number this page
+    // does not know, so each platform opens the releases page, as the Mac and TV About do.
     const L = [
-      ['macOS', 'Apple silicon', f('TwinDesk-{v}-arm64.dmg')],
-      ['macOS', 'Intel', f('TwinDesk-{v}-x64_Intel.dmg')],
-      ['Android', 'APK', f('TwinDesk-{v}.apk')],
+      ['macOS', 'Apple silicon'],
+      ['macOS', 'Intel'],
+      ['Android', 'APK'],
     ];
     // iPhone and iPad: the newest release on GitHub with an IPA (not every release has one yet).
-    const ipa = el('a', { href: `${R}`, target: '_blank', rel: 'noopener' }, [el('b', { text: 'iPhone / iPad' }), el('span', { text: tr('IPA, to sideload with SideStore or AltStore') })]);
+    const ipa = el('a', { href: R, target: '_blank', rel: 'noopener' }, [el('b', { text: 'iPhone / iPad' }), el('span', { text: tr('IPA, to sideload with SideStore or AltStore') })]);
     latestIpa().then((u) => { if (u) ipa.href = u; });
     return card(tr('Download TwinDesk'), [
-      el('div', { class: 'dl' }, [...L.map(([a, b, href]) => el('a', { href, target: '_blank', rel: 'noopener' }, [el('b', { text: a }), el('span', { text: b })])), ipa]),
+      el('div', { class: 'dl' }, [...L.map(([a, b]) => el('a', { href: R, target: '_blank', rel: 'noopener' }, [el('b', { text: a }), el('span', { text: b })])), ipa]),
       row(tr('All releases'), tr('Free and open source under GPL-3.0'), [chev()], () => window.open(R, '_blank')),
     ], v ? el('span', { class: 'muted act', text: tr('Version {version}', { version: v }) }) : null);
   }
@@ -1690,7 +1695,7 @@
       } else if (ME.os === 'android') {
         body.replaceChildren(
           share,
-          card('', [row(tr('TwinDesk for Android'), tr('Shares this phone’s screen and audio with {name}, and lets {name} control it.', { name }), [el('a', { class: 'btn small primary', href: 'https://github.com/InukaAsith/TwinDesk/releases/latest', target: '_blank', rel: 'noopener', text: tr('Download') })])]),
+          card('', [row(tr('TwinDesk for Android'), tr('Shares this phone’s screen and audio with {name}, and lets {name} control it.', { name }), [el('a', { class: 'btn small primary', href: 'https://github.com/alexfoxtm/TwinDesk/releases/latest', target: '_blank', rel: 'noopener', text: tr('Download') })])]),
           card(tr('Screen casting'), [el('ol', { class: 'steps' }, [
             el('li', { html: tr('Open Quick Settings and tap <b>Screen cast</b> (or Smart View).') }),
             el('li', {}, trNodes('Select {name}. Casting must be enabled in TwinDesk on the computer.', { name: el('b', { text: name }) })),
@@ -2309,7 +2314,7 @@
         row('Inuka Asith', tr('Designed and built TwinDesk · inukaasith.vercel.app'), [chev()], go('https://inukaasith.vercel.app')),
         row(tr('Source code'), 'github.com/alexfoxtm/TwinDesk', [chev()], go('https://github.com/alexfoxtm/TwinDesk')),
         row(tr('All releases'), tr('Free and open source under GPL-3.0'), [chev()], go('https://github.com/alexfoxtm/TwinDesk/releases')),
-        row(tr('Report a problem'), tr('Issues on GitHub'), [chev()], go('https://github.com/InukaAsith/TwinDesk/issues')),
+        row(tr('Report a problem'), tr('Issues on GitHub'), [chev()], go('https://github.com/alexfoxtm/TwinDesk/issues')),
       ]),
       card(tr('This device'), [devName, devModel, devSys, devBrowser, devScreen]),
       card(tr('This app'), [
