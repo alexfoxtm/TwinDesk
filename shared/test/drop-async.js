@@ -83,6 +83,25 @@ const until = async (fn, ms = 5000) => {
     assert.deepStrictEqual(fs.readFileSync(path.join(dir, rel)), Buffer.from([index]));
   }
 
+  // Names that clean up the same in one folder both arrive: "x:y.txt" and "x\y.txt" both become
+  // "x_y.txt" here, and "X_y.txt" is that same name on this Mac's case-insensitive disk.
+  const clashes = [['clash-0', 'x:y.txt', 'one'], ['clash-1', 'x\\y.txt', 'two'], ['clash-2', 'X_y.txt', 'three']];
+  for (const [id, rel, body] of clashes) {
+    const bytes = Buffer.from(body);
+    emit({ t: P.T.FILE_OFFER, id, name: rel, rel, size: bytes.length, drop: 'send', batch: 'clashes', count: clashes.length });
+    await until(() => sent.some((m) => m.t === P.T.FILE_ACCEPT && m.id === id));
+    emit({ t: P.T.FILE_CHUNK, id, seq: 0, data: bytes });
+    emit({ t: P.T.FILE_END, id, sha256: crypto.createHash('sha256').update(bytes).digest('hex') });
+  }
+  await until(() => sent.some((m) => m.t === P.T.FILES_DONE && m.batch === 'clashes' && m.ok));
+  const clashPaths = clashes.map(([id, , body]) => {
+    const done = sent.find((m) => m.t === P.T.FILE_DONE && m.id === id);
+    assert.strictEqual(done.ok, true, done.error);
+    assert.strictEqual(fs.readFileSync(done.path, 'utf8'), body);
+    return done.path;
+  });
+  assert.strictEqual(new Set(clashPaths.map((p) => p.toLowerCase())).size, clashes.length, 'a path of its own for each');
+
   // A batch file of 40 MB in 1 MB chunks: the handler never waits for the disk.
   const data = crypto.randomBytes(40 * 1024 * 1024);
   const sha256 = crypto.createHash('sha256').update(data).digest('hex');

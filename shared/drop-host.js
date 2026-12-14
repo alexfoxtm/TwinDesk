@@ -19,6 +19,7 @@ const { DropRoom, T } = require('./drop.js');
 const { DropRoutes, ROUTES } = require('./drop-routes.js');
 const { canHost } = require('./intro.js');
 const { ingressOf, outboundOf } = require('./hub-route.js');
+const { taken } = require('./received.js');
 
 const TYPES = [T.HI, T.MSGS, T.MSG, T.DEL, T.WHO, T.ACK];
 // What runs when opened (Windows, the Mac, Linux). A click on one from another device shows it in its
@@ -175,11 +176,13 @@ function dropHost(o) {
   });
   for (const w of wire) w(room);
 
+  // "name (2).ext"… A link is taken even when its target is gone (taken in shared/received.js):
+  // the name is never handed out to be written through.
   const unique = (dir, name) => {
     const ext = path.extname(name);
     const base = name.slice(0, name.length - ext.length);
     let p = path.join(dir, name);
-    for (let i = 2; fs.existsSync(p) && i < 1000; i += 1) p = path.join(dir, `${base} (${i})${ext}`);
+    for (let i = 2; taken(p) && i < 1000; i += 1) p = path.join(dir, `${base} (${i})${ext}`);
     return p;
   };
 
@@ -230,8 +233,14 @@ function dropHost(o) {
         const dir = (o.downloads && o.downloads()) || path.join(require('os').homedir(), 'Downloads');
         try {
           fs.mkdirSync(dir, { recursive: true });
-          const to = unique(dir, path.basename(p));
-          fs.copyFileSync(p, to);
+          // Exclusive: a file or link that appears after the name was chosen is never replaced or
+          // written through; the next name is tried instead.
+          let to, tries = 0;
+          for (;;) {
+            to = unique(dir, path.basename(p));
+            try { fs.copyFileSync(p, to, fs.constants.COPYFILE_EXCL); break; }
+            catch (e) { if (e.code !== 'EEXIST' || ++tries > 20) throw e; }
+          }
           if (o.reveal) o.reveal(to);
           return { ok: true, path: to };
         } catch (e) { return { ok: false, why: e.message }; }
