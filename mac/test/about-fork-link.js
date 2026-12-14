@@ -100,6 +100,7 @@ function facts(buildConfig = read('ios/ForkBuild.xcconfig')) {
       assert.ok(start >= 0 && end > start, 'handset has an About page');
       return handset.slice(start, end);
     })(),
+    handsetLicence: grab(handset, /MacRow\(tr\("GNU General Public License v3"\),[\s\S]*?Secondary\(tr\("Read"\)\) \{ open\("([^"]+)"\) \}/, 'handset About licence link'),
     webSourceText: grab(webAbout, /row\(tr\('Source code'\),\s*'([^']+)'/, 'Web About Source row'),
     webSourceUrl: grab(webAbout, /row\(tr\('Source code'\),\s*'[^']+',\s*\[chev\(\)\],\s*go\('([^']+)'\)/, 'Web About Source row link'),
     version: forkBuild(buildConfig),
@@ -163,6 +164,7 @@ function check(f) {
   // The Android handset About already names the fork; its upstream rows are the separate
   // different-app releases and the credited licence, never the app's own source.
   assert.equal(f.handsetSourceText, FORK_TEXT, 'handset About Source code row shows the fork');
+  assert.equal(f.handsetLicence, UPSTREAM + '/blob/main/LICENSE', 'handset About keeps the credited upstream licence');
   for (const url of githubUrls(f.handsetAbout)) {
     assert.ok([FORK, FORK_RELEASES, UPSTREAM + '/releases', UPSTREAM + '/blob/main/LICENSE'].includes(url),
       `handset About opens no upstream link except its credited rows: ${url}`);
