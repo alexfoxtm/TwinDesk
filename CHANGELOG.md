@@ -1,5 +1,18 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (172)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-172)
+
+Highlights since fork build 168
+
+- The About page on every app names this fork: the Mac, Android TV, TwinDesk Web, iPhone and iPad, and the Android handset open this fork's source, releases and issues, and the download and update links go to the fork's releases. The author's portfolio and the upstream licence stay as they were.
+- Mac updates that arrive as a disk image are checked before they install: TwinDesk reads the app's own build from inside the image, so a stale or mismatched one is refused.
+- On iPhone and iPad, signing can refresh every app on the device at once: Refresh all is on the App refresh page whenever other apps can be signed, even before the computer has listed them, and an automatic refresh renews them together instead of only the one running out.
+- Every computer's Notifications settings has Disconnect alerts, off at first beside Phone battery alerts: a connected phone that drops and stays away for 5 seconds notifies you; a short blip, or a session this computer ended itself, says nothing; the phone coming back takes it away, and clicking it opens TwinDesk.
+- Received files left half-written by a crash, a kill or a shutdown are cleared: half a minute after start, TwinDesk removes what nothing has written to for a day, in Downloads (or the chosen received folder) and in its own incoming folder. It goes by when each was last written, so a long transfer cut off lately can still carry on.
+- Android: when Wi-Fi Direct's group goes away under a session (Android tore it down, Wi-Fi went off), TwinDesk used to believe the link was still up; it now notices, and if files or a screen are still waiting it starts the link again the same way it does for a first request.
+
+This is a source release. See the [fork build instructions](README.md#build-from-source) for installation options.
+
 ## [TwinDesk fork 3.3.4 (168)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-168)
 
 Highlights since fork build 121
