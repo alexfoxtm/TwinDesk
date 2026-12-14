@@ -1,3 +1,36 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 12a)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-12a`
+- branch: `t3-integrated-candidate-12a`, base `d8c9bebb` (M11 head)
+- head: `fadfd5d2` before this receipt (this receipt is the commit after it)
+- direction: one Grok-cleared lane, `t3-toolchain-check` `7187c8d6` (toolchain-pins runtime check plus its docs row). No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-toolchain-check` | `7187c8d6` | `fadfd5d2` | `receipt.md` only; union keeps the candidate 11 receipt and the toolchain-check receipt once each. `docs/tests.md` and `shared/test/toolchain-pins.js` auto-merged |
+
+The lane SHA is an ancestor of HEAD (`git merge-base --is-ancestor` -> 0).
+
+## Test results (exit read from the log)
+
+The pinned interpreter is `~/orca/tmp/t3-stage-172-node/node-v22.24.0-darwin-arm64/bin` prepended to PATH; this Mac's route `node` is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| toolchain pins | `node shared/test/toolchain-pins.js` (Node 22.24.0) | 0 (`ok, 34 pins, 0 warnings`) |
+| self-test | `node shared/test/toolchain-pins.js --self-test` | 0 (8 cases, incl. `active-node-mismatch`) |
+| fail loud under 26 | `node shared/test/toolchain-pins.js` (Node 26.15.0) | 1 (`running Node 26.15.0 but the pin is 22.24.0`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+| cache-retention | `bash tools/build/cache-retention.test.sh` | 0 (`cache retention fixtures passed`) |
+
+## Unresolved
+
+1. `mac/build-app.sh` has no Node check, so a direct `npm run dist` still bypasses the pin (the lane's own finding; not changed, outside its test-only scope).
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 11)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-11`
