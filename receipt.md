@@ -1070,3 +1070,42 @@ Each new refusal is its own class with its own message: `bundle missing: ...Ghos
 Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
+
+---
+
+# Receipt: en.js backfill of source-referenced Hebrew catalog keys (round 1/3)
+
+- Worktree: `~/orca/tmp/t3-enjs-backfill`
+- Branch: `t3-enjs-backfill`, base `962b448f`
+- Files: the eight shared catalogs that needed entries (`shared/lang/en.js`, `zh-CN`, `zh-TW`, `ru`, `tr`, `pt-BR`, `de`, `es`), this receipt. `he.js` unchanged.
+
+## What changed
+
+The follow-up to the `t3-shared-reverse` review: `he.js` carried 889 keys that `en.js` did not, and if `en.js` becomes the key source those live translations would be lost. `en.js` gains **708** entries whose English text is the key itself; no existing entry was removed or changed in any catalog.
+
+For every added key every catalog must hold a non-empty value (`shared/test/i18n.js`), so the same 708 keys were added with the English text as the value (the convention in `TRANSLATIONS.md` "Adding a string") to the five catalogs that mirror `en.js` exactly (`zh-CN`, `ru`, `tr`, `de`, `es`), and to `zh-TW` (+676) and `pt-BR` (+281) where they had no translation yet; their existing translations were kept. `he.js` already had all 708.
+
+## How the 708 were chosen
+
+889 `he.js` keys absent from `en.js`, narrowed to those quoted in app source (excluding catalogs, `node_modules`, builds, docs and the vendored noVNC tree), then to those that reach a translation call (`t`/`tr`/`trCount`/`data-i18n`/`aria-label`/`placeholder`) or a verified indirect one (`t(m.label)` in `shared/ui-modules.js`; `t(C.text(entry.desc))` in `shared/ui-deck.js`; `tr(def.desc)` in `mac/ui-start.js`). Skipped:
+
+- 46 keys used only by debug tooling (`shared/ui-debug.js`, `tools/twindesk-mcp/server.js`, `shared/debuglocal.js`).
+- 5 keys used only in tests.
+- 2 quoted literals that are never translated: the Android TV heading `Phones` (set as plain text) and a starter-layout tile label `Run`.
+- `Find`, which occurs as a translated string only in the Debug page's search box (the other `Find` hits are noVNC key tables and a tile-factory argument).
+
+A key passes only as the first argument of the call: a fragment interpolated beside a `t()` call (`' and battery'`) was checked and is itself passed to `t()`, so it stayed.
+
+## Exits (read from the logs)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/i18n.js` | 0 (`3893 catalog entries passed`) |
+| `lang-pick`, `i18n-callaudio`, `i18n-mac`, `i18n-mac-features`, `i18n-mac-general`, `i18n-mac-shell`, `i18n-player-owners`, `i18n-phone-errors`, `i18n-hud`, `i18n-callpop-owner`, `i18n-update-notifications`, `traymenu`, `packaging`, `android-i18n`, `ios-i18n`, `web-i18n` | 0 each |
+| `node --check` on all nine catalogs | 0 |
+
+The four Electron window suites (`i18n-mac-window`, `i18n-player-window`, `i18n-hud-window`, `i18n-callpop-window`) were not run: `mac/node_modules` is absent in this worktree and this lane installs nothing.
+
+## Unresolved
+
+None. No push, no device, no build.
