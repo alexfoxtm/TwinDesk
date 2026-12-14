@@ -33,6 +33,10 @@ function makeCheckout() {
   fs.copyFileSync(repoBuild, path.join(mac, 'build-app.sh'));
   fs.chmodSync(path.join(mac, 'build-app.sh'), 0o755);
   write(path.join(mac, 'scripts/fork-build.sh'), fs.readFileSync(repoForkBuild), 0o755);
+  // build-app.sh checks the Node pin first; this run's node is the fixture's pin.
+  write(path.join(root, '.node-version'), `${process.versions.node}\n`);
+  write(path.join(mac, 'scripts/check-node-version.sh'),
+    fs.readFileSync(path.join(__dirname, '..', 'scripts', 'check-node-version.sh')), 0o755);
   write(path.join(mac, 'scripts/stamp-main-uuid.js'),
     fs.readFileSync(path.join(__dirname, '..', 'scripts', 'stamp-main-uuid.js')), 0o755);
   write(path.join(root, 'ios/ForkBuild.xcconfig'), 'CURRENT_PROJECT_VERSION = 168\n');

@@ -7,6 +7,9 @@ set -e
 unset ELECTRON_RUN_AS_NODE
 cd "$(dirname "$0")"
 ROOT=..
+# `npm run dist` enters here directly, so the Node pin is checked on this path too, not only
+# in tools/build/local-build.sh.
+sh scripts/check-node-version.sh
 FORK_BUILD=$(sh scripts/fork-build.sh "$ROOT")
 VER="$(node -p "require('./package.json').version")"
 FORK_APP='dist/TwinDesk Fork.app'
