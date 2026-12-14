@@ -132,7 +132,7 @@ cleanup() {
     if [[ -n "$claim" ]]; then
         local claim_owner
         claim_owner=$(cat "$claim/owner" 2>/dev/null || true)
-        if [[ -z "$claim_owner" || "$claim_owner" = "$$" ]]; then
+        if [[ -z "$claim_owner" || "${claim_owner%% *}" = "$$" ]]; then
             rm -rf "$claim"
         fi
     fi
@@ -266,34 +266,81 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             # time, and no new owner can appear while it exists (taking the lock needs the
             # directory removed first), so the owner is re-read under the claim and a lock taken
             # meanwhile is left alone. Two recoverers can no longer both treat it as theirs.
-            # 0 = alive, 1 = proven absent, 2 = unknown. A pid answers kill -0 only when this
-            # user may signal it; a live process of another user answers EPERM, exactly like a
-            # gone process answers ESRCH, and the shell does not expose which errno it was.
-            # Only a probe that reports the errno for this exact pid can prove absence:
-            # absence_state uses perl's kill and its %! errno names (POSIX kill(2): ESRCH = no
-            # such process, EPERM = it exists but is not ours). An explicit ESRCH is proof;
-            # EPERM, a missing probe or any other errno is unknown: the caller keeps the lock
-            # and waits, because removing a live owner's lock is worse than waiting. ps is no
-            # witness: a filtered or restricted ps shows nothing for a live pid, exactly like
-            # a gone one, so an empty ps answer is never absence.
-            absence_state() {
-                local pid="$1" state
-                command -v perl >/dev/null 2>&1 || return 2
-                state=0
-                perl -e 'my $pid = shift; exit 0 if kill 0, $pid; exit 1 if $!{ESRCH}; exit 2' "$pid" 2>/dev/null || state=$?
-                case "$state" in
-                    0) return 0 ;; # it exists after all: a race with the kill -0 failure
-                    1) return 1 ;;
-                    *) return 2 ;;
+            # Liveness answers: 0 = alive, 1 = proven absent, 2 = unknown. Unknown keeps the
+            # lock or claim and waits, because removing a live owner's lock is worse than
+            # waiting.
+            #
+            # A pid is only a target when it is canonical (digits, no sign, no leading zero)
+            # and inside pid_t's positive range. 0 and negative numbers address process
+            # groups, and an id above the range can be truncated by kill to a different
+            # process or group: none of them is ever handed to an observer.
+            target_pid() {
+                local pid="$1"
+                [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+                (( ${#pid} < 10 )) && return 0
+                (( ${#pid} == 10 )) || return 1
+                # Exactly ten digits: it fits in 64-bit arithmetic, so this cannot wrap.
+                (( 10#$pid <= 2147483647 ))
+            }
+            # The pid namespace this shell numbers processes in: "pid:[N]", "-" where the
+            # platform has no pid namespaces (Darwin, Windows), "?" where it has them but
+            # this shell cannot read its own. A pid only means something in the namespace
+            # that wrote it: elsewhere the same number can be free or name another process.
+            # Caller visibility is therefore required - owner and claim lines record their
+            # namespace, and a mismatch, a missing record on a namespace platform, or an
+            # unreadable own namespace keeps the lock instead of reclaiming it.
+            namespace_id() {
+                if [[ -e /proc/self/ns/pid ]]; then
+                    readlink /proc/self/ns/pid 2>/dev/null || true
+                elif [[ "$host_os" == Linux ]]; then
+                    printf '%s' '?'
+                else
+                    printf '%s' '-'
+                fi
+            }
+            # The namespace field of an owner or claim line; "" for a line written before
+            # the field existed.
+            line_namespace() {
+                local pid token ns
+                read -r pid token ns _ <<< "$1" || true
+                printf '%s' "$ns"
+            }
+            same_namespace() {
+                local theirs
+                theirs="$(line_namespace "$1")"
+                case "$ns_id" in
+                    '?') return 1 ;;
+                    '-') [[ -z "$theirs" || "$theirs" = '-' ]] ;;
+                    *) [[ "$theirs" = "$ns_id" ]] ;;
                 esac
             }
+            ns_id="$(namespace_id)"
+            # One observer, one typed answer. The probe must succeed and print exactly one
+            # line naming the same validated pid: "alive PID", "absent PID" (ESRCH) or
+            # "denied PID" (EPERM). Only an ESRCH for the exact target proves absence. A
+            # launcher or runtime failure, a quiet or diagnostic exit, extra output, a
+            # response for another pid, EPERM or any other errno is unknown: a bare exit
+            # status is never absence, because a failed launcher shares exit 1 with ESRCH.
             process_state() {
-                local pid="$1"
-                # A line that is not a pid is not proof of absence: it may be a corrupted
-                # owner whose build is alive, so it keeps the lock like any unknown owner.
-                [[ "$pid" =~ ^[0-9]+$ ]] || return 2
-                kill -0 "$pid" 2>/dev/null && return 0
-                absence_state "$pid"
+                local line="$1" pid answer
+                pid="${line%% *}"
+                target_pid "$pid" || return 2
+                same_namespace "$line" || return 2
+                command -v perl >/dev/null 2>&1 || return 2
+                answer=$(perl -e '
+                    my $pid = shift;
+                    exit 64 unless defined $pid && $pid =~ /\A[1-9][0-9]*\z/ && $pid <= 2147483647;
+                    if (kill 0, $pid) { print "alive $pid\n"; exit 0 }
+                    my $errno = 0 + $!;
+                    if ($errno == 3) { print "absent $pid\n"; exit 0 }  # ESRCH
+                    if ($errno == 1) { print "denied $pid\n"; exit 0 }  # EPERM
+                    print "unknown $pid\n"; exit 0;
+                ' "$pid" 2>/dev/null) || return 2
+                case "$answer" in
+                    "alive $pid") return 0 ;;
+                    "absent $pid") return 1 ;;
+                    *) return 2 ;;
+                esac
             }
             # read_owner FILE: prints the owner line; 0 = read (it may be empty), 1 = no file,
             # 2 = the file exists but cannot be read. A read error is never an empty owner.
@@ -315,7 +362,7 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                 fi
                 # A claim whose owner line did not land is not ours to act on: another
                 # recoverer may have removed it between mkdir and this write.
-                if ! printf '%s\n' "$$" > "$claim/owner" 2>/dev/null; then
+                if ! printf '%s\n' "$$ claim ${ns_id}" > "$claim/owner" 2>/dev/null; then
                     claim=""
                     return 1
                 fi
@@ -333,7 +380,7 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                 if [[ "$read_state" -eq 2 ]]; then
                     state=2
                 elif [[ -n "$now" ]]; then
-                    process_state "${now%% *}" && state=0 || state=$?
+                    process_state "$now" && state=0 || state=$?
                 fi
                 if [[ "$read_state" -ne 2 && "$now" = "$owner" && "$state" -eq 1 ]]; then
                     rm -rf "$lockdir"
@@ -345,7 +392,7 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
             }
             for _ in $(seq 1 "$tries"); do
                 if mkdir "$lockdir" 2>/dev/null; then
-                    lock_owner="$$ ${RANDOM}${RANDOM}"
+                    lock_owner="$$ ${RANDOM}${RANDOM} ${ns_id}"
                     # Book it only if the owner line is new: a process that created this
                     # directory just before it was reclaimed must not overwrite the owner
                     # that took it since. Unbooked, we keep waiting.
@@ -375,7 +422,7 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
                     sleep 2
                 else
                     owner_state=1
-                    process_state "${owner%% *}" && owner_state=0 || owner_state=$?
+                    process_state "$owner" && owner_state=0 || owner_state=$?
                     if [[ "$owner_state" -ne 1 ]]; then
                         sleep 1
                         continue

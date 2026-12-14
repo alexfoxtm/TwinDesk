@@ -4,9 +4,10 @@
 // is repaired, a foreign link is refused and left alone, and a signal while merely waiting for
 // the lock never removes another publisher's lock. A live owner this user may not signal is
 // not stolen, a late booking never overwrites a live owner, and an ownerless claim does not
-// wedge the lock. Only an explicit ESRCH for the exact pid proves an owner or claimer absent:
-// EPERM, an observer that sees init but hides the target, an unavailable probe, a malformed
-// owner line and an unreadable owner file all keep the lock.
+// wedge the lock. Only a successful probe that prints one typed answer naming the exact
+// validated pid ("absent PID") proves an owner or claimer absent: a launcher error, a quiet or
+// diagnostic exit, EPERM, another pid's answer, a group or out-of-range id, a foreign pid
+// namespace, a malformed owner line and an unreadable owner file all keep the lock.
 // Darwin only (mac mode names xcodebuild).
 // Run with: node --test mac/test/network-cache.js
 'use strict';
@@ -455,11 +456,11 @@ test('unknown liveness is kept, proven death is recovered', { skip: process.plat
     assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), '1 token\n', 'the unknown owner\'s lock is untouched');
   };
   if (denied) {
-    // (a) kill -0 denied and the errno probe cannot answer: unknown, so the lease survives.
+    // (a) the probe launcher fails: unknown, so the lease survives.
     scenario('1 token\n', (ctx) => {
       fakeProbe(ctx, 'exit 127');
     }, kept);
-    // (b) kill -0 denied and the probe names EPERM (it exists, not ours): unknown, kept.
+    // (b) the probe names EPERM for the target (it exists, not ours): unknown, kept.
     scenario('1 token\n', null, kept);
   }
   // (c) an ordinary dead owner is still recovered.
@@ -507,9 +508,10 @@ ${body}
 `, { mode: 0o755 });
 }
 
-// A fake errno probe: the last argument is the pid and the body answers like the real
-// probe: exit 0 = alive, 1 = ESRCH (proven absent), 2 = EPERM (it exists, not ours), 3 =
-// any other errno. It stands in for an observer that cannot prove the exact target gone.
+// A fake observer: the last argument is the pid and the body answers like the real probe,
+// with one typed line: "alive PID", "absent PID" (ESRCH), "denied PID" (EPERM), or any other
+// text. It stands in for a launcher failure, a diagnostic, another pid's answer or an
+// observer that cannot prove the exact target gone.
 function fakeProbe(ctx, body) {
   fs.writeFileSync(path.join(ctx.bin, 'perl'), `#!/bin/bash
 pid=""
@@ -527,11 +529,11 @@ const assertKept = (ownerLine) => (r, lockdir) => {
 test('a ps that sees init but hides the owner keeps the lock', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
   // The old witness: a quiet ps no-match plus a visible init. An observer can see init and
   // still hide the owner (a filter, a namespace, hidepid on one user), so init says nothing
-  // about the target. The errno probe answers EPERM: it exists but is not ours -> unknown.
+  // about the target. The typed probe answers EPERM: it exists but is not ours -> unknown.
   ownerScenario('999999 token\n', (ctx) => {
     fakeObserver(ctx, `if [ "$pid" = 1 ]; then printf '%s\\n' 1; exit 0; fi
 exit 1`);
-    fakeProbe(ctx, 'exit 2');
+    fakeProbe(ctx, 'printf "denied %s\\n" "$pid"');
   }, assertKept('999999 token\n'));
 });
 
@@ -540,7 +542,7 @@ test('an observer that sees the exact target keeps the lock', { skip: process.pl
   ownerScenario('999999 token\n', (ctx) => {
     fakeObserver(ctx, `if [ "$pid" = 999999 ]; then printf '%s\\n' 999999; exit 0; fi
 exit 1`);
-    fakeProbe(ctx, 'exit 0');
+    fakeProbe(ctx, 'printf "alive %s\\n" "$pid"');
   }, assertKept('999999 token\n'));
 });
 
@@ -554,14 +556,71 @@ test('an explicit ESRCH proves the owner absent and the lock is recovered', { sk
 });
 
 test('a dead pid the probe reports as EPERM is unknown, not absent', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  // Same dead pid, but the probe cannot prove it gone (EPERM): it exists but is not ours.
-  // Absence is never inferred from a no-match; only the errno decides.
+  // Same dead pid, but the probe answers EPERM: it exists but is not ours. Absence is never
+  // inferred from a no-match; only a typed ESRCH for this exact pid decides.
   const dead = deadPid();
-  ownerScenario(`${dead} token\n`, (ctx) => fakeProbe(ctx, 'exit 2'), assertKept(`${dead} token\n`));
+  ownerScenario(`${dead} token\n`, (ctx) => fakeProbe(ctx, 'printf "denied %s\\n" "$pid"'), assertKept(`${dead} token\n`));
 });
 
 test('a probe that cannot name the errno is unknown', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  ownerScenario('999999 token\n', (ctx) => fakeProbe(ctx, 'exit 3'), assertKept('999999 token\n'));
+  ownerScenario('999999 token\n', (ctx) => fakeProbe(ctx, 'printf "unknown %s\\n" "$pid"'), assertKept('999999 token\n'));
+});
+
+test('only a typed answer for the exact owner proves absence', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // A fake observer, no real signal: the receipt alone is never trusted. Each answer below
+  // is one that a bare exit status could not distinguish from ESRCH.
+  const dead = deadPid();
+  const owner = `${dead} token\n`;
+  for (const body of [
+    'exit 127', // a launcher that never ran the probe
+    'exit 1', // a quiet failure: the status the old probe also used for ESRCH
+    'echo "syntax error at -e line 1"; exit 1', // a diagnostic, not an answer
+    'printf "denied %s\\n" "$pid"', // EPERM: it exists, not ours
+    'printf "absent %s\\n" "$((pid + 1))"', // a typed answer for another target
+    'printf "alive %s\\n" "$pid"', // it is alive
+    'printf "unknown %s\\n" "$pid"', // any other errno
+    'printf "absent %s\\nabsent %s\\n" "$pid" "$pid"', // two answers are not one
+  ]) {
+    ownerScenario(owner, (ctx) => fakeProbe(ctx, body), assertKept(owner));
+  }
+  // The one answer that proves absence: a successful probe, one typed ESRCH, exact target.
+  ownerScenario(owner, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
+    assert.equal(r.status, 0, r.text);
+    assert.ok(!fs.existsSync(lockdir), 'the typed ESRCH receipt recovered the lock');
+  });
+});
+
+test('a group, non-canonical or out-of-range owner id never reaches the observer', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // 0 and -1 address groups; a leading zero is not canonical; 2^32 and a 20-digit id
+  // overflow pid_t, where kill may truncate them to a different process or group.
+  for (const id of ['0', '-1', '000123', '4294967296', '99999999999999999999']) {
+    const owner = `${id} token\n`;
+    ownerScenario(owner, (ctx) => {
+      fakeProbe(ctx, `printf '%s\\n' "$pid" >> '${path.join(ctx.tmp, 'observer-ran')}'; printf 'absent %s\\n' "$pid"`);
+    }, (r, lockdir, ctx) => {
+      assertKept(owner)(r, lockdir);
+      assert.ok(!fs.existsSync(path.join(ctx.tmp, 'observer-ran')), `${id}: the observer never ran`);
+    });
+  }
+});
+
+test('an owner line from another pid namespace is never reclaimed', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  // Darwin has no pid namespaces ("-"), so a line that names one was written elsewhere: the
+  // pid means nothing here and even a typed ESRCH for it would not describe that owner.
+  const owner = '999999 token pid:[999999]\n';
+  ownerScenario(owner, (ctx) => {
+    fakeProbe(ctx, `printf '%s\\n' "$pid" >> '${path.join(ctx.tmp, 'observer-ran')}'; printf 'absent %s\\n' "$pid"`);
+  }, (r, lockdir, ctx) => {
+    assertKept(owner)(r, lockdir);
+    assert.ok(!fs.existsSync(path.join(ctx.tmp, 'observer-ran')), 'the observer never ran for a foreign namespace');
+  });
+});
+
+test('a same-namespace owner with a typed ESRCH is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  ownerScenario('999999 token -\n', (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
+    assert.equal(r.status, 0, r.text);
+    assert.ok(!fs.existsSync(lockdir), 'a same-namespace typed receipt recovered the lock');
+  });
 });
 
 test('a malformed nonempty owner is unknown, not ownerless', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
@@ -631,11 +690,11 @@ const assertClaimKept = (claimerLine) => (r, lockdir) => {
 
 test('a ps that sees init but hides the claimer keeps the claim', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
   // The same old witness, for the claim: init is visible while the claimer is hidden. The
-  // errno probe answers EPERM, so the claimer is unknown and its claim must not be dropped.
+  // typed probe answers EPERM, so the claimer is unknown and its claim must not be dropped.
   claimScenario('999999\n', (ctx) => {
     fakeObserver(ctx, `if [ "$pid" = 1 ]; then printf '%s\\n' 1; exit 0; fi
 exit 1`);
-    fakeProbe(ctx, 'exit 2');
+    fakeProbe(ctx, 'printf "denied %s\\n" "$pid"');
   }, assertClaimKept('999999\n'));
 });
 
@@ -656,6 +715,35 @@ test('a dead claimer is recovered', { skip: process.platform !== 'darwin', timeo
   claimScenario(`${deadPid()}\n`, null, (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the dead claimer\'s claim and lock were recovered');
+  });
+});
+
+test('only a typed answer for the exact claimer drops the claim', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  const dead = deadPid();
+  const claimer = `${dead}\n`;
+  for (const body of [
+    'exit 127', // a launcher that never ran the probe
+    'exit 1', // a quiet failure, not ESRCH
+    'echo "syntax error at -e line 1"; exit 1', // a diagnostic
+    'printf "absent %s\\n" "$((pid + 1))"', // another target
+    'printf "denied %s\\n" "$pid"', // EPERM
+    'printf "alive %s\\n" "$pid"', // it is alive
+  ]) {
+    claimScenario(claimer, (ctx) => fakeProbe(ctx, body), assertClaimKept(claimer));
+  }
+  claimScenario(claimer, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
+    assert.equal(r.status, 0, r.text);
+    assert.ok(!fs.existsSync(lockdir), 'the typed ESRCH receipt dropped the claim');
+  });
+});
+
+test('a group claimer id never reaches the observer', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+  const claimer = '-1\n';
+  claimScenario(claimer, (ctx) => {
+    fakeProbe(ctx, `printf '%s\\n' "$pid" >> '${path.join(ctx.tmp, 'observer-ran')}'; printf 'absent %s\\n' "$pid"`);
+  }, (r, lockdir, ctx) => {
+    assertClaimKept(claimer)(r, lockdir);
+    assert.ok(!fs.existsSync(path.join(ctx.tmp, 'observer-ran')), 'the observer never ran for a group id');
   });
 });
 

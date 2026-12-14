@@ -1,35 +1,54 @@
-# t3-liveness-esrch
+# t3-liveness-typed
 
-Worktree: `/Users/AleksandrSlobodanyuk/orca/tmp/t3-liveness-esrch`
-Branch: `t3-liveness-esrch`
-Base: `6c641765e428ba9dc757696497380a9f4176a97e` (head is the tip of this branch)
+Worktree: `/Users/AleksandrSlobodanyuk/orca/tmp/t3-liveness-typed`
+Branch: `t3-liveness-typed`
+Base: `8aa3e20f1db176a242fbcdc996e2d2e5ad94ad3b` (HOLD: a bare exit 1 could remove a live owner or claimer)
 
-## Absence contract
+## Typed, target-bound absence contract
 
-`process_state` answers alive / proven absent / unknown. A successful `kill -0` means
-alive. Its failure does not name the errno: a live process of another user answers
-EPERM, a gone one ESRCH. `absence_state` asks perl's `kill` for the errno of the exact
-pid and maps `%!`: ESRCH -> proven absent; EPERM, a missing probe, or any other errno
--> unknown. Unknown keeps the lock or claim. `ps` is no witness: a filtered or
-restricted observer returns an empty no-match for a live pid too, so an empty ps answer
-is never absence - a visible init proves only that init is visible.
+A pid is only a target when it is canonical (digits, no sign, no leading zero) and inside
+pid_t's positive range. 0 and negative numbers address process groups, and an id above
+2147483647 can be truncated by kill to a different process or group, so this validation runs
+before any observer: none of them is ever handed to the probe.
 
-Tradeoff: the errno probe needs perl (present on macOS by default, common on Linux).
-Without it the answer is Unknown, so an abandoned lock is waited on and then refused
-rather than reclaimed: never stealing a live lock, at the cost of a build that must be
-cleared manually on a host without perl. Verified on darwin only, like this fixture.
+`process_state` accepts absence only from a successful probe (exit 0) that prints exactly one
+line `absent PID`, where PID is the same validated target. The observer is perl's kill for the
+exact pid and the caller matches the typed answer against the pid it validated:
 
-## Cases (`mac/test/network-cache.js`, fake observer, temp cache)
+- `absent PID` (ESRCH) -> proven absent: the only answer that can reclaim a lock or claim.
+- `alive PID` -> alive, kept.
+- `denied PID` (EPERM) -> unknown, kept.
+- anything else -> unknown, kept: a launcher failure, a quiet exit 1, a diagnostic on
+  stdout, extra output, two answers, an answer for another pid, an unknown errno, or a probe
+  that exits non-zero even after printing a receipt.
 
-Owner and claimer: a ps that sees init but hides the target (probe EPERM) -> kept; the
-probe sees the exact target -> alive/kept; an explicit ESRCH for a dead target ->
-recovered; a dead pid the probe reports as EPERM -> kept; a probe with any other errno
--> kept; pid 1 (real EPERM) -> kept; ownerless -> grace. Existing fixtures unchanged.
+A bare exit status is never absence: it cannot tell a failed launcher from ESRCH, which was
+the HOLD.
+
+## Namespace
+
+A pid only means something in the pid namespace that wrote it. Owner and claim lines record
+the writer's namespace: `-` where the platform has none (Darwin, Windows), `pid:[N]` on
+Linux, `?` when it cannot be read. A caller reclaims only when its own namespace matches the
+recorded one, or when the line predates the field and the platform has no namespaces at all.
+A mismatch, a missing record on a namespace platform, or an unreadable own namespace keeps
+the lock: caller visibility is required and is never assumed.
+
+## Cases (`mac/test/network-cache.js`, fake observer only, temp cache, no real signal)
+
+Owner and claimer: typed ESRCH for the exact validated pid -> recovered; launcher error ->
+kept; quiet exit 1 -> kept; diagnostic text -> kept; EPERM -> kept; answer for another pid ->
+kept; group (0 / -1), non-canonical (000123) and overflow (2^32, 20-digit) id -> kept and the
+observer never runs; foreign namespace -> kept and the observer never runs; matching
+namespace with typed ESRCH -> recovered; live -> kept; ownerless -> grace. The stock
+real-process controls (dead pid, live test pid, pid 1) still pass with the real probe.
 
 ## Exits
 
-- Base 6c641765 + new tests: `a ps that sees init but hides the owner`,
-  `a ps that sees init but hides the claimer` and
-  `a dead pid the probe reports as EPERM` fail because the build exits 0 (the lock or
-  claim is stolen); the exact-target and explicit-ESRCH controls pass.
-- Fixed tree: `node --test mac/test/network-cache.js` -> exit 0, 25 pass / 0 fail.
+- Base 8aa3e20f: the typed-owner control, run against the base build.sh with fake tools,
+  fails at the quiet exit 1 case: the base reads the status as ESRCH, removes the owner's
+  lock and exits 0 instead of "Another build holds". A diagnostic exit 1 is the same.
+- Fixed tree: `node --test mac/test/network-cache.js` -> exit 0, 31 pass / 0 fail.
+
+No real kill, live cache, shared checkout, package, signing, device, deployment, push or
+release was used. The shared checkout was not modified; the work is in the isolated worktree.
