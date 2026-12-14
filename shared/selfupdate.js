@@ -3,8 +3,9 @@
 // and its file; this downloads and installs that file):
 //
 //   mac       the DMG is mounted read-only, its TwinDesk.app copied next to this one and checked:
-//             a valid signature, the same bundle id, the release's version, and above all the same
-//             designated requirement as this app (the "TwinDesk Self-Signed" certificate). macOS
+//             a valid signature, the same bundle id, the release's marketing version and build in
+//             the app and each extension, and above all the same designated requirement as this
+//             app (the "TwinDesk Self-Signed" certificate). macOS
 //             keeps Screen Recording, Accessibility and the other permissions by that requirement
 //             and the app's path, so the new app is swapped in at the same path once this one has
 //             quit, and nothing is asked again. A different signer (an ad-hoc repair, a self-built
@@ -28,6 +29,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
+const { parse } = require('./updates.js');
 
 const run = (cmd, args, opts = {}) => new Promise((resolve) => {
   execFile(cmd, args, { timeout: 10 * 60 * 1000, maxBuffer: 4 * 1024 * 1024, ...opts }, (err, stdout, stderr) => {
@@ -289,8 +291,11 @@ class SelfUpdate {
     const id = (await run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', plist])).out.trim();
     const mine = (await run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', path.join(app, 'Contents', 'Info.plist')])).out.trim();
     if (!id || id !== mine) throw new Error('The disk image holds another app');
-    const ver = (await run('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', plist])).out.trim();
-    if (version && ver && ver !== version) throw new Error(`The disk image holds version ${ver}, not ${version}`);
+    if (!version) return;
+    for (const bundle of await bundleVersions(staged, plistField)) {
+      const why = releaseMismatch(version, bundle);
+      if (why) throw new Error(`The disk image's ${bundle.name} ${why}`);
+    }
   }
 
   // ---- Windows ----
@@ -335,10 +340,67 @@ class SelfUpdate {
   }
 }
 
+// One field of a bundle's Info.plist, from the Mac's plist tool.
+const plistField = async (plist, key) =>
+  (await run('/usr/bin/plutil', ['-extract', key, 'raw', plist])).out.trim();
+
+// The app and every extension inside it: the bundles whose version fields an update must match.
+// An extension is a .appex under Contents/PlugIns, whatever its name (Share, Broadcast, ...).
+function bundleDirs(app) {
+  const dirs = [{ name: 'TwinDesk', dir: app }];
+  let names = [];
+  try { names = fs.readdirSync(path.join(app, 'Contents', 'PlugIns')); } catch {}
+  for (const name of names.sort()) {
+    if (/\.appex$/i.test(name)) {
+      dirs.push({ name: name.replace(/\.appex$/i, ''), dir: path.join(app, 'Contents', 'PlugIns', name) });
+    }
+  }
+  return dirs;
+}
+
+// Both version fields of each bundle. read(plist, key) is the platform's plist reader; a fixture
+// can pass its own, so the comparison is tested without a signed app.
+async function bundleVersions(app, read) {
+  const out = [];
+  for (const bundle of bundleDirs(app)) {
+    const plist = path.join(bundle.dir, 'Contents', 'Info.plist');
+    out.push({
+      name: bundle.name,
+      short: await read(plist, 'CFBundleShortVersionString'),
+      build: await read(plist, 'CFBundleVersion'),
+    });
+  }
+  return out;
+}
+
+// The release tag as the bundle's two fields: its marketing version and, when the fork's tag names
+// one, its build. null for a tag that is not a plain release (a pre-release, or no version): that
+// whole text is compared with the marketing field, as before.
+function releaseFields(tag) {
+  const p = parse(tag);
+  return p && !p.pre ? { marketing: p.nums.join('.'), build: p.build } : null;
+}
+
+// '' when a bundle's version fields are the release tag's, else what differs. The marketing
+// version always has to match exactly, and the build must be at least the tag's whenever the tag
+// names one (a higher build is still this release's app); a marketing-only release leaves the
+// build alone.
+function releaseMismatch(tag, { short, build } = {}) {
+  const s = String(short == null ? '' : short).trim();
+  const b = String(build == null ? '' : build).trim();
+  const want = releaseFields(tag);
+  if (!want) return s === String(tag || '').trim() ? '' : `has version ${s || 'none'}, not ${tag}`;
+  if (s !== want.marketing) return `has version ${s || 'none'}, not ${want.marketing}`;
+  if (want.build !== null && (!/^\d+$/.test(b) || Number(b) < want.build)) {
+    return `has build ${b || 'none'}, older than ${want.build}`;
+  }
+  return '';
+}
+
 // "sha256:…" from GitHub's asset.digest, as lowercase hex ('' when there's none).
 function digestOf(d) {
   const m = /^sha256:([0-9a-f]{64})$/i.exec(String((d && d.digest) || ''));
   return m ? m[1].toLowerCase() : '';
 }
 
-module.exports = { SelfUpdate, digestOf, STARTED_MS };
+module.exports = { SelfUpdate, digestOf, STARTED_MS, bundleDirs, bundleVersions, releaseFields, releaseMismatch };
