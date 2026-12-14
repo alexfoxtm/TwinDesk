@@ -791,3 +791,44 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+---
+
+# Receipt: mesh control wiring for the phone's preinstalled apps
+
+Gap 2 from the t3-port-coverage audit (4c44d9a2): the `sysApps` and `textBackup` control
+wiring in `mac/mesh/ipc.js` and `mac/mesh/preload-control.js` (ported in 03b41228 and
+52cf91fc) had no module test.
+
+Base: `af6eaabd`.
+
+## What was added
+
+`mac/mesh/test/phone-apps-wire.test.js` — loads the real `mac/mesh/ipc.js` and
+`mac/mesh/preload-control.js` against a fake Electron (a collecting `ipcMain`, a
+dispatching `ipcRenderer`, a `contextBridge` that keeps the exposed API) and a fake phone
+bridge whose `adb.run` answers as a real one would. No sockets, no device.
+
+It pins:
+
+- Route registration: `sysApps` and `textBackup` are handled, and the preload exposes both.
+- Dispatch: `sysApps` lists all/installed/disabled packages, sends
+  `pm uninstall -k --user 0 <pkg>` for `remove` and
+  `cmd package install-existing --user 0 <pkg>` for `restore` to the active serial, and a
+  package the phone needs never reaches adb.
+- Call-time bridge read: with the bridge off the handler answers the wireless-debugging
+  sentence and runs no adb command; once ready it uses the new serial.
+- `textBackup` reaches the active phone's hub and returns its answer; the preload sends no
+  argument, while `sysApps` passes its request through unchanged.
+
+## Exits
+
+- `node mac/mesh/test/phone-apps-wire.test.js` → exit 0 (4 passed).
+- Mutant A (`if (a === 'remove')` dispatches `restore` in ipc.js) → exit 1, fails
+  "sysApps dispatches list, remove and restore over the phone bridge".
+- Mutant B (preload `sysApps` drops its argument) → exit 1, same test.
+- Mutant C (`textBackup` route removed) → exit 1, fails "both routes are registered and the
+  preload exposes them".
+- Source restored, test green again → exit 0.
+
+No push, no device, no build.
