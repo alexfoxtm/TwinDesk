@@ -192,6 +192,57 @@ async function race(name, body) {
     assert.strictEqual(f.installs.length, 2, 'the installer is dispatched once per transaction');
   });
 
+  // Regresses a refresh of A while its final hash is pending. Automatic B used to start, then A's
+  // failure would clear B's busy stage, and a manual retry created a second writer for B.
+  await race('new automatic B and manual retries share one operation after A retires', async () => {
+    const name = 'TwinDesk-3.3.4-arm64.dmg';
+    const first = 'synthetic A';
+    const second = 'synthetic B';
+    const oldFile = fileOf(first);
+    const newFile = fileOf(second);
+    let current = release('v3.3.4-173', name, first);
+    let finishB;
+    const calls = [];
+    const installs = [];
+    const settings = { updates: { auto: false, notified: '', skipped: '', install: false } };
+    const u = new Updates({ current: '3.3.4-172', platform: 'mac', arch: 'arm64', repo: 'alexfoxtm/TwinDesk',
+      getSettings: () => settings,
+      fetch: async () => ({ ok: true, status: 200, json: async () => current }),
+      selfUpdate: {
+        kind: 'mac', fits: () => true,
+        download: async (d) => {
+          calls.push(d.url);
+          if (d.url === URL_A) return oldFile;
+          return new Promise((r) => { finishB = r; });
+        },
+        install: async (file, version) => installs.push([fs.readFileSync(file, 'utf8'), version]),
+      },
+    });
+
+    await u.check(true);
+    holdReads();
+    const a = u.install();
+    await waitFor(() => held.length === 1, 'A hashing');
+    settings.updates.install = true;
+    current = release('v3.3.4-174', name, second);
+    await u.check(true);
+    assert.deepStrictEqual(calls, [URL_A], 'automatic B waits until A retires');
+    const firstRetry = u.install();
+    releaseOne();
+    await waitFor(() => typeof finishB === 'function', 'one B download');
+    await a;
+    assert.equal(u.status.stage, 'downloading', 'A does not clear B’s stage');
+    const secondRetry = u.install();
+    await tick();
+    assert.deepStrictEqual(calls, [URL_A, URL_B], 'manual retries do not start a second B download');
+    finishB(newFile);
+    await waitFor(() => held.length === 1, 'one B hash');
+    releaseOne();
+    await Promise.all([firstRetry, secondRetry]);
+    assert.deepStrictEqual(installs, [[second, '3.3.4-174']]);
+    clearInterval(u.idleTimer);
+  });
+
   if (failures.length) {
     console.error(failures.join('\n'));
     process.exit(1);

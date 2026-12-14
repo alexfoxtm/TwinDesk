@@ -39,10 +39,12 @@ const FORCE_QUIT_MS = 15000; // asked to quit and still running this long: it ex
 const exists = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
 const writable = (p) => { try { fs.accessSync(p, fs.constants.W_OK); return true; } catch { return false; } };
 // Removes a half-written download after its stream let go of it (Windows can't unlink it open).
-async function drop(out, part) {
+async function drop(out, part, ownsPart) {
   out.destroy();
   await new Promise((resolve) => (out.closed ? resolve() : out.once('close', resolve)));
-  try { fs.rmSync(part, { force: true }); } catch {}
+  if (ownsPart()) {
+    try { fs.rmSync(part, { force: true }); } catch {}
+  }
 }
 
 class SelfUpdate {
@@ -128,16 +130,19 @@ class SelfUpdate {
     fs.mkdirSync(this.dir, { recursive: true });
     const name = path.basename(d.name).replace(/[^\w.@+-]/g, '_');
     const file = path.join(this.dir, name);
-    const part = `${file}.part`;
+    // The complete file can be reused, but a partial file belongs to a single writer even
+    // across updater instances. Never remove or truncate another attempt's staging file.
+    const part = `${file}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.part`;
     // A digest that was published but can't be read is refused: the size is not a substitute.
     if (String(d.digest || '') && !digestOf(d)) throw new Error('The release’s file has no usable SHA-256');
     if (exists(file) && (await this._ok(file, d))) return file;
-    // Only this update's own half-done file goes: another download's .part and a finished file stay.
-    try { fs.rmSync(part, { force: true }); } catch {}
     const res = await this.fetch(d.url, { headers: { 'User-Agent': 'TwinDesk' }, redirect: 'follow' });
     if (!res.ok || !res.body) throw new Error(`The download failed (${res.status})`);
     const total = Number(res.headers.get('content-length')) || d.size || 0;
-    const out = fs.createWriteStream(part);
+    const out = fs.createWriteStream(part, { flags: 'wx' });
+    let opened = false;
+    out.once('open', () => { opened = true; });
+    const ownsPart = () => opened;
     // A write error is this download's failure, not the process's: kept and thrown below.
     let writeError = null;
     out.on('error', (e) => { writeError = e; });
@@ -163,17 +168,22 @@ class SelfUpdate {
       await new Promise((resolve, reject) => out.end((e) => (e ? reject(e) : resolve())));
       if (writeError) throw writeError;
     } catch (e) {
-      await drop(out, part);
+      await drop(out, part, ownsPart);
       throw e;
     }
     const want = digestOf(d);
     // The bytes read are not proof of the file: a write that failed late leaves it short.
     const written = (() => { try { return fs.statSync(part).size; } catch { return -1; } })();
     if (written !== got || (want && hash.digest('hex') !== want) || (!want && d.size && got !== d.size)) {
-      await drop(out, part);
+      await drop(out, part, ownsPart);
       throw new Error('The download didn’t match the release’s file');
     }
-    fs.renameSync(part, file);
+    try {
+      fs.renameSync(part, file);
+    } catch (e) {
+      await drop(out, part, ownsPart);
+      throw e;
+    }
     if (onProgress) onProgress(1);
     return file;
   }
