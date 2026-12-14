@@ -1,3 +1,23 @@
+# Lane receipt: SubQ writer (docs micro-fix, mismatch wording)
+
+- worktree: `~/orca/tmp/t3-mismatch-wording`
+- branch: `t3-mismatch-wording`, base `962b448f`
+- direction: one docs row, then this receipt. No push, no upstream, no install, no device.
+
+## What changed
+
+`docs/tests.md`, Mac updater precedence row: the install gate was described as needing the tag's build "no higher than the staged bundle". `shared/selfupdate.js:476` (`releaseMismatch`) needs the exact build, canonically spelled: `canonicalBuild(b)` then `Number(b) !== want.build`, so a lower build, and a leading-zero or out-of-range build, are refused too. The row now says the build must "equal the staged bundle's exactly, canonically spelled".
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+Docs only; no code changed. Unresolved: none.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 6)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-6`
