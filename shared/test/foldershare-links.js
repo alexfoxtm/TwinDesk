@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
+const { Writable } = require('stream');
 const { FolderShare } = require('../foldershare.js');
 
 (async () => {
@@ -59,6 +60,42 @@ const { FolderShare } = require('../foldershare.js');
   app.hub.shareServe = false;
   await fsh._cut();
   assert.strictEqual(destroyed, 1, 'sharing off: stopped now');
+  assert.strictEqual(fsh.live.size, 0);
+
+  // Only the folders still shared with the phone keep streaming: unshare one, another stays.
+  const other = path.join(base, 'Other');
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, 'b.txt'), 'b');
+  const cut = { n: 0, destroy() { this.n++; } };
+  const kept = { n: 0, destroy() { this.n++; } };
+  app.drive.folders = [{ id: 'aaaaaaaa', name: 'Other', path: other, devices: ['PHONE'] }];
+  fsh._track('Keep/a.txt', mine, cut);
+  fsh._track('b.txt', other, kept);
+  await fsh._cut();
+  assert.strictEqual(cut.n, 1, 'folder no longer shared: stopped now');
+  assert.strictEqual(kept.n, 0, 'folder still shared: carries on');
+  app.drive.folders = [];
+  await fsh._cut();
+  assert.strictEqual(kept.n, 1, 'no folder left: stopped now');
+
+  // A real download through the handler is tracked and cut, not run to the end.
+  fs.writeFileSync(path.join(keep, 'big.bin'), Buffer.alloc(2 * 1024 * 1024));
+  let sent = 0;
+  const sink = new Writable({ highWaterMark: 1024, write(chunk, enc, cb) { sent += chunk.length; /* held: the read pauses */ } });
+  sink.writeHead = () => {};
+  const get = new EventEmitter();
+  Object.assign(get, { method: 'GET', url: `/${fsh.token}/file?p=Keep/big.bin`, headers: {}, socket: { remoteAddress: '1.2.3.4' }, resume() {} });
+  fsh._handle(get, sink);
+  while (!fsh.live.size) await new Promise((r) => setImmediate(r));
+  await fsh._cut();
+  assert.ok(sink.destroyed, 'the download is cut');
+  assert.ok(sent < 2 * 1024 * 1024, 'not the whole file');
+
+  // Turning the server off ends what streams too.
+  const srv = { n: 0, destroy() { this.n++; } };
+  fsh._track('Keep/a.txt', mine, srv);
+  await fsh._serve(false);
+  assert.strictEqual(srv.n, 1);
   assert.strictEqual(fsh.live.size, 0);
 
   fs.rmSync(base, { recursive: true, force: true });

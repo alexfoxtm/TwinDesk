@@ -476,10 +476,13 @@ class FolderShare extends EventEmitter {
   // Sharing changed (off, a folder no longer shared with this phone): what streams from a folder the
   // phone may no longer reach stops now, not when it's done.
   async _cut() {
+    if (!this.live.size) return;
+    // The folders this phone may reach right now, not the ones it had when the stream started.
+    const roots = new Set(this._ctx() ? this._roots().roots.map((r) => r.real).filter(Boolean) : []);
     for (const l of [...this.live]) {
-      // Resolved again inside the folder this stream came from: a path that is gone, or a link
-      // now pointing out of it, is no longer reachable.
-      const at = this.settings.shareServe && this._ctx() ? await this._local(l.rel, l.root).catch(() => null) : null;
+      // Still a folder this phone may reach, and resolved again inside it: a path that is gone, or
+      // a link now pointing out of it, is no longer reachable either.
+      const at = roots.has(l.root) ? await this._local(l.rel, l.root).catch(() => null) : null;
       if (at && (at === l.root || at.startsWith(l.root + path.sep))) continue;
       l.cut = true;
       this.live.delete(l);
