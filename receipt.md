@@ -1,4 +1,46 @@
-# Integration receipt: SubQ writer (round 1/3, integrated candidate 6)
+# Receipt: SubQ writer (round 1/3) toolchain check
+
+- worktree: `~/orca/tmp/t3-toolchain-check`
+- branch: `t3-toolchain-check`, base `962b448f` (integrated candidate 6)
+- question: does `tools/build/local-build.sh` (or CI) enforce `.node-version`, and did Node 26.x slip through a gap?
+
+## Evidence
+
+- `~/orca/tmp/t3-stage-172-final-receipt/summary.md`: the 172 staging build ran under Node v26.15.0, "the Mac's only Node", not the pinned 22.24.0.
+- `~/orca/tmp/t3-stage-172-receipt/receipt.md`: a second 172 run fetched Node 22.24.0 and prepended it to PATH; the iOS log confirms it. The pin was respected there only because the agent chose to.
+- Route `node` on this Mac is v26.15.0; `.node-version` is 22.24.0.
+
+## Enforcement
+
+| Path | Enforces the Node pin? |
+|---|---|
+| `tools/build/local-build.sh` | mac only; android/tv/ios never check Node |
+| `mac/build-app.sh` / `npm run dist` | no |
+| CI (`setup-node` with `node-version-file`) | yes |
+| `shared/test/toolchain-pins.js` | no runtime check before this change |
+
+The 26.x run was not a bypassed check that fired: it never reached the one check. Staging-2 ran `mac/build-app.sh` directly, so `local-build.sh` never ran.
+
+## Change
+
+- `shared/test/toolchain-pins.js`: added `parseActiveNode`, which errors when `process.versions.node` differs from `.node-version` (exact, as `local-build.sh` compares). Self-test fixture now uses the active version and a new `active-node-mismatch` case proves the failure.
+- `docs/tests.md`: Toolchain pins row describes the runtime assertion.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| fail loud under 26 | `node shared/test/toolchain-pins.js` (v26.15.0) | 1 (`running Node 26.15.0 but the pin is 22.24.0`) |
+| green under pin | same, PATH prefixed with `~/orca/tmp/t3-stage-172-node/node-v22.24.0-darwin-arm64/bin` | 0 (`ok, 34 pins, 0 warnings`) |
+| self-test 26 / 22.24.0 | `node shared/test/toolchain-pins.js --self-test` | 0 / 0 |
+
+## Unresolved
+
+- `mac/build-app.sh` itself has no Node check, so a direct `npm run dist` still bypasses the pin. Recommend a check there (or in every platform branch of `local-build.sh`). Not changed: outside the test-only scope.
+
+---
+
+
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-6`
 - branch: `t3-integrated-candidate-6`, base `41ab8ae8` (round-5 integration receipt)

@@ -132,6 +132,20 @@ function parseNodeVersion(report) {
   addPin(report, { name: 'node-version', label: 'node-version', value, file: rel });
 }
 
+// A declared pin the run does not use is not enforced: the interpreter that executes the
+// gate must be the pinned one. Exact equality, the same comparison tools/build/local-build.sh
+// makes for the Mac build.
+function parseActiveNode(report) {
+  const rel = '.node-version';
+  const text = readFile(report.root, rel);
+  if (text === null) return; // parseNodeVersion already warned about the missing pin
+  const pinned = text.trim();
+  if (!pinned) return;
+  if (process.versions.node !== pinned) {
+    report.errors.push(`${rel}: running Node ${process.versions.node} but the pin is ${pinned}; activate the pinned toolchain`);
+  }
+}
+
 function parseGoMod(report, rel) {
   const text = readFile(report.root, rel);
   if (text === null) return report.warnings.push(`${rel}: missing`);
@@ -221,6 +235,7 @@ function runCheck(root) {
   parseAndroidApp(report, 'android/app/build.gradle.kts', 'android');
   parseAndroidApp(report, 'android-tv/app/build.gradle.kts', 'android-tv');
   parseNodeVersion(report);
+  parseActiveNode(report);
   parseGoMod(report, 'network/go.mod');
   for (const rel of listWorkflows(root)) parseWorkflow(report, rel);
   crossCheck(report);
@@ -313,7 +328,7 @@ const FIXTURE = {
     '}',
     ''
   ].join('\n'),
-  '.node-version': '22.24.0\n',
+  '.node-version': `${process.versions.node}\n`,
   'network/go.mod': [
     'module twindesk.local/embedded',
     '',
@@ -361,6 +376,12 @@ function selfTest() {
       files: { '.github/workflows/test.yml': fixtureWorkflow({ extra: '          node-version: 22' }) },
       exit: 0,
       includes: ['semver node-version = 22']
+    },
+    {
+      name: 'active-node-mismatch',
+      files: { '.node-version': '0.0.1\n' },
+      exit: 1,
+      includes: ['running Node', 'pin is 0.0.1']
     },
     {
       name: 'sku-alias',
