@@ -1364,3 +1364,27 @@ The four Electron window suites (`i18n-mac-window`, `i18n-player-window`, `i18n-
 ## Unresolved
 
 None. No push, no device, no build.
+
+---
+
+# Receipt — SubQ writer docs, round 1/3: headless install contract row
+
+- Worktree: `~/orca/tmp/t3-docs-headless`
+- Branch: `t3-docs-headless`, base `9db270e0`
+- Changed: `docs/tests.md` (one row added at the end of Existing coverage), this receipt. No other file. No push.
+
+## Read
+
+Lane `t3-headless-contract` `811f3ec9`: `shared/test/iossign-headless.js` in full (101 lines), its commit message, and its receipt entry with the six per-case mutants. The row was written from the fixture source, not from the lane's receipt.
+
+## Row
+
+**iPhone headless install contract** (added, `new`): the real argv gate and `installFromCommand` run in child processes with a stand-in developer and a null renewer. The exact UDID `00008110-0002285C02BA801E` with an absolute `--user-data` exits 0 and prints a receipt for it; the developer gets `renewer: null` and two IPAs; the install gets `force: true`, `keepNewerInstalled: false`, `requireNewer: false`, `minExpiry: 0` and `renewWithin: 3 days`. A malformed UDID and a relative `--user-data` exit 1 with their messages and write no install. `mac/ios-developer-sign.js.create({renewer: null})` has no `accountStatus` or `watchAccount`.
+
+The suite is not in this base; the row describes it for the candidate that merges the lane.
+
+## Run
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .`
+
+Summary line: `entries: AGENTS.md, CLAUDE.md` then `scope: docs - 26 files, 26 reachable, 0 not` (exit 0).
