@@ -22,7 +22,7 @@ Assumptions a review can check:
 | Shared protocol and UI | `shared/protocol.js`, `shared/` | Plain JS, same messages on every desktop |
 | TwinDesk Network | `network/` | Go embedded Tailscale (`tsnet`). TCP 47800 is TwinDesk's own port |
 
-The Mac version comes from [mac/package.json](../mac/package.json). Android's `versionName` is in [android/app/build.gradle.kts](../android/app/build.gradle.kts). The build number is `CURRENT_PROJECT_VERSION` in [ios/ForkBuild.xcconfig](../ios/ForkBuild.xcconfig); Android's `versionCode` is `100000 + forkBuild`, read from that same file. [tools/build/release-matrix.sh](../tools/build/release-matrix.sh) checks a release record against those sources: one user-visible version on every shipped target, distinct native build ids that only move up, and each artifact's digest and signing identity.
+The Mac version comes from [mac/package.json](../mac/package.json). Android's `versionName` is in [android/app/build.gradle.kts](../android/app/build.gradle.kts) and [android-tv/app/build.gradle.kts](../android-tv/app/build.gradle.kts). The build number is `CURRENT_PROJECT_VERSION` in [ios/ForkBuild.xcconfig](../ios/ForkBuild.xcconfig); Android's `versionCode` (phone and TV) is `100000 + forkBuild`, read from that same file. [tools/build/release-matrix.sh](../tools/build/release-matrix.sh) checks a release record against those sources: one user-visible version on every shipped target, distinct native build ids that only move up, and each artifact's digest and signing identity.
 
 ### Mobile layout
 
