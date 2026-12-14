@@ -1825,3 +1825,51 @@ Command: `node --test mac/test/embedded-tailnet.test.js` from the worktree root.
 
 The two cancelled tests were `:350` ("iOS screen relay requires the exact viewer…") and
 `:382` ("interactive iOS viewer binds Direct input…").
+
+---
+
+# Receipt: SubQ writer fix, round 1/3 (web viewer reconnect)
+
+- worktree: `~/orca/tmp/t3-viewer-reconnect`
+- branch: `t3-viewer-reconnect`, base `eef91d92` (integrated candidate 13)
+- head: this commit (the receipt is committed with it)
+- scope: `web/app.js`, `shared/test/web-viewer-reconnect.js`, `docs/tests.md`, this receipt. No push, no device.
+
+## Finding fixed
+
+Reconnect audit R-3 (Medium), `web/app.js:566-577`: `sock.onclose` closed the screen viewer on
+every ordinary reconnect. Only a USB-C cable move set `resumeScreen`, so a Wi-Fi blip or a
+computer restart ended the picture and the person had to reopen the viewer.
+
+## Fix
+
+- The ordinary close branch now keeps a viewer overlay open, retires the old offer and repaints
+  the bar; it sets the existing `resumeScreen` flag, which `welcome` already consumes by sending
+  `screen.start` on the new socket. Other overlays still close.
+- `dropCreds` closes the viewer: a removed or forgotten pairing has nothing left to reconnect to.
+- Deliberate stops still close it: the viewer's Close, a 4002 disconnect, and `S.paused`.
+
+## Tests (exit read from the log)
+
+`node shared/test/web-viewer-reconnect.js` runs the real `web/app.js` definitions up to the
+`start` marker in a VM with a faked DOM, socket and timers, drives flaps, and asserts retention,
+re-offer and the deliberate closes.
+
+| Tree | Exit | Where it failed |
+|---|---|---|
+| base `eef91d92`, before the fix | 1 | `an ordinary close keeps the viewer open` (actual null) |
+| mutant: viewer kept but no `resumeScreen` | 1 | `the stream is asked for again on the new socket` (0 !== 1) |
+| mutant: no `closeOverlay` in `dropCreds` | 1 | `a removed pairing closes the viewer` |
+| fixed tree | 0 | `web-viewer-reconnect: the viewer survives an ordinary flap and closes on a deliberate stop` |
+
+Also on the fixed tree: `node --check web/app.js` 0, `node shared/test/web-send.js` 0,
+`node shared/test/web-i18n.js` 0, `node shared/test/web-fork-links.js` 0.
+
+## Docs
+
+`docs/tests.md` gains the Web viewer reconnect row. No other doc line described the old
+behaviour.
+
+## Unresolved
+
+None. The USB-C move race (old socket closing before the new one is welcomed) is unchanged.

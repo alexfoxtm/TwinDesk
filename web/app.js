@@ -450,6 +450,8 @@
   }
 
   function dropCreds(why) {
+    // The pairing is gone: the viewer has nothing left to reconnect to.
+    closeOverlay(true);
     const o = load();
     delete o.creds;
     save(o);
@@ -573,7 +575,13 @@
       if (S.creds) {
         S.conn = tries > 1 ? 'offline' : 'connecting';
         stopCam(true); stopMic(true);
-        closeOverlay(true);
+        // A screen viewer stays open across an ordinary reconnect: the next welcome
+        // asks for the picture again. Only a deliberate stop closes it.
+        if (overlay?.kind === 'viewer') {
+          resumeScreen = true;
+          retireViewerOffer();
+          paintBar();
+        } else closeOverlay(true);
         render();
       }
       retry = setTimeout(connect, Math.min(10000, 800 * 2 ** tries++));
