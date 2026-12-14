@@ -1851,3 +1851,41 @@ Command: `node --test mac/test/embedded-tailnet.test.js` from the worktree root.
 
 The two cancelled tests were `:350` ("iOS screen relay requires the exact viewer…") and
 `:382` ("interactive iOS viewer binds Direct input…").
+
+## Gap 2: virtual display config round-trip (SubQ writer, round 1/3)
+
+Audit `t3-port-cover-old`. Port `66aa8bd8` gave each added virtual display a `configId` so a
+resize names the row it was drawn for, not whatever now sits in that slot.
+
+- `mac/displays.js:521-528` — `extraConfigs` (a WeakMap keyed by the settings object) and
+  `extraConfig(slot, id)`.
+- `mac/mesh/ui-display.js:184-199` — `drawVirtuals` passes `v.configId` to `api.resizeVirtual`.
+- `mac/mesh/ipc.js:449-459` — `resizeVirtual` looks the config up by slot **and** id, validates
+  the size, replaces that entry, and applies.
+
+No test in the tree referenced `configId` before this change.
+
+### Test
+
+`mac/test/displays-config-id.js`, `node --test mac/test/displays-config-id.js`. It uses a fake
+`screen`, a fake helper and the real `Displays` plus the real `setupIpc` actions; no display is
+created.
+
+1. `extrasView()` registers one id per settings object; it is stable across repeated views.
+   `extraConfig` finds that object, and nothing for another slot, an unregistered id, a string,
+   or `undefined`.
+2. `resizeVirtual` with that id resizes the entry. The resized entry is a new object, so the old
+   id stops resolving and a second resize with the stale id changes nothing. An out-of-range size
+   is refused. The fresh id resizes.
+
+### Exits
+
+- Green: `node --test mac/test/displays-config-id.js` → exit 0, 2 pass, 0 fail.
+- Mutant 1 (`extraConfig` ignores the id: `find((v) => v.slot === slot)`) → exit 1, both tests fail.
+- Mutant 2 (`resizeVirtual` ignores the id: `wantedExtras().find((x) => x.slot === o.slot)`) → exit 1,
+  the resize test fails on "a stale row cannot resize the screen that took its place".
+
+The source files were restored after each mutant (`git status` shows only the new test).
+
+`docs/tests.md` is not updated; the brief limited this change to the test and this receipt.
+No push, no device.
