@@ -1,3 +1,37 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 8)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-8a`
+- branch: `t3-integrated-candidate-8a`, base `d323741d` (candidate 7)
+- direction: two Grok-cleared lanes, in brief order. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane branch | Lane SHA | Merge commit | Conflicts | Resolution |
+|---|---|---|---|---|---|
+| 1 | `t3-mesh-wire-pin` | `d9cc0a7b` | `b5c24861` | `receipt.md` (content) | Union: the candidate receipt kept, then the lane receipt appended after a separator. `mac/mesh/test/phone-apps-wire.test.js` added cleanly. |
+| 2 | `t3-ios-keys-pin` | `4ff0d2fd` | `e0cdddcf` | `receipt.md` (content) | Union, same rule. `shared/test/viewer-key-mods-parity.js` added cleanly. |
+
+New test files only; no code conflicts. No check was dropped.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| phone-apps-wire | `node mac/mesh/test/phone-apps-wire.test.js` | 0 (4 passed) |
+| viewer-key-mods-parity | `node shared/test/viewer-key-mods-parity.js` | 0 (`iOS and Mac modifier bits match the Android viewer`) |
+| mesh phones | `NODE_PATH=<coordinator>/node_modules node mac/mesh/test/phones.test.js` | 0 |
+| mesh autojoin | `NODE_PATH=<coordinator>/node_modules node mac/mesh/test/autojoin.test.js` | 0 |
+| mesh kvm-portals | `NODE_PATH=<coordinator>/node_modules node mac/mesh/test/kvm-portals.test.js` | 0 |
+| mesh kvm-portal-return | `NODE_PATH=<coordinator>/node_modules node mac/mesh/test/kvm-portal-return.test.js` | 0 |
+| about-fork-link | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+## Unresolved
+
+None.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 7)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-7`
