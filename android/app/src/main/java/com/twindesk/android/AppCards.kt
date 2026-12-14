@@ -60,7 +60,7 @@ private fun AppRow(core: Core, pkg: String, label: String, hint: String, on: Boo
                 Text(label, color = pal.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (hint.isNotEmpty()) Text(hint, color = pal.muted, fontSize = 12.sp, maxLines = 1)
             }
-            MacSwitch(on, onChange)
+            MacSwitch(on, onChange, label = label)
         }
     }
 }

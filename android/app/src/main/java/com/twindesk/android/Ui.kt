@@ -63,6 +63,8 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -366,13 +368,17 @@ fun PageHead(title: String, desc: String, master: Boolean? = null, onMaster: (Bo
             Text(title, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = pal.text)
             if (desc.isNotEmpty()) Text(desc, color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
         }
-        if (master != null) MacSwitch(master, onMaster)
+        if (master != null) MacSwitch(master, onMaster, label = title)
     }
 }
 
+// label names the switch for TalkBack, in the words the row already shows. Pass the row's own
+// label when the switch is its own node; leave it null when the row itself is the toggle and
+// already carries the label (rowToggle), so the name is not announced twice.
 @Composable
-fun MacSwitch(on: Boolean, onChange: ((Boolean) -> Unit)?, enabled: Boolean = true) = Switch(
+fun MacSwitch(on: Boolean, onChange: ((Boolean) -> Unit)?, enabled: Boolean = true, label: String? = null) = Switch(
     checked = on, onCheckedChange = onChange, enabled = enabled,
+    modifier = if (label.isNullOrEmpty()) Modifier else Modifier.semantics { contentDescription = label },
     colors = SwitchDefaults.colors(
         checkedTrackColor = pal.accent, checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent,
         uncheckedTrackColor = pal.trackOff, uncheckedThumbColor = Color.White, uncheckedBorderColor = Color.Transparent,
@@ -444,7 +450,7 @@ fun MacRow(label: String, hint: String = "", first: Boolean = false, onClick: ((
 @Composable
 fun SwitchRow(label: String, hint: String, on: Boolean, first: Boolean = false, enabled: Boolean = true, rowToggle: Boolean = false, onChange: (Boolean) -> Unit) =
     if (rowToggle) MacRow(label, hint, first, modifier = Modifier.toggleable(value = on, enabled = enabled, role = Role.Switch, onValueChange = onChange)) { MacSwitch(on, null, enabled) }
-    else MacRow(label, hint, first) { MacSwitch(on, onChange, enabled) }
+    else MacRow(label, hint, first) { MacSwitch(on, onChange, enabled, label = label) }
 
 // Real displays the computer can mirror. Nothing when there is only one: Mirror already means that screen.
 // onDark: the full-screen viewer’s bar. selectedId empty means none of them is the picture (Extend).

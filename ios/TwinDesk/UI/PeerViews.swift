@@ -161,7 +161,7 @@ struct PhonesSection: View {
                     DenseRow(title: tr("Looking for phones…"), hint: tr("Open TwinDesk on the other phone, on the same Wi-Fi (or one’s hotspot).")) { ProgressView() }
                 }
                 DenseRow(title: tr("Host for other phones"), hint: peer.hostPort > 0 ? tr("They connect without asking · port {hostPort}", ["hostPort": peer.hostPort]) : tr("Paired phones connect without asking first")) {
-                    Toggle("", isOn: Binding(get: { _ = core.tick; return peer.hostOn }, set: { peer.setHostOn($0) })).labelsHidden()
+                    Toggle(tr("Host for other phones"), isOn: Binding(get: { _ = core.tick; return peer.hostOn }, set: { peer.setHostOn($0) })).labelsHidden()
                 }
                 if core.connected {
                     DenseRow(title: tr("Connected to {name}", ["name": core.host?.name ?? tr("a computer")]), hint: tr("Connecting to a phone ends the session with the computer")) { EmptyView() }
