@@ -1,0 +1,311 @@
+package com.twindesk.android
+
+import android.content.Context
+import android.os.Looper
+import okhttp3.OkHttpClient
+import okhttp3.WebSocket
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.lang.reflect.Field
+import java.lang.reflect.Proxy
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.ArrayDeque
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+
+// A dropped session's resume callback is issued on Core's queue and its dial on Link's queue.
+// A manual Disconnect between either step must leave neither a dial nor a "connecting" state.
+// A listening socket holds an opened dial in its TLS handshake, so a dial is visible as
+// "connecting" instead of a fast refusal that looks idle.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+class LinkReconnectTest {
+    private val context get() = RuntimeEnvironment.getApplication()
+    private lateinit var lan: ServerSocket
+
+    @Before fun clearState() {
+        context.getSharedPreferences("twindesk", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("phone-return", Context.MODE_PRIVATE).edit().clear().commit()
+        MainActivity.shown = false
+        lan = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+    }
+
+    @After fun closeLan() = lan.close()
+
+    private fun host() = Host("mac-resume", "Resume Mac", "mac", "127.0.0.1", lan.localPort, "pin", "token", 0)
+
+    // The drop path schedules resume() on Core's executor; nothing runs until the test says so.
+    private fun drop(core: Core, h: Host) {
+        core.link.write("ws", null)
+        core.link.write("state", "idle")
+        core.onClosed(h, null)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test fun manualDisconnectRetiresTheScheduledResume() {
+        val core = core()
+        val h = host()
+        val bg = CaptureExec()
+        val (exec, linkTasks) = queueExec()
+        val original = swapExec(core.link, exec)
+        setFinal(core, "bg", bg.exec)
+        try {
+            core.store.putHost(h)
+            drop(core, h)
+            assertTrue("a reconnect is scheduled", bg.tasks.isNotEmpty())
+
+            core.disconnect()
+            bg.runAll() // the callback fires afterwards
+            drain(linkTasks)
+
+            assertEquals("idle", core.link.state)
+            assertNull(core.link.endpoint())
+        } finally {
+            release(core)
+            original.shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    @Test fun disconnectCancelsAResumeDialAlreadyQueued() {
+        val core = core()
+        val h = host()
+        val bg = CaptureExec()
+        val (exec, linkTasks) = queueExec()
+        val original = swapExec(core.link, exec)
+        setFinal(core, "bg", bg.exec)
+        try {
+            core.store.putHost(h)
+            drop(core, h)
+            bg.runAll()
+            assertTrue("the resume callback issued a dial", linkTasks.isNotEmpty())
+
+            core.disconnect()
+            val states = drainRecord(linkTasks, core)
+
+            assertFalse("a dial opened after Disconnect: $states", states.contains("connecting"))
+            assertEquals("idle", core.link.state)
+            assertNull(core.link.endpoint())
+        } finally {
+            release(core)
+            original.shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    @Test fun disconnectCancelsAForegroundResumeDialFromBackground() {
+        val core = core()
+        val h = host()
+        val bg = CaptureExec()
+        val (exec, linkTasks) = queueExec()
+        val original = swapExec(core.link, exec)
+        setFinal(core, "bg", bg.exec)
+        try {
+            core.reconnectBg = false
+            core.store.putHost(h)
+            drop(core, h)
+            core.foreground()
+            assertTrue("foreground queued its resume", bg.tasks.isNotEmpty())
+
+            core.disconnect()
+            bg.runAll()
+            drain(linkTasks)
+
+            assertEquals("idle", core.link.state)
+            assertNull(core.link.endpoint())
+        } finally {
+            release(core)
+            original.shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    @Test fun backgroundAndForegroundAfterDisconnectDoNotDial() {
+        val core = core()
+        val h = host()
+        val bg = CaptureExec()
+        val (exec, linkTasks) = queueExec()
+        val original = swapExec(core.link, exec)
+        setFinal(core, "bg", bg.exec)
+        try {
+            core.store.putHost(h)
+            drop(core, h)
+            core.disconnect()
+
+            core.background()
+            core.foreground()
+            bg.runAll()
+            drain(linkTasks)
+
+            assertEquals("idle", core.link.state)
+            assertNull(core.link.endpoint())
+        } finally {
+            release(core)
+            original.shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    @Test fun normalDropStillResumes() {
+        val core = core()
+        val h = host()
+        val bg = CaptureExec()
+        val (exec, linkTasks) = queueExec()
+        val original = swapExec(core.link, exec)
+        setFinal(core, "bg", bg.exec)
+        try {
+            core.store.putHost(h)
+            drop(core, h)
+            bg.runAll()
+            drain(linkTasks)
+
+            assertEquals("connecting", core.link.state)
+            assertEquals("127.0.0.1" to lan.localPort, core.link.endpoint())
+        } finally {
+            release(core)
+            original.shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    private fun release(core: Core) {
+        val socket = core.link.read("ws") as WebSocket?
+        runCatching { socket?.cancel() }
+        if (socket == null) return
+        val call = socket.javaClass.declaredFields.firstOrNull { it.name == "call" }
+            ?.apply { isAccessible = true }?.get(socket) ?: return
+        val client = call.javaClass.declaredFields.firstOrNull { it.name == "client" }
+            ?.apply { isAccessible = true }?.get(call) as? OkHttpClient ?: return
+        runCatching { client.dispatcher.executorService.shutdownNow() }
+        runCatching { client.connectionPool.evictAll() }
+    }
+
+    // Runs nothing by itself: every submitted task is held for the test to run in order.
+    private class CaptureExec {
+        val tasks = ArrayDeque<Runnable>()
+        val exec: ScheduledExecutorService = Proxy.newProxyInstance(
+            ScheduledExecutorService::class.java.classLoader,
+            arrayOf(ScheduledExecutorService::class.java),
+        ) { proxy, method, args ->
+            when (method.name) {
+                "execute", "schedule", "scheduleAtFixedRate", "scheduleWithFixedDelay" -> {
+                    tasks.addLast(args[0] as Runnable)
+                    if (method.name == "execute") null else TestFuture()
+                }
+                "submit" -> { tasks.addLast(args[0] as Runnable); TestFuture(completed = true) }
+                "shutdownNow" -> { tasks.clear(); emptyList<Runnable>() }
+                "shutdown" -> null
+                "isShutdown", "isTerminated" -> false
+                "awaitTermination" -> true
+                "toString" -> "bg-capture"
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.get(0)
+                else -> error("unexpected executor call ${method.name}")
+            }
+        } as ScheduledExecutorService
+
+        fun runAll() {
+            var guard = 0
+            while (tasks.isNotEmpty()) {
+                tasks.removeFirst().run()
+                if (++guard > 40) error("core queue did not settle")
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    private fun queueExec(): Pair<ScheduledExecutorService, ArrayDeque<Runnable>> {
+        val tasks = ArrayDeque<Runnable>()
+        val exec = Proxy.newProxyInstance(
+            ScheduledExecutorService::class.java.classLoader,
+            arrayOf(ScheduledExecutorService::class.java),
+        ) { proxy, method, args ->
+            when (method.name) {
+                "execute" -> { tasks.addLast(args[0] as Runnable); null }
+                "schedule", "scheduleAtFixedRate", "scheduleWithFixedDelay" -> TestFuture()
+                "submit" -> TestFuture(completed = true)
+                "shutdownNow" -> emptyList<Runnable>()
+                "shutdown" -> null
+                "isShutdown", "isTerminated" -> false
+                "awaitTermination" -> true
+                "toString" -> "link-queue"
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.get(0)
+                else -> error("unexpected executor call ${method.name}")
+            }
+        } as ScheduledExecutorService
+        return exec to tasks
+    }
+
+    private fun swapExec(link: Link, exec: ScheduledExecutorService) =
+        (link.read("exec") as ScheduledExecutorService).also { setFinal(link, "exec", exec) }
+
+    private fun setFinal(target: Any, name: String, value: Any?) {
+        val field = target.javaClass.getDeclaredField(name)
+        field.isAccessible = true
+        try {
+            field.set(target, value)
+        } catch (_: IllegalAccessException) {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val offset = unsafeClass.getMethod("objectFieldOffset", Field::class.java).invoke(unsafe, field) as Long
+            unsafeClass.getMethod("putObject", Any::class.java, java.lang.Long.TYPE, Any::class.java)
+                .invoke(unsafe, target, offset, value)
+        }
+    }
+
+    private fun drain(tasks: ArrayDeque<Runnable>) {
+        var guard = 0
+        while (tasks.isNotEmpty()) {
+            tasks.removeFirst().run()
+            if (++guard > 40) error("link queue did not settle")
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    // Runs every queued step and notes the link state after each, so a dial that opens and is
+    // closed again in the same drain is still visible.
+    private fun drainRecord(tasks: ArrayDeque<Runnable>, core: Core): List<String> {
+        val states = mutableListOf<String>()
+        var guard = 0
+        while (tasks.isNotEmpty()) {
+            tasks.removeFirst().run()
+            states += core.link.state
+            if (++guard > 40) error("link queue did not settle")
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        return states
+    }
+
+    private class TestFuture(private val completed: Boolean = false) : ScheduledFuture<Any> {
+        private var cancelled = false
+        override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
+            if (isDone) return false
+            cancelled = true
+            return true
+        }
+        override fun isCancelled() = cancelled
+        override fun isDone() = completed || cancelled
+        override fun get(): Any? = null
+        override fun get(timeout: Long, unit: TimeUnit): Any? = null
+        override fun getDelay(unit: TimeUnit) = 0L
+        override fun compareTo(other: java.util.concurrent.Delayed) = 0
+    }
+}
