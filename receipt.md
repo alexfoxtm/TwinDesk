@@ -3318,3 +3318,37 @@ The round-2 cases (ZWJ flag and family, England tag flag, regional flags, skin t
 
 No push, no device, no install, no build.
 
+
+---
+
+# Integration receipt: t3-integrated-android (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-integrated-android`
+- branch: `t3-integrated-android`, base `cc4d7d06` (`alexfoxtm/main`)
+- head: this commit (the receipt is committed with it)
+- direction: merge only the two Grok-cleared Android Unicode lanes, in order (r2 then r3). No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | SHA | Result |
+|---|---|---|---|
+| 1 | `t3-android-unicode-2` | `3e34056c` (verified tip) | merged `--no-ff` (`6cda8643`). Conflicts: `receipt.md` (union: ours kept, the lane receipt appended once) and `shared/test/viewer-viewport.js` (union: HEAD's multi-finger tap kept beside the lane's segmenter/fallback runs). `viewer.js` and `docs/tests.md` auto-merged |
+| 2 | `t3-android-unicode-3` | `20fa34b3` (verified tip) | merged `--no-ff` (`e5272e73`). Conflict: `receipt.md` (union). `viewer.js`, `docs/tests.md` and `viewer-viewport.js` auto-merged |
+
+`t3-android-unicode-3` is stacked on `t3-android-unicode-2` (`git merge-base --is-ancestor 3e34056c 20fa34b3` -> 0); r3 supersedes r2's fallback with the verified Lo-inclusive joiner. No lane was skipped.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules`. Logs in `~/orca/tmp/integrated-android-logs`.
+
+| Check | Command | Exit |
+|---|---|---|
+| viewer viewport | `node shared/test/viewer-viewport.js` | 0 |
+| viewer parses ES2019 | `node shared/test/viewer-es2019.js` | 0 |
+| key-mod parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
+| full i18n set (19 files) | every `shared/test/*i18n*.js` | 0 each |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+## Unresolved
+
+None. Nothing is pushed.
