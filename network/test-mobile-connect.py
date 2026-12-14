@@ -303,6 +303,52 @@ active.local(.wifi); active.recheckBluetooth()
 precondition(active.link.route == "lan")
 let connected = Core(); connected.link.state = "connected"; connected.link.host = mac
 if connected.dial(false) != "none" { failures += 1 }
+
+// ---- focused: a Disconnect, another device, or a changed epoch never takes the next session ----
+func expectReturn(_ ok: Bool, _ name: String) {
+    if ok { return }
+    failures += 1
+    print("FAIL: " + name)
+}
+let sessionStore = Store()
+sessionStore.saved = mac
+sessionStore.lastHostId = mac.id
+let oldDial = TailnetDial(mac, nodes: ["bound"], automatic: true, until: Date().addingTimeInterval(30))
+expectReturn(oldDial.allows("bound", store: sessionStore), "connected: an automatic return takes its own session")
+sessionStore.lastHostId = nil // Disconnect
+expectReturn(!oldDial.allows("bound", store: sessionStore), "after Disconnect an automatic return takes nothing")
+expectReturn(oldDial.next(store: sessionStore) == nil, "the dial queued before Disconnect is spent")
+sessionStore.lastHostId = "other" // another device appears
+expectReturn(oldDial.next(store: sessionStore) == nil, "another device's session is never the old dial's")
+sessionStore.lastHostId = mac.id // Connect again
+expectReturn(oldDial.next(store: sessionStore) == nil, "Connect again does not revive the old dial")
+let newDial = TailnetDial(mac, nodes: ["bound"], automatic: true, until: Date().addingTimeInterval(30))
+expectReturn(newDial.next(store: sessionStore) == "bound", "a new dial returns to the chosen session")
+sessionStore.lastHostId = nil
+let explicit = TailnetDial(mac, nodes: ["bound"], automatic: false, until: Date().addingTimeInterval(30))
+expectReturn(explicit.next(store: sessionStore) == "bound", "an explicit Connect still reaches the chosen computer after Disconnect")
+expectReturn(!ReverseBle.accept(selected: mac.id, invited: mac.id, linkState: "connected", linkHost: mac.id),
+              "a live session is not taken over by an invitation")
+expectReturn(!ReverseBle.accept(selected: nil, invited: mac.id, linkState: "idle", linkHost: mac.id),
+              "after Disconnect an invitation is not permission")
+expectReturn(!ReverseBle.accept(selected: mac.id, invited: "other", linkState: "idle", linkHost: nil),
+              "another device's invitation is refused")
+expectReturn(ReverseBle.accept(selected: mac.id, invited: mac.id, linkState: "idle", linkHost: mac.id),
+              "Connect again makes its own invitation eligible")
+let afterDisconnect = Core(); afterDisconnect.bluetooth = true; afterDisconnect.discovery.beacon = nil
+afterDisconnect.link.state = "idle"; afterDisconnect.link.host = mac; afterDisconnect.store.lastHostId = nil
+afterDisconnect.bleInvite(mac.id); afterDisconnect.link.q.sync {}
+expectReturn(afterDisconnect.link.route == "none", "a Bluetooth invitation after Disconnect starts nothing")
+afterDisconnect.store.lastHostId = mac.id // Connect again
+afterDisconnect.bleInvite(mac.id); afterDisconnect.link.q.sync {}
+expectReturn(afterDisconnect.link.route == "ble", "Connect again lets its own Bluetooth invitation through")
+let other = Computer(id: "other", name: "Other", os: "mac", address: "192.0.2.2", port: 47800,
+                     fp: "pin2", token: "saved2", lastSeen: 0, tailnetNode: nil)
+let otherInvite = Core(); otherInvite.bluetooth = true; otherInvite.discovery.beacon = nil
+otherInvite.store.saved = other; otherInvite.store.lastHostId = mac.id
+otherInvite.bleInvite(other.id); otherInvite.link.q.sync {}
+expectReturn(otherInvite.link.route == "none", "another device's Bluetooth invitation starts nothing")
+print("iOS session return checks passed")
 exit(failures == 0 ? 0 : 1)
 '''
 
