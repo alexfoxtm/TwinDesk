@@ -11,8 +11,8 @@ const path = require('path');
 
 const LINKS = {
   portfolio: 'https://inukaasith.vercel.app',
-  github: 'https://github.com/InukaAsith/TwinDesk',
-  releases: 'https://github.com/InukaAsith/TwinDesk/releases',
+  github: 'https://github.com/alexfoxtm/TwinDesk',
+  releases: 'https://github.com/alexfoxtm/TwinDesk/releases',
   sponsor: 'https://github.com/InukaAsith/TwinDesk/blob/main/SPONSOR.md',
   licence: 'https://github.com/InukaAsith/TwinDesk/blob/main/LICENSE',
   siteDownload: 'https://twin-desk.vercel.app/#download', // the tour (shared/ui-tour.js): installing on the other device

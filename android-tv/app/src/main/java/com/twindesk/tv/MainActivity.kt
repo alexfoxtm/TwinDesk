@@ -342,7 +342,7 @@ class MainActivity : Activity() {
         fact("System WebView", when { tv.webView == 0 -> "Unknown"; tv.webViewOk -> "${tv.webView}"; else -> "${tv.webView}, needs 72 or later" })
         heading("TwinDesk")
         fact("License", "GPL-3.0")
-        fact("Source", "github.com/InukaAsith/TwinDesk")
+        fact("Source", "github.com/alexfoxtm/TwinDesk")
         text("Copyright © 2026 inukaasith", 15f)
     }
 
