@@ -12,13 +12,18 @@ package com.twindesk.android
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkInfo
 import android.net.NetworkRequest
 import android.net.wifi.p2p.WifiP2pConfig
+import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Looper
@@ -41,6 +46,49 @@ class Direct(private val ctx: Context) {
     fun allowed() = ctx.checkSelfPermission(permission()) == PackageManager.PERMISSION_GRANTED
     fun supported() = mgr != null && ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)
     fun can() = supported() && allowed()
+
+    // The group went away while it was up (Android tore it down, Wi-Fi went off, the other side
+    // left): the session socket notices late, if at all, so Netlink hears it here. While a group
+    // is meant to be up; watch() ends with the first loss (and stop ends it).
+    var onLost: (() -> Unit)? = null
+    private var watcher: BroadcastReceiver? = null
+
+    // No group formed: the broadcast's own info says so, else its network state (both are sent).
+    @Suppress("DEPRECATION")
+    private fun gone(intent: Intent): Boolean {
+        val info = intent.getParcelableExtra<WifiP2pInfo>(WifiP2pManager.EXTRA_WIFI_P2P_INFO)
+        if (info != null) return !info.groupFormed
+        val network = intent.getParcelableExtra<NetworkInfo>(WifiP2pManager.EXTRA_NETWORK_INFO)
+        return network != null && !network.isConnected
+    }
+
+    @Synchronized
+    fun watch() {
+        if (watcher != null) return
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action != WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION || !gone(intent)) return
+                unwatch()
+                Log.i("TwinDesk", "direct: the group went away")
+                onLost?.invoke()
+            }
+        }
+        val filter = IntentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(r, filter, Context.RECEIVER_NOT_EXPORTED)
+            else ctx.registerReceiver(r, filter)
+            watcher = r
+        } catch (e: Exception) {
+            Log.i("TwinDesk", "direct: can’t watch the group: ${e.message}")
+        }
+    }
+
+    @Synchronized
+    fun unwatch() {
+        val r = watcher ?: return
+        watcher = null
+        runCatching { ctx.unregisterReceiver(r) }
+    }
 
     private fun await(what: String, call: (WifiP2pManager.ActionListener) -> Unit): String? {
         val done = CountDownLatch(1)
@@ -119,6 +167,7 @@ class Direct(private val ctx: Context) {
     }
 
     fun stop() {
+        unwatch()
         if (!can()) return
         await("remove") { mgr!!.removeGroup(ch!!, it) }
     }
@@ -142,6 +191,10 @@ class Netlink(core: Core) : Feature(core) {
     // join after join, then a group on another channel, hung a Galaxy A05's Wi-Fi (MT6769), and its
     // driver panicked the kernel resetting it (gl_rst.c): the phone rebooted.
     @Volatile private var swapped = false
+
+    init {
+        direct.onLost = { groupLost() }
+    }
 
     companion object {
         const val FILES_IDLE_MS = 20000L
@@ -357,7 +410,10 @@ class Netlink(core: Core) : Feature(core) {
             core.link.send(msg(Proto.T.NET_JOIN, "error" to (e.message ?: "failed")))
             return fail(tr("Couldn’t start Wi-Fi Direct: {error}", "error" to e.message))
         }
-        if (state == "hosting") sendJoin()
+        if (state == "hosting") {
+            direct.watch()
+            sendJoin()
+        }
     }
 
     private fun sendJoin() = core.link.send(msg(Proto.T.NET_JOIN, "ssid" to ssid, "pass" to pass))
@@ -388,11 +444,35 @@ class Netlink(core: Core) : Feature(core) {
         }
         core.link.send(msg(Proto.T.NET_JOINED, "ok" to true))
         set("joined", "")
+        direct.watch()
     }
 
     private fun armDeadline() {
         deadline?.cancel(false)
         deadline = core.bg.schedule({ if (onBle && state != "idle") fail("Wi-Fi didn’t start in time") }, 60, TimeUnit.SECONDS)
+    }
+
+    // The Wi-Fi Direct group went away under us (Android tore it down, Wi-Fi went off, the other
+    // side left). "hosting"/"joined" would keep ensure() from starting it again even with
+    // something still to send: back to idle, then the same path a first net.need takes. The
+    // session's own reconnect runs beside it; when it ended, onClosed clears the needs instead.
+    private fun groupLost() {
+        val why: String?
+        synchronized(this) {
+            if (state !in setOf("hosting", "joined")) return
+            why = needs.keys.firstOrNull() ?: peerNeeds.firstOrNull()
+            linger?.cancel(false)
+            deadline?.cancel(false)
+        }
+        Log.i("TwinDesk", "netlink: the Wi-Fi Direct group went away")
+        ssid = ""
+        set("idle", "")
+        if (why == null) return
+        core.bg.execute {
+            // Still wanted when this runs: a session that ended meanwhile cleared the needs.
+            val still = synchronized(this) { state == "idle" && (needs.containsKey(why) || peerNeeds.contains(why)) }
+            if (still && plan() != null) ensure(why)
+        }
     }
 
     private fun fail(why: String) {
@@ -417,6 +497,7 @@ class Netlink(core: Core) : Feature(core) {
 
     private fun down() {
         deadline?.cancel(false)
+        direct.unwatch()
         if (state in setOf("hosting", "joining", "joined")) core.bg.execute { direct.stop() }
         ssid = ""
     }
