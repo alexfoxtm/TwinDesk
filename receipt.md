@@ -1,3 +1,37 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 12b)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-12b`
+- branch: `t3-integrated-candidate-12b`, base `a4b25ba4` (pushed main)
+- head: `19a14503` before this receipt (this receipt is the commit after it)
+- direction: two Grok-cleared lanes, `t3-buildapp-node` `d27cf178` (Node guard on the direct Mac build path plus test) and `t3-headless-fix2` `0360a9ff` (headless install contract test plus renewer fix; its round-1 base `811f3ec9` is included). No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-buildapp-node` | `d27cf178` | `18e89b7d` | None. `receipt.md` auto-merged (the lane receipt above the 12a stack); `docs/tests.md`, `shared/test/toolchain-pins.js`, `mac/build-app.sh`, `mac/test/build-app-stale.js` auto-merged |
+| 2 | `t3-headless-fix2` | `0360a9ff` (round 1 `811f3ec9`) | `19a14503` | `receipt.md` only; union keeps both headless receipts and the buildapp/12a stack once each. `shared/test/iossign-headless.js` added once (`git ls-files` shows one entry) |
+
+Both lane SHAs are ancestors of HEAD (`git merge-base --is-ancestor` -> 0 each).
+
+## Test results (exit read from the log)
+
+The pinned interpreter is `~/orca/tmp/t3-stage-172-node/node-v22.24.0-darwin-arm64/bin` prepended to PATH; this Mac's route `node` is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| toolchain pins | `node shared/test/toolchain-pins.js` (Node 22.24.0) | 0 (`ok, 34 pins, 0 warnings`) |
+| toolchain self-test | `node shared/test/toolchain-pins.js --self-test` | 0 (`node-guard-match` 0, `node-guard-mismatch` 1 as expected; `self-test ok`) |
+| headless install contract | `node shared/test/iossign-headless.js` | 0 (`iossign-headless: ok`) |
+| build-app-stale | `node mac/test/build-app-stale.js` | 0 (`build-app-stale: ok`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+## Unresolved
+
+1. The headless contract still models `install()` rather than running the real one (needs a signed IPA, Apple certificates and devicectl), as its lane receipt says; the host-side wiring is pinned by product mutants.
+
+---
+
 # Receipt: headless install contract pinned (SubQ writer, round 2/3)
 
 - worktree: `~/orca/tmp/t3-headless-fix2`
