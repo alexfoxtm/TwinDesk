@@ -1,3 +1,36 @@
+# Integration receipt: t3-integrated-mopup-2 (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-integrated-mopup-2`
+- branch: `t3-integrated-mopup-2`, base `e414413d` (Mop-up round-1/3 head)
+- head: this commit (the receipt is committed with it)
+- direction: the two Grok-cleared lanes the mop-up round left MISSING. No push, no upstream, no install, no device.
+- supersedes the mop-up round-1 MISSING rows for coldstart and mesh-wire.
+
+## Merge table
+
+| # | Lane | SHA-or-tip | Result |
+|---|---|---|---|
+| 1 | coldstart `t3-perf-coldstart` | `a16f29ec` (verified tip) | merged `--no-ff` (`77eaa06b`). Conflicts: `receipt.md` (union: the mop-up stack kept, the coldstart receipt appended once) and `docs/tests.md` (union: the five existing rows kept, the Startup order row added). `mac/main.js` auto-merged; `mac/test/startup-order.js` added |
+| 2 | mesh-wire `t3-mesh-wire-pin` | `d9cc0a7b` (verified tip) | already-in: the tip is an ancestor of the base (merged earlier into candidate 8a, `b5c24861`), so `--no-ff` reported "Already up to date"; its receipt is already in the union |
+
+Both tips matched the SHAs the brief expects, and each tip's commit message names the reviewed fix (coldstart: window before the wiring; mesh-wire: the sysApps/textBackup control wiring test).
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules` (no install in this worktree). Logs in `~/orca/tmp/mopup2-logs`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Startup order | `node mac/test/startup-order.js` | 0 |
+| Affected Mac suites | `node mac/test/control-visible.js`, `win-visible`, `page-idle`, `wake-pace`, `pushstate-headless` | 0 each |
+| Mesh wire | `node mac/mesh/test/phone-apps-wire.test.js` | 0 |
+| Mac gate | `fork-identity`, `fork-links`, `fork-isolation`, `fork-ssh-isolation.test`, `input-pen`, `phoneview-minimized`, `phoneview-fold`, `menu-bar-title.test`, `phones`, `autojoin`, `twindesk-mcp/test`, `direct-pairing` | 0 each |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+## Unresolved
+
+None. Nothing is pushed.
+
 # Integration receipt: t3-integrated-mopup (SubQ writer, round 1/3)
 
 - worktree: `~/orca/tmp/t3-integrated-mopup`
