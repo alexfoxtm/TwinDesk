@@ -2760,3 +2760,129 @@ typed for the granted viewer, and the embedded viewer's `in.text` allowance.
 No push, no device, no simulator, no helper link. The UIKit wiring of `typeText`/`text(_:)` was
 not compiled here (the full iOS app build was out of scope); `SoftKeys` and the Mac input path are
 tested, and `Inject.swift` parses.
+
+---
+
+# Receipt: Android viewer Thai/Lao AM graphemes (SubQ writer FIX, round 3/3)
+
+- worktree: `~/orca/tmp/t3-android-unicode-3`
+- branch: `t3-android-unicode-3`, base `3e34056c` (round-2 head)
+- head: this commit (this receipt travels in it)
+- Review finding fixed (Grok): the UAX #29 fallback's GB9a used `\p{Mc}` only. Thai SARA AM (U+0E33) and Lao AM (U+0EB3) are `Lo` but GCB=SpacingMark: they join the consonant before them, Swift counts คำ and ຄຳ as one Character, yet the fallback counted two, so deleting the syllable sent an extra Backspace that ate the previous Mac character.
+
+## Change
+
+- `android/app/src/main/assets/web/viewer.js`: `SPACING` (GB9a) is `/\p{Mc}|[\u0E33\u0EB3]/u`, the whole SpacingMark set per `GraphemeBreakProperty.txt` (Mc plus exactly those two Lo). U+0E32 and U+0EB2 are GCB=Other, not SpacingMark; ICU and Swift break after them, so they stay out.
+- `shared/test/viewer-viewport.js`: `deleted('คำ')` and `deleted('ຄຳ')` are exactly 1 Backspace each on both `Intl.Segmenter` and the fallback, and the Mac-field model asserts the syllable is what vanished.
+- `docs/tests.md`: the Android viewer soft-keyboard text row names the Thai or Lao AM vowel.
+
+## Exits (read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| viewer fixture (green) | `node shared/test/viewer-viewport.js` | 0 (`... soft-keyboard mods and text passed`) |
+| viewer parses ES2019 | `node shared/test/viewer-es2019.js` | 0 |
+| key-mod parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
+
+## Mutants (each applied alone, run, reverted)
+
+| Mutant | Caught by |
+|---|---|
+| `SPACING` back to `\p{Mc}` only | `fallback: a Thai SARA AM stays with its consonant` (2 !== 1); with that line removed, `fallback: a Lao AM stays with its consonant` (2 !== 1) |
+
+The segmenter run is unaffected by the mutant (it uses `Intl.Segmenter`), so the mutant fails exactly the two new fallback assertions.
+
+## Regression
+
+The round-2 cases (ZWJ flag and family, England tag flag, regional flags, skin tone, Persian ZWNJ, Indic conjunct with and without ZWJ, decomposed accent, control, composition) all still pass 1-for-1 in the same green run on both segmenters.
+
+No push, no device, no install, no build.
+
+---
+
+---
+
+# Receipt: Android viewer grapheme backspaces (SubQ writer FIX, round 2/3)
+
+- worktree: `~/orca/tmp/t3-android-unicode-2`
+- branch: `t3-android-unicode-2`, base `46212531` (round-1 head)
+- head: written in the commit message (this receipt is in the commit it describes)
+- Review finding fixed: `backspaces()` counted code points with ad-hoc exceptions, not grapheme clusters, so the diff-delete sent a Backspace for parts of one Mac character (the England flag, 7 for 1) and missed others (Indic ZWJ, 1 short).
+
+## Change
+
+- `android/app/src/main/assets/web/viewer.js`
+  - `clusters(s)`: `Intl.Segmenter` (`granularity: 'grapheme'`) where the WebView has it; otherwise `gcb(s)`, a UAX #29 implementation of GB3-GB13: Extend (Grapheme_Extend plus emoji modifiers) and ZWJ join; SpacingMark (Mc); Prepend; the Indic conjunct rule (GB9c, viramas as Linkers, letters in Indic blocks as consonants); Extended_Pictographic Extend* ZWJ x Extended_Pictographic; regional-indicator pairs; Hangul L/V/T/LV/LVT; CR LF and Control breaks. Data tables: Prepend and Linker sets, property regexes.
+  - `deleted(chars, from)` replaces `backspaces()`: it counts the clusters from the one `from` falls in (or inside) to the end, skipping a cluster of control characters, and returns where to retype from. A prefix that ends inside a cluster (the accent deleted from a decomposed character) backs up to that cluster's start, so the Mac loses the whole cluster and gets the shorter text retyped instead of keeping the stale mark.
+  - `sync()` sends `deleted()`'s count of Backspaces and retypes from its start.
+  - `settle()` is unchanged. The review's sentence "`settle()` does not clear `sent` while composing, which is the path the new test drives" says where the delete path is reachable (settle clears `sent` only after a commit, so preedit diffs are what reach it). Clearing `sent` while a composition is open would be wrong: the preedit is already on the Mac, so the next change would type it a second time instead of deleting it (with `sent = ''` unconditional, the composition case fails: `a preedit replaced while composing deletes the old one`, 0 !== 1). The real defect was the count, which is fixed; the composing path is now tested.
+- `shared/test/viewer-viewport.js`: `softKeyboardText(f, name)` runs twice, once with `Intl.Segmenter` and once with the fallback (`fixture(..., segments=false)` shadows `Intl.Segmenter`). It models the Mac's field (text typed, Backspace deletes one cluster) and asserts exact Backspace counts: England flag 1, ZWJ flag 1, ZWJ family 1, regional flag 1, two flags 2, skin tone 1, variation selector 1, Persian ZWNJ 5, Indic conjunct 1 with and without ZWJ, ZWJ before a non-emoji 2, decomposed accent 1 and the base retyped, control 0. A composition case replaces the preedit after settle's timeout and expects one Backspace and only the new text.
+- `docs/tests.md`: the Android viewer soft-keyboard text row now states the grapheme claims and both segmenters.
+
+## Exits (read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); the host node is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| viewer fixture (green) | `node shared/test/viewer-viewport.js` | 0 (`... soft-keyboard mods and text passed`) |
+| same, host Node 26.15.0 | `node shared/test/viewer-viewport.js` | 0 |
+| viewer parses ES2019 | `node shared/test/viewer-es2019.js` | 0 |
+| key-mod parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
+| the other viewer suites | `trackpad-cue · viewer-capture-unavailable · viewer-lock-revocation · viewer-metrics · viewer-pointer · viewer-zoom-detail · viewer-login-overview` | 0 each |
+
+## Mutants (each applied alone, run, reverted; all exit 1)
+
+| Mutant | Caught by |
+|---|---|
+| `deleted()` clusters -> code points | `segmenter: a variation selector adds no Backspace` (England flag 7) |
+| prefix snap removed (`retype = at`) | `segmenter: and retypes the base letter` |
+| fallback GB11 disabled (ZWJ x picto) | `fallback: a ZWJ flag is one` |
+| fallback Cf always Control (ZWNJ, tags) | `fallback: an England flag (tag sequence) is one` |
+| fallback regional-indicator pairing disabled | `fallback: a regional-indicator flag is one` |
+| fallback GB9c disabled (Indic) | `fallback: an Indic conjunct is one` |
+| fallback emoji modifiers no longer Extend | `fallback: a skin tone adds no Backspace` |
+| settle clears `sent` while composing | `segmenter: a preedit replaced while composing deletes the old one` (0 !== 1) |
+
+## Unresolved
+
+1. The 64-unit text batch can still split a ZWJ cluster across two `in.text` messages (the iOS policy keeps one Swift Character whole). Grok called this non-High; unchanged here.
+2. Tab and CR are keys on iOS but text-none on Android (inherited from round 1's `keyFor`). Unchanged.
+
+No push, no device, no install, no build.
+
+---
+
+---
+
+# Receipt: Android viewer soft-keyboard text (SubQ writer FIX, round 1/3)
+
+- worktree: `~/orca/tmp/t3-android-unicode`
+- branch: `t3-android-unicode`, base `eef91d92` (candidate 13)
+- head: written in the commit message (this receipt is in the commit it describes)
+- Completes the input-audit High on Galaxy: the Android viewer dropped every character no US key types. The iOS/Mac/Mesh path is `c8ca0310`; this lane mirrors its policy (`SoftKeys.events`: a US key where one types the character, the rest as `in.text`) in the viewer page.
+
+## Change
+
+- `android/app/src/main/assets/web/viewer.js`: `sync()` diffs the field against what was sent by code point (`Array.from`, so an emoji is never split), sends a Backspace for each deleted grapheme start, and plans the added text as keys plus text: `keyFor(ch)` stays `tap` (`in.kd`/`in.ku`, Latin unchanged), every other non-control character joins a pending `in.text` batch of at most 64 UTF-16 units, flushed before the next key and at the end. `backspaces()` counts one per grapheme start: a combining mark, variation selector, skin tone, what a zero-width joiner joins and the second half of a flag add none, nor does a control character that was never sent. No protocol file changed on this base: the viewer sends the literal type, and an older Mac ignores it.
+- `shared/test/viewer-viewport.js`: `softKeyboardText()` types Cyrillic, Hebrew, CJK, an emoji and `café` (keys stay keys, the accent goes as text), checks a key after text arrives after it, the 64-unit split of 33 emoji joins back, deleting `a😀é` is three Backspaces, `❤️` one, and a tab none.
+- `docs/tests.md`: Android viewer soft-keyboard text row.
+
+## Exits (read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0) prepended to PATH; the host node is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| viewer fixture (green) | `node shared/test/viewer-viewport.js` | 0 (`... soft-keyboard mods and text passed`) |
+| mutant: text dropped (`pendingText += ch` removed) | same | 1 (`Cyrillic goes as one text message`) |
+| restored | same | 0 |
+| viewer parses ES2019 | `node shared/test/viewer-es2019.js` | 0 |
+| key-mod parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
+| the other viewer suites | `trackpad-cue · viewer-capture-unavailable · viewer-lock-revocation · viewer-metrics · viewer-pointer · viewer-zoom-detail` | 0 each |
+
+No push, no device, no install, no build.
+
+---
