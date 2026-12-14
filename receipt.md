@@ -1094,3 +1094,43 @@ extra at all. The test also asserts the guard is not vacuous.
 - Mutant: one unlisted key added to `shared/lang/zh-TW.js` -> 1 (`zh-TW has no unlisted extra keys`, actual `['A mutant key nobody listed']`); the catalog was restored.
 
 No push, no device, no build.
+
+---
+
+# Receipt: i18n extra-key cleanup (round 1/3)
+
+- Worktree: `~/orca/tmp/t3-i18n-cleanup`
+- Branch: `t3-i18n-cleanup`, base `962b448f`; `78653adf` (the reviewed allowlist commit) is cherry-picked as `ff0c8a37`
+- head: `688b7925` before this receipt (this receipt is the commit after it)
+- Files: `shared/lang/zh-TW.js`, `shared/lang/pt-BR.js`, `shared/lang/he.js`, `shared/test/i18n-extra-keys.json`, this receipt.
+
+## What was removed
+
+Every allowlisted extra key was searched as an exact string in all tracked sources
+(excluding the catalogs and the allowlist itself). For keys with no hit, each
+placeholder boundary was checked for dynamic construction (`${…}`, `' +`, `+ '`)
+with at least 12 fixed characters adjacent. Near-miss fragments were read in context:
+
+| Candidate | Fragment found | Verdict |
+|---|---|---|
+| `AirPlay from {device}` | `Using AirPlay from Control Center` (Pages.swift) | different sentence, no reference |
+| `Then add {computer} below.` | `Then add {computer} under Biometric unlock on this computer.` | stale wording |
+| `Whoever can sign in on {computer} with Windows Hello, its PIN or Touch ID …` | same sentence without `its PIN` | stale wording |
+| `{name} is playing on this computer` | `What is playing on this computer, with play, pause and skip.` | different sentence |
+| `Add a phone`, `Ask the phone when the lock screen opens`, `Receive AirPlay` | CHANGELOG release notes only | not source |
+
+Removed from the catalogs and the allowlist: **11 zh-TW** (47 -> 36), **78 pt-BR**
+(583 -> 505), **114 he** (889 -> 775). The 775 Hebrew extras that remain include the
+live-but-not-in-`en.js` keys; none of them was touched. Most removed keys are retired
+Windows and Linux strings (AppImage, `TwinDesk Setup (x64 or ARM)`, WASAPI, uinput,
+polkit, Wayland, Windows Hello variants). After the edit the allowlist equals each
+catalog's extras exactly (asserted by the cleanup script).
+
+## Exits
+
+- `node shared/test/i18n.js` -> 0 (`i18n: language selection, fallback, interpolation and 3185 catalog entries passed`)
+- The other i18n suites named in `docs/i18n.md` -> 0 each: `lang-pick`, `i18n-callaudio`, `i18n-mac`, `i18n-mac-features`, `i18n-mac-general`, `i18n-mac-shell`, `i18n-player-owners`, `i18n-phone-errors`, `i18n-hud`, `i18n-callpop-owner`, `i18n-update-notifications`, `traymenu`, `packaging`, `android-i18n`, `ios-i18n`, `web-i18n`, and the four Electron window suites (`i18n-mac-window`, `i18n-player-window`, `i18n-hud-window`, `i18n-callpop-window`, run with another worktree's Electron because this one has no `mac/node_modules`).
+- Mutant: one unlisted key added to `shared/lang/zh-TW.js` -> 1 (`zh-TW has no unlisted extra keys`); the catalog was restored.
+- Note: the guard is one-directional. A stale allowlist entry whose key is still in the catalog is not caught (mutant exit 0); the equality is asserted here by the cleanup script only.
+
+No push, no device, no build.
