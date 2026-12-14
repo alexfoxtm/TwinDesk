@@ -1,3 +1,33 @@
+# Receipt: verify the 172 release-matrix record at its recorded commit (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-record-final-3`, branch `t3-record-final-3`, base `23350a9f` (hardened validator head)
+- verified commit: `85945786b93e8fe498da81830fc4fd22c072b0b0` (the shipped record's own commit; ForkBuild 172, marketing 3.3.4)
+- record under test: `tools/build/release-matrix-172.record` from `t3-record-ipa` head `7ff08613` (shipped-IPA record)
+- files added: `tools/build/release-matrix-172-verification.md` and this receipt section
+- read-only otherwise: no push, no sign, no install, no device, no tag, no release
+
+## M14 candidate check (first)
+
+`git diff --stat eef91d92 6ca88946`: `docs/tests.md` (2 +-) and `receipt.md` (26 +) only. Docs-only, so no validator, fixture or version source changed; the validator and fixture blobs are identical at `23350a9f`, `eef91d92` and `6ca88946`.
+
+## Validator and fixtures
+
+| Check | Command | Exit |
+|---|---|---|
+| validator | `bash tools/build/release-matrix.sh 85945786 … --artifacts <route dist + userData IPA>` | 0 (`release matrix OK: 3.3.4 at 85945786…`, six rows at 172 / 100172: Mac CDHash `cd4a9ac5`, DMG `ca24e051`, IPA `2f2885c0`, APKs `6906729b` / `4cd4b152`, TV `9718db98`) |
+| fixtures | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+Logs: `~/orca/tmp/t3-record-final-3-verify/validator.log`, `~/orca/tmp/t3-record-final-3-verify/fixtures.log`.
+
+## Worktree base
+
+The brief named `23350a9f`, so the worktree is there. Its `ForkBuild` is 168, but the validator reads version sources from the commit argument (`85945786`), not the worktree, and the validator/fixture blobs are identical at both commits. The validated commit is where `ForkBuild` is 172.
+
+## Gaps
+
+- delivered IPA unsigned; x64 DMG not staged (both already in the record and the `t3-record-ipa` receipt)
+- route `ios/dist/TwinDesk.ipa` now hashes to `2f2885c0` too; the view still takes the IPA from the userData copy, per the brief
+
 # Receipt: harden the release-matrix draft gate (lane AA, writer, round 1/3)
 
 - Worktree: `~/orca/tmp/t3-matrix-harden`
