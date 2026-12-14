@@ -791,3 +791,29 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+---
+
+# Receipt - port-coverage audit, round 1/3
+
+- Worktree: `~/orca/tmp/t3-port-coverage`
+- Branch: `t3-port-coverage`, base `af6eaabd`
+- Deliverable: `PORT-COVERAGE-AUDIT-R1.md` and this receipt. No other file changed. No push.
+
+## What was run
+
+| Check | Command | Exit |
+|---|---|---|
+| worktree | `git worktree add -b t3-port-coverage ~/orca/tmp/t3-port-coverage af6eaabd` | 0 |
+| batch listing | `git log --oneline --no-merges 8172b691..178adf41` | 0 (51 commits) |
+| port mapping | `git log --all --oneline --grep=<upstream-sha>` for each ported commit | 0 |
+| port diffs | `git show --stat` / `git show` on every fork port commit | 0 |
+| test search | `grep -rln` over `shared/test`, `mac/test`, `mac/mesh/test`, `ios/test`, Android tests | 0 / 1 (no match) |
+
+## Result
+
+9 gaps found. One is partial: the iOS half of `9683e3cf`; its Android half is pinned by
+`shared/test/viewer-viewport.js`. Top 3 by risk: iOS viewer key modifiers (`c7d886b4`),
+Mesh control wiring (`03b41228`), Quick Settings power tile (`69088124`).
+
+No test was written, no product code changed, nothing pushed.
