@@ -47,3 +47,46 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+---
+
+# Round 2 (Y remainder): iOS About releases hint
+
+- Worktree: `~/orca/tmp/t3-ios-about-2`
+- Branch: `t3-ios-about-2`
+- Base: `2362f144` (round 1)
+- Lane: Y, writer SubQ Savant, round 2/3
+
+## Changed
+
+- `ios/TwinDesk/UI/Pages.swift`, the "All releases" row: hint
+  `tr("TwinDesk for macOS, Windows and Linux")` -> `tr("Downloads for this fork")`,
+  the wording the Mac and handset About use. The row opens the fork's releases, and the
+  old hint named upstream's desktop-only set (the Windows and Linux hosts are retired
+  in this fork, AGENTS.md § 1.2).
+- The eight `ios/TwinDesk/Lang/*.json` catalogs: the old key removed, the new one
+  translated (`shared/test/ios-i18n.js` requires both).
+
+## Kept upstream-credited (per the Mac and iOS convention)
+
+- Licence URL `github.com/InukaAsith/TwinDesk/blob/main/LICENSE` (line 966).
+- Licence hint `Free and open source. Copyright © 2026 inukaasith` and the
+  `Crafted with ☕ and ❤️ in Sri Lanka 🇱🇰` row (lines 1032-1033), as in `mac/ui-about.js`.
+
+## Fixture
+
+`mac/test/about-fork-link.js` now reads `iosReleasesHint`, `iosLicenceHint` and
+`iosThanks`, refuses a hint that names upstream desktop platforms, requires the
+author credit to stay, and proves each with a mutant.
+
+- Before the fix (hint restored): exit 1, `iOS About releases hint names the fork`.
+- After: `about-fork-link: ok`, exit 0.
+
+## Observed, out of lane
+
+`shared/test/ios-i18n.js` is already red at the base (`2362f144`) for three stale zh-CN
+keys left by an earlier screen-sharing copy change (`Stopped from the computer.`,
+`TwinDesk stopped sharing the screen.`, `Open TwinDesk and connect to a computer, then
+share the screen again.`). Not this lane's copy; with the catalogs filtered to the keys
+the app uses it passes (1190 texts, 8 languages), so this change adds no catalog
+failure. Left for its own lane.

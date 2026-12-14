@@ -57,6 +57,9 @@ function facts() {
     iosIssues: grab(ios, /private static let issues = URL\(string: "([^"]+)"\)!/, 'iOS About issues link'),
     iosLicence: grab(ios, /private static let licence = URL\(string: "([^"]+)"\)!/, 'iOS About licence link'),
     iosSourceText: grab(ios, /title: tr\("Source code"\),\s*hint: "([^"]+)"/, 'iOS About Source code hint'),
+    iosReleasesHint: grab(ios, /title: tr\("All releases"\),\s*hint: tr\("([^"]+)"\)/, 'iOS About All releases hint'),
+    iosLicenceHint: grab(ios, /title: tr\("GNU General Public License v3"\),\s*hint: tr\("([^"]+)"\)/, 'iOS About Licence hint'),
+    iosThanks: grab(ios, /title: tr\("(Crafted with [^"]+)"\)/, 'iOS About crafted-with row'),
     iosAbout: (() => {
       const start = ios.indexOf('struct AboutView: View {');
       assert.ok(start >= 0, 'iOS has an About view');
@@ -104,6 +107,14 @@ function check(f) {
   assert.equal(f.iosIssues, FORK + '/issues', 'iOS About issues link names the fork');
   assert.equal(f.iosSourceText, FORK_TEXT, 'iOS About Source code row shows the fork');
   assert.equal(f.iosLicence, UPSTREAM + '/blob/main/LICENSE', 'iOS About keeps the credited upstream licence');
+  // The releases row opens this fork's releases, so its hint must not describe upstream's
+  // desktop-only builds (Windows and Linux hosts are retired in this fork).
+  assert.match(f.iosReleasesHint, /fork/, 'iOS About releases hint names the fork');
+  assert.doesNotMatch(f.iosReleasesHint, /macOS|Windows|Linux/,
+    'iOS About releases hint does not name upstream desktop platforms');
+  // The licence is upstream-credited on every About (Mac and iOS alike): author and origin stay.
+  assert.match(f.iosLicenceHint, /inukaasith/, 'iOS About keeps the author on the licence row');
+  assert.match(f.iosThanks, /Sri Lanka/, 'iOS About keeps the author’s origin');
   for (const url of githubUrls(f.iosAbout)) {
     assert.ok([FORK, FORK_RELEASES, FORK + '/issues', UPSTREAM + '/blob/main/LICENSE'].includes(url),
       `iOS About opens no upstream link except the credited licence: ${url}`);
@@ -132,6 +143,9 @@ assert.throws(() => check({ ...real, tvAbout: real.tvAbout + '\nstartActivity(In
 assert.throws(() => check({ ...real, iosGithub: UPSTREAM }), /iOS About/, 'upstream iOS source fails');
 assert.throws(() => check({ ...real, iosReleases: UPSTREAM + '/releases' }), /iOS About/, 'upstream iOS releases fails');
 assert.throws(() => check({ ...real, iosSourceText: 'github.com/InukaAsith/TwinDesk' }), /iOS About/, 'upstream iOS source text fails');
+assert.throws(() => check({ ...real, iosReleasesHint: 'TwinDesk for macOS, Windows and Linux' }), /iOS About/, 'an upstream desktop releases hint fails');
+assert.throws(() => check({ ...real, iosLicenceHint: 'Free and open source. Copyright © 2026 alexfoxtm' }), /iOS About/, 'dropping the licence credit fails');
+assert.throws(() => check({ ...real, iosThanks: 'Crafted with ☕ and ❤️' }), /iOS About/, 'dropping the author’s origin fails');
 assert.throws(() => check({ ...real, iosAbout: real.iosAbout.replace('https://github.com/alexfoxtm/TwinDesk"', 'https://github.com/InukaAsith/TwinDesk"') }), /iOS About/, 'an upstream iOS About link fails');
 assert.throws(() => check({ ...real, handsetSourceText: 'github.com/InukaAsith/TwinDesk' }), /handset About/, 'upstream handset source fails');
 assert.throws(() => check({ ...real, handsetAbout: real.handsetAbout.replace('open("https://github.com/alexfoxtm/TwinDesk")', 'open("https://github.com/InukaAsith/TwinDesk")') }), /handset About/, 'an upstream handset About link fails');
