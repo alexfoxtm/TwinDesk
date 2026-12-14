@@ -1,3 +1,37 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 12d2)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-12d2`
+- branch: `t3-integrated-candidate-12d2`, base `f9abcb4e` (pushed M12c head)
+- head: `bce710f5` before this receipt (this receipt is the commit after it)
+- direction: one Grok-cleared candidate, `t3-integrated-candidate-12d` `14c0fb9c` (M12d: bundle-pin + screen-row + already-merged docs). No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Source | SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-integrated-candidate-12d` | `14c0fb9c` | `bce710f5` | `receipt.md` only; union keeps the complete 12c stack (the full 12b receipt included, which 12d had truncated) plus the 12d integration receipt, the bundle-pin receipt and the screen-row receipt, each once. `docs/permissions.md` and `mac/test/fork-bundle-ids.js` auto-merged |
+
+Lane ancestry in the base: `t3-docs-headless` `a189a168`, `t3-runbook-final` `11751131` and `t3-agents-status` `e81f78bc` were already ancestors of `f9abcb4e` (no-ops this round). Real changes: `t3-bundle-pin` `64f47e30` (new `mac/test/fork-bundle-ids.js`) and `t3-screen-row` `90fb0c95` (`docs/permissions.md`). Each is an ancestor of HEAD (`git merge-base --is-ancestor` -> 0).
+
+## Test results (exit read from the log)
+
+The pinned interpreter is `~/orca/tmp/t3-stage-172-node/node-v22.24.0-darwin-arm64/bin` prepended to PATH; this Mac's route `node` is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| fork bundle ids | `node mac/test/fork-bundle-ids.js` | 0 (`fork-bundle-ids: ok`) |
+| headless install contract | `node shared/test/iossign-headless.js` | 0 (`iossign-headless: ok`) |
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`entries: AGENTS.md, CLAUDE.md`, `scope: docs - 26 files, 26 reachable, 0 not`) |
+| ios-i18n | `node shared/test/ios-i18n.js` | 0 (`ios-i18n: 1193 texts in 8 languages, placeholders checked`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+## Unresolved
+
+1. Accepted as-is per the brief: Android TV stays `com.twindesk.tv`, and `shared/web/webpush.js` VAPID `SUBJECT` stays the upstream URL.
+2. The headless contract models `install()` rather than running the real one (needs a signed IPA, certificates and devicectl).
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12c)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-12c`
