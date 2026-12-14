@@ -791,3 +791,27 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+---
+
+# Receipt — SubQ writer test micro-fix, round 1/3: handset upstream-licence row pinned
+
+- Worktree: `~/orca/tmp/t3-licence-pin`
+- Branch: `t3-licence-pin`, base `af6eaabd`
+- Changed: `mac/test/about-fork-link.js` and this receipt. No other file.
+- Gap: the handset allowlist loop permitted the upstream licence row but did not require it, so removing the row stayed green.
+
+## Change
+
+- `facts()`: `handsetLicence` grabs the URL opened by the handset's `MacRow(tr("GNU General Public License v3"), ...)` → `Secondary(tr("Read"))` row.
+- `check()`, handset section: `assert.equal(f.handsetLicence, UPSTREAM + '/blob/main/LICENSE', 'handset About keeps the credited upstream licence')`, mirroring the iOS positive licence assert. A missing row now fails in `grab` with `handset About licence link`.
+
+## Run (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| suite at base | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+| mutant: licence row removed from `android/app/src/main/java/com/twindesk/android/MainActivity.kt` | `node mac/test/about-fork-link.js` | 1 (`AssertionError [ERR_ASSERTION]: handset About licence link`) |
+| row restored | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+
+The mutant edit was reverted with `git checkout -- android/.../MainActivity.kt`; `git status` shows only `mac/test/about-fork-link.js`. No push, no build, no install, no device.
