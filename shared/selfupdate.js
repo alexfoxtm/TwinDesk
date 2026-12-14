@@ -3,8 +3,9 @@
 // and its file; this downloads and installs that file):
 //
 //   mac       the DMG is mounted read-only, its TwinDesk.app copied next to this one and checked:
-//             a valid signature, the same bundle id, the release's version, and above all the same
-//             designated requirement as this app (the "TwinDesk Self-Signed" certificate). macOS
+//             a valid signature, the same bundle id, the release's marketing version and build in
+//             the app and each extension, and above all the same designated requirement as this
+//             app (the "TwinDesk Self-Signed" certificate). macOS
 //             keeps Screen Recording, Accessibility and the other permissions by that requirement
 //             and the app's path, so the new app is swapped in at the same path once this one has
 //             quit, and nothing is asked again. A different signer (an ad-hoc repair, a self-built
@@ -28,6 +29,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
+const { parse } = require('./updates.js');
 
 const run = (cmd, args, opts = {}) => new Promise((resolve) => {
   execFile(cmd, args, { timeout: 10 * 60 * 1000, maxBuffer: 4 * 1024 * 1024, ...opts }, (err, stdout, stderr) => {
@@ -39,10 +41,12 @@ const FORCE_QUIT_MS = 15000; // asked to quit and still running this long: it ex
 const exists = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
 const writable = (p) => { try { fs.accessSync(p, fs.constants.W_OK); return true; } catch { return false; } };
 // Removes a half-written download after its stream let go of it (Windows can't unlink it open).
-async function drop(out, part) {
+async function drop(out, part, ownsPart) {
   out.destroy();
   await new Promise((resolve) => (out.closed ? resolve() : out.once('close', resolve)));
-  try { fs.rmSync(part, { force: true }); } catch {}
+  if (ownsPart()) {
+    try { fs.rmSync(part, { force: true }); } catch {}
+  }
 }
 
 class SelfUpdate {
@@ -128,16 +132,19 @@ class SelfUpdate {
     fs.mkdirSync(this.dir, { recursive: true });
     const name = path.basename(d.name).replace(/[^\w.@+-]/g, '_');
     const file = path.join(this.dir, name);
-    const part = `${file}.part`;
+    // The complete file can be reused, but a partial file belongs to a single writer even
+    // across updater instances. Never remove or truncate another attempt's staging file.
+    const part = `${file}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.part`;
     // A digest that was published but can't be read is refused: the size is not a substitute.
     if (String(d.digest || '') && !digestOf(d)) throw new Error('The release’s file has no usable SHA-256');
     if (exists(file) && (await this._ok(file, d))) return file;
-    // Only this update's own half-done file goes: another download's .part and a finished file stay.
-    try { fs.rmSync(part, { force: true }); } catch {}
     const res = await this.fetch(d.url, { headers: { 'User-Agent': 'TwinDesk' }, redirect: 'follow' });
     if (!res.ok || !res.body) throw new Error(`The download failed (${res.status})`);
     const total = Number(res.headers.get('content-length')) || d.size || 0;
-    const out = fs.createWriteStream(part);
+    const out = fs.createWriteStream(part, { flags: 'wx' });
+    let opened = false;
+    out.once('open', () => { opened = true; });
+    const ownsPart = () => opened;
     // A write error is this download's failure, not the process's: kept and thrown below.
     let writeError = null;
     out.on('error', (e) => { writeError = e; });
@@ -163,17 +170,22 @@ class SelfUpdate {
       await new Promise((resolve, reject) => out.end((e) => (e ? reject(e) : resolve())));
       if (writeError) throw writeError;
     } catch (e) {
-      await drop(out, part);
+      await drop(out, part, ownsPart);
       throw e;
     }
     const want = digestOf(d);
     // The bytes read are not proof of the file: a write that failed late leaves it short.
     const written = (() => { try { return fs.statSync(part).size; } catch { return -1; } })();
     if (written !== got || (want && hash.digest('hex') !== want) || (!want && d.size && got !== d.size)) {
-      await drop(out, part);
+      await drop(out, part, ownsPart);
       throw new Error('The download didn’t match the release’s file');
     }
-    fs.renameSync(part, file);
+    try {
+      fs.renameSync(part, file);
+    } catch (e) {
+      await drop(out, part, ownsPart);
+      throw e;
+    }
     if (onProgress) onProgress(1);
     return file;
   }
@@ -279,8 +291,11 @@ class SelfUpdate {
     const id = (await run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', plist])).out.trim();
     const mine = (await run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', path.join(app, 'Contents', 'Info.plist')])).out.trim();
     if (!id || id !== mine) throw new Error('The disk image holds another app');
-    const ver = (await run('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', plist])).out.trim();
-    if (version && ver && ver !== version) throw new Error(`The disk image holds version ${ver}, not ${version}`);
+    if (!version) return;
+    for (const bundle of await bundleVersions(staged, plistField)) {
+      const why = releaseMismatch(version, bundle);
+      if (why) throw new Error(`The disk image's ${bundle.name} ${why}`);
+    }
   }
 
   // ---- Windows ----
@@ -325,10 +340,67 @@ class SelfUpdate {
   }
 }
 
+// One field of a bundle's Info.plist, from the Mac's plist tool.
+const plistField = async (plist, key) =>
+  (await run('/usr/bin/plutil', ['-extract', key, 'raw', plist])).out.trim();
+
+// The app and every extension inside it: the bundles whose version fields an update must match.
+// An extension is a .appex under Contents/PlugIns, whatever its name (Share, Broadcast, ...).
+function bundleDirs(app) {
+  const dirs = [{ name: 'TwinDesk', dir: app }];
+  let names = [];
+  try { names = fs.readdirSync(path.join(app, 'Contents', 'PlugIns')); } catch {}
+  for (const name of names.sort()) {
+    if (/\.appex$/i.test(name)) {
+      dirs.push({ name: name.replace(/\.appex$/i, ''), dir: path.join(app, 'Contents', 'PlugIns', name) });
+    }
+  }
+  return dirs;
+}
+
+// Both version fields of each bundle. read(plist, key) is the platform's plist reader; a fixture
+// can pass its own, so the comparison is tested without a signed app.
+async function bundleVersions(app, read) {
+  const out = [];
+  for (const bundle of bundleDirs(app)) {
+    const plist = path.join(bundle.dir, 'Contents', 'Info.plist');
+    out.push({
+      name: bundle.name,
+      short: await read(plist, 'CFBundleShortVersionString'),
+      build: await read(plist, 'CFBundleVersion'),
+    });
+  }
+  return out;
+}
+
+// The release tag as the bundle's two fields: its marketing version and, when the fork's tag names
+// one, its build. null for a tag that is not a plain release (a pre-release, or no version): that
+// whole text is compared with the marketing field, as before.
+function releaseFields(tag) {
+  const p = parse(tag);
+  return p && !p.pre ? { marketing: p.nums.join('.'), build: p.build } : null;
+}
+
+// '' when a bundle's version fields are the release tag's, else what differs. The marketing
+// version always has to match exactly, and the build must be at least the tag's whenever the tag
+// names one (a higher build is still this release's app); a marketing-only release leaves the
+// build alone.
+function releaseMismatch(tag, { short, build } = {}) {
+  const s = String(short == null ? '' : short).trim();
+  const b = String(build == null ? '' : build).trim();
+  const want = releaseFields(tag);
+  if (!want) return s === String(tag || '').trim() ? '' : `has version ${s || 'none'}, not ${tag}`;
+  if (s !== want.marketing) return `has version ${s || 'none'}, not ${want.marketing}`;
+  if (want.build !== null && (!/^\d+$/.test(b) || Number(b) < want.build)) {
+    return `has build ${b || 'none'}, older than ${want.build}`;
+  }
+  return '';
+}
+
 // "sha256:…" from GitHub's asset.digest, as lowercase hex ('' when there's none).
 function digestOf(d) {
   const m = /^sha256:([0-9a-f]{64})$/i.exec(String((d && d.digest) || ''));
   return m ? m[1].toLowerCase() : '';
 }
 
-module.exports = { SelfUpdate, digestOf, STARTED_MS };
+module.exports = { SelfUpdate, digestOf, STARTED_MS, bundleDirs, bundleVersions, releaseFields, releaseMismatch };

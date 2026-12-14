@@ -84,12 +84,42 @@ const updater = (d, fetch) => new SelfUpdate({ platform: 'mac', dir: d, app: nul
   // and the other files are not touched.
   {
     const d = dir('write-failed');
-    fs.mkdirSync(path.join(d, 'TwinDesk.dmg.part'));
+    const blocked = path.join(d, 'not-a-file');
+    fs.mkdirSync(blocked);
     fs.writeFileSync(path.join(d, 'another.dmg.part'), 'another download');
     const body = Buffer.alloc(1024 * 1024, 7);
     const su = updater(d, async () => answer(body));
-    await assert.rejects(su.download({ name: 'TwinDesk.dmg', url: 'u', size: body.length, digest: 'sha256:' + sha(body) }), /EISDIR/);
+    const createWriteStream = fs.createWriteStream;
+    fs.createWriteStream = (_name, options) => createWriteStream(blocked, options);
+    try {
+      await assert.rejects(su.download({ name: 'TwinDesk.dmg', url: 'u', size: body.length, digest: 'sha256:' + sha(body) }), /EEXIST|EISDIR/);
+    } finally {
+      fs.createWriteStream = createWriteStream;
+    }
     assert.strictEqual(fs.readFileSync(path.join(d, 'another.dmg.part'), 'utf8'), 'another download');
+  }
+
+  // Even two instances with the same download folder and the same release filename must write
+  // different partial files. When one fails, the other's writer and its finished file survive.
+  {
+    const d = dir('same-filename');
+    const body = Buffer.from('valid payload');
+    const bad = Buffer.from('wrong payload');
+    const streams = [];
+    const fakeFetch = async () => new Response(new ReadableStream({ start(c) { streams.push(c); } }));
+    const asset = { name: 'TwinDesk.dmg', url: 'u', size: body.length, digest: 'sha256:' + sha(body) };
+    const first = updater(d, fakeFetch).download(asset);
+    const firstOutcome = assert.rejects(first, /didn’t match/);
+    const second = updater(d, fakeFetch).download(asset);
+    const parts = () => fs.readdirSync(d).filter(n => n.endsWith('.part'));
+    for (let i = 0; i < 300 && parts().length !== 2; i++) await new Promise(r => setTimeout(r, 2));
+    assert.equal(parts().length, 2, 'one part per writer');
+    streams[0].enqueue(bad); streams[0].close();
+    await firstOutcome;
+    assert.equal(parts().length, 1, 'failure only cleans the failed attempt');
+    streams[1].enqueue(body); streams[1].close();
+    assert.deepStrictEqual(fs.readFileSync(await second), body);
+    assert.deepStrictEqual(fs.readdirSync(d), ['TwinDesk.dmg']);
   }
 
   // An older release than the installed build: the automatic update takes nothing, and opening
