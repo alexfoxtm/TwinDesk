@@ -1,3 +1,66 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 8d-mini)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-8d-mini`
+- branch: `t3-integrated-candidate-8d-mini`, base `0b922e45` (M8c head)
+- direction: one Grok-reviewed lane, `t3-mac-trscan` `5aed05bc`. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Conflicts / resolution |
+|---|---|---|---|
+| 1 | `t3-mac-trscan` | `5aed05bc` | conflict in `receipt.md` only; the candidate receipt stack kept, the lane receipt placed under this one |
+
+Only `shared/test/mac-i18n.js`, the two catalog keys in eight `shared/lang/*.js`, and the lane's doc lines (`TRANSLATIONS.md`, `docs/i18n.md`, `docs/tests.md`) carried. No code conflicts.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| mac-i18n | `node shared/test/mac-i18n.js` | 0 |
+| ios-i18n | `node shared/test/ios-i18n.js` | 0 (`1193 texts in 8 languages, placeholders checked`) |
+| i18n | `node shared/test/i18n.js` | 0 (`3187 catalog entries passed`) |
+
+## Unresolved
+
+None.
+
+---
+
+# Receipt: Mac tr() catalog scan (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-mac-trscan`
+- branch: `t3-mac-trscan`, base `962b448f` (integrated candidate 6)
+- head: reported in the handoff (this receipt is in the commit it describes)
+- direction: one Mac-side scan test, the two missing keys, docs. No push, no install, no device.
+
+## Hole
+
+Audit `t3-locale-sync` `9bfcdc2f`: `mac/mesh/ui-start.js:362` calls `tr('Show fewer')` and `tr('Show {count} more')`, but neither key was in `shared/lang/en.js`, so six catalogs silently showed English. No suite failed: the Mac had no `tr()` source scan while iOS has one (`shared/test/ios-i18n.js:49`).
+
+## Change
+
+- `shared/test/mac-i18n.js` reads every `tr('…')` literal in `mac/**/*.js` (Direct and Mesh, 117 keys) and requires each in `shared/lang/en.js` and in each of the eight other catalogs, non-empty, with the same `{placeholders}`. `--keys` prints the list for a new catalog.
+- Keys added: `Show fewer`, `Show {count} more` in `en`, `zh-CN`, `zh-TW`, `ru`, `tr`, `de`, `es`; `he` and `pt-BR` already had both.
+- `docs/i18n.md` and `TRANSLATIONS.md` list the new check; `docs/tests.md` has its row.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| mac-i18n before the keys | `node shared/test/mac-i18n.js` | 1 (`every Mac text has en`, actual `['Show fewer', 'Show {count} more']`) |
+| mac-i18n after the keys | `node shared/test/mac-i18n.js` | 0 |
+| mutant (`Show fewer` dropped from `en.js`) | `node shared/test/mac-i18n.js` | 1 |
+| restored | `node shared/test/mac-i18n.js` | 0 |
+| i18n sibling | `node shared/test/i18n.js` | 0 (3187 catalog entries passed) |
+| lang-pick sibling | `node shared/test/lang-pick.js` | 0 |
+| i18n-mac sibling | `node shared/test/i18n-mac.js` | 0 |
+
+## Unresolved
+
+None.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 8c)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-8c`
