@@ -1,3 +1,43 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 7)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-7`
+- branch: `t3-integrated-candidate-7`, base `962b448f` (candidate 6)
+- head: `be7db76b` before this receipt (this receipt is the commit after it)
+- direction: seven cleared lanes, in brief order. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane branch | Lane SHA | Merge commit | Conflicts | Resolution |
+|---|---|---|---|---|---|
+| 1 | `t3-matrix-harden` (validator files) | `71ad2de5` (code; tip `23350a9f` is receipt-only) | file checkout, no base history | none | `git checkout 71ad2de5 -- tools/build/release-matrix.sh tools/build/release-matrix.test.sh`: both files already identical to HEAD (candidate 6 carried them), so nothing changed. The lane's `docs/tests.md` row and receipt were not carried. |
+| 2 | `t3-upstreams-fix` | `0d617429` | already an ancestor of base | none | Nothing to do; verified with `git merge-base --is-ancestor` (exit 0). |
+| 3 | `t3-version-pin` | `5a5ca88c` | already an ancestor of base | none | Nothing to do (exit 0). |
+| 4 | `t3-ios-about-2` | `1c1b2428` | already an ancestor of base | none | Nothing to do (exit 0). |
+| 5 | `t3-tv-about-pin` | `35d07cc2` | already an ancestor of base | none | Nothing to do (exit 0). |
+| 6 | `t3-licence-pin` | `67aa52cd` | `b35b2e72` | `receipt.md` (content) | Candidate receipt kept (candidate wins); `mac/test/about-fork-link.js` auto-merged, adding the handset licence link grab and assert (line 103, line 167), so every check survives. |
+| 7 | `t3-mismatch-wording` | `85eb86e6` | `be7db76b` | none | `docs/tests.md` Mac updater precedence row corrected to "equal the staged bundle's exactly, canonically spelled"; the lane receipt merged in. |
+
+Excluded per brief: plugin work, installer/updater behavior, anything unreviewed. No check was dropped.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| release-matrix suite | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+| about-fork-link | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+| ios-i18n | `node shared/test/ios-i18n.js` | 0 (`ios-i18n: 1193 texts in 8 languages, placeholders checked`) |
+| i18n sibling | `node shared/test/i18n.js` | 0 (`i18n: language selection, fallback, interpolation and 3185 catalog entries passed`) |
+| web-i18n sibling | `node shared/test/web-i18n.js` | 0 (`web-i18n: 630 texts in 8 languages, placeholders and <b> checked`) |
+| android-i18n sibling | `node shared/test/android-i18n.js` | 0 (`android-i18n: 1716 texts in 8 languages, placeholders and Android's labels checked`) |
+| web-fork-links | `node shared/test/web-fork-links.js` | 0 (`web-fork-links: ok`) |
+| candidate-evidence | `node mac/test/candidate-evidence.js` | 0 (`candidate-evidence: ok`) |
+
+## Unresolved
+
+None.
+
+---
+
 # Lane receipt: SubQ writer (docs micro-fix, mismatch wording)
 
 - worktree: `~/orca/tmp/t3-mismatch-wording`
