@@ -7,10 +7,12 @@
 # Read-only. The artifacts were built at 85945786 (2612912e plus the fork build bump to
 # 172). The Mac app is a bundle: its identity is the CDHash from codesign -dvvv.
 #
-# UNVERIFIED: every digest below comes from the staging lane's final receipt
-# (~/orca/tmp/t3-stage-172-final-receipt) and was re-hashed from the staged files. The
-# independent verify lane has published no MATCH for these artifacts, so do not tag from
-# this record until it does.
+# VERIFIED: every digest below was independently recomputed from the staged files and
+# matches the staging lane's final receipt (~/orca/tmp/t3-stage-172-final-receipt).
+# Evidence: verify lane t3-verify-172-final (per-artifact ALL MATCH, no head of its own),
+# a coordinator shell recompute of all six values, and the IPA coverage lane (app, Share
+# and Broadcast all covered; their team profiles expire 2026-12-19). Re-check before
+# tagging: the IPA is unsigned and the x64 DMG is not staged.
 #
 # Signing identities: Apple targets are Apple Development 86RNYWFF97, team 5H4D7574Z4.
 # Android targets use the debug keystore. The staged IPA is unsigned (no _CodeSignature

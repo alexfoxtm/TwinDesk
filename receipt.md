@@ -1,22 +1,31 @@
-# Receipt: release-matrix record for build 172 (SubQ writer, round 1/3)
+# Receipt: release-matrix record for build 172 (SubQ writer, round 1/3, verification follow-up)
 
-- Worktree: `~/orca/tmp/t3-record-final`, branch `t3-record-final`, from `23350a9f` (hardened validator head)
+- Worktree: `~/orca/tmp/t3-record-verified`, branch `t3-record-verified`, from `9f00d725`
+  (the record draft that left all six digests UNVERIFIED)
 - Recorded commit: `85945786b93e8fe498da81830fc4fd22c072b0b0` = `2612912e` + `build: bump fork build counter to 172`
-- Files: `tools/build/release-matrix-172.record` (new) and this receipt
+- Files: `tools/build/release-matrix-172.record` (comment flipped to VERIFIED) and this receipt
 - Read-only otherwise: no push, no sign, no install, no device, no tag, no release
 
-## Verification status: UNVERIFIED
+## Verification status: VERIFIED
 
-The independent verify lane has published no MATCH for the staged-172 artifacts in
-`~/orca/tmp`. The only files carrying these digests are the staging lane's own receipt
-(`~/orca/tmp/t3-stage-172-final-receipt`). I re-hashed every artifact from the staged
-files and the values agree with that receipt, but that is self-consistency, not
-independent verification.
+Round 1/3 recorded the staging lane's values as UNVERIFIED because no independent
+publication existed yet. Three independent confirmations now agree, per artifact:
 
-Exact gap: no verify-lane MATCH publication exists in `~/orca/tmp` for the staged-172
-artifacts.
+1. **Verify lane `t3-verify-172-final`** (read-only delegated T3 task, no head of its own):
+   all MATCH at route head `85945786` for the Mac CDHash, the Mac bundle-tree digest, the
+   DMG, both phone APKs, the TV APK and the IPA; `codesign -dvvv` Apple Development
+   `86RNYWFF97` team `5H4D7574Z4` 3.3.4 (172); `aapt` all three APKs `versionCode 100172`;
+   IPA app + Share + Broadcast all 3.3.4 (172), unsigned; the Mac app's bundled
+   `twindesk-android-full.apk` byte-identical to the full APK.
+2. **Coordinator shell recompute**: DMG `ca24e051`, APK `6906729b` / `4cd4b152`, TV
+   `9718db98`, IPA `c8b4a345`, Mac CDHash `cd4a9ac5` team `5H4D7574Z4`, APK `100172`.
+3. **IPA coverage lane**: all three bundles (app, Share, Broadcast) are covered; their
+   team provisioning profiles expire 2026-12-19.
 
-## Digests (staging lane, UNVERIFIED)
+This worktree re-hashed all five files and read the Mac CDHash itself: every value
+matches the record (the validator run below re-checks them against the staged files).
+
+## Digests (verified)
 
 Artifacts are in `~/Projects/mj/bobo-audio/twindesk-build`; the mirror
 `~/orca/tmp/t3-record-final-artifacts` symlinks `mac/dist`, `android/dist`,
@@ -33,6 +42,8 @@ Artifacts are in `~/Projects/mj/bobo-audio/twindesk-build`; the mirror
 
 ## Validator
 
+Re-run after the comment edit:
+
 ```
 $ bash tools/build/release-matrix.sh 85945786b93e8fe498da81830fc4fd22c072b0b0 \
     tools/build/release-matrix-172.record --artifacts ~/orca/tmp/t3-record-final-artifacts
@@ -46,14 +57,16 @@ release matrix OK: 3.3.4 at 85945786b93e8fe498da81830fc4fd22c072b0b0
 (exit 0)
 ```
 
-ALL-GREEN: every row matches the staged files and the version sources at `85945786`.
-That proves record/file agreement, not independent verification of the digests.
+ALL-GREEN: every row matches the staged files and the version sources at `85945786`,
+now backed by the independent confirmation above.
 
 Fixtures at the same head: `bash tools/build/release-matrix.test.sh` -> exit 0,
 `release matrix fixtures passed`.
 
 ## Gaps
 
-- No verify-lane MATCH: all six digests are UNVERIFIED. Do not tag or release from this record until the verify lane confirms them.
-- The staged IPA is unsigned. It must be signed with 86RNYWFF97 and its digest re-recorded before release.
+- The staged IPA is unsigned. It must be signed with 86RNYWFF97 and its digest
+  re-recorded before release.
 - The x64 DMG is not staged; the record carries the arm64 DMG only.
+- The verify lane has no branch head of its own; its report is a delegated T3 task at
+  route head `85945786`.
