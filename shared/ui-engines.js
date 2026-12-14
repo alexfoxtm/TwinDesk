@@ -54,6 +54,12 @@ UI.enginesRows = () => {
         input.v.textContent = 'tdv1 (TCP)';
         input.row.setHint(WHY_INPUT[i.why] ? WHY_INPUT[i.why]() : '');
       }
+      // The lane's ping changes without a state change: repaint this row alone.
+      UI.rttView?.('engines-input', (st) => {
+        const ii = st && st.engines && st.engines.input;
+        if (!ii || ii.proto !== 'tdv2') return;
+        input.v.textContent = `tdv2 (UDP, ${ii.native ? t('native') : 'JS'})${ii.up && ii.rttMs != null ? `, ${ii.rttMs} ms` : ''}`;
+      });
 
       const f = e.files || {};
       files.v.textContent = `${WAY[f.next] || f.next}${f.plain ? ` (${t('unencrypted')})` : ''}`;
