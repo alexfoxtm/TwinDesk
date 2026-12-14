@@ -172,14 +172,20 @@
     catch (e) { console.error('render sidebar failed:', e); }
   }
 
+  function peerLine(s) {
+    const c = s.client;
+    const gs = s.guest && s.guest.status && s.guest.status.state;
+    return c ? `${c.name}${UI.via(s) !== 'Wi-Fi' ? `, ${UI.via(s)}` : ''}${c.rttMs != null ? `, ${c.rttMs} ms` : ''}`
+      : s.pairing || (s.guest && s.guest.pairing) ? tr('Pairing…') : gs === 'connecting' || gs === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
+  }
+
   function renderSidebar(s) {
     sidebarPart(() => {
       const c = s.client;
       $('peer-dot').className = `dot ${c ? 'good' : s.pairing ? 'warn' : ''}`;
-      const gs = s.guest && s.guest.status && s.guest.status.state;
-      $('peer-text').textContent = c ? `${c.name}${UI.via(s) !== 'Wi-Fi' ? `, ${UI.via(s)}` : ''}${c.rttMs != null ? `, ${c.rttMs} ms` : ''}`
-        : s.pairing || (s.guest && s.guest.pairing) ? tr('Pairing…') : gs === 'connecting' || gs === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
+      $('peer-text').textContent = peerLine(s);
       if (UI.webDev && !UI.webDevOf(s)) UI.webDev = null; // forgotten meanwhile
+      UI.rttView?.('peer', (st) => { if (!UI.webDev) $('peer-text').textContent = peerLine(st); });
     });
     sidebarPart(() => renderPhones(s));
     sidebarPart(() => UI.webTiles($('webdevs'), s, (devId) => {
@@ -380,15 +386,33 @@
     const colors = info.colors && info.colors.length ? info.colors : null;
     // The connected phone's line (ping, battery) changes often: written in place, the tiles (and
     // their wallpaper) built again only when something else changed, else they flicker.
-    const subOf = (d) => {
-      const mine = (ph.phones || []).find((x) => x.id === d.id) || null; // this phone's own numbers, not the active one's
-      if (!d.connected) return ph.connecting && ph.connecting.id === d.id ? tr('Connecting…') : tr('Nearby · Click to connect');
-      const rtt = mine ? mine.rttMs : ph.connected && ph.connected.rttMs;
+    const subOf = (p, d) => {
+      const mine = (p.phones || []).find((x) => x.id === d.id) || null; // this phone's own numbers, not the active one's
+      if (!d.connected) return p.connecting && p.connecting.id === d.id ? tr('Connecting…') : tr('Nearby · Click to connect');
+      const rtt = mine ? mine.rttMs : p.connected && p.connected.rttMs;
       const bat = mine ? mine.battery : info.battery;
       const chg = mine ? mine.charging : info.charging;
       return (rtt != null ? rtt + ' ms' : tr('Connected')) + (bat != null ? ', ' + bat + '%' + (chg ? ' ⚡' : '') : '');
     };
-    const phones = ph.nearby.map((d) => ({ id: d.id, name: d.name, os: d.os, connected: !!d.connected, connecting: !!(ph.connecting && ph.connecting.id === d.id), sub: subOf(d) }));
+    // The ping numbers alone can change: write the tile subtitles in place, no rebuild.
+    const paintSubs = (st) => {
+      const p = st.phone || { nearby: [] };
+      for (const b of $('phones').children) {
+        const id = b.dataset.id;
+        const sub = id && b.querySelector('.phone-sub');
+        if (!sub) continue;
+        const d = (p.nearby || []).find((x) => x.id === id);
+        let text = null;
+        if (d) text = subOf(p, d);
+        else if (b.dataset.connected === '1') {
+          const other = (st.peers || []).find((x) => x.id === id) || {};
+          text = (other.rtt != null ? other.rtt + ' ms' : tr('Connected')) + (b.dataset.selected === '1' && UI.via(st) !== 'Wi-Fi' ? ', ' + UI.via(st) : '');
+        }
+        if (text != null && sub.textContent !== text) sub.textContent = text;
+      }
+    };
+    UI.rttView?.('phones', paintSubs);
+    const phones = ph.nearby.map((d) => ({ id: d.id, name: d.name, os: d.os, connected: !!d.connected, connecting: !!(ph.connecting && ph.connecting.id === d.id), sub: subOf(ph, d) }));
     const tiles = M.buildTiles({ peers: s.peers || [], phones, transport: UI.via(s), cables: s.iosScreens || [] }).map((tile) => {
       if (phones.some((d) => d.id === tile.id)) return tile; // the phone's own ping and battery line is already localized
       const peer = (s.peers || []).find((d) => d.id === tile.id) || {};
@@ -400,11 +424,7 @@
     });
     const key = JSON.stringify([tiles.map((t) => [t.id, t.kind, t.name, t.os, t.state, t.selected, t.action, t.via, t.forget]), ph.held, ph.activeId, (ph.phones || []).map((x) => [x.id, x.colors, x.platform, x.display]), colors, info.platform, info.display, ph.iosPreviews, UI.phoneWall ? UI.phoneWall.length : 0, current && current.def.id, foldOpen]);
     if (key === phonesKey) {
-      const subs = new Map(tiles.map((t) => [t.id, t.sub]));
-      for (const b of $('phones').children) {
-        const sub = b.querySelector('.phone-sub');
-        if (sub && subs.has(b.dataset.id) && sub.textContent !== subs.get(b.dataset.id)) sub.textContent = subs.get(b.dataset.id);
-      }
+      paintSubs(s);
       return;
     }
     markSeen(tiles);
@@ -598,6 +618,17 @@
   setInterval(() => UI.state && current && renderPage(current, UI.state), 15000);
 
   api.onState(render);
+  // The ping numbers alone (mac/rtt-send.js): no state build, no page render, just the texts.
+  api.onRtt?.((m) => {
+    const s = UI.state;
+    if (!s) return;
+    if (s.client && s.client.id === m.id) s.client.rttMs = m.client;
+    const dev = (s.peers || []).find((x) => x.id === m.id);
+    if (dev) dev.rtt = m.client;
+    if (s.phone && s.phone.connected && (!m.id || s.phone.connected.id === m.id)) s.phone.connected.rttMs = m.phone;
+    if (m.lane != null && s.engines && s.engines.input) s.engines.input.rttMs = m.lane;
+    UI.paintRtt?.(s);
+  });
   api.getState().then((s) => {
     const saved = s.ui && s.ui.tab;
     show(saved === 'display' ? 'share' : saved || 'connection', false); // 'display' = before the split

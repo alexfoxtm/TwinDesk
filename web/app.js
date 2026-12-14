@@ -478,6 +478,17 @@
   let prev = null; // the socket being moved away from, until the new one is welcomed
   let resumeScreen = false;
   let lastPong = 0;
+  // A socket can stay OPEN over a network that is gone (a phone slept, the Wi-Fi changed). The
+  // computer answers every ping, so a whole deadline of silence means the socket is dead even though
+  // the browser still calls it open, and the page must stop saying Online and drop it rather than
+  // wait out the browser's own TCP timeout, often minutes.
+  const PING_MS = 5000; // one heartbeat
+  const DEAD_MS = 15000; // three missed heartbeats
+  const CABLE_MS = 8000; // on the USB-C cable, shorter: the cable may have come out
+  let probeBy = 0; // after a sleep or a network change, one heartbeat to answer before the deadline
+  let silentDrop = false; // the close now coming is ours: the socket missed its deadline
+  // A send with no open socket fails (false) instead of waiting in a queue: a stale action (lock the
+  // computer, start the camera) must not fire minutes later when the socket comes back.
   const send = (m) => {
     const socket = prev?.sock || ws;
     if (socket?.readyState !== 1) return false;
@@ -485,6 +496,28 @@
     return true;
   };
   const wsUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${via ? `${via}${location.port ? `:${location.port}` : ''}` : location.host}/ws`;
+
+  const lastHeard = () => lastPong + (via ? CABLE_MS : DEAD_MS);
+  function silent() {
+    return !prev && !!ws && ws.readyState === 1 && lastPong > 0 && performance.now() >= (probeBy || lastHeard());
+  }
+  // Say it is offline now, then close: onclose's usual reconnect path dials again.
+  function dropSilent() {
+    if (!silent()) return false;
+    silentDrop = true;
+    probeBy = 0;
+    if (S.creds) S.conn = 'offline';
+    try { ws.close(); } catch (_) { silentDrop = false; }
+    return true;
+  }
+  // The page slept or the network changed: the old clock says nothing about this socket. Ask now and
+  // give it one heartbeat to answer instead of closing one that is fine.
+  function wakeSocket() {
+    if (prev || !ws || ws.readyState !== 1) return false;
+    probeBy = performance.now() + PING_MS;
+    send({ t: 'ping', at: performance.now(), rtt: S.rtt });
+    return true;
+  }
 
   function moveTo(host) {
     if (host === via || prev || !ws || ws.readyState !== 1) return;
@@ -556,6 +589,8 @@
       if (prev && prev.sock === sock) { if (ws && ws.readyState === 1) return; prev = null; return; }
       if (ws !== sock) return;
       ws = null;
+      const silent = silentDrop;
+      silentDrop = false;
       if (prev && moveBack()) return render();
       // The cable came out under it: straight back on the page's own address.
       if (via && e.code !== 4001 && e.code !== 4002 && !S.paused) {
@@ -573,7 +608,7 @@
         return render();
       }
       if (S.creds) {
-        S.conn = tries > 1 ? 'offline' : 'connecting';
+        S.conn = silent || tries > 1 ? 'offline' : 'connecting';
         stopCam(true); stopMic(true);
         // A screen viewer stays open across an ordinary reconnect: the next welcome
         // asks for the picture again. Only a deliberate stop closes it.
@@ -651,7 +686,7 @@
         renderPage();
         break;
       case 'pc.links': if (S.pc) { S.pc.ips = m.ips || S.pc.ips; S.pc.cable = m.cable || []; } probeCable(); break;
-      case 'pong': lastPong = performance.now(); S.rtt = Math.max(1, Math.round(performance.now() - m.at)); renderTop(); refresh('connection', 'receive'); break;
+      case 'pong': lastPong = performance.now(); probeBy = 0; S.rtt = Math.max(1, Math.round(performance.now() - m.at)); renderTop(); refresh('connection', 'receive'); break;
       case 'clip': S.clip = { text: m.text || '', at: m.at, from: m.from, history: m.history || S.clip.history }; refresh('clipboard', 'overview'); if (copyWant) copyLatest(); break;
       case 'chat.all': S.chat = m.items || []; refresh('files', 'drop', 'overview'); break;
       case 'chat.add':
@@ -748,13 +783,15 @@
     if (m.t === 'welcome' || m.t === 'paired') {
       clearInterval(pingTimer);
       lastPong = performance.now();
+      probeBy = 0;
       const ping = () => {
-        // On the cable and no answer for a while: the cable came out without the socket noticing.
-        if (via && performance.now() - lastPong > 8000 && !prev) { const dead = ws; ws = null; via = ''; try { dead.onclose = null; dead.close(); } catch (_) {} return connect(true); }
+        if (prev || !ws || ws.readyState !== 1) return;
+        // Hidden pages have throttled timers; a quiet clock there is not evidence of death.
+        if (!document.hidden && dropSilent()) return;
         send({ t: 'ping', at: performance.now(), rtt: S.rtt });
       };
       ping();
-      pingTimer = setInterval(ping, 5000);
+      pingTimer = setInterval(ping, PING_MS);
       if (S.notifsOn === false && load().notifs !== false) send({ t: 'notifs', on: true });
       send({ t: 'vis', hidden: document.hidden });
       syncPush();
@@ -769,11 +806,12 @@
     if (!document.hidden) {
       setBadge(0);
       send({ t: 'seen' });
+      wakeSocket();
       if (S.creds && !ws) { tries = 0; connect(); }
       if (overlay) lockScreen(true);
     }
   });
-  addEventListener('online', () => { tries = 0; connect(); });
+  addEventListener('online', () => { tries = 0; wakeSocket(); connect(); });
 
   // ---------------------------------------------------------------- the frame
   const PAGES = [

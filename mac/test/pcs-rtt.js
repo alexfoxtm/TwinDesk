@@ -10,14 +10,14 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 
 const ui = fs.readFileSync(path.join(__dirname, '../ui-start.js'), 'utf8');
-const start = ui.indexOf('// The ping changes every second');
-const end = ui.indexOf('\n  }', start);
+const start = ui.indexOf('function paintPcsSub');
+const end = ui.indexOf('\n  }', start) + 4; // through the function's closing brace
 assert.ok(start > 0 && end > start, 'renderPcs ping patch');
 
 function patch(c, current) {
   const el = { textContent: current };
-  vm.runInNewContext(ui.slice(start, end), {
-    c,
+  vm.runInNewContext(ui.slice(start, end) + '\npaintPcsSub(s);', {
+    s: { client: c },
     $(id) {
       assert.equal(id, 'pcs');
       return { querySelector: () => (c ? el : null) };

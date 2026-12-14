@@ -2,7 +2,10 @@
 // The display the shared pointer belongs on. In Samsung DeX the desktop and the apps on it live
 // on an external display, while the tablet's own display stays Display.DEFAULT_DISPLAY. A pointer
 // kept on the tablet stops at its edge (known limitation #127), so in DeX it follows the external
-// display. Without DeX it stays on the default display.
+// display. Without DeX it stays on the panel in use: on a foldable, folded, that is the cover
+// display (its own id, 1 on Samsung), not the dark inner panel.
+// The same choice serves the screen shares (Mirror.kt, PeerScreen.kt): they encode the panel the
+// person is looking at and re-encode when it changes, so the cover display's id must be handled.
 package com.twindesk.android
 
 import android.app.UiModeManager
@@ -21,10 +24,47 @@ internal data class PointerScreen(
     val isDefault: Boolean,
     val presentation: Boolean,
     val appWindow: Boolean,
+    // Android reports the panel in use as on. Defaults to true so a faked screen is "in use"
+    // unless a test says otherwise.
+    val on: Boolean = true,
 )
 
 // The name scrcpy gives the virtual display behind a Mac app window (mac/vendor/scrcpy-server).
 private const val APP_WINDOW_DISPLAY = "scrcpy"
+
+// One display as this app sees it: its id and whether Android reports it on. virtual marks a
+// display the app made itself (a screen share's mirror), which is on whenever it runs and must
+// never count as the panel in use.
+internal data class ScreenState(val id: Int, val on: Boolean, val virtual: Boolean = false)
+
+// The display in use now. A foldable keeps both panels listed and turns one on at a time:
+// folded, the cover display is on and the inner one off (the cover has its own id, 1 on
+// Samsung, so an id check must never drop it). The default display wins while it is on, as it
+// always did; another display counts only when the default is off, and the default is the
+// fallback when nothing says it is on or the list is empty.
+internal fun activeDisplayId(screens: List<ScreenState>, defaultId: Int = Display.DEFAULT_DISPLAY): Int {
+    val usable = screens.filter { !it.virtual }
+    return usable.firstOrNull { it.on && it.id == defaultId }?.id
+        ?: usable.firstOrNull { it.on }?.id
+        ?: usable.firstOrNull { it.id == defaultId }?.id
+        ?: screens.firstOrNull { it.id == defaultId }?.id
+        ?: defaultId
+}
+
+// A display change matters for the shared picture when it is the active display's or the
+// default's: the fold turns one panel off as the other comes on, and either event may arrive
+// first. Reading the active display's size again is cheap, and an unchanged size does nothing.
+internal fun displayChangeMatters(id: Int, activeId: Int, defaultId: Int = Display.DEFAULT_DISPLAY): Boolean =
+    id == activeId || id == defaultId
+
+// The active display, from DisplayManager. Null when it has none.
+internal fun activeDisplay(manager: DisplayManager?): Display? {
+    val displays = manager?.displays ?: return null
+    val id = activeDisplayId(displays.map {
+        ScreenState(it.displayId, it.state == Display.STATE_ON, it.flags and Display.FLAG_PRIVATE != 0)
+    })
+    return displays.firstOrNull { it.displayId == id } ?: displays.firstOrNull()
+}
 
 // The DeX monitor is a real presentation display. A Mac app window is scrcpy's virtual display:
 // it is created public and for presentation too (virtual-display flags 0x1CB), so presentation
@@ -35,10 +75,14 @@ private const val APP_WINDOW_DISPLAY = "scrcpy"
 // the DeX monitor; with DeX on the tablet's own screen the tablet keeps the pointer. More than
 // one external display: the first that DisplayManager lists.
 internal fun pointerDisplay(screens: List<PointerScreen>, deskMode: Boolean): PointerScreen? {
-    val def = screens.firstOrNull { it.isDefault }
-    if (!deskMode) return def ?: screens.firstOrNull()
+    if (screens.isEmpty()) return null
+    // The panel in use: the cover display while folded, the inner one otherwise. A faked screen
+    // with no state stays the default.
+    val id = activeDisplayId(screens.map { ScreenState(it.id, it.on, it.appWindow) })
+    val active = screens.firstOrNull { it.id == id } ?: screens.first()
+    if (!deskMode) return active
     return screens.firstOrNull { !it.isDefault && it.presentation && !it.appWindow }
-        ?: def ?: screens.firstOrNull()
+        ?: active
 }
 
 internal fun deskMode(context: Context): Boolean =
@@ -62,6 +106,7 @@ internal fun Display.pointerScreen(): PointerScreen {
         isDefault = displayId == Display.DEFAULT_DISPLAY,
         presentation = flags and Display.FLAG_PRESENTATION != 0,
         appWindow = name == APP_WINDOW_DISPLAY,
+        on = state == Display.STATE_ON,
     )
 }
 

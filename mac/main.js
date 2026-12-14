@@ -53,6 +53,7 @@ const { lanType } = require('../shared/lantype.js'); // Wi-Fi or Ethernet for Ov
 const path = require('path');
 const { app, ipcMain, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut } = require('electron');
 const Look = require('../shared/look.js');
+const { RttSend } = require('./rtt-send.js'); // the ping time alone: not a whole-state push
 
 // Electron names its macOS Keychain item "<app name> Safe Storage" and its logs ~/Library/Logs/<app name>.
 // This points the fork at its own service and log folder without migrating upstream data.
@@ -85,40 +86,49 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0);
 }
 
-const wakePace = require('./wake-pace');
-
-const P = require('../shared/protocol.js');
-const Pick = require('../shared/screen-pick.js');
-const CL = require('../shared/cursorlock.js');
-const trayMenu = require('../shared/traymenu.js');
-const { menuBarTitle } = require('./menu-bar-title.js');
 const I18n = require('../shared/i18n.js');
 let i18n = I18n.create('en');
 const t = (...args) => i18n.t(...args);
 const store = require('./store');
 const identity = require('./identity');
-const { Discovery, interfaces } = require('./discovery');
-const { Link } = require('./link');
-const { Peer } = require('./peer');
-const { Server } = require('./server');
-const { Pairing } = require('./pairing');
-const { startServices } = require('./services');
-const { directSession } = require('../shared/connection-doctor-session.js');
-const { setupIpc, TABS } = require('./ipc');
-const { installProximityLock } = require('./proximity-lock');
-const login = require('./login');
-const { Hud } = require('./hud');
-const { PairSync } = require('./pairsync');
-const { Phone } = require('./phone');
-const { PhoneBridge } = require('./phone-bridge');
-const { Wired } = require('./wired');
-const { PhoneViews } = require('./phoneview');
-const { PhoneDrive } = require('./phonedrive');
-const { Updates, installedVersion } = require('../shared/updates.js');
-const { BleHost, BleLook } = require('../shared/blepipe.js');
-const { wifiQuiet } = require('../shared/blepolicy.js');
-const { NetLink } = require('../shared/netlink.js');
 const { aboutInfo, forkBuild } = require('../shared/about.js');
+const { wifiQuiet } = require('../shared/blepolicy.js'); // module level below reads it at load
+
+// The modules only the wiring below the window uses. The window starts first (see whenReady), so
+// these load right after it instead of before it: same total work, but the renderer is already
+// loading while they evaluate. Every use below is in a function that runs after loadLater();
+// a use before it would throw (a `let` in its temporal dead zone), never silently read undefined.
+let wakePace, P, Pick, CL, trayMenu, menuBarTitle, Discovery, interfaces, Link, Peer, Server, Pairing,
+  startServices, directSession, setupIpc, TABS, installProximityLock, login, Hud, PairSync, Phone,
+  PhoneBridge, Wired, PhoneViews, PhoneDrive, Updates, installedVersion, BleHost, BleLook, NetLink;
+function loadLater() {
+  wakePace = require('./wake-pace');
+  P = require('../shared/protocol.js');
+  Pick = require('../shared/screen-pick.js');
+  CL = require('../shared/cursorlock.js');
+  trayMenu = require('../shared/traymenu.js');
+  menuBarTitle = require('./menu-bar-title.js').menuBarTitle;
+  ({ Discovery, interfaces } = require('./discovery'));
+  ({ Link } = require('./link'));
+  ({ Peer } = require('./peer'));
+  ({ Server } = require('./server'));
+  ({ Pairing } = require('./pairing'));
+  ({ startServices } = require('./services'));
+  ({ directSession } = require('../shared/connection-doctor-session.js'));
+  ({ setupIpc, TABS } = require('./ipc'));
+  ({ installProximityLock } = require('./proximity-lock'));
+  login = require('./login');
+  ({ Hud } = require('./hud'));
+  ({ PairSync } = require('./pairsync'));
+  ({ Phone } = require('./phone'));
+  ({ PhoneBridge } = require('./phone-bridge'));
+  ({ Wired } = require('./wired'));
+  ({ PhoneViews } = require('./phoneview'));
+  ({ PhoneDrive } = require('./phonedrive'));
+  ({ Updates, installedVersion } = require('../shared/updates.js'));
+  ({ BleHost, BleLook } = require('../shared/blepipe.js'));
+  ({ NetLink } = require('../shared/netlink.js'));
+}
 
 let win = null;
 let dropRoom = null;
@@ -389,6 +399,20 @@ function pushState() {
     if (sendState && win && !win.isDestroyed()) win.webContents.send('state', state);
     updateTray();
   });
+}
+
+// The ping time changes every second while connected. Rebuilding and cloning the whole
+// state for it put a full page re-render on the same main loop that times pointer work
+// (docs: mac/rtt-send.js). The window gets just the numbers; only the texts that show
+// them are repainted (UI.rttView in mac/control.js).
+const rttSend = new RttSend((m) => {
+  if (win && !win.isDestroyed() && controlWatch.watching(win)) win.webContents.send('rtt', m);
+});
+function pushRtt(ctx) {
+  const c = (ctx && ctx.deviceId ? ctx : null) || (peer && peer.current);
+  const ph = svc && svc.phone && svc.phone.view.connected;
+  const lane = peer && peer.lane ? peer.lane() : null;
+  rttSend.push(c ? c.rttMs : null, ph ? ph.rttMs : null, c ? c.deviceId : '', lane && typeof lane.rttMs === 'number' ? Math.round(lane.rttMs) : null);
 }
 
 // Tell the viewer what we share, so it can show Start / Extend / Mirror itself
@@ -699,7 +723,7 @@ function applyShelfWatch() {
 
 // Menu bar: the app mark as a template icon; its menu by kind (shared/traymenu.js), only connecting
 // while nothing is connected. Set again only when what it shows changes: a menu replaced while it's open closes (or its click
-// goes nowhere), and the state is pushed every second (the ping time isn't in it for that reason).
+// goes nowhere). The ping time is not in it: it is sent alone, without a state push (mac/rtt-send.js).
 let trayKey = '';
 let trayPct = '';
 let lastTrayTitle = '';
@@ -817,6 +841,14 @@ app.whenReady().then(() => {
   Object.assign(state, { macName: id.macName, macId: id.macId, fp: id.fp, version: app.getVersion(), about: aboutInfo(app) });
   console.log(`[main] ${id.macName} (${id.macId}) fp ${id.fp}`);
 
+  // The window starts loading here, as soon as its inputs exist (settings, the language and the
+  // module filter). The rest of this function is main-process wiring the renderer cannot observe
+  // synchronously: IPC is a queue answered when the loop turns, and pushState is setImmediate.
+  // Started at login: in the menu bar only; the window is made when it's first opened.
+  if (startHidden) startHidden = false;
+  else createWindow();
+  loadLater();
+
   server = new Server(id, { hold: true }); // listens once the helper's input lane is settled (afterLane below)
   new (require('./fork-update').ForkUpdate)({ server, version: app.getVersion() });
   require('./lockview').startLockView({ server, powerMonitor: require('electron').powerMonitor,
@@ -837,7 +869,7 @@ app.whenReady().then(() => {
   });
   server.on('rtt', (ctx) => {
     if (process.env.MACSHARE_DEBUG_STATS) console.log(`[server] rtt ${ctx.rttMs} ms`);
-    pushState();
+    pushRtt(ctx);
   });
 
   discovery = new Discovery(id, server.port, { rc: true }); // Android may reclaim after the grace window (#192)
@@ -892,7 +924,7 @@ app.whenReady().then(() => {
     pushState();
   });
   peer.on('closed', () => pushState());
-  peer.on('rtt', pushState);
+  peer.on('rtt', pushRtt);
 
   svc = startServices({ server: peer, getSettings: () => settings, pushState, onHelperReady: refreshPermissions,
     clipboardPair: (ctx) => !ctx ? null : ctx.role === 'host'
@@ -1711,9 +1743,6 @@ app.whenReady().then(() => {
   peer.on('client', () => { pctArm(); noteAddresses(); addrArm(); });
   peer.on('closed', () => { pctArm(); noteAddresses(); addrArm(); }); // a leftover tray title is cleared, then the timer stops
   if (peer.current) pctArm();
-  // Started at login: in the menu bar only; the window is made when it's first opened.
-  if (startHidden) startHidden = false;
-  else createWindow();
   refreshPermissions();
   if (process.env.MACSHARE_DEV_TEST) require('./dev/m2m')({ role: process.env.MACSHARE_DEV_TEST, svc, actions, link, pairing, peer });
 });

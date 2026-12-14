@@ -47,6 +47,43 @@ function fixture(local = true, touch = 'direct', webKit = false) {
     advance, hold() { advance(600); } };
 }
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`);
+// Two- and three-finger taps click as on the Remote page's touchpad: two fingers right, three
+// middle; a moved gesture, a held touch or a cancel is not a tap. Both the plain touch path and
+// the Mac view-gesture path map them.
+function multiFingerTaps() {
+  const clicks = (f) => f.sent.filter(m => m.t === 'in.md' || m.t === 'in.mu').map(m => [m.t, m.b]);
+  const down = (f, n) => { for (let id = 1; id <= n; id++) f.pointer('pointerdown', id, 300 + id * 100, 400); };
+  const up = (f, n) => { for (let id = n; id >= 1; id--) f.pointer('pointerup', id, 300 + id * 100, 400); };
+  for (const [local, touch] of [[false, 'pad'], [false, 'direct'], [true, 'pad'], [true, 'direct']]) {
+    const f = fixture(local, touch, true);
+    down(f, 2); up(f, 2);
+    assert.deepStrictEqual(clicks(f), [['in.md', 1], ['in.mu', 1]], `${touch} (view gestures ${local}): a two-finger tap is a right click`);
+    f.sent.length = 0;
+    down(f, 3); up(f, 3);
+    assert.deepStrictEqual(clicks(f), [['in.md', 2], ['in.mu', 2]], `${touch} (view gestures ${local}): a three-finger tap is a middle click`);
+    f.sent.length = 0;
+    down(f, 2); f.pointer('pointermove', 1, 400, 440); f.pointer('pointermove', 2, 500, 440); f.frame(); up(f, 2);
+    assert.deepStrictEqual(clicks(f), [], `${touch} (view gestures ${local}): a moved two-finger gesture does not click`);
+    f.sent.length = 0;
+    down(f, 2); f.advance(400); up(f, 2);
+    assert.deepStrictEqual(clicks(f), [], `${touch} (view gestures ${local}): a held two-finger touch is not a tap`);
+  }
+  const at = fixture(false, 'direct', true);
+  at.pointer('pointerdown', 1, 400, 400); at.pointer('pointerdown', 2, 600, 400);
+  at.pointer('pointerup', 1, 400, 400); at.pointer('pointerup', 2, 600, 400);
+  const right = at.sent.find(m => m.t === 'in.md');
+  near(right.x, 0.6); near(right.y, 0.5);
+  const pad = fixture(false, 'pad', true);
+  pad.pointer('pointerdown', 1, 400, 400); pad.pointer('pointerdown', 2, 600, 400);
+  pad.pointer('pointerup', 1, 400, 400); pad.pointer('pointerup', 2, 600, 400);
+  assert.deepStrictEqual([pad.sent.find(m => m.t === 'in.md').x, pad.sent.find(m => m.t === 'in.md').y], [0.5, 0.5], 'the touchpad right click lands on its cursor');
+  const cancel = fixture(false, 'direct', true);
+  down(cancel, 2); cancel.pointer('pointercancel', 1, 400, 400); cancel.pointer('pointercancel', 2, 500, 400); cancel.advance(400);
+  assert.deepStrictEqual(clicks(cancel), [], 'a cancelled multi-touch clicks nothing');
+  const single = fixture(false, 'direct', true);
+  single.pointer('pointerdown', 1, 500, 400); single.pointer('pointerup', 1, 500, 400);
+  assert.deepStrictEqual(clicks(single), [['in.md', 0], ['in.mu', 0]], 'a one-finger tap stays a left click');
+}
 async function pinchPanAndControl() {
   const playback = fixture();
   playback.recv({ t: 'rtc.offer', session: 1, viewerGeneration: 10, sdp: 'fixture' });
@@ -366,4 +403,63 @@ function softKeyboardMods() {
     assert.strictEqual(b.mods, 0, `${name}: a soft key after the cancel sends no stale modifier`);
   }
 }
-pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); softKeyboardMods(); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation, tap marks and soft-keyboard mods passed'); }).catch(e => { console.error(e); process.exitCode = 1; });
+// What no US key types goes as text (in.text), batched at 64 UTF-16 units and in order with the keys
+// around it; the Latin path stays keys, and deleting text the Mac received backspaces it.
+function softKeyboardText() {
+  const f = fixture();
+  const type = (value) => { f.kbd.value = value; f.kbd.handlers.input({ isComposing: false }); };
+  // settle() empties the field and what was sent, so the next case starts from nothing.
+  const next = () => { f.advance(0); f.sent.length = 0; };
+  const texts = () => f.sent.filter(m => m.t === 'in.text').map(m => m.text);
+
+  type('привет');
+  assert.deepStrictEqual(texts(), ['привет'], 'Cyrillic goes as one text message');
+  assert.ok(!f.sent.some(m => m.t === 'in.kd'), 'no key is invented for Cyrillic');
+  next();
+  type('שלום');
+  assert.deepStrictEqual(texts(), ['שלום'], 'Hebrew goes as text');
+  next();
+  type('日本語');
+  assert.deepStrictEqual(texts(), ['日本語'], 'CJK goes as text');
+  next();
+  type('😀');
+  assert.deepStrictEqual(texts(), ['😀'], 'an emoji goes as text');
+
+  next();
+  type('café');
+  assert.deepStrictEqual(f.sent.filter(m => m.t === 'in.kd').map(m => m.code), ['KeyC', 'KeyA', 'KeyF'], 'Latin stays keys');
+  assert.deepStrictEqual(texts(), ['é'], 'an accent no US key types goes as text');
+
+  // A key after text flushes the text first, so the Mac receives them in the order typed.
+  next();
+  type('café!');
+  const order = f.sent.map(m => m.t + (m.text ? ':' + m.text : ':' + m.code));
+  assert.ok(order.indexOf('in.text:é') > order.indexOf('in.ku:KeyF'), 'text comes after the keys it follows');
+  assert.ok(order.indexOf('in.text:é') < order.indexOf('in.kd:Digit1'), 'text comes before the key after it');
+
+  // 64 UTF-16 units per message: 33 emoji are 66 units, so 32 then 1.
+  next();
+  type('😀'.repeat(33));
+  assert.deepStrictEqual(texts().map(s => s.length), [64, 2], 'a batch stays at or under 64 UTF-16 units');
+  assert.strictEqual(texts().join(''), '😀'.repeat(33), 'the batches join back to the input');
+
+  // Deleting what was sent removes it on the Mac too: one Backspace per grapheme, never for a
+  // control character that was never sent.
+  next();
+  type('a😀é');
+  f.sent.length = 0;
+  f.kbd.value = '';
+  f.kbd.handlers.input({ isComposing: false });
+  assert.strictEqual(f.sent.filter(m => m.t === 'in.kd' && m.code === 'Backspace').length, 3, 'one Backspace per deleted grapheme');
+  f.sent.length = 0;
+  type('❤️');
+  f.sent.length = 0;
+  f.kbd.value = '';
+  f.kbd.handlers.input({ isComposing: false });
+  assert.strictEqual(f.sent.filter(m => m.t === 'in.kd' && m.code === 'Backspace').length, 1, 'a variation selector adds no Backspace');
+  f.sent.length = 0;
+  type('\t');
+  assert.deepStrictEqual(f.sent, [], 'a control character no key types is dropped');
+}
+
+pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); softKeyboardMods(); multiFingerTaps(); softKeyboardText(); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation, tap marks, soft-keyboard mods, multi-finger taps and soft-keyboard text passed'); }).catch(e => { console.error(e); process.exitCode = 1; });

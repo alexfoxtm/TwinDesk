@@ -157,8 +157,8 @@ test('a minimized or hidden window is not sent state', () => {
   assert.equal(hidden.sent.length, 0, 'hidden');
 });
 
-// The 1 Hz round trip is the real pushState, including with no window. The handlers in
-// mac/main.js are evaluated here; a gate that skips pushState leaves the tray uncalled.
+// The 1 Hz round trip takes the light path: the ping numbers alone, through RttSend
+// (mac/rtt-send.js), never a whole-state push. The handlers in mac/main.js are evaluated here.
 function runRtt({ win, controlWatch }) {
   const start = main.indexOf('let pushQueued = false;');
   const end = main.indexOf('// Tell the viewer what we share', start);
@@ -174,6 +174,7 @@ function runRtt({ win, controlWatch }) {
     chats: { view: () => touch('chats'), messaging: () => false },
     drop: { announceRelayReady() {}, get view() { return touch('drop'); } },
     fileSend: { get view() { return touch('fileSend'); } },
+    phone: { view: { connected: { id: 'phone', rttMs: 41 } } },
   };
   const svc = new Proxy(svcTarget, { get(target, key) { return key in target ? target[key] : bag(); } });
   const server = new EventEmitter();
@@ -187,6 +188,7 @@ function runRtt({ win, controlWatch }) {
   const slot = { win };
   const box = {
     server, peer, setImmediate(fn) { fn(); },
+    RttSend: require('../rtt-send.js').RttSend,
     get win() { return slot.win; },
     controlWatch,
     state: { helper: {}, notifs: { stale: true } },
@@ -231,57 +233,55 @@ function runRtt({ win, controlWatch }) {
   const peerOn = main.match(/peer\.on\('rtt', [^;\n]+;/);
   assert.ok(serverOn && peerOn, 'rtt handlers in mac/main.js');
   vm.runInNewContext([pushFn && pushFn[0], serverOn[0], peerOn[0]].filter(Boolean).join('\n'), sandbox);
-  const fire = (emitter) => {
+  const fire = (emitter, rtt) => {
     const before = calls.length;
-    emitter.emit('rtt', { rttMs: 40 });
-    return { calls: calls.slice(before), sent: sent.slice(), windowBuilds, client: box.state.client };
+    emitter.emit('rtt', { deviceId: 'phone', rttMs: rtt });
+    return { rtt, calls: calls.slice(before), sent: sent.slice(), windowBuilds };
   };
-  return { fireServer: () => fire(server), firePeer: () => fire(peer), calls, sent, get windowBuilds() { return windowBuilds; } };
+  return { fireServer: (rtt = 40) => fire(server, rtt), firePeer: (rtt = 41) => fire(peer, rtt), calls, sent, get windowBuilds() { return windowBuilds; } };
 }
 
-function assertTick(got, { send, snapshots }) {
-  assert.ok(got.calls.includes('tray'), 'updateTray');
-  assert.ok(got.calls.includes('screen'), 'sendScreenState');
-  assert.ok(got.calls.includes('lockview'), 'lockviewRefresh');
-  assert.ok(got.calls.includes('lockKey') && got.calls.includes('pair'), 'lock key and pair sync');
-  assert.ok(got.calls.some((c) => Array.isArray(c) && c[0] === 'clip'), 'file shortcuts');
-  assert.equal(got.sent.length, send);
-  assert.equal(got.windowBuilds > 0, snapshots);
+function assertRtt(got, { send }) {
+  assert.deepEqual(got.calls, [], 'an rtt rebuilds nothing: no tray, screen, lock view, pair or file shortcut');
+  assert.equal(got.windowBuilds, 0, 'no page state is built');
+  assert.equal(got.sent.filter(([ch]) => ch === 'state').length, 0, 'no whole state is sent');
+  const rtts = got.sent.filter(([ch]) => ch === 'rtt');
+  assert.equal(rtts.length, send, 'the ping numbers alone go, and only to a watched window');
+  if (send) assert.deepEqual(rtts[0][1], { id: 'phone', client: got.rtt, phone: 41, lane: null });
 }
 
-test('an rtt with the window closed, hidden or covered still reaches the tray', () => {
+test('an rtt with the window closed, hidden or covered sends nothing and rebuilds nothing', () => {
   const closed = runRtt({ win: null, controlWatch: createWatch() });
-  const tick = closed.fireServer();
-  assertTick(tick, { send: 0, snapshots: false });
-  assert.equal(tick.client?.id, 'phone', 'the light push refreshes the tray client');
-  assertTick(closed.firePeer(), { send: 0, snapshots: false });
+  assertRtt(closed.fireServer(40), { send: 0 });
+  assertRtt(closed.firePeer(41), { send: 0 });
 
   const hidden = runRtt({
     win: { isDestroyed: () => false, isVisible: () => false, isMinimized: () => false },
     controlWatch: createWatch(),
   });
-  assertTick(hidden.fireServer(), { send: 0, snapshots: false });
+  assertRtt(hidden.fireServer(42), { send: 0 });
 
   const coveredWin = covered();
   const coveredWatch = createWatch();
   coveredWatch.note(coveredWin, false);
   const occluded = runRtt({ win: coveredWin, controlWatch: coveredWatch });
-  assertTick(occluded.fireServer(), { send: 0, snapshots: false });
+  assertRtt(occluded.fireServer(43), { send: 0 });
 
   const shown = covered();
   const visible = runRtt({ win: shown, controlWatch: createWatch() });
-  assertTick(visible.firePeer(), { send: 1, snapshots: true });
+  assertRtt(visible.firePeer(44), { send: 1 });
 });
 
-test('the main process gates the window send, the rtt push and the address poll', () => {
+test('the main process gates the window send and the rtt push, and the address poll', () => {
   assert.match(main, /controlWatch\.watching\(win\)/, 'pushState sends only while the window is watched');
   assert.match(main, /control-visible/, 'the renderer reports document.visibilityState');
   assert.match(main, /controlWatch\.note\(win, visible\)/, 'show, restore and the page report push once on the edge');
   assert.match(main, /controlWatch\.unsee\(\)/, 'hide and minimize arm that edge');
   const rtt = main.slice(main.indexOf("server.on('rtt'"), main.indexOf("server.on('rtt'") + 240);
-  assert.match(rtt, /pushState\(\)/, 'a round trip always enters pushState');
-  assert.doesNotMatch(rtt, /pushWatched/);
-  assert.match(main, /peer\.on\('rtt', pushState\)/);
+  assert.match(rtt, /pushRtt\(ctx\)/, 'a round trip sends the ping numbers');
+  assert.doesNotMatch(rtt, /pushState/, 'a round trip never rebuilds the state');
+  assert.match(main, /peer\.on\('rtt', pushRtt\)/);
+  assert.doesNotMatch(main, /on\('rtt', pushState\)/);
   assert.doesNotMatch(main, /function pushWatched\(\)/);
   const addr = main.slice(main.indexOf('let addrKey'));
   assert.match(addr, /if \(key === addrKey\) return;/, 'an unchanged interface list does not spawn route or push');

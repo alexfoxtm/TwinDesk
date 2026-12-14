@@ -221,19 +221,27 @@
     catch (e) { console.error('render sidebar failed:', e); }
   }
 
+  function peerLine(s) {
+    const c = s.client;
+    const gs = s.guest && s.guest.status && s.guest.status.state;
+    return c ? `${c.name}${UI.via(s) !== 'Wi-Fi' ? `, ${UI.via(s)}` : ''}${c.rttMs != null ? `, ${c.rttMs} ms` : ''}`
+      : s.pairing || (s.guest && s.guest.pairing) ? tr('Pairing…') : gs === 'connecting' || gs === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
+  }
+
   function renderSidebar(s) {
     sidebarPart(() => {
       const c = s.client;
       const gs = s.guest && s.guest.status && s.guest.status.state;
       let dotCls = `dot ${c ? 'good' : s.pairing ? 'warn' : ''}`;
-      let peerText = c ? `${c.name}${UI.via(s) !== 'Wi-Fi' ? `, ${UI.via(s)}` : ''}${c.rttMs != null ? `, ${c.rttMs} ms` : ''}`
-        : s.pairing || (s.guest && s.guest.pairing) ? tr('Pairing…') : gs === 'connecting' || gs === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
+      let peerText = peerLine(s);
       if (UI.webDev && !UI.webDevOf(s)) UI.webDev = null; // forgotten meanwhile
       // A web device's pages: the line under TwinDesk is that device (shared/ui-web.js).
       const wl = UI.webPeerLine && UI.webPeerLine(s);
       if (wl) { peerText = wl.text; dotCls = `dot ${wl.dot}`; }
       setClass($('peer-dot'), dotCls);
       setText($('peer-text'), peerText);
+      // The ping changes every second: repaint this line alone, not the page.
+      UI.rttView?.('peer', (st) => { if (!UI.webDev) setText($('peer-text'), peerLine(st)); });
     });
     sidebarPart(() => renderPhones(s));
     sidebarPart(() => renderPcs(s));
@@ -287,6 +295,15 @@
   // one connects it (the computer steps aside); the connected one opens its page.
   let phonesKey = '';
   // Paired computers nearby, under the phones (shared/ui-look.js): click to connect.
+  // The ping changes every second. Patch the text so the tile (and its dot) is not rebuilt.
+  // A ping that comes back null has to clear the old number. The phones tile already says Connected.
+  function paintPcsSub(s) {
+    const c = s.client && s.client.os !== 'android' && s.client.os !== 'ios' ? s.client : null;
+    const sub = $('pcs').querySelector('.phone-tile.connected .phone-sub');
+    if (c && c.rttMs != null) setText(sub, tr('{value} ms', { value: c.rttMs }));
+    else if (c) setText(sub, tr('Connected'));
+  }
+
   function renderPcs(s) {
     const g = s.guest || { hosts: [] };
     const near = new Set((s.found || []).map((d) => d.id));
@@ -301,11 +318,8 @@
       list.push({ id: x.id, name: x.name, os: x.os, connected, sub: connected ? tr('Connected') : tr('Nearby · Click to connect'), go: () => api.pairWith(x.id) });
     }
     UI.renderPcs($('pcs'), list, { open: () => show('overview', true), active: !UI.webDev });
-    // The ping changes every second. Patch the text so the tile (and its dot) is not rebuilt.
-    // A ping that comes back null has to clear the old number. The phones tile already says Connected.
-    const sub = $('pcs').querySelector('.phone-tile.connected .phone-sub');
-    if (c && c.rttMs != null) setText(sub, tr('{value} ms', { value: c.rttMs }));
-    else if (c) setText(sub, tr('Connected'));
+    paintPcsSub(s);
+    UI.rttView?.('pcs', paintPcsSub);
   }
 
   function renderPhones(s) {
@@ -316,18 +330,23 @@
     });
     const info = ph.info || {};
     const colors = info.colors && info.colors.length ? info.colors : null;
-    const phoneSub = (d) => {
-      const connecting = ph.connecting && ph.connecting.id === d.id;
+    const phoneSub = (p, d) => {
+      const connecting = p.connecting && p.connecting.id === d.id;
       return d.connected
-        ? `${ph.connected && ph.connected.rttMs != null ? `${ph.connected.rttMs} ms` : tr('Connected')}${info.battery != null ? ` · ${info.battery}%${info.charging ? ' ⚡' : ''}` : ''}`
+        ? `${p.connected && p.connected.rttMs != null ? `${p.connected.rttMs} ms` : tr('Connected')}${info.battery != null ? ` · ${info.battery}%${info.charging ? ' ⚡' : ''}` : ''}`
         : connecting ? tr('Connecting…') : tr('Nearby · Click to connect');
     };
     // rtt is not in the key: rebuilding the tile every second restarts the connected dot.
+    const paintConnected = (st) => {
+      const p = st.phone || { nearby: [] };
+      const sub = $('phones').querySelector('.phone-tile.connected .phone-sub');
+      const d = (p.nearby || []).find((x) => x.connected);
+      if (sub && d) setText(sub, phoneSub(p, d));
+    };
+    UI.rttView?.('phones', paintConnected);
     const key = JSON.stringify([UI.webDev, ph.nearby, ph.connecting, ph.connected && ph.connected.id, ph.held, info.battery, info.charging, colors, info.platform, info.display, ph.iosPreviews, UI.phoneWall ? UI.phoneWall.length : 0, current && current.def.id]);
     if (key === phonesKey) {
-      const sub = $('phones').querySelector('.phone-tile.connected .phone-sub');
-      const d = (ph.nearby || []).find((x) => x.connected);
-      if (sub && d) setText(sub, phoneSub(d));
+      paintConnected(s);
       return;
     }
     const nodes = ph.nearby.map((d) => {
@@ -335,7 +354,7 @@
       if (d.os === 'ios') UI.deviceParts.iosPic(wall, d.id === ph.connected?.id ? info : {}, UI.deviceParts.iosPreview(ph, d.id), 46);
       else if (d.connected && UI.phoneWall) wall.style.backgroundImage = UI.phoneWall;
       else if (d.connected && colors) wall.style.backgroundImage = `linear-gradient(160deg, ${colors.join(', ')}${colors.length === 1 ? `, ${colors[0]}` : ''})`;
-      const sub = phoneSub(d);
+      const sub = phoneSub(ph, d);
       const b = el('button', { class: `phone-tile${d.connected ? ' connected' : ''}`, title: d.connected ? `${d.name}` : tr('Connect to {name}', { name: d.name }) }, [
         wall,
         el('span', { class: 'phone-text' }, [el('span', { class: 'phone-name', text: d.name, attrs: { 'data-literal': '' } }), el('span', { class: 'phone-sub', text: sub, attrs: { 'data-literal': '' } })]),
@@ -507,6 +526,15 @@
   setInterval(() => UI.state && current && document.visibilityState !== 'hidden' && renderPage(current, UI.state), 15000);
 
   api.onState(render);
+  // The ping numbers alone (mac/rtt-send.js): no state build, no page render, just the texts.
+  api.onRtt?.((m) => {
+    const s = UI.state;
+    if (!s || document.visibilityState === 'hidden') return;
+    if (s.client && (!m.id || s.client.id === m.id)) s.client.rttMs = m.client;
+    if (s.phone && s.phone.connected && (!m.id || s.phone.connected.id === m.id)) s.phone.connected.rttMs = m.phone;
+    if (m.lane != null && s.engines && s.engines.input) s.engines.input.rttMs = m.lane;
+    UI.paintRtt?.(s);
+  });
   api.getState().then((s) => {
     UI.state = s;
     show((s.ui && s.ui.tab) || home(s), false); // 'display' (before the split) goes to Share screen: ALIAS

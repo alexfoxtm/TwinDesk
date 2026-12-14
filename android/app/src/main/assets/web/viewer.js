@@ -2,10 +2,13 @@
 // The Mac's screen on the phone (like windows/monitor.js): answers the Mac's WebRTC offer and
 // plays the picture (and its sound), and sends input back as in.* (normalized 0–1):
 //   touch   touchpad (opts.touch 'pad', the default): slide = move the pointer (never clicks) ·
-//           tap = left click ("Tap to click", on unless switched off) · hold = right click ·
+//           tap = left click ("Tap to click", on unless switched off) · hold = right click (the
+//           right button stays down: a slide after it right-drags) ·
 //           Android/Mac: two fingers scroll, pinch zooms, three fingers pan the view
+//           a two-finger tap = right click, a three-finger tap = middle click (as on the Remote page)
 //           non-Mac touchpad: pinch zooms without a detail tier; while zoomed, hold then slide to drag
-//           direct ('direct'): tap = click · hold = right click · drag = drag
+//           direct ('direct'): tap = click · drag = drag · hold = right click, and a slide after
+//           the hold right-drags (the button stays down until the lift)
 //           (the Mac's pointer follows the finger, so it is a touch screen for the Mac)
 //   mouse   and a hardware keyboard work as on a computer
 //   stylus  a pen on the computer: where it points, with its pressure, tilt, eraser and side button
@@ -13,7 +16,8 @@
 //           made them (Fast writing, opts.penFast: once per pointer event, in.mm `pts`), and the
 //           stroke is drawn here at once (the ink preview, opts.ink) until the picture
 //           shows the computer's own ink
-//   soft keyboard: what is typed goes as keys (the app's Keyboard button shows it)
+//   soft keyboard: what is typed goes as the US keys that type it, and the rest as text (the app's
+//           Keyboard button shows it)
 // The app talks to it through window.TD (send, ready, …) and window.tdRecv(message).
 // Written for WebView 72 and later (no ?., ??, Array.at): TwinDesk TV runs it on TVs whose WebView is old (android-tv/).
 'use strict';
@@ -610,15 +614,53 @@
   let two = null; // {x, y} average of the two fingers
   const SLOP = 10;
   let gesture = null;
+  // Let go of what one finger holds: a drag's left button, or the right press a hold left down.
+  // A hold that then slides is a right-drag, so its right button stays down until the lift.
+  function releaseOne() {
+    if (!one) return;
+    clearTimeout(one.timer);
+    const at = touchMode === 'pad' ? cur : one.p;
+    if (one.right) send({ t: 'in.mu', x: at.x, y: at.y, b: B.RIGHT });
+    if (one.dragging) send({ t: 'in.mu', x: at.x, y: at.y, b: B.LEFT });
+  }
+  // A two- or three-finger tap clicks as the Remote page's touchpad does (two fingers: right,
+  // three: middle). It is a tap only while every finger stays near where it came down and all
+  // lift within MULTI_TAP_MS; a scroll, pinch or pan is not one.
+  const MULTI_TAP_MS = 350;
+  let multi = null; // {t0, n, moved, starts: Map(pointerId -> {x, y})}
+  function multiDown(e) {
+    if (touches.size === 1) { multi = null; return; } // a single finger keeps its own tap
+    if (touches.size === 2) {
+      multi = { t0: performance.now(), n: 2, moved: false, starts: new Map() };
+      for (const [id, at] of touches) multi.starts.set(id, { x: at.x, y: at.y });
+      return;
+    }
+    if (!multi) return;
+    multi.n = Math.max(multi.n, touches.size);
+    multi.starts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  }
+  function multiMove(e) {
+    if (!multi) return;
+    const start = multi.starts.get(e.pointerId);
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > SLOP) multi.moved = true;
+  }
+  function multiUp(e) {
+    if (!multi || !multi.starts.delete(e.pointerId) || multi.starts.size) return;
+    const tap = !multi.moved && performance.now() - multi.t0 < MULTI_TAP_MS;
+    const b = multi.n >= 3 ? B.MIDDLE : B.RIGHT;
+    multi = null;
+    if (!tap) return;
+    const p = touchMode === 'pad' ? cur : norm(e.clientX, e.clientY, true);
+    if (!p) return;
+    send({ t: 'in.md', x: p.x, y: p.y, b });
+    send({ t: 'in.mu', x: p.x, y: p.y, b });
+  }
   function cancelFinger() {
     hidePointerCue();
-    if (one) {
-      clearTimeout(one.timer);
-      if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
-    }
+    releaseOne();
     one = null; two = null;
   }
-  function cancelViewTouch() { cancelFinger(); gesture = null; touches.clear(); }
+  function cancelViewTouch() { cancelFinger(); gesture = null; touches.clear(); multi = null; }
   function fingerGeometry(ids) {
     const p = ids.map((id) => touches.get(id));
     if (p.some((v) => !v)) return null;
@@ -656,6 +698,7 @@
       if (Math.hypot(at.x - g.at.x, at.y - g.at.y) <= SLOP &&
           (g.ids.length !== 2 || Math.abs(at.span - g.at.span) <= SLOP)) return;
       g.latched = true;
+      if (multi) multi.moved = true; // a pinch, scroll or pan is not a tap
       g.mode = g.ids.length === 3 ? 'pan' :
         Math.abs(at.span - g.at.span) > Math.hypot(at.x - g.at.x, at.y - g.at.y) * 1.5 ? 'pinch' : 'scroll';
     }
@@ -747,6 +790,7 @@
     if (markTaps && typeof TD.event === 'function') TD.event('viewer.touch');
     if (real()) return tcDown(e);
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    multiDown(e);
     if (viewGestures && (touches.size > 1 || gesture)) { beginGesture(); return; }
     if (touchMode === 'pad') return padDown(e);
     if (touches.size === 1) {
@@ -754,17 +798,15 @@
       if (!p) return;
       one = { sx: e.clientX, sy: e.clientY, p, moved: false, dragging: false, right: false };
       sendAt(p.x, p.y);
-      one.timer = setTimeout(() => { // held still: a right click
+      one.timer = setTimeout(() => { // held still: a right press, kept down for a right-drag
         if (!one || one.moved) return;
         one.right = true;
         send({ t: 'in.md', x: one.p.x, y: one.p.y, b: B.RIGHT });
-        send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.RIGHT });
         TD.haptic();
       }, 550);
     } else if (touches.size === 2) {
       if (one) {
-        clearTimeout(one.timer);
-        if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
+        releaseOne();
         one = null;
       }
       const [a, b] = [...touches.values()];
@@ -776,12 +818,14 @@
     if (slots.size) return tcMove(e);
     if (!touches.has(e.pointerId)) return;
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    multiMove(e);
     if (viewGestures && gesture) return moveGesture(e);
     if (two && touches.size >= 2) {
       const [a, b] = [...touches.values()];
       const c = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const dx = (two.x - c.x) * 2, dy = (two.y - c.y) * 2;
       if (Math.abs(dx) + Math.abs(dy) >= 1) {
+        if (multi) multi.moved = true; // it scrolled: not a tap
         const at = scopedInput ? (touchMode === 'pad' ? cur : norm(c.x, c.y, true)) : null;
         send({ t: 'in.wh', dx, dy, ...at });
         two = c;
@@ -808,6 +852,7 @@
     if (slots.has(e.pointerId)) return tcUp(e);
     if (viewGestures && gesture) updateGesture(true);
     touches.delete(e.pointerId);
+    multiUp(e);
     if (viewGestures && gesture) {
       if (gesture.ids.includes(e.pointerId)) gesture.frozen = true;
       if (!touches.size) { gesture = null; scheduleDetail(); }
@@ -817,8 +862,8 @@
     if (!one) return;
     if (touchMode === 'pad') return padUp(e);
     clearTimeout(one.timer);
-    if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
-    else if (!one.right && !one.moved) {
+    if (one.right || one.dragging) releaseOne();
+    else if (!one.moved) {
       send({ t: 'in.md', x: one.p.x, y: one.p.y, b: B.LEFT });
       send(tapUp(one.p.x, one.p.y));
     }
@@ -826,7 +871,8 @@
   }
 
   // Touchpad: the pointer moves by how far the finger slides (faster flicks go further) and the
-  // finger never clicks; held still it right-clicks. cur is the pointer, normalized like in.mm.
+  // finger never clicks; held still it presses the right button, and slides after that right-drag.
+  // cur is the pointer, normalized like in.mm.
   const cur = { x: 0.5, y: 0.5 };
   let cueFrame = null, cueTimer = null;
   let shareAllowsCue = false, inputAllowsCue = false;
@@ -885,8 +931,9 @@
 
   function padDown(e) {
     if (touches.size === 1) {
-      // Mac view gestures keep an immediate right-click. A non-Mac touchpad, while zoomed, holds
-      // the drag until the finger slides, and clicks the visible point when the cursor is offscreen.
+      // A held finger presses the right button; a slide after it right-drags. A non-Mac touchpad,
+      // while zoomed, holds the drag until the finger slides, and clicks the visible point when
+      // the cursor is offscreen.
       const zoomed = touchpadZoom && !macViewGestures && zoom > 1;
       const r = zoomed ? drawn() : null;
       const x = e.clientX, y = e.clientY;
@@ -899,14 +946,13 @@
       one.timer = setTimeout(() => {
         if (!one || one.moved) return;
         if (zoomed) one.held = true;
-        else padRightClick();
+        else padRightDown(); // kept down: a slide after it right-drags
         TD.haptic();
       }, 550);
     } else if (touches.size === 2) {
       hidePointerCue();
       if (one) {
-        clearTimeout(one.timer);
-        if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
+        releaseOne();
         one = null;
       }
       const [a, b] = [...touches.values()];
@@ -918,10 +964,13 @@
     Object.assign(cur, one.reposition);
     one.reposition = null;
   }
-  function padRightClick() {
+  function padRightDown() {
     one.right = true;
     placePadPointer();
     send({ t: 'in.md', x: cur.x, y: cur.y, b: B.RIGHT });
+  }
+  function padRightClick() {
+    padRightDown();
     send({ t: 'in.mu', x: cur.x, y: cur.y, b: B.RIGHT });
   }
   function padMove(e) {
@@ -956,8 +1005,9 @@
     hidePointerCue();
     if (one.dragging) { cancelFinger(); return; }
     clearTimeout(one.timer);
-    if (one.held) padRightClick();
-    else if (tapClick && !one.moved && !one.right && performance.now() - one.t0 < 300) {
+    if (one.right) send({ t: 'in.mu', x: cur.x, y: cur.y, b: B.RIGHT });
+    else if (one.held) padRightClick();
+    else if (tapClick && !one.moved && performance.now() - one.t0 < 300) {
       placePadPointer();
       send({ t: 'in.md', x: cur.x, y: cur.y, b: B.LEFT });
       send(tapUp(cur.x, cur.y));
@@ -1023,14 +1073,12 @@
     if (!penNear) { // the hand comes with it: let go of what fingers were doing
       penNear = true;
       hidePointerCue();
-      if (one) {
-        clearTimeout(one.timer);
-        if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
-      }
+      releaseOne();
       one = null;
       two = null;
       gesture = null;
       touches.clear();
+      multi = null;
       if (slots.size) { slots.clear(); tcSend(); }
     }
   }
@@ -1209,11 +1257,8 @@
   function cancelInput() {
     cancelDetail();
     hidePointerCue();
-    if (one) {
-      clearTimeout(one.timer);
-      if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
-    }
-    one = two = null; gesture = null; touches.clear();
+    releaseOne();
+    one = two = null; gesture = null; touches.clear(); multi = null;
     if (slots.size) { slots.clear(); tcSend(); }
     if (penNear || penLast || penHeld.size) penLeave();
     for (const b of held) send({ t: 'in.mu', ...mouseLast, b });
@@ -1268,6 +1313,7 @@
       if (real()) fingerUp(e);
       else {
         cancelFinger();
+        multi = null;
         touches.delete(e.pointerId);
         if (gesture) gesture.frozen = true;
         if (!touches.size) gesture = null;
@@ -1336,6 +1382,31 @@
     send({ t: 'in.ku', code });
     if (pressShift) send({ t: 'in.ku', code: 'ShiftLeft' });
   }
+  // Text no US key types (another alphabet, an accent, CJK, an emoji): the Mac types it as it is
+  // (in.text, mac-helper Inject.type). mac/input.js accepts at most 64 UTF-16 units per message.
+  const MAX_TEXT = 64;
+  const CONTROL = /^[\u0000-\u001F\u007F-\u009F]$/;
+  let pendingText = '';
+  function flushText() {
+    if (pendingText) send({ t: 'in.text', text: pendingText });
+    pendingText = '';
+  }
+  // One Backspace deletes one grapheme on the Mac, so a code point that continues the one before it
+  // (a combining mark, a skin tone, what a zero-width joiner joins, the second half of a flag) gets
+  // no Backspace of its own.
+  function backspaces(chars, from) {
+    let n = 0, join = false, flag = false;
+    for (let k = 0; k < chars.length; k++) {
+      const ch = chars[k];
+      const cp = ch.codePointAt(0);
+      const regional = cp >= 0x1F1E6 && cp <= 0x1F1FF;
+      if (k >= from && !CONTROL.test(ch) && !join && !(regional && flag) && !/\p{M}/u.test(ch) &&
+          !(cp >= 0x1F3FB && cp <= 0x1F3FF) && cp !== 0x200D) n++;
+      join = cp === 0x200D;
+      flag = regional && !flag;
+    }
+    return n;
+  }
   // The soft keyboard composes in the field ("h", "he", "hel", then autocorrect) and that can't be
   // prevented: what's sent is the difference from what was sent before, and the field is emptied
   // once nothing is being composed.
@@ -1343,13 +1414,20 @@
   let composing = false;
   function sync() {
     const v = kbd.value;
+    const was = Array.from(sent), now = Array.from(v);
     let i = 0;
-    while (i < sent.length && i < v.length && sent[i] === v[i]) i++;
-    for (const ch of sent.slice(i)) if (keyFor(ch)) tap('Backspace', false);
-    for (const ch of v.slice(i)) {
+    while (i < was.length && i < now.length && was[i] === now[i]) i++;
+    for (let n = backspaces(was, i); n > 0; n--) tap('Backspace', false);
+    for (let j = i; j < now.length; j++) {
+      const ch = now[j];
       const k = keyFor(ch);
-      if (k) tap(k.code, k.shift);
+      if (k) { flushText(); tap(k.code, k.shift); }
+      else if (!CONTROL.test(ch)) {
+        if (pendingText.length + ch.length > MAX_TEXT) flushText();
+        pendingText += ch;
+      }
     }
+    flushText();
     sent = v;
   }
   function settle() {

@@ -37,6 +37,9 @@ function load(file, language = I18n) {
     gearView: (body, o) => { body.append(...(o.top || []), ...(o.main || []), ...(o.settings || [])); return { show() {} }; },
     pickRow: () => ({ el: node('div'), render() {} }), dirSection: (rows) => node('div', {}, rows), inMesh: () => false,
     peer: (s) => ({ name: s.client.name }), icon: () => node('icon'), fill: (s) => s, ago: () => '刚刚', bytes: (v) => String(v),
+    rttViews: new Map(),
+    rttView(key, fn) { if (fn) UI.rttViews.set(key, fn); else UI.rttViews.delete(key); },
+    paintRtt(s) { for (const fn of UI.rttViews.values()) fn(s); },
   };
   const sources = ['shared/ui-adb.js', 'shared/ui-device-parts.js', file];
   const ClipAct = require('../clipact.js');
@@ -77,6 +80,15 @@ const phone = load('mac/ui-phone.js', messageLanguage);
 phone.render({ client: { name: device }, phone: { connected: { name: device }, bridge: { state: 'needsPair', message: `Pairing didn’t work (${diagnostic}). Try a new code.`, fullApk: true, install: { state: 'installing', message: `Installing on ${device}…` } } } });
 assert.ok(phone.rows.some((r) => r.hint.textContent === `配对失败（${diagnostic}），请重试新配对码。` && r.literalHint));
 assert.ok(phone.rows.some((r) => r.hint.textContent === `正在 ${device} 上安装…` && r.literalHint));
+// The ping patch reads phone.connected (the phone's own line), not client: in Mesh a
+// computer can be selected while the phone stays connected, and the cable must stay shown.
+phone.render({ client: { name: 'Computer', rttMs: 99, transport: 'ip' }, phone: { connected: { id: 'phone', name: device, usb: true, rttMs: 12 } } });
+const phoneSub = phone.nodes.filter((n) => n.textContent.includes(messageLanguage.t('USB cable'))).at(-1);
+assert.ok(phoneSub, 'the phone line shows the USB cable');
+phone.UI.paintRtt({ client: { name: 'Computer', rttMs: 99, transport: 'ip' }, phone: { connected: { id: 'phone', usb: true, rttMs: 34 } } });
+assert.ok(phoneSub.textContent.includes('34 ms'), 'the ping comes from phone.connected');
+assert.ok(!phoneSub.textContent.includes('99 ms'), 'not from client, which may be a computer');
+assert.ok(phoneSub.textContent.includes(messageLanguage.t('USB cable')), 'the cable stays');
 const clipboard = load('mac/ui-clipboard.js', messageLanguage);
 const copyState = { client: { name: device }, clipboard: { enabled: true, history: [], historySize: 10, lastSkip: 'skipped 50 KB (over 16 KB)' } };
 clipboard.render(copyState);
