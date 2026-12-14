@@ -64,11 +64,18 @@ assert.strictEqual(I18n.savedLanguage('zh-tw'), '', 'saved preferences are exact
 const en = require('../lang/en.js');
 assert.ok(Object.keys(en).length > 50, 'the first pages have real translations');
 const placeholders = (s) => (s.match(/\{\w+\}|%(?:\d+\$)?[@dsif]/g) || []).sort();
+// A catalog may translate UI strings before en.js lists them, but only the
+// exact keys recorded here: an unlisted extra fails, so it is added on purpose
+// with its translation reviewed, never by silently extending an exemption.
+const extraKeyAllowlist = require('./i18n-extra-keys.json');
+const unlistedExtraKeys = (locale, keys) => {
+  const allowed = new Set(extraKeyAllowlist[locale] || []);
+  return keys.filter((key) => !allowed.has(key));
+};
 for (const locale of I18n.LANGUAGES.filter((l) => l !== 'en')) {
   const catalog = require(`../lang/${locale}.js`);
   const extraKeys = Object.keys(catalog).filter((key) => !Object.hasOwn(en, key));
-  // These catalogs also translate existing UI strings not yet listed in en.js.
-  if (!['zh-TW', 'pt-BR', 'he'].includes(locale)) assert.deepStrictEqual(extraKeys, [], `${locale} has no extra keys`);
+  assert.deepStrictEqual(unlistedExtraKeys(locale, extraKeys), [], `${locale} has no unlisted extra keys`);
   for (const [key, text] of Object.entries(en)) {
     assert.ok(typeof catalog[key] === 'string' && catalog[key].trim(), `${locale} translation for ${key}`);
     assert.deepStrictEqual(placeholders(catalog[key]), placeholders(text), `${locale} placeholders for ${key}`);
@@ -78,6 +85,10 @@ for (const locale of I18n.LANGUAGES.filter((l) => l !== 'en')) {
     assert.deepStrictEqual(placeholders(catalog[key]), placeholders(key), `${locale} placeholders for ${key}`);
   }
 }
+// The guard is not vacuous: a key outside the allowlist is refused, and a
+// catalog with no allowlist entry allows no extra at all.
+assert.deepStrictEqual(unlistedExtraKeys('zh-TW', ['A key nobody listed']), ['A key nobody listed']);
+assert.deepStrictEqual(unlistedExtraKeys('de', ['A key nobody listed']), ['A key nobody listed']);
 
 const browser = vm.createContext({});
 for (const name of [...I18n.LANGUAGES.map((l) => `lang/${l}.js`), 'i18n.js']) {

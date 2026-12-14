@@ -1070,3 +1070,27 @@ Each new refusal is its own class with its own message: `bundle missing: ...Ghos
 Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
+
+---
+
+# Receipt: shared locale extra-key allowlist (round 1/3)
+
+- Worktree: `~/orca/tmp/t3-shared-reverse`
+- Branch: `t3-shared-reverse`, base `962b448f`
+- Files: `shared/test/i18n.js`, `shared/test/i18n-extra-keys.json` (new), this receipt.
+
+## What changed
+
+The reverse assert exempted `zh-TW`, `pt-BR` and `he` wholesale, so their extra keys
+(47 / 583 / 889) were allowed but never listed. `shared/test/i18n.js` now requires every
+extra key to be in a per-catalog allowlist, `shared/test/i18n-extra-keys.json`, seeded
+from today's catalogs (zh-TW's 47 included). A key outside the allowlist fails
+(`<locale> has no unlisted extra keys`), and a catalog with no allowlist entry allows no
+extra at all. The test also asserts the guard is not vacuous.
+
+## Exits
+
+- `node shared/test/i18n.js` -> 0 (`i18n: language selection, fallback, interpolation and 3185 catalog entries passed`)
+- Mutant: one unlisted key added to `shared/lang/zh-TW.js` -> 1 (`zh-TW has no unlisted extra keys`, actual `['A mutant key nobody listed']`); the catalog was restored.
+
+No push, no device, no build.
