@@ -1,3 +1,39 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 12e)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-12e`
+- branch: `t3-integrated-candidate-12e`, base `14c0fb9c` (M12d head)
+- head: `c26a72fd` before this receipt (this receipt is the commit after it)
+- direction: two Grok-cleared lanes, `t3-gaps-789-hardened` `86da6307` (its base `e8af6ea8` included) and `t3-shared-reverse` `78653adf`. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-gaps-789-hardened` | `86da6307` | none (already an ancestor of `14c0fb9c`) | `git merge` said `Already up to date`. Both `86da6307` and its base `e8af6ea8` verified ancestors of HEAD (`git merge-base --is-ancestor` -> 0 each) |
+| 2 | `t3-shared-reverse` | `78653adf` | `c26a72fd` | `receipt.md` (union keeps the candidate 12d receipt and the lane receipt) and `shared/test/i18n-extra-keys.json` (add/add; the lane file is taken because it is a strict superset of the candidate seed for every locale: zh-TW 47 vs 4, pt-BR 583 vs 78, he 889 vs 67, no candidate-only key) |
+
+Both lane SHAs are ancestors of HEAD after the merges.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/t3-stage-172-node/node-v22.24.0-darwin-arm64/bin` (Node v22.24.0) prepended to PATH.
+
+| Check | Command | Exit |
+|---|---|---|
+| gap 7a | `node mac/test/notif-gear-settings.js` | 0 (`notif-gear-settings: ok`) |
+| gap 7b | `node shared/test/search-opens-gear.js` | 0 |
+| gap 8 | `node shared/test/ui-feed-dblclick.js` | 0 |
+| gap 9 | `node shared/test/ui-glass-updater-banner.js` | 0 |
+| i18n full set (21 suites) | `node shared/test/<suite>.js` for i18n, i18n-mac, i18n-mac-features, i18n-mac-general, i18n-mac-shell, i18n-callaudio, i18n-callpop-owner, i18n-hud, i18n-phone-errors, i18n-player-owners, i18n-update-notifications, mac-i18n, lang-pick, traymenu, android-i18n, ios-i18n, web-i18n, and the four window suites | 0 each; `i18n.js` reports 3893 catalog entries; `i18n-mac-window`, `i18n-player-window`, `i18n-hud-window`, `i18n-callpop-window` self-skip (`run with Electron`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+
+## Unresolved
+
+1. The gap lane leaves its `docs/tests.md` rows to this coordinating lane; they are not added here because the brief lists no docs task.
+2. The i18n guard stays one-directional: a stale allowlist entry whose key is still in the catalog is not caught by `shared/test/i18n.js` (inherited).
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12d)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-12d`
