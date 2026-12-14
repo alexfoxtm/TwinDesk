@@ -884,3 +884,52 @@ The four Electron window suites (`i18n-mac-window`, `i18n-player-window`, `i18n-
 ## Unresolved
 
 None. No push, no device, no build.
+
+---
+
+# Receipt: SubQ writer check (round 1/3) — did the en.js backfill resurrect dead keys?
+
+- Worktree: `~/orca/tmp/t3-resurrect-check`, branch `t3-resurrect-check`, base M8h head `2612912e`.
+- No push, no build, no install, no device. Nothing was changed in a catalog or a test.
+
+## Question
+
+The `en.js` backfill (`0f78a948`, computed before the cleanup) and the extra-key cleanup
+(`688b7925`, receipt `9c2057f1`) both sit in this tree. The cleanup deleted 203 sourceless extra
+keys (he 114, pt-BR 78, zh-TW 11). Did the backfill add any of them back?
+
+## Method
+
+For each of the three catalogs, the cleanup commit's parent and the cleanup commit were diffed
+by exact key, giving the 203 deleted keys. Each was then looked up at `2612912e` in the same
+catalog, and in `en.js`.
+
+## Result
+
+| Catalog | Deleted by cleanup | Present again at M8h |
+|---|---|---|
+| `he.js` | 114 | 0 |
+| `pt-BR.js` | 78 | 0 |
+| `zh-TW.js` | 11 | 0 |
+| `en.js` (any of the 203) | — | 0 |
+
+**Resurrected: 0.** The sets are disjoint by construction: the cleanup removed keys with no
+source reference, the backfill added keys that are quoted in source and reach a translation call.
+No catalog or allowlist entry was deleted; the only change is this receipt.
+
+## Exits (read from the logs)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/i18n.js` | 0 (`3893 catalog entries passed`) |
+| `lang-pick`, `i18n-callaudio`, `i18n-mac`, `i18n-mac-features`, `i18n-mac-general`, `i18n-mac-shell`, `i18n-player-owners`, `i18n-phone-errors`, `i18n-hud`, `i18n-callpop-owner`, `i18n-update-notifications`, `traymenu`, `packaging`, `android-i18n`, `ios-i18n`, `web-i18n` | 0 each |
+
+The four Electron window suites were not run: `mac/node_modules` is absent in this worktree and
+this lane installs nothing.
+
+## Observed, not fixed
+
+The allowlist is now partly stale after the backfill: 708 he, 427 pt-BR and 32 zh-TW allowlisted
+keys are present in `en.js`, so they are no longer extras. The guard is one-directional (a stale
+entry whose key is still in the catalog is not caught), so the suites stay green; trimming it is
+the owner's call.
