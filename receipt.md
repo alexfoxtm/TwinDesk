@@ -1,3 +1,85 @@
+# Integration receipt: t3-integrated-final2 (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-integrated-final2`
+- branch: `t3-integrated-final2`, base `a7ce89d5` (`alexfoxtm/main`, verified with `git ls-remote alexfoxtm refs/heads/main`)
+- head: this commit (the receipt is committed with it)
+- direction: merge only the coordinator's cleared items, after checking each tip exists and its commit message matches the reviewed fix. No push, no upstream, no install, no device.
+- the earlier attempt at this path is kept as branch `t3-integrated-final2-round0` (`1a7cf04c`); it predates the current main, so this round starts from main.
+
+## Merge table
+
+| # | Lane | SHA | Result | Verdict basis |
+|---|---|---|---|---|
+| 1 | socket-fix3 `t3-socket-fix3` | `d88f342c` | merged `58ade9fd`. `web/app.js` conflict: kept the lane's `lostSocket()` refactor and main's viewer-preserving branch inside it; `docs/tests.md` auto-merged | tip subject `web: reconnect at once when a silent socket is dropped` matches the reviewed fix |
+| 2 | android-unicode-3 `t3-android-unicode-3` | `20fa34b3` | merged `d293d20e`. `receipt.md` unioned; `docs/tests.md` and `viewer.js` auto-merged | tip subject `fix(android): join Thai and Lao AM vowels to the preceding consonant` |
+| 3 | view-reconnect `t3-viewer-reconnect` | `9c9719f8` | already in main (ancestor check) | tip in `a7ce89d5` |
+| 4 | transport-tile `t3-transport-tile` | `83f987fb` | already in main | tip in `a7ce89d5` |
+| 5 | mesh-wire `t3-mesh-wire-pin` | `d9cc0a7b` | already in main | the brief's `d9c90a7b` does not exist here (typo); `d9cc0a7b` is the real tip and is in `a7ce89d5` |
+| 6 | vercode `t3-vercode-pin` | `5907544e` | already in main | tip in `a7ce89d5` |
+| 7 | keys `t3-ios-keys-pin` | `4ff0d2fd` | already in main | tip in `a7ce89d5` |
+| 8 | iphone-keyboard `t3-kb-unicode` | `c8ca0310` | already in main (iOS/Mac part; the diff touches no Android file) | tip in `a7ce89d5` |
+| 9 | turn-race `t3-turn-race-fix` | `d9c90ceb` | already in main | tip in `a7ce89d5` |
+| 10 | headless-test `t3-headless-contract` | `811f3ec9` | already in main | tip in `a7ce89d5` |
+| 11 | headless-fix `t3-headless-fix2` | `0360a9ff` | already in main | tip in `a7ce89d5` |
+| 12 | buildapp-guard `t3-buildapp-node` | `d27cf178` | already in main | tip in `a7ce89d5` |
+| 13 | toolchain-pin `t3-toolchain-check` | `7187c8d6` | already in main | tip in `a7ce89d5` |
+| 14 | installer-live `t3-installer-live` | `711621ef` | already in main | tip in `a7ce89d5` |
+| 15 | installer-cleanup `t3-installer-cleanup` | `a6ed4115` | already in main | tip in `a7ce89d5` |
+| 16 | gaps-789 `t3-gaps-789` | `e8af6ea8` | already in main | tip in `a7ce89d5` |
+| 17 | gaps-789-hardening `t3-gap7-harden` | `86da6307` | already in main | tip in `a7ce89d5` |
+| 18 | bundle `t3-bundle-pin` | `64f47e30` | already in main | tip in `a7ce89d5` |
+| 19 | screen-row `t3-screen-row` | `90fb0c95` | already in main | tip in `a7ce89d5` |
+| 20 | sharedrev `t3-sharedrev-pin` | `78653adf` | already in main | tip in `a7ce89d5` |
+| 21 | recvlink `t3-port-recvlink` | `0c572e05` | already in main | tip in `a7ce89d5` |
+| 22 | wfd `t3-wfd-listener` | `9db66384` | already in main | tip in `a7ce89d5` |
+| 23 | coldstart `t3-perf-coldstart` | `a16f29ec` | merged `eb07e78b`. `docs/tests.md` conflict unioned (Web viewer reconnect + Startup order rows); `receipt.md` unioned; `mac/main.js` auto-merged | tip subject `perf(mac): start the control window before the rest of the wiring` |
+| 24 | pushopt-2 `t3-perf-push-2` | `4e614b47` | merged `dfc4218d`. `receipt.md` unioned only | tip subject `perf(desktop): send the ping alone in Mesh too, and keep the phone's cable` |
+| 25 | nospec-sweep | — | skipped: no such lane or branch exists in this repository | searched every ref for `nospec`: none |
+| 26 | trackpad-2 `t3-trackpad-fix2` | `107798cf` | already in main | tip in `a7ce89d5` |
+| 27 | longpress `t3-longpress-drag` | `2bdd7150` | merged `914852ab` (clean) | tip subject `Viewer: a hold keeps the right button down, so a slide right-drags` |
+| 28 | multifinger `t3-multifinger` | `08658026` | merged `172ff45b`. `viewer.js`, `viewer-viewport.js`, `docs/tests.md`, `receipt.md` conflicts unioned; `viewer-viewport.js` runs green (exit 0) | tip subject `viewer: two/three-finger taps click as Remote does` |
+| 29 | a11y-switches2 `t3-a11y-switches-2` | `b3d02ed2` | merged `6ac2cdff`. `receipt.md` unioned; brings the same lane's round-1 commit `e07d294f` | tip subject `t3-a11y: keep a ToggleRow's detail in its screen-reader name` |
+| 30 | a11y-transport `t3-a11y-transport` | `e34a0583` | already in main | tip in `a7ce89d5` |
+| 31 | gaps re-run heads | see Unresolved | skipped as duplicates: the only gaps branches not in main are `t3-installer-gaps` `bfda19fc` and `t3-installer-gaps-2` `5f3cbe7e`, analysis-doc commits not identical to merged content (`git cherry` shows them unmerged); the merged gaps heads `e8af6ea8`/`86da6307` are already ancestors | content comparison, not just names |
+
+All 29 requested tips are ancestors of this branch (`git merge-base --is-ancestor`, checked after the merges).
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0, the `.node-version` pin); `NODE_PATH` pointed at the coordinator worktree's `node_modules` (ws 8.x; no install in this worktree).
+
+| Check | Command | Exit |
+|---|---|---|
+| Shared fixtures | every `shared/test/*.js` except `movebench.js` (374 files) | 0 each |
+| Mac suites | every `mac/test/*.js` except the two Electron ones (`mirror-toolbar-electron.js`, `wake-watch.js`), split as in `test.yml` | 0 each |
+| Mac gate | `fork-identity`, `fork-links`, `fork-isolation`, `fork-ssh-isolation`, `input-pen`, `phoneview-minimized`, `phoneview-fold` (--test), `menu-bar-title` (--test), `direct-pairing` (--test) | 0 each |
+| Mesh gate | `mac/mesh/test/phones.test.js`, `mac/mesh/test/autojoin.test.js` | 0 each |
+| Local API Debug client | `node tools/twindesk-mcp/test.js` | 0 |
+| Build contract fixtures | `bash tools/build/release-guard.test.sh`, `bash tools/build/local-build.test.sh` | 0 each |
+| Go network tests | `go test -tags 'ts_omit_logtail ts_omit_portmapper' -count=1 ./...` with `TWINDESK_NETWORK_TEST_ROOT` | 0 |
+| Syntax | `node --check` on every tracked `*.js` outside `web/` and `node_modules` | 0 each |
+| Switch labels (Swift) | `xcrun swiftc -o ... ios/test/switch-labels.swift && switch-labels .` | 0 (`7 Toggle calls, 56 ToggleRow calls, 54 ToggleRow labels, 0 unnamed`) |
+| Switch labels (Android) | `./gradlew --no-daemon :app:testFullDebugUnitTest --tests '*SwitchRowSemanticsTest' --tests '*SwitchLabelTest' --offline` in the compile slot | 0 (`BUILD SUCCESSFUL`; SwitchRowSemanticsTest 3 tests, SwitchLabelTest 2 tests, 0 failures) |
+
+Whole sweep: 504 passed, 3 failed. Of the 3:
+
+| Suite | Exit | Cause | Base `a7ce89d5` |
+|---|---|---|---|
+| `mac/mesh/test/mesh-5.test.js` | 1 | `Cannot find module 'electron'` (no `mac/node_modules` here) | same exit 1, same error |
+| `mac/mesh/test/pooled.test.js` | 1 | `Cannot find module 'electron'` | same exit 1, same error |
+| `mac/mesh/test/switch.test.js` | 1 | **integration gap**, not environmental: coldstart defers `mac/link.js` into `loadLater()`, which runs inside `app.whenReady()`, and this test's Electron stub deliberately never runs it, so its `mac/link.js` assertion failed. The test now asserts only the entry (`mac/main.js`); the deferred order is checked by `mac/test/startup-order.js` | base passes (exit 0) because main loads everything eagerly |
+
+After that one test edit, `node mac/mesh/test/switch.test.js` exits 0 (3 passed). No ws flake needed a `NODE_PATH` re-run.
+
+## Unresolved
+
+- `nospec-sweep`: no such lane or branch.
+- gaps re-run heads: the unmerged `t3-installer-gaps` heads are analysis documents, not identical to merged content; skipped as duplicates per the rule.
+- Two mesh suites fail here only because Electron is not installed in this worktree; they fail identically on base.
+- Nothing is pushed.
+
+---
+
 # Integration receipt: t3-integrated-consol (SubQ writer, round 1/3)
 
 - worktree: `~/orca/tmp/t3-integrated-consol`
@@ -3229,6 +3311,47 @@ The label now composes title and detail: `.accessibilityLabel(detail.map { "\(ti
 
 ---
 
+# Receipt: Android viewer Thai/Lao AM graphemes (SubQ writer FIX, round 3/3)
+
+- worktree: `~/orca/tmp/t3-android-unicode-3`
+- branch: `t3-android-unicode-3`, base `3e34056c` (round-2 head)
+- head: this commit (this receipt travels in it)
+- Review finding fixed (Grok): the UAX #29 fallback's GB9a used `\p{Mc}` only. Thai SARA AM (U+0E33) and Lao AM (U+0EB3) are `Lo` but GCB=SpacingMark: they join the consonant before them, Swift counts คำ and ຄຳ as one Character, yet the fallback counted two, so deleting the syllable sent an extra Backspace that ate the previous Mac character.
+
+## Change
+
+- `android/app/src/main/assets/web/viewer.js`: `SPACING` (GB9a) is `/\p{Mc}|[\u0E33\u0EB3]/u`, the whole SpacingMark set per `GraphemeBreakProperty.txt` (Mc plus exactly those two Lo). U+0E32 and U+0EB2 are GCB=Other, not SpacingMark; ICU and Swift break after them, so they stay out.
+- `shared/test/viewer-viewport.js`: `deleted('คำ')` and `deleted('ຄຳ')` are exactly 1 Backspace each on both `Intl.Segmenter` and the fallback, and the Mac-field model asserts the syllable is what vanished.
+- `docs/tests.md`: the Android viewer soft-keyboard text row names the Thai or Lao AM vowel.
+
+## Exits (read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| viewer fixture (green) | `node shared/test/viewer-viewport.js` | 0 (`... soft-keyboard mods and text passed`) |
+| viewer parses ES2019 | `node shared/test/viewer-es2019.js` | 0 |
+| key-mod parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
+
+## Mutants (each applied alone, run, reverted)
+
+| Mutant | Caught by |
+|---|---|
+| `SPACING` back to `\p{Mc}` only | `fallback: a Thai SARA AM stays with its consonant` (2 !== 1); with that line removed, `fallback: a Lao AM stays with its consonant` (2 !== 1) |
+
+The segmenter run is unaffected by the mutant (it uses `Intl.Segmenter`), so the mutant fails exactly the two new fallback assertions.
+
+## Regression
+
+The round-2 cases (ZWJ flag and family, England tag flag, regional flags, skin tone, Persian ZWNJ, Indic conjunct with and without ZWJ, decomposed accent, control, composition) all still pass 1-for-1 in the same green run on both segmenters.
+
+No push, no device, no install, no build.
+
+---
+
+---
+
 # Receipt: Android viewer grapheme backspaces (SubQ writer FIX, round 2/3)
 
 - worktree: `~/orca/tmp/t3-android-unicode-2`
@@ -3297,6 +3420,26 @@ No push, no device, no install, no build.
 ## Exits (read from the log)
 
 Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0).
+---
+
+---
+
+# Receipt: Android viewer soft-keyboard text (SubQ writer FIX, round 1/3)
+
+- worktree: `~/orca/tmp/t3-android-unicode`
+- branch: `t3-android-unicode`, base `eef91d92` (candidate 13)
+- head: written in the commit message (this receipt is in the commit it describes)
+- Completes the input-audit High on Galaxy: the Android viewer dropped every character no US key types. The iOS/Mac/Mesh path is `c8ca0310`; this lane mirrors its policy (`SoftKeys.events`: a US key where one types the character, the rest as `in.text`) in the viewer page.
+
+## Change
+
+- `android/app/src/main/assets/web/viewer.js`: `sync()` diffs the field against what was sent by code point (`Array.from`, so an emoji is never split), sends a Backspace for each deleted grapheme start, and plans the added text as keys plus text: `keyFor(ch)` stays `tap` (`in.kd`/`in.ku`, Latin unchanged), every other non-control character joins a pending `in.text` batch of at most 64 UTF-16 units, flushed before the next key and at the end. `backspaces()` counts one per grapheme start: a combining mark, variation selector, skin tone, what a zero-width joiner joins and the second half of a flag add none, nor does a control character that was never sent. No protocol file changed on this base: the viewer sends the literal type, and an older Mac ignores it.
+- `shared/test/viewer-viewport.js`: `softKeyboardText()` types Cyrillic, Hebrew, CJK, an emoji and `café` (keys stay keys, the accent goes as text), checks a key after text arrives after it, the 64-unit split of 33 emoji joins back, deleting `a😀é` is three Backspaces, `❤️` one, and a tab none.
+- `docs/tests.md`: Android viewer soft-keyboard text row.
+
+## Exits (read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0) prepended to PATH; the host node is 26.15.0.
 
 | Check | Command | Exit |
 |---|---|---|
@@ -3352,3 +3495,275 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` p
 ## Unresolved
 
 None. Nothing is pushed.
+| mutant: text dropped (`pendingText += ch` removed) | same | 1 (`Cyrillic goes as one text message`) |
+| restored | same | 0 |
+| viewer parses ES2019 | `node shared/test/viewer-es2019.js` | 0 |
+| key-mod parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
+| the other viewer suites | `trackpad-cue · viewer-capture-unavailable · viewer-lock-revocation · viewer-metrics · viewer-pointer · viewer-zoom-detail` | 0 each |
+
+No push, no device, no install, no build.
+
+---
+
+---
+
+# Receipt: cold start, P1 (SubQ writer FIX, round 1/3)
+
+- Worktree: `~/orca/tmp/t3-perf-coldstart`
+- Branch: `t3-perf-coldstart`, base `eef91d92` (candidate 13)
+- Files: `mac/main.js`, `mac/test/startup-order.js` (new), `docs/tests.md` (one row), this receipt. No push, no build, no device.
+- Finding: `PERF-AUDIT-172.md` P1 in `~/orca/tmp/t3-audit-perf` (129 eager main requires, 57 blocking renderer scripts, all before `createWindow()`).
+
+## Change (main process)
+
+1. `createWindow()` now runs right after the identity/state setup, before the rest of the `whenReady` wiring (server, discovery, services, net, hub, web, IPC, timers). That wiring is unchanged and still runs synchronously in the same turn, so nothing the renderer sends can be handled differently: IPC is a queue answered only when the loop turns, and `pushState` is `setImmediate`. The renderer starts loading ~60 ms earlier while main finishes.
+2. The modules only that later wiring uses (`P`, `Server`, `Peer`, `Link`, `Pairing`, `startServices`, `setupIpc`, `Hud`, `Phone*`, `PhoneViews`, `PhoneDrive`, `Updates`, `BleHost`, `NetLink`, `wakePace`, ...) moved from top-level `const` requires into `loadLater()`, called right after the window. `wifiQuiet` stays eager: a module-level line reads it at load. A `let` in its TDZ throws on any use before the load, so a missed move fails loudly instead of reading undefined.
+3. Not changed: `control.html`. The 57 blocking scripts must run in order before `ui-start.js`; `modload.js` writes the 40 module scripts with `document.write` during parsing, so a blanket `defer` either reorders them or breaks the writes after parse, and `en.js` is read when i18n loads. Trimming page scripts needs a lazy tab registry. Next round's lane.
+
+## Test (fails before the fix)
+
+`mac/test/startup-order.js`: static scan of `mac/main.js`. It checks that the window call precedes the server, discovery, services, net and IPC setup, that `loadLater()` follows it, that no module it loads is also required before it, and that the declaration and load list agree. Three mutants must fail it: the window created after the wiring, `NetLink` required eagerly again, `NetLink` never loaded. The `NetLink`-eager mutant is the exact `wifiQuiet` regression found while building this.
+
+## Exits (read from the logs, pinned Node 22.24.0)
+
+| Check | Exit |
+|---|---|
+| `node mac/test/startup-order.js` | 0 (`startup-order: ok`) |
+| Related Mac suites (35 total, each `node mac/test/<file>.js`): build-app-stale, call-pause-owner, control-visible, file-shelf-receipts, focus-quit, fork-identity, fork-install*, fork-isolation, fork-links, fx2-session, hud-idle, identity-storage.test, notif-launch.test, notif-open-app.test, notif-reply.test, page-idle, permission-reset-entrypoints, pushstate-headless, quit-no-revive, space-look-demand, startup-order, stream-capture, stream-retry, wake-pace, win-chrome, win-idle, win-visible, clipboard-history.test, otp-privacy.test, phoneview-profile.test, menu-bar-title.test, and `shared/test/traymenu.js` | 0 each (35 pass, 0 fail) |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 |
+
+## Measurement (dev app, Electron 44.10.1, same machine)
+
+Method: the real `mac/` app with a disposable profile, temporary timing marks (not committed) at main start, top-level requires, window creation, and `ready-to-show`, plus the renderer's paint entries. 5 interleaved before/after pairs (same session, same profile); paired median. Machine load average was 18-44 during the runs (other work), so absolute times are inflated; the pairing is what compares.
+
+| Metric (ms) | Before | After | Paired delta |
+|---|---|---|---|
+| Top-level requires | 29.7 | 9.0 | -21.0 |
+| Window created (main) | 245.8 | 183.3 | **-62.5** (5/5 pairs) |
+| Renderer first contentful paint, absolute | 357.8 | 343.4 | -11.1 |
+| `ready-to-show` (first frame) | 492.9 | 472.4 | +2.9 |
+
+What it says: the window is created 41-187 ms earlier in every pair, and 21 ms less work runs before it. End-to-end first frame did not improve on this machine: the renderer's script evaluation now overlaps main's remaining wiring, and on a CPU-saturated host it slows by about the amount the window moved early, so the two cancel. On an idle host the renderer would not slow, and the gain should be the window move; that was not verifiable here and stays open.
+
+## Unresolved
+
+1. Renderer half (57 scripts, ~1.0 MB): blocked by `modload.js`'s `document.write` ordering and i18n's eager `en.js`; needs the lazy tab registry.
+2. Idle-machine end-to-end confirmation of the ~60 ms main gain (this host was loaded).
+
+---
+
+# Receipt: P2 ping push, round 1/3 (SubQ writer fix)
+
+- Worktree: `~/orca/tmp/t3-perf-push`
+- Branch: `t3-perf-push`, base `eef91d92` (candidate 13)
+- Head: this commit (the receipt is committed with it)
+- Finding: P2 of the performance audit (`PERF-AUDIT-172.md`): the 1 Hz whole-state push and page re-render while connected, on the main loop that times pointer work. No push, no device, no build.
+
+## What changed
+
+`mac/rtt-send.js` (new): `RttSend` sends `{id, client, phone, lane}` only when one of those numbers changed, and `reset()` after the window was not looking.
+
+- `mac/main.js` and `mac/mesh/main.js`: both rtt sources (`server.on('rtt')`, `peer.on('rtt')`) now call `pushRtt(ctx)`, which sends that patch. They no longer call `pushState`, so nothing rebuilds `interfaces()`, the tray key or the state object, nothing is cloned over IPC, and no page renders.
+- `mac/preload-control.js`, `mac/mesh/preload-control.js`: `onRtt` beside `onState`.
+- `mac/control.js`: `UI.rttView(key, fn)` / `UI.paintRtt(state)`, the few texts that show a ping. Registered by the sidebar peer line, phone and computer tiles, the Overview link and device rows, the Direct/Share/Phone/Engines stats, and the Android/TV/PC/iPhone device cards. The full render still registers them, so a page rebuilt by a full state is covered again.
+- `mac/test/pcs-rtt.js`: slices the named `paintPcsSub` function instead of a comment, and calls it.
+- `docs/tests.md`: the coverage row and the benchmark command.
+
+## Benchmark
+
+`node mac/test/rtt-push-bench.js 10` (5 × 10 s per phase, median; state ~481 KB; the IPC clone is faked with `structuredClone`, the page render with its O(n) signatures, and the pointer wait is the real `shared/kvm-moves.js` sum with one move added at the start of each push).
+
+| mode | full pushes/s | rtt patches/s | push p99 (ms) | pointer wait p50 / p99 / max (ms) |
+|---|---|---|---|---|
+| before | 1.00 | 0.00 | 1.21 | 1.22 / 1.40 / 1.40 |
+| after | 0.00 | 1.00 | 0.01 | 0.08 / 0.16 / 0.16 |
+
+The state is synthetic, so the absolute numbers are a proxy; the before/after difference is what it shows.
+
+## Test results (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules` for the mesh socket suites.
+
+| Check | Command | Exit |
+|---|---|---|
+| ping send and rtt wiring | `node --test mac/test/rtt-send.js` | 0 (2 tests) |
+| pcs tile ping | `node --test mac/test/pcs-rtt.js` | 0 (1 test) |
+| headless push | `node mac/test/pushstate-headless.js` | 0 |
+| Direct and Mesh shells first run | `node shared/test/ui-mac-shell-first-run.js` | 0 (8 pass) |
+| Mac features render | `node shared/test/i18n-mac-features.js` | 0 |
+| General/About/Setup render | `node shared/test/i18n-mac-general.js` | 0 |
+| window visibility | `node mac/test/control-visible.js` | 0 (4 pass) |
+| page build order | `node mac/test/page-idle.js` | 0 (2 pass) |
+| timer pacing | `node mac/test/wake-pace.js` | 0 (7 pass) |
+| menu bar title | `node --test mac/test/menu-bar-title.test.js` | 0 |
+| Mesh phone pages | `NODE_PATH=… node mac/mesh/test/phones.test.js` | 0 |
+| Mesh auto-join | `NODE_PATH=… node mac/mesh/test/autojoin.test.js` | 0 |
+| ping-push benchmark | `node mac/test/rtt-push-bench.js 10` | 0 |
+
+## Unresolved
+
+- The benchmark is synthetic and runs in Node, not on a device: no Electron or device profiling was done here.
+- The tray's ping text (Mesh menu) still refreshes only when the menu is rebuilt, as before: the tray key never included rtt.
+- The audit's P2 also named the O(n) page signatures; they stay in the full render, which no longer runs once a second.
+
+---
+
+# Receipt: P2 ping push, round 2/3 (SubQ writer fix)
+
+- Worktree: `~/orca/tmp/t3-perf-push-2`
+- Branch: `t3-perf-push-2`, base `17bb5d47` (round-1 head)
+- Head: this commit (the receipt is committed with it)
+- Round 1's benchmark claim (pointer wait p99 from 10 pushes) is superseded by the measured numbers below. No push, no device, no build.
+
+## The three defects, fixed
+
+1. **CI breakage.** `mac/test/win-visible.js` now tests the new contract: an rtt sends the numbers alone through `RttSend`, never `pushState`; nothing is rebuilt (no tray, screen, lock view or page state), no whole state is sent, and the `rtt` message reaches only a watched window. `mac/test/rtt-push-bench.js` moved to `mac/bench/rtt-push-bench.js`, so CI's `mac/test/*.js` glob no longer runs a benchmark as a test; `docs/tests.md` names the new path.
+2. **Mesh still pushed the full state.** `mac/mesh/hub.js` no longer calls `_change()` for a server rtt; it emits one `rtt` event `{deviceId, rttMs}` and refreshes the routes. `mac/mesh/link.js`'s PONG updates the ping and emits `rtt` without `_changed()`; `mac/mesh/links.js` carries it up, and `mac/mesh/main.js` sends it with `pushRtt`. The event covers every device, not only the selected one, so the Overview rows keep their numbers.
+3. **Broken Mesh Phone subtitle.** `mac/ui-phone.js`'s ping patch reads `st.phone.connected` (not `st.client`, which may be a computer) and shows the USB cable again.
+
+## Benchmark
+
+`node mac/bench/rtt-push-bench.js 10` (5 × 10 s per phase, median; state ~481 KB). The main-loop lag is Node's own event-loop histogram at 2 ms resolution, at least 3737 samples per run; the push work is timed directly (n = 10 pushes per run).
+
+| mode | full pushes/s | rtt patches/s | push work p50 / max (ms) | loop lag p50 / p99 / max (ms) |
+|---|---|---|---|---|
+| before | 1.00 | 0.00 | 1.069 / 1.739 | 2.53 / 3.40 / 8.37 |
+| after | 0.00 | 1.00 | 0.005 / 0.011 | 2.53 / 3.39 / 8.65 |
+
+Honest reading: the synchronous stall one push adds to the loop fell about 200× (1.069 → 0.005 ms median). The overall loop-lag percentiles did not move, because the harness baseline (2.53 ms p50) is larger than one 1 ms push per second; this does not claim a loop-lag improvement. The state is synthetic, the IPC clone is faked with `structuredClone`, and the page render is faked with its O(n) signatures.
+
+## Test results (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| window visibility and rtt path | `node mac/test/win-visible.js` | 0 (6 tests) |
+| Mesh ping path | `node mac/mesh/test/rtt-push.test.js` | 0 |
+| phone line and i18n render | `node shared/test/i18n-mac-features.js` | 0 |
+| ping send and Direct wiring | `node --test mac/test/rtt-send.js` | 0 |
+| pcs tile ping | `node --test mac/test/pcs-rtt.js` | 0 |
+| headless push | `node mac/test/pushstate-headless.js` | 0 |
+| Mesh phone pages | `NODE_PATH=… node mac/mesh/test/phones.test.js` | 0 |
+| Mesh auto-join | `NODE_PATH=… node mac/mesh/test/autojoin.test.js` | 0 |
+| Direct and Mesh shells first run | `node shared/test/ui-mac-shell-first-run.js` | 0 |
+| window visibility | `node mac/test/control-visible.js` | 0 |
+| page build order | `node mac/test/page-idle.js` | 0 |
+| timer pacing | `node mac/test/wake-pace.js` | 0 |
+| menu bar title | `node --test mac/test/menu-bar-title.test.js` | 0 |
+| CI-equivalent glob: `for f in mac/test/*.js` with test.yml's exclusions | 75 files | 0 |
+| full `mac/mesh/test/*.js` | 40 files | 38 pass; `pooled.test.js` and `mesh-5.test.js` fail on `Cannot find module 'electron'`, the same at base `17bb5d47` |
+| ping-push benchmark | `node mac/bench/rtt-push-bench.js 10` | 0 |
+
+Both regression tests were run against the base first: `rtt-push.test.js` failed on `a pong is not a state change` and the phone assertion failed on the USB cable, then passed with the fix.
+
+## Unresolved
+
+- The benchmark is synthetic and runs in Node, not on a device: no Electron or device profiling was done here.
+- The two mesh suites that need `electron` stay unrun in a plain node shell, as before this change.
+- The tray's ping text (Mesh menu) still refreshes only when the menu is rebuilt, as before.
+
+---
+
+# Receipt: viewer multi-finger taps (SubQ writer FIX, round 1/3)
+
+- worktree: `~/orca/tmp/t3-multifinger`
+- branch: `t3-multifinger`, base `eef91d92` (integrated candidate 13)
+- head: this commit (the receipt is committed with it)
+- finding (audit `t3-audit-input`): two- and three-finger taps did nothing in the screen viewer, though the Remote page maps them to right and middle click.
+- files: `android/app/src/main/assets/web/viewer.js`, `shared/test/viewer-viewport.js`, `docs/tests.md`, this receipt. No push, no device, no build.
+
+## Fix
+
+`viewer.js` tracks a multi-finger tap beside the existing one/two-finger state. On the second finger down it records the time and every finger's start point; a third finger raises `n`; a move past `SLOP`, a committed scroll, or a latched pinch/scroll/pan marks it moved; when the last finger lifts within 350 ms without movement it sends `in.md`+`in.mu` with b 1 (right) for two fingers or b 2 (middle) for three. It runs before the mode branches, so Touch and Touchpad are covered, with and without Mac view gestures; the click lands on the touchpad cursor or at the lifted point. A cancel or pen proximity drops it without a click.
+
+## Tests
+
+`shared/test/viewer-viewport.js` gains `multiFingerTaps()`: for [pad, direct] × [view gestures off, on], a two-finger tap is a right click, three fingers a middle click, a moved two-finger gesture clicks nothing and a 400 ms hold clicks nothing; plus the Touch click point (0.6, 0.5), the Touchpad click on its cursor, a cancelled multi-touch with no click, and a one-finger tap still left. `docs/tests.md` gains the Viewer multi-finger taps row.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| viewer viewport | `node shared/test/viewer-viewport.js` (Node 22.24.0) | 0 |
+| related viewer suites | `viewer-zoom-detail`, `viewer-es2019`, `viewer-key-mods-parity`, `trackpad-cue`, `viewer-metrics`, `viewer-lock-revocation`, `viewer-pointer`, `viewer-capture-unavailable` | 0 each |
+| syntax | `node --check` on both changed JS files | 0 each |
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+## Mutants (each applied alone, run, then reverted; all exit 1)
+
+| Mutant | Caught by |
+|---|---|
+| the multi click removed (`if (!tap) return;` → `return;`) | `pad (view gestures false): a two-finger tap is a right click` |
+| `multi.n >= 3 ? B.MIDDLE : B.RIGHT` → `B.RIGHT` | `pad (view gestures false): a three-finger tap is a middle click` |
+| `!multi.moved &&` removed | `pinch sends no wheel or click, including on lift` |
+| the `MULTI_TAP_MS` check removed | `pad (view gestures false): a held two-finger touch is not a tap` |
+
+## Unresolved
+
+None. The mapping is asserted only in the web page's fixture, not on a device (none touched).
+
+---
+
+---
+
+# Receipt: settings switches named for the screen reader (SubQ writer, round 1/3)
+
+- Worktree `~/orca/tmp/t3-a11y-switches`, branch `t3-a11y-switches`, base `eef91d92`.
+- Finding: audit 172, P1-1 (audit worktree `~/orca/tmp/t3-audit-a11y`, `audit-172-a11y.md`).
+- Deliverable: the fix, its tests and this receipt. No push, no device, no build artifact.
+
+## Change
+
+- Android `Ui.kt`: `MacSwitch` takes an optional `label` and sets it as the switch's `contentDescription`. `SwitchRow`'s default path passes the row's own label, so each of the 76 switches that are their own node is named in the words the row already shows. The `rowToggle` path still passes none: the row is the one toggle node and already carries the label. `PageHead`'s master switch takes the page title (2 call sites).
+- Android, standalone switches: shared-folder switch (`MainActivity.kt`), Search button (`Arrange.kt`), app row (`AppCards.kt`) take the text beside them.
+- iOS: `ToggleRow` applies `.accessibilityLabel(title)` (56 call sites); the Modules toggle takes `p.title`; the hidden Host toggle (`PeerViews.swift`) gets its visible row title as its label. No new copy: every label is the text already on screen.
+- No visual or text change beyond accessibility properties.
+
+## Tests
+
+| Check | Command | Exit |
+|---|---|---|
+| Android semantics and source check, 5 tests | from `android/`: `./gradlew :app:testFullDebugUnitTest --tests '*SwitchRowSemanticsTest' --tests '*SwitchLabelTest' --offline` | 0 (BUILD SUCCESSFUL; 3 + 2 tests, 0 failures) |
+| iOS source check, 63 switch sites | `xcrun swiftc -o <tmp>/switch-labels ios/test/switch-labels.swift && <tmp>/switch-labels .` | 0 (`7 Toggle calls, 56 ToggleRow calls, 0 unnamed`) |
+
+- `SwitchRowSemanticsTest` now also renders the default row and `PageHead` and asserts their switch node's `ContentDescription` is the row label or page title; the existing `rowToggle` case still asserts one named node that toggles.
+- `SwitchLabelTest` scans the main Kotlin sources: every `SwitchRow` label is non-empty, and every `MacSwitch` outside a toggleable row passes a non-empty label.
+- `ios/test/switch-labels.swift` scans `ios/TwinDesk/UI`: every `Toggle` has a non-empty literal label or an explicit `.accessibilityLabel`, and no `ToggleRow` title is empty.
+
+## Mutant
+
+- iOS: removed `.accessibilityLabel(title)` from `ToggleRow` in a copy of the UI tree. The check failed: `FAIL Glass.swift:465: Toggle has no name for VoiceOver: Toggle(isOn: $on) {` (`7 Toggle calls, 56 ToggleRow calls, 1 unnamed`, exit 1).
+- Android: removed `label = label` from `SwitchRow`'s default path. `SwitchRowSemanticsTest > defaultRowNamesItsSwitchFromTheRowLabel` and `SwitchLabelTest > everyStandaloneSwitchNamesItself` failed (`5 tests completed, 2 failed`, BUILD FAILED). Restored, then reran green.
+
+## Limits
+
+- Static and Robolectric checks only. No screen reader, device or simulator was run, so what TalkBack or VoiceOver says in a session is not measured here.
+- The source checks read call sites, not rendered instances: one `SwitchRow` stands for the 76 switches it draws.
+
+---
+
+---
+
+# Receipt: iOS switch labels, round 2/3 (SubQ writer)
+
+- Worktree: `~/orca/tmp/t3-a11y-switches-2`
+- Branch: `t3-a11y-switches-2`, base `e07d294f` (round 1/3)
+- Files: `ios/TwinDesk/UI/Glass.swift`, `ios/test/switch-labels.swift`, `docs/tests.md` (the Settings switches row), this receipt. No push, no device, no build.
+
+## Review finding fixed
+
+Grok review (High): `ToggleRow` set `.accessibilityLabel(title)` (`Glass.swift:472`), which replaces the default label and drops `detail`. The saved-Mac rows in `SettingsView.swift` share the title "Low laptop battery" and differ only by detail ("Saved for {name}…"), so every saved Mac announced identically and the wrong Mac's alerts could be turned off.
+
+The label now composes title and detail: `.accessibilityLabel(detail.map { "\(title), \($0)" } ?? title)`. No other `accessibilityLabel` site had a detail to drop.
+
+## Test
+
+`ios/test/switch-labels.swift` keeps the round-1 checks and adds: `ToggleRow`'s label argument must reference both `title` and `detail`; and no two `ToggleRow` call sites with one title and different details may announce the same label. A duplicate with the same title and detail (the photos row, drawn in two branches that never show together) is allowed.
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `xcrun swiftc ios/test/switch-labels.swift` then `switch-labels .` | 0 (`7 Toggle calls, 56 ToggleRow calls, 54 ToggleRow labels, 0 unnamed`) |
+| Same, with the label mutant reverted to `title` | 1 (`ToggleRow's accessibility label drops the detail`, plus 3 duplicate-label failures including `Low laptop battery` with 2 different details) |
