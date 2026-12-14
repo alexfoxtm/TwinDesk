@@ -11,6 +11,8 @@
 //   notify(title, body, onClick) once per new version; open() installs (or shows the download).
 'use strict';
 
+const crypto = require('crypto');
+const fs = require('fs');
 const I18n = require('./i18n.js');
 const REPO = 'InukaAsith/TwinDesk';
 const API = `https://api.github.com/repos/${REPO}/releases/latest`;
@@ -200,6 +202,28 @@ function pickAsset(assets, platform, arch, prefer, full = false) {
   return null;
 }
 
+// The immutable identity of a release's file: its tag, URL, SHA-256 and size. A ready download is
+// reused only for exactly this file; the same tag and URL with new bytes (an asset replaced on the
+// release) is a different download, never the old one.
+function assetIdentity(d, tag) {
+  return JSON.stringify([String(tag || ''), String(d.url || ''), String(d.digest || '').toLowerCase(), Number(d.size) || 0]);
+}
+
+// The file on disk is the release's asset: its size, and its SHA-256 when the release published one.
+// A digest that is named but can't be read is never replaced by the size.
+async function fileMatches(file, d) {
+  const want = ((/^sha256:([0-9a-f]{64})$/i.exec(String((d && d.digest) || '')) || [])[1] || '').toLowerCase();
+  const named = String((d && d.digest) || '');
+  if (named && !want) return false;
+  let st;
+  try { st = fs.statSync(file); } catch { return false; }
+  if (d && d.size && st.size !== d.size) return false;
+  if (!want) return !!(d && d.size);
+  const h = crypto.createHash('sha256');
+  await new Promise((resolve, reject) => fs.createReadStream(file).on('data', (c) => h.update(c)).on('end', resolve).on('error', reject));
+  return h.digest('hex') === want;
+}
+
 function defaultFetch() {
   try {
     const { net } = require('electron');
@@ -335,7 +359,7 @@ class Updates {
       const skipped = this.cfg.skipped === latest;
       const isNewVersion = this.cfg.notified !== latest;
       const promptUpdate = available && !skipped && (manual || isNewVersion);
-      if (latest !== this.status.latest && this.status.stage === 'ready') { this.file = ''; this.status.stage = ''; } // a newer one than the download
+      if (latest !== this.status.latest && this.status.stage === 'ready') { this.file = ''; this.readyIdentity = ''; this.status.stage = ''; } // a newer one than the download
 
       this._set({
         checking: false,
@@ -410,6 +434,13 @@ class Updates {
     if (!this._installable() || this.status.stage === 'downloading' || this.status.stage === 'installing') return;
     try {
       await this._fetchFile();
+      // The bytes are checked once more against the release's digest and size before an installer
+      // sees them: a ready file is never installed on the strength of its name alone.
+      if (!(await fileMatches(this.file, this.status.download))) {
+        this.file = '';
+        this.readyIdentity = '';
+        throw new Error('The downloaded update doesn’t match the release’s file');
+      }
       this._set({ stage: 'installing', installError: '' });
       await this.self.install(this.file, this.status.latest);
       // Windows: the installer closes this app; if its UAC prompt is declined, this one carries on.
@@ -421,10 +452,11 @@ class Updates {
 
   async _fetchFile() {
     const d = this.status.download;
-    if (this.file && this.status.stage === 'ready' && this.fileFor === d.url) return;
+    const identity = assetIdentity(d, this.status.latest);
+    if (this.file && this.status.stage === 'ready' && this.readyIdentity === identity) return;
     this._set({ stage: 'downloading', progress: 0, installError: '' });
     this.file = await this.self.download(d, (f) => this._set({ progress: f }));
-    this.fileFor = d.url;
+    this.readyIdentity = identity;
     this._set({ stage: 'ready', progress: 1 });
   }
 
