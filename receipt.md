@@ -1070,3 +1070,36 @@ Each new refusal is its own class with its own message: `bundle missing: ...Ghos
 Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
+
+---
+
+# Receipt: docs pins for the port-coverage, version, bundle, i18n and recv-link lanes (SubQ writer docs, round 1/3)
+
+- worktree: `~/orca/tmp/t3-docs-pins-2`, branch `t3-docs-pins-2`, base `962b448f`.
+- Scope: `docs/tests.md` and this receipt only. No push.
+- Suites were read from their lane branches: `t3-gaps-456` (a880c245), `t3-gaps-789` (e8af6ea8) with the gap 7 hardening (86da6307), `t3-vercode-pin` (5907544e), `t3-bundle-pin` (64f47e30), `t3-mac-trscan` (5aed05bc), `t3-port-recvlink` (c2752580).
+
+## Rows added to docs/tests.md
+
+| Row | Source suite(s) |
+|---|---|
+| Mac phone camera without wireless debugging | `mac/test/phoneview-camera-no-adb.js` |
+| iOS signer app list and Refresh all | `ios/test/run-signer-view.py` |
+| Phone notification settings in the gear (hardened at 86da6307) | `mac/test/notif-gear-settings.js` · `shared/test/search-opens-gear.js` |
+| Recent double-click copy | `shared/test/ui-feed-dblclick.js` |
+| Glass update banner | `shared/test/ui-glass-updater-banner.js` |
+| Android version code contract | `shared/test/version-code.js` |
+| Fork bundle and package ids | `mac/test/fork-bundle-ids.js` |
+| Mac translations | `shared/test/mac-i18n.js` |
+
+Two existing rows were extended for `t3-port-recvlink`: Mac received filenames (`shared/test/drop-async.js`), and Received names (`shared/test/web-upload.js` · `shared/test/drop.js`).
+
+Each row describes what its suite asserts, read from the lane branch, not from its receipt.
+
+## Reachability
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` exit 0:
+
+`scope: docs - 26 files, 26 reachable, 0 not`
+
+No test was run here: this is a docs-only tree, and the lane receipts hold the suite exits.
