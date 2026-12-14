@@ -1,3 +1,25 @@
+# Verification receipt: gate-12 closeout (round 1/3)
+
+- worktree: `~/orca/tmp/t3-gate12-closeout`
+- branch: `t3-gate12-closeout`, head `a4b25ba4` (M12a, 12th push to fork main)
+- verifier: SubQ writer implementation sub-agent, round 1/3
+- direction: evidence only. No product code changed, no push, no install, no device.
+- verdict: EVIDENCE-COMPLETE (detail: `gate12-verification.md`)
+
+## Exits (read from the logs, `~/orca/tmp/gate12-closeout-logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| toolchain pins (Node 22.24.0) | `node shared/test/toolchain-pins.js` | 0 (`ok, 34 pins, 0 warnings`) |
+| self-test | `node shared/test/toolchain-pins.js --self-test` | 0 (`self-test ok`, 8 cases) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+| about-fork-link | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+| ios-i18n | `node shared/test/ios-i18n.js` | 0 (`1193 texts in 8 languages, placeholders checked`) |
+
+The prior gate-12 sweep (`~/orca/tmp/t3-push-gate-12-sweep.log`, `SWEEP_EXIT=0`) covered the CI-shape suites including toolchain-pins and ios-i18n; release-matrix, about-fork-link and the toolchain self-test had no prior log and are covered by this re-run. `receipt.md` at `a4b25ba4` carries the candidate 12a merge table (1 row: `t3-toolchain-check` `7187c8d6`, merge `fadfd5d2`).
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12a)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-12a`
