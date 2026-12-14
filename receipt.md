@@ -1,373 +1,42 @@
-# Android: manual Stop/foreground replay and old Mac compatibility
-
-- worktree: `~/orca/tmp/t3-android-stop`
-- branch: `t3-android-stop-fence` (from `c29b69c91c35a72ba59a476c4e3b06e6230c3e80`)
-- head: `5a928e11c7acedafb22688631c04a8b55ba4e709` (this receipt is the commit after it)
-
-## Entry points
-
-- `Core.disconnect` (`Core.kt:870`) is the app's Stop/Disconnect: it invalidates Link's return
-  intent, bumps `returnGeneration`, drops the saved return, clears `resumeHost` / `resumeLater` /
-  `resumeUntil`, then queues `Link.disconnect` on Link's thread.
-- `Core.onLinkClosed` (`Core.kt:1148`) re-arms the legacy resume on an accidental close:
-  `resumeHost`, `resumeUntil`, or `resumeLater` in the background.
-- `Core.resume` (`Core.kt:1445`) and `Core.foreground` (`Core.kt:459`) dial later through the
-  `returnGeneration` admit fence added in `5132fef4`/`34e96dfb`.
-- `Link.onWelcome` (`Link.kt:1898`) compares the welcome's `macId` with `host.id` when the dial was
-  admitted, reclaiming, netem or embedded.
-
-## Proven (each test failed before the fix)
-
-1. **A late close after Stop arms another dial.** A close callback already queued on Link's thread
-   runs after `Core.disconnect`. It set `resumeHost` (and `resumeUntil`), and `resume()` captured the
-   already-bumped generation, so the fence admitted it and a socket opened.
-2. **Foreground after Stop dials it.** In the background the same late close parked in `resumeLater`;
-   the next `foreground()` dialed it.
-3. **A legacy macId pairing is refused on resume.** An old Mac's welcome has no `macId`, but
-   `dialAdmit != null` treated the missing field as a mismatch: the welcome was cancelled with
-   `reclaim` instead of becoming a session.
-
-## Fix
-
-- `Link.isParting()` exposes the existing parting flag. `Core.onLinkClosed` clears `resumeHost` and
-  returns while it is set, so a replay cannot re-arm the resume after Stop. The generation fence is
-  unchanged.
-- The welcome ID check keeps requiring an explicit `macId` to match for reclaim, netem and embedded
-  dials, and whenever the welcome carries one. A legacy welcome with no ID on an ordinary admitted
-  resume is accepted: the saved pair and the pinned certificate already bind that dial.
-
-## Exits (read from the Gradle logs, under the compile slot)
-
-| Run | Exit |
-|---|---|
-| `./gradlew :app:testFullDebugUnitTest --tests '*LinkReconnectTest' --offline` before the fix | 1 (3 failed: late close re-armed the resume host; foreground ended `connecting`; legacy welcome refused) |
-| same after the fix | 0 (8 tests) |
-| `--tests '*LinkReconnectTest' --tests '*IdleWiringTest' --tests '*CableOnlyTest' --tests '*DiagnosticFilesTest' --tests '*StaleDialTest' --offline` after the fix | 0 |
-
-## Docs row (not added to docs/tests.md)
-
-| Use case | Rule | Expected, including the deny | Evidence | Type | Status |
-|---|---|---|---|---|---|
-| Android Stop and legacy resume | Stop is final for a resume already queued, and an old Mac without macId still resumes | After a late close following Disconnect, no resume host, parked resume or window is armed and no dial opens; opening the app dials nothing. A legacy pairing keyed by its macId becomes a session when its welcome omits the ID on an admitted resume, while a reclaim, netem or embedded dial still requires a matching explicit ID. | `android/app/src/test/java/com/twindesk/android/LinkReconnectTest.kt` | unit (Robolectric, fake transport and queued executors) | new |
-
-
----
-
-# Receipt: Mac updater bundle version check
-
-Base: `53388dee`. Branch: `t3-mac-updater-cfbundle`.
-
-## Seam
-
-`shared/updates.js` hands the whole release tag (`tx.version`, e.g. `3.3.4-173`) to
-`SelfUpdate.install()` for the Mac DMG. `_macCheck` compared that whole tag with
-`CFBundleShortVersionString` alone, so a fork tag with a build suffix could never match, and
-`CFBundleVersion` was never read.
-
-Now `_macCheck` splits the tag with the existing `parse()` from `shared/updates.js` (no new
-comparator) and checks each bundle's two fields separately:
-
-- `CFBundleShortVersionString` must equal the tag's marketing version exactly.
-- `CFBundleVersion` must be at least the tag's build, when the tag names one (a higher build is
-  accepted, as the task asks; a missing or non-numeric build is refused).
-- A marketing-only tag keeps the old behaviour for the build; a pre-release tag is still
-  compared whole, as before; no tag (Debug install) checks nothing.
-
-Bundles checked: the app plus every `.appex` under `Contents/PlugIns` - Share and Broadcast in
-the fixture, `MacShareShare.appex` in a real Mac build. Helpers `bundleDirs`, `bundleVersions`,
-`releaseFields`, `releaseMismatch` are exported for the fixture; `plistField` is the real plutil
-reader.
-
-## Fixture
-
-`shared/test/selfupdate-mac-version.js` builds a disposable `TwinDesk Fork.app` with
-`Share.appex` and `Broadcast.appex` (JSON Info.plists, read by an injected reader so no macOS
-tool is needed) and synthetic tags. Accepted: `3.3.4-173`, `3.3.4-172` (higher build), `v3.3.4-172`,
-`3.3.4`, no tag. Refused: `3.3.4-174` (same marketing, lower build), `3.3.5-173` (different
-marketing), `3.3.4-beta.1`, a Share build below the tag, a Broadcast marketing mismatch, a
-Broadcast without a build, and an app build below the tag.
-
-## Checks
-
-```
-node shared/test/selfupdate-mac-version.js                      # exit 0
-node shared/test/selfupdate-started.js                          # exit 0
-node shared/test/selfupdate-download.js                         # exit 0
-node shared/test/updates.js                                     # exit 0
-node shared/test/updates-install-race.js                        # exit 0
-node --check shared/selfupdate.js                               # exit 0
-```
-
-Against the base `shared/selfupdate.js`, the fixture exits 1 (`bundleVersions is not a function`),
-and the old predicate refuses `3.3.4-173` for a `3.3.4` bundle. No signing, provisioning, install,
-device, network, build, CI or version bump was used. `docs/tests.md` has the new coverage row.
-
-
----
-
-# Receipt: Mac updater _macCheck and an absent CFBundleVersion
-
-Base: `d641d219` (Mac updater: require the canonical Share extension, check the Camera one).
-Branch: `t3-maccheck-tagless`. Worktree: `~/orca/tmp/t3-maccheck-tagless`.
-
-## Rule
-
-`shared/selfupdate.js` `_macCheck`, for the canonical owned fork flavor (`CFBundleIdentifier`
-`io.github.alexfoxtm.twindesk`):
-
-- `CFBundleVersion` is read only when the release tag names a build. A no-tag (debug) or
-  marketing-only flow does not read or require it, so a genuinely absent key is accepted there,
-  exactly as an absent build was allowed before the exact-build rule. The marketing field is still
-  read from every bundle, so a malformed or unreadable plist is still a refusal, never a skip.
-- A fork tag that names a build keeps the exact, canonical comparison: decimal, 1..9999, no leading
-  zero, and a higher or lower build is another release.
-- Unchanged: the signature and designated-requirement checks, the app identifier, the required
-  MacShareShare extension in `Contents/PlugIns`, every installed `.appex`, and the Camera system
-  extension. The installed Camera inventory is discovered by PATH (this TwinDesk's
-  `Contents/Library/SystemExtensions`); the staged Camera's `CFBundleIdentifier` is validated as
-  TwinDesk Camera when it is present, and its version fields are checked like every other bundle.
-- Broadcast is not a Mac requirement.
-
-## Fixture
-
-`shared/test/selfupdate-mac-check.js` drives the real `_macCheck` with fake codesign/plutil and
-disposable named bundles. The no-build cases remove the key entirely (`setField(dir,
-'CFBundleVersion', undefined)`) on the app and on MacShareShare as separate cases, for both the
-marketing-only and no-tag flows, alongside the present-empty and malformed-plist cases. No disk
-image is mounted, signed, downloaded or installed.
-
-## Cases and exits
-
-Green: `node shared/test/selfupdate-mac-check.js` -> exit 0, 33 ok. `node
-shared/test/selfupdate-mac-version.js` -> exit 0; it adds a `build: false` reader that throws if
-`CFBundleVersion` is read.
-
-Red: `SELFUPDATE_JS=<d641d219:shared/selfupdate.js> node shared/test/selfupdate-mac-check.js` ->
-exit 1, 29 ok, 4 refused-by-nothing: the app and MacShareShare with the key omitted, on the
-marketing-only and no-tag flows. The present-empty cases passed on the base, which is why they did
-not catch this.
-
-Other checks, all exit 0: `selfupdate-started`, `selfupdate-download`, `updates`,
-`updates-install-race`, `mac/test/fork-identity.js`, and `node --check` on the changed files.
-
-No real package, update, installation, network, push or merge was used.
-
----
-
-# Rollback display-status receipt
-
-- **Worktree:** `/Users/AleksandrSlobodanyuk/orca/tmp/t3-rollback-exit` (isolated successor of `624b7c9c`)
-- **Branch:** `t3-rollback-exit`
-- **Changed:** `tools/build/rollback-check.sh`, `tools/build/rollback-check.test.sh`, `docs/tests.md`
-- **Read-only:** no install, device, signing, packaging, deletion, push, merge or version bump; no shared or active checkout touched.
-
-## What changed
-
-`rollback-check.sh` reads the exit status of the `codesign -dvvv` display before it reads any CDHash. stdout and stderr are captured separately, so a CDHash buffered on stdout cannot pass while the error sits on stderr. A nonzero status is refused as `codesign --display exited N: <first error line>` even when the printed CDHash matches the record. An exit 0 display with no CDHash is still refused as `no CDHash from codesign`. The `--verify` seal check, missing artifact, wrong version/build and hash mismatch refusals are unchanged.
-
-The fixtures' `codesign` stub gained `CODESIGN_DISPLAY`: `fail-with-hash` prints the recorded CDHash and then exits 1 with an error on stderr, `silent` exits 0 with no output, and the default still prints the CDHash. The new cases are refused, and the normal stub still passes the intact Mac app. The fixture is red against `624b7c9c` (`OK mac app ...`, red-exit=1) and green now.
-
-Bundle and Team identity are **not** assumed from display text. They are verified independently for the real release; this check only compares the recorded CDHash after a successful, exit-0 display.
-
-## Exits
-
-- `bash tools/build/rollback-check.test.sh` → `rollback check fixtures passed`, `test-exit=0`
-- Same fixture against the `624b7c9c` checker → `expected exit 1, got 0: OK mac app ...`, `red-exit=1`
-- `bash -n` on both scripts → exit 0
-
----
-
-# Shared network cache lease audit
-
-Worktree: `/Users/AleksandrSlobodanyuk/orca/tmp/t3-network-lease`
-Branch: `t3-network-lease`
-Base/head SHA: `c29b69c91c35a72ba59a476c4e3b06e6230c3e80`
-
-Scope: `network/build.sh` lock section, `mac/test/network-cache.js`, `tools/build/local-build.sh`
-cache lease. All fixtures use stub toolchains and a `mkdtemp` cache; no real cache was read,
-written or deleted, and no product build, device, signing, CI or version was touched.
-
-## Windows found (base line numbers)
-
-1. **Owner line is unauthenticated.** `network/build.sh:288-289` writes `<pid> <RANDOM>`;
-   `:296-299`, `:278`, `:306` trust only `kill -0` on the pid. Any process that can write the
-   cache can write a live pid (or `0`/`-1`) into an abandoned lock and hold every build for the
-   full wait. `$RANDOM` is not a capability.
-2. **`kill -0` failure is read as death, but it also means EPERM.** `:278`, `:299`, `:306`.
-   Interleaving: build A of user u1 holds `.lock.KEY`; build B of user u2 reads the owner, gets
-   EPERM, claims and runs `rm -rf "$lockdir"` at `:279` while A is live. Both publish, and one
-   can `rm -f "$cached"` at `:321` after the other published. **Fixed.**
-3. **PID reuse.** `:278`, `:299`, `:306`. A dead owner's pid reused by a long-lived process
-   makes the lock look live for ever (`kill -0` succeeds), so every build waits and fails. The
-   reverse reuse between the read and the check delays a reclaim. Residual.
-4. **Ownerless lock is deleted while its live creator is between mkdir and the owner write.**
-   `:287` mkdir, `:289` owner write, `:297-298` two-second grace, `:303` claim, `:277-279`
-   delete. A creator preempted >2 s resumes and writes its owner into the lock another build
-   just booked. **Partly fixed:** the booking write is now no-clobber (`:289`), so the late
-   writer cannot overwrite a booked owner; the 2 s grace steal itself remains by design.
-5. **Check-then-delete in `claim_stale`.** `:277-279`. Once the claim can be removed by a third
-   process (next item), a claimer preempted between the owner re-read and `rm -rf "$lockdir"`
-   can delete a lock re-booked meanwhile. Residual.
-6. **Stale claim removal is a stale read.** `:305-307`. B reads claimer C; C removes its claim
-   and exits; D creates a new claim before writing its owner; B reads C as dead and deletes
-   D's live claim. **Mitigated:** a live-but-unsignalable claimer is no longer dead
-   (`process_alive`), and a claim whose owner write failed is not acted on. The stale-read
-   delete of a *new* claim remains.
-7. **Ownerless claim wedges the lock for ever.** `:272` mkdir, `:276` owner write. A claimer
-   killed in between leaves `claim/` with no owner; `:305-310` only removes a claim with a
-   non-empty dead owner, so every build sleeps until the wait expires and fails. **Fixed** with
-   a grace, then `rmdir` (fails if an owner line appeared meanwhile).
-8. **Claim owner PID reuse/EPERM.** Same as 2 and 3 for `:306`. EPERM **fixed**; reuse residual.
-9. **`kill -0` accepts `0` and negative pids.** An owner line of `0` or `-1` signals a process
-   group and always "succeeds". Spoof variant of 1; residual.
-
-### `tools/build/local-build.sh` cache lease
-
-- **Compile slot has no stale recovery.** `:38-44` mkdir then token write; a kill in between
-  leaves an ownerless slot that every later run waits out and fails on. Wedge, not a steal.
-- **Lease creation and cache deletion are check-then-act.** `:166-169` leases only if the cache
-  exists; `:109-130` re-checks owner (`:115`), leases (`:115`), then scans links (`:120`) and
-  `rm -rf` (`:129`). Within this tool the compile slot serializes the two, but a concurrent
-  direct `network/build.sh` run takes no lease and publishes no link until after compiling: its
-  stage and lock live under the cache while cleanup can prove the cache unlinked and delete it.
-- **Lease name collision.** `:167` `$$.$RANDOM`: same pid and RANDOM (subshell/cloned env)
-  shares one path; one cleanup `rm -f`s the other's lease, so `cache_has_user` can miss it.
-- **Stale leases leak the cache for ever** (`:96-99` treats any lease as a user) and the owner
-  marker (`:159`, `:88-91`) is plain `$ROOT` text, spoofable by anything that can write the
-  cache. Both are conservative in the safe direction except the marker.
-
-## Fixtures added (`mac/test/network-cache.js`)
-
-- `a live owner this user may not signal is not stolen` - pid 1 (live, EPERM for non-root)
-  stands in for another user's build. Before: build exits 0 and takes the lock. After: exits 1
-  with `Another build holds`, owner line untouched.
-- `an ownerless claim does not wedge two reclaimers` - dead owner `999999`, `claim/` without
-  an owner, two builds. Before: both exit 1 `Another build holds`. After: both exit 0, the
-  entry resolves, no lock left.
-- `a late booking never overwrites a live owner` - a stubbed `mkdir` delays the first lock
-  creation after mkdir, a stubbed `sleep` holds the second build's ownerless grace until
-  released, and a stubbed `ln` keeps the first owner booked after the second books. Before:
-  `a live owner's line was replaced: 41018 ... -> 40794 ...`. After: no replacement, both
-  exit 0, entry resolves, no lock left.
-
-## Exits
-
-Before the fix (final tests, original `build.sh`): 3 tests, 0 pass, 3 fail.
-After the fix: 3 tests, 3 pass. Full file: 9 tests, 9 pass, 0 fail (69 s).
-The pre-existing six tests also pass on the base tree (41 s).
-
-## Fixes kept in `network/build.sh`
-
-1. `process_alive`: `kill -0`, else `ps -p` (a live process we may not signal is alive).
-2. Booking writes the owner with `noclobber` and books only on success.
-3. A claim whose owner write fails is abandoned; an ownerless claim is dropped after the same
-   grace, with `rmdir` so an owner line that appeared meanwhile is never deleted.
-
-Residual windows above are left documented, not silently claimed fixed: PID reuse, the 2 s
-ownerless grace, the claim stale-read delete, `0`/`-1` owner lines, and the `local-build.sh`
-lease/slot items.
-
----
-
-# Receipt: cache lease/removal ordering
-
-- Worktree: `~/orca/tmp/t3-cache-lease-lock2`
-- Branch: `t3-cache-lease-lock2`
-- Base: `local/release-168-integrated` at `c29b69c9`
-
-## Hole
-
-`tools/build/local-build.sh` removed a cache by checking leases, scanning links,
-then deleting, while lease acquisition took no lock. A lease created during the
-scan was deleted with the cache. A re-check alone only narrows that window.
-
-## Fix
-
-One per-cache critical section: a `mkdir` lock beside the cache
-(`<cache>.lock`, never inside the directory removal deletes), with a bounded
-wait (`TWINDESK_CACHE_LOCK_WAIT_SECONDS`, default 300, 1s retries) and release
-on exit.
-
-- Lease acquisition takes the lock, re-checks the cache still exists, writes
-  the lease, releases.
-- Removal takes the lock around every existing proof: owner marker, leases,
-  link scan, and a final lease re-check after the scan, then deletes.
-- Every existing refusal is unchanged: caller-owned, foreign, unmarked, linked
-  or unscannable caches are still never removed.
-- A busy lock keeps the cache (removal) or stops the run before it uses an
-  unleased cache (lease acquisition). A signal while the lock is held releases
-  it and keeps the cache instead of re-entering the section.
-
-## Test
-
-`tools/build/cache-retention.test.sh`: a stub `find` asserts the lock is held,
-writes a lease into the cache on its first scan call, then execs the real
-`find`; the ios platform runs the route's `local-build.sh` and the cache and
-lease must survive.
-
-- Before the fix (base script): `FAIL: lease written during the scan was
-  removed with the cache`, exit 1.
-- After the fix: `cache retention fixtures passed`, exit 0.
-- `bash tools/build/local-build.test.sh`: `local build contract fixtures
-  passed` and `ios cache ownership fixtures passed`, exit 0.
-
-`docs/tests.md` has no row for these two build-route scripts, so no doc line
-became false; nothing under `docs/` changed.
-
-No real cache removal, build, device, signing, install or push was performed.
-Fixture caches live in disposable `mktemp` directories.
-
----
-
-# t3-liveness-bytes
-
-Worktree: `/Users/AleksandrSlobodanyuk/orca/tmp/t3-liveness-bytes`
-Branch: `t3-liveness-bytes`
-Base: `c795552eb0c24cb85c84a69caf4f5eb34d5328c4` (reject an ambiguous successful probe)
-
-## The tightened contract
-
-`process_state` accepts absence only from a probe that exits 0, writes **nothing** to
-stderr, and prints exactly one typed line for the same validated pid: `absent PID`
-(ESRCH), ended by exactly one newline and nothing else. Any stderr text, extra output, a
-partial answer, a non-zero exit, `alive`, `denied` (EPERM) or any other errno is Unknown
-and keeps the lock or claim.
-
-## How the bytes are validated
-
-The base captured stdout with `answer=$(...)`. Command substitution trims **every**
-trailing newline, so `absent PID\n\n` (an empty extra line) and `absent PID` (no terminal
-newline) both read back as the same `absent PID` receipt. The fixed function redirects the
-probe's stdout to a temp file and compares that file byte for byte with `cmp -s` against
-`printf 'alive %s\n' "$pid"` and `printf 'absent %s\n' "$pid"`. Only the exact bytes
-return 0 (alive) or 1 (absent); anything else returns 2 (Unknown, keep).
-
-Reproduction with the exact base `process_state`, a fake interpreter only, stdout
-`absent 12345\n\n`, exit 0, clean stderr: base returned 1 (absent); fixed returns 2.
-The same with no terminal newline: base 1, fixed 2.
-
-## Cases (`mac/test/network-cache.js`, fake interpreter/observer only, temp cache)
-
-- exact `absent PID\n` -> recovered.
-- extra trailing blank line (`absent PID\n\n`) -> kept.
-- no terminal newline (`absent PID`) -> kept.
-- another pid's answer -> kept.
-- a diagnostic after the answer -> kept.
-- live owner -> kept.
-- ownerless lock -> grace, then taken.
-
-Each defect case fails on `c795552e` for its reason: the two newline defects are accepted
-as absence there (the build reclaims the lock and exits 0), so `keptFor` fails on
-`notEqual(r.status, 0)`. On the base test copy the extra-blank case fails first, and with
-it removed the no-terminal-newline case fails next. Wrong pid, diagnostic and live were
-already kept on the base.
-
-## Exits
-
-- Base `c795552e` build.sh with the new test: exit 1 (1 fail: extra trailing blank; then
-  1 fail: no terminal newline when run alone).
-- Fixed tree: `node --test mac/test/network-cache.js` -> exit 0, 36 pass / 0 fail.
-
-No real process probes beyond `deadPid()`, no live cache, shared checkout, device,
-signing or release was used. The shared checkout was not modified; the work is in the
-isolated worktree.
+# Lane Q receipt — updater precedence test
+
+- Worktree: `~/orca/tmp/t3-updater-precedence-test`
+- Branch: `t3-updater-precedence-test`
+- Base: `t3-integrated-candidate` (see note 1)
+- File added: `shared/test/updater-precedence.js` (see note 2)
+- Command: `node --test shared/test/updater-precedence.js`
+- Result: exit 0, `pass 3`, `fail 0` (`tests 3`)
+
+## Cases
+
+1. Installed `3.3.4-172`, offered `v3.3.4-173`: gate 1 offers it with its dmg
+   download and `_installable()` is true; gate 2 accepts a staged app whose
+   marketing is `3.3.4` and build `173`.
+2. Installed `3.3.4-172`, offered `v3.3.5-1`: refused (`available` false,
+   `download` null, not installable). This records today's build-authoritative
+   behavior; it does not endorse it. Lane F (`t3-updater-analysis.md`) flags the
+   risk if the global build counter ever resets or branches.
+3. Install gate with tag `3.3.4-173` over a staged app that says `3.3.5`:
+   refused (`has version 3.3.5, not 3.3.4`) even though the build matches.
+
+## Regression check (temporary source mutations, restored afterwards)
+
+- Drop the build-first branch in `compare` -> case 2 fails.
+- Make `releaseMismatch` ignore marketing -> case 3 fails.
+- Forget the installed build in the offer gate -> case 1 fails.
+
+Each mutation turned exactly one case red; the restored tree is green.
+
+## Notes
+
+1. The brief named `local/release-168-integrated` as the base, but that branch
+   does not contain the updater commits the brief describes (`fa014b6a`,
+   `00715fee`, and later). They are on `t3-integrated-candidate`, so the branch
+   is based there; with the older base, case 1 could not be installable and
+   case 3 would not exercise the marketing comparison.
+2. Placed in `shared/test/` beside the modules under test and the existing
+   `updates.js` / `selfupdate-mac-version.js`, rather than the suggested
+   `mac/test/`; both are run, `shared/test/*.js` by the Ubuntu job.
+3. At this base the install gate requires the bundle build to equal the tag's
+   build (not `>=`, which lane F read at `00715fee`); case 1 uses an equal build,
+   so it pins the marketing-exact part either way.
