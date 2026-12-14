@@ -1,0 +1,26 @@
+# Dry-run release matrix record for 3.3.4 (168) at commit c29b69c9.
+# Lane AA (writer, round 1/3), 2026-12-14. Not for tagging: no artifact was built, signed or staged here.
+# Artifacts: ~/orca/workspaces/twindesk-168, as inventoried by lane I (rollback-inventory-168.md).
+# Run with the validator from branch t3-release-matrix:
+#   tools/build/release-matrix.sh c29b69c9 tools/build/release-matrix.record.draft
+#   tools/build/release-matrix.sh c29b69c9 tools/build/release-matrix.record.draft --artifacts ~/orca/workspaces/twindesk-168
+#
+# What this record cannot express:
+# - The Mac product is `rollback-168/mac/TwinDesk Fork.app`. The record is whitespace-separated,
+#   so the space cannot be one field; and it is a bundle directory identified by
+#   CDHash 609ab476495feaff401601bc0d8a8eb0f239c8d3, not a sha256 of a file.
+# - The iOS product `products-168/TwinDesk.app` is likewise a directory,
+#   CDHash c0b70d54c485f87eb3307af60f0cdf6e629ce868.
+# - The 170 IPA is unsigned; `apple-development` is written only because ios accepts no other signer.
+# - No TV APK was kept in the 168 workspace; the android-tv row is a PENDING placeholder.
+commit c29b69c91c35a72ba59a476c4e3b06e6230c3e80
+version 3.3.4
+previous apple-mac 167
+previous apple-ios 167
+previous android-phone 100167
+previous android-tv 100167
+target galaxy-apk android rollback-168/galaxy/twindesk-android-full-100168.apk sha256:11aaf61a18aaad92c20eb5cacac2b767909f7952ef88b3cecbe8022acc56f2c3 android-debug io.github.alexfoxtm.twindesk.android 100168 3.3.4
+target ipa-170 ios artifacts/TwinDesk-170-ee986136.ipa sha256:fcdf38ac4fc13f4ccc6c073a8c310068d1bd77a55aa18b52fcf8da8e158ec6dd apple-development:86RNYWFF97:5H4D7574Z4 apple-ios 170 3.3.4
+target ios-app ios products-168/TwinDesk.app sha256:PENDING apple-development:86RNYWFF97:5H4D7574Z4 apple-ios 168 3.3.4
+target mac-app mac rollback-168/mac/TwinDesk-Fork.app sha256:PENDING apple-development:86RNYWFF97:5H4D7574Z4 apple-mac 168 3.3.4
+target android-tv android-tv android/dist/TwinDesk-TV-3.3.4.apk sha256:PENDING android-debug com.twindesk.tv 100168 3.3.4
