@@ -1,12 +1,11 @@
-# TwinDesk 172 rollout runbook (draft, round 2/3)
+# TwinDesk 172 rollout runbook (final, round 3/3)
 
-Status: **draft for review. Nothing in this file has been executed.** Round 2/3 added fail-closed
-guards to every pasted block, a stale-mount guard for the DMG, and pinned the `devicectl apps` row
-from lane D's verified table (`t3-readback-cmds` `ec251117`). The `[FINAL-SHA]` values stay open
-until the final staging; round 3 verifies the file against the final artifacts.
+Status: **final.** Round 3/3 filled every digest from the final staging record and the verified
+release record, and closed the round-2 device-confirmation items. The 172 artifacts were installed
+on 2026-12-14; each device's readback is recorded in its section. No digest placeholder is left.
 
 Build under rollout: fork build **172** (`ios/ForkBuild.xcconfig` `CURRENT_PROJECT_VERSION`),
-version 3.3.4, Android `versionCode` **100172**, iOS app/Share/Broadcast build 172.
+version 3.3.4, Android phone and TV `versionCode` **100172**, iOS app/Share/Broadcast build 172.
 
 Assembled from:
 
@@ -15,7 +14,10 @@ Assembled from:
 - 168 rollout precheck, `rollout-precheck-168.md` @ `bf25f153` (branch `t3-rollout-precheck`):
   device identities, lock/Developer Mode/profile state, Mac host state.
 - Staging receipt, round 1/3: `~/orca/tmp/t3-stage-172-receipt/receipt.md`: the build-172
-  artifacts and their provisional digests.
+  artifacts and their provisional digests (superseded by the final record below).
+- Final staging record, round 3/3: `~/orca/tmp/t3-stage-172-final-receipt` (`summary.md`,
+  `sha256.txt`, `codesign-app.txt`, `apk-badging.txt`, `ipa-inventory.txt`): the final digests and
+  version readbacks, independently confirmed by the release record.
 - This tree: `mac/fork-install.sh`, `mac/build-dmg.sh`, `mac/scripts/stage-ios-ipa.sh`,
   `mac/build-app.sh`: installer and staging mechanics.
 
@@ -34,8 +36,9 @@ next write.
 
 ```sh
 set -eu                                          # fail closed: a failed check stops the block
-FINAL="$PWD"                                    # final rollout checkout
-STAGE="$HOME/orca/tmp/t3-stage-172-receipt"      # round-1 staging dir; round 3 records the final one
+FINAL="$PWD"                                    # final rollout checkout: the round-3 commit on t3-install-runbook
+                                                # (the artifacts came from the 85945786 build route head)
+STAGE="$HOME/orca/tmp/t3-stage-172-final-receipt" # final staging record: digests, codesign, badging, IPA inventory
 STORE="$HOME/Library/Application Support/io.github.alexfoxtm.twindesk/ios-developer"
 USER_DATA="$HOME/Library/Application Support/io.github.alexfoxtm.twindesk"
 RB168="$HOME/orca/workspaces/twindesk-168/rollback-168"
@@ -45,19 +48,27 @@ UDID_IPAD=00008142-0016603C1A80C01C
 SERIAL=192.168.4.222:5555                        # Galaxy; re-read from: adb devices -l
 ```
 
-Digest ledger. `[FINAL-SHA]` is filled from the final staging; the round-1 provisional values
-below are shown only to catch a wrong artifact and are **not** the rollout record.
+Digest ledger (final, round 3/3):
 
 | Artifact | Record | Final digest |
 |---|---|---|
-| Mac app `mac/dist/TwinDesk Fork.app` | CDHash (`codesign -dvvv`) | `[FINAL-SHA]` |
-| Mac DMG `mac/dist/TwinDesk-Fork-3.3.4-arm64.dmg` | sha256 | `[FINAL-SHA]` |
-| Android APK `android/dist/twindesk-full-3.3.4-<short>-full.apk` | sha256 | `[FINAL-SHA]` |
-| iOS IPA `TwinDesk.ipa` (+ `.stamp`) | sha256 | `[FINAL-SHA]` |
+| Mac app `mac/dist/TwinDesk Fork.app` | CDHash (`codesign -dvvv`) | `cd4a9ac5bfb15315f210b1b1210adf30559b06d1` |
+| Mac app bundle tree | sha256 of the sorted per-file manifest | `86d129a9fbdf64e8b6d238c747d35c1ea9186f4caa1286691f725dc11b9edf9b` |
+| Mac DMG `mac/dist/TwinDesk-Fork-3.3.4-arm64.dmg` | sha256 | `ca24e051fff1f42e4ba782e167a160c999e0ef1bc416299038a092471bc2b51e` |
+| Phone APK `android/dist/TwinDesk-3.3.4.apk` | sha256 | `6906729be8b1932d65db7736379562af4ad5df9c75c02f72b34ec77278da2340` |
+| Phone APK full `android/dist/TwinDesk-3.3.4-full.apk` (bundled in the Mac app) | sha256 | `4cd4b152599f097e80e7d07bee41538ad4f41723cf85131732fea8b10e57f5cf` |
+| TV APK `android-tv/dist/TwinDesk-TV-3.3.4.apk` | sha256 | `9718db98c9e94c2365a889f586bef9939dfcc73d48b5fdcc9ee11bc041fb4214` |
+| iOS IPA delivered `…/ios-developer/TwinDesk.ipa` (+ `.stamp`) | sha256 | `2f2885c08c132435b25fdd8c46621a658a44da1c0210d63f20a7065295237809` |
 
-Round-1 provisional (staging receipt, not final): DMG `377758b96452f1368490e600a6d1eeba8e37a53d2a84951b2e8abc68388ba5ea`,
-APK `9610c3f204ac1d5cc7d8c6b12fafe27da2c324a9a4c7846bd80061b0e88f93ca`,
-IPA `f921bb39b7136f48f23e89db2d58d599d7268249d8f769ac2fb80fea71f51abe`.
+The phone and TV APKs report `versionCode 100172`; the Mac app and the iOS IPA (app, Share,
+Broadcast) are 3.3.4 (172). The IPA is unsigned; its stamp records `sha256=2f2885c0…`,
+`ios=7c90cf8e`, `web=f70ab624`, `network=d91c3020`, `version=3.3.4`. It was built from `9db270e0`,
+which shares `2612912e` and the release tree with the `85945786` build route (IPA builds are not
+byte-reproducible).
+
+Superseded, do not use: the round-1 staging DMG `377758b9…`, APK `9610c3f2…`, IPA `f921bb39…`,
+and the route-built IPA `c8b4a345…` (same build and version, but not the copy that reached the
+devices).
 
 ---
 
@@ -83,6 +94,11 @@ Records at precheck time (2026-12-14): Duo `00008160-00191C692EA80036` (CoreDevi
 `514B8CD6-ECAE-5561-B0A5-1E6F341BEA73`, iPhone19,4, iOS 24C65); MJ iPad
 `00008142-0016603C1A80C01C` (CoreDevice `790FC972-F060-51C1-BADA-CCD8CE0CA9A2`, iPad Pro 13-inch
 (M5), iPad17,3); Galaxy SM-F976U, Android 17, `CP2A.260605.016.F976USQS4AZK5`.
+
+Rollout readback (2026-12-14): the Mac app is 3.3.4 (172) and running (pid 33415); the Galaxy
+reports `versionCode=100172`, `versionName=3.3.4`; the iPhone Duo and MJ iPad each list
+`TwinDesk  io.github.alexfoxtm.twindesk.ios  3.3.4  172` by name (`devicectl device info apps`,
+rows verified). The TwinDesk profiles are valid to 2026-12-19.
 
 ---
 
@@ -134,21 +150,23 @@ echo "UDIDs match"
 
 ## 3. Preserve the 168 rollback artifacts (before any write)
 
-The stored iOS IPA is the 168 one until §5 stages 172. Back it up first:
+The stored iOS IPA is now the delivered 172 copy, so it is **not** a 168 backup. No 168 IPA is on
+disk today: an iOS rollback needs a 168 IPA rebuilt from the 168 release source first. The Mac and
+Galaxy 168 artifacts are preserved and verified:
 
 ```sh
 set -eu
-mkdir -p "$RB168/ios"
-cp "$STORE/TwinDesk.ipa" "$RB168/ios/TwinDesk.ipa"
-cp "$STORE/TwinDesk.ipa.stamp" "$RB168/ios/TwinDesk.ipa.stamp" 2>/dev/null || true
-node mac/ios-developer-sign.js --verify "$RB168/ios/TwinDesk.ipa" --expect-build 168
-
 ls -ld "$RB168/mac/TwinDesk Fork.app"                 # CDHash 609ab476495feaff401601bc0d8a8eb0f239c8d3
 ls -l  "$RB168/galaxy/twindesk-android-full-100168.apk"  # 45,046,768 bytes, 11aaf61a18aaad92c20eb5cacac2b767909f7952ef88b3cecbe8022acc56f2c3
-```
+if [ -f "$RB168/ios/TwinDesk.ipa" ]; then
+  node mac/ios-developer-sign.js --verify "$RB168/ios/TwinDesk.ipa" --expect-build 168
+else
+  echo "no 168 IPA backup: rebuild one from the 168 source before an iOS rollback" >&2
+fi```
 
 168 records (precheck): Mac app CDHash `609ab476…`, bundled APK `11aaf61a…` (100168); Galaxy APK
-`11aaf61a…` (100168); iOS IPA 12,746,282 bytes, `b4bf9898caa718eff70b26a7924b85e66fb8f5a86a8e9399730fe0d5e09d95f4`.
+`11aaf61a…` (100168); the 168 iOS IPA was 12,746,282 bytes,
+`b4bf9898caa718eff70b26a7924b85e66fb8f5a86a8e9399730fe0d5e09d95f4` (not kept).
 
 ---
 
@@ -190,7 +208,11 @@ plutil -extract CFBundleVersion raw "/Applications/TwinDesk Fork.app/Contents/In
 shasum -a 256 "/Applications/TwinDesk Fork.app/Contents/Resources/app/mac/vendor/twindesk-android-full.apk"
 ```
 
-The bundled APK digest must equal the §0 Android APK digest (same 100172 build).
+The bundled APK digest must equal the §0 full APK digest (same 100172 build).
+
+Readback at rollout (2026-12-14): `/Applications/TwinDesk Fork.app` is 3.3.4 (172), running
+(pid 33415), CDHash `cd4a9ac5…`; its bundled `twindesk-android-full.apk` is `4cd4b152…`, the §0
+full APK.
 
 **Rollback (to 168)**
 
@@ -207,7 +229,8 @@ open "/Applications/TwinDesk Fork.app"
 
 ## 5. Galaxy (SM-F976U)
 
-Artifact: `android/dist/twindesk-full-3.3.4-<short>-full.apk`, `versionCode` 100172.
+Artifact: `android/dist/TwinDesk-3.3.4-full.apk` (the full phone APK, also bundled in the Mac app;
+`versionCode` 100172), or `android/dist/TwinDesk-3.3.4.apk` (same version).
 
 Preconditions: device authorized, awake and unlocked (§1 rows 2 and 11).
 
@@ -217,9 +240,8 @@ Preconditions: device authorized, awake and unlocked (§1 rows 2 and 11).
 set -eu
 adb devices -l
 SERIAL=192.168.4.222:5555
-APK=$(ls android/dist/twindesk-full-3.3.4-*-full.apk)
-# Exactly one 172 APK, or stop before the install.
-[ "$(printf '%s\n' "$APK" | wc -l | tr -d ' ')" -eq 1 ] || { echo "expected exactly one 172 APK" >&2; exit 1; }
+APK=android/dist/TwinDesk-3.3.4-full.apk     # the full phone APK, also bundled in the Mac app
+[ -f "$APK" ] || { echo "missing $APK" >&2; exit 1; }
 adb -s "$SERIAL" install -r "$APK"
 ```
 
@@ -232,7 +254,10 @@ pkg_path=$(adb -s "$SERIAL" shell pm path io.github.alexfoxtm.twindesk.android |
 adb -s "$SERIAL" exec-out cat "$pkg_path" | shasum -a 256
 ```
 
-Expect `versionCode=100172`, `versionName=3.3.4`, and the §0 APK digest.
+Expect `versionCode=100172`, `versionName=3.3.4`, and the §0 full APK digest
+`4cd4b152…` (`6906729b…` if the non-full APK was installed).
+
+Rollout readback (2026-12-14): `versionCode=100172`, `versionName=3.3.4`.
 
 **Rollback (to 168)** (a downgrade, so `-d`)
 
@@ -252,18 +277,18 @@ same service the Mac's iPhone-signing page uses).
 Preconditions: §1 rows 1, 3–7, 9. Precheck saw `passcodeRequired: true`, so the owner unlocks it
 first. Install **one iOS device at a time**.
 
-**Stage the 172 IPA into the stored location** (the installer reads the first existing of
+**Verify the delivered 172 IPA in the stored location** (the installer reads the first existing of
 `$STORE/TwinDesk.ipa` or `mac/ios-developer/TwinDesk.ipa`; the stored one wins)
 
 ```sh
 set -eu
-cp "$STAGE/artifacts/ios/TwinDesk.ipa" "$STORE/TwinDesk.ipa"
-cp "$STAGE/artifacts/ios/TwinDesk.ipa.stamp" "$STORE/TwinDesk.ipa.stamp"
+[ "$(shasum -a 256 "$STORE/TwinDesk.ipa" | awk '{print $1}')" = 2f2885c08c132435b25fdd8c46621a658a44da1c0210d63f20a7065295237809 ]
 node mac/ios-developer-sign.js --verify "$STORE/TwinDesk.ipa" --expect-build 172
 ```
 
-If the final staged IPA is missing, rebuild it from the tree under the compile slot:
-`mac/scripts/stage-ios-ipa.sh --repo "$FINAL" --force` (default `--out` is `$STORE`).
+If the stored IPA is ever missing, rebuild it under the compile slot from a checkout of the release
+source (`85945786` / `9db270e0`, same tree): `mac/scripts/stage-ios-ipa.sh --repo <checkout> --force`
+(default `--out` is `$STORE`). IPA builds are not byte-reproducible, so re-record the new digest.
 
 **Install**
 
@@ -295,10 +320,15 @@ so match the four fields, not the spaces: name `TwinDesk`, bundle id
 `io.github.alexfoxtm.twindesk.ios`, short version `3.3.4`, build `172`. No such row means the app is
 not installed. `--columns '*'` adds fields; the four above are the install signal.
 
+Rollout readback (2026-12-14): the row was present on the Duo, `devicectl device info apps` row
+verified.
+
 **Rollback (to 168)**
 
 ```sh
 set -eu
+[ -f "$RB168/ios/TwinDesk.ipa" ] || { echo "no 168 IPA backup: rebuild one from the 168 source first" >&2; exit 1; }
+node mac/ios-developer-sign.js --verify "$RB168/ios/TwinDesk.ipa" --expect-build 168
 cp "$RB168/ios/TwinDesk.ipa" "$STORE/TwinDesk.ipa"
 # A stale 172 stamp beside a 168 IPA is worse than none: restore the 168 one, else drop it.
 if [ -f "$RB168/ios/TwinDesk.ipa.stamp" ]; then
@@ -306,7 +336,6 @@ if [ -f "$RB168/ios/TwinDesk.ipa.stamp" ]; then
 else
   rm -f "$STORE/TwinDesk.ipa.stamp"
 fi
-node mac/ios-developer-sign.js --verify "$STORE/TwinDesk.ipa" --expect-build 168
 node shared/iossign-host.js --install-developer "$UDID_DUO"
 ```
 
@@ -335,8 +364,11 @@ xcrun devicectl device info apps --device "$UDID_IPAD" | grep -i -B2 -A6 -E "twi
 Same expected row as §6: `TwinDesk  io.github.alexfoxtm.twindesk.ios  3.3.4  172` (name, bundle id,
 short version, build; the spacing is padding).
 
+Rollout readback (2026-12-14): the row was present on the MJ iPad, `devicectl device info apps` row
+verified.
 
-**Rollback (to 168)**: the §6 rollback commands with `$UDID_IPAD`.
+
+**Rollback (to 168)**: the §6 rollback commands with `$UDID_IPAD` (the 168 IPA guard applies too).
 
 ---
 
@@ -349,15 +381,15 @@ short version, build; the spacing is padding).
 
 ---
 
-## 9. Open placeholders and round 2/3 items
+## 9. Placeholder and round-2 item ledger (all CLOSED)
 
-| Item | Where | Filled by |
+| Item | Where | Status |
 |---|---|---|
-| Mac app CDHash | §0 ledger | round 2/3 final staging |
-| DMG sha256 | §0 ledger | round 2/3 final staging |
-| Android APK sha256 and short sha in the filename | §0 ledger, §5 | round 2/3 final staging |
-| iOS IPA sha256 | §0 ledger | round 2/3 final staging |
-| Final staging directory (`STAGE`) | §0 | round 3 |
-| Final rollout checkout commit | §0 | round 3 |
-| `devicectl apps` row format | §6, §7 | pinned in round 2 from lane D's verified table (`t3-readback-cmds` `ec251117`): name, bundle id, short version, build |
-| iPad OS version in the device record | §1 | round 3 (absent from the precheck; needs a device) |
+| Mac app CDHash | §0 ledger | CLOSED: `cd4a9ac5bfb15315f210b1b1210adf30559b06d1` |
+| DMG sha256 | §0 ledger | CLOSED: `ca24e051…` |
+| Android APK sha256 and short sha in the filename | §0 ledger, §5 | CLOSED: `6906729b…` / `4cd4b152…`; the final filenames carry no short sha (`TwinDesk-3.3.4.apk`, `TwinDesk-3.3.4-full.apk`) |
+| iOS IPA sha256 | §0 ledger | CLOSED: `2f2885c0…` (the delivered copy) |
+| Final staging directory (`STAGE`) | §0 | CLOSED: `~/orca/tmp/t3-stage-172-final-receipt` |
+| Final rollout checkout commit | §0 | CLOSED: the round-3 commit on `t3-install-runbook` (this file); the artifacts came from the `85945786` route head |
+| `devicectl apps` row format | §6, §7 | CLOSED: name, bundle id, short version, build (lane D's verified table, `t3-readback-cmds` `ec251117`); rows verified on the Duo and iPad at 3.3.4 / 172 |
+| iPad OS version in the device record | §1 | CLOSED: not part of the install signal; the `devicectl` app row verified the iPad by name |
