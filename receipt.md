@@ -791,3 +791,25 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+# TODO and skipped-test triage, round 1
+
+- worktree: `~/orca/tmp/t3-todo-sweep`
+- branch: `t3-todo-sweep`, base `af6eaabd`
+- audit only: no fix, no push, no device, no install. One report file
+  (`todo-triage.md`) plus this receipt.
+
+## Result
+
+| Item | Count |
+|---|---|
+| First-party `TODO`/`FIXME`/`XXX`/`HACK` markers | 0 |
+| Real open issues (fix lane candidates) | 0 |
+| Stale text (cleanup candidates) | 0 |
+| Disabled tests (`xit`, `test.skip`, `@Ignore`, `XCTSkip`, ...) | 0 |
+| Conditional skips | 6, all justified (env var, subprocess-only, runtime curve, `hdiutil`) |
+
+The only marker hits are vendored noVNC comments, binary icon bytes, a `todo`
+array variable, Spanish "Todo" translations and a per-item `it.skip` launch flag.
+Full detail: `todo-triage.md`.
+
