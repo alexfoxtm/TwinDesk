@@ -7,6 +7,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const root = path.join(__dirname, '..', '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -37,6 +38,12 @@ function facts() {
     uiForkTextCount: ui.split(FORK_TEXT).length - 1,
     tvSourceText: grab(tv, /fact\("Source",\s*"([^"]+)"\)/, 'TV About Source fact'),
     tvUpstreamCount: tv.split('github.com/InukaAsith/TwinDesk').length - 1,
+    tvAbout: (() => {
+      const start = tv.indexOf('    private fun about() {');
+      const end = tv.indexOf('    private fun screen() {', start);
+      assert.ok(start >= 0 && end > start, 'TV has an About page');
+      return tv.slice(start, end);
+    })(),
     version: grab(read('ios/ForkBuild.xcconfig'), /CURRENT_PROJECT_VERSION = (\d+)/, 'fork build number'),
   };
 }
@@ -58,6 +65,12 @@ function check(f) {
   assert.equal(f.uiForkTextCount, 1, 'Mac About shows exactly one fork source text');
   assert.equal(f.tvSourceText, FORK_TEXT, 'TV About Source fact names the fork');
   assert.equal(f.tvUpstreamCount, 0, 'TV About never names upstream as the source');
+  // The TV About opens no page: the source is a fact, not a link, so no browser stub (one
+  // that claims it can open, or one that would go upstream) can navigate it anywhere.
+  assert.match(f.tvAbout, /fact\("Source",\s*"github\.com\/alexfoxtm\/TwinDesk"\)/, 'TV About Source fact is the fork');
+  assert.ok(!f.tvAbout.includes('InukaAsith'), 'TV About carries no upstream URL');
+  assert.doesNotMatch(f.tvAbout, /Intent|startActivity|Uri\.parse|ACTION_VIEW|setOnClickListener|openUrl|browser/i,
+    'TV About stays inert: a browser route there must be added with its fork-URL check');
   assert.equal(f.version, VERSION_UNCHANGED, 'version string untouched');
 }
 
@@ -69,5 +82,69 @@ assert.throws(() => check({ ...real, sharedGithub: UPSTREAM }), /fork/, 'upstrea
 assert.throws(() => check({ ...real, ipcGithub: [UPSTREAM, real.ipcGithub[1]] }), /fork/, 'upstream ipc github URL fails');
 assert.throws(() => check({ ...real, tvSourceText: 'github.com/InukaAsith/TwinDesk', tvUpstreamCount: 1 }), /TV About/, 'upstream TV source fails');
 assert.throws(() => check({ ...real, version: '169' }), /version/, 'a version change fails');
+assert.throws(() => check({ ...real, tvAbout: real.tvAbout.replace('github.com/alexfoxtm/TwinDesk', 'github.com/InukaAsith/TwinDesk') }), /fork/, 'an upstream TV About fails');
+assert.throws(() => check({ ...real, tvAbout: real.tvAbout + '\nstartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/alexfoxtm/TwinDesk")))' }), /inert/, 'a TV About browser route fails until it names its URL check');
+
+// The About opener from both Mac ipc files, run against a browser stub. A stub's claim that
+// it can open a page is not evidence (it may do nothing), and a stub that would send the page
+// upstream must be refused: only the fork's own URLs may be handed over for the app source.
+function opener(source, openExternal) {
+  const start = source.indexOf('    openLink(key) {');
+  const end = source.indexOf('\n    },', start) + '\n    }'.length; // through the method's brace
+  assert.ok(start >= 0 && end > start, 'ipc.js has an About link opener');
+  const links = { ...require('../../shared/about.js').LINKS };
+  const blockStart = source.indexOf('const LINKS = {');
+  assert.ok(blockStart >= 0, 'ipc.js builds its About links');
+  const block = source.slice(blockStart, source.indexOf('\n};', blockStart));
+  for (const m of block.matchAll(/(\w+):\s*'(https:[^']+)'/g)) links[m[1]] = m[2];
+  const opened = { logs: 0, downloads: 0 };
+  const fn = vm.runInNewContext('({' + source.slice(start, end) + '})', {
+    LINKS: links,
+    shell: { openExternal },
+    ctx: { updates: { openDownload() { opened.downloads++; } } },
+    require: (name) => {
+      assert.match(name, /shared\/applog\.js$/, 'the opener loads only the log folder');
+      return { open() { opened.logs++; } };
+    },
+  });
+  return { openLink: fn.openLink, links, opened };
+}
+
+function browser(source, label) {
+  // eager answers like a browser that can open anything (a resolved promise); the opener
+  // still decides by its own allowlist, never by the stub's claim.
+  for (const eager of [false, true]) {
+    const kind = eager ? 'a browser claiming it can open' : 'a browser that opens nothing';
+    const asked = [];
+    const { openLink, opened } = opener(source, (url) => {
+      asked.push(url);
+      return eager ? Promise.resolve() : undefined; // its report is not proof either way
+    });
+    const press = (key) => { const before = asked.length; openLink(key); return asked.slice(before); };
+    assert.deepEqual(press('github'), [FORK], `${label}, ${kind}: Source opens the fork`);
+    assert.deepEqual(press('releases'), [FORK_RELEASES], `${label}, ${kind}: releases opens the fork's`);
+    assert.deepEqual(press('upstream'), [UPSTREAM + '/releases'], `${label}, ${kind}: upstream stays its own row`);
+    for (const bad of [UPSTREAM, UPSTREAM + '/releases', 'macshare://pair', 'nope', undefined, null, {}]) {
+      assert.deepEqual(press(bad), [], `${label}, ${kind}: ${String(bad)} opens nothing`);
+    }
+    assert.deepEqual(press('logs'), [], `${label}, ${kind}: the log folder is not a web page`);
+    assert.deepEqual(press('downloadUpdate'), [], `${label}, ${kind}: the update download is not a web page`);
+    assert.equal(opened.logs, 1, `${label}, ${kind}: the log folder still opens`);
+    assert.equal(opened.downloads, 1, `${label}, ${kind}: the update download still opens`);
+    assert.equal(asked.filter((u) => u === UPSTREAM || u === UPSTREAM + '/releases').length, 1,
+      `${label}, ${kind}: upstream is reached once, by its own key`);
+
+    // Prove the fixture fails if the browser is handed the upstream URL as the source.
+    const mutantAsked = [];
+    const mutant = opener(source, (url) => mutantAsked.push(url));
+    mutant.links.github = UPSTREAM;
+    mutant.openLink('github');
+    assert.deepEqual(mutantAsked, [UPSTREAM], `${label}: a mutated table hands the browser upstream`);
+    assert.throws(() => assert.deepEqual(mutantAsked, [FORK], 'Source opens the fork'), /fork/,
+      `${label}: an upstream source fails even when the browser accepts it`);
+  }
+}
+
+for (const [file, label] of [['mac/ipc.js', 'Mac'], ['mac/mesh/ipc.js', 'Mesh']]) browser(read(file), label);
 
 console.log('about-fork-link: ok');
