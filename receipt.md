@@ -1,3 +1,14 @@
+# Receipt — upstream scan verification (round 1/3)
+
+- Worktree: `~/orca/tmp/t3-scan-verify`, branch `t3-scan-verify`, from `962b448f1a1cb87172bdd6b34ef3bca031f8e29c`.
+- Source scan: `b45aa22f` on `t3-upstream-scan` (round-1 intake, tags and open PRs).
+- Files: added `upstream-scan-verify.md`; this section added to the existing `receipt.md`. No other file changed.
+- Method: read the scan's NO rows, then grep/file-check the fork tree at HEAD for each feature; checked port commits with `git merge-base --is-ancestor` and `git log -S`. Read-only; no fetch, pull or push.
+- Verdicts: TwinDesk #505 CONFIRMED, #503 CONFIRMED, #500 CONFIRMED, #468 CONFIRMED; DuoDesk #17 CONFIRMED, #15 CONFIRMED, #13 CONFIRMED. No flips.
+- Nothing ported. No push.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 6)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-6`
