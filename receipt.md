@@ -116,6 +116,35 @@ None from this merge.
 
 ---
 
+# Receipt: app log and watchdog coverage rows (SubQ writer docs, round 1/3)
+
+- worktree: `~/orca/tmp/t3-docs-applog`
+- branch: `t3-docs-applog`, base `eef91d92` (integrated candidate 13)
+- files: `docs/tests.md`, this receipt. No push, no device, no build.
+- head: this commit (the receipt is committed with it)
+
+## Rows added (2)
+
+Both appended to the Existing coverage table, each written from a full read of the test in this tree:
+
+| Row | Test | Asserted, not more |
+|---|---|---|
+| App log files | `shared/test/applog.js` | the start line; formatted log and warn; a 150-time repeat written once, counted at 10/100, and the total on the next line; exact three-file rotation over the cap; crash.log gets the uncaught-exception stack, the rejection and a renderer-gone line but no clean-exit GPU; a repeated crash counted at milestones, a new one stacked; crash.log capped with one older file; EPIPE written once then silent; the link line only in link-stats.log while connected, none after, never in TwinDesk.log |
+| Main-thread watchdog | `shared/test/watchdog.js` | Judge decisions for held/near miss/stuck/report-once and the asleep tick, the start rules (nothing before the first beat, a 6 s start said once, 4x the limit stuck), and the real worker: crash.log and TwinDesk.log lines, pid/uptime, process metrics (`Browser ... there`, `GPU ... gone`), the dry-run line, and the console near miss |
+
+## Not claimed
+
+`t3-crashpath-test` `34f2a25d` adds a crashed Utility child-process assertion to `shared/test/applog.js`, but it is not an ancestor of this base (`git merge-base --is-ancestor 34f2a25d HEAD` -> 1). The applog row describes only this tree; merge that lane before the docs claim the helper-process crash.
+
+## Exits (read from the log, pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/applog.js` | 0 (`applog: ok`) |
+| `node shared/test/watchdog.js` | 0 (`watchdog: ok`) |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`entries: AGENTS.md, CLAUDE.md`, `scope: docs - 26 files, 26 reachable, 0 not`) |
+
+---
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 13)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-13`
