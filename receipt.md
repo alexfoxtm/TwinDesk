@@ -10,6 +10,12 @@
 - branch: `t3-integrated-candidate-14`, base `eef91d92` (pushed main, candidate 13 head)
 - head: this commit (the receipt is committed with it)
 - direction: one Grok-cleared lane, `t3-docs-turn` `7c45015e`. No push, no upstream, no install, no device.
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 16)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-16`
+- branch: `t3-integrated-candidate-16`, base `eef91d92` (pushed main)
+- head: `f7a0868c` before this receipt (this receipt is the commit after it)
+- direction: one Grok-cleared docs lane, `t3-docs-crashpath` `906f9cde`. Docs + receipt only. No push, no upstream, no install, no device.
 
 ## Merge table
 
@@ -91,6 +97,24 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0) prepended to P
 ## Unresolved
 
 None from this merge. The candidate-13 stack's unresolved items are inherited below.
+| 1 | `t3-docs-crashpath` | `906f9cde` | `f7a0868c` | `docs/tests.md` and `receipt.md` (content); union. `docs/tests.md` keeps the candidate rows (Pairing time limits, Peer logs, Tailnet address choice) and appends the Crash report row once. `receipt.md` keeps the candidate-13 stack and appends the crashpath receipt once |
+
+Lane ancestry: `git merge-base --is-ancestor 906f9cde HEAD` -> 0. The lane's diff from its merge base is `docs/tests.md` (+1 row) and `receipt.md` only.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); the host node is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+| applog | `node shared/test/applog.js` | 0 (`applog: ok`) |
+
+## Unresolved
+
+None from this merge.
+
+---
 
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 13)
 
@@ -204,6 +228,32 @@ Node on this Mac is v26.15.0 (the pin is 22.24.0); these three shared tests carr
 > scope: docs - 26 files, 26 reachable, 0 not
 
 ---
+# Receipt: crash-report row, round 1/3 (SubQ writer docs)
+
+- Worktree: `~/orca/tmp/t3-docs-crashpath`
+- Branch: `t3-docs-crashpath`, base `8bc38b07106e92347babcf3846695338b1d9c528` (integrated main, candidate 12f)
+- Read: lane `t3-crashpath-test` head `34f2a25d` (`test(applog): a helper process crash is in crash.log too`)
+- Files: `docs/tests.md`, this receipt. No push, no device, no build.
+
+## Row added
+
+`Crash report` at the end of the Existing coverage table: the renderer line
+`[crash] render-process-gone: crashed (exit 11) file:///app.html`, a synthetic crashed
+utility process (`Utility`, `Network Service`, reason `crashed`, exit 9) writing
+`[crash] child-process-gone: Utility Network Service: crashed (exit 9)`, `crash.log`
+existing, the uncaught-exception stack and unhandled rejection, no GPU text for a clean
+exit, and the mutant: with the `child-process-gone` handler returning early the
+helper-crash assertion fails.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| applog at the lane head | `~/orca/tmp/node-22.24.0/bin/node shared/test/applog.js` in `~/orca/tmp/t3-crashpath-test` | 0 (`applog: ok`) |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+The mutant exit (1, `AssertionError: a helper crash`) is quoted from the lane receipt at
+`34f2a25d`; this docs-only lane did not rerun it.
 
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12f)
 
