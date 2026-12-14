@@ -791,3 +791,48 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+---
+
+# Port-coverage round 1/3: gaps #4, #5, #6 pinned
+
+- Worktree `~/orca/tmp/t3-gaps-456`, branch `t3-gaps-456`, base `af6eaabd`.
+- Audit: `PORT-COVERAGE-AUDIT-R1.md` in `~/orca/tmp/t3-port-coverage` (head `4c44d9a2`), gaps #4, #5, #6 in its risk order.
+- New test files and this receipt only. No product code change, no push, no device.
+
+## Results
+
+| # | Gap (base tree) | Port / upstream | New test | Mutant that must fail it |
+|---|---|---|---|---|
+| 4 | `mac/phoneview.js:121`, `:898` (`openCamera`, `_open`) | `42eaca9b` / `e23e39a4` | `mac/test/phoneview-camera-no-adb.js` | `return void this.bridge.emit(...)` -> `return this.bridge.emit(...)`: `TypeError: Cannot create property 'facing' on boolean 'true'`, 2/2 tests red |
+| 5 | `ios/TwinDesk/UI/SignerView.swift:273-333` (`shown`, `appsCard`, `appRow`) | `cac7083e` / `eae26a13` | `ios/test/run-signer-view.py` (5 `#5` checks) | `shown` returns `list` unchanged: order check red. `s.refresh(app: a.id)` -> `s.refresh()`: routing check red |
+| 6 | `ios/TwinDesk/UI/SignerView.swift:299` (Refresh all condition) | `4a921bc2` / `612e7e71` | `ios/test/run-signer-view.py` (5 `#6` checks) | `(others || s.apps.isEmpty)` -> `others`: no-listed-apps check red |
+
+Each mutant was applied to the single source line, the suite was run, and the source was restored
+with `git checkout --` before the next one. All three mutants exited 1.
+
+## Runs (exit codes read from the log)
+
+```
+node mac/test/phoneview-camera-no-adb.js        exit 0  (2 tests pass)
+python3 ios/test/run-signer-view.py             exit 0  (10 checks pass, "signer-view: app list and Refresh all checks passed")
+```
+
+Mutant runs: `node` exit 1, `python3` exit 1 three times (one per mutant above).
+
+## How the pins work, and their limits
+
+- **#4** builds the real `PhoneViews` with stubbed Electron (`app`, `screen`, `ipcMain`, `BrowserWindow`),
+  a bridge with a `popup` listener (so `EventEmitter.emit` answers `true`, the historical failure),
+  and no ADB serial. One test sends the production `t:phone.camera` message; the other calls
+  `openCamera` and asserts it returns nothing. Both assert the popup text, no window and an empty
+  camera state. Windows are stubbed: no rendering, session or phone is exercised.
+- **#5/#6** read `SignerView.swift` at run time, extract the exact `shown`, `appsCard` and `appRow`
+  declarations by their anchor lines, and compile them against a harness whose `Signer`, `Core` and
+  SwiftUI views are recording stubs. The assertions run the extracted production logic: TwinDesk
+  ordering and insertion, per-app Refresh routing, and when Refresh all is built. The extraction
+  fails loudly if a declaration is renamed or reshaped. Layout, rendering, disabled styling and
+  TalkBack are not exercised; the UI around the three declarations is stubbed.
+
+`docs/tests.md` was not updated because the brief limited the change to new test files and this
+receipt. The run commands are in each test file's header and above.
