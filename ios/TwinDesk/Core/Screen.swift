@@ -672,19 +672,38 @@ final class Screen: Feature {
         }
     }
 
-    // ---- the keyboard (KeyProxy): characters as the keys that type them, US layout ----
+    // ---- the keyboard (KeyProxy): a US key where one types the character, else the text itself ----
 
-    func typeText(_ text: String) {
-        for ch in text {
-            if let (code, shift) = Keys.forChar(ch) {
+    func typeText(_ typed: String) {
+        for event in SoftKeys.events(typed) {
+            switch event {
+            case .key(let code, let shift):
                 // A soft key has no modifier flags of its own: it keeps the modifiers held (a hardware
                 // Shift, Control...) and adds Shift for a shifted character only when it is not held.
                 let soft = heldKeys.softMods(shift: shift)
                 if soft.pressShift { key("ShiftLeft", true, mods: soft.mods) }
                 key(code, true, mods: soft.mods); key(code, false)
                 if soft.pressShift { key("ShiftLeft", false) }
+            case .text(let typed):
+                text(typed)
             }
         }
+    }
+
+    // Text no US key types (another alphabet, an accent, CJK, an emoji): the Mac types it as it is
+    // (mac-helper Inject.type). Like a key-down it goes only while the keyboard is open for this grant,
+    // and carries the same session and epoch, so the Mac accepts it for that viewer only.
+    func text(_ typed: String) {
+        guard let host else { return }
+        let owner = keyOwner
+        guard keyboardOpen, let owner else { return closeKeyboard() }
+        var m = msg("in.text", ["text": typed])
+        if let epoch = owner.inputEpoch {
+            m["session"] = owner.session
+            m["inputEpoch"] = epoch
+        }
+        if let embeddedOffer { m["_embeddedOffer"] = embeddedOffer }
+        sendViewerInput(m, from: host)
     }
 
     // Whom a native key goes to: this link and the Mac's input grant (none without epochs).
@@ -786,23 +805,9 @@ final class PcSound: Feature {
     }
 }
 
-// Characters and hardware keys as KeyboardEvent.code names (what in.kd/in.ku and remote.* carry).
+// Hardware keys as KeyboardEvent.code names (what in.kd/in.ku and remote.* carry). A typed
+// character's key (or its text) is SoftKeys' (SoftKeys.swift).
 enum Keys {
-    private static let plain = Array("`1234567890-=[]\\;',./")
-    private static let shifted = Array("~!@#$%^&*()_+{}|:\"<>?")
-    private static let codes = ["Backquote", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Digit0",
-                                "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Comma", "Period", "Slash"]
-
-    static func forChar(_ ch: Character) -> (String, Bool)? {
-        if ch.isASCII, ch.isLetter { return ("Key\(ch.uppercased())", ch.isUppercase) }
-        if ch == " " { return ("Space", false) }
-        if ch == "\n" || ch == "\r" { return ("Enter", false) }
-        if ch == "\t" { return ("Tab", false) }
-        if let i = plain.firstIndex(of: ch) { return (codes[i], false) }
-        if let i = shifted.firstIndex(of: ch) { return (codes[i], true) }
-        return nil
-    }
-
     // A hardware key's modifiers as in.kd's mods.
     static func mods(_ f: UIKeyModifierFlags) -> Int {
         (f.contains(.shift) ? 1 : 0) | (f.contains(.control) ? 2 : 0) | (f.contains(.alternate) ? 4 : 0) | (f.contains(.command) ? 8 : 0)

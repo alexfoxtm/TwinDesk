@@ -2811,3 +2811,66 @@ one.
 says mirroring and the shared pointer use the cover display. `PointerDisplay.kt`'s header comment
 was updated for the same behaviour.
 
+
+# Receipt: KB-2 soft-keyboard Unicode (SubQ writer FIX, round 1/3)
+## KB-2: soft-keyboard characters outside US ASCII
+
+Finding: `ipad-audit-172.md` KB-2 (audit source `8bc38b07`; iPad Pro 13-inch M5, iPadOS 27.3).
+`ios/TwinDesk/Core/Screen.swift` `Keys.forChar` returned nil for every non-ASCII character and
+`typeText` silently dropped it, so Cyrillic, Hebrew, CJK and accented Latin typed on the iPad soft
+keyboard never reached the Mac. No test covered `forChar`.
+
+## Fix
+
+- `ios/TwinDesk/Core/SoftKeys.swift` (new, pure): `SoftKeys.forChar` is the old US-key mapping;
+  `SoftKeys.events(_:)` returns a US key event where a key types the character, and otherwise
+  batches the characters as text (at most 64 UTF-16 units per message). Control characters with
+  no key are still dropped.
+- `ios/TwinDesk/Core/Screen.swift`: `typeText` sends `SoftKeys.events`. A text batch goes through
+  the new `text(_:)`, which has the same guards as a key-down (keyboard open for this picture and
+  grant, same session/inputEpoch, `_embeddedOffer`), so it is accepted for that viewer only.
+- `shared/protocol.js`: `in.text` `{text}`.
+- `mac/input.js`: `in.text` is an input type; it validates a non-empty string of at most 64
+  UTF-16 units and injects `{t: 'in.text', text}`.
+- `mac/mesh/streams.js`: text needs the same keyboard owner/grant as `in.kd`, and can claim one
+  where an untagged key-down can. It keeps no held-key state.
+- `mac-helper/Sources/macshare-helper/Inject.swift`: `in.text` calls the existing `type(_:)`,
+  which posts each character as a unicode keyboard event (`keyboardSetUnicodeString`), so the
+  Mac types the character whatever its layout. That is the Mac-side receiver for the same
+  characters; it was already used by the KVM text path, with no `in.*` route to it.
+  `mac/viewer-keys.js` only forwards `KeyboardEvent.code` from a Mac viewer window's hardware
+  keys, so it has no text to carry.
+- `ios/TwinDesk/Core/EmbeddedScreen.swift`: forwards `in.text` under the same viewer, offer,
+  session and epoch checks.
+- `docs/screen-mesh.md`, `docs/tests.md`: the keyboard paragraph and a coverage row.
+
+## Tests and exits
+
+| Command (from the worktree root) | Exit | Result |
+|---|---|---|
+| `swiftc -o /tmp/soft-keys ios/TwinDesk/Core/SoftKeys.swift ios/test/soft-keys.swift && /tmp/soft-keys` | 0 | `soft-keys: ok` |
+| `node mac/test/input-text.js` | 0 | `mac text input ok` |
+| `node mac/test/input-mods.js` (existing) | 0 | `mac mods input ok` |
+| `swiftc ios/TwinDesk/Core/Proto.swift ios/TwinDesk/Core/EmbeddedScreen.swift ios/test/embedded-screen.swift -o /tmp/embedded-screen && /tmp/embedded-screen` | 0 | `embedded-screen: ok` |
+| `NODE_PATH=<mac node_modules> node mac/mesh/test/streams.test.js` | 0 | 40 passed, 0 failed |
+| `swiftc -parse mac-helper/Sources/macshare-helper/Inject.swift` | 0 | parse only; the helper was not built |
+
+The iPad policy test covers ASCII staying on the key path, and Привет, 中文, 日本語, é, ñ, 한국어,
+😀 and a combining é surviving as text, mixed order with keys, the 64-unit batching joining back,
+and a control character dropped. The Mac test covers those characters reaching the helper
+unchanged (plus Hebrew), the Ctrl/Cmd swap not touching text, junk/empty/over-long text dropped,
+and exactly 64 units accepted. The Mesh test covers text dropped before a keyboard owner, text
+typed for the granted viewer, and the embedded viewer's `in.text` allowance.
+
+## Mutants (both reverted)
+
+- `SoftKeys.events` drops non-ASCII again: `soft-keys` exits 1 with 11 failures (Cyrillic, CJK,
+  accented, emoji, mixed, batching).
+- `mac/input.js` returns before injecting `in.text`: `node mac/test/input-text.js` exits 1 with
+  `AssertionError` (actual `[]`, expected the six texts).
+
+## Not done
+
+No push, no device, no simulator, no helper link. The UIKit wiring of `typeText`/`text(_:)` was
+not compiled here (the full iOS app build was out of scope); `SoftKeys` and the Mac input path are
+tested, and `Inject.swift` parses.

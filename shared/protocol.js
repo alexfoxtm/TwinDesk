@@ -122,6 +122,10 @@
       IN_WHEEL: 'in.wh',
       IN_KEY_DOWN: 'in.kd',
       IN_KEY_UP: 'in.ku',
+      // {text}: characters typed as they are, whatever the Mac's layout (another alphabet, an
+      // accent, CJK, an emoji), typed by the helper's unicode event (mac-helper Inject.type).
+      // At most 64 UTF-16 units; mac/input.js checks it.
+      IN_TEXT: 'in.text',
       // real touch (a viewer's Touch/Direct mode, when the sharer's screen.state says touch: true):
       // {p: [[id 0–9, x, y], …]} every finger touching now, normalized; p: [] = all lifted (P.touchesOf)
       IN_TOUCH: 'in.tc',
