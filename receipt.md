@@ -1,3 +1,40 @@
+# Receipt: Wi-Fi Direct group-loss listener (SubQ writer, round 1/3)
+
+- Worktree: `~/orca/tmp/t3-wfd-listener`
+- Branch: `t3-wfd-listener`, from `962b448f`
+- Fix commit: `7aa11433bcc1e0f91865ef84d259fab7dc9ad02f`
+- Files: `android/app/src/main/java/com/twindesk/android/Netlink.kt`,
+  `android/app/src/test/java/com/twindesk/android/NetlinkGroupLostTest.kt` (new), `docs/tests.md`
+- Read-only: no push, no device, no signing, no build candidate. The compile slot was taken for the
+  Gradle test run and released after it.
+
+## What was added
+
+- `Direct.watch()` / `Direct.unwatch()`: a `BroadcastReceiver` for
+  `WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION`, registered once a group is up (after `host()`
+  or `join()` succeeds) and unregistered by `stop()`, `down()` or the first loss. A gone group is
+  read from `EXTRA_WIFI_P2P_INFO.groupFormed`, else `EXTRA_NETWORK_INFO.isConnected`; a formed group
+  reports nothing.
+- `Netlink.groupLost()`: from `hosting`/`joined` only, cancels the linger and deadline, returns the
+  state to `idle`, and for an outstanding need (own or the peer's) re-runs `ensure()` on `core.bg`
+  once that need is still there and a plan exists. This is the same path a first `net.need` takes,
+  so a still-needed link starts again instead of staying stuck with no group.
+- `docs/tests.md`: a Wi-Fi Direct group loss coverage row.
+
+## Exits
+
+| Command (from `android/`) | Exit | Result |
+|---|---|---|
+| `./gradlew :app:testFullDebugUnitTest --tests '*NetlinkGroupLostTest' --offline` | 0 | BUILD SUCCESSFUL, 4 tests passed |
+| `./gradlew :app:testFullDebugUnitTest --tests '*NetlinkGroupLostTest' --tests '*LinkReconnectTest' --tests '*LanTest' --offline` | 0 | BUILD SUCCESSFUL, relevant suite passed |
+
+The test is Robolectric (`@Config(sdk = [34])`), the same runner the module uses for `LinkReconnectTest`
+and `LanTest`. It drives the real broadcast through `Context.sendBroadcast`: a gone group resets a
+`hosting` netlink to `idle` and the queued ensure reaches `asking`; a formed group reports nothing; one
+loss is reported per group and none after `unwatch()`; a loss with nothing needed queues no restart.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 6)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-6`
