@@ -1,3 +1,123 @@
+# Receipt: headless install contract pinned (SubQ writer, round 2/3)
+
+- worktree: `~/orca/tmp/t3-headless-fix2`
+- branch: `t3-headless-fix2`, base `811f3ec9` (round 1)
+- head: this commit (the receipt is committed with the test)
+- scope: `shared/test/iossign-headless.js` and this receipt only. No push, no install, no signing, no device.
+
+## Review finding
+
+Round 1's stand-in made `mac/ios-provision-profiles.js` return a null renewer. But production
+`developerFor` (shared/iossign-host.js) always passes `...create()`, a live object, and
+`install()` with `force: true` (a manual install) always calls `renew()`. So the asserted null
+path never happens, and the test pinned nothing about the renewer.
+
+## What changed
+
+The stand-in now hands the host a renewer stub with the real contract of
+`mac/ios-provision-profiles.js`: it returns `{state:'current'}` while the profiles are valid,
+`{state:'account', message: SIGN_IN}` without an Xcode team, and throws when there are no
+profiles. `RENEWER_CASE` picks the case. The stand-in's `install()` closes over the renewer as the
+real `create()` does, asks it when `force` is set, registers and clears the profile check
+(`setCheck`/`clearCheck`), reports the outcome through `onRenewal`, and models the real branching:
+a blocked renewal still installs over valid cached profiles; with no cached profiles it fails
+(SIGN_IN, the missing-profile message, or the scan error).
+
+Asserted:
+- **current**: exit 0, receipt has an empty renewal message, no `Sign in to Xcode` anywhere, and
+  the renewer was live, asked for the exact UDID, answered current, with the check set and cleared.
+- **no Xcode team**: exit 0 (cached profiles install), renewal state `account`, receipt message is
+  `Sign in to Xcode › Settings › Accounts`.
+- **no profiles**: exit 1 with `Xcode has no TwinDesk profiles for this device`, no install recorded.
+- The live renewer is wired through the Mac developer (`accountStatus`/`watchAccount`), replacing
+  round 1's impossible null-renewer assertion.
+
+## Exits (read from the logs)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/iossign-headless.js` | 0 (`iossign-headless: ok`) |
+| `node --check shared/test/iossign-headless.js` | 0 |
+
+## Mutants (each applied alone, run, then reverted; all exit 1)
+
+Product source:
+
+| Mutant | Caught by |
+|---|---|
+| `developerFor` renewer -> `null` | `a current renewal needs no Apple sign-in` |
+| `force: !automatic` -> `false` | `Refresh now records the profile check for the renewal` |
+| `keepNewerInstalled: automatic` -> `true` | `it installs over whatever is there` |
+| `requireNewer: automatic` -> `true` | strict equal |
+| `minExpiry: previous?.expires \|\| 0` -> `1` | strict equal |
+| `renewWithin` 3 days -> 2 | strict equal |
+| UDID `{16}` -> `{15}` | malformed case's stderr match |
+| `path.isAbsolute(argv[3])` -> `true` | relative `--user-data` stderr match |
+
+The renewer model (in the test file):
+
+| Mutant | Caught by |
+|---|---|
+| `signedOut` returns current | `without a team the renewer reports the account` |
+| `noProfiles` returns current (no throw) | the missing-profile stderr match |
+| `onRenewal` call removed | the signed-out receipt has no renewal |
+| the `renew()` call removed | `force: true asked the renewer for the exact device` |
+| `record.renew` removed | `force: true asked the renewer for the exact device` |
+
+## Unresolved
+
+The stand-in still models `install()` rather than running it: the real one needs a signed IPA,
+real Apple certificates and devicectl, which this lane may not touch. The model follows
+`mac/ios-developer-sign.js` lines 507-595, and the product mutants above pin the host-side wiring.
+
+---
+
+# Receipt: headless install contract pinned (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-headless-contract`
+- branch: `t3-headless-contract`, base `9db270e0`
+- head: this commit (the receipt is committed with the test)
+- direction: pin the release-critical headless path `shared/iossign-host.js --install-developer` (verified by B2 and runbook reviews, no automated pin). No push, no install, no signing, no device.
+
+## What changed
+
+One new test, `shared/test/iossign-headless.js`, and this receipt. No product code.
+
+The test drives the real CLI entry (`require.main` argv gate and `installFromCommand`) in child processes. The accepted run loads a stand-in through `--require`: it answers as a Mac, gives the host a fixture developer (`list`/`apps`/`install`), and makes `mac/ios-provision-profiles.js` return a null renewer. Nothing reaches devicectl, the signing helper or the network.
+
+## Contract pinned
+
+| Case | Pinned |
+|---|---|
+| Exact UDID | `00008110-0002285C02BA801E` with an absolute `--user-data` exits 0 and prints a receipt for that UDID |
+| Malformed UDID | `00008110-0002285C02BA801` exits 1 with `Use --install-developer with the exact iPhone or iPad UDID on a Mac`, and installs nothing |
+| `--user-data` absolute | a relative path exits 1 with the usage line, and installs nothing |
+| No Apple sign-in | the host passes `renewer: null`; the Mac developer built with `renewer: null` offers no `accountStatus`/`watchAccount` |
+| Manual-install defaults | `force: true`, `keepNewerInstalled: false`, `requireNewer: false`, `minExpiry: 0`, `renewWithin: 3 * 86400` |
+
+## Exits (read from the logs)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/iossign-headless.js` | 0 (`iossign-headless: ok`) |
+
+Per-case mutants, each applied alone and reverted, all red (exit 1):
+
+| Mutant | Caught by |
+|---|---|
+| `force: !automatic` -> `false` | `a headless install is a manual install` |
+| `keepNewerInstalled: automatic` -> `true` | `it installs over whatever is there` |
+| `requireNewer: automatic` -> `true` | `requireNewer` strict equal |
+| renewer `.create()` -> `{}` | `no Apple sign-in: the renewer is absent` |
+| UDID `{16}` -> `{15}` | malformed case's stderr match |
+| `path.isAbsolute(argv[3])` -> `true` | `a relative --user-data fails` |
+
+## Unresolved
+
+None. No push, no device, no build.
+
+---
+
 # Receipt: Node pin guard on the direct Mac build path (SubQ writer FIX, round 1/3)
 
 - worktree: `~/orca/tmp/t3-buildapp-node`
