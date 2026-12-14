@@ -1,3 +1,322 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 8c)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-8c`
+- branch: `t3-integrated-candidate-8c`, base `e3c237f5` (M8a head)
+- direction: six Grok-cleared lanes, in brief order. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Conflicts / resolution |
+|---|---|---|---|
+| 1 | `sharedlink` | `fde63df2` | conflict in `receipt.md` only; union keeps every lane section |
+| 2 | `tile-harden` | `72c342f3` | conflict in `receipt.md` only; union keeps every lane section |
+| 3 | `gaps-456` | `a880c245` | conflict in `receipt.md` only; union keeps every lane section |
+| 4 | `gaps-789-hardened` | `86da6307` | conflict in `receipt.md` only; union keeps every lane section |
+| 5 | `docs-pins` | `4def02e8` | conflict in `receipt.md` only; union keeps every lane section |
+| 6 | `vercode` | `5907544e` | conflict in `receipt.md` only; union keeps every lane section |
+
+New and changed test files only (plus `UPSTREAMS.md` and `docs/tests.md` rows); no code conflicts.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| foldershare-links | `node shared/test/foldershare-links.js` | 0 (`foldershare-links: ok`) |
+| android-power-tile | `node shared/test/android-power-tile.js` | 0 (`android-power-tile: ok`) |
+| phoneview-camera-no-adb | `node mac/test/phoneview-camera-no-adb.js` | 0 (2 tests, 0 fail) |
+| signer-view | `python3 ios/test/run-signer-view.py` | 0 (`app list and Refresh all checks passed`) |
+| notif-gear-settings | `node mac/test/notif-gear-settings.js` | 0 (`notif-gear-settings: ok`) |
+| search-opens-gear | `node shared/test/search-opens-gear.js` | 0 (4 tests, 0 fail) |
+| ui-feed-dblclick | `node shared/test/ui-feed-dblclick.js` | 0 (4 tests, 0 fail) |
+| ui-glass-updater-banner | `node shared/test/ui-glass-updater-banner.js` | 0 (2 tests, 0 fail) |
+| version-code | `node shared/test/version-code.js` | 0 (`3.3.4 (168); phone and TV codes are 100168`) |
+| about-fork-link (full) | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+| release-matrix (full) | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+| ios-i18n (full) | `node shared/test/ios-i18n.js` | 0 (`1193 texts in 8 languages, placeholders checked`) |
+
+`NODE_PATH` pointed at the coordinator checkout's `node_modules`.
+
+## Unresolved
+
+None.
+
+---
+
+# Port receipt: upstream 902af2f4 (SubQ writer PORT, round 1/3)
+
+- worktree: `~/orca/tmp/t3-port-sharedlink`
+- branch: `t3-port-sharedlink`, base `962b448f`
+- head: `4c64fa37` before this receipt (this receipt is the commit after it)
+- direction: port upstream [902af2f4](https://github.com/InukaAsith/TwinDesk/commit/902af2f4db3b470b1ca49e726c475f9c9c1827e9) into the fork. No push, no upstream, no install, no device.
+
+## State found
+
+`962b448f` already carried the port as `49255563` (adapted to the fork): entry-mode `_local`, `live` tracking, `_cut`, `_serve(false)` closing live connections, the handler's entry option for Delete and Rename, and `shared/test/foldershare-links.js`. Its `UPSTREAMS.md` and `docs/tests.md` rows were present too.
+
+## Missing part ported
+
+`_cut` re-resolved a streaming path against the root it started in without checking that root was still shared with the phone. Unsharing one Drive folder left its download or upload running, while turning the main folder off cut streams from folders still shared. It now builds the phone's current roots (`_roots()`) and keeps a stream only when its root is among them and the path still resolves inside it.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| foldershare-links | `node shared/test/foldershare-links.js` | 0 (`foldershare-links: ok`) |
+| foldershare-folders | `node shared/test/foldershare-folders.js` | 0 (`foldershare-folders: ok`) |
+| foldershare-multiple | `node shared/test/foldershare-multiple.js` | 0 |
+| foldershare-quiet | `node shared/test/foldershare-quiet.js` | 0 (`foldershare-quiet: ok`) |
+| folder-sync | `node shared/test/folder-sync.js` | 0 (`folder-sync: ok`) |
+
+## Mutants (the test must fail; exit read from the log)
+
+| Mutant | Exit |
+|---|---|
+| entry mode disabled in `_local` | 1 |
+| `_cut` checks `shareServe` instead of the phone's roots (the base logic) | 1 (`folder still shared: carries on`) |
+| `_cut` stops destroying the response | 1 |
+| `_serve(false)` stops destroying live streams | 1 |
+| handler stops passing entry mode for Delete and Rename | 1 |
+
+## Unresolved
+
+None.
+
+---
+
+---
+
+---
+
+# Receipt: harden the Android power-tile test (round 2/3)
+
+- Worktree: `~/orca/tmp/t3-tile-harden`
+- Branch: `t3-tile-harden`, base `83c4f093` (round 1 pinned the tile)
+- Scope: `shared/test/android-power-tile.js` and this receipt only. No push, no device, no Gradle.
+
+## Why
+
+Round-1 review found the static parse unfaithful: single-quoted attributes were missed by the
+double-quote regex, a second action or intent-filter failed though valid, `</service>` inside a
+comment truncated the block, and commenting out the service stayed green.
+
+## Change
+
+The manifest is now read with the repository's existing fail-closed XML parser (the one in
+`shared/test/fork-scheme.js`), copied into this test because that file does not export it and no
+package may be added. The parser handles both attribute quotes,
+skips comments, CDATA, processing instructions and declarations, and matches close tags, so a
+commented `</service>` is not a close tag and a commented-out service is not an element.
+
+The same tile assertions are kept: exactly one `<service>` resolves to `<package>.PowerTile`,
+`android:exported="true"`, `android:permission=BIND_QUICK_SETTINGS_TILE`, the QS tile action is
+present among the service's intent-filter actions (extra filters or actions are allowed), and
+`TOGGLEABLE_TILE=true`. The Services.kt class and onClick checks are unchanged.
+
+## Fixtures
+
+The original 12 mutants still fail. Added: a commented-out tile service must fail; single-quoted
+attributes, a second intent-filter/action, and a comment containing `</service>` must pass.
+
+Against the `83c4f093` check: single quotes FAIL, second filter FAIL, comment FAIL, commented-out
+service PASSES (the reported bug). With this change all four are as intended.
+
+## Exit
+
+`node shared/test/android-power-tile.js` -> exit 0 (`android-power-tile: ok`); `node --check` on
+the file -> exit 0.
+
+---
+
+---
+
+# Port-coverage round 1/3: gaps #4, #5, #6 pinned
+
+- Worktree `~/orca/tmp/t3-gaps-456`, branch `t3-gaps-456`, base `af6eaabd`.
+- Audit: `PORT-COVERAGE-AUDIT-R1.md` in `~/orca/tmp/t3-port-coverage` (head `4c44d9a2`), gaps #4, #5, #6 in its risk order.
+- New test files and this receipt only. No product code change, no push, no device.
+
+## Results
+
+| # | Gap (base tree) | Port / upstream | New test | Mutant that must fail it |
+|---|---|---|---|---|
+| 4 | `mac/phoneview.js:121`, `:898` (`openCamera`, `_open`) | `42eaca9b` / `e23e39a4` | `mac/test/phoneview-camera-no-adb.js` | `return void this.bridge.emit(...)` -> `return this.bridge.emit(...)`: `TypeError: Cannot create property 'facing' on boolean 'true'`, 2/2 tests red |
+| 5 | `ios/TwinDesk/UI/SignerView.swift:273-333` (`shown`, `appsCard`, `appRow`) | `cac7083e` / `eae26a13` | `ios/test/run-signer-view.py` (5 `#5` checks) | `shown` returns `list` unchanged: order check red. `s.refresh(app: a.id)` -> `s.refresh()`: routing check red |
+| 6 | `ios/TwinDesk/UI/SignerView.swift:299` (Refresh all condition) | `4a921bc2` / `612e7e71` | `ios/test/run-signer-view.py` (5 `#6` checks) | `(others || s.apps.isEmpty)` -> `others`: no-listed-apps check red |
+
+Each mutant was applied to the single source line, the suite was run, and the source was restored
+with `git checkout --` before the next one. All three mutants exited 1.
+
+## Runs (exit codes read from the log)
+
+```
+node mac/test/phoneview-camera-no-adb.js        exit 0  (2 tests pass)
+python3 ios/test/run-signer-view.py             exit 0  (10 checks pass, "signer-view: app list and Refresh all checks passed")
+```
+
+Mutant runs: `node` exit 1, `python3` exit 1 three times (one per mutant above).
+
+## How the pins work, and their limits
+
+- **#4** builds the real `PhoneViews` with stubbed Electron (`app`, `screen`, `ipcMain`, `BrowserWindow`),
+  a bridge with a `popup` listener (so `EventEmitter.emit` answers `true`, the historical failure),
+  and no ADB serial. One test sends the production `t:phone.camera` message; the other calls
+  `openCamera` and asserts it returns nothing. Both assert the popup text, no window and an empty
+  camera state. Windows are stubbed: no rendering, session or phone is exercised.
+- **#5/#6** read `SignerView.swift` at run time, extract the exact `shown`, `appsCard` and `appRow`
+  declarations by their anchor lines, and compile them against a harness whose `Signer`, `Core` and
+  SwiftUI views are recording stubs. The assertions run the extracted production logic: TwinDesk
+  ordering and insertion, per-app Refresh routing, and when Refresh all is built. The extraction
+  fails loudly if a declaration is renamed or reshaped. Layout, rendering, disabled styling and
+  TalkBack are not exercised; the UI around the three declarations is stubbed.
+
+`docs/tests.md` was not updated because the brief limited the change to new test files and this
+receipt. The run commands are in each test file's header and above.
+
+---
+
+---
+
+# Receipt: port-coverage gaps 7, 8, 9 pinned
+
+- Worktree: `~/orca/tmp/t3-gaps-789`
+- Branch: `t3-gaps-789`, base `af6eaabd` (the round-3 integration candidate)
+- Audit read: `PORT-COVERAGE-AUDIT-R1.md` in `~/orca/tmp/t3-port-coverage` (head `4c44d9a2`, base `af6eaabd`)
+- Direction: gaps #7, #8, #9 in the audit's risk order. New test files only, plus this receipt. No product code changed, no push, no device.
+
+## Gaps pinned
+
+| # | Risk | Port commit (upstream) | Pinned by | What must fail if it regresses |
+|---|---|---|---|---|
+| 7 | Low-Med | `9873ee99` (`d4f1c0b3`) | `mac/test/notif-gear-settings.js`, `shared/test/search-opens-gear.js` | The phone battery/disconnect card is in `UI.gearView`'s settings (never in top or main), holds both alert rows, and each switch saves its own key and value. A setting found by search inside a hidden `.feed-settings`/`.gear-settings` opens it first; an already shown one, or one outside settings, is left alone. |
+| 8 | Low | `6d7910f5` (`b898e251`) | `shared/test/ui-feed-dblclick.js` | A double-click on a Recent bubble copies by history ID (and clears the selection); a double-click on a button or link inside it does not; an image row takes it only when it can be copied. |
+| 9 | Low | `7ab50c83` (`42525c2f`) | `shared/test/ui-glass-updater-banner.js` | The update banner is sticky, and the Glass rule for it sets `-webkit-backdrop-filter` and `backdrop-filter` to the same real blur (`blur(24px)`). |
+
+## Mutants (each test red, then the source restored)
+
+| Test | Mutant | Exit |
+|---|---|---|
+| `mac/test/notif-gear-settings.js` | `batCard` moved from `settings: [batCard]` into `main`, settings empty | 1 (`the settings hold the phone battery and disconnect card`) |
+| `shared/test/search-opens-gear.js` | the `closest('.feed-settings, .gear-settings')` + `settings.open()` lines removed from `shared/ui-search.js` | 1 (opened `[]`, expected `['open']`) |
+| `shared/test/ui-feed-dblclick.js` | the `b.ondblclick = ...` line removed from `shared/ui-feed.js` | 1 (the bubble takes no double-click) |
+| `shared/test/ui-glass-updater-banner.js` | `.glass .updater-banner { ... }` removed from `shared/ui-glass.css` | 1 (`one Glass rule for the banner`) |
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| gap 7a | `node mac/test/notif-gear-settings.js` | 0 (`notif-gear-settings: ok`) |
+| gap 7b | `node shared/test/search-opens-gear.js` | 0 (3 pass) |
+| gap 8 | `node shared/test/ui-feed-dblclick.js` | 0 (4 pass) |
+| gap 9 | `node shared/test/ui-glass-updater-banner.js` | 0 (2 pass) |
+| neighbours | `node shared/test/ui-feed.js`, `node shared/test/search.js`, `node mac/test/notification-permission.js` | 0 each |
+
+## Open
+
+`docs/tests.md` rows for these four fixtures are not added here: the brief limits this lane to new test files and this receipt. The coordinating lane should add them.
+
+---
+
+---
+
+# Receipt: port-coverage gap 7 hardened (round 2/3)
+
+- Worktree: `~/orca/tmp/t3-gap7-harden`
+- Branch: `t3-gap7-harden`, base `e8af6ea8` (the gap 7/8/9 pin)
+- Scope: only the gap 7 test files (`mac/test/notif-gear-settings.js`, `shared/test/search-opens-gear.js`) and this receipt. No product code, push or device.
+
+## Review holes, fixed
+
+1. **The not-above walk skipped lists.** `find()` recursed only into `.children`, but `gear.top` and `gear.main` are arrays, so it returned nothing and "the card is not above the settings" could never fail. It now walks arrays as well as node children, so a card in either list is found.
+2. **The search stub had no parent chain.** `row.parentElement` was `null`, so `ui-search.js`'s hidden-ancestor walk never reached the hidden `.gear-settings`, and a row that the real search skips was modelled as a result. The row now chains row -> settings -> page. A row under a closed gear is skipped (not offered); a row found while the gear was open still reopens it when the gear closes before the pick.
+
+## Mutants (source mutated, test red, then restored)
+
+| Test | Mutant | Exit |
+|---|---|---|
+| `mac/test/notif-gear-settings.js` | `batCard` also placed in `gear.main` (kept in settings) | 1 (`the card is not above the settings`, 1 !== 0) |
+| `shared/test/search-opens-gear.js` | the `closest('.feed-settings, .gear-settings')` + `settings.open()` lines removed from `shared/ui-search.js` | 1 (`a setting whose gear closes before the pick reopens it`: opened `[]`, expected `['open']`) |
+
+The earlier "card only moved to main" mutant also exits 1, now on the settings-length assertion.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| gap 7a | `node mac/test/notif-gear-settings.js` | 0 (`notif-gear-settings: ok`) |
+| gap 7b | `node shared/test/search-opens-gear.js` | 0 (4 pass) |
+| neighbours | `node shared/test/ui-feed.js`, `node shared/test/search.js`, `node mac/test/notification-permission.js` | 0 each |
+
+---
+
+---
+
+# Receipt — SubQ writer docs, round 1/3: pin-fixture rows
+
+- Worktree: `~/orca/tmp/t3-docs-pins`
+- Branch: `t3-docs-pins`, base `962b448f` (integrated candidate 6)
+- Changed: `docs/tests.md` (three rows added, the About fork links row updated), this receipt. No other file.
+- No push, no upstream, no install, no device.
+
+## Read
+
+- `t3-ios-keys-pin` `4ff0d2fd`: `shared/test/viewer-key-mods-parity.js` in full, its commit message and receipt.
+- `t3-mesh-wire-pin` `d9cc0a7b`: `mac/mesh/test/phone-apps-wire.test.js` in full, its commit message and receipt.
+- `t3-tile-pin` `83c4f093`: `shared/test/android-power-tile.js` in full, its commit message.
+- `t3-licence-pin` `67aa52cd`: the `mac/test/about-fork-link.js` diff, its commit message and receipt.
+
+Each row was written from the fixture source, not copied from a branch docs hunk.
+
+## Rows
+
+1. **Viewer key-modifier bits** (added, `new`): the parity fixture reads Android's `modBits`, the Mac viewer's `mods`, iOS `Keys.mods` and `HeldKeys.modifiers` as written and requires each to equal Android's Shift 1, Control 2, Alt 4, Meta 8 mapping, with eight held keys and one bit per modifier.
+2. **Mesh phone apps and text backup wiring** (added, `new`): the real `mac/mesh/ipc.js` and `preload-control.js` against a fake Electron and phone bridge; both routes registered and exposed, list/remove/restore dispatched to the active serial, a needed package refused before adb, the bridge read at call time (off, then a new serial), and `textBackup` reaching the phone hub once.
+3. **Quick Settings power tile wiring** (added, `new`): the real manifest and `Services.kt` pass; the tile service is exported with its permission, one action and toggleable meta-data, and `onClick()` runs Exit, starts `TwinService` and falls back to the app. Manifest-only and Kotlin-only mutants each fail.
+4. **About fork links** (updated, `existing`): the handset GNU General Public License v3 row must open the upstream licence blob, and a missing row fails at `handset About licence link`.
+
+The three pin fixtures are not in this base; the rows describe them for the candidate that merges the pins.
+
+## Run
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .`
+
+Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
+
+---
+
+---
+
+# Receipt — SubQ writer version-code pin, round 1/3
+
+- Worktree: `~/orca/tmp/t3-vercode-pin`
+- Branch: `t3-vercode-pin`, base `962b448f` (Release matrix row integrated into candidate 6)
+- Changed: `shared/test/version-code.js` (new), this receipt. No other file.
+- No push, no Gradle run, no device.
+
+## Read
+
+`ios/ForkBuild.xcconfig` (4 lines), `android/app/build.gradle.kts` (167 lines), `android-tv/app/build.gradle.kts` (76 lines), and `ios/project.yml` (its `MARKETING_VERSION`). Hosted CI runs every `shared/test/*.js` with `node` (`.github/workflows/test.yml`), so the new file is gated without a new command.
+
+## Test
+
+`shared/test/version-code.js` reads the three files and evaluates the contract without Gradle:
+
+- `ios/ForkBuild.xcconfig` has exactly one `CURRENT_PROJECT_VERSION = N` with N in 1–9999.
+- Each Gradle file sources `../ios/ForkBuild.xcconfig` (one `fileContents(...)` line) and carries exactly one `CURRENT_PROJECT_VERSION` Regex literal. That literal, run as JavaScript with the multiline and global flags, finds exactly one assignment and reads the same N.
+- Each `versionCode` is one expression of the shape `<literal> + forkBuild`; the literal plus N equals `100000 + N`.
+- Each `versionName` is exactly `ios/project.yml`'s one `MARKETING_VERSION`.
+
+## Run
+
+| Check | Command | Exit |
+|---|---|---|
+| green | `node shared/test/version-code.js` | 0, `version-code: 3.3.4 (168); phone and TV codes are 100168` |
+| mutant: xcconfig 168 → 169 | change the one assignment, then the command | 0, `version-code: 3.3.4 (169); phone and TV codes are 100169` (the codes follow) |
+| mutant: TV `100_000 + forkBuild` → `100_000 - forkBuild` | change the formula, then the command | 1, `android-tv/app/build.gradle.kts: versionCode is a literal plus forkBuild, not '100_000 - forkBuild'` |
+
+Each mutant file was restored with `git checkout --`; `git status --short` then showed only the new test file. The exit codes were read from the log.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 8)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-8a`
@@ -1242,46 +1561,3 @@ No push, no device, no build.
   push, no devices.
 - Unresolved: the test pins the bit mappings, not the UIKit event wiring
   (`KeyProxy.pressesBegan`/`pressesEnded` → `onKey` → `key()`); that still needs a simulator or device.
-
-# Port receipt: upstream 902af2f4 (SubQ writer PORT, round 1/3)
-
-- worktree: `~/orca/tmp/t3-port-sharedlink`
-- branch: `t3-port-sharedlink`, base `962b448f`
-- head: `4c64fa37` before this receipt (this receipt is the commit after it)
-- direction: port upstream [902af2f4](https://github.com/InukaAsith/TwinDesk/commit/902af2f4db3b470b1ca49e726c475f9c9c1827e9) into the fork. No push, no upstream, no install, no device.
-
-## State found
-
-`962b448f` already carried the port as `49255563` (adapted to the fork): entry-mode `_local`, `live` tracking, `_cut`, `_serve(false)` closing live connections, the handler's entry option for Delete and Rename, and `shared/test/foldershare-links.js`. Its `UPSTREAMS.md` and `docs/tests.md` rows were present too.
-
-## Missing part ported
-
-`_cut` re-resolved a streaming path against the root it started in without checking that root was still shared with the phone. Unsharing one Drive folder left its download or upload running, while turning the main folder off cut streams from folders still shared. It now builds the phone's current roots (`_roots()`) and keeps a stream only when its root is among them and the path still resolves inside it.
-
-## Test results (exit read from the log)
-
-| Check | Command | Exit |
-|---|---|---|
-| foldershare-links | `node shared/test/foldershare-links.js` | 0 (`foldershare-links: ok`) |
-| foldershare-folders | `node shared/test/foldershare-folders.js` | 0 (`foldershare-folders: ok`) |
-| foldershare-multiple | `node shared/test/foldershare-multiple.js` | 0 |
-| foldershare-quiet | `node shared/test/foldershare-quiet.js` | 0 (`foldershare-quiet: ok`) |
-| folder-sync | `node shared/test/folder-sync.js` | 0 (`folder-sync: ok`) |
-
-## Mutants (the test must fail; exit read from the log)
-
-| Mutant | Exit |
-|---|---|
-| entry mode disabled in `_local` | 1 |
-| `_cut` checks `shareServe` instead of the phone's roots (the base logic) | 1 (`folder still shared: carries on`) |
-| `_cut` stops destroying the response | 1 |
-| `_serve(false)` stops destroying live streams | 1 |
-| handler stops passing entry mode for Delete and Rename | 1 |
-
-## Unresolved
-
-None.
-
----
-
-` | `28c3e6dd` | `d49857c0` | none | cle
