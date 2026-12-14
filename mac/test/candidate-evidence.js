@@ -3,20 +3,25 @@
 //   - source.sha and source.tree are this checkout's HEAD and HEAD^{tree};
 //   - targets is a non-empty object naming the targets the candidate covers (mac, ios, android
 //     or tv). Only the targets it names are checked; an absent target is not required, and the
-//     accepted line says which are covered;
+//     accepted line says which are covered and which are not promised;
 //   - each target names its own artifact file (one file cannot stand for two targets) and its
-//     own sha256, which is the digest of that file, and its own build and variant, which are
-//     read from that artifact's own metadata: an XML Info.plist (CFBundleVersion and
-//     CFBundleShortVersionString) for mac and ios, aapt-style badging (versionCode and
-//     versionName) for android and tv. The build must be ios/ForkBuild.xcconfig at the source
-//     commit (an APK's versionCode is 100000 more) and the variant must be the metadata's;
-//   - recovery is a Git ref to a separate previous commit: it resolves, is neither HEAD nor the
-//     candidate, and is an ancestor of the candidate. A local artifact copy is refused.
+//     own sha256, which is the digest of that file. The artifact is read as what its extension
+//     claims, with a read-only parser: an .ipa or .apk must be a zip, an .ipa's
+//     Payload/<app>.app/Info.plist is read with plutil, an .apk's package line with aapt2 (or
+//     aapt), and an .dmg must pass hdiutil imageinfo. Text renamed to a package is refused;
+//   - the package id the artifact reports is the target's own (a handset APK is not a TV one).
+//     Its build and variant are the metadata's, the build must be ios/ForkBuild.xcconfig at the
+//     source commit (an APK's versionCode is 100000 more), and the record's build and variant
+//     must repeat them. A format with no read-only metadata parser (.dmg) is reported as not
+//     verified; a sidecar is never accepted in its place;
+//   - recovery is a fully specified 40-hex commit id (not a branch, tag or HEAD) that resolves
+//     to an ancestor of the candidate whose ForkBuild is lower. A local artifact copy is refused.
 // Artifact paths resolve against the evidence file's directory (absolute paths as they are).
 // Run with: node mac/test/candidate-evidence.js [evidence.json] [--repo <checkout>]
-// Without an evidence file it checks a good synthetic record and the bad variants against a
-// throwaway Git repository. No device, signing, install or real artifact is used; only temp
-// files and temp Git metadata.
+//           node mac/test/candidate-evidence.js --inspect <artifact>
+// Without an evidence file it checks good and bad synthetic records against a throwaway Git
+// repository. No device, signing, install or real artifact is used; only temp files and temp Git
+// metadata. --inspect prints one artifact's parsed metadata, read-only.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -28,13 +33,21 @@ const path = require('node:path');
 
 const SCHEMA = 'twindesk-candidate-evidence/2';
 const TARGETS = ['mac', 'ios', 'android', 'tv'];
-const APPLE_TARGETS = ['mac', 'ios'];
 const BUILD_CONFIG = 'ios/ForkBuild.xcconfig';
 const VERSION_CODE_OFFSET = 100000;
 const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const VARIANTS = ['standard', 'full', 'debug', 'release'];
 const ARTIFACT_SUFFIX = /\.(apk|aab|ipa|dmg|app|zip)$/i;
+// The one format each target ships, and the package that format must name.
+const TARGET_FORMAT = { mac: '.dmg', ios: '.ipa', android: '.apk', tv: '.apk' };
+const TARGET_ID = {
+  mac: 'io.github.alexfoxtm.twindesk',
+  ios: 'io.github.alexfoxtm.twindesk.ios',
+  android: 'io.github.alexfoxtm.twindesk.android',
+  tv: 'com.twindesk.tv',
+};
+const MAX_BUFFER = 64 * 1024 * 1024;
 
 function git(repo, args) {
   const run = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
@@ -55,18 +68,6 @@ function exactKeys(value, allowed, at, problems) {
   }
 }
 
-// The synthetic artifact carries its own metadata as text. An Apple one is an XML Info.plist;
-// an Android one is aapt-style badging. Only the fields the record repeats are read.
-function plistString(text, key) {
-  const match = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(text);
-  return match ? match[1] : null;
-}
-
-function badgingPackage(text) {
-  const match = /^package: name='[^']*' versionCode='([0-9]+)' versionName='([^']*)'$/m.exec(text);
-  return match ? { versionCode: Number(match[1]), versionName: match[2] } : null;
-}
-
 // The variant is the suffix of the version name; no suffix is the standard build.
 function variantOf(version) {
   if (typeof version !== 'string') return null;
@@ -75,36 +76,214 @@ function variantOf(version) {
   return match[1] || 'standard';
 }
 
-// Returns {build, variant, problems} read from one artifact's own metadata.
-function metadata(target, text) {
-  if (APPLE_TARGETS.includes(target)) {
-    const rawBuild = plistString(text, 'CFBundleVersion');
-    const version = plistString(text, 'CFBundleShortVersionString');
-    const problems = [];
-    const build = /^[1-9][0-9]*$/.test(rawBuild || '') ? Number(rawBuild) : null;
-    if (build === null) problems.push('Info.plist has no CFBundleVersion');
-    const variant = variantOf(version);
-    if (variant === null) problems.push('Info.plist has no version-name variant');
-    return { build, variant, problems };
+// --- read-only artifact parsers -------------------------------------------------------------
+
+function isZip(file) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const head = Buffer.alloc(4);
+    const read = fs.readSync(fd, head, 0, 4, 0);
+    return read === 4 && head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04;
+  } finally {
+    fs.closeSync(fd);
   }
-  const pkg = badgingPackage(text);
-  if (!pkg) return { build: null, variant: null, problems: ['badging has no package line with versionCode and versionName'] };
-  const problems = [];
-  const build = pkg.versionCode >= VERSION_CODE_OFFSET ? pkg.versionCode - VERSION_CODE_OFFSET : null;
-  if (build === null) problems.push(`versionCode ${pkg.versionCode} is not ${VERSION_CODE_OFFSET} + build`);
-  const variant = variantOf(pkg.versionName);
-  if (variant === null) problems.push('badging has no version-name variant');
-  return { build, variant, problems };
 }
 
-// Returns every reason one target's record does not describe its own artifact; empty means it does.
+function zipEntries(file) {
+  const list = spawnSync('unzip', ['-Z1', file], { encoding: 'utf8', maxBuffer: MAX_BUFFER });
+  if (list.status !== 0) return null;
+  return list.stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+}
+
+function zipRead(file, entry) {
+  const out = spawnSync('unzip', ['-p', file, entry], { maxBuffer: MAX_BUFFER });
+  return out.status === 0 ? out.stdout : null;
+}
+
+// One key from an XML or binary plist on stdin, without writing the plist anywhere.
+function plistValue(buffer, key) {
+  const out = spawnSync('plutil', ['-extract', key, 'raw', '-o', '-', '-'], {
+    input: buffer,
+    encoding: 'utf8',
+    maxBuffer: MAX_BUFFER,
+  });
+  return out.status === 0 ? out.stdout.trim() : null;
+}
+
+function executable(file) {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function which(name) {
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    const file = path.join(dir, name);
+    if (executable(file)) return file;
+  }
+  return null;
+}
+
+function androidRoots() {
+  return [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT,
+    path.join(os.homedir(), 'Library', 'Android', 'sdk')].filter(Boolean);
+}
+
+// aapt2 first, then aapt, from PATH or the Android SDK's newest build-tools.
+function androidTool() {
+  for (const name of ['aapt2', 'aapt']) {
+    const found = which(name);
+    if (found) return found;
+  }
+  for (const root of androidRoots()) {
+    const buildTools = path.join(root, 'build-tools');
+    if (!fs.existsSync(buildTools)) continue;
+    const versions = fs.readdirSync(buildTools)
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).reverse();
+    for (const version of versions) {
+      for (const name of ['aapt2', 'aapt']) {
+        const file = path.join(buildTools, version, name);
+        if (executable(file)) return file;
+      }
+    }
+  }
+  return null;
+}
+
+function androidJar() {
+  for (const root of androidRoots()) {
+    const platforms = path.join(root, 'platforms');
+    if (!fs.existsSync(platforms)) continue;
+    const versions = fs.readdirSync(platforms)
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).reverse();
+    for (const version of versions) {
+      const jar = path.join(platforms, version, 'android.jar');
+      if (fs.existsSync(jar)) return jar;
+    }
+  }
+  return null;
+}
+
+// Reads one artifact as the format its extension claims. problems refuse it; notes say what a
+// read-only parser could not prove. A sidecar is never read: only the artifact file itself.
+function inspectArtifact(target, file) {
+  const result = { format: path.extname(file).toLowerCase(), id: null, build: null, variant: null,
+    version: null, problems: [], notes: [] };
+  const wanted = TARGET_FORMAT[target];
+  if (result.format !== wanted) {
+    result.problems.push(`unsupported format ${result.format || '(none)'} for ${target} (expected ${wanted})`);
+    return result;
+  }
+  if (wanted === '.ipa') inspectIpa(file, result);
+  else if (wanted === '.apk') inspectApk(file, result);
+  else inspectDmg(file, result);
+  return result;
+}
+
+function inspectIpa(file, result) {
+  result.format = 'ipa';
+  if (!isZip(file)) {
+    result.problems.push('is not a zip archive (an .ipa is a zip holding Payload/<app>.app)');
+    return;
+  }
+  const entries = zipEntries(file);
+  if (entries === null) {
+    result.problems.push('cannot list the .ipa archive');
+    return;
+  }
+  const plists = entries.filter((entry) => /^Payload\/[^/]+\.app\/Info\.plist$/.test(entry));
+  if (plists.length === 0) {
+    result.problems.push('has no Payload/<app>.app/Info.plist');
+    return;
+  }
+  if (plists.length > 1) {
+    result.problems.push(`is ambiguous: ${plists.length} Payload/<app>.app/Info.plist entries`);
+    return;
+  }
+  const plist = zipRead(file, plists[0]);
+  if (plist === null) {
+    result.problems.push(`cannot read ${plists[0]}`);
+    return;
+  }
+  result.id = plistValue(plist, 'CFBundleIdentifier');
+  const rawBuild = plistValue(plist, 'CFBundleVersion');
+  result.build = /^[1-9][0-9]*$/.test(rawBuild || '') ? Number(rawBuild) : null;
+  result.version = plistValue(plist, 'CFBundleShortVersionString');
+  result.variant = variantOf(result.version);
+  if (result.id === null) result.problems.push('Info.plist has no CFBundleIdentifier');
+  if (result.build === null) result.problems.push('Info.plist has no numeric CFBundleVersion');
+  if (result.variant === null) result.problems.push('Info.plist has no version-name variant');
+}
+
+function inspectApk(file, result) {
+  result.format = 'apk';
+  if (!isZip(file)) {
+    result.problems.push('is not a zip archive (an .apk is a zip holding AndroidManifest.xml)');
+    return;
+  }
+  const entries = zipEntries(file);
+  if (entries === null || !entries.includes('AndroidManifest.xml')) {
+    result.problems.push('has no AndroidManifest.xml');
+    return;
+  }
+  const tool = androidTool();
+  if (!tool) {
+    result.notes.push('package metadata not verified: no aapt2 or aapt');
+    return;
+  }
+  const dump = spawnSync(tool, ['dump', 'badging', file], { encoding: 'utf8', maxBuffer: MAX_BUFFER });
+  if (dump.status !== 0) {
+    result.problems.push(`${path.basename(tool)} dump badging failed`);
+    return;
+  }
+  const pkg = /^package: name='([^']*)'(?: versionCode='([0-9]+)')?(?: versionName='([^']*)')?/m.exec(dump.stdout);
+  if (!pkg) {
+    result.problems.push('badging has no package line');
+    return;
+  }
+  result.id = pkg[1];
+  if (pkg[2] === undefined) result.notes.push('build not verified: badging has no versionCode');
+  else {
+    const code = Number(pkg[2]);
+    if (code >= VERSION_CODE_OFFSET) result.build = code - VERSION_CODE_OFFSET;
+    else result.problems.push(`versionCode ${code} is not ${VERSION_CODE_OFFSET} + build`);
+  }
+  if (pkg[3] === undefined) result.notes.push('variant not verified: badging has no versionName');
+  else {
+    result.version = pkg[3];
+    result.variant = variantOf(pkg[3]);
+    if (result.variant === null) result.problems.push('badging has no version-name variant');
+  }
+}
+
+// hdiutil imageinfo reads the image header without attaching it. The bundle inside cannot be
+// read without mounting, which is not done here, so its metadata is reported as not verified.
+function inspectDmg(file, result) {
+  result.format = 'dmg';
+  const info = spawnSync('hdiutil', ['imageinfo', file], { encoding: 'utf8', maxBuffer: MAX_BUFFER });
+  if (info.status !== 0) {
+    result.problems.push('is not a disk image (hdiutil imageinfo failed)');
+    return;
+  }
+  result.notes.push('build and variant not verified: reading a .dmg needs a mount, which is not allowed');
+}
+
+// --- record checks -------------------------------------------------------------------------
+
+// Returns every reason one target's record does not describe its own artifact, and what could
+// not be verified. Empty problems means it does.
 function verifyTarget(target, entry, { baseDir, head, expectedBuild, artifactPaths }) {
   const problems = [];
+  const notes = [];
   const at = `targets.${target}`;
-  if (!isObject(entry)) return [`${at} must be an object`];
+  if (!isObject(entry)) return { problems: [`${at} must be an object`], notes };
   exactKeys(entry, ['artifact', 'build', 'variant'], at, problems);
 
-  let meta = null;
+  let inspected = null;
   if (!isObject(entry.artifact)) {
     problems.push(`${at}.artifact must be an object`);
   } else {
@@ -117,17 +296,23 @@ function verifyTarget(target, entry, { baseDir, head, expectedBuild, artifactPat
       if (artifactPaths.has(file)) problems.push(`${at}.artifact.path ${artifactPath} is another target's artifact`);
       artifactPaths.add(file);
       if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
-        problems.push(`${at}.artifact.path ${artifactPath} does not exist`);
+        problems.push(`${at}.artifact.path ${artifactPath} does not exist as a file`);
       } else {
+        const actual = digest(file);
         if (typeof entry.artifact.sha256 !== 'string' || !HEX64.test(entry.artifact.sha256)) {
           problems.push(`${at}.artifact.sha256 must be a lowercase sha256 digest`);
-        } else if (digest(file) !== entry.artifact.sha256) {
-          problems.push(`${at}.artifact.sha256 ${entry.artifact.sha256} is not the digest of ${artifactPath} (${digest(file)})`);
+        } else if (actual !== entry.artifact.sha256) {
+          problems.push(`${at}.artifact.sha256 ${entry.artifact.sha256} is not the digest of ${artifactPath} (${actual})`);
         }
-        meta = metadata(target, fs.readFileSync(file, 'utf8'));
-        for (const problem of meta.problems) problems.push(`${at}: ${problem}`);
+        inspected = inspectArtifact(target, file);
+        for (const problem of inspected.problems) problems.push(`${at}: ${problem}`);
+        for (const note of inspected.notes) notes.push(`${at}: ${note}`);
       }
     }
+  }
+
+  if (inspected && inspected.id !== null && inspected.id !== TARGET_ID[target]) {
+    problems.push(`${at}: artifact package id ${inspected.id} is not ${TARGET_ID[target]}`);
   }
 
   if (!Number.isInteger(entry.build) || entry.build < 1) {
@@ -136,56 +321,72 @@ function verifyTarget(target, entry, { baseDir, head, expectedBuild, artifactPat
     if (expectedBuild !== null && entry.build !== expectedBuild) {
       problems.push(`${at}.build ${entry.build} disagrees with ${BUILD_CONFIG} ${expectedBuild} at ${head}`);
     }
-    if (meta && meta.build !== null && entry.build !== meta.build) {
-      problems.push(`${at}.build ${entry.build} is not the artifact metadata build ${meta.build}`);
+    if (inspected && inspected.build !== null) {
+      if (entry.build !== inspected.build) {
+        problems.push(`${at}.build ${entry.build} is not the artifact metadata build ${inspected.build}`);
+      }
+      if (expectedBuild !== null && inspected.build !== expectedBuild) {
+        problems.push(`${at}: artifact metadata build ${inspected.build} is not ${BUILD_CONFIG} ${expectedBuild} at ${head}`);
+      }
     }
-  }
-  if (meta && meta.build !== null && expectedBuild !== null && meta.build !== expectedBuild) {
-    problems.push(`${at}: artifact metadata build ${meta.build} is not ${BUILD_CONFIG} ${expectedBuild} at ${head}`);
   }
 
   if (!VARIANTS.includes(entry.variant)) {
     problems.push(`${at}.variant must be one of ${VARIANTS.join(', ')}`);
-  } else if (meta && meta.variant !== null && entry.variant !== meta.variant) {
-    problems.push(`${at}.variant ${entry.variant} is not the artifact metadata variant ${meta.variant}`);
+  } else if (inspected && inspected.variant !== null && entry.variant !== inspected.variant) {
+    problems.push(`${at}.variant ${entry.variant} is not the artifact metadata variant ${inspected.variant}`);
   }
-  return problems;
+  return { problems, notes };
 }
 
-// Returns every reason the recovery cannot be the separate previous commit; empty means it can.
-// The candidate is the evidence source, so HEAD and the candidate are both refused, as is a
-// descendant, an unrelated commit, a missing ref and any local artifact copy.
-function verifyRecovery(recovery, { repo, baseDir, candidate, head }) {
+// Returns every reason the recovery cannot be the separate previous commit, and what could not be
+// checked. Only a fully specified 40-hex commit id is accepted; a branch, tag or HEAD is not, and
+// neither is the candidate, a non-ancestor, or an ancestor whose build is not lower.
+function verifyRecovery(recovery, { repo, baseDir, candidate, head, expectedBuild }) {
   const problems = [];
-  if (typeof recovery !== 'string' || recovery.trim() === '') {
-    return ['recovery must be a Git ref to a separate previous commit'];
+  const notes = [];
+  if (typeof recovery !== 'string' || !HEX40.test(recovery)) {
+    return { problems: ['recovery must be a fully specified 40-hex commit id, not a branch, tag or HEAD'], notes };
   }
   if (path.isAbsolute(recovery) ||
     fs.existsSync(path.resolve(repo, recovery)) ||
     fs.existsSync(path.resolve(baseDir, recovery))) {
-    return [`recovery ${recovery} is a local copy, not a Git commit`];
+    return { problems: [`recovery ${recovery} is a local copy, not a Git commit`], notes };
   }
   if (ARTIFACT_SUFFIX.test(recovery)) {
-    return [`recovery ${recovery} is an artifact, not a Git commit`];
+    return { problems: [`recovery ${recovery} is an artifact, not a Git commit`], notes };
   }
   const resolved = git(repo, ['rev-parse', '--verify', '--quiet', `${recovery}^{commit}`]);
   if (!resolved) {
     problems.push(`recovery ${recovery} does not resolve to a commit in ${repo}`);
+  } else if (resolved !== recovery) {
+    problems.push(`recovery ${recovery} is not the commit itself (it peels to ${resolved})`);
   } else if (resolved === head || resolved === candidate) {
-    problems.push(`recovery ${recovery} is HEAD or the candidate itself (${resolved}), not a separate previous commit`);
-  } else if (typeof candidate === 'string' && HEX40.test(candidate)) {
+    problems.push(`recovery ${recovery} is HEAD or the candidate itself, not a separate previous commit`);
+  } else if (typeof candidate !== 'string' || !HEX40.test(candidate)) {
+    notes.push('recovery ancestry not verified: the candidate is not a 40-hex commit id');
+  } else {
     const ancestor = spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', resolved, candidate], { encoding: 'utf8' });
     if (ancestor.status !== 0) {
       problems.push(`recovery ${recovery} (${resolved}) is not an ancestor of the candidate ${candidate}`);
+    } else {
+      const config = git(repo, ['show', `${resolved}:${BUILD_CONFIG}`]);
+      const match = config === null ? null : /^CURRENT_PROJECT_VERSION = ([1-9][0-9]{0,3})$/m.exec(config);
+      if (!match) problems.push(`recovery ${recovery} has no ${BUILD_CONFIG} build number`);
+      else if (expectedBuild === null) notes.push('recovery build not compared: the candidate build is unknown');
+      else if (Number(match[1]) >= expectedBuild) {
+        problems.push(`recovery ${recovery} build ${match[1]} is not lower than the candidate build ${expectedBuild}`);
+      }
     }
   }
-  return problems;
+  return { problems, notes };
 }
 
-// Returns every reason the record cannot describe this candidate; empty means accepted.
+// Returns every reason the record cannot describe this candidate, and what could not be verified.
 function verifyRecord(record, { repo, baseDir }) {
   const problems = [];
-  if (!isObject(record)) return ['evidence must be one JSON object'];
+  const notes = [];
+  if (!isObject(record)) return { problems: ['evidence must be one JSON object'], notes };
   exactKeys(record, ['schema', 'source', 'targets', 'recovery'], 'evidence', problems);
   if (record.schema !== SCHEMA) problems.push(`evidence.schema must be ${SCHEMA}`);
 
@@ -226,49 +427,60 @@ function verifyRecord(record, { repo, baseDir }) {
     }
     for (const target of TARGETS) {
       if (Object.prototype.hasOwnProperty.call(record.targets, target)) {
-        problems.push(...verifyTarget(target, record.targets[target], { baseDir, head, expectedBuild, artifactPaths }));
+        const result = verifyTarget(target, record.targets[target], { baseDir, head, expectedBuild, artifactPaths });
+        problems.push(...result.problems);
+        notes.push(...result.notes);
       }
     }
   }
 
   if (record.recovery === undefined) {
-    problems.push('recovery must be a Git ref to a separate previous commit');
+    problems.push('recovery must be a fully specified 40-hex commit id of a previous commit');
   } else {
     const candidate = isObject(record.source) && typeof record.source.sha === 'string' ? record.source.sha : null;
-    problems.push(...verifyRecovery(record.recovery, { repo, baseDir, candidate, head }));
+    const result = verifyRecovery(record.recovery, { repo, baseDir, candidate, head, expectedBuild });
+    problems.push(...result.problems);
+    notes.push(...result.notes);
   }
-  return problems;
+  return { problems, notes };
 }
 
+// --- command line and fixtures ---------------------------------------------------------------
+
 function usage() {
-  return 'usage: node mac/test/candidate-evidence.js [evidence.json] [--repo <checkout>]';
+  return 'usage: node mac/test/candidate-evidence.js [evidence.json] [--repo <checkout>]\n' +
+    '       node mac/test/candidate-evidence.js --inspect <artifact>';
 }
 
 function parseArgs(argv) {
-  const options = { evidence: null, repo: null };
+  const options = { evidence: null, repo: null, inspect: null };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--repo') {
       options.repo = argv[++i];
       if (!options.repo) throw Error(usage());
-    } else if (argv[i].startsWith('--') || options.evidence !== null) {
+    } else if (argv[i] === '--inspect') {
+      options.inspect = argv[++i];
+      if (!options.inspect) throw Error(usage());
+    } else if (argv[i].startsWith('--') || options.evidence !== null || options.inspect !== null) {
       throw Error(usage());
     } else {
       options.evidence = argv[i];
     }
   }
+  if (options.evidence !== null && options.inspect !== null) throw Error(usage());
   return options;
 }
 
-// A throwaway checkout with a previous release, a candidate and an unrelated side commit, so
-// recovery is checked the same way in a full and a shallow clone of the real repository.
+// A throwaway checkout with a previous release, an equal and a higher build, the candidate and an
+// unrelated side commit, so recovery is checked the same way in a full and a shallow clone.
 function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'candidate-evidence-'));
   try {
     const repo = path.join(dir, 'repo');
     const init = spawnSync('git', ['init', '-q', '-b', 'main', repo], { encoding: 'utf8' });
     assert.equal(init.status, 0, init.stderr);
-    const at = (args) => {
-      const run = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+    const at = (args, cwd = repo) => {
+      const run = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
       assert.equal(run.status, 0, `git ${args.join(' ')}: ${run.stderr}`);
       return run.stdout.trim();
     };
@@ -276,17 +488,18 @@ function fixture() {
     at(['config', 'user.email', 'candidate-evidence@example.invalid']);
 
     fs.mkdirSync(path.join(repo, 'ios'));
-    fs.writeFileSync(path.join(repo, BUILD_CONFIG), 'CURRENT_PROJECT_VERSION = 167\n');
-    fs.writeFileSync(path.join(repo, 'README.md'), 'previous release\n');
-    at(['add', '.']);
-    at(['commit', '-q', '-m', 'previous release']);
-    const previous = at(['rev-parse', 'HEAD']);
+    const commit = (buildNumber, message) => {
+      fs.writeFileSync(path.join(repo, BUILD_CONFIG), `CURRENT_PROJECT_VERSION = ${buildNumber}\n`);
+      fs.writeFileSync(path.join(repo, 'README.md'), `${message}\n`);
+      at(['add', '.']);
+      at(['commit', '-q', '-m', message]);
+      return at(['rev-parse', 'HEAD']);
+    };
+    const previous = commit(167, 'previous release');
     at(['tag', 'recovery-167']);
-
-    fs.writeFileSync(path.join(repo, BUILD_CONFIG), 'CURRENT_PROJECT_VERSION = 168\n');
-    fs.writeFileSync(path.join(repo, 'README.md'), 'candidate\n');
-    at(['commit', '-q', '-am', 'candidate']);
-    const head = at(['rev-parse', 'HEAD']);
+    const equal = commit(168, 'an equal build');
+    const higher = commit(169, 'a higher build');
+    const head = commit(168, 'candidate');
     const tree = at(['rev-parse', 'HEAD^{tree}']);
     const build = 168;
 
@@ -297,9 +510,11 @@ function fixture() {
     const side = at(['rev-parse', 'HEAD']);
     at(['checkout', '-q', 'main']);
 
-    const plist = (buildNumber, version) => `<?xml version="1.0" encoding="UTF-8"?>
+    const plist = (id, buildNumber, version) => `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
+  <key>CFBundleIdentifier</key>
+  <string>${id}</string>
   <key>CFBundleVersion</key>
   <string>${buildNumber}</string>
   <key>CFBundleShortVersionString</key>
@@ -307,33 +522,95 @@ function fixture() {
 </dict>
 </plist>
 `;
-    const badging = (versionCode, versionName) =>
-      `package: name='io.github.alexfoxtm.twindesk.android' versionCode='${versionCode}' versionName='${versionName}'\n`;
-    const files = {
-      mac: `TwinDesk-${build}-mac.Info.plist`,
-      ios: `TwinDesk-${build}-ios.Info.plist`,
-      android: `TwinDesk-${build}-android.badging`,
-      tv: `TwinDesk-${build}-tv.badging`,
-      oldIos: `TwinDesk-${build - 1}-ios.Info.plist`,
+    const files = {};
+    const stage = fs.mkdtempSync(path.join(dir, 'stage-'));
+    const makeIpa = (name, id, buildNumber, version) => {
+      const work = fs.mkdtempSync(path.join(stage, 'ipa-'));
+      const app = path.join(work, 'Payload', 'TwinDesk.app');
+      fs.mkdirSync(app, { recursive: true });
+      fs.writeFileSync(path.join(app, 'Info.plist'), plist(id, buildNumber, version));
+      const file = path.join(dir, name);
+      const zipped = spawnSync('zip', ['-q', '-r', file, 'Payload'], { cwd: work, encoding: 'utf8' });
+      assert.equal(zipped.status, 0, zipped.stderr);
+      files[name] = file;
+      return file;
     };
-    fs.writeFileSync(path.join(dir, files.mac), plist(build, '3.3.4'));
-    fs.writeFileSync(path.join(dir, files.ios), plist(build, '3.3.4-full'));
-    fs.writeFileSync(path.join(dir, files.android), badging(VERSION_CODE_OFFSET + build, '3.3.4-debug'));
-    fs.writeFileSync(path.join(dir, files.tv), badging(VERSION_CODE_OFFSET + build, '3.3.4'));
-    fs.writeFileSync(path.join(dir, files.oldIos), plist(build - 1, '3.3.4-full'));
-    const digestOf = (name) => digest(path.join(dir, name));
+
+    makeIpa('TwinDesk-168-ios.ipa', TARGET_ID.ios, build, '3.3.4-full');
+    makeIpa('TwinDesk-167-ios.ipa', TARGET_ID.ios, build - 1, '3.3.4-full');
+    makeIpa('TwinDesk-168-ios-wrong-id.ipa', 'com.example.not-twindesk', build, '3.3.4-full');
+    for (const [name, text] of [['TwinDesk-text.ipa', 'this is not a package\n'],
+      ['TwinDesk-text.apk', 'this is not a package\n'],
+      ['TwinDesk-text.dmg', 'this is not a disk image\n']]) {
+      files[name] = path.join(dir, name);
+      fs.writeFileSync(files[name], text);
+    }
+    files['TwinDesk-168.zip'] = path.join(dir, 'TwinDesk-168.zip');
+    fs.copyFileSync(files['TwinDesk-168-ios.ipa'], files['TwinDesk-168.zip']);
+
+    // A real .dmg proves the format path; its metadata stays unverified. makehybrid builds it
+    // without mounting anything, and hdiutil is standard on macOS.
+    let dmg = null;
+    if (which('hdiutil')) {
+      const source = path.join(stage, 'dmg-source');
+      fs.mkdirSync(source, { recursive: true });
+      fs.writeFileSync(path.join(source, 'TwinDesk.txt'), 'candidate\n');
+      dmg = path.join(dir, 'TwinDesk-168-mac.dmg');
+      const made = spawnSync('hdiutil', ['makehybrid', '-quiet', '-hfs', '-o', dmg, source], { encoding: 'utf8' });
+      if (made.status !== 0) dmg = null;
+    }
+
+    // Real APKs from aapt2 and android.jar, when the SDK is present: a handset one and a TV one.
+    const aapt = androidTool();
+    const jar = androidJar();
+    const makeApk = (name, id, versionCode, versionName) => {
+      const work = fs.mkdtempSync(path.join(stage, 'apk-'));
+      const manifest = path.join(work, 'AndroidManifest.xml');
+      fs.writeFileSync(manifest, `<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="${id}" android:versionCode="${versionCode}" android:versionName="${versionName}">
+  <application android:label="TwinDesk" />
+</manifest>
+`);
+      const file = path.join(dir, name);
+      const linked = spawnSync(aapt, ['link', '-o', file, '--manifest', manifest, '-I', jar], { encoding: 'utf8' });
+      assert.equal(linked.status, 0, linked.stderr);
+      files[name] = file;
+      return file;
+    };
+    let handset = null;
+    let handsetAgain = null;
+    let television = null;
+    if (aapt && jar) {
+      handset = makeApk('TwinDesk-168-android.apk', TARGET_ID.android, VERSION_CODE_OFFSET + build, '3.3.4-debug');
+      handsetAgain = makeApk('TwinDesk-168-android-again.apk', TARGET_ID.android, VERSION_CODE_OFFSET + build, '3.3.4-debug');
+      television = makeApk('TwinDesk-168-tv.apk', TARGET_ID.tv, VERSION_CODE_OFFSET + build, '3.3.4');
+    } else {
+      console.log('candidate-evidence: apk cases not verified (no aapt2/aapt and android.jar)');
+    }
+
+    // The cases below are meant to run, not to pass by being skipped.
+    assert.ok(files['TwinDesk-168-ios.ipa']);
+    if (which('hdiutil')) assert.ok(dmg, 'the dmg fixture should be present');
+    if (aapt && jar) assert.ok(handset && television, 'the apk fixtures should be present');
+
+    const digestOf = (name) => digest(files[name]);
+    const artifact = (name) => ({ path: path.basename(files[name]), sha256: digestOf(name) });
+
+    const targets = {
+      ios: { artifact: artifact('TwinDesk-168-ios.ipa'), build, variant: 'full' },
+    };
+    if (dmg) {
+      files['TwinDesk-168-mac.dmg'] = dmg;
+      targets.mac = { artifact: artifact('TwinDesk-168-mac.dmg'), build, variant: 'standard' };
+    }
+    if (handset) targets.android = { artifact: artifact('TwinDesk-168-android.apk'), build, variant: 'debug' };
+    if (television) targets.tv = { artifact: artifact('TwinDesk-168-tv.apk'), build, variant: 'standard' };
 
     const good = {
       schema: SCHEMA,
       source: { sha: head, tree },
-      targets: {
-        mac: { artifact: { path: files.mac, sha256: digestOf(files.mac) }, build, variant: 'standard' },
-        ios: { artifact: { path: files.ios, sha256: digestOf(files.ios) }, build, variant: 'full' },
-        android: { artifact: { path: files.android, sha256: digestOf(files.android) }, build, variant: 'debug' },
-        tv: { artifact: { path: files.tv, sha256: digestOf(files.tv) }, build, variant: 'standard' },
-      },
-      // A real ref this checkout has: the previous release commit, never HEAD.
-      recovery: 'recovery-167',
+      targets,
+      // A real immutable commit this checkout has: the previous release, never HEAD.
+      recovery: previous,
     };
 
     const variant = (change) => {
@@ -342,7 +619,7 @@ function fixture() {
       return copy;
     };
     const check = (name, record, expected) => {
-      const problems = verifyRecord(record, { repo, baseDir: dir });
+      const { problems } = verifyRecord(record, { repo, baseDir: dir });
       if (expected === null) {
         assert.deepEqual(problems, [], `${name} should be accepted`);
         return;
@@ -353,38 +630,66 @@ function fixture() {
     };
 
     check('the good synthetic candidate', good, null);
-    // Only the targets presented are checked: mac and android here, with ios and tv absent.
+    const covered = TARGETS.filter((target) => good.targets[target]);
+    // Only the targets presented are checked; the accepted record names what it covers.
+    const keep = covered.slice(0, Math.max(1, covered.length - 1));
     check('a partial matrix', variant((r) => {
-      delete r.targets.ios;
-      delete r.targets.tv;
+      r.targets = Object.fromEntries(keep.map((target) => [target, r.targets[target]]));
     }), null);
     check('a source from another commit', variant((r) => { r.source.sha = side; }), 'source.sha');
     const otherTree = tree.slice(0, -1) + (tree.endsWith('0') ? '1' : '0');
     check('another tree', variant((r) => { r.source.tree = otherTree; }), 'source.tree');
     check('a build from another source', variant((r) => { r.targets.ios.build = build - 1; }), 'targets.ios.build');
     check('an artifact built from another source', variant((r) => {
-      r.targets.ios.artifact = { path: files.oldIos, sha256: digestOf(files.oldIos) };
+      r.targets.ios.artifact = artifact('TwinDesk-167-ios.ipa');
     }), `metadata build ${build - 1} is not`);
     check('a variant that differs from its artifact', variant((r) => { r.targets.ios.variant = 'standard'; }), 'targets.ios.variant');
-    check('a digest from another file', variant((r) => { r.targets.mac.artifact.sha256 = digestOf(files.ios); }), 'sha256');
-    check("another target's artifact file", variant((r) => {
-      r.targets.ios.artifact = { path: files.mac, sha256: digestOf(files.mac) };
-    }), "another target's artifact");
-    check('a missing artifact', variant((r) => { r.targets.mac.artifact.path = 'missing.dmg'; }), 'does not exist');
-    check('an unknown target', variant((r) => { r.targets.watch = r.targets.mac; }), 'not a target');
+    check('a digest from another file', variant((r) => { r.targets.ios.artifact.sha256 = digestOf('TwinDesk-167-ios.ipa'); }), 'sha256');
+    check('a wrong bundle id', variant((r) => {
+      r.targets.ios.artifact = artifact('TwinDesk-168-ios-wrong-id.ipa');
+    }), 'package id');
+    check('text instead of an IPA', variant((r) => {
+      r.targets.ios.artifact = artifact('TwinDesk-text.ipa');
+    }), 'not a zip');
+    check('an unsupported format', variant((r) => {
+      r.targets.ios.artifact = artifact('TwinDesk-168.zip');
+    }), 'unsupported format');
+    check('text instead of a DMG', variant((r) => {
+      r.targets = { mac: { artifact: artifact('TwinDesk-text.dmg'), build, variant: 'standard' } };
+    }), 'not a disk image');
+    check('text instead of an APK', variant((r) => {
+      r.targets = { android: { artifact: artifact('TwinDesk-text.apk'), build, variant: 'standard' } };
+    }), 'not a zip');
+    check('a missing artifact', variant((r) => { r.targets.ios.artifact.path = 'missing.ipa'; }), 'does not exist');
+    check('an unknown target', variant((r) => { r.targets.watch = r.targets.ios; }), 'not a target');
     check('no targets', variant((r) => { r.targets = {}; }), 'non-empty');
-    check('a target without a build', variant((r) => { delete r.targets.tv.build; }), 'targets.tv.build');
-    check('the Android version code as a build', variant((r) => {
-      r.targets.android.build = VERSION_CODE_OFFSET + build;
-    }), 'targets.android.build');
-    check('a recovery at HEAD', variant((r) => { r.recovery = 'HEAD'; }), 'not a separate previous commit');
+    check('a target without a build', variant((r) => { delete r.targets.ios.build; }), 'targets.ios.build');
+    const pair = [['ios', 'mac'], ['android', 'ios'], ['tv', 'android']]
+      .find(([later, earlier]) => good.targets[later] && good.targets[earlier]);
+    if (pair) {
+      check("another target's artifact file", variant((r) => {
+        r.targets[pair[0]].artifact = { ...r.targets[pair[1]].artifact };
+      }), "another target's artifact");
+    }
+    if (handsetAgain) {
+      check('the Android version code as a build', variant((r) => {
+        r.targets.android.build = VERSION_CODE_OFFSET + build;
+      }), 'targets.android.build');
+      check('a handset APK as the TV package', variant((r) => {
+        r.targets.tv.artifact = artifact('TwinDesk-168-android-again.apk');
+      }), `package id ${TARGET_ID.android} is not ${TARGET_ID.tv}`);
+    }
+
+    check('a recovery tag name', variant((r) => { r.recovery = 'recovery-167'; }), '40-hex');
+    check('a recovery branch name', variant((r) => { r.recovery = 'main'; }), '40-hex');
+    check('a recovery at HEAD', variant((r) => { r.recovery = 'HEAD'; }), '40-hex');
+    check('an abbreviated recovery', variant((r) => { r.recovery = previous.slice(0, 12); }), '40-hex');
     check('a recovery at the candidate', variant((r) => { r.recovery = head; }), 'not a separate previous commit');
     check('a recovery that is not an ancestor', variant((r) => { r.recovery = side; }), 'not an ancestor');
-    check('a recovery ref that does not resolve', variant((r) => {
-      r.recovery = 'refs/tags/twindesk-candidate-no-such-ref';
-    }), 'does not resolve');
-    check('a recovery that is a local copy', variant((r) => { r.recovery = files.mac; }), 'local copy');
-    check('a spare APK as recovery', variant((r) => { r.recovery = 'TwinDesk-spare.apk'; }), 'not a Git commit');
+    check('a recovery with an equal build', variant((r) => { r.recovery = equal; }), 'not lower than the candidate build');
+    check('a recovery with a higher build', variant((r) => { r.recovery = higher; }), 'not lower than the candidate build');
+    check('a recovery ref that does not resolve', variant((r) => { r.recovery = 'f'.repeat(40); }), 'does not resolve');
+    check('a recovery that is an artifact path', variant((r) => { r.recovery = files['TwinDesk-168-ios.ipa']; }), '40-hex');
 
     const write = (name, record) => {
       const file = path.join(dir, name);
@@ -395,24 +700,43 @@ function fixture() {
     const accepted = run(write('good.json', good));
     assert.equal(accepted.status, 0, accepted.stderr);
     assert.match(accepted.stdout, /accepted/);
-    assert.match(accepted.stdout, /targets: mac, ios, android, tv/);
+    assert.match(accepted.stdout, new RegExp(`targets: ${covered.join(', ')}`));
+    if (dmg) assert.match(accepted.stdout, /not verified: targets\.mac/);
     const partial = run(write('partial.json', variant((r) => {
-      delete r.targets.ios;
-      delete r.targets.tv;
+      r.targets = Object.fromEntries(keep.map((target) => [target, r.targets[target]]));
     })));
     assert.equal(partial.status, 0, partial.stderr);
-    assert.match(partial.stdout, /targets: mac, android/);
-    const refused = run(write('refused.json', variant((r) => { r.targets.mac.artifact.sha256 = digestOf(files.ios); })));
+    assert.match(partial.stdout, new RegExp(`targets: ${keep.join(', ')}`));
+    const notPromised = TARGETS.filter((target) => !keep.includes(target));
+    if (notPromised.length) assert.match(partial.stdout, new RegExp(`not promised: ${notPromised.join(', ')}`));
+    const refused = run(write('refused.json', variant((r) => { r.targets.ios.artifact.sha256 = digestOf('TwinDesk-167-ios.ipa'); })));
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /refused/);
     assert.match(refused.stderr, /sha256/);
     const recoveryRefused = run(write('recovery-refused.json', variant((r) => { r.recovery = 'HEAD'; })));
     assert.equal(recoveryRefused.status, 1, recoveryRefused.stdout);
-    assert.match(recoveryRefused.stderr, /not a separate previous commit/);
+    assert.match(recoveryRefused.stderr, /40-hex/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
   console.log('candidate-evidence: ok');
+}
+
+function inspect(file) {
+  const resolved = path.resolve(file);
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+    console.error(`candidate-evidence: ${file} is not a file`);
+    return 2;
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  const target = { '.ipa': 'ios', '.apk': 'android', '.dmg': 'mac' }[ext];
+  if (!target) {
+    console.error(`candidate-evidence: ${file} is not a claimed .ipa, .apk or .dmg`);
+    return 2;
+  }
+  const result = inspectArtifact(target, resolved);
+  console.log(JSON.stringify({ file, ...result }, null, 2));
+  return result.problems.length ? 1 : 0;
 }
 
 function main(argv) {
@@ -423,6 +747,7 @@ function main(argv) {
     console.error(error.message);
     return 2;
   }
+  if (options.inspect !== null) return inspect(options.inspect);
   if (options.evidence === null) {
     fixture();
     return 0;
@@ -435,7 +760,10 @@ function main(argv) {
     console.error(`candidate-evidence: refused ${options.evidence}: ${error.message}`);
     return 1;
   }
-  const problems = verifyRecord(record, { repo: path.resolve(options.repo || process.cwd()), baseDir: path.dirname(file) });
+  const { problems, notes } = verifyRecord(record, {
+    repo: path.resolve(options.repo || process.cwd()),
+    baseDir: path.dirname(file),
+  });
   if (problems.length) {
     console.error(`candidate-evidence: refused ${options.evidence}`);
     for (const problem of problems) console.error(`  - ${problem}`);
@@ -443,7 +771,12 @@ function main(argv) {
   }
   const covered = TARGETS.filter((target) => isObject(record.targets) &&
     Object.prototype.hasOwnProperty.call(record.targets, target));
-  console.log(`candidate-evidence: accepted ${options.evidence} (targets: ${covered.join(', ')})`);
+  const missing = TARGETS.filter((target) => !covered.includes(target));
+  const coverage = missing.length
+    ? `targets: ${covered.join(', ')}; not promised: ${missing.join(', ')}`
+    : `targets: ${covered.join(', ')}`;
+  console.log(`candidate-evidence: accepted ${options.evidence} (${coverage})`);
+  for (const note of notes) console.log(`  not verified: ${note}`);
   return 0;
 }
 
