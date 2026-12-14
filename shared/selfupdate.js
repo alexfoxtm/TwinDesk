@@ -326,9 +326,12 @@ class SelfUpdate {
         throw new Error(`The disk image’s system extension is ${extensionID || 'unnamed'}, not TwinDesk Camera`);
       }
     }
-    // Both fields are read even without a tag, so a malformed or unreadable plist is a refusal
-    // rather than a skip; the comparison itself is skipped when no release is named.
-    for (const bundle of await bundleVersions(staged, plistField, { strict: true })) {
+    // The marketing field is read even without a tag, so a malformed or unreadable plist is a
+    // refusal rather than a skip. CFBundleVersion is read only when the release tag names a build:
+    // on a marketing-only or no-tag flow an absent build is allowed, as it was before the
+    // exact-build rule, and the comparison is skipped when no release is named.
+    const want = releaseFields(version);
+    for (const bundle of await bundleVersions(staged, plistField, { strict: true, build: !!(want && want.build !== null) })) {
       if (!version) continue;
       const why = releaseMismatch(version, bundle);
       if (why) throw new Error(`The disk image's ${bundle.name} ${why}`);
@@ -439,15 +442,17 @@ function requiredSystemExtensions(app) {
 }
 
 // Both version fields of each bundle. read(plist, key) is the platform's plist reader; a fixture
-// can pass its own, so the comparison is tested without a signed app.
-async function bundleVersions(app, read, opts) {
+// can pass its own, so the comparison is tested without a signed app. build: false reads only the
+// marketing field: a release tag without a build never requires CFBundleVersion, so a bundle that
+// genuinely has none is not a refusal there.
+async function bundleVersions(app, read, { build = true, ...opts } = {}) {
   const out = [];
   for (const bundle of bundleDirs(app, opts)) {
     const plist = path.join(bundle.dir, 'Contents', 'Info.plist');
     out.push({
       name: bundle.name,
       short: await read(plist, 'CFBundleShortVersionString'),
-      build: await read(plist, 'CFBundleVersion'),
+      build: build ? await read(plist, 'CFBundleVersion') : null,
     });
   }
   return out;

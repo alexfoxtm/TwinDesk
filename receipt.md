@@ -1,50 +1,46 @@
-# Receipt: Mac updater _macCheck bundle set
+# Receipt: Mac updater _macCheck and an absent CFBundleVersion
 
-Base: `541b979c` (the canonical core comparison, passed by an independent review). Branch:
-`t3-maccheck-bundle`. Worktree: `~/orca/tmp/t3-maccheck-bundle`.
+Base: `d641d219` (Mac updater: require the canonical Share extension, check the Camera one).
+Branch: `t3-maccheck-tagless`. Worktree: `~/orca/tmp/t3-maccheck-tagless`.
 
-## Bundle rules
+## Rule
 
-`shared/selfupdate.js` `_macCheck`, for the canonical owned fork flavor
-(`CFBundleIdentifier` `io.github.alexfoxtm.twindesk`):
+`shared/selfupdate.js` `_macCheck`, for the canonical owned fork flavor (`CFBundleIdentifier`
+`io.github.alexfoxtm.twindesk`):
 
-- `MacShareShare.appex` is required by exact name in `Contents/PlugIns`, even when the installed
-  app predates it. Every `.appex` the installed app ships is still required as before.
-- The Camera system extension (`io.github.alexfoxtm.twindesk.camera`) in
-  `Contents/Library/SystemExtensions` is optional. It is required only when the installed app has
-  it; when present (in either app) its `CFBundleIdentifier` must be TwinDesk Camera and both
-  version fields are checked against the release like every other bundle. It is never required
-  on a profile where it is absent.
+- `CFBundleVersion` is read only when the release tag names a build. A no-tag (debug) or
+  marketing-only flow does not read or require it, so a genuinely absent key is accepted there,
+  exactly as an absent build was allowed before the exact-build rule. The marketing field is still
+  read from every bundle, so a malformed or unreadable plist is still a refusal, never a skip.
+- A fork tag that names a build keeps the exact, canonical comparison: decimal, 1..9999, no leading
+  zero, and a higher or lower build is another release.
+- Unchanged: the signature and designated-requirement checks, the app identifier, the required
+  MacShareShare extension in `Contents/PlugIns`, every installed `.appex`, and the Camera system
+  extension. The installed Camera inventory is discovered by PATH (this TwinDesk's
+  `Contents/Library/SystemExtensions`); the staged Camera's `CFBundleIdentifier` is validated as
+  TwinDesk Camera when it is present, and its version fields are checked like every other bundle.
 - Broadcast is not a Mac requirement.
-- The no-tag / marketing-only flow still ignores the build, but still reads every field and still
-  requires the canonical structure. A fork tag with a build keeps the exact, canonical comparison.
-- Signature, designated-requirement, identifier and non-Mac paths are unchanged.
 
 ## Fixture
 
 `shared/test/selfupdate-mac-check.js` drives the real `_macCheck` with fake codesign/plutil and
-disposable named bundles: `TwinDesk Fork.app`, `MacShareShare.appex`
-(`io.github.alexfoxtm.twindesk.share`) and, per case,
-`io.github.alexfoxtm.twindesk.camera.systemextension`. No disk image is mounted, signed,
-downloaded or installed.
+disposable named bundles. The no-build cases remove the key entirely (`setField(dir,
+'CFBundleVersion', undefined)`) on the app and on MacShareShare as separate cases, for both the
+marketing-only and no-tag flows, alongside the present-empty and malformed-plist cases. No disk
+image is mounted, signed, downloaded or installed.
 
 ## Cases and exits
 
-Green: `node shared/test/selfupdate-mac-check.js` -> exit 0, 26 ok. Cases cover the tag's exact
-fields; a higher, leading-zero or above-9999 build; a different marketing version; wrong
-extension and system extension builds and versions; malformed and unreadable plists; unreadable
-extension and system extension lists; a missing MacShareShare with and without the old app
-having it; an old app without MacShareShare updating to one; Camera present, absent, dropped,
-wrong identity, malformed and wrong version; marketing-only and no-tag flows accepting a changed
-or empty build; and those flows still refusing a malformed plist or a missing canonical extension.
+Green: `node shared/test/selfupdate-mac-check.js` -> exit 0, 33 ok. `node
+shared/test/selfupdate-mac-version.js` -> exit 0; it adds a `build: false` reader that throws if
+`CFBundleVersion` is read.
 
-Red: `SELFUPDATE_JS=<541b979c:shared/selfupdate.js> node shared/test/selfupdate-mac-check.js` ->
-exit 1, 18 ok, 8 refused-by-nothing: system extension list unreadable, canonical MacShareShare
-when the old app lacks it, Camera wrong identity, malformed Camera plist, Camera build and
-marketing version, Camera dropped, and no-tag canonical MacShareShare.
+Red: `SELFUPDATE_JS=<d641d219:shared/selfupdate.js> node shared/test/selfupdate-mac-check.js` ->
+exit 1, 29 ok, 4 refused-by-nothing: the app and MacShareShare with the key omitted, on the
+marketing-only and no-tag flows. The present-empty cases passed on the base, which is why they did
+not catch this.
 
-Other checks, all exit 0: `selfupdate-mac-version`, `selfupdate-started`, `selfupdate-download`,
-`updates`, `updates-install-race`, `mac/test/fork-identity.js`, `node --check` on the changed
-files.
+Other checks, all exit 0: `selfupdate-started`, `selfupdate-download`, `updates`,
+`updates-install-race`, `mac/test/fork-identity.js`, and `node --check` on the changed files.
 
-No build, device, network, signing, install, release or version bump was used.
+No real package, update, installation, network, push or merge was used.
