@@ -12,8 +12,12 @@
 //   - the package id the artifact reports is the target's own (a handset APK is not a TV one).
 //     Its build and variant are the metadata's, the build must be ios/ForkBuild.xcconfig at the
 //     source commit (an APK's versionCode is 100000 more), and the record's build and variant
-//     must repeat them. A format with no read-only metadata parser (.dmg) is reported as not
-//     verified; a sidecar is never accepted in its place;
+//     must repeat them. A version name with no suffix is 'unknown', not 'standard': the full and
+//     standard packages share one package id and version name, so neither a file name nor a
+//     missing line proves the flavor. A record naming a specific variant is refused when the
+//     metadata is unknown; 'unknown' is accepted only where the record asks for it. A format
+//     with no read-only metadata parser (.dmg) is reported as not verified; a sidecar is never
+//     accepted in its place;
 //   - recovery is a fully specified 40-hex commit id (not a branch, tag or HEAD) that resolves
 //     to an ancestor of the candidate whose ForkBuild is lower. A local artifact copy is refused.
 // Artifact paths resolve against the evidence file's directory (absolute paths as they are).
@@ -37,7 +41,7 @@ const BUILD_CONFIG = 'ios/ForkBuild.xcconfig';
 const VERSION_CODE_OFFSET = 100000;
 const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
-const VARIANTS = ['standard', 'full', 'debug', 'release'];
+const VARIANTS = ['standard', 'full', 'debug', 'release', 'unknown'];
 const ARTIFACT_SUFFIX = /\.(apk|aab|ipa|dmg|app|zip)$/i;
 // The one format each target ships, and the package that format must name.
 const TARGET_FORMAT = { mac: '.dmg', ios: '.ipa', android: '.apk', tv: '.apk' };
@@ -68,12 +72,14 @@ function exactKeys(value, allowed, at, problems) {
   }
 }
 
-// The variant is the suffix of the version name; no suffix is the standard build.
+// The variant is the suffix of the version name. No suffix is 'unknown', never 'standard': the
+// full and standard packages share one package id and version name, so the metadata cannot tell
+// them apart, and a missing line proves nothing either.
 function variantOf(version) {
   if (typeof version !== 'string') return null;
   const match = /^[0-9]+(?:\.[0-9]+)*(?:-([a-z]+))?$/.exec(version);
   if (!match) return null;
-  return match[1] || 'standard';
+  return match[1] || 'unknown';
 }
 
 // --- read-only artifact parsers -------------------------------------------------------------
@@ -252,8 +258,10 @@ function inspectApk(file, result) {
     if (code >= VERSION_CODE_OFFSET) result.build = code - VERSION_CODE_OFFSET;
     else result.problems.push(`versionCode ${code} is not ${VERSION_CODE_OFFSET} + build`);
   }
-  if (pkg[3] === undefined) result.notes.push('variant not verified: badging has no versionName');
-  else {
+  if (pkg[3] === undefined) {
+    result.variant = 'unknown';
+    result.notes.push('variant unknown: badging has no versionName');
+  } else {
     result.version = pkg[3];
     result.variant = variantOf(pkg[3]);
     if (result.variant === null) result.problems.push('badging has no version-name variant');
@@ -334,7 +342,11 @@ function verifyTarget(target, entry, { baseDir, head, expectedBuild, artifactPat
   if (!VARIANTS.includes(entry.variant)) {
     problems.push(`${at}.variant must be one of ${VARIANTS.join(', ')}`);
   } else if (inspected && inspected.variant !== null && entry.variant !== inspected.variant) {
-    problems.push(`${at}.variant ${entry.variant} is not the artifact metadata variant ${inspected.variant}`);
+    if (inspected.variant === 'unknown') {
+      problems.push(`${at}.variant ${entry.variant} is not proven: the artifact metadata cannot tell the flavors apart (unknown)`);
+    } else {
+      problems.push(`${at}.variant ${entry.variant} is not the artifact metadata variant ${inspected.variant}`);
+    }
   }
   return { problems, notes };
 }
@@ -603,7 +615,8 @@ function fixture() {
       targets.mac = { artifact: artifact('TwinDesk-168-mac.dmg'), build, variant: 'standard' };
     }
     if (handset) targets.android = { artifact: artifact('TwinDesk-168-android.apk'), build, variant: 'debug' };
-    if (television) targets.tv = { artifact: artifact('TwinDesk-168-tv.apk'), build, variant: 'standard' };
+    // The TV APK's version name has no suffix, so its flavor is unknown, not standard.
+    if (television) targets.tv = { artifact: artifact('TwinDesk-168-tv.apk'), build, variant: 'unknown' };
 
     const good = {
       schema: SCHEMA,
@@ -678,6 +691,17 @@ function fixture() {
       check('a handset APK as the TV package', variant((r) => {
         r.targets.tv.artifact = artifact('TwinDesk-168-android-again.apk');
       }), `package id ${TARGET_ID.android} is not ${TARGET_ID.tv}`);
+      // A specific variant is a requirement: unknown metadata never satisfies it.
+      check('a standard variant the APK cannot prove', variant((r) => {
+        r.targets.tv.variant = 'standard';
+      }), 'not proven');
+      // unknown is honest only where the metadata is unknown, not where it proves a flavor.
+      check('an unknown variant where the APK proves one', variant((r) => {
+        r.targets.android.variant = 'unknown';
+      }), 'metadata variant debug');
+      check('an unknown variant the APK cannot prove', variant((r) => {
+        r.targets = { tv: r.targets.tv };
+      }), null);
     }
 
     check('a recovery tag name', variant((r) => { r.recovery = 'recovery-167'; }), '40-hex');
