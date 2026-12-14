@@ -484,6 +484,8 @@ function softKeyboardText(f, name) {
   assert.strictEqual(deleted('👨‍👩‍👧'), 1, `${name}: a ZWJ family is one`);
   assert.strictEqual(deleted('👍🏽'), 1, `${name}: a skin tone adds no Backspace`);
   assert.strictEqual(deleted('میکنم'), 5, `${name}: a ZWNJ stays in the Persian letter before it`);
+  assert.strictEqual(deleted('คำ'), 1, `${name}: a Thai SARA AM stays with its consonant`);
+  assert.strictEqual(deleted('ຄຳ'), 1, `${name}: a Lao AM stays with its consonant`);
   assert.strictEqual(deleted('क्ष'), 1, `${name}: an Indic conjunct is one`);
   assert.strictEqual(deleted('क्‍ष'), 1, `${name}: an Indic ZWJ conjunct is one`);
   assert.strictEqual(deleted('a\u200Db'), 2, `${name}: a ZWJ before a non-emoji joins nothing new`);
