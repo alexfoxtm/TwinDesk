@@ -1411,3 +1411,27 @@ The four Electron window suites (`i18n-mac-window`, `i18n-player-window`, `i18n-
 ## Unresolved
 
 None. No push, no device, no build.
+
+---
+
+# Receipt — SubQ writer docs micro-fix, round 1/3: screen-sharing row
+
+- Worktree: `~/orca/tmp/t3-screen-row`
+- Branch: `t3-screen-row`, base `962b448f`
+- Changed: `docs/permissions.md` (the screen-sharing row), this receipt. No other file.
+
+## Read
+
+- `mac/stream.js` at the base. `restart()` (`:335`) returns on `!this.getSettings().sharing.on`: the sharing switch checks only the feature switch. `_source()` (`:218`) throws `Screen Recording permission required` when `systemPreferences.getMediaAccessStatus('screen') !== 'granted'`, and `_source()` runs at capture start (`:67`, `:379`). So the OS permission is enforced when capture starts, not at the toggle.
+
+## Row
+
+**Screen, input, files, clipboard, notifications** (updated, in the resource table): the Allowed cell now adds that, for a screen, the OS permission is checked at capture start, not when the switch is turned on (`mac/stream.js`). The switch, pairing and capability text are unchanged.
+
+## Run
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .`
+
+Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
+
+No push, no build, no install, no device.
