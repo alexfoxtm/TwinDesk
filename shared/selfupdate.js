@@ -288,11 +288,21 @@ class SelfUpdate {
     const same = await run('/usr/bin/codesign', ['--verify', '--test-requirement', `=${req}`, staged]);
     if (same.code !== 0) throw new Error('The new version is signed differently: macOS would ask for its permissions again, so update it from the disk image');
     const plist = path.join(staged, 'Contents', 'Info.plist');
-    const id = (await run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', plist])).out.trim();
-    const mine = (await run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', path.join(app, 'Contents', 'Info.plist')])).out.trim();
+    const id = await plistField(plist, 'CFBundleIdentifier');
+    const mine = await plistField(path.join(app, 'Contents', 'Info.plist'), 'CFBundleIdentifier', 'This TwinDesk’s');
     if (!id || id !== mine) throw new Error('The disk image holds another app');
-    if (!version) return;
-    for (const bundle of await bundleVersions(staged, plistField)) {
+    // Every extension this TwinDesk ships must still be there: an update that silently dropped
+    // one would install an app less capable than the one it replaces.
+    const stagedBundles = bundleDirs(staged, { strict: true });
+    for (const name of requiredExtensions(app)) {
+      if (!stagedBundles.some((bundle) => bundle.name.toLowerCase() === name.toLowerCase())) {
+        throw new Error(`The disk image is missing the ${name} extension`);
+      }
+    }
+    // Both fields are read even without a tag, so a malformed or unreadable plist is a refusal
+    // rather than a skip; the comparison itself is skipped when no release is named.
+    for (const bundle of await bundleVersions(staged, plistField, { strict: true })) {
+      if (!version) continue;
       const why = releaseMismatch(version, bundle);
       if (why) throw new Error(`The disk image's ${bundle.name} ${why}`);
     }
@@ -340,16 +350,30 @@ class SelfUpdate {
   }
 }
 
-// One field of a bundle's Info.plist, from the Mac's plist tool.
-const plistField = async (plist, key) =>
-  (await run('/usr/bin/plutil', ['-extract', key, 'raw', plist])).out.trim();
+// One field of a bundle's Info.plist, from the Mac's plist tool. A plist that can't be read is a
+// refusal naming the bundle, never an empty value that a version comparison might skip.
+const plistField = async (plist, key, whose = 'The disk image’s') => {
+  const r = await run('/usr/bin/plutil', ['-extract', key, 'raw', plist]);
+  if (r.code !== 0) {
+    const bundle = path.basename(path.dirname(path.dirname(plist))).replace(/\.(appex|app)$/i, '') || 'TwinDesk';
+    throw new Error(`${whose} ${bundle} Info.plist can’t be read (${key}): ${(r.err || r.out).trim() || `plutil exited ${r.code}`}`);
+  }
+  return r.out.trim();
+};
 
 // The app and every extension inside it: the bundles whose version fields an update must match.
 // An extension is a .appex under Contents/PlugIns, whatever its name (Share, Broadcast, ...).
-function bundleDirs(app) {
+function bundleDirs(app, { strict = false } = {}) {
   const dirs = [{ name: 'TwinDesk', dir: app }];
   let names = [];
-  try { names = fs.readdirSync(path.join(app, 'Contents', 'PlugIns')); } catch {}
+  try {
+    names = fs.readdirSync(path.join(app, 'Contents', 'PlugIns'));
+  } catch (e) {
+    // No PlugIns folder is an app with no extensions. One that exists but can't be listed is an
+    // inspection error: a strict caller refuses instead of checking the app without them.
+    if (strict && e.code !== 'ENOENT') throw new Error(`The disk image’s extensions can’t be read: ${e.message}`);
+    return dirs;
+  }
   for (const name of names.sort()) {
     if (/\.appex$/i.test(name)) {
       dirs.push({ name: name.replace(/\.appex$/i, ''), dir: path.join(app, 'Contents', 'PlugIns', name) });
@@ -358,11 +382,23 @@ function bundleDirs(app) {
   return dirs;
 }
 
+// The extensions this TwinDesk ships: the update must carry every one of them.
+function requiredExtensions(app) {
+  let names;
+  try {
+    names = fs.readdirSync(path.join(app, 'Contents', 'PlugIns'));
+  } catch (e) {
+    if (e.code === 'ENOENT') return [];
+    throw new Error(`This TwinDesk’s extensions can’t be read: ${e.message}`);
+  }
+  return names.filter((name) => /\.appex$/i.test(name)).map((name) => name.replace(/\.appex$/i, ''));
+}
+
 // Both version fields of each bundle. read(plist, key) is the platform's plist reader; a fixture
 // can pass its own, so the comparison is tested without a signed app.
-async function bundleVersions(app, read) {
+async function bundleVersions(app, read, opts) {
   const out = [];
-  for (const bundle of bundleDirs(app)) {
+  for (const bundle of bundleDirs(app, opts)) {
     const plist = path.join(bundle.dir, 'Contents', 'Info.plist');
     out.push({
       name: bundle.name,
@@ -381,9 +417,12 @@ function releaseFields(tag) {
   return p && !p.pre ? { marketing: p.nums.join('.'), build: p.build } : null;
 }
 
+// A build Apple accepts and the only spelling of it: decimal, 1..9999, no leading zero.
+const canonicalBuild = (b) => /^[1-9]\d{0,3}$/.test(b);
+
 // '' when a bundle's version fields are the release tag's, else what differs. The marketing
-// version always has to match exactly, and the build must be at least the tag's whenever the tag
-// names one (a higher build is still this release's app); a marketing-only release leaves the
+// version must match exactly, and a tag that names a build needs that exact build, canonically
+// spelled; a higher build is another release, not this one. A marketing-only release leaves the
 // build alone.
 function releaseMismatch(tag, { short, build } = {}) {
   const s = String(short == null ? '' : short).trim();
@@ -391,8 +430,10 @@ function releaseMismatch(tag, { short, build } = {}) {
   const want = releaseFields(tag);
   if (!want) return s === String(tag || '').trim() ? '' : `has version ${s || 'none'}, not ${tag}`;
   if (s !== want.marketing) return `has version ${s || 'none'}, not ${want.marketing}`;
-  if (want.build !== null && (!/^\d+$/.test(b) || Number(b) < want.build)) {
-    return `has build ${b || 'none'}, older than ${want.build}`;
+  if (want.build !== null) {
+    if (!canonicalBuild(String(want.build))) return `cannot match the release build ${want.build}, outside 1..9999`;
+    if (!canonicalBuild(b)) return `has build ${b || 'none'}, not ${want.build}`;
+    if (Number(b) !== want.build) return `has build ${b}, not ${want.build}`;
   }
   return '';
 }

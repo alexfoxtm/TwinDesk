@@ -1,48 +1,41 @@
-# Receipt: Mac updater bundle version check
+# Receipt: Mac updater _macCheck gate
 
-Base: `53388dee`. Branch: `t3-mac-updater-cfbundle`.
+Base: `00715fee`. Branch: `t3-maccheck-exact`. Worktree: `~/orca/tmp/t3-maccheck`.
 
-## Seam
+## Gate
 
-`shared/updates.js` hands the whole release tag (`tx.version`, e.g. `3.3.4-173`) to
-`SelfUpdate.install()` for the Mac DMG. `_macCheck` compared that whole tag with
-`CFBundleShortVersionString` alone, so a fork tag with a build suffix could never match, and
-`CFBundleVersion` was never read.
+`shared/selfupdate.js` `_macCheck`, for an official fork asset:
 
-Now `_macCheck` splits the tag with the existing `parse()` from `shared/updates.js` (no new
-comparator) and checks each bundle's two fields separately:
-
-- `CFBundleShortVersionString` must equal the tag's marketing version exactly.
-- `CFBundleVersion` must be at least the tag's build, when the tag names one (a higher build is
-  accepted, as the task asks; a missing or non-numeric build is refused).
-- A marketing-only tag keeps the old behaviour for the build; a pre-release tag is still
-  compared whole, as before; no tag (Debug install) checks nothing.
-
-Bundles checked: the app plus every `.appex` under `Contents/PlugIns` - Share and Broadcast in
-the fixture, `MacShareShare.appex` in a real Mac build. Helpers `bundleDirs`, `bundleVersions`,
-`releaseFields`, `releaseMismatch` are exported for the fixture; `plistField` is the real plutil
-reader.
+- `CFBundleShortVersionString` equals the release tag's marketing version exactly.
+- `CFBundleVersion` equals the tag's build exactly (not `>=`), canonically spelled: decimal,
+  1..9999, no leading zero. A higher build, `0173` and `10000` are refused.
+- Every bundle (app and each `.appex` under `Contents/PlugIns`) is inspected. A malformed or
+  unreadable Info.plist, an unreadable PlugIns list, or an extension that cannot be read is a
+  refusal naming the bundle, never skipped. The fields are read even without a tag; only the
+  comparison is skipped then.
+- Every `.appex` the installed TwinDesk ships (Share and Broadcast in the fixture,
+  `MacShareShare.appex` in a real Mac build) must be present in the disk image; missing refuses.
+- Signer, designated-requirement, identifier, Windows/Linux and upstream paths unchanged.
 
 ## Fixture
 
-`shared/test/selfupdate-mac-version.js` builds a disposable `TwinDesk Fork.app` with
-`Share.appex` and `Broadcast.appex` (JSON Info.plists, read by an injected reader so no macOS
-tool is needed) and synthetic tags. Accepted: `3.3.4-173`, `3.3.4-172` (higher build), `v3.3.4-172`,
-`3.3.4`, no tag. Refused: `3.3.4-174` (same marketing, lower build), `3.3.5-173` (different
-marketing), `3.3.4-beta.1`, a Share build below the tag, a Broadcast marketing mismatch, a
-Broadcast without a build, and an app build below the tag.
+`shared/test/selfupdate-mac-check.js` loads the real `shared/selfupdate.js` with a fake
+`child_process` (fake codesign/plutil) and disposable `TwinDesk.app` bundles, then calls
+`_macCheck`. `SELFUPDATE_JS` points the loader at another file for the red run; nothing is
+mounted, signed, installed or downloaded.
 
-## Checks
+## Cases and exits
 
-```
-node shared/test/selfupdate-mac-version.js                      # exit 0
-node shared/test/selfupdate-started.js                          # exit 0
-node shared/test/selfupdate-download.js                         # exit 0
-node shared/test/updates.js                                     # exit 0
-node shared/test/updates-install-race.js                        # exit 0
-node --check shared/selfupdate.js                               # exit 0
-```
+Green, `node shared/test/selfupdate-mac-check.js` -> exit 0, 9 ok: exact match passes; higher
+build, `0173`, `10000`, malformed app plist, malformed extension plist, unreadable extension
+plist, unreadable extension list, missing Broadcast extension each refuse.
 
-Against the base `shared/selfupdate.js`, the fixture exits 1 (`bundleVersions is not a function`),
-and the old predicate refuses `3.3.4-173` for a `3.3.4` bundle. No signing, provisioning, install,
-device, network, build, CI or version bump was used. `docs/tests.md` has the new coverage row.
+Red, `SELFUPDATE_JS=<00715fee:shared/selfupdate.js> node shared/test/selfupdate-mac-check.js` ->
+exit 1: exact passes; the other 8 fail. Higher build, `0173`, `10000`, unreadable extension list
+and missing extension are accepted by the old code; the malformed and unreadable plists are
+refused with the old unclear message (`has version none` / `holds another app`).
+
+Other checks, all exit 0: `selfupdate-mac-version`, `selfupdate-started`, `selfupdate-download`,
+`updates`, `updates-install-race`, `node --check` on the changed files.
+
+No build, device, network, signing, install or version bump was used.
