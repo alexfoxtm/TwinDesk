@@ -46,6 +46,8 @@ class Link extends EventEmitter {
     // Disconnect here, or the host let us go / another device took over: no reconnecting by itself
     // until connect(). {why: 'local' | released | replaced, message}
     this.stopped = null;
+    // The host reported it is asleep: no retries until it invites us after waking (or Connect).
+    this.asleep = false;
     this.takeover = false; // the next hello takes the session from whoever has it (Take over)
     this.preferId = null; // connect(takeover, {id}) dials this host, not whichever discovery sees first
     this.busyBy = ''; // the host is in use by someone else: tried again now and then
@@ -135,6 +137,7 @@ class Link extends EventEmitter {
       }
     }
     this.stopped = null;
+    this.asleep = false;
     this.takeover = !!takeover;
     this.preferId = preferId;
     this.attempt = 0;
@@ -345,7 +348,11 @@ class Link extends EventEmitter {
     if (code === P.E.REPLACED || code === P.E.RELEASED) {
       this.stopped = { why: code, message: String(msg.message || (code === P.E.RELEASED ? 'Disconnected' : 'Another device took over')).slice(0, 120) };
     } else if (code === P.E.BUSY) this.lastError = this.busyBy = String(msg.message || 'In use by another device').slice(0, 120);
-    else this.lastError = `Closed (${code})`;
+    else if (code === P.E.ASLEEP) {
+      // The protocol says don't come back on your own: the host invites us when it wakes.
+      this.asleep = true;
+      this.lastError = 'Computer asleep';
+    } else this.lastError = `Closed (${code})`;
   }
 
   _pairFailed(error) {
@@ -388,10 +395,20 @@ class Link extends EventEmitter {
     return at && !this.badAt.has(at.address + ':' + at.port) ? at : null;
   }
 
+  // The host said it was asleep and now invites us (it woke): try again from the first delay.
+  wake() {
+    if (!this.asleep) return;
+    this.asleep = false;
+    this.attempt = 0;
+    this._scheduleReconnect(0);
+  }
+
   // Reconnect to the most recently used stored host that discovery sees (else the last address).
   _scheduleReconnect(delay) {
     clearTimeout(this.timers.reconnect);
     if (this.stopped) return this._setStatus('stopped', this.stopped.message);
+    // Asleep: the host wakes us with an invite, so no timer and no backoff grows meanwhile.
+    if (this.asleep) return this._setStatus('stopped', this.lastError || 'Computer asleep');
     if (!this.hosts.length || this.pairState) {
       if (!this.hosts.length && this.status.state !== 'idle') this._setStatus('idle', this.status.message);
       return;

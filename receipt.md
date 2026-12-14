@@ -1825,3 +1825,42 @@ Command: `node --test mac/test/embedded-tailnet.test.js` from the worktree root.
 
 The two cancelled tests were `:350` ("iOS screen relay requires the exact viewer…") and
 `:382` ("interactive iOS viewer binds Direct input…").
+
+# Receipt: Mac guest sleep pause (SubQ writer FIX, round 1/3)
+
+- Worktree: `~/orca/tmp/t3-guest-retry`, branch `t3-guest-retry`, base `eef91d92`.
+- Finding R-2 (audit `t3-audit-reconnect`): the Mac guest retried forever at ≤3 s after the host
+  reported it was asleep, in Direct (`mac/link.js`) and Mesh (`mac/mesh/link.js`).
+
+## Fix
+
+- `P.E.ASLEEP` in `_onError` now sets `asleep` with the message `Computer asleep` instead of
+  `Closed (asleep)`.
+- `_scheduleReconnect` returns while `asleep`: no timer is scheduled and `attempt` does not grow.
+  The status is `stopped`, so the UI offers Connect instead of claiming it is reconnecting.
+- `wake()` clears `asleep`, resets `attempt` to 0 and retries at once; `connect()` clears it too.
+- Direct: the existing discovery `invite` handler calls `connect(true)`, which resumes.
+- Mesh: `LinkManager.wake(id)` and `discovery.on('invite')` in `mac/mesh/main.js` resume the
+  paused link when the host invites its former guests after waking.
+
+## Test (exit read from the log)
+
+New `mac/test/link-asleep.test.js` drives the production `_onError`/`_onClose` handlers with a
+faked host state for both links: asleep stops retries and backoff growth, the wake invite retries
+at once from the first delay, and a deliberate Disconnect is not resumed by an invite.
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node --test mac/test/link-asleep.test.js` | 0 (3 pass, 0 fail) |
+| Mutant: asleep early return disabled in both links, then restored | `node --test mac/test/link-asleep.test.js` | 1 (3 fail) |
+| Direct pairing regression | `node --test mac/test/direct-pairing.test.js` | 0 (5 pass) |
+| Mesh tie-break regression | `node --test mac/mesh/test/mesh-tiebreak.test.js` | 0 (4 checks pass) |
+| Mesh connect plan | `node --test mac/mesh/test/connect-plan.test.js` | 0 |
+| Syntax | `node --check` on the five changed JS files | 0 |
+
+Runtime: Node 22.24.0 from `~/orca/tmp/node-22.24.0/bin`; `ws` from the coordinator
+worktree's `node_modules` via `NODE_PATH` (no install in this worktree).
+
+Docs: `docs/tests.md` gained the "Mac guest sleep pause" row.
+
+No push, no devices.
