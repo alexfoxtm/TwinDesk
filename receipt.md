@@ -1,3 +1,39 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 12f)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-12f`
+- branch: `t3-integrated-candidate-12f`, base `0851a049` (M12d2 head)
+- head: this commit (the receipt is committed with it)
+- direction: one Grok-cleared candidate, `t3-integrated-candidate-12e` `09496f0d` (M12e: gaps-789-hardened + shared-reverse). No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Source | SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-integrated-candidate-12e` | `09496f0d` | this commit | `receipt.md` only; union keeps the 12d2 receipt, the 12e receipt, the 12c stack, the screen-row receipt and the shared-reverse receipt, each once. `shared/test/i18n-extra-keys.json` auto-merged to the lane file, a strict superset of the 12d2 seed for every locale (zh-TW 47 vs 4, pt-BR 583 vs 78, he 889 vs 67); no candidate-only key |
+
+Lane ancestry: `t3-gaps-789-hardened` `86da6307` and `t3-shared-reverse` `78653adf` are ancestors of `09496f0d`; both are ancestors of HEAD after this merge (`git merge-base --is-ancestor` -> 0 each).
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/t3-stage-172-node/node-v22.24.0-darwin-arm64/bin` (Node v22.24.0) prepended to PATH; this Mac's route node is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| gap 7a | `node mac/test/notif-gear-settings.js` | 0 (`notif-gear-settings: ok`) |
+| gap 7b | `node shared/test/search-opens-gear.js` | 0 |
+| gap 8 | `node shared/test/ui-feed-dblclick.js` | 0 |
+| gap 9 | `node shared/test/ui-glass-updater-banner.js` | 0 |
+| i18n full set (21 suites) | `node shared/test/<suite>.js` for i18n, i18n-mac, i18n-mac-features, i18n-mac-general, i18n-mac-shell, i18n-callaudio, i18n-callpop-owner, i18n-hud, i18n-phone-errors, i18n-player-owners, i18n-update-notifications, mac-i18n, lang-pick, traymenu, android-i18n, ios-i18n, web-i18n, and the four window suites | 0 each; `i18n.js` reports 3893 catalog entries; the four window suites self-skip (`run with Electron`) |
+| release-matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+| about-fork-link | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+
+## Unresolved
+
+1. The gap lane leaves its `docs/tests.md` rows to the coordinating lane; not added here because the brief lists no docs task.
+2. The i18n guard stays one-directional: a stale allowlist entry whose key is still in the catalog is not caught by `shared/test/i18n.js` (inherited).
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12d2)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-12d2`
@@ -30,6 +66,14 @@ The pinned interpreter is `~/orca/tmp/t3-stage-172-node/node-v22.24.0-darwin-arm
 1. Accepted as-is per the brief: Android TV stays `com.twindesk.tv`, and `shared/web/webpush.js` VAPID `SUBJECT` stays the upstream URL.
 2. The headless contract models `install()` rather than running the real one (needs a signed IPA, certificates and devicectl).
 
+---
+
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 12e)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-12e`
+- branch: `t3-integrated-candidate-12e`, base `14c0fb9c` (M12d head)
+- head: `c26a72fd` before this receipt (this receipt is the commit after it)
+- direction: two Grok-cleared lanes, `t3-gaps-789-hardened` `86da6307` (its base `e8af6ea8` included) and `t3-shared-reverse` `78653adf`. No push, no upstream, no install, no device.
 ---
 
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12c)
@@ -1624,3 +1668,4 @@ None for the pin. The TV id and the two web upstream references above wait on th
 Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
+
