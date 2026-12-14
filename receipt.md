@@ -1,3 +1,51 @@
+# Integration receipt: lane A writer (round 1/3) + carry-ins S, Q
+
+- worktree: `~/orca/tmp/t3-integrated-candidate`
+- branch: `t3-integrated-candidate`, base `local/release-168-integrated` (`c29b69c9`)
+- direction: lanes one at a time in brief order, then carry-ins S, Q in order; U not merged (review not visible here). No push, no upstream, no signing, no install.
+
+## Merge table
+
+| # | Lane branch | Lane SHA | Merge commit | Conflicts | Resolution |
+|---|---|---|---|---|---|
+| 1 | `t3/ipa-receipt-binding` | `94eb6cd1` | `e4e467da` | none | clean merge (docs/tests.md + candidate-evidence) |
+| 2 | `t3-web-about` | `e24e7649` | `4aa8bb44` | none | clean merge (about-fork-link) |
+| 3 | `t3-android-stop-fence` | `0dc0fb08` | `ce59cdd4` | none (adds `receipt.md`) | clean merge; lane receipt kept as accumulator seed |
+| 4 | `t3-mac-updater-cfbundle` | `00715fee` | `8970b594` | `receipt.md` add/add | concatenated both lane receipts; docs/tests.md auto-merged |
+| 5 | `t3-maccheck-tagless` | `c4babfa6` | `d7e26b29` | `receipt.md` content | rebuilt accumulator from authoritative lane versions (an intermediate resolution had kept only titles); docs/tests.md auto-merged |
+| 6 | `t3-rollback-exit` | `cbc659e9` | `9d755d66` | `receipt.md` add/add | accumulator + lane receipt appended |
+| 7 | `t3-network-lease` | `6bb92746` | `9bd6eae7` | `receipt.md` add/add | accumulator + lane receipt appended; `network/build.sh`, `mac/test/network-cache.js` auto-merged |
+| 8 | `t3-cache-lease-lock2` | `b877cc67` | `f152a1dc` | `receipt.md` add/add | accumulator + lane receipt appended; `tools/build/local-build.sh` auto-merged, verified identical to lane tip afterward |
+| 9 | `t3-liveness-bytes` | `781d132d` | `ddf0e5ba` | `network/build.sh` (4 hunks), `mac/test/network-cache.js` (3), `docs/tests.md` (1), `receipt.md` | later lane wins on the shared files; earlier refusals kept: EPERM live-owner is unknown-never-absent (kept, waited), unreadable-owner wait, empty-claimer grace, dead-claimer removal, foreign-link refusal; test header keeps both wordings; docs row takes the later superset (all earlier clauses verified present) |
+| 10 | `t3-release-matrix` | `1932e425` | `5fe9487f` | `receipt.md` add/add | accumulator + lane receipt appended |
+| 11 | `t3-release-verify` | `c9031a66` | `7831dbca` | `receipt.md` content | rebuilt from accumulator + authoritative lane receipt |
+| 12 | `t3-tv-about` | tip `c29b69c9` (= base) | n/a (no-op) | none | tip already contained in base; nothing to merge |
+| S | `t3-mesh-ref-fix` | `23723a4d` | `ba6ced9e` | `receipt.md` add/add | accumulator + S receipt appended; `phones.test.js` sandbox gains `installedVersion` + `forkBuild` (ReferenceError fix, no assertion changed) |
+| Q | `t3-updater-precedence-test` | `ea4edb23` | `1e9297f1` (single-file checkout, not a merge) | none | carried ONLY `shared/test/updater-precedence.js`; commit and receipt NOT taken (the commit's receipt.md would delete the accumulator) |
+| U | `t3-dmg-verify-fix` | `64df928f` | NOT merged | n/a | Grok review status not visible from this worktree; per instructions listed as unresolved instead |
+
+No merge was stopped by an unresolvable check loss. No lane work deleted: all lane receipts preserved verbatim in the appendix.
+
+## Test results
+
+- Gradle (Kotlin merged in lane 3; compile slot taken by this writer, released after): `./gradlew :app:testFullDebugUnitTest --tests '*LinkReconnectTest' --offline` -> exit 0, 8 tests 0 failures (matches lane receipt).
+- Full Node sweep: every `shared/test/*.js` except movebench (357 files) + every `mac/test/*.js` except mirror-toolbar-electron and wake-watch (79 files), each with `node`; mesh phones/autojoin/kvm-portals/kvm-portal-return with `ws` on NODE_PATH; `node --test mac/test/ios-developer-sign.test.js`; shell fixtures `cache-retention`, `local-build`, `rollback-check`, `release-matrix`, `release-verify` -> 426 pass / 20 fail on first run.
+- Of the 20: 19 were `require('ws')` MODULE_NOT_FOUND (CI installs `ws`; the sweep only had it for mesh tests) -> all 19 PASS on re-run with NODE_PATH set. `phones.test.js` failed twice with `ReferenceError: installedVersion is not defined` (passed once: stale/racy sandbox globals) -> fixed by carry-in S, then PASS 2/2 runs alongside autojoin, kvm-portals, kvm-portal-return (each PASS 2/2).
+- Fixture exits, all 0: network-cache, cache-retention, local-build, rollback-check, release-matrix, release-verify, candidate-evidence, about-fork-link, iossign, iossign-keyring, ios-developer-sign (both `node` and `node --test`).
+- Q: `node shared/test/updater-precedence.js` -> exit 0, 3/0.
+- Remaining red: `shared/test/ios-i18n.js` only (stale zh-CN strings; the files it reads under `ios/` are byte-identical to base — none of the 26 merged non-receipt files touches ios, translations, or android assets; pre-existing, not caused by any lane).
+
+## Unresolved items
+
+1. `shared/test/ios-i18n.js` fails on the candidate exactly as it does on base (3 unused zh-CN strings). Pre-existing; needs an owner decision, not a lane fix.
+2. Carry-in U (`t3-dmg-verify-fix` `64df928f`): not merged — its Grok review outcome was not visible from this worktree. Merge it (then gap test + full candidate-evidence) once the review returns sound/no-High.
+
+---
+
+Lane receipts, preserved verbatim below (nothing deleted).
+
+---
+
 # Android: manual Stop/foreground replay and old Mac compatibility
 
 - worktree: `~/orca/tmp/t3-android-stop`
