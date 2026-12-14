@@ -6,9 +6,10 @@
 //     accepted line says which are covered and which are not promised;
 //   - each target names its own artifact file (one file cannot stand for two targets) and its
 //     own sha256, which is the digest of that file. The artifact is read as what its extension
-//     claims, with a read-only parser: an .ipa or .apk must be a zip, an .ipa's
-//     Payload/<app>.app/Info.plist is read with plutil, an .apk's package line with aapt2 (or
-//     aapt), and an .dmg must pass hdiutil imageinfo. Text renamed to a package is refused;
+//     claims, with a read-only parser: an .ipa or .apk must be a zip, an .ipa's app and
+//     Share/Broadcast extension Info.plists are read with plutil (each extension must repeat
+//     the app's bundle id prefix and build), an .apk's package line with aapt2 (or aapt), and
+//     an .dmg must pass hdiutil imageinfo. Text renamed to a package is refused;
 //   - the package id the artifact reports is the target's own (a handset APK is not a TV one).
 //     Its build and variant are the metadata's, the build must be ios/ForkBuild.xcconfig at the
 //     source commit (an APK's versionCode is 100000 more), and the record's build and variant
@@ -51,6 +52,8 @@ const TARGET_ID = {
   android: 'io.github.alexfoxtm.twindesk.android',
   tv: 'com.twindesk.tv',
 };
+// The extensions the iOS app embeds, each its own bundle: <app id>.<share|broadcast>.
+const IOS_EXTENSIONS = ['Share', 'Broadcast'];
 const MAX_BUFFER = 64 * 1024 * 1024;
 
 function git(repo, args) {
@@ -174,23 +177,32 @@ function androidJar() {
   return null;
 }
 
+// One receipt per artifact, the shared record schema of both parsers: the package's identity,
+// then its embedded bundles (iOS only), then refusals and what could not be verified. A field a
+// format cannot prove stays null and is a note, never a guess.
+function receipt(format) {
+  return { format, id: null, build: null, variant: null, version: null,
+    extensions: [], problems: [], notes: [] };
+}
+
 // Reads one artifact as the format its extension claims. problems refuse it; notes say what a
 // read-only parser could not prove. A sidecar is never read: only the artifact file itself.
 function inspectArtifact(target, file) {
-  const result = { format: path.extname(file).toLowerCase(), id: null, build: null, variant: null,
-    version: null, problems: [], notes: [] };
+  const result = receipt(path.extname(file).toLowerCase());
   const wanted = TARGET_FORMAT[target];
   if (result.format !== wanted) {
     result.problems.push(`unsupported format ${result.format || '(none)'} for ${target} (expected ${wanted})`);
     return result;
   }
-  if (wanted === '.ipa') inspectIpa(file, result);
-  else if (wanted === '.apk') inspectApk(file, result);
-  else inspectDmg(file, result);
+  if (wanted === '.ipa') inspectIosReceipt(file, result);
+  else if (wanted === '.apk') inspectApkFlavor(file, result);
+  else inspectMacImage(file, result);
   return result;
 }
 
-function inspectIpa(file, result) {
+// The iOS receipt: the app bundle, then each embedded extension's own bundle and build. Refusal
+// messages here are about bundles and builds; the APK flavor vocabulary is not used.
+function inspectIosReceipt(file, result) {
   result.format = 'ipa';
   if (!isZip(file)) {
     result.problems.push('is not a zip archive (an .ipa is a zip holding Payload/<app>.app)');
@@ -223,9 +235,55 @@ function inspectIpa(file, result) {
   if (result.id === null) result.problems.push('Info.plist has no CFBundleIdentifier');
   if (result.build === null) result.problems.push('Info.plist has no numeric CFBundleVersion');
   if (result.variant === null) result.problems.push('Info.plist has no version-name variant');
+  inspectIosExtensions(file, entries, result);
 }
 
-function inspectApk(file, result) {
+// Share and Broadcast are each a bundle inside the app: both must be present, carry the app's
+// bundle id with their own suffix, and repeat the app's build. A missing or mismatched one is
+// refused even when the app's own Info.plist is right.
+function inspectIosExtensions(file, entries, result) {
+  for (const name of IOS_EXTENSIONS) {
+    const suffix = name.toLowerCase();
+    const pattern = new RegExp(`^Payload/[^/]+\\.app/PlugIns/${name}\\.appex/Info\\.plist$`);
+    const matches = entries.filter((entry) => pattern.test(entry));
+    const extension = { name, id: null, build: null };
+    result.extensions.push(extension);
+    if (matches.length === 0) {
+      result.problems.push(`has no ${name}.appex/Info.plist`);
+      continue;
+    }
+    if (matches.length > 1) {
+      result.problems.push(`is ambiguous: ${matches.length} ${name}.appex/Info.plist entries`);
+      continue;
+    }
+    const plist = zipRead(file, matches[0]);
+    if (plist === null) {
+      result.problems.push(`cannot read ${matches[0]}`);
+      continue;
+    }
+    extension.id = plistValue(plist, 'CFBundleIdentifier');
+    const rawBuild = plistValue(plist, 'CFBundleVersion');
+    extension.build = /^[1-9][0-9]*$/.test(rawBuild || '') ? Number(rawBuild) : null;
+    if (extension.id === null) {
+      result.problems.push(`${name}.appex has no CFBundleIdentifier`);
+    } else if (result.id === null) {
+      result.notes.push(`${name}.appex bundle id not compared: the app bundle id is unknown`);
+    } else if (extension.id !== `${result.id}.${suffix}`) {
+      result.problems.push(`${name}.appex bundle id ${extension.id} is not ${result.id}.${suffix}`);
+    }
+    if (extension.build === null) {
+      result.problems.push(`${name}.appex has no numeric CFBundleVersion`);
+    } else if (result.build === null) {
+      result.notes.push(`${name}.appex build not compared: the app build is unknown`);
+    } else if (extension.build !== result.build) {
+      result.problems.push(`${name}.appex build ${extension.build} is not the app build ${result.build}`);
+    }
+  }
+}
+
+// The APK flavor parser: the package line's id, versionCode (build + offset) and version name.
+// A missing version name is 'unknown', never 'standard' (see variantOf).
+function inspectApkFlavor(file, result) {
   result.format = 'apk';
   if (!isZip(file)) {
     result.problems.push('is not a zip archive (an .apk is a zip holding AndroidManifest.xml)');
@@ -270,7 +328,7 @@ function inspectApk(file, result) {
 
 // hdiutil imageinfo reads the image header without attaching it. The bundle inside cannot be
 // read without mounting, which is not done here, so its metadata is reported as not verified.
-function inspectDmg(file, result) {
+function inspectMacImage(file, result) {
   result.format = 'dmg';
   const info = spawnSync('hdiutil', ['imageinfo', file], { encoding: 'utf8', maxBuffer: MAX_BUFFER });
   if (info.status !== 0) {
@@ -536,11 +594,20 @@ function fixture() {
 `;
     const files = {};
     const stage = fs.mkdtempSync(path.join(dir, 'stage-'));
-    const makeIpa = (name, id, buildNumber, version) => {
+    const makeIpa = (name, id, buildNumber, version, extensions = {}) => {
       const work = fs.mkdtempSync(path.join(stage, 'ipa-'));
       const app = path.join(work, 'Payload', 'TwinDesk.app');
       fs.mkdirSync(app, { recursive: true });
       fs.writeFileSync(path.join(app, 'Info.plist'), plist(id, buildNumber, version));
+      // Each extension can be left out, or given another bundle id or build, to make a bad IPA.
+      for (const extension of IOS_EXTENSIONS) {
+        const changed = extensions[extension] || {};
+        if (changed.omit) continue;
+        const bundle = path.join(app, 'PlugIns', `${extension}.appex`);
+        fs.mkdirSync(bundle, { recursive: true });
+        fs.writeFileSync(path.join(bundle, 'Info.plist'),
+          plist(changed.id ?? `${id}.${extension.toLowerCase()}`, changed.build ?? buildNumber, version));
+      }
       const file = path.join(dir, name);
       const zipped = spawnSync('zip', ['-q', '-r', file, 'Payload'], { cwd: work, encoding: 'utf8' });
       assert.equal(zipped.status, 0, zipped.stderr);
@@ -551,6 +618,13 @@ function fixture() {
     makeIpa('TwinDesk-168-ios.ipa', TARGET_ID.ios, build, '3.3.4-full');
     makeIpa('TwinDesk-167-ios.ipa', TARGET_ID.ios, build - 1, '3.3.4-full');
     makeIpa('TwinDesk-168-ios-wrong-id.ipa', 'com.example.not-twindesk', build, '3.3.4-full');
+    // The app's receipt can be right while one embedded extension is wrong.
+    makeIpa('TwinDesk-168-ios-broadcast-build.ipa', TARGET_ID.ios, build, '3.3.4-full',
+      { Broadcast: { build: build - 1 } });
+    makeIpa('TwinDesk-168-ios-share-id.ipa', TARGET_ID.ios, build, '3.3.4-full',
+      { Share: { id: 'com.example.share' } });
+    makeIpa('TwinDesk-168-ios-missing-share.ipa', TARGET_ID.ios, build, '3.3.4-full',
+      { Share: { omit: true } });
     for (const [name, text] of [['TwinDesk-text.ipa', 'this is not a package\n'],
       ['TwinDesk-text.apk', 'this is not a package\n'],
       ['TwinDesk-text.dmg', 'this is not a disk image\n']]) {
@@ -643,6 +717,13 @@ function fixture() {
     };
 
     check('the good synthetic candidate', good, null);
+    // The iOS receipt names the app and both extensions, each with its own bundle and build.
+    const ipaReceipt = inspectArtifact('ios', files['TwinDesk-168-ios.ipa']);
+    assert.deepEqual(ipaReceipt.problems, []);
+    assert.deepEqual(ipaReceipt.extensions.map((extension) => [extension.name, extension.id, extension.build]),
+      IOS_EXTENSIONS.map((name) => [name, `${TARGET_ID.ios}.${name.toLowerCase()}`, build]));
+    // The APK flavor parser is separate: a version name with no suffix stays unknown.
+    if (television) assert.equal(inspectArtifact('tv', television).variant, 'unknown');
     const covered = TARGETS.filter((target) => good.targets[target]);
     // Only the targets presented are checked; the accepted record names what it covers.
     const keep = covered.slice(0, Math.max(1, covered.length - 1));
@@ -661,6 +742,15 @@ function fixture() {
     check('a wrong bundle id', variant((r) => {
       r.targets.ios.artifact = artifact('TwinDesk-168-ios-wrong-id.ipa');
     }), 'package id');
+    check('a Broadcast extension from another build', variant((r) => {
+      r.targets.ios.artifact = artifact('TwinDesk-168-ios-broadcast-build.ipa');
+    }), `Broadcast.appex build ${build - 1} is not the app build ${build}`);
+    check('a Share extension with another bundle id', variant((r) => {
+      r.targets.ios.artifact = artifact('TwinDesk-168-ios-share-id.ipa');
+    }), 'Share.appex bundle id com.example.share');
+    check('an IPA with no Share extension', variant((r) => {
+      r.targets.ios.artifact = artifact('TwinDesk-168-ios-missing-share.ipa');
+    }), 'has no Share.appex/Info.plist');
     check('text instead of an IPA', variant((r) => {
       r.targets.ios.artifact = artifact('TwinDesk-text.ipa');
     }), 'not a zip');
