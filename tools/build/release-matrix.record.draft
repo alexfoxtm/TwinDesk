@@ -1,0 +1,27 @@
+# Dry-run release matrix record for 3.3.4 (168) at commit c29b69c9.
+# Lane AA (writer, round 2/3), 2026-12-14. Not for tagging: nothing was built, signed or staged here.
+# Artifacts: ~/orca/workspaces/twindesk-168 (lane I inventory, rollback-inventory-168.md).
+# Validator: tools/build/release-matrix.sh from t3-matrix-harden (head 23350a9f). Run:
+#   tools/build/release-matrix.sh c29b69c9 tools/build/release-matrix.record.draft \
+#     --artifacts ~/orca/workspaces/twindesk-168
+#
+# Paths with a space are quoted. A .app bundle is a directory whose identity is the CDHash
+# `codesign -dvvv` reports for it, never a sha256 of a file.
+#
+# Not rows of this record:
+# - The 170 IPA (artifacts/TwinDesk-170-ee986136.ipa, sha256 fcdf38ac...) is native build
+#   170 while c29b69c9 computes 168, so a record for this commit cannot scope it. It is also
+#   unsigned, and ios accepts only the Apple Development signer.
+# - No TV APK was kept in the 168 workspace. c29b69c9 ships android-tv, so the row is
+#   mandatory, and it stays sha256:PENDING until a TV APK exists: the validator refuses a
+#   PENDING digest rather than pointing the row at something that is not a TV artifact.
+commit c29b69c91c35a72ba59a476c4e3b06e6230c3e80
+version 3.3.4
+previous apple-mac 167
+previous apple-ios 167
+previous android-phone 100167
+previous android-tv 100167
+target mac-app mac "rollback-168/mac/TwinDesk Fork.app" cdhash:609ab476495feaff401601bc0d8a8eb0f239c8d3 apple-development:86RNYWFF97:5H4D7574Z4 apple-mac 168
+target ios-app ios products-168/TwinDesk.app cdhash:c0b70d54c485f87eb3307af60f0cdf6e629ce868 apple-development:86RNYWFF97:5H4D7574Z4 apple-ios 168
+target galaxy-apk android rollback-168/galaxy/twindesk-android-full-100168.apk sha256:11aaf61a18aaad92c20eb5cacac2b767909f7952ef88b3cecbe8022acc56f2c3 android-debug io.github.alexfoxtm.twindesk.android 100168
+target android-tv android-tv android/dist/TwinDesk-TV-3.3.4.apk sha256:PENDING android-debug com.twindesk.tv 100168
