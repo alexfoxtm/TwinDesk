@@ -56,6 +56,17 @@ function forkBuild() {
   } catch (_) { return ''; }
 }
 
+// The About version fact: the marketing version, with the fork build in parentheses only when
+// this bundle has a valid one ("3.3.4 (168)"; "3.3.4" on an older or upstream-only bundle). The
+// build is never guessed: no marketing version means no fact, and a missing or invalid build
+// adds nothing rather than a placeholder.
+function versionLine(version, build) {
+  const v = String(version == null ? '' : version).trim();
+  if (!v) return '';
+  const b = String(build == null ? '' : build).trim();
+  return /^[1-9][0-9]{0,3}$/.test(b) ? v + ' (' + b.padStart(3, '0') + ')' : v;
+}
+
 function aboutInfo(app) {
   const cpus = os.cpus() || [];
   const v = process.versions;
@@ -65,7 +76,7 @@ function aboutInfo(app) {
     app: {
       name: NAME[process.platform] || 'TwinDesk',
       thanks: THANKS[process.platform] || '',
-      version: build ? version + ' (' + build.padStart(3, '0') + ')' : version,
+      version: versionLine(version, build),
       electron: v.electron || '',
       chrome: v.chrome || '',
       node: v.node || '',
@@ -83,4 +94,4 @@ function aboutInfo(app) {
   };
 }
 
-module.exports = { aboutInfo, forkBuild, LINKS };
+module.exports = { aboutInfo, forkBuild, versionLine, LINKS };
