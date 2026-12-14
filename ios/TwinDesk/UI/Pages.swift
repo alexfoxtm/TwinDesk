@@ -611,8 +611,12 @@ enum Orientation {
     static func lockAsNow() { request(scene?.interfaceOrientation.isLandscape == true ? .landscape : .portrait) }
     // The window's size as it is now: the full Deck waits on it to turn before drawing its tiles.
     static var size: CGSize { scene?.keyWindow?.bounds.size ?? scene?.coordinateSpace.bounds.size ?? .zero }
-    // The app's allowed orientations (AppDelegate): what was last asked for.
-    static private(set) var mask: UIInterfaceOrientationMask = Device.isPad ? .all : .allButUpsideDown
+    // The app's allowed orientations (AppDelegate): what was last asked for. A window that refused
+    // a turn puts this back, so it is never an orientation the window did not take.
+    static var mask: UIInterfaceOrientationMask { ask.mask }
+    // How many turns a window has refused: a page waiting on one stops when this moves.
+    static var refusals: Int { ask.refusals }
+    private static var ask = OrientationAsk(mask: Device.isPad ? .all : .allButUpsideDown)
     static func toggle() {
         let land = scene?.interfaceOrientation.isLandscape == true
         request(land ? .portrait : .landscape)
@@ -623,11 +627,25 @@ enum Orientation {
     // at its new size: with Portrait Orientation Lock on, a turn alone left the page drawn at the old
     // size, scaled, or cut in half.
     private static func request(_ want: UIInterfaceOrientationMask) {
-        mask = want
-        guard let s = scene else { return }
+        guard let s = scene else { _ = ask.begin(want); return }
+        _ = ask.begin(want)
         if #available(iOS 16.0, *) {
             for w in s.windows { controllers(w).forEach { $0.setNeedsUpdateOfSupportedInterfaceOrientations() } }
-            s.requestGeometryUpdate(.iOS(interfaceOrientations: want)) { _ in }
+            // Only a mask that leaves out where the window is asks it to turn; otherwise this is
+            // just what a later rotation may do.
+            let now: UIInterfaceOrientationMask = s.interfaceOrientation.isLandscape ? .landscape : .portrait
+            if !want.contains(now) {
+                s.requestGeometryUpdate(.iOS(interfaceOrientations: want)) { _ in
+                    let now: UIInterfaceOrientationMask = s.interfaceOrientation.isLandscape ? .landscape : .portrait
+                    // A newer ask owns the answer, and a window that turned anyway stands.
+                    guard ask.mask == want, !want.contains(now) else { return }
+                    // Stage Manager and Split View can refuse the turn. Allow where the window is,
+                    // and count it so a page waiting on the turn stops instead of holding for 1.5 s.
+                    guard ask.finish(refused: true, showing: now) != nil else { return }
+                    for w in s.windows { controllers(w).forEach { $0.setNeedsUpdateOfSupportedInterfaceOrientations() } }
+                    relayout()
+                }
+            }
         }
         relayout()
     }

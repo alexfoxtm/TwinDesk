@@ -314,9 +314,15 @@ struct DeckScreen: View {
         phase = .loading
         turns += 1
         let n = turns
+        let refusals = Orientation.refusals
         holdOrientation(portrait: p)
         Task { @MainActor in
-            await Self.settle(1.5) { let s = Orientation.size; return s.width > 0 && (s.width > s.height) != p }
+            await Self.settle(1.5) {
+                let s = Orientation.size
+                // Turned as asked, or the window refused it: either way stop waiting, so a
+                // refusal does not hold the Deck for the full 1.5 s.
+                return (s.width > 0 && (s.width > s.height) != p) || Orientation.refusals != refusals
+            }
             if turns == n && phase == .loading { withAnimation(.easeOut(duration: 0.2)) { phase = .shown } }
         }
     }

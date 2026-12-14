@@ -1,3 +1,41 @@
+# Receipt: orientation mask race, round 1/3 (SubQ writer fix)
+
+- Worktree: `~/orca/tmp/t3-orient-race`
+- Branch: `t3-orient-race`, base `eef91d92` (integrated candidate 13)
+- Files: `ios/TwinDesk/UI/OrientationAsk.swift` (new), `ios/TwinDesk/UI/Pages.swift`, `ios/TwinDesk/UI/DeckView.swift`, `ios/test/orientation-ask.swift` (new), `docs/tests.md`, this receipt. No push, no device.
+
+## Finding fixed
+
+SM-2 (audit `t3-audit-ipad`): `Orientation.request` committed the allowed mask before `requestGeometryUpdate`, whose error handler was `{ _ in }`, and `DeckView.turn` waited the full 1.5 s for a turn that then never came. Stage Manager and Split View can refuse a forced orientation, so the Deck, the gamepad, or the viewer with Auto-rotate off could lock the app the wrong way up, and the Deck held its loading state for the whole wait.
+
+## Fix
+
+- `OrientationAsk` (new, no imports): the ask hands the target to the window first; a refusal restores the mask from before the ask, widened to allow the orientation the window actually has, and counts the refusal. A taken turn returns nil and keeps the mask.
+- `Orientation.request` skips `requestGeometryUpdate` when the wanted mask already contains the window's orientation. Its error handler rolls the mask back, tells every controller again, and lays out. A newer ask owns the answer, and a window that turned anyway is not rolled back.
+- `DeckView.turn` records `Orientation.refusals` before asking and stops its 1.5 s wait when the count moves, so a refused turn shows the tiles at once instead of after the full wait.
+
+## Test (green, and red under two mutants)
+
+```sh
+orientation_test_dir=$(mktemp -d "$HOME/orca/tmp/twindesk-orientation.XXXXXX")
+xcrun swiftc -o "$orientation_test_dir/orientation-ask" ios/TwinDesk/UI/OrientationAsk.swift ios/test/orientation-ask.swift &&
+  "$orientation_test_dir/orientation-ask"
+```
+
+| Check | Exit |
+|---|---|
+| green: `orientation-ask` | 0 (`orientation-ask: a refused turn rolls the mask back and ends the wait`) |
+| mutant 1: the rollback removed (`_ = now`) | 133 (`Precondition failed`, line 27: a refused turn stayed committed) |
+| mutant 2: the union removed (`now.map { _ in before }`) | 133 (`Precondition failed`, line 35: the refusal locked out the window's orientation) |
+
+The mutants were compiled from copies in a scratch dir; the tree keeps the fix. `swiftc -parse` on the four Swift files exits 0.
+
+## Unresolved
+
+- No iOS app build ran here: `ios/Vendor` (the network XCFramework) is not in this worktree, and a full `local-build.sh ios` candidate build waits on the shared compile slot. The changed model is compiled by the fixture; the two UI files are parse-checked only.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 13)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-13`
