@@ -5,6 +5,53 @@
 - head: `19a14503` before this receipt (this receipt is the commit after it)
 - direction: two Grok-cleared lanes, `t3-buildapp-node` `d27cf178` (Node guard on the direct Mac build path plus test) and `t3-headless-fix2` `0360a9ff` (headless install contract test plus renewer fix; its round-1 base `811f3ec9` is included). No push, no upstream, no install, no device.
 
+# Implementation receipt: bundle-id parity pin (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-bundle-pin`
+- branch: `t3-bundle-pin`, base `962b448f`
+- head before this change: `962b448f`
+- change: one new test file, `mac/test/fork-bundle-ids.js`, and this receipt. No product file changed, per the brief; `docs/tests.md` is not updated for the same reason. No push, no device.
+
+## What is pinned
+
+| Surface | Source read | Id |
+|---|---|---|
+| Mac app | `mac/build-app.sh` (`--app-bundle-id`) | `io.github.alexfoxtm.twindesk` |
+| Mac helper | `mac/build-app.sh` (`--helper-bundle-id`) | `io.github.alexfoxtm.twindesk.helper` |
+| Mac Share extension | `mac/build-app.sh` plist | `io.github.alexfoxtm.twindesk.share` |
+| Mac Camera system extension | `mac/build-app.sh` plist | `io.github.alexfoxtm.twindesk.camera` |
+| Mac codesign Identifier | every `codesign … -i` in `mac/build-app.sh` (3) | `io.github.alexfoxtm.twindesk` |
+| Mac native helper | `mac-helper/Sources/macshare-helper/Info.plist` | `io.github.alexfoxtm.twindesk.native-helper` |
+| Mac calls helper | `mac-helper/Sources/macshare-calls/Info.plist` | `io.github.alexfoxtm.twindesk.calls` |
+| Android phone | `android/app/build.gradle.kts` · `shortcuts.xml` · `mac/phone-bridge.js` | `io.github.alexfoxtm.twindesk.android` |
+| Android TV | `android-tv/app/build.gradle.kts` | `com.twindesk.tv` (see below) |
+| iOS app | `ios/project.yml` · `ios/build.sh` | `io.github.alexfoxtm.twindesk.ios` |
+| iOS Broadcast | `ios/project.yml` · `ios/build.sh` | `io.github.alexfoxtm.twindesk.ios.broadcast` |
+| iOS Share | `ios/project.yml` · `ios/build.sh` | `io.github.alexfoxtm.twindesk.ios.share` |
+| Web origins | `web/app.js` (IPA cache, release API, downloads, About) · `web/index.html` | `github.com/alexfoxtm/TwinDesk` |
+
+Upstream ids the scan refuses: `org.macshare.mac*`, `com.twindesk.android*`, `com.twindesk.ios*`, `com.github.Electron`.
+
+## Where the tree differs from the brief
+
+- **Android TV is `com.twindesk.tv`, not `io.github.alexfoxtm.twindesk.*`.** It was introduced in the fork under that id and has no upstream app. The test pins it exactly and keeps it off the phone's id; moving it under the fork namespace is a product change the owner decides.
+- **`shared/web/webpush.js` VAPID `SUBJECT` is `https://github.com/InukaAsith/TwinDesk`.** It is a push-service contact, not an origin; left unchanged and outside this test.
+- **`web/app.js`'s licence row links upstream's LICENSE** (`InukaAsith/TwinDesk/blob/main/LICENSE`). GPL attribution; it is the only upstream link the web scan allows.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| green | `node mac/test/fork-bundle-ids.js` | 0 (`fork-bundle-ids: ok`) |
+| syntax | `node --check mac/test/fork-bundle-ids.js` | 0 |
+| mutant: `android/app/build.gradle.kts` `applicationId` → `org.macshare.mac.android` | `TWINDESK_ROOT=<mutated copy of the scanned files> node mac/test/fork-bundle-ids.js` | 1 (`Android phone: org.macshare.mac.android is not under io.github.alexfoxtm.twindesk`) |
+
+## Unresolved
+
+None for the pin. The TV id and the two web upstream references above wait on the owner.
+
+---
+
 ## Merge table
 
 | # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
