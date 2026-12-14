@@ -13,7 +13,8 @@
 //           made them (Fast writing, opts.penFast: once per pointer event, in.mm `pts`), and the
 //           stroke is drawn here at once (the ink preview, opts.ink) until the picture
 //           shows the computer's own ink
-//   soft keyboard: what is typed goes as keys (the app's Keyboard button shows it)
+//   soft keyboard: what is typed goes as the US keys that type it, and the rest as text (the app's
+//           Keyboard button shows it)
 // The app talks to it through window.TD (send, ready, …) and window.tdRecv(message).
 // Written for WebView 72 and later (no ?., ??, Array.at): TwinDesk TV runs it on TVs whose WebView is old (android-tv/).
 'use strict';
@@ -1336,6 +1337,31 @@
     send({ t: 'in.ku', code });
     if (pressShift) send({ t: 'in.ku', code: 'ShiftLeft' });
   }
+  // Text no US key types (another alphabet, an accent, CJK, an emoji): the Mac types it as it is
+  // (in.text, mac-helper Inject.type). mac/input.js accepts at most 64 UTF-16 units per message.
+  const MAX_TEXT = 64;
+  const CONTROL = /^[\u0000-\u001F\u007F-\u009F]$/;
+  let pendingText = '';
+  function flushText() {
+    if (pendingText) send({ t: 'in.text', text: pendingText });
+    pendingText = '';
+  }
+  // One Backspace deletes one grapheme on the Mac, so a code point that continues the one before it
+  // (a combining mark, a skin tone, what a zero-width joiner joins, the second half of a flag) gets
+  // no Backspace of its own.
+  function backspaces(chars, from) {
+    let n = 0, join = false, flag = false;
+    for (let k = 0; k < chars.length; k++) {
+      const ch = chars[k];
+      const cp = ch.codePointAt(0);
+      const regional = cp >= 0x1F1E6 && cp <= 0x1F1FF;
+      if (k >= from && !CONTROL.test(ch) && !join && !(regional && flag) && !/\p{M}/u.test(ch) &&
+          !(cp >= 0x1F3FB && cp <= 0x1F3FF) && cp !== 0x200D) n++;
+      join = cp === 0x200D;
+      flag = regional && !flag;
+    }
+    return n;
+  }
   // The soft keyboard composes in the field ("h", "he", "hel", then autocorrect) and that can't be
   // prevented: what's sent is the difference from what was sent before, and the field is emptied
   // once nothing is being composed.
@@ -1343,13 +1369,20 @@
   let composing = false;
   function sync() {
     const v = kbd.value;
+    const was = Array.from(sent), now = Array.from(v);
     let i = 0;
-    while (i < sent.length && i < v.length && sent[i] === v[i]) i++;
-    for (const ch of sent.slice(i)) if (keyFor(ch)) tap('Backspace', false);
-    for (const ch of v.slice(i)) {
+    while (i < was.length && i < now.length && was[i] === now[i]) i++;
+    for (let n = backspaces(was, i); n > 0; n--) tap('Backspace', false);
+    for (let j = i; j < now.length; j++) {
+      const ch = now[j];
       const k = keyFor(ch);
-      if (k) tap(k.code, k.shift);
+      if (k) { flushText(); tap(k.code, k.shift); }
+      else if (!CONTROL.test(ch)) {
+        if (pendingText.length + ch.length > MAX_TEXT) flushText();
+        pendingText += ch;
+      }
     }
+    flushText();
     sent = v;
   }
   function settle() {
