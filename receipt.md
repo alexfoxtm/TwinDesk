@@ -77,6 +77,69 @@ After that one test edit, `node mac/mesh/test/switch.test.js` exits 0 (3 passed)
 - gaps re-run heads: the unmerged `t3-installer-gaps` heads are analysis documents, not identical to merged content; skipped as duplicates per the rule.
 - Two mesh suites fail here only because Electron is not installed in this worktree; they fail identically on base.
 - Nothing is pushed.
+# Receipt: switch test drives whenReady, round 1/3 (SubQ writer FIX)
+
+- Worktree: `~/orca/tmp/t3-switchtest-fix`
+- Branch: `t3-switchtest-fix`, base `168e7ee6` (perf batch head; the coldstart change `a16f29ec` is merged in)
+- Files: `mac/mesh/test/switch.test.js`, this receipt. No product code, no push, no device.
+
+## Finding
+
+After the reviewed coldstart change (`a16f29ec`), `mac/link.js` loads in `loadLater()` inside the `whenReady` callback. `switch.test.js` stubbed `whenReady().then` to never call its callback, so `mac/link.js` stayed unloaded and "the one-to-one app loaded" failed. It fails the same at `a16f29ec` alone and passes at the base.
+
+## Fix (the test, not the coldstart change)
+
+`start()` now records the `whenReady` callback and, by default, runs it, returning the module graph before and after (`before`, `after`, `error`). The off cases assert `mac/link.js` is absent at startup and present once ready, and keep the no-mesh checks on the startup graph. The on case passes `ready: false`, since `mesh/main.js` owns its own callback. The child exits after the snapshot, as startup leaves timers and listeners.
+
+## Exits (read from the log)
+
+`NODE_PATH` pointed at a Mac checkout's `mac/node_modules` (no install in this worktree).
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node mac/mesh/test/switch.test.js` | 0 (3 passed) |
+| Mutant: original test restored | the same | 1 (`the one-to-one app loaded`) |
+
+---
+
+# Integration receipt: t3-integrated-perf (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-integrated-perf`
+- branch: `t3-integrated-perf`, base `a7ce89d5` (`alexfoxtm/main`, verified with `git ls-remote alexfoxtm refs/heads/main`)
+- head: this commit (the receipt is committed with it)
+- direction: merge only the two coordinator-cleared perf items. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | SHA | Result | Verdict basis |
+|---|---|---|---|---|
+| 1 | `t3-perf-coldstart` | `a16f29ec` | merged `8cae7eac`. `receipt.md` unioned; `docs/tests.md` kept both sides' rows | The brief tip exists and its commit message is the reviewed fix (start the control window before the rest of the wiring) |
+| 2 | `t3-perf-push-2` | `4e614b47` | merged `28bf500e`. `receipt.md` unioned; `docs/tests.md` and the rest auto-merged | The brief tip exists and its commit message is the reviewed fix (send the ping alone in Mesh too, keep the phone's cable). The branch tip also carries its round-1 parent `17bb5d47` |
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` at the main checkout's `mac/node_modules` and the coordinator worktree's `node_modules`. Logs in `~/orca/tmp/t3-integrated-perf-logs`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Startup order | `node mac/test/startup-order.js` | 0 |
+| Window visibility | `node mac/test/win-visible.js` | 0 |
+| Mesh ping push | `node mac/mesh/test/rtt-push.test.js` | 0 |
+| Ping send and rtt wiring | `node mac/test/rtt-send.js` | 0 |
+| pcs tile ping | `node mac/test/pcs-rtt.js` | 0 |
+| Mac features render | `node shared/test/i18n-mac-features.js` | 0 |
+| Direct and Mesh shells first run | `node shared/test/ui-mac-shell-first-run.js` | 0 |
+| Full Mac suite glob (CI exclusions: `mirror-toolbar-electron.js`, `wake-watch.js`) | 88 files | 0 (88 pass) |
+| Full Mesh suite glob | 40 files | 39 pass; `switch.test.js` fails (see Unresolved) |
+| Syntax | `node --check` on the 30 changed `.js` | 0 each |
+| Release matrix | `bash tools/build/release-matrix.test.sh` | 0 (`release matrix fixtures passed`) |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (26 reachable, 0 not) |
+
+## Unresolved
+
+- `mac/mesh/test/switch.test.js` fails after merge 1: its stub never runs `whenReady`, so `mac/link.js`, now loaded by `loadLater()`, is absent. It fails the same at `a16f29ec` alone and passes at the base `a7ce89d5`. It is a coldstart-lane finding the lane's review did not run; no fix was applied to a reviewed commit. Owner/reviewer decides whether the test or the eager require moves.
+- The `t3-perf-push-2` tip carries round 1 (`17bb5d47`), so both rounds' changes are in.
+- The rtt-push benchmark was not rerun here; no build or device ran, and nothing is pushed.
 
 ---
 
