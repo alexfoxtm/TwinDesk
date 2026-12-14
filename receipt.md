@@ -969,3 +969,13 @@ an upstream source, releases or licence link fails.
 `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .`
 
 Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
+
+# Upstream port intake: round 1/3 (tags and open PRs)
+
+- Worktree: `~/orca/tmp/t3-upstream-tags`, branch `t3-upstream-tags`, from `local/release-168-integrated` at `02f18b07`.
+- Files added: `upstream-intake.md`; this section appended to `receipt.md`. No other file touched.
+- Method: `git ls-remote upstream|duodesk 'refs/heads/*' 'refs/tags/*' 'refs/pull/*'` (read-only; no fetch, pull or push). PR titles and file lists from read-only `gh pr list` / `gh pr view`, because `git ls-remote` carries neither.
+- Refs read: upstream 238 (196 `refs/pull`), duodesk 20 (14 `refs/pull`).
+- Heads: upstream `main` = `178adf4190e2e6fcb4da6e4e6e8835c9efb0b17f` (unchanged since the previous scan); duodesk `main` = `50125ca0c4f73ab3253e739dd8a6ec9cf1a8444b`.
+- Tags: TwinDesk newest `v3.3.4` (`d3843549`, ancestor of `178adf41`); DuoDesk `v2.5.0-beta.2`, `v2.5.0-beta.3`, `v2.5.0` (`00850e78`, already ported). No new tag carries work.
+- Open PRs: 8 on TwinDesk, 3 on DuoDesk. Candidates: only the plugin chain (#497, then #493/#498/#504). Nothing ported; intake only.
