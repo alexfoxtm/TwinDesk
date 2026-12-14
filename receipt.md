@@ -1,3 +1,56 @@
+# Receipt: test-map gaps, round 1/3 (SubQ writer docs)
+
+- Worktree: `~/orca/tmp/t3-docs-gaps`
+- Branch: `t3-docs-gaps`, base `8bc38b07106e92347babcf3846695338b1d9c528` (integrated main, candidate 12f)
+- Files: `docs/tests.md`, this receipt. No push, no device, no build.
+
+## Verified-uncovered tests (the audit's top 3)
+
+The audit is `docs-coverage-audit.md` in `~/orca/tmp/t3-docs-coverage-2`. For each of its first three names I searched every table row of `docs/tests.md` (not only the basename) and read the test:
+
+| Test | Row? | Nearest existing rows | Verdict |
+|---|---|---|---|
+| `shared/test/pairlimit.js` | none | Pairing lockout (`shared/test/pairfail.js`: five failures lock an address) | uncovered: time limits and version messages, not failure lockout |
+| `shared/test/peerlogs.test.js` | none | none mentions peer logs (`docs/peer-logs.md` names the test, `docs/tests.md` does not) | uncovered |
+| `shared/test/tailnet.js` | none | Embedded tailnet rows (`network/engine/integration_test.go`), Mac Tailscale QR, iPhone transport names | uncovered: `shared/tailnet.js` address choice and dial picking, not the embedded engine |
+
+## Rows added (3)
+
+Each describes the assertions in the test it cites, appended to the Existing coverage table:
+
+- Pairing time limits - `shared/pairlimit.js` · `shared/test/pairlimit.js`
+- Peer logs - `shared/peerlogs.js` · `shared/test/peerlogs.test.js` · `docs/peer-logs.md`
+- Tailnet address choice - `shared/tailnet.js` · `shared/test/tailnet.js`
+
+## Stale-row sample (5 of the 31)
+
+| Row | Audit's test change | Verdict |
+|---|---|---|
+| 125 Mac packaging inputs | `build-app-stale.js` +3 +3 | **truly stale**. `53065d6f` added exact-set assertions for the packaged helper binaries, app `.lproj`s and filtered Electron locales; `2f4ab23e` replaced the stage/intermediate-app deletes with "no `.build.*` stays in `dist`". Fixed. |
+| 184 Local API | `localapi.js` +7 +2 | **truly stale**. `9067148e` added GET/POST `/v1/layout`; `d5c42752` added GET `/v1/pair`/`/v1/audio`/`/v1/kvm`, POST audio and pair, pair 400, kvm POST 404, kvm 401 without key. Fixed. |
+| 155 Mac clipboard pins | `clipboard-history.test.js` +16 | **truly stale**. `6d7910f5` changed the pinned recopy from moving to the front to keeping its place (`['newest','second','keep me']`). Fixed with "in its old place". |
+| 120 Mac iOS signing identity | `iossign.js` +3 +1 +3 | **truly stale**. `7e769133`, `0a936c9a`, `14f83d09` (and `235114ce`) pin device binding: a released pairing owns none, another peer's is not read, an explicit binding beats a wired device and an expiry match, an absent bound device selects nothing, no binding still finds a wired one. No other row or doc covers it. Fixed. |
+| 297 Dock visibility | `DockModelTest.kt` +10, `dock-model.swift` +8 | **not stale**. `5af21e30` (Keep every Multi-device display in the Dock) is a Dock *contents* change; row 295 Dock items already records the display tiles and desktops, and row 297's visibility assertions did not move. Not fixed. |
+
+## Exits (read from the logs)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/pairlimit.js` | 0 (`pairlimit: ok`) |
+| `node shared/test/peerlogs.test.js` | 0 (`peerlogs: all passed`) |
+| `node shared/test/tailnet.js` | 0 (`tailnet: addresses, the alternate attempt and every app wired`) |
+
+Node on this Mac is v26.15.0 (the pin is 22.24.0); these three shared tests carry no pin guard and pass under it.
+
+## Reachability
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` -> exit 0:
+
+> entries: AGENTS.md, CLAUDE.md
+> scope: docs - 26 files, 26 reachable, 0 not
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12f)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-12f`
