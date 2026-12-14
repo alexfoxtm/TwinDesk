@@ -4,6 +4,12 @@
 - branch: `t3-integrated-candidate-15`, base `eef91d92` (pushed main, candidate 13 head)
 - head: this commit (the receipt is committed with it)
 - direction: one Grok-reviewed lane, `t3-crashpath-test` `34f2a25d`. No push, no upstream, no install, no device.
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 14)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-14`
+- branch: `t3-integrated-candidate-14`, base `eef91d92` (pushed main, candidate 13 head)
+- head: this commit (the receipt is committed with it)
+- direction: one Grok-cleared lane, `t3-docs-turn` `7c45015e`. No push, no upstream, no install, no device.
 
 ## Merge table
 
@@ -71,6 +77,20 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0)
 
 `docs/tests.md` has no crash-report row; a row covering applog and watchdog would make the
 map match the tree. Left out of this round because no new test file was added.
+| 1 | `t3-docs-turn` | `7c45015e` | this commit | none; the lane touches only `docs/tests.md` (the Embedded session attach row: a `/embedded/turn` dial is destroyed for a non-media peer, and a two-part TURN binding request gets the real worker's `0x0101` reply with the request transaction id). `docs/tests.md` auto-merged; no `receipt.md` change in the lane |
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0) prepended to PATH; the host node is 26.15.0. `NODE_PATH` pointed at the coordinator worktree's `node_modules` (no install in this worktree).
+
+| Check | Command | Exit |
+|---|---|---|
+| embedded-tailnet | `node --test mac/test/embedded-tailnet.test.js` | 0 (6 tests, 6 pass, 0 fail, 0 cancelled) |
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+## Unresolved
+
+None from this merge. The candidate-13 stack's unresolved items are inherited below.
 
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 13)
 
