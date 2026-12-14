@@ -1,3 +1,40 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 12d)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-12d`
+- branch: `t3-integrated-candidate-12d`, base `8ce203a7` (pushed M12b head)
+- head: `c10bffdf` before this receipt (this receipt is the commit after it)
+- direction: five Grok-cleared lanes, in brief order: `t3-bundle-pin` `64f47e30`, `t3-screen-row` `90fb0c95`, `t3-docs-headless` `a189a168`, `t3-runbook-final` `11751131`, `t3-agents-status` `e81f78bc`. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | Lane SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-bundle-pin` | `64f47e30` | `9c9afb84` | `receipt.md` only; union keeps the candidate 12b receipt intact with this lane's receipt after it. `mac/test/fork-bundle-ids.js` added |
+| 2 | `t3-screen-row` | `90fb0c95` | `8ffe2b2d` | `receipt.md` only; union. `docs/permissions.md` auto-merged |
+| 3 | `t3-docs-headless` | `a189a168` | `335cc0d6` | `receipt.md` only; union. `docs/tests.md` auto-merged |
+| 4 | `t3-runbook-final` | `11751131` | `f38b7ae7` | `receipt.md` only; union. `install-runbook-172.md` auto-merged |
+| 5 | `t3-agents-status` | `e81f78bc` | `c10bffdf` | `receipt.md` only; union. `AGENTS.md` auto-merged |
+
+All five lane SHAs are ancestors of HEAD (`git merge-base --is-ancestor` -> 0 each). Excluded per brief: `t3-gaps-789` and `t3-shared-reverse` (reviews pending). No check was dropped.
+
+## Test results (exit read from the log)
+
+The pinned interpreter is `~/orca/tmp/t3-stage-172-node/node-v22.24.0-darwin-arm64/bin` prepended to PATH; this Mac's route `node` is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| fork bundle ids | `node mac/test/fork-bundle-ids.js` | 0 (`fork-bundle-ids: ok`) |
+| syntax | `node --check mac/test/fork-bundle-ids.js` | 0 |
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`entries: AGENTS.md, CLAUDE.md`, `scope: docs - 26 files, 26 reachable, 0 not`) |
+
+The other four lanes change docs only (a permissions row, a tests row, the rollout runbook, the AGENTS status line); reachability is their suite. `docs/tests.md` already carries the Fork bundle and package ids row.
+
+## Unresolved
+
+1. Accepted as-is per the brief: Android TV stays `com.twindesk.tv`, and `shared/web/webpush.js` VAPID `SUBJECT` stays the upstream URL. The bundle test pins the TV id exactly and leaves the SUBJECT out.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12b)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-12b`
