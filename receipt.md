@@ -1070,3 +1070,35 @@ Each new refusal is its own class with its own message: `bundle missing: ...Ghos
 Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
+
+---
+
+# Receipt — SubQ writer version-code pin, round 1/3
+
+- Worktree: `~/orca/tmp/t3-vercode-pin`
+- Branch: `t3-vercode-pin`, base `962b448f` (Release matrix row integrated into candidate 6)
+- Changed: `shared/test/version-code.js` (new), this receipt. No other file.
+- No push, no Gradle run, no device.
+
+## Read
+
+`ios/ForkBuild.xcconfig` (4 lines), `android/app/build.gradle.kts` (167 lines), `android-tv/app/build.gradle.kts` (76 lines), and `ios/project.yml` (its `MARKETING_VERSION`). Hosted CI runs every `shared/test/*.js` with `node` (`.github/workflows/test.yml`), so the new file is gated without a new command.
+
+## Test
+
+`shared/test/version-code.js` reads the three files and evaluates the contract without Gradle:
+
+- `ios/ForkBuild.xcconfig` has exactly one `CURRENT_PROJECT_VERSION = N` with N in 1–9999.
+- Each Gradle file sources `../ios/ForkBuild.xcconfig` (one `fileContents(...)` line) and carries exactly one `CURRENT_PROJECT_VERSION` Regex literal. That literal, run as JavaScript with the multiline and global flags, finds exactly one assignment and reads the same N.
+- Each `versionCode` is one expression of the shape `<literal> + forkBuild`; the literal plus N equals `100000 + N`.
+- Each `versionName` is exactly `ios/project.yml`'s one `MARKETING_VERSION`.
+
+## Run
+
+| Check | Command | Exit |
+|---|---|---|
+| green | `node shared/test/version-code.js` | 0, `version-code: 3.3.4 (168); phone and TV codes are 100168` |
+| mutant: xcconfig 168 → 169 | change the one assignment, then the command | 0, `version-code: 3.3.4 (169); phone and TV codes are 100169` (the codes follow) |
+| mutant: TV `100_000 + forkBuild` → `100_000 - forkBuild` | change the formula, then the command | 1, `android-tv/app/build.gradle.kts: versionCode is a literal plus forkBuild, not '100_000 - forkBuild'` |
+
+Each mutant file was restored with `git checkout --`; `git status --short` then showed only the new test file. The exit codes were read from the log.
