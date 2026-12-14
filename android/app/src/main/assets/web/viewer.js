@@ -1356,7 +1356,10 @@
     try { segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' }); } catch (e) { segmenter = null; }
   }
   const EXTEND = /\p{Grapheme_Extend}/u;
-  const SPACING = /\p{Mc}/u;
+  // GCB=SpacingMark is Mc plus two Lo characters that are spacing marks all the same: Thai SARA AM
+  // and Lao AM, the vowels that follow a consonant. They must join it like any spacing mark, or the
+  // syllable counts as two clusters and deleting it sends a Backspace that eats the previous one.
+  const SPACING = /\p{Mc}|[\u0E33\u0EB3]/u;
   const PICTO = /\p{Extended_Pictographic}/u;
   const CF = /\p{Cf}/u;
   const CC = /\p{Cc}/u;

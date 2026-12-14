@@ -1,3 +1,42 @@
+# Receipt: Android viewer Thai/Lao AM graphemes (SubQ writer FIX, round 3/3)
+
+- worktree: `~/orca/tmp/t3-android-unicode-3`
+- branch: `t3-android-unicode-3`, base `3e34056c` (round-2 head)
+- head: this commit (this receipt travels in it)
+- Review finding fixed (Grok): the UAX #29 fallback's GB9a used `\p{Mc}` only. Thai SARA AM (U+0E33) and Lao AM (U+0EB3) are `Lo` but GCB=SpacingMark: they join the consonant before them, Swift counts คำ and ຄຳ as one Character, yet the fallback counted two, so deleting the syllable sent an extra Backspace that ate the previous Mac character.
+
+## Change
+
+- `android/app/src/main/assets/web/viewer.js`: `SPACING` (GB9a) is `/\p{Mc}|[\u0E33\u0EB3]/u`, the whole SpacingMark set per `GraphemeBreakProperty.txt` (Mc plus exactly those two Lo). U+0E32 and U+0EB2 are GCB=Other, not SpacingMark; ICU and Swift break after them, so they stay out.
+- `shared/test/viewer-viewport.js`: `deleted('คำ')` and `deleted('ຄຳ')` are exactly 1 Backspace each on both `Intl.Segmenter` and the fallback, and the Mac-field model asserts the syllable is what vanished.
+- `docs/tests.md`: the Android viewer soft-keyboard text row names the Thai or Lao AM vowel.
+
+## Exits (read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| viewer fixture (green) | `node shared/test/viewer-viewport.js` | 0 (`... soft-keyboard mods and text passed`) |
+| viewer parses ES2019 | `node shared/test/viewer-es2019.js` | 0 |
+| key-mod parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
+
+## Mutants (each applied alone, run, reverted)
+
+| Mutant | Caught by |
+|---|---|
+| `SPACING` back to `\p{Mc}` only | `fallback: a Thai SARA AM stays with its consonant` (2 !== 1); with that line removed, `fallback: a Lao AM stays with its consonant` (2 !== 1) |
+
+The segmenter run is unaffected by the mutant (it uses `Intl.Segmenter`), so the mutant fails exactly the two new fallback assertions.
+
+## Regression
+
+The round-2 cases (ZWJ flag and family, England tag flag, regional flags, skin tone, Persian ZWNJ, Indic conjunct with and without ZWJ, decomposed accent, control, composition) all still pass 1-for-1 in the same green run on both segmenters.
+
+No push, no device, no install, no build.
+
+---
+
 # Receipt: Android viewer grapheme backspaces (SubQ writer FIX, round 2/3)
 
 - worktree: `~/orca/tmp/t3-android-unicode-2`
