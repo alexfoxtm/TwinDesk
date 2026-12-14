@@ -1,3 +1,24 @@
+# Receipt: test-map gaps, round 2/3 (SubQ writer docs)
+
+- Worktree: `~/orca/tmp/t3-pairing-row-fix`
+- Branch: `t3-pairing-row-fix`, base `6d3cea3e` (round 1/3)
+- Files: `docs/tests.md` (the Pairing time limits row only), this receipt. No push, no device, no build.
+
+## Review finding fixed
+
+Grok review (High): the row said "an older one says to update the other side", but that assert is `shared/test/pairlimit.js:17`, guarded by `if (P.PROTOCOL_VERSION > 1)`, and `shared/protocol.js:10` sets `PROTOCOL_VERSION: 1`. So `node shared/test/pairlimit.js` never checks the older-host string. The newer-host (`PROTOCOL_VERSION + 1`) and both null cases do run (lines 16, 18, 19), as do the reason texts and the fake-timer behaviour.
+
+The row now says only what the test checks: "A host speaking a newer protocol says to update this TwinDesk, and other or absent text gives null."
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/pairlimit.js` | 0 (`pairlimit: ok`) |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+---
+
 # Receipt: test-map gaps, round 1/3 (SubQ writer docs)
 
 - Worktree: `~/orca/tmp/t3-docs-gaps`
