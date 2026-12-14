@@ -149,4 +149,61 @@ sed 's/^previous apple-ios 167$/previous apple-ios 168/' \
 grep -q '^previous apple-ios 168$' "$WORK/nonmonotonic.record"
 refuse 'iOS build is not above the previous release' "$BASE" "$WORK/nonmonotonic.record"
 
+# A field with a space, written in double quotes and then with backslash escapes.
+SPACE_DMG='mac/dist/TwinDesk 3.3.4 arm64.dmg'
+printf 'mac arm64 with a space\n' > "$A/$SPACE_DMG"
+sed "s|^target mac mac mac/dist/TwinDesk-3.3.4-arm64.dmg .*|target mac mac \"$SPACE_DMG\" $(d "$SPACE_DMG") $APPLE apple-mac 168|" \
+  "$WORK/good.record" > "$WORK/space.record"
+grep -q '^target mac mac "mac/dist/TwinDesk 3.3.4 arm64.dmg" ' "$WORK/space.record"
+accept 'artifact path with a space, written in double quotes' "$BASE" "$WORK/space.record"
+
+sed 's|"mac/dist/TwinDesk 3.3.4 arm64.dmg"|mac/dist/TwinDesk\\ 3.3.4\\ arm64.dmg|' \
+  "$WORK/space.record" > "$WORK/escaped.record"
+grep -q '^target mac mac mac/dist/TwinDesk\\ 3.3.4\\ arm64.dmg ' "$WORK/escaped.record"
+accept 'artifact path with a space, escaped by backslashes' "$BASE" "$WORK/escaped.record"
+
+# A .app bundle is a directory: verified by CDHash through codesign, never by sha256.
+FAKE_CDHASH='c0b70d54c485f87eb3307af60f0cdf6e629ce868'
+export FAKE_CDHASH
+BUNDLE='ios/dist/TwinDesk Fork.app'
+mkdir -p "$A/$BUNDLE/Contents/MacOS"
+printf 'bundle binary\n' > "$A/$BUNDLE/Contents/MacOS/TwinDesk"
+mkdir -p "$WORK/bin"
+cat > "$WORK/bin/codesign" <<'STUB'
+#!/bin/bash
+# Fixture stand-in for codesign: one fixed CDHash, and a failure for Broken.app.
+case "$*" in
+  *Broken.app*) printf 'code object is not signed at all\n' >&2; exit 1 ;;
+esac
+printf 'CDHash=%s\n' "$FAKE_CDHASH" >&2
+exit 0
+STUB
+chmod +x "$WORK/bin/codesign"
+export PATH="$WORK/bin:$PATH"
+
+sed "s|^target ios ios ios/dist/TwinDesk.ipa .*|target ios ios \"$BUNDLE\" cdhash:$FAKE_CDHASH $APPLE apple-ios 168|" \
+  "$WORK/good.record" > "$WORK/bundle.record"
+grep -q '^target ios ios "ios/dist/TwinDesk Fork.app" cdhash:' "$WORK/bundle.record"
+accept '.app bundle verified by CDHash via codesign; path with a space' "$BASE" "$WORK/bundle.record"
+
+sed 's|cdhash:c0b70d54|cdhash:00000000|' "$WORK/bundle.record" > "$WORK/badcdhash.record"
+refuse 'bundle CDHash differs from the record' "$BASE" "$WORK/badcdhash.record"
+
+sed "s|cdhash:$FAKE_CDHASH|$(d ios/dist/TwinDesk.ipa)|" \
+  "$WORK/bundle.record" > "$WORK/bundlesha.record"
+refuse 'a .app bundle is refused a sha256 identity' "$BASE" "$WORK/bundlesha.record"
+
+mkdir -p "$A/ios/dist/Broken.app"
+sed "s|\"$BUNDLE\"|ios/dist/Broken.app|" "$WORK/bundle.record" > "$WORK/broken.record"
+refuse 'codesign cannot read an unsigned bundle' "$BASE" "$WORK/broken.record"
+
+sed "s|\"$BUNDLE\"|ios/dist/TwinDesk.ipa|" "$WORK/bundle.record" > "$WORK/cdhashfile.record"
+refuse 'a regular file is refused a CDHash identity' "$BASE" "$WORK/cdhashfile.record"
+
+sed "s|\"$BUNDLE\"|ios/dist/Ghost.app|" "$WORK/bundle.record" > "$WORK/ghost.record"
+refuse 'a .app bundle that does not exist' "$BASE" "$WORK/ghost.record"
+
+printf 'commit %s\nversion 3.3.4\ntarget mac mac "unterminated\n' "$BASE" > "$WORK/quote.record"
+refuse 'an unterminated quote in the record' "$BASE" "$WORK/quote.record"
+
 printf '%s\n' 'release matrix fixtures passed'

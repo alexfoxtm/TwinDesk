@@ -12,6 +12,13 @@
 #
 #   target <name> <platform> <artifact> <digest> <signer> <id-space> <native-build> [version]
 #
+# A field that contains a space is written in double quotes, in single quotes, or with a
+# backslash before the space: "TwinDesk Fork.app", 'TwinDesk Fork.app', TwinDesk\ Fork.app.
+# An unquoted # starts a comment.
+#
+# A regular file's <digest> is sha256:<64 hex>. A .app bundle is a directory, so its
+# <digest> is cdhash:<hex>, read from `codesign -dvvv`; sha256 is refused for it.
+#
 # It refuses when:
 #   - a shipped platform has no row, or a row names a platform this commit has no source for;
 #   - a platform's user-visible version differs from the others or from the record;
@@ -19,7 +26,11 @@
 #     same id space;
 #   - a row's native build id differs from what the sources compute, or its signing identity
 #     is not the one its platform requires;
-#   - an artifact is missing, or its sha256 digest differs from the record.
+#   - an artifact is missing or has the wrong kind (a file where a bundle belongs, or the
+#     reverse), or its digest (sha256 for a file, CDHash for a .app bundle) differs from the
+#     record.
+#
+# Every refusal prints its own reason and exits 1.
 #
 # Distinct counters are valid: Apple targets use ios/ForkBuild.xcconfig's
 # CURRENT_PROJECT_VERSION (168) and Android targets use 100000 + it (100168).
@@ -37,6 +48,58 @@ sha256_file() {
   elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
   else openssl dgst -sha256 "$1" | sed 's/.*= //'
   fi
+}
+
+# A .app bundle is a directory, so [ -f ] and sha256 do not apply. Its identity is the
+# CDHash codesign reports for the main executable; a bundle that is unsigned has none.
+cdhash_of() { # bundle name
+  local out
+  command -v codesign >/dev/null 2>&1 ||
+    die "$2: codesign is not available to read a .app bundle's CDHash"
+  out=$(codesign -dvvv "$1" 2>&1) ||
+    die "$2: codesign cannot read the bundle: $1"
+  out=$(printf '%s\n' "$out" | sed -n 's/^CDHash=//p' | head -n 1)
+  [ -n "$out" ] || die "$2: codesign printed no CDHash for $1"
+  printf '%s\n' "$out"
+}
+
+TAB=$(printf '\t')
+
+# Split one record line into FIELDS. Double or single quotes group a field that contains a
+# space, and a backslash escapes the next character. An unquoted # starts a comment. This
+# replaces `set -- $line`, which split every space, so a path like `TwinDesk Fork.app`
+# could never be one field.
+parse_record_line() {
+  local s=$1 c cur='' have=0 quote
+  FIELDS=()
+  while [ -n "$s" ]; do
+    c=${s:0:1}
+    if [ "$c" = ' ' ] || [ "$c" = "$TAB" ]; then
+      if [ "$have" = 1 ]; then FIELDS+=("$cur"); cur=''; have=0; fi
+      s=${s:1}
+    elif [ "$c" = '#' ]; then
+      break
+    elif [ "$c" = '"' ] || [ "$c" = "'" ]; then
+      quote=$c
+      s=${s:1}
+      case $s in
+        *"$quote"*) cur=$cur${s%%"$quote"*}; s=${s#*"$quote"} ;;
+        *) die "record line $lineno: unterminated $quote quote" ;;
+      esac
+      have=1
+    elif [ "$c" = "\\" ]; then
+      s=${s:1}
+      [ -n "$s" ] || die "record line $lineno: trailing backslash"
+      cur=$cur${s:0:1}
+      s=${s:1}
+      have=1
+    else
+      cur=$cur$c
+      s=${s:1}
+      have=1
+    fi
+  done
+  if [ "$have" = 1 ]; then FIELDS+=("$cur"); fi
 }
 
 [ $# -ge 2 ] || die 'usage: release-matrix.sh <commit> <record> [--artifacts DIR]'
@@ -73,10 +136,9 @@ row_versions=()
 lineno=0
 while IFS= read -r line || [ -n "$line" ]; do
   lineno=$((lineno + 1))
-  line=${line%%#*}
-  # shellcheck disable=SC2086 # the record is whitespace-separated by design
-  set -- $line
-  if [ $# -eq 0 ]; then continue; fi
+  parse_record_line "$line"
+  if [ ${#FIELDS[@]} -eq 0 ]; then continue; fi
+  set -- "${FIELDS[@]}"
   case $1 in
     commit)
       [ $# -eq 2 ] || die "record line $lineno: commit needs one value"
@@ -248,7 +310,8 @@ if [ -n "$record_version" ] && [ "$record_version" != "$release_version" ]; then
   die "record version $record_version differs from the sources' $release_version"
 fi
 
-digest_re='^sha256:[0-9a-f]{64}$'
+sha256_re='^sha256:[0-9a-f]{64}$'
+cdhash_re='^cdhash:([0-9a-f]{40}|[0-9a-f]{64})$'
 i=0
 while [ $i -lt "$row_count" ]; do
   name=${row_names[$i]}
@@ -276,15 +339,37 @@ while [ $i -lt "$row_count" ]; do
   if [ -n "$version" ] && [ "$version" != "$release_version" ]; then
     die "$name: version $version differs from $release_version"
   fi
-  if [ "$digest" = 'sha256:PENDING' ]; then
-    die "$name: digest is not recorded yet"
-  fi
-  [[ $digest =~ $digest_re ]] || die "$name: malformed digest: $digest"
-  file=$artifacts/$artifact
-  [ -f "$file" ] || die "$name: artifact missing: $file"
-  actual=sha256:$(sha256_file "$file")
-  [ "$actual" = "$digest" ] ||
-    die "$name: digest mismatch for $artifact: record $digest, file $actual"
+
+  file="$artifacts/$artifact"
+  case $artifact in
+    *.app)
+      # A bundle is a directory whose identity is the CDHash codesign reports, never a sha256.
+      case $digest in
+        cdhash:*) ;;
+        *) die "$name: a .app bundle is identified by cdhash, not: $digest" ;;
+      esac
+      [ "${digest##*:}" != PENDING ] || die "$name: digest is not recorded yet"
+      [[ $digest =~ $cdhash_re ]] || die "$name: malformed cdhash: $digest"
+      [ -e "$file" ] || die "$name: bundle missing: $file"
+      [ -d "$file" ] || die "$name: bundle is not a directory: $file"
+      actual=cdhash:$(cdhash_of "$file" "$name")
+      [ "$actual" = "$digest" ] ||
+        die "$name: CDHash mismatch for $artifact: record $digest, bundle $actual"
+      ;;
+    *)
+      case $digest in
+        sha256:*) ;;
+        cdhash:*) die "$name: a regular file is identified by sha256, not cdhash" ;;
+      esac
+      [ "${digest##*:}" != PENDING ] || die "$name: digest is not recorded yet"
+      [[ $digest =~ $sha256_re ]] || die "$name: malformed digest: $digest"
+      [ -e "$file" ] || die "$name: artifact missing: $file"
+      [ -f "$file" ] || die "$name: artifact is not a regular file: $file"
+      actual=sha256:$(sha256_file "$file")
+      [ "$actual" = "$digest" ] ||
+        die "$name: digest mismatch for $artifact: record $digest, file $actual"
+      ;;
+  esac
   i=$((i + 1))
 done
 
