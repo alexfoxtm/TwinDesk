@@ -55,10 +55,13 @@ const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); }
     process.emit('unhandledRejection', new Error('nobody caught me'));
     app.emit('render-process-gone', {}, { getURL: () => 'file:///app.html' }, { reason: 'crashed', exitCode: 11 });
     app.emit('child-process-gone', {}, { type: 'GPU', reason: 'clean-exit', exitCode: 0 });
+    app.emit('child-process-gone', {}, { type: 'Utility', name: 'Network Service', reason: 'crashed', exitCode: 9 });
     const crash = read('crash.log');
+    assert.ok(fs.existsSync(path.join(dir, 'crash.log')), 'crash.log exists');
     assert.ok(/\[crash\] uncaughtException: Error: boom\n\s+at /.test(crash), 'the stack');
     assert.ok(/unhandledRejection: Error: nobody caught me/.test(crash));
-    assert.ok(/render-process-gone: crashed \(exit 11\) file:\/\/\/app\.html/.test(crash));
+    assert.ok(/\[crash\] render-process-gone: crashed \(exit 11\) file:\/\/\/app\.html/.test(crash), 'a renderer crash: ' + crash);
+    assert.ok(/\[crash\] child-process-gone: Utility Network Service: crashed \(exit 9\)/.test(crash), 'a helper crash: ' + crash);
     assert.ok(!/GPU/.test(crash), 'a clean exit is no crash');
 
     // The link line: only while connected, rtt p50/p95, moves a second, the most queued.
