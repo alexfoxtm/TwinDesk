@@ -263,20 +263,23 @@ class StreamSet extends EventEmitter {
 
     const t = m.t;
     const key = t === P.T.IN_KEY_DOWN || t === P.T.IN_KEY_UP;
+    const text = t === P.T.IN_TEXT;
     if (key && (typeof m.code !== 'string' || !m.code.length || m.code.length > 32)) return;
+    if (text && (typeof m.text !== 'string' || !m.text.length || m.text.length > 64)) return;
     let owner = this.inputOwner;
     if (owner?.grant !== grant) {
       if (owner && (owner.buttons.size || owner.keys.size)) return;
       const claims = t === P.T.IN_DOWN || t === P.T.IN_WHEEL ||
         (t === P.T.IN_MOVE && (!owner || (grant.epochRequired && m.engaged === true))) ||
-        (t === P.T.IN_KEY_DOWN && !grant.epochRequired && !owner);
+        ((t === P.T.IN_KEY_DOWN || text) && !grant.epochRequired && !owner);
       if (!claims) return;
       this._releaseInput();
       owner = this.inputOwner = { stream: st, grant, buttons: new Set(), keys: new Set(), keyboard: !grant.epochRequired };
     }
     const b = Number.isFinite(m.b) ? Math.max(0, Math.min(4, m.b | 0)) : 0;
     if (t === P.T.IN_UP && !owner.buttons.delete(b)) return;
-    if (key && (!owner.keyboard || (t === P.T.IN_KEY_UP && !owner.keys.delete(m.code)))) return;
+    if ((key || text) && !owner.keyboard) return;
+    if (key && t === P.T.IN_KEY_UP && !owner.keys.delete(m.code)) return;
     if (t === P.T.IN_DOWN) {
       owner.buttons.add(b);
       owner.keyboard = true;
