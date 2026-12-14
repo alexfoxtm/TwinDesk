@@ -743,3 +743,103 @@ Each row describes what its suite asserts, read from the lane branch, not from i
 `scope: docs - 26 files, 26 reachable, 0 not`
 
 No test was run here: this is a docs-only tree, and the lane receipts hold the suite exits.
+
+---
+
+# Receipt — SubQ writer docs, round 1/3: About fork links and iOS translations
+
+- Worktree: `~/orca/tmp/t3-docs-about-rows`
+- Branch: `t3-docs-about-rows`, base `742fb1fc`
+- Changed: `docs/tests.md` (two rows added in Existing coverage), this receipt. No other file.
+
+## Read
+
+- `2362f144` on `t3-ios-about-fork`: `mac/test/about-fork-link.js` and `ios/TwinDesk/UI/Pages.swift`, plus the commit message and its receipt.
+- `28c3e6dd` on `t3-ios-i18n-fix`: `ios/Broadcast/SampleHandler.swift` and the `shared/test/ios-i18n.js` scanner, plus the commit message.
+
+## Rows
+
+1. **About fork links** (added, `existing`): the extended fixture now also reads the iOS `AboutView` and the Android handset `AboutPage`. It requires the iOS source, releases and issues links, and the Source code hint, to be the fork; keeps only the credited upstream licence upstream; and refuses any other upstream GitHub URL in the iOS About. It requires the handset Source code row to be the fork and allows upstream only for the different-app releases row and the credited licence. It also checks the Mac and TV About, and has a failing case for an upstream Mac, TV, iOS or handset link.
+2. **iOS translations** (added, `existing`): the `tr()` fix puts each Broadcast end message back as a visible `tr("…")` literal at its call site and passes the translated string to the `NSError`. The row describes what `ios-i18n.js` asserts: every `tr()` text in TwinDesk, Share, Broadcast and the web pages has a translation in each of the 8 catalogs, with the same placeholders and no extra entry, plus the picker, the extensions' catalogs, the lproj strings and the Hebrew checks.
+
+## Run
+
+- `node mac/test/about-fork-link.js` in a `2362f144` tree: `about-fork-link: ok`, exit 0.
+- `node shared/test/ios-i18n.js` in a `28c3e6dd` tree: `ios-i18n: 1193 texts in 8 languages, placeholders checked`, exit 0.
+- The 17 sibling i18n suites (`shared/test/i18n*.js`, `android-i18n.js`, `web-i18n.js`): 17 pass, 0 fail.
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .`
+
+Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
+
+---
+
+# Receipt — SubQ writer docs micro-lane, round 1/3: Release matrix row
+
+- Worktree: `~/orca/tmp/t3-docs-validator-row`
+- Branch: `t3-docs-validator-row`, base `41ab8ae8` (round-5 integration receipt)
+- Changed: `docs/tests.md` (Release matrix row updated), this receipt. No other file.
+- Closes round-5 M5: the row no longer describes the pre-hardening fixture.
+
+## Read
+
+- `23350a9f` (`t3-matrix-harden` head), `tools/build/release-matrix.test.sh` in full (209 lines). The same file at `71ad2de5` and at the base `41ab8ae8` is byte-identical (`diff` clean), so the row describes the code in this tree. `71ad2de5`'s commit message and its own `docs/tests.md` hunk were read; the row below was written from the test file, not copied.
+
+## Row
+
+**Release matrix** (updated, `new`): the rule now also says a .app bundle is identified by CDHash and a file by sha256. The assertion text keeps the accepted 168/100168 matrix (web included) and the accepted 169/100169 counters, and adds the accepted space path in double quotes and with backslash escapes. It records the .app bundle accepted through codesign's CDHash, and the refusals: a sha256 identity on a bundle, a differing CDHash, an unsigned bundle, a CDHash on a regular file, and a missing bundle. The older refusals stay: missing android-tv platform, iPhone 3.3.5 beside the Mac's 3.3.4, a TV build duplicating the phone app's id space, a changed IPA digest, an Android TV row signed as Apple, and an iOS build equal to the previous release. An unterminated quote is added. The kind names the codesign stub.
+
+## Run
+
+`bash tools/build/release-matrix.test.sh` -> exit 0, `release matrix fixtures passed` (17 fixtures: 5 accepted, 12 refused). The new ones, quoted:
+
+- `accepted (exit 0): artifact path with a space, written in double quotes`
+- `accepted (exit 0): artifact path with a space, escaped by backslashes`
+- `accepted (exit 0): .app bundle verified by CDHash via codesign; path with a space`
+
+Each new refusal is its own class with its own message: `bundle missing: ...Ghost.app`, `a .app bundle is identified by cdhash, not: sha256:...`, `a regular file is identified by sha256, not cdhash`, `codesign cannot read the bundle: ...Broken.app`, `CDHash mismatch for ios/dist/TwinDesk Fork.app: record cdhash:00000000..., bundle cdhash:c0b70d54...`, and `record line 3: unterminated " quote`. The fixture asserts the nonzero exit; the messages were read from this run.
+
+`python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .`
+
+Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
+
+No push, no build, no install, no device.
+
+---
+
+# Receipt: en.js backfill of source-referenced Hebrew catalog keys (round 1/3)
+
+- Worktree: `~/orca/tmp/t3-enjs-backfill`
+- Branch: `t3-enjs-backfill`, base `962b448f`
+- Files: the eight shared catalogs that needed entries (`shared/lang/en.js`, `zh-CN`, `zh-TW`, `ru`, `tr`, `pt-BR`, `de`, `es`), this receipt. `he.js` unchanged.
+
+## What changed
+
+The follow-up to the `t3-shared-reverse` review: `he.js` carried 889 keys that `en.js` did not, and if `en.js` becomes the key source those live translations would be lost. `en.js` gains **708** entries whose English text is the key itself; no existing entry was removed or changed in any catalog.
+
+For every added key every catalog must hold a non-empty value (`shared/test/i18n.js`), so the same 708 keys were added with the English text as the value (the convention in `TRANSLATIONS.md` "Adding a string") to the five catalogs that mirror `en.js` exactly (`zh-CN`, `ru`, `tr`, `de`, `es`), and to `zh-TW` (+676) and `pt-BR` (+281) where they had no translation yet; their existing translations were kept. `he.js` already had all 708.
+
+## How the 708 were chosen
+
+889 `he.js` keys absent from `en.js`, narrowed to those quoted in app source (excluding catalogs, `node_modules`, builds, docs and the vendored noVNC tree), then to those that reach a translation call (`t`/`tr`/`trCount`/`data-i18n`/`aria-label`/`placeholder`) or a verified indirect one (`t(m.label)` in `shared/ui-modules.js`; `t(C.text(entry.desc))` in `shared/ui-deck.js`; `tr(def.desc)` in `mac/ui-start.js`). Skipped:
+
+- 46 keys used only by debug tooling (`shared/ui-debug.js`, `tools/twindesk-mcp/server.js`, `shared/debuglocal.js`).
+- 5 keys used only in tests.
+- 2 quoted literals that are never translated: the Android TV heading `Phones` (set as plain text) and a starter-layout tile label `Run`.
+- `Find`, which occurs as a translated string only in the Debug page's search box (the other `Find` hits are noVNC key tables and a tile-factory argument).
+
+A key passes only as the first argument of the call: a fragment interpolated beside a `t()` call (`' and battery'`) was checked and is itself passed to `t()`, so it stayed.
+
+## Exits (read from the logs)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/i18n.js` | 0 (`3893 catalog entries passed`) |
+| `lang-pick`, `i18n-callaudio`, `i18n-mac`, `i18n-mac-features`, `i18n-mac-general`, `i18n-mac-shell`, `i18n-player-owners`, `i18n-phone-errors`, `i18n-hud`, `i18n-callpop-owner`, `i18n-update-notifications`, `traymenu`, `packaging`, `android-i18n`, `ios-i18n`, `web-i18n` | 0 each |
+| `node --check` on all nine catalogs | 0 |
+
+The four Electron window suites (`i18n-mac-window`, `i18n-player-window`, `i18n-hud-window`, `i18n-callpop-window`) were not run: `mac/node_modules` is absent in this worktree and this lane installs nothing.
+
+## Unresolved
+
+None. No push, no device, no build.
