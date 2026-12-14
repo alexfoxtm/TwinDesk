@@ -12,7 +12,9 @@
 #   unreferenced own predecessor removed once the link moves away from it;
 #   an explicit (unknown) cache never removed, even unreferenced;
 #   a pattern-shaped directory the link never pointed at never removed;
-#   a predecessor whose owner run is still alive never removed.
+#   a predecessor whose owner run is still alive never removed;
+#   another checkout's cache never removed, even after this one used it;
+#   a relative spelling of a link protects its target like an absolute one.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/twindesk-cache-retention.XXXXXX")
@@ -80,6 +82,19 @@ run_build() {
 }
 cache_of() { awk -F'|' -v l="$1" '$1 == l { c = $2 } END { print c }' "$WORK/cache-log" 2>/dev/null; }
 link_target() { readlink ios/Vendor/CTwinDeskNetwork.xcframework; }
+relpath() {
+  # Relative path from directory $2 to target $1, both absolute.
+  local target=$1 base=$2 i=0 j out=
+  local -a t b
+  IFS=/ read -r -a t <<< "${target#/}"
+  IFS=/ read -r -a b <<< "${base#/}"
+  while [ "$i" -lt "${#b[@]}" ] && [ "$i" -lt "${#t[@]}" ] && [ "${b[$i]}" = "${t[$i]}" ]; do
+    i=$((i + 1))
+  done
+  for ((j = i; j < ${#b[@]}; j++)); do out+="../"; done
+  for ((j = i; j < ${#t[@]}; j++)); do out+="${t[$j]}/"; done
+  printf '%s\n' "${out%/}"
+}
 
 # A pattern-shaped directory under the scratch root that no link ever pointed
 # at: not proven ours by this checkout's link, so it must never be swept.
@@ -190,4 +205,54 @@ assert_dir "$UNKNOWN"
 assert_dir "$TRAP"
 [ -f "$TRAP/keep" ] || fail 'unlinked pattern-shaped directory was swept'
 echo 'ok: final predecessor removed, unknown and unlinked caches kept'
+
+# Two checkouts sharing one scratch root. Ownership is recorded inside the cache,
+# so A using B's cache explicitly does not make it A's: when A moves its link
+# away, B's cache and B's link must survive.
+git clone -q "$WORK/repo" "$WORK/repo-b"
+mkdir -p "$WORK/repo-b/ios/Vendor"
+printf 'ios/Vendor/\n' >> "$WORK/repo-b/.git/info/exclude"
+run_build_b() {
+  local label=$1 link=$2 slot=$3; shift 3
+  ( cd "$WORK/repo-b" && env STUB_LABEL="$label" STUB_LINK="$link" CACHE_LOG="$WORK/cache-log" \
+      TWINDESK_COMPILE_SLOT="$slot" "$@" tools/build/local-build.sh ios "$head" )
+}
+run_build_b b1 replace "$WORK/slot-shared"
+cache_b1=$(cache_of b1)
+[ -n "$cache_b1" ] || fail 'checkout B recorded no cache'
+assert_dir "$cache_b1"
+[ "$(readlink "$WORK/repo-b/ios/Vendor/CTwinDeskNetwork.xcframework")" = "$cache_b1/payload-b1" ] ||
+  fail 'checkout B link mismatch'
+
+# A explicitly uses B's cache, then A moves to its own.
+run_build a2 replace "$WORK/slot-shared" "TWINDESK_NETWORK_CACHE=$cache_b1"
+[ "$(link_target)" = "$cache_b1/payload-a2" ] || fail 'checkout A did not use B cache'
+run_build a3 replace "$WORK/slot-shared"
+cache_a3=$(cache_of a3)
+assert_dir "$cache_a3"
+assert_dir "$cache_b1"
+[ -e "$WORK/repo-b/ios/Vendor/CTwinDeskNetwork.xcframework" ] ||
+  fail 'checkout A removed a cache checkout B still links into'
+[ "$(readlink "$WORK/repo-b/ios/Vendor/CTwinDeskNetwork.xcframework")" = "$cache_b1/payload-b1" ] ||
+  fail 'checkout B link was retargeted'
+echo 'ok: another checkout cache kept even after explicit use'
+
+# An equivalent relative spelling of the link is a live reference, not a
+# replacement: the cache it resolves into must be kept, then swept once the
+# link moves away from it.
+run_build r1 replace "$WORK/slot-rel"
+cache_r1=$(cache_of r1)
+assert_dir "$cache_r1"
+ln -sfn "$(relpath "$cache_r1/payload-r1" "$WORK/repo/ios/Vendor")" ios/Vendor/CTwinDeskNetwork.xcframework
+[ -e ios/Vendor/CTwinDeskNetwork.xcframework ] || fail 'relative link does not resolve'
+run_build r2 none "$WORK/slot-rel"
+cache_r2=$(cache_of r2)
+assert_gone "$cache_r2"
+assert_dir "$cache_r1"
+[ -e ios/Vendor/CTwinDeskNetwork.xcframework ] || fail 'relative link target was removed'
+echo 'ok: equivalent relative link counted as a reference'
+run_build r3 replace "$WORK/slot-rel"
+assert_gone "$cache_r1"
+assert_live_link
+echo 'ok: own unreferenced cache removed once the relative link moves'
 echo 'cache retention fixtures passed'
