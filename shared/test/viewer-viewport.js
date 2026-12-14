@@ -4,7 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
-function fixture(local = true, touch = 'direct', webKit = false) {
+function fixture(local = true, touch = 'direct', webKit = false, segments = true) {
   const events = new Map(), docEvents = new Map(), videoEvents = new Map(), sent = [], timers = new Map(), frames = [], videoFrames = [], videoStates = [], peers = [], tdEvents = [];
   let now = 10000, timerId = 0;
   const video = { videoWidth: 1920, videoHeight: 1080, readyState: 2, paused: false, style: {}, play: async () => {}, requestVideoFrameCallback: fn => videoFrames.push(fn), addEventListener(k, fn) { videoEvents.set(k, fn); } };
@@ -24,11 +24,14 @@ function fixture(local = true, touch = 'direct', webKit = false) {
     async setRemoteDescription() {} async addIceCandidate() {} async createAnswer() { return {}; } async setLocalDescription() {}
     getReceivers() { return []; }
   }
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../android/app/src/main/assets/web/viewer.js'), 'utf8'), {
+  const sandbox = {
     HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
     RTCPeerConnection: Peer, MediaStream: class { constructor(tracks) { this.tracks = tracks; } }, window, document, console: { log() {} }, performance: { now: () => now },
     setTimeout: (fn, delay = 0) => { const id = ++timerId; timers.set(id, { fn, at: now + delay }); return id; }, clearTimeout: (id) => timers.delete(id), requestAnimationFrame: fn => frames.push(fn),
-  });
+  };
+  // A WebView too old for Intl.Segmenter (the TV's) runs the viewer's own UAX #29 rules.
+  if (!segments) sandbox.Intl = { Segmenter: undefined };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../android/app/src/main/assets/web/viewer.js'), 'utf8'), sandbox);
   const pointer = (type, id, x, y, extra = {}) => events.get(type)({ pointerId: id, pointerType: 'touch', button: 0,
     clientX: x, clientY: y, preventDefault() {}, ...extra });
   const touchStart = (count, touchType = 'direct') => {
@@ -404,62 +407,113 @@ function softKeyboardMods() {
   }
 }
 // What no US key types goes as text (in.text), batched at 64 UTF-16 units and in order with the keys
-// around it; the Latin path stays keys, and deleting text the Mac received backspaces it.
-function softKeyboardText() {
-  const f = fixture();
+// around it; the Latin path stays keys, and deleting text the Mac received backspaces it once per
+// grapheme. Runs on both segmenters: Intl.Segmenter, and the viewer's own UAX #29 rules where the
+// WebView is too old for it.
+function softKeyboardText(f, name) {
   const type = (value) => { f.kbd.value = value; f.kbd.handlers.input({ isComposing: false }); };
   // settle() empties the field and what was sent, so the next case starts from nothing.
   const next = () => { f.advance(0); f.sent.length = 0; };
   const texts = () => f.sent.filter(m => m.t === 'in.text').map(m => m.text);
+  const backs = () => f.sent.filter(m => m.t === 'in.kd' && m.code === 'Backspace').length;
+  // The Mac's field after the messages: text is typed as is, and a Backspace deletes one cluster.
+  const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const mac = () => {
+    let field = '';
+    for (const m of f.sent) {
+      if (m.t === 'in.text') field += m.text;
+      else if (m.t === 'in.kd' && m.code === 'Backspace') {
+        const parts = [...seg.segment(field)].map(p => p.segment);
+        parts.pop();
+        field = parts.join('');
+      }
+    }
+    return field;
+  };
+  // Type it, then delete all of it: the Backspace count and what the Mac loses.
+  const deleted = (value) => {
+    next();
+    type(value);
+    f.sent.length = 0;
+    f.kbd.value = '';
+    f.kbd.handlers.input({ isComposing: false });
+    const n = backs();
+    assert.strictEqual(mac(), '', `${name}: deleting ${JSON.stringify(value)} clears the Mac's field`);
+    return n;
+  };
 
   type('привет');
-  assert.deepStrictEqual(texts(), ['привет'], 'Cyrillic goes as one text message');
-  assert.ok(!f.sent.some(m => m.t === 'in.kd'), 'no key is invented for Cyrillic');
+  assert.deepStrictEqual(texts(), ['привет'], `${name}: Cyrillic goes as one text message`);
+  assert.ok(!f.sent.some(m => m.t === 'in.kd'), `${name}: no key is invented for Cyrillic`);
   next();
   type('שלום');
-  assert.deepStrictEqual(texts(), ['שלום'], 'Hebrew goes as text');
+  assert.deepStrictEqual(texts(), ['שלום'], `${name}: Hebrew goes as text`);
   next();
   type('日本語');
-  assert.deepStrictEqual(texts(), ['日本語'], 'CJK goes as text');
+  assert.deepStrictEqual(texts(), ['日本語'], `${name}: CJK goes as text`);
   next();
   type('😀');
-  assert.deepStrictEqual(texts(), ['😀'], 'an emoji goes as text');
+  assert.deepStrictEqual(texts(), ['😀'], `${name}: an emoji goes as text`);
 
   next();
   type('café');
-  assert.deepStrictEqual(f.sent.filter(m => m.t === 'in.kd').map(m => m.code), ['KeyC', 'KeyA', 'KeyF'], 'Latin stays keys');
-  assert.deepStrictEqual(texts(), ['é'], 'an accent no US key types goes as text');
+  assert.deepStrictEqual(f.sent.filter(m => m.t === 'in.kd').map(m => m.code), ['KeyC', 'KeyA', 'KeyF'], `${name}: Latin stays keys`);
+  assert.deepStrictEqual(texts(), ['é'], `${name}: an accent no US key types goes as text`);
 
   // A key after text flushes the text first, so the Mac receives them in the order typed.
   next();
   type('café!');
   const order = f.sent.map(m => m.t + (m.text ? ':' + m.text : ':' + m.code));
-  assert.ok(order.indexOf('in.text:é') > order.indexOf('in.ku:KeyF'), 'text comes after the keys it follows');
-  assert.ok(order.indexOf('in.text:é') < order.indexOf('in.kd:Digit1'), 'text comes before the key after it');
+  assert.ok(order.indexOf('in.text:é') > order.indexOf('in.ku:KeyF'), `${name}: text comes after the keys it follows`);
+  assert.ok(order.indexOf('in.text:é') < order.indexOf('in.kd:Digit1'), `${name}: text comes before the key after it`);
 
   // 64 UTF-16 units per message: 33 emoji are 66 units, so 32 then 1.
   next();
   type('😀'.repeat(33));
-  assert.deepStrictEqual(texts().map(s => s.length), [64, 2], 'a batch stays at or under 64 UTF-16 units');
-  assert.strictEqual(texts().join(''), '😀'.repeat(33), 'the batches join back to the input');
+  assert.deepStrictEqual(texts().map(s => s.length), [64, 2], `${name}: a batch stays at or under 64 UTF-16 units`);
+  assert.strictEqual(texts().join(''), '😀'.repeat(33), `${name}: the batches join back to the input`);
 
-  // Deleting what was sent removes it on the Mac too: one Backspace per grapheme, never for a
-  // control character that was never sent.
+  // One Backspace per grapheme cluster, the unit the Mac deletes and Inject.type types: exact counts
+  // for the sequences a code-point count gets wrong.
+  assert.strictEqual(deleted('a😀é'), 3, `${name}: a letter, an emoji and an accent are three`);
+  assert.strictEqual(deleted('❤️'), 1, `${name}: a variation selector adds no Backspace`);
+  assert.strictEqual(deleted('🏴󠁧󠁢󠁥󠁮󠁧󠁿'), 1, `${name}: an England flag (tag sequence) is one`);
+  assert.strictEqual(deleted('🏳️‍🌈'), 1, `${name}: a ZWJ flag is one`);
+  assert.strictEqual(deleted('🇫🇷'), 1, `${name}: a regional-indicator flag is one`);
+  assert.strictEqual(deleted('🇫🇷🇩🇪'), 2, `${name}: two flags are two`);
+  assert.strictEqual(deleted('👨‍👩‍👧'), 1, `${name}: a ZWJ family is one`);
+  assert.strictEqual(deleted('👍🏽'), 1, `${name}: a skin tone adds no Backspace`);
+  assert.strictEqual(deleted('میکنم'), 5, `${name}: a ZWNJ stays in the Persian letter before it`);
+  assert.strictEqual(deleted('क्ष'), 1, `${name}: an Indic conjunct is one`);
+  assert.strictEqual(deleted('क्‍ष'), 1, `${name}: an Indic ZWJ conjunct is one`);
+  assert.strictEqual(deleted('a\u200Db'), 2, `${name}: a ZWJ before a non-emoji joins nothing new`);
+  assert.strictEqual(deleted('\t'), 0, `${name}: a control character no key types is dropped`);
+  assert.strictEqual(deleted('e\u0301'), 1, `${name}: a decomposed accent is one`);
+  // A prefix ending inside a cluster backs up to its start and retypes it: the accent deleted from
+  // "日́" leaves the Mac with "日", not with the stale "日́".
   next();
-  type('a😀é');
+  type('日\u0301');
   f.sent.length = 0;
-  f.kbd.value = '';
+  f.kbd.value = '日';
   f.kbd.handlers.input({ isComposing: false });
-  assert.strictEqual(f.sent.filter(m => m.t === 'in.kd' && m.code === 'Backspace').length, 3, 'one Backspace per deleted grapheme');
+  assert.strictEqual(backs(), 1, `${name}: deleting only the accent deletes the cluster`);
+  assert.deepStrictEqual(texts(), ['日'], `${name}: and retypes the base letter`);
+
+  // An open composition keeps the field, and what was sent with it: the preedit is already on the
+  // Mac, so the next preedit change deletes it instead of typing a second copy.
+  next();
+  type('a');
+  f.kbd.handlers.compositionstart();
+  f.kbd.value = 'a🏴󠁧󠁢󠁥󠁮󠁧󠁿';
+  f.kbd.handlers.input({ isComposing: true });
   f.sent.length = 0;
-  type('❤️');
-  f.sent.length = 0;
-  f.kbd.value = '';
-  f.kbd.handlers.input({ isComposing: false });
-  assert.strictEqual(f.sent.filter(m => m.t === 'in.kd' && m.code === 'Backspace').length, 1, 'a variation selector adds no Backspace');
-  f.sent.length = 0;
-  type('\t');
-  assert.deepStrictEqual(f.sent, [], 'a control character no key types is dropped');
+  f.advance(0); // settle's timeout, while composing
+  f.kbd.value = 'a🇬🇧';
+  f.kbd.handlers.input({ isComposing: true });
+  assert.strictEqual(backs(), 1, `${name}: a preedit replaced while composing deletes the old one`);
+  assert.deepStrictEqual(texts(), ['🇬🇧'], `${name}: and types only the new one`);
+  f.kbd.handlers.compositionend();
+  next();
 }
 
-pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); softKeyboardMods(); multiFingerTaps(); softKeyboardText(); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation, tap marks, soft-keyboard mods, multi-finger taps and soft-keyboard text passed'); }).catch(e => { console.error(e); process.exitCode = 1; });
+pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); softKeyboardMods(); multiFingerTaps(); softKeyboardText(fixture(), 'segmenter'); softKeyboardText(fixture(true, 'direct', false, false), 'fallback'); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation, tap marks, soft-keyboard mods, multi-finger taps and soft-keyboard text passed'); }).catch(e => { console.error(e); process.exitCode = 1; });

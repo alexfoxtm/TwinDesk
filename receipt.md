@@ -3226,3 +3226,55 @@ The label now composes title and detail: `.accessibilityLabel(detail.map { "\(ti
 |---|---|
 | `xcrun swiftc ios/test/switch-labels.swift` then `switch-labels .` | 0 (`7 Toggle calls, 56 ToggleRow calls, 54 ToggleRow labels, 0 unnamed`) |
 | Same, with the label mutant reverted to `title` | 1 (`ToggleRow's accessibility label drops the detail`, plus 3 duplicate-label failures including `Low laptop battery` with 2 different details) |
+
+---
+
+# Receipt: Android viewer grapheme backspaces (SubQ writer FIX, round 2/3)
+
+- worktree: `~/orca/tmp/t3-android-unicode-2`
+- branch: `t3-android-unicode-2`, base `46212531` (round-1 head)
+- head: written in the commit message (this receipt is in the commit it describes)
+- Review finding fixed: `backspaces()` counted code points with ad-hoc exceptions, not grapheme clusters, so the diff-delete sent a Backspace for parts of one Mac character (the England flag, 7 for 1) and missed others (Indic ZWJ, 1 short).
+
+## Change
+
+- `android/app/src/main/assets/web/viewer.js`
+  - `clusters(s)`: `Intl.Segmenter` (`granularity: 'grapheme'`) where the WebView has it; otherwise `gcb(s)`, a UAX #29 implementation of GB3-GB13: Extend (Grapheme_Extend plus emoji modifiers) and ZWJ join; SpacingMark (Mc); Prepend; the Indic conjunct rule (GB9c, viramas as Linkers, letters in Indic blocks as consonants); Extended_Pictographic Extend* ZWJ x Extended_Pictographic; regional-indicator pairs; Hangul L/V/T/LV/LVT; CR LF and Control breaks. Data tables: Prepend and Linker sets, property regexes.
+  - `deleted(chars, from)` replaces `backspaces()`: it counts the clusters from the one `from` falls in (or inside) to the end, skipping a cluster of control characters, and returns where to retype from. A prefix that ends inside a cluster (the accent deleted from a decomposed character) backs up to that cluster's start, so the Mac loses the whole cluster and gets the shorter text retyped instead of keeping the stale mark.
+  - `sync()` sends `deleted()`'s count of Backspaces and retypes from its start.
+  - `settle()` is unchanged. The review's sentence "`settle()` does not clear `sent` while composing, which is the path the new test drives" says where the delete path is reachable (settle clears `sent` only after a commit, so preedit diffs are what reach it). Clearing `sent` while a composition is open would be wrong: the preedit is already on the Mac, so the next change would type it a second time instead of deleting it (with `sent = ''` unconditional, the composition case fails: `a preedit replaced while composing deletes the old one`, 0 !== 1). The real defect was the count, which is fixed; the composing path is now tested.
+- `shared/test/viewer-viewport.js`: `softKeyboardText(f, name)` runs twice, once with `Intl.Segmenter` and once with the fallback (`fixture(..., segments=false)` shadows `Intl.Segmenter`). It models the Mac's field (text typed, Backspace deletes one cluster) and asserts exact Backspace counts: England flag 1, ZWJ flag 1, ZWJ family 1, regional flag 1, two flags 2, skin tone 1, variation selector 1, Persian ZWNJ 5, Indic conjunct 1 with and without ZWJ, ZWJ before a non-emoji 2, decomposed accent 1 and the base retyped, control 0. A composition case replaces the preedit after settle's timeout and expects one Backspace and only the new text.
+- `docs/tests.md`: the Android viewer soft-keyboard text row now states the grapheme claims and both segmenters.
+
+## Exits (read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); the host node is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| viewer fixture (green) | `node shared/test/viewer-viewport.js` | 0 (`... soft-keyboard mods and text passed`) |
+| same, host Node 26.15.0 | `node shared/test/viewer-viewport.js` | 0 |
+| viewer parses ES2019 | `node shared/test/viewer-es2019.js` | 0 |
+| key-mod parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
+| the other viewer suites | `trackpad-cue · viewer-capture-unavailable · viewer-lock-revocation · viewer-metrics · viewer-pointer · viewer-zoom-detail · viewer-login-overview` | 0 each |
+
+## Mutants (each applied alone, run, reverted; all exit 1)
+
+| Mutant | Caught by |
+|---|---|
+| `deleted()` clusters -> code points | `segmenter: a variation selector adds no Backspace` (England flag 7) |
+| prefix snap removed (`retype = at`) | `segmenter: and retypes the base letter` |
+| fallback GB11 disabled (ZWJ x picto) | `fallback: a ZWJ flag is one` |
+| fallback Cf always Control (ZWNJ, tags) | `fallback: an England flag (tag sequence) is one` |
+| fallback regional-indicator pairing disabled | `fallback: a regional-indicator flag is one` |
+| fallback GB9c disabled (Indic) | `fallback: an Indic conjunct is one` |
+| fallback emoji modifiers no longer Extend | `fallback: a skin tone adds no Backspace` |
+| settle clears `sent` while composing | `segmenter: a preedit replaced while composing deletes the old one` (0 !== 1) |
+
+## Unresolved
+
+1. The 64-unit text batch can still split a ZWJ cluster across two `in.text` messages (the iOS policy keeps one Swift Character whole). Grok called this non-High; unchanged here.
+2. Tab and CR are keys on iOS but text-none on Android (inherited from round 1's `keyFor`). Unchanged.
+
+No push, no device, no install, no build.
+

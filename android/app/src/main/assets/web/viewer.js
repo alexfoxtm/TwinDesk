@@ -1391,21 +1391,119 @@
     if (pendingText) send({ t: 'in.text', text: pendingText });
     pendingText = '';
   }
-  // One Backspace deletes one grapheme on the Mac, so a code point that continues the one before it
-  // (a combining mark, a skin tone, what a zero-width joiner joins, the second half of a flag) gets
-  // no Backspace of its own.
-  function backspaces(chars, from) {
-    let n = 0, join = false, flag = false;
-    for (let k = 0; k < chars.length; k++) {
-      const ch = chars[k];
+  // One Backspace deletes one extended grapheme cluster on the Mac (Inject.type types one Character per
+  // event), so a deletion is counted in clusters, never code points: a combining mark, a skin tone, a
+  // variation selector, the tag characters of a flag, what a zero-width joiner joins and a Persian
+  // zero-width non-joiner all belong to the cluster before them. Intl.Segmenter has the exact UAX #29
+  // tables where the WebView has it (Chrome 87+); older ones (the TV's) get the rules below.
+  let segmenter = null;
+  if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+    try { segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' }); } catch (e) { segmenter = null; }
+  }
+  const EXTEND = /\p{Grapheme_Extend}/u;
+  const SPACING = /\p{Mc}/u;
+  const PICTO = /\p{Extended_Pictographic}/u;
+  const CF = /\p{Cf}/u;
+  const CC = /\p{Cc}/u;
+  const LO = /\p{Lo}/u;
+  // GCB=Extend is Grapheme_Extend plus the emoji modifiers (skin tones), which it leaves out.
+  const extend = (ch, cp) => EXTEND.test(ch) || (cp >= 0x1F3FB && cp <= 0x1F3FF);
+  // GCB=Prepend: joins what follows it.
+  const PREPEND = new Set([0x0600, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x06DD, 0x070F, 0x0890, 0x0891,
+    0x08E2, 0x0D4E, 0x110BD, 0x110CD, 0x111C2, 0x111C3, 0x1193F, 0x11941, 0x11A3A, 0x11A84, 0x11A85,
+    0x11A86, 0x11A87, 0x11A88, 0x11A89, 0x11D46, 0x11F02]);
+  // InCB=Linker (the viramas): after a consonant, a following consonant stays in the cluster (GB9c).
+  const LINKER = new Set([0x094D, 0x09CD, 0x0A4D, 0x0ACD, 0x0B4D, 0x0BCD, 0x0C4D, 0x0CCD, 0x0D3B, 0x0D3C,
+    0x0D4D, 0x0DCA, 0x0E3A, 0x0EBA, 0x0F84, 0x1039, 0x103A, 0x1714, 0x1734, 0x17D2, 0x1A60, 0x1B44,
+    0x1BAA, 0x1BAB, 0x1BF2, 0x1BF3, 0x2D7F, 0xA806, 0xA82C, 0xA8C4, 0xA953, 0xA9C0, 0xAAF6, 0xABED,
+    0x10A3A, 0x10A3F, 0x11046, 0x11070, 0x1107F, 0x110B9, 0x11133, 0x11134, 0x111C0, 0x11235,
+    0x112EA, 0x1134D, 0x113D0, 0x11442, 0x11446, 0x114C2, 0x115BF, 0x1163F, 0x116B6, 0x1172B,
+    0x11839, 0x1193D, 0x1193E, 0x119E0, 0x11A34, 0x11A47, 0x11A99, 0x11C3F, 0x11D44, 0x11D45,
+    0x11D97, 0x11F41, 0x11F84]);
+  function control(cp) {
+    if (cp === 0x200D || PREPEND.has(cp)) return false; // ZWJ is its own class
+    if (cp === 0x2028 || cp === 0x2029) return true;
+    const ch = String.fromCodePoint(cp);
+    if (CC.test(ch)) return true;
+    // Cf is Control except where GCB says Extend (ZWNJ, the tag characters of a flag).
+    return CF.test(ch) && !EXTEND.test(ch);
+  }
+  function hangul(cp) {
+    if ((cp >= 0x1100 && cp <= 0x115F) || (cp >= 0xA960 && cp <= 0xA97C)) return 'L';
+    if ((cp >= 0x1160 && cp <= 0x11A7) || (cp >= 0xD7B0 && cp <= 0xD7C6)) return 'V';
+    if ((cp >= 0x11A8 && cp <= 0x11FF) || (cp >= 0xD7CB && cp <= 0xD7FB)) return 'T';
+    if (cp >= 0xAC00 && cp <= 0xD7A3) return (cp - 0xAC00) % 28 === 0 ? 'LV' : 'LVT';
+    return null;
+  }
+  // A consonant of an Indic script: GB9c's InCB=Consonant, near enough (a letter in those blocks).
+  const indic = (cp) => (cp >= 0x0900 && cp <= 0x0DFF) || (cp >= 0x0F00 && cp <= 0x109F) ||
+    (cp >= 0x1700 && cp <= 0x1CFF) || (cp >= 0xA800 && cp <= 0xAAFF) || (cp >= 0x11000 && cp <= 0x11FFF);
+  // UAX #29 grapheme clusters, GB3-GB13, in order.
+  function gcb(s) {
+    const out = [];
+    let cur = '', prev = -1, ri = 0, hangulPrev = null, picto = false, afterZwj = false;
+    let consonant = false, linker = false;
+    for (const ch of s) {
       const cp = ch.codePointAt(0);
-      const regional = cp >= 0x1F1E6 && cp <= 0x1F1FF;
-      if (k >= from && !CONTROL.test(ch) && !join && !(regional && flag) && !/\p{M}/u.test(ch) &&
-          !(cp >= 0x1F3FB && cp <= 0x1F3FF) && cp !== 0x200D) n++;
-      join = cp === 0x200D;
-      flag = regional && !flag;
+      let join = false;
+      if (cur) {
+        const h = hangul(cp);
+        if (prev === 0x0D && cp === 0x0A) join = true; // GB3
+        else if (!control(prev) && prev !== 0x0D && prev !== 0x0A && !control(cp) && cp !== 0x0D && cp !== 0x0A) {
+          if (hangulPrev === 'L' && (h === 'L' || h === 'V' || h === 'LV' || h === 'LVT')) join = true; // GB6
+          else if ((hangulPrev === 'LV' || hangulPrev === 'V') && (h === 'V' || h === 'T')) join = true; // GB7
+          else if ((hangulPrev === 'LVT' || hangulPrev === 'T') && h === 'T') join = true; // GB8
+          else if (extend(ch, cp) || cp === 0x200D) join = true; // GB9
+          else if (SPACING.test(ch)) join = true; // GB9a
+          else if (PREPEND.has(prev)) join = true; // GB9b
+          else if (consonant && linker && LO.test(ch) && indic(cp)) join = true; // GB9c
+          else if (afterZwj && PICTO.test(ch)) join = true; // GB11
+          else if (prev >= 0x1F1E6 && prev <= 0x1F1FF && cp >= 0x1F1E6 && cp <= 0x1F1FF && ri % 2 === 1) join = true; // GB12-13
+        }
+      }
+      if (!join) {
+        if (cur) out.push(cur);
+        cur = ''; ri = 0; hangulPrev = null; picto = false; afterZwj = false; consonant = false; linker = false;
+      }
+      cur += ch;
+      if (cp >= 0x1F1E6 && cp <= 0x1F1FF) ri++; else ri = 0;
+      hangulPrev = hangul(cp);
+      if (PICTO.test(ch)) { picto = true; afterZwj = false; }
+      else if (cp === 0x200D && picto) { afterZwj = true; picto = false; }
+      else if (extend(ch, cp) && picto) { /* still Extend* */ }
+      else { picto = false; afterZwj = false; }
+      if (consonant && LINKER.has(cp)) linker = true;
+      else if (consonant && (extend(ch, cp) || cp === 0x200D)) { /* still Extend* Linker* */ }
+      else if (LO.test(ch) && indic(cp)) { consonant = true; linker = false; }
+      else { consonant = false; linker = false; }
+      prev = cp;
     }
-    return n;
+    if (cur) out.push(cur);
+    return out;
+  }
+  function clusters(s) {
+    if (segmenter) {
+      const out = [];
+      for (const part of segmenter.segment(s)) out.push(part.segment);
+      return out;
+    }
+    return gcb(s);
+  }
+  // What a diff that kept the first `from` code points deletes, and where to retype from: every
+  // cluster from the one `from` falls in (or inside: an accent deleted from "é" backs up to its
+  // start) to the end, minus a cluster of control characters, which is never sent as text.
+  function deleted(chars, from) {
+    const parts = clusters(chars.join(''));
+    let at = 0, count = 0, retype = from;
+    for (const part of parts) {
+      const len = Array.from(part).length;
+      if (at + len > from) {
+        if (at < from) retype = at;
+        if (!Array.from(part).every((ch) => CONTROL.test(ch))) count++;
+      }
+      at += len;
+    }
+    return { count, retype };
   }
   // The soft keyboard composes in the field ("h", "he", "hel", then autocorrect) and that can't be
   // prevented: what's sent is the difference from what was sent before, and the field is emptied
@@ -1417,8 +1515,9 @@
     const was = Array.from(sent), now = Array.from(v);
     let i = 0;
     while (i < was.length && i < now.length && was[i] === now[i]) i++;
-    for (let n = backspaces(was, i); n > 0; n--) tap('Backspace', false);
-    for (let j = i; j < now.length; j++) {
+    const gone = deleted(was, i);
+    for (let n = gone.count; n > 0; n--) tap('Backspace', false);
+    for (let j = gone.retype; j < now.length; j++) {
       const ch = now[j];
       const k = keyFor(ch);
       if (k) { flushText(); tap(k.code, k.shift); }
