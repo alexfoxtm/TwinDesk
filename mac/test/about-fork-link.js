@@ -1,5 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// About's source link must name this fork, never upstream, on Mac and TV. The upstream
+// About's source link must name this fork, never upstream, on Mac, TV and the Android handset. The upstream
 // `upstream` releases key (a different app, per its About row) and the credited
 // portfolio/licence/sponsor links are separate items and are not the app's source.
 'use strict';
@@ -23,10 +23,16 @@ function grab(text, re, label) {
   return m[1];
 }
 
+// Every GitHub URL a page can open, in the order it appears.
+function githubUrls(text) {
+  return [...text.matchAll(/https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[^\s"')]*)?/g)].map((m) => m[0]);
+}
+
 function facts() {
   const { LINKS } = require('../../shared/about.js');
   const ui = read('mac/ui-about.js');
   const tv = read('android-tv/app/src/main/java/com/twindesk/tv/MainActivity.kt');
+  const handset = read('android/app/src/main/java/com/twindesk/android/MainActivity.kt');
   const ipc = [read('mac/ipc.js'), read('mac/mesh/ipc.js')];
   return {
     sharedGithub: LINKS.github,
@@ -43,6 +49,13 @@ function facts() {
       const end = tv.indexOf('    private fun screen() {', start);
       assert.ok(start >= 0 && end > start, 'TV has an About page');
       return tv.slice(start, end);
+    })(),
+    handsetSourceText: grab(handset, /MacRow\(tr\("Source code"\), "([^"]+)"\)/, 'handset About Source code row'),
+    handsetAbout: (() => {
+      const start = handset.indexOf('private fun AboutPage(');
+      const end = handset.indexOf('private fun ForkUpdateCard(', start);
+      assert.ok(start >= 0 && end > start, 'handset has an About page');
+      return handset.slice(start, end);
     })(),
     version: grab(read('ios/ForkBuild.xcconfig'), /CURRENT_PROJECT_VERSION = (\d+)/, 'fork build number'),
   };
@@ -71,6 +84,24 @@ function check(f) {
   assert.ok(!f.tvAbout.includes('InukaAsith'), 'TV About carries no upstream URL');
   assert.doesNotMatch(f.tvAbout, /Intent|startActivity|Uri\.parse|ACTION_VIEW|setOnClickListener|openUrl|browser/i,
     'TV About stays inert: a browser route there must be added with its fork-URL check');
+  // The Android handset About already names the fork; its upstream rows are the separate
+  // different-app releases and the credited licence, never the app's own source.
+  assert.equal(f.handsetSourceText, FORK_TEXT, 'handset About Source code row shows the fork');
+  const handsetRow = (label) => {
+    const lines = f.handsetAbout.split('\n');
+    const i = lines.findIndex((l) => l.includes(`tr("${label}")`));
+    assert.ok(i >= 0, `handset About has a ${label} row`);
+    let j = i + 1;
+    while (j < lines.length && !/^        (\}|MacRow\(|Text\()/.test(lines[j])) j++;
+    return lines.slice(i, j).join('\n');
+  };
+  const handsetOpen = (label) => grab(handsetRow(label), /open\("([^"]+)"\)/, `handset ${label} row opens a page`);
+  assert.equal(handsetOpen('Source code'), FORK, 'handset About Source opens the fork');
+  assert.equal(handsetOpen('Releases'), FORK_RELEASES, "handset About releases opens the fork's");
+  assert.equal(handsetOpen('Upstream releases'), UPSTREAM + '/releases', 'handset upstream row stays the different app');
+  assert.equal(handsetOpen('GNU General Public License v3'), UPSTREAM + '/blob/main/LICENSE', 'handset licence stays upstream-credited');
+  assert.deepEqual(githubUrls(f.handsetAbout).sort(), [FORK, FORK_RELEASES, UPSTREAM + '/releases', UPSTREAM + '/blob/main/LICENSE'].sort(),
+    'handset About opens only the fork source and releases, the upstream releases and the upstream licence');
   assert.equal(f.version, VERSION_UNCHANGED, 'version string untouched');
 }
 
@@ -84,6 +115,9 @@ assert.throws(() => check({ ...real, tvSourceText: 'github.com/InukaAsith/TwinDe
 assert.throws(() => check({ ...real, version: '169' }), /version/, 'a version change fails');
 assert.throws(() => check({ ...real, tvAbout: real.tvAbout.replace('github.com/alexfoxtm/TwinDesk', 'github.com/InukaAsith/TwinDesk') }), /fork/, 'an upstream TV About fails');
 assert.throws(() => check({ ...real, tvAbout: real.tvAbout + '\nstartActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/alexfoxtm/TwinDesk")))' }), /inert/, 'a TV About browser route fails until it names its URL check');
+assert.throws(() => check({ ...real, handsetSourceText: 'github.com/InukaAsith/TwinDesk' }), /handset About/, 'upstream handset source fails');
+assert.throws(() => check({ ...real, handsetAbout: real.handsetAbout.replace('open("https://github.com/alexfoxtm/TwinDesk")', 'open("https://github.com/InukaAsith/TwinDesk")') }), /handset About/, 'an upstream handset About link fails');
+assert.throws(() => check({ ...real, handsetAbout: real.handsetAbout.replace('open("https://github.com/alexfoxtm/TwinDesk/releases")', 'open("https://github.com/InukaAsith/TwinDesk/releases")') }), /handset About/, 'an upstream handset releases link fails');
 
 // The About opener from both Mac ipc files, run against a browser stub. A stub's claim that
 // it can open a page is not evidence (it may do nothing), and a stub that would send the page
