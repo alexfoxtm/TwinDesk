@@ -305,26 +305,35 @@ class Updates(private val core: Core) {
             return "$v-$build"
         }
 
-        // A fork release's tag is exactly v<major>.<minor>.<patch>-<build>, digits only and with no
-        // trailing text: v3.3.4-173, never 3.3.4-173 (no v), v3.3.4-173x, v3.3.4-173.1 or
-        // "v3.3.4-173 extra". A suffix that starts with a digit is a fork build and must match this
-        // exactly; a marketing-only tag or a named pre-release is not one and is read as before.
-        private val FORK_TAG = Regex("""^v\d+\.\d+\.\d+-\d+$""")
+        // A fork release's tag is exactly v<major>.<minor>.<patch>-<build>: digits only, no leading
+        // zero and no trailing text. v3.3.4-173 is one; 3.3.4-173 (no v), v3.3.4-173x,
+        // v3.3.4-173.1, v3.3.4-173-full, a marketing-only v3.3.5 and a named v3.3.4-beta.1 are not.
+        private val FORK_TAG = Regex("""^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-(0|[1-9]\d*)$""")
 
-        private fun forkTag(tag: String): Boolean {
-            val suffix = tag.substringAfter('-', "")
-            if (suffix.isEmpty() || suffix[0] !in '0'..'9') return true
-            return FORK_TAG.matches(tag)
+        // A tag that names an installable fork build: its version without the leading v, and the
+        // build. Every part must fit an Int and the build must be 1-9999, so an overflowing or
+        // out-of-range tag is refused here, before any APK is looked at.
+        private class ForkTag(val version: String, val build: Int)
+
+        private fun forkTag(tag: String): ForkTag? {
+            val m = FORK_TAG.matchEntire(tag) ?: return null
+            val parts = (1..4).map { m.groupValues[it].toIntOrNull() ?: return null }
+            val build = parts[3]
+            if (build !in 1..9999) return null
+            return ForkTag(tag.removePrefix("v"), build)
         }
 
         // The GitHub answer for the latest release: its tag without the leading v, whether it is
-        // newer than current, and this build's APK. Null when the tag has no usable version number.
+        // newer than current, and this build's APK. Null when the tag does not name a fork build.
+        // The build is global (Android's versionCode is 100000 + build), so only a strictly newer
+        // build is an update: an equal build is refused even when its marketing version is higher,
+        // and an unknown installed build is never assumed older. The APK is picked only then.
         internal fun release(r: JSONObject, current: String, full: Boolean): Release? {
             val raw = r.optString("tag_name").ifEmpty { r.optString("name") }
-            if (!forkTag(raw)) return null
-            val tag = raw.removePrefix("v").removePrefix("V")
-            if (parse(tag) == null) return null
-            return Release(tag, compare(tag, current) > 0, pickApk(r.optJSONArray("assets"), full, raw))
+            val fork = forkTag(raw) ?: return null
+            val installed = parse(current)?.build
+            val newer = installed != null && fork.build > installed
+            return Release(fork.version, newer, if (newer) pickApk(r.optJSONArray("assets"), full, raw) else null)
         }
 
         // The phone APK names build-android.yml publishes, case as written there:
