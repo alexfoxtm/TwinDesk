@@ -87,11 +87,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     self.read(c)
                     self.q.asyncAfter(deadline: .now() + 5) { [weak self] in
                         guard let self = self, self.active, self.conn === c, !self.acked else { return }
-                        self.end(4, "Open TwinDesk and connect to a computer, then share the screen again.")
+                        self.end(4, tr("Open TwinDesk and connect to a computer, then share the screen again."))
                     }
                 case .failed, .waiting:
                     if !self.started {
-                        self.end(1, "Open TwinDesk and connect to a computer, then share the screen again.")
+                        self.end(1, tr("Open TwinDesk and connect to a computer, then share the screen again."))
                     }
                 default: break
                 }
@@ -106,6 +106,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     // Ends this broadcast at most once. A callback from a connection or a deadline that is no
     // longer the session's does nothing: after a restart, or after the broadcast already ended.
+    // The message is translated where it is written, so every key stays a visible tr literal.
     private func end(_ code: Int, _ message: String) {
         finish(code, message)
     }
@@ -122,7 +123,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         conn?.cancel()
         conn = nil
         if let code = code {
-            finishBroadcastWithError(NSError(domain: "TwinDesk", code: code, userInfo: [NSLocalizedDescriptionKey: tr(message)]))
+            finishBroadcastWithError(NSError(domain: "TwinDesk", code: code, userInfo: [NSLocalizedDescriptionKey: message]))
         }
     }
 
@@ -351,7 +352,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             guard let self = self, self.active, self.conn === c else { return }
             if let d = data { self.rx.append(d); self.parse() }
             if done || err != nil {
-                self.end(2, "TwinDesk stopped sharing the screen.")
+                self.end(2, tr("TwinDesk stopped sharing the screen."))
                 return
             }
             if self.active, self.conn === c { self.read(c) }
@@ -367,7 +368,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             rx = rx.subdata(in: (rx.startIndex + 5 + n)..<rx.endIndex)
             guard type == 1, let m = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { continue }
             if m["stop"] != nil {
-                end(3, "Stopped from the computer.")
+                end(3, tr("Stopped from the computer."))
                 return
             }
             if m["ack"] != nil { acked = true }
