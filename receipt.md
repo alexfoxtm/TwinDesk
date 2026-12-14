@@ -1,3 +1,51 @@
+# Integration receipt: t3-integrated-consol (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-integrated-consol`
+- branch: `t3-integrated-consol`, base `3f174670` (`alexfoxtm/main`)
+- head: this commit (the receipt is committed with it)
+- direction: merge only the coordinator's Grok-cleared items. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | SHA | Result | Verdict basis |
+|---|---|---|---|---|
+| 1 | `t3-orient-race` | `cc46e5ed` | merged `f5468fef`. `receipt.md` unioned; `docs/tests.md`, `DeckView.swift`, `Pages.swift` auto-merged | Grok verdict in the coordinator thread. Brief SHA `cc46e5bd` missing; tip used after its commit message and diff matched the reviewed fix in the lane receipt (rollback of a refused mask, widened to the window, refusal count ends the Deck wait) |
+| 2 | `t3-installer-live` | `711621ef` | merged. `docs/tests.md` auto-merged; no `receipt.md` conflict | Grok verdict in the coordinator thread |
+| 3 | `t3-installer-cleanup` | `a6ed4115` | merged. Removed `mac/install-targeting.patch` and `mac/installer-gaps.patch` | Grok verdict in the coordinator thread |
+| 4 | `t3-kb-unicode` | `c8ca0310` | merged `144c205b`. `receipt.md` unioned; `docs/tests.md` auto-merged | Grok verdict in the coordinator thread; iOS/Mac part only, and the diff touches no Android file |
+
+Skipped: `socket-timeout` `00159ce1` and `mesh-wire` `d9c90a7b` do not exist in this repository (see Unresolved).
+
+Already in `alexfoxtm/main` (ancestor check, not re-merged): trackpad2 `107798cf`, guest-retry `66aacd9f`, i18n-cleanup `9c2057f1`, backfill `0f78a948`, wfd-listener `7aa11433`, recvlink `0c572e05`, headless-test `811f3ec9`, headless-fix `0360a9ff`, buildapp-guard `d27cf178`, toolchain-pin `7187c8d6`, turn-race `d9c90ceb`, view-reconnect `9c9719f8`, transport-tile `83f987fb`, vercode `5907544e`, keys-i18n `4ff0d2fd`, pin-updater `00715fee`.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` pointed at the coordinator worktree's `node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| iOS orientation ask | `xcrun swiftc ... OrientationAsk.swift ios/test/orientation-ask.swift && orientation-ask` | 0 (`a refused turn rolls the mask back and ends the wait`) |
+| Soft keys | `xcrun swiftc ... SoftKeys.swift ios/test/soft-keys.swift && soft-keys` | 0 (`soft-keys: ok`) |
+| Embedded screen | `xcrun swiftc ... EmbeddedScreen.swift ios/test/embedded-screen.swift && embedded-screen` | 0 (`embedded-screen: ok`) |
+| Helper parse | `xcrun swiftc -parse mac-helper/Sources/macshare-helper/Inject.swift` | 0 |
+| Mac text input | `node mac/test/input-text.js` | 0 (`mac text input ok`) |
+| Mac mods input | `node mac/test/input-mods.js` | 0 (`mac mods input ok`) |
+| Mesh streams | `node mac/mesh/test/streams.test.js` | 0 (40 passed, 0 failed) |
+| Fork install route gaps | `node mac/test/fork-install-route-gaps.js` | 0 (`fork-install route gaps: ok`) |
+| Fork install targeting | `node mac/test/fork-install-targeting.js` | 0 (`fork-install targeting: ok`) |
+| Fork install | `node mac/test/fork-install.js` | 0 (`fork-install: ok`) |
+| Standard Node sweep | every `shared/test/*.js` except `movebench.js` | 0 (372 files run, 0 failed; log `~/orca/tmp/consol-logs/shared-sweep.log`) |
+| Syntax | `node --check` on the 7 changed `.js` | 0 each |
+
+## Unresolved
+
+- `socket-timeout`: `00159ce1` is not in this repository. The `t3-socket-timeout` tip is `00159ce8` (one hex digit off) and is not in main; not merged without confirmation.
+- `mesh-wire`: `d9c90a7b` is not in this repository. `t3-mesh-wire-pin` `d9cc0a7b` is already an ancestor of main, so its content is in.
+- No iOS app build ran here; the changed model is compiled by the fixture and the two UI files are parse-checked only.
+- Nothing is pushed.
+
+---
+
 # Integration receipt: t3-integrated-mergefinal (SubQ writer, round 1/3)
 
 - worktree: `~/orca/tmp/t3-integrated-mergefinal`
