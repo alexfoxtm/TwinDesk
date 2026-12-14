@@ -131,6 +131,21 @@ function check(f) {
     assert.ok([FORK, FORK_RELEASES, UPSTREAM + '/releases', UPSTREAM + '/blob/main/LICENSE'].includes(url),
       `handset About opens no upstream link except its credited rows: ${url}`);
   }
+  const handsetRow = (label) => {
+    const lines = f.handsetAbout.split('\n');
+    const i = lines.findIndex((l) => l.includes(`tr("${label}")`));
+    assert.ok(i >= 0, `handset About has a ${label} row`);
+    let j = i + 1;
+    while (j < lines.length && !/^        (\}|MacRow\(|Text\()/.test(lines[j])) j++;
+    return lines.slice(i, j).join('\n');
+  };
+  const handsetOpen = (label) => grab(handsetRow(label), /open\("([^"]+)"\)/, `handset ${label} row opens a page`);
+  assert.equal(handsetOpen('Source code'), FORK, 'handset About Source opens the fork');
+  assert.equal(handsetOpen('Releases'), FORK_RELEASES, "handset About releases opens the fork's");
+  assert.equal(handsetOpen('Upstream releases'), UPSTREAM + '/releases', 'handset upstream row stays the different app');
+  assert.equal(handsetOpen('GNU General Public License v3'), UPSTREAM + '/blob/main/LICENSE', 'handset licence stays upstream-credited');
+  assert.deepEqual(githubUrls(f.handsetAbout).sort(), [FORK, FORK_RELEASES, UPSTREAM + '/releases', UPSTREAM + '/blob/main/LICENSE'].sort(),
+    'handset About opens only the fork source and releases, the upstream releases and the upstream licence');
   assert.equal(f.version, VERSION_UNCHANGED, 'version string untouched');
 }
 
@@ -152,6 +167,7 @@ assert.throws(() => check({ ...real, iosSourceText: 'github.com/InukaAsith/TwinD
 assert.throws(() => check({ ...real, iosAbout: real.iosAbout.replace('https://github.com/alexfoxtm/TwinDesk"', 'https://github.com/InukaAsith/TwinDesk"') }), /iOS About/, 'an upstream iOS About link fails');
 assert.throws(() => check({ ...real, handsetSourceText: 'github.com/InukaAsith/TwinDesk' }), /handset About/, 'upstream handset source fails');
 assert.throws(() => check({ ...real, handsetAbout: real.handsetAbout.replace('open("https://github.com/alexfoxtm/TwinDesk")', 'open("https://github.com/InukaAsith/TwinDesk")') }), /handset About/, 'an upstream handset About link fails');
+assert.throws(() => check({ ...real, handsetAbout: real.handsetAbout.replace('open("https://github.com/alexfoxtm/TwinDesk/releases")', 'open("https://github.com/InukaAsith/TwinDesk/releases")') }), /handset About/, 'an upstream handset releases link fails');
 
 // The About opener from both Mac ipc files, run against a browser stub. A stub's claim that
 // it can open a page is not evidence (it may do nothing), and a stub that would send the page
