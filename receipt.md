@@ -1825,3 +1825,32 @@ Command: `node --test mac/test/embedded-tailnet.test.js` from the worktree root.
 
 The two cancelled tests were `:350` ("iOS screen relay requires the exact viewer…") and
 `:382` ("interactive iOS viewer binds Direct input…").
+
+---
+
+# Receipt - port-coverage audit, round 1/3 (older ports)
+
+- Worktree: `~/orca/tmp/t3-port-cover-old`
+- Branch: `t3-port-cover-old`, base `eef91d92` (pushed main)
+- Deliverable: `PORT-COVERAGE-AUDIT-OLD-R1.md` and this receipt. No other file changed. No push.
+
+## What was run
+
+| Check | Command | Exit |
+|---|---|---|
+| worktree | `git worktree add -b t3-port-cover-old ~/orca/tmp/t3-port-cover-old eef91d92` | 0 |
+| mapping | `git log --all --oneline --grep=<upstream-sha>` per row, `git log -S` for the Deck and DuoDesk rows | 0 |
+| port diffs | `git show --stat` / `git show` on every fork port commit | 0 |
+| test search | `grep -rln` over `shared/test`, `mac/test`, `mac/mesh/test`, `ios/test`, `mac-helper/test` | 0 / 1 (no match) |
+
+## Result
+
+- 18 port groups (28 upstream commits plus DuoDesk v2.5.0) audited.
+- 10 pinned by a named test; 6 with an unpinned part (3 partial, 3 fully unpinned); 2 host-retired.
+- Unpinned: `66aa8bd8`, `fa3e2304` (Debug card), `b694a73c`, `f992ba05` (EPERM path),
+  `2100c2fc` (iOS `BleServe`), `f6312632`.
+- Host-retired, no pin needed: `7c3356ae`, `a224ce1b`, and the Windows/Linux halves of
+  `66aa8bd8`, `991811c9`, `a4883977`.
+- Top 3 by risk: iOS BLE server (`2100c2fc`), virtual display config identity (`66aa8bd8`),
+  Android 17 EPERM path (`f992ba05`).
+- Recommend only; no test written.
