@@ -4,6 +4,7 @@
 //   touch   touchpad (opts.touch 'pad', the default): slide = move the pointer (never clicks) ·
 //           tap = left click ("Tap to click", on unless switched off) · hold = right click ·
 //           Android/Mac: two fingers scroll, pinch zooms, three fingers pan the view
+//           a two-finger tap = right click, a three-finger tap = middle click (as on the Remote page)
 //           non-Mac touchpad: pinch zooms without a detail tier; while zoomed, hold then slide to drag
 //           direct ('direct'): tap = click · hold = right click · drag = drag
 //           (the Mac's pointer follows the finger, so it is a touch screen for the Mac)
@@ -610,6 +611,38 @@
   let two = null; // {x, y} average of the two fingers
   const SLOP = 10;
   let gesture = null;
+  // A two- or three-finger tap clicks as the Remote page's touchpad does (two fingers: right,
+  // three: middle). It is a tap only while every finger stays near where it came down and all
+  // lift within MULTI_TAP_MS; a scroll, pinch or pan is not one.
+  const MULTI_TAP_MS = 350;
+  let multi = null; // {t0, n, moved, starts: Map(pointerId -> {x, y})}
+  function multiDown(e) {
+    if (touches.size === 1) { multi = null; return; } // a single finger keeps its own tap
+    if (touches.size === 2) {
+      multi = { t0: performance.now(), n: 2, moved: false, starts: new Map() };
+      for (const [id, at] of touches) multi.starts.set(id, { x: at.x, y: at.y });
+      return;
+    }
+    if (!multi) return;
+    multi.n = Math.max(multi.n, touches.size);
+    multi.starts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  }
+  function multiMove(e) {
+    if (!multi) return;
+    const start = multi.starts.get(e.pointerId);
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > SLOP) multi.moved = true;
+  }
+  function multiUp(e) {
+    if (!multi || !multi.starts.delete(e.pointerId) || multi.starts.size) return;
+    const tap = !multi.moved && performance.now() - multi.t0 < MULTI_TAP_MS;
+    const b = multi.n >= 3 ? B.MIDDLE : B.RIGHT;
+    multi = null;
+    if (!tap) return;
+    const p = touchMode === 'pad' ? cur : norm(e.clientX, e.clientY, true);
+    if (!p) return;
+    send({ t: 'in.md', x: p.x, y: p.y, b });
+    send({ t: 'in.mu', x: p.x, y: p.y, b });
+  }
   function cancelFinger() {
     hidePointerCue();
     if (one) {
@@ -618,7 +651,7 @@
     }
     one = null; two = null;
   }
-  function cancelViewTouch() { cancelFinger(); gesture = null; touches.clear(); }
+  function cancelViewTouch() { cancelFinger(); gesture = null; touches.clear(); multi = null; }
   function fingerGeometry(ids) {
     const p = ids.map((id) => touches.get(id));
     if (p.some((v) => !v)) return null;
@@ -656,6 +689,7 @@
       if (Math.hypot(at.x - g.at.x, at.y - g.at.y) <= SLOP &&
           (g.ids.length !== 2 || Math.abs(at.span - g.at.span) <= SLOP)) return;
       g.latched = true;
+      if (multi) multi.moved = true; // a pinch, scroll or pan is not a tap
       g.mode = g.ids.length === 3 ? 'pan' :
         Math.abs(at.span - g.at.span) > Math.hypot(at.x - g.at.x, at.y - g.at.y) * 1.5 ? 'pinch' : 'scroll';
     }
@@ -747,6 +781,7 @@
     if (markTaps && typeof TD.event === 'function') TD.event('viewer.touch');
     if (real()) return tcDown(e);
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    multiDown(e);
     if (viewGestures && (touches.size > 1 || gesture)) { beginGesture(); return; }
     if (touchMode === 'pad') return padDown(e);
     if (touches.size === 1) {
@@ -776,12 +811,14 @@
     if (slots.size) return tcMove(e);
     if (!touches.has(e.pointerId)) return;
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    multiMove(e);
     if (viewGestures && gesture) return moveGesture(e);
     if (two && touches.size >= 2) {
       const [a, b] = [...touches.values()];
       const c = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const dx = (two.x - c.x) * 2, dy = (two.y - c.y) * 2;
       if (Math.abs(dx) + Math.abs(dy) >= 1) {
+        if (multi) multi.moved = true; // it scrolled: not a tap
         const at = scopedInput ? (touchMode === 'pad' ? cur : norm(c.x, c.y, true)) : null;
         send({ t: 'in.wh', dx, dy, ...at });
         two = c;
@@ -808,6 +845,7 @@
     if (slots.has(e.pointerId)) return tcUp(e);
     if (viewGestures && gesture) updateGesture(true);
     touches.delete(e.pointerId);
+    multiUp(e);
     if (viewGestures && gesture) {
       if (gesture.ids.includes(e.pointerId)) gesture.frozen = true;
       if (!touches.size) { gesture = null; scheduleDetail(); }
@@ -1031,6 +1069,7 @@
       two = null;
       gesture = null;
       touches.clear();
+      multi = null;
       if (slots.size) { slots.clear(); tcSend(); }
     }
   }
@@ -1213,7 +1252,7 @@
       clearTimeout(one.timer);
       if (one.dragging) send({ t: 'in.mu', x: one.p.x, y: one.p.y, b: B.LEFT });
     }
-    one = two = null; gesture = null; touches.clear();
+    one = two = null; gesture = null; touches.clear(); multi = null;
     if (slots.size) { slots.clear(); tcSend(); }
     if (penNear || penLast || penHeld.size) penLeave();
     for (const b of held) send({ t: 'in.mu', ...mouseLast, b });
@@ -1268,6 +1307,7 @@
       if (real()) fingerUp(e);
       else {
         cancelFinger();
+        multi = null;
         touches.delete(e.pointerId);
         if (gesture) gesture.frozen = true;
         if (!touches.size) gesture = null;
