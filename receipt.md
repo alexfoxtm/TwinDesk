@@ -1,3 +1,38 @@
+# Receipt: CHANGELOG 3.3.4-172 entry (SubQ writer docs, round 2/3)
+
+- worktree: `~/orca/tmp/t3-changelog-fix`
+- branch: `t3-changelog-fix`, base `dc9f03b2` (the round-1 entry)
+- head: written in the commit message (this receipt is in the commit it describes)
+- Files: `CHANGELOG.md` (the 3.3.4 (172) entry only), this receipt. No push, no build, no install, no device.
+
+## Review finding fixed
+
+Round-1 review (Grok) found the About bullet overclaimed: it said every app opens source, releases and issues. Rewritten per platform, read from this tree:
+
+| App | Source | Releases | Issues | Source of the links |
+|---|---|---|---|---|
+| iPhone, iPad | fork | fork | fork | `ios/TwinDesk/UI/Pages.swift:965-967`, `985-992` |
+| TwinDesk Web | fork | fork | fork | `web/app.js:2315-2317` |
+| Mac | fork | fork | none | `mac/ui-about.js:72-74` |
+| Android handset | fork | fork | none | `android/app/.../MainActivity.kt:2937-2939` |
+| Android TV | fork URL as inert text | none | none | `android-tv/app/.../MainActivity.kt:345` (`fact("Source", …)`, no button) |
+
+The author's portfolio (`https://inukaasith.vercel.app`) and the upstream licence (`InukaAsith/TwinDesk/blob/main/LICENSE`) are unchanged (`shared/about.js:16-17`, and the same rows on each app). Download and update links point at the fork's releases (`shared/ui-updater-modal.js:223`, `mac/ipc.js:15`, `web/app.js:1294`).
+
+## Omitted item added
+
+Traditional Chinese, verified before writing:
+
+- `f74a3287` "Traditional Chinese (zh-TW) on every app (#335): the computers, Android, iPhone and iPad, and TwinDesk Web" is in the 172 range and not in 168 (`git merge-base --is-ancestor f74a3287 2612912e` -> 0; against `e345b749` -> 1).
+- The J audit `2a9303f5` (`audit-zh-tw.md`) found zh-TW present on every platform that holds the other eight languages (macOS, Android, iPhone/iPad, Web) and no missing spot; it notes Android TV has no per-language resources and is outside the nine-language claim, so the bullet lists the apps that have translations instead of saying "every app".
+- This tree has `shared/lang/zh-TW.js`, `web/lang/zh-TW.js`, `ios/TwinDesk/Lang/zh-TW.json`, `android/.../assets/i18n/zh-TW.json`, `values-b+zh+Hant/strings.xml`, `ios/TwinDesk/zh-Hant.lproj/`, `mac/locales/zh-Hant.lproj/`; `android-tv/app/src/main/res/` has only `values`.
+
+## Checks
+
+No test run: the CHANGELOG has no suite. Reachability not run: no new file was added (the `agent-instructions` row asks for it only when a doc under `docs/` is added).
+
+---
+
 # Receipt: CHANGELOG 3.3.4-172 entry (SubQ writer docs, round 1/3)
 
 - worktree: `~/orca/tmp/t3-changelog-172`
