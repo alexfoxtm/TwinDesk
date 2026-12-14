@@ -1,56 +1,57 @@
-# Release-matrix validator receipt
+# Release-verification receipt
 
-- Worktree: `~/orca/tmp/t3-release-matrix`
-- Branch: `t3-release-matrix`
-- Base: `c29b69c91c35a72ba59a476c4e3b06e6230c3e80` (`local/release-168-integrated`)
-- Work head: `af17a9bd` (this receipt is the only change after it)
-- Read-only: no build, sign, stage, install, tag, push or release. No version or routing file changed.
+- Worktree: `~/orca/tmp/t3-release-verify`
+- Branch: `t3-release-verify`
+- Base: `1932e425` (`Add the release-matrix receipt`; that receipt stays in this branch's history)
+- Read-only: no build, sign, stage, install, tag, push, publish or device. No published feed edited.
 
-## Version sources (file:line)
+## Draft matrix gate vs package verification
 
-| Source | Line | Value |
+| Half | What it checks | What it does not check |
 |---|---|---|
-| `mac/package.json` | 4 | `"version": "3.3.4"` |
-| `ios/project.yml` | 14 | `MARKETING_VERSION: "3.3.4"` |
-| `ios/ForkBuild.xcconfig` | 4 | `CURRENT_PROJECT_VERSION = 168` |
-| `android/app/build.gradle.kts` | 25, 26 | `versionCode = 100_000 + forkBuild` (100168), `versionName = "3.3.4"` |
-| `android-tv/app/build.gradle.kts` | 37, 38 | `versionCode = 100_000 + forkBuild` (100168), `versionName = "3.3.4"` |
-| `shared/about.js` | 52, 63 | `forkBuild()` and `versionLine()` render `3.3.4 (168)`; they are not a source |
-| `web/` | `web/sw.js:11` | no version constant; `twindesk-shell-v1` is a cache name |
-| `altstore.json` | 33, 34 | latest entry `version 3.3.4`, `buildVersion 126` (older entries at 42, 43 and 51, 52) |
+| `tools/build/release-matrix.sh` — **draft matrix gate** | The record's **DECLARED** values (version, native build, signing identity) against the commit's sources, and the sha256 of the **SUPPLIED** artifact bytes | It opens no package: no embedded metadata, no **ACTUAL** signer |
+| `tools/build/release-verify.sh` — **package verification** | The version and build **EMBEDDED** in the artifact (`Info.plist` via `plutil`, APK via `aapt dump badging`) and the **ACTUAL** signer read from the artifact (`codesign -dvv`, `apksigner verify --print-certs`) | It does not build, sign, stage or decide distribution |
 
-`altstore.json` still records the upstream IPA (build 126, upstream URLs), below the fork's 168. It is distribution metadata, not a shipped target, so the validator does not gate on it; the owner should decide whether it moves.
+The distinction is in both script headers and in this receipt. The matrix gate's signer refusal now says `declared signing identity`.
 
-## Validator
+## Contract
 
-`tools/build/release-matrix.sh <commit> <record> [--artifacts DIR]` is a dry run. It reads the sources with `git show` and the record, and refuses:
+`tools/build/release-verify.sh ipa|app|apk <artifact> --version V --build N [--signer CLAIM]`
 
-1. A shipped platform with no row, or a row whose platform has no source at that commit. Web is checked only when a row declares it.
-2. A user-visible version that differs between platforms, or from the record's `version`.
-3. A native build id that differs from the sources (Apple = `forkBuild`, Android = `100000 + forkBuild`, and the gradle `versionCode` must be exactly `100_000 + forkBuild`), that duplicates another target in its id space, that gives one target two ids, or that is not above the record's `previous` build for its id space.
-4. A signing identity that is not the platform's: `apple-development:86RNYWFF97:5H4D7574Z4` for Mac and iOS, `android-debug` for Android and Android TV, `none` for web.
-5. A missing artifact, a malformed digest, or a sha256 that differs from the record.
+Denies when:
 
-It accepts distinct valid counters: Apple 168 with Android 100168, and Apple 169 with Android 100169.
+1. The embedded version metadata is missing (no `CFBundleShortVersionString`, no `versionName`).
+2. The embedded version or build differs from the declared one.
+3. A claimed signer has no actual signer readable from the artifact, or the actual signer differs.
 
-## Record
+Verifiable claims: `apple-development:<CERTID>:<TEAMID>`, `developer-id:<CERTID>:<TEAMID>`, `android-sha256:<64 hex>`. `android-debug` names a keystore, not an identity the artifact carries, so it is refused.
 
-`tools/build/release-matrix.record` maps commit `c29b69c9`, version 3.3.4, previous builds 167 / 100167, and one row per artifact: Mac arm64 and x64 DMGs, the IPA, the standard and full phone APKs, the TV APK, with the expected signer and native id. Web is a commented example. Digests are `sha256:PENDING` because nothing was built or signed here; the validator refuses them until staging fills them in.
+## AltStore coverage decision
 
-## Fixtures and exits
+- `altstore.json` is a source description with upstream `InukaAsith/TwinDesk` download URLs, icons and screenshots; its newest entry is 3.3.4 build 126. `docs/tests.md:350` already records that it deliberately describes the upstream IPA, not the fork release.
+- Nothing in packaging or CI reads or publishes it. `.github/workflows/build-ios.yml` builds an unsigned IPA for sideloading; AltStore and SideStore are install paths the docs recommend, not feeds the fork ships.
+- Verdict: AltStore is **not shipped by the fork**. Release coverage stays with the IPA row in the matrix plus `release-verify.sh ipa` on the artifact. `altstore.json` is not gated and was not edited; whether it moves is the owner's call.
 
-`bash tools/build/release-matrix.test.sh` (also under `/bin/bash` 3.2):
+## Cases and exits
+
+`bash tools/build/release-verify.test.sh` (synthetic packages; stub `codesign`, `aapt`, `apksigner`; temp root abbreviated as `$WORK`):
 
 ```
-accepted (exit 0): valid matrix; distinct Apple 168 and Android 100168 counters; web included
-refused (exit 1): shipped platform android-tv missing from the matrix -- missing platform in the matrix: android-tv
-refused (exit 1): iPhone user-visible version differs from the Mac -- ios version 3.3.5 differs from 3.3.4
-accepted (exit 0): distinct valid counters accepted: iOS 169 and Android 100169
-refused (exit 1): duplicate build in one id space: TV shares the phone app id -- duplicate build 100168 in io.github.alexfoxtm.twindesk.android: android and android-tv
-refused (exit 1): artifact digest differs from the record -- ios: digest mismatch for ios/dist/TwinDesk.ipa: record sha256:0000000000000000000000000000000000000000000000000000000000000000, file sha256:8e98d08544b03fad70290032b18eb52b028aa26e36bed413889357313e80c827
-refused (exit 1): Android TV signed as Apple -- android-tv: signing identity apple-development:86RNYWFF97:5H4D7574Z4, expected android-debug for android-tv
-refused (exit 1): iOS build is not above the previous release -- ios: build 168 is not above the previous apple-ios build 168
-release matrix fixtures passed
+accepted (exit 0): consistent synthetic IPA: 3.3.4 (168), actual signer matches the claim
+refused (exit 1): IPA without CFBundleShortVersionString -- $WORK/artifacts/nometa.ipa: missing version metadata
+refused (exit 1): IPA embeds 3.3.5 beside the declared 3.3.4 -- $WORK/artifacts/mismatch.ipa: embedded version 3.3.5 does not match declared 3.3.4
+accepted (exit 0): consistent synthetic app: 3.3.4 (168), actual signer matches the claim
+refused (exit 1): app claims a signer but codesign reads none -- $WORK/artifacts/TwinDesk.app: claimed signer apple-development:86RNYWFF97:5H4D7574Z4 but no actual signer could be read from the artifact
+refused (exit 1): app claims another team than the artifact carries -- $WORK/artifacts/TwinDesk.app: claimed signer apple-development:86RNYWFF97:AAAAAAAAAA does not match actual apple-development:86RNYWFF97:5H4D7574Z4
+accepted (exit 0): consistent synthetic APK: 3.3.4 (100168), certificate digest matches the claim
+refused (exit 1): APK without versionName -- $WORK/artifacts/TwinDesk.apk: missing version metadata
+refused (exit 1): APK claims a keystore name, not an identity read from the artifact -- $WORK/artifacts/TwinDesk.apk: claimed signer android-debug does not match actual android-sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+accepted (exit 0): the draft matrix gate still passes its own fixtures
+release verification fixtures passed
 ```
 
-The gate is not wired into CI (`test.yml` is routing); `docs/tests.md` records it as a new row.
+Exit: `0`.
+
+`bash tools/build/release-matrix.test.sh` still passes its own record (exit `0`), ending `release matrix fixtures passed`.
+
+`docs/tests.md` gains a Release verification row beside Release matrix.

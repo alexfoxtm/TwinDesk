@@ -1,6 +1,12 @@
 #!/bin/bash
 # TwinDesk release matrix: one dry run over a commit's version sources and a release record.
 #
+# This is a DRAFT MATRIX GATE. It checks DECLARED values in the record (version, native
+# build, signing identity) and hashes the SUPPLIED artifact bytes. It does not open a
+# package, read its embedded metadata or verify its ACTUAL signer. Package verification
+# is tools/build/release-verify.sh, which reads the version and the signer from the
+# artifact itself.
+#
 # Read-only. It reads the commit, the record and artifacts that already exist on disk.
 # It writes nothing, builds nothing, signs nothing, stages nothing, tags nothing and
 # pushes nothing.
@@ -263,7 +269,7 @@ while [ $i -lt "$row_count" ]; do
   [ -n "$artifact" ] || die "$name: no artifact path"
   expected_signer=$(platform_signer "$platform")
   [ "$signer" = "$expected_signer" ] ||
-    die "$name: signing identity $signer, expected $expected_signer for $platform"
+    die "$name: declared signing identity $signer, expected $expected_signer for $platform"
   if [ "$platform" = web ]; then
     [ "$native" = '-' ] || die "$name: web has no native build id"
     [ "$space" = '-' ] || die "$name: web has no id space"
