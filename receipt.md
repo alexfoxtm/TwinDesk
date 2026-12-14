@@ -1,3 +1,33 @@
+# Integration receipt: SubQ writer (round 1/3, integrated candidate 16)
+
+- worktree: `~/orca/tmp/t3-integrated-candidate-16`
+- branch: `t3-integrated-candidate-16`, base `eef91d92` (pushed main)
+- head: `f7a0868c` before this receipt (this receipt is the commit after it)
+- direction: one Grok-cleared docs lane, `t3-docs-crashpath` `906f9cde`. Docs + receipt only. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Source | SHA | Merge commit | Conflicts / resolution |
+|---|---|---|---|---|
+| 1 | `t3-docs-crashpath` | `906f9cde` | `f7a0868c` | `docs/tests.md` and `receipt.md` (content); union. `docs/tests.md` keeps the candidate rows (Pairing time limits, Peer logs, Tailnet address choice) and appends the Crash report row once. `receipt.md` keeps the candidate-13 stack and appends the crashpath receipt once |
+
+Lane ancestry: `git merge-base --is-ancestor 906f9cde HEAD` -> 0. The lane's diff from its merge base is `docs/tests.md` (+1 row) and `receipt.md` only.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); the host node is 26.15.0.
+
+| Check | Command | Exit |
+|---|---|---|
+| reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+| applog | `node shared/test/applog.js` | 0 (`applog: ok`) |
+
+## Unresolved
+
+None from this merge.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 13)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-13`
