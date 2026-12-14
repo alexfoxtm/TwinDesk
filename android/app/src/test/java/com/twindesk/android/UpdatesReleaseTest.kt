@@ -1,27 +1,37 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The GitHub branch of Updates.kt, answered with fake release JSON: a fork tag's numeric suffix
-// is the build number, compared with the installed build, and each flavor takes only its own APK.
+// is the global build number, decided before the marketing version, only a strict
+// v<major>.<minor>.<patch>-<build> tag names a build, and each flavor takes only its own APK from
+// that exact release. No network.
 package com.twindesk.android
 
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UpdatesReleaseTest {
     private val current172 = Updates.installedVersion("3.3.4", 172)
+    private val download = "${Updates.RELEASES}/download"
 
-    private fun release(tag: String, vararg assets: String) = JSONObject()
+    private fun asset(tag: String, name: String, url: String = "$download/$tag/$name", size: Any? = 1234) = JSONObject()
+        .put("name", name)
+        .put("browser_download_url", url)
+        .put("digest", "sha256:abc")
+        .apply { if (size != null) put("size", size) }
+
+    private fun release(tag: String, vararg assets: JSONObject) = JSONObject()
         .put("tag_name", tag)
-        .put("assets", JSONArray().apply {
-            for (name in assets) put(JSONObject()
-                .put("name", name)
-                .put("browser_download_url", "https://github.com/alexfoxtm/TwinDesk/releases/download/$tag/$name")
-                .put("size", 1234)
-                .put("digest", "sha256:abc"))
-        })
+        .put("assets", JSONArray().apply { for (a in assets) put(a) })
+
+    // The phone APK build-android.yml publishes for a tag: TwinDesk-<versionName>[-full].apk.
+    private fun phone(tag: String, full: Boolean = false): JSONObject {
+        val version = tag.removePrefix("v").substringBefore('-')
+        return asset(tag, if (full) "TwinDesk-$version-full.apk" else "TwinDesk-$version.apk")
+    }
 
     @Test fun theInstalledVersionCarriesTheForkBuild() {
         assertEquals("3.3.4-172", current172)
@@ -32,32 +42,72 @@ class UpdatesReleaseTest {
         assertEquals("3.3.4-beta.1", Updates.installedVersion("3.3.4-beta.1", 172))
     }
 
-    @Test fun onBuild172Only173IsOffered() {
+    @Test fun onBuild172TheGlobalBuildDecidesFirst() {
         for ((tag, offered) in listOf(
             "v3.3.4-171" to false,
             "v3.3.4-172" to false,
-            "v3.3.4-173" to true,
+            "v3.3.4-173" to true, // a valid forward
             "v3.3.4" to false,
-            "v3.3.5-1" to true,
-            "v3.3.3-200" to false,
+            "v3.3.5-1" to false, // 1 <= 172: the newer marketing version does not make it an update
+            "v3.3.3-200" to true, // the build is global: 200 > 172, whatever the marketing version
         )) {
-            val r = requireNotNull(Updates.release(release(tag, "TwinDesk-3.3.4.apk"), current172, full = false)) { tag }
+            val r = requireNotNull(Updates.release(release(tag, phone(tag)), current172, full = false)) { tag }
             assertEquals(tag, offered, r.available)
             assertEquals(tag, tag.removePrefix("v"), r.latest)
         }
     }
 
-    @Test fun standardAndFullKeepTheirOwnApkAndNeverTheTvApp() {
-        val all = release("v3.3.4-173", "TwinDesk-TV-3.3.4.apk", "TwinDesk-3.3.4-full.apk", "TwinDesk-3.3.4.apk")
-        assertEquals("TwinDesk-3.3.4.apk", Updates.release(all, current172, full = false)?.download?.name)
-        assertEquals("TwinDesk-3.3.4-full.apk", Updates.release(all, current172, full = true)?.download?.name)
-        val tvOnly = release("v3.3.4-173", "TwinDesk-TV-3.3.4.apk")
-        assertNull(Updates.release(tvOnly, current172, full = false)?.download)
-        assertNull(Updates.release(tvOnly, current172, full = true)?.download)
+    @Test fun onlyAStrictForkTagNamesABuild() {
+        for (tag in listOf(
+            "v3.3.4-173x", // trailing text after the build
+            "v3.3.4-173.1", // a dotted suffix is not a build
+            "3.3.4-173", // no leading v
+            "v3.3.4-173 extra", // spaces after the build
+            "v3.3.4-173 ", // trailing space
+            "V3.3.4-173", // uppercase V
+            "v3.3.4.1-173", // not major.minor.patch
+            "v3.3.4-173-full",
+        )) {
+            assertNull(tag, Updates.release(release(tag, phone("v3.3.4-173")), current172, full = false))
+        }
+        // A marketing-only tag and a named pre-release are not fork builds and still parse.
+        assertNotNull(Updates.release(release("v3.3.4-beta.1", phone("v3.3.4-beta.1")), current172, full = false))
+    }
+
+    @Test fun theApkMustBelongToTheChosenTagAndVariant() {
+        val tag = "v3.3.4-173"
+        // Another release's download path, even with this release's file name.
+        assertNull(Updates.release(release(tag,
+            asset(tag, "TwinDesk-3.3.4.apk", "$download/v3.3.4-171/TwinDesk-3.3.4.apk")), current172, full = false)?.download)
+        // Another repository or host.
+        assertNull(Updates.release(release(tag,
+            asset(tag, "TwinDesk-3.3.4.apk", "https://github.com/InukaAsith/TwinDesk/releases/download/$tag/TwinDesk-3.3.4.apk")),
+            current172, full = false)?.download)
+        assertNull(Updates.release(release(tag,
+            asset(tag, "TwinDesk-3.3.4.apk", "https://example.test/$tag/TwinDesk-3.3.4.apk")), current172, full = false)?.download)
+        // Another marketing version's name, the TV app, or the other variant.
+        for (name in listOf("TwinDesk-3.3.5.apk", "TwinDesk-TV-3.3.4.apk", "TwinDesk-3.3.4-full.apk", "TwinDesk-3.3.4-fullest.apk")) {
+            assertNull(name, Updates.release(release(tag, asset(tag, name)), current172, full = false)?.download)
+        }
+        assertNull(Updates.release(release(tag, asset(tag, "TwinDesk-3.3.4.apk")), current172, full = true)?.download)
+        // A size that is given must be a positive whole number.
+        for (size in listOf(0, -1, 2.5, "1234")) {
+            assertNull("$size", Updates.release(release(tag, phone(tag).put("size", size)), current172, full = false)?.download)
+        }
+        // The exact phone APK of each variant, with or without a size.
+        for (full in listOf(false, true)) {
+            val apk = Updates.release(release(tag, phone(tag, full)), current172, full)?.download
+            assertEquals(if (full) "TwinDesk-3.3.4-full.apk" else "TwinDesk-3.3.4.apk", apk?.name)
+            assertEquals(1234L, apk?.size)
+            val noSize = Updates.release(release(tag, phone(tag, full).removeSize()), current172, full)?.download
+            assertEquals(0L, noSize?.size)
+        }
     }
 
     @Test fun aTagWithoutAVersionIsNotARelease() {
         assertNull(Updates.release(release("nightly"), current172, full = false))
         assertNull(Updates.release(JSONObject(), current172, full = false))
     }
+
+    private fun JSONObject.removeSize() = apply { remove("size") }
 }

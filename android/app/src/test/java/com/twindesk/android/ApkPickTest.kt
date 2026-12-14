@@ -13,6 +13,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class ApkPickTest {
+    private val tag = "v3.3.4"
     private val tv = "TwinDesk-TV-3.3.4.apk"
     private val full = "TwinDesk-3.3.4-full.apk"
     private val standard = "TwinDesk-3.3.4.apk"
@@ -20,10 +21,10 @@ class ApkPickTest {
 
     private fun assets(vararg names: String) = JSONArray().apply {
         for (n in names) put(JSONObject().put("name", n)
-            .put("browser_download_url", "https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4/$n"))
+            .put("browser_download_url", "${Updates.RELEASES}/download/$tag/$n"))
     }
 
-    private fun pick(full: Boolean, vararg names: String) = Updates.pickApk(assets(*names), full)?.name
+    private fun pick(full: Boolean, vararg names: String) = Updates.pickApk(assets(*names), full, tag)?.name
 
     @Test fun eachFlavorTakesItsOwnPhoneApkWhenTvIsListedFirst() {
         assertEquals(standard, pick(false, tv, full, standard, notes))
@@ -41,10 +42,10 @@ class ApkPickTest {
     }
 
     @Test fun noAssetsPicksNothing() {
-        assertNull(Updates.pickApk(null, false))
-        assertNull(Updates.pickApk(null, true))
-        assertNull(Updates.pickApk(JSONArray(), false))
-        assertNull(Updates.pickApk(JSONArray(), true))
+        assertNull(Updates.pickApk(null, false, tag))
+        assertNull(Updates.pickApk(null, true, tag))
+        assertNull(Updates.pickApk(JSONArray(), false, tag))
+        assertNull(Updates.pickApk(JSONArray(), true, tag))
     }
 
     @Test fun aNameThatOnlyContainsFullIsNeitherBuild() {
