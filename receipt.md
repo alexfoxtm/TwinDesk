@@ -11353,3 +11353,75 @@ The red runs were this tree at `caa7b162` with the source test blobs applied and
 
 - Synthetic files, time and stub senders; no real file transfer, device, screen input, contact, signing, stash, push, delegation or heavy build was used.
 - `mac/mesh/test/sendset.test.js` exercises the mesh outbox too, but this worktree has no `ws` install, so it was not run; `shared/test/outbox.js` and `shared/test/filedrop-mesh.js` cover the shared and Multi-device paths.
+
+# Receipt: FILE_OFFER refusals (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-5c562107-83bd5e36ca367ebc`
+- Branch: `t3/preserve-file-offer-refusal`, fast-forwarded from `94eb6cd1` to `0b1164f5` (the checkout was clean)
+- Files: `mac/filesend.js`, `mac/test/filesend-offer.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+`FileSend._offerAll` set up the batch and every outgoing file and then ignored what `sendToClient` returned. `sendToClient` is `Server.send`, which returns false when it has no open socket for the client (or the message is not allowed there), so an offer that never went still read as a queued batch. With Files › Keep files to send off at Off, `Outbox._resumeNow` hands a paused entry to `sendFn` once and removes it when `sendFn` is truthy: a refused sole FILE_OFFER returned a batch object, so the paused entry was dropped while nothing had been offered. The batch also stayed in `batches` and its files in `outgoing`, a ghost no receiver would ever answer.
+
+## What changed
+
+- `mac/test/filesend-offer.js`: regression first, the real `FileSend` over a fake transport. It records what the transport took apart from what was tried, so an offer refused by the transport is not counted as delivered. It asserts that a refused sole offer leaves the 0h paused entry paused with its original `at`, with no batch and no offered file; that the second of three offers failing makes `sendBatch` return null, clears the batch and files, tries nothing after the failure, and withdraws the one delivered offer with a single `file.cancel {id, batch}`; that a double returning undefined still counts as sent; that a delivered Direct paste batch keeps its `pasteOwner` while a failed one leaves nothing; and that a receiver's `file.refuse` of the only offer still retires the batch.
+- `mac/filesend.js`: `_offerAll` checks each offer's return and treats only an explicit `false` as a failure (`undefined` is the old double shape). On failure it deletes the batch and the outgoing files (including the one that did not go), redraws, then cancels the offers that did go with their batch id, and returns null. The local cleanup comes first so a synchronous receiver receipt for the cancelled batch finds no batch to finish.
+- `docs/tests.md`: a new row, "Files offers that don't go", with the receipt and limits.
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node mac/test/filesend-offer.js`, this tree | 0 (`filesend offer: ok`) |
+| the same test against `0b1164f5`'s `mac/filesend.js` in a disposable tree | 1 (`AssertionError: true !== false`, `mac/test/filesend-offer.js:51`, a refused sole offer counted as a delivery) |
+| `node --check mac/filesend.js` | 0 |
+| `node --check mac/test/filesend-offer.js` | 0 |
+| `node --test mac/test/photo-save-as.test.js` | 0 (24 tests, 24 pass, 0 fail) |
+| `node --test mac/test/files-relay.test.js` | 0 (2 tests, 2 pass, 0 fail) |
+| `node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| `node shared/test/files-relay.js` | 0 (`files-relay: ok`) |
+| `node shared/test/filedrop-mesh.js` | 0 (`filedrop-mesh: ok`) |
+| `node mac/mesh/test/sendset.test.js` | not run: no `node_modules` in this worktree (`Cannot find module 'ws'`), unrelated to this change |
+
+The red run used a disposable copy under `~/orca/tmp/filesend-red.gYGAhh`; it is not committed. The suite stops at its first failing assertion.
+
+## Limits
+
+- The transport is a fake EventEmitter: it takes or refuses a message by the test's rule and records it; no WebSocket, Electron, receiver or real file transfer is involved.
+- Synthetic files in a temp folder; the offers carry only their paths and sizes, and nothing reads their bytes.
+- No device or screen input, contact, credential, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
+
+# Receipt: FILE_OFFER refusals integrated (SubQ integration)
+
+- Worktree: `.t3/worktrees/twindesk/t3-b042b006-371d561d7a4acf25`
+- Branch: `t3/integrate-filesend-hold`, fast-forwarded from `94eb6cd1` to `1198b068` (the checkout was clean; nothing was pushed)
+- Applied: only `0b1164f5..d2ba9bd9` (the one commit `d2ba9bd9`), on top of `1198b068`
+- Files: `mac/filesend.js` and `mac/test/filesend-offer.js` are exactly `d2ba9bd9`'s blobs (`55efae2c`, `cb99153d`); `docs/tests.md` keeps this tree's text plus the source's "Files offers that don't go" row; `receipt.md` keeps this tree's prefix, the source receipt above is appended once, and this section follows it.
+- Head: this commit (the receipt is committed with it)
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node mac/test/filesend-offer.js`, this tree | 0 (`filesend offer: ok`) |
+| the same test against `0b1164f5`'s `mac/filesend.js` in a disposable tree | 1 (`AssertionError: true !== false`, `mac/test/filesend-offer.js:51`, a refused sole offer counted as a delivery) |
+| `node --check mac/filesend.js` | 0 |
+| `node --check mac/test/filesend-offer.js` | 0 |
+| `node mac/test/preload-file-actions.test.js` | 0 (2 tests, 2 pass, 0 fail) |
+| `node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| `node shared/test/filedrop-mesh.js` | 0 (`filedrop-mesh: ok`) |
+| `node shared/test/files-relay.js` | 0 (`files-relay: ok`) |
+| `node --test mac/test/photo-save-as.test.js` | 0 (24 tests, 24 pass, 0 fail) |
+| `node mac/mesh/test/sendset.test.js` | not run: no `ws` install in this worktree |
+
+The red run used a disposable tree under `~/orca/tmp/filesend-red.qOv1FH` (the old `mac/filesend.js`, the new test, `shared/` linked); it is not committed. The suite stops at its first failing assertion.
+
+## Limits
+
+- The transport is a fake EventEmitter: it takes or refuses a message by the test's rule and records it; no WebSocket, Electron, receiver or real file transfer is involved.
+- Synthetic files in a temp folder; the offers carry only their paths and sizes, and nothing reads their bytes.
+- A pending outbox entry whose recipient was replaced is not exercised: the fake transport has one device, and `Outbox._resumeNow` sends only while the device connected is the one the entry is for, so the other-device case stays untested here.
+- No real data or transfer, device or screen input, contact, credential, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
