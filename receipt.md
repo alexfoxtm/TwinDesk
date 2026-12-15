@@ -4057,3 +4057,36 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 **ACCEPT** for `t3/refresh-identity-guard`. Independent Grok review of the full correction, including the Astra access-denied change, passed. Applied linearly on the signed-app port so main advances only by fast-forward.
 
 **Keychain remains held.** Local follow-up `c1595a6f` preserves an encrypted login fallback across signing changes and refuses to write a new plaintext key. All 22 identity and keychain fixture checks passed. The real helper profile is still missing.
+
+---
+
+# Files page iPad polish (TwinDesk writer 5/8, round 1/3)
+
+- worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-b897324c-24b46bd4051ff6cc`
+- branch: `t3/ipad-files-polish`, base `0e4afed0` (`ios: specify the UIKit mask type for the orientation request`)
+- head: this receipt's commit
+- scope: `ios/TwinDesk/UI/FilesView.swift`; this receipt and `docs/tests.md`; new `ios/test/run-files-view.py`. No other file.
+- direction: iPad Files polish. The compact iPhone layout, permissions, pickers, transfer calls and `ShareDestinationSheet` are unchanged. No push, no device, no install, no signing.
+
+## Verified issue (read from the code)
+
+- `FilesView` wrapped its own `ScrollView` and never set `pageWide`, so `Columns` always took its one-column branch (`pageWide` defaults false in `Glass.swift`) even on a wide iPad. After `b1d016ca` made `Columns` measure the page, this page was the one left out.
+- `Text(b.name).lineLimit(1)` tail-truncated a 200-unit name, hiding its extension. The state and Cancel shared one `HStack` with no size priority, and the two send actions shared one `HStack` at every type size.
+
+## Change
+
+- `PageScroll` measures the page, so a resized Split View re-measures: `Columns` goes two-wide only when the page is wide and the text is not an accessibility size. An upright iPad beside its sidebar keeps one column.
+- The send actions stack at an accessibility size, so both stay fully labelled; below it they stay side by side.
+- A transfer name gets two lines and middle truncation. `ViewThatFits` keeps the state and Cancel beside it while they fit and moves them under it otherwise; both are `fixedSize`, and Cancel grew from mini to small. The Received path and a copied-file name are no longer clipped to one line.
+
+## Checks (exit read from the log)
+
+| Command | Exit | Result |
+|---|---|---|
+| `python3 ios/test/run-files-view.py` | 0 | 17 stub checks and 8 source pins: send row HStack/VStack by type size with both labels; whole 194-unit name in both row variants; `lineLimit(2)`; middle truncation; Cancel twice, each cancelling `out-1`; no Cancel for a finished or incoming batch; Done/Failed/Cancelled; count note; progress 0.25 |
+| `xcrun swiftc -parse -swift-version 5 ios/TwinDesk/UI/FilesView.swift` | 0 | syntax only |
+| `node shared/test/ios-i18n.js` | 0 | 1193 texts in 8 languages, placeholders checked; the page adds no new `tr()` key |
+
+## Visual limits
+
+No Xcode build, simulator or device was used (no heavy build, no device input). No screenshot, Split View resize, VoiceOver, dynamic-type render or live file transfer was exercised; the stub records construction, not layout. The full app compile, the rendered page at 320 pt and accessibility sizes, and a real transfer remain unverified here and are the next reviewer's check.
