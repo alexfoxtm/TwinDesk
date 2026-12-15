@@ -497,13 +497,16 @@ def main():
 
     # A substring pin still passes when the line moves inside the row loop, so pin the shape:
     # exactly one labels pass, and it comes strictly before the ForEach that draws the rows.
+    # Count occurrences, not lines that hold one: a single line such as
+    # `let cancels = cancelLabels().isEmpty ? [:] : cancelLabels()` calls it twice.
     page_lines = page.splitlines()
-    calls = [i for i, line in enumerate(page_lines) if "cancelLabels()" in line]
+    calls = [(i, line.count("cancelLabels()")) for i, line in enumerate(page_lines) if "cancelLabels()" in line]
+    total = sum(count for _, count in calls)
     loops = [i for i, line in enumerate(page_lines) if "ForEach(" in line]
-    if len(calls) != 1:
+    if total != 1:
         failed = True
-        print(f"FAIL: the page calls cancelLabels() {len(calls)} times; build the labels exactly once")
-    elif not loops or calls[0] >= loops[0]:
+        print(f"FAIL: the page calls cancelLabels() {total} times; build the labels exactly once")
+    elif not loops or calls[0][0] >= loops[0]:
         failed = True
         print("FAIL: the page builds the Cancel labels inside the row loop; build them once before it")
     else:

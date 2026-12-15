@@ -7235,3 +7235,56 @@ file from a scratch copy (its `git diff` is empty after).
 - The fixture records label strings and counts name reads; it does not run VoiceOver, layout or a
   device.
 - No app build; nothing is pushed.
+
+---
+
+# Receipt: the Cancel labels pin counts calls, not lines (R3, SubQ writer)
+
+- Worktree: this one, branch `t3/ios-files-voiceover-performance`, base `9eb19695`.
+- Files: `ios/test/run-files-view.py`, this receipt. `FilesView.swift` is unchanged; mutants
+  were applied and restored to demonstrate the gap. No docs line became false, so none moved.
+  No device or input, contacts, real data, signing, stash, push, delegation or heavy build.
+
+## Why (R3)
+
+The round-4 pin counted *lines* that mention `cancelLabels()`, so a single line could call it
+twice and still count as one. A reviewer's shape,
+`let cancels = cancelLabels().isEmpty ? [:] : cancelLabels()`, rebuilds the whole labels pass on
+every row render on the same line as the shared one, and the fixture stayed green.
+
+## Fix
+
+`run-files-view.py` now counts occurrences, `line.count("cancelLabels()")`, and sums them. The
+loop check still uses the first calling line's index, so a single call moved into the `ForEach`
+fails exactly as before. A line with two calls fails with
+`the page calls cancelLabels() 2 times; build the labels exactly once`.
+
+## Mutant demonstration
+
+Applied each mutant to `FilesView.swift`, ran the fixture, then restored the file from a scratch
+copy (its `git diff` is empty after).
+
+| Tree | Test | Exit | Result |
+|---|---|---|---|
+| Mutant: `let cancels = cancelLabels().isEmpty ? [:] : cancelLabels()` | the `9eb19695` `run-files-view.py` | 0 | `ok: the page builds the Cancel labels exactly once, before the rows` - the gap |
+| Mutant: same line | new `run-files-view.py` | 1 | `FAIL: the page calls cancelLabels() 2 times; build the labels exactly once` |
+| Mutant: call moved inside `ForEach` | new `run-files-view.py` | 1 | `FAIL: the page builds the Cancel labels inside the row loop; build them once before it` |
+| Restored `FilesView.swift` | new `run-files-view.py` | 0 | `files-view: send row and transfer rows passed` |
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Files fixture | `python3 ios/test/run-files-view.py` | 0 (`files-view: send row and transfer rows passed`; `measured: 30 leaf reads for 30 active sends, 60 for 60`; `measured: 90 leaf reads for the 30-row list, 180 for 60`; `measured: 60 leaf reads for 30 sends whose labels collide`) |
+| Device-SDK typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | 0 (`files-transfer-typecheck: the Files transfer rows typecheck against the iPhoneOS SwiftUI SDK`) |
+
+## Limits
+
+- The page is still pinned in text, not compiled. The count is textual: a call split across
+  lines (`cancelLabels(` then `)`) is not seen, and a comment in the body that mentions
+  `cancelLabels()` counts as a call and fails the pin.
+- It proves where the call text sits relative to the first `ForEach(` line, not that the closure
+  never calls it again through another expression. The rows themselves are compiled.
+- The fixture records label strings and counts name reads; it does not run VoiceOver, layout or a
+  device.
+- No app build; nothing is pushed.
