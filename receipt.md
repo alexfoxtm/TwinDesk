@@ -11021,7 +11021,7 @@ Each mutant was applied alone, run, and then the original `shared/ui-timeline.js
 - The DOM is the test's synthetic `vm` harness: it models focus, `contains` and the drop on removal, but it is not real browser focus. No Activity page was opened.
 - Each mutant stops at the first failing assertion in the single-row switch, so the reorder's own assertions were not reached under them; the green run exercises both blocks.
 - The scratch copy is the worktree without `.git`; the mutation was applied only there.
-- Only `shared/test/timeline.js` ran, not the full hosted gate or every `shared/test` file.
+- Only `shared/test/timeline.js` and its adjacent renderers `shared/test/ui-feed.js` and `shared/test/ui-messages.js` ran, not the full hosted gate or every `shared/test` file. Rerun on the pinned Node 22.24.0: all three exit 0 (logs in `~/orca/tmp/activity-r3-rerun`).
 - The commit is local; nothing is pushed.
 
 ---
@@ -11044,7 +11044,7 @@ a newer modal's focus, and not by guessing a replacement when the opener is gone
 
 ## What changed
 
-`shared/ui-updater-modal.js` (+42/−2):
+`shared/ui-updater-modal.js` (+47/−1):
 
 - `show()` captures `document.activeElement` as `opener` only when the overlay is hidden (the
   first open of that presentation); a later `show()` while it is already up keeps the original.
