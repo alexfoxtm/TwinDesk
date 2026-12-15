@@ -13096,3 +13096,139 @@ with `preventScroll`, and clicking it reveals `rid-1`.
 - Documentation only: no runtime file changed.
 - The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git actions are the fast-forward to `55a8ed93` and one local commit.
+
+---
+
+# Receipt: shared-folder editor dialog and focus, rounds 1 and 2 (SubQ writer)
+
+- Branch: `t3/drive-dialog-focus`.
+- Round 1: `b901a263` (`Shared-folder editor: name the dialog and return focus after redraw`), no receipt was added then; this section covers it.
+- Round 2 (R2 HOLD fixes): this commit, on top of `b901a263`.
+- Files: `shared/ui-drive.js`, `shared/test/ui-drive.js`, `docs/drive.md`, one row in `docs/tests.md`, this receipt. No product build, device, screen input, real folder or data, signing, push, stash or delegation.
+
+## Why
+
+The editor carried `role=dialog` with no accessible name on the panel and no name at all on the native `<dialog>`, and closing it lost focus because the redraw replaced the Edit button that opened it. R2 then found: closing redrew from the stale view captured when the pop-up opened, so a folder the host had already dropped came back and could take focus; focus was restored even when the editor never had it, and was lost again on the changed-device Save redraw; `folderSheet(null)` was sent on Save and Stop too, so a new Share sent both calls.
+
+## What changed
+
+Round 1 (`b901a263`): the heading gets an id per drive card, the panel points `aria-labelledby` at it, and a map of the current list's Edit buttons by folder id lets closing focus the same folder's rebuilt button (nothing when the folder is gone, never another folder's).
+
+Round 2 (this commit), in `shared/ui-drive.js`:
+
+- Closing redraws from the latest host view (`last`), not the snapshot captured when the pop-up opened: a removed folder is never resurrected, even when a new immutable snapshot keeps the same devices.
+- A pending Edit id is kept across the following host redraw (Save changes devices, the list is rebuilt again), and is cleared when the folder is gone or when the person has moved focus to another live control.
+- Focus is restored only if the editor had it when it closed (`document.activeElement` inside the dialog).
+- The native `<dialog>` is the one dialog and is named by the heading; the inner `.sf-sheet` panel no longer has `role=dialog` or `aria-modal`.
+- `folderSheet(null)` is sent only on cancellation (Escape, Cancel, backdrop). Save and Stop send only their action, so a new Share sends `folderShare` alone.
+
+`shared/test/ui-drive.js`: the fixture now sends immutable host snapshots (`push` builds new objects, nothing edited in place), models a modal dialog taking focus and a browser dropping focus when a node leaves the document, and compares exact call arrays. New checks cover the native dialog's name with no nested dialog role, focus surviving the changed-device redraw, no resurrection of a removed folder, no focus taken when it has left the dialog, and cancellation versus share calls.
+
+## Tests (pinned Node 22.24.0, `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `shared/test/ui-drive.js` against round 1's `shared/ui-drive.js` (`git show b901a263:shared/ui-drive.js` in a scratch copy) | 1 (5 of 8 fail: native dialog, changed-device Save focus, removed folder, focus left, share calls) |
+| `shared/test/ui-drive.js` on this tree | 0 (8 tests, 8 pass, 0 fail) |
+| `node --check shared/ui-drive.js` | 0 |
+| `node --check shared/test/ui-drive.js` | 0 |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+- The DOM is a stub in Node: no real browser, accessibility tree or screen reader, and the host redraw is simulated by pushing snapshot objects, not by running the Electron app.
+- No folder on disk was read or written, no device was touched, and nothing was pushed.
+
+---
+
+# Receipt: shared-folder editor focus after a rebuild (SubQ writer fix, round 1/3)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-b11fc8a8-b2699100702a5737`
+- Branch: `t3/drive-dialog-focus`, base `c4e98428` (R2 of the dialog fix)
+- Files: `shared/ui-drive.js`, `shared/test/ui-drive.js`, `docs/drive.md`, `docs/tests.md`, this receipt.
+  No push, no device, no input, no signing, no build.
+
+## Finding
+
+`shared/ui-drive.js` asked `had.isConnected()` as a function, but `isConnected` is the native DOM
+boolean property (every other product use in this tree treats it so). The test's DOM stub also
+modelled it as a method, which hid the bug; with the stub modelling the native getter, four tests
+fail (`had.isConnected is not a function`): Escape, Cancel, Save and the no-device/sheet case.
+
+The check also read connectivity after the list rebuild, when the old focused node is already
+detached, so a person who moved to another folder's Edit button before the host's next redraw had
+focus pulled back to the folder they had left.
+
+## Fix
+
+- `shared/ui-drive.js`: read `had.isConnected` as the boolean property, captured before the rebuild
+  (`hadConnected`). `focusBack` remembers the Edit node it last restored to (`node`); once restored,
+  a redraw keeps the focus only while it is still on that node or has dropped to the body, and
+  otherwise clears `focusBack` and focuses nothing.
+- `shared/test/ui-drive.js`: the DOM stub models `isConnected` as a getter, as a browser does; new
+  regression `focus moved to another folder's Edit button is not pulled back by the next redraw`
+  (Cancel restores Alpha, the person tabs to Beta, the host's redraw takes no focus).
+- `docs/drive.md` and the `docs/tests.md` Shared-folder editor row state the moved-focus case.
+
+## Exits (read from the log, pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node shared/test/ui-drive.js` | 0 (9 tests, 9 pass, 0 fail) |
+| Mutant: the restored-focus guard removed (scratch copy) | same | 1 (8 pass, 1 fail: `focus moved to another folder's Edit button is not pulled back by the next redraw`) |
+| Syntax | `node --check shared/ui-drive.js` and `node --check shared/test/ui-drive.js` | 0 each |
+
+## Unresolved
+
+None. The DOM is still a stub (no browser, accessibility tree or screen reader), and no device was
+touched.
+
+---
+
+# Receipt: shared-folder editor focus, round 4 (R4 findings)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-b11fc8a8-b2699100702a5737`
+- Branch: `t3/drive-dialog-focus`, base `0df00ee8` (R3: keep focus the person moved)
+- Files: `shared/ui-drive.js`, `shared/test/ui-drive.js`, `docs/drive.md`, `docs/tests.md`, this
+  receipt. No push, no device, no screen input, no signing, no build, no real folder or data.
+
+## Findings
+
+- **F1.** After a close restored focus to Alpha's Edit, the person tabbed to Beta's Edit. The host's
+  next redraw rebuilt the list and detached Beta's button, and `restoreFocus` cleared the anchor and
+  focused nothing: focus fell to the body although Beta was still listed.
+- **F2.** Ticking a device ran `draw()`, which emptied and refilled the device list. The focused
+  checkbox was detached, so a later Escape found focus on the body and returned it nowhere.
+  `All devices` was unaffected because its own checkbox is never rebuilt.
+
+## Fix
+
+- `shared/ui-drive.js`:
+  - A device tick no longer redraws: `syncSave()` updates only Save's disabled state, since the
+    checkbox's checked state is already what the person set. `All devices` still redraws because it
+    adds or removes the per-device rows, and its own checkbox survives that.
+  - Before the rebuild, `drawFolders` resolves the focused node in `editBtns` to its folder id.
+    `restoreFocus` follows a move to that folder's rebuilt Edit button and re-anchors on it, so later
+    redraws keep following; a folder the host dropped focuses nothing and clears the anchor. Every
+    other control keeps the R3 behavior (anchor cleared, nothing focused).
+- `shared/test/ui-drive.js`: replaced the R3 "not pulled back" expectation with "follows that folder
+  across the next redraw" (one focus attempt on Beta, still Beta on a later push, then a dropped Beta
+  leaves the body and a later redraw stays quiet), and added the tick case (same checkbox node, still
+  focused, Save disabled on the last tick off and enabled when ticked back, Escape returns to
+  Alpha's Edit).
+
+## Exits (read from the log, pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, before the fix | `node shared/test/ui-drive.js` on `0df00ee8` | 1 (8 pass, 2 fail: `one focus, on Beta` `0 !== 1`; `the same checkbox node is still in the dialog` `false !== true`) |
+| Green | `node shared/test/ui-drive.js` | 0 (10 tests, 10 pass, 0 fail) |
+| Syntax | `node --check shared/ui-drive.js` and `node --check shared/test/ui-drive.js` | 0 each |
+
+## Limits
+
+- The DOM is a stub in Node: no real browser, accessibility tree or screen reader; host redraws are
+  pushed snapshot objects, not the Electron app.
+- The editor is still rebuilt when the host changes its device list while it is open (`drawPopup`
+  keys on `fv.devices`); that pre-existing focus loss is outside these findings.
+- No folder on disk was read or written, no device was touched, and nothing was pushed.

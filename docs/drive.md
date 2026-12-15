@@ -24,6 +24,14 @@ A separate feature (File Sharing › Shared folders) on the same engine. Up to 1
 - The engine runs while Drive is on or any shared folder exists; Drive's own folder only while Drive
   is on. A folder for phones only doesn't load the engine.
 - Invitations from other computers can be declined (`settings.drive.declined`); the other side isn't told.
+- The editor is the browser's own dialog, named by its heading, with no second dialog inside.
+  Escape, Cancel, Save and Stop redraw the list, so they return focus to that same folder's rebuilt
+  Edit button, and keep it there across the host's next redraw; that happens only when the editor
+  had focus. If the person moves to another folder's Edit button before that redraw, focus follows
+  them to that folder's rebuilt button; any other control is left alone. Ticking a device keeps its
+  checkbox, so Escape still returns focus.
+  If the folder is gone, focus goes to nothing else, never another folder's button.
+  Cancelling also dismisses the file manager's sheet; Save and Stop send only their own action.
 
 ## Off means off
 
@@ -206,6 +214,7 @@ is thrown away when it lands and asked for again later, which finds nothing to d
 | `shared/drive-link.js` | One session: messages, GET and PUT, the host's request handler |
 | `shared/drive-host.js` | The app's side: the switch, the folder, the adapter to the app's session (`create`), or to every computer in Multi-device (`createMesh`, `hubAdapter`) |
 | `shared/ui-drive.js` | The card on File Sharing |
+| `shared/test/ui-drive.js` | The shared-folder editor: the native dialog's name, exact Save, Stop and Cancel calls, and focus return |
 | `shared/test/drive.js` | 2 and 3 devices: edits, deletes, conflicts, relay, tampering, Windows names |
 | `shared/test/drive-link.js` | Over real HTTPS: GET, PUT, a 3 MB file, a bad token, a wrong certificate |
 | `shared/test/drive-mesh.js` | Multi-device: two computers and a phone, a change passed on, requests by token |
