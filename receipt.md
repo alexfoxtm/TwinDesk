@@ -11156,3 +11156,201 @@ Baseline unmutated scratch exits 0.
 - No layout: a control hidden only by CSS (no `hidden`/`inert` ancestor) is not modelled.
 - No real update, contacts, device or screen input, signing, stash, push, delegation or heavy
   build was used.
+
+---
+
+# Receipt: localized Cancel string coverage in the iOS Files fixture (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3e6c84f3-5d0a9ce09971195c`
+- Branch: `t3/localized-cancel-test-coverage`, base `f44639ed`
+- Files: `ios/test/run-files-view.py`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+`run-files-view.py` exercised the Cancel labels only through a stub `tr` that returned the English key, so a localized template, a word order that moves the name, or a `/` inside the ordinal was never run. The shipped catalogs already place the name differently in German and Turkish, and the Chinese ordinal's `/` between place and count is also the path separator the leaf reduction uses. The Turkish ordinal writes a `/` too, but no literal suffix is reachable there, because the ordinal follows the verb.
+
+## What changed
+
+- The harness now defines only the catalog surface (`I18n.shared.text`) and compiles the production `tr`, `trVar` and `plain` extracted from `ios/TwinDesk/Core/I18n.swift`, so substitution, one-pass placeholder filling and `plain()` are the real ones.
+- The binary loads each shipped catalog (`Lang/<code>.json`) through `JSONSerialization`, filtered the way production filters empty values, and runs the existing `cancelLabels()` against it for `de`, `es`, `he`, `pt-BR`, `ru`, `tr`, `zh-CN` and `zh-TW`. English stays the empty catalog, so every earlier check is unchanged.
+- Per language it checks: both Cancel templates are really translated; the name stays whole and two sends read apart; the placeholders are filled; the numbered template carries its place and count; German puts the name between `Senden von` and `abbrechen`, and Turkish leads with it; a folder path is reduced to its leaf; three whitespace twins get three labels that stay distinct once collapsed; and a literal ordinal-looking name is handled by word order and by the `/` separator (German and Turkish leave no reachable suffix because their ordinal follows the verb; only the Chinese literal is split by the leaf reduction; the trailing-ordinal languages renumber every send).
+- Only the map `cancelLabels()` returns is exercised per catalog, not the Cancel Button or its `cancels[rowID] ??` fallback.
+- `docs/tests.md` describes the added coverage in the Files page prose and its row. No product file changed.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Files page fixture | `python3 ios/test/run-files-view.py` | 0 (`files-view: send row and transfer rows passed`, 139 `ok:` lines, no `FAIL:`) |
+
+The log is `~/orca/tmp/run-files-view-localized.log`. The measured read counts are unchanged: 30 / 60 leaf reads for 30 / 60 sends, 90 / 180 for the whole list, 60 for 30 colliding sends.
+
+## Limits
+
+- The fixture compiles against recording SwiftUI stubs and reads label strings only: no VoiceOver speech, layout, rendering, device or Split View resize is checked.
+- The catalogs are read as files on macOS; no iPhone bundle lookup, language switch or saved preference is exercised.
+- Only the Cancel templates are localized here, not every string in the Files page.
+- No product edits, no device or screen input, no contacts, no signing, no push, no stash, no delegation and no heavy build were used.
+
+---
+
+# Receipt: exact localized Cancel labels in the iOS Files fixture (SubQ writer, R2)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3e6c84f3-5d0a9ce09971195c`
+- Branch: `t3/localized-cancel-test-coverage`, base `5f84e733`
+- Files: `ios/test/run-files-view.py`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+- Review: HOLD on `5f84e733`, scratch `~/orca/tmp/review-245.vX6B7R/`
+
+## Why
+
+The review replaced the three production label templates in `cancelLabels()` with English
+interpolation in memory (`Cancel sending \(name)`, `Cancel sending \(name) (\(place) of
+\(same))`, `Cancel sending \(leaf(batch)) (\(index + 1) of \(active.count))`). All 139 checks
+still passed with exit 0: the catalog checks asserted only generic properties (the name is
+contained, the labels are distinct), and the word-order checks called `tr()` directly instead
+of reading the map. An English-only template therefore satisfied every localization check.
+
+## What changed
+
+- `exactLabels(code, what, names, expected)` builds the sends, takes the map from
+  `cancelLabels()`, asserts `map.count == sends.count` with no rowID missing, then asserts
+  `map[rowID] == expected` for every send.
+- The expected labels are built in the test from the catalog text with `tr(plainKey, …)` and
+  `tr(numberedKey, …)`, not from `cancelLabels()`'s own template choice, so a production
+  template replaced by English fails.
+- Per language: plain (`report.pdf`); path (`Photos/IMG_0001.HEIC` reduced to its leaf);
+  twins (`Q1 notes.txt`, `Q1  notes.txt`, `Q1 notes.txt ` as 1, 2 and 3 of 3, raw spacing
+  kept); ordinal order and count (two sends sharing a leaf as 1 of 2 and 2 of 2, oldest
+  first); and collision (the reachable literal ordinal suffix, renumbered by place and total
+  when the bases collide).
+- Only the map is exercised, not the Cancel Button or its `cancels[rowID] ??` fallback.
+- `docs/tests.md` prose and row corrected: only the map runs per catalog; German puts the
+  name between `Senden von` and `abbrechen`; Turkish leads with it and puts the verb after;
+  German and Turkish leave no reachable literal because their ordinal follows the verb; only
+  the Chinese reachable literal holds the ordinal's `/`.
+- The earlier entry's word-order and slash claims are corrected in place.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Files page fixture | `python3 ios/test/run-files-view.py` | 0 (`files-view: send row and transfer rows passed`, 195 `ok:` lines, no `FAIL:`) |
+| Baseline, disposable scratch | the same runner on `~/orca/tmp/cancel-exact.lWYMA2` | 0 (195 `ok:`, no `FAIL:`) |
+| English-only mutant, same scratch | three label templates replaced by English interpolation | 1 (74 `FAIL:`, first `FAIL: de: plain row 0 reads exactly Senden von report.pdf abbrechen`) |
+
+Logs: `~/orca/tmp/run-files-view-exact.log`, `~/orca/tmp/cancel-exact-baseline.log`,
+`~/orca/tmp/cancel-exact-mutant.log`. The scratch tree is disposable; no product file in the
+worktree was edited. The measured read counts are unchanged: 30 / 60 leaf reads for 30 / 60
+sends, 90 / 180 for the whole list, 60 for 30 colliding sends.
+
+## Limits
+
+- Only `cancelLabels()`'s map is checked per catalog. The Cancel Button's label and its
+  fallback when a rowID is absent are not exercised; the map-count check is what rules out
+  relying on that fallback.
+- The fixture compiles against recording SwiftUI stubs and reads label strings only: no
+  VoiceOver speech, layout, rendering, device or Split View resize.
+- The catalogs are read as files on macOS; no iPhone bundle lookup, language switch or saved
+  preference is exercised.
+- Only the Cancel templates are localized here, not every string in the Files page.
+- No product edit, device or screen input, contacts, signing, stash, push, delegation or
+  heavy build was used.
+
+---
+
+# Receipt: independent expectations for the localized Cancel labels (SubQ writer, R3 HOLD)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3e6c84f3-5d0a9ce09971195c`
+- Branch: `t3/localized-cancel-test-coverage`, base `2c3628f9`
+- Files: `ios/test/run-files-view.py`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why (R3 HOLD)
+
+At `2c3628f9` the expected labels and the literal-suffix derivation called the production `tr`
+(extracted from `I18n.swift` into the harness). Replacing `I18n.swift:104`
+(`let s = I18n.shared.text(text)`) with `let s = text` made the actual label and the expectation
+English together, so every catalog check still passed. Reproduced below: the `2c3628f9` runner
+on that mutant exits 0 (203 ok, more than the 195 of the green run because the English word order
+also makes the German and Turkish collision checks reachable), which is the HOLD.
+
+## What changed
+
+- `ios/test/run-files-view.py`: `catalogText(key)` reads the raw catalog template
+  (`I18n.shared.catalog[key] ?? key`, the same resolution `text()` does), and `fill(template,
+  vars)` substitutes `{placeholders}` once, left to right, in the test. `plainLabel`,
+  `numberedLabel` and `literalSuffix` now use those, so the expectation no longer moves when
+  `tr` changes. The actual side stays the production `tr`: `cancelLabels()` is compiled from
+  `FilesView.swift` and runs the real `tr` extracted from `I18n.swift`. The two "the catalog
+  translates the template" checks read `catalogText` instead of the harness stub's `text`.
+- `docs/tests.md`: the Files page prose and its row now say the expectation is filled from the
+  raw catalog template by the test, independently of `tr`, so a `tr` that returns its key fails.
+- No runtime file changed: `I18n.swift`, `FilesView.swift` and the catalogs are untouched.
+
+## Tests (exit read from the log)
+
+The runner compiles the harness with `xcrun swiftc` and runs it.
+
+| Check | Tree | Exit |
+|---|---|---|
+| Green, changed runner | this worktree | 0 (`files-view: send row and transfer rows passed`, 195 ok, 0 FAIL) |
+| HOLD: old runner `2c3628f9` + `let s = text` | `~/orca/tmp/r3-cancel-hold` | 0 (203 ok, 0 FAIL; the expectation followed the mutant) |
+| Mutant A: `let s = text` at `I18n.swift:104` | `~/orca/tmp/r3-cancel-mutA` | 1 (74 FAIL, first `FAIL: de: plain row 0 reads exactly Senden von report.pdf abbrechen`) |
+| Mutant B: `cancelLabels()` templates replaced by English interpolation | `~/orca/tmp/r3-cancel-mutB` | 1 (74 FAIL, same first failure) |
+
+Logs: `~/orca/tmp/r3-cancel-baseline.log`, `~/orca/tmp/r3-cancel-hold.log`,
+`~/orca/tmp/r3-cancel-mutA.log`, `~/orca/tmp/r3-cancel-mutB.log`.
+
+Each mutant was applied alone in its disposable scratch copy and discarded with the tree; the
+worktree never held either mutation. Row ID coverage (`map.count == sends.count`, no rowID
+missing) and the ordinal checks (three twins as 1..3 of 3, shared leaves as 1 and 2 of 2) are
+unchanged.
+
+## Limits
+
+- The fixture compiles against recording SwiftUI stubs and reads label strings only: no
+  VoiceOver speech, layout, rendering, device or Split View resize.
+- `fill` is a simple one-pass substitution for these two templates, not a general
+  reimplementation of `tr`: no `plain()` of non-string values, and the catalog fallback is the
+  key itself (these keys carry no `|`). The actual side remains the production code.
+- Only the Cancel templates are localized, and only the map is exercised, not the Cancel
+  button or its fallback.
+- No device or screen input, contacts, real data, signing, stash, push, delegation or heavy
+  build was used.
+
+---
+
+# Receipt: integrate the localized iOS Files catalog regression onto d5052b40 (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-5a746150-47a3d857461de799`
+- Branch: `t3/ios-files-catalog-regression`, base `d5052b40` (fast-forwarded from `94eb6cd1`)
+- Source: net `f44639ed..765d2f24` (`5f84e733`, `2c3628f9`, `765d2f24`)
+- Files: `ios/test/run-files-view.py`, `docs/tests.md`, this receipt
+
+## What changed
+
+- `ios/test/run-files-view.py` is byte-identical to `765d2f24` (sha256 `93c4783c6886ad428b4bdeef3ac19a8dac3f29b80e12a2a81d720d3350d0c8bd`).
+- `docs/tests.md`: only the two Files page lines from the net diff (the prose paragraph and its table row). Every other fork doc line is unchanged.
+- `receipt.md`: the source receipt delta appended once, after the existing receipts, then this integration receipt.
+
+## Tests (exit read from the log)
+
+Pinned Node `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, `.node-version` 22.24.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Files page fixture | `python3 ios/test/run-files-view.py` | 0 (195 `ok:`, 0 `FAIL:`) |
+| Files page typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | 0 |
+| iOS i18n | `~/orca/tmp/node-22.24.0/bin/node shared/test/ios-i18n.js` | 0 (1195 texts in 8 languages) |
+
+Logs: `~/orca/tmp/run-files-view-integrated.log`, `~/orca/tmp/run-files-transfer-typecheck-integrated.log`, `~/orca/tmp/ios-i18n-integrated.log`.
+
+## Limits
+
+- The source range was integrated as a net diff onto a newer base; the three source commits were not replayed individually.
+- No mutant was re-run here: the source receipts' mutant evidence is inherited, not re-derived.
+- `run-files-view.py` compiles against recording SwiftUI stubs and reads label strings only: no VoiceOver speech, layout, rendering, device or Split View resize.
+- The catalogs are read as files on macOS; no iPhone bundle lookup, language switch or saved preference is exercised.
+- No push, signing, stash, heavy build, device or screen input, contacts or delegation was used.
