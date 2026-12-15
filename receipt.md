@@ -4222,3 +4222,30 @@ Selecting a TV or phone from the sidebar while a web device's Overview (`wd-over
 The Mesh `Discovery` reorder mutant is built inside the test from the real source and asserted to produce problems; a green run means the check caught it.
 
 **Limits.** No-prompt is still not claimed and is unverified. The fixture stubs `safeStorage` as a reversible byte transform; this proves control flow, byte preservation, source order and the design models, not macOS prompt behavior.
+
+## 2026-12-15 · Mac identity startup, round 3/3 (full identity, matching fallback)
+
+**DESIGN** on `t3/mac-identity-startup-design`, base `17e5aa98` (round 2). Design and fixture only; no runtime file changed.
+
+- Files: `mac/test/identity-startup.test.js`, `docs/mac-identity-startup.md`, `docs/tests.md` (coverage row), this receipt. `mac/identity.js`, `mac/main.js` and `mac/mesh/main.js` are untouched. No push, device, build, signing, key, contact, stash or delegation.
+
+**Full identity in the readiness example.** The doc's `ready()` now resolves `load(settings)`, not the TLS-only `loadTlsIdentity()`: the flight carries `{ macId, macName, keyPem, certPem, fp }`. Direct and Mesh share one Mac identity, Mesh's `selfId` is `id.macId`, and on a first run `settings.macId` is empty until this load saves it. The design test's identity is now the full object, and both consumers deep-equal it.
+
+**Both main consumers and Mesh selfId.** `gateProblems` takes a consumer list. Both mains must read `macName: id.macName` and `macId: id.macId` after the gate; Mesh also must construct `new Mesh({ selfId: id.macId })`. New mutants: `macId` read from `settings`, and Mesh `selfId` from `settings.macId`, each asserted to make the check red. The gate-removed and Discovery-reordered mutants are kept.
+
+**Matching legacy key only.** The doc now says a legacy fallback requires a key that matches the saved certificate. A mismatched key is refused by `checkedIdentity`, startup is fatal (one dialog, one quit), and the file is kept. New test against the real `identity.js` with the synthetic `safeStorage`: a different generated key on disk plus a denied decrypt -> `load` throws `does not match`; `loadForStartup` returns null with one dialog and one quit; `tls.json` is byte-identical; the key file is kept; and the saved identity still opens once access returns. The matching-key fallback test is unchanged.
+
+**Preserved.** The reentrancy test, the one-flight/denial test, the startup-quit model, the verified publish model and the Discovery ordering checks keep their intent; the mains test only gained the consumer assertions.
+
+**Exits (read from the log).** Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0).
+
+| Check | Exit |
+|---|---|
+| `node --check mac/test/identity-startup.test.js` | 0 |
+| `node --test mac/test/identity-startup.test.js` (13 tests) | 0 (13 pass) |
+| Adjacent: `node --test mac/test/identity-storage.test.js` | 0 (10 pass) |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (27 docs, 27 reachable, 0 not) |
+
+The four source-scan mutants and the design mutants are built in memory inside the test from the real source and asserted to be caught; a green run means each went red.
+
+**Limits.** No-prompt is still not claimed and is unverified. The fixture stubs `safeStorage`; the readiness gate and the verified publish remain design models, not runtime code.

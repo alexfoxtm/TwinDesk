@@ -10,7 +10,7 @@
 
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { createPrivateKey, X509Certificate } = require('node:crypto');
+const { generateKeyPairSync, X509Certificate } = require('node:crypto');
 const fs = require('node:fs');
 const Module = require('node:module');
 const os = require('node:os');
@@ -125,6 +125,31 @@ test('a denied decrypt is a recoverable fallback with a legacy key, and fatal wi
   assert.equal(calls.quit, 1, 'one quit');
 });
 
+test('a denial falls back only to a legacy key that matches the saved certificate', (t) => {
+  const { calls, state, load, loadForStartup } = fixture(t);
+  const first = load();
+  const sealed = store.filePath('identity/tls.json');
+  const before = fs.readFileSync(sealed);
+  // A stale key of the same shape on disk: it would pair with the saved certificate only by
+  // force, advertising a fingerprint it does not back.
+  const other = generateKeyPairSync('rsa', {
+    modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  }).privateKey;
+  fs.writeFileSync(store.filePath('identity/key.pem'), other);
+
+  state.decryptDenied = true;
+  assert.throws(load, /does not match/);
+  assert.equal(loadForStartup(), null);
+  assert.equal(calls.dialog, 1, 'one dialog');
+  assert.equal(calls.quit, 1, 'one quit');
+  assert.deepEqual(fs.readFileSync(sealed), before, 'tls.json is unchanged');
+  assert.equal(fs.readFileSync(store.filePath('identity/key.pem'), 'utf8'), other,
+    'the mismatched legacy key is kept, not deleted');
+
+  state.decryptDenied = false;
+  assert.equal(load().fp, first.fp, 'the saved identity still opens once access returns');
+});
+
 test('an unavailable provider asks for no decrypt and writes no key', (t) => {
   const { dir, calls, load } = fixture(t, { encryptionAvailable: false });
   assert.throws(load, /encryption.*unavailable/i);
@@ -145,6 +170,19 @@ test('a legacy identity starts with the provider unavailable and stays plaintext
   state.encryptionAvailable = true;
   assert.equal(load().fp, fp);
   assert.equal(fs.existsSync(store.filePath('identity/key.pem')), false, 'migrated after');
+});
+
+test('one load resolves the full identity: macId, macName and the TLS material', (t) => {
+  const { load } = fixture(t);
+  const first = load();
+  assert.match(first.macId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'a UUID macId');
+  assert.equal(typeof first.macName, 'string');
+  assert.ok(first.macName.length > 0, 'a non-empty macName');
+  assert.match(first.fp, /^[0-9a-f]{64}$/, 'the normalized fingerprint');
+  assert.match(first.keyPem, /PRIVATE KEY/);
+  assert.match(first.certPem, /BEGIN CERTIFICATE/);
+  assert.equal(store.loadSettings().macId, first.macId, 'the macId is saved');
+  assert.equal(load().macId, first.macId, 'and the next load keeps it');
 });
 
 test('a second load reuses the sealed key and certificate without sealing again', (t) => {
@@ -182,13 +220,18 @@ test('a failed publish keeps the legacy key and leaves no sealed identity', (t) 
 // ---------------------------------------------------------------------------
 // The one identity load and the listener gate in both real mains.
 
-function gateProblems(source, listeners) {
+function gateProblems(source, listeners, consumers = []) {
   const problems = [];
   const loads = source.split('identity.loadForStartup(settings)').length - 1;
   if (loads !== 1) problems.push(`identity.loadForStartup appears ${loads} times, not once`);
   const loadAt = source.indexOf('identity.loadForStartup(settings)');
   const gateAt = source.indexOf('if (!id) return;', loadAt);
   if (loadAt < 0 || gateAt < loadAt) problems.push('the identity gate does not follow the load');
+  // The full identity, not just the TLS material: both mains read macId and macName from
+  // the one load, and Mesh's selfId is that same macId (never settings or a second read).
+  for (const consumer of consumers) {
+    if (source.indexOf(consumer, gateAt) < 0) problems.push(`${consumer} is not read from the loaded identity after the gate`);
+  }
   let previousAt = gateAt;
   let previousName = 'the identity gate';
   for (const listener of listeners) {
@@ -214,22 +257,34 @@ function moveLineBefore(source, needle, anchor) {
   return lines.join('\n');
 }
 
-test('both mains start no listener before the one identity load succeeds, in order', () => {
+test('both mains start no listener before the one identity load succeeds, in order, and read the full identity from it', () => {
   const cases = [
-    ['main.js', ['server = new Server(', 'discovery = new Discovery(']],
+    ['main.js', ['server = new Server(', 'discovery = new Discovery('],
+      ['macName: id.macName', 'macId: id.macId']],
     [path.join('mesh', 'main.js'),
-      ['server = new Server(', 'discovery = new Discovery(', 'mesh = new Mesh(', 'hub = new Hub(']],
+      ['server = new Server(', 'discovery = new Discovery(', 'mesh = new Mesh(', 'hub = new Hub('],
+      ['macName: id.macName', 'macId: id.macId', 'new Mesh({ selfId: id.macId })']],
   ];
-  for (const [main, listeners] of cases) {
+  for (const [main, listeners, consumers] of cases) {
     const source = fs.readFileSync(path.join(__dirname, '..', main), 'utf8');
-    assert.deepEqual(gateProblems(source, listeners), [], main);
+    assert.deepEqual(gateProblems(source, listeners, consumers), [], main);
     // The check itself: without the gate it must go red.
     const mutant = source.replace('if (!id) return;', '');
-    assert.notDeepEqual(gateProblems(mutant, listeners), [], `${main}: the check catches a missing gate`);
+    assert.notDeepEqual(gateProblems(mutant, listeners, consumers), [], `${main}: the check catches a missing gate`);
     // And a listener moved before the gate, Discovery first, must go red too.
     const reordered = moveLineBefore(source, 'discovery = new Discovery(', 'id = identity.loadForStartup(settings);');
-    assert.notDeepEqual(gateProblems(reordered, listeners), [],
+    assert.notDeepEqual(gateProblems(reordered, listeners, consumers), [],
       `${main}: the check catches Discovery moved before the gate`);
+    // A macId read from settings instead of the load leaves the identity's macId unused.
+    const copied = source.replace('macId: id.macId', "macId: settings.macId || ''");
+    assert.notDeepEqual(gateProblems(copied, listeners, consumers), [],
+      `${main}: the check catches macId read from settings, not the load`);
+    // Mesh must take selfId from the loaded identity: settings.macId is empty on a first run.
+    if (consumers.includes('new Mesh({ selfId: id.macId })')) {
+      const meshId = source.replace('new Mesh({ selfId: id.macId })', 'new Mesh({ selfId: settings.macId })');
+      assert.notDeepEqual(gateProblems(meshId, listeners, consumers), [],
+        `${main}: the check catches a Mesh selfId that is not the loaded macId`);
+    }
   }
 });
 
@@ -276,11 +331,15 @@ test('design: one in-flight identity load serves Direct and Mesh, and a denial i
   const direct = gate();
   const mesh = gate();
   assert.equal(loads, 1, 'a second listener starts no second load');
-  const identity = { fp: 'a'.repeat(64) };
+  // The whole identity, as load(settings) returns it: both mains and Mesh share one object.
+  const identity = {
+    macId: '11111111-2222-4333-8444-555555555555', macName: 'Design Mac',
+    keyPem: 'private key', certPem: 'certificate', fp: 'a'.repeat(64),
+  };
   release(identity);
-  assert.equal(await direct, identity);
-  assert.equal(await mesh, identity);
-  assert.equal(await gate(), identity, 'a settled success is reused');
+  assert.deepEqual(await direct, identity);
+  assert.deepEqual(await mesh, identity);
+  assert.deepEqual(await gate(), identity, 'a settled success is reused');
   assert.equal(loads, 1);
 
   const denial = new Error('Keychain denied access');

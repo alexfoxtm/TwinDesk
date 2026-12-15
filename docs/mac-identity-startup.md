@@ -4,7 +4,7 @@ TwinDesk on a Mac keeps one device identity: `macId` and `macName` in `settings.
 
 This page is the design for starting that identity with **no Keychain entitlement**: no `keychain-access-groups`, no provisioning profile, no privileged helper, no direct Keychain API, and no `security` command. The only Keychain use is `safeStorage` under the app's own code signature.
 
-Round 1 is this design and its synthetic fixture, [mac/test/identity-startup.test.js](../mac/test/identity-startup.test.js). `mac/identity.js`, `mac/main.js` and `mac/mesh/main.js` are unchanged. Each rule below is marked **now** (in the code) or **design** (not yet in the runtime).
+This page and its synthetic fixture, [mac/test/identity-startup.test.js](../mac/test/identity-startup.test.js), are docs and tests only. `mac/identity.js`, `mac/main.js` and `mac/mesh/main.js` are unchanged. Each rule below is marked **now** (in the code) or **design** (not yet in the runtime).
 
 ## What the identity is
 
@@ -18,25 +18,26 @@ The private key never leaves the profile except as `safeStorage` ciphertext. No 
 ## Startup order
 
 1. **No Keychain work first (now).** `store.init`, `store.loadSettings`, the language and the module filter run before any identity read. Nothing else may call `safeStorage` before step 3 settles.
-2. **One readiness (design).** The first consumer starts the single identity load; every other consumer gets the same promise. Direct and Mesh both await it, as do the UI and any later request.
+2. **One readiness (design).** The first consumer starts the single identity load; every other consumer gets the same promise. Direct and Mesh both await it, as do the UI and any later request. It resolves the full identity from `load(settings)`: `macId`, `macName`, the TLS material and `fp`.
 3. **Load (now, with the rules below).** The sealed key is decrypted at most once per process.
 4. **Success, then listeners (now by order; design to keep it).** Only after the identity resolves does `mac/main.js` construct its `Server` and then its `Discovery`, and `mac/mesh/main.js` its `Server`, `Discovery`, `Mesh` and `Hub`, in that order. On failure, one dialog and `app.quit()`, and no listener is constructed.
 
-Both mains call `identity.loadForStartup(settings)` exactly once and return on a null identity before any listener. The fixture reads that order from the real sources and fails on a missing gate.
+Both mains call `identity.loadForStartup(settings)` exactly once and return on a null identity before any listener. The fixture reads that order from the real sources and fails on a missing gate, on a `macId` or `macName` read from anything but the loaded identity, and on a Mesh `selfId` that is not the loaded `macId`.
 
 ## One in-flight readiness (design)
 
 ```js
 let flight = null;
-function ready() {
+function ready(settings) {
   if (flight) return flight;
   let resolve, reject;
   flight = new Promise((res, rej) => { resolve = res; reject = rej; });
-  try { resolve(loadTlsIdentity()); } catch (err) { reject(err); }
+  try { resolve(load(settings)); } catch (err) { reject(err); }
   return flight;
 }
 ```
 
+- It resolves `load(settings)`, the whole identity, not only the TLS part: `{ macId, macName, keyPem, certPem, fp }`. Direct and Mesh therefore share one Mac identity, and Mesh's `selfId` is `id.macId`. A second source for either field could disagree: on a first run `settings.macId` is empty until this load saves it, and `macName` is derived, not stored.
 - The promise is published before the loader runs. A loader that asks again synchronously, directly or through a listener it constructs, gets the same flight instead of starting a second decrypt. The fixture asserts that reentry.
 - The first caller starts the load; later callers share it, before or after it settles.
 - A rejection is kept. A denial is never retried in the same process: no second decrypt, no "try again with plaintext", no regeneration.
@@ -49,12 +50,14 @@ function ready() {
 | Profile state | Encryption | Result |
 |---|---|---|
 | `tls.json` present, decrypt works | any | Verify the certificate matches the key, remove any leftover legacy key, return with the saved fingerprint. |
-| `tls.json` present, decrypt denied | any | If a legacy key exists, use it **with the saved certificate** so the fingerprint is unchanged. Otherwise throw; `tls.json` stays byte for byte. |
+| `tls.json` present, decrypt denied | any | If a legacy key exists **and matches the saved certificate**, use it with that certificate so the fingerprint is unchanged. Otherwise throw; `tls.json` stays byte for byte, and the legacy file is kept. |
 | no `tls.json`, legacy key and cert | unavailable | Use the legacy pair as is; write nothing. |
 | no `tls.json`, legacy key | available | Seal the legacy key, publish, then remove it. |
 | no `tls.json`, legacy key, no cert | available | Make a certificate for that key, seal, publish, remove. |
 | no `tls.json`, no legacy key | available | Generate a key and certificate, seal, publish. |
 | no `tls.json`, no legacy key | unavailable | Throw. Never generate a plaintext key. |
+
+A legacy key that does not match the saved certificate is **not** a fallback. Pairing it with that certificate would advertise a fingerprint the key does not back, so `checkedIdentity` refuses it and startup is fatal: one dialog, one quit. The mismatched file is kept, not deleted, so it can be inspected.
 
 An existing `encryptedKey` is never re-sealed and an existing certificate is never replaced while its key reads. A corrupt `tls.json` is a refusal, not a reason to regenerate: regeneration would change the fingerprint.
 
@@ -62,7 +65,7 @@ An existing `encryptedKey` is never re-sealed and an existing certificate is nev
 
 | What happened | What it means | What the design does |
 |---|---|---|
-| Keychain locked, or the person denies | The ciphertext cannot be read now | Keep `tls.json`. With a legacy key, use it on the saved certificate: recoverable, startup continues with the same fingerprint. Without one, show one dialog and quit: fatal. No retry. |
+| Keychain locked, or the person denies | The ciphertext cannot be read now | Keep `tls.json`. With a legacy key that matches the saved certificate, use it on that certificate: recoverable, startup continues with the same fingerprint. Without one, or if it does not match, show one dialog and quit: fatal. No retry. |
 | `safeStorage` encryption unavailable | No Keychain-backed seal on this system | Start a legacy identity if one exists; otherwise quit without writing a key. |
 | The `safeStorage` item is missing | Electron would make a new key, and the old ciphertext would not open | The decrypt fails; treat it as a denial. Do not regenerate. |
 | `tls.json` unparsable | Unknown state | Refuse, keep the file, do not overwrite. |
@@ -92,11 +95,13 @@ remove key.pem
 |---|---|
 | One in-flight load, published before the loader runs; a denial is never retried | design model in `identity-startup.test.js` |
 | A denial writes nothing and leaves `tls.json` unchanged | real `identity.js`, synthetic `safeStorage` |
-| A denial with a legacy key is a recoverable fallback on the saved certificate; without one it is fatal (one dialog, one quit) | real `identity.js` and `loadForStartup`, synthetic `safeStorage` |
+| A denial with a matching legacy key is a recoverable fallback on the saved certificate; without one, or with a mismatched key, it is fatal (one dialog, one quit) | real `identity.js` and `loadForStartup`, synthetic `safeStorage` |
+| A mismatched legacy key is refused and kept, and `tls.json` is unchanged | real `identity.js`, synthetic `safeStorage` |
+| One load resolves the full identity: `macId`, `macName`, TLS material, `fp` | real `load(settings)`, synthetic `safeStorage` |
 | No new plaintext key when the provider is unavailable | real `identity.js` |
 | An existing `encryptedKey` and certificate are reused | real `identity.js` |
 | A failed publish keeps the legacy key | real `identity.js` |
-| Both mains gate every listener on the one load | source scan of both mains, with a mutant |
+| Both mains gate every listener on the one load, consume `macId`/`macName` from it, and Mesh's `selfId` is the loaded `macId` | source scan of both mains, with mutants |
 | Verified publish, restore on failure | design model in `identity-startup.test.js` |
 
 ## Limits
