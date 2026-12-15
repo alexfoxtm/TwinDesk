@@ -615,9 +615,24 @@ const until = async (what, fn) => {
   // apps are sent to it, and kept there while this computer no longer sees it.
   process.env.IOSSIGN_TWO = '1';
   r = rig();
+  // The view names the iPhone as soon as its apps are listed, while the iPad is still being
+  // listed; the binding is kept at the end of the look. That in-between view is not the end:
+  // hold the iPad's apps so it is reached every run, then wait for the stable end, where the
+  // device the view shows and the binding agree.
+  const once = r.sign._once.bind(r.sign);
+  let letPad;
+  const padHeld = new Promise((res) => (letPad = res));
+  r.sign._once = async (req) => {
+    if (req.op === 'apps' && req.udid === UDID) await padHeld;
+    return once(req);
+  };
   r.link.emit('welcome');
   r.link.emit(T.STATE, { signedIn: true, email: 'a@b.c', until: 1, expires: TWO_EXP });
-  await until('the iPhone found', () => r.sign.view.udid === UDID2);
+  await until('the iPhone shown', () => r.sign.view.udid === UDID2);
+  letPad();
+  r.sign._once = once;
+  await until('the iPhone kept', () => r.sign.view.udid === UDID2 && (r.cfg().device || {})['phone-1'] === UDID2);
+  assert.strictEqual(r.sign.view.udid, UDID2, 'the device the page shows');
   assert.strictEqual(r.cfg().device['phone-1'], UDID2, 'kept as this iPhone');
   r.link.emit(T.STATE, { signedIn: true, email: 'a@b.c', until: 1, expires: TWO_EXP });
   assert.deepStrictEqual(r.of(T.INFO).pop().apps.map((a) => a.name), ['TwinDesk', 'Other']);

@@ -4057,3 +4057,20 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 **ACCEPT** for `t3/refresh-identity-guard`. Independent Grok review of the full correction, including the Astra access-denied change, passed. Applied linearly on the signed-app port so main advances only by fast-forward.
 
 **Keychain remains held.** Local follow-up `c1595a6f` preserves an encrypted login fallback across signing changes and refuses to write a new plaintext key. All 22 identity and keychain fixture checks passed. The real helper profile is still missing.
+
+## 2026-12-15 · iPhone observation race in the signing fixture
+
+**Round 1** for `t3/iossign-device-observation-race`, based on `0e4afed0`. Only `shared/test/iossign.js` changed.
+
+The fixture waited for `view.udid === UDID2` and then read `cfg().device['phone-1']`. The view is derived on every read from the device list and the apps listed so far, so it names the iPhone as soon as its apps answer, while the binding is kept by `_remember` at the end of the same look. When the iPad's app query answered later, the wait ended in that in-between observation and the binding was still undefined: 4 of 24 runs failed at line 621.
+
+The fixture now holds the iPad's apps query, so the in-between observation is reached on every run, and then waits for the stable end where the view and the binding agree. The exact device and binding assertions are kept (`view.udid`, `cfg().device['phone-1']`), and the following apps and gone-device checks are unchanged.
+
+| Check | Command | Result |
+|---|---|---|
+| Baseline before the change | 24 runs of `node shared/test/iossign.js`, 4 at a time | 4 failed at line 621, 20 passed |
+| Regression mutant (old wait, hold kept) | scratch copy of the fixture | 10/10 failed with `cfg().device` undefined: the old wait is deterministically insufficient |
+| Fixed fixture, repeat | 40 runs of `node shared/test/iossign.js`, 4 at a time | 40/40 passed |
+| Syntax | `node --check shared/test/iossign.js` | 0 |
+
+No runtime file changed. No device, input, contact, credential, real signing, heavy build, stash, push or delegation was used. `docs/tests.md` needs no change: its iOS signing row already states the binding rule and no rule changed.
