@@ -205,13 +205,26 @@ class FileSend extends EventEmitter {
     // Direct keeps its authenticated context across socket promotion. A new welcome replaces it.
     if (kind === 'paste' && !this.server.route) Object.defineProperty(b, 'pasteOwner', { value: this.server.current });
     this.batches.set(batch, b);
-    list.forEach((f, index) => {
+    const offered = [];
+    for (const [index, f] of list.entries()) {
       const id = crypto.randomUUID();
       b.cancelId ||= id;
       const fname = f.rel.slice(f.rel.lastIndexOf('/') + 1);
       this.outgoing.set(id, { id, name: fname, size: f.size, path: f.path, rel: f.rel, sent: 0, state: 'offered', batch });
-      this.server.sendToClient({ t: P.T.FILE_OFFER, id, name: fname, size: f.size, drop: kind, batch, rel: f.rel, index, count: list.length, bytes, ...(cont ? { cont } : {}) }); // bytes: batch total, for the receiver's progress
-    });
+      const sent = this.server.sendToClient({ t: P.T.FILE_OFFER, id, name: fname, size: f.size, drop: kind, batch, rel: f.rel, index, count: list.length, bytes, ...(cont ? { cont } : {}) }); // bytes: batch total, for the receiver's progress
+      if (sent === false) { // an old double returns nothing: only an explicit false means it did not go
+        // Not one offer of this batch may stay: a batch no file of which was offered would wait as a
+        // ghost, and offering the rest again later would deliver the ones that did go twice. So the
+        // batch and its files are dropped here, and what already went is withdrawn first.
+        this.batches.delete(batch);
+        this.outgoing.delete(id);
+        for (const g of offered) this.outgoing.delete(g.id);
+        this._changed();
+        for (const g of offered) this.server.sendToClient({ t: P.T.FILE_CANCEL, id: g.id, batch });
+        return null;
+      }
+      offered.push({ id });
+    }
     this._changed();
     return { batch, files: list.length, bytes, name };
   }
