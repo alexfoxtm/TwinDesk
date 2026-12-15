@@ -3922,3 +3922,44 @@ available Node 22.22.3 still fails because the pin is exactly 22.24.0. No other 
 | `./gradlew :app:testFullDebugUnitTest --tests '*PointerDisplayTest' --offline` (from `android/`) | 0 (10 tests, 0 failures; `aFoldFollowsTheCoverMetadataButNotTheGrantsMirrorOrItsDisplay` present) |
 
 No push, no device, no install.
+
+# Receipt: t3-mop-final, round 1/3 (SubQ writer MOP)
+
+- worktree: `~/tmp/t3-mop-final`, branch `t3-mop-final`, base `aec909eb` (`alexfoxtm/main`, `git ls-remote` verified)
+- direction: merge only the coordinator's cleared items after checking each tip. No push, no device, no role change.
+- head: this commit (the receipt is committed with it)
+
+## Merge table
+
+| # | Lane | SHA | Result | Verdict basis |
+|---|---|---|---|---|
+| 1 | cover-display round 3 `t3-cover-display-3` | `bf7b2d11` | skipped | product code beyond comments: `android/app/src/main/java/com/twindesk/android/PointerDisplay.kt` adds `ShareDisplay` and `following`. `Mirror.kt` and `PeerScreen.kt` changes are comments plus the same statement reformatted. Main already carries a previous round's cherry-pick `035ea127` of the same files |
+| 2 | switch-test fix `t3-switchtest-fix` | `428dabea` | already in main | recorded `428dabe1` does not exist; tip subject `test(mesh): drive whenReady in the Multi-device switch test` matches the reviewed lazy-load harness fix; ancestor of `aec909eb` (merge `58da272d`) |
+| 3 | docs-crashpath `t3-docs-crashpath` | `906f9cde` | already in main | recorded `f93cb42` does not exist; tip subject `docs(tests): map the applog crash report from lane t3-crashpath-test`; ancestor of `aec909eb` (merge `f1a42977`; test `34f2a25d` via `17c2f1c6`) |
+
+## Test results (exit read from the log)
+
+Interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin); `NODE_PATH` at the coordinator worktree's `node_modules` (ws 8.x).
+
+| Check | Command | Exit |
+|---|---|---|
+| Switch test (affected) | `node mac/mesh/test/switch.test.js` | 0 (3 passed) |
+| App log (affected) | `node shared/test/applog.js` | 0 (`applog: ok`) |
+| Shared fixtures | every `shared/test/*.js` except `movebench.js` | 0 each |
+| Mac suites | every `mac/test/*.js` except the two Electron ones | 0 each |
+| Mesh suites | every `mac/mesh/test/*.js` | 0 except the two below |
+| Local API Debug client | `node tools/twindesk-mcp/test.js` | 0 |
+| Build contract fixtures | `bash tools/build/release-guard.test.sh`, `bash tools/build/local-build.test.sh` | 0 each |
+| Syntax | `node --check` on every tracked `*.js` outside `web/` and `node_modules` | 0 each |
+
+Whole sweep: 504 passed, 2 failed.
+
+| Suite | Exit | Cause | Base `aec909eb` |
+|---|---|---|---|
+| `mac/mesh/test/mesh-5.test.js` | 1 | `Cannot find module 'electron'` (no `mac/node_modules` here) | identical: the branch tree equals base, same failure |
+| `mac/mesh/test/pooled.test.js` | 1 | `Cannot find module 'electron'` | identical: the branch tree equals base, same failure |
+
+## Unresolved
+
+- cover-display round 3 remains unmerged as a whole commit; its `PointerDisplay.kt` code needs the owner's decision.
+- Nothing is pushed.
