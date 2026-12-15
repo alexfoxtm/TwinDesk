@@ -1,0 +1,249 @@
+<!doctype html>
+<!-- TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. -->
+<!--
+  The browser half of mac/bench/activity-repaint-bench.js. It loads the real
+  shared/ui-timeline.js (or ?timeline=<file URL>, a scratch copy of another revision) over the
+  real shared/timeline.js, with a stand-in UI kit, and renders the Activity page from synthetic
+  state at the Mac's real 50-notification cap plus clipboard, file and call rows.
+  Then it pushes the same state PUSHES times (?pushes=, default 900) with the clock advancing
+  once per push, so the 15 s repaint that ages relative times runs, and records:
+    - a MutationObserver on .tl-list (childList, subtree) attached after the first paint, drained
+      with takeRecords() after every push: the pushes that changed the list's own children, the
+      row elements added directly to it, and the elements added and removed anywhere in the
+      subtree. Text-node swaps are ignored, so a time-only tick counts no element change. A
+      bucket that ages the times but leaves no record at all is a failure: a detached observer
+      would otherwise report a silent zero. The observer is disconnected before the live Copy
+      below, so the click is not counted;
+    - the elements UI.el made (not the SVG icons UI.icon makes, the buttons UI.button makes, or
+      text nodes),
+    - whether the row node, the focused Copy button and the label a click left on it survived,
+    - the live row's time text and what its Copy button copies after the ticks (it must be the
+      row's current text). The time must be the exact number of seconds expected at the last
+      bucket boundary, not merely different from the first reading, so an empty span or an app
+      label fails. The live row is looked up again in the list, because after a rebuild
+      the row captured before the pushes is detached and no longer describes the screen.
+  It writes one JSON object into #bench-result. The runner reads it; open this page in Chrome
+  to see it by hand. No notification, device, clipboard or network is touched.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Activity repaint benchmark</title>
+</head>
+<body>
+  <pre id="bench-result">running</pre>
+  <div id="stage"></div>
+  <script src="../../shared/timeline.js"></script>
+  <script>
+    'use strict';
+    // The clock the page reads: Date.now for the 15 s bucket and UI.ago for the relative times.
+    const clock = { now: 1700000004000 };
+    Date.now = () => clock.now;
+    const params = new URLSearchParams(location.search);
+    const PUSHES = Math.min(20000, Math.max(1, Number(params.get('pushes')) || 900));
+    const PER_SECOND = 10;
+    const STEP_MS = 1000 / PER_SECOND;
+    const BUCKET_MS = 15000;
+    // The renderer writes ' · ' + UI.ago(at), and UI.ago is this page's stand-in over the
+    // controlled clock, so the exact reading is known. Only that shape is a time: an empty
+    // span, an app label, or any other text is not, and must not count as one.
+    const secondsAgo = (text) => {
+      const m = /^ · ago (\d+)$/.exec(typeof text === 'string' ? text : '');
+      return m ? Number(m[1]) : null;
+    };
+
+    let elCalls = 0;
+    const UI = {
+      state: null, api: null, tabs: [],
+      tab(v) { UI.tabs.push(v); },
+      el(tag, props, children) {
+        elCalls++;
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(props || {})) {
+          if (k === 'class') node.className = v;
+          else if (k === 'text') node.textContent = v;
+          else if (k === 'attrs') for (const [a, av] of Object.entries(v)) node.setAttribute(a, String(av));
+          else node[k] = v;
+        }
+        for (const c of [].concat(children || [])) if (c != null && c !== false) node.append(c);
+        return node;
+      },
+      icon() { return document.createElementNS('http://www.w3.org/2000/svg', 'svg'); },
+      card(_title, rows) {
+        const box = document.createElement('div');
+        for (const r of [].concat(rows || [])) if (r != null) box.append(r);
+        return box;
+      },
+      button(label, onClick, cls) {
+        const b = document.createElement('button');
+        b.textContent = label;
+        if (cls) b.className = cls;
+        b.onclick = onClick;
+        return b;
+      },
+      ago(ts) { return 'ago ' + Math.round((clock.now - ts) / 1000); },
+    };
+    const copies = [];
+    UI.api = { copyLiteral: (text) => copies.push(text), history: () => {} };
+    window.UI = UI;
+    window.I18n = { t: (s, v) => (v && v.count != null ? String(s).replace('{count}', v.count) : s) };
+
+    // The Mac keeps 50 notifications (mac/notifs.js, shared/notifacts.js); the rest of the state
+    // gives Activity the other kinds it lists, so the page is full without exceeding the 400 cap.
+    function makeState() {
+      const devices = ['phone-pixel', 'phone-galaxy', 'ipad-mini', 'macbook', 'linux-desk'];
+      const text = 'A notification body, the kind the window shows in a long list. '.repeat(2).trim();
+      const notifs = [];
+      for (let i = 0; i < 50; i++) {
+        const app = ['Messages', 'Mail', 'Slack', 'WhatsApp', 'Signal'][i % 5];
+        notifs.push({
+          id: `notif-${i}`, at: 1700000000000 - i * 30000,
+          from: devices[i % devices.length], on: devices[i % devices.length],
+          app, appName: app, title: `${app} title ${i}`, body: `${text} #${i}`,
+        });
+      }
+      const clipboard = [];
+      for (let i = 0; i < 180; i++) clipboard.push({ at: 1700000000000 - i * 20000, historyId: 1000 + i, dir: i % 2 ? 'in' : 'out', text: `Clip ${i} ${text}` });
+      const files = { recent: [], sent: [] };
+      for (let i = 0; i < 80; i++) files.recent.push({ name: `file-${i}.jpg`, path: `/tmp/file-${i}.jpg`, at: 1700000000000 - i * 40000, ok: true });
+      const calls = [];
+      for (let i = 0; i < 40; i++) calls.push({ id: `call-${i}`, number: `+1555000${i}`, name: `Caller ${i}`, type: i % 2 ? 'missed' : 'out', at: 1700000000000 - i * 50000 });
+      return { history: { save: false }, notifs: { history: notifs }, clipboard: { history: clipboard }, files, calls, hub: { calls: true } };
+    }
+  </script>
+  <script>
+    'use strict';
+    // The renderer under test: the shipping page, or ?timeline= for another revision (a scratch
+    // copy). document.write during parsing keeps the order: it runs before the harness below.
+    const RENDERER = params.get('timeline') || '../../shared/ui-timeline.js';
+    document.write('<script src="' + RENDERER.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"><\/script>');
+  </script>
+  <script>
+    'use strict';
+    function run() {
+      const stage = document.getElementById('stage');
+      const out = document.getElementById('bench-result');
+      try {
+        const render = UI.tabs[0].build(stage, stage);
+        const state = makeState();
+        render(structuredClone(state)); // first paint
+        const list = stage.querySelector('.tl-list');
+        if (!list) throw new Error('the page built no Activity list');
+        const shown = list.children.length;
+        const notifRow = [...list.children].find((r) => r.querySelector('.tl-kind.notif'));
+        if (!notifRow) throw new Error('no notification row');
+        const hint = notifRow.querySelector('.hint');
+        const timeEl = hint.lastElementChild;
+        const copyBtn = [...notifRow.querySelectorAll('button')].find((b) => b.textContent === 'Copy');
+        if (!copyBtn) throw new Error('the notification row has no Copy button');
+        const timeBefore = timeEl.textContent;
+        copyBtn.focus();
+        copyBtn.textContent = 'Copied'; // the state a click leaves behind
+
+        // Count DOM changes, not a call: a row can be rebuilt with replaceChild, or an element
+        // inside one swapped, which a wrapper on replaceChildren would never see. The observer
+        // watches the list's childList subtree; takeRecords() right after each render attributes
+        // every mutation to the push that made it.
+        let rebuilds = 0;
+        let rowsRebuilt = 0;
+        let elementsAdded = 0;
+        let elementsRemoved = 0;
+        let missingRecords = 0;
+        const observer = new MutationObserver(() => {});
+        observer.observe(list, { childList: true, subtree: true });
+
+        const startElCalls = elCalls;
+        let buckets = 0;
+        let bucket = Math.floor(clock.now / BUCKET_MS);
+        for (let i = 0; i < PUSHES; i++) {
+          clock.now += STEP_MS;
+          const next = Math.floor(clock.now / BUCKET_MS);
+          const moved = next !== bucket;
+          if (moved) { bucket = next; buckets++; }
+          render(structuredClone(state)); // what the window gets: a fresh clone every push
+          const records = observer.takeRecords();
+          // A time-only tick changes text only. If the bucket moved and the list saw no record
+          // at all, this observer is not seeing the render, so a zero would be a false pass.
+          if (moved && !records.length) missingRecords++;
+          let listChanged = false;
+          for (const rec of records) {
+            for (const node of rec.addedNodes) {
+              if (node.nodeType !== 1) continue; // a text swap is not an element change
+              elementsAdded++;
+              if (rec.target === list) rowsRebuilt++;
+            }
+            for (const node of rec.removedNodes) {
+              if (node.nodeType === 1) elementsRemoved++;
+            }
+            if (rec.target === list) listChanged = true;
+          }
+          if (listChanged) rebuilds++;
+        }
+        const elCallsMade = elCalls - startElCalls;
+        observer.disconnect(); // the live Copy below must not be counted
+
+        // Identity and focus are about the row captured before the pushes. They are reported as
+        // they are, even after a rebuild replaced it.
+        const sameRow = list.contains(notifRow);
+        const sameButton = sameRow && notifRow.contains(copyBtn);
+        const focusKept = document.activeElement === copyBtn;
+        const copyLabelKept = sameButton && copyBtn.textContent === 'Copied';
+
+        // Time and Copy are about the live row: after a rebuild the captured row is detached, so
+        // its frozen time text and its orphaned button would describe the old paint, not the
+        // screen. Look the notification row up again in the list.
+        const liveRow = [...list.children].find((r) => r.querySelector('.tl-kind.notif'));
+        const liveTime = liveRow ? liveRow.querySelector('.hint').lastElementChild : null;
+        const liveCopy = liveRow
+          ? [...liveRow.querySelectorAll('button')].find((b) => b.textContent === 'Copy' || b.textContent === 'Copied')
+          : null;
+        const timeAfter = liveTime ? liveTime.textContent : null;
+        const timeBeforeSeconds = secondsAgo(timeBefore);
+        const timeAfterSeconds = secondsAgo(timeAfter);
+        copies.length = 0;
+        if (liveCopy) liveCopy.onclick();
+        // The live notification row is the first notification in the list's own order, so the
+        // expected text is that item's copyText, computed by the same page modules.
+        const shownItems = window.TDTimeline.filter(window.TDTimeline.build(state), { category: 'all', query: '' }).slice(0, 400);
+        const liveItem = shownItems.find((it) => it.kind === 'notif');
+        // Times are rewritten only when the 15 s bucket moves, so the last reading is the live
+        // row's age at the last bucket boundary, not at the final clock. The controlled clock
+        // makes that number exact, and it is what an actual advancement must equal.
+        const lastBucketAt = Math.floor(clock.now / BUCKET_MS) * BUCKET_MS;
+        const timeExpected = liveItem && Number.isFinite(liveItem.at) ? Math.round((lastBucketAt - liveItem.at) / 1000) : null;
+        const timeAdvanced = timeBeforeSeconds != null && timeAfterSeconds != null &&
+          timeExpected != null && timeAfterSeconds === timeExpected && timeAfterSeconds > timeBeforeSeconds;
+        out.textContent = JSON.stringify({
+          renderer: RENDERER,
+          pushes: PUSHES,
+          perSecond: PER_SECOND,
+          notifications: state.notifs.history.length,
+          shown,
+          buckets,
+          rebuilds,
+          rowsRebuilt,
+          elementsAdded,
+          elementsRemoved,
+          missingRecords,
+          elCalls: elCallsMade,
+          sameRow,
+          sameButton,
+          focusKept,
+          copyLabelKept,
+          timeAdvanced,
+          timeBefore,
+          timeAfter,
+          timeBeforeSeconds,
+          timeAfterSeconds,
+          timeExpected,
+          copyText: liveCopy ? (copies[0] || '') : null,
+          expectedCopy: liveItem ? liveItem.copyText : '',
+        });
+      } catch (e) {
+        out.textContent = JSON.stringify({ error: (e && e.stack) || String(e) });
+      }
+    }
+    run();
+  </script>
+</body>
+</html>
