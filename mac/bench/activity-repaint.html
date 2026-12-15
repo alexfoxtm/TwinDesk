@@ -7,8 +7,15 @@
   state at the Mac's real 50-notification cap plus clipboard, file and call rows.
   Then it pushes the same state PUSHES times (?pushes=, default 900) with the clock advancing
   once per push, so the 15 s repaint that ages relative times runs, and records:
-    - list rebuilds and rows rebuilt (replaceChildren of .tl-list) and the elements UI.el made
-      (not the SVG icons UI.icon makes, the buttons UI.button makes, or text nodes),
+    - a MutationObserver on .tl-list (childList, subtree) attached after the first paint, drained
+      with takeRecords() after every push: the pushes that changed the list's own children, the
+      row elements added directly to it, and the elements added and removed anywhere in the
+      subtree. Text-node swaps are ignored, so a time-only tick counts no element change. A
+      bucket that ages the times but leaves no record at all is a failure: a detached observer
+      would otherwise report a silent zero. The observer is disconnected before the live Copy
+      below, so the click is not counted;
+    - the elements UI.el made (not the SVG icons UI.icon makes, the buttons UI.button makes, or
+      text nodes),
     - whether the row node, the focused Copy button and the label a click left on it survived,
     - the live row's time text and what its Copy button copies after the ticks (it must be the
       row's current text). The time must be the exact number of seconds expected at the last
@@ -133,14 +140,17 @@
         copyBtn.focus();
         copyBtn.textContent = 'Copied'; // the state a click leaves behind
 
+        // Count DOM changes, not a call: a row can be rebuilt with replaceChild, or an element
+        // inside one swapped, which a wrapper on replaceChildren would never see. The observer
+        // watches the list's childList subtree; takeRecords() right after each render attributes
+        // every mutation to the push that made it.
         let rebuilds = 0;
         let rowsRebuilt = 0;
-        const replace = list.replaceChildren.bind(list);
-        list.replaceChildren = (...items) => {
-          rebuilds++;
-          rowsRebuilt += items.length;
-          replace(...items);
-        };
+        let elementsAdded = 0;
+        let elementsRemoved = 0;
+        let missingRecords = 0;
+        const observer = new MutationObserver(() => {});
+        observer.observe(list, { childList: true, subtree: true });
 
         const startElCalls = elCalls;
         let buckets = 0;
@@ -148,10 +158,29 @@
         for (let i = 0; i < PUSHES; i++) {
           clock.now += STEP_MS;
           const next = Math.floor(clock.now / BUCKET_MS);
-          if (next !== bucket) { bucket = next; buckets++; }
+          const moved = next !== bucket;
+          if (moved) { bucket = next; buckets++; }
           render(structuredClone(state)); // what the window gets: a fresh clone every push
+          const records = observer.takeRecords();
+          // A time-only tick changes text only. If the bucket moved and the list saw no record
+          // at all, this observer is not seeing the render, so a zero would be a false pass.
+          if (moved && !records.length) missingRecords++;
+          let listChanged = false;
+          for (const rec of records) {
+            for (const node of rec.addedNodes) {
+              if (node.nodeType !== 1) continue; // a text swap is not an element change
+              elementsAdded++;
+              if (rec.target === list) rowsRebuilt++;
+            }
+            for (const node of rec.removedNodes) {
+              if (node.nodeType === 1) elementsRemoved++;
+            }
+            if (rec.target === list) listChanged = true;
+          }
+          if (listChanged) rebuilds++;
         }
         const elCallsMade = elCalls - startElCalls;
+        observer.disconnect(); // the live Copy below must not be counted
 
         // Identity and focus are about the row captured before the pushes. They are reported as
         // they are, even after a rebuild replaced it.
@@ -193,6 +222,9 @@
           buckets,
           rebuilds,
           rowsRebuilt,
+          elementsAdded,
+          elementsRemoved,
+          missingRecords,
           elCalls: elCallsMade,
           sameRow,
           sameButton,

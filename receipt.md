@@ -8744,3 +8744,49 @@ The four mutants all satisfy the old `timeAfter !== timeBefore` check, so they a
 - Node here is 26.15.0, not the pinned 22.24.0 (`.node-version`); the counts were deterministic and matched the source receipts', but the runtime differs.
 - The stand-in UI kit, synthetic in-memory state, one notification row for time and Copy, and the absence of a timing threshold are the same limits as the source receipts.
 - Chrome as installed. No device, input, contacts, signing, stash, push, delegation or heavy build.
+
+---
+
+# Receipt: the Activity benchmark sees `replaceChild` rebuilds
+
+- Worktree: this one (`t3-fadbcfa1-3a9ac35ca494ae46`), branch `t3/activity-chrome-benchmark`, on `70f1fc13`.
+- Files: `mac/bench/activity-repaint.html`, `mac/bench/activity-repaint-bench.js`, `docs/tests.md`, this receipt. No runtime code, device, input, contacts, signing, stash, push, delegation or heavy build.
+
+## Why
+
+HOLD: the benchmark counted rebuilds by wrapping `list.replaceChildren`. The Activity renderer also rebuilds a row with `list.replaceChild` (`shared/ui-timeline.js` `sync`), and can swap an element inside a row, so those rebuilds were invisible and the run stayed green.
+
+## What changed
+
+- The wrapper is gone. After the first paint and the row/focus setup, the page attaches a `MutationObserver` to `.tl-list` with `{ childList: true, subtree: true }`; after each push it drains with `takeRecords()` and disconnects before the live Copy click.
+- Per push: `rebuilds` counts a push that changed the list's own children; `rowsRebuilt` counts element nodes added directly to the list; `elementsAdded`/`elementsRemoved` count element nodes added or removed anywhere in the subtree. Text nodes are ignored, so a time-only tick counts no element change.
+- If the 15 s bucket moved and no record came back, `missingRecords` increments: a detached observer cannot pass as zero.
+- The runner fails on any rebuild, row, element or missing-record count, and keeps the exact-seconds time and Copy assertions.
+
+## Evidence (Chrome as installed, Node 26.15.0)
+
+| Renderer | Pushes | Exit | Report | Reason |
+|---|---|---|---|---|
+| shipping `shared/ui-timeline.js` | 900 | 0 | 0 rebuilds, 0 rows, 0/0 elements, 6 buckets crossed | green |
+| clipboard rows rebuilt with `list.replaceChild` on a bucket change (scratch) | 300 | 1 | 2 rebuilds, **360 rows**, 360/360 elements | 180 clipboard rows × 2 buckets = 360 |
+| time span swapped with `cloneNode` (scratch) | 900 | 1 | 0 rebuilds, 2100/2100 elements | subtree element swap |
+| time span swapped for a new element (scratch) | 900 | 1 | 0 rebuilds, 2100/2100 elements | subtree element swap |
+| pre-optimization `f428c5a3^` | 900 | 1 | 6 rebuilds, 2100 rows, 2100/2100 elements, row/button/focus/label lost | rebuilds every bucket |
+
+All four mutants were green under the old wrapper: none of them calls `replaceChildren`. The 360 is the row and element count at 300 pushes (2 buckets, 180 clipboard rows).
+
+## Exits (read from the logs, `~/orca/tmp/activity-mo/logs`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Shipping | `node mac/bench/activity-repaint-bench.js` | 0 |
+| Clipboard `replaceChild` mutant | `PUSHES=300 TIMELINE=.../ui-timeline-clip-replacechild.js node mac/bench/activity-repaint-bench.js` | 1 |
+| `cloneNode` mutant | `TIMELINE=.../ui-timeline-clonenode.js node mac/bench/activity-repaint-bench.js` | 1 |
+| Inside-row swap mutant | `TIMELINE=.../ui-timeline-inner-swap.js node mac/bench/activity-repaint-bench.js` | 1 |
+| Pre-optimization | `TIMELINE=.../ui-timeline-preopt.js node mac/bench/activity-repaint-bench.js` | 1 |
+
+## Limits
+
+- Node here is 26.15.0, not the pinned 22.24.0 (`.node-version`); the bench has no npm dependency and the counts were deterministic.
+- The mutants are scratch copies in `~/orca/tmp/activity-mo`. The observer counts elements only, so a change that keeps the same element and rewrites its text is deliberately not a rebuild.
+- Chrome as installed. No device, input, contacts, signing, stash, push, delegation or heavy build.

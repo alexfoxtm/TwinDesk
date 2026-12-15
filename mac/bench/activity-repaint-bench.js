@@ -7,10 +7,14 @@
 // over the real shared/timeline.js, a stand-in UI kit, and synthetic state at the Mac's real
 // 50-notification cap plus clipboard, file and call rows. The page pushes that state 900 times
 // (PUSHES overrides) with the clock advancing, so six 15 s buckets pass, and reports the list
-// rebuilds, the rows rebuilt, the elements UI.el created (not UI.icon's SVGs, UI.button's buttons
-// or text nodes), whether the row node and its focused Copy button with the label a click left on
-// it survived, and what the live row's time and Copy read afterward. The live row is looked up
-// again in the list, so a rebuild is measured on the row that is on screen, not a detached one.
+// rebuilds, the rows rebuilt, the elements added and removed anywhere in the list subtree (a
+// MutationObserver drained after each push, so a replaceChild rebuild or an inside-row swap is
+// seen, not just a replaceChildren call; text swaps are ignored) and the elements UI.el created
+// (not UI.icon's SVGs, UI.button's buttons or text nodes), whether the row node and its focused
+// Copy button with the label a click left on it survived, and what the live row's time and Copy
+// read afterward. The live row is looked up again in the list, so a rebuild is measured on the
+// row that is on screen, not a detached one. A bucket that ages the times but leaves no record is
+// a failure, so a detached observer cannot pass as zero.
 //
 // The counts are the evidence, not the time: there is no timing threshold and the elapsed time is
 // not compared. Chrome is used as installed, with no npm dependency. `CHROME` overrides the
@@ -91,7 +95,7 @@ const where = timeline ? timeline : 'shared/ui-timeline.js (shipping)';
 console.log(`Activity repaint benchmark: ${r.pushes} pushes at ${r.perSecond}/s, real DOM, headless Chrome`);
 console.log(`renderer: ${where}`);
 console.log(`${r.notifications} notifications (the Mac cap), ${r.shown} items shown, ${r.buckets} clock buckets crossed`);
-console.log(`list rebuilds: ${r.rebuilds} (${r.rowsRebuilt} rows rebuilt) · elements created by UI.el: ${r.elCalls} (UI.icon SVGs, UI.button buttons and text nodes are not counted)`);
+console.log(`list rebuilds: ${r.rebuilds} (${r.rowsRebuilt} rows rebuilt) · elements added/removed in the list subtree: ${r.elementsAdded}/${r.elementsRemoved} · elements created by UI.el: ${r.elCalls} (UI.icon SVGs, UI.button buttons and text nodes are not counted)`);
 console.log(`row node kept: ${yes(r.sameRow)} · Copy button kept: ${yes(r.sameButton)} · focus kept: ${yes(r.focusKept)} · "Copied" label kept: ${yes(r.copyLabelKept)}`);
 console.log(`live row's time aged: ${r.timeAfter == null ? 'UNMEASURED' : yes(r.timeAdvanced)} (${JSON.stringify(r.timeBefore)} -> ${r.timeAfter == null ? 'no live time element' : JSON.stringify(r.timeAfter)}; seconds ${r.timeBeforeSeconds} -> ${r.timeAfterSeconds}, expected ${r.timeExpected})`);
 console.log(`live row's Copy after the ticks: ${r.copyText == null ? 'UNMEASURED (no live Copy button)' : JSON.stringify(r.copyText) + ' · matches its own item: ' + yes(r.copyText === r.expectedCopy)}`);
@@ -102,6 +106,9 @@ if (r.shown !== 350) failures.push(`${r.shown} items shown, expected 350`);
 if (r.buckets < 1) failures.push('the clock crossed no 15 s bucket, so the time-only repaint never ran');
 if (r.rebuilds !== 0) failures.push(`${r.rebuilds} list rebuilds on time-only ticks, expected 0`);
 if (r.rowsRebuilt !== 0) failures.push(`${r.rowsRebuilt} rows rebuilt on time-only ticks, expected 0`);
+if (r.elementsAdded !== 0) failures.push(`${r.elementsAdded} elements added in the list subtree on time-only ticks, expected 0`);
+if (r.elementsRemoved !== 0) failures.push(`${r.elementsRemoved} elements removed in the list subtree on time-only ticks, expected 0`);
+if (r.missingRecords) failures.push(`${r.missingRecords} aging ticks left no mutation record, so the observer did not see them`);
 if (!r.sameRow) failures.push('the row node was replaced');
 if (!r.sameButton) failures.push('the Copy button was replaced');
 if (!r.focusKept) failures.push('focus did not stay on the Copy button');
