@@ -40,15 +40,26 @@
     const keepRow = UI.row(t('Keep files to send'), t('Sent while the other device isn’t connected, or cut off: they go when it’s back'), [keep.el || keep], { literalHint: true });
     const list = el('div', { class: 'history' });
     const card = UI.card(t('Waiting to send'), [list, keepRow], { cls: 'keep-on' });
+    const hintOf = (e) => `${e.state === 'paused' ? t('Paused') : t('Waiting for {device}', { device: e.peerName || t('the other device') })}, ${UI.ago(e.at)}`;
     let key = '';
+    let hints = [];
 
     const update = (f) => {
       if (!f) return;
       keep.set(f.outboxHours === undefined ? 24 : f.outboxHours);
       const box = Array.isArray(f.outbox) ? f.outbox : [];
-      const k = JSON.stringify(box) + Math.floor(Date.now() / 60000);
-      if (k === key) return;
+      const k = JSON.stringify(box);
+      if (k === key) {
+        // Same entries: only an age can have changed. Refresh those hints in place, so the rows,
+        // their buttons and the focus stay; a hint whose text is unchanged is not written at all.
+        for (let i = 0; i < box.length; i++) {
+          const text = hintOf(box[i]);
+          if (hints[i] && hints[i].textContent !== text) hints[i].textContent = text;
+        }
+        return;
+      }
       key = k;
+      hints = [];
       list.hidden = !box.length;
       // A redraw rebuilds the rows: keep the keyboard focus on the same action of the same entry,
       // and never move it to another transfer when that entry is gone.
@@ -77,11 +88,13 @@
         remove.setAttribute('aria-label', t('Remove {name}', { name: rowLabelOf.get(e.id) || fileOf(e) }));
         remove.dataset.forgetSend = e.id;
         removes.set(e.id, remove);
+        const hint = el('div', { class: 'hint', text: hintOf(e) });
+        hints.push(hint);
         return el('div', { class: 'hist-item' }, [
           el('span', { class: 'hist-dir out' }, [UI.icon('up')]),
           el('div', { class: 'hist-text' }, [
             el('div', { class: 'hist-preview', text: fileOf(e) }),
-            el('div', { class: 'hint', text: `${e.state === 'paused' ? t('Paused') : t('Waiting for {device}', { device: e.peerName || t('the other device') })}, ${UI.ago(e.at)}` }),
+            hint,
           ]),
           resume,
           remove,

@@ -383,7 +383,7 @@ for (const mesh of [false, true]) {
 }
 
 // ---- the outbox's Resume button (shared/ui-outbox.js) ----
-function mountOutbox(translate = I18n.t) {
+function mountOutbox(translate = I18n.t, ago = () => 'now') {
   const document = makeDom();
   const resumed = [];
   const forgotten = [];
@@ -404,7 +404,7 @@ function mountOutbox(translate = I18n.t) {
     row: (label, hint, controls = []) => UI.el('div', { class: 'row' }, [UI.el('span', { text: label }), UI.el('span', { text: hint }), ...controls.map((c) => (c && c.el) || c).filter(Boolean)]),
     card: (title, rows) => UI.el('div', { class: 'card' }, [UI.el('div', { text: title }), ...rows]),
     button: (text, onclick, cls = '') => Object.assign(UI.el('button', { class: cls, text }), { onclick }),
-    ago: () => 'now',
+    ago,
   };
   vm.runInNewContext(read('shared/ui-outbox.js'), { UI, I18n: { t: translate }, document }, { filename: 'shared/ui-outbox.js' });
   const box = UI.outboxCard(api);
@@ -649,6 +649,51 @@ function mountOutbox(translate = I18n.t) {
     assert.equal(rmOne.getAttribute('aria-label'), t('Remove {name}', { name: `Q1 notes.txt${suffix(1)}` }), `${locale}: the first Remove keeps its raw label and gets the catalog's 1 of 2`);
     assert.equal(rmTwo.getAttribute('aria-label'), t('Remove {name}', { name: `Q1  notes.txt${suffix(2)}` }), `${locale}: the second Remove keeps its raw label and gets the catalog's 2 of 2`);
   }
+}
+
+// ---- time-only updates (shared/ui-outbox.js): a changed age is refreshed in place ----
+{
+  // mac/control.js ago() on a clock the test moves, so a rounding boundary can fall inside one minute.
+  let now = Date.UTC(2026, 11, 15, 12, 0, 0);
+  const ago = (ts) => {
+    if (!ts) return 'never';
+    const s = Math.round((now - ts) / 1000);
+    if (s < 10) return 'just now';
+    if (s < 60) return `${s} s ago`;
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return new Date(ts).toLocaleDateString('en');
+  };
+  const { document, box } = mountOutbox(I18n.t, ago);
+  const entry = (id, extra = {}) => ({ id, state: 'paused', name: `${id}.txt`, files: 1, peerName: 'Desk', at: 1, ...extra });
+  const hint = () => box.card.querySelectorAll('.hint')[0];
+
+  // 59.4 s: "59 s ago". Half a second later is still the same clock minute, but it rounds to 1 min.
+  const at = now - 59400;
+  box.update({ outboxHours: 24, outbox: [entry('t1', { at })] });
+  assert.equal(hint().textContent, 'Paused, 59 s ago', 'the age is shown to the second');
+  const resume = buttons(box.card, 'Resume')[0];
+  resume.focus();
+  now += 500;
+  box.update({ outboxHours: 24, outbox: [entry('t1', { at })] });
+  assert.equal(hint().textContent, 'Paused, 1 min ago', 'an age crossing a boundary inside one clock minute is refreshed');
+  assert.ok(buttons(box.card, 'Resume')[0] === resume, 'a time-only refresh keeps the row and its Resume');
+  assert.ok(document.activeElement === resume, 'and keeps the focus on it');
+
+  // Older than an hour: the rounded label stays the same for a whole minute.
+  const old = now - 5400 * 1000; // 1 h 30 min: rounds to 2 h
+  box.update({ outboxHours: 24, outbox: [entry('t2', { at: old })] });
+  const h = hint();
+  const before = h.textContent;
+  let writes = 0;
+  let text = h.textContent;
+  Object.defineProperty(h, 'textContent', { get: () => text, set: (v) => { writes++; text = v; } });
+  const remove = buttons(box.card, 'Remove')[0];
+  now += 60000;
+  box.update({ outboxHours: 24, outbox: [entry('t2', { at: old })] });
+  assert.equal(hint().textContent, before, 'an unchanged age label stays the same across a minute');
+  assert.equal(writes, 0, 'an unchanged age label writes nothing');
+  assert.ok(buttons(box.card, 'Remove')[0] === remove, 'and the row is not rebuilt');
 }
 
 console.log('ui-files-transfer-focus: Pause, Resume and Remove keep their own transfer across a redraw');
