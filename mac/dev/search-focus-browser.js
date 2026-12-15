@@ -1,9 +1,10 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Search focus in a real browser DOM: runs mac/dev/search-focus-browser.html in headless
 // Chrome/Chromium and reads its PASS/FAIL report. Optional and local: it is not in the hosted
-// shared/test/*.js gate. With no browser found it prints a skip and exits 0. A report that is
-// missing, malformed or inconsistent (PASS with failures, FAIL with none, a check count that
-// does not match the page's declared total) exits 1, as does a browser that cannot run.
+// shared/test/*.js gate. With no browser found it prints a skip and exits 0. The report must be
+// PASS with zero failures, every count present as a decimal safe integer, a positive expected
+// total, and passed equal to it; a missing, malformed or inconsistent report exits 1, as does a
+// browser that cannot run.
 // Run: node mac/dev/search-focus-browser.js   (set CHROME to use another browser binary)
 'use strict';
 
@@ -67,23 +68,34 @@ try {
       problems.push('the page produced no report');
       console.error(dom.slice(0, 2000));
     } else {
-      const pass = Number(report.pass);
-      const fail = Number(report.fail);
-      const expected = report.expected == null ? null : Number(report.expected);
-      const counts = Number.isInteger(pass) && Number.isInteger(fail)
-        && (report.verdict === 'PASS' || report.verdict === 'FAIL');
-      console.log(`search focus browser fixture: ${report.verdict} (${report.pass} passed, ${report.fail} failed`
-        + `${expected != null ? ` of ${expected}` : ''})`);
-      if (!counts) {
-        problems.push(`the report is malformed: verdict=${report.verdict} pass=${report.pass} fail=${report.fail}`);
+      // Every count is a decimal safe integer read from the attribute text. Number('') and
+      // Number(null) are 0, and Number('1e3'), Number('0x10') and Number('5.0') are integers,
+      // so a missing or non-decimal count must be rejected before the counts are compared.
+      const decimalCount = (value) => {
+        if (typeof value !== 'string' || !/^[0-9]+$/.test(value)) return null;
+        const n = Number(value);
+        return Number.isSafeInteger(n) ? n : null;
+      };
+      const verdict = report.verdict;
+      const pass = decimalCount(report.pass);
+      const fail = decimalCount(report.fail);
+      const expected = decimalCount(report.expected);
+      const bad = [];
+      if (verdict !== 'PASS' && verdict !== 'FAIL') bad.push(`verdict=${JSON.stringify(verdict)}`);
+      const counts = [['pass', pass, report.pass], ['fail', fail, report.fail], ['expected', expected, report.expected]];
+      for (const [name, n, raw] of counts) {
+        if (n == null) bad.push(`${name}=${JSON.stringify(raw)} is not a decimal safe integer`);
+      }
+      if (bad.length) {
+        problems.push(`the report is malformed: ${bad.join(', ')}`);
       } else {
-        if (report.verdict === 'PASS' && fail !== 0) problems.push(`the report says PASS but counts ${fail} failed`);
-        if (report.verdict === 'FAIL' && fail === 0) problems.push('the report says FAIL but counts no failure');
-        if (fail > 0) problems.push(`${fail} check(s) failed`);
-        if (expected != null && pass + fail !== expected) {
-          problems.push(`the page ran ${pass + fail} checks, expected ${expected}`);
-        }
-        if (fail > 0) console.error(report.text.trim());
+        const at = problems.length;
+        console.log(`search focus browser fixture: ${verdict} (${pass} passed, ${fail} failed of ${expected})`);
+        if (verdict !== 'PASS') problems.push(`the report says ${verdict}, not PASS`);
+        if (expected <= 0) problems.push(`the page declared ${expected} expected checks; the total must be positive`);
+        if (fail !== 0) problems.push(`${fail} check(s) failed`);
+        if (pass !== expected) problems.push(`the page reports ${pass} passed, expected ${expected}`);
+        if (problems.length > at) console.error(report.text.trim());
       }
     }
   }

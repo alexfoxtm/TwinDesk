@@ -7038,3 +7038,71 @@ from the log).
 - The skip branch is still not exercised on this Mac (Chrome is installed); it is read by
   inspection.
 - No app build; nothing is pushed.
+
+## 2026-12-15 · Search focus runner report contract (R3)
+
+Worktree this one, branch `t3/verify-ui-search-focus`, base `9d4f6671` (R2). Scope:
+`mac/dev/search-focus-browser.js`, `mac/dev/search-focus-browser.html`, `docs/tests.md`, this
+receipt. No product edit: `shared/ui-search.js` is unchanged (`git diff --quiet shared/ui-search.js`
+passes). No device or input, contacts, real profile, signing, stash, push, delegation or heavy
+build; Chrome runs use a throwaway `--user-data-dir`.
+
+**Why (reviewer R3 HOLD).** The runner's count check was too weak in three ways.
+
+- `Number(null)` and `Number('')` are both `0`, so a report with `data-fail` missing or empty read
+  as zero failures and PASS was accepted. The pre-fix runner exits 0 on both a missing `data-fail`
+  and a missing `data-expected` (the total check was skipped when `expected` was absent).
+- `Number.isInteger` accepts `'1e3'`, `'0x10'`, `'5.0'` and integers above
+  `Number.MAX_SAFE_INTEGER`, so a non-decimal or unsafe count passed as a count.
+- `expected` of 0 was never rejected on its own, and a FAIL verdict with failures was only
+  reported through the failure count, not as a contradiction of the required PASS verdict.
+
+The page also claimed to trap `unhandledrejection`, but every check and the probe run
+synchronously; nothing tested an asynchronous rejection.
+
+**What changed.**
+
+- `mac/dev/search-focus-browser.js`: each attribute is read as text and must match `^[0-9]+$`
+  and be a safe integer. `verdict`, `pass`, `fail` and `expected` must all be present, `expected`
+  must be positive, `fail` must be 0, `pass` must equal `expected`, and the verdict must be PASS.
+  A missing, empty, non-decimal, unsafe or inconsistent value is reported as malformed instead of
+  being coerced to a number.
+- `mac/dev/search-focus-browser.html`: the `unhandledrejection` listener is removed. The trap is
+  synchronous only (`error`), which the existing probe proves; the comments say so and claim no
+  asynchronous coverage.
+- `docs/tests.md`: the row now states the stricter report contract and the synchronous-only trap.
+
+**Red/green** (disposable copies in `~/orca/tmp/r3-search-focus`, throwaway Chrome profile;
+exits read from the logs). The mutant pages are the real page plus one override of the report
+attributes; `prefix` is `git show 9d4f6671:mac/dev/search-focus-browser.js`.
+
+| Tree | Report | Exit |
+|---|---|---|
+| Baseline, real page and runner | PASS 21/21 | 0 |
+| Prefix runner, `data-fail` missing | PASS 21 passed, null failed of 21 | **0 (bug)** |
+| Prefix runner, `data-expected` missing | PASS 21 passed, 0 failed | **0 (bug)** |
+| Fixed runner, `data-fail` missing | malformed: fail=null | 1 |
+| Fixed runner, `data-expected` missing | malformed: expected=null | 1 |
+| Fixed runner, `data-pass=""` | malformed: pass="" | 1 |
+| Fixed runner, `data-expected="0"` | 21 passed, expected 0; total must be positive | 1 |
+| Fixed runner, `data-pass="1e3"` | malformed: pass="1e3" | 1 |
+| Fixed runner, `data-pass="9007199254740992"` | malformed: pass is not a safe integer | 1 |
+| Fixed runner, `data-pass="20"` (expected 21) | 20 passed, expected 21 | 1 |
+| Fixed runner, `data-fail="1"` | 1 check(s) failed | 1 |
+| Fixed runner, verdict FAIL with 1 failure | says FAIL, not PASS; 1 check(s) failed | 1 |
+| Fixed runner, `data-verdict` missing | malformed: verdict=null | 1 |
+
+**Other exits** (read from the log).
+
+| Check | Command | Exit |
+|---|---|---|
+| Syntax, runner | `node --check mac/dev/search-focus-browser.js` | 0 |
+
+**Limits.**
+
+- Headless Chrome only: no rendered window, screenshot, VoiceOver or Electron run.
+- The synchronous trap is proved by the probe; no asynchronous rejection is tested or claimed.
+- The no-browser skip branch (exit 0) was not exercised on this Mac, which has Chrome; it is read
+  by inspection.
+- The mutant pages live only under `~/orca/tmp`; the worktree page was not edited for the proof.
+- No app build; nothing is pushed.

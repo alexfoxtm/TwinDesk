@@ -7,8 +7,9 @@
   <!--
     Optional browser fixture for the focus fallback in shared/ui-search.js close().
     It is local, not in the hosted gate (test.yml runs shared/test/*.js): shared/test/search-dismiss.js
-    is the node fixture. Uncaught event-handler errors are trapped and fail a check, so the
-    "no exception" case is verified rather than swallowed by dispatchEvent.
+    is the node fixture. A synchronous event-handler error is trapped and fails the check that
+    caused it, so the "no exception" case is verified rather than swallowed by dispatchEvent. The
+    checks run synchronously, so no asynchronous rejection is tested or claimed.
 
     What it proves that the node fixture cannot: the close path runs in a real DOM, so
     isConnected, Element.closest('[hidden], [inert]'), disabled and document.activeElement
@@ -100,9 +101,11 @@
 
     // dispatchEvent does not rethrow a listener's exception, so an error thrown inside a
     // keydown/mousedown handler would go unnoticed. Record it, and fail the check that caused it.
+    // Synchronous only: each check runs to completion before it returns, so a later microtask or
+    // promise rejection would land after the check already passed. The fixture makes no claim
+    // about those, and the probe below proves only the synchronous trap.
     const uncaught = [];
     window.addEventListener('error', (e) => uncaught.push(e.message || String(e.error)));
-    window.addEventListener('unhandledrejection', (e) => uncaught.push(String(e.reason)));
 
     function assert(ok, why) { if (!ok) throw new Error(why); }
     function check(name, fn) {
