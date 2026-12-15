@@ -156,7 +156,7 @@ UI.tab({
     const bigOpenWith = UI.button(tr('Open with…'), () => viewing && bigData && UI.api.hub({ do: 'openImage', data: bigData, name: viewing.name, with: true }));
     const closeBtn = UI.button(tr('Close'), () => view(null));
     const viewerStage = el('div', { class: 'hub-viewer-stage' }, [prev, bigImg, next]);
-    const viewer = el('div', { class: 'hub-viewer', hidden: true }, [
+    const viewer = el('div', { class: 'hub-viewer', hidden: true, attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': tr('Photos') } }, [
       viewerStage,
       el('div', { class: 'hub-viewer-bar' }, [el('div', { class: 'hub-grow' }, [bigName, bigSub]), bigRemove, bigCopy, bigOpen, bigOpenWith, bigShare, bigSave, bigSaveAs, closeBtn]),
     ]);
@@ -921,6 +921,9 @@ UI.tab({
       if (!wasOpen) {
         const active = document.activeElement;
         viewerOpener = active && active.classList && active.classList.contains('hub-tile') ? active.dataset.id : '';
+        // The viewer is a modal overlay: it takes the keyboard itself, so the tile behind it
+        // does not keep the focus (Escape still returns there through returnViewerFocus).
+        closeBtn.focus();
       }
       if (thumbs.get(it.id)) bigImg.src = thumbs.get(it.id); else bigImg.removeAttribute('src');
       bigName.textContent = it.name;
@@ -990,10 +993,29 @@ UI.tab({
       if (page.hidden) return;
       if (drag && e.key === 'Escape') { cancelDrag(); return; }
       if (viewer.hidden) return;
-      if (e.key === 'Escape') view(null);
+      if (e.key === 'Tab') { if (menu) closeMenu(); trapViewerTab(e); }
+      else if (e.key === 'Escape') view(null);
       else if (e.key === 'ArrowLeft') step(-1);
       else if (e.key === 'ArrowRight') step(1);
     });
+
+    // While the viewer is open it is the only thing the keyboard can reach: Tab and Shift+Tab
+    // cycle its own controls, so the page behind the overlay is never a tab stop. Controls are
+    // hidden or disabled as the picture changes, so the list is read on each press.
+    function viewerControls() {
+      return Array.from(viewer.querySelectorAll('button')).filter((b) => !b.hidden && !b.disabled);
+    }
+    function trapViewerTab(e) {
+      const controls = viewerControls();
+      e.preventDefault();
+      if (!controls.length) return;
+      const at = controls.indexOf(document.activeElement);
+      const step = e.shiftKey ? -1 : 1;
+      const next = at < 0
+        ? (e.shiftKey ? controls[controls.length - 1] : controls[0])
+        : controls[(at + step + controls.length) % controls.length];
+      next.focus();
+    }
 
     function clearThumbs() {
       thumbs.clear();

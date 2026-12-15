@@ -329,7 +329,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const viewer = body.children[4];
   const [viewerStage, viewerBar] = viewer.children;
   const [prevBtn, bigImg, nextBtn] = viewerStage.children;
-  const [, bigRemove] = viewerBar.children;
+  const [, bigRemove, , , , , , , closeBtn] = viewerBar.children;
   const [albumList, main] = wrap.children;
   const [bar, moveBar, grid] = main.children;
   const [moveNote, moveTrash, moveKeep, moveRetry] = moveBar.children;
@@ -360,7 +360,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
 
   return {
     state, asked, acted, startMove, moveBar, moveNote, moveTrash, moveKeep, moveRetry, ops,
-    deliverMove: (m) => deliver('media.move', { key: state.hub.photoMoveKey, ...m }), wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, grid, contentEl, doc, win, page, pushState,
+    deliverMove: (m) => deliver('media.move', { key: state.hub.photoMoveKey, ...m }), wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, closeBtn, grid, contentEl, doc, win, page, pushState,
     albumList, status, selectionLimit, dayWrap, daySelect, dayBtn, removeBtn, saveBtn, selectBtn, dragBox,
     tiles, tileIds, chosenIds, tileById, dayHeadings, deliverList, deliverAlbums, deliverDelete, deliverView, deliverThumb, pickDay, clickFilter, changeDevice, render,
   };
@@ -743,14 +743,14 @@ test('Photos viewer keyboard: removing the opener while another picture shows ke
   const day = localTs(2026, 11, 27, 12);
   f.deliverList(['a', 'b', 'c'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
 
-  // Open from A and step to C with the arrow keys, so no viewer control takes the focus: it
-  // stays on the tile that opened the viewer.
+  // Open from A and step to C with the arrow keys: opening puts the keyboard on the viewer's
+  // Close control, and arrow navigation does not move it off the viewer.
   f.tileById('a').focus();
   f.tileById('a').onclick();
   f.doc.dispatch('keydown', { key: 'ArrowRight' });
   f.doc.dispatch('keydown', { key: 'ArrowRight' });
   assert.equal(f.asked.at(-1).id, 'c', 'the viewer shows C');
-  assert.equal(f.doc.activeElement, f.tileById('a'), 'the opener tile still holds the focus');
+  assert.equal(f.doc.activeElement, f.closeBtn, 'the viewer owns the keyboard, not the tile behind it');
 
   // A leaves while the viewer is open. Nothing in the grid may take the keyboard: on close it
   // goes to the opener (gone), then the picture last shown (C), never to a neighbour like B.
@@ -772,6 +772,50 @@ test('Photos viewer keyboard: a tile focused behind the viewer does not take the
   f.tileById('c').focus(); // a stray focus behind the open viewer
   f.doc.dispatch('keydown', { key: 'Escape' });
   assert.equal(f.doc.activeElement, f.tileById('b'), 'closing goes to the opener, not the tile focused behind it');
+});
+
+test('Photos viewer keyboard: opening moves the focus into the viewer and Tab cycles there, never behind it', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList(['a', 'b', 'c'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
+
+  const inside = (n) => {
+    for (let cur = n; cur; cur = cur.parentNode) if (cur === f.viewer) return true;
+    return false;
+  };
+
+  // Opening from a tile moves the keyboard into the viewer's own controls, so the tile behind
+  // the overlay is not left holding the focus.
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  assert.equal(f.viewer.hidden, false);
+  assert.equal(inside(f.doc.activeElement), true, 'opening moves the focus into the viewer');
+
+  // Tab and Shift+Tab are handled by the viewer, so the browser never moves to the controls
+  // behind it, and both directions cycle every focusable viewer control.
+  const controls = f.viewer.querySelectorAll('button').filter((b) => !b.hidden && !b.disabled);
+  assert.ok(controls.length >= 3, 'the viewer has several controls to cycle');
+  const walk = (shiftKey) => {
+    const seen = [];
+    for (let i = 0; i < controls.length + 1; i++) {
+      const ev = f.doc.dispatch('keydown', { key: 'Tab', shiftKey });
+      assert.equal(ev.defaultPrevented, true, 'the viewer handles Tab');
+      assert.equal(inside(f.doc.activeElement), true, 'Tab stays in the viewer');
+      seen.push(f.doc.activeElement);
+    }
+    return seen;
+  };
+  const forward = walk(false);
+  assert.equal(new Set(forward.slice(0, controls.length)).size, controls.length, 'Tab reaches every control');
+  assert.equal(forward[controls.length], forward[0], 'Tab wraps around');
+  const backward = walk(true);
+  assert.equal(new Set(backward.slice(0, controls.length)).size, controls.length, 'Shift+Tab reaches every control');
+  assert.equal(backward[controls.length], backward[0], 'Shift+Tab wraps around');
+
+  // The trap does not change the reviewed close behavior: Escape still returns to the opener.
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.viewer.hidden, true);
+  assert.equal(f.doc.activeElement, f.tileById('a'), 'Escape returns focus to the opener');
 });
 
 test('Day headings follow the app language', () => {

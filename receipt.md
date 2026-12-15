@@ -7893,3 +7893,65 @@ The interpreter is `~/orca/tmp/node-22.24.0/bin/node` (22.24.0, the `.node-versi
   append assertions in the row come from `cb8ba73e`'s node test, not this branch's.
 - Synthetic items only, one time zone, English fallback; the native select popup and screen
   readers are not exercised.
+
+---
+
+# Receipt: Photos viewer keeps the keyboard while it is open
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4cf4a1b6-a09f7dd28f1d30fc`
+- Branch: `t3/mac-photos-viewer-focus`, base `1eebaf69` (fork main).
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No picker or time-zone code changed. No device or input, contacts, real photos, signing, stash, push, delegation or heavy build.
+
+## Why
+
+The viewer is a full-screen overlay (`.hub-viewer`, `position: fixed; inset: 0`), but it was
+not a dialog and nothing moved or contained the keyboard. Opening it left the focus on the
+tile behind the overlay, and Tab walked into the page controls under it. Both symptoms
+reproduced in the synthetic DOM: the new test failed before the fix at
+`opening moves the focus into the viewer`, and with only that part fixed it failed at
+`the viewer handles Tab`.
+
+## What changed
+
+`shared/ui-media.js` (+26/−2):
+
+- `viewer` gets `role="dialog"`, `aria-modal="true"` and `aria-label` from the existing
+  `Photos` string (no new translation key).
+- `view()` focuses the viewer's Close control when it opens (`!wasOpen`), never on a step or a
+  later picture. The opener id is still recorded first, so the reviewed Escape restore is
+  unchanged.
+- `trapViewerTab()` handles Tab and Shift+Tab while the viewer is open and cycles the viewer's
+  visible, enabled buttons, wrapping both ways. It reads the list on each press, so a control
+  hidden or disabled by the current picture is skipped. An open context menu is closed first,
+  so it cannot hold the focus outside the trap.
+
+`shared/test/ui-media.js` (+50/−4): one synthetic regression test. The existing
+"removing the opener while another picture shows" test now expects the Close control instead
+of the tile behind at its intermediate step; its Escape-to-C outcome is unchanged.
+
+`docs/tests.md`: the Photos grid keyboard row now states the while-open rule.
+
+## Exits (read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node --test --test-name-pattern 'opening moves the focus' shared/test/ui-media.js` | 1 (`opening moves the focus into the viewer`, false !== true) |
+| Mutant: focus-on-open removed | same | 1 (same assertion) |
+| Mutant: Tab trap removed | same | 1 (`the viewer handles Tab`, false !== true) |
+| Suite after the fix | `node --test shared/test/ui-media.js` | 0 (24 tests, 24 pass, 0 fail) |
+| Syntax | `node --check shared/ui-media.js` · `node --check shared/test/ui-media.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+Each mutant was reverted and the suite re-run green (24/24).
+
+## Limits
+
+- The test runs in the synthetic DOM of `shared/test/ui-media.js`: it models focus,
+  focusability and the blur on hiding or removal, not real browser focus, a rendered viewer or
+  a screen reader. Tab is asserted as handled and cycling, not as a real browser tab walk.
+- Background controls are kept out by `aria-modal` plus the Tab trap; no `inert` is set on
+  the page, so a programmatic focus behind the overlay is still possible (the existing
+  stray-focus test keeps covering the close restore for that case).
+- No real photos, device, screen input, contacts, signing, push or heavy build were used.
+- No picker or time-zone behavior was touched; the suite's `TZ` pin is unchanged.
+- `AGENTS.md` needed no edit: this change made none of its lines false.
