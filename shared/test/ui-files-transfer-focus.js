@@ -33,6 +33,7 @@ function makeDom() {
       parentNode: null,
       attrs: {},
       dataset: {},
+      listeners: {},
       hidden: false,
       disabled: false,
       checked: false,
@@ -42,6 +43,7 @@ function makeDom() {
       style: {},
       scrollTop: 0,
       get firstChild() { return n.children[0] || null; },
+      get parentElement() { return n.parentNode; },
       get className() { return [...classes].join(' '); },
       set className(v) { classes.clear(); for (const c of String(v || '').split(/\s+/).filter(Boolean)) classes.add(c); },
       classList: {
@@ -76,7 +78,7 @@ function makeDom() {
       setAttribute(k, v) { n.attrs[k] = String(v); },
       getAttribute(k) { return n.attrs[k]; },
       removeAttribute(k) { delete n.attrs[k]; },
-      addEventListener() {},
+      addEventListener(type, fn) { (n.listeners[type] || (n.listeners[type] = [])).push(fn); },
       removeEventListener() {},
       // A browser brings a focused element into view unless told not to. A node whose
       // clientHeight the test set is the scroll container; rows are 20 tall.
@@ -93,7 +95,9 @@ function makeDom() {
         else if (top + 20 > list.scrollTop + list.clientHeight) list.scrollTop = top + 20 - list.clientHeight;
       },
       blur() { if (document.activeElement === n) document.activeElement = document.body; },
+      scrollIntoView() {},
       contains(other) { return inside(other, n); },
+      closest(selector) { for (let c = n; c; c = c.parentNode) if (c.matches && c.matches(selector)) return c; return null; },
       matches(selector) {
         return String(selector).split(',').map((s) => s.trim()).some((s) => {
           if (s.startsWith('.')) return classes.has(s.slice(1));
@@ -113,7 +117,15 @@ function makeDom() {
         walk(n);
         return out;
       },
-      querySelector(selector) { return n.querySelectorAll(selector)[0] || null; },
+      querySelector(selector) {
+        // Search reads a row by its direct children (shared/ui-search.js).
+        const m = /^:scope > \.([\w-]+) > \.([\w-]+)$/.exec(selector);
+        if (m) {
+          const mid = n.children.find((c) => c && c.classList && c.classList.contains(m[1]));
+          return mid ? mid.children.find((c) => c && c.classList && c.classList.contains(m[2])) || null : null;
+        }
+        return n.querySelectorAll(selector)[0] || null;
+      },
     };
     return n;
   }
@@ -131,7 +143,7 @@ const I18n = {
 };
 
 // The Mac Files page, as mac/control.js builds it, with only what this page reaches.
-function mountFiles({ mesh }) {
+function mountFiles({ mesh, rememberedTab = null }) {
   const document = makeDom();
   const calls = [];
   const api = new Proxy({}, { get: (_target, name) => (...args) => { calls.push([name, ...args]); } });
@@ -174,7 +186,18 @@ function mountFiles({ mesh }) {
     titled(title, child) { return UI.el('div', {}, [UI.el('div', { text: title }), child]); },
     pair(a, b) { return UI.el('div', { class: 'pair' }, [a, b]); },
     dir(name, rows) { return UI.el('div', { class: `dir-sec ${name}` }, rows); },
-    tabbed(_id, tabs) { return Object.assign(UI.el('div', { class: 'tabbed' }, tabs.flatMap((tab) => tab.cards)), { spy() {} }); },
+    // shared/ui-look.js's UI.tabbed: one pane shown, the remembered tab first.
+    tabbed(_id, tabs) {
+      const panes = UI.el('div', { class: 'tab-panes' });
+      const boxes = tabs.map((tab) => {
+        const box = UI.el('div', { class: 'tab-pane' }, [].concat(tab.cards).filter(Boolean));
+        panes.append(box);
+        return { id: tab.id, box };
+      });
+      const pick = boxes.find((b) => b.id === rememberedTab) || boxes[0];
+      for (const b of boxes) b.box.hidden = b !== pick;
+      return Object.assign(UI.el('div', { class: 'tabbed' }, [panes]), { spy() {}, chosen: pick && pick.id });
+    },
     peer: () => ({ name: 'Desk' }),
     inMesh: () => mesh,
     meshDevices: () => [],
@@ -184,12 +207,37 @@ function mountFiles({ mesh }) {
     icon: (name) => UI.el('span', { class: `ico ${name}` }),
     fill: (text) => text,
   };
-  const localStorage = { getItem: () => null, setItem() {} };
+  const localStorage = { getItem: (key) => (key === 'td.tab.files' ? rememberedTab : null), setItem() {} };
   const window = { addEventListener() {} };
   vm.runInNewContext(read('mac/ui-files.js'), { UI, I18n, document, localStorage, window, console }, { filename: 'mac/ui-files.js' });
-  const body = UI.el('section');
+  const page = UI.el('section', { id: 'page-files' });
+  const body = UI.el('div', { class: 'page-body' });
+  page.append(body);
   const render = UI.spec.build(body);
-  return { document, body, render, UI, calls };
+
+  // What mac/ui-start.js and mac/control.js give Search. The page above is built, not rendered.
+  const navBtn = UI.el('button', { class: 'nav-item' }, [UI.el('span', { class: 'label', text: 'File Sharing' })]);
+  navBtn.dataset.base = 'files';
+  const pages = UI.el('main');
+  document.getElementById = (id) => (id === 'pages' ? pages : null);
+  document.querySelectorAll = (sel) => (String(sel).startsWith('#nav') ? [navBtn] : []);
+  UI.tabs = [{ id: 'files', title: 'File Sharing' }];
+  UI.baseOf = (d) => d.base || d.id;
+  UI.pageEl = () => page;
+  UI.ensureAllBuilt = () => {};
+
+  // The real Search index and collector (shared/search-index.js, shared/ui-search.js), over the
+  // page just built. No state has been rendered into it.
+  vm.runInNewContext(read('shared/search-index.js'), { window }, { filename: 'shared/search-index.js' });
+  vm.runInNewContext(read('shared/ui-search.js'), { UI, I18n, document, navigator: { platform: 'MacIntel' }, window, setTimeout, clearTimeout }, { filename: 'shared/ui-search.js' });
+  const searchTitles = (query) => {
+    UI.search();
+    const input = document.body.querySelectorAll('input').find((n) => n.attrs.type === 'search');
+    input.value = query;
+    for (const fn of input.listeners.input || []) fn({});
+    return document.body.querySelectorAll('.search-title').map((n) => n.textContent);
+  };
+  return { document, body, page, render, UI, calls, searchTitles };
 }
 
 function state(over = {}) {
@@ -210,6 +258,17 @@ const focusedPause = (document) => (document.activeElement && document.activeEle
 // One Pause scenario per mode: the same page code, with UI.inMesh on or off.
 for (const mesh of [false, true]) {
   const mode = mesh ? 'Multi-device' : 'Direct';
+
+  // Search (⌘K) reads a page's rows through the real collector. With the Settings tab remembered
+  // from an earlier session, Files is built but never rendered in this one, so a row hidden only
+  // in its render is still offered. Encrypt file transfers is Direct-only.
+  {
+    const { searchTitles } = mountFiles({ mesh, rememberedTab: 'settings' });
+    const titles = searchTitles('encrypt');
+    assert.equal(titles.includes('Encrypt file transfers'), !mesh,
+      `${mode}: Search ${mesh ? 'does not offer' : 'offers'} Encrypt file transfers before the Files page renders`);
+  }
+
   const { document, body, render, calls } = mountFiles({ mesh });
   const batch = (id, sent, extra = {}) => ({ id, name: `${id}.txt`, items: 1, bytes: 100, sent, canPause: true, ...extra });
 
