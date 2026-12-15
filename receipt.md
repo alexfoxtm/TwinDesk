@@ -5404,3 +5404,28 @@ The 42,600 before are the six repaints per page rescanning the loaded list (39,6
 | Adjacent | `node --test shared/test/{photo-move,photo-alerts,photo-backup-lazy,ui-messages,phonehub-link.test}.js` | 0, 52 of 52 pass |
 
 **Limits.** The tests change only `process.env.TZ` for the duration of the case and restore it; no system setting changed. They run on the suite's fake DOM with no layout engine and no real phone; the focus model is the fixture's, not a browser's. No real photos, device input, signing, build, stash or push ran.
+
+## 2026-12-15 · Phone Photos day selection repaints before it chooses after a zone change (round 4)
+
+- Worktree: this checkout, branch `t3/photos-select-rescan-cost`, base `66cd566a`.
+- Scope: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No push, device, input, build, signing, contacts, real photos, stash or delegation.
+
+**Finding (review HOLD).** `selectDay()` called `syncDayZone()` and then went straight on to select the picked day. When the zone had just changed, the regroup had run but the picker, its value and the day button had not been repainted, so the click acted on a day the person had not seen. With one photo at 2026-11-27 06:35Z the picker still said Nov 26 after the switch to New York, and selecting it added nothing; a day key that survived the regroup could also gain an item, and the same click added it unseen.
+
+**What changed.** `selectDay()` now repaints and returns when `syncDayZone()` reports a change: `paint()` shows the regrouped heading, rebuilds the picker's options, sets the value to the picked day (or to the first day when it is gone) and refreshes the day button. The next activation selects what is shown. No other caller of `syncDayZone()` changed, and an unchanged zone still selects on the first click.
+
+**Pin.** `Day selection after a time zone change repaints first, so the first click chooses nothing unseen` keeps the day button focused with no blur before activation. With one photo at 2026-11-27 06:35Z (Nov 26 in Los Angeles, Nov 27 in New York), after `process.env.TZ` switches to `America/New_York` the first click must repaint the heading, the picker options and the value to Nov 27, keep the focus and choose nothing, and the second click must choose the photo. It then mounts A (Nov 26 in both zones) and C (Nov 25 in Los Angeles, Nov 26 in New York): the surviving Nov 26 must show 2 loaded after the first click, with nothing chosen, and the second click must choose A and C. It failed before the change on `the picker is repainted` (actual `[['2026-11-26','1']]`), and the surviving-day half on `the first click adds no unseen item` (actual `['A','C']`).
+
+**Verification (exits read from the log).**
+
+| Check | Command | Exit / result |
+|---|---|---|
+| The pin before the change | `node --test --test-name-pattern="repaints first" shared/test/ui-media.js` on `66cd566a` | 1 (`the picker is repainted`) |
+| The surviving-day half before the change | same, with the first scenario removed in a disposable copy of `66cd566a`'s `ui-media.js` | 1 (`the first click adds no unseen item`, actual `['A','C']`) |
+| The pin after | same pattern | 0, 1 of 1 pass |
+| Photos suite | `node --test shared/test/ui-media.js` | 0, 20 of 20 pass |
+| Photos suite, pinned node | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | 0, 20 of 20 pass |
+| Syntax | `node --check shared/ui-media.js` and `node --check shared/test/ui-media.js` | 0 each |
+| Adjacent | `node --test shared/test/{photo-move,photo-alerts,photo-backup-lazy,ui-messages,phonehub-link.test}.js` | 0, 52 of 52 pass |
+
+**Limits.** The tests change only `process.env.TZ` for the duration of the case and restore it; no system setting changed. They run on the suite's fake DOM with no layout engine and no real phone; the focus model is the fixture's, not a browser's. No real photos, device input, signing, build, stash or push ran.

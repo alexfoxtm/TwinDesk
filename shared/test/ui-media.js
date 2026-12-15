@@ -604,6 +604,59 @@ test('A time zone regroup keeps the focused tile, and a picked day that disappea
   }
 });
 
+test('Day selection after a time zone change repaints first, so the first click chooses nothing unseen', () => {
+  const savedTZ = process.env.TZ;
+  try {
+    process.env.TZ = 'America/Los_Angeles';
+    const utc = (y, m, d, h, min) => Date.UTC(y, m - 1, d, h, min);
+    const options = (f) => f.daySelect.children.map((o) => [o.value, /\((\d+) loaded\)/.exec(o.textContent)[1]]);
+
+    // One photo: Nov 26 in Los Angeles, Nov 27 in New York. The day button has the focus and
+    // nothing blurs it before the click.
+    const f = mountMedia();
+    f.deliverList([{ id: 'P', video: false, at: utc(2026, 11, 27, 6, 35), name: 'P.jpg', size: 1 }]);
+    f.selectBtn.onclick();
+    f.dayBtn.focus();
+    assert.equal(f.doc.activeElement, f.dayBtn, 'the day button takes the focus');
+    assert.deepEqual(options(f), [['2026-11-26', '1']]);
+
+    process.env.TZ = 'America/New_York';
+    f.dayBtn.onclick();
+    assert.deepEqual(f.dayHeadings().map((h) => h.dataset.day), ['2026-11-27'], 'the heading is repainted');
+    assert.deepEqual(options(f), [['2026-11-27', '1']], 'the picker is repainted');
+    assert.equal(f.daySelect.value, '2026-11-27', 'the value is repainted');
+    assert.deepEqual(f.chosenIds(), [], 'the first click chooses nothing unseen');
+    assert.equal(f.doc.activeElement, f.dayBtn, 'the focus stays on the day button');
+
+    f.dayBtn.onclick();
+    assert.deepEqual(f.chosenIds(), ['P'], 'the second click selects the day now shown');
+
+    // A day key that survives the regroup but gains an item: the first click must not add the
+    // item the picker had not shown yet.
+    process.env.TZ = 'America/Los_Angeles';
+    const g = mountMedia();
+    g.deliverList([
+      { id: 'A', video: false, at: utc(2026, 11, 26, 20, 0), name: 'A.jpg', size: 1 }, // Nov 26 in both zones
+      { id: 'C', video: false, at: utc(2026, 11, 26, 5, 0), name: 'C.jpg', size: 1 }, // Los Angeles: Nov 25; New York: Nov 26
+    ]);
+    g.selectBtn.onclick();
+    g.dayBtn.focus();
+    assert.equal(g.daySelect.value, '2026-11-26');
+    assert.deepEqual(options(g), [['2026-11-26', '1'], ['2026-11-25', '1']]);
+
+    process.env.TZ = 'America/New_York';
+    g.dayBtn.onclick();
+    assert.deepEqual(options(g), [['2026-11-26', '2']], 'the surviving day shows its new membership');
+    assert.deepEqual(g.chosenIds(), [], 'the first click adds no unseen item');
+    assert.equal(g.doc.activeElement, g.dayBtn, 'the focus stays on the day button');
+
+    g.dayBtn.onclick();
+    assert.deepEqual(g.chosenIds(), ['A', 'C'], 'the second click selects the shown membership');
+  } finally {
+    process.env.TZ = savedTZ;
+  }
+});
+
 test('Paging a large library repaints only what changed and formats each day once', () => {
   const dayTs = (n) => { const d = new Date(2026, 10, 27, 12); d.setDate(d.getDate() - n); return d.getTime(); };
   const page = (p) => Array.from({ length: 120 }, (_, i) => {

@@ -672,7 +672,10 @@ UI.tab({
 
     function selectDay() {
       if (!selecting) return;
-      syncDayZone();
+      // A zone change regroups the days under the button: repaint what the click would act on
+      // and let the next click choose it, so a day or an item the picker had not shown yet is
+      // never selected unseen.
+      if (syncDayZone()) { paint(); return; }
       const sel = daySelection(pickedDay, loadedDays());
       if (!sel.add.length) return;
       if (sel.exceeds) { paint(); return; }
