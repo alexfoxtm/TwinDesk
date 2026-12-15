@@ -5418,7 +5418,72 @@ the button throughout.
 
 - The fixture is a synthetic DOM in a `vm`, not a real browser: it models focus and
   removal-blur, but no real keyboard event, focus ring or screen reader ran.
-- While the button keeps the focus, a process value that really disagreed (only possible if
-  the IPC failed) is not shown until the focus leaves; the guard trades that for never
-  undoing the person's press.
+- While the button keeps the focus, a process value that disagreed is not shown until the
+  focus leaves; the guard trades that for never undoing the person's press. Disagreement is
+  not IPC-failure-only (corrected in round 2): a stale in-flight redraw also disagrees, and
+  after a blur, a stale redraw and a refocus the round-1 guard could hold the stale value and
+  ignore real pushes.
+- No Mac app build, device, pop-up, notification, signing or push ran.
+
+# Receipt: Mac Pause/Resume pop-ups keeps its answer only while the press is pending (round 2)
+
+- Worktree: this one. Branch `t3/pause-resume-focus-fixture`, base `8f7e92b1` (round 1).
+- Scope: `shared/ui-notifrules.js`, `shared/test/notif-pause.js`, `docs/tests.md`, this receipt.
+  No manager, rule or IPC file changed. Nothing pushed.
+
+## Verified issue (fixture, before the fix)
+
+Round 1 guarded on the focus alone: while `document.activeElement === pauseBtn`, `update()`
+kept the local answer and ignored every process push. The focus stays on the button after a
+press and comes back when the person tabs to it again, so the guard outlived the press:
+
+1. Pause is pressed (local true, `setNotifPause(true)` sent).
+2. The button loses the focus.
+3. A stale redraw carries the pre-press state (false); it is applied.
+4. The button is focused again.
+5. The process pushes true twice; both are ignored while focused.
+6. The button still says `Pause pop-ups`, so pressing it sends true again.
+
+The held value was then neither the person's press nor the process's truth, and the real
+answers were dropped. This also falsifies round 1's limit that disagreement is "only possible
+if the IPC failed" (corrected above): a stale in-flight redraw disagrees too.
+
+The new block in `shared/test/notif-pause.js` reproduced it before the fix: exit 1,
+`AssertionError: a refocused button follows the process` (actual `Pause pop-ups`, expected
+`Resume pop-ups`).
+
+## Change
+
+`shared/ui-notifrules.js`: a `pending` flag marks the last Pause/Resume press. `update()`
+clears it when the button no longer has the focus or when the pushed value equals the local
+answer (the confirmation), and keeps the local answer only while it is set; otherwise the
+process's value wins. The guard now lasts one unconfirmed press, not the whole focus.
+
+`shared/test/notif-pause.js` asserts the stale redraw is still held, then blur + stale redraw
++ refocus + two true pushes follow the process, and the next press resumes. `docs/tests.md`
+states the pending rule.
+
+## Exits (read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node shared/test/notif-pause.js` | 1 (`a refocused button follows the process`) |
+| Fixture after the fix | the same | 0 (`notif-pause ok`) |
+| Mutant: no clear on confirmation | the same, guard `pending && document.activeElement !== pauseBtn` | 1 (`once confirmed, the process wins again`) |
+| Mutant: no clear on blur | the same, guard `pending && processPaused === paused` | 1 (`with the focus gone, the process is the truth`) |
+| Syntax | `node --check shared/ui-notifrules.js` | 0 |
+| Syntax | `node --check shared/test/notif-pause.js` | 0 |
+| Related | `node shared/test/i18n-mac-features.js` | 0 |
+
+## Limits
+
+- The fixture is a synthetic DOM in a `vm`, as in round 1: no real browser, keyboard event,
+  focus ring or screen reader ran.
+- A disagreeing push is still held while the press is unconfirmed and focused, so a failed
+  IPC keeps the local answer until the button loses focus or a confirming push arrives: the
+  same trade as round 1, now bounded to one press.
+- Two presses before any push: the later one wins locally, and a push for the earlier one is
+  held as disagreement until the later one is confirmed.
 - No Mac app build, device, pop-up, notification, signing or push ran.

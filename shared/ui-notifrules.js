@@ -41,7 +41,9 @@ UI.notifShowCard = () => {
   // leaves the list, Messages, the schedule and each app's choice as they are; open pop-ups and
   // a Reply being typed are not touched.
   let paused = false;
-  const pauseBtn = UI.button('', () => { paused = !paused; api.setNotifPause(paused); paintPause(); }, 'small');
+  // The last Pause/Resume press, until the process confirms it or the button loses the focus.
+  let pending = false;
+  const pauseBtn = UI.button('', () => { paused = !paused; pending = true; api.setNotifPause(paused); paintPause(); }, 'small');
   const pauseRow = UI.row(t('Pause pop-ups'), '', [pauseBtn]);
   function paintPause() {
     pauseBtn.textContent = paused ? t('Resume pop-ups') : t('Pause pop-ups');
@@ -79,9 +81,12 @@ UI.notifShowCard = () => {
       if (document.activeElement !== from) from.value = q.from || '22:00';
       if (document.activeElement !== to) to.value = q.to || '07:00';
       // A redraw can still carry a state from before the person pressed Pause or Resume (a push
-      // already in flight, the 15-second repaint): while the button has the focus it keeps the
-      // answer they just gave, and once it loses the focus the process is the truth again.
-      if (document.activeElement !== pauseBtn) paused = n.paused === true;
+      // already in flight, the 15-second repaint). Only that press is protected: while it is
+      // unconfirmed and the button has the focus, the button keeps the answer given; a redraw
+      // that confirms it, or leaving the button, ends the guard and the process is the truth.
+      const processPaused = n.paused === true;
+      if (pending && (document.activeElement !== pauseBtn || processPaused === paused)) pending = false;
+      if (!pending) paused = processPaused;
       paintPause();
 
       // The apps: those that sent something lately, and those set to No pop-ups or Hide.

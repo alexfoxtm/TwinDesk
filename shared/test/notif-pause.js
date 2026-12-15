@@ -136,9 +136,10 @@ assert.equal(rows.filter((r) => r.label === 'Other').length, 1, 'the app rows ar
 pauseBtn.onclick();
 assert.deepEqual(calls, [['setNotifPause', true], ['setNotifPause', false]], 'and resumes with the same button');
 
-// Keyboard: the button keeps the focus when it is activated, and a redraw that still carries
-// the state from before the click (a push already in flight, the 15-second repaint) does not
-// undo the answer the person just gave. Once the focus leaves, the process is the truth.
+// Keyboard: activating the button keeps the focus. While that press is unconfirmed, a redraw
+// that still carries the state from before it (a push already in flight, the 15-second repaint)
+// does not undo the answer the person gave; the focus leaving or the process confirming it ends
+// that guard, so the process is the truth again.
 card.update(state(false));
 pauseBtn.focus();
 assert.equal(document.activeElement, pauseBtn, 'the button takes the keyboard focus');
@@ -146,11 +147,27 @@ pauseBtn.onclick();
 assert.equal(document.activeElement, pauseBtn, 'activating it keeps the focus');
 assert.equal(pauseBtn.textContent, 'Resume pop-ups');
 card.update(state(false)); // the older state, again
-assert.equal(pauseBtn.textContent, 'Resume pop-ups', 'a focused button keeps the answer the person gave');
+assert.equal(pauseBtn.textContent, 'Resume pop-ups', 'an unconfirmed press is not undone by a stale redraw');
+
+// The guard used to follow the focus alone: leave the button, let a stale redraw arrive, come
+// back - it then ignored the process's real answers, and the next press sent the same pause.
+pauseBtn.blur();
+card.update(state(false)); // stale, from before the press; the focus is gone
+assert.equal(pauseBtn.textContent, 'Pause pop-ups', 'with the focus gone, the process is the truth');
+pauseBtn.focus();
+card.update(state(true)); // the process really is paused
+card.update(state(true)); // and says it twice
+assert.equal(pauseBtn.textContent, 'Resume pop-ups', 'a refocused button follows the process');
+pauseBtn.onclick();
+assert.deepEqual(calls.slice(-1), [['setNotifPause', false]], 'so the next press resumes, not pauses again');
+
+// Confirmed, the guard is over even while the button keeps the focus.
+card.update(state(false)); // confirms the Resume just sent
+assert.equal(pauseBtn.textContent, 'Pause pop-ups');
+pauseBtn.onclick(); // Pause
 card.update(state(true)); // the process agrees
 assert.equal(pauseBtn.textContent, 'Resume pop-ups');
-pauseBtn.blur();
-card.update(state(false));
-assert.equal(pauseBtn.textContent, 'Pause pop-ups', 'with the focus gone, the process is the truth');
+card.update(state(false)); // a later change from the process
+assert.equal(pauseBtn.textContent, 'Pause pop-ups', 'once confirmed, the process wins again');
 
 console.log('notif-pause ok');
