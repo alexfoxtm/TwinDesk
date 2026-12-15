@@ -5748,3 +5748,53 @@ The round-1 receipt ended with an extra blank line; it is removed here, so
 
 - Receipt-only: no product or test file edited, no build ran.
 - No device, contact, signing, stash, push or delegation.
+
+## 2026-12-15 · Receipt-only follow-up on `aeb38943`
+
+- Head: `aeb38943` ("Verify the sealed Mac identity before retiring the legacy key"), branch in worktree `t3-4c07e2f1-535575386625db94`. This receipt commit is on top of it.
+- Why: the original commit had no `receipt.md`. Nothing in the source or the tests changed here; the receipt records the rerun evidence.
+
+### What the commit does
+
+`mac/identity.js` adds `publishSealedIdentity`: it keeps the previous
+`identity/tls.json`, writes the sealed key and certificate, reads the file back,
+decrypts the sealed key and checks the result against the stored certificate and
+fingerprint, and only then removes `identity/key.pem`. A read-back that throws,
+decrypts to other plaintext, or yields another fingerprint restores the previous
+copy (or removes a first copy), keeps the legacy key and throws
+`The saved Mac identity did not read back`. `mac/test/identity-startup.test.js`
+replaces the design-model publish test with two cases against the real
+`mac/identity.js` (a read-back that throws or returns other plaintext, and a
+concurrent writer's `tls.json` restored byte for byte).
+
+### Tests (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the
+`.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Syntax | `node --check mac/identity.js` | 0 |
+| Syntax | `node --check mac/test/identity-startup.test.js` | 0 |
+| Fixtures at head | `node --test mac/test/identity-startup.test.js mac/test/identity-storage.test.js` | 0 (`# tests 24`, `# pass 24`, `# fail 0`) |
+| Baseline on parent | same command in a disposable `git archive 9015a9a4` tree with the head test files copied in | 1 (`# tests 24`, `# pass 22`, `# fail 2`) |
+
+Baseline detail: the disposable tree is `~/orca/tmp/t3-receipt-baseline-aeb38943`,
+made from `git archive 9015a9a4`; `mac/identity.js` there is the parent file
+(sha256 `4fab057f…29c941`) against the head file (`2e646c32…5311ccb`), and both
+test files are the head copies, byte for byte. The two failures are exactly the
+new cases: `a sealed copy that does not read back is not retired: the legacy key
+is kept` and `a failed migration restores the tls.json another writer published
+meanwhile`. The storage fixture passes at both.
+
+### Preservation
+
+`git status --porcelain` is empty after every run: no source or test file was
+edited, and nothing was stashed.
+
+### Limits
+
+- Synthetic `safeStorage` only: no real Keychain, profile, key, signer or
+  entitlement was read or changed.
+- The one in-flight readiness gate stays a design model in the test.
+- No device or input, no contacts, no build, no stash, push or delegation.
