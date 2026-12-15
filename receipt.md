@@ -12996,3 +12996,31 @@ The R3 commit message (`168dbed1`) reports the available Node as 22.22.3 and say
 - The DOM is synthetic: focus, node attachment and click dispatch are modelled, but there is no real browser layout, paint, accessibility tree or screen reader, and no device or screen input.
 - Only `shared/test/ui-pfiles.js` ran (no other suite consumes `shared/ui-pfiles.js`); not the full hosted gate or any Android/iOS/Mac build.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build was used. The Git actions are the fast-forward to `a4f8ec92` and one local commit.
+
+---
+
+# Receipt: Phone file inline edit focus claim narrowed (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d4a1ce4f-c76d19524206b57b`, branch `t3/clarify-inline-edit-test-claims`.
+- Base: fast-forward `94eb6cd1..55a8ed93` on a clean checkout. No push.
+
+## Change
+
+`docs/tests.md`, the `Phone file inline edit focus` row:
+
+- The claim no longer says an inline Rename or Move "never strands the keyboard". It now names what the suite asserts: cancellation (Escape or Cancel), an invalid Rename (empty or slashed), an unchanged Rename, and a pruned choice that cannot reopen.
+- The detail adds the limit: a successful Rename or Move is not covered; it sends its `fs.do` and leaves focus on the page body.
+
+`receipt.md`: no analogous over-claim needed correcting. Both existing receipts for this work already describe only the cancellation, invalid, unchanged and pruned cases (the earlier one also records that a canceled Rename used to leave focus on `<body>`).
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, `.node-version`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Fixture, after the docs edit | `node shared/test/ui-pfiles.js` | `0` (10 pass, 0 fail) |
+
+## Limits
+
+- Documentation only: no runtime file changed.
+- The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git actions are the fast-forward to `55a8ed93` and one local commit.
