@@ -6427,3 +6427,71 @@ pixels. The check is not in hosted CI because it needs Chrome. No device, simula
 touched, no screen input is sent, no contact is messaged, nothing is signed, and no real file,
 folder, app or device is read. The control labels are the English copy, so a copy change updates the
 check; the in-bounds test is geometric (row and card boxes), not a visual judgement.
+
+---
+
+# Receipt: Mac Files rendered layout, round 3 (R3 findings)
+
+- Worktree: the T3 worktree on branch `t3/mac-files-rendered-regression`, R3 base `d8b806b9`.
+- Files: `mac/dev/files-layout-check.js`, `mac/dev/files-rendered.html`, `docs/tests.md`, this
+  receipt. No production file is edited, the CSS included, and no source file is mutated.
+
+## R3 findings and how each is closed
+
+1. **Overlap was measured from a scroll width against the `.controls` wrapper, not from what the
+   text paints against each control.** The fixture now takes every line rectangle of the `.text`
+   contents (`Range.getClientRects()`, so a wrapped hint is several) and reports, per control, the
+   worst overlap with that control's own box on a shared line band. `paintOverControls` uses the
+   same rectangles against the wrapper. The check fails on any per-control overlap.
+2. **Visibility was the element's own style, so `opacity: 0` passed.** Visibility is now effective:
+   the box must be non-empty, no ancestor may be `display: none` or `visibility: hidden`, and
+   opacity is composed down the whole ancestor chain. The page's entry animation (`@keyframes
+   rise` in `mac/control.css`) is finished first (`document.getAnimations().forEach(a =>
+   a.finish())`), otherwise every card content reads as opacity 0 at dump time; the check would
+   have been green for the wrong reason.
+3. **The missing-state probe compared `innerHTML`, so hiding `#page-files` itself passed.** It now
+   snapshots the page's content, its attributes, whether it is painted (effective visibility) and
+   its box, and reports which of them changed. Hiding the page with a `hidden` attribute, or an
+   ancestor at `display: none` (which leaves the page's own attributes untouched), both fail, and
+   the two missing states are still probed separately.
+
+## Exits (read from the logs)
+
+| Run | Command | Exit |
+|---|---|---|
+| Red, fork main CSS | `node mac/dev/files-layout-check.js` | 1 (`66 failure(s)`) |
+| Green, `df500649` CSS in scratch | extract both `control-pages.css` from `df500649` under `$HOME/orca/tmp/files-r3-css`, then `FILES_CSS_DIRECT=... FILES_CSS_MESH=... node mac/dev/files-layout-check.js` | 0 (`ok: ... at 760 and 1200 px in Direct and Multi-device`) |
+| Syntax | `node --check mac/dev/files-layout-check.js` | 0 |
+| Mutant: Pause shifted 80 px left under its text, inside its card (old check) | scratch mirror, `position: relative; left: -80px` on the Pause button | 0 |
+| Same mutant, this check | same | 1 (`the text paints 56.2 px over button "Pause"`, four runs) |
+| Mutant: Pause at `opacity: 0` (old check) | scratch mirror, inline opacity on Pause | 0 |
+| Same mutant, this check | same | 1 (`button "Pause" is not visible (opacity 0)`, four runs) |
+| Mutant: a missing files state sets `#page-files` `hidden` (old check) | scratch mirror, `mac/ui-files.js` copy | 0 |
+| Same mutant, this check | same | 1 (`a state without files left the page changed: attributes (... -> ... hidden=""); painted (true -> false); box (... -> 0x0)`, four runs) |
+| Mutant: a missing files state sets `display: none` on `#page-files`' ancestor (old check) | scratch mirror, `mac/ui-files.js` copy | 0 |
+| Same mutant, this check | same | 1 (`a state without files left the page changed: painted (true -> false); box (... -> 0x0)`, four runs) |
+
+The red run's new per-control failures at 760 px Direct: Network folder text 1208 px cut, 74.6 px
+over Choose… and 38 over its switch; Recent 1311 cut, 52.9 over Show; Pause 759 cut, 56.2 over
+Pause; shared folder 1267 cut, 76.4 over Devices… and 93.5 over Stop sharing; progress note 673 px
+outside its card. R2 recorded 46 failures before the per-control overlap assertions; the count is
+not comparable, the exit is the same 1.
+
+## Mutant mirror
+
+Each mutant runs in `$HOME/orca/tmp/files-r3-mirror`, a scratch mirror made with
+`cp -Rs <repo>/mac <repo>/shared` so every file is a symlink to the repository except the one
+copied over: the check, the fixture or `mac/ui-files.js`. The check itself must be a real copy, not
+a symlink: Node resolves a symlinked script to its real path, so a symlinked check would silently
+measure the repository fixture instead of the mutant. The old-check rows use
+`git show d8b806b9:mac/dev/...` for both the check and the fixture. Every mutant ran with the
+`df500649` CSS, so only the mutation can fail it, and both real runs and every mutant used the
+installed Google Chrome (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`).
+
+## Limits
+
+English only; one synthetic state; Chrome's macOS rendering and installed fonts decide the exact
+pixels. The check is not in hosted CI because it needs Chrome. No device, simulator or emulator is
+touched, no screen input is sent, no contact is messaged, nothing is signed, and no real file,
+folder, app or device is read. The control labels are the English copy, so a copy change updates
+the check; the overlap and in-bounds tests are geometric, not a visual judgement.

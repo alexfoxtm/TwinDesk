@@ -5,6 +5,8 @@
 // list (mac/control.html for Direct, mac/mesh/control.html for Multi-device) in headless Chrome and
 // asserts that a long folder path and the transfer progress text stay inside their columns instead
 // of painting over the controls beside them, at 760 px (the window minimum) and a wide width.
+// Overlap is the text's real line rectangles against each control's own box (not the .controls
+// wrapper), and a control counts as visible only when its whole ancestor chain is, opacity included.
 //
 // The wrap fix is not in this tree: the check runs red on the base CSS and green when the two Files
 // stylesheets are taken from the fixing commit (df500649) in a disposable directory, e.g.
@@ -124,7 +126,8 @@ for (const { mode, width, out } of runs) {
   if (mode === 'direct' && st.acrossDevices !== 'hidden') fail(`${where}: Across devices is ${st.acrossDevices} in Direct`);
   if (mode === 'mesh' && st.acrossDevices !== 'shown') fail(`${where}: Across devices is ${st.acrossDevices} in Multi-device`);
   // A state without files or smb has nothing new to paint, but it must leave the page it had
-  // exactly as it was; each is probed on its own.
+  // exactly as it was: same content, same attributes, still painted with the same box. Each is
+  // probed on its own, so hiding #page-files itself is caught even though innerHTML is unchanged.
   for (const name of ['files', 'smb']) {
     const outcome = st.missingState && st.missingState[name];
     if (outcome !== 'unchanged') fail(`${where}: a state without ${name} left the page ${outcome}`);
@@ -169,7 +172,8 @@ for (const { mode, width, out } of runs) {
         }
         const c = found[0];
         const cd = JSON.stringify(c);
-        if (!c.visible) fail(`${where} ${id}: ${kind} "${label}" is not visible ${cd}`);
+        if (!c.visible) fail(`${where} ${id}: ${kind} "${label}" is not visible (opacity ${c.opacity}${c.hiddenBy ? `, ${c.hiddenBy}` : ''}) ${cd}`);
+        if (c.textOverlap > 0) fail(`${where} ${id}: the text paints ${c.textOverlap} px over ${kind} "${label}" ${cd}`);
         if (c.outsideCard > 0) fail(`${where} ${id}: ${kind} "${label}" is ${c.outsideCard} px outside its card ${cd}`);
         if (c.outsideRow > 0) fail(`${where} ${id}: ${kind} "${label}" is ${c.outsideRow} px outside its row ${cd}`);
       }

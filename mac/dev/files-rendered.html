@@ -154,6 +154,45 @@
       range.selectNodeContents(e);
       return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
     };
+    // Every rectangle the text really paints, line by line. A wrapped hint is several, and a
+    // scroll width alone cannot say where each line ends or which control it reaches.
+    const textRects = (e) => {
+      if (!e) return [];
+      const range = document.createRange();
+      range.selectNodeContents(e);
+      return [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+    };
+    // How far two boxes overlap on the line band they share; 0 when they are on different lines.
+    const overlap = (a, b) => (Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top)
+      ? Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) : 0);
+    const worstOverlap = (rects, b) => (b ? round(Math.max(0, ...rects.map((r) => overlap(r, b)))) : 0);
+    // What a person sees, not what the element alone says: opacity composes down the ancestors,
+    // and display: none or visibility: hidden on one of them removes it entirely.
+    function effective(e) {
+      let opacity = 1;
+      let hiddenBy = '';
+      for (let n = e; n && n.nodeType === 1; n = n.parentElement) {
+        const s = getComputedStyle(n);
+        const o = parseFloat(s.opacity);
+        opacity *= Number.isFinite(o) ? o : 1;
+        if (!hiddenBy && s.display === 'none') hiddenBy = 'display: none';
+        if (!hiddenBy && s.visibility === 'hidden') hiddenBy = 'visibility: hidden';
+      }
+      return { opacity: round(opacity * 100) / 100, hiddenBy };
+    }
+    const shown = (e) => {
+      if (!e || !e.isConnected) return false;
+      const r = box(e);
+      const eff = effective(e);
+      return !!r && r.width > 0 && r.height > 0 && !eff.hiddenBy && eff.opacity > 0;
+    };
+    // The page enters with a rise/fade animation (mac/control.css @keyframes rise). Measure the
+    // settled page, as a person sees it once it has arrived, not a frame at opacity 0.
+    const settle = () => {
+      for (const a of document.getAnimations()) {
+        try { a.finish(); } catch (_) { /* an infinite or paused animation is left as it is */ }
+      }
+    };
 
     // The card's padding box, where overflow: hidden actually clips.
     const cardBox = (card) => {
@@ -168,16 +207,21 @@
       ? round(Math.max(0, inner.right - outer.right, outer.left - inner.left, inner.bottom - outer.bottom, outer.top - inner.top))
       : 0);
     // Each control itself, not just its wrapper: a button or switch can be hidden, or stick out
-    // of the row or the clipping card, while the .controls cell around it measures fine.
-    function controlInfo(c, card, row) {
+    // of the row or the clipping card, while the .controls cell around it measures fine. Its own
+    // box is compared with the text's real line rectangles, and visibility is what a person sees
+    // (the whole ancestor chain), not the element's own style alone.
+    function controlInfo(c, card, row, rects) {
       const r = box(c);
-      const style = getComputedStyle(c);
+      const eff = effective(c);
       const isSwitch = c.matches('input');
       return {
         kind: isSwitch ? 'switch' : 'button',
         label: isSwitch ? (c.getAttribute('aria-label') || '') : c.textContent.trim(),
-        visible: !!(c.offsetParent && r && r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none'),
+        visible: shown(c),
+        opacity: eff.opacity,
+        hiddenBy: eff.hiddenBy || undefined,
         width: width(c), height: round(r ? r.height : 0),
+        textOverlap: worstOverlap(rects, r),
         outsideCard: outside(r, cardBox(card)),
         outsideRow: outside(r, box(row)),
       };
@@ -191,19 +235,18 @@
       const card = row.closest('.card');
       const tr = box(text);
       if (!row.offsetParent || !tr || !tr.width) return { id, unsupported: why || 'hidden in this window' };
+      const rects = textRects(text);
       const cr = box(controls);
       const cardRight = card ? box(card).right - css(card, 'borderRightWidth') : 0;
-      // Where the text's painted content really ends: its own scroll width, or a child hint's.
-      const paintRight = tr.left + Math.max(text.scrollWidth, hint ? hint.scrollWidth : 0);
       return {
         id, hintExpected: !!hintSel,
         row: width(row), text: width(text), hint: width(hint), controlsWidth: width(controls),
         textOverflow: text.scrollWidth - text.clientWidth,
         hintOverflow: hint ? hint.scrollWidth - hint.clientWidth : 0,
         hintLines: lines(hint),
-        paintOverControls: cr ? round(Math.max(0, paintRight - cr.left)) : 0,
+        paintOverControls: worstOverlap(rects, cr),
         controlsOutsideCard: cr ? round(Math.max(0, cr.right - cardRight)) : 0,
-        controls: [...row.querySelectorAll('.btn, input.switch')].map((c) => controlInfo(c, card, row)),
+        controls: [...row.querySelectorAll('.btn, input.switch')].map((c) => controlInfo(c, card, row, rects)),
       };
     }
 
@@ -230,6 +273,7 @@
     const across = wrapTitled('Across devices');
 
     const histWith = (needle) => [...page.querySelectorAll('.hist-item')].find((r) => r.textContent.includes(needle));
+    settle();
     const measured = [
       measureRow('network-folder-path', rowWith(NET_MARK), { why: netFolders && netFolders.hidden ? 'Network folders is hidden in Multi-device (mac/ui-files.js sets netFolders.hidden = inMesh)' : '' }),
       measureRow('recent-path', histWith(RECENT_MARK), { text: '.hist-text', controls: '.btn' }),
@@ -241,18 +285,41 @@
     // person would (its tab button) and measure the long shared folder path there.
     const tabBtn = [...page.querySelectorAll('.tab-btn')].find((b) => b.textContent === 'Shared folders');
     if (tabBtn) tabBtn.click();
+    settle();
     measured.push(measureRow('shared-folder-path', rowWith(SHARED_MARK), { why: tabBtn ? '' : 'Shared folders tab is not in this build' }));
 
     // Missing-state probe, last: the builder returns before painting the page when files or smb
     // is absent (mac/ui-files.js: if (!f || !m) return). There is no new page to measure there, so
-    // the property checked is that the page already painted is left exactly as it was. Each is
-    // probed separately, so a return that protects one but clears the page for the other is caught.
+    // the property checked is that the page already painted is left exactly as it was: its
+    // content, its attributes, and whether it is still painted with the same box. Each is probed
+    // separately, so a return that protects one but clears or hides the page for the other is
+    // caught. Attributes and rendered visibility matter because hiding #page-files itself (a
+    // hidden attribute, display: none) leaves innerHTML untouched.
+    const attrsOf = (e) => [...e.attributes].map((a) => `${a.name}=${JSON.stringify(a.value)}`).sort().join(' ');
+    const pageSnap = () => {
+      const r = box(page);
+      return {
+        html: page.innerHTML, attrs: attrsOf(page), painted: shown(page),
+        box: r ? `${round(r.width)}x${round(r.height)}` : 'none',
+      };
+    };
     const missingState = {};
     for (const [name, patch] of [['files', { files: null }], ['smb', { smb: null }]]) {
-      const before = page.innerHTML;
+      const before = pageSnap();
       try {
         render({ ...state, ...patch });
-        missingState[name] = page.isConnected ? (page.innerHTML === before ? 'unchanged' : 'changed') : 'page removed';
+        settle();
+        if (!page.isConnected) {
+          missingState[name] = 'page removed';
+          continue;
+        }
+        const after = pageSnap();
+        const changed = [];
+        if (after.html !== before.html) changed.push('content');
+        if (after.attrs !== before.attrs) changed.push(`attributes (${before.attrs || 'none'} -> ${after.attrs || 'none'})`);
+        if (after.painted !== before.painted) changed.push(`painted (${before.painted} -> ${after.painted})`);
+        if (after.box !== before.box) changed.push(`box (${before.box} -> ${after.box})`);
+        missingState[name] = changed.length ? `changed: ${changed.join('; ')}` : 'unchanged';
       } catch (e) {
         missingState[name] = `threw: ${e.message}`;
       }
