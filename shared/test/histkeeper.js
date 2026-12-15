@@ -201,8 +201,8 @@ assert.ok(unwraps > before, 'the unlock is what opens the kept history');
 assert.strictEqual(page.history.filter((n) => n.id === 'same').length, 2, 'both same-id live rows stay in the Mesh list');
 assert.ok(page.history.includes(meshA) && page.history.includes(meshB), 'a live row keeps its identity');
 const rows = TL.build({ notifs: { history: page.historyView().history } }).filter((it) => it.kind === 'notif');
-assert.deepStrictEqual(rows.map((r) => r.meta.origin).sort(), ['phoneA', 'phoneB'], 'Activity shows one row per phone');
-assert.deepStrictEqual(rows.map((r) => r.copyText).sort(), ['A live\nlive A', 'B live\nlive B'], 'each row keeps its own Copy text');
+assert.deepStrictEqual(rows.map((r) => [r.meta.origin, r.copyText]).sort(),
+  [['phoneA', 'A live\nlive A'], ['phoneB', 'B live\nlive B']], 'Activity shows one row per phone, each with its own Copy text');
 assert.ok(!rows.some((r) => r.copyText === 'kept newer\nkept C'), 'the kept same-id row replaces or duplicates no live row');
 fs.rmSync(pdir, { recursive: true, force: true });
 
