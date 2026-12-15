@@ -1186,6 +1186,41 @@ test('a renewal that would replace usable profiles with earlier ones keeps the e
   assert.deepEqual(await earlier.leftovers(), []);
 });
 
+test('an unrelated-certificate profile does not raise the renewal floor over a usable one', async (t) => {
+  const write = (dir, name, p) => fs.writeFile(path.join(dir, name), JSON.stringify(p));
+  // A valid replacement that outlives the usable profiles but not the unrelated-certificate one.
+  const replaceAt = async (rig) => {
+    for (const [i, p] of rig.f.profiles.entries()) {
+      await write(rig.f.profileDir, `fresh-${i}.mobileprovision`,
+        { ...p, ExpirationDate: new Date((rig.f.ends + 600) * 1000).toISOString() });
+    }
+    return { stdout: 'ok' };
+  };
+  // TwinDesk's profile for this device, but signed with a certificate the installer excludes.
+  const unusable = (p, expires) => ({
+    ...p,
+    ExpirationDate: new Date(expires * 1000).toISOString(),
+    DeveloperCertificates: '<array><data>YQ==</data></array>',
+  });
+
+  // Usable profiles at T, an unusable same-device profile at T+1200, the replacement at T+600.
+  let r = await renewRig(t, replaceAt);
+  await write(r.f.profileDir, 'unusable.mobileprovision', unusable(r.f.profiles[0], r.f.ends + 1200));
+  assert.equal((await r.renewer.renew(new AbortController().signal, { udid: IPAD })).state, 'current',
+    'the replacement is longer than every usable profile, so it is accepted');
+  assert.deepEqual(await r.names(), [...Object.keys(r.unrelated), 'fresh-0.mobileprovision', 'fresh-1.mobileprovision', 'fresh-2.mobileprovision'].sort());
+
+  // Only the unusable set exists: it raises no floor at all, so the valid replacement is accepted.
+  r = await renewRig(t, replaceAt);
+  for (const [i, p] of r.f.profiles.entries()) {
+    await fs.rm(path.join(r.f.profileDir, i + '.mobileprovision'));
+    await write(r.f.profileDir, `unusable-${i}.mobileprovision`, unusable(p, r.f.ends + 1200));
+  }
+  assert.equal((await r.renewer.renew(new AbortController().signal, { udid: IPAD })).state, 'current');
+  assert.deepEqual(await r.leftovers(), []);
+});
+
+
 test('a backup that cannot be restored is kept and recovered by the next run; one renewal at a time', async (t) => {
   const fsp = require('node:fs/promises');
   const r = await renewRig(t, async () => { throw Object.assign(new Error('Command failed'), { code: 65 }); });

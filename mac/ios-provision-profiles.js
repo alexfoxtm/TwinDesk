@@ -255,10 +255,14 @@ function create({
       // A private copy: the app's own Resources stay untouched (and signed).
       await fs.cp(project, path.join(work, 'project'), { recursive: true, filter: (src) => !/(?:^|\/)(?:build|xcuserdata)(?:\/|$)/.test(path.relative(project, src)) });
       const current = await scan(null, work, signal);
-      // The best profile already covering this device, per ID: a renewal may not shorten it.
+      // The best profile already covering this device, per ID: a renewal may not shorten it. Only
+      // a profile the installer would use counts (mac/ios-developer-sign.js profiles()): one with
+      // an unrelated certificate or an expired date is excluded there, so it cannot raise this floor.
+      const now = Date.now();
       const existing = new Map();
       for (const p of current) {
-        if (p.devices.includes(udid)) existing.set(p.id, Math.max(existing.get(p.id) || 0, p.expires));
+        if (!p.devices.includes(udid) || !p.certs.includes(IDENTITY) || !(p.expires * 1000 > now)) continue;
+        existing.set(p.id, Math.max(existing.get(p.id) || 0, p.expires));
       }
       const floor = Number.isFinite(Number(minExpiry)) && Number(minExpiry) > 0 ? Number(minExpiry) : 0;
       backup = await fs.mkdtemp(path.join(path.dirname(profileDir), BACKUP_PREFIX));
