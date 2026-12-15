@@ -9765,3 +9765,43 @@ The harness is the scratch `~/orca/tmp/files-a11y-labels`, adapted for whitespac
 
 - Local only: no push, no device or input, no contacts, no signing, no heavy build.
 - The harness's bridge is a recording stub and reads `aria-label`; no platform accessibility tree was run.
+
+---
+
+# Receipt: outbox Remove names and focus across a redraw (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f1517c5f-322c0e4244a973a8`
+- Branch: `t3/mac-outbox-remove-focus`, base `704b4d95`
+- Files: `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+`704b4d95` gave each Pause and Resume its own accessible name and kept focus on the same transfer across a redraw. The outbox's Remove buttons were left as every row reading just `Remove`, and a redraw only restored focus to a Resume: a Remove focused when the list redrew was dropped with its row.
+
+## What changed
+
+- `shared/ui-outbox.js`: each Remove keeps its visible `Remove` text and its `api.forgetSend(e.id)` click, and gets an `aria-label` from the existing translated `Remove {name}` entry. The name is the row's leaf file name or `{count} file(s)`, never a path or an id. Its ordinals use `ordinalLabels` over every row, waiting and paused, since Remove is on every row; Resume's own numbering (paused rows only) and behavior are unchanged.
+- The redraw remembers the focused action as well as the entry (`resumeSend` or `forgetSend`) and restores that same action of that same entry with `focus({ preventScroll: true })`. No other entry, and no other action of the same entry, is a fallback. `dataset.forgetSend` carries the id.
+- `shared/test/ui-files-transfer-focus.js`: regression checks first for mixed waiting/paused duplicate names, whitespace normalization, same-entry-and-action focus after a redraw and a reorder, disappearance, no scroll jump, and each catalog's translated Remove template.
+- `docs/tests.md`: the Files transfer focus row now covers Remove and its receipt.
+
+## Exits (read from the logs, Node v26.15.0)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/ui-files-transfer-focus.js`, this tree | 0 (`ui-files-transfer-focus: Pause, Resume and Remove keep their own transfer across a redraw`) |
+| the same test against `704b4d95`'s `shared/ui-outbox.js` | 1 (`mixed waiting and paused duplicate names still get three different Remove names`, 1 !== 3) |
+| the same test against a disposable copy with the Remove names fixed and the old Resume-only focus restore | 1 (`a redraw keeps the focus on the same entry’s Remove`) |
+| `node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| `node shared/test/i18n.js`, `i18n-mac.js`, `mac-i18n.js` | 0 each |
+| `node --check shared/ui-outbox.js`, `node --check shared/test/ui-files-transfer-focus.js` | 0 each |
+
+The red runs used disposable copies of the test and the outbox in the session temp directory; they were deleted and are not committed. The suite stops at its first failing assertion.
+
+## Limits
+
+- The DOM is synthetic (node `vm`), not a real browser: no VoiceOver or TalkBack, so the assertions read `aria-label` and the fallback text, not a platform accessibility tree.
+- The outbox is mounted once; it is mode-independent. Pause in `mac/ui-files.js` is not touched by this change.
+- The red focus run used a hybrid copy (new names, old focus restore), because the suite stops at the first failing assertion; it was deleted and is not committed.
+- No real file transfer, device or screen input, contact, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
