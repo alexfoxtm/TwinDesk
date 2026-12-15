@@ -10408,3 +10408,65 @@ sends, 90 / 180 for the whole list, 60 for 30 colliding sends.
 - Only the Cancel templates are localized here, not every string in the Files page.
 - No product edit, device or screen input, contacts, signing, stash, push, delegation or
   heavy build was used.
+
+---
+
+# Receipt: independent expectations for the localized Cancel labels (SubQ writer, R3 HOLD)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3e6c84f3-5d0a9ce09971195c`
+- Branch: `t3/localized-cancel-test-coverage`, base `2c3628f9`
+- Files: `ios/test/run-files-view.py`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why (R3 HOLD)
+
+At `2c3628f9` the expected labels and the literal-suffix derivation called the production `tr`
+(extracted from `I18n.swift` into the harness). Replacing `I18n.swift:104`
+(`let s = I18n.shared.text(text)`) with `let s = text` made the actual label and the expectation
+English together, so every catalog check still passed. Reproduced below: the `2c3628f9` runner
+on that mutant exits 0 (203 ok, more than the 195 of the green run because the English word order
+also makes the German and Turkish collision checks reachable), which is the HOLD.
+
+## What changed
+
+- `ios/test/run-files-view.py`: `catalogText(key)` reads the raw catalog template
+  (`I18n.shared.catalog[key] ?? key`, the same resolution `text()` does), and `fill(template,
+  vars)` substitutes `{placeholders}` once, left to right, in the test. `plainLabel`,
+  `numberedLabel` and `literalSuffix` now use those, so the expectation no longer moves when
+  `tr` changes. The actual side stays the production `tr`: `cancelLabels()` is compiled from
+  `FilesView.swift` and runs the real `tr` extracted from `I18n.swift`. The two "the catalog
+  translates the template" checks read `catalogText` instead of the harness stub's `text`.
+- `docs/tests.md`: the Files page prose and its row now say the expectation is filled from the
+  raw catalog template by the test, independently of `tr`, so a `tr` that returns its key fails.
+- No runtime file changed: `I18n.swift`, `FilesView.swift` and the catalogs are untouched.
+
+## Tests (exit read from the log)
+
+The runner compiles the harness with `xcrun swiftc` and runs it.
+
+| Check | Tree | Exit |
+|---|---|---|
+| Green, changed runner | this worktree | 0 (`files-view: send row and transfer rows passed`, 195 ok, 0 FAIL) |
+| HOLD: old runner `2c3628f9` + `let s = text` | `~/orca/tmp/r3-cancel-hold` | 0 (203 ok, 0 FAIL; the expectation followed the mutant) |
+| Mutant A: `let s = text` at `I18n.swift:104` | `~/orca/tmp/r3-cancel-mutA` | 1 (74 FAIL, first `FAIL: de: plain row 0 reads exactly Senden von report.pdf abbrechen`) |
+| Mutant B: `cancelLabels()` templates replaced by English interpolation | `~/orca/tmp/r3-cancel-mutB` | 1 (74 FAIL, same first failure) |
+
+Logs: `~/orca/tmp/r3-cancel-baseline.log`, `~/orca/tmp/r3-cancel-hold.log`,
+`~/orca/tmp/r3-cancel-mutA.log`, `~/orca/tmp/r3-cancel-mutB.log`.
+
+Each mutant was applied alone in its disposable scratch copy and discarded with the tree; the
+worktree never held either mutation. Row ID coverage (`map.count == sends.count`, no rowID
+missing) and the ordinal checks (three twins as 1..3 of 3, shared leaves as 1 and 2 of 2) are
+unchanged.
+
+## Limits
+
+- The fixture compiles against recording SwiftUI stubs and reads label strings only: no
+  VoiceOver speech, layout, rendering, device or Split View resize.
+- `fill` is a simple one-pass substitution for these two templates, not a general
+  reimplementation of `tr`: no `plain()` of non-string values, and the catalog fallback is the
+  key itself (these keys carry no `|`). The actual side remains the production code.
+- Only the Cancel templates are localized, and only the map is exercised, not the Cancel
+  button or its fallback.
+- No device or screen input, contacts, real data, signing, stash, push, delegation or heavy
+  build was used.

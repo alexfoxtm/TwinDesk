@@ -11,10 +11,12 @@ folder caption must keep wrapping with no line limit.
 
 What the stubs can see: which views are built, the whole name handed to Text, the two-line
 limit and middle truncation, every Cancel button and the batch it cancels, the state words and
-the progress value. The Cancel rows also run once per shipped catalog (Lang/<code>.json) with
-the production tr, so the localized templates are exercised, not only English. What they
-cannot: layout, rendering, VoiceOver, a device or a Split View resize. Those stay in the receipt
-as visual limits.
+the progress value. The Cancel rows also run once per shipped catalog (Lang/<code>.json) against
+the production tr, so the localized templates are exercised, not only English; the expected
+labels are filled from the raw catalog templates here, independently of tr, so a tr that
+returns its key cannot move the expectation with the actual label. What they cannot: layout,
+rendering, VoiceOver, a device or a Split View resize. Those stay in the receipt as visual
+limits.
 
 Run from the repository root: python3 ios/test/run-files-view.py
 """
@@ -550,11 +552,29 @@ let leafOf: (String) -> String = { name in
     let n = (name as NSString).lastPathComponent
     return n.isEmpty ? name : n
 }
-// The exact label the shipped catalog gives a send, built from the catalog text here and not
-// from cancelLabels()'s own template choices.
-let plainLabel: (String) -> String = { name in tr(plainKey, ["name": name]) }
+// The raw catalog template for a key, or the English key itself when the catalog has none:
+// exactly what production text() resolves before tr() fills placeholders.
+let catalogText: (String) -> String = { key in I18n.shared.catalog[key] ?? key }
+// Fills {placeholders} once, left to right, independently of the production tr: a tr replaced
+// by its key must not also replace the expectation built here.
+let fill: (String, [String: String]) -> String = { template, vars in
+    var out = ""
+    var rest = template[template.startIndex...]
+    while let open = rest.firstIndex(of: "{") {
+        let after = rest.index(after: open)
+        guard let close = rest[after...].firstIndex(of: "}") else { break }
+        out += String(rest[..<open])
+        let token = String(rest[after..<close])
+        out += vars[token] ?? String(rest[open...close])
+        rest = rest[rest.index(after: close)...]
+    }
+    return out + String(rest)
+}
+// The exact label the shipped catalog gives a send, built from the raw catalog template with
+// the substitution above, not from tr() and not from cancelLabels()'s own template choices.
+let plainLabel: (String) -> String = { name in fill(catalogText(plainKey), ["name": name]) }
 let numberedLabel: (String, Int, Int) -> String = { name, index, count in
-    tr(numberedKey, ["name": name, "index": index, "count": count])
+    fill(catalogText(numberedKey), ["name": name, "index": String(index), "count": String(count)])
 }
 // Every send must have exactly one entry, none missing, and each entry must be the expected
 // label. The expected labels come from the catalog, so an English-only label fails.
@@ -575,14 +595,14 @@ let exactLabels: (String, String, [String], [String]) -> Void = { code, what, na
 // The literal name whose plain Cancel label would equal `name`'s numbered one, ignoring the
 // leaf reduction: nil when the templates leave no such split (German, Turkish word order).
 let literalSuffix: (String) -> String? = { name in
-    let numbered = tr(numberedKey, ["name": name, "index": 1, "count": 2])
-    let emptyPlain = tr(plainKey, ["name": ""])
+    let numbered = numberedLabel(name, 1, 2)
+    let emptyPlain = plainLabel("")
     for cut in 0...emptyPlain.count {
         let p = String(emptyPlain.prefix(cut))
         let s = String(emptyPlain.dropFirst(cut))
         guard numbered.hasPrefix(p), numbered.hasSuffix(s), numbered.count >= p.count + s.count else { continue }
         let literal = String(numbered.dropFirst(p.count).dropLast(s.count))
-        if tr(plainKey, ["name": literal]) == numbered { return literal }
+        if plainLabel(literal) == numbered { return literal }
     }
     return nil
 }
@@ -590,8 +610,8 @@ let literalSuffix: (String) -> String? = { name in
 for code in ["de", "es", "he", "pt-BR", "ru", "tr", "zh-CN", "zh-TW"] {
     loadCatalog(code)
     print("===== \(code) =====")
-    check(I18n.shared.text(plainKey) != plainKey, "\(code): the catalog translates the plain Cancel template")
-    check(I18n.shared.text(numberedKey) != numberedKey, "\(code): the catalog translates the numbered Cancel template")
+    check(catalogText(plainKey) != plainKey, "\(code): the catalog translates the plain Cancel template")
+    check(catalogText(numberedKey) != numberedKey, "\(code): the catalog translates the numbered Cancel template")
     exactLabels(code, "plain", ["report.pdf"], [plainLabel("report.pdf")])
     exactLabels(code, "path", ["Photos/IMG_0001.HEIC"], [plainLabel("IMG_0001.HEIC")])
     let twins = ["Q1 notes.txt", "Q1  notes.txt", "Q1 notes.txt "]
