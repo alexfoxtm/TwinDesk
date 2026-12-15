@@ -9561,3 +9561,49 @@ No run failed at the stranger check (`:214`).
 - The thread is blocked only in the disposable copies; the committed test has no block.
 - No device or input was touched, nothing was signed, and nothing is pushed.
 - `docs/tests.md` has no input-lane row and `docs/protocol.md` only lists the suite, so no doc line became false; no docs change.
+
+# Receipt: Activity focus and peer origin ported onto the integrated fork head
+
+- Worktree: `.t3/worktrees/twindesk/t3-dd87d34c-18beec84c8844647`, branch `t3/activity-focus-peer-origin`.
+- Base: fast-forward `268c4456..7469fe08` (3 local commits: `cc86c96f`, `b1f09b76`, `7469fe08`). No push.
+- Ported: `864f71d0..29272b10`, three source commits: `b5a87d6f` (focus after a row edit), `2c3e6b34` (peer origin in the normalized metadata), `29272b10` (origin in the row descriptor and focus guard, the R3 fix).
+- Not imported: `efd95741` (`Keep the newer row when an Activity id appears twice`), the dedupe change. `TL.dedupeSort` keeps its one-row-per-id policy from this branch.
+
+## Source receipts kept
+
+- `b5a87d6f`: a visible edit replaces its Activity row, so focus on that row's Copy or Show fell to the body. Buttons carry `data-action`; after a replacement the same item's same action gets focus back with `preventScroll`, and a lost action or another item gets none. Its fixture now models `document.activeElement`, `focus()`, `contains()` and the drop on removal.
+- `2c3e6b34`: two mesh peers can post one notification id at one time. `fromNotif` keeps the history item's `from` as `meta.origin`, so the single kept row can be told apart when the kept item switches peer. Its paint-key fix was superseded by the next receipt; the metadata part is kept.
+- `29272b10` (R3 HOLD on `2c3e6b34`): origin in the whole-list paint key rebuilt every row when one peer replaced another's same-id post, so an unchanged sibling lost its node, button, focus and Copy state. Origin is compared in the per-row descriptor and in the focus guard instead, so only the switched row is rebuilt and gets no focus back, while a same-peer edit still does.
+
+## Integration
+
+- `sameKey` keeps `7469fe08`'s direct field comparisons (no key arrays) and adds `a.origin === b.origin`.
+- `sync` keeps the `d.it = n.it` refresh, so a suffix past the preview stays current for Copy, and adds the focus guard with `d.origin === n.origin`. The unique-id check counts in a loop rather than `filter`, so a replacement allocates no array.
+- The whole-list paint key is unchanged (no origin), so an origin-only change takes the per-row sync path.
+- `shared/timeline.js` gains only the `origin` metadata; no dedupe behavior changed.
+- The docs row keeps `7469fe08`'s benchmark text for both `mac/bench/notif-history-bench.js` and `mac/bench/activity-repaint-bench.js`, adds the focus/origin findings, and lists `shared/timeline.js`.
+- Tests: harness focus/document model; focus kept on the same action after an edit; one shared-id row rebuilt and its focus/Copy dropped on a peer switch; an unchanged sibling keeps node, button and focus. Suffix freshness is the existing `7469fe08` case and still passes.
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0). Exit codes read from the log.
+
+| Check | Command | Exit |
+|---|---|---|
+| Activity timeline fixture | `node shared/test/timeline.js` | 0 |
+| Mutant: origin out of the row comparison | `node shared/test/timeline.js` | 1 (`another peer's item is not the same row`) |
+| Mutant: origin out of the focus guard | `node shared/test/timeline.js` | 1 (`focus is dropped, not inherited`) |
+| Mutant: origin back in the whole-list paint key | `node shared/test/timeline.js` | 1 (`the unchanged sibling keeps its node`) |
+| Mutants reverted | `node shared/test/timeline.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 (`page-scripts: ok`) |
+| Syntax | `node --check shared/ui-timeline.js`, `node --check shared/timeline.js`, `node --check shared/test/timeline.js` | 0 each |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The DOM is synthetic, not real browser focus; no browser, device or input was run.
+- Origin is the history item's `from`. An item without it has `origin: ''`, so two such items that share an id and time are still told apart only by the id guard.
+- The sibling fixture's two peers post identical text, so Copy content cannot tell the rows apart; the descriptor and focus-guard mutants above cover the switched-row drop.
+- The dedupe change `efd95741` is not part of this port, so its newer-row policy is not asserted here.
+- No push, no signing, no stash, no delegation, no heavy build.
