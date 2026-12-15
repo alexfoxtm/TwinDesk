@@ -91,13 +91,14 @@
     if (st.reply) btns.push(button(t('Reply'), () => openReply(), st.code ? '' : 'primary'));
     row.replaceChildren(...btns);
     row.hidden = !btns.length || replying;
-    // Refused or expired: the typed words stay in the box; an expired offer cannot be sent again.
+    // Refused or expired: the typed words stay in the box. An expired offer cannot send, and in
+    // Direct and Mesh the next notification is a new Reply session, so the notice points there.
     // Once expired, a draft Escape hid comes back by itself, so its words stay reachable to read
     // or copy. It is not focused, and Send stays refused until the phone shows that offer again.
     const draft = $('replyBox').value.trim();
     const expired = st.notice === 'expired';
     $('replyRow').hidden = !replying && !(draft && expired);
-    $('notice').textContent = expired ? t('Reply here once the phone shows this chat’s notification again.')
+    $('notice').textContent = expired ? t('This notification expired. Reply from the next notification.')
       : st.notice === 'refused' ? t('Not sent') : '';
     $('notice').hidden = !$('notice').textContent;
     $('send').disabled = expired;

@@ -1184,6 +1184,7 @@
   "Rename": "Umbenennen",
   "Reply": "Antworten",
   "Reply here once the phone shows this chat’s notification again.": "Antworte hier, sobald das Smartphone eine Mitteilung aus diesem Chat zeigt.",
+  "This notification expired. Reply from the next notification.": "Diese Mitteilung ist abgelaufen. Antworte über die nächste Mitteilung.",
   "Resolution": "Auflösung",
   "Restart": "Neu starten",
   "Restart TwinDesk": "TwinDesk neu starten",
