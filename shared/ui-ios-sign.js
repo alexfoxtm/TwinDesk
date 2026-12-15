@@ -317,6 +317,7 @@
       const expEmailRow = UI.row('Apple ID', tr('Sent only to Apple. Not stored on {computer}.', { computer: here }), [expEmail], { literal: true });
       const expPassRow = UI.row(tr('Password'), tr('Used once to sign in and never stored.'), [expPass], { literal: true });
       let expUdid = '';
+      let expForm = '';
       const revive = () => {
         if (expEmailRow.hidden) return act({ a: 'revive', udid: expUdid });
         if (!expEmail.value.trim() || !expPass.value) return;
@@ -524,6 +525,16 @@
           : tr('When a new release is out, {computer} signs and installs it on the device the same way as a refresh. The app and its data stay.', { computer: Here }));
         if (local) pass.value = '';
         anisette.textContent = tr('Your Apple ID and password are sent only to Apple. Apple’s sign-in also requires an anisette server ({server}). It never receives your credentials, but it does hold the device identity Apple trusts after two-factor verification.', { server: v.anisette || 'ani.iloader.app' });
+        // The Apple ID typed for an expired device belongs to the form on screen. A device switch,
+        // signing off (this return), developer mode, or retiring the form drops it. The same open
+        // form keeps what is being typed: that case is still this device. Signing off returns
+        // before the card is drawn, so the values are cleared here.
+        const expiredNow = v.expired;
+        const viaPhoneNow = !!(expiredNow && expiredNow.apps && !expiredNow.apps.find((a) => a.twindesk) && v.phone && v.phone.signedIn);
+        const typedLive = !!(expiredNow && expiredNow.seen && on && !local && !v.saved && !viaPhoneNow);
+        const expFormKey = typedLive ? `${v.udid || ''}\0${expiredNow.udid}` : '';
+        if (!typedLive || expFormKey !== expForm) expEmail.value = expPass.value = '';
+        expForm = expFormKey;
         if (!on) return;
 
         // ---- the devices ----

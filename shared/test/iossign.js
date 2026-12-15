@@ -780,6 +780,33 @@ const until = async (what, fn) => {
   assert.strictEqual(told2.length, 3, 'the legacy shape still remembers A');
   r.sign.close();
 
+  // USB keeps A selected after the live session moves to B. revive asks the iPhone only for that
+  // same device, as refreshAll does, and does not queue B.
+  r = rig({ keep: false, auto: false, mode: 'apple' });
+  await until('the device', () => r.sign.view.udid === UDID && r.sign.view.available);
+  r.sign._look = async () => {};
+  r.sign.developer = { bundled() { return false; } };
+  r.sign.devices = [
+    { udid: UDID, name: 'Phone A', muxUdid: UDID, usb: true, connection: 'usb' },
+    { udid: UDID2, name: 'Phone B', muxUdid: UDID2, usb: false, connection: 'wifi' },
+  ];
+  r.sign.usbSerials = () => [UDID];
+  r.sign.setCfg({ mode: 'apple', keep: false, appleDevice: UDID, device: { 'phone-1': UDID2 } });
+  r.sign.apps[UDID] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: Math.floor(Date.now() / 1000) - 60, twindesk: true }];
+  r.sign.phone = { signedIn: true, email: 'a@b.c', until: FUTURE, auto: true };
+  assert.strictEqual(r.sign._udid(), UDID, 'USB selection stays on A');
+  assert.strictEqual(r.sign._udid({ session: true }), UDID2, 'the live session is B');
+  const wants = r.of(T.WANT).length;
+  r.sign.refreshAll(UDID);
+  r.sign.act({ a: 'revive', udid: UDID });
+  assert.strictEqual(r.of(T.WANT).length, wants, 'revive does not ask B while A stays selected');
+  assert.ok(!r.sign.queued, 'revive does not queue B');
+  r.sign.setCfg({ device: { 'phone-1': UDID } });
+  r.sign.act({ a: 'revive', udid: UDID });
+  assert.strictEqual(r.of(T.WANT).length, wants + 1, 'the same live device is still asked');
+  assert.deepStrictEqual([r.of(T.WANT).at(-1).now, r.of(T.WANT).at(-1).all], [true, true]);
+  r.sign.close();
+
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('iossign: ok');
   process.exit(0);

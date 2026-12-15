@@ -329,4 +329,25 @@ assert.strictEqual(signBtn.disabled, true, 'not while a run goes');
 update(exp({ devices: [], udid: '', apps: [], expired: { udid: 'U1', name: '', seen: false, apps: [{ ...tdGone }, { bundleId: 'x', name: 'Other', expires: gone }] } }));
 assert.strictEqual(signBtn.hidden, true);
 assert.match(card('Expired').children.find((c) => c.label).label.textContent, /your iPhone or iPad/);
+// The expired Apple ID is only for the form on screen. A device switch, signing off, developer
+// mode, or retiring the form drops both fields.
+const pad = [{ udid: 'U2', name: 'An iPad', usb: true, wifi: false }];
+const expiredOn = (udid, name) => ({ udid, name, seen: true, apps: [{ ...tdGone }] });
+update(exp({ saved: null }));
+const expEmail = expInputs()[0];
+const expPass = expInputs()[1];
+const typeExpired = () => { expEmail.value = 'a@b.c'; expPass.value = 'stay'; };
+const cleared = (why) => assert.deepStrictEqual([expEmail.value, expPass.value], ['', ''], why);
+typeExpired();
+update(exp({ saved: null, udid: 'U2', devices: pad, expired: expiredOn('U2', 'An iPad') }));
+cleared('device switch');
+typeExpired();
+update(exp({ saved: null, on: false, udid: 'U2', devices: pad, expired: expiredOn('U2', 'An iPad') }));
+cleared('signing off');
+typeExpired();
+update(exp({ saved: null, mode: 'developer', udid: 'U2', devices: pad, expired: expiredOn('U2', 'An iPad') }));
+cleared('developer mode');
+typeExpired();
+update(exp({ saved: null, udid: 'U2', devices: pad, expired: null }));
+cleared('form retired');
 console.log('ui-ios-sign: ok');

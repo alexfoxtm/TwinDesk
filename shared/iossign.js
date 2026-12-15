@@ -29,7 +29,9 @@
 // Expired (view.expired): apps on the device whose profile has run out don't open, TwinDesk among
 // them, and an expired TwinDesk can't ask for its own refresh. The page then offers one button at
 // its top, Refresh all with the saved session (this device's or another's of the same Apple ID), or
-// an Apple ID typed there (revive); a desktop notification says so once when it's TwinDesk.
+// an Apple ID typed there (revive). The iPhone is asked only when that session is the device being
+// signed, so a USB selection left on another device is not asked and is not queued for it. A desktop
+// notification says so once when it's TwinDesk.
 //
 // Updates: the latest release is looked up (every 6 hours while this is on). When the TwinDesk on the
 // device is older, Update TwinDesk (here, or on the iPhone: sign.start {update}) signs and installs
@@ -1574,7 +1576,14 @@ class IosSign extends EventEmitter {
       req.state = state;
       return this._start({ from: 'kept', udid: u, all: true }, req);
     }
-    if (this._ios() && this.phone && this.phone.signedIn) return this._want({ now: true, all: true });
+    // The iPhone's app refreshes only the device this session is bound to. A USB selection that
+    // stays on another device must not ask the live session, and must not queue it: a later state
+    // from that session would refresh the wrong device. refreshAll uses the same check. With no
+    // developer split there is one device, so the session check is not required.
+    if (this._ios() && this.phone && this.phone.signedIn) {
+      if (!this.developer || u === this._udid({ session: true })) return this._want({ now: true, all: true });
+      return;
+    }
     fail({ kind: 'auth', message: 'No saved session: sign in with your Apple ID and password' });
   }
 
