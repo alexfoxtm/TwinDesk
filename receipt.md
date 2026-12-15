@@ -8556,3 +8556,30 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0). Exit codes rea
 | Syntax | `node --check shared/ui-search.js`, `node --check shared/test/search-keyboard.js` | 0 each |
 
 The keyboard test still checks the optimization: after every press at most two `aria-selected` writes and two class changes, the same 12 nodes, the input still focused, and one scroll targeting the expected row. The dismissal suite's 12 passes include both CSS-hidden cases (a control, and an ancestor, hidden only by `display: none`).
+
+# 2026-12-15 · Activity row edit keeps focus on the same action
+
+- Worktree: `.t3/worktrees/twindesk/t3-17cfac55-16982d268ef21192`, base `864f71d0`.
+- Finding: a visible edit in Activity replaces its row. When Copy or Show in that row had focus, the replacement dropped focus to the body.
+- Fix: action buttons carry `data-action` (`copy` / `reveal`). Before a row is replaced, `sync` reads the focused action only when the focused control belongs to that row. After the replacement it restores focus only when the old and new rows have the same item id and that id is unique in the new list, using `focus({ preventScroll: true })`. A lost action or another item gets no focus.
+- Files: `shared/ui-timeline.js`, `shared/test/timeline.js`, `docs/tests.md`, this receipt. No push, no device, no signing.
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0). Exit codes read from the log.
+
+| Check | Command | Exit |
+|---|---|---|
+| Activity timeline fixture | `node shared/test/timeline.js` | 0 |
+| Mutant: focus restore condition forced false | `node shared/test/timeline.js` | 1 (`focus follows the same item and action`) |
+| Mutant reverted | `node shared/test/timeline.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 (`page-scripts: ok`) |
+| Syntax | `node --check shared/ui-timeline.js`, `node --check shared/test/timeline.js` | 0 each |
+
+The fixture's DOM now models `document.activeElement`, `focus()`, `contains()` and the blur on removal. It asserts that a same-item edit keeps Copy focused with `preventScroll`, that an edit which removes Copy or Show leaves focus on the body, and that an item filtered out hands focus to no other row.
+
+## Limits
+
+- The DOM is synthetic, not real browser focus; no browser or device was run.
+- A revealable incoming file row's visible fields are fixed by its id and paint key, so the positive Show replacement is unreachable; Show is covered by the lost-action case.
+- `TL.dedupeSort` keeps one row per id, so a same-id duplicate cannot reach the list; the unique-id guard is defensive and has no reachable fixture.

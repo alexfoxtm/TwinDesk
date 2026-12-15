@@ -279,9 +279,12 @@ for (const locale of ['zh-CN', 'ru', 'pt-BR', 'tr']) {
 
 // The page: literal text, search caret, copy and reveal, history unlock only while it is open.
 function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel', opts = {}) {
+  // Enough of a document that a row replacement drops the focused control, as a real one does.
+  const doc = { activeElement: null, body: null };
   class El {
     constructor(tag, props = {}, children = []) {
       this.tag = tag; this.children = []; this.attrs = {}; this.hidden = false; this._text = '';
+      this.ownerDocument = doc;
       this.classList = { toggle: (c, on) => { const set = new Set((this.className || '').split(/\s+/).filter(Boolean)); if (on) set.add(c); else set.delete(c); this.className = [...set].join(' '); } };
       for (const [k, v] of Object.entries(props || {})) {
         if (k === 'class') this.className = v;
@@ -292,9 +295,25 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel', opts
       this.append(...[].concat(children || []));
     }
     setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+    contains(node) {
+      if (!node) return false;
+      if (node === this) return true;
+      return this.children.some((c) => c && typeof c === 'object' && typeof c.contains === 'function' && c.contains(node));
+    }
+    focus(focusOpts) { this.focusedWith = focusOpts || null; doc.activeElement = this; }
     append(...items) { for (const c of items) if (c != null && c !== false) this.children.push(c); }
-    replaceChildren(...items) { this.children = items.filter((c) => c != null && c !== false); }
-    replaceChild(next, old) { const i = this.children.indexOf(old); if (i >= 0) this.children[i] = next; return old; }
+    replaceChildren(...items) {
+      const removed = this.children;
+      this.children = items.filter((c) => c != null && c !== false);
+      if (doc.activeElement && removed.some((c) => c && typeof c === 'object' && typeof c.contains === 'function' && c.contains(doc.activeElement))) doc.activeElement = doc.body;
+    }
+    replaceChild(next, old) {
+      const i = this.children.indexOf(old);
+      if (i >= 0) this.children[i] = next;
+      if (doc.activeElement && old && typeof old.contains === 'function' && old.contains(doc.activeElement)) doc.activeElement = doc.body;
+      return old;
+    }
     get textContent() { return this._text + this.children.map((c) => typeof c === 'string' ? c : c.textContent).join(''); }
     set textContent(v) { this._text = v == null ? '' : String(v); this.children = []; }
   }
@@ -315,13 +334,15 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel', opts
   vm.runInNewContext(read('shared/timeline.js') + '\n' + read(src), sandbox, { filename: src });
   const page = { isConnected: false, hidden: true, offsetParent: null };
   const body = el('div');
+  doc.body = body;
+  doc.activeElement = body;
   const render = tab.build(body, page);
   const card = body.children[0];
   const search = card.children[0].children[0];
   const chips = card.children[0].children[1].children;
   const list = card.children[1];
   const empty = card.children[2];
-  return { tab, render, page, search, chips, list, empty, UI };
+  return { tab, render, page, search, chips, list, empty, UI, doc, body };
 }
 
 {
@@ -708,4 +729,79 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   calls.length = 0;
   copyOf(h.list.children[0]).onclick();
   assert.deepStrictEqual(calls, ['Room B\nhello'], 'Copy reads the item the row shows');
+}
+
+// A visible edit replaces its row. When that row's Copy or Show had focus, the same item's same
+// action gets it back without scrolling; a row that lost the action, or a different item at that
+// index, is never focused instead.
+{
+  let now = 1700000000000;
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(now); }
+    static now() { return now; }
+  }
+  const h = harness({ copyLiteral: () => {} }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: (ts) => `ago ${Math.round((now - ts) / 1000)}`,
+  });
+  const buttonOf = (row, label) => row.children.find((c) => c.tag === 'button' && (!label || c.textContent === label));
+  const state = {
+    notifs: {
+      history: [
+        { id: 'n1', at: now, appName: 'Mail', title: 'Room A', body: 'hello' },
+        { id: 'n2', at: now - 1000, appName: 'Chat', title: 'Other', body: 'there' },
+      ],
+    },
+  };
+  h.render(state);
+  const rowA = h.list.children[0];
+  const rowB = h.list.children[1];
+  const copyA = buttonOf(rowA, 'Copy');
+  const copyB = buttonOf(rowB, 'Copy');
+  assert.ok(copyA && copyB);
+  copyA.focus({ preventScroll: true });
+  assert.strictEqual(h.doc.activeElement, copyA);
+
+  state.notifs.history[0] = { ...state.notifs.history[0], title: 'Room B' };
+  h.render(state);
+  const edited = h.list.children[0];
+  assert.notStrictEqual(edited, rowA, 'the visible edit really replaced the row');
+  assert.strictEqual(buttonOf(edited, 'Copy'), h.doc.activeElement, 'focus follows the same item and action');
+  assert.strictEqual(buttonOf(edited, 'Copy').focusedWith.preventScroll, true, 'the restored focus does not scroll');
+  assert.strictEqual(h.list.children[1], rowB, 'the other row is untouched');
+  assert.strictEqual(buttonOf(rowB, 'Copy'), copyB, 'and keeps its own button');
+
+  // An edit that removes Copy leaves focus on the body: another control is not focused instead.
+  buttonOf(edited, 'Copy').focus();
+  state.notifs.history[0] = { ...state.notifs.history[0], title: '', body: '' };
+  h.render(state);
+  assert.strictEqual(buttonOf(h.list.children[0], 'Copy'), undefined, 'no Copy is left to focus');
+  assert.strictEqual(h.doc.activeElement, h.doc.body, 'a lost action is not replaced with another');
+
+  // Show is preserved by the same rule, and lost the same way when the file can no longer be revealed.
+  const file = { name: 'a.txt', path: '/tmp/a.txt', at: now, ok: true };
+  h.render({ files: { recent: [file] } });
+  const show = buttonOf(h.list.children[0], 'Show in Finder');
+  assert.ok(show);
+  show.focus({ preventScroll: true });
+  h.render({ files: { recent: [{ ...file, ok: false }] } });
+  assert.strictEqual(buttonOf(h.list.children[0], 'Show in Finder'), undefined);
+  assert.strictEqual(h.doc.activeElement, h.doc.body, 'Show is not handed to another control');
+
+  // A filtered-out item hands focus to no other row.
+  const fresh = {
+    notifs: {
+      history: [
+        { id: 'm1', at: now, appName: 'Mail', title: 'Alpha', body: 'a' },
+        { id: 'm2', at: now - 1000, appName: 'Chat', title: 'Beta', body: 'b' },
+      ],
+    },
+  };
+  h.render(fresh);
+  const betaCopy = buttonOf(h.list.children[1], 'Copy');
+  betaCopy.focus();
+  h.search.value = 'Alpha';
+  h.search.oninput();
+  assert.strictEqual(h.list.children.length, 1);
+  assert.strictEqual(h.doc.activeElement, h.doc.body, 'a filtered-out item hands focus to no other');
 }

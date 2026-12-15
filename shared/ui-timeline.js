@@ -192,8 +192,30 @@ UI.tab({
           Object.assign(d, next[i], { timeEl: d.timeEl });
           if (age) setTime(d);
         } else {
+          const action = focusedAction(list.children[i]);
           list.replaceChild(rowOf(next[i]), list.children[i]);
           rows[i] = next[i];
+          // Only the same item (its id is unique in the list) and the same action get focus back:
+          // never another row, and never another control of this one.
+          if (action && d && d.it.id === next[i].it.id && next.filter((n) => n.it.id === next[i].it.id).length === 1) {
+            focusAction(list.children[i], action);
+          }
+        }
+      }
+    }
+    // The action of the focused control when it belongs to `row`, else ''. Buttons carry their
+    // action so a rebuilt row can find that same action again.
+    function focusedAction(row) {
+      const active = list.ownerDocument && list.ownerDocument.activeElement;
+      if (!active || !row || typeof row.contains !== 'function' || !row.contains(active)) return '';
+      return (active.getAttribute && active.getAttribute('data-action')) || '';
+    }
+    function focusAction(row, action) {
+      if (!action) return;
+      for (const child of row.children) {
+        if (child.getAttribute && child.getAttribute('data-action') === action) {
+          if (typeof child.focus === 'function') child.focus({ preventScroll: true });
+          return;
         }
       }
     }
@@ -202,6 +224,11 @@ UI.tab({
       const when = whenOf(d.it.at);
       const text = when ? ' · ' + when : '';
       if (d.timeEl.textContent !== text) d.timeEl.textContent = text;
+    }
+    function actionButton(action, label, onClick) {
+      const b = UI.button(label, onClick, 'small');
+      b.setAttribute('data-action', action);
+      return b;
     }
     function rowOf(d) {
       const titleEl = el('div', { class: 'hist-preview selectable', text: d.title });
@@ -217,8 +244,8 @@ UI.tab({
       return el('div', { class: 'hist-item' }, [
         el('span', { class: `tl-kind ${d.kind}`, attrs: { 'aria-hidden': 'true' } }, [UI.icon(d.kind === 'notif' ? 'bell' : d.kind === 'call' ? 'call' : d.kind === 'file' ? 'files' : 'clipboard')]),
         el('div', { class: 'hist-text' }, [titleEl, el('div', { class: 'hint' }, bits)]),
-        d.canCopy ? UI.button(t('Copy'), () => copyItem(d.it), 'small') : null,
-        d.canReveal ? UI.button(t(revealLabel()), () => TL.revealItem(d.it, UI.state, api), 'small') : null,
+        d.canCopy ? actionButton('copy', t('Copy'), () => copyItem(d.it)) : null,
+        d.canReveal ? actionButton('reveal', t(revealLabel()), () => TL.revealItem(d.it, UI.state, api)) : null,
       ]);
     }
 
