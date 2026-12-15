@@ -189,6 +189,8 @@ const buttons = (root, text) => root.querySelectorAll('button').filter((b) => b.
 const findButton = (root, text) => buttons(root, text)[0];
 // The rows keep the batches' order, so the nth Pause is the nth batch's.
 const pauseAt = (root, i) => buttons(root, 'Pause')[i];
+// What has the focus, by the batch the page tags it with: the row's position may move.
+const focusedPause = (document) => (document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.pauseBatch || null : null);
 
 // One Pause scenario per mode: the same page code, with UI.inMesh on or off.
 for (const mesh of [false, true]) {
@@ -211,12 +213,19 @@ for (const mesh of [false, true]) {
   render(state({ files: { outBatches: [batch('b1', 20), batch('b2', 5)] } }));
   pauseAt(body, 1).focus();
   render(state({ files: { outBatches: [batch('b1', 30), batch('b2', 5)] } }));
-  assert.ok(document.activeElement === pauseAt(body, 1), `${mode}: focus stays on its own batch`);
+  assert.equal(focusedPause(document), 'b2', `${mode}: focus stays on its own batch`);
+
+  // Reordered: the focused batch moves to the first row; exact identity, not the index, decides.
+  pauseAt(body, 1).focus();
+  render(state({ files: { outBatches: [batch('b2', 6), batch('b1', 30)] } }));
+  assert.equal(focusedPause(document), 'b2', `${mode}: after a reorder the focus is on the same batch`);
+  assert.ok(document.activeElement === pauseAt(body, 0), `${mode}: the same batch, now the first row`);
 
   // The focused batch disappears: no other transfer takes the focus.
-  pauseAt(body, 1).focus();
+  pauseAt(body, 0).focus();
   render(state({ files: { outBatches: [batch('b1', 40)] } }));
   assert.ok(document.activeElement === document.body, `${mode}: a gone batch leaves the focus on the body`);
+  assert.equal(focusedPause(document), null, `${mode}: a gone batch leaves no Pause focused`);
   assert.ok(document.activeElement !== pauseAt(body, 0), `${mode}: never another transfer's Pause`);
 
   // Cancel is one element for the page's life, so a progress update cannot discard its focus.
@@ -258,6 +267,8 @@ function mountOutbox() {
   const entry = (id, extra = {}) => ({ id, state: 'paused', name: `${id}.txt`, files: 1, peerName: 'Desk', at: 1, ...extra });
   // The entries keep their order, so the nth Resume is the nth paused entry's.
   const resumeAt = (i) => buttons(box.card, 'Resume')[i];
+  // What has the focus, by the entry the outbox tags it with: the row's position may move.
+  const focusedResume = (document) => (document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.resumeSend || null : null);
 
   box.update({ outboxHours: 24, outbox: [entry('o1')] });
   const first = resumeAt(0);
@@ -272,12 +283,26 @@ function mountOutbox() {
   box.update({ outboxHours: 24, outbox: [entry('o1'), entry('o2')] });
   resumeAt(1).focus();
   box.update({ outboxHours: 24, outbox: [entry('o1', { name: 'renamed again.txt' }), entry('o2')] });
-  assert.ok(document.activeElement === resumeAt(1), 'focus stays on its own entry');
+  assert.equal(focusedResume(document), 'o2', 'focus stays on its own entry');
 
+  // Reordered: the focused entry moves to the first row; exact identity, not the index, decides.
+  resumeAt(1).focus();
+  box.update({ outboxHours: 24, outbox: [entry('o2'), entry('o1', { name: 'renamed once more.txt' })] });
+  assert.equal(focusedResume(document), 'o2', 'after a reorder the focus is on the same entry');
+  assert.ok(document.activeElement === resumeAt(0), 'the same entry, now first');
+
+  // Back to a known order: o1 first.
+  box.update({ outboxHours: 24, outbox: [entry('o1'), entry('o2')] });
   resumeAt(0).focus();
   box.update({ outboxHours: 24, outbox: [entry('o1', { state: 'waiting' }), entry('o2')] });
   assert.ok(document.activeElement === document.body, 'a resumed entry leaves the focus on the body');
   assert.ok(document.activeElement !== resumeAt(0), 'never another entry’s Resume');
+
+  // The focused entry is removed: no other entry takes the focus.
+  resumeAt(0).focus();
+  box.update({ outboxHours: 24, outbox: [entry('o1')] });
+  assert.ok(document.activeElement === document.body, 'a removed entry leaves the focus on the body');
+  assert.equal(focusedResume(document), null, 'a removed entry leaves no Resume focused');
 }
 
 console.log('ui-files-transfer-focus: Pause and Resume keep their own transfer across a redraw');
