@@ -4264,3 +4264,43 @@ The strict parse replaces a hand-rolled extraction that finds the first `<plist`
 ## Honest limits
 
 No real Apple-signed profile was available here: every CMS envelope is synthetic, signed by an ephemeral certificate. `security cms -D` imports that certificate into a throwaway keychain under the fixture's fake HOME, never the login keychain. No full app build, no notarization and no device launch; the identity sweep runs in the packaging fixture on real codesign output from copied binaries. Nothing is pushed.
+
+---
+
+# Mac keychain, post-Neon pass: fail-closed team identifier (owner-approved, not a new round)
+
+- worktree: `~/.t3/worktrees/twindesk/t3-47e7cb29-cbfc119aefa4c830`, branch `t3/keychain-platform-gate`, base `36e70422`
+- direction: no push, no force-push, no upstream, no tags, no merge to main
+
+## Finding applied (Astra, reproduced synthetically)
+
+The checker coerced a non-string team identifier to `''` and compared the team only when the value was truthy, so a profile with a **missing**, **empty** or **integer** `com.apple.developer.team-identifier` exited 0 and proceeded to privileged helper signing. Pre-fix probe (old checker, synthetic CMS profiles): valid 0, missing 0, empty 0, integer 0.
+
+## Fix
+
+- `mac/scripts/check-keychain-profile.js`: python3 now emits a non-string team identifier as `null` (never `''`), and `check()` requires it to be a string, ten uppercase alphanumerics, and equal to the expected team **before any grant comparison**. Missing, empty, non-string and mismatched values all refuse with exit 1, so no privileged signing happens.
+- Fixtures: `mac/test/keychain.test.js` adds missing, empty and integer team identifier profiles (each granting the helper id and group) and keeps the wildcard accept with a team identifier; `mac/test/build-app-stale.js` builds the same three shapes and expects exit 1 with nothing signed, and its structural misplaced-grant profiles now carry a correctly placed team identifier so their refusal stays about the misplaced grant. `docs/tests.md` row updated.
+
+## Tests (exit read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Keychain store, bridge, profile gate | `node mac/test/keychain.test.js` | 0 (`keychain: ok`) |
+| Packaging fixture: fallback, authorized, refused, wildcard, misplaced grants, missing/empty/integer team id, mixed identity | `node mac/test/build-app-stale.js` | 0 (`build-app-stale: ok`) |
+| Identity storage and legacy boot | `node --test mac/test/identity-storage.test.js` | 0 (14 pass, 0 fail) |
+| Signature sweep unit | `node --test mac/test/check-signatures.test.js` | 0 (2 pass, 0 fail) |
+| Syntax | `node --check mac/scripts/check-keychain-profile.js` | 0 |
+| Shell syntax | `sh -n mac/build-app.sh` | 0 |
+
+Direct CLI probes (`node mac/scripts/check-keychain-profile.js <profile> FIXTURE123`, synthetic CMS envelopes in a throwaway keychain):
+
+| Profile | Post-fix exit | Pre-fix exit |
+|---|---|---|
+| Valid macOS profile (id, team, group) | 0 | 0 |
+| Missing team identifier | 1 (refused) | 0 (accepted) |
+| Empty team identifier | 1 (refused) | 0 (accepted) |
+| Integer team identifier | 1 (refused) | 0 (accepted) |
+
+## Honest limits
+
+The round-6 limits stand: no real Apple-signed profile was available, every CMS envelope is synthetic and signed by an ephemeral certificate in a throwaway keychain. Apple TN3137 says a provisioning profile is required for the restricted entitlement, so real no-prompt behavior remains **unverified**: no real data protection item, signed app launch, upgrade launch or prompt dialog was exercised. No full app build and no device test; nothing is pushed.

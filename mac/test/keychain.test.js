@@ -269,7 +269,7 @@ ${extra}${body}
     // A granting profile passes, a wildcard too; a team that is not Apple's shape never does.
     const valid = envelope(profile(ent(appId(), teamId(), groups()), realFields));
     assert.equal(check(valid, TEAM).ok, true);
-    assert.equal(check(envelope(profile(ent(appId(`${TEAM}.*`), groups(`${TEAM}.*`)))), TEAM).ok, true);
+    assert.equal(check(envelope(profile(ent(appId(`${TEAM}.*`), teamId(), groups(`${TEAM}.*`)))), TEAM).ok, true);
     assert.equal(check(valid, 'FIXTURETEAM').ok, false, 'eleven characters is not a team id');
     assert.equal(check(valid, '').ok, false, 'no team, no check');
 
@@ -297,6 +297,12 @@ ${extra}${body}
     refused('another group', envelope(profile(ent(appId(), groups(`${TEAM}.io.github.alexfoxtm.twindesk.other`)))));
     refused('the group without the bundle id', envelope(profile(ent(appId(), groups(TEAM)))));
     refused('another team identifier', envelope(profile(ent(appId(), teamId(OTHER), groups()))));
+    // The team identifier is required, not merely compared when present: each of these granted
+    // the id and group and used to pass because the comparison was skipped for an empty value.
+    refused('a missing team identifier', envelope(profile(ent(appId(), groups()))));
+    refused('an empty team identifier', envelope(profile(ent(appId(), teamId(''), groups()))));
+    refused('a non-string team identifier',
+      envelope(profile(ent(appId(), '<key>com.apple.developer.team-identifier</key><integer>1234567890</integer>', groups()))));
     refused('a missing profile', path.join(dir, 'absent.provisionprofile'));
     refused('a corrupt profile', file('not a profile at all'));
 

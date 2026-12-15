@@ -208,14 +208,23 @@ function run(ctx, env = {}) {
 // A synthetic provisioning profile: the Entitlements dict a real profile carries. A macOS
 // profile spells the application identifier with the com.apple. prefix (TN3125), the same key
 // the helper's entitlements use. profileFile() wraps it in a real CMS envelope.
+// teamId: undefined writes the team, null omits the key, a number is an <integer>, and a
+// string is written as-is (an empty one is the empty-team shape).
 function profilePlist(team, group = `${team}.io.github.alexfoxtm.twindesk`,
-  appId = `${team}.io.github.alexfoxtm.twindesk.keychain`) {
+  appId = `${team}.io.github.alexfoxtm.twindesk.keychain`, teamId = team) {
+  const entries = [
+    `<key>com.apple.application-identifier</key><string>${appId}</string>`,
+    `<key>keychain-access-groups</key><array><string>${group}</string></array>`,
+  ];
+  if (teamId !== null) {
+    entries.push(`<key>com.apple.developer.team-identifier</key>${
+      typeof teamId === 'number' ? `<integer>${teamId}</integer>` : `<string>${teamId}</string>`}`);
+  }
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Entitlements</key><dict>
-    <key>com.apple.application-identifier</key><string>${appId}</string>
-    <key>keychain-access-groups</key><array><string>${group}</string></array>
+    ${entries.join('\n    ')}
   </dict>
 </dict></plist>
 `;
@@ -227,13 +236,17 @@ function profilePlist(team, group = `${team}.io.github.alexfoxtm.twindesk`,
 function misplacedGrantProfile(team, nested) {
   const grant = `    <key>com.apple.application-identifier</key><string>${team}.io.github.alexfoxtm.twindesk.keychain</string>
     <key>keychain-access-groups</key><array><string>${team}.io.github.alexfoxtm.twindesk</string></array>`;
+  // The team identifier is correctly placed inside Entitlements, so the refusal stays about the
+  // misplaced app id and group, not about the team gate.
+  const teamEntry = `<key>com.apple.developer.team-identifier</key><string>${team}</string>`;
   const body = nested
     ? `  <key>Entitlements</key><dict>
+    ${teamEntry}
     <key>Unrelated</key><dict>
 ${grant}
     </dict>
   </dict>`
-    : `  <key>Entitlements</key><dict/>
+    : `  <key>Entitlements</key><dict>${teamEntry}</dict>
   <key>Unrelated</key><dict>
 ${grant}
   </dict>`;
@@ -374,7 +387,29 @@ function main() {
       MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURE123', MAC_KEYCHAIN_PROFILE: profile,
     });
   });
-  // 8. A nested helper signed by another team: the identity sweep refuses the app after it
+  // 8. A profile that grants the helper id and group but carries no team identifier: refused,
+  // nothing signed. The check used to skip the comparison for an empty value and accept it.
+  withCheckout((ctx) => {
+    const profile = profileFile(ctx, profilePlist('FIXTURE123', undefined, undefined, null));
+    expectRefused(ctx, {
+      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURE123', MAC_KEYCHAIN_PROFILE: profile,
+    });
+  });
+  // 9. An empty team identifier: refused the same way.
+  withCheckout((ctx) => {
+    const profile = profileFile(ctx, profilePlist('FIXTURE123', undefined, undefined, ''));
+    expectRefused(ctx, {
+      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURE123', MAC_KEYCHAIN_PROFILE: profile,
+    });
+  });
+  // 10. A non-string (integer) team identifier: refused, never coerced to an empty string.
+  withCheckout((ctx) => {
+    const profile = profileFile(ctx, profilePlist('FIXTURE123', undefined, undefined, 1234567890));
+    expectRefused(ctx, {
+      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURE123', MAC_KEYCHAIN_PROFILE: profile,
+    });
+  });
+  // 11. A nested helper signed by another team: the identity sweep refuses the app after it
   // verifies, and nothing is shipped.
   withCheckout((ctx) => {
     const result = run(ctx, {

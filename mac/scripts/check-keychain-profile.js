@@ -41,10 +41,13 @@ def text(key):
     value = ent.get(key)
     return value if isinstance(value, str) else ''
 
+# The team identifier is never coerced: a missing or non-string value is null, so the check
+# cannot mistake it for an empty string and skip the comparison.
+team = ent.get('com.apple.developer.team-identifier')
 groups = ent.get('keychain-access-groups')
 json.dump({
     'appId': text('com.apple.application-identifier'),
-    'teamId': text('com.apple.developer.team-identifier'),
+    'teamId': team if isinstance(team, str) else None,
     'groups': [g for g in groups if isinstance(g, str)] if isinstance(groups, list) else [],
 }, sys.stdout)
 `;
@@ -75,12 +78,16 @@ function check(file, team) {
   if (typeof team !== 'string' || !TEAM_ID.test(team)) return { ok: false, why: 'has no team id' };
   const profile = readProfile(file);
   if (!profile) return { ok: false, why: 'is not a provisioning profile that can be read' };
+  // The profile's own team identifier must be present, Apple-shaped and the expected team
+  // before any grant is compared: an absent, empty or non-string value grants nothing.
+  if (typeof profile.teamId !== 'string' || !TEAM_ID.test(profile.teamId) || profile.teamId !== team) {
+    return { ok: false, why: `has no com.apple.developer.team-identifier for team ${team}` };
+  }
   const helperId = `${team}.${HELPER_ID}`;
   const group = `${team}.${GROUP_ID}`;
   // Never echo what the profile says: only what was expected.
   if (!profile.appId) return { ok: false, why: `has no com.apple.application-identifier for ${helperId}` };
   if (!covers(team, profile.appId, helperId)) return { ok: false, why: `is not for ${helperId}` };
-  if (profile.teamId && profile.teamId !== team) return { ok: false, why: `is not for team ${team}` };
   if (!profile.groups.some((g) => covers(team, g, group))) {
     return { ok: false, why: `grants no ${group} keychain access group` };
   }
