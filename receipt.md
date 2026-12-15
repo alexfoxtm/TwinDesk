@@ -7077,3 +7077,40 @@ Mutants (temporary edits to `shared/ui-media.js`, each reverted; `git status` cl
   `paint()` but also exits Select mode; the node suite covers it.
 - One time zone (this Mac's), no localization (`window.I18n` absent, English fallback), and no
   day-grouping or time-zone code was touched.
+
+---
+
+# Receipt: cable relay outage log coalescing (SubQ writer, round 1/3)
+
+- Branch: `t3/coalesce-wired-relay-errors`
+- Code head: `d2a3c5e3` ("Coalesce repeated cable relay bind errors per outage")
+- This follow-up commit adds only `receipt.md`; it changes no product file.
+
+## Why
+
+A relay that could not bind (`EADDRINUSE` while another process holds 47802) was retried on every poll and printed the same error each time. The retry is wanted; the repeated identical line is not.
+
+## What changed (code commit `d2a3c5e3`)
+
+- `mac/wired.js` and `mac/mesh/wired.js`, `_relay()`: an identical bind error is printed once per outage while retries continue; a different error prints its own line; suppressed attempts are counted; recovery prints `[wired] relay on 47802: bound after N failed attempts`; the count and seen set reset on recovery, so a later identical failure is a new outage.
+- `mac/mesh/test/wired.test.js`: the regression stubs the bind for both Wired classes (Direct and Mesh).
+- `docs/tests.md`: row "Cable relay outage log".
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Current regression | `node mac/mesh/test/wired.test.js` at `d2a3c5e3` | 0 (`wired: passed`) |
+| Baseline regression | disposable `git archive d79411ea`, then the `d2a3c5e3` test file copied in | 1 (`AssertionError: one line per outage, not one per retry`, actual 4, expected 1) |
+| Baseline probe, Mesh | disposable probe on `mac/mesh/wired.js` at `d79411ea` | 1 (`PROBE FAIL: one line per outage`) |
+| Baseline probe, Direct | disposable probe on `mac/wired.js` at `d79411ea` | 1 (`PROBE FAIL: one line per outage`) |
+| Current probe, Mesh | same probe on `mac/mesh/wired.js` at `d2a3c5e3` | 0 (`probe passed`) |
+| Current probe, Direct | same probe on `mac/wired.js` at `d2a3c5e3` | 0 (`probe passed`) |
+
+Both implementations were checked on their own: the committed regression loops over both classes but stops at the first (Mesh) on the baseline, so the separate per-module probe is what shows Direct fails on the baseline too and passes on the current code.
+
+## Limits
+
+- Node v26.15.0 on this Mac. The bind is stubbed in-process: no real relay socket, port 47802, ADB device or cable is involved, so a real `EADDRINUSE` and its recovery are not exercised.
+- The probe is a disposable scratch file in `$TMPDIR`; it is not committed.
+- No device, screen input, contacts, real relay, signing, stash, push, delegation or heavy build ran.
