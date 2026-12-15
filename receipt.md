@@ -8797,3 +8797,181 @@ copy (its `git diff` is empty after).
 - The fixture records label strings and counts name reads; it does not run VoiceOver, layout or a
   device.
 - No app build; nothing is pushed.
+
+---
+
+# Receipt: Home Customize reorder follows the drawn direction in Hebrew RTL
+
+- Branch: `t3/verify-rtl-home-reorder`, from fork `main` (`1eebaf69`)
+- Scope: `shared/ui-device-parts.js` tiles editor, its two fixtures, `docs/tests.md`. No profile,
+  device/input, contact, signing or build change. No stash, push or delegation.
+
+## Why
+
+Hebrew is a supported language and `mac/i18n.js` / `web/app.js` set
+`documentElement.dir = 'rtl'`, so the shipping CSS grid puts the first tile at the right and the
+arrow row runs right to left. The editor still mapped ArrowLeft to earlier and ArrowRight to later,
+and the earlier control always showed `←`. In RTL a right arrow therefore moved the tile left, and
+the visible controls pointed away from where they moved the tile.
+
+## What changed
+
+- `shared/ui-device-parts.js`: a `rtl()` read of `document.documentElement.dir`; arrow-key steps are
+  multiplied by the direction (right is earlier in RTL); the earlier/later controls repaint their
+  glyph per direction (`→` / `←` in RTL). Logical order, hidden saved tiles, modifiers, Delete and
+  focus retention are unchanged.
+- `shared/test/device-tiles-keyboard.js`: regression cases for RTL arrow mapping, all four
+  modifiers, visible control glyphs and their moves, a hidden saved tile stepped over with its slot
+  kept over a round trip, and the LTR mapping restored afterwards.
+- `shared/test/device-tiles-keyboard.html`: RTL cases in a real browser DOM with the real
+  stylesheets: computed `direction` of the grid and of the arrow button's own row, first tile
+  rightmost, right arrow moves the tile right in the one-row fixture, the controls' glyphs and
+  their left/right placement, and the hidden tile.
+- `docs/tests.md`: the two Mac Home tiles rows now say what the RTL cases assert.
+
+## Tests (actual exits)
+
+| Check | Command | Exit | Result |
+|---|---|---|---|
+| Regression before the fix | `node shared/test/device-tiles-keyboard.js` | 1 | `RTL ArrowRight from the middle: the order right after the key` — expected `['b','a','c']`, got `['a','c','b']` |
+| Node suite after the fix | `node shared/test/device-tiles-keyboard.js` | 0 | `keyboard reorder, removal, focus retention and RTL direction passed` |
+| Syntax | `node --check shared/ui-device-parts.js` | 0 | |
+| Related suites | `node shared/test/device-overview-top.js` · `profile-apps-visibility.js` · `phone-apps-ui.test.js` · `i18n-mac-features.js` | 0 each | |
+| Real browser fixture | headless Chrome `--dump-dom` over `python3 -m http.server`, `shared/test/device-tiles-keyboard.html` | 0 | `PASS — 12 passed, 0 failed, 0 skipped` (the three RTL cases included; localStorage available, so the saved-slot checks ran) |
+
+The first browser run was 1 failed: my own geometry assertion compared the moved tile with the
+wrong neighbour (`b` against `c`). It was corrected to compare `b`'s left edge with its own earlier
+position; the product code was not changed for it.
+
+## Limits
+
+- The Node fixture models direction with `documentElement.dir` and a disposable DOM; it has no real
+  layout, font or focus.
+- The browser fixture is headless Chrome on macOS, optional and outside the hosted gate. It proves
+  the computed direction and geometry of the shipping CSS, not Hebrew text shaping or Electron.
+- Only the tiles editor is exercised; drag reordering, the `−` badge position and tile text alignment
+  were not in scope.
+- The left/right geometry checks assume one row (`rows: 1`, three small tiles). RTL reverses the
+  logical earlier/later order, but with several rows the packer may put a moved tile in another
+  row, so a tile can move vertically or keep its position while the logical order changes.
+
+---
+
+# Receipt: Home tiles RTL browser evidence, reviewer round (SubQ writer)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-f0577298-693bcfdbc1357715`, head `4cf59973`
+- Scope: `shared/test/device-tiles-keyboard.html`, `docs/tests.md`, this receipt. No runtime change;
+  no device/input, contact, signing, stash, push or delegation.
+
+## Finding
+
+`shared/test/device-tiles-keyboard.html:311` asserted the computed `direction` of
+`editor.querySelector('.dv-tiles-row')`. The editor appends the Rows/Reset row first
+(`shared/ui-device-parts.js:314`) and the arrow row second (`:316`), so `querySelector` matched the
+Rows/Reset row, not the row holding the Earlier/Later arrows.
+
+## Correction
+
+The case now anchors on the Earlier button's own `.dv-tiles-row` ancestor. The RTL rules are stated
+as they are: RTL reverses the logical earlier/later order (ArrowRight is earlier, ArrowLeft later).
+The physical left/right assertions are shown for the one-row fixture only; with several rows the
+packer may move a tile vertically or keep its position while its logical order changes.
+`docs/tests.md` (both Mac Home tiles rows) and the receipt section above now say that.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Node suite | `node shared/test/device-tiles-keyboard.js` | 0 (`keyboard reorder, removal, focus retention and RTL direction passed`) |
+| Browser fixture | headless Chrome `--dump-dom` over `python3 -m http.server`, `shared/test/device-tiles-keyboard.html` | 0; `PASS — 12 passed, 0 failed, 0 skipped` (all three RTL cases ok, localStorage available) |
+
+## Limits
+
+- The browser fixture is headless Chrome on macOS, optional and outside the hosted gate; it proves
+  the shipping CSS's computed direction and one-row geometry, not Hebrew text shaping or Electron.
+- The geometry checks cover a one-row layout only; multirow packing is not asserted.
+
+---
+
+# Receipt: RTL rightmost assertion checks every tile, not just the next (SubQ writer, R3)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-f0577298-693bcfdbc1357715`, base `851140fb`.
+- Scope: `shared/test/device-tiles-keyboard.html`, this receipt. Optional browser fixture only; no
+  runtime change; no device/input, contact, signing, stash, push, delegation or heavy build.
+
+## Finding (reviewer R3)
+
+The RTL case `the arrow follows the drawn direction, and the first tile is rightmost` asserted
+`left('a') > left('b')` only. With three tiles in the row, "a is rightmost" also requires it to be
+past `c`, so a layout that put `c` rightmost (a still right of b) passed the claim it did not meet.
+
+## Correction
+
+The assertion is now `left('a') > left('b') && left('a') > left('c')`, with a comment stating that
+rightmost means past every other tile in the row. The rest of the record is unchanged.
+
+## Exits (read from the log)
+
+Headless Chrome (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`), `--dump-dom` over
+`python3 -m http.server` from the repository root; the exit is the summary line in the dumped DOM.
+
+| Run | Fixture | Exit | Summary |
+|---|---|---|---|
+| Green, this branch | in place | 0 | `PASS — 12 passed, 0 failed, 0 skipped` |
+| Node suite | `node shared/test/device-tiles-keyboard.js` | 0 | `keyboard reorder, removal, focus retention and RTL direction passed` |
+| Negative control A: `c` rightmost, strengthened check | scratch mirror, layout `c,a,b` | 1 (record) | `RTL: ... the first tile is rightmost — the first tile is not the rightmost in RTL`; summary `FAIL — 11 passed, 1 failed` |
+| Negative control B: `c` rightmost, old `a > b` check | same mirror, check reverted to `a > b`, the two later order expectations set to `c,b,a` / `c,a,b` | 0 | `PASS — 12 passed, 0 failed, 0 skipped` |
+
+The two controls use one scratch mirror (`$HOME/orca/tmp/tiles-r3-mirror`, `shared` mirrored by
+symlink, the fixture a real copy). With `c` placed rightmost the old assertion still passes the whole
+record, while the strengthened one fails exactly on the rightmost line: the extra comparison is what
+catches it, and it is not vacuous.
+
+## Limits
+
+- Headless Chrome on macOS, optional and outside the hosted gate; it proves the shipping CSS's
+  computed direction and one-row geometry, not Hebrew text shaping or Electron.
+- The geometry checks cover a one-row layout only; with several rows the packer may move a tile
+  vertically or keep its position while the logical order changes, so rightmost is only asserted in
+  the one-row fixture.
+
+---
+
+# Integration receipt: Home RTL, 1eebaf69..0ab3c89e onto 864f71d0 (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f5b0bd06-f8874266ebfa5d01`, branch `t3/integrate-home-rtl`
+- Base: `864f71d0`; source range `1eebaf69..0ab3c89e` (`4cf59973`, `851140fb`, `0ab3c89e`); the merge base of the two is `1eebaf69`
+- Scope: `shared/ui-device-parts.js`, both tiles fixtures, `docs/tests.md`, this receipt. No device/input, contact, signing, stash, push, delegation or heavy build.
+
+## What was integrated
+
+The product and test files are the source's bytes: after applying the range's diff to
+`shared/ui-device-parts.js`, `shared/test/device-tiles-keyboard.html` and
+`shared/test/device-tiles-keyboard.js`, `git diff 0ab3c89e --` those three is empty. None of them
+changed between `1eebaf69` and `864f71d0`.
+
+`docs/tests.md`: only the two Mac Home tiles rows were replaced with the source's final text (the
+RTL rules and the one-row limit). Every intervening row is kept, including the Mac proximity lock
+row added after them on the base; the change against the base is the same two lines as the
+source's.
+
+`receipt.md`: the source range's three sections (Home RTL fix, reviewer round, R3) were appended
+once; nothing existing was replaced.
+
+## Verification (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Node suite | `node shared/test/device-tiles-keyboard.js` | 0 (`keyboard reorder, removal, focus retention and RTL direction passed`) |
+| Browser fixture (optional) | headless Chrome `--dump-dom` over `python3 -m http.server`, `shared/test/device-tiles-keyboard.html` | 0 (`PASS — 12 passed, 0 failed, 0 skipped`) |
+| Related suites | `device-overview-top.js`, `profile-apps-visibility.js`, `phone-apps-ui.test.js`, `i18n-mac-features.js` | 0 each |
+| Code/test content | `git diff 0ab3c89e --` the three product and test files | empty |
+
+## Limits
+
+- The Node fixture is a synthetic DOM in a `vm`: no real browser focus, layout or font.
+- The browser fixture is headless Chrome on macOS, optional and outside the hosted gate; it proves
+  the shipping CSS's computed direction and one-row geometry, not Hebrew text shaping or Electron.
+- Nothing is pushed; no device, screen input, contact, signature or heavy build was involved.

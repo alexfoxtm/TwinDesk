@@ -122,7 +122,7 @@
     const storeKey = (k) => 'twindesk.tiles.' + k;
     const standard = { rows: 1, items: [{ id: 'a', s: 's' }, { id: 'b', s: 's' }, { id: 'c', s: 's' }] };
     const defsFor = (ids) => ids.map((id) => ({ id, label: id.toUpperCase(), icon: '', has: true, on: false, run() {} }));
-    const KEYS = ['reorder', 'delete', 'hidden', 'hidden-probe', 'hold-delete', 'hold-backspace', 'hold-fallback', 'controls', 'hold-manual'];
+    const KEYS = ['reorder', 'delete', 'hidden', 'hidden-probe', 'hold-delete', 'hold-backspace', 'hold-fallback', 'controls', 'rtl-arrows', 'rtl-buttons', 'rtl-hidden', 'hold-manual'];
 
     try {
       localStorage.setItem(storeKey('probe'), '1');
@@ -298,6 +298,67 @@
       press(document.activeElement, 'Delete');
       deepEq(s.order(), ['a', 'b', 'c'], 'no reorder, no removal');
       focusTile('a');
+    });
+
+    // ---- 6. Hebrew reads right to left: the shipping styles reverse the grid and the arrow row ----
+    // documentElement.dir is what mac/i18n.js and web/app.js set; the real stylesheets decide the rest.
+    record('RTL: the arrow follows the drawn direction, and the first tile is rightmost', () => {
+      document.documentElement.dir = 'rtl';
+      try {
+        const s = mount('rtl-arrows', standard, defsFor(['a', 'b', 'c']));
+        s.tiles.toggle();
+        eq(getComputedStyle(s.grid).direction, 'rtl', 'the shipping grid style follows the page direction');
+        // The editor has two .dv-tiles-row rows (Rows/Reset is first); anchor on the arrow button's own row.
+        const arrowRow = [...s.editor.querySelectorAll('button')].find((b) => b.title === 'Earlier').closest('.dv-tiles-row');
+        eq(getComputedStyle(arrowRow).direction, 'rtl', 'the arrow row follows it too');
+        const left = (id) => s.tile(id).getBoundingClientRect().left;
+        // Rightmost means past every other tile in the row, not just the next one.
+        if (!(left('a') > left('b') && left('a') > left('c'))) throw new Error('the first tile is not the rightmost in RTL');
+        s.tile('b').focus();
+        press(document.activeElement, 'ArrowRight'); // right is earlier in RTL
+        deepEq(s.order(), ['b', 'a', 'c'], 'ArrowRight moves the tile earlier');
+        if (!(left('b') > left('a'))) throw new Error('ArrowRight did not move the tile right');
+        focusTile('b');
+        const atRight = left('b');
+        press(document.activeElement, 'ArrowLeft');
+        deepEq(s.order(), ['a', 'b', 'c'], 'ArrowLeft moves it back later');
+        if (!(left('b') < atRight)) throw new Error(`ArrowLeft did not move the tile left (${atRight} -> ${left('b')})`);
+        focusTile('b');
+      } finally { document.documentElement.dir = 'ltr'; }
+    });
+
+    record('RTL: each visible control points where it takes the tile', () => {
+      document.documentElement.dir = 'rtl';
+      try {
+        const s = mount('rtl-buttons', standard, defsFor(['a', 'b', 'c']));
+        s.tiles.toggle();
+        s.tile('b').click(); // choose b
+        const btn = (title) => [...s.editor.querySelectorAll('button')].find((b) => b.title === title);
+        eq(btn('Earlier').textContent, '→', 'the earlier control points right');
+        eq(btn('Later').textContent, '←', 'the later control points left');
+        if (!(btn('Later').getBoundingClientRect().left < btn('Earlier').getBoundingClientRect().left)) throw new Error('the later control is not left of the earlier one');
+        const before = s.tile('b').getBoundingClientRect().left;
+        btn('Earlier').click();
+        const after = s.tile('b').getBoundingClientRect().left;
+        deepEq(s.order(), ['b', 'a', 'c'], 'the right-pointing control moves the tile earlier');
+        if (!(after > before)) throw new Error(`the tile did not move right (${before} -> ${after})`);
+      } finally { document.documentElement.dir = 'ltr'; }
+    });
+
+    record('RTL: a hidden saved tile is stepped over and keeps its slot', () => {
+      document.documentElement.dir = 'rtl';
+      try {
+        const s = mount('rtl-hidden', standard, defsFor(['a', 'c'])); // b is saved, not offered
+        deepEq(s.order(), ['a', 'c'], 'b is not drawn');
+        s.tiles.toggle();
+        s.tile('a').focus();
+        press(document.activeElement, 'ArrowLeft'); // later in RTL
+        deepEq(s.order(), ['c', 'a'], 'the arrow steps over the hidden tile');
+        if (storageOk) deepEq(s.saved().items.map((x) => x.id), ['c', 'b', 'a'], 'b keeps its saved slot');
+        press(document.activeElement, 'ArrowRight');
+        deepEq(s.order(), ['a', 'c'], 'the arrow steps back');
+        if (storageOk) deepEq(s.saved().items.map((x) => x.id), ['a', 'b', 'c'], 'the round trip restores the order');
+      } finally { document.documentElement.dir = 'ltr'; }
     });
 
     // ---- paint the results ----
