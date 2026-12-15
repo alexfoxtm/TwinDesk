@@ -205,9 +205,14 @@ UI.tab({
       paintChosen();
     }
 
-    // Ctrl+A (⌘A) on this page chooses every row, unless typing in a field.
+    // Ctrl+A (⌘A) on this page chooses every row, unless typing in a field. A row checkbox
+    // keeps focus after a selection, so it is not a typing field: it lets the shortcut
+    // through, while the new-folder and rename inputs, a switch and editable content keep
+    // their own select-all.
     document.addEventListener('keydown', (e) => {
-      if (page.hidden || main.hidden || browser.hidden || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'a' || e.target.closest('input,textarea,[contenteditable]')) return;
+      if (page.hidden || main.hidden || browser.hidden || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'a') return;
+      const field = e.target.closest('input,textarea,[contenteditable]');
+      if (field && !(field === e.target && field.classList.contains('hub-fs-check'))) return;
       if (!items.length) return;
       e.preventDefault();
       chooseAll();

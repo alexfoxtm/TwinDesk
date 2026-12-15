@@ -18,7 +18,11 @@ function mountPfiles({ offline = false } = {}) {
   const asked = [];
   const calls = [];
   const deviceListeners = [];
-  const document = { addEventListener() {}, createElementNS: (_, tag) => el(tag) };
+  const documentEvents = {};
+  const document = {
+    addEventListener(type, fn) { (documentEvents[type] = documentEvents[type] || []).push(fn); },
+    createElementNS: (_, tag) => el(tag),
+  };
 
   function makeClassList(node) {
     const set = new Set();
@@ -70,6 +74,8 @@ function mountPfiles({ offline = false } = {}) {
       matches(selector) {
         return selector.split(',').map((s) => s.trim()).some((s) => {
           if (s.startsWith('.')) return this.classList.contains(s.slice(1));
+          const attr = /^\[([^\]=]+)\]$/.exec(s);
+          if (attr) return Object.prototype.hasOwnProperty.call(this.attrs, attr[1]);
           return this.tag === s.toLowerCase();
         });
       },
@@ -256,11 +262,22 @@ function mountPfiles({ offline = false } = {}) {
     page.hidden = true;
     for (const fn of deviceListeners) fn();
   };
+  // Run a keydown through the page's actual document listener.
+  const pressKey = (target, key, mods = {}) => {
+    let defaultPrevented = false;
+    const e = {
+      target, key,
+      ctrlKey: !!mods.ctrlKey, metaKey: !!mods.metaKey, shiftKey: !!mods.shiftKey,
+      preventDefault() { defaultPrevented = true; },
+    };
+    for (const fn of documentEvents.keydown || []) fn(e);
+    return { defaultPrevented };
+  };
 
   return {
     asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, clearBtn,
-    state, render: () => render(state), body, document, browser,
-    rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, changeDevice,
+    state, render: () => render(state), body, document, browser, el,
+    rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, changeDevice, pressKey,
   };
 }
 
@@ -519,6 +536,44 @@ test('a selection change keeps each row and its checkbox, so focus stays where t
   assert.equal(a.checked, false);
   assert.equal(f.checkOf(f.rowByName('a.txt')), a, 'deselecting updates the same node');
   assert.equal(f.document.activeElement, a);
+});
+
+test('Cmd/Ctrl+A from a focused row checkbox chooses all, while typing and unrelated inputs keep their own select-all', () => {
+  const f = mountPfiles();
+  f.deliverList('', [
+    { name: 'Sub', dir: true, n: 1 },
+    { name: 'a.txt', dir: false },
+    { name: 'b.txt', dir: false },
+  ]);
+  const a = f.checkOf(f.rowByName('a.txt'));
+  a.focus();
+  f.clickNode(a);
+  assert.deepEqual(f.chosenNames(), ['a.txt']);
+  assert.equal(f.document.activeElement, a);
+
+  // The checkbox that a selection leaves focused must not block the page's select-all.
+  const all = f.pressKey(a, 'a', { metaKey: true });
+  assert.equal(all.defaultPrevented, true, 'the page handles Cmd+A from its own row checkbox');
+  assert.deepEqual(f.chosenNames(), ['Sub', 'a.txt', 'b.txt']);
+  assert.equal(f.document.activeElement, a, 'choosing all updates in place and keeps focus');
+  assert.equal(f.checkOf(f.rowByName('a.txt')), a, 'the focused checkbox is the same node');
+  assert.equal(f.pressKey(a, 'a', { ctrlKey: true }).defaultPrevented, true, 'Ctrl+A works too');
+
+  // Ctrl+A in a text field stays the field's own select-all.
+  const newName = f.browser.children[1].querySelector('input');
+  const typing = f.pressKey(newName, 'a', { ctrlKey: true });
+  assert.equal(typing.defaultPrevented, false);
+  assert.deepEqual(f.chosenNames(), ['Sub', 'a.txt', 'b.txt']);
+
+  // Editable content is left alone as well.
+  const editable = f.el('div', { attrs: { contenteditable: '' } });
+  assert.equal(f.pressKey(editable, 'a', { ctrlKey: true }).defaultPrevented, false);
+
+  // An unrelated checkbox (not this page's row checkbox) is guarded too.
+  const other = f.el('input', { type: 'checkbox' });
+  const unrelated = f.pressKey(other, 'a', { ctrlKey: true });
+  assert.equal(unrelated.defaultPrevented, false);
+  assert.deepEqual(f.chosenNames(), ['Sub', 'a.txt', 'b.txt']);
 });
 
 test('Phone Files settings stay reachable offline and over Bluetooth, and an import returns to files', () => {
