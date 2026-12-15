@@ -1,8 +1,8 @@
 // TwinDesk — GPL-3.0, see LICENSE.
 // The Mac's picture in the viewer is a native view (the WebView) inside an AndroidView, under the
-// Compose bar. Compose hands an interop view its down in the Initial pass before the bar's Main pass
-// can take it, so "the bar shields the picture" means the gesture is cancelled there: the native
-// view never sees the up that would click it. A touch outside the bar must still click it.
+// Compose bar. "The bar shields the picture" means a touch on the bar is never sent to the native
+// view at all: no down, no cancel, no up. A touch below the bar must still reach the picture as its
+// down and up, so it clicks.
 package com.twindesk.android
 
 import android.content.Context

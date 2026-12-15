@@ -4536,7 +4536,7 @@ The Photos fixture passed 15 of 15 checks. Of 511 parallel sweep commands, two u
 
 ---
 
-# Receipt: AndroidView interop coverage for the Fold viewer bar (SubQ writer, round 1/3)
+# Receipt: AndroidView interop coverage for the Fold viewer bar (SubQ writer, round 1/3; corrected in round 2)
 
 - worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-0275afb4-5efd5e7211561a4f`
 - branch: `t3/fold-toolbar-touch-regression`, base `bc2a7e66`
@@ -4562,12 +4562,13 @@ From `android/`:
 | Check | Command | Exit |
 |---|---|---|
 | New fixture | `./gradlew :app:testFullDebugUnitTest --tests '*MacViewerToolbarInteropTest' --offline` | 0 (1 test, 0 failures) |
-| Mutant: `.barSurface()` removed | the same | 1 (`a touch on the bar's padding reached the picture expected:<[]> but was:<[0, 1]>`) |
-| Fix restored | the same | 0 |
-| Related suites | `./gradlew :app:testFullDebugUnitTest --tests '*MacViewerToolbar*' --tests '*ViewerQuickToolsTest' --tests '*FoldLayoutTest' --offline` | 0 (5 classes, 21 tests, 0 failures: MacViewerToolbarInteropTest 1, MacViewerToolbarTest 1, ViewerQuickToolsTest 14, FoldLayoutTest 4, LauncherFoldLayoutTest 1) |
+| Mutant: `.barSurface()` removed (the writer's last run) | the same | 1 (`a touch on the bar's padding reached the picture expected:<[]> but was:<[0, 1]>`) |
+| Mutant reverted, related suites (coordinator, after the mutant) | `./gradlew :app:testFullDebugUnitTest --tests '*MacViewerToolbar*' --tests '*ViewerQuickToolsTest' --tests '*FoldLayoutTest' --offline` | 0 (5 classes, 21 tests, 0 failures: MacViewerToolbarInteropTest 1, MacViewerToolbarTest 1, ViewerQuickToolsTest 14, FoldLayoutTest 4, LauncherFoldLayoutTest 1) |
 
-The mutant run was applied to `MacViewerToolbar.kt` and reverted; the final tree has no change
-to it (`git diff` empty).
+The mutant was applied to `MacViewerToolbar.kt` and the writer's log ends on its failure, so the
+writer did not log a restored green run. The coordinator reverted it and ran the related suites
+above, 21/21 green. Round 2 reran the same related suites in this worktree: exit 0, XML 21 tests,
+0 failures, 0 errors. The final tree has no change to `MacViewerToolbar.kt` (`git diff` empty).
 
 ## Limits
 
