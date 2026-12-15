@@ -90,7 +90,9 @@ class HistoryKeeper {
         const fresh = list.filter((n) => n && n.id && !seen.has(n.id));
         for (const n of fresh) seen.add(n.id);
         if (seen.size > 5000) { seen.clear(); for (const n of list) seen.add(n.id); }
-        if (this.cfg.save && fresh.length) p.keep.add(fresh.map(p.pick).filter(Boolean));
+        // Restoring the kept ones assigns this list too; those are already in the store, so only
+        // items that come after the unlock are added.
+        if (this.cfg.save && fresh.length && !p.restoring) p.keep.add(fresh.map(p.pick).filter(Boolean));
       },
     });
     this._hookClear(p);
@@ -127,7 +129,12 @@ class HistoryKeeper {
         p.obj.restoreHistory(merge(cur, kept, Infinity));
       } else {
         const all = merge(cur, kept, p.cap() || 1);
-        if (what === 'clip') { p.obj.history.length = 0; p.obj.history.push(...all); } else p.obj.history = all;
+        if (what === 'clip') { p.obj.history.length = 0; p.obj.history.push(...all); } else {
+          // The list's setter saves new items; the kept ones are already saved, so this assignment
+          // must not save them again. The flag is only for it: a later notification is still kept.
+          p.restoring = true;
+          try { p.obj.history = all; } finally { p.restoring = false; }
+        }
       }
     } catch (e) {
       this.error = 'The saved history couldn’t be opened: ' + (e && e.message ? e.message : 'the key wasn’t given');

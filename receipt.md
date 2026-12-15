@@ -10307,3 +10307,47 @@ The new checks cover three whitespace twins (`Q1 notes.txt`, `Q1  notes.txt`, `Q
 - The SDK typecheck compiles the page only: no run, layout, rendering, device or Split View resize.
 - Whitespace is the only normalization: case and Unicode form still compare as different.
 - No device or screen input, no contacts, no signing, no stash, no push, no delegation and no heavy build were used.
+
+---
+
+# Receipt: kept notifications are not saved a second time on restore (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-6f210cf2-c5f23e5a9d2145f6`
+- Branch: `t3/fix-notification-restore-duplicate-write`, code head `48d85ba7` (`Avoid saving restored notifications again during history restore`); this receipt commit is on top.
+- Files: `shared/histkeeper.js`, `shared/test/histkeeper.js`, `docs/tests.md` (the code commit), this receipt. No push, no device, no heavy build.
+
+## Why
+
+Unlock puts the kept notifications back by assigning `p.obj.history = all`. The list's setter in `_hookNotifs` saves every item whose id it has not seen, and a new session starts with an empty seen set, so the restored items - which came out of that same store - were saved again: the store grew a second line with the same items. The new fixture read 2 lines where it expected 1.
+
+## What changed (code commit `48d85ba7`)
+
+`shared/histkeeper.js` (+9/−2):
+
+- `unlock()` sets `p.restoring = true` around the notifications restore assignment and clears it in `finally`.
+- The setter still records the fresh ids in `seen`, but skips `p.keep.add` while `p.restoring`, so a later notification is still saved.
+- The clipboard path (`what === 'clip'`) and `restoreHistory` are unchanged.
+
+`shared/test/histkeeper.js` (+22): a synthetic notifications list and a temp store. Two kept notifications are restored in a new session with one line still on disk; a notification after the unlock adds the second line; the next session gets all three.
+
+`docs/tests.md`: the Kept history and pins row gains the same assertions.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0).
+
+| Tree | Command | Exit |
+|---|---|---|
+| Baseline `704b4d95` + the new fixture, in a disposable scratch copy | `~/orca/tmp/node-22.24.0/bin/node shared/test/histkeeper.js` | 1 (`AssertionError: restoring kept notifications writes nothing new`, 2 !== 1) |
+| Head `48d85ba7` | `~/orca/tmp/node-22.24.0/bin/node shared/test/histkeeper.js` | 0 (`histkeeper: ok`) |
+
+The scratch copy was `git archive 704b4d95 | tar -x` in a temp dir with the head test file copied in, run, and deleted; no file in this worktree changed.
+
+## Limits
+
+- Distinct new ids persist: after the restore, a notification with a new id is saved (the fixture asserts the second line and `r1, r2, r3` next session).
+- Same-id edits and other origins remain preexisting limitations, unchanged here: `seen` is keyed by id alone, so an item re-shown under an id already seen (an edited title or body) is not saved again; the app tells rows apart by `(id, from)` but `pickNotif` keeps no `from` and `merge` dedupes by id, so another origin's notification that shares a seen id is not saved either. Both hold at the baseline.
+
+## Correction: the iOS receipt at `b700c6ea` (another branch)
+
+The receipt at `b700c6ea` (`t3/ios-files-cancel-accessibility-collisions`) says in its Limits: "Whitespace is the only normalization: case and Unicode form still compare as different." Precisely: only whitespace is explicitly normalized. Swift string equality already treats canonically equivalent Unicode as equal - a precomposed "é" and "e" + U+0301 are one key in `==`, `Set` and `Dictionary`. What still compares as different is case, and compatibility forms that are not canonically equivalent (ligatures, full-width characters).

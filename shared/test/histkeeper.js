@@ -144,6 +144,28 @@ k = new HistoryKeeper({ dir, clip, wrap });
 k.act({ do: 'unlock', what: 'clip' });
 assert.strictEqual(clip.history.filter((h) => h.text === 'again' && h.pinned).length, 1, 'copying a pinned clip again does not save another pin');
 
+// Restoring kept notifications must not save them again, and a notification that comes after the
+// unlock is still kept. Synthetic page lists and a temp store; no real notifications.
+const rdir = fs.mkdtempSync(path.join(os.tmpdir(), 'histkeeper-restore-'));
+const lines = () => fs.readFileSync(path.join(rdir, 'notifications.hist'), 'utf8').split('\n').filter(Boolean).length;
+let rnotifs = mkNotifs();
+let rk = new HistoryKeeper({ dir: rdir, notifs: rnotifs, wrap });
+rk.act({ do: 'set', save: true, days: 7 });
+rnotifs._show({ id: 'r1', app: 'chat', title: 'kept' });
+rnotifs._show({ id: 'r2', app: 'chat', title: 'kept too' });
+rnotifs = mkNotifs();
+rk = new HistoryKeeper({ dir: rdir, notifs: rnotifs, wrap });
+rk.act({ do: 'unlock', what: 'notifs' });
+assert.deepStrictEqual(rnotifs.history.map((n) => n.id).sort(), ['r1', 'r2']);
+assert.strictEqual(lines(), 1, 'restoring kept notifications writes nothing new');
+rnotifs._show({ id: 'r3', app: 'chat', title: 'after the unlock' });
+assert.strictEqual(lines(), 2, 'a notification after the unlock is still kept');
+rnotifs = mkNotifs();
+rk = new HistoryKeeper({ dir: rdir, notifs: rnotifs, wrap });
+rk.act({ do: 'unlock', what: 'notifs' });
+assert.deepStrictEqual(rnotifs.history.map((n) => n.id).sort(), ['r1', 'r2', 'r3'], 'the next session gets the kept ones and the new one');
+fs.rmSync(rdir, { recursive: true, force: true });
+
 // Off: nothing kept, the files gone.
 k.act({ do: 'set', save: false });
 assert.ok(!fs.existsSync(path.join(dir, 'clipboard.hist')) && !fs.existsSync(path.join(dir, 'clipboard.key')));
