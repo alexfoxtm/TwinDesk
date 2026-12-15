@@ -7740,3 +7740,156 @@ regular and spaced paths (exit 0 each). In the spaced path, overriding both
 stylesheets with d1327193 now fails with 66 diagnostics (exit 1). Removing or
 duplicating the Direct stylesheet link in scratch failed with the expected count
 of zero or two (exit 1 each). Syntax passed. Synthetic page only, no device input.
+
+---
+
+# Receipt R1: the Photos day picker fixture pins the append counts (SubQ writer, review round 1)
+
+- Worktree: `.t3/worktrees/twindesk/t3-29fde6be-671bd6126e551103`
+- Branch: `t3/probe-photos-day-picker`, base `98368f53` (the fixture commit under review).
+- Reviewed against: production `shared/ui-media.js` from `6d03475b` (the appending picker), in a
+  throwaway copy only.
+- Files: `shared/test/photos-day-picker.html`, the matching `docs/tests.md` row, this receipt.
+  No product code (`shared/ui-media.js` untouched), no zone or day-grouping code. No device or
+  input, real photos, contacts, real profile, signing, stash, push, delegation or heavy build.
+  `AGENTS.md` needed no change: the fixture is indexed from `docs/tests.md`.
+
+## Why (the R1 finding)
+
+The fixture recorded the mutation counts (`metrics.pagingReattach`) but asserted none of them, so
+it stayed green whether the picker attached each option once or reattached the whole list per
+page. It could not tell the `6d03475b` picker (600 attachments, 0 removals) from the base picker
+(3300 attachments, 2700 removals).
+
+## What changed
+
+- Optional explicit probe: `?probe=append` pins the appending picker (10 pages: exactly 60
+  attachments per page, 600 total, 0 removals); `?probe=rebuild` pins the base picker's totals
+  (3300 attachments, 2700 removals). An unknown probe value fails. With no probe the seven
+  ordinary checks are exactly as they were, green on either picker.
+- The per-page metrics now carry `removeRecords`.
+- The fixture's header comment documents both probes and how to point the page at another
+  implementation's `ui-media.js` in a throwaway tree (copy `shared/ui-media.js` and
+  `shared/test/photos-day-picker.html` into one `shared/`), so `6d03475b` can be checked without
+  editing the production file in place.
+- `docs/tests.md`: the Photos day headings row says what the probe pins.
+
+## Verification
+
+Headless Chrome 158.0.8127.108. The exit is the grep for a PASS summary, read from the dumped
+DOM:
+
+```
+CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+"$CHROME" --headless=new --disable-gpu --virtual-time-budget=5000 --dump-dom \
+  "file://<page>?probe=append" | grep -q '<p id="summary">PASS'
+```
+
+| Implementation (page) | Query | Exit | Summary |
+|---|---|---|---|
+| base `98368f53` (in place) | none | 0 | PASS — 7 passed, 0 failed |
+| base `98368f53` | `?probe=append` | 1 | FAIL — 7 passed, 1 failed (`expected 600, got 3300`) |
+| base `98368f53` | `?probe=rebuild` | 0 | PASS — 8 passed, 0 failed |
+| `6d03475b` (disposable copy) | none | 0 | PASS — 7 passed, 0 failed |
+| `6d03475b` (disposable copy) | `?probe=append` | 0 | PASS — 8 passed, 0 failed |
+| `6d03475b` (disposable copy) | `?probe=rebuild` | 1 | FAIL — 7 passed, 1 failed (`expected 3300, got 600`) |
+
+| Check | Command | Exit |
+|---|---|---|
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+Each implementation passes its own pin and fails the other's, so the counts are real browser
+counts, not a vacuous assertion.
+
+## Limits
+
+- Headless Chrome on macOS, not the Electron app and not CI: the hosted gate runs
+  `shared/test/*.js`, not this page, so it is still an optional fixture.
+- Synthetic items only, one time zone, English fallback; the native select popup and screen
+  readers are not exercised (headless cannot open the popup).
+- The `6d03475b` runs read only the throwaway copy (`~/orca/tmp/photos-probe.*`); the base runs
+  read the repository's own `shared/ui-media.js` in place, read-only.
+- The probe totals are for this synthetic library (10 pages, 120 items a page, 2 a day); another
+  page size gives different totals.
+
+---
+
+# Receipt R2: empty probe rejected, append comment corrected, day row matches cb8ba73e (SubQ writer, review round 2)
+
+- Worktree: `.t3/worktrees/twindesk/t3-29fde6be-671bd6126e551103`
+- Branch: `t3/probe-photos-day-picker`, base `98368f53`; HEAD before this commit `ed289169` (R1).
+- Files: `shared/test/photos-day-picker.html`, the matching `docs/tests.md` row, this receipt.
+  No product code (`shared/ui-media.js` untouched). No device or input, real photos, contacts,
+  real profile, signing, stash, push, delegation or heavy build. `AGENTS.md` needed no change:
+  the fixture is indexed from `docs/tests.md`.
+
+## Why (the R2 findings)
+
+1. `?probe=` (present but empty) was read as "no probe", because the check was `if (probe)`, so an
+   explicit empty value silently ran the ordinary checks instead of being rejected as unknown.
+   Only an absent parameter should do that.
+2. The comment above `metrics.pagingReattach` still said `replaceChildren` removes and reinserts
+   the kept nodes. That is true only of the rebuilding picker; the appending picker attaches each
+   new option and moves none.
+3. The Photos day headings row had drifted from the accepted `cb8ba73e` row and lost the
+   `98368f53` baseline label.
+
+## What changed
+
+- The probe check is `probe !== null`: absent (`null`) runs the ordinary checks, while a present
+  value, including an empty `?probe=`, goes through `PROBES` and fails as unknown. The result
+  line names an empty value `(empty)`.
+- The `pagingReattach` comment now says the records are the browser's own and distinguishes the
+  appending from the rebuilding counts; the header comment says an empty or unknown value fails.
+- `docs/tests.md`: the row is `cb8ba73e`'s exactly (keeping "two class toggles per page" and
+  "appending the pages attaches each option once and removes none") plus the R1 probe sentence,
+  and it labels `98368f53` as the baseline where `replaceChildren` reattached.
+
+## Verification
+
+Headless Chrome 158.0.8127.108, in a disposable tree (`~/orca/tmp/photos-probe-r2.*`, script
+`~/orca/tmp/photos-probe-r2-run.sh`): `shared/test/photos-day-picker.html` beside either this
+branch's `shared/ui-media.js` or `cb8ba73e`'s from `git show`. The exit is the grep for a PASS
+summary, read from the dumped DOM:
+
+```
+CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+"$CHROME" --headless=new --disable-gpu --virtual-time-budget=5000 \
+  --user-data-dir=<scratch>/profile --dump-dom "file://<page><query>" | grep -q '<p id="summary">PASS'
+```
+
+| Picker (page) | Query | Exit | Summary |
+|---|---|---|---|
+| `cb8ba73e` (scratch copy) | none | 0 | PASS — 7 passed, 0 failed |
+| `cb8ba73e` | `?probe=append` | 0 | PASS — 8 passed, 0 failed |
+| `cb8ba73e` | `?probe=rebuild` | 1 | FAIL — 7 passed, 1 failed |
+| `cb8ba73e` | `?probe=` | 1 | FAIL — 7 passed, 1 failed |
+| `cb8ba73e` | `?probe=bogus` | 1 | FAIL — 7 passed, 1 failed |
+| base `98368f53` (this branch) | none | 0 | PASS — 7 passed, 0 failed |
+| base | `?probe=append` | 1 | FAIL — 7 passed, 1 failed |
+| base | `?probe=rebuild` | 0 | PASS — 8 passed, 0 failed |
+| base | `?probe=` | 1 | FAIL — 7 passed, 1 failed |
+| base | `?probe=bogus` | 1 | FAIL — 7 passed, 1 failed |
+
+The empty case before the fix, same page and base picker: `?probe=` exited 0 with
+`PASS — 7 passed, 0 failed`; now it exits 1 with `unknown probe ""; use append or rebuild`.
+Each picker still passes its own pin and fails the other's.
+
+| Check | Command | Exit |
+|---|---|---|
+| Inline scripts parse | `node --check` on each `<script>` body of the fixture | 0 each |
+| Product untouched and parses | `node --check shared/ui-media.js` | 0 |
+| Node suite | `node --test shared/test/ui-media.js` | 0 (19 tests, 19 pass, 0 fail) |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+The interpreter is `~/orca/tmp/node-22.24.0/bin/node` (22.24.0, the `.node-version` pin).
+
+## Limits
+
+- Headless Chrome on macOS, not the Electron app and not CI: this page is still an optional
+  fixture, outside the hosted gate.
+- The `cb8ba73e` product change is not an ancestor of this branch. The row now describes it, as
+  instructed, while this branch's `shared/test/ui-media.js` is the `98368f53` version; the
+  append assertions in the row come from `cb8ba73e`'s node test, not this branch's.
+- Synthetic items only, one time zone, English fallback; the native select popup and screen
+  readers are not exercised.

@@ -17,6 +17,22 @@
     The #summary line reads PASS only when every check passed; the receipt has the exact
     pipeline used for the exit code.
 
+    Optional probe: the ordinary checks never assert the browser's mutation counts, so they
+    stay green on either picker. Add ?probe=append to pin the appending picker (each of the
+    10 pages attaches exactly its 60 new options and removes none: 600 attachments, 0
+    removals), or ?probe=rebuild to pin the base picker that rebuilt the list each page
+    (3300 attachments, 2700 removals of the kept options). Without a probe parameter the
+    ordinary checks are unchanged; an empty (?probe=) or unknown value fails:
+      "...Chrome" --headless=new --disable-gpu --virtual-time-budget=5000 --dump-dom \
+        "file://$PWD/shared/test/photos-day-picker.html?probe=append"
+    To probe another implementation, never edit shared/ui-media.js in place. Copy this page
+    and that ui-media.js into a throwaway tree that keeps shared/test/ beside shared/:
+      TMP=$(mktemp -d) && mkdir -p "$TMP/shared/test"
+      git show cb8ba73e:shared/ui-media.js > "$TMP/shared/ui-media.js"
+      cp shared/test/photos-day-picker.html "$TMP/shared/test/"
+      "...Chrome" ... "file://$TMP/shared/test/photos-day-picker.html?probe=append"
+    The cb8ba73e picker passes ?probe=append; the base picker passes ?probe=rebuild.
+
     What it proves that the node fixture (shared/test/ui-media.js) cannot: the day <select>
     is the browser's own, so focus and blur are real, an <option> is a real HTMLOptionElement,
     select.value/selectedOptions follow the browser's rules when options are detached and
@@ -146,6 +162,14 @@
     const { counts, state, received, asked, el } = window.__kit;
     const results = [];
     const metrics = {};
+    // Optional and explicit: a missing probe (null) leaves the ordinary checks as they are,
+    // green on either picker. A present value, even an empty ?probe=, must name a known probe
+    // and pins the exact real-browser mutation counts for that implementation.
+    const probe = new URLSearchParams(location.search).get('probe');
+    const PROBES = {
+      append: { addRecords: 600, removeRecords: 0 },
+      rebuild: { addRecords: 3300, removeRecords: 2700 },
+    };
     function record(name, fn) {
       try { fn(); results.push({ name, ok: true }); }
       catch (e) { results.push({ name, ok: false, error: e && e.message ? e.message : String(e) }); }
@@ -238,7 +262,7 @@
       next = `n${p + 1}`;
       watch.flush();
       const after = watch.snapshot();
-      perPage.push({ page: p + 1, created: after.created - before.created, uniqueAdded: after.uniqueAdded - before.uniqueAdded, addRecords: after.addRecords - before.addRecords, options: after.options });
+      perPage.push({ page: p + 1, created: after.created - before.created, uniqueAdded: after.uniqueAdded - before.uniqueAdded, addRecords: after.addRecords - before.addRecords, removeRecords: after.removeRecords - before.removeRecords, options: after.options });
       if (p === 0) for (const o of daySelect.options) identity.push(o);
     }
     metrics.paging = { perPage, total: watch.snapshot() };
@@ -254,8 +278,21 @@
       eq(perPage.every((r) => r.created === 60 && r.uniqueAdded === 60), true, 'each page creates its 60 new days only');
       ok(perPage.every((r) => r.options === (r.page) * 60), 'the select grows by 60 a page');
     });
-    // The reattach is the browser's: replaceChildren removes and reinserts the kept nodes.
+    // These mutation records are the browser's own: a picker that appends attaches each new
+    // option once, while one that rebuilds with replaceChildren removes and reinserts every
+    // kept option on each page.
     metrics.pagingReattach = { addRecords: pagingTotal.addRecords, removeRecords: pagingTotal.removeRecords };
+    if (probe !== null) {
+      record(`probe ${probe === '' ? '(empty)' : probe}: pinned browser attachment and removal counts`, () => {
+        ok(Object.prototype.hasOwnProperty.call(PROBES, probe), `unknown probe ${JSON.stringify(probe)}; use append or rebuild`);
+        eq(pagingTotal.addRecords, PROBES[probe].addRecords, 'option attachment records over 10 pages');
+        eq(pagingTotal.removeRecords, PROBES[probe].removeRecords, 'option removal records over 10 pages');
+        if (probe === 'append') {
+          eq(perPage.every((r) => r.addRecords === 60), true, 'each page attaches exactly its 60 new options');
+          eq(perPage.every((r) => r.removeRecords === 0), true, 'no page removes an option');
+        }
+      });
+    }
 
     // ---- selection survives a later page ----
     const kept = daySelect.options[1];
@@ -355,7 +392,7 @@
     document.getElementById('summary').textContent = summary;
     document.title = summary;
     document.getElementById('metrics').textContent = JSON.stringify(metrics, (k, v) => (v instanceof HTMLElement ? `[${v.tagName}${v.value !== undefined ? ` value=${v.value}` : ''}]` : v), 2);
-    window.__photosFixture = { pass, fail, results, metrics, asked };
+    window.__photosFixture = { pass, fail, results, metrics, asked, probe };
   })();
   </script>
 </body>
