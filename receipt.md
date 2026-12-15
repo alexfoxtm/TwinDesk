@@ -4533,3 +4533,116 @@ Rendered check (headless Chrome, a static synthetic page with the real CSS): out
 Coordinator checks for 42d53ec5 on f7f1ebbf
 
 The Photos fixture passed 15 of 15 checks. Of 511 parallel sweep commands, two unrelated timing tests failed at inputlane-kvm.js line 118 and inputlane.js line 210. Both passed twice in isolation. No physical appearance verification has run.
+
+## 2026-12-15 · Concurrent profile expiry lookups
+
+Worktree `~/.t3/worktrees/twindesk/t3-f182575f-d1c88d2a05ef792a` (writer 6/8, round 1/3), base `0e4afed0`. Head: this commit (the receipt is committed with it). No push, no device, no signing.
+
+`mac/ios-developer-sign.js` `profileExpiry` started one full profile decode per caller, so two identical concurrent lookups ran six `security cms` decodes for three profiles. The change keeps the settled facts per exact device and listing, and adds one map of in-flight decodes keyed by exact device and listing. A second identical lookup joins that decode. Each caller races the shared promise against its own signal, so an abort rejects only that caller. The shared decode runs on an internal controller and is aborted only when its last waiting caller leaves. `forget` retires the settled and in-flight entries for that device without cancelling a decode under callers already waiting; their result is not remembered. The decode still uses the same `profiles()` rules as `install()`, and no signing path changed.
+
+Measurements (`security cms` calls; synthetic fixture, three profiles, via `decodeGate`):
+
+| Scenario | Before | After |
+|---|---|---|
+| Two concurrent lookups of the same device (either spelling) | 6 | 3 |
+| Abort one of two concurrent callers, then finish | 4 | 3 |
+| Two concurrent lookups of different devices | 6 | 6 |
+| Forget during a lookup, then a fresh lookup | 6 | 6 |
+
+Commands and exits (pinned Node v22.24.0, `~/orca/tmp/node-22.24.0/bin/node`; exit read from the log):
+
+| Check | Exit |
+|---|---|
+| `node --test --test-name-pattern profileExpiry mac/test/ios-developer-sign.test.js`, before the change | 1 (2 of 5 failed: `6 !== 3` and `4 !== 3`) |
+| same, after the change | 0 (5/5) |
+| same, 20 consecutive runs | 0 each (0 failed runs) |
+| `node --test mac/test/ios-developer-sign.test.js` | 0 (43/43) |
+| `node --test mac/test/stage-ios-ipa.test.js` | 0 |
+| `node shared/test/iossign.js` | 0 |
+| `node shared/test/ui-ios-sign.js` | 0 |
+| `node --check mac/ios-developer-sign.js` and `node --check mac/test/ios-developer-sign.test.js` | 0 each |
+
+Coverage row added: `docs/tests.md` · Mac iOS profile expiry lookup.
+
+## 2026-12-15 · Profile expiry generation and expiry guard
+
+Worktree `~/.t3/worktrees/twindesk/t3-f182575f-d1c88d2a05ef792a` (writer 6/8, round 2/3), branch `t3/ios-profile-expiry-performance`, base `16b12790`. Head: this commit (the receipt is committed with it). No push, no device, no signing.
+
+Two review findings on the round-1 sharing change:
+
+1. **A forgotten lookup could still serve and cache for the next one.** A started, `forget` ran while A was suspended in `readdir` (before A registered its in-flight entry), and then A registered under the same device and listing key. B, started later, joined A's decode. A's transient `security cms` failure therefore returned 0 to B, and B remembered that 0 for the device. Fixed by scoping in-flight work to the device generation its caller captured: each entry carries the caller's settled-facts token, and a caller joins only an entry with that same token. A `forget` removes the token, so a later caller starts its own decode and, because its token is still current, remembers only its own result. Coalescing for identical callers and separate cancellation are unchanged.
+2. **A shared decode could hand out an already expired timestamp.** The decode decides usability with the clock read at its start. When it finished after the profiles expired, a late caller that joined it received a positive expiry in the past. Fixed at receipt: a caller gets the decoded expiry only while `expires * 1000 > Date.now()`, otherwise 0.
+
+Two synthetic tests reproduce both, deterministically: a held first `cms` call plus an `fs.stat` counter that releases the decode only after the second lookup has made its join decision, and a mocked clock moved past the fixture expiry while the one decode is held.
+
+| Scenario | Before | After |
+|---|---|---|
+| Forget before registration, first decode fails transiently | later lookup returns 0 and remembers it | later lookup decodes its own three profiles and remembers `f.ends` |
+| Shared decode finishes after the profile expiry | callers receive the past timestamp | callers receive 0 |
+
+Commands and exits (Node v26.15.0 on this Mac; exit read from the log):
+
+| Check | Exit |
+|---|---|
+| `node --test --test-name-pattern profileExpiry mac/test/ios-developer-sign.test.js`, before the change | 1 (both new tests failed: generation `0 !== 1797443281`, crossed expiry `1797443281 !== 0`) |
+| same, after the change | 0 (7/7) |
+| same, 20 consecutive runs | 0 each (0 failed runs) |
+| `node --test mac/test/ios-developer-sign.test.js` | 0 (45/45) |
+| `node --test mac/test/stage-ios-ipa.test.js` | 0 |
+| `node shared/test/iossign.js` | 0 |
+| `node shared/test/ui-ios-sign.js` | 0 |
+| `node --check mac/ios-developer-sign.js` and `node --check mac/test/ios-developer-sign.test.js` | 0 each |
+
+Coverage row updated: `docs/tests.md` · Mac iOS profile expiry lookup.
+
+## 2026-12-15 · Per-generation in-flight profile decodes
+
+Worktree `~/.t3/worktrees/twindesk/t3-f182575f-d1c88d2a05ef792a` (writer 6/8, round 3/3), branch `t3/ios-profile-expiry-performance`, base `e153a801`. Head: this commit (the receipt is committed with it). No push, no device, no signing.
+
+HOLD scenario: A is delayed in `readdir` before it registers; `forget` runs; B starts and its decode is held; A's listing resumes and registers; C starts. Round 2 gave every pending entry a generation token and joined only a matching one, but the map was still keyed by device and listing alone. A's late registration therefore overwrote B's entry. C found no entry of its token, started a third decode, and a transient failure in it was assigned to the still-current token and remembered as 0 for the device, even though B's decode was about to succeed.
+
+Fix: `expiryPending` is now `generation token -> Map(device and listing -> entry)`. A late lookup writes only its own retired generation's map, so it can neither replace, join nor settle the fresh generation's decode, and its failure is never assigned to the fresh token. `forget` retires the entries of every generation for that device as before. Waiters, each caller's own cancellation, and aborting a decode only when its last waiter leaves are unchanged.
+
+The new synthetic test drives the exact order: the first listing is held; `forget`; B registers and its first `cms` is held; A's listing resumes and A fails transiently; C starts; the ninth `stat` places C at its join decision. It counts decode starts at `mkdtemp` and asserts exactly two, then that C receives B's `f.ends` and that it is remembered. With the fix reverted the same test exits 1 (`3 !== 2`).
+
+Commands and exits (Node v26.15.0 on this Mac; exit read from the log):
+
+| Check | Exit |
+|---|---|
+| new test, before the change | 1 (`C joined the fresh decode instead of starting a third`, `3 !== 2`) |
+| new test, after the change | 0 |
+| same, 20 consecutive runs | 0 each (0 failed runs) |
+| `node --test mac/test/ios-developer-sign.test.js` | 0 (46/46) |
+| `node --test mac/test/stage-ios-ipa.test.js` | 0 |
+| `node shared/test/ui-ios-sign.js` | 0 |
+| `node shared/test/iossign.js` | flaky and unrelated (see Unresolved) |
+| `node --check mac/ios-developer-sign.js` and `node --check mac/test/ios-developer-sign.test.js` | 0 each |
+
+Coverage row updated: `docs/tests.md` · Mac iOS profile expiry lookup.
+
+Unresolved: `shared/test/iossign.js` alternated exit 0 (`iossign: ok`) and exit 1 (`TypeError: Cannot read properties of undefined (reading 'phone-1')` at line 621) across identical runs in this worktree, including at the unchanged base. It requires only `shared/iossign.js` and does not import the changed module, so this change cannot affect it; it is a pre-existing timing flake, not fixed here.
+
+## 2026-12-15 · One release helper for an expiry decode's settle and last-waiter exit
+
+Worktree `~/.t3/worktrees/twindesk/t3-f182575f-d1c88d2a05ef792a`, branch `t3/ios-profile-expiry-performance`, base `3b922e4d`. Head: this commit (the receipt is committed with it). No push, no device, no signing, no real keys or profiles.
+
+Fable's final pick: the per-generation `expiryPending` was still deleted by whoever finished last. A's last waiter aborts: its entry is removed at once, but its decode settles only after its cleanup. If B registers in the same generation meanwhile, A's late settle saw its own now-empty map and ran `expiryPending.delete(token)`, dropping B's map. C then started a third decode instead of joining B.
+
+Fix: one `release(entry)` helper used by both `settle` and the last-waiter `finally`. It deletes the entry only when `waiting.get(pendingKey) === entry`, and deletes the generation's map only when `!waiting.size && expiryPending.get(token) === waiting`. Forget, the expiry check, abort and the remember check are unchanged. `docs/tests.md` · Mac iOS profile expiry lookup now states the late-settle rule.
+
+The new synthetic test (in place of a redundant extra) drives the order: A is held at its first `cms`, aborted as the only waiter, and its expiry `rm` cleanup is held; B starts in the same generation and is held at `cms`; A's cleanup is released so A settles; C starts and its ninth `stat` places it at the join decision before B is released. It counts decode starts at `mkdtemp` and asserts two, that B and C both get `f.ends`, and that a fourth lookup is remembered.
+
+Commands and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; exit read from the log):
+
+| Check | Exit |
+|---|---|
+| new test, before the fix | 1 (`C joined B instead of starting a third decode`, `3 !== 2`) |
+| new test, after the fix | 0 |
+| same, 20 consecutive runs | 0 each (0 failed runs) |
+| `node --test mac/test/ios-developer-sign.test.js` | 0 (47/47) |
+| `node --test mac/test/stage-ios-ipa.test.js` | 0 |
+| `node shared/test/ui-ios-sign.js` | 0 (`ui-ios-sign: ok`) |
+| `node --check mac/ios-developer-sign.js` and `node --check mac/test/ios-developer-sign.test.js` | 0 each |
+| `node shared/test/iossign.js` | flaky and unrelated (see Unresolved) |
+
+Unresolved: `shared/test/iossign.js` alternated exit 1 (`TypeError: Cannot read properties of undefined (reading 'phone-1')` at line 621) and exit 0 across identical runs, the same pre-existing timing flake the previous receipt records. It requires only `shared/iossign.js`, not the changed module.

@@ -1446,6 +1446,283 @@ test('profileExpiry: the earliest valid TwinDesk profile for the exact device, r
   assert.equal(decodes(), reads + 3, 'forgetting this device invalidates just its cached facts');
 });
 
+// A decode gate: cms calls after `after` completed ones wait until release(), so a test can act
+// while a lookup is in flight. `reached` resolves when the first call is held.
+function decodeGate(f, after = 0) {
+  let seen = 0;
+  let release;
+  let reached;
+  const blocked = new Promise((resolve) => { release = resolve; });
+  const held = new Promise((resolve) => { reached = resolve; });
+  const base = f.exec;
+  return {
+    reached: held,
+    release: () => release(),
+    exec: async (file, args, options) => {
+      if (file === '/usr/bin/security' && args[0] === 'cms') {
+        seen++;
+        if (seen > after) { reached(); await blocked; }
+      }
+      options?.signal?.throwIfAborted();
+      return base(file, args, options);
+    },
+  };
+}
+
+test('profileExpiry: concurrent lookups for the same device decode each profile once', async (t) => {
+  const f = await fixture(t);
+  const decodes = () => f.calls.filter((c) => c[0] === '/usr/bin/security' && c[1] === 'cms').length;
+  const [ipad, spelled] = await Promise.all([
+    f.developer.profileExpiry(IPAD),
+    f.developer.profileExpiry(IPAD.toLowerCase()),
+  ]);
+  assert.equal(ipad, f.ends);
+  assert.equal(spelled, f.ends, 'the same exact device in another spelling shares the lookup');
+  assert.equal(decodes(), 3, 'one decode per profile, not one set per caller');
+  assert.equal(await f.developer.profileExpiry(IPAD), f.ends);
+  assert.equal(decodes(), 3, 'the shared result is remembered');
+});
+
+test('profileExpiry: concurrent lookups for different devices do not share work', async (t) => {
+  const f = await fixture(t);
+  const decodes = () => f.calls.filter((c) => c[0] === '/usr/bin/security' && c[1] === 'cms').length;
+  const [ipad, iphone] = await Promise.all([
+    f.developer.profileExpiry(IPAD),
+    f.developer.profileExpiry(IPHONE),
+  ]);
+  assert.equal(ipad, f.ends);
+  assert.equal(iphone, 0, 'the iPhone has no profiles of its own');
+  assert.equal(decodes(), 6, 'each exact device keeps its own lookup');
+});
+
+test('profileExpiry: aborting one caller cancels only that wait, not the shared decode', async (t) => {
+  const f = await fixture(t);
+  const gate = decodeGate(f, 1);
+  const developer = create({ exec: gate.exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+  const decodes = () => f.calls.filter((c) => c[0] === '/usr/bin/security' && c[1] === 'cms').length;
+  const first = new AbortController();
+  const second = new AbortController();
+  const aborted = developer.profileExpiry(IPAD, first.signal);
+  const kept = developer.profileExpiry(IPAD, second.signal);
+  await gate.reached;
+  first.abort();
+  gate.release();
+  await assert.rejects(aborted, { name: 'AbortError' });
+  assert.equal(await kept, f.ends, 'the other caller still gets the exact device result');
+  assert.equal(decodes(), 3, 'the shared decode finished once, not restarted');
+});
+
+test('profileExpiry: forgetting a device during a lookup starts a fresh one and remembers only that', async (t) => {
+  const f = await fixture(t);
+  const gate = decodeGate(f);
+  const developer = create({ exec: gate.exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+  const decodes = () => f.calls.filter((c) => c[0] === '/usr/bin/security' && c[1] === 'cms').length;
+  const first = developer.profileExpiry(IPAD);
+  await gate.reached;
+  developer.forget(IPAD);
+  const second = developer.profileExpiry(IPAD);
+  gate.release();
+  assert.equal(await first, f.ends);
+  assert.equal(await second, f.ends);
+  assert.equal(decodes(), 6, 'the invalidated lookup did not serve the fresh one');
+  assert.equal(await developer.profileExpiry(IPAD), f.ends);
+  assert.equal(decodes(), 6, 'the fresh result is the remembered one');
+});
+
+// Resolves once a second lookup of one directory has statted every profile. The first lookup's
+// three stats happen before its decode starts, so the sixth stat is the second lookup's last one;
+// after it that lookup reaches the in-flight join without another await.
+function afterSecondLookupStats(t) {
+  const realStat = fs.stat;
+  let stats = 0;
+  let done;
+  const reached = new Promise((resolve) => { done = resolve; });
+  t.mock.method(fs, 'stat', async (...args) => {
+    const value = await realStat(...args);
+    if (++stats === 6) done();
+    return value;
+  });
+  return reached;
+}
+
+test('profileExpiry: a forget before registration keeps the next lookup from joining or remembering the old decode', async (t) => {
+  const f = await fixture(t);
+  let cms = 0;
+  let releaseCms;
+  let cmsReached;
+  const cmsHeld = new Promise((resolve) => { releaseCms = resolve; });
+  const atCms = new Promise((resolve) => { cmsReached = resolve; });
+  const exec = async (file, args, options) => {
+    if (file === '/usr/bin/security' && args[0] === 'cms') {
+      cms++;
+      if (cms === 1) { cmsReached(); await cmsHeld; throw Object.assign(new Error('transient cms failure'), { code: 1 }); }
+    }
+    return f.exec(file, args, options);
+  };
+  const secondStatted = afterSecondLookupStats(t);
+  const developer = create({ exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+  const first = developer.profileExpiry(IPAD);
+  developer.forget(IPAD); // while the first lookup is suspended in readdir, before it registers
+  await atCms;
+  const second = developer.profileExpiry(IPAD);
+  await secondStatted;
+  await next(); // let the second lookup take (or miss) the in-flight entry before it can settle
+  releaseCms();
+  assert.equal(await first, 0, 'the forgotten lookup keeps its own transient failure');
+  assert.equal(await second, f.ends, 'the next lookup neither joined nor remembered it');
+  assert.equal(await developer.profileExpiry(IPAD), f.ends, 'the failure cached no zero for the device');
+  assert.equal(cms, 6, 'one failed set for the old lookup and one full set for the fresh one');
+});
+
+test('profileExpiry: a lookup that registers after forget cannot replace the fresh decode, and a stale failure is never remembered', async (t) => {
+  const f = await fixture(t);
+  let decodes = 0;
+  const realMkdtemp = fs.mkdtemp;
+  t.mock.method(fs, 'mkdtemp', (...args) => { decodes++; return realMkdtemp(...args); });
+  let cms = 0;
+  let releaseFresh;
+  let freshReached;
+  const freshHeld = new Promise((resolve) => { releaseFresh = resolve; });
+  const atFresh = new Promise((resolve) => { freshReached = resolve; });
+  let fresh = false;
+  const exec = async (file, args, options) => {
+    if (file === '/usr/bin/security' && args[0] === 'cms') {
+      cms++;
+      if (cms === 1) { freshReached(); await freshHeld; }
+      else if (!fresh) throw Object.assign(new Error('transient cms failure'), { code: 1 });
+    }
+    return f.exec(file, args, options);
+  };
+  // A's first listing is held, so a forget can land before A registers its in-flight entry.
+  const realReaddir = fs.readdir;
+  let listings = 0;
+  let releaseA;
+  let aReached;
+  const aHeld = new Promise((resolve) => { releaseA = resolve; });
+  const atA = new Promise((resolve) => { aReached = resolve; });
+  t.mock.method(fs, 'readdir', async (...args) => {
+    if (++listings === 1) { aReached(); await aHeld; }
+    return realReaddir(...args);
+  });
+  // The ninth stat is C's last, after B's three and A's three.
+  const realStat = fs.stat;
+  let stats = 0;
+  let ninth;
+  const atNinth = new Promise((resolve) => { ninth = resolve; });
+  t.mock.method(fs, 'stat', async (...args) => {
+    const value = await realStat(...args);
+    if (++stats === 9) ninth();
+    return value;
+  });
+  const developer = create({ exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+  const a = developer.profileExpiry(IPAD);
+  await atA;
+  developer.forget(IPAD); // while A is suspended in readdir, before it registers
+  const b = developer.profileExpiry(IPAD); // the fresh generation's decode
+  await atFresh; // B has registered and is held
+  releaseA(); // A now registers under the retired generation
+  assert.equal(await a, 0, 'the retired lookup keeps its own transient failure');
+  const c = developer.profileExpiry(IPAD);
+  await atNinth; // C has read the listing and is about to choose a decode
+  await next();
+  const started = decodes;
+  fresh = true;
+  releaseFresh();
+  assert.equal(started, 2, 'C joined the fresh decode instead of starting a third');
+  assert.equal(await b, f.ends);
+  assert.equal(await c, f.ends, 'the fresh decode’s result is not poisoned by a stale failure');
+  assert.equal(await developer.profileExpiry(IPAD), f.ends, 'the fresh result is remembered');
+});
+
+test('profileExpiry: a decode that settles after its map was retired leaves the newer decode in place', async (t) => {
+  const f = await fixture(t);
+  let decodes = 0;
+  const realMkdtemp = fs.mkdtemp;
+  t.mock.method(fs, 'mkdtemp', (...args) => { decodes++; return realMkdtemp(...args); });
+  let cms = 0;
+  let releaseA, reachedA, releaseB, reachedB;
+  const aHeld = new Promise((resolve) => { releaseA = resolve; });
+  const atA = new Promise((resolve) => { reachedA = resolve; });
+  const bHeld = new Promise((resolve) => { releaseB = resolve; });
+  const atB = new Promise((resolve) => { reachedB = resolve; });
+  const exec = async (file, args, options) => {
+    if (file === '/usr/bin/security' && args[0] === 'cms') {
+      cms++;
+      if (cms === 1) { reachedA(); await aHeld; }
+      else if (cms === 2) { reachedB(); await bHeld; }
+    }
+    return f.exec(file, args, options);
+  };
+  // Hold A's expiry cleanup: A's abort removes its entry at once, but its decode settles only
+  // after this cleanup, so the settle lands once B has already registered a new map.
+  let releaseCleanup, reachedCleanup, cleaned;
+  const cleanupHeld = new Promise((resolve) => { releaseCleanup = resolve; });
+  const atCleanup = new Promise((resolve) => { reachedCleanup = resolve; });
+  const atCleaned = new Promise((resolve) => { cleaned = resolve; });
+  const realRm = fs.rm;
+  t.mock.method(fs, 'rm', async (target, options) => {
+    if (String(target).includes('twindesk-ios-expiry-')) {
+      reachedCleanup();
+      await cleanupHeld;
+      const result = await realRm(target, options);
+      cleaned();
+      return result;
+    }
+    return realRm(target, options);
+  });
+  // The ninth stat is C's last, so after it C reaches its join decision without another await.
+  const realStat = fs.stat;
+  let stats = 0;
+  let ninth;
+  const atNinth = new Promise((resolve) => { ninth = resolve; });
+  t.mock.method(fs, 'stat', async (...args) => {
+    const value = await realStat(...args);
+    if (++stats === 9) ninth();
+    return value;
+  });
+  const developer = create({ exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+  const abort = new AbortController();
+  const a = developer.profileExpiry(IPAD, abort.signal);
+  const aRejected = assert.rejects(a, { name: 'AbortError' });
+  await atA;
+  abort.abort(); // A is the only waiter: its entry goes now, its decode keeps running
+  releaseA();
+  await atCleanup;
+  const b = developer.profileExpiry(IPAD); // the same generation, a fresh map
+  await atB;
+  releaseCleanup(); // A settles now, after B registered
+  await atCleaned;
+  await next(); // A's settle has run
+  const c = developer.profileExpiry(IPAD);
+  await atNinth;
+  await next();
+  assert.equal(decodes, 2, 'C joined B instead of starting a third decode');
+  releaseB();
+  await aRejected;
+  assert.equal(await b, f.ends);
+  assert.equal(await c, f.ends, 'B’s one decode serves C too');
+  assert.equal(await developer.profileExpiry(IPAD), f.ends);
+  assert.equal(decodes, 2, 'the shared result is remembered');
+});
+
+test('profileExpiry: a shared decode that crosses the profile expiry returns zero, never a past date', async (t) => {
+  const f = await fixture(t);
+  let clock = Date.now();
+  t.mock.method(Date, 'now', () => clock);
+  const gate = decodeGate(f, 1);
+  const secondStatted = afterSecondLookupStats(t);
+  const developer = create({ exec: gate.exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+  const first = developer.profileExpiry(IPAD);
+  await gate.reached;
+  clock = (f.ends + 1) * 1000; // the timestamp the one shared decode will return has now passed
+  const late = developer.profileExpiry(IPAD);
+  await secondStatted;
+  await next(); // let the late lookup join the shared decode before it can settle
+  gate.release();
+  assert.equal(await first, 0, 'the shared timestamp had already passed when it arrived');
+  assert.equal(await late, 0, 'a late caller is never handed an expired timestamp');
+});
+
 test('no receipt: the selected paired iPad with TwinDesk installed arms automatic refresh from its cached profiles', async (t) => {
   const expiry = Date.parse('2026-12-03T11:43:35Z') / 1000; // 06:43:35 EST, the earliest cached profile
   const due = (expiry - 3 * 86400) * 1000; // 2026-11-30 06:43:35 EST

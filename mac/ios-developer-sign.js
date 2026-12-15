@@ -465,7 +465,30 @@ function create({
   // install for this exact device would choose (the same rules as install()); 0 when any of them is
   // missing, expired or invalid. Read only: no signing, Xcode, keychain or device. Remembered per
   // device and profile listing (names, sizes, times), so it decodes again only after a change.
+  // Identical concurrent lookups share one decode. Each caller keeps its own cancellation, and the
+  // shared decode stops only when its last caller has left. Shared work belongs to the device
+  // generation its caller captured: a forget retires it, so no later lookup joins or remembers it.
+  // In-flight work is kept per generation, so a lookup that registers late (after a forget) can
+  // never replace, join or settle the fresh generation's decode.
   const expiryKnown = new Map();
+  const expiryPending = new Map(); // generation token -> Map(device and listing -> entry)
+
+  // Await shared work, but let each caller cancel only its own wait.
+  async function cancellable(promise, signal) {
+    signal.throwIfAborted();
+    if (typeof signal.addEventListener !== 'function') return promise;
+    let onAbort;
+    const aborted = new Promise((_, reject) => {
+      onAbort = () => reject(signal.reason ?? Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }));
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([promise, aborted]);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+
   async function profileExpiry(udid, signal = new AbortController().signal) {
     if (typeof udid !== 'string' || !UDID.test(udid)) return 0;
     const exact = udid.toUpperCase();
@@ -488,12 +511,58 @@ function create({
     const key = stamps.sort().join('\n');
     const prior = expiryKnown.get(exact);
     if (prior?.key === key && (!prior.expires || prior.expires * 1000 > Date.now())) return prior.expires;
-    const work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-expiry-'));
+    signal.throwIfAborted();
+
+    const pendingKey = `${exact}\0${key}`;
+    // Work is filed under the generation this caller captured. A lookup that registers late, after
+    // a forget, lands in the retired generation's own map: it cannot replace, join or settle the
+    // fresh generation's decode, and its failure is never remembered as the fresh result.
+    let waiting = expiryPending.get(token);
+    if (!waiting) { waiting = new Map(); expiryPending.set(token, waiting); }
+    // Remove this caller's entry, and the generation's map only while it is still the current
+    // one: a decode that settles late (after its map was already retired) must never delete a
+    // newer map another decode registered under the same token.
+    const release = (entry) => {
+      if (waiting.get(pendingKey) === entry) waiting.delete(pendingKey);
+      if (!waiting.size && expiryPending.get(token) === waiting) expiryPending.delete(token);
+    };
+    let pending = waiting.get(pendingKey);
+    if (!pending) {
+      const controller = new AbortController();
+      const entry = { token, controller, waiters: 0, settled: false };
+      // A decode failure is 0 for every caller, as before. A setup or cleanup failure still
+      // rejects, so the caller's own signal decides whether it is an abort or an error.
+      entry.promise = (async () => {
+        const work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-expiry-'));
+        try {
+          try { return { expires: minimum(await profiles(work, exact, controller.signal)) }; }
+          catch { return { failed: true }; }
+        } finally {
+          await fs.rm(work, { recursive: true, force: true });
+        }
+      })();
+      const settle = () => {
+        entry.settled = true;
+        release(entry);
+      };
+      entry.promise.then(settle, settle);
+      entry.promise.catch(() => {}); // a decode nobody waits on any more must not go unhandled
+      waiting.set(pendingKey, entry);
+      pending = entry;
+    }
+    pending.waiters++;
     let expires = 0;
-    try { expires = minimum(await profiles(work, exact, signal)); } catch {
-      signal.throwIfAborted();
+    try {
+      const outcome = await cancellable(pending.promise, signal);
+      // A shared decode can outlive the profiles it read. Whoever receives an expiry that has
+      // already passed gets 0, never a stale date a caller could mistake for usable.
+      if (!outcome.failed && outcome.expires * 1000 > Date.now()) expires = outcome.expires;
     } finally {
-      await fs.rm(work, { recursive: true, force: true });
+      pending.waiters--;
+      if (!pending.waiters && !pending.settled) {
+        release(pending);
+        pending.controller.abort();
+      }
     }
     signal.throwIfAborted();
     if (expiryKnown.get(exact) === token) Object.assign(token, { key, expires });
@@ -632,7 +701,19 @@ function create({
   }
 
   // bundled(): an IPA is there to install (stored, or the legacy copy in the app).
-  return { bundled: () => !!source(), source, stored, storedInfo: () => known?.info || null, list, apps, profileExpiry, forget: (udid) => expiryKnown.delete(udid.toUpperCase()),
+  return { bundled: () => !!source(), source, stored, storedInfo: () => known?.info || null, list, apps, profileExpiry,
+    forget: (udid) => {
+      const exact = udid.toUpperCase();
+      expiryKnown.delete(exact);
+      // An in-flight lookup is retired for new callers. Callers already waiting keep their result,
+      // no part of it is remembered, and their decode is not cancelled under them.
+      for (const [token, waiting] of expiryPending) {
+        for (const pendingKey of waiting.keys()) {
+          if (pendingKey.startsWith(`${exact}\0`)) waiting.delete(pendingKey);
+        }
+        if (!waiting.size) expiryPending.delete(token);
+      }
+    },
     accountStatus: renewer?.accountStatus, accountPrefsKey: renewer?.accountPrefsKey, watchAccount: renewer?.watchAccount, install };
 }
 
