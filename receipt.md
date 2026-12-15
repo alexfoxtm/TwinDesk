@@ -6615,3 +6615,31 @@ test file matches its committed form.
 - Test-only: no product code changed, no build ran, nothing installed.
 - The fake DOM is a stand-in page; no real browser, device or input was involved.
 - No contacts, signing, stash, push or delegation.
+
+---
+
+# Receipt: stage local distribution build 176 (SubQ writer, round 1/3)
+
+- worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-8fca0e87-4ec80bfff409accd`
+- branch: `t3/stage-local-build-176`, base `63ac94ab` (fork main)
+- head: this commit (the receipt is committed with it)
+- files: `ios/ForkBuild.xcconfig`, this receipt. No other edit.
+
+## Change
+
+`CURRENT_PROJECT_VERSION = 175` -> `176` in `ios/ForkBuild.xcconfig`, once, for the local
+distribution build 176. macOS and iOS use it as `CFBundleVersion`; Android adds 100000
+(`versionCode` 100176); About pads it to at least three digits (`176`). The comment lines above
+the value are unchanged.
+
+## Verify (exit read from the log)
+
+| Check | Command | Result |
+|---|---|---|
+| Counter parse | `sh mac/scripts/fork-build.sh .` | exit 0, prints `176` |
+| Diff | `git diff` | one line changed in `ios/ForkBuild.xcconfig` (`175` -> `176`) plus this appended receipt section; no other file |
+
+## Limits
+
+- No build, no device, no input, no contacts, no signing, no stash, no push, no delegation.
+- Nothing is pushed.
