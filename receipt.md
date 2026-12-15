@@ -4260,3 +4260,37 @@ The new `numericRelative` case runs `diagnose` from inside a temp directory on `
 ## Upstream attribution and orientation example
 
 Astra passed 40e22365..de5ebe9c. The 17 TwinDesk rows keep their original text and the two DuoDesk rows remain together. The orientation example now names the UIKit type. The coordinator reran python3 ios/test/run-orientation-mask.py and documentation reachability, both exit 0 with 26 of 26 documents reachable. The documentation change leaves the tested build 174 sources unchanged.
+
+---
+
+# Receipt: pop-up pause strings in every catalog (round 2, SubQ writer)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-c011378c-4ba1fe7de4557252`
+- Branch head before this commit: `23b519c0`; this receipt is committed with the change it describes
+- Files: `shared/lang/{en,zh-CN,zh-TW,ru,tr,pt-BR,de,es,he}.js`, this receipt. No product code, no behavior change, nothing pushed.
+
+## Scope
+
+The four pop-up pause strings `shared/ui-notifrules.js` uses at lines 45-50 were absent from every catalog:
+
+- `Pause pop-ups`
+- `Resume pop-ups`
+- `Paused until you resume or TwinDesk restarts: Recent and Messages still get everything`
+- `For this session only: nothing is saved, and Recent and Messages keep getting everything`
+
+Each is now in `shared/lang/en.js` and in all eight supported catalogs (`zh-CN`, `zh-TW`, `ru`, `tr`, `pt-BR`, `de`, `es`, `he`), translated and placed at the matching alphabetical spot. Every other entry is untouched. The catalogs are data wrappers, so no page, test or runtime changed.
+
+## Exits (read from the log; pinned Node 22.24.0)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/i18n.js` | 0 (`3913 catalog entries passed`) |
+| `node shared/test/notif-pause.js` | 0 (`notif-pause ok`) |
+| `lang-pick`, `i18n-callaudio`, `i18n-mac`, `i18n-mac-features`, `i18n-mac-general`, `i18n-mac-shell`, `mac-i18n`, `i18n-player-owners`, `i18n-phone-errors`, `i18n-hud`, `i18n-callpop-owner`, `i18n-update-notifications`, `traymenu`, `android-i18n`, `ios-i18n`, `web-i18n` | 0 each |
+| `node --check shared/lang/*.js` | 0 each |
+
+## Limits
+
+- The translations are the writer's, not a native speaker's; `TRANSLATIONS.md` invites native review of the wording.
+- No notification was shown, no contact or device was touched, and no build, signing or push ran.
+- Data-only change: no documented behavior became false, so `docs/tests.md` gained no row.
