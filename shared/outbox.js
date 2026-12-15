@@ -35,6 +35,7 @@ class Outbox extends EventEmitter {
     Object.assign(this, { file, hours, sendFn: send, peer, paired, now });
     this.entries = [];
     this.last = null; // the last device connected {id, name}: where files sent while offline go
+    this._resuming = new Set(); // ids whose explicit resume is being sent (no second copy on reentry)
     this._load();
   }
 
@@ -124,10 +125,31 @@ class Outbox extends EventEmitter {
   resume(id) {
     const e = this.entries.find((x) => x.id === id);
     if (!e || e.state !== 'paused') return false;
+    // Keep files to send off: nothing can be kept, so a resumed entry can only go now, explicitly.
+    // Otherwise it is left paused, its expiry untouched, for the user to try again or remove.
+    if (this.keepMs <= 0) return this._resumeNow(e);
     e.state = 'waiting';
     e.at = this.now(); // its wait starts again
     this._changed();
     this.flush();
+    return true;
+  }
+
+  // A resumed entry with no retention: one explicit delivery to the device connected now, if it is
+  // the one this entry is for. The same files that still exist are sent; it is removed only when the
+  // sender accepted it, so a refusal or a missing device loses nothing and never sends on its own.
+  _resumeNow(e) {
+    if (this._resuming.has(e.id)) return false; // reentrant: the attempt already running decides
+    const p = this.peer();
+    if (!p || !p.id || e.peer !== p.id) return false;
+    const entry = e.list ? { ...e, list: e.list.filter((f) => exists(f.path)) } : { ...e, paths: e.paths.filter(exists) };
+    if (!(entry.list || entry.paths).length) return false;
+    this._resuming.add(e.id);
+    let ok = false;
+    try { ok = !!this.sendFn(entry); } finally { this._resuming.delete(e.id); }
+    if (!ok) return false;
+    this.entries = this.entries.filter((x) => x !== e);
+    this._changed();
     return true;
   }
 
