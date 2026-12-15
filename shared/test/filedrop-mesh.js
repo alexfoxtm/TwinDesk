@@ -83,9 +83,11 @@ const tick = () => new Promise((r) => setImmediate(r));
     hub2.leave('A');
     const gone = A2.outbox.keep([{ path: __filename, rel: 'gone.js', size: 1 }], { why: 'paused', cont: 'a2', name: 'gone.js' });
     assert.ok(gone);
+    const paused = set2.outbox.view.find((e) => e.id === gone);
+    assert.ok(paused);
     assert.strictEqual(set2.resume(gone), false);
     assert.deepStrictEqual(B2.sent, []);
-    assert.deepStrictEqual(set2.outbox.view.map((e) => [e.state, e.peerName]), [['paused', 'PC-A']]);
+    assert.deepStrictEqual(set2.outbox.view.map((e) => [e.state, e.peerName, e.at, e.name]), [['paused', 'PC-A', paused.at, 'gone.js']], 'refused: still paused with its original at and name');
   }
 
   // Cut off while C was away: kept for C, sent when C comes, through C's own FileDrop.
