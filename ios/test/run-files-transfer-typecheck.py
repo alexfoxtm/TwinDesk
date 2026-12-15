@@ -31,11 +31,12 @@ I18N = os.path.join(ROOT, "ios", "TwinDesk", "Core", "I18n.swift")
 # Each anchor is the exact first line; the declaration ends at the first following line that is
 # exactly four spaces and a brace.
 DECLARATIONS = {
-    "transfer": "    private func transfer(_ b: Files.Batch) -> some View {",
+    "transfer": "    private func transfer(_ b: Files.Batch, _ cancels: [UUID: String]) -> some View {",
     "transferIcon": "    private func transferIcon(_ b: Files.Batch) -> some View {",
     "transferName": "    private func transferName(_ b: Files.Batch) -> some View {",
     "transferState": "    private func transferState(_ b: Files.Batch) -> some View {",
-    "transferCancel": "    @ViewBuilder private func transferCancel(_ b: Files.Batch) -> some View {",
+    "transferCancel": "    @ViewBuilder private func transferCancel(_ b: Files.Batch, _ cancels: [UUID: String]) -> some View {",
+    "cancelLabels": "    private func cancelLabels() -> [UUID: String] {",
 }
 
 # The production data shape the rows read, and the production view modifier they chain.
@@ -68,6 +69,8 @@ __TRANSFER_NAME__
 __TRANSFER_STATE__
 
 __TRANSFER_CANCEL__
+
+__CANCEL_LABELS__
 }
 
 extension View {
