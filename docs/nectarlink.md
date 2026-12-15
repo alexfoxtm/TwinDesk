@@ -9,8 +9,11 @@ original design directions only. No NectarLink code or asset is copied into this
   (`refs/twindesk-audits/1213/nectarlink/main`, 2026-12-13), and every path cited below was
   rechecked at the public tip.
 - TwinDesk side: the fork tree at `9015a9a4027d2987c4442f974f4652be9f2bb6fb` (this worktree's
-  base, 2026-12-15). The fork's `main` ref in this checkout (`origin/main`) is `d1327193`; every
-  cited fork file is identical between the two (`git diff --stat` empty).
+  base, 2026-12-15), compared with `d132719318107eba3ea3c8984476d158d2b8da49` (fork `main` in this
+  checkout, taken as a fixed revision). Of the cited fork files, only `mac/notifs.js` and
+  `shared/ui-media.js` differ: 77 insertions, 8 deletions. Both families stay covered: the
+  notification changes scope replies, actions and dismiss to the live session, and the Photos
+  change moves keyboard focus to the next tile after a removal.
 - Method: NectarLink's user guide table of contents and source, then each family checked against the
   fork's own code and docs. A family counts as covered only with a fork file cited below.
 - Earlier findings on Home keyboard, Photos dates and pause are not repeated here.
@@ -115,8 +118,9 @@ scrcpy's `text()`/`key()` when adb is available (`mac/scrcpy.js`), else `phone.i
 input permission and phone debugging authorization the mirror already needs; nothing is sent
 without it. The phone shows a foreground banner with Stop, and stops on session loss, screen lock,
 or a pairing change. Secure fields are the phone's own decision and get no special bypass. Tests:
-text order with keys, no message without consent, a phone whose Accessibility service is off (no
-`phone.input`), and the banner/stop path in the Android fixture.
+text order with keys, no message without consent, a phone whose Accessibility service is off (it
+still sends `phone.input {on:false}`, so no `phone.in` goes out), and the banner/stop path in the
+Android fixture.
 
 ### 3. Trigger-action rules (medium)
 

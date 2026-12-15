@@ -5814,16 +5814,19 @@ dates and pause findings are deliberately not repeated.
 
 ## Baseline recheck
 
-`9015a9a4` is this worktree's base. The fork's `main` ref in this checkout (`origin/main`) is
-`d1327193`; `git diff --stat 9015a9a4 origin/main` over every cited fork file is empty (exit 0, no
-output), so the evidence holds at the newer tip. The doc now says that instead of calling
-`9015a9a4` main.
+`9015a9a4` is this worktree's base. The fork's `main` ref in this checkout was `d1327193`. Round 3
+rechecked it as the fixed revision `d132719318107eba3ea3c8984476d158d2b8da49`, and the diff is not
+empty: over the cited fork files, only `mac/notifs.js` and `shared/ui-media.js` differ (77
+insertions, 8 deletions). Notification replies, actions and dismiss are scoped to the live session,
+and Photos moves keyboard focus after a removal. No covered family is added or removed, so the
+evidence still holds at the newer tip. The earlier "empty" claim was wrong; the doc now names both
+revisions instead of calling `9015a9a4` main.
 
 ## Checks
 
 | Check | Command | Exit |
 |---|---|---|
-| Baseline diff | `git diff --stat 9015a9a4 origin/main -- <cited fork files>` | 0 (empty) |
+| Baseline diff | `git diff --stat 9015a9a4 d1327193 -- <cited fork files>` | 0 (`mac/notifs.js`, `shared/ui-media.js`: 77 insertions, 8 deletions; corrected in round 3) |
 | Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 28 files, 28 reachable, 0 not`) |
 | Whitespace | `git diff --check` | 0 |
 
@@ -5831,4 +5834,35 @@ output), so the evidence holds at the newer tip. The doc now says that instead o
 
 - No build or device; NectarLink's Mac app was read, not run.
 - The NectarLink side was not reread this round; the corrections are on the fork side and the baseline.
+- The control-only scrcpy and `phone.in` paths were read in the code, not driven on a phone.
+
+---
+
+# Receipt: NectarLink comparison, round 3/3 (SubQ writer docs, baseline and input corrections)
+
+- Worktree: this one, branch `t3/0c5c64f5`, base `9015a9a4`; round 2 is `1446c865`.
+- Files: `docs/nectarlink.md`, this receipt. No product or test file edited.
+- Direction: docs only. No device or input, no contacts, no signing, no stash, no push, no delegation,
+  no heavy build. No NectarLink code or asset was copied.
+
+## Corrections
+
+| Round-2 claim | Corrected, with the evidence checked in this tree |
+|---|---|
+| Every cited fork file is identical between `9015a9a4` and `d1327193` (`git diff --stat` empty) | Not empty. `git diff --stat 9015a9a4 d1327193 -- mac/notifs.js shared/ui-media.js` is 77 insertions, 8 deletions, and those are the only cited fork files that differ. `mac/notifs.js`: a reply, action or dismiss now acts only for the live session (same device, pairing and socket), and a late post or `notif.gone` from a retired session is ignored. `shared/ui-media.js`: after a removal, or leaving Select mode, keyboard focus goes to the next photo tile (or the one before it, else Select). No covered family is added or removed |
+| A phone whose Accessibility service is off has "no `phone.input`" | Android still sends it. `Input.kt` `changed()` sends `phone.input {on, via}` whenever connected, `on` is false while `InputService.running` is null, and `onWelcome` calls `changed()`. The Mac reads `m.on === true` (`mac/phone-bridge.js`) and keeps no input path when it is false, so the correct test is no outgoing `phone.in`, not no message |
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Cited-file diff | `git diff --stat 9015a9a4 d1327193 -- <cited fork files>` | 0 (`mac/notifs.js`, `shared/ui-media.js`: 77 insertions, 8 deletions) |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 28 files, 28 reachable, 0 not`) |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- No build or device; NectarLink's Mac app was read, not run.
+- The NectarLink side was not reread this round; the corrections are on the fork side, the baseline
+  and the phone input direction.
 - The control-only scrcpy and `phone.in` paths were read in the code, not driven on a phone.
