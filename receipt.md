@@ -5748,3 +5748,41 @@ The round-1 receipt ended with an extra blank line; it is removed here, so
 
 - Receipt-only: no product or test file edited, no build ran.
 - No device, contact, signing, stash, push or delegation.
+
+---
+
+# Receipt: saved SVG portal focus follows the rule id, not the first line
+
+- Worktree: `.t3/worktrees/twindesk/t3-22e0286f-c8cecdd92471fa9f`
+- Branch: `t3/test-svg-portal-restoration`, based on `9015a9a4`
+- Files: `shared/test/cursor-portals-ui.js`, this receipt. Test-only: no product code, no list-row
+  edit, no docs row change (the existing Cursor portal direction row stays true), no push.
+
+## Why
+
+The focus-restore test focused the first saved hit line in each panel, so a lookup that returned
+the first saved line regardless of rule id would still pass. That is the first-line-only lookup
+`findSavedHit` must not degrade into.
+
+## What the test does
+
+With three remote rules, each on a distinct edge, it focuses the second rule's saved hit line in
+both the Source and Destination panels, then redraws with the rules reordered so that rule is no
+longer first. It asserts the first line now belongs to another rule, and that focus returns to the
+same rule id with the same line geometry (`x1`, `y1`, `x2`, `y2`). It never touches list rows.
+
+## Tests
+
+| Check | Command | Exit |
+|---|---|---|
+| Portal editor suite | `~/orca/tmp/node-22.24.0/bin/node shared/test/cursor-portals-ui.js` | 0 |
+| Mutation: `findSavedHit` returns the first saved hit line, ignoring the rule id | same command | 1 (`cp-mine: focus follows the rule id, not the first line`: `'ord-c' !== 'ord-b'`) |
+
+The mutation was applied to the worktree file and reverted; `git diff --quiet
+shared/ui-cursor-portals.js` passes afterwards.
+
+## Limits
+
+- Test-only: no product code changed, no build ran, nothing installed.
+- The fake DOM is a stand-in page; no real browser, device or input was involved.
+- No contacts, signing, stash, push or delegation.
