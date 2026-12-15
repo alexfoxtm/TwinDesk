@@ -70,7 +70,7 @@ for (const mode of ['mac', 'mac/mesh']) {
     const phoneStart = source.indexOf("  let phonesKey = '';");
     const phoneEnd = source.indexOf('  // Two kinds of pairing request:', phoneStart);
     const tileContext = { $, el, tr: t, UI: { via: () => 'Wi-Fi', osIcon: () => el('span'), deviceParts: { syncPhoneAssets() {} } },
-      M: require('../sidebar-model'), current: null, markTiles() {} };
+      document: { activeElement: null }, M: require('../sidebar-model'), current: null, markTiles() {} };
     vm.createContext(tileContext);
     vm.runInContext(source.slice(phoneStart, phoneEnd) + '\nthis.phones = renderPhones;', tileContext);
     tileContext.phones({ phone: { assets: -1, nearby: [] }, peers: [

@@ -41,7 +41,15 @@ class Element {
     this.children = [];
     this.append(...children);
   }
-  querySelector(selector) { return this.children.find((child) => child.class === selector.slice(1)) || null; }
+  querySelector(selector) { // a simple class selector, searched through the subtree as a browser does
+    const cls = selector.startsWith('.') ? selector.slice(1) : null;
+    if (!cls) return null;
+    for (const child of this.children) {
+      const found = child.find((el) => el.class === cls);
+      if (found) return found;
+    }
+    return null;
+  }
   find(match) {
     if (match(this)) return this;
     for (const child of this.children) {
@@ -51,9 +59,12 @@ class Element {
   }
   setAttribute(name, value) { this.attrs[name] = value; }
   cloneNode() { return new Element(this.tag, { class: this.class }); }
-  focus() { this.focused = true; }
+  focus(opts) { this.focused = true; this.focusedWith = opts; this.focusCount = (this.focusCount || 0) + 1; activeElement = this; }
   addEventListener() {}
 }
+
+// The one element the keyboard is on (document.activeElement), as a browser keeps it.
+let activeElement = null;
 
 const tv = { id: 'tv', name: 'TV', os: 'android' };
 const a = { id: 'a', name: 'Mac {me} <&>', os: 'mac' };
@@ -69,6 +80,7 @@ const state = (selected, devices = [via, tv, a, b]) => ({
 const flush = () => new Promise(setImmediate);
 
 async function boot(initial) {
+  activeElement = null;
   const elements = new Map();
   function node(id) {
     if (!elements.has(id)) elements.set(id, new Element('div', { id }));
@@ -119,9 +131,11 @@ async function boot(initial) {
       connectPhone: (id) => opened.push(['connect', id]),
     },
   };
+  const body = new Element('body');
+  const document = { getElementById: node, body, get activeElement() { return activeElement || body; } };
   const context = {
     UI, I18n, window: { UI, SidebarModel, I18n, dispatchEvent() {}, addEventListener() {} },
-    document: { getElementById: node, body: new Element('body') },
+    document,
     FeatureArt: { FREE: [], has: () => false }, PairPop: { attach() {} },
     console: { error: (...args) => errors.push(args) }, CustomEvent: class {},
     performance: { now: () => now },
@@ -153,6 +167,7 @@ async function boot(initial) {
     use: (name) => node('pages').find((el) => el.label?.text === name)
       .find((el) => el.tag === 'button' && el.text === 'Use'),
     tile: (id) => node('phones').children.find((button) => button.dataset.id === id),
+    list: () => node('phones'),
     web: () => webClick('browser'),
     advance(ms) {
       now += ms;
@@ -288,4 +303,49 @@ test('a failed, expired, disconnected or superseded selection cannot open a stal
   assert.equal(shell.tab('connection').attrs['aria-selected'], 'true', 'Connection Use supersedes the shortcut and stays on Connection');
   assert.deepEqual(shell.opened.at(-1), ['connection', tv.id]);
   assert.deepEqual(shell.errors, []);
+});
+
+test('a rename keeps the keyboard on the same device, without scrolling', async () => {
+  const shell = await boot(state(a));
+  const keep = shell.tile(b.id);
+  keep.focus({ preventScroll: true });
+  shell.publish(state(a, [via, tv, a, { ...b, name: 'PC renamed' }]));
+  const after = shell.tile(b.id);
+  assert.notEqual(after, keep, 'a renamed list is rebuilt');
+  assert.equal(after.focused, true, 'the same device keeps the keyboard');
+  assert.equal(after.focusedWith && after.focusedWith.preventScroll, true, 'the restore does not scroll the list');
+  for (const id of [via.id, tv.id, a.id]) assert.equal(shell.tile(id).focused, undefined, `no other tile is focused (${id})`);
+});
+
+test('a device that leaves the list takes its focus and gives it to no other', async () => {
+  const shell = await boot(state(a));
+  shell.tile(b.id).focus({ preventScroll: true });
+  shell.publish(state(a, [via, tv, a]));
+  assert.equal(shell.tile(b.id), undefined, 'the device is gone');
+  for (const child of shell.list().children) assert.equal(child.focused, undefined, 'nothing else is focused');
+});
+
+test('a ping change still patches the tile text without a rebuild', async () => {
+  const shell = await boot(state(a));
+  const keep = shell.tile(b.id);
+  keep.focus({ preventScroll: true });
+  const peers = state(a).peers.map((peer) => (peer.id === b.id ? { ...peer, rtt: 42 } : peer));
+  shell.publish({ ...state(a), peers });
+  assert.equal(shell.tile(b.id), keep, 'the tile node is kept');
+  assert.equal(keep.find((el) => el.class === 'phone-sub').textContent, '42 ms', 'the ping is written in place');
+  assert.equal(keep.focusCount, 1, 'no focus call: the node was never replaced');
+  assert.deepEqual(keep.focusedWith, { preventScroll: true }, 'the focus was not touched');
+});
+
+test('the fold control keeps the keyboard when the list is rebuilt under it', async () => {
+  const off = [via, tv, a, b].map((device) => ({ ...device, connected: false }));
+  const shell = await boot(state(a, off));
+  const more = shell.list().children.find((child) => child.class === 'phones-more');
+  assert.ok(more, 'offline devices are folded');
+  more.focus({ preventScroll: true });
+  more.onclick();
+  const again = shell.list().children.find((child) => child.class === 'phones-more');
+  assert.notEqual(again, more, 'the fold button is rebuilt');
+  assert.equal(again.focused, true, 'the same control keeps the keyboard');
+  assert.equal(again.focusedWith && again.focusedWith.preventScroll, true);
 });
