@@ -21,9 +21,10 @@
     viewer and controls are real DOM nodes, so focus(), blur on removal, and Escape
     dispatched on the document are the browser's own. The open is a synthetic onclick(),
     not a real click, so nothing focuses the tile for us: the check focuses the opener
-    explicitly and asserts that it keeps the focus while the arrow keys move the viewer.
-    It checks the close order after arrow navigation to another picture, after the opener
-    is removed while a third picture is shown, and when the last tiles leave.
+    explicitly, then asserts that opening moved the focus inside the viewer (to its Close
+    control) and that the arrow keys leave it there. It checks the close order after arrow
+    navigation to another picture, after the opener is removed while a third picture is
+    shown, and when the last tiles leave.
   -->
   <style>
     body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 24px auto; max-width: 960px; padding: 0 18px; }
@@ -173,6 +174,10 @@
 
     const tileById = (id) => [...grid.querySelectorAll('.hub-tile')].find((t) => t.dataset.id === id);
     const tileIds = () => [...grid.querySelectorAll('.hub-tile')].map((t) => t.dataset.id);
+    const insideViewer = (n) => {
+      for (let cur = n; cur; cur = cur.parentNode) if (cur === viewer) return true;
+      return false;
+    };
     const deliverList = (items) => {
       const { deviceId, session } = state.hub;
       received.get('media.list')({ kind: 'all', before: '', more: false, next: '', items, phone: { deviceId, session } });
@@ -194,7 +199,7 @@
       key('ArrowRight');
       key('ArrowRight');
       eq(asked.at(-1).id, 'c', 'the viewer shows C');
-      eq(document.activeElement, a, 'the opener tile still holds the focus');
+      eq(insideViewer(document.activeElement), true, 'the open viewer holds the focus');
       key('Escape');
       eq(viewer.hidden, true, 'the viewer closed');
       eq(document.activeElement, a, 'the close focus is the opener');
