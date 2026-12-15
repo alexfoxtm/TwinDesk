@@ -332,9 +332,19 @@ UI.tab({
       const pk = lines.map((l) => (typeof l === 'string' ? l : l.text + l.pause)).join('\n');
       if (pk !== progressKey) {
         progressKey = pk;
+        // A progress update rebuilds these rows. Keep the keyboard focus on the Pause button of
+        // the same batch, and never move it to another transfer when that batch is gone.
+        const wasOn = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.pauseBatch : '';
+        const pauses = new Map();
         // A Send files batch has Pause: the rest waits under Waiting to send.
-        progress.replaceChildren(...lines.map((l) => (typeof l === 'string' || !l.pause ? UI.note('info', typeof l === 'string' ? l : l.text, { literal: true })
-          : UI.row(l.text, '', [UI.button(I18n.t('Pause'), () => api.pauseSend(l.pause), 'small')], { literal: true }))));
+        progress.replaceChildren(...lines.map((l) => {
+          if (typeof l === 'string' || !l.pause) return UI.note('info', typeof l === 'string' ? l : l.text, { literal: true });
+          const pause = UI.button(I18n.t('Pause'), () => api.pauseSend(l.pause), 'small');
+          pause.dataset.pauseBatch = l.pause;
+          pauses.set(l.pause, pause);
+          return UI.row(l.text, '', [pause], { literal: true });
+        }));
+        if (wasOn && pauses.has(wasOn)) pauses.get(wasOn).focus();
       }
       const items = [...f.recent.map((r) => ({ ...r, dir: 'in' })), ...f.sent.map((r) => ({ ...r, dir: 'out' }))].sort((a, b) => b.at - a.at).slice(0, 30);
       const k = JSON.stringify(items.map((r) => r.at)) + Math.floor(Date.now() / 15000);

@@ -26,15 +26,27 @@
       if (k === key) return;
       key = k;
       list.hidden = !box.length;
-      list.replaceChildren(...box.map((e) => el('div', { class: 'hist-item' }, [
-        el('span', { class: 'hist-dir out' }, [UI.icon('up')]),
-        el('div', { class: 'hist-text' }, [
-          el('div', { class: 'hist-preview', text: e.name || t(e.files === 1 ? '{count} file' : '{count} files', { count: e.files }) }),
-          el('div', { class: 'hint', text: `${e.state === 'paused' ? t('Paused') : t('Waiting for {device}', { device: e.peerName || t('the other device') })}, ${UI.ago(e.at)}` }),
-        ]),
-        e.state === 'paused' ? UI.button(t('Resume'), () => api.resumeSend(e.id), 'small') : null,
-        UI.button(t('Remove'), () => api.forgetSend(e.id), 'small'),
-      ])));
+      // A redraw rebuilds the rows: keep the keyboard focus on the Resume button of the same
+      // entry, and never move it to another transfer when that entry is gone.
+      const wasOn = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.resumeSend : '';
+      const resumes = new Map();
+      list.replaceChildren(...box.map((e) => {
+        const resume = e.state === 'paused' ? UI.button(t('Resume'), () => api.resumeSend(e.id), 'small') : null;
+        if (resume) {
+          resume.dataset.resumeSend = e.id;
+          resumes.set(e.id, resume);
+        }
+        return el('div', { class: 'hist-item' }, [
+          el('span', { class: 'hist-dir out' }, [UI.icon('up')]),
+          el('div', { class: 'hist-text' }, [
+            el('div', { class: 'hist-preview', text: e.name || t(e.files === 1 ? '{count} file' : '{count} files', { count: e.files }) }),
+            el('div', { class: 'hint', text: `${e.state === 'paused' ? t('Paused') : t('Waiting for {device}', { device: e.peerName || t('the other device') })}, ${UI.ago(e.at)}` }),
+          ]),
+          resume,
+          UI.button(t('Remove'), () => api.forgetSend(e.id), 'small'),
+        ]);
+      }));
+      if (wasOn && resumes.has(wasOn)) resumes.get(wasOn).focus();
     };
     return { card, update };
   };
