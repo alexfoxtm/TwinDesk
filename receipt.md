@@ -5176,3 +5176,38 @@ In Apple ID mode (`this.developer` present, not local), the picker offers a devi
 - `_offered()` mirrors `_udid`'s `have`; the two can no longer disagree, but a future picker rule must be put in `_offered()` to stay mirrored.
 - The page still lists the cached CoreDevice row; only its selectability and the notice's `seen` are aligned. A phone the picker cannot offer gets the cable hint, not the refresh form.
 - The release lookup is stubbed on the class for the whole fixture; no GitHub request is made. Nothing is pushed.
+
+---
+
+# Receipt: iOS Home adaptive controls source test, round 1/3 (SubQ writer)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-cfd0b566-7a7de31a141f9132`
+- Branch: `t3/ios-home-adaptive-controls-test`, base `984910e1`
+- Head: this commit (the receipt is committed with it)
+- Files: `shared/test/ios-home-control-row.js`, `docs/tests.md`, this receipt. No product code, no push, no device, no build.
+
+## Gap
+
+`shared/test/ios-home-control-row.js` checked the fitting wrapper, that each control is defined once, and that the rule is not idiom-gated. It did not check that each control's availability gate matches the action it runs, that Focus toggles the reported state, or that the layout choice itself gates nothing.
+
+## Change
+
+The test now slices the shared `controlButtons` group and, for each `if core.dev.can.contains(.X)` gate, asserts one button and one action in its body and that the action is `X` (lock, sleep, dnd); the three capabilities appear once each. It also asserts the `ViewThatFits` wrapper holds no capability gate (both choices draw the same group), that Focus sends `["on": !(core.dev.dnd ?? false)]` rather than a fixed value, and that its symbol follows `core.dev.dnd`.
+
+`docs/tests.md`'s iPhone Home control row gains those assertions.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node shared/test/ios-home-control-row.js` | 0 (`the control row falls back to a column, every control kept and mapped`) |
+| Mutant: the dnd gate changed to `.lock` in the group | same | 1 (`the lock control is offered only by its own capability and performs lock`) |
+| Reverted | same | 0 |
+| Syntax | `node --check shared/test/ios-home-control-row.js` | 0 |
+
+## Limits
+
+- Source text only: no device, render, Dynamic Type size or VoiceOver is exercised.
+- The mutation was applied to `ios/TwinDesk/UI/HomeView.swift` only to verify the test, then reverted with `git checkout`; the committed tree has no product change.
