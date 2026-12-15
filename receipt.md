@@ -10982,3 +10982,44 @@ The scratch check unlocks a temp store holding a newer same-id row with no origi
 - The scratch check is outside the repo, with synthetic page lists, a temp store and a fake key wrapper; no real notification data or credentials were read or written.
 - Only the suites above ran, not the full hosted gate or every `shared/test` file.
 - No signing, stash, delegation, heavy build, device or input; the commit is local and nothing is pushed.
+
+---
+
+# Receipt R3: the common 400-character body, correcting R2 (SubQ writer, review round 3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-8aba84a3-a191ba87ece52965`, at `9b554fd0` (`test(activity): focus the switched row and reorder two peers`).
+- Files: `shared/test/timeline.js`, `docs/tests.md` (the Activity repaint row), this receipt. No runtime file changed: `shared/ui-timeline.js` is untouched.
+- Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, `.node-version`; the host node is 26.15.0). Logs in `~/orca/tmp/activity-r3-logs`.
+- No device or screen input, contacts, signing, stash, push, delegation or heavy build.
+
+## R3 HOLD, and the R2 claim it corrects
+
+R2's reorder used `filler = 'f'.repeat(217)` with the comment `180 + ' \u2014 ' + 217 = the 400-char preview`. That is not what the renderer does. `shared/timeline.js` caps a notification's title at `PREVIEW` (180) and its body at `BODY` (400) independently, and `titleOf()` joins them afterwards. The body was 217 + 1 + 6 = 224 characters, under its own cap, so the two peers' shown previews differed in the suffix: the block never exercised "same shown preview, different suffix". R2's "identical 400-char preview" was wrong.
+
+## What changed
+
+- Both blocks now use `common = 'f'.repeat(400)` as the body before the distinct suffix. The body alone is capped at 400, so the whole shown body is the common part and only `copyText` (capped at `COPY`, 8000) keeps the suffix.
+- Single-row switch: asserts the rendered preview is nonempty, the normalized `title` and `body` are nonempty, and `body === common` (the cap, not the suffix); after the switch it asserts the same rendered preview and the same normalized title and body, then that Copy reads the new suffix (`... peer-b`). The sibling and stable-position focus checks stay.
+- Reorder: asserts both rendered previews are nonempty and identical, both normalized bodies are the common 400 characters, and every title and body is nonempty; after the reorder it asserts the rendered previews and the normalized title and body (keyed by origin) are unchanged, and each Copy reads its own suffix.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node shared/test/timeline.js` | 0 |
+| Adjacent feed renderer | `node shared/test/ui-feed.js` | 0 |
+| Adjacent messages renderer | `node shared/test/ui-messages.js` | 0 |
+| Scratch green before the mutants | the same, in `~/orca/tmp/activity-r3-scratch` (the worktree without `.git`) | 0 |
+| Mutant: only `a.origin === b.origin` removed from `sameKey` | the same in the scratch copy | 1 (`AssertionError [ERR_ASSERTION]: the switched row is rebuilt`, `shared/test/timeline.js:977`) |
+| Mutant: only `d.origin === n.origin` removed from the focus guard | the same in the scratch copy | 1 (`AssertionError [ERR_ASSERTION]: the switched row drops focus instead of handing it on`, `shared/test/timeline.js:978`) |
+| Restored scratch green | the same | 0 |
+
+Each mutant was applied alone, run, and then the original `shared/ui-timeline.js` was copied back; the repository's copy was never edited.
+
+## Limits
+
+- The DOM is the test's synthetic `vm` harness: it models focus, `contains` and the drop on removal, but it is not real browser focus. No Activity page was opened.
+- Each mutant stops at the first failing assertion in the single-row switch, so the reorder's own assertions were not reached under them; the green run exercises both blocks.
+- The scratch copy is the worktree without `.git`; the mutation was applied only there.
+- Only `shared/test/timeline.js` ran, not the full hosted gate or every `shared/test` file.
+- The commit is local; nothing is pushed.

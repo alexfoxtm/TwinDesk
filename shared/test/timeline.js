@@ -935,7 +935,10 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
 // state is built here, so no producer is asserted to emit this shape.
 {
   const at = 1700000000000;
-  const prefix = 'p'.repeat(180); // the row shows only this much of title + body
+  const prefix = 'p'.repeat(180); // the title the row shows
+  // TL caps a notification body at 400 on its own, so the common part is the whole shown body and
+  // only the suffix past it differs: the shown preview is identical for both peers, Copy is not.
+  const common = 'f'.repeat(400);
   const calls = [];
   class FakeDate extends Date {
     constructor(...a) { if (a.length) super(...a); else super(at + 60000); }
@@ -946,8 +949,13 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
     ago: () => 'ago',
   });
   const copyOf = (r) => r.children.find((c) => c.tag === 'button');
-  const item = (id, from, tail, when) => ({ id, from, at: when, app: 'mail', appName: 'Mail', title: prefix, body: 'body ' + tail });
-  const state = (from) => ({ notifs: { history: [item('same', from, from, at), item('other', 'peer-a', 'two', at - 5000)] } });
+  const previewOf = (r) => r.children[1].children[0].textContent;
+  const item = (id, from, body, when) => ({ id, from, at: when, app: 'mail', appName: 'Mail', title: prefix, body });
+  const state = (from) => ({ notifs: { history: [item('same', from, common + ' ' + from, at), item('other', 'peer-a', 'body two', at - 5000)] } });
+  const normalized = (from) => {
+    const it = TL.build(state(from)).find((x) => x.id === 'notif:same');
+    return { title: it.title, body: it.body };
+  };
 
   h.render(state('peer-a'));
   assert.strictEqual(h.list.children.length, 2);
@@ -955,6 +963,10 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   const row2 = h.list.children[1];
   const row2Copy = copyOf(row2);
   const switchedCopy = copyOf(row1);
+  const shownBefore = previewOf(row1);
+  const normBefore = normalized('peer-a');
+  assert.ok(shownBefore && normBefore.title && normBefore.body, 'the preview, title and body are nonempty');
+  assert.strictEqual(normBefore.body, common, 'the body is capped at 400 before the suffix');
   switchedCopy.focus({ preventScroll: true });
   switchedCopy.textContent = 'Copied'; // the state a click leaves behind
   assert.strictEqual(h.doc.activeElement, switchedCopy);
@@ -965,9 +977,11 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   assert.notStrictEqual(switched, row1, 'the switched row is rebuilt');
   assert.strictEqual(h.doc.activeElement, h.doc.body, 'the switched row drops focus instead of handing it on');
   assert.strictEqual(copyOf(switched).textContent, 'Copy', 'the switched row does not inherit Copy state');
+  assert.strictEqual(previewOf(switched), shownBefore, 'the shown preview is identical after the switch');
+  assert.deepStrictEqual(normalized('peer-b'), normBefore, 'the normalized title and body are identical after the switch');
   calls.length = 0;
   copyOf(switched).onclick();
-  assert.deepStrictEqual(calls, [prefix + '\nbody peer-b'], 'the switched row copies the new peer, not the old text');
+  assert.deepStrictEqual(calls, [prefix + '\n' + common + ' peer-b'], 'the switched row copies the new peer, not the old text');
   assert.strictEqual(h.list.children[1], row2, 'the unchanged sibling keeps its node');
   assert.strictEqual(copyOf(h.list.children[1]), row2Copy, 'and its button');
 
@@ -975,26 +989,28 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   row2Copy.focus({ preventScroll: true });
   h.render(state('peer-a'));
   assert.strictEqual(h.doc.activeElement, row2Copy, 'an unchanged sibling at a stable position keeps focus');
+  assert.strictEqual(previewOf(h.list.children[0]), shownBefore, 'the switched-back row shows the same preview');
   calls.length = 0;
   copyOf(h.list.children[1]).onclick();
   assert.deepStrictEqual(calls, [prefix + '\nbody two'], 'the sibling still copies its own item');
 }
 
 // A reorder of two peers' rows for one id at one time. Both post through the real
-// remember()/historyView(), with an identical 400-char preview and a different suffix, and the
-// order goes from B,A to A,B. The paint key is unchanged (same ids and times), so the rows are
-// reconciled index-wise: each index now holds the other peer, so focus is not handed across
-// peers and each rebuilt Copy reads its own current suffix. A reorder intentionally drops focus;
-// it is not a stable-position repaint.
+// remember()/historyView(), with an identical rendered preview (their bodies share 400 characters
+// before the distinct suffixes, and TL caps a body at 400) and the order goes from B,A to A,B.
+// The paint key is unchanged (same ids and times), so the rows are reconciled index-wise: each
+// index now holds the other peer, so focus is not handed across peers and each rebuilt Copy
+// reads its own current suffix. A reorder intentionally drops focus; it is not a
+// stable-position repaint.
 {
   const at = 1700000000000;
   const preview = 'p'.repeat(180);
-  const filler = 'f'.repeat(217); // 180 + ' \u2014 ' + 217 = the 400-char preview
+  const common = 'f'.repeat(400); // the whole shown body: TL caps it at 400 on its own
   class MeshNotifs { constructor() { this.history = []; } changed() {} }
   withMeshPhoneActions(MeshNotifs);
   const notices = new MeshNotifs();
   const post = (from, tail) => notices.remember(
-    { id: 'same', at, app: 'mail', appName: 'Mail', title: preview, body: filler + ' ' + tail },
+    { id: 'same', at, app: 'mail', appName: 'Mail', title: preview, body: common + ' ' + tail },
     { from, origin: from, on: from });
   const view = () => notices.historyView().history;
   const calls = [];
@@ -1007,12 +1023,22 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
     ago: () => 'ago',
   });
   const copyOf = (r) => r.children.find((c) => c.tag === 'button');
-  const text = (tail) => preview + '\n' + filler + ' ' + tail;
+  const previewOf = (r) => r.children[1].children[0].textContent;
+  const shown = () => h.list.children.map(previewOf);
+  const normalized = () => TL.build({ notifs: { history: view() } })
+    .map((it) => ({ origin: it.meta.origin, title: it.title, body: it.body }))
+    .sort((a, b) => (a.origin < b.origin ? -1 : a.origin > b.origin ? 1 : 0));
+  const text = (tail) => preview + '\n' + common + ' ' + tail;
 
   post('peer-a', 'tail A');
   post('peer-b', 'tail B'); // remember() prepends, so the order is B,A
   h.render({ notifs: { history: view() } });
   assert.strictEqual(h.list.children.length, 2, 'both peers keep a row for one id');
+  const shownBefore = shown();
+  const normBefore = normalized();
+  assert.ok(shownBefore[0] && shownBefore[0] === shownBefore[1], 'both rendered previews are nonempty and identical');
+  assert.ok(normBefore.every((n) => n.title && n.body), 'the normalized title and body are nonempty');
+  assert.deepStrictEqual(normBefore.map((n) => n.body), [common, common], 'both bodies are the common 400 characters');
   const rowB = h.list.children[0];
   const rowA = h.list.children[1];
   const copyB = copyOf(rowB);
@@ -1027,6 +1053,8 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   assert.notStrictEqual(h.list.children[0], rowB, 'the row that moved is rebuilt');
   assert.notStrictEqual(h.list.children[1], rowA, 'and so is the row it moved past');
   assert.strictEqual(h.doc.activeElement, h.doc.body, 'a reorder drops focus, never across peers');
+  assert.deepStrictEqual(shown(), shownBefore, 'the rendered previews are identical after the reorder');
+  assert.deepStrictEqual(normalized(), normBefore, 'the normalized title and body are identical after the reorder');
   assert.strictEqual(copyOf(h.list.children[0]).textContent, 'Copy', 'the moved row gets a fresh Copy');
   assert.strictEqual(copyOf(h.list.children[1]).textContent, 'Copy', 'and so does the other');
   calls.length = 0;
