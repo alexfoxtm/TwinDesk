@@ -91,23 +91,31 @@
       }, 60);
     };
     const own = (e) => e.isPage || e.isSetting; // already as shown, not a key to translate
+    // The row marked last. A move rewrites only the row it leaves and the one it enters, not
+    // every result: the list is read once per move, not once per result.
+    let marked = -1;
     const mark = () => {
-      for (const [i, li] of [...list.children].entries()) {
-        li.classList.toggle('on', i === at);
-        li.setAttribute('aria-selected', String(i === at));
+      const rows = list.children;
+      if (marked !== at) {
+        const before = rows[marked];
+        if (before) { before.classList.remove('on'); before.setAttribute('aria-selected', 'false'); }
       }
-      const active = list.children[at];
+      const active = rows[at];
       if (active) {
+        if (marked !== at) { active.classList.add('on'); active.setAttribute('aria-selected', 'true'); }
         input.setAttribute('aria-activedescendant', active.id);
         active.scrollIntoView({ block: 'nearest' });
       } else input.removeAttribute('aria-activedescendant');
+      marked = active ? at : -1;
     };
     const draw = () => {
       const q = input.value.trim();
       found = q ? S.match(q, all, (e) => (own(e) ? e.t : t(e.t))).slice(0, 12) : all.filter((e) => e.suggested).slice(0, 6);
       at = 0;
       list.replaceChildren(...found.map((e, i) => {
-        const li = el('li', { id: `td-search-result-${i}`, class: 'search-item', attrs: { role: 'option' } }, [
+        // Every option starts unselected, so a row that is never entered still reads as one
+        // to a screen reader; mark() then turns only the active row true.
+        const li = el('li', { id: `td-search-result-${i}`, class: 'search-item', attrs: { role: 'option', 'aria-selected': 'false' } }, [
           el('span', { class: 'search-title', text: own(e) ? e.t : t(e.t), attrs: { 'data-literal': '' } }),
           el('span', { class: 'search-where', text: e.isPage ? t('Page') : e.pageTitle, attrs: { 'data-literal': '' } }),
         ]);
@@ -118,6 +126,7 @@
       empty.hidden = !!found.length;
       input.setAttribute('aria-expanded', String(!!found.length));
       empty.textContent = q ? t('Nothing found') : t('Try “share pc audio to phone”, “dark mode” or “send a file”');
+      marked = -1; // the rows are new
       mark();
     };
     input.addEventListener('input', draw);

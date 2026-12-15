@@ -8190,3 +8190,145 @@ The test covers the R2 cancel list (Cancel/Escape, a paired phone reconnecting, 
 
 - Docs only. No Mac was locked, the prompt was never shown, and no device, screen or input was touched. Nothing was signed and nothing is pushed.
 - The Wi-Fi leave path itself has no automated test; the qualification comes from reading the wiring.
+
+---
+
+# 2026-12-15 · Search keyboard navigation moves only the changed rows (round 1, from bed42130)
+
+- Branch: `t3/mac-search-keyboard-navigation`, base `bed42130`.
+- Files: `shared/ui-search.js` (the selection mark), `shared/test/search-keyboard.js` (new), `docs/tests.md`, this receipt.
+- No device or input, contacts, real profile, signing, stash, push, delegation or heavy build. Dismissal and the browser fixture are untouched.
+
+## Why
+
+`mark()` walked every rendered result on each ↑/↓ and, for each row, toggled `on` and wrote
+`aria-selected`. `classList.toggle` skips an unchanged row, but `setAttribute` does not: a move
+over 12 rows made 12 `aria-selected` writes where only the row left and the row entered change.
+The writes are per move and per row, so they grow with the list.
+
+**Measured first, in real Chrome (scratch, not committed).** The real `shared/ui-search.js`
+in a real document, a query whose `S.match` returns 2000 entries, 200 ↓ and 50 ↑:
+
+| | Result nodes added/removed | Same nodes kept | Focus events | Focus after | `aria-selected` writes | Class changes |
+|---|---|---|---|---|---|---|
+| Before | 0 / 0 | yes | 0 | the input | 3000 | 500 |
+| After | 0 / 0 | yes | 0 | the input | 500 | 500 |
+
+So there was no DOM replacement and no focus loss: those two were already correct and are now
+guarded by the test. The one unnecessary full rewrite was the selection pass.
+
+## What changed
+
+`mark()` remembers the row it marked last (`marked`, reset to -1 whenever `draw()` replaces the
+rows) and rewrites only the row it leaves and the row it enters. It still sets the input's
+`aria-activedescendant` and scrolls the active row into view on every move, and an empty list
+still clears the attribute. Nothing else about search changed.
+
+## Tests
+
+`shared/test/search-keyboard.js` runs the real `shared/ui-search.js` in a synthetic DOM in a
+`vm`: a 5000-entry catalog (the dialog renders its 12 capped results), then 100 ↓ and 100 ↑.
+It asserts no `replaceChildren` during the moves, the same 12 row nodes, focus still on the
+input, exactly one selected row pointed at by `aria-activedescendant`, at most two
+`aria-selected` writes and two class changes per move, and one scroll per move.
+
+| Check | Command | Exit |
+|---|---|---|
+| Red first | `node shared/test/search-keyboard.js` before the fix | 1 (`aria-selected writes: 2400, expected at most 400`) |
+| Fixed | `node shared/test/search-keyboard.js` | 0 (1 pass) |
+| Runner | `node --test shared/test/search-keyboard.js` | 0 (1 pass, 0 fail) |
+| Same on the gate's Node | `~/orca/tmp/node-22.24.0/bin/node shared/test/search-keyboard.js` | 0 |
+| Adjacent | `node shared/test/search-dismiss.js`, `search-opens-gear.js`, `search.js`, `page-scripts.js`, `mac/test/page-idle.js`, `label-literal-files.js` | 0 each |
+| Syntax | `node --check shared/ui-search.js` and `node --check shared/test/search-keyboard.js` | 0 each |
+
+## Limits
+
+- The committed test is a synthetic DOM in a `vm`, not real browser focus or rendering. The
+  Chrome run above is scratch evidence (`~/orca/tmp/td-search-kbd`), not committed, and is not
+  the Electron app.
+- The dialog caps results at 12, so the saving per move is small today; the 5000-entry catalog
+  only shows that a move's cost does not follow the catalog. No screen reader was run.
+- The cap means the committed test never renders a large list: it proves the per-move property,
+  not a large-list timing.
+
+---
+
+# 2026-12-15 · Search keyboard navigation: initialize every option and check every press (round 2, from 74eec9c7)
+
+- Branch: `t3/mac-search-keyboard-navigation`, base `74eec9c7` (round 1).
+- Files: `shared/ui-search.js` (option creation), `shared/test/search-keyboard.js`,
+  `docs/tests.md` (its existing row), this receipt.
+- No device or input, contacts, real profile, signing, stash, push, delegation or heavy build.
+  Dismissal (`search-dismiss.js`) is untouched.
+
+## Why (reviewer HOLD)
+
+Round 1 only rewrote the row left and the row entered, but it created each option with
+`role="option"` alone. A row that a move never entered therefore had no `aria-selected` at all,
+where the old full pass always wrote one: after a draw only the first row carried the attribute
+(`true`) and the other 11 carried none. A screen reader reading a row the selection had not yet
+touched lost its "not selected" state. The round-1 test checked only the end of a 200-move run,
+and by then every row had been entered, so it passed over the gap. It also did not check the
+selected row itself, the focus, the writes or the scroll target after a single press, so a ↓ that
+moved back, an ↑ that moved down, or a focus that left the input and returned within a press
+would all have passed.
+
+## What changed
+
+`shared/ui-search.js`: each `li` is created with `attrs: { role: 'option', 'aria-selected': 'false' }`.
+`mark()` still turns only the active row `true`; the per-move two-write budget is unchanged.
+
+`shared/test/search-keyboard.js`: after the draw it asserts every option has `aria-selected`
+(first `true`, other 11 `false`), the input points at the first row and only it is marked, then
+does the same after a redraw. Every ↓/↑ press is checked on its own: the expected row (tracked by
+the test, wrapping both ways) is the only `aria-selected="true"` and the only marked row, the input
+still has focus with zero focus calls (not even a brief one), the input points at that row, exactly
+one scroll and it targets that row, and at most two `aria-selected` writes and two class changes.
+The harness now records focus calls and scroll targets for this.
+
+## Tests (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Red first: option init reverted | `node shared/test/search-keyboard.js` | 1 (`every other row is aria-selected=false`, expected 11, actual 0) |
+| Fixed | `node shared/test/search-keyboard.js` | 0 (1 pass, 0 fail) |
+| Runner | `node --test shared/test/search-keyboard.js` | 0 (1 pass, 0 fail) |
+| Mutant: ↑ moves down (`at + 1`) | the same | 1 (`ArrowUp to 3: row 3 is selected, not another`) |
+| Mutant: focus a row then the input in `mark()` | the same | 1 (`ArrowDown to 1: no element is focused, not even briefly`, expected 0, actual 2) |
+| Syntax | `node --check shared/ui-search.js`, `node --check shared/test/search-keyboard.js` | 0 each |
+
+The mutants were temporary edits, reverted; the restored tree exits 0.
+
+## Limits
+
+- Synthetic DOM in a `vm`, not real browser focus or rendering. It proves the per-press property
+  and the initial attribute state, not timing, and no screen reader was run.
+- The focus check counts `focus()` calls; a blur with no later focus would change
+  `activeElement` without a call, but the harness has no blur path and the implementation never
+  blurs the input.
+- The dialog caps results at 12, so a move's cost is checked per move, not on a large rendered list.
+
+---
+
+# 2026-12-15 · Search keyboard rounds integrated onto 8d2c22d1
+
+- Integrated `bed42130..a9673d7f` (`74eec9c7`, `a9673d7f`) onto `8d2c22d1`.
+- Kept the CSS-hidden opener fix in `shared/ui-search.js` (focus is kept only when `focus()` took it) and the CSS-hidden dismissal tests in `shared/test/search-dismiss.js`.
+- `docs/tests.md`: only the new Search keyboard navigation row was added; every existing row, including the CSS-hidden Search dismissal text, is unchanged.
+- No device or input, contacts, signing, stash, push, delegation or heavy build.
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0). Exit codes read from the log.
+
+| Check | Command | Exit |
+|---|---|---|
+| Search | `node shared/test/search.js` | 0 (`search: ok`) |
+| Search dismissal, CSS-hidden cases included | `node shared/test/search-dismiss.js` | 0 (12 pass, 0 fail) |
+| Search opens the gear | `node shared/test/search-opens-gear.js` | 0 (4 pass, 0 fail) |
+| Search keyboard navigation | `node shared/test/search-keyboard.js` | 0 (1 pass, 0 fail) |
+| Syntax | `node --check shared/ui-search.js`, `node --check shared/test/search-keyboard.js` | 0 each |
+
+The keyboard test still checks the optimization: after every press at most two `aria-selected` writes and two class changes, the same 12 nodes, the input still focused, and one scroll targeting the expected row. The dismissal suite's 12 passes include both CSS-hidden cases (a control, and an ancestor, hidden only by `display: none`).
