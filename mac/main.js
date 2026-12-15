@@ -56,7 +56,8 @@ const Look = require('../shared/look.js');
 const { RttSend } = require('./rtt-send.js'); // the ping time alone: not a whole-state push
 
 // Electron names its macOS Keychain item "<app name> Safe Storage" and its logs ~/Library/Logs/<app name>.
-// This points the fork at its own service and log folder without migrating upstream data.
+// This points the fork at its own service and log folder without migrating upstream data. The app's
+// own secrets go through mac/keychain.js: its data protection item first, that login item as the fallback.
 app.setName('AlexfoxtmTwinDesk');
 app.setAppLogsPath(path.join(require('os').homedir(), 'Library', 'Logs', 'AlexfoxtmTwinDesk'));
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');

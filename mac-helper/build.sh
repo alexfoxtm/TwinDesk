@@ -69,6 +69,10 @@ echo "built .build/release/macshare-dockstub"
 swiftc -O -swift-version 5 -target "$TARGET" -framework AVFoundation -framework CoreMediaIO -framework VideoToolbox -framework CoreMedia \
   Sources/macshare-iosusb/main.swift -o .build/release/macshare-iosusb
 echo "built .build/release/macshare-iosusb"
+# The app's own data protection keychain item (mac/keychain.js, mac/dp-keychain.js): SecItem only.
+swiftc -O -swift-version 5 -target "$TARGET" -framework Security \
+  Sources/twindesk-keychain/main.swift -o .build/release/twindesk-keychain
+echo "built .build/release/twindesk-keychain"
 # What plays on this Mac, any app, with its artwork (shared/web/pcmedia.js): a library run inside
 # /usr/bin/perl, as macOS's MediaRemote answers only Apple's own processes.
 clang -O2 -fobjc-arc -dynamiclib -target "$TARGET" -framework Foundation -framework AppKit -framework ImageIO \

@@ -70,7 +70,7 @@ cd "$(dirname "$0")"
 mkdir -p .build/release .build/embedded-network
 for f in macshare-helper macshare-helper-multi macshare-dockstub macshare-calls macshare-iosusb \\
   libtwindesk-nowplaying.dylib twindesk-gmessages twindesk-gmessages-transport twindesk-network \\
-  twindesk-vcam twindesk-camera macshare-share; do
+  twindesk-vcam twindesk-camera macshare-share twindesk-keychain; do
   printf 'helper %s\\n' "$f" > ".build/release/$f"
 done
 printf 'network\\n' > .build/embedded-network/twindesk-network
@@ -185,6 +185,7 @@ function main() {
         'macshare-iosusb',
         'twindesk-gmessages',
         'twindesk-gmessages-transport',
+        'twindesk-keychain',
         'twindesk-network',
       ], 'exactly the helper binaries this build staged');
     // The app's own locales are copied as a fixed list: one extra or one missing .lproj is a

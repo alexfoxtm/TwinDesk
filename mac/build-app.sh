@@ -106,7 +106,7 @@ mkdir -p "$STAGE/shared/localsend"
 cp "$ROOT"/shared/localsend/*.js "$STAGE/shared/localsend/"
 rsync -a --exclude shortcuts-src "$ROOT/web/" "$STAGE/web/"
 cp -R "$ROOT/android/app/src/main/assets/web/." "$STAGE/android-web/"
-cp "$ROOT"/mac-helper/.build/release/macshare-helper "$ROOT"/mac-helper/.build/release/macshare-helper-multi "$ROOT"/mac-helper/.build/release/macshare-dockstub "$ROOT"/mac-helper/.build/release/macshare-calls "$ROOT"/mac-helper/.build/release/macshare-iosusb "$ROOT"/mac-helper/.build/release/libtwindesk-nowplaying.dylib "$STAGE/mac-helper/.build/release/"
+cp "$ROOT"/mac-helper/.build/release/macshare-helper "$ROOT"/mac-helper/.build/release/macshare-helper-multi "$ROOT"/mac-helper/.build/release/macshare-dockstub "$ROOT"/mac-helper/.build/release/macshare-calls "$ROOT"/mac-helper/.build/release/macshare-iosusb "$ROOT"/mac-helper/.build/release/libtwindesk-nowplaying.dylib "$ROOT"/mac-helper/.build/release/twindesk-keychain "$STAGE/mac-helper/.build/release/"
 [ ! -f "$ROOT/mac-helper/.build/release/notification-permission.node" ] || cp "$ROOT/mac-helper/.build/release/notification-permission.node" "$STAGE/mac-helper/.build/release/"
 if [ -f "$WORK/signer/twindesk-ios-signer" ]; then
   mkdir -p "$STAGE/ios-signer/bin/$ARCH" && cp "$WORK/signer/twindesk-ios-signer" "$STAGE/ios-signer/bin/$ARCH/"

@@ -1,14 +1,22 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The Mac's identity: macId/macName in settings.json, a self-signed TLS cert and its fingerprint.
+// The private key is kept by mac/keychain.js (the app's data protection keychain item when the
+// signature grants one, else Electron's safeStorage), never in a plain file: a key left in
+// identity/key.pem is migrated on the next start.
 'use strict';
 
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
+const path = require('path');
 const { execFileSync } = require('child_process');
-const { app, dialog, safeStorage } = require('electron');
+const { app, dialog } = require('electron');
 const P = require('../shared/protocol.js');
 const store = require('./store');
+const Keychain = require('./keychain.js');
+
+const IDENTITY = 'identity/tls.json';
+const MARKER = 'identity/keychain-v2';
 
 function readOptional(file) {
   try {
@@ -33,26 +41,69 @@ function checkedIdentity(keyPem, certPem) {
   return { keyPem, certPem, fp: P.normFingerprint(cert.fingerprint256) };
 }
 
+// The native data protection item, only for the packaged app: a dev copy must never touch the
+// installed app's keychain item. Without the helper (or the signature's keychain group, which
+// the helper then reports) the store falls back to the login keychain.
+function dataProtection() {
+  if (process.platform !== 'darwin' || !app.isPackaged) return null;
+  const helper = path.join(__dirname, '..', 'mac-helper', '.build', 'release', 'twindesk-keychain');
+  if (!fs.existsSync(helper)) return null;
+  return require('./dp-keychain.js').create({ helper });
+}
+
+function secrets() {
+  return Keychain.createStore({ dp: dataProtection(), safeStorage: require('electron').safeStorage });
+}
+
+// Move the saved key to the data protection item once, and only after the file written for it
+// reads back. The old value stays in encryptedKey: a build that cannot open the new item starts
+// from the login keychain instead of losing the identity. The marker is what makes it once.
+function keepUnderDataProtection(secrets, sealed, keyPem, certPem) {
+  const marker = store.filePath(MARKER);
+  if (fs.existsSync(marker)) return;
+  const resealed = secrets.reseal(sealed);
+  if (!resealed) return;
+  const legacy = sealed.startsWith('enc:') ? { encryptedKey: sealed.slice(4) } : {};
+  store.write(IDENTITY, { key: resealed, ...legacy, certPem });
+  try {
+    const written = JSON.parse(fs.readFileSync(store.filePath(IDENTITY), 'utf8'));
+    if (secrets.unseal(written.key) === keyPem) fs.writeFileSync(marker, 'v2\n', { mode: 0o600 });
+  } catch (_) {
+    // No marker: the next launch tries again. The legacy value is still in the file.
+  }
+}
+
 function loadTlsIdentity() {
-  const encryptionAvailable = safeStorage.isEncryptionAvailable();
-  const identityFile = 'identity/tls.json';
+  const vault = secrets();
+  const encryptionAvailable = vault.available();
   const legacyKeyPath = store.filePath('identity/key.pem');
-  const saved = readOptional(store.filePath(identityFile));
+  const saved = readOptional(store.filePath(IDENTITY));
   if (saved !== null) {
-    const { encryptedKey, certPem } = JSON.parse(saved);
+    const { key, encryptedKey, certPem } = JSON.parse(saved);
+    // key is the newest form; encryptedKey is the old one, kept as the fallback.
+    const sealed = typeof key === 'string' && key ? key
+      : typeof encryptedKey === 'string' && encryptedKey ? 'enc:' + encryptedKey : null;
+    if (!sealed) throw new Error('the saved Mac identity has no key');
     let keyPem;
     try {
       if (!encryptionAvailable) throw new Error('Mac identity encryption is unavailable');
-      keyPem = safeStorage.decryptString(Buffer.from(encryptedKey, 'base64'));
+      keyPem = vault.unseal(sealed);
     } catch (err) {
-      const legacyKey = readOptional(legacyKeyPath);
-      if (legacyKey === null) throw err;
-      // Use the saved certificate so the fallback retains the exact paired fingerprint.
-      return checkedIdentity(legacyKey, certPem);
+      const fallback = sealed === key && typeof encryptedKey === 'string' && encryptedKey;
+      if (fallback) {
+        try { keyPem = vault.unseal('enc:' + encryptedKey); } catch (_) { /* reported below */ }
+      }
+      if (!keyPem) {
+        const legacyKey = readOptional(legacyKeyPath);
+        if (legacyKey === null) throw err;
+        // Use the saved certificate so the fallback retains the exact paired fingerprint.
+        return checkedIdentity(legacyKey, certPem);
+      }
     }
     const identity = checkedIdentity(keyPem, certPem);
     // A launch interrupted after the write can finish migration without reimporting the key.
     fs.rmSync(legacyKeyPath, { force: true });
+    keepUnderDataProtection(vault, sealed, keyPem, certPem);
     return identity;
   }
 
@@ -69,15 +120,17 @@ function loadTlsIdentity() {
   }).privateKey;
   const certPem = legacyCert ?? makeCert(keyPem);
   const identity = checkedIdentity(keyPem, certPem);
-  let encryptedKey;
+  let sealed;
   try {
-    encryptedKey = safeStorage.encryptString(keyPem).toString('base64');
+    sealed = vault.seal(keyPem);
   } catch (err) {
     if (legacyCert === null) throw err;
     return identity;
   }
-  // Publish the encrypted key and its certificate together before removing the old key.
-  store.write(identityFile, { encryptedKey, certPem });
+  // An old build only understands encryptedKey, so a legacy seal keeps that shape; a data
+  // protection seal has a prefix only this store reads.
+  const savedShape = sealed.startsWith(Keychain.PREFIX) ? { key: sealed } : { encryptedKey: sealed.slice(4) };
+  store.write(IDENTITY, { ...savedShape, certPem });
   fs.rmSync(legacyKeyPath, { force: true });
   return identity;
 }

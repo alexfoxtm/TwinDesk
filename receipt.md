@@ -3977,3 +3977,69 @@ No `NODE_PATH` re-run was needed for a flake, and no failure matched the base.
 - Cover-display: only round 3's boundary docs and test are in main; round 2's capture rewiring stays rejected, so its extra tests in `bf7b2d11` are not taken.
 - `PointerDisplayTest` was not rerun: this round changes no Android code.
 - No push, no device, no install.
+
+---
+
+# Receipt: macOS keychain prompt, round 1/3 (SubQ writer)
+
+- Worktree: this thread's own isolated worktree (`~/.t3/worktrees/twindesk/t3-47e7cb29-cbfc119aefa4c830`). No second worktree was made: the harness already gives each writer its own checkout, so it was fast-forwarded to fork main instead (`git merge --ff-only origin/main`).
+- Branch: `t3/macos-keychain-prompt`, base `74c79590` (`alexfoxtm/main`, verified with `git ls-remote origin refs/heads/main` before touching anything).
+- Head: this commit (the receipt is committed with it).
+- Files: `mac/keychain.js`, `mac/dp-keychain.js`, `mac-helper/Sources/twindesk-keychain/main.swift`, `mac/identity.js`, `mac/main.js` (a comment), `mac-helper/build.sh`, `mac/build-app.sh`, `mac/test/keychain.test.js`, `mac/test/build-app-stale.js`, `docs/tests.md`, this receipt.
+- No push, no install, no device, no screen input. No SIP or Gatekeeper setting was read or changed.
+
+## Read-only findings (no secret was read, printed or stored)
+
+Inventory from `security find-generic-password` (attributes only, never `-g`/`-w`), `codesign -d --entitlements`, `codesign -d -r-`, and `codesign -dv`:
+
+| Item | Where | Made / changed | Who reads it |
+|---|---|---|---|
+| service `AlexfoxtmTwinDesk Safe Storage`, account `AlexfoxtmTwinDesk Key` | `~/Library/Keychains/login.keychain-db`, class `genp`, no access-group attribute | 2026-12-09 17:14:26Z | Electron's safeStorage in the main app: the TLS identity at launch; OBS, SMB, history, Deck, the iPhone signing vault and a Mesh hotspot password on demand |
+| service `io.github.alexfoxtm.twindesk.google-messages`, label `TwinDesk Google Messages` | same login keychain, class `genp`, no access-group attribute | 2026-12-12 16:43:40Z, modified 2026-12-15 02:46:59Z | the `twindesk-gmessages` helper only |
+
+No upstream `MacShare Safe Storage` or `TwinDesk Safe Storage` item exists.
+
+Why access is not silent:
+
+- `/Applications/TwinDesk Fork.app` (3.3.4, build 172) and every Mach-O in it are signed with `Apple Development: masterjey@gmail.com (86RNYWFF97)`, team `5H4D7574Z4`. Its designated requirement is `identifier "io.github.alexfoxtm.twindesk" and anchor apple generic and certificate leaf[subject.CN] = "Apple Development: masterjey@gmail.com (86RNYWFF97)" ...`.
+- Neither the app nor any helper has `keychain-access-groups` or `com.apple.application-identifier`; no provisioning profile is embedded. So there is no shared keychain access group, and SecItem cannot use the data protection keychain.
+- Electron 44's Framework still references the legacy `SecKeychain` API (`Chromium Safe Storage`, `SecKeychainAddCallback`), so safeStorage stays on the login keychain item above.
+- A legacy item's ACL names the creating binary's designated requirement. An ad-hoc build (`MAC_ADHOC=1`), the self-signed signing keychain, or any other identity has a different requirement and gets the "wants to use your confidential information" dialog. The helpers have their own identifiers, so an item made by one binary is not trusted to another.
+- Read-only probe (a query for a non-existent item, nothing added to the person's keychain): a signed, app-shaped probe without the entitlement gets `-34018` (missing entitlement) from SecItemAdd/Delete with `kSecUseDataProtectionKeychain`; adding `keychain-access-groups` gets the process SIGKILLed, because no profile authorizes it. The data protection path cannot be enabled by the current signing.
+
+## Change
+
+- `mac/keychain.js`: one secret store. `OWN_ITEMS` is the entire keychain surface (`io.github.alexfoxtm.twindesk.secrets` / `master-v2`), and any other name is refused before a lookup. Values are sealed with AES-256-GCM under a 32-byte master key held by the data protection item; the legacy safeStorage value is still readable, and a value of unknown shape is refused without asking either keychain. `reseal()` returns a migrated value only when it reads back, so a migration can never drop the old one.
+- `mac/dp-keychain.js`: the bridge to the native helper. The secret travels on stdin/stdout; argv has only the operation and the fixed item names; exit 3 is "no item" and anything else is a failure.
+- `mac-helper/Sources/twindesk-keychain/main.swift`: SecItem with `kSecUseDataProtectionKeychain`, no `kSecAttrAccessGroup` (macOS uses this app's own group), no file keychain, no enumeration, no logging of data.
+- `mac/identity.js`: reads the newest saved key, falls back to the old `encryptedKey`, then a plain `key.pem`. A legacy value is re-sealed once, only after the written file reads back, and only then is `identity/keychain-v2` written. The old value stays as the fallback. The helper is used only by the packaged app, so a dev copy never touches the installed app's item.
+- `mac-helper/build.sh`, `mac/build-app.sh`, `mac/test/build-app-stale.js`: build and package the helper like the others.
+- `docs/tests.md`: the new row.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Keychain store and bridge, fake keychains | `node mac/test/keychain.test.js` | 0 (`keychain: ok`) |
+| Identity storage, existing suite | `node --test mac/test/identity-storage.test.js` | 0 (10 pass) |
+| Packaging fixture | `node mac/test/build-app-stale.js` | 0 |
+| Fork identity / bundle ids | `node mac/test/fork-identity.js`, `node mac/test/fork-bundle-ids.js` | 0 each |
+| Signing identity | `node mac/test/local-signing-identity.js` | 0 |
+| Adjacent suites | `smb-secret.test.js`, `startup-order.js`, `fork-isolation.js`, `permission-reset.js` | 0 each |
+| SSH isolation | `NODE_PATH=<installed app node_modules> node mac/test/fork-ssh-isolation.test.js` | 0 (1 without `ws`, which this worktree does not install: environmental, same at base) |
+| Native helper | `xcrun swiftc ... twindesk-keychain/main.swift` | 0 |
+| Native helper, real keychain, read only | `twindesk-keychain get` | 3 (no item; no prompt, nothing written) |
+| Syntax | `node --check` on the changed JS; `sh -n` on both scripts | 0 each |
+
+## Exercised, and not
+
+Exercised: all JS logic against fake keychains (data protection first, fallback, allowlist, migration guard, tamper, wrong-length key, argv/stdin split); the identity suite; the packaging fixture; the native helper compiles and its `get` ran against the real login keychain without prompting or writing.
+
+Not exercised: a real data protection item (the entitlement is unavailable here), a fresh signed app launch, an upgrade launch, or the prompt dialog itself. "No keychain prompt" is therefore **not claimed**. The person's existing items were not modified and no secret value was read.
+
+## Unresolved
+
+- The data protection path needs a provisioning profile that grants `keychain-access-groups` (or an application identifier); the current Apple Development signing has none. Adding the entitlement without one kills the app (probe above).
+- The two existing legacy items keep their ACLs. If a differently signed build made them, the prompt remains until the person allows it once or the item is recreated.
+- Other safeStorage consumers (`shared/obs.js`, `shared/histkeep.js`, `mac/smb.js`, `shared/deck.js`, `shared/iossign-host.js`, the Mesh hotspot password) still call it directly, and the Google Messages helper still uses a legacy SecItem item. They are on demand, not launch; moving them is the next round.
+- No full app build and no device test.
