@@ -15,7 +15,7 @@ const { originOf, keyUser } = require('../shared/notif-origin.js');
 const { IconsOut, IconsIn } = require('../shared/notificon.js');
 const { actionsOf, messageIdentityOf, bindReply, replyHistory, withPhoneActions, hidden, present } = require('../shared/notifacts.js');
 const { richOf, popupOn } = require('../shared/notifpop.js');
-const { modeOf } = require('../shared/notifrules.js');
+const { modeOf, isPaused } = require('../shared/notifrules.js');
 const { otpOf, quietCopy } = require('../shared/otp.js');
 const { OtpOfferTracker } = require('../shared/otp-offer.js');
 const { createOtpShortcut, validOtpShortcut } = require('./otp-shortcut.js');
@@ -495,6 +495,7 @@ class Notifs extends EventEmitter {
       peerAccepts: this.peerAccepts,
       sent: this.sent,
       shown: this.shown,
+      paused: isPaused(), // session only (shared/notifrules.js): never in settings
       apps: [...this.apps.values()].sort((a, b) => b.at - a.at).slice(0, 40),
       history: replyHistory(this),
       otp: this.otp.view,

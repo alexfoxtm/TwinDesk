@@ -4,6 +4,7 @@
 //   Pop-ups        TwinDesk's own (Reply, its buttons, pictures, progress), the system's, or none (Recent only)
 //   Copy codes by themselves
 //   Pause pop-ups on a schedule, from … to …
+//   Pause pop-ups now: this session only, never saved (restart resumes)
 //   each phone app: Show, No pop-ups (Recent only) or Hide
 // UI.notifShowCard() → {el, update(state)}; state.notifs is settings.notifs with notifs.js's view.
 'use strict';
@@ -36,12 +37,26 @@ UI.notifShowCard = () => {
   const hours = el('span', { class: 'notif-hours' }, [from, el('span', { class: 'hint', text: '–' }), to]);
   const hoursRow = UI.row(t('Paused'), t('Overnight works too: 22:00 to 07:00'), [hours]);
 
+  // A pause for this session only: a button, not a switch, because nothing here is saved. It
+  // leaves the list, Messages, the schedule and each app's choice as they are; open pop-ups and
+  // a Reply being typed are not touched.
+  let paused = false;
+  const pauseBtn = UI.button('', () => { paused = !paused; api.setNotifPause(paused); paintPause(); }, 'small');
+  const pauseRow = UI.row(t('Pause pop-ups'), '', [pauseBtn]);
+  function paintPause() {
+    pauseBtn.textContent = paused ? t('Resume pop-ups') : t('Pause pop-ups');
+    pauseRow.setHint(paused
+      ? t('Paused until you resume or TwinDesk restarts: Recent and Messages still get everything')
+      : t('For this session only: nothing is saved, and Recent and Messages keep getting everything'));
+  }
+  paintPause();
+
   // Each phone app: Show, No pop-ups or Hide.
   const appsBox = el('div');
   const appsHead = el('div', { class: 'notif-apps-head hint', text: t('Each app') });
   const MODES = [{ value: 'show', label: t('Show') }, { value: 'quiet', label: t('No pop-ups') }, { value: 'hide', label: t('Hide') }];
 
-  const card = UI.card(t('Showing here'), [styleRow, lookRow, otpRow, quietRow, hoursRow, appsHead, appsBox]);
+  const card = UI.card(t('Showing here'), [styleRow, lookRow, otpRow, quietRow, hoursRow, pauseRow, appsHead, appsBox]);
   let key = '';
 
   return {
@@ -63,6 +78,8 @@ UI.notifShowCard = () => {
       hoursRow.hidden = !q.on;
       if (document.activeElement !== from) from.value = q.from || '22:00';
       if (document.activeElement !== to) to.value = q.to || '07:00';
+      paused = n.paused === true;
+      paintPause();
 
       // The apps: those that sent something lately, and those set to No pop-ups or Hide.
       const own = n.phoneApps || {};

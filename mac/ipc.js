@@ -499,6 +499,12 @@ function setupIpc(ctx) {
       if (ctx.batteryAlerts) ctx.batteryAlerts.setting(!!settings.notifs.batteryAlerts);
       if (ctx.disconnectAlerts && !settings.notifs.disconnectAlerts) ctx.disconnectAlerts.reset();
     },
+    // Notifications › Showing here › Pause pop-ups: this session only, never saved. History, the
+    // per-app choices, the quiet schedule and open pop-ups are left exactly as they are.
+    setNotifPause(on) {
+      require('../shared/notifrules.js').setPaused(on);
+      pushState();
+    },
     muteNotifApp(arg) {
       if (arg && typeof arg.app === 'string') ctx.notifs.setMuted(arg.app.slice(0, 200), !!arg.muted);
     },
