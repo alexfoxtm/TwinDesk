@@ -26,10 +26,12 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const stateListeners = [];
   const docListeners = new Map();
   const winListeners = new Map();
-  // Deterministic operation counts for the cost tests: a repaint's class toggles and a
-  // day label's date formatting, whatever the size of the loaded library.
-  const ops = { toggles: 0, dayLabels: 0 };
+  // Deterministic operation counts for the cost tests: a repaint's class toggles, a day
+  // label's date formatting, every Date the page makes (a day key is one per item scanned),
+  // and each option element built for the day picker, whatever the size of the loaded library.
+  const ops = { toggles: 0, dayLabels: 0, dates: 0, options: 0 };
   class CountingDate extends Date {
+    constructor(...args) { super(...args); ops.dates++; }
     toLocaleDateString(...args) { ops.dayLabels++; return super.toLocaleDateString(...args); }
   }
 
@@ -78,6 +80,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   }
 
   const el = (tag, props = {}, children = []) => {
+    if (String(tag).toLowerCase() === 'option') ops.options++;
     const listeners = new Map();
     const em = makeEmitter(listeners);
     const node = {
@@ -503,6 +506,47 @@ test('Paging a large library repaints only what changed and formats each day onc
   }
   // 600 distinct days over 10 pages. Formatting every loaded day again on each page was 3300 more.
   assert.ok(s.ops.dayLabels <= 600, `formatted ${s.ops.dayLabels} day labels`);
+});
+
+test('Selecting while paging rescans each loaded item once, not the whole library per repaint', () => {
+  const dayTs = (n) => { const d = new Date(2026, 10, 27, 12); d.setDate(d.getDate() - n); return d.getTime(); };
+  const page = (p) => Array.from({ length: 120 }, (_, i) => {
+    const n = p * 120 + i;
+    return { id: `p${n}`, video: false, at: dayTs(Math.floor(n / 2)), name: `P_${n}.jpg`, size: 1 };
+  });
+
+  const s = mountMedia();
+  s.selectBtn.onclick();
+  s.ops.dates = 0;
+  s.ops.options = 0;
+  let next = '';
+  for (let p = 0; p < 10; p++) {
+    s.deliverList(page(p), { before: next, more: p < 9, next: `n${p + 1}` });
+    next = `n${p + 1}`;
+    // A person selecting while the next page loads: every tile toggle and picker change repaints.
+    for (let k = 0; k < 3; k++) s.tileById(`p${p * 120 + k}`).onclick();
+    s.pickDay(s.daySelect.children[0].value);
+    s.daySelect.onblur();
+  }
+  // Per page: one day key per new item, one title date per tile, one label per new day. The
+  // repaints between pages read the kept index; rescanning the loaded list on each made a Date
+  // per loaded item, 39,600 of the 42,600 this test counted before the change.
+  assert.ok(s.ops.dates <= 3100, `selecting and paging constructed ${s.ops.dates} dates`);
+  assert.equal(s.daySelect.children.length, 600, 'every loaded day is still offered');
+  // The picker still rebuilds its options on each page that changes the days (60+…+600 =
+  // 3,300 elements); the version guard keeps the repaints between pages from rebuilding it.
+  assert.ok(s.ops.options <= 3300, `selecting and paging built ${s.ops.options} options`);
+  // The kept index follows a deletion while selecting: an emptied day leaves the picker and a
+  // partly removed one keeps its remaining count.
+  const keyOf = (ts) => {
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  s.deliverDelete({ ids: ['p0', 'p1'], failed: 0, confirm: 0 });
+  assert.equal(s.daySelect.children.length, 599, 'an emptied day leaves the picker');
+  assert.equal(s.daySelect.children.some((o) => o.value === keyOf(dayTs(0))), false);
+  s.deliverDelete({ ids: ['p2'], failed: 0, confirm: 0 });
+  assert.match(s.daySelect.children.find((o) => o.value === keyOf(dayTs(1))).textContent, /\(1 loaded\)$/);
 });
 
 test('Day headings follow the app language', () => {

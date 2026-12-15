@@ -5312,3 +5312,39 @@ Removal was already linear per reply: `drop()` filters the list once, `pruneDayH
 **What remains.** While Select mode is on, each page still rebuilds the day picker's option elements and `loadedDays()` still scans the loaded items; one page at 9,600 items measured about 80 ms in the fake DOM after the fix. That is selection bookkeeping with its own behaviour to preserve, so this round leaves it measured rather than changed.
 
 **Limits.** The node tests run on the suite's fake DOM, with no layout engine and no real phone. The wall times above are from that harness and are not a device measurement; the counts are deterministic. No real photos, phone, device input or heavy build ran. Nothing is pushed.
+
+## 2026-12-15 · Phone Photos select-mode rescan cost (round 1 after 25d78ff6)
+
+- Worktree: this checkout, branch `t3/photos-select-rescan-cost`, base `25d78ff6`.
+- Scope: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No push, device, input, build, signing, contacts, real photos, stash or delegation.
+
+**Why.** After 25d78ff6 the day label was cached, but the list behind it was not. Every `paint()` in Select mode called `loadedDays()`, which walked all loaded items and made a `Date` per item, and the picker rebuilt its options by mapping every loaded day whenever a page changed them. A repaint happens on every tile toggle, picker change, blur and page, so the cost grew with the whole library on each interaction rather than with the page. Measured in the suite's fake DOM with a counting `Date` (node 22.24.0, `TZ=America/Los_Angeles`).
+
+**Measurements** (10 pages of 120 = 1,200 items, 600 days, Select mode on, five repaints between pages: three tile toggles, one picker change and one blur; exact operation counts):
+
+| Scenario | Before | After |
+|---|---|---|
+| `Date` constructions (one per item per scan) | 42,600 | 3,000 |
+| Option elements built for the day picker | 3,300 | 3,300 |
+
+The 42,600 before are the six repaints per page rescanning the loaded list (39,600), plus 1,200 day keys at append, 1,200 tile title dates and 600 day labels. The 3,000 after are those last three, each made once per item or day; repaints between pages read the kept index. The option list is unchanged: one option per loaded day per page that changes the days (3,300 measured on both).
+
+**What changed.**
+
+1. The loaded items stay grouped by local day as they arrive (`addToDay` in `appendItems`) and leave (`forgetDays` in `drop`), with an id-to-day map, instead of being regrouped from the item list. `loadedDays()` sorts the groups newest first only when the set of days changed, and ids keep list order. `reset()` clears both maps, so a session, device, filter or album change starts empty.
+2. The picker's rebuild guard is a version that rises when an option's text could change (a day, its count, its label), not a string rebuilt from every day on every repaint. The `document.activeElement !== daySelect` guard and the picked-day fallback are unchanged.
+
+**Pins.** `Selecting while paging rescans each loaded item once, not the whole library per repaint` counts through the fake DOM: `ops.dates` counts every `new Date` in the vm and `ops.options` counts option elements. It requires at most 3,100 dates (measured 3,000; at `25d78ff6` the same pages made 42,600) and at most 3,300 options, which fails if a repaint between pages rebuilds the picker. It also checks that an emptied day leaves the picker after a delete and that a partly removed day keeps its remaining count.
+
+**Verification (exits read from the log).**
+
+| Check | Command | Exit / result |
+|---|---|---|
+| Photos suite | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | 0, 17 of 17 pass |
+| The pin before the change | the same suite on `25d78ff6` | 1 (`selecting and paging constructed 42600 dates`) |
+| Syntax | `node --check shared/ui-media.js shared/test/ui-media.js` | 0 each |
+| Adjacent | `node --test shared/test/{photo-move,photo-alerts,photo-backup-lazy,ui-messages,phonehub-link.test}.js` | 0 each |
+
+**What remains.** The picker still rebuilds all its options whenever a day's set or count changes (3,300 elements over those pages, and again on each delete). `paint()` still finds the picked day and measures the day button across the days, bounded by the day count, not the items. A sort runs when the set of days changes. None of these was changed in this round.
+
+**Limits.** The counts come from the suite's fake DOM, with no layout engine and no real phone; no wall time is claimed here. The suite ran on node 22.24.0. No real photos, phone, device input, signing, build, stash, push or delegation ran.

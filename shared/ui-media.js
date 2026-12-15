@@ -186,7 +186,7 @@ UI.tab({
     let asking = false;
     let selecting = false;
     let pickedDay = '';
-    let daySig = '';
+    let dayShown = -1; // the day index version the picker's options were last built from
     let lastDayKey = ''; // the day of the last heading in the grid, so a next page adds no duplicate
     let selectionLimitNote = false;
     const chosen = new Set();
@@ -195,6 +195,12 @@ UI.tab({
     const thumbs = new Map(); // id -> data: URL ('' asked)
     let thumbsPhone = null;
     const tiles = new Map(); // id -> tile element
+    // The loaded items by local day, kept as pages arrive and items leave, so Select mode never
+    // rescans the whole library on a repaint. ids stay in list order.
+    const dayGroups = new Map(); // day key -> { key, label, ids }
+    const dayOfId = new Map(); // item id -> its day key (an item with no usable date is not kept)
+    let daysSorted = null; // the groups, newest day first, while the set of days is unchanged
+    let dayVersion = 0; // rises whenever the picker's options would change (a day, a count, a label)
     let viewing = null;
     let galleryPhone = null; // the phone and session that populated the current results
     let zoom = MIN_ZOOM;
@@ -516,6 +522,7 @@ UI.tab({
           grid.append(dayHeading(it, key));
           lastDayKey = key;
         }
+        if (key) addToDay(it.id, key, it.at);
         const t = tile(it);
         t.dataset.day = key;
         grid.append(t);
@@ -550,17 +557,41 @@ UI.tab({
       lastDayKey = headings.length ? headings[headings.length - 1].dataset.day || '' : '';
     }
 
+    // The day index the loaded items are grouped in, updated by id as pages arrive and leave.
+    function addToDay(id, key, at) {
+      let g = dayGroups.get(key);
+      if (!g) {
+        g = { key, label: dayLabelFor(key, at), ids: [] };
+        dayGroups.set(key, g);
+        daysSorted = null;
+      }
+      g.ids.push(id);
+      dayOfId.set(id, key);
+      dayVersion++;
+    }
+
+    function forgetDays(ids) {
+      const gone = new Set(ids);
+      const touched = new Set();
+      for (const id of gone) {
+        const key = dayOfId.get(id);
+        if (key === undefined) continue;
+        dayOfId.delete(id);
+        touched.add(key);
+      }
+      for (const key of touched) {
+        const g = dayGroups.get(key);
+        if (!g) continue;
+        g.ids = g.ids.filter((id) => !gone.has(id));
+        if (!g.ids.length) { dayGroups.delete(key); daysSorted = null; }
+        dayVersion++;
+      }
+    }
+
     // Group currently loaded items by local-calendar day without changing list order or fetching more pages.
     function loadedDays() {
-      const byDay = new Map();
-      for (const it of items) {
-        const key = dayKeyOf(it);
-        if (!key) continue;
-        let g = byDay.get(key);
-        if (!g) { g = { key, label: dayLabelFor(key, it.at), ids: [] }; byDay.set(key, g); }
-        g.ids.push(it.id);
-      }
-      return [...byDay.values()].sort((a, b) => b.key.localeCompare(a.key));
+      if (!daysSorted) daysSorted = [...dayGroups.values()].sort((a, b) => b.key.localeCompare(a.key));
+      return daysSorted;
     }
 
     function daySelection(key, days) {
@@ -675,9 +706,8 @@ UI.tab({
       const days = selecting ? loadedDays() : [];
       if (!days.some((d) => d.key === pickedDay)) pickedDay = days[0]?.key || '';
       if (selecting && document.activeElement !== daySelect) {
-        const sig = days.map((d) => `${d.key}:${d.ids.length}:${d.label}`).join('|');
-        if (sig !== daySig) {
-          daySig = sig;
+        if (dayVersion !== dayShown) {
+          dayShown = dayVersion;
           daySelect.replaceChildren(...days.map((d) => el('option', {
             value: d.key,
             text: tr('{day} ({count} loaded)', { day: d.label, count: d.ids.length }),
@@ -747,7 +777,10 @@ UI.tab({
       nextKey = '';
       more = false;
       pickedDay = '';
-      daySig = '';
+      dayShown = -1;
+      dayGroups.clear();
+      dayOfId.clear();
+      daysSorted = null;
       lastDayKey = '';
       selectionLimitNote = false;
       confirmRemove = null;
@@ -827,6 +860,7 @@ UI.tab({
         switchedViewing = true;
       }
       items = items.filter((x) => !gone.has(x.id));
+      forgetDays(gone);
       for (const id of gone) {
         const t = tiles.get(id);
         if (t) { seen.unobserve(t); t.remove(); }
