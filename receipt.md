@@ -6643,3 +6643,61 @@ the value are unchanged.
 
 - No build, no device, no input, no contacts, no signing, no stash, no push, no delegation.
 - Nothing is pushed.
+
+---
+
+# Receipt: keep an expired Reply draft reachable (SubQ writer, round 1/3)
+
+- Branch: `t3/preserve-expired-reply-draft`, base `2798fd03` (`alexfoxtm/main` `74c79590` is an ancestor).
+- Files: `shared/notifpop-page.js`, `shared/test/notifpop-escape.js`, `docs/tests.md`, this receipt. No push, no device, no build.
+
+## Finding
+
+Escape with a non-empty draft sets `replying = false` and keeps the words in the box (the manager keeps protecting the window). When the offer then expires, the manager's view drops `reply`, so the Reply button is gone; the row stayed hidden and the words had no way back.
+
+## Fix (`shared/notifpop-page.js`)
+
+- `render()` reads the box's trimmed text. When the offer is expired and a draft exists, the Reply row is shown even with `replying` false (`hidden = !replying && !(draft && expired)`). It is not focused, and no logging or persistence is added: the words stay in the DOM input.
+- `Send` stays disabled while expired (unchanged), and the form's submit handler refuses an expired offer before calling `api.reply`, because Enter submits even with a disabled Send button.
+- Empty Escape is unchanged: it hides the row and sends `typing(false)`. A non-empty Escape still keeps the draft and its protection.
+
+## Tests (`shared/test/notifpop-escape.js`, the real page, preload and manager with a synthetic DOM and IPC)
+
+- Draft, Escape, expiry: the row comes back with the same words, Send is disabled, the page never asks to send, the manager records no reply, the focus count is unchanged and `typing` stays true.
+- A different offer reusing the ID opens its own window; the old draft stays readable and unsendable.
+- A re-shown item is live and its kept draft sends only in the synthetic manager case, where items have no origin or Reply session; in Direct and Mesh a gone removes the history row and the next post is bound to a new Reply session, so the kept draft stays on its expired window and cannot send.
+- Existing cases unchanged: empty Escape releases, the cap, non-empty protection.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, `.node-version`).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression | `node shared/test/notifpop-escape.js` | 0 (`notifpop escape ok`) |
+| Mutant: row line reverted to `hidden = !replying` | same | 1 (`the draft row comes back after expiry`) |
+| Mutant: submit guard removed | same | 1 (`the page does not even ask to send an expired draft`) |
+| Pop-up manager | `node shared/test/notifpop.js` | 0 (`notifpop ok`) |
+| Pop-up cap | `node shared/test/notifpop-cap.js` | 0 (`notifpop cap ok`) |
+| Related | `notif-pause`, `notif-origin`, `notif-delivery`, `notif-quiet-wiring`, `page-scripts` | 0 each |
+| Syntax | `node --check shared/notifpop-page.js shared/test/notifpop-escape.js` | 0 each |
+
+## Limits
+
+Synthetic renderer only: no real notification, window, phone, contacts or device input. In capsule mode the CSS hides the row until the pointer opens the pill, so access there is by hovering, as Reply already is. The page's own refusal is asserted for an expired offer; a replaced offer stays on its pinned old window, which remains expired and unsendable. The same-offer resend is asserted only in the synthetic manager case without origin/session: in Direct and Mesh, gone removes the history row and the next post is bound to a new Reply session (`shared/notifacts.js`), so a real re-post is a new offer and the kept draft cannot send to it. Nothing is pushed.
+
+## Round 2/3: the reviewed timer fixture
+
+- Integrated the reviewed timer fixture from `76ff39ca` ("Verify that cancelled Reply timers close the popup windows") into `shared/test/notifpop-escape.js` only: the manager's own timers run on a controlled clock, so a re-armed timer is proven by the stub window's closed flag, not only by the entry leaving `pop.wins`. All timer, closed-flag and draft assertions are kept, and the real `setTimeout`/`clearTimeout` are restored before the file ends.
+- The scope above is corrected: the same-offer resend is asserted only in the synthetic manager case without origin/session. In Direct and Mesh, gone removes the history row and the next post is bound to a new Reply session (`shared/notifacts.js`), so a kept draft cannot send to a real re-post.
+
+| Check | Command | Exit |
+|---|---|---|
+| Combined fixture | `node shared/test/notifpop-escape.js` (Node 22.24.0) | 0 (`notifpop escape ok`) |
+| Pop-up manager | `node shared/test/notifpop.js` | 0 (`notifpop ok`) |
+| Pop-up cap | `node shared/test/notifpop-cap.js` | 0 (`notifpop cap ok`) |
+| Related | `notif-pause`, `notif-origin`, `notif-delivery`, `notif-quiet-wiring`, `page-scripts` | 0 each |
+| Syntax | `node --check shared/test/notifpop-escape.js` | 0 |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+Round-2 limits: no mutant was rerun; the clock stubs the manager's timers only, and the page keeps its own immediate `setTimeout`, so page-side timing is not modelled. No device, input, contacts, real notification, signing, stash, push, delegation or heavy build ran.
