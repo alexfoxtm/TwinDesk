@@ -187,6 +187,54 @@ class PointerDisplayTest {
         assertEquals(inner.copy(on = true), pointerDisplay(listOf(inner.copy(on = true), cover), deskMode = false))
     }
 
+    @Test fun aVirtualDisplayIsNeverThePointerTargetEvenWhenOn() {
+        val inner = PointerScreen(0, 400, 800, 0, 160, isDefault = true, presentation = false, appWindow = false, on = false)
+        val cover = PointerScreen(1, 360, 780, 0, 160, isDefault = false, presentation = false, appWindow = false, on = true)
+        // The screen-share mirror keeps running with the inner panel off, and Android reports it
+        // STATE_ON: it is the app's own display, not the panel in use.
+        val mirror = PointerScreen(2, 640, 480, 0, 160, isDefault = false, presentation = false, appWindow = false, on = true, virtual = true)
+        assertEquals(cover, pointerDisplay(listOf(inner, cover, mirror), deskMode = false))
+        // Listed before the cover, the mirror still does not take the pointer.
+        assertEquals(cover, pointerDisplay(listOf(mirror, inner, cover), deskMode = false))
+        // Only the mirror says it is on, and it is first in the list: the default keeps the
+        // pointer, never the mirror.
+        assertEquals(inner, pointerDisplay(listOf(mirror, inner), deskMode = false))
+        // With no default display listed, the first real display still wins over the mirror.
+        val other = PointerScreen(5, 320, 640, 0, 160, isDefault = false, presentation = false, appWindow = false, on = false)
+        assertEquals(other, pointerDisplay(listOf(mirror, other), deskMode = false))
+        // scrcpy's app window is public (no private flag), but it is still a virtual display.
+        val app = mirror.copy(id = 3, appWindow = true, presentation = true)
+        assertEquals(inner, pointerDisplay(listOf(app, inner), deskMode = false))
+        // In DeX with no monitor, a private presentation display is not the pointer target either.
+        val privateDesk = mirror.copy(id = 4, presentation = true)
+        assertEquals(inner, pointerDisplay(listOf(privateDesk, inner), deskMode = true))
+    }
+
+    @Test fun aPrivateMirrorDisplayIsNotThePointer() {
+        val manager = context.getSystemService(DisplayManager::class.java)
+        val inner = shadowOf(manager.getDisplay(Display.DEFAULT_DISPLAY))
+        val mirrorId = ShadowDisplayManager.addDisplay("w640dp-h480dp-mdpi")
+        val mirror = shadowOf(manager.getDisplay(mirrorId))
+        try {
+            inner.setState(Display.STATE_OFF)
+            // A screen-share mirror is a private virtual display, and Android reports it on
+            // while it runs.
+            mirror.setFlags(Display.FLAG_PRIVATE)
+            mirror.setState(Display.STATE_ON)
+            assertEquals(Display.DEFAULT_DISPLAY, activeDisplay(manager)?.displayId)
+            assertEquals(Display.DEFAULT_DISPLAY, pointerDisplay(context)?.id)
+            // A real panel that is on is the panel in use.
+            mirror.setFlags(0)
+            assertEquals(mirrorId, activeDisplay(manager)?.displayId)
+            assertEquals(mirrorId, pointerDisplay(context)?.id)
+        } finally {
+            mirror.setFlags(0)
+            mirror.setState(Display.STATE_OFF)
+            inner.setState(Display.STATE_ON)
+            ShadowDisplayManager.removeDisplay(mirrorId)
+        }
+    }
+
     @Test fun theCoverDisplayIsUsedFromTheRealDisplayList() {
         val manager = context.getSystemService(DisplayManager::class.java)
         val inner = shadowOf(manager.getDisplay(Display.DEFAULT_DISPLAY))
