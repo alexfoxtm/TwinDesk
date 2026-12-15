@@ -8317,3 +8317,49 @@ The new checks use the exact shapes: `report.txt` twice beside `report.txt (1 of
 - Global numbering is asserted only for the three-row mixed case. A pathological name ending in another row's exact ordinal suffix is not covered.
 - The outbox check is one mount of the shared component, not one per Direct/Multi-device mode: `shared/ui-outbox.js` is mode-independent. Pause is checked in both modes.
 - No device or screen input, no real transfer, no signing, no contacts, no push, no stash and no delegation were used. No heavy build was run.
+
+---
+
+# Receipt: whitespace-flattened comparison keys for the Pause and Resume ordinals (SubQ writer, R4 fix)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-01a880b9-750c80b9b6224e70`
+- Branch: `t3/accessible-transfer-controls`, base `f9563a3a` (R3)
+- Head: this commit (the receipt is committed with it)
+- Files: `mac/ui-files.js`, `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`, this receipt
+
+## Why
+
+The ordinal passes compared the raw labels. A screen reader collapses runs of whitespace, so `Q1 notes.txt` and `Q1  notes.txt` (two spaces) sound the same, yet they counted as different names: neither got an ordinal and both announced `Pause: Sending Q1 notes.txt`. The final collision check had the same hole: after numbering, `x (1 of 2)` and `x  (1 of 2)` (two spaces) are distinct strings but the same spoken name, so the global fallback did not run. Resume in the outbox had both holes too.
+
+## What changed
+
+- `spokenKey(label)` trims and collapses every whitespace run to one space. It is only a comparison key: the emitted label is still the raw label, with the raw text kept (`Q1  notes.txt` stays double-spaced).
+- Both passes use it: the total per-name count, the seen grouping, and the final check that decides the global fallback. The fallback still numbers every actionable row by its place among all of them.
+- The ordinal is still the existing ` ({index} of {count})` catalog string, so no new English key and no catalog change. The visible Pause and Resume text, the click, `dataset.pauseBatch` / `dataset.resumeSend` and the focus restore are unchanged, and the ordinal is still only a number: no path, no id.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix, Pause | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 1 (`Direct: the first whitespace twin is 1 of 2`, actual `Pause: Sending Q1 notes.txt`; the run stops at the first failing assertion) |
+| Regression before the fix, Resume | the same file with the new Pause blocks removed, against the R3 sources, run and deleted | 1 (`the first whitespace twin Resume is 1 of 2`) |
+| Regression after the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 0 |
+| Outbox | `~/orca/tmp/node-22.24.0/bin/node shared/test/outbox.js` | 0 |
+| Files narrow | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-narrow.js` | 0 |
+| Literal file labels | `~/orca/tmp/node-22.24.0/bin/node shared/test/label-literal-files.js` | 0 |
+| Mac i18n | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-mac.js` | 0 |
+| Mac translation scan | `~/orca/tmp/node-22.24.0/bin/node shared/test/mac-i18n.js` | 0 |
+| Shared catalogs | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n.js` | 0 |
+| Syntax | `node --check` on the two sources and the test | 0 each |
+
+The new checks cover the whitespace-only twins (`Q1 notes.txt` beside `Q1  notes.txt`) for Pause in Direct and Multi-device and for Resume, asserting two different names, the raw spacing kept, `1 of 2` / `2 of 2`, and that each button still acts on its own row. The ordinal-looking case (`x`, `x`, `x  (1 of 2)`) asserts three names that stay distinct once whitespace is flattened, `1 of 3` to `3 of 3`, and each click. The nine catalogs' ordinal suffixes are each exercised through the outbox: the raw label is kept, the ordinal is that catalog's own string, and the flattened names differ.
+
+## Limits
+
+- The DOM is synthetic (node `vm`), not a real browser; no VoiceOver or TalkBack was run, so the assertions read `aria-label` and the fallback text, not a platform accessibility tree.
+- The red Resume run needed a disposable copy with the Pause blocks removed, because the suite stops at the first failing assertion; the copy was deleted and is not committed.
+- Whitespace is the only normalization: case and Unicode form still compare as different, and a pathological name that only collides after the global numbering is not covered (R3's limit).
+- The outbox check is one mount of the shared component, not one per Direct/Multi-device mode: `shared/ui-outbox.js` is mode-independent. Pause is checked in both modes.
+- No device or screen input, no real transfer, no signing, no contacts, no push, no stash and no delegation were used. No heavy build was run.
