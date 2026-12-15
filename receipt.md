@@ -12450,3 +12450,35 @@ The mutants ran in disposable `git archive HEAD` copies under `~/orca/tmp`, sinc
 - Synthetic DOM in Node, not a real browser: no accessibility tree, no device input. The age clock is a test closure over `mac/control.js`'s rounding, not real time.
 - No timer was added: with no push, a label can still age until the next update, as before.
 - The outbox is mounted once because it is mode-independent.
+
+---
+
+# Receipt: a held switch keeps the Files focus ring, round 1/3 (SubQ writer)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-3fbb74dc-e6ede5984677e15f`
+- Branch: current, base `f17c5f85` (Files: the focus ring no longer follows the accent)
+- Files: `mac/control.css`, `mac/mesh/control.css`, `shared/test/ui-files-focus.js`, `docs/tests.md`, this receipt. No push, no device, no input, no build.
+
+## Finding (R3 HOLD)
+
+With nothing connected, a switch that needs a device is held: still in the tab order, but dimmed by `opacity: 0.45` on the element (the `.no-peer` rule in `mac/control.css` and `mac/mesh/control.css`). The Files page draws its focus ring as a `box-shadow` on the same element (`#page-files :focus-visible`), so the element opacity composites the ring too: in light mode the 3 px `--text` ring over the card falls to 2.84:1, under the 3:1 a focus indicator needs. Reach and layout were fine; the dim was the problem.
+
+## Fix
+
+- Both `control.css`: the held-switch rule no longer sets element opacity. The knob (`::after`) is `opacity: 0.45`, the off track is `--track-off` at 45% and the checked track `--faint` at 45% (`color-mix(in srgb, ... 45%, transparent)`) - the same composited paint the element opacity produced. No `disabled` is added and no size changes, so the switch keeps its tab stop and the `FeatureArt` HELD click guard is untouched.
+- `shared/test/ui-files-focus.js`: the Glass tab bar is now measured as `--control` (`shared/ui-glass.css` repaints it), not `--nav-hover` (Simple's `shared/ui-look.css`). It also reads the `.no-peer` held-switch opacity from each window's `control.css` and measures the ring composited at it, so a dim on the element fails.
+
+## Tests (pinned Node 22.24.0, `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Run | Exit |
+|---|---|
+| `shared/test/ui-files-focus.js`, this tree | 0 |
+| the same against `f17c5f85`'s two `control.css` (regression first) | 1, `simple light #0a84ff card: a held switch (opacity 0.45) drops the focus ring to 2.84:1, under 3:1` |
+| `node --check shared/test/ui-files-focus.js` | 0 |
+| `node mac/dev/files-layout-check.js` (synthetic fixtures, headless Chrome) | 0, every measurement kept at 760/1200 px English and 760 px German, Direct and Multi-device |
+| `check_reachable.py .` | 0 (27 docs, 27 reachable) |
+
+## Limits
+
+- Source-level CSS and contrast arithmetic plus a synthetic-fixed rendered layout check; no real browser focus state for every accent, mode and style, no accessibility tree, no device input.
+- The dim is reproduced as track alpha plus knob opacity, not asserted pixel-for-pixel against the old element opacity; the contrast arithmetic treats the ring as composited over the surface behind the switch.

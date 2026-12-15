@@ -161,13 +161,32 @@ function backdrops(tok, glass) {
   const dark = veil ? color(veil[1]) : null;
   return [base, lit].map((c) => (dark ? over(dark, c) : c));
 }
-function surfaces(tok, backdrop) {
+function surfaces(tok, backdrop, glass) {
   return {
     card: over(color(tok['--card']), backdrop),
     content: backdrop,
-    'tab-bar': over(color(tok['--nav-hover']), backdrop),
+    // The tab bar is the kit's tinted strip in Simple (ui-look.css: --nav-hover); Glass repaints it
+    // as a pane of glass over --control (ui-glass.css: `.glass .tab-bar`). Measure what it paints.
+    'tab-bar': over(color(tok[glass ? '--control' : '--nav-hover']), backdrop),
     control: over(color(tok['--control']), backdrop),
   };
+}
+
+// With nothing connected a switch that needs a device is held: still focusable, but dimmed
+// (mac/control.css .no-peer). If that dim is the element's own opacity, it fades the page's focus
+// ring too. Return the element opacity a held switch carries (1 when it is dimmed some other way,
+// e.g. its track and knob), so the ring can be measured as it is actually composited.
+function heldOpacity(css) {
+  let found = 1;
+  const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  for (const [, selector, body] of rules) {
+    const held = selector.split(',').map((s) => s.trim()).some((s) => s.includes('.no-peer')
+      && !s.includes('::') && /(?:^|[\s>])\.switch(?![\w-])/.test(s));
+    if (!held) continue;
+    const m = /(?:^|;)\s*opacity\s*:\s*([\d.]+)/.exec(body);
+    if (m) found = Math.min(found, parseFloat(m[1]));
+  }
+  return found;
 }
 
 for (const window of WINDOWS) {
@@ -176,6 +195,8 @@ for (const window of WINDOWS) {
     const base = tokens(read(window.control));
     const glass = glassTokens(read('shared/ui-glass.css'));
     const ring = focusRing(pages);
+    // A held switch's dimming, if it is the element's own opacity, composites the ring too.
+    const held = heldOpacity(read(window.control));
     // The ring has to be there: a rule with no spread draws nothing.
     assert.equal(ring.spread, 3, `the ring spreads ${ring.spread} px, not 3`);
     // It cannot be promised at 3:1 if it moves with the accent: one colour for every choice.
@@ -189,9 +210,12 @@ for (const window of WINDOWS) {
           const colour = color(resolve(ring.colour, all));
           rings.add(JSON.stringify(colour));
           for (const backdrop of backdrops(all, style === 'glass')) {
-            for (const [name, surface] of Object.entries(surfaces(all, backdrop))) {
+            for (const [name, surface] of Object.entries(surfaces(all, backdrop, style === 'glass'))) {
               const ratio = contrast(colour, surface);
               assert.ok(ratio >= 3, `${style} ${scheme} ${accent} ${name}: the focus ring is ${ratio.toFixed(2)}:1, under 3:1`);
+              // The same ring on a held switch: the element opacity fades it before it is painted.
+              const heldRatio = contrast({ ...colour, a: colour.a * held }, surface);
+              assert.ok(heldRatio >= 3, `${style} ${scheme} ${accent} ${name}: a held switch (opacity ${held}) drops the focus ring to ${heldRatio.toFixed(2)}:1, under 3:1`);
             }
           }
         }
