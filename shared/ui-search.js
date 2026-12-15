@@ -146,12 +146,17 @@
     open = null;
     overlay.remove();
     // The control that opened search can be replaced or hidden while it is open (a state render).
-    // focus() on it then does nothing and a keyboard user is dropped on the page body, so fall
-    // back to the Search button, which the shell keeps.
-    const usable = (n) => n && n.isConnected && !n.disabled && !(n.closest && n.closest('[hidden], [inert]'));
-    const fallback = document.querySelector('.au-command');
-    const back = usable(trigger) ? trigger : usable(fallback) ? fallback : null;
-    if (back) back.focus({ preventScroll: true });
+    // A closest() check misses a control, or an ancestor, hidden only by CSS (display: none with
+    // no hidden attribute), and focus() on it silently does nothing, dropping a keyboard user on
+    // the page body. So try focus() and keep it only when it actually took, else use the Search
+    // button, which the shell keeps.
+    const focusable = (n) => n && n.isConnected && !n.disabled && !(n.closest && n.closest('[hidden], [inert]'));
+    const took = (n) => {
+      if (!focusable(n)) return false;
+      n.focus({ preventScroll: true });
+      return document.activeElement === n;
+    };
+    if (!took(trigger)) took(document.querySelector('.au-command'));
   }
   UI.search = show;
 

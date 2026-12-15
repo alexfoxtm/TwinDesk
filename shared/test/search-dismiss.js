@@ -21,13 +21,19 @@ const MODES = {
 };
 
 // A small DOM good enough for the search dialog. A node is connected while its parent chain
-// reaches the body, focus() only moves on a connected, enabled node, and removing the focused
-// element leaves focus on the body, as a browser does.
+// reaches the body, focus() only moves on a connected, enabled node that CSS does not hide,
+// and removing the focused element leaves focus on the body, as a browser does.
 function harness(mode) {
   const doc = { activeElement: null, body: null };
+  // A browser refuses focus() to a control, or one under an ancestor, with display: none,
+  // even when no hidden attribute is set. closest('[hidden], [inert]') cannot see that.
+  const cssHidden = (node) => {
+    for (let n = node; n; n = n.parent) if (n.style && n.style.display === 'none') return true;
+    return false;
+  };
   const el = (tag, props = {}, children = []) => {
     const node = {
-      tag, parent: null, children: [], attrs: {}, listeners: {}, dataset: {},
+      tag, parent: null, children: [], attrs: {}, listeners: {}, dataset: {}, style: {},
       hidden: false, disabled: false, textContent: '', value: '',
       classList: { add() {}, remove() {}, toggle() {} },
       get isConnected() {
@@ -49,7 +55,7 @@ function harness(mode) {
         this.parent = null;
         if (hadFocus) doc.activeElement = doc.body;
       },
-      focus() { if (this.isConnected && !this.disabled) doc.activeElement = this; },
+      focus() { if (this.isConnected && !this.disabled && !cssHidden(this)) doc.activeElement = this; },
       select() {},
       scrollIntoView() {},
       closest() { return null; },
@@ -104,7 +110,7 @@ function harness(mode) {
     return pop.children.at(-1).children.at(-1); // bar > input
   };
   return {
-    doc, trigger, command, went,
+    doc, trigger, command, went, el,
     open: () => UI.search(),
     overlayOf, inputOf,
     escape: () => inputOf().listeners.keydown({ key: 'Escape', isComposing: false, preventDefault() {}, stopPropagation() {} }),
@@ -147,5 +153,26 @@ for (const mode of Object.keys(MODES)) {
     assert.equal(h.overlayOf(), undefined, 'the dialog is closed');
     assert.notEqual(h.doc.activeElement, h.doc.body, 'focus is not lost on the body');
     assert.equal(h.doc.activeElement, h.command, 'focus goes to the Search button');
+  });
+
+  test(`${mode}: a control hidden by CSS hands focus to Search, never the body`, () => {
+    const h = harness(mode);
+    h.open();
+    h.trigger.style.display = 'none'; // CSS only: no hidden attribute, so closest() sees nothing
+    h.escape();
+    assert.equal(h.overlayOf(), undefined, 'the dialog is closed');
+    assert.ok(h.doc.activeElement === h.command, 'focus goes to the Search button');
+  });
+
+  test(`${mode}: a control under an ancestor hidden by CSS hands focus to Search, never the body`, () => {
+    const h = harness(mode);
+    const wrap = h.el('div');
+    h.doc.body.append(wrap);
+    wrap.append(h.trigger);
+    h.open();
+    wrap.style.display = 'none'; // CSS only: no hidden attribute on the ancestor
+    h.escape();
+    assert.equal(h.overlayOf(), undefined, 'the dialog is closed');
+    assert.ok(h.doc.activeElement === h.command, 'focus goes to the Search button');
   });
 }
