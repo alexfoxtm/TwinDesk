@@ -295,6 +295,40 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0); `NODE_PATH` p
 - `mesh-wire`: `d9c90a7b` is not in this repository. `t3-mesh-wire-pin` `d9cc0a7b` is already an ancestor of main, so its content is in.
 - No iOS app build ran here; the changed model is compiled by the fixture and the two UI files are parse-checked only.
 - Nothing is pushed.
+
+---
+
+# Integration receipt: subq-writer-r1-cover (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-subq-writer-r1-cover`
+- branch: `subq-writer-r1-cover`, base `74c79590` (`alexfoxtm/main`, verified with `git ls-remote alexfoxtm refs/heads/main` = `74c7959098e6`)
+- head: this commit (the receipt is committed with it)
+- direction: merge only the coordinator's Grok-cleared item. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | SHA | Result | Verdict basis |
+|---|---|---|---|---|
+| 1 | cover-display-final `t3/cover-fix-final` | `4ad6bade` | merged `--no-ff`, clean (4 Android files; the lane does not touch `receipt.md`) | Grok-verified CLOSED: virtual excludes private mirrors regardless of STATE/order; captureDisplay follows the active panel; followId metadata kept; mutants green. Tip subject `android: capture and pointer follow the panel in use` |
+
+Ancestry check before merging: `git merge-base --is-ancestor 4ad6bade 74c79590` exits 1, so the lane is not already in main and was merged.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin); `NODE_PATH` at the coordinator worktree's `node_modules` and the main checkout's `mac/node_modules`. The compile slot `~/orca/tmp/twindesk-compile-slot` was held around Gradle and released after.
+
+| Check | Command | Exit |
+|---|---|---|
+| Cover/display, Android | from `android/`: `./gradlew --no-daemon :app:testFullDebugUnitTest --tests '*PointerDisplayTest' --tests '*FoldLayoutTest' --offline` | 0 (`BUILD SUCCESSFUL`) |
+| Cover/display, iOS fold | `xcrun swiftc -o <tmp>/fold-panes ios/TwinDesk/UI/FoldPanes.swift ios/test/fold-panes.swift && <tmp>/fold-panes` | 0 (tabletop, crease exclusion and hit tests passed) |
+| Shared sweep | every `shared/test/*.js` except `movebench.js` (374 files) | first pass 362 passed, 12 failed on `Cannot find module 'ws'` (no `NODE_PATH`); all 12 re-ran with `NODE_PATH`: 0 each, so 374 of 374 pass |
+| Mac and Mesh sweep | every `mac/test/*.js` and `mac/mesh/test/*.js` except the two Electron ones (`mirror-toolbar-electron.js`, `wake-watch.js`) (128 files) | 0 each (128 passed) |
+
+The 12 shared failures were environmental, not code: each log line is `Cannot find module 'ws'`, and each file exits 0 once `NODE_PATH` provides it. No other failure needed a re-run.
+
+## Unresolved
+
+None. Nothing is pushed.
 `viewer.js` tracks a multi-finger tap beside the existing one/two-finger state. On the second finger down it records the time and every finger's start point; a third finger raises `n`; a move past `SLOP`, a committed scroll, or a latched pinch/scroll/pan marks it moved; when the last finger lifts within 350 ms without movement it sends `in.md`+`in.mu` with b 1 (right) for two fingers or b 2 (middle) for three. It runs before the mode branches, so Touch and Touchpad are covered, with and without Mac view gestures; the click lands on the touchpad cursor or at the lifted point. A cancel or pen proximity drops it without a click.
 
 ## Tests
