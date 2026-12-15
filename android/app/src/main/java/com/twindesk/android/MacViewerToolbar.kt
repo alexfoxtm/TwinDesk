@@ -215,12 +215,14 @@ internal fun MacViewerToolbar(
 
 // The bar is a surface, not a hole: a touch on its padding, the host's name or a divider must not
 // reach the Mac's picture under it. Its buttons still get their own taps first (the Main pass runs
-// from the innermost node out), so this takes only what none of them did.
+// from the innermost node out), so this takes only a down none of them did. It leaves moves alone:
+// a consumed move makes Compose cancel the tap of the control it was over, so a finger that shifts
+// a pixel before lifting would lose its tap.
 private fun Modifier.barSurface(): Modifier = pointerInput(Unit) {
     awaitPointerEventScope {
         while (true) {
             for (change in awaitPointerEvent(PointerEventPass.Main).changes) {
-                if (!change.isConsumed) change.consume()
+                if (!change.isConsumed && change.pressed && !change.previousPressed) change.consume()
             }
         }
     }

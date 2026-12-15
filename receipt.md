@@ -4078,8 +4078,9 @@ The Dock already guards this with `DockPictureShield`; the bar did not.
 ## Fix
 
 `MacViewerToolbar.kt`: the bar's `Row` gets `Modifier.barSurface()`, a `pointerInput` that consumes
-every unconsumed change in the Main pass. Buttons are children, so the Main pass reaches them
-first and this takes only what none of them did. No action, label or 48 dp hit target changed.
+an unconsumed down in the Main pass (round 1 also consumed moves; round 2 corrects that). Buttons
+are children, so the Main pass reaches them first and this takes only what none of them did. No
+action, label or 48 dp hit target changed.
 
 ## Affected views
 
@@ -4097,10 +4098,13 @@ From `android/`:
 | Mutant: `.barSurface()` removed | the same | 1 (`a touch on the bar's padding reached the picture expected:<0> but was:<1>`) |
 | Fix restored | the same | 0 |
 | Quick tools | `./gradlew :app:testFullDebugUnitTest --tests '*ViewerQuickToolsTest' --offline` | 0 (14 tests, 0 failures) |
-| Adjacent fold layout | `./gradlew :app:testFullDebugUnitTest --tests '*FoldLayoutTest' --offline` | 0 (4 tests, 0 failures) |
+| Adjacent fold layout | `./gradlew :app:testFullDebugUnitTest --tests '*FoldLayoutTest' --offline` | 0 (5 tests: FoldLayoutTest 4 + LauncherFoldLayoutTest 1, 0 failures) |
 
 The three suites together: `./gradlew :app:testFullDebugUnitTest --tests '*MacViewerToolbarTest'
---tests '*ViewerQuickToolsTest' --tests '*FoldLayoutTest' --offline` exited 0 (19 tests).
+--tests '*ViewerQuickToolsTest' --tests '*FoldLayoutTest' --offline` exited 0 (4 classes, 20 tests,
+0 failures; per XML: MacViewerToolbarTest 1, ViewerQuickToolsTest 14, FoldLayoutTest 4,
+LauncherFoldLayoutTest 1). The earlier "19" counted three classes and missed
+`LauncherFoldLayoutTest`, which `*FoldLayoutTest` also matches.
 
 ## Limits
 
@@ -4110,3 +4114,27 @@ The three suites together: `./gradlew :app:testFullDebugUnitTest --tests '*MacVi
   reaches the picture, which the fixture does not assert.
 - The bar's height in Robolectric (font metrics) is not the device's; the fixture uses points
   well inside the pill on both.
+
+## Round 2: a move no longer cancels a button's tap
+
+Round 1 consumed every unconsumed change in the Main pass, moves included. Compose's tap detection
+(`clickable`) waits in the Main pass and then checks the Final pass: a move a parent consumed after
+the child makes it cancel the tap. So a finger that shifted even 1 px on Close (or any button)
+before lifting lost its tap. The bar must shield the picture without taking anything from a control
+over it.
+
+`MacViewerToolbar.kt`: `barSurface()` consumes only a down that is still unconsumed. The down is
+what the picture's `clickable` needs to start, so the shield holds; moves are left alone so a
+button's tap survives. The modifier stays on the bar's `Row`, so children still go first in Main.
+
+`MacViewerToolbarTest.kt`: `press` now sends down, an optional move and up with one `downTime`; the
+Close press moves 1 px, still inside the button, before lifting.
+
+| Check | Command (from `android/`) | Exit |
+|---|---|---|
+| Fixture, mutant (moves consumed again) | `./gradlew :app:testFullDebugUnitTest --tests '*MacViewerToolbarTest' --offline` | 1 (1 test, 1 failure: `Close must still act after a 1 px move inside it expected:<1> but was:<0>`) |
+| Fixture, fixed | the same | 0 (1 test, 0 failures) |
+| Adjacent suites | the same command with `--tests '*ViewerQuickToolsTest' --tests '*FoldLayoutTest'` | 0 (4 classes, 20 tests, 0 failures) |
+
+No doc line changed: `docs/screen-mesh.md` and the Mirror fills row in `docs/tests.md` already say
+the bar is a surface and its buttons still act, which is now true also when the tap moves.

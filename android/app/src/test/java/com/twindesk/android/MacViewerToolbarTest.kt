@@ -1,7 +1,7 @@
 // TwinDesk — GPL-3.0, see LICENSE.
 // The Mac viewer's overlay bar is a surface, not a hole: only its buttons act on the Mac's picture.
 // A touch on the bar's own chrome (its padding, the host's name) stops at the bar, and a button on
-// it still runs its action.
+// it still runs its action, even when the finger moves a pixel before lifting.
 package com.twindesk.android
 
 import android.os.Looper
@@ -85,10 +85,19 @@ class MacViewerToolbarTest {
                     // The bar's pointer handler starts on attach; let it reach its await before a touch.
                     main.idle()
                 }
-                fun press(x: Float, y: Float) {
-                    val now = SystemClock.uptimeMillis()
-                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                        val event = MotionEvent.obtain(now, now, action, x, y, 0)
+                // One finger: down, an optional move, up. The move shares the down's downTime, as a
+                // real gesture's does.
+                fun press(x: Float, y: Float, move: Pair<Float, Float>? = null) {
+                    val down = SystemClock.uptimeMillis()
+                    val events = buildList {
+                        add(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, y, 0))
+                        if (move != null) {
+                            add(MotionEvent.obtain(down, down + 16, MotionEvent.ACTION_MOVE, move.first, move.second, 0))
+                        }
+                        add(MotionEvent.obtain(down, down + 32, MotionEvent.ACTION_UP,
+                            move?.first ?: x, move?.second ?: y, 0))
+                    }
+                    for (event in events) {
                         view.dispatchTouchEvent(event)
                         event.recycle()
                     }
@@ -106,10 +115,12 @@ class MacViewerToolbarTest {
                 assertEquals("a touch on the host's name reached the picture", 0, presses)
                 press(180f, 400f) // the picture, below the bar
                 assertEquals("a touch below the bar must still act", 1, presses)
-                // And a button on the bar is not swallowed: Close runs its action.
+                // And a button on the bar is not swallowed: Close runs its action, also when the
+                // finger moves 1 px, still inside the button, before lifting. Compose checks the
+                // Final pass for a consumed move and cancels the tap; the bar must leave it alone.
                 val close: Rect = assertNotNullAndGet(find(root.semanticsOwner.rootSemanticsNode, "Close")?.boundsInRoot)
-                press(close.center.x, close.center.y)
-                assertEquals("Close must still act", 1, closes)
+                press(close.center.x, close.center.y, move = close.center.x + 1f to close.center.y)
+                assertEquals("Close must still act after a 1 px move inside it", 1, closes)
             }
         }
     }
