@@ -5273,3 +5273,53 @@ Node v26.15.0 on the host.
 - Only the saved hit line is guarded. The list row restore (`kind: 'row'`) still matches by rule id alone, so a replacement peer's row with the same id could take focus the same way. Left as is because the finding named the hit line.
 - A peer that disconnects with no replacement loses the line and restores to the card as before.
 - No device, screen input, contacts, signing or heavy build ran.
+
+---
+
+# Receipt: list-row focus keeps the peer (SubQ writer FIX, round 3/3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d19364fd-414cdebe1c45cbb5`
+- Branch: `t3/restore-svg-keyboard-focus`, base `2629b4af` (round 2 reviewed)
+- Files: `shared/ui-cursor-portals.js`, `shared/test/cursor-portals-ui.js`, `docs/tests.md`, `UPSTREAMS.md`, this receipt. No push, no device, no build, no stash, no delegation.
+
+## Finding
+
+The round 2 guard covered only the saved SVG hit line. The list row restore still matched by rule id alone (`kind: 'row'`), and rule ids are unique only within a peer. If the focused peer disconnected and a replacement peer reused the rule id, `restoreFocus()` focused the replacement peer's row. The document Delete handler reads `data-rule-id` from the focused node and removes that rule from the selected peer, so Delete could remove the replacement peer's rule.
+
+## Fix
+
+- The list row carries `data-peer-id`, the peer it was drawn for.
+- `captureFocus()` records it as `peer` for `kind: 'row'`.
+- `restoreFocus()` restores a row only when `savedFocus.peer === peerId`; otherwise it falls back to the card.
+
+Same-peer redraw restore is unchanged: same peer, same rule id. Tab between rows and Delete on a focused row are unchanged.
+
+## Exits (read from the log)
+
+Node v26.15.0 on the host.
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node shared/test/cursor-portals-ui.js` | 1 (`focus falls back to the card when the focused peer is gone`) |
+| Green after the fix | same | 0 (`… history passed`) |
+| Mutant: row peer check removed | same | 1 (same assertion) |
+| Restored | same | 0 |
+| Adjacent: KVM geometry | `node shared/test/cursor-portals-kvm.js` | 0 |
+| Adjacent: rule model | `node shared/test/cursor-portals.js` | 0 |
+| Adjacent: process | `node shared/test/cursor-portals-process.js` | 0 |
+| Adjacent: IPC | `node shared/test/cursor-portals-ipc.js` | 0 |
+| Syntax | `node --check shared/ui-cursor-portals.js`, `node --check shared/test/cursor-portals-ui.js` | 0 each |
+
+The regression also asserts the same-peer case: after a redraw that rebuilds the row, focus returns to that peer's rebuilt `pol-1` row.
+
+## Docs
+
+- `docs/tests.md`, Cursor portal direction row: the focus restore covers the saved line and the list row, same-peer only, so a replacement peer that reuses the rule id cannot be deleted by an inherited focus.
+- `UPSTREAMS.md` #475/#474 row: the fork note says the restore returns focus to the rebuilt hit line or list row only while the same computer is selected.
+
+## Limits
+
+- The test uses the stand-in fake DOM, not a real browser; `focus()` only sets `document.activeElement`, so no focus/blur events or `:focus-visible` styling are asserted.
+- The peer guard is on restore only. Rows, `rowControls` and Tab order always belong to the currently selected peer, so there is no cross-peer entry to match within one draw.
+- A peer that disconnects with no replacement leaves the row gone and restores to the card as before.
+- No device, screen input, contacts, signing or heavy build ran.

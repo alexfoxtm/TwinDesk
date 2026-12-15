@@ -1659,7 +1659,8 @@ const CursorPortalsUI = {
         const row = el('div', {
           class: 'cp-rule',
           title: fullText,
-          attrs: { tabindex: '0', 'data-rule-id': rule.id, 'aria-label': fullText },
+          // The rule id is only unique within a peer, so the row also names the peer it was drawn for.
+          attrs: { tabindex: '0', 'data-rule-id': rule.id, 'data-peer-id': peerId, 'aria-label': fullText },
         }, [
           dot(color),
           textNode,
@@ -1706,7 +1707,7 @@ const CursorPortalsUI = {
       const active = typeof document !== 'undefined' ? document.activeElement : null;
       if (!isInCard(active)) return null;
       if (hasClass(active, 'cp-handle')) return { kind: 'handle', end: getAttr(active, 'data-end'), which: getAttr(active, 'data-handle') };
-      if (hasClass(active, 'cp-rule')) return { kind: 'row', id: getAttr(active, 'data-rule-id') };
+      if (hasClass(active, 'cp-rule')) return { kind: 'row', id: getAttr(active, 'data-rule-id'), peer: getAttr(active, 'data-peer-id') };
       if (hasClass(active, 'cp-saved-hit')) return { kind: 'saved', id: getAttr(active, 'data-rule-id'), peer: getAttr(active, 'data-peer-id'), end: isNodeIn(active, theirsP.el) ? 'dst' : 'src' };
       return { kind: 'node', node: active };
     }
@@ -1716,7 +1717,7 @@ const CursorPortalsUI = {
         const P = savedFocus.end === 'dst' ? theirsP : mineP;
         const h = P.handles && P.handles[savedFocus.which];
         if (h && typeof h.focus === 'function') { h.focus(); return; }
-      } else if (savedFocus.kind === 'row') {
+      } else if (savedFocus.kind === 'row' && savedFocus.peer === peerId) {
         const entry = rowControls.get(savedFocus.id);
         if (entry && entry.row && typeof entry.row.focus === 'function') { entry.row.focus(); return; }
       } else if (savedFocus.kind === 'saved' && savedFocus.peer === peerId) {
