@@ -4313,6 +4313,44 @@ The new `numericRelative` case runs `diagnose` from inside a temp directory on `
 
 - The selected phone's own expiry still wins that pass: another phone's expiry waits until the selection is healthy, changes, or a later pass. This round records it; it does not change it.
 - The round-1 commit message says the selected device is kept "first"; the code keeps it as the only one in that pass.
-- `seen` is membership in this session's device list. In Apple ID mode that is the connected devices; a remembered but absent phone is `seen: false`. In developer mode `_sayExpired` returns early, so the roster's offline rows are not involved.
+- `seen` is picker eligibility (round 3): in Apple ID mode a device is seen only when it has a usbmuxd id, the same test the picker uses; a remembered but absent phone, or a cached CoreDevice record without one, is `seen: false`. In developer mode `_sayExpired` returns early, so the roster's offline rows are not involved.
 - The UI check is a synthetic `Notification` class, not the Electron one: no real notification was shown. The click opens the signing page and names no device; whether that page shows the notified phone is the page's selection, not the notice's.
-- No device, signing, contact or network operation ran; nothing is pushed.
+- No device, signing, contact message or push ran. The fixture did start the release lookup's request to GitHub (`api.github.com`) on each rig; whether that egress succeeded is unknown, since its result is swallowed. Round 3 stubs the lookup on the class, so later runs make no request.
+
+---
+
+# Receipt: expiry notice seen state mirrors the picker, round 3 (SubQ writer FIX)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-25e86d0f-892b1d7c3cbf53f4`
+- Branch: `t3/fix-expiry-notice-delivery`, base `874801c0` (round 2)
+- Head: this commit (the receipt is committed with it)
+- Files: `shared/iossign.js`, `shared/test/iossign.js`, `docs/tests.md`, this receipt. No push, no device, no signing, no build, no real notification.
+
+## Finding
+
+In Apple ID mode (`this.developer` present, not local), the picker offers a device only when it has a usbmuxd id: `_udid` builds `have` from `this.devices.filter((d) => !this.developer || d.muxUdid)`. A cached CoreDevice record with no `muxUdid` is listed but cannot be selected. The expiry notice's `seen` was computed from the raw device list (`this.devices.some(...)`), so that phone's notice said "click to refresh" while the page could not select it.
+
+## Change
+
+`_offered()` is now the one definition of picker eligibility (`!this.developer || d.muxUdid`). `_udid` builds `have` from it, and both `_expired`'s fallback and `_sayExpired`'s per-device `seen` use it. No other behavior changed.
+
+## Tests (exit read from the log)
+
+`shared/test/iossign.js` gained a synthetic Apple ID rig (a stub developer, healthy A with `muxUdid`, expired cached B without one): B is not offered, its notice is `seen: false`; after B gains a `muxUdid` the new expiry is `seen: true`. The rig also stubs `_release` on the class, so no rig calls GitHub.
+
+| Check | Command | Exit |
+|---|---|---|
+| Signer fixture, after the fix | `node shared/test/iossign.js` | 0 (`iossign: ok`) |
+| Mutant: `seen` back to `this.devices.some(...)` | same | 1 (`not selectable: not seen, so no click-to-refresh`, actual `true`) |
+| Restored | same | 0 |
+| Signing page | `node shared/test/ui-ios-sign.js` | 0 (`ui-ios-sign: ok`) |
+| Headless install contract | `node shared/test/iossign-headless.js` | 0 (`iossign-headless: ok`) |
+| Keyring | `node shared/test/iossign-keyring.js` | 0 (`iossign-keyring: ok`) |
+| Syntax | `node --check shared/iossign.js`, `node --check shared/test/iossign.js` | 0 each |
+
+## Limits
+
+- Synthetic rig with a stub developer; no real device, notification, signing, account or contact was touched.
+- `_offered()` mirrors `_udid`'s `have`; the two can no longer disagree, but a future picker rule must be put in `_offered()` to stay mirrored.
+- The page still lists the cached CoreDevice row; only its selectability and the notice's `seen` are aligned. A phone the picker cannot offer gets the cable hint, not the refresh form.
+- The release lookup is stubbed on the class for the whole fixture; no GitHub request is made. Nothing is pushed.

@@ -688,6 +688,13 @@ class IosSign extends EventEmitter {
     return { tag: str(m.updateTag, 60) }; // the exact tag, its v included when the phone named one
   }
 
+  // The devices the picker may offer: in Apple ID mode a CoreDevice record with no usbmuxd id is
+  // listed but cannot be selected. The expiry notice's seen state is this same set, so it never
+  // says "click to refresh" for a device the page cannot select.
+  _offered() {
+    return this.devices.filter((d) => !this.developer || d.muxUdid);
+  }
+
   // The picker may suggest the sole eligible device. Apple ID sessions always use their exact binding.
   _udid({ session = false } = {}) {
     const c = this.cfg();
@@ -698,7 +705,7 @@ class IosSign extends EventEmitter {
       const focus = str(c.localDevice).toUpperCase();
       return roster[focus] ? focus : Object.keys(roster)[0] || '';
     }
-    const have = new Set(this.devices.filter((d) => !this.developer || d.muxUdid).map((d) => d.udid));
+    const have = new Set(this._offered().map((d) => d.udid));
     const bound = this._boundUdid();
     // An explicit pick is the only target: when that enrolled device is absent, no other device
     // is selected silently (not a wired one, not the single remaining one) and the page asks
@@ -1598,7 +1605,7 @@ class IosSign extends EventEmitter {
       return list.length ? { udid, name: name(udid), seen: true, apps: list } : null;
     }
     const u = Object.keys(this.apps).reverse().find((k) => out(k).some((a) => a.twindesk));
-    return u ? { udid: u, name: name(u), seen: this.devices.some((d) => d.udid === u), apps: out(u) } : null;
+    return u ? { udid: u, name: name(u), seen: this._offered().some((d) => d.udid === u), apps: out(u) } : null;
   }
 
   // TwinDesk has expired on a device and nothing here started its refresh: 'expired' {udid, name,
@@ -1614,7 +1621,7 @@ class IosSign extends EventEmitter {
     const xs = own && own.apps.some((a) => a.twindesk) ? [own]
       : Object.keys(this.apps).reverse().map((u) => this._expired(u))
         .filter((x) => x && x.apps.some((a) => a.twindesk))
-        .map((x) => ({ ...x, seen: this.devices.some((d) => d.udid === x.udid) }));
+        .map((x) => ({ ...x, seen: this._offered().some((d) => d.udid === x.udid) }));
     // Per device, so one device expiring doesn't hide another's. An older saved string (one
     // device's last, "udid expires") is read as that device's entry.
     const saved = this.cfg().told;

@@ -65,6 +65,10 @@ const next = () => new Promise((r) => (lines.length ? r(lines.shift()) : (wait =
 `);
 fs.chmodSync(fake, 0o755);
 
+// Nothing in this fixture looks up TwinDesk's latest release, and that lookup would call GitHub.
+// Stub it on the class so no instance fetches, including the one the constructor starts.
+IosSign.prototype._release = () => {};
+
 function rig(cfg0 = {}, extra = {}) {
   const link = new EventEmitter();
   link.sent = [];
@@ -862,6 +866,32 @@ const until = async (what, fn) => {
   r.sign.apps[UDID2][0].expires = goneAt - 1;
   r.sign._sayExpired();
   assert.deepStrictEqual(told5.map((x) => x[0]), [UDID3, UDID2], 'a newer expiry on the legacy device is a new notice');
+  r.sign.close();
+
+  // Apple ID mode: a cached CoreDevice phone with no usbmuxd id is listed but not selectable, so
+  // its expiry notice is not "seen" either: no click-to-refresh, only the cable hint. Once the
+  // picker can offer it, the same expiry is seen. Both follow the picker's own eligibility.
+  r = rig({ keep: false });
+  await until('the device', () => r.sign.view.udid === UDID && r.sign.view.available);
+  r.sign._look = async () => {};
+  r.sign.developer = { bundled() { return false; } };
+  r.sign.devices = [
+    { udid: UDID, name: 'Healthy Phone', muxUdid: UDID, connection: 'usb' },
+    { udid: UDID2, name: 'Cached Phone', coreId: 'core-2', connection: 'offline' },
+  ];
+  r.sign.setCfg({ device: { 'phone-1': UDID } });
+  assert.strictEqual(r.sign._udid(), UDID, 'the healthy phone is selected');
+  assert.ok(!r.sign._offered().some((d) => d.udid === UDID2), 'the cached phone is not selectable');
+  const told6 = [];
+  r.sign.on('expired', (x) => told6.push([x.udid, x.seen]));
+  r.sign.apps[UDID] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: Math.floor(Date.now() / 1000) + 86400, twindesk: true }];
+  r.sign.apps[UDID2] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: goneAt, twindesk: true }];
+  r.sign._sayExpired();
+  assert.deepStrictEqual(told6, [[UDID2, false]], 'not selectable: not seen, so no click-to-refresh');
+  r.sign.apps[UDID2][0].expires = goneAt - 1;
+  r.sign.devices[1].muxUdid = UDID2; // now the picker offers it
+  r.sign._sayExpired();
+  assert.deepStrictEqual(told6, [[UDID2, false], [UDID2, true]], 'selectable: seen');
   r.sign.close();
 
   // USB keeps A selected after the live session moves to B. revive asks the iPhone only for that
