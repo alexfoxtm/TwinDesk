@@ -11354,3 +11354,68 @@ Logs: `~/orca/tmp/run-files-view-integrated.log`, `~/orca/tmp/run-files-transfer
 - `run-files-view.py` compiles against recording SwiftUI stubs and reads label strings only: no VoiceOver speech, layout, rendering, device or Split View resize.
 - The catalogs are read as files on macOS; no iPhone bundle lookup, language switch or saved preference is exercised.
 - No push, signing, stash, heavy build, device or screen input, contacts or delegation was used.
+
+---
+
+# Receipt: Mesh remember/historyView → HistoryKeeper.unlock → TL.build (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-eff25edc-c96e72562b97fb42`, branch `t3/mesh-historykeeper-test`.
+- Base: fast-forward `94eb6cd1..7dade3e6` on a clean checkout (no divergence). No push.
+- Integrated from `~/orca/tmp/twindesk-mesh-histkeeper-handoff/handoff.js`: a compact version of its one test, in `shared/test/histkeeper.js`, reusing that file's fake AES `wrap`, temp store and `HistoryKeeper` fixture and the existing `MeshNotifs` + `withMeshPhoneActions` pattern from `shared/test/timeline.js`. No new file, no runner, no dependency.
+- The block posts one notification id live from two phones while a kept row with that id and a newer time is in the store, unlocks as Activity's page does, then builds Activity rows with `TL.build` over the real `historyView()`. It asserts: constructing the keeper opens no kept item and the unlock does; both live rows stay in the Mesh list as the same objects; `historyView` returns them; Activity shows one row per phone with each phone's Copy text; and the kept row replaces or duplicates none.
+- `docs/tests.md`: one new row, `Mesh kept-history unlock into Activity`, marked existing because it runs in the hosted gate as part of `shared/test/histkeeper.js`.
+- No runtime file changed (only `shared/test/histkeeper.js`, `docs/tests.md`, this receipt).
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; `.node-version` is 22.24.0, the host node is 26.15.0). Exits read from the logs in `~/orca/tmp/tw-integrate-verify/logs`. The baseline runs export the checkout with `git archive` into a scratch tree and swap only the named file; the checkout itself was never edited for them.
+
+| Check | Selected file | Exit | First failure |
+|---|---|---|---|
+| Combined, current tree | none | 0 | — (`histkeeper: ok`) |
+| Isolated baseline: old timeline | `ece7f7d5:shared/timeline.js` (`796e737826bf`) | 1 | `Activity shows one row per phone` (actual `[undefined]`, expected `['phoneA','phoneB']`) |
+| Isolated baseline: old keeper | `48d85ba7:shared/histkeeper.js` (`66d9986eeeca`) | 1 | `both same-id live rows stay in the Mesh list` (`1 !== 2`) |
+| Combined again, both restored | none | 0 | — (`histkeeper: ok`) |
+| Adjacent Activity fixture | `node shared/test/timeline.js` | 0 | — |
+| Adjacent Mesh notification wiring | `node shared/test/notif-quiet-wiring.js` | 0 | — |
+| Syntax | `node --check shared/test/histkeeper.js` | 0 | — |
+
+Current blobs for reference: `7dade3e6` timeline `02a845118d88`, keeper `080ddc1d80a7`; `ece7f7d5` timeline `796e737826bf`, keeper `080ddc1d80a7`; `48d85ba7` timeline `796e737826bf`, keeper `66d9986eeeca`.
+
+## Limits
+
+- The Mesh instances, page lists and kept provider are synthetic (AES with an in-memory key); no keychain, OS store, real notification, device or screen input was touched.
+- The baselines swap one file in a scratch export, so they prove this fixture's assertions against those two revisions, not a full merge of either branch.
+- Only the suites above ran, not the full hosted gate or every `shared/test` file.
+- No signing, stash, push, delegation, device or heavy build; the commit is local.
+
+---
+
+# Receipt R2: integrate the Mesh kept-history origin pairing onto efb32e1a (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-b0e1e6ca-4310a6a862f9e8a9`, branch `t3/integrate-r2-swapped-origin-tests`.
+- Base: fast-forward `94eb6cd1..efb32e1a` on a clean checkout (no divergence). No push.
+- Integrated net `7dade3e6..92f7d91f` with `git diff -U1`, `receipt.md` excluded from the patch and its delta appended once above. `shared/test/histkeeper.js` ended at `5e7b29dd`, the exact `92f7d91f` blob. `docs/tests.md`: one new row, `Mesh kept-history unlock into Activity`.
+- Why R2: `e7cdc16f` asserted the Activity rows as two separate sorted lists, origins (`['phoneA','phoneB']`) and Copy texts (`['A live\nlive A','B live\nlive B']`). Sorting each list on its own discards which row carried which origin, so a display bug that swaps the two origins between rows still passes both assertions. `92f7d91f` pairs each row's `[meta.origin, copyText]` and sorts the pairs, so a swapped origin fails.
+- No runtime file changed (only `shared/test/histkeeper.js`, `docs/tests.md`, this receipt).
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; `.node-version` is 22.24.0, the host node is 26.15.0). Exits read from the logs in `~/orca/tmp/tw-r2-integrate/logs`.
+
+| Check | Tree | Exit | First failure |
+|---|---|---|---|
+| `node shared/test/histkeeper.js` | checkout | 0 | — (`histkeeper: ok`) |
+| `node shared/test/timeline.js` | checkout | 0 | — |
+| `node shared/test/notif-quiet-wiring.js` | checkout | 0 | — (`notif-quiet-wiring ok`) |
+| New test, no mutation | scratch export of HEAD + integrated test | 0 | — |
+| Old test (`e7cdc16f`), no mutation | scratch export of HEAD + old test | 0 | — (`histkeeper: ok`) |
+| New test, swapped-origin control | same, `shared/timeline.js` maps `phoneA`→`phoneB` and back at row build | 1 | `Activity shows one row per phone, each with its own Copy text` (actual `['phoneA','B live\nlive B']`, expected `['phoneA','A live\nlive A']`) |
+| Old test, swapped-origin control | same mutation, `e7cdc16f` assertions | 0 | — (missed the swap: `histkeeper: ok`) |
+
+## Limits
+
+- The control swaps origins in a scratch export at `TL.build`'s row construction only; it proves the two assertion styles against that one mutation, not every possible origin/body mismatch.
+- The Mesh instances, page lists and kept provider are synthetic (AES with an in-memory key); no keychain, OS store, real notification, device or screen input was touched.
+- Only the suites above ran, not the full hosted gate or every `shared/test` file.
+- No signing, stash, push, delegation, device or heavy build; the commit is local.
