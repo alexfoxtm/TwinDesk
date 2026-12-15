@@ -3922,3 +3922,40 @@ available Node 22.22.3 still fails because the pin is exactly 22.24.0. No other 
 | `./gradlew :app:testFullDebugUnitTest --tests '*PointerDisplayTest' --offline` (from `android/`) | 0 (10 tests, 0 failures; `aFoldFollowsTheCoverMetadataButNotTheGrantsMirrorOrItsDisplay` present) |
 
 No push, no device, no install.
+
+---
+
+# Integration receipt: SubQ writer merge round (2026-12-14)
+
+- worktree: `~/orca/workspaces/twindesk-subq-writer`
+- branch: `subq-writer-merge`, base `aec909eb` (`alexfoxtm/main`, verified with `git ls-remote https://github.com/alexfoxtm/TwinDesk.git refs/heads/main`)
+- head: this commit (the receipt is committed with it)
+- direction: merge only the two cleared items. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Item | SHA | Result | Reason |
+|---|---|---|---|---|
+| 1 | socket follow-up | `f311f323` | merged `080af025` in full (`-x`). `web/app.js` conflict resolved onto main's newer `lostSocket()`/`dropSilent()` refactor: `stopHeartbeat()` runs in the moved-away socket's `onclose` and after `moveBack()` inside `lostSocket()`, the nonce restarts the clock, and welcome uses `stopHeartbeat()`; the regression test and docs row auto-merged | not an ancestor of `aec909eb` (checked); tip subject matches the reviewed fix |
+| 2 | cover-display round 3 | `bf7b2d11` | skipped: its documentation and test delta is already in main through `035ea127` — `android/.../PointerDisplayTest.kt` carries `aFoldFollowsTheCoverMetadataButNotTheGrantsMirrorOrItsDisplay` and `docs/tests.md` carries the boundary sentence, so a cherry-pick of `*.md` and test files would be empty (not clean) | already merged; product code in the commit stays excluded |
+
+## Sweep
+
+Full Node sweep on this head. This fresh worktree has no `mac/node_modules`.
+Shared: every `shared/test/*.js` except `movebench.js`, 374 runs, 361 passed, 13 failed
+(`ble-lan`, `cableonly`, `cam-multi.test`, `fx2-welcome`, `hub-audio-route.test`, `laptop-power-servers`,
+`locktunnel`, `photobackup-flow`, `proximity-lock`, `quiet-servers`, `reclaim`, `tailnet-5g`, `toolchain-pins`).
+Every one fails identically at base `aec909eb` (archive run in `/tmp/base-aec909eb`); the common cause is a
+missing `ws` module or the Node pin, so they are environmental, not this change.
+
+## Exits (read from the log)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/web-socket-liveness.js` | 0 |
+| shared sweep, 374 runs | 1; the 13 above (same at base) |
+| mac fork/phone/autojoin/mcp suites (`fork-identity`, `fork-links`, `fork-isolation`, `input-pen`, `phoneview-minimized` pass; `fork-ssh-isolation`, `phones`, `autojoin`, `tools/twindesk-mcp/test` fail) | 4 fail, each identical at base (no `mac/node_modules`) |
+| `node --test mac/test/phoneview-fold.js mac/test/menu-bar-title.test.js mac/test/direct-pairing.test.js` | 1; only `direct-pairing.test.js`, identical at base |
+| `node --check` on tracked `*.js` outside `web/` and `node_modules` | 0 |
+
+No push, no device, no install.
