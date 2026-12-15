@@ -1231,6 +1231,60 @@ test('a profile the installer would not use does not raise the renewal floor ove
 });
 
 
+test('a malformed TwinDesk profile is one typed error for the installer and the renewal floor', async (t) => {
+  // The documented shapes only (mac/ios-profile-facts.js): a nested device entry is never
+  // stringified, keychain-access-groups is a string array, and both team fields must exist.
+  const malformed = {
+    'a nested device entry': { reason: 'non-string-device-entry', patch: (p) => ({ ...p, ProvisionedDevices: [[IPAD]] }) },
+    'a bare keychain group': { reason: 'keychain-access-groups',
+      patch: (p) => ({ ...p, Entitlements: { ...p.Entitlements, 'keychain-access-groups': `${TEAM}.*` } }) },
+    'a missing TeamIdentifier': { reason: 'team-identifier', patch: ({ TeamIdentifier, ...p }) => p },
+    'a missing entitlement team identifier': { reason: 'team-identifier', patch: (p) => {
+      const { 'com.apple.developer.team-identifier': _, ...entitlements } = p.Entitlements;
+      return { ...p, Entitlements: entitlements };
+    } },
+  };
+  for (const [name, { reason, patch }] of Object.entries(malformed)) {
+    // Installer selection: the typed error, never a silent skip, and nothing signed or installed.
+    const f = await fixture(t);
+    const own = JSON.parse(await fs.readFile(path.join(f.profileDir, '0.mobileprovision'), 'utf8'));
+    await fs.writeFile(path.join(f.profileDir, 'malformed.mobileprovision'), JSON.stringify(patch(own)));
+    const before = f.calls.length;
+    await assert.rejects(f.developer.install(target, new AbortController().signal), (error) => {
+      assert.equal(error.kind, 'profile', name);
+      assert.equal(error.reason, reason, name);
+      assert.ok(error.message, name);
+      return true;
+    });
+    assert.ok(!f.calls.slice(before).some((call) => call[0] === '/usr/bin/codesign' || call[3] === 'install'), name);
+
+    // Floor and inspection: the same typed error aborts the renewal before any backup or
+    // xcodebuild, and its clear message is the one logged.
+    const r = await renewRig(t, () => assert.fail('xcodebuild must not run on malformed facts'));
+    const another = JSON.parse(await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8'));
+    await fs.writeFile(path.join(r.f.profileDir, 'malformed.mobileprovision'), JSON.stringify(patch(another)));
+    const logs = r.logs;
+    await assert.rejects(r.renewer.renew(new AbortController().signal, { udid: IPAD }), (error) => {
+      assert.equal(error.kind, 'profile', name);
+      assert.equal(error.reason, reason, name);
+      assert.ok(logs.some((line) => line.includes(error.message)), `${name}: ${error.message} is logged`);
+      return true;
+    });
+    assert.equal(r.xcode.length, 0, name);
+    assert.deepEqual(await r.names(), [...r.original, 'malformed.mobileprovision'].sort(), `${name}: nothing moved`);
+    assert.deepEqual(await r.leftovers(), [], name);
+  }
+
+  // A well-formed profile of another app or team is still skipped, not an error.
+  const f = await fixture(t);
+  const own = JSON.parse(await fs.readFile(path.join(f.profileDir, '0.mobileprovision'), 'utf8'));
+  await fs.writeFile(path.join(f.profileDir, 'foreign.mobileprovision'), JSON.stringify({
+    ...own, Entitlements: { ...own.Entitlements, 'application-identifier': 'OTHERTEAM1.com.example.other' },
+  }));
+  assert.ok(await f.developer.install(target, new AbortController().signal));
+});
+
+
 test('a backup that cannot be restored is kept and recovered by the next run; one renewal at a time', async (t) => {
   const fsp = require('node:fs/promises');
   const r = await renewRig(t, async () => { throw Object.assign(new Error('Command failed'), { code: 65 }); });

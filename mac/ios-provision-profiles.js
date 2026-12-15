@@ -28,6 +28,7 @@ const path = require('node:path');
 const { promisify } = require('node:util');
 const { pinnedIdentity, commandFailure, TEAM, IDENTITY, APP } = require('./ios-developer-sign.js');
 const { profileUsability, certificateSha1 } = require('./ios-profile-usability.js');
+const { decodeProfile } = require('./ios-profile-facts.js');
 
 const IDS = [APP, APP + '.share', APP + '.broadcast'];
 const UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;
@@ -124,32 +125,15 @@ function create({
     return () => unwatchFile(prefs, changed);
   }
 
-  // One profile's facts, or null when it isn't one of TwinDesk's for this team.
+  // One profile's facts, or null when it isn't one of TwinDesk's for this team. The installer
+  // reads the same facts through the same decoder (mac/ios-profile-facts.js): a malformed
+  // TwinDesk profile is a typed {kind:'profile'} error here too, never a silent skip.
   async function inspect(file, work, signal) {
-    try {
-      const plist = path.join(work, 'inspect.plist');
-      await fs.writeFile(plist, await run(signal, '/usr/bin/security', ['cms', '-D', '-i', file]));
-      const get = async (key, format = 'raw') => (await run(signal, '/usr/bin/plutil', ['-extract', key, format, '-o', '-', plist])).trim();
-      const ent = JSON.parse(await get('Entitlements', 'json'));
-      const appId = ent['application-identifier'];
-      const id = IDS.find((bundle) => appId === `${TEAM}.${bundle}`);
-      const team = JSON.parse(await get('TeamIdentifier', 'json'));
-      if (!id || ent['com.apple.developer.team-identifier'] !== TEAM || !Array.isArray(team) || !team.includes(TEAM)) return null;
-      let devices = [];
-      try { devices = JSON.parse(await get('ProvisionedDevices', 'json')); } catch { signal.throwIfAborted(); }
-      let platforms = [];
-      try { platforms = JSON.parse(await get('Platform', 'json')); } catch { signal.throwIfAborted(); }
-      const leaves = [...(await get('DeveloperCertificates', 'xml1')).matchAll(/<data>([^<]+)<\/data>/g)]
-        .map((m) => Buffer.from(m[1].replace(/\s+/g, ''), 'base64'));
-      return { id, appId, devices: Array.isArray(devices) ? devices.map((d) => String(d).toUpperCase()) : [],
-        platforms: Array.isArray(platforms) ? platforms : [], leaves, certs: leaves.map(certificateSha1),
-        getTaskAllow: ent['get-task-allow'], teamIdentifier: ent['com.apple.developer.team-identifier'],
-        teamIdentifiers: team, keychainAccessGroups: ent['keychain-access-groups'],
-        expires: Math.floor(Date.parse(await get('ExpirationDate')) / 1000) || 0 };
-    } catch {
-      signal.throwIfAborted();
-      return null;
-    }
+    const facts = await decodeProfile(file, {
+      plist: path.join(work, 'inspect.plist'), signal, team: TEAM, appIds: IDS,
+      run: (executable, argv) => run(signal, executable, argv),
+    });
+    return facts && { ...facts, certs: facts.leaves.map(certificateSha1) };
   }
 
   // TwinDesk's profiles for the device in Xcode's folder: [{name, file, id, devices, certs, expires}].
@@ -354,6 +338,9 @@ function create({
     } catch (error) {
       signal.throwIfAborted();
       log(`renewal stopped: ${error.code || error.message}`);
+      // A malformed TwinDesk profile is never a reason to floor or replace on garbage: the same
+      // typed error the installer throws aborts the renewal, after the cleanup below.
+      if (error.kind === 'profile') throw error;
       outcome = { state: 'failed', message: FAILED };
     } finally {
       if (restoreNeeded && backup) restored = await restore(backup).catch(() => false);

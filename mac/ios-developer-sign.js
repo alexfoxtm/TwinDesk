@@ -10,6 +10,7 @@ const { promisify } = require('node:util');
 const { DEVELOPER_APP: APP } = require('../shared/iossign.js');
 const { compare, parse } = require('../shared/updates.js');
 const { profileUsability } = require('./ios-profile-usability.js');
+const { decodeProfile } = require('./ios-profile-facts.js');
 
 const TEAM = '5H4D7574Z4';
 const IDENTITY = '80F731EE19E02914C4634D57E8F7B1ADDDD63FD2';
@@ -327,6 +328,7 @@ function create({
     const chosen = new Map();
     let expired = false; // a profile that passed every check but has run out
     const plist = path.join(work, 'profile.plist');
+    const snapshot = path.join(work, 'candidate.mobileprovision');
     const now = Date.now();
     for (const dir of profileDirs) {
       let files;
@@ -337,42 +339,25 @@ function create({
       for (const file of files.sort((a, b) => a.name.localeCompare(b.name))) {
         signal.throwIfAborted();
         if (!file.isFile() || !file.name.endsWith('.mobileprovision')) continue;
-        try {
-          const raw = await fs.readFile(path.join(dir, file.name));
-          const snapshot = path.join(work, 'candidate.mobileprovision');
-          await fs.writeFile(snapshot, raw);
-          await fs.writeFile(plist, await command(signal, '/usr/bin/security', ['cms', '-D', '-i', snapshot]));
-          const entitlements = JSON.parse(await extract(signal, plist, 'Entitlements', 'json'));
-          const appId = entitlements['application-identifier'];
-          const id = [APP, ...EXTENSIONS].find((bundle) => appId === `${TEAM}.${bundle}`);
-          const team = JSON.parse(await extract(signal, plist, 'TeamIdentifier', 'json'));
-          const platform = JSON.parse(await extract(signal, plist, 'Platform', 'json'));
-          const provisioned = JSON.parse(await extract(signal, plist, 'ProvisionedDevices', 'json'));
-          const expiration = await extract(signal, plist, 'ExpirationDate');
-          const certs = await extract(signal, plist, 'DeveloperCertificates', 'xml1');
-          const expires = Math.floor(Date.parse(expiration) / 1000);
-          // The one usability rule, shared with the renewal floor (mac/ios-profile-usability.js).
-          const verdict = profileUsability({
-            id, appId,
-            getTaskAllow: entitlements['get-task-allow'],
-            teamIdentifier: entitlements['com.apple.developer.team-identifier'],
-            teamIdentifiers: team, platforms: platform, devices: provisioned,
-            leaves: [...certs.matchAll(/<data>([^<]+)<\/data>/g)].map((m) => Buffer.from(m[1], 'base64')),
-            keychainAccessGroups: entitlements['keychain-access-groups'], expires,
-          }, { team: TEAM, identity: IDENTITY, udid, appIds: [APP, ...EXTENSIONS], now });
-          if (verdict.expired) { expired = true; continue; }
-          if (!verdict.usable) continue;
-          if ((chosen.get(id)?.expires || 0) >= expires) continue;
-          chosen.set(id, { raw, expires, entitlement: {
-            'application-identifier': appId,
-            'com.apple.developer.team-identifier': TEAM,
-            'keychain-access-groups': [appId],
-            'get-task-allow': true,
-          } });
-        } catch {
-          signal.throwIfAborted();
-          // Other apps, teams and unreadable profiles are never candidates.
-        }
+        const raw = await fs.readFile(path.join(dir, file.name));
+        await fs.writeFile(snapshot, raw);
+        // The one decoder, shared with the renewal floor (mac/ios-profile-facts.js): another
+        // app's or team's profile is null and skipped; a malformed TwinDesk profile is a typed
+        // error here too, never a silent skip.
+        const facts = await decodeProfile(snapshot, { plist, signal, team: TEAM, appIds: [APP, ...EXTENSIONS],
+          run: (executable, argv) => command(signal, executable, argv) });
+        if (!facts) continue;
+        // The one usability rule, shared with the renewal floor (mac/ios-profile-usability.js).
+        const verdict = profileUsability(facts, { team: TEAM, identity: IDENTITY, udid, appIds: [APP, ...EXTENSIONS], now });
+        if (verdict.expired) { expired = true; continue; }
+        if (!verdict.usable) continue;
+        if ((chosen.get(facts.id)?.expires || 0) >= facts.expires) continue;
+        chosen.set(facts.id, { raw, expires: facts.expires, entitlement: {
+          'application-identifier': facts.appId,
+          'com.apple.developer.team-identifier': TEAM,
+          'keychain-access-groups': [facts.appId],
+          'get-task-allow': true,
+        } });
       }
     }
     if (chosen.size !== 1 + EXTENSIONS.length) {
@@ -533,6 +518,9 @@ function create({
       let missing = null;
       try { selectedProfiles = await scan(); } catch (error) {
         signal.throwIfAborted();
+        // A malformed TwinDesk profile is the decoder's typed error, not a missing set a
+        // renewal could replace: it reaches the person instead of becoming "prepare in Xcode".
+        if (error.kind === 'profile') throw error;
         missing = error;
       }
       const before = selectedProfiles ? minimum(selectedProfiles) : 0;
@@ -582,6 +570,7 @@ function create({
         } else {
           try { selectedProfiles = await scan(); missing = null; } catch (error) {
             signal.throwIfAborted();
+            if (error.kind === 'profile') throw error;
             missing = error;
             selectedProfiles = null;
           }
