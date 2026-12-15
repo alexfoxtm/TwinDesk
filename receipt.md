@@ -6309,3 +6309,102 @@ a fork regression: upstream's Mac has the same shape.
 | Viewer bit parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
 | Mac text input | `node mac/test/input-text.js` | 0 |
 | Mod settle planner | `xcrun swiftc -o ~/orca/tmp/t3-input-mods/mod-settle Sources/macshare-helper/ModSettle.swift test/mod-settle.swift && ~/orca/tmp/t3-input-mods/mod-settle` (from `mac-helper/`) | 0 (`mod settle: ok`) |
+
+# Receipt: a cancelled Reply's re-armed timer really closes the window
+
+- Branch: `t3/notifpop-escape-rearm-test` (from `2798fd03`)
+- One commit: the test, its `docs/tests.md` row, this receipt.
+- Test-only: `shared/test/notifpop-escape.js`. No renderer or product source changed.
+
+## Why
+
+The test only asserted that a timer handle was truthy after an empty Reply was cancelled with
+Escape. A handle proves a timer was set once, not that it will close the window: a mutant that
+skips the re-arm could still leave the old handle and pass. The manager's own timers now run on a
+controlled clock, so the test advances time and checks the window is actually removed, and that a
+protected draft survives while the other windows close.
+
+## What changed
+
+`shared/test/notifpop-escape.js`:
+
+- `makeClock()` replaces `global.setTimeout`/`clearTimeout` around the real manager only;
+  `advance(ms)` fires due timers in time-then-id order. The page keeps its injected immediate
+  timeout, so nothing else changes.
+- Empty cancelled Replies (three windows): typing false, a live timer each, a fourth distinct
+  pop-up still opens under the cap, nothing closes at `SHOW_MS - 1`, all close at `SHOW_MS`.
+- A non-empty draft: typing stays true, the words stay, and the draft is still there after the
+  other windows' timers fire.
+- An offer that expired while typing: Escape on the empty box clears typing and the window closes
+  on its timer.
+
+`docs/tests.md`: the row now says the clock is controlled, that the windows really close, and that
+the skipping mutant turns the test red.
+
+## Tests
+
+Interpreter: Node v26.15.0 on this Mac (`.node-version` pins 22.24.0). Exits read from the log.
+
+| Check | Command | Exit |
+|---|---|---|
+| Test | `node shared/test/notifpop-escape.js` | 0 (`notifpop escape ok`) |
+| Syntax | `node --check shared/test/notifpop-escape.js` | 0 |
+| Adjacent shared notification tests | every tracked `shared/test/notif*.js` (13 files, including `notifpop-escape.js`) | 0 each (13 run, 13 passed, 0 failed; re-run on pinned Node v22.24.0) |
+| Mutant: `if (w.typing) this._arm(w);` in the typing handler | `node shared/test/notifpop-escape.js` | 1 (`AssertionError: every cancelled Reply holds a live timer`) |
+| Mutant reverted | `node shared/test/notifpop-escape.js` | 0 |
+
+## Limitations
+
+- The DOM, Electron windows and IPC are stand-ins; this checks the manager's state, list and timer
+  behaviour, not real drawing, focus or window lifetime.
+- The clock is controlled: the 7 s delay is advanced, never waited out.
+- No real notification, device, input, contact, signing, build, push, stash or delegation ran.
+
+# Receipt: the pop-up test reads the window's closed flag, not only its entry (SubQ writer, round 3/3)
+
+- Worktree: `t3-a29cf792-f5eafb0565ef7bc9` at `622accd7`; this receipt is committed with the change.
+- Test-only: `shared/test/notifpop-escape.js`, its `docs/tests.md` row, this receipt. No product source changed.
+
+## Why
+
+HOLD: the test proved a re-armed timer by the entry leaving `pop.wins`. A mutant that removes the
+entry from `pop.wins` without closing the actual window passed. The stub `BrowserWindow` already
+records `closed` in `close()`, but no assertion read it.
+
+## What changed
+
+`shared/test/notifpop-escape.js` (the stub's `closed` flag is asserted in all three scenarios):
+
+- Three cancelled empty Replies and D: A's window is captured before D opens and is closed when the
+  cap evicts it; B, C and D's windows are open at `SHOW_MS - 1` and closed after `SHOW_MS`.
+- A protected draft: its window is still not closed after the other windows' timers fire.
+- An offer that expired while typing: its window is open while expired and typing, and closed after
+  the Escape re-armed timer fires.
+
+`docs/tests.md`: the row now says the stub windows are checked open and closed, and that the
+no-close mutant turns the test red alongside the skipped re-arm.
+
+## Exits (read from the log)
+
+Interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node shared/test/notifpop-escape.js` | 0 (`notifpop escape ok`) |
+| Adjacent | `node shared/test/notifpop-cap.js`, `node shared/test/notifpop.js` | 0 each |
+| Mutant before the change: `_close` removes the entry, no `w.win.close()` | the old test | 0 (HOLD reproduced: it passed) |
+| Mutant after: the same | the strengthened test | 1 (`AssertionError: the cap closes A’s window, not just its entry`) |
+| The same mutant, A's assertion muted | | 1 (`AssertionError: B: its window really closed, not just its entry removed`) |
+| The same mutant, scenarios 1-2 muted | | 1 (`AssertionError: the expired window really closed, not just its entry removed`) |
+| Mutant reverted | `node shared/test/notifpop-escape.js` | 0 |
+
+## Limits
+
+- The window is a stub: `closed` is a boolean set by `close()`; `isDestroyed()` always returns
+  false. This proves the manager calls close, not a real window's lifetime.
+- The draft's `closed === false` is a negative guard. The no-close mutant passes it by
+  construction (it is checked with the real code, exit 0); it guards the opposite direction, a
+  draft window closed while its entry stays.
+- A mutant run stops at the first failed assertion, so the two extra mutant rows mute the earlier
+  assertion or scenarios to show each later check is load-bearing.
+- No device or input, contacts, signing, stash, push, delegation or heavy build ran.
