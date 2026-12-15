@@ -12,8 +12,9 @@ original design directions only. No NectarLink code or asset is copied into this
   base, 2026-12-15), compared with `d132719318107eba3ea3c8984476d158d2b8da49` (fork `main` in this
   checkout, taken as a fixed revision). Of the cited fork files, only `mac/notifs.js` and
   `shared/ui-media.js` differ: 77 insertions, 8 deletions. Both families stay covered: the
-  notification changes scope replies, actions and dismiss to the live session, and the Photos
-  change moves keyboard focus to the next tile after a removal.
+  notification changes scope replies, actions and dismiss to the live session, and Photos hands
+  the keyboard on after a removal: a removed tile goes to the next surviving tile, else the one
+  before it, else Select, and the separate Remove button returns it to Select.
 - Method: NectarLink's user guide table of contents and source, then each family checked against the
   fork's own code and docs. A family counts as covered only with a fork file cited below.
 - Earlier findings on Home keyboard, Photos dates and pause are not repeated here.
@@ -52,6 +53,7 @@ evidence that it is not a gap.
 | Local HTTP API, MCP client, pairing by QR, code and USB, Bluetooth companion wake | guide `desktop-surfaces.md`, `ai-agents.md`, `getting-started.md` | `shared/localapi.js`, `tools/twindesk-mcp`, `mac/pairing.js`, `mac/companion-advertise.js` |
 | Connection Doctor | guide `troubleshooting.md` | `shared/ui-connection-doctor.js`, `shared/connection-doctor-session.js` |
 | Disconnect alert when a phone drops and stays away | guide `notifications.md` | `shared/disconnect-alerts.js` (used in `mac/main.js`, `mac/mesh/main.js`) |
+| Mac locks after a paired phone drops (proximity lock) | guide `desktop-surfaces.md` section 7 (Lock PC on disconnect) | `shared/proximity-lock.js`, `mac/proximity-lock.js`, `shared/proximity-lock-prompt.js` (`settings.app.proximityLock`, a 15 s cancelable prompt, `canLock` guards) |
 | Phone wallpaper as the device card picture | guide `home.md` | `shared/ui-device-parts.js` (`phonePic`, `UI.phoneWall`) |
 
 Linux-only material (PAM phone unlock, Niri and Noctalia setup) is out of scope for the fork's
@@ -101,14 +103,19 @@ with **Stop typing** on the phone. Sources: `desktop/app/src/home_layout.rs` (`t
 surface. `in.text` goes the other way: a viewing client sends it to the host it controls, and the
 host applies it (`mac/input.js`; `mac/mesh/streams.js` routes it), from
 `android/app/src/main/assets/web/viewer.js` (`flushText`) and `ios/TwinDesk/Core/Screen.swift`
-(`text`). Into the phone, the Mac already has two paths that need no mirror: a control-only scrcpy
-session (`mac/phone-bridge.js` `_startControl`, `mac/mesh/phone-bridge.js` `{video: false, audio:
-false, control: true}`, typing in `mac/scrcpy.js` `text`/`key`), and `phone.in` applied by the
-Android Accessibility service (`shared/phoneinput.js`, `shared/nativescreen.js`,
-`android/app/src/main/java/com/twindesk/android/Input.kt`), which the pointer-across-the-edge
-control and the Native mirror both use. The Messages page types in a conversation. What is missing
-is a typing window that stands alone (no phone view, no pointer on the phone) and the phone's
-"Typing from <PC>" banner with Stop.
+(`text`). Into the phone, the Mac already has two routes that need no mirror, and either is
+enough: a control-only scrcpy session (`mac/phone-bridge.js` `_startControl`,
+`mac/mesh/phone-bridge.js` `{video: false, audio: false, control: true}`, typing in
+`mac/scrcpy.js` `text`/`key`), and `phone.in` applied by the Android Accessibility service
+(`shared/phoneinput.js`, `shared/nativescreen.js`,
+`android/app/src/main/java/com/twindesk/android/Input.kt`). The pointer-across-the-edge control
+goes through `ctl` (scrcpy when its session is live, else `phone.in`), and the Native mirror uses
+`phone.in`. A phone whose Accessibility service is off still sends `phone.input {on:false}`
+(`Input.kt` `changed()`), but that only removes the Accessibility fallback: in auto or ADB mode
+with wireless debugging ready, `ctl` is the live scrcpy session and typing still reaches the
+phone. The Messages page types in a conversation. What is missing is a typing window that stands
+alone (no phone view, no pointer on the phone) and the phone's "Typing from <PC>" banner with
+Stop.
 
 **Design.** A small "Type on phone" window on the computer (a `BrowserWindow` like the phone view's
 toolbar-only mode) with a multiline field, Send-on-Enter, Backspace, and a Send button. It reuses
@@ -116,11 +123,15 @@ the phone view's input path (`mac/phoneview.js` `_input` `key`/`text`) with no v
 scrcpy's `text()`/`key()` when adb is available (`mac/scrcpy.js`), else `phone.in` key events
 (`shared/phoneinput.js`, applied by the Android Accessibility service). Requirements: the same
 input permission and phone debugging authorization the mirror already needs; nothing is sent
-without it. The phone shows a foreground banner with Stop, and stops on session loss, screen lock,
-or a pairing change. Secure fields are the phone's own decision and get no special bypass. Tests:
-text order with keys, no message without consent, a phone whose Accessibility service is off (it
-still sends `phone.input {on:false}`, so no `phone.in` goes out), and the banner/stop path in the
-Android fixture.
+without it. The phone shows a foreground banner with Stop, and stops on session loss, screen
+lock, or a pairing change. Stop has to end both routes: the Mac clears `phoneInput` on
+`phone.input {on:false}`, but `ctl` still returns a live scrcpy session, so Stop must also close
+or block that session's `text`/`key`, not only the `phone.in` fallback. Secure fields are the
+phone's own decision and get no special bypass. Tests: text order with keys, no message without
+consent, the route asserted rather than the message alone (Accessibility off with a live
+authorized scrcpy session types over scrcpy and sends no `phone.in`; with scrcpy unavailable the
+same text goes as `phone.in`), Stop ending both routes including scrcpy, and the banner/stop path
+in the Android fixture.
 
 ### 3. Trigger-action rules (medium)
 
@@ -129,7 +140,14 @@ charging starts; lock or sleep the PC, pause or resume media, mute or unmute, no
 command. Presets include Lock PC on disconnect and Pause media on ring. Source:
 `desktop/app/src/automations.rs`; guide `desktop-surfaces.md` section 7.
 
-**This fork.** Nothing runs on a session event except the code that handles the event. The building
+**This fork.** There is no configurable rule engine, but one NectarLink preset already exists:
+proximity lock (`settings.app.proximityLock`) locks the Mac when a paired phone drops
+unexpectedly, after a 15-second prompt the person can cancel (`shared/proximity-lock.js`,
+`mac/proximity-lock.js`, `shared/proximity-lock-prompt.js`). It is guarded (`canLock`: awake,
+screen unlocked, active session, helper running, not occupied, not replacing, still paired, and
+active or idle) and cancelled (any paired phone reconnecting, Forget, a power or session event,
+or a recheck that is no longer eligible). Disconnect -> lock is therefore already covered and is
+not a missing trigger. The gap is the rest of NectarLink's rules, made configurable. The building
 blocks exist: `mac/activity.js` watches, `mac/wake.js` holds power actions, `mac/notifs.js` shows
 popups, `shared/deck-*.js` runs Deck tiles, and `shared/localapi.js` exposes send, clipboard, task
 alerts and layout.
@@ -141,8 +159,12 @@ alerts and layout.
 is pure (an event in, a list of actions out), and `mac/rules-host.js` executes through existing
 functions. Guards: a rule cannot retrigger itself (an action's own event is tagged), `run command`
 is not in the vocabulary; a shell action is a separate switch with the Debug page's one-hour armed
-window. Rules show what ran in Activity. Tests: pure engine per trigger and action, disabled rule,
-loop guard, and a rule with no permission doing nothing.
+window. A rule that repeats disconnect -> lock is rejected: proximity lock already does it, with
+its prompt, its `canLock` guards and its cancellations, and those stay. Any other rule that locks
+goes through the same `canLock` check and the same cancelable prompt. Rules show what ran in
+Activity. Tests: pure engine per trigger and action, disabled rule, loop guard, a rejected
+disconnect -> lock duplicate, a rule with no permission doing nothing, and a lock rule cancelled
+by a phone reconnecting.
 
 ### 4. A headless node and a scriptable CLI (medium)
 

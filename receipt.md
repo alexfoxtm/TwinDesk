@@ -5866,3 +5866,37 @@ revisions instead of calling `9015a9a4` main.
 - The NectarLink side was not reread this round; the corrections are on the fork side, the baseline
   and the phone input direction.
 - The control-only scrcpy and `phone.in` paths were read in the code, not driven on a phone.
+
+---
+
+# Receipt: NectarLink comparison, final pass (SubQ writer docs, post-review corrections)
+
+- Worktree: this one, branch `t3/0c5c64f5`, base `9015a9a4`; the earlier rounds end at `ff443783`.
+- Files: `docs/nectarlink.md`, this receipt. No product or test file edited.
+- Direction: docs only, one final pass over the rows below. No device or input, no contacts, no
+  signing, no stash, no push, no delegation, no heavy build. No NectarLink code or asset copied.
+
+## Corrections (the prior row quoted, then checked in this tree)
+
+| Prior row | Corrected, with the evidence checked in this tree |
+|---|---|
+| Round 3: "The Mac reads `m.on === true` (`mac/phone-bridge.js`) and keeps no input path when it is false, so the correct test is no outgoing `phone.in`, not no message" | The Accessibility fallback is gone, not every path. `mac/phone-bridge.js` `ctl` returns a live scrcpy control session first and only then `this.phoneInput ? this.input : null`. With Accessibility off, `Input.kt` `changed()` still sends `phone.input {on:false}`; in auto/ADB mode with wireless debugging ready, keys and text still go over scrcpy (`handle`, `_key`). Either route is sufficient, so the test must assert which route carries the text, not that nothing is sent |
+| Round 3: "`shared/ui-media.js`: after a removal, or leaving Select mode, keyboard focus goes to the next photo tile (or the one before it, else Select)" | Two paths, not one. In `drop`, a removed focused tile goes to the next surviving tile, else the previous one, else Select; in `confirmRemove`, the separate Remove button returns focus to Select when it had it. The doc now says both |
+| Round 1, finding 3: "no rule engine; only event handlers", with Lock PC on disconnect as a missing preset | Disconnect -> lock is already covered by proximity lock (`settings.app.proximityLock`): `shared/proximity-lock.js` (a 15 s countdown, the `canLock` guard, cancel on reconnect, forget, reset and an ineligible recheck), `mac/proximity-lock.js` (the wiring and `canLock`), `shared/proximity-lock-prompt.js`. The finding is now the configurable rest, and a rule duplicating disconnect -> lock is rejected |
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Cited-file diff | `git diff --stat 9015a9a4 d1327193 -- <cited fork files>` | 0 (`mac/notifs.js`, `shared/ui-media.js`: 77 insertions, 8 deletions; unchanged by this pass) |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 28 files, 28 reachable, 0 not`) |
+| Whitespace | `git diff --check` | 0 |
+| Scope | `git diff --stat 9015a9a4 HEAD` | docs only: `docs/architecture.md`, `docs/nectarlink.md`, `receipt.md` |
+
+## Limits
+
+- No build or device; NectarLink's Mac app was read, not run.
+- The scrcpy and `phone.in` routes were read in the code, not driven on a phone. The phone-side
+  Stop ending the scrcpy path is a design requirement, not an implemented and tested behavior.
+- The NectarLink side was not reread this pass; the corrections are on the fork side and in the
+  route between the Mac and the phone.
