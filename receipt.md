@@ -8718,3 +8718,29 @@ The four mutants all satisfy the old `timeAfter !== timeBefore` check, so they a
 - The time shape checked is the one this page's `UI.ago` stand-in produces; a changed renderer time format would read as not-a-time, which is a deliberate strictness, not a claim about another format.
 - The stand-in UI kit, synthetic in-memory state, one notification row for time and Copy, and no timing threshold are the same limits as R2.
 - Chrome as installed. No device, input, contacts, signing, stash, push, delegation or heavy build.
+
+---
+
+# Receipt: Activity repaint benchmark integrated on the fork head
+
+- Base: fork head `864f71d0`; cherry-picked `83a39123`, `f6c316db`, `08644279` from `302e4a92..08644279`.
+- Files: `mac/bench/activity-repaint.html` and `mac/bench/activity-repaint-bench.js` (new, as in the last source commit), `docs/tests.md` (the benchmark run line, one row extended), this receipt with the source receipts above kept. No product code.
+- Conflicts: `docs/tests.md` kept the fork's product description of the same-bucket repaint (the +1 ms repeat and the visible edit that rebuilds inside one bucket) and took the branch's benchmark notes; `receipt.md` kept the fork's existing receipts and appended the branch's.
+
+## Exits (read from the logs, `~/orca/tmp/activity-integrate/logs`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Shipping renderer | `node mac/bench/activity-repaint-bench.js` | 0 (`ok`, 0 rebuilds, 0 UI.el elements, row/button/focus/label kept, ` · ago 4` -> ` · ago 85`, expected 85, Copy matches its item) |
+| Old renderer `f428c5a3^` (scratch `ui-timeline-preopt.js`, `git show f428c5a3^:shared/ui-timeline.js`) | `TIMELINE=.../ui-timeline-preopt.js node mac/bench/activity-repaint-bench.js` | 1 (6 failures: 6 rebuilds, 2100 rows, row, button, focus, label; its live row still ages to 85 and copies its item) |
+| Push-count override | `PUSHES=300 node mac/bench/activity-repaint-bench.js` | 0 (2 buckets, ` · ago 4` -> ` · ago 25`, expected 25) |
+| No Chrome | `CHROME=/nonexistent/chrome node mac/bench/activity-repaint-bench.js` | 2 (`skip: no Chrome ... Nothing ran.`) |
+| Activity renderer fixture | `node shared/test/timeline.js` | 0 |
+| Syntax | `node --check mac/bench/activity-repaint-bench.js` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+- Node here is 26.15.0, not the pinned 22.24.0 (`.node-version`); the counts were deterministic and matched the source receipts', but the runtime differs.
+- The stand-in UI kit, synthetic in-memory state, one notification row for time and Copy, and the absence of a timing threshold are the same limits as the source receipts.
+- Chrome as installed. No device, input, contacts, signing, stash, push, delegation or heavy build.
