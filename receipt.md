@@ -7228,3 +7228,59 @@ Each mutant was reverted and the suite re-run green (22/22).
 - No time-zone or day-picker behaviour was touched; the `TZ` pin of the suite is unchanged.
 
 ---
+
+---
+
+# Receipt: portal accept timing regression (SubQ writer)
+
+- worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-8a7486f8-472810881d42c93e`
+- branch: `t3/stabilize-cursor-portal-kvm-test`, at `c2f17b2d` (the commit this receipt documents)
+- files: this receipt only. No other edit.
+
+## Change
+
+`c2f17b2d` ("test(kvm): wait for the accept before counting the driver watch") is a test-only fix in
+`shared/test/cursor-portals-kvm.js`. Before the two driver watch-count assertions, the fixed 20 ms
+`tick()` is replaced by `waitAccept(route)`, which resolves on the `KVM_ACCEPT` for the current route
+and is bounded at 2000 ms. `docs/tests.md` (Cursor portal quick return) gains one sentence: the watch
+count waits for the accept itself, and a take that starts no watch fails it. No product code changed.
+
+This receipt is appended after the fact because the commit shipped without one. Nothing else is
+touched, and no earlier receipt is edited.
+
+## Why
+
+The accept reaches the driver after two async hops. Under load that is later than 20 ms, so the watch
+count read 2 instead of 3 (or 1 instead of 2) and the test failed while the product was fine. The
+bound only turns a missing accept into a failed assertion instead of a hang; it does not weaken any
+assertion.
+
+## Verify (every exit is from a run in this session, read from the log)
+
+Interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, `.node-version`). Command in every row:
+`node shared/test/cursor-portals-kvm.js`. Mutants ran on disposable copies under
+`~/orca/tmp/portal-accept-verify/` (rsync of the worktree without `.git`); the worktree itself stayed
+clean and held only this receipt change.
+
+| Check | Mutation | Exit |
+|---|---|---|
+| Baseline | none, committed tree | 0 (`cursor portals: two-peer routing and return passed`) |
+| Delayed accept | deliver `KVM_ACCEPT` 300 ms late | 0 |
+| Old tick, first wait | same 300 ms delay, first `waitAccept` reverted to `await tick()` | 1 (line 128, `the accept starts the driver watch`, `0 !== 1`) |
+| Old tick, second wait | same 300 ms delay, second `waitAccept` reverted to `await tick()` | 1 (line 213, `the accept starts the watch`, `1 !== 2`) |
+| Past the bound | deliver `KVM_ACCEPT` 2500 ms late | 1 after ~2.6 s, no hang |
+| Missing watch | accept delivered, `crossingWatch` send skipped for that route | 1 (line 213, `the accept starts the watch`, `5 !== 6`) |
+
+## Limits
+
+- Test-only: no product code, no build, nothing installed.
+- The test runs two in-process `Kvm` objects against a stubbed helper, display map and server; no real
+  Mac, pointer, display, device or input was involved.
+- The delay was injected only for `KVM_ACCEPT` in the test's `server.sendToClient`; every other message
+  was delivered as before. The missing-watch mutant gated the `crossingWatch` send on one route.
+- When the accept arrives past the bound, the driver's own `KVM_TAKE_TIMEOUT_MS` (1000 ms) returns it home before
+  `waitAccept`'s 2000 ms bound resolves null, so the first failing assertion is the mode check
+  (`'home' !== 'driving'`, line 122), not the watch count. The bound is a backstop and the test still
+  fails instead of hanging.
+- No existing run log from the original writer was inherited; all exits above were produced now.
+- No contacts, device input, signing, stash, push, delegation or heavy build. Nothing is pushed.
