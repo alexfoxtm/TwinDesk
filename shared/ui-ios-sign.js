@@ -318,8 +318,11 @@
       const expPassRow = UI.row(tr('Password'), tr('Used once to sign in and never stored.'), [expPass], { literal: true });
       let expUdid = '';
       let expForm = '';
+      // What the page last showed as the saved session: the click carries it, so an account or
+      // device that changed in between is refused instead of silently used.
+      let shownSaved = null;
       const revive = () => {
-        if (expEmailRow.hidden) return act({ a: 'revive', udid: expUdid });
+        if (expEmailRow.hidden) return act({ a: 'revive', udid: expUdid, saved: shownSaved });
         if (!expEmail.value.trim() || !expPass.value) return;
         act({ a: 'revive', udid: expUdid, email: expEmail.value.trim(), password: expPass.value });
         expPass.value = ''; // used once
@@ -344,7 +347,7 @@
       const sessSel = UI.select([], (val) => { useSaved = val === 'saved'; credRows(); });
       const sessRow = UI.row(tr('Sign in with'), '', [sessSel.el]);
       const go = () => {
-        if (useSaved && !sessRow.hidden) return act({ a: 'installSaved' });
+        if (useSaved && !sessRow.hidden) return act({ a: 'installSaved', saved: shownSaved });
         if (!email.value.trim() || !pass.value) return;
         act({ a: 'signin', email: email.value.trim(), password: pass.value, ...(macSigner ? { udid: exact } : {}) });
         pass.value = ''; // used once
@@ -530,6 +533,7 @@
         // form keeps what is being typed: that case is still this device. Signing off returns
         // before the card is drawn, so the values are cleared here.
         const expiredNow = v.expired;
+        shownSaved = v.saved ? { udid: v.saved.udid, email: v.saved.email } : null;
         const viaPhoneNow = !!(expiredNow && expiredNow.apps && !expiredNow.apps.find((a) => a.twindesk) && v.phone && v.phone.signedIn);
         const typedLive = !!(expiredNow && expiredNow.seen && on && !local && !v.saved && !viaPhoneNow);
         const expFormKey = typedLive ? `${v.udid || ''}\0${expiredNow.udid}` : '';

@@ -4094,3 +4094,27 @@ Files: `shared/iossign.js`, `shared/test/iossign.js`, `docs/tests.md`, this rece
 | Syntax | `node --check shared/iossign.js` | 0 |
 
 Limitations: the same-account test compares the email Apple recorded in the kept facts; a changed Apple ID email is read as another account and refused. The helper remains the authority for the state it receives. A pre-existing race in the older "Two devices seen" test (device recorded before the async scan lists it) fails intermittently at HEAD too (2/10 without this change, 1/10 with it); it is untouched here. No helper build, device, real account or signing ran.
+
+## 2026-12-15 · Saved session eligibility, round 3
+
+Base `a87a5a73` (`ios: never substitute another Apple ID after the saved session cutoff`). Round 3/3.
+
+The saved session was resolved on every read. The page getter called `_saved` three times to build one card, so a clock crossing the 24-hour margin between two of them could show one session's account beside another's device, or throw `Cannot read properties of null (reading 'email')` on the later null. And the click resolved it again: with the selected device A having no kept facts, the card could show device B, then B crossed the margin and `installSaved` or `revive` used device C with a different Apple ID, which A never showed.
+
+The page reads the saved session once per view and carries `{udid, email}` in the click. `_savedFor(udid, shown)` resolves once more at the click: the same device is accepted, another device only for the same Apple ID (trimmed, case-insensitive), and another account or an unknown identity is refused with `No saved session for the Apple ID shown: it expired or changed. Check it and try again`. `installSaved` and `revive` both use it; a refused revive does not fall through to the iPhone or to a typed path. The device-selection timing (`_ready` resolving another device) is a separate change and is untouched here.
+
+Files: `shared/iossign.js`, `shared/ui-ios-sign.js`, `shared/test/iossign.js`, `shared/test/ui-ios-sign.js`, `docs/tests.md`, this receipt.
+
+| Check | Command | Exit |
+|---|---|---|
+| Main fixture | `~/orca/tmp/node-22.24.0/bin/node shared/test/iossign.js` | 0 (`iossign: ok`) |
+| UI fixture | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-ios-sign.js` | 0 (`ui-ios-sign: ok`) |
+| Adjacent | `iossign-headless.js`, `iossign-keyring.js` | 0 each |
+| Syntax | `node --check` on the four changed `.js` | 0 each |
+| Mutant: getter reads `_saved` twice | the main fixture | 1 (`TypeError: Cannot read properties of null (reading 'email')` at `get view`) |
+| Mutant: `_savedFor` ignores what was shown | the main fixture | 1 (`a changed account is refused`, 3 !== 2) |
+| Restored | the main fixture | 0 (`iossign: ok`) |
+
+The clock test fixes `Date.now` to a set value and advances it across the margin: B is shown, C (another Apple ID) becomes the only usable copy, the click with B's binding is refused, and C with the same Apple ID is used. The single-read test replaces `_saved` with a counter that returns a session once and null after.
+
+Limitations: the binding is what the page passes; a caller that omits it keeps the old behavior. The same-account test compares the email in the kept facts, so a changed Apple ID email is read as another account and refused. The helper remains the authority for the state it receives. No helper build, device, real account or signing ran, and nothing was pushed.

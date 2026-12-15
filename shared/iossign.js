@@ -528,6 +528,9 @@ class IosSign extends EventEmitter {
     const local = this._local();
     const bound = this._boundUdid();
     const ipa = this._chosenIpa(udid);
+    // Once per view: the clock can cross the session margin between two reads, and the page must
+    // show one account and one device, not a mix (or read .email off a later null).
+    const saved = local ? null : this._saved(udid);
     const devices = local ? this._developerRows() : this.devices.map((d) => {
       const result = this.results.get(`${local}:${d.udid}`);
       const install = (this.apps[d.udid] || []).find((a) => a.twindesk);
@@ -550,7 +553,7 @@ class IosSign extends EventEmitter {
       apps: (local ? [] : (udid && this.apps[udid]) || []).map((a) => ({ ...a, cached: !!this._cached(a.bundleId, udid) })),
       phone: !this.developer || udid === this._udid({ session: true }) ? this.phone : null,
       kept: this._factsOf(udid, { exact: !!this.developer }),
-      saved: !local && this._saved(udid) ? { email: this._saved(udid).email, other: this._saved(udid).udid !== udid } : null,
+      saved: saved ? { udid: saved.udid, email: saved.email, other: saved.udid !== udid } : null,
       pending: !local && !!(this.pending && this.pending.udid === udid),
       ids: local ? null : this.ids || null, twindeskIpa: !local && !!this._twindeskIpa(udid),
       update: this._update(udid), latest: this.latest, autoUpdate: c.update === true,
@@ -1321,15 +1324,29 @@ class IosSign extends EventEmitter {
     return other ? { udid: other, email: str(all[other].email, 200) } : null;
   }
 
+  // The saved session for a click, resolved once against what the page showed ({udid, email}):
+  // {saved, stale}. A different account, or an unknown identity on either side, is stale and
+  // refused; the same Apple ID on another device is still the person's choice, so it is offered.
+  _savedFor(udid, shown) {
+    const now = this._saved(udid);
+    if (!now || !shown || typeof shown !== 'object') return { saved: now, stale: false };
+    if (now.udid === shown.udid) return { saved: now, stale: false };
+    const account = (v) => str(v, 200).trim().toLowerCase();
+    const was = account(shown.email);
+    return was && account(now.email) === was ? { saved: now, stale: false } : { saved: null, stale: true };
+  }
+
   // Install (Install, Reinstall, an IPA chosen here) with the saved session: no Apple ID or password
   // typed. The state it makes is this device's, kept and handed to its app as a sign-in's is.
-  installSaved() {
+  installSaved({ saved: shown } = {}) {
     const udid = this._ready((e) => { this.last = { error: e, from: 'here' }; this.emit('change'); });
     if (!udid) return;
-    const s = this._saved(udid);
+    const { saved: s, stale } = this._savedFor(udid, shown);
     const state = s && this.kept[s.udid];
     if (!state) {
-      this.last = { error: { kind: 'auth', message: 'No saved session: sign in with your Apple ID and password' }, from: 'here' };
+      this.last = { error: { kind: 'auth', message: stale
+        ? 'No saved session for the Apple ID shown: it expired or changed. Check it and try again'
+        : 'No saved session: sign in with your Apple ID and password' }, from: 'here' };
       return this.emit('change');
     }
     const req = { op: 'install', udid, state };
@@ -1562,7 +1579,7 @@ class IosSign extends EventEmitter {
   // Expired apps signed again, all in one run (Refresh all): with the saved session, an Apple ID and
   // password typed here, or the iPhone's own App refresh when TwinDesk there still runs. udid: the
   // device the page showed, picked first when several are seen.
-  revive({ udid, email, password } = {}) {
+  revive({ udid, email, password, saved: shown } = {}) {
     if (this.run || !this.info) return;
     const asked = typeof udid === 'string' ? udid : '';
     if (asked && asked !== this._udid() && this.devices.some((d) => d.udid === asked)) this.set({ udid: asked });
@@ -1581,12 +1598,15 @@ class IosSign extends EventEmitter {
       if (known) req.state = known; // the same certificate and identity as before
       return this._start({ from: 'here', udid: u, all: true }, req);
     }
-    const s = this._saved(u);
+    const { saved: s, stale } = this._savedFor(u, shown);
     const state = s && this.kept[s.udid];
     if (state) {
       req.state = state;
       return this._start({ from: 'kept', udid: u, all: true }, req);
     }
+    // What the card showed is no longer what a saved install would use: refuse, rather than sign
+    // with another account or quietly take another path.
+    if (stale) return fail({ kind: 'auth', message: 'No saved session for the Apple ID shown: it expired or changed. Check it and try again' });
     // The iPhone's app refreshes only the device this session is bound to. A USB selection that
     // stays on another device must not ask the live session, and must not queue it: a later state
     // from that session would refresh the wrong device. refreshAll uses the same check. With no
@@ -1674,7 +1694,7 @@ class IosSign extends EventEmitter {
     else if (o.a === 'look') this.look();
     else if (o.a === 'set') this.set(o);
     else if (o.a === 'signin') this.signIn(o);
-    else if (o.a === 'installSaved' && !this._local()) this.installSaved();
+    else if (o.a === 'installSaved' && !this._local()) this.installSaved(o);
     else if (o.a === 'refresh' && !this._local()) this.refresh(o.udid);
     else if (o.a === 'all') this.refreshAll(o.udid);
     else if (o.a === 'revive' && !this._local()) this.revive(o);
