@@ -348,6 +348,9 @@ test('a phone at the end of a chain: taken through the phone bridge, and it cann
     assert.strictEqual(take.offset, 0.4);
     await waitFor(() => A.kvm.mode === 'driving' && A.kvm.partner === phoneId, 'A drives the phone');
     assert.strictEqual(A.hub.selectedId, phoneId);
+    // A takes the phone as soon as the bridge answers, while its kvm.release to B is still on B's
+    // socket: wait for that receipt (bounded) before counting it.
+    await waitFor(() => got(B, T.KVM_RELEASE).length >= 1, 'B gets kvm.release');
     assert.strictEqual(got(B, T.KVM_RELEASE).length, 1, 'B was released');
     assert.strictEqual(B.kvm.mode, 'home');
 
