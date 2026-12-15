@@ -53,6 +53,13 @@ class El {
   get textContent() { return this._text + this.children.map((c) => (typeof c === 'string' ? c : c.textContent)).join(''); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   append(...items) { for (const c of items) if (c != null && c !== false) this.children.push(c); }
+  replaceChild(next, old) {
+    const i = this.children.indexOf(old);
+    if (i < 0) return old;
+    this.children[i] = next;
+    if (this.tag === 'div' && this.className === 'history tl-list') rowsBuilt++;
+    return old;
+  }
   replaceChildren(...items) {
     if (this.tag === 'div' && this.className === 'history tl-list') {
       listWrites++;
