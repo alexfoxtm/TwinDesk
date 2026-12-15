@@ -126,11 +126,14 @@
     const subtitle = typeof n.subtitle === 'string' ? n.subtitle : '';
     const body = typeof n.body === 'string' ? n.body : '';
     const idRaw = typeof n.id === 'string' || typeof n.id === 'number' ? String(n.id) : '';
+    // The device it came from, kept apart from the id: two peers can post one id at one time.
+    const origin = str(n.from, 200);
     return item({
       id: idRaw ? `notif:${idRaw}` : `notif:${at}:${i}`,
       kind: 'notif', at, title, subtitle, body,
       peer: n.appName || n.app || n.peer || '',
       copyText: [title, subtitle, body].filter(Boolean).join('\n'),
+      meta: origin ? { origin } : {},
     });
   }
 
@@ -222,14 +225,18 @@
     return out;
   }
 
-  // Same id twice (a file in both files.recent and drop.recent, a notification in history and active):
-  // keep the newer one, else the one seen first.
+  // Same key twice (a file in both files.recent and drop.recent, a notification in history and
+  // active): keep the newer one, else the one seen first. A notification's key is its origin and
+  // id, not the id alone: two phones can post one id and each row must survive. JSON keeps the pair
+  // apart whatever characters the strings hold, its 'n' prefix keeps it apart from a raw 'i' id, and
+  // an empty origin is a bucket of its own.
   function dedupeSort(list) {
     const best = new Map();
     (list || []).forEach((it, seq) => {
       if (!it || typeof it !== 'object') return;
-      const prev = best.get(it.id);
-      if (!prev || it.at > prev.it.at) best.set(it.id, { it, seq });
+      const key = it.kind === 'notif' ? 'n' + JSON.stringify([(it.meta && it.meta.origin) || '', it.id]) : 'i' + it.id;
+      const prev = best.get(key);
+      if (!prev || it.at > prev.it.at) best.set(key, { it, seq });
     });
     return [...best.values()].sort((a, b) => b.it.at - a.it.at || a.seq - b.seq).map((x) => x.it);
   }

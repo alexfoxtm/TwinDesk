@@ -9588,3 +9588,33 @@ Only the timeline suite was run, not the full hosted gate or the other `shared/t
 - Synthetic helper (session scratch, outside the repository; no Electron, no device): posts id `same` twice through the real `withMeshPhoneActions().remember`, origin A at 200 then origin B at 100, and applies Direct's line 355 to the same pair. The previous timeline is loaded from `git show HEAD^:shared/timeline.js`. Output: Mesh history `[[same, phone-B, 100], [same, phone-A, 200]]`; the previous timeline keeps `100`/`origin B older`, the fixed one `200`/`origin A newer`; Direct keeps one row `[[same, phone-B, 100]]`, which both timeline versions show. Exit 0.
 - Not observed in a live window: the order is shown reachable from the Mesh producer, and Direct's one-row-per-id history is why the pair cannot come from Direct alone.
 - AGENTS.md: no change. This corrects the receipt's producer claims; the code, the test and `docs/tests.md` row 229 stay as they are.
+
+## Mesh Activity keeps both phones' rows for one notification id (2026-12-15)
+
+- Bug: `shared/timeline.js` `dedupeSort` keyed every item by `it.id` alone. In Mesh, `shared/notifacts.js` `remember` replaces only the same id **and** origin (`!(x.id === item.id && x.from === item.from)`), so two phones that post one notification id both stay in history; Activity then kept just one of them, and the other phone's notification disappeared from the live list. `fromNotif` also dropped `from`, so the normalized row could not tell the two apart even if both were kept.
+- Fix, in `shared/timeline.js` only:
+  - `fromNotif` carries the device as `meta.origin` (`str(n.from, 200)`) while `item.id` stays `notif:<raw id>` (or `notif:<at>:<i>` without an id), so the renderer's id shape is unchanged. This is the carry from `2c3e6b34`/`29272b10`.
+  - `dedupeSort` keys a notification by the pair `JSON.stringify([origin || '', id])` with an `'n'` prefix, and every other kind by `'i' + id`. JSON keeps the pair apart whatever characters the strings hold, the prefixes keep a raw id from ever equaling a tuple, and a missing origin is its own bucket, never the same bucket as a named one.
+  - Within one bucket the rule is unchanged: the newer `at` wins and an equal time keeps the row seen first. The sort (time descending, then source order) is unchanged.
+- Reviewed newer-wins change integrated first: `efd95741` (`prev.it.at`, so the newer row wins) with its docs row and receipt, then `0544a3d2` (the receipt's producer-claim correction). Both were cherry-picked; the only conflicts were `docs/tests.md` and `receipt.md` context, resolved by keeping this tree's newer rows and appending the integrated receipt section.
+- Regression first, in `shared/test/timeline.js`: a block after the newer-wins cases builds items through the real `withMeshPhoneActions(MeshNotifs).remember` and `historyView().history` of a synthetic mesh list, then `TL.build`. It asserts that two origins of one id both survive with their own `meta.origin` and the same `notif:<id>`, that a newer re-post from one origin replaces only that origin, that one origin in two source lists keeps the newer and a tie the first, and that a row with no origin is its own bucket.
+- The `0544a3d2` receipt line "the origin is dropped" is superseded by this change: the id is still `notif:<raw id>`, and the origin now travels in `meta.origin`.
+
+### Exits (read from the logs)
+
+| Run | Command | Exit |
+|---|---|---|
+| Regression, before the fix (`shared/timeline.js` at `f597f076`) | `node shared/test/timeline.js` | 1 (`AssertionError: both phones keep a row for one id, each with its origin and the same renderer id`; actual was one row `['notif:same', undefined, 1700000000000, 'from B']`) |
+| Timeline suite, after the fix | `node shared/test/timeline.js` | 0 |
+| Messages renderer suite | `node shared/test/ui-messages.js` | 0 |
+| Feed renderer suite | `node shared/test/ui-feed.js` | 0 |
+| File Shelf receipts | `node mac/test/file-shelf-receipts.js` | 0 |
+| Syntax, module | `node --check shared/timeline.js` | 0 |
+| Syntax, test | `node --check shared/test/timeline.js` | 0 |
+
+### Limits
+
+- Only the suites above were run, not the full hosted gate or all 385 `shared/test` files. No renderer, IPC, persistence or permission file changed, and no Activity page was opened or rendered.
+- Restored history: `shared/histkeeper.js` `pickNotif` saves `id, app, appName, title, subtitle, body, at` and no origin. A restored notification row therefore has no `meta.origin` and shares the empty bucket by id: two phones' restored rows with one id collapse to one, and a restored row can sit beside a live row of the same id (different buckets) instead of replacing it. Changing that would change persistence, which this task excludes.
+- Renderer: at this tree `shared/ui-timeline.js` compares rows by `it.id` and the visible fields, not by origin (the per-row origin key is the separate `29272b10` change, not integrated here). Two rows can now share `notif:<id>`, so a peer switch with an identical preview does not rebuild the row by itself. This change only carries `meta.origin` for that key; no UI file was edited.
+- Not observed in a live window: both-rows survival is asserted through the real Mesh `remember`/`historyView` and `TL.build`, not on a running Mesh session.

@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const TL = require('../timeline.js');
+const { withMeshPhoneActions } = require('../notifacts.js');
 const Modules = require('../modules.js');
 const Side = require('../sidebar-model.js');
 const Search = require('../search-index.js');
@@ -206,6 +207,49 @@ assert.deepStrictEqual(
 assert.deepStrictEqual(
   sameId({ notifs: { history: [{ id: 'same', at: 200, title: 'first' }], active: [{ id: 'same', at: 200, title: 'second' }] } }),
   [['notif:same', 200, 'first']], 'equal times keep the first seen');
+
+// Two phones can post one notification id. Mesh keeps both by origin, and Activity must keep both
+// rows too: a notification dedupes on its origin and id, while the id the renderer sees stays
+// notif:<id>. The items come from the real remember()/historyView() of a mesh notification list.
+{
+  const at = 1700000000000;
+  class MeshNotifs { constructor() { this.history = []; } changed() {} }
+  withMeshPhoneActions(MeshNotifs);
+  const notices = new MeshNotifs();
+  const post = (from, id, title, when) => notices.remember(
+    { id, at: when, app: 'mail', appName: 'Mail', title, body: 'body ' + title },
+    { from, origin: from, on: from });
+  const rows = () => TL.build({ notifs: { history: notices.historyView().history } });
+  const brief = (list) => list.map((it) => [it.id, it.meta.origin, it.at, it.title]);
+
+  post('phone-a', 'same', 'from A', at);
+  post('phone-b', 'same', 'from B', at);
+  assert.deepStrictEqual(
+    brief(rows()),
+    [['notif:same', 'phone-b', at, 'from B'], ['notif:same', 'phone-a', at, 'from A']],
+    'both phones keep a row for one id, each with its origin and the same renderer id');
+
+  // Same origin and id: the newer row replaces the older one, as before.
+  post('phone-a', 'same', 'A newer', at + 1000);
+  assert.deepStrictEqual(
+    brief(rows()),
+    [['notif:same', 'phone-a', at + 1000, 'A newer'], ['notif:same', 'phone-b', at, 'from B']],
+    'a newer row from one origin replaces only that origin');
+
+  // Same origin in two source lists: newer wins, and a tie keeps the first seen.
+  const one = (state) => TL.build(state).map((it) => [it.meta.origin || '', it.at, it.title]);
+  assert.deepStrictEqual(
+    one({ notifs: { history: [{ id: 'same', at: 100, from: 'A', title: 'history older' }], active: [{ id: 'same', at: 200, from: 'A', title: 'active newer' }] } }),
+    [['A', 200, 'active newer']], 'same origin keeps the newer row');
+  assert.deepStrictEqual(
+    one({ notifs: { history: [{ id: 'same', at: 200, from: 'A', title: 'first' }], active: [{ id: 'same', at: 200, from: 'A', title: 'second' }] } }),
+    [['A', 200, 'first']], 'same origin and time keeps the first seen');
+
+  // A row with no origin is its own bucket: it never answers for a named origin's row.
+  assert.deepStrictEqual(
+    one({ notifs: { history: [{ id: 'same', at: 100, title: 'no origin' }], active: [{ id: 'same', at: 100, from: 'A', title: 'origin A' }] } }),
+    [['', 100, 'no origin'], ['A', 100, 'origin A']], 'an unknown origin is its own bucket');
+}
 
 assert.deepStrictEqual(byKind('clip').map((it) => it.kind).every((k) => k === 'clip'), true);
 const clips = TL.filter(items, { category: 'clip' });
