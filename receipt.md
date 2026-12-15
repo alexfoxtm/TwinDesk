@@ -9066,3 +9066,50 @@ No change: no line became false. Its translation rule (English source is the key
 - No code changed. Verified at `52659050` by reading `mac/dev/files-layout-check.js` (the `out.labels` comparison and the `out.scan` cut loop) and `mac/dev/files-rendered.html` (the six-key `labels` object and the `scanPage()` selectors, which include `.btn` but no `select`).
 - Reachability after the docs edit: `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` exits 0.
 - Left as is, since this fix changes no code: the check's own header comment (`mac/dev/files-layout-check.js:12`) still says "every rendered control label must equal its catalog text".
+
+---
+
+# Receipt: whole FilesView typecheck against the device SDK, body included
+
+- Worktree: this T3 worktree of the TwinDesk fork (`t3-c4964ec5-1d2c014bc91238e8`), based at `55528218`.
+- Files: `ios/test/run-files-transfer-typecheck.py`, `docs/tests.md`, this receipt. No product file changed, and no second runner was added.
+- Direction: fixture-only evidence. No push, no device or screen input, no contacts, no signing, no stash, no delegation, no heavy build.
+
+## What changed
+
+- `ios/test/run-files-transfer-typecheck.py` now typechecks the complete production `FilesView` declaration (`struct FilesView: View` through its closing brace at column zero), body and transfer rows together, instead of only the transfer row helpers. It reads the current tree (`ROOT` from the script's own path); no revision is pinned.
+- Extracted from the current tree: the whole `FilesView`, `Device` from `Proto.swift`, `PickedFile` from `HomeView.swift`, all of `Glass.swift`, all of `I18n.swift`, and `Files.Batch` from `Files.swift`.
+- Minimal stand-ins, only the app objects the page reads: `Core` (`connected`, `state`, `files`, `host`, `fclip`), `Host` (a name), `Fclip` (an offer with files and names, and `save`), and `Files` (the production `Batch`, the batch list, `receivedDir`, `adopt`, `flushShares`, `cancel`).
+- Row coverage is preserved: the six row declarations (`transfer`, `transferIcon`, `transferName`, `transferState`, `transferCancel`, `cancelLabels`) are still pinned by exact line inside the extracted declaration, so a renamed or deleted row fails with its own message.
+- The typecheck is `xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -target arm64-apple-ios16.0` (iPhoneOS 27.2 SDK in this run). No link, no run, no device, simulator or signing.
+- `docs/tests.md`: the run instruction and the coverage row now describe the whole-page typecheck and list `Proto.swift` and `HomeView.swift` as sources.
+
+## Proof: a body-only type error the old runner misses
+
+Disposable scratch (`~/orca/tmp/twindesk-files-typecheck-proof.U17TWD`): `git archive HEAD ios` into a fresh directory, then one FilesView body change, `PageScroll(title: tr("File Sharing"))` to `PageScroll(title: 42)`. The old runner is `git show HEAD:ios/test/run-files-transfer-typecheck.py`; the new one is this working tree's file. Both run in the same mutated tree.
+
+| Run | Command | Exit |
+|---|---|---|
+| Old runner, mutated body | `python3 <scratch>/ios/test/run-old-typecheck.py` | 0 (`files-transfer-typecheck: the Files transfer rows typecheck against the iPhoneOS SwiftUI SDK`) |
+| New runner, mutated body | `python3 <scratch>/ios/test/run-files-transfer-typecheck.py` | 1 (`files-view.swift:704:27: error: cannot convert value of type 'Int' to expected argument type 'String'`, in the assembled harness) |
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Recording-stub fixture | `python3 ios/test/run-files-view.py` | 0 (`files-view: send row and transfer rows passed`) |
+| Whole-view typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | 0 (`files-view-typecheck: the whole FilesView, body and transfer rows, typechecks against the iPhoneOS SwiftUI SDK`) |
+| Runner syntax | `python3 -m py_compile ios/test/run-files-transfer-typecheck.py` | 0 |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+- The typecheck proves compilation for the iPhoneOS SDK at arm64 and iOS 16 in Swift 5 language mode; it proves nothing about layout, rendering, VoiceOver, a device or a Split View resize.
+- It compiles all of `Glass.swift` and `I18n.swift` beside the page, so a break in an unrelated view there also fails this fixture. That is intended: the page uses those production helpers and none of them is stubbed.
+- The app-object stand-ins have only the members the page reads, so a new page read needs a stub member added.
+- The exact SDK and Swift versions are the installed ones (iPhoneOS 27.2, Swift 6.4.2 in Swift 5 language mode), so compiler messages can differ across toolchains.
+- Offline and outside hosted CI; it needs macOS with Xcode.
+
+## AGENTS.md
+
+No change: no line became false. The runner keeps the repository's extraction style, reads the exit code from the log, and `docs/tests.md` carries the coverage row.
