@@ -15,7 +15,7 @@ function readOptional(file) {
   try {
     return fs.readFileSync(file, 'utf8');
   } catch (err) {
-    if (err.code !== 'ENOENT') throw err;
+    if (err.code !== 'ENOENT') throw tag(err, 'storage');
     return null;
   }
 }
@@ -38,14 +38,21 @@ function readOptionalBytes(file) {
   try {
     return fs.readFileSync(file);
   } catch (err) {
-    if (err.code !== 'ENOENT') throw err;
+    if (err.code !== 'ENOENT') throw tag(err, 'storage');
     return null;
   }
 }
 
-function sameBytes(a, b) {
-  if (a === null || b === null) return a === b;
-  return a.equals(b);
+// A filesystem that cannot hard-link has no way to publish exclusively. It keeps the matching
+// legacy pair (the encryption-failure fallback) instead of writing a plaintext key.
+const UNSUPPORTED_LINK_CODES = ['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'EMLINK'];
+
+// Mark where a failure came from, so startup can choose its message: a filesystem problem is
+// storage, a safeStorage problem is the Keychain, and anything else is generic. The original
+// error object is kept (its message and code are unchanged), only tagged once.
+function tag(err, kind) {
+  if (err && typeof err === 'object' && err.kind === undefined) err.kind = kind;
+  return err;
 }
 
 // Another copy of TwinDesk owns the sealed file now. Its bytes stay, the legacy key stays,
@@ -56,67 +63,122 @@ function identityChangedError() {
   return error;
 }
 
-// The rollback itself failed: a recovery problem, not a Keychain denial. Its own code lets
-// startup say so, and its message carries no path and none of the underlying error text.
-function identityRestoreError(cause) {
-  const error = new Error('The saved Mac identity could not be restored');
-  error.code = 'IDENTITY_ROLLBACK';
-  error.cause = cause;
-  return error;
+// Read the whole of an open file descriptor from the start, without trusting the path (the
+// name could have been replaced while this process still holds the original inode).
+function readAllFromFd(fd) {
+  const size = fs.fstatSync(fd).size;
+  const buffer = Buffer.alloc(size);
+  let read = 0;
+  while (read < size) {
+    const n = fs.readSync(fd, buffer, read, size - read, read);
+    if (n === 0) break;
+    read += n;
+  }
+  return buffer.subarray(0, read);
 }
 
-// Create the sealed key and its certificate as one file, prove they read back, and only then
-// retire the legacy key. The file is created exclusively: a tls.json another copy published
-// meanwhile is never overwritten, and a copy that replaces it during the proof is never
-// deleted, restored over, or returned as if it were ours.
-function publishSealedIdentity(identityFile, value, legacyKeyPath, fingerprint) {
+// Prove the bytes in the still-open temp decrypt to the expected identity. Nothing is
+// published if this throws: a parse or mismatch failure is generic, a decrypt failure is
+// the Keychain.
+function verifySealedBytes(bytes, fingerprint) {
+  let parsed;
+  try {
+    parsed = JSON.parse(bytes.toString('utf8'));
+  } catch (err) {
+    throw tag(err, 'generic');
+  }
+  let keyPem;
+  try {
+    keyPem = safeStorage.decryptString(Buffer.from(parsed.encryptedKey, 'base64'));
+  } catch (err) {
+    throw tag(err, 'keychain');
+  }
+  let verified;
+  try {
+    verified = checkedIdentity(keyPem, parsed.certPem);
+  } catch (err) {
+    throw tag(err, 'generic');
+  }
+  if (verified.fp !== fingerprint) {
+    throw tag(new Error('The saved Mac identity did not read back'), 'generic');
+  }
+  return verified;
+}
+
+// Write the sealed key and certificate to an exclusive random temp, prove that temp reads
+// back as this identity, and only then publish it with one exclusive hard link and retire
+// the legacy key. A tls.json on disk is never renamed over and never removed: another
+// copy's file stays exactly as it is, and the legacy key stays with it.
+//
+// Single-writer assumption: one copy of TwinDesk publishes at a time. The link and the
+// inode check are each atomic, but there is no portable compare-and-swap between them, so a
+// replacement that lands after the check cannot be detected; see docs/mac-identity-startup.md.
+function publishSealedIdentity(identityFile, value, legacyKeyPath, identity, fallback) {
   const target = store.filePath(identityFile);
   // Migration is reached only when tls.json was absent, so one on disk now is another copy's.
   if (readOptionalBytes(target) !== null) throw identityChangedError();
   const ours = Buffer.from(JSON.stringify(value, null, 2));
-  const tmp = `${target}.${process.pid}.publish.tmp`;
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(tmp, ours);
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+  } catch (err) {
+    throw tag(err, 'storage');
+  }
+  const tmp = `${target}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.publish.tmp`;
+  let fd;
+  try {
+    // wx+ is an exclusive create (never an existing name) that also allows the read-back.
+    fd = fs.openSync(tmp, 'wx+', 0o600);
+  } catch (err) {
+    throw tag(err, 'storage');
+  }
   try {
     try {
-      // A hard link publishes the bytes atomically and fails if the file appeared meanwhile.
+      fs.writeFileSync(fd, ours);
+      fs.fsyncSync(fd);
+    } catch (err) {
+      throw tag(err, 'storage');
+    }
+
+    // Verify before publishing: the temp is read through its open descriptor, decrypted and
+    // checked against the stored certificate and fingerprint. A failure publishes nothing.
+    const verified = verifySealedBytes(readAllFromFd(fd), identity.fp);
+
+    try {
+      // The only publish: an exclusive hard link. An existing tls.json is EEXIST, never
+      // overwritten, and this never renames.
       fs.linkSync(tmp, target);
     } catch (err) {
       if (err.code === 'EEXIST') throw identityChangedError();
-      // Only a filesystem that has no hard links falls back; a real write error is not one.
-      if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'EMLINK'].includes(err.code)) throw err;
-      if (readOptionalBytes(target) !== null) throw identityChangedError();
-      fs.renameSync(tmp, target);
+      if (!UNSUPPORTED_LINK_CODES.includes(err.code)) throw tag(err, 'storage');
+      // No hard links here: keep the matching legacy pair, or fail without writing a key.
+      if (fallback === null) throw tag(err, 'storage');
+      return fallback;
     }
+
+    // The link is ours only if the still-open temp and the published name are one inode.
+    // A rename over it since then is another copy's file: refuse, and leave it in place.
+    let sameFile;
+    try {
+      const tempStat = fs.fstatSync(fd);
+      const targetStat = fs.statSync(target);
+      sameFile = tempStat.dev === targetStat.dev && tempStat.ino === targetStat.ino;
+    } catch (err) {
+      throw tag(err, 'storage');
+    }
+    if (!sameFile) throw identityChangedError();
+
+    try {
+      fs.rmSync(legacyKeyPath, { force: true });
+    } catch (err) {
+      throw tag(err, 'storage');
+    }
+    return verified;
   } finally {
-    fs.rmSync(tmp, { force: true });
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* the temp is removed below regardless */ }
+    }
+    try { fs.rmSync(tmp, { force: true }); } catch { /* best effort: never touches tls.json */ }
   }
-
-  let published = null;
-  try {
-    const { encryptedKey, certPem } = JSON.parse(fs.readFileSync(target, 'utf8'));
-    published = checkedIdentity(safeStorage.decryptString(Buffer.from(encryptedKey, 'base64')), certPem);
-  } catch {
-    published = null;
-  }
-
-  // The decrypt may have let another copy replace the file. Read it again: only our bytes
-  // may be rolled back, and only our bytes may retire the legacy key.
-  if (!sameBytes(readOptionalBytes(target), ours)) throw identityChangedError();
-
-  if (published !== null && published.fp === fingerprint) {
-    fs.rmSync(legacyKeyPath, { force: true });
-    return published;
-  }
-
-  try {
-    if (!sameBytes(readOptionalBytes(target), ours)) throw identityChangedError();
-    fs.rmSync(target, { force: true });
-  } catch (err) {
-    if (err.code === 'IDENTITY_CHANGED') throw err;
-    throw identityRestoreError(err);
-  }
-  throw new Error('The saved Mac identity did not read back');
 }
 
 function loadTlsIdentity() {
@@ -131,6 +193,7 @@ function loadTlsIdentity() {
       if (!encryptionAvailable) throw new Error('Mac identity encryption is unavailable');
       keyPem = safeStorage.decryptString(Buffer.from(encryptedKey, 'base64'));
     } catch (err) {
+      tag(err, 'keychain');
       const legacyKey = readOptional(legacyKeyPath);
       if (legacyKey === null) throw err;
       // Use the saved certificate so the fallback retains the exact paired fingerprint.
@@ -138,7 +201,11 @@ function loadTlsIdentity() {
     }
     const identity = checkedIdentity(keyPem, certPem);
     // A launch interrupted after the write can finish migration without reimporting the key.
-    fs.rmSync(legacyKeyPath, { force: true });
+    try {
+      fs.rmSync(legacyKeyPath, { force: true });
+    } catch (err) {
+      throw tag(err, 'storage');
+    }
     return identity;
   }
 
@@ -159,12 +226,14 @@ function loadTlsIdentity() {
   try {
     encryptedKey = safeStorage.encryptString(keyPem).toString('base64');
   } catch (err) {
-    if (legacyCert === null) throw err;
+    if (legacyCert === null) throw tag(err, 'keychain');
     return identity;
   }
   // Publish the encrypted key and its certificate together, and retire the old key only
-  // after that sealed copy reads back as the same identity.
-  return publishSealedIdentity(identityFile, { encryptedKey, certPem }, legacyKeyPath, identity.fp);
+  // after that sealed copy reads back as the same identity. `fallback` is the matching legacy
+  // pair, kept when the filesystem cannot hard-link; a fresh identity has none.
+  return publishSealedIdentity(identityFile, { encryptedKey, certPem }, legacyKeyPath, identity,
+    legacyCert === null ? null : identity);
 }
 
 // Returns {macId, macName, keyPem, certPem, fp}. Persists a new macId in settings if needed.
@@ -183,17 +252,20 @@ function loadForStartup(settings) {
   try {
     return load(settings);
   } catch (err) {
-    // A rollback that failed, or a sealed file another copy replaced, is a recovery problem:
-    // say so without naming a path, the inner error, or the Keychain.
-    if (err && err.code === 'IDENTITY_ROLLBACK') {
-      dialog.showErrorBox('TwinDesk could not restore its saved device identity',
-        'Quit every other copy of TwinDesk, then reopen it. Your existing identity was kept.');
-    } else if (err && err.code === 'IDENTITY_CHANGED') {
+    // Each message names no path and no inner error. The source tag decides which one:
+    // another copy's file, a filesystem problem, the Keychain, or a generic refusal.
+    if (err && err.code === 'IDENTITY_CHANGED') {
       dialog.showErrorBox('TwinDesk found a different saved device identity',
         'Another copy of TwinDesk may be running. Quit every other copy, then reopen TwinDesk.');
-    } else {
+    } else if (err && err.kind === 'storage') {
+      dialog.showErrorBox('TwinDesk could not save its device identity',
+        'Check that the disk has free space and TwinDesk can write its data folder, then reopen TwinDesk.');
+    } else if (err && err.kind === 'keychain') {
       dialog.showErrorBox('TwinDesk could not load its device identity',
         'Check that your login Keychain is unlocked and allows TwinDesk access, then reopen TwinDesk.');
+    } else {
+      dialog.showErrorBox('TwinDesk could not load its device identity',
+        'Your saved identity could not be verified. Quit every other copy of TwinDesk, then reopen it.');
     }
     app.quit();
     return null;

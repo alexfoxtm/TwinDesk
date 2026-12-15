@@ -92,6 +92,13 @@ function assertNoPlaintextKey(dir) {
   }
 }
 
+// The random exclusive temp is removed on every path; nothing may be left beside tls.json.
+function publishTemps() {
+  const dir = store.filePath('identity');
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((name) => name.endsWith('.publish.tmp'));
+}
+
 // ---------------------------------------------------------------------------
 // The real mac/identity.js, with the synthetic safeStorage above.
 
@@ -213,48 +220,50 @@ test('a second load reuses the sealed key and certificate without sealing again'
 test('a failed publish keeps the legacy key and leaves no sealed identity', (t) => {
   const { load, generateLegacy } = fixture(t);
   const legacy = generateLegacy();
-  const original = fs.writeFileSync;
-  let fail = true;
-  const mock = t.mock.method(fs, 'writeFileSync', (file, data, ...rest) => {
-    if (fail && String(file).endsWith('.publish.tmp')) throw new Error('disk full');
-    return original(file, data, ...rest);
+  const mock = t.mock.method(fs, 'linkSync', () => {
+    const err = new Error('disk full');
+    err.code = 'ENOSPC';
+    throw err;
   });
   try {
-    assert.throws(load, /disk full/);
+    assert.throws(load, (err) => err.kind === 'storage' && /disk full/.test(err.message));
   } finally {
     mock.mock.restore();
   }
   assert.equal(fs.readFileSync(store.filePath('identity/key.pem'), 'utf8'), legacy.keyPem, 'legacy key kept');
   assert.equal(fs.existsSync(store.filePath('identity/tls.json')), false, 'nothing published');
+  assert.deepEqual(publishTemps(), [], 'the temp is removed');
 
-  fail = false;
   assert.equal(load().fp, fingerprint(legacy.certPem));
   assert.equal(fs.existsSync(store.filePath('identity/key.pem')), false);
 });
 
-test('a sealed copy that does not read back is not retired: the legacy key is kept', (t) => {
+test('a temp that does not verify is never published: the legacy key is kept', (t) => {
   const { load, generateLegacy, state } = fixture(t);
   const legacy = generateLegacy();
   const sealed = store.filePath('identity/tls.json');
   const legacyKey = store.filePath('identity/key.pem');
 
+  // A decrypt failure while reading the temp back is tagged as the Keychain.
   state.decryptPlan = [new Error('read-back denied')];
-  assert.throws(load, /did not read back/);
+  assert.throws(load, (err) => err.kind === 'keychain' && /read-back denied/.test(err.message));
   assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
-  assert.equal(fs.existsSync(sealed), false, 'an unverified first publish is removed');
+  assert.equal(fs.existsSync(sealed), false, 'nothing is published');
+  assert.deepEqual(publishTemps(), []);
 
-  // A read-back that decrypts to something else is a refusal too, not a reason to retire.
+  // A read-back that decrypts to something else is a generic refusal, not a reason to retire.
   state.decryptPlan = [() => 'not a private key'];
-  assert.throws(load, /did not read back/);
+  assert.throws(load, (err) => err.kind === 'generic');
   assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem);
   assert.equal(fs.existsSync(sealed), false);
+  assert.deepEqual(publishTemps(), []);
 
   assert.equal(load().fp, fingerprint(legacy.certPem), 'a later clean publish still migrates');
   assert.equal(fs.existsSync(legacyKey), false);
 });
 
 test('a tls.json another writer published before the publish is never overwritten', (t) => {
-  const { load, generateLegacy, state } = fixture(t);
+  const { load, generateLegacy, state, calls } = fixture(t);
   const legacy = generateLegacy();
   const sealed = store.filePath('identity/tls.json');
   const legacyKey = store.filePath('identity/key.pem');
@@ -262,22 +271,25 @@ test('a tls.json another writer published before the publish is never overwritte
   state.onEncrypt = () => fs.writeFileSync(sealed, other);
 
   assert.throws(load, (err) => err.code === 'IDENTITY_CHANGED');
+  assert.equal(calls.decrypt, 0, 'the existing copy is refused before any read-back');
   assert.deepEqual(fs.readFileSync(sealed), other, "the other writer's copy is untouched");
   assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
 });
 
-test('a failed read-back never deletes a tls.json that replaced it during the decrypt', (t) => {
+test('a tls.json that appears during the read-back is preserved and publishes nothing', (t) => {
   const { load, generateLegacy, state } = fixture(t);
   const legacy = generateLegacy();
   const sealed = store.filePath('identity/tls.json');
   const legacyKey = store.filePath('identity/key.pem');
   const other = Buffer.from('{"encryptedKey":"other","certPem":"other"}');
-  // The decrypt reads our ciphertext, then another copy replaces the file and it throws.
+  // The read-back is on our still-open temp; meanwhile another copy writes the real name and
+  // our verification throws. Nothing may remove or restore over that copy.
   state.decryptPlan = [() => { fs.writeFileSync(sealed, other); throw new Error('read-back denied'); }];
 
-  assert.throws(load, (err) => err.code === 'IDENTITY_CHANGED');
-  assert.deepEqual(fs.readFileSync(sealed), other, 'the replacement is left in place, not removed');
+  assert.throws(load, /read-back denied/);
+  assert.deepEqual(fs.readFileSync(sealed), other, 'the other copy is left in place, never removed');
   assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
+  assert.deepEqual(publishTemps(), []);
 });
 
 test('a verified publish does not retire the legacy key when tls.json was replaced meanwhile', (t) => {
@@ -294,15 +306,13 @@ test('a verified publish does not retire the legacy key when tls.json was replac
   assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is not retired');
 });
 
-test('a failed rollback is a distinct, path-free recovery error, not the Keychain dialog', (t) => {
-  const { calls, loadForStartup, generateLegacy, state } = fixture(t);
+test('a filesystem error is a storage dialog, not the Keychain one', (t) => {
+  const { calls, loadForStartup, generateLegacy } = fixture(t);
   generateLegacy();
-  const sealed = store.filePath('identity/tls.json');
-  state.decryptPlan = [new Error('read-back denied')];
-  const originalRm = fs.rmSync;
-  const mock = t.mock.method(fs, 'rmSync', (file, options) => {
-    if (file === sealed) throw new Error(`EACCES: ${file}`);
-    return originalRm(file, options);
+  const mock = t.mock.method(fs, 'linkSync', () => {
+    const err = new Error('EIO: i/o error');
+    err.code = 'EIO';
+    throw err;
   });
   try {
     assert.equal(loadForStartup(), null);
@@ -313,7 +323,61 @@ test('a failed rollback is a distinct, path-free recovery error, not the Keychai
   assert.equal(calls.quit, 1, 'one quit');
   const shown = `${calls.dialogText.title} ${calls.dialogText.message}`;
   assert.match(shown, /identity/i, 'it names the identity');
-  assert.doesNotMatch(shown, /Keychain|tls\.json|EACCES|\//i, 'no Keychain prompt, path or inner error');
+  assert.match(shown, /save|disk/i, 'it names the storage problem');
+  assert.doesNotMatch(shown, /Keychain|tls\.json|EIO|\//i, 'no Keychain prompt, path or inner error');
+  assert.equal(fs.existsSync(store.filePath('identity/tls.json')), false, 'nothing published');
+  assert.equal(fs.existsSync(store.filePath('identity/key.pem')), true, 'the legacy key is kept');
+});
+
+test('a replacement after the link is caught by its inode: it stays and retires no legacy key', (t) => {
+  const { load, generateLegacy } = fixture(t);
+  const legacy = generateLegacy();
+  const sealed = store.filePath('identity/tls.json');
+  const legacyKey = store.filePath('identity/key.pem');
+  const otherPath = store.filePath('identity/other.json');
+  const other = Buffer.from('{"encryptedKey":"other","certPem":"other"}');
+  fs.writeFileSync(otherPath, other);
+  const originalLink = fs.linkSync;
+  const mock = t.mock.method(fs, 'linkSync', (from, to) => {
+    originalLink(from, to);
+    // Another copy renames its file over the name we just linked.
+    fs.renameSync(otherPath, to);
+  });
+  try {
+    assert.throws(load, (err) => err.code === 'IDENTITY_CHANGED');
+  } finally {
+    mock.mock.restore();
+  }
+  assert.deepEqual(fs.readFileSync(sealed), other, 'the replacement stays, never removed or restored over');
+  assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is not retired');
+  assert.deepEqual(publishTemps(), []);
+});
+
+test('a filesystem without hard links keeps the matching legacy pair, and a fresh identity fails safely', (t) => {
+  const { load, generateLegacy, dir } = fixture(t);
+  const legacy = generateLegacy();
+  const sealed = store.filePath('identity/tls.json');
+  const legacyKey = store.filePath('identity/key.pem');
+  const mock = t.mock.method(fs, 'linkSync', () => {
+    const err = new Error('operation not supported');
+    err.code = 'ENOTSUP';
+    throw err;
+  });
+  try {
+    const kept = load();
+    assert.equal(kept.fp, fingerprint(legacy.certPem), 'the legacy fingerprint is kept');
+    assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
+    assert.equal(fs.existsSync(sealed), false, 'nothing is published');
+    assert.deepEqual(publishTemps(), []);
+
+    // A fresh identity has no legacy pair to keep: it fails instead of writing a plaintext key.
+    fs.rmSync(store.filePath('identity'), { recursive: true, force: true });
+    assert.throws(load, (err) => err.kind === 'storage');
+    assert.equal(fs.existsSync(sealed), false);
+    assertNoPlaintextKey(dir);
+  } finally {
+    mock.mock.restore();
+  }
 });
 
 // ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@ TwinDesk on a Mac keeps one device identity: `macId` in `settings.json`, a deriv
 
 This page is the design for starting that identity with **no Keychain entitlement**: no `keychain-access-groups`, no provisioning profile, no privileged helper, no direct Keychain API, and no `security` command. The only Keychain use is `safeStorage` under the app's own code signature.
 
-This page and its synthetic fixture, [mac/test/identity-startup.test.js](../mac/test/identity-startup.test.js), are docs and tests. `mac/identity.js` now carries the verified publish and rollback below; the one in-flight readiness gate, `mac/main.js` and `mac/mesh/main.js` are unchanged. Each rule below is marked **now** (in the code) or **design** (not yet in the runtime).
+This page and its synthetic fixture, [mac/test/identity-startup.test.js](../mac/test/identity-startup.test.js), are docs and tests. `mac/identity.js` now carries the verified exclusive publish below; the one in-flight readiness gate, `mac/main.js` and `mac/mesh/main.js` are unchanged. Each rule below is marked **now** (in the code) or **design** (not yet in the runtime).
 
 ## What the identity is
 
@@ -70,31 +70,35 @@ An existing `encryptedKey` is never re-sealed and an existing certificate is nev
 | The `safeStorage` item is missing | Electron would make a new key, and the old ciphertext would not open | The decrypt fails; treat it as a denial. Do not regenerate. |
 | `tls.json` unparsable | Unknown state | Refuse, keep the file, do not overwrite. |
 
-## Publish and rollback (now)
+## Publish (now)
 
-Migration writes the sealed copy and the certificate together, then verifies before deleting the legacy key:
+Migration writes the sealed copy and the certificate to an exclusive random temp, verifies that temp, and only then publishes it with one exclusive hard link:
 
 ```
-assert tls.json is still absent        // migration runs only when it was
-create tls.json exclusively with { encryptedKey, certPem }
-                                      // a file that appeared meanwhile is never overwritten
-if not (read back, decrypt, key matches cert, fingerprint equal):
-    if tls.json is still exactly what this process wrote: remove it
-    else: leave the other copy untouched
-    throw                            // key.pem is untouched
-if tls.json is still exactly what this process wrote:
-    remove key.pem
-    return the verified identity
-else:
-    throw                            // key.pem is kept; the other copy stays
+assert tls.json is still absent         // migration runs only when it was
+open <tls.json>.<pid>.<random>.publish.tmp with O_CREAT|O_EXCL   // wx+, read and write
+write { encryptedKey, certPem }; fsync
+read the temp through its open descriptor
+decrypt, key matches cert, fingerprint equal?
+    no: close and unlink the temp, throw     // nothing published; key.pem untouched
+link temp -> tls.json                  // the only publish; EEXIST = another copy won
+    unsupported link (EPERM/ENOTSUP/EOPNOTSUPP/EXDEV/EMLINK):
+        matching legacy pair: keep it and return it
+        fresh identity: throw           // never write a plaintext key
+fstat(temp) vs stat(tls.json): same dev and ino?
+    no: throw IDENTITY_CHANGED          // a rename replaced it; the file stays
+remove key.pem
+return the verified identity
 ```
 
-- Verification is a real read-back and decrypt, not just a file-exists check.
-- The migration is reached only when `tls.json` was absent, so one on disk at publish time belongs to another copy. It is never overwritten, and it is never deleted or restored over if it replaces ours during the decrypt.
-- The file is read again after the decrypt. Only the bytes this process wrote may be rolled back, and only they may retire `key.pem`; a successful decrypt of a file the disk no longer holds returns nothing.
-- `key.pem` is removed only after verification.
-- If rollback itself fails, the legacy key is still kept and the failure is reported as its own recovery error (`IDENTITY_ROLLBACK`), not as a Keychain denial. Its message names no path and no inner error. No path leaves the legacy key deleted with an unverified sealed copy.
-- A publish that throws before the rename leaves the legacy key in place (the fixture checks this against the real `identity.js`).
+- The publish is a hard link, never a rename. `tls.json` is never renamed over and never removed: if another copy owns it, its bytes stay exactly as they are.
+- Verification is a real read-back through the still-open descriptor and a decrypt, not a file-exists check. A temp that does not verify is unlinked and nothing is published.
+- The temp is created exclusively under a random name, so it never writes into another process's temp, and `wx+` allows the read-back from the same descriptor.
+- The inode check ties the published name to the temp this process still holds open. A replacement after the link is refused, and the legacy key is not retired.
+- `key.pem` is removed only after the verified publish and the inode check.
+- A filesystem without hard links cannot publish exclusively. It keeps the matching legacy pair (the same fallback as an unavailable encryption provider) and writes no plaintext key; a fresh identity with no legacy pair fails instead.
+- Errors are tagged by source: a filesystem error is storage, a `safeStorage` error is the Keychain, anything else is generic. Startup shows one dialog chosen by that tag.
+- A publish that throws before the link leaves the legacy key in place (the fixture checks this against the real `identity.js`).
 
 ## Invariants and where they are checked
 
@@ -109,13 +113,14 @@ else:
 | An existing `encryptedKey` and certificate are reused | real `identity.js` |
 | A failed publish keeps the legacy key | real `identity.js` |
 | Both mains gate every listener on the one load, consume `macId`/`macName` from it, and Mesh's `selfId` is the loaded `macId` | source scan of both mains, with mutants |
-| Verified publish: an appeared `tls.json` is never overwritten, a replacement during the decrypt is never deleted, restored over or returned, and the legacy key is retired only for the bytes this process verified | real `identity.js`, synthetic `safeStorage` |
-| A failed rollback is a distinct, path-free recovery dialog, not the Keychain one | real `identity.js` and `loadForStartup`, synthetic `safeStorage` |
+| Exclusive publish: an existing `tls.json` is never overwritten, renamed over or removed; the temp verifies before the link; a replacement after the link is caught by dev/ino and retires no legacy key; a filesystem without hard links keeps the legacy pair or fails without a key | real `identity.js`, synthetic `safeStorage` |
+| Errors are tagged by source: a filesystem error shows the storage dialog, a `safeStorage` error the Keychain one, anything else the generic one, each path-free | real `identity.js` and `loadForStartup`, synthetic `safeStorage` |
 
 ## Limits
 
 - **No-prompt is not claimed, and is unverified.** macOS may ask for Keychain access when the app's signature differs from the one that created the item, when the item's ACL does not include this app, when the login Keychain is locked, or when another copy of the app owns the item. This round did not run a real signed app against the real Keychain, so nothing here proves whether a prompt appears, how often, or which macOS versions do it.
 - The fixture stubs `safeStorage` as a reversible byte transform. It proves control flow, byte preservation, gating and the design models, not OS behavior.
+- **Single-writer assumption.** Publishing assumes one copy of TwinDesk migrates at a time. The hard link and the inode check are each atomic, but there is no portable compare-and-swap between them: a rename that lands after the inode check but before `key.pem` is removed cannot be detected. A replacement before the check is refused. No promise is made beyond what those two atomic steps can see.
 - Without an entitlement or a helper there is no way to bypass a denial. The design's answer is to stop cleanly, not to find another way in.
 - A build whose signature changes between runs can prompt or be denied on each run. Ad-hoc signing changes the identity every build; fork builds use the pinned Apple Development identity instead (see `AGENTS.md`).
 - `safeStorage` is per login user. Another user or a copied profile cannot read it.

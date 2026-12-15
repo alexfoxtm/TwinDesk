@@ -5838,3 +5838,53 @@ New cases: a `tls.json` published before the write is untouched; a failed read-b
 - The exclusive create is atomic for the absent case (hard link). For the fallback rename on a filesystem without hard links, a replacement landing between the last check and the rename could still be overwritten; no portable compare-and-swap exists.
 - The in-flight readiness gate stays a design model in the test.
 - No real Keychain, profile, key, signer or entitlement was read or changed; no device or input, contacts, stash, push or delegation.
+
+---
+
+# Receipt: exclusive verified publish, post-Fable pass (SubQ writer, round 4/4)
+
+- Worktree: `.t3/worktrees/twindesk/t3-4c07e2f1-535575386625db94`
+- Branch: `t3/verify-identity-retirement`, base `909cb321` (round 3)
+- Files: `mac/identity.js`, `mac/test/identity-startup.test.js`, `docs/mac-identity-startup.md`, `docs/tests.md`, this receipt. No push, no device, no signing, no Keychain, no heavy build, no delegation.
+
+## Approach A: verify before publishing, publish by exclusive link only
+
+The round-3 publish could rename over a `tls.json` and could roll back (remove) one. This pass removes both:
+
+1. The sealed `{ encryptedKey, certPem }` is written to an exclusive random temp (`openSync(tmp, 'wx+', 0o600)`) and `fsync`ed. The random name means it never writes into another process's temp.
+2. The temp is read back through its **still-open descriptor**, decrypted, and checked against the stored certificate and fingerprint. A failure unlinks the temp and publishes nothing; `key.pem` stays.
+3. The only publish is `fs.linkSync(tmp, target)`. `EEXIST` is `IDENTITY_CHANGED`. A `tls.json` is never renamed over and never removed.
+4. After the link, `fstat(fd)` is compared with `stat(target)` by dev and ino. A mismatch is `IDENTITY_CHANGED`, the other file stays, and `key.pem` is not retired.
+5. Only then is `key.pem` removed.
+6. A filesystem that cannot hard-link (`EPERM`/`ENOTSUP`/`EOPNOTSUPP`/`EXDEV`/`EMLINK`) keeps the matching legacy pair (the encryption-failure fallback) and writes no plaintext key; a fresh identity throws.
+7. Errors are tagged by source: filesystem `storage`, `safeStorage` `keychain`, anything else (default) `generic`. `loadForStartup` picks one path-free dialog per tag; `IDENTITY_ROLLBACK` is gone.
+
+## Tests (red first, exit read from the log)
+
+Interpreter: the host `node`; synthetic `safeStorage` (a reversible byte transform) and stubbed Electron; no real Keychain, profile, key or signer.
+
+| Check | Command | Exit |
+|---|---|---|
+| After the change | `node --test mac/test/identity-startup.test.js mac/test/identity-storage.test.js` | 0 (`tests 29`, `pass 29`, `fail 0`) |
+| Syntax | `node --check mac/identity.js`, `node --check mac/test/identity-startup.test.js` | 0 each |
+| Reachability | `check_reachable.py .` | 0 (`27 files, 27 reachable, 0 not`) |
+
+New and adapted cases prove: a competing writer that publishes before us is refused before any read-back and its bytes stay; a `tls.json` that appears during the read-back is preserved and nothing is published; a replacement after the link is caught by dev/ino, stays, and retires no legacy key; a filesystem without hard links keeps the legacy pair while a fresh identity fails without a key; a temp that does not verify (Keychain error or a non-key plaintext) publishes nothing and keeps `key.pem`; and an `EIO` from the link shows the storage dialog, not the Keychain one.
+
+## Mutants (applied alone to a backed-up `identity.js`, run, then restored)
+
+| Mutant | Exit | Caught by |
+|---|---|---|
+| inode check forced true | 1 | `a replacement after the link is caught by its inode` |
+| initial absent check removed | 1 | `a tls.json another writer published before the publish is never overwritten` (`calls.decrypt` is not 0) |
+| `EEXIST` tagged storage instead of changed | 1 | `a verified publish does not retire the legacy key when tls.json was replaced meanwhile` |
+| unsupported-link fallback removed | 1 | `a filesystem without hard links keeps the matching legacy pair` |
+| publish without verifying the temp | 1 | `a temp that does not verify is never published` |
+
+## Limits
+
+- **Single-writer assumption.** One copy migrates at a time. The link and the inode check are each atomic, but there is no portable compare-and-swap between them: a rename after the inode check and before `key.pem` is removed cannot be detected. A replacement before the check is refused.
+- The check catches replacement of the directory entry (rename/unlink+create), not in-place modification of the same inode; another writer that edits the linked file in place is outside the assumption.
+- The fixture stubs Electron and `safeStorage`; it proves control flow, byte preservation and tagging, not OS behavior or a real Keychain prompt.
+- The in-flight readiness gate stays a design model in the test.
+- No real Keychain, profile, key, signer or entitlement was read or changed; no device or input, contacts, stash, push or delegation.
