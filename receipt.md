@@ -4194,3 +4194,31 @@ Selecting a TV or phone from the sidebar while a web device's Overview (`wd-over
 | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (27 docs, 27 reachable, 0 not) |
 
 **Limits.** No-prompt is not claimed and is unverified: this round never touched the real Keychain, a signed app, the app's data or a real key. The fixture stubs Electron `safeStorage` as a reversible byte transform. It proves control flow, byte preservation, source order and the design models; it does not prove macOS prompt behavior. The readiness gate and the verified publish are design models in the fixture, not runtime code. A real-build verification plan is in the doc.
+
+## 2026-12-15 · Mac identity startup, round 2/3 (design and synthetic model fixes)
+
+**DESIGN** on `t3/mac-identity-startup-design`, base `652df3e2` (round 1). Fixes to the design and its fixture only; no runtime file changed.
+
+- Files: `mac/test/identity-startup.test.js`, `docs/mac-identity-startup.md`, `docs/tests.md` (coverage row), this receipt. `mac/identity.js`, `mac/main.js` and `mac/mesh/main.js` are untouched. No push, device, build, signing, key, contact, stash or delegation.
+
+**In-flight promise.** The doc's `ready()` used `flight ??= new Promise((resolve) => resolve(loadTlsIdentity()))`, whose executor runs the loader before `flight` is assigned, so a synchronous reentry started a second load. The doc and the fixture now publish `flight` first and invoke the loader after. A new design test reenters from inside the loader and asserts one load and the same promise.
+
+**Mesh Discovery ordering.** The mains fixture now checks `discovery = new Discovery(` in `mac/mesh/main.js` too (it was in the `main.js` list only), and `gateProblems` pins the listeners' relative order, not just their position after the gate. The test moves Mesh `Discovery` before the identity load and asserts the check goes red, beside the existing gate-removed mutant; the doc's startup step now lists Mesh `Discovery`.
+
+**Recoverable fallback versus fatal failure.** `docs/tests.md` and the doc now say that a denial with a legacy key is a recoverable fallback on the saved certificate (same fingerprint), while without one it is fatal (one dialog, one quit). A new test against the real `identity.js`: the fallback returns the saved fingerprint and certificate and keeps both files; with no legacy key `loadForStartup` returns null with one dialog and one quit.
+
+**Exits (read from the log).** Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0).
+
+| Check | Exit |
+|---|---|
+| `node --check mac/test/identity-startup.test.js` | 0 |
+| `node --test mac/test/identity-startup.test.js` (11 tests) | 0 (11 pass) |
+| Mutant: `readinessGate` back to `flight ??= new Promise(...)` | 1 (1 fail: the reentry shares it) |
+| Mutant restored | 0 (11 pass) |
+| Adjacent: `node --test mac/test/identity-storage.test.js` | 0 (10 pass) |
+| Adjacent: `node --test mac/test/startup-order.js` | 0 (1 pass) |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (27 docs, 27 reachable, 0 not) |
+
+The Mesh `Discovery` reorder mutant is built inside the test from the real source and asserted to produce problems; a green run means the check caught it.
+
+**Limits.** No-prompt is still not claimed and is unverified. The fixture stubs `safeStorage` as a reversible byte transform; this proves control flow, byte preservation, source order and the design models, not macOS prompt behavior.

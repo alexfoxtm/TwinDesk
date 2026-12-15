@@ -23,7 +23,7 @@ function fixture(t, { encryptionAvailable = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-identity-startup-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   store.init(dir);
-  const calls = { available: 0, encrypt: 0, decrypt: 0 };
+  const calls = { available: 0, encrypt: 0, decrypt: 0, quit: 0, dialog: 0 };
   const state = { encryptionAvailable, decryptDenied: false };
   const safeStorage = {
     isEncryptionAvailable() { calls.available++; return state.encryptionAvailable; },
@@ -37,8 +37,8 @@ function fixture(t, { encryptionAvailable = true } = {}) {
     },
   };
   const electron = {
-    app: { getPath: () => dir, quit() {} },
-    dialog: { showErrorBox() {} },
+    app: { getPath: () => dir, quit() { calls.quit++; } },
+    dialog: { showErrorBox() { calls.dialog++; } },
     safeStorage,
   };
   const originalLoad = Module._load;
@@ -53,6 +53,7 @@ function fixture(t, { encryptionAvailable = true } = {}) {
   return {
     dir, calls, state,
     load() { return identityModule().load(store.loadSettings()); },
+    loadForStartup() { return identityModule().loadForStartup(store.loadSettings()); },
     generateLegacy() {
       fs.mkdirSync(store.filePath('identity'));
       execFileSync('/usr/bin/openssl', [
@@ -100,6 +101,28 @@ test('a denied decrypt is one attempt, and the sealed identity is left byte for 
 
   state.decryptDenied = false;
   assert.equal(load().fp, first.fp, 'the identity is intact after the denial');
+});
+
+test('a denied decrypt is a recoverable fallback with a legacy key, and fatal without one', (t) => {
+  const { calls, state, load, loadForStartup } = fixture(t);
+  const first = load();
+  const sealed = store.filePath('identity/tls.json');
+  const before = fs.readFileSync(sealed);
+
+  // Recoverable: the legacy key still on disk starts with the saved certificate.
+  fs.writeFileSync(store.filePath('identity/key.pem'), first.keyPem);
+  state.decryptDenied = true;
+  const recovered = load();
+  assert.equal(recovered.fp, first.fp, 'the fallback keeps the paired fingerprint');
+  assert.equal(recovered.certPem, first.certPem, 'the saved certificate is used');
+  assert.deepEqual(fs.readFileSync(sealed), before, 'tls.json is unchanged');
+  assert.equal(fs.existsSync(store.filePath('identity/key.pem')), true, 'the legacy key is kept');
+
+  // Fatal: no legacy key, so startup shows one dialog and quits once.
+  fs.rmSync(store.filePath('identity/key.pem'));
+  assert.equal(loadForStartup(), null);
+  assert.equal(calls.dialog, 1, 'one dialog');
+  assert.equal(calls.quit, 1, 'one quit');
 });
 
 test('an unavailable provider asks for no decrypt and writes no key', (t) => {
@@ -166,18 +189,36 @@ function gateProblems(source, listeners) {
   const loadAt = source.indexOf('identity.loadForStartup(settings)');
   const gateAt = source.indexOf('if (!id) return;', loadAt);
   if (loadAt < 0 || gateAt < loadAt) problems.push('the identity gate does not follow the load');
+  let previousAt = gateAt;
+  let previousName = 'the identity gate';
   for (const listener of listeners) {
     const at = source.indexOf(listener);
-    if (at < 0) problems.push(`${listener} not found`);
-    else if (at < gateAt) problems.push(`${listener} can start before the identity gate`);
+    if (at < 0) { problems.push(`${listener} not found`); continue; }
+    if (at < gateAt) problems.push(`${listener} can start before the identity gate`);
+    else if (at < previousAt) problems.push(`${listener} starts before ${previousName}`);
+    previousAt = at;
+    previousName = listener;
   }
   return problems;
 }
 
-test('both mains start no listener before the one identity load succeeds', () => {
+// Move one source line (the first containing needle) just before another (anchor).
+function moveLineBefore(source, needle, anchor) {
+  const lines = source.split('\n');
+  const at = lines.findIndex((line) => line.includes(needle));
+  assert.ok(at >= 0, `${needle} not found`);
+  const [line] = lines.splice(at, 1);
+  const to = lines.findIndex((l) => l.includes(anchor));
+  assert.ok(to >= 0, `${anchor} not found`);
+  lines.splice(to, 0, line);
+  return lines.join('\n');
+}
+
+test('both mains start no listener before the one identity load succeeds, in order', () => {
   const cases = [
     ['main.js', ['server = new Server(', 'discovery = new Discovery(']],
-    [path.join('mesh', 'main.js'), ['server = new Server(', 'mesh = new Mesh(', 'hub = new Hub(']],
+    [path.join('mesh', 'main.js'),
+      ['server = new Server(', 'discovery = new Discovery(', 'mesh = new Mesh(', 'hub = new Hub(']],
   ];
   for (const [main, listeners] of cases) {
     const source = fs.readFileSync(path.join(__dirname, '..', main), 'utf8');
@@ -185,6 +226,10 @@ test('both mains start no listener before the one identity load succeeds', () =>
     // The check itself: without the gate it must go red.
     const mutant = source.replace('if (!id) return;', '');
     assert.notDeepEqual(gateProblems(mutant, listeners), [], `${main}: the check catches a missing gate`);
+    // And a listener moved before the gate, Discovery first, must go red too.
+    const reordered = moveLineBefore(source, 'discovery = new Discovery(', 'id = identity.loadForStartup(settings);');
+    assert.notDeepEqual(gateProblems(reordered, listeners), [],
+      `${main}: the check catches Discovery moved before the gate`);
   }
 });
 
@@ -193,12 +238,33 @@ test('both mains start no listener before the one identity load succeeds', () =>
 // these yet; they are the doc's rules in miniature so a later round can lift them into
 // mac/identity.js and keep these checks as the contract.
 
-// One in-flight readiness: the first caller starts the load and every later caller,
-// before or after it settles, gets that same promise. A rejection is kept too.
+// One in-flight readiness: the promise is published before the loader runs, so the
+// first caller starts the load and every later caller, even one that reenters from
+// inside the loader, gets that same promise. A rejection is kept too.
 function readinessGate(load) {
   let flight = null;
-  return () => (flight ??= new Promise((resolve) => resolve(load())));
+  return () => {
+    if (flight) return flight;
+    let resolve, reject;
+    flight = new Promise((res, rej) => { resolve = res; reject = rej; });
+    try { resolve(load()); } catch (err) { reject(err); }
+    return flight;
+  };
 }
+
+test('design: the in-flight promise is published before the loader runs, so a synchronous reentry shares it', async () => {
+  let loads = 0;
+  let reentered = null;
+  const gate = readinessGate(() => {
+    loads++;
+    reentered = gate(); // asks again from inside the loader, before it returns
+    return 'identity';
+  });
+  const outer = gate();
+  assert.equal(loads, 1, 'the reentry starts no second load');
+  assert.equal(reentered, outer, 'the reentry gets the same in-flight promise');
+  assert.equal(await outer, 'identity');
+});
 
 test('design: one in-flight identity load serves Direct and Mesh, and a denial is final', async () => {
   let loads = 0;

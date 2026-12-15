@@ -20,7 +20,7 @@ The private key never leaves the profile except as `safeStorage` ciphertext. No 
 1. **No Keychain work first (now).** `store.init`, `store.loadSettings`, the language and the module filter run before any identity read. Nothing else may call `safeStorage` before step 3 settles.
 2. **One readiness (design).** The first consumer starts the single identity load; every other consumer gets the same promise. Direct and Mesh both await it, as do the UI and any later request.
 3. **Load (now, with the rules below).** The sealed key is decrypted at most once per process.
-4. **Success, then listeners (now by order; design to keep it).** Only after the identity resolves does `mac/main.js` construct its `Server` and `Discovery`, and `mac/mesh/main.js` its `Server`, `Mesh` and `Hub`. On failure, one dialog and `app.quit()`, and no listener is constructed.
+4. **Success, then listeners (now by order; design to keep it).** Only after the identity resolves does `mac/main.js` construct its `Server` and then its `Discovery`, and `mac/mesh/main.js` its `Server`, `Discovery`, `Mesh` and `Hub`, in that order. On failure, one dialog and `app.quit()`, and no listener is constructed.
 
 Both mains call `identity.loadForStartup(settings)` exactly once and return on a null identity before any listener. The fixture reads that order from the real sources and fails on a missing gate.
 
@@ -29,10 +29,15 @@ Both mains call `identity.loadForStartup(settings)` exactly once and return on a
 ```js
 let flight = null;
 function ready() {
-  return (flight ??= new Promise((resolve) => resolve(loadTlsIdentity())));
+  if (flight) return flight;
+  let resolve, reject;
+  flight = new Promise((res, rej) => { resolve = res; reject = rej; });
+  try { resolve(loadTlsIdentity()); } catch (err) { reject(err); }
+  return flight;
 }
 ```
 
+- The promise is published before the loader runs. A loader that asks again synchronously, directly or through a listener it constructs, gets the same flight instead of starting a second decrypt. The fixture asserts that reentry.
 - The first caller starts the load; later callers share it, before or after it settles.
 - A rejection is kept. A denial is never retried in the same process: no second decrypt, no "try again with plaintext", no regeneration.
 - A settled success is reused; a second caller never decrypts again.
@@ -57,7 +62,7 @@ An existing `encryptedKey` is never re-sealed and an existing certificate is nev
 
 | What happened | What it means | What the design does |
 |---|---|---|
-| Keychain locked, or the person denies | The ciphertext cannot be read now | Keep `tls.json`, use a legacy key if there is one, else show one dialog and quit. No retry. |
+| Keychain locked, or the person denies | The ciphertext cannot be read now | Keep `tls.json`. With a legacy key, use it on the saved certificate: recoverable, startup continues with the same fingerprint. Without one, show one dialog and quit: fatal. No retry. |
 | `safeStorage` encryption unavailable | No Keychain-backed seal on this system | Start a legacy identity if one exists; otherwise quit without writing a key. |
 | The `safeStorage` item is missing | Electron would make a new key, and the old ciphertext would not open | The decrypt fails; treat it as a denial. Do not regenerate. |
 | `tls.json` unparsable | Unknown state | Refuse, keep the file, do not overwrite. |
@@ -85,8 +90,9 @@ remove key.pem
 
 | Invariant | Check |
 |---|---|
-| One in-flight load; a denial is final | design model in `identity-startup.test.js` |
+| One in-flight load, published before the loader runs; a denial is never retried | design model in `identity-startup.test.js` |
 | A denial writes nothing and leaves `tls.json` unchanged | real `identity.js`, synthetic `safeStorage` |
+| A denial with a legacy key is a recoverable fallback on the saved certificate; without one it is fatal (one dialog, one quit) | real `identity.js` and `loadForStartup`, synthetic `safeStorage` |
 | No new plaintext key when the provider is unavailable | real `identity.js` |
 | An existing `encryptedKey` and certificate are reused | real `identity.js` |
 | A failed publish keeps the legacy key | real `identity.js` |
