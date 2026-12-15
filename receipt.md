@@ -12779,3 +12779,35 @@ for (const k of ["Saving","Sending…","That didn’t work"]) {
 - `shared/test/i18n.js` checks that each key is present with matching placeholders, not that a translation reads well. The new values follow the same catalogs' existing wording, but native-speaker review remains for quality.
 - Only the six Node i18n checks above ran. The Electron i18n window tests, device installs and rendering were not run.
 - No Phone Files runtime/test edit, device or screen input, contacts, signing, stash, push, delegation or heavy build was used. The only Git action is a local commit on top of `02fec6dd`.
+
+# Receipt R4: File Shelf tab describes the Mac shelf, with one open action (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-6ef5d00e-aaf63d380509c585`, fast-forwarded from `94eb6cd1` to `5df5cba4` (clean tree, `git merge --ff-only`), local branch `t3/fix-mac-file-shelf-open`. No push.
+- Scope: `shared/ui-shelf.js`, the nine `shared/lang` catalogs it uses, a new `shared/test/ui-shelf-tab.js`, and the `docs/tests.md` row. No transport, IPC or window behavior changed.
+
+## What changed
+
+- The Mac shelf retired its holding surface in `7be3936f` and kept the read-only window in `mac/file-shelf.js`: `show()` takes no view, the preload exposes only `read`, `onState`, `reveal`, `drag` and `close`, and `mac/ipc.js` and both mains discard a view argument. The tab still promised under-pointer opening, drop-to-keep, right-click Copy/Move and a share corner, and offered two buttons that opened the same window and list.
+- `shared/ui-shelf.js`: one open button (`api.showFileShelf()`), and four steps that match the window: it opens at the top-right corner, lists what TwinDesk already received newest first, supports drag-out and Show in Finder, and leaves an edge mark while it holds something. Shake to open and its setting are unchanged.
+- `shared/lang/{en,zh-CN,zh-TW,ru,tr,pt-BR,de,es,he}.js`: the four new English keys and their translations, beside the shelf keys. The old step keys stay in every catalog (unused, not removed).
+- `shared/test/ui-shelf-tab.js`: the regression. It mounts the real `shared/ui-shelf.js` in a synthetic DOM with the real `UI` control shapes. Before the fix it failed on two buttons and on the first retired promise; after it passes.
+- `docs/tests.md`: the `File Shelf tab` row.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red before the fix | `node shared/test/ui-shelf-tab.js` | `1` (1 pass, 2 fail: 2 open buttons, `...under the pointer` promised) |
+| File Shelf tab | `node shared/test/ui-shelf-tab.js` | `0` (3 pass, 0 fail) |
+| Catalog | `node shared/test/i18n.js` | `0` (3919 catalog entries) |
+| Mac source keys | `node shared/test/mac-i18n.js` | `0` |
+| Mac i18n | `node shared/test/i18n-mac.js` | `0` |
+| Syntax | `node --check shared/ui-shelf.js`, each edited catalog, and `shared/test/ui-shelf-tab.js` | `0` (each) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is synthetic: the buttons, steps and switch are read from the mounted tab, but no real control window, shelf window or animation was rendered.
+- The drawing still illustrates the retired holding shelf (kept file, share corner). The brief's option 1 corrects the steps and the buttons only; redrawing it is option 3, with the holding-shelf port, for the owner.
+- The eight translations are new text reviewed only by the placeholder/key test, not by native speakers.
+- Only the checks above ran, not the full hosted gate. No device or screen input, real data, signing, stash, push, delegation or heavy build was used.
