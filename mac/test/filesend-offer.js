@@ -87,7 +87,7 @@ const tried = (s, t) => s.calls.filter((m) => m.t === t);
   const sender = new FileSend(s, settings);
   const r = sender.sendBatch([a], 'paste', 'paste-1');
   assert.equal(r && r.files, 1);
-  assert.equal(sender.batches.get('paste-1').pasteOwner, s.current, 'a Direct paste batch knows its owner');
+  assert.equal(sender.batches.get('paste-1').owner, s.current, 'a Direct paste batch knows its owner');
 
   const no = fakeServer((m) => m.t !== T.FILE_OFFER);
   const sender2 = new FileSend(no, settings);
@@ -102,9 +102,26 @@ const tried = (s, t) => s.calls.filter((m) => m.t === t);
   const sender = new FileSend(s, settings);
   sender.sendBatch([a], 'send');
   const offer = of(s, T.FILE_OFFER)[0];
-  s.emit(`t:${T.FILE_REFUSE}`, { t: T.FILE_REFUSE, id: offer.id, why: 'not_allowed' });
+  s.emit(`t:${T.FILE_REFUSE}`, { t: T.FILE_REFUSE, id: offer.id, why: 'not_allowed' }, s.current);
   assert.equal(sender.batches.size, 0);
   assert.equal(sender.outgoing.size, 0);
+}
+
+// 6. A session replacement in the middle of offering: the delivered offer is not withdrawn through
+//    the new session, which never received it.
+{
+  let offers = 0;
+  const s = fakeServer((m) => {
+    if (m.t !== T.FILE_OFFER) return true;
+    if (++offers === 1) return true;
+    s.current = { deviceId: 'pc2', name: 'Other', ws: { readyState: 1, OPEN: 1, bufferedAmount: 0 } };
+    return false;
+  });
+  const sender = new FileSend(s, settings);
+  assert.equal(sender.sendBatch([a, b, c], 'send'), null);
+  assert.equal(sender.batches.size, 0, 'no ghost batch');
+  assert.equal(sender.outgoing.size, 0, 'no file left offered');
+  assert.deepEqual(of(s, T.FILE_CANCEL), [], 'no withdrawal goes to the replacement');
 }
 
 console.log('filesend offer: ok');
