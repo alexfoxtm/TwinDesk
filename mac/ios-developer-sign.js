@@ -2,7 +2,6 @@
 'use strict';
 
 const { execFile } = require('node:child_process');
-const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const { existsSync } = require('node:fs');
 const os = require('node:os');
@@ -10,6 +9,8 @@ const path = require('node:path');
 const { promisify } = require('node:util');
 const { DEVELOPER_APP: APP } = require('../shared/iossign.js');
 const { compare, parse } = require('../shared/updates.js');
+const { profileUsability } = require('./ios-profile-usability.js');
+const { decodeProfile, SKIPPED_UNREADABLE } = require('./ios-profile-facts.js');
 
 const TEAM = '5H4D7574Z4';
 const IDENTITY = '80F731EE19E02914C4634D57E8F7B1ADDDD63FD2';
@@ -327,6 +328,7 @@ function create({
     const chosen = new Map();
     let expired = false; // a profile that passed every check but has run out
     const plist = path.join(work, 'profile.plist');
+    const snapshot = path.join(work, 'candidate.mobileprovision');
     const now = Date.now();
     for (const dir of profileDirs) {
       let files;
@@ -337,41 +339,35 @@ function create({
       for (const file of files.sort((a, b) => a.name.localeCompare(b.name))) {
         signal.throwIfAborted();
         if (!file.isFile() || !file.name.endsWith('.mobileprovision')) continue;
-        try {
-          const raw = await fs.readFile(path.join(dir, file.name));
-          const snapshot = path.join(work, 'candidate.mobileprovision');
-          await fs.writeFile(snapshot, raw);
-          await fs.writeFile(plist, await command(signal, '/usr/bin/security', ['cms', '-D', '-i', snapshot]));
-          const entitlements = JSON.parse(await extract(signal, plist, 'Entitlements', 'json'));
-          const appId = entitlements['application-identifier'];
-          const id = [APP, ...EXTENSIONS].find((bundle) => appId === `${TEAM}.${bundle}`);
-          if (!id || entitlements['get-task-allow'] !== true || entitlements['com.apple.developer.team-identifier'] !== TEAM) continue;
-          const team = JSON.parse(await extract(signal, plist, 'TeamIdentifier', 'json'));
-          const platform = JSON.parse(await extract(signal, plist, 'Platform', 'json'));
-          const provisioned = JSON.parse(await extract(signal, plist, 'ProvisionedDevices', 'json'));
-          if (!Array.isArray(team) || !team.includes(TEAM) || !Array.isArray(platform) || !platform.includes('iOS')
-              || !Array.isArray(provisioned) || !provisioned.some((device) => typeof device === 'string' && device.toUpperCase() === udid)) continue;
-          const expiration = await extract(signal, plist, 'ExpirationDate');
-          const certs = await extract(signal, plist, 'DeveloperCertificates', 'xml1');
-          const leaf = [...certs.matchAll(/<data>([^<]+)<\/data>/g)]
-            .map((m) => Buffer.from(m[1], 'base64')).find((der) => crypto.createHash('sha1').update(der).digest('hex').toUpperCase() === IDENTITY);
-          if (!leaf) continue;
-          const cert = new crypto.X509Certificate(leaf);
-          if (!cert.subject.split('\n').includes(`OU=${TEAM}`) || !(Date.parse(cert.validFrom) <= now && now < Date.parse(cert.validTo))) continue;
-          const expires = Math.floor(Date.parse(expiration) / 1000);
-          if (!entitlements['keychain-access-groups']?.some((group) => group === appId || group === `${TEAM}.*`)) continue;
-          if (!(expires * 1000 > now)) { expired = true; continue; }
-          if ((chosen.get(id)?.expires || 0) >= expires) continue;
-          chosen.set(id, { raw, expires, entitlement: {
-            'application-identifier': appId,
-            'com.apple.developer.team-identifier': TEAM,
-            'keychain-access-groups': [appId],
-            'get-task-allow': true,
-          } });
-        } catch {
+        let raw;
+        try { raw = await fs.readFile(path.join(dir, file.name)); } catch (error) {
           signal.throwIfAborted();
-          // Other apps, teams and unreadable profiles are never candidates.
+          // A vanished or inaccessible entry cannot be attributed to this app. Other I/O
+          // failures must surface so a broken store is never mistaken for an empty one.
+          if (!['ENOENT', 'EACCES', 'EPERM'].includes(error.code)) throw error;
+          console.error(SKIPPED_UNREADABLE);
+          continue;
         }
+        await fs.writeFile(snapshot, raw);
+        // The one decoder, shared with the renewal floor (mac/ios-profile-facts.js): another
+        // app's or team's profile is null and skipped, and so is a profile security cannot decode
+        // (it is not attributable; the note is the fixed diagnostic, with no path or profile bytes).
+        // A malformed TwinDesk profile is a typed error here too, never a silent skip.
+        const facts = await decodeProfile(snapshot, { plist, signal, team: TEAM, appIds: [APP, ...EXTENSIONS],
+          run: (executable, argv) => command(signal, executable, argv),
+          note: (message) => console.error(message) });
+        if (!facts) continue;
+        // The one usability rule, shared with the renewal floor (mac/ios-profile-usability.js).
+        const verdict = profileUsability(facts, { team: TEAM, identity: IDENTITY, udid, appIds: [APP, ...EXTENSIONS], now });
+        if (verdict.expired) { expired = true; continue; }
+        if (!verdict.usable) continue;
+        if ((chosen.get(facts.id)?.expires || 0) >= facts.expires) continue;
+        chosen.set(facts.id, { raw, expires: facts.expires, entitlement: {
+          'application-identifier': facts.appId,
+          'com.apple.developer.team-identifier': TEAM,
+          'keychain-access-groups': [facts.appId],
+          'get-task-allow': true,
+        } });
       }
     }
     if (chosen.size !== 1 + EXTENSIONS.length) {
@@ -505,7 +501,8 @@ function create({
   }
 
   // renewWithin (seconds): profiles running out sooner are renewed through Xcode first (guarded,
-  // mac/ios-provision-profiles.js); force: Refresh now always asks. onRenewal({state, message,
+  // mac/ios-provision-profiles.js; it also gets minExpiry, so a renewal never replaces a usable
+  // profile with a shorter one); force: Refresh now always asks. onRenewal({state, message,
   // before, after}) hears the outcome; a blocked renewal still installs with valid cached profiles.
   async function install(selected, signal, { minExpiry = 0, requireNewer = false, keepNewerInstalled = false,
     renewWithin = 3 * 86400, force = false, recheckAccount = false, onRenewal } = {}) {
@@ -531,6 +528,9 @@ function create({
       let missing = null;
       try { selectedProfiles = await scan(); } catch (error) {
         signal.throwIfAborted();
+        // A malformed TwinDesk profile is the decoder's typed error, not a missing set a
+        // renewal could replace: it reaches the person instead of becoming "prepare in Xcode".
+        if (error.kind === 'profile') throw error;
         missing = error;
       }
       const before = selectedProfiles ? minimum(selectedProfiles) : 0;
@@ -555,7 +555,7 @@ function create({
             return true;
           } });
           try {
-            outcome = await renewer.renew(signal, { udid: target.udid });
+            outcome = await renewer.renew(signal, { udid: target.udid, minExpiry });
           } catch {
             signal.throwIfAborted();
             outcome = { state: 'failed', message: RENEW_FAILED };
@@ -563,7 +563,7 @@ function create({
             renewer.clearCheck?.(signal);
           }
         } else {
-          try { outcome = await renewer.renew(signal, { udid: target.udid }); } catch {
+          try { outcome = await renewer.renew(signal, { udid: target.udid, minExpiry }); } catch {
             signal.throwIfAborted();
             outcome = { state: 'failed', message: RENEW_FAILED };
           }
@@ -580,6 +580,7 @@ function create({
         } else {
           try { selectedProfiles = await scan(); missing = null; } catch (error) {
             signal.throwIfAborted();
+            if (error.kind === 'profile') throw error;
             missing = error;
             selectedProfiles = null;
           }

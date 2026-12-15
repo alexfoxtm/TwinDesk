@@ -4045,3 +4045,15 @@ The signing and UI fixtures passed. The full shared, Mac, mesh, MCP, shell fixtu
 **HOLD** for `t3/keychain-gate` at `ee1804d9` against fork main `ffdab699`. A newly created or imported identity sealed only by the profiled helper can become unreadable after a return to ordinary signing. Keep this branch off main pending a restart regression check and real helper authorization.
 
 The four focused suites (keychain, identity storage, signature checks and stale build) exited 0. The staged app passed deep strict verification. Both app and bare helper reported team 5H4D7574Z4 without a keychain group. The branch's profile checker accepted 0 of 37 installed profiles. All were for mobile platforms. The local Apple Development identity alone cannot verify the privileged helper or prompt-free operation.
+
+## 2026-12-15 · Renewal floor
+
+The original `t3/refresh-identity-guard` at `0a0ffdbf` could discard a longer-lived backup when the longest replacement was unusable. It also let one unrelated unreadable file block installation. The correction through `d630bc5f` compares only usable replacements, skips inaccessible or undecodable entries with a fixed diagnostic and keeps typed errors for malformed TwinDesk profiles.
+
+The combined candidate on `6beda2c9` has the same renewal patch as the corrected branch (zero-context stable patch ID `31633fc3d7ee8ed00bb6fdd388ef91cd0a6917e8`). The adjacent test coverage rows were preserved. The access-denied regression failed before the change and passed afterward. All 39 installer tests passed. Both physical Apple targets returned the expected earliest profile expiry on December 19. No live renewal was requested.
+
+The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunning the device-selection timing fixture in isolation. The unchanged network-cache test passed 36/36 on the base without the shorter wrapper timeout. The unchanged tagged Go and Android checks passed.
+
+**ACCEPT** for `t3/refresh-identity-guard`. Independent Grok review of the full correction, including the Astra access-denied change, passed. Applied linearly on the signed-app port so main advances only by fast-forward.
+
+**Keychain remains held.** Local follow-up `c1595a6f` preserves an encrypted login fallback across signing changes and refuses to write a new plaintext key. All 22 identity and keychain fixture checks passed. The real helper profile is still missing.

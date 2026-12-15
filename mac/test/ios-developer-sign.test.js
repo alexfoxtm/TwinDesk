@@ -72,6 +72,10 @@ async function fixture(t) {
       if (!action.startsWith('list devices')) assert.equal(args[args.indexOf('--device') + 1], CORE);
       stdout = JSON.stringify({ result });
     } else if (file === '/usr/bin/security') {
+      // A profile the fixture marks unreadable fails cms the way a foreign file security cannot decode does.
+      if (args[0] === 'cms' && await f.unreadableCms?.(args.at(-1))) {
+        throw Object.assign(new Error('cms fixture'), { code: 1 });
+      }
       stdout = args[0] === 'find-identity' ? f.valid : await fs.readFile(args.at(-1), 'utf8');
     } else if (file === '/usr/bin/osascript') {
       assert.equal(args[2], path.resolve(__dirname, '../xcode-account.js'));
@@ -412,7 +416,7 @@ test('profile-only renewal runs within cfg.days or on Refresh now and never bloc
   let { renewer, developer } = make({ state: 'managed', message: 'renew in Xcode' });
   const heard = [];
   let receipt = await developer.install(target, signal, { renewWithin: 3 * 86400, onRenewal: (r) => heard.push(r) });
-  assert.deepEqual(renewer.calls, [{ udid: IPAD }], 'exactly the selected paired device');
+  assert.deepEqual(renewer.calls, [{ udid: IPAD, minExpiry: 0 }], 'exactly the selected paired device and the receipt floor');
   assert.equal(receipt.expires, f.ends, 'blocked renewal keeps the valid cached profiles');
   assert.deepEqual(receipt.renewal, { state: 'managed', before: f.ends, after: f.ends });
   assert.equal(heard[0].message, 'renew in Xcode');
@@ -740,7 +744,7 @@ async function renewRig(t, xcodebuild) {
     'other-device.mobileprovision': { ...f.profiles[0], ProvisionedDevices: [IPHONE] },
   };
   for (const [name, p] of Object.entries(unrelated)) await fs.writeFile(path.join(f.profileDir, name), JSON.stringify(p));
-  const r = { f, renew, tmp, prefs, unrelated, xcode: [], logs: [] };
+  const r = { f, renew, tmp, prefs, unrelated, xcode: [], logs: [], kept: [] };
   r.fresh = (patch = {}) => Promise.all(f.profiles.map((p, i) => fs.writeFile(path.join(f.profileDir, `fresh-${i}.mobileprovision`),
     JSON.stringify({ ...p, ExpirationDate: new Date((f.ends + 6 * 86400) * 1000).toISOString(), ...patch }))));
   r.exec = async (file, args, options) => {
@@ -750,7 +754,8 @@ async function renewRig(t, xcodebuild) {
       options.signal?.throwIfAborted();
       // Xcode sees no TwinDesk profiles for the device: they were moved aside.
       const names = await fs.readdir(f.profileDir);
-      assert.deepEqual(names.sort(), Object.keys(unrelated).sort(), 'only the device’s three TwinDesk profiles are moved aside');
+      assert.deepEqual(names.sort(), [...Object.keys(unrelated), ...r.kept].sort(),
+        'the device’s TwinDesk profiles are moved aside and every other profile stays');
       return xcodebuild(r, args, options);
     }
     return f.exec(file, args, options);
@@ -1169,6 +1174,210 @@ test('guarded automatic renewal restores the moved profiles on failure, abort, b
   assert.deepEqual(await r.names(), r.original);
   assert.deepEqual(await r.leftovers(), []);
 });
+
+test('a renewal that would replace usable profiles with earlier ones keeps the existing set', async (t) => {
+  const earlier = await renewRig(t, async (rig) => {
+    await rig.fresh({ ExpirationDate: new Date((rig.f.ends - 600) * 1000).toISOString() });
+    return { stdout: 'ok' };
+  });
+  const same = await create({ exec: earlier.f.exec, ipa: earlier.f.ipa, tmp: earlier.f.temp, profileDirs: [earlier.f.profileDir], renewer: earlier.renewer })
+    .install(target, new AbortController().signal, { minExpiry: earlier.f.ends, force: true });
+  // The replacement expires before the profiles already in use: it is refused, not installed.
+  assert.equal(same.expires, earlier.f.ends);
+  assert.equal(same.renewal.state, 'failed');
+  // The refused set did not cost the usable profiles: each original is still in its folder.
+  const names = await earlier.names();
+  for (const old of earlier.original) assert.ok(names.includes(old), old);
+  assert.deepEqual(await earlier.leftovers(), []);
+});
+
+test('a profile the installer would not use does not raise the renewal floor over a usable one', async (t) => {
+  const write = (dir, name, p) => fs.writeFile(path.join(dir, name), JSON.stringify(p));
+  // A valid replacement that outlives the usable profiles but not the unusable one.
+  const replaceAt = async (rig) => {
+    for (const [i, p] of rig.f.profiles.entries()) {
+      await write(rig.f.profileDir, `fresh-${i}.mobileprovision`,
+        { ...p, ExpirationDate: new Date((rig.f.ends + 600) * 1000).toISOString() });
+    }
+    return { stdout: 'ok' };
+  };
+  // TwinDesk's profile for this device, one shape per rule the installer applies and the floor
+  // must apply too: an excluded certificate, a non-development profile, a foreign keychain group,
+  // or a profile for another platform.
+  const shapes = {
+    'an unrelated certificate': (p) => ({ ...p, DeveloperCertificates: '<array><data>YQ==</data></array>' }),
+    'get-task-allow false': (p) => ({ ...p, Entitlements: { ...p.Entitlements, 'get-task-allow': false } }),
+    'a missing keychain group': (p) => ({ ...p, Entitlements: { ...p.Entitlements, 'keychain-access-groups': ['OTHER.*'] } }),
+    'a non-iOS platform': (p) => ({ ...p, Platform: ['macOS'] }),
+  };
+  const unusable = (p, expires, shape) => ({
+    ...shapes[shape](p),
+    ExpirationDate: new Date(expires * 1000).toISOString(),
+  });
+
+  for (const shape of Object.keys(shapes)) {
+    // Usable profiles at T, an unusable same-device profile at T+1200, the replacement at T+600.
+    let r = await renewRig(t, replaceAt);
+    await write(r.f.profileDir, 'unusable.mobileprovision', unusable(r.f.profiles[0], r.f.ends + 1200, shape));
+    assert.equal((await r.renewer.renew(new AbortController().signal, { udid: IPAD })).state, 'current',
+      shape + ': the replacement is longer than every usable profile, so it is accepted');
+    assert.deepEqual(await r.names(), [...Object.keys(r.unrelated), 'fresh-0.mobileprovision', 'fresh-1.mobileprovision', 'fresh-2.mobileprovision'].sort(), shape);
+    assert.deepEqual(await r.leftovers(), [], shape);
+
+    // Only the unusable set exists: it raises no floor at all, so the valid replacement is accepted.
+    r = await renewRig(t, replaceAt);
+    for (const [i, p] of r.f.profiles.entries()) {
+      await fs.rm(path.join(r.f.profileDir, i + '.mobileprovision'));
+      await write(r.f.profileDir, `unusable-${i}.mobileprovision`, unusable(p, r.f.ends + 1200, shape));
+    }
+    assert.equal((await r.renewer.renew(new AbortController().signal, { udid: IPAD })).state, 'current', shape + ': no usable profile raises no floor');
+    assert.deepEqual(await r.leftovers(), [], shape);
+  }
+});
+
+test('an unusable longer replacement cannot mask a shorter usable profile and drop its backup', async (t) => {
+  // After Xcode: each bundle has a usable profile that expires sooner than the one in use, and an
+  // unusable profile (get-task-allow off) that expires later. The floor must compare the newest
+  // profile the installer would use. Accepting the long unusable one would delete the single-device
+  // backup of the longer usable profile.
+  const r = await renewRig(t, async (rig) => {
+    for (const [i, p] of rig.f.profiles.entries()) {
+      await fs.writeFile(path.join(rig.f.profileDir, `fresh-${i}.mobileprovision`), JSON.stringify({
+        ...p, ExpirationDate: new Date((rig.f.ends - 600) * 1000).toISOString(),
+      }));
+      await fs.writeFile(path.join(rig.f.profileDir, `long-unusable-${i}.mobileprovision`), JSON.stringify({
+        ...p,
+        Entitlements: { ...p.Entitlements, 'get-task-allow': false },
+        ExpirationDate: new Date((rig.f.ends + 86400) * 1000).toISOString(),
+      }));
+    }
+    return { stdout: 'ok' };
+  });
+  const originals = {};
+  for (const name of ['0.mobileprovision', '1.mobileprovision', '2.mobileprovision']) {
+    originals[name] = await fs.readFile(path.join(r.f.profileDir, name), 'utf8');
+  }
+  const outcome = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(r.xcode.length, 1);
+  assert.equal(outcome.state, 'failed');
+  for (const [name, body] of Object.entries(originals)) {
+    assert.equal(await fs.readFile(path.join(r.f.profileDir, name), 'utf8'), body, name);
+  }
+  assert.deepEqual(await r.leftovers(), []);
+});
+
+
+test('a malformed TwinDesk profile is one typed error for the installer and the renewal floor', async (t) => {
+  // The documented shapes only (mac/ios-profile-facts.js): a nested device entry is never
+  // stringified, keychain-access-groups is a string array, and both team fields must exist
+  // and be non-blank.
+  const malformed = {
+    'a nested device entry': { reason: 'non-string-device-entry', patch: (p) => ({ ...p, ProvisionedDevices: [[IPAD]] }) },
+    'a bare keychain group': { reason: 'keychain-access-groups',
+      patch: (p) => ({ ...p, Entitlements: { ...p.Entitlements, 'keychain-access-groups': `${TEAM}.*` } }) },
+    'a missing TeamIdentifier': { reason: 'team-identifier', patch: ({ TeamIdentifier, ...p }) => p },
+    'a missing entitlement team identifier': { reason: 'team-identifier', patch: (p) => {
+      const { 'com.apple.developer.team-identifier': _, ...entitlements } = p.Entitlements;
+      return { ...p, Entitlements: entitlements };
+    } },
+    'a blank TeamIdentifier entry': { reason: 'team-identifier', patch: (p) => ({ ...p, TeamIdentifier: [''] }) },
+    'a whitespace TeamIdentifier entry': { reason: 'team-identifier', patch: (p) => ({ ...p, TeamIdentifier: ['   '] }) },
+    'a blank TeamIdentifier entry beside the real team': { reason: 'team-identifier',
+      patch: (p) => ({ ...p, TeamIdentifier: ['', TEAM] }) },
+    'an empty TeamIdentifier': { reason: 'team-identifier', patch: (p) => ({ ...p, TeamIdentifier: [] }) },
+    'a blank entitlement team identifier': { reason: 'team-identifier', patch: (p) =>
+      ({ ...p, Entitlements: { ...p.Entitlements, 'com.apple.developer.team-identifier': '  ' } }) },
+  };
+  for (const [name, { reason, patch }] of Object.entries(malformed)) {
+    // Installer selection: the typed error, never a silent skip, and nothing signed or installed.
+    const f = await fixture(t);
+    const own = JSON.parse(await fs.readFile(path.join(f.profileDir, '0.mobileprovision'), 'utf8'));
+    await fs.writeFile(path.join(f.profileDir, 'malformed.mobileprovision'), JSON.stringify(patch(own)));
+    const before = f.calls.length;
+    await assert.rejects(f.developer.install(target, new AbortController().signal), (error) => {
+      assert.equal(error.kind, 'profile', name);
+      assert.equal(error.reason, reason, name);
+      assert.ok(error.message, name);
+      return true;
+    });
+    assert.ok(!f.calls.slice(before).some((call) => call[0] === '/usr/bin/codesign' || call[3] === 'install'), name);
+
+    // Floor and inspection: the same typed error aborts the renewal before any backup or
+    // xcodebuild, and its clear message is the one logged.
+    const r = await renewRig(t, () => assert.fail('xcodebuild must not run on malformed facts'));
+    const another = JSON.parse(await fs.readFile(path.join(r.f.profileDir, '0.mobileprovision'), 'utf8'));
+    await fs.writeFile(path.join(r.f.profileDir, 'malformed.mobileprovision'), JSON.stringify(patch(another)));
+    const logs = r.logs;
+    await assert.rejects(r.renewer.renew(new AbortController().signal, { udid: IPAD }), (error) => {
+      assert.equal(error.kind, 'profile', name);
+      assert.equal(error.reason, reason, name);
+      assert.ok(logs.some((line) => line.includes(error.message)), `${name}: ${error.message} is logged`);
+      return true;
+    });
+    assert.equal(r.xcode.length, 0, name);
+    assert.deepEqual(await r.names(), [...r.original, 'malformed.mobileprovision'].sort(), `${name}: nothing moved`);
+    assert.deepEqual(await r.leftovers(), [], name);
+  }
+
+  // A well-formed profile of another app or team is still skipped, not an error.
+  const f = await fixture(t);
+  const own = JSON.parse(await fs.readFile(path.join(f.profileDir, '0.mobileprovision'), 'utf8'));
+  await fs.writeFile(path.join(f.profileDir, 'foreign.mobileprovision'), JSON.stringify({
+    ...own, Entitlements: { ...own.Entitlements, 'application-identifier': 'OTHERTEAM1.com.example.other' },
+  }));
+  await fs.writeFile(path.join(f.profileDir, 'foreign-team.mobileprovision'), JSON.stringify({
+    ...own, Entitlements: { ...own.Entitlements, 'com.apple.developer.team-identifier': 'OTHERTEAM1' },
+  }));
+  assert.ok(await f.developer.install(target, new AbortController().signal));
+});
+
+test('an unreadable unrelated profile in a mixed store is skipped before it can be attributed', async (t) => {
+  // ffdab699 skipped a profile security could not decode. It is not attributable, so it must not
+  // become a typed rejection of the TwinDesk profiles beside it. The diagnostic is a fixed sentence:
+  // no path, file name, or profile bytes.
+  const { SKIPPED_UNREADABLE } = require('../ios-profile-facts.js');
+  const token = 'PROFILETOKEN7c2e';
+  const diagnostics = [];
+  t.mock.method(console, 'error', (...args) => {
+    diagnostics.push(args.map((part) => String(part)).join(' '));
+  });
+  const privateLine = (line) => line.includes(token) || line.includes('/') || line !== SKIPPED_UNREADABLE;
+
+  const f = await fixture(t);
+  const unreadable = path.join(f.profileDir, `${token}.mobileprovision`);
+  await fs.writeFile(unreadable, `not-a-profile ${token}`);
+  const denied = path.join(f.profileDir, `${token}-denied.mobileprovision`);
+  await fs.writeFile(denied, token);
+  const read = fs.readFile;
+  t.mock.method(fs, 'readFile', async (file, ...args) => {
+    if (file === denied) throw Object.assign(new Error(token), { code: 'EACCES' });
+    return read(file, ...args);
+  });
+  f.unreadableCms = async (file) => (await fs.readFile(file, 'utf8')).includes(token);
+  const receipt = await f.developer.install(target, new AbortController().signal);
+  assert.equal(receipt.expires, f.ends);
+  assert.ok(f.calls.some((call) => call[0] === '/usr/bin/codesign'));
+  assert.equal(diagnostics.filter((line) => line === SKIPPED_UNREADABLE).length, 2);
+  assert.ok(diagnostics.filter((line) => line.includes('unreadable') || line.includes('Skipped') || line.includes(token)).every((line) => !privateLine(line)));
+
+  const r = await renewRig(t, async (rig) => {
+    await rig.fresh();
+    return { stdout: 'ok' };
+  });
+  const foreign = path.join(r.f.profileDir, `${token}.mobileprovision`);
+  const foreignBytes = `not-a-profile ${token}`;
+  await fs.writeFile(foreign, foreignBytes);
+  r.f.unreadableCms = async (file) => (await fs.readFile(file, 'utf8')).includes(token);
+  r.kept = [`${token}.mobileprovision`];
+  const outcome = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(outcome.state, 'current');
+  assert.equal(r.xcode.length, 1);
+  assert.equal(await fs.readFile(foreign, 'utf8'), foreignBytes);
+  assert.ok(r.logs.includes(SKIPPED_UNREADABLE));
+  assert.ok(r.logs.every((line) => !line.includes(token) && !line.includes(foreign)));
+  assert.ok(r.logs.filter((line) => line === SKIPPED_UNREADABLE).every((line) => !line.includes('/')));
+});
+
 
 test('a backup that cannot be restored is kept and recovered by the next run; one renewal at a time', async (t) => {
   const fsp = require('node:fs/promises');
