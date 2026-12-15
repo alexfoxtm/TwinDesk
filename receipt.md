@@ -8059,3 +8059,82 @@ Chrome 158.0.8127.108 headless with a throwaway profile. The disposable copy is 
 - A hidden or missing `.au-command` still leaves focus on `body` with no exception, unchanged.
 - Headless Chrome only: no rendered window, screenshot, VoiceOver or Electron run. The host Node is 26.15.0; the pinned 22.24.0 produced the recorded exits too.
 - Nothing is pushed.
+
+# Receipt: Activity unchanged-push CPU, `a6d3dfde` vs `b50a972a` (research)
+
+- Worktree: this one, base/current `b50a972a047d46b6def0b9f9a549e61f6e88016c` (`alexfoxtm/main`).
+- Compared commit: `a6d3dfde354c812d98b0b5af940f6575425652ea` (`t3/activity-stale-copy`, "Rebuild an Activity row when what it shows changes"); it is not an ancestor of `b50a972a`.
+- Files: `mac/bench/notif-history-bench.js` (the repeatable comparison mode), `docs/tests.md` (one row sentence), this receipt. No production file changed: `shared/ui-timeline.js` is untouched.
+- Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; the host node is 26.15.0 and `.node-version` is 22.24.0).
+- No push, device, real notification, signing, stash, delegation or heavy build.
+
+## Question
+
+What does `a6d3dfde`'s per-push `sync()` cost in CPU against the current same-bucket early return, on synthetic unchanged fresh clones of a 50-notification / 350-item Activity state, with the clock advancing and frozen? And how much of that cost is avoidable while keeping same-bucket Copy fresh and a visible edit fresh?
+
+## Method
+
+- Scratch exports only: `git show <sha>:shared/ui-timeline.js` into `~/orca/tmp/notif-bench-43263/{base,sync,opt}/ui-timeline.js`. `shared/timeline.js` is identical at both commits, so the bench loads the repo copy. Nothing from scratch is committed.
+- `base` = `b50a972a`, `sync` = `a6d3dfde`, `opt` = `a6d3dfde` with only the two avoidable costs below removed (an analytical variant, not a proposed production edit).
+- The bench mode: `BENCH_UI` (comma list of renders), `BENCH_NOTIFS`, `BENCH_TOTAL`, `BENCH_REPS`, `BENCH_JSON`. Inside each round every render and clock mode runs once, with the order rotated per round, so JIT warm-up and machine drift hit all variants alike. Counts are from the fake DOM; ms is `process.hrtime` around `render(push)`; CPU is `process.cpuUsage` around the same loop (the `structuredClone` of the state is outside the timing, as before).
+- States: 50 notifications and 350 items (180 clipboard, 80 files, 40 calls), all 350 shown (the list caps at 400). Every push is `structuredClone` of the same state.
+- Runs: 300 pushes per run, `BENCH_REPS=15`. The primary run is `1/s for 300 s`, where the 15 s bucket moves 20 times; a `10/s for 30 s` run moves it twice and is reported for reproducibility. Both clock modes in every run.
+
+## CPU medians (ms over 300 pushes, 15 interleaved rounds) and ranges
+
+Primary, `node mac/bench/notif-history-bench.js 1 300`:
+
+| Variant | Advancing median [range] | Frozen median [range] |
+|---|---|---|
+| `base` `b50a972a` | 374.3 [361.8–419.7] | 362.7 [338.5–400.5] |
+| `sync` `a6d3dfde` | 449.6 [418.7–490.8] | 448.5 [418.3–495.4] |
+| `opt` (scratch) | 423.2 [394.5–484.4] | 404.1 [388.2–446.2] |
+
+- `sync` vs `base`: **+20.1% advancing, +23.7% frozen** CPU.
+- `opt` vs `sync`: −5.9% advancing, −9.9% frozen; it recovers 35% and 52% of the added CPU, leaving +13.1% and +11.4% over `base`.
+
+Second run, `node mac/bench/notif-history-bench.js 10 30`, same reps and state:
+
+| Variant | Advancing median | Frozen median |
+|---|---|---|
+| `base` | 348.8 | 340.7 |
+| `sync` | 412.9 | 409.8 |
+| `opt` | 388.4 | 380.2 |
+
+That is +18.4% / +20.3% for `sync`, and `opt` recovers 38% / 43% of the added CPU. A third run at the same settings gave +25.7% / +23.9% for `sync` and 37% / 35% recovered. The direction is stable across runs; the exact percentage is not, because this machine's load average was about 59 on 18 cores.
+
+Wall time is context only (same table, primary run): `base` 1315.4 / 1247.8, `sync` 1695.2 / 1834.5, `opt` 1456.4 / 1418.0 (advancing / frozen). Its per-round ranges are 0.8–2.8 s, so it is not used for the delta.
+
+Every variant reported **0 list rebuilds, 0 rows rebuilt and 0 nodes created** after the first paint, in both clock modes: unchanged pushes never rebuild a row in any of the three.
+
+## Avoidable work, and what must stay
+
+`a6d3dfde` removed the same-bucket early return, so on every push it now runs `shownItems.map(describe)` and compares all shown rows. Two costs there are avoidable without losing anything the change buys:
+
+1. `sameKey` builds two 8-element arrays (`describeKey(a)`, `describeKey(b)`) plus an `.every` closure for every row. Comparing the fields directly removes both allocations.
+2. When the key is equal, `Object.assign(d, next[i], { timeEl: d.timeEl })` copies every field although all described fields are equal by definition. Only `d.it = next[i].it` is needed: the Copy button closes over the descriptor and reads `it`, so a suffix past the 400-char preview stays current. `setTime(d)` still runs only when the bucket moved.
+
+That is exactly what the `opt` scratch variant does, and it passes `a6d3dfde`'s `shared/test/timeline.js` (exit 0, including its visible-edit and stale-Copy regression), as does `sync`.
+
+The dominant remaining cost is not avoidable this way: `describe()` runs for every shown row on every push, which is the price of noticing a visible edit that the paint key does not cover. A further cut would need a cheaper change detector over the raw item fields that feed `describe` (a memo key or a producer-supplied revision), and it would have to stay derived from `describe` or it can drift from what a row actually shows. A third avoidable allocation is the fresh descriptor object per row from `map(describe)` even when the row is kept; a reusable descriptor would remove it. That one is identified, not measured.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Syntax | `node --check mac/bench/notif-history-bench.js` | 0 |
+| Production Activity tests, unchanged tree | `node shared/test/timeline.js` | 0 |
+| Default bench invocation still works | `node mac/bench/notif-history-bench.js 2 1` | 0 |
+| `sync` variant against `a6d3dfde`'s timeline test (scratch mini-tree) | `node check-sync/shared/test/timeline.js` | 0 |
+| `opt` variant against the same test | `node check-opt/shared/test/timeline.js` | 0 |
+| Primary comparison | `BENCH_REPS=15 BENCH_NOTIFS=50 BENCH_TOTAL=350 BENCH_UI=… node mac/bench/notif-history-bench.js 1 300` | 0 |
+| Reproducibility run | the same with `10 30` | 0 |
+
+## Limits
+
+- Synthetic DOM in Node, not Electron or a device: node creation is cheaper than Chromium's, so ms is a lower bound and the counts are the honest part.
+- CPU time is process-wide and includes V8 background compilation and GC; it is a proxy for the render's CPU, not an isolated thread measurement.
+- The host was heavily loaded (load average ~59 on 18 cores), which is why the report uses interleaved CPU medians with ranges and treats wall time as context.
+- `opt` is an analytical scratch variant. It is not in the tree and no production edit is proposed here.
+- 350 items are all shown; above 400 the list cap would change the row count. The state is unchanged pushes only; no visible edit or suffix change is timed, they are only covered behaviorally by the test.
+- Nothing is pushed.
