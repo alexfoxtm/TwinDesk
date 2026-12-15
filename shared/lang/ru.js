@@ -3903,5 +3903,21 @@
   "{name} is extending this screen": "{name} is extending this screen",
   "{name} is not connected": "{name} is not connected",
   "{name} is viewing this screen": "{name} is viewing this screen",
-  "{n} min": "{n} min"
+  "{n} min": "{n} min",
+  "your iPhone or iPad": "ваш iPhone или iPad",
+  "TwinDesk has expired on {device}": "Срок TwinDesk на {device} истёк",
+  "{name} has expired on {device}": "Срок {name} на {device} истёк",
+  "{count} apps have expired on {device}": "На {device} истёк срок {count} приложений",
+  "It won’t open until it’s signed again, so it can’t refresh itself.": "Оно не откроется, пока его не подпишут заново, поэтому не может обновить себя само.",
+  "They won’t open until they’re signed again.": "Они не откроются, пока их не подпишут заново.",
+  "Expired: {apps}.": "Истёк срок: {apps}.",
+  "Refresh all signs every app on the device again from {computer}. The apps and their data stay.": "«Обновить все» заново подписывает каждое приложение на устройстве с {computer}. Приложения и их данные сохраняются.",
+  "Sign in and refresh all": "Войти и обновить все",
+  "{computer} doesn’t see {device} right now. Connect it by cable, unlock it and tap Trust; with Wi-Fi sync on it also works without the cable.": "{computer} сейчас не видит {device}. Подключите его кабелем, разблокируйте и нажмите «Доверять»; при включённой синхронизации по Wi-Fi можно и без кабеля.",
+  "No Apple session is saved on {computer}. Sign in once; with Keep a copy on, later refreshes need no password.": "На {computer} не сохранён сеанс Apple. Войдите один раз; если включено «Сохранять копию», для следующих обновлений пароль не нужен.",
+  "With the saved session ({account}). No password is needed.": "С сохранённым сеансом ({account}). Пароль не нужен.",
+  "Through TwinDesk on the iPhone.": "Через TwinDesk на iPhone.",
+  "There’s nothing to refresh on the device": "На устройстве нечего обновлять",
+  "Click to refresh it and your other apps from this computer. Their data stays.": "Нажмите, чтобы обновить его и другие приложения с этого компьютера. Их данные сохранятся.",
+  "Connect it by cable or Wi-Fi sync, then refresh it from TwinDesk iPhone on this computer.": "Подключите его кабелем или синхронизацией Wi-Fi, затем обновите из TwinDesk iPhone на этом компьютере."
 });

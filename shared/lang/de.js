@@ -3903,5 +3903,21 @@
   "{name} is extending this screen": "{name} is extending this screen",
   "{name} is not connected": "{name} is not connected",
   "{name} is viewing this screen": "{name} is viewing this screen",
-  "{n} min": "{n} min"
+  "{n} min": "{n} min",
+  "your iPhone or iPad": "dein iPhone oder iPad",
+  "TwinDesk has expired on {device}": "TwinDesk ist auf {device} abgelaufen",
+  "{name} has expired on {device}": "{name} ist auf {device} abgelaufen",
+  "{count} apps have expired on {device}": "Auf {device} sind {count} Apps abgelaufen",
+  "It won’t open until it’s signed again, so it can’t refresh itself.": "Sie lässt sich erst wieder öffnen, wenn sie neu signiert ist – deshalb kann sie sich nicht selbst erneuern.",
+  "They won’t open until they’re signed again.": "Sie lassen sich erst wieder öffnen, wenn sie neu signiert sind.",
+  "Expired: {apps}.": "Abgelaufen: {apps}.",
+  "Refresh all signs every app on the device again from {computer}. The apps and their data stay.": "„Alle aktualisieren“ signiert jede App auf dem Gerät von {computer} aus neu. Die Apps und ihre Daten bleiben erhalten.",
+  "Sign in and refresh all": "Anmelden und alle aktualisieren",
+  "{computer} doesn’t see {device} right now. Connect it by cable, unlock it and tap Trust; with Wi-Fi sync on it also works without the cable.": "{computer} sieht {device} gerade nicht. Verbinde es per Kabel, entsperre es und tippe auf „Vertrauen“; mit Wi-Fi-Sync geht es auch ohne Kabel.",
+  "No Apple session is saved on {computer}. Sign in once; with Keep a copy on, later refreshes need no password.": "Auf {computer} ist keine Apple-Sitzung gespeichert. Melde dich einmal an; mit „Kopie behalten“ brauchen spätere Aktualisierungen kein Passwort.",
+  "With the saved session ({account}). No password is needed.": "Mit der gespeicherten Sitzung ({account}). Ein Passwort ist nicht nötig.",
+  "Through TwinDesk on the iPhone.": "Über TwinDesk auf dem iPhone.",
+  "There’s nothing to refresh on the device": "Auf dem Gerät gibt es nichts zu aktualisieren",
+  "Click to refresh it and your other apps from this computer. Their data stays.": "Klicke, um sie und deine anderen Apps von diesem Computer aus zu aktualisieren. Ihre Daten bleiben erhalten.",
+  "Connect it by cable or Wi-Fi sync, then refresh it from TwinDesk iPhone on this computer.": "Verbinde es per Kabel oder Wi-Fi-Sync und aktualisiere es dann aus TwinDesk iPhone auf diesem Computer."
 });

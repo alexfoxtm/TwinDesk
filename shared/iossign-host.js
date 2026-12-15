@@ -1,7 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // shared/iossign.js in an app (Mac, PC and Linux): where the signing helper is, this feature's own
 // settings file, and the vault for a kept copy.
-//   ios-signing.json  {on, auto, days, how, which, retry, cache, keep, device, alone}: plain, nothing secret in it.
+//   ios-signing.json  {on, auto, days, how, which, retry, cache, keep, device, alone, told}: plain, nothing secret in it.
 //   ios-developer/TwinDesk.ipa  the fork's unsigned TwinDesk build for developer mode, staged by
 //                     mac/scripts/stage-ios-ipa.sh; a copy inside the app is only a legacy fallback.
 //   ios-signing.bin   the kept copy (Keep a copy, on by default while the feature is on), sealed by the
@@ -9,7 +9,8 @@
 //                     TwinDesk may read without asking), DPAPI on Windows and the Secret Service on
 //                     Linux (both open to any program of the same user). Without one of those there
 //                     is no vault and no Keep a copy.
-// create({app, safeStorage, link, near, usbSerials, onChange}) → an IosSign; pickIpa(sign, dialog, win).
+// create({app, safeStorage, link, near, usbSerials, onChange, t, open}) → an IosSign; pickIpa(sign, dialog, win).
+// TwinDesk expired on a device (sign 'expired'): a desktop notification, whose click open()s this page.
 'use strict';
 const AtomicFile = require('./atomicfile.js');
 
@@ -30,7 +31,7 @@ function developerFor(userData) {
   return dev.create({ ipas: [dev.STORED(userData), dev.IPA], renewer: require('../mac/ios-provision-profiles.js').create() });
 }
 
-function create({ app, powerMonitor, safeStorage, link, near, usbSerials, onChange, developer = process.platform === 'darwin'
+function create({ app, powerMonitor, safeStorage, link, near, usbSerials, onChange, t, open, developer = process.platform === 'darwin'
   ? developerFor(app.getPath('userData')) : null }) {
   const dir = app.getPath('userData');
   const cfgFile = path.join(dir, 'ios-signing.json');
@@ -91,8 +92,33 @@ function create({ app, powerMonitor, safeStorage, link, near, usbSerials, onChan
     });
   }
   sign.on('change', onChange);
+  sign.on('expired', (x) => showExpired(x, { t, open }));
   if (seed) sign.once('handed', () => { try { fs.rmSync(seedFile, { force: true }); } catch {} });
   return sign;
+}
+
+// TwinDesk can't open on the device any more: said here, where it can be signed again.
+const held = new Set(); // shown notifications stay referenced, or Electron may drop them
+function showExpired(x, { Notification, t = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && k in v ? String(v[k]) : m)), open } = {}) {
+  try {
+    if (!Notification) ({ Notification } = require('electron'));
+    if (!Notification || !Notification.isSupported()) return null;
+    const device = (x && x.name) || t('your iPhone or iPad');
+    const n = new Notification({
+      title: t('TwinDesk has expired on {device}', { device }),
+      body: x && x.seen ? t('Click to refresh it and your other apps from this computer. Their data stays.')
+        : t('Connect it by cable or Wi-Fi sync, then refresh it from TwinDesk iPhone on this computer.'),
+    });
+    held.add(n);
+    const drop = () => held.delete(n);
+    n.on('close', drop);
+    n.on('failed', drop);
+    n.on('click', () => { drop(); try { if (open) open(); } catch {} });
+    n.show();
+    return n;
+  } catch {
+    return null;
+  }
 }
 
 // Turning it on: said once more, in a dialog of its own, before anything is switched.
@@ -211,4 +237,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { create, pickIpa, watchWindow, act, installFromCommand, developerFor, BINS, FORK_USER_DATA };
+module.exports = { create, pickIpa, watchWindow, act, installFromCommand, developerFor, showExpired, BINS, FORK_USER_DATA };

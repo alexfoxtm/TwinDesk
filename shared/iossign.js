@@ -26,6 +26,11 @@
 // go; only an app that must be signed again is, TwinDesk last; what Apple's limits don't allow yet
 // (no app ID left this week, a free Apple ID's 3 apps) is skipped. Each app's progress: sign.ev {ev: 'item'}.
 //
+// Expired (view.expired): apps on the device whose profile has run out don't open, TwinDesk among
+// them, and an expired TwinDesk can't ask for its own refresh. The page then offers one button at
+// its top, Refresh all with the saved session (this device's or another's of the same Apple ID), or
+// an Apple ID typed there (revive); a desktop notification says so once when it's TwinDesk.
+//
 // Updates: the latest release is looked up (every 6 hours while this is on). When the TwinDesk on the
 // device is older, Update TwinDesk (here, or on the iPhone: sign.start {update}) signs and installs
 // the release's IPA, downloaded fresh, in place of the refresh's kept copy; the app's data stays.
@@ -546,6 +551,7 @@ class IosSign extends EventEmitter {
       pending: !local && !!(this.pending && this.pending.udid === udid),
       ids: local ? null : this.ids || null, twindeskIpa: !local && !!this._twindeskIpa(udid),
       update: this._update(udid), latest: this.latest, autoUpdate: c.update === true,
+      expired: !local && c.on === true ? this._expired(udid) : null,
       ipa: ipa ? path.basename(ipa) : '',
       run: r ? { from: r.from, step: r.step, percent: r.percent, need: r.need, seen: r.seen.slice(), note: r.note || '', ipa: r.ipa ? path.basename(r.ipa) : '', items: r.items ? r.items.map(x => ({ ...x })) : null } : null,
       last: this.developer ? this.results.get(`${local}:${udid}`) || (!this.last?.udid ? this.last : null) : this.last,
@@ -1012,6 +1018,7 @@ class IosSign extends EventEmitter {
     if (signal.aborted) return;
     this._changed();
     this._auto();
+    this._sayExpired();
   }
 
   _recordDevices() {
@@ -1539,6 +1546,61 @@ class IosSign extends EventEmitter {
     }
   }
 
+  // Expired apps signed again, all in one run (Refresh all): with the saved session, an Apple ID and
+  // password typed here, or the iPhone's own App refresh when TwinDesk there still runs. udid: the
+  // device the page showed, picked first when several are seen.
+  revive({ udid, email, password } = {}) {
+    if (this.run || !this.info) return;
+    if (typeof udid === 'string' && udid !== this._udid() && this.devices.some((d) => d.udid === udid)) this.set({ udid });
+    const fail = (e) => { this.last = { error: e, from: 'here' }; this.emit('change'); };
+    const u = this._ready(fail);
+    if (!u) return;
+    const req = this._all({ op: 'install', udid: u }, u);
+    if (!req.refresh_all.length) return fail({ kind: 'other', message: 'There’s nothing to refresh on the device' });
+    for (const a of req.refresh_all) this.tried.set(`${u} ${a.bundle}`, Date.now());
+    if (typeof email === 'string' && email.trim() && typeof password === 'string' && password) {
+      Object.assign(req, { email: str(email.trim(), 200), password: str(password, 500) });
+      const known = (this.pending && this.pending.udid === u && this.pending.state) || (this._hasKept(u) ? this.kept[u] : null);
+      if (known) req.state = known; // the same certificate and identity as before
+      return this._start({ from: 'here', udid: u, all: true }, req);
+    }
+    const s = this._saved(u);
+    const state = s && this.kept[s.udid];
+    if (state) {
+      req.state = state;
+      return this._start({ from: 'kept', udid: u, all: true }, req);
+    }
+    if (this._ios() && this.phone && this.phone.signedIn) return this._want({ now: true, all: true });
+    fail({ kind: 'auth', message: 'No saved session: sign in with your Apple ID and password' });
+  }
+
+  // Expired apps on a device: the one this session is with (or picked) when it has any; else, as last
+  // looked at, a device whose TwinDesk has expired (seen: the system sees it now). null: none.
+  _expired(udid) {
+    const now = Date.now() / 1000;
+    const out = (u) => (this.apps[u] || []).filter((a) => a.expires && a.expires <= now).map((a) => ({ bundleId: a.bundleId, name: a.name, expires: a.expires, twindesk: a.twindesk }));
+    const name = (u) => (this.devices.find((d) => d.udid === u) || {}).name || '';
+    if (udid) {
+      const list = out(udid);
+      return list.length ? { udid, name: name(udid), seen: true, apps: list } : null;
+    }
+    const u = Object.keys(this.apps).reverse().find((k) => out(k).some((a) => a.twindesk));
+    return u ? { udid: u, name: name(u), seen: this.devices.some((d) => d.udid === u), apps: out(u) } : null;
+  }
+
+  // TwinDesk has expired on a device and nothing here started its refresh: 'expired' {udid, name,
+  // seen}, once for each expiry (cfg.told), for a desktop notification.
+  _sayExpired() {
+    if (this._local() || this.run || this.cfg().on !== true) return;
+    const x = this._expired(this._udid());
+    const td = x && x.apps.find((a) => a.twindesk);
+    if (!td) return;
+    const key = `${x.udid} ${td.expires}`;
+    if (this.cfg().told === key) return;
+    this.setCfg({ told: key });
+    this.emit('expired', { udid: x.udid, name: x.name, seen: x.seen });
+  }
+
   // Update TwinDesk on the device to the latest release: this computer's copy, or the iPhone's app.
   updateTwinDesk(expected) {
     const udid = this._udid();
@@ -1573,7 +1635,7 @@ class IosSign extends EventEmitter {
     this.emit('change');
   }
 
-  // One action from the window: {a: 'look' | 'set' | 'signin' | 'installSaved' | 'refresh' | 'answer' | 'stop' | 'ipa', …}.
+  // One action from the window: {a: 'look' | 'set' | 'signin' | 'installSaved' | 'refresh' | 'all' | 'revive' | 'answer' | 'stop' | 'ipa', …}.
   act(o) {
     if (!o || typeof o !== 'object') return;
     if (o.a === 'watch') this.setTabWatching(o.on === true);
@@ -1586,6 +1648,7 @@ class IosSign extends EventEmitter {
     else if (o.a === 'installSaved' && !this._local()) this.installSaved();
     else if (o.a === 'refresh' && !this._local()) this.refresh(o.udid);
     else if (o.a === 'all') this.refreshAll(o.udid);
+    else if (o.a === 'revive' && !this._local()) this.revive(o);
     else if (o.a === 'installDeveloper') this.installDeveloper(str(o.udid));
     else if (o.a === 'update') this.updateTwinDesk(o.udid);
     else if (o.a === 'release') this._release(true);
