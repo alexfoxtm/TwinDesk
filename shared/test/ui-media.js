@@ -441,11 +441,19 @@ test('Day headings group loaded photos by local day, keep order and unknown date
   assert.deepEqual(f.chosenIds(), ['i3']);
   assert.equal(f.dayHeadings().length, 3);
 
-  // Removing both items of the middle day removes only its heading; the unknown tile stays.
+  // Removing both items of the middle day removes its heading, and the two Nov 27 runs that
+  // become adjacent merge under one heading; tiles keep their order and the unknown tile stays.
   f.deliverDelete({ ids: ['i3', 'i4'], failed: 0, confirm: 0 });
   assert.deepEqual(f.tileIds(), ['i1', 'i2', 'u1', 'i5', 'i6']);
-  assert.deepEqual(f.dayHeadings().map((h) => h.textContent), ['Nov 27, 2026', 'Nov 27, 2026']);
+  assert.deepEqual(outline(), ['D:Nov 27, 2026', 'i1', 'i2', 'u1', 'i5', 'i6'],
+    'adjacent runs of the same day share one heading');
   assert.deepEqual(f.chosenIds(), [], 'a removed selected tile leaves the selection');
+
+  // A page continuing the merged day adds no heading again.
+  f.deliverList([{ id: 'i7', video: false, at: localTs(2026, 11, 27, 8), name: 'IMG_7.jpg', size: 100 }],
+    { before: 'n1', more: false, next: '' });
+  assert.deepEqual(outline().slice(-2), ['i6', 'i7']);
+  assert.equal(f.dayHeadings().length, 1, 'the merged heading is still the last day for the next page');
 
   // A list with no known timestamps has no headings at all.
   const u = mountMedia();
@@ -461,6 +469,22 @@ test('Day headings follow the app language', () => {
   const label = (locale) => new Date(ts).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' });
   assert.equal(f.dayHeadings()[0].textContent, label('de'));
   assert.notEqual(label('de'), label('en'));
+});
+
+test('Photo day headings are styled inside the photos grid only, so the other hubs keep their separator', () => {
+  const css = fs.readFileSync(require.resolve('../phonehub.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = Array.from(css.matchAll(/([^{}]+)\{([^{}]*)\}/g), (m) => [m[1].trim().replace(/\s+/g, ' '), m[2].trim().replace(/\s+/g, ' ')]);
+  const body = (selector) => rules.filter(([sel]) => sel.split(',').map((part) => part.trim()).includes(selector)).map(([, text]) => text).join(' ');
+  // Messages, Feed, Drop and Web share .hub-day as a centered separator; only the photos grid
+  // turns it into a full-row heading.
+  const separator = body('.hub-day');
+  assert.match(separator, /font-size:\s*11px/);
+  assert.match(separator, /align-self:\s*center/);
+  assert.doesNotMatch(separator, /grid-column/, 'the shared separator is not laid out as a photos heading');
+  assert.doesNotMatch(separator, /(?:^|[; ])display:\s*flex/, 'the shared separator keeps its inline layout');
+  const heading = body('.hub-grid > .hub-day');
+  assert.match(heading, /grid-column:\s*1 \/ -1/);
+  assert.match(heading, /pointer-events:\s*none/);
 });
 
 test('300-item selection cap disables over-limit loaded days with clear feedback and never truncates silently', () => {

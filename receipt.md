@@ -4204,3 +4204,28 @@ Selecting a TV or phone from the sidebar while a web device's Overview (`wd-over
 **Drag selection across headings.** The committed drag tests run over a grid that mounts headings (their items are dated) and still exit 0. An ad-hoc copy added a heading-aware geometry: a 2-column grid with a 20 px heading row between two days. A box inside the first day hits only its tiles; a box started on the heading row and dragged past the second day chooses all four tiles; no heading ever gets `chosen` or `drag-hit`. It exited 0. The first draft of that check asserted a wrong expected rectangle and failed on my own fixture, not the product; the corrected check passes and no product regression reproduced.
 
 **Limits.** The node tests run on the suite's fake DOM, which has no layout engine, so the layout claim is checked separately in Chrome on a static page with the real CSS and synthetic tiles, not on a phone. The ad-hoc pagination and drag tests were temporary copies and are not committed; their evidence is this receipt. No phone, device input, contacts, real photos, heavy build, signing, stash, push or delegation ran.
+
+## 2026-12-15 · Phone Photos day headings (round 3, SubQ writer FIX)
+
+- Worktree `~/.t3/worktrees/twindesk/t3-8f66f1f8-b7a2bc92aa9e2a40`, branch `t3/mac-photos-day-headings`, base `fd7ed975` (round 2).
+- Scope: `shared/phonehub.css`, `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No push, no device, no build, no signing, no stash, no delegation.
+
+Review HOLD, two findings.
+
+1. The round-1 CSS rule `.hub-day` also matched the shared separator that Messages, Feed, Drop and Web render outside the photos grid (`shared/ui-messages.js`, `ui-feed.js`, `ui-drop.js`, `ui-web.js`), overriding its centered 11 px look with the heading's flex, 13 px, 600, margins and full-row layout. The rule is now `.hub-grid > .hub-day`; the first-child rule was already scoped, and `.hub-grid` exists only in the photos grid (`shared/ui-media.js`).
+2. After removing day B in an A/B/A list, `pruneDayHeadings()` kept both A headings, leaving two identical adjacent titles. After the empty-run prune it now also drops a heading whose day equals the previous kept heading's day, so one title covers A1, the unknown-date tile and A2. Tile order, unknown tiles, selection and `lastDayKey` (pagination) are unchanged.
+
+**Exits (read from the log).**
+
+| Check | Exit |
+|---|---|
+| `node --test shared/test/ui-media.js` before the fix | 1 (2 fail: the merged outline and the separator style) |
+| the same after the fix | 0 (15/15 pass) |
+| `node --check shared/ui-media.js shared/test/ui-media.js` | 0 each |
+| Adjacent: `ui-messages`, `photo-move`, `photo-alerts`, `photo-backup-lazy`, `phonehub-link.test` | 0 each (46, 3, 1, 1 and 1 tests) |
+
+The committed CSS test parses `shared/phonehub.css`: the plain `.hub-day` keeps `font-size: 11px` and `align-self: center`, with no `grid-column` and no flex display; `.hub-grid > .hub-day` has `grid-column: 1 / -1` and `pointer-events: none`.
+
+Rendered check (headless Chrome, a static synthetic page with the real CSS): outside the grid the Messages separator is block, 11 px, weight 400, `grid-column: auto`, margin 10px 0 4px; inside it the photos heading is flex, 13 px, weight 600, `grid-column: 1 / -1`, 18 px tall and 390 px wide in a 390 px grid. With the HEAD CSS the separator measured flex, 13 px, 600 and `grid-column: 1 / -1`, which is the regression the scoping removes.
+
+**Limits.** The node tests run on the suite's fake DOM and the CSS test reads the stylesheet text; the separator difference is measured in Chrome on a static page, not in the Messages app. No real messages, photos, contacts, device input or heavy build ran. Nothing is pushed.

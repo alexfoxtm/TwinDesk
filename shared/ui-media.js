@@ -511,7 +511,9 @@ UI.tab({
     }
 
     // After items leave, drop a heading with no item of its own day left in its run, so a
-    // removed day leaves no empty title behind.
+    // removed day leaves no empty title behind. Then merge headings that became adjacent for
+    // one day (A/B/A minus B): the tiles between them are already that day or unknown, so one
+    // title covers the run and every tile keeps its place.
     function pruneDayHeadings() {
       const keep = new Set();
       let heading = null;
@@ -526,8 +528,11 @@ UI.tab({
         }
       }
       if (heading && own) keep.add(heading);
+      let keptDay = null;
       for (const node of [...grid.children]) {
-        if (node.classList && node.classList.contains('hub-day') && !keep.has(node)) node.remove();
+        if (!node.classList || !node.classList.contains('hub-day')) continue;
+        if (!keep.has(node) || node.dataset.day === keptDay) node.remove();
+        else keptDay = node.dataset.day;
       }
       const headings = [...grid.children].filter((node) => node.classList && node.classList.contains('hub-day'));
       lastDayKey = headings.length ? headings[headings.length - 1].dataset.day || '' : '';
