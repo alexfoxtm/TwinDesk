@@ -272,6 +272,10 @@ UI.tab({
       const inMesh = !!(UI.inMesh && UI.inMesh());
       netFolders.hidden = inMesh; // Multi-device: Across devices says it per device
       meshFolders.hidden = !inMesh;
+      // Unencrypted transfers (fxPlain) are one-to-one only: Multi-device's file engine has no
+      // plain key (docs/mesh.md), so this switch could not change anything there. Hide it in
+      // Multi-device; Direct keeps the row, the switch and what it does.
+      encryptRow.hidden = inMesh;
       for (const r of [recvPick, foldersPick, sendPick]) if (r) r.render(s);
       if (drive) drive.update(s);
       if (shelf) shelf.update(s);

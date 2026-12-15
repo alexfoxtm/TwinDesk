@@ -11354,3 +11354,41 @@ Logs: `~/orca/tmp/run-files-view-integrated.log`, `~/orca/tmp/run-files-transfer
 - `run-files-view.py` compiles against recording SwiftUI stubs and reads label strings only: no VoiceOver speech, layout, rendering, device or Split View resize.
 - The catalogs are read as files on macOS; no iPhone bundle lookup, language switch or saved preference is exercised.
 - No push, signing, stash, heavy build, device or screen input, contacts or delegation was used.
+
+---
+
+# Receipt: hide the inert Encrypt file transfers row in Multi-device (R1)
+
+- Worktree: `.t3/worktrees/twindesk/t3-7b059b92-8ec69f94b0708fd4`
+- Branch: `t3/hide-mesh-encrypt-switch`, fast-forwarded `94eb6cd1 -> efb32e1a`
+- Files: `mac/ui-files.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`,
+  `docs/mesh.md`, this receipt
+
+## What changed
+
+- `mac/ui-files.js`: in the page's render, beside the existing `inMesh` guard, `encryptRow.hidden = inMesh`.
+  Unencrypted transfers (`fxPlain`) stay one-to-one only and Multi-device's file engine has no plain
+  key (`docs/mesh.md`), so the switch could not change anything in Multi-device. Direct keeps the row,
+  the switch, its hint and its `api.setFiles({ plain: !v })` behavior unchanged.
+- `shared/test/ui-files-transfer-focus.js` (existing fixture, rendered in Direct and Multi-device):
+  the Encrypt file transfers row is found in both modes, is hidden only in Multi-device, and its
+  switch is on by default and off when `files.plain` is true, with the row still shown in Direct.
+- `docs/tests.md`: the Files transfer focus coverage row names the new assertion.
+- `docs/mesh.md` line about `fxPlain`: adds that the Mac Files page hides the switch in Multi-device.
+- No IPC, settings, protocol or transport change.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node shared/test/ui-files-transfer-focus.js` | 1 (AssertionError: `Multi-device: the Encrypt file transfers row is hidden`, false !== true) |
+| Same fixture after the fix | `node shared/test/ui-files-transfer-focus.js` | 0 |
+| Same fixture, pinned Node | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 0 (Node v22.24.0, `.node-version` 22.24.0) |
+| Files long names | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-narrow.js` | 0 (3 pass, 0 fail) |
+
+## Limits
+
+- Visibility is asserted on the synthetic DOM in `shared/test/ui-files-transfer-focus.js` with
+  synthetic state; no real browser layout, paint or screen reader was exercised.
+- No real file transfer, device or screen input, contacts, signing, push, stash, delegation or
+  heavy build was used. The only Git action is a local commit.

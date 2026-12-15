@@ -76,7 +76,8 @@ string, `selected` is the session object; never overload them.
   Multi-device's own, `shared/meshfx2-engine.js` (the one-to-one `fx2-engine.js` as it is, extended):
   one engine for every session, each session's files under a key of its own (`shared/meshfx2.js`), a
   request taken under the key of the token it carries, so a device reaches only its own files and one
-  session ending stops only its own. Unencrypted transfers (`fxPlain`) stay one-to-one only.
+  session ending stops only its own. Unencrypted transfers (`fxPlain`) stay one-to-one only, so the
+  Mac Files page hides its Encrypt file transfers switch in Multi-device.
 
 ## Pool rules (`Pool` in `shared/mesh.js`)
 

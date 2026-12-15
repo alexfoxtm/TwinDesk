@@ -362,6 +362,18 @@ for (const mesh of [false, true]) {
   assert.equal(focusedPause(document), 'd2', `${mode}: a redraw keeps the focus on the same duplicate`);
   document.activeElement.onclick();
   assert.deepEqual(calls.filter((c) => c[0] === 'pauseSend').pop(), ['pauseSend', 'd2'], `${mode}: the focused duplicate still pauses its own batch`);
+
+  // Encrypt file transfers is a one-to-one switch: unencrypted transfers (fxPlain) stay Direct
+  // only, and Multi-device's file engine has no plain key (docs/mesh.md). Multi-device therefore
+  // hides its row, while Direct keeps it and its switch follows files.plain.
+  const encryptRow = () => body.querySelectorAll('.row').find((r) => r.querySelector('.label')?.textContent === 'Encrypt file transfers');
+  const encryptSw = () => encryptRow()?.querySelector('input');
+  assert.ok(encryptRow(), `${mode}: the Encrypt file transfers row is on the page`);
+  assert.equal(encryptRow().hidden, mesh, `${mode}: the Encrypt file transfers row is ${mesh ? 'hidden' : 'shown'}`);
+  assert.equal(encryptSw().checked, true, `${mode}: transfers are encrypted by default`);
+  render(state({ files: { plain: true } }));
+  assert.equal(encryptSw().checked, false, `${mode}: the switch shows plain transfers off`);
+  assert.equal(encryptRow().hidden, mesh, `${mode}: the row stays ${mesh ? 'hidden' : 'shown'} with plain on`);
 }
 
 // ---- the outbox's Resume button (shared/ui-outbox.js) ----
