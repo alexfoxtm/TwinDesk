@@ -5552,3 +5552,84 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` was not used for these run
 - Two presses before any push: the later one wins locally, and a push for the earlier one is
   held as disagreement until the later one is confirmed.
 - No Mac app build, device, pop-up, notification, signing or push ran.
+
+---
+
+# Receipt: Pause/Resume follows an echoed press id, not the focus (round 4)
+
+- Worktree: this one. Branch `t3/pause-resume-focus-fixture`, base `8ffc025b` (round 3).
+- Scope: `shared/notifrules.js`, `shared/ui-notifrules.js`, `mac/ipc.js`, `mac/mesh/ipc.js`,
+  `mac/notifs.js`, `mac/mesh/notifs.js`, `shared/test/notif-pause.js`, `docs/tests.md`, this
+  receipt. No manager, rule or pop-up file changed. Nothing pushed.
+
+## Why the focus guard was replaced
+
+The three earlier rounds kept guessing from the focus and the boolean whether a redraw was stale.
+The boolean cannot tell two presses apart: press Pause, Resume, Pause (true, false, true) and the
+push for the first press has the same value as the third, so the guard ended on it and a later
+stale push was applied. The focus is the same guess in another form.
+
+## Change (Approach A: the pressed id is echoed)
+
+- `shared/notifrules.js`: `setPaused(v)` takes a bare boolean (an older page, unchanged answer) or
+  `{on, id}`. The id last applied is kept in memory and returned by the new `pauseAck()`, cut to
+  64 characters. It is never in `settings`, `clean()` or `saved()`.
+- `mac/ipc.js` and `mac/mesh/ipc.js`: `setNotifPause(v)` forwards either form to `setPaused(v)`
+  and pushes the state, so both IPC paths accept `{on, id}`.
+- `mac/notifs.js` and `mac/mesh/notifs.js`: the view adds `pauseAck: pauseAck()`, beside `paused`.
+- `shared/ui-notifrules.js`: each press gets a bounded unique id (`seed-seq`, at most 40 chars);
+  the card keeps the ids it sent and the last ack it acted on. A redraw whose ack is an earlier
+  id (or the pre-press `null`) is ignored. The latest id confirms the answer; a foreign id (another
+  view, or the process itself) is the truth at once. The button's `blur` drops the guard, so a
+  refocus cannot revive a press the person left.
+
+## Tests
+
+`shared/test/notif-pause.js` covers the shared state (`{on,id}` applied and echoed, a boolean
+leaves the ack, the ack is bounded) and the card: Pause then Resume before any ack (coalescing),
+then a stale ack carrying the earlier `true` before the latest `false` ack; a foreign ack; a blur
+with no redraw; a later change after confirmation. It also checks that both views echo `pauseAck`
+and both IPC handlers forward `v`.
+
+## Exits (read from the log)
+
+Host `node` is v26.15.0; the pinned `~/orca/tmp/node-22.24.0` was not present in this worktree.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fixture | `node shared/test/notif-pause.js` | 0 (`notif-pause ok`) |
+| Mutant: stale-ack guard dropped | same | 1 (`a prior press’s ack does not undo the latest`) |
+| Mutant: blur listener dropped | same | 1 (`a blur ends the press`) |
+| Mutant: `pauseAck()` returns null | same | 1 (`the applied id is echoed`) |
+| Restored | same | 0 |
+| Related | `node shared/test/i18n-mac-features.js` | 0 |
+| Related | `node shared/test/notif-look.js` | 0 |
+| Related | `node shared/test/notif-from-apps.js` | 0 |
+| Both views load with Electron stubbed | `node shared/test/notif-quiet-wiring.js` | 0 |
+| Syntax | `node --check` on the seven changed `.js` | 0 each |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+- The card fixture is a synthetic DOM in a `vm`: no real browser, keyboard event, focus ring or
+  screen reader ran. The two views are checked by a source match in that fixture and by
+  `notif-quiet-wiring.js` loading both classes with Electron stubbed; no real Mac window ran.
+- A redraw replayed after its id was already resolved (the guard is over) is still applied: the
+  card does not keep every old id. It takes a late duplicate push, and a blur or a new press ends it.
+- A failed IPC keeps the local answer until the button loses the focus or a confirming/foreign
+  ack arrives; the same trade as before, now bounded to the presses it sent.
+- The id is unique within a page by a random seed and a counter; two views could collide only by
+  the same seed, and then an ack would be read as the other's. The ack is bounded at 64 chars.
+- No Mac app build, device, pop-up, notification, signing, stash or push ran.
+
+## Corrections to earlier receipts
+
+- Round 3 (`8ffc025b`), the refocus direction: after the held stale redraw the button says
+  `Resume pop-ups`, so at `093a29d6` the next press sends `false` (resume), not "pause again".
+  With `8ffc025b`'s blur listener the stale redraw is applied first, the button says
+  `Pause pop-ups`, and the next press sends `true`. The guard bug is real; only the stated
+  direction was wrong.
+- Round 2 and 3, the two-press limit ("a push for the earlier one is held until the later one is
+  confirmed"): it holds only while the presses change the value. A third press that returns to an
+  earlier value (or the two true pushes after a stale redraw) makes an earlier push match the
+  local answer, so the guard ends on it. The id ack above removes that ambiguity.

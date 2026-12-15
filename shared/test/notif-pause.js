@@ -45,6 +45,23 @@ R.setPaused(false);
 assert.equal(present(n, item, plain, {}), 'native', 'resumed: it shows again (the system’s under plain node)');
 assert.equal(R.isPaused(), false, 'resume clears the flag');
 
+// A press id: {on, id} is applied and echoed as pauseAck; a bare boolean still works and leaves
+// the ack alone; the echoed id is bounded.
+assert.equal(R.pauseAck(), null, 'nothing applied yet');
+R.setPaused(true);
+assert.equal(R.pauseAck(), null, 'a boolean request carries no id');
+R.setPaused({ on: true, id: 'p1' });
+assert.equal(R.isPaused(), true);
+assert.equal(R.pauseAck(), 'p1', 'the applied id is echoed');
+R.setPaused(false);
+assert.equal(R.isPaused(), false, 'an older page’s boolean still pauses and resumes');
+assert.equal(R.pauseAck(), 'p1', 'a boolean request leaves the ack as it was');
+R.setPaused({ on: false, id: 'p2' });
+assert.equal(R.pauseAck(), 'p2');
+R.setPaused({ on: true, id: 'x'.repeat(200) });
+assert.equal(R.pauseAck().length, 64, 'the echoed id is bounded');
+R.setPaused(false);
+
 // The card itself: the pause button is an action, not a saved switch.
 // A small DOM with keyboard focus: focus()/blur() move document.activeElement, and a
 // replaceChildren that takes the focused node out drops it back to the body (as a browser does).
@@ -113,11 +130,11 @@ const I18n = { t: (s) => s };
 
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-notifrules.js'), 'utf8'), { UI, I18n, document, navigator });
 const card = UI.notifShowCard();
-const state = (paused) => ({
+const state = (paused, pauseAck = null) => ({
   notifs: {
     receive: true, style: 'twindesk', look: 'card', quiet: { on: true, from: '22:00', to: '07:00' },
     phoneApps: { 'com.quiet': { mode: 'quiet', name: 'Quiet' } },
-    history: [{ app: 'com.other', appName: 'Other' }], historyIcons: {}, paused,
+    history: [{ app: 'com.other', appName: 'Other' }], historyIcons: {}, paused, pauseAck,
   },
 });
 
@@ -129,56 +146,64 @@ assert.equal(pauseBtn.textContent, 'Pause pop-ups');
 assert.equal(quietRow.controls[0].value, true, 'the schedule’s switch is untouched');
 assert.equal(rows.find((r) => r.label === 'Paused').hidden, false, 'the hours stay shown');
 
+const pauseCalls = () => calls.filter((c) => c[0] === 'setNotifPause').map((c) => c[1]);
+const lastPause = () => pauseCalls()[pauseCalls().length - 1];
 pauseBtn.onclick();
-assert.deepEqual(calls, [['setNotifPause', true]], 'the button asks for a pause, never a settings write');
+assert.equal(pauseCalls().length, 1, 'the button asks for a pause, never a settings write');
+assert.equal(lastPause().on, true);
+assert.equal(typeof lastPause().id, 'string', 'the press carries an id');
 assert.equal(pauseBtn.textContent, 'Resume pop-ups');
 
-card.update(state(true));
+// The process applied it and echoes the id: that is the confirmation.
+card.update(state(true, lastPause().id));
 assert.equal(pauseBtn.textContent, 'Resume pop-ups', 'the card follows the process');
 assert.equal(quietRow.controls[0].value, true, 'pausing leaves the schedule’s switch on');
 assert.equal(rows.filter((r) => r.label === 'Other').length, 1, 'the app rows are not rebuilt');
 pauseBtn.onclick();
-assert.deepEqual(calls, [['setNotifPause', true], ['setNotifPause', false]], 'and resumes with the same button');
+assert.equal(lastPause().on, false, 'and resumes with the same button');
 
-// Keyboard: activating the button keeps the focus. While that press is unconfirmed, a redraw
-// that still carries the state from before it (a push already in flight, the 15-second repaint)
-// does not undo the answer the person gave; the focus leaving or the process confirming it ends
-// that guard, so the process is the truth again.
+// A press is held until the process echoes its id. A redraw that still carries an older answer
+// (a push already in flight, the 15-second repaint) is ignored, not applied.
 card.update(state(false));
-pauseBtn.focus();
-assert.equal(document.activeElement, pauseBtn, 'the button takes the keyboard focus');
-pauseBtn.onclick();
-assert.equal(document.activeElement, pauseBtn, 'activating it keeps the focus');
-assert.equal(pauseBtn.textContent, 'Resume pop-ups');
-card.update(state(false)); // the older state, again
-assert.equal(pauseBtn.textContent, 'Resume pop-ups', 'an unconfirmed press is not undone by a stale redraw');
-
-// A blur ends the guard even when no redraw arrives while the button is away. Otherwise coming
-// back re-arms it for a press the person already left, and the stale answer outlives the press.
-pauseBtn.blur();
-pauseBtn.focus();
-card.update(state(false)); // stale, from before the press
-assert.equal(pauseBtn.textContent, 'Pause pop-ups', 'a refocus does not revive an ended press');
-
-// The guard used to follow the focus alone: leave the button, let a stale redraw arrive, come
-// back - it then ignored the process's real answers, and the next press sent the same pause.
-pauseBtn.blur();
-card.update(state(false)); // stale, from before the press; the focus is gone
-assert.equal(pauseBtn.textContent, 'Pause pop-ups', 'with the focus gone, the process is the truth');
-pauseBtn.focus();
-card.update(state(true)); // the process really is paused
-card.update(state(true)); // and says it twice
-assert.equal(pauseBtn.textContent, 'Resume pop-ups', 'a refocused button follows the process');
-pauseBtn.onclick();
-assert.deepEqual(calls.slice(-1), [['setNotifPause', false]], 'so the next press resumes, not pauses again');
-
-// Confirmed, the guard is over even while the button keeps the focus.
-card.update(state(false)); // confirms the Resume just sent
+pauseBtn.onclick();                 // Pause
+const first = lastPause().id;
+pauseBtn.onclick();                 // Resume, before any ack: the later press wins
+const latest = lastPause().id;
+assert.notEqual(first, latest, 'each press has its own id');
 assert.equal(pauseBtn.textContent, 'Pause pop-ups');
-pauseBtn.onclick(); // Pause
-card.update(state(true)); // the process agrees
+card.update(state(true, first));    // the stale answer of the first press
+assert.equal(pauseBtn.textContent, 'Pause pop-ups', 'a prior press’s ack does not undo the latest');
+card.update(state(false, latest));  // the latest press is confirmed
+assert.equal(pauseBtn.textContent, 'Pause pop-ups', 'the latest ack settles it');
+
+// A foreign id is another view’s press, or the process’s own change: it is the truth.
+pauseBtn.onclick();                 // Pause
+card.update(state(true, 'another-view'));
+assert.equal(pauseBtn.textContent, 'Resume pop-ups', 'a foreign ack is followed');
+
+// Leaving the button ends the guard even with no redraw in between; a refocus does not revive it.
+pauseBtn.onclick();                 // Resume
+assert.equal(pauseBtn.textContent, 'Pause pop-ups');
+pauseBtn.focus();
+pauseBtn.blur();
+pauseBtn.focus();
+card.update(state(true));           // the process is paused, and the guard is gone
+assert.equal(pauseBtn.textContent, 'Resume pop-ups', 'a blur ends the press');
+
+// Once the latest press is confirmed, the process wins again.
+pauseBtn.onclick();                 // Pause
+card.update(state(true, lastPause().id));
 assert.equal(pauseBtn.textContent, 'Resume pop-ups');
-card.update(state(false)); // a later change from the process
-assert.equal(pauseBtn.textContent, 'Pause pop-ups', 'once confirmed, the process wins again');
+card.update(state(false, 'later'));
+assert.equal(pauseBtn.textContent, 'Pause pop-ups', 'a later process change wins after the press');
+
+// Both views echo the ack, and both IPC handlers take a boolean or {on, id}.
+const src = (file) => fs.readFileSync(path.join(__dirname, '..', '..', file), 'utf8');
+for (const file of ['mac/notifs.js', 'mac/mesh/notifs.js']) {
+  assert.match(src(file), /pauseAck: pauseAck\(\)/, `${file} echoes the pause ack in its view`);
+}
+for (const file of ['mac/ipc.js', 'mac/mesh/ipc.js']) {
+  assert.match(src(file), /setNotifPause\(v\)\s*\{\s*require\('[^']*shared\/notifrules\.js'\)\.setPaused\(v\);/, `${file} accepts a boolean or {on, id}`);
+}
 
 console.log('notif-pause ok');

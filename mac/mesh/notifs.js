@@ -16,7 +16,7 @@ const { Pool } = require('../../shared/mesh.js');
 const { NotifGuard, isOwn } = require('../../shared/notif-guard.js');
 const { IconsOut, IconsIn } = require('../../shared/notificon.js');
 const { actionsOf, noticeScope, withMeshPhoneActions, hidden, present } = require('../../shared/notifacts.js');
-const { modeOf, isPaused } = require('../../shared/notifrules.js');
+const { modeOf, isPaused, pauseAck } = require('../../shared/notifrules.js');
 const { otpOf, quietCopy } = require('../../shared/otp.js');
 const { OtpOfferTracker } = require('../../shared/otp-offer.js');
 const { createOtpShortcut, validOtpShortcut } = require('../otp-shortcut.js');
@@ -726,6 +726,7 @@ class Notifs extends EventEmitter {
       sent: this.sent,
       shown: this.shown,
       paused: isPaused(), // session only (shared/notifrules.js): never in settings
+      pauseAck: pauseAck(), // the last press id applied, so a card can drop a stale redraw
       apps: [...this.apps.values()].sort((a, b) => b.at - a.at).slice(0, 40),
       appsFrom: this.appsFrom(), // per device: its apps and which are hidden here (Who shares what › Notifications)
       otp: this.otp.view,

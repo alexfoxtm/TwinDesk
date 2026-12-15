@@ -15,7 +15,7 @@ const { originOf, keyUser } = require('../shared/notif-origin.js');
 const { IconsOut, IconsIn } = require('../shared/notificon.js');
 const { actionsOf, messageIdentityOf, bindReply, replyHistory, withPhoneActions, hidden, present } = require('../shared/notifacts.js');
 const { richOf, popupOn } = require('../shared/notifpop.js');
-const { modeOf, isPaused } = require('../shared/notifrules.js');
+const { modeOf, isPaused, pauseAck } = require('../shared/notifrules.js');
 const { otpOf, quietCopy } = require('../shared/otp.js');
 const { OtpOfferTracker } = require('../shared/otp-offer.js');
 const { createOtpShortcut, validOtpShortcut } = require('./otp-shortcut.js');
@@ -496,6 +496,7 @@ class Notifs extends EventEmitter {
       sent: this.sent,
       shown: this.shown,
       paused: isPaused(), // session only (shared/notifrules.js): never in settings
+      pauseAck: pauseAck(), // the last press id applied, so a card can drop a stale redraw
       apps: [...this.apps.values()].sort((a, b) => b.at - a.at).slice(0, 40),
       history: replyHistory(this),
       otp: this.otp.view,

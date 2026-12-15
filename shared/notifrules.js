@@ -78,9 +78,20 @@ function inQuiet(q, date = new Date()) {
 
 // The session-only pause: one flag per process, held in memory. It behaves like a quiet rule for
 // pop-ups and leaves Hide, the per-app choices and the saved schedule exactly as they are.
+// A press may carry an id ({on, id}); the id last applied is echoed as pauseAck, so a card can
+// tell a redraw that still carries an older answer from a newer one. A bare boolean still works
+// (an older page), and leaves the ack as it was. Neither is ever saved or put in settings.
+const MAX_ACK = 64;
 let paused = false;
-function setPaused(on) { paused = on === true; }
+let ack = null;
+function setPaused(v) {
+  const o = v && typeof v === 'object' ? v : { on: v };
+  paused = o.on === true;
+  const id = typeof o.id === 'string' ? o.id : typeof o.id === 'number' && Number.isFinite(o.id) ? String(o.id) : '';
+  if (id) ack = id.slice(0, MAX_ACK);
+}
 function isPaused() { return paused; }
+function pauseAck() { return ack; }
 
 // What a phone's notification gets here: 'show' (a pop-up and the list), 'quiet' (the list only) or
 // 'hide' (nothing). m: the notif as it came.
@@ -117,4 +128,4 @@ function saved(nf) {
   return { style: c.style || '', look: c.look || 'card', otpCopy: !!c.otpCopy, takeAll: !!(nf && nf.takeAll === true), quiet: c.quiet || { on: false, from: '22:00', to: '07:00' }, phoneApps: apps, fromApps };
 }
 
-module.exports = { clean, saved, inQuiet, modeOf, setPaused, isPaused, HHMM };
+module.exports = { clean, saved, inQuiet, modeOf, setPaused, isPaused, pauseAck, HHMM };

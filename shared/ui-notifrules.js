@@ -41,12 +41,24 @@ UI.notifShowCard = () => {
   // leaves the list, Messages, the schedule and each app's choice as they are; open pop-ups and
   // a Reply being typed are not touched.
   let paused = false;
-  // The last Pause/Resume press, until the process confirms it or the button loses the focus.
-  let pending = false;
-  const pauseBtn = UI.button('', () => { paused = !paused; pending = true; api.setNotifPause(paused); paintPause(); }, 'small');
-  // A blur ends the guard at once, even when no redraw arrives while the button is away:
-  // otherwise a later refocus would re-arm it for a press the person already left.
-  pauseBtn.addEventListener('blur', () => { pending = false; });
+  // Each press carries an id, and the process echoes the last id it applied as pauseAck. A redraw
+  // that still carries an older answer (a push already in flight, the 15-second repaint) is then
+  // told apart from a newer one, instead of the button fighting it over the focus.
+  let ack = null;      // the last pauseAck this card acted on
+  const sent = [];     // press ids sent since the guard began, oldest first
+  let seq = 0;
+  const seed = Math.floor(Math.random() * 0x7fffffff).toString(36);
+  const pressId = () => (seed + '-' + (++seq).toString(36)).slice(0, 40);
+  const pauseBtn = UI.button('', () => {
+    paused = !paused;
+    sent.push(pressId());
+    if (sent.length > 16) sent.shift();
+    api.setNotifPause({ on: paused, id: sent[sent.length - 1] });
+    paintPause();
+  }, 'small');
+  // Leaving the button ends the guard, even when no redraw arrives while it is away: the process
+  // is the truth from then on, and a later refocus does not revive a press the person already left.
+  pauseBtn.addEventListener('blur', () => { sent.length = 0; });
   const pauseRow = UI.row(t('Pause pop-ups'), '', [pauseBtn]);
   function paintPause() {
     pauseBtn.textContent = paused ? t('Resume pop-ups') : t('Pause pop-ups');
@@ -84,12 +96,19 @@ UI.notifShowCard = () => {
       if (document.activeElement !== from) from.value = q.from || '22:00';
       if (document.activeElement !== to) to.value = q.to || '07:00';
       // A redraw can still carry a state from before the person pressed Pause or Resume (a push
-      // already in flight, the 15-second repaint). Only that press is protected: while it is
-      // unconfirmed and the button has the focus, the button keeps the answer given; a redraw
-      // that confirms it, or leaving the button, ends the guard and the process is the truth.
+      // already in flight, the 15-second repaint). Each press has an id and the process echoes the
+      // last one it applied: an id from an earlier press is ignored, the latest one (or a foreign
+      // id, from another view or the process itself) is the truth. Leaving the button ends it.
       const processPaused = n.paused === true;
-      if (pending && (document.activeElement !== pauseBtn || processPaused === paused)) pending = false;
-      if (!pending) paused = processPaused;
+      const a = n.pauseAck === undefined ? null : n.pauseAck;
+      if (sent.length) {
+        const latest = sent[sent.length - 1];
+        const stale = a === null || a === ack || sent.slice(0, -1).includes(a);
+        if (a === latest || !stale) { sent.length = 0; ack = a; paused = processPaused; }
+      } else {
+        ack = a;
+        paused = processPaused;
+      }
       paintPause();
 
       // The apps: those that sent something lately, and those set to No pop-ups or Hide.

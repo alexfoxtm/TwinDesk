@@ -586,9 +586,10 @@ function setupIpc(ctx) {
       if (ctx.disconnectAlerts && !settings.notifs.disconnectAlerts) ctx.disconnectAlerts.reset();
     },
     // Notifications › Showing here › Pause pop-ups: this session only, never saved. History, the
-    // per-app choices, the quiet schedule and open pop-ups are left exactly as they are.
-    setNotifPause(on) {
-      require('../../shared/notifrules.js').setPaused(on);
+    // per-app choices, the quiet schedule and open pop-ups are left exactly as they are. v is a
+    // boolean (an older page) or {on, id}: the id is echoed back as pauseAck.
+    setNotifPause(v) {
+      require('../../shared/notifrules.js').setPaused(v);
       pushState();
     },
     muteNotifApp(arg) {
