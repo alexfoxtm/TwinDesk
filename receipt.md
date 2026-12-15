@@ -8556,3 +8556,52 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0). Exit codes rea
 | Syntax | `node --check shared/ui-search.js`, `node --check shared/test/search-keyboard.js` | 0 each |
 
 The keyboard test still checks the optimization: after every press at most two `aria-selected` writes and two class changes, the same 12 nodes, the input still focused, and one scroll targeting the expected row. The dismissal suite's 12 passes include both CSS-hidden cases (a control, and an ancestor, hidden only by `display: none`).
+
+---
+
+# Receipt: Activity repaint benchmark in a real browser DOM
+
+- Branch: `t3/activity-performance-benchmark` (from fork main `302e4a92`)
+- Files: `mac/bench/activity-repaint.html` (new), `mac/bench/activity-repaint-bench.js` (new), `docs/tests.md` (one benchmark command, one row extended), this receipt. No product code.
+- head: this commit (the benchmark, the docs row and the receipt are one commit)
+
+## Why
+
+The existing benchmark (`mac/bench/notif-history-bench.js`) runs the renderer in a `vm` over a fake DOM with 300 notifications, six times the Mac's cap, and its stub models no focus: it can count rebuilds, but it cannot show that the focused Copy button and the state a click left on it survive the 15 s repaint. This adds the real browser check at the real size, and it can run another revision of the page from scratch, so shipping and pre-optimization are compared with one harness.
+
+## What it is
+
+`mac/bench/activity-repaint.html` loads the real `shared/timeline.js` and `shared/ui-timeline.js` (or `?timeline=<file URL>`) with a stand-in UI kit over the real DOM. Its synthetic state is 50 notifications (the Mac's cap, `mac/notifs.js`), 180 clipboard rows, 80 files and 40 calls: 350 items, all shown under the 400 cap. It renders once, focuses a notification row's Copy button and leaves `Copied` on it, then pushes a fresh `structuredClone` of the state 900 times (`?pushes=`) with `Date.now` advancing 100 ms per push, so six 15 s buckets pass. It counts `replaceChildren` calls on `.tl-list` (list rebuilds), their rows, and the elements the kit created, then reports whether the row node, the button, focus and the label survived, whether the time text aged, and what Copy reads.
+
+`mac/bench/activity-repaint-bench.js` is the runner. It finds Chrome (`CHROME` overrides), runs the page with `--dump-dom`, reads `#bench-result`, prints the counts and asserts: 50 notifications, 350 shown, at least one bucket crossed, zero rebuilds and rows, the row and button kept, focus kept, the label kept, the time aged, and Copy equal to the row's current text. With `TIMELINE` it checks the other revision the same way; a pre-optimization page is expected to fail. Exit 0 pass, 1 a failure or page error, 2 no Chrome.
+
+## Counts (deterministic; two runs of each were identical)
+
+Command: `node mac/bench/activity-repaint-bench.js`, pinned Node 22.24.0.
+
+| Renderer | list rebuilds | rows rebuilt | nodes created | row kept | focus kept | label kept | time aged |
+|---|---|---|---|---|---|---|---|
+| shipping `shared/ui-timeline.js` | 0 | 0 | 0 | yes | yes | yes | yes |
+| pre-optimization `f428c5a3^` (scratch `~/orca/tmp/activity-bench/ui-timeline-preopt.js`) | 6 | 2,100 | 16,500 | NO | NO | NO | NO |
+
+The pre-optimization copy is `git show f428c5a3^:shared/ui-timeline.js` (219 lines) in scratch; nothing in the repository was reverted. Its 6 rebuilds are one per 15 s bucket, 350 rows each: exactly the pushes the shipping page ages in place. The shipping Copy after the ticks reads `Messages title 0\nA notification body ... #0`, its own row's current text.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Shipping | `node mac/bench/activity-repaint-bench.js` | 0 (`ok: time-only ticks rebuilt nothing and kept the row, its focus and its Copy state`) |
+| Pre-optimization comparison | `TIMELINE=~/orca/tmp/activity-bench/ui-timeline-preopt.js node mac/bench/activity-repaint-bench.js` | 1 (8 failures: 6 list rebuilds, 2,100 rows, the row node, the Copy button, focus, the label, the time, and Copy read `""`) |
+| Push-count override | `PUSHES=300 node mac/bench/activity-repaint-bench.js` | 0 (2 buckets crossed) |
+| No Chrome | `CHROME=/nonexistent/chrome node mac/bench/activity-repaint-bench.js` | 2 (`skip: no Chrome ... Nothing ran.`) |
+| Activity renderer fixture | `node shared/test/timeline.js` | 0 |
+| Syntax | `node --check mac/bench/activity-repaint-bench.js` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+- The UI kit is a stand-in: real DOM elements, but not the full Mac window, its stylesheets or Electron. Focus is the browser's real `document.activeElement`; layout, scrolling and paint cost are not measured.
+- There is no timing threshold and no ms is compared; only the DOM counts and the focus/Copy state are evidence.
+- The state is synthetic and already in memory; no real notification, clipboard, device, input or network is touched.
+- Chrome is used as installed (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`); with none found the runner skips with exit 2.
+- No product edit, no CI glob change, no push, no signing, no heavy build.
