@@ -8556,3 +8556,70 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0). Exit codes rea
 | Syntax | `node --check shared/ui-search.js`, `node --check shared/test/search-keyboard.js` | 0 each |
 
 The keyboard test still checks the optimization: after every press at most two `aria-selected` writes and two class changes, the same 12 nodes, the input still focused, and one scroll targeting the expected row. The dismissal suite's 12 passes include both CSS-hidden cases (a control, and an ancestor, hidden only by `display: none`).
+
+## 2026-12-15 · Search focus browser fixture integrated after the CSS-hidden fix (R4)
+
+- Worktree: this one, branch `t3/search-focus-browser`, base `b50a972a`.
+- Scope: `mac/dev/search-focus-browser.html`, `mac/dev/search-focus-browser.js`, `docs/tests.md`,
+  this receipt. No product edit: `git diff --quiet b50a972a -- shared/ui-search.js
+  shared/test/search-dismiss.js` passes. No device or input, contacts, signing, stash, push,
+  delegation or heavy build; Chrome runs use a throwaway `--user-data-dir`.
+- The historical receipts R1-R3 above (search focus in a browser DOM, the move to `mac/dev`, the
+  report contract) stand as recorded; this section adds the integration and its new exits.
+
+**Why.** `b50a972a` made `close()` keep a `focus()` only when it actually took, so a control, or an
+ancestor, hidden by CSS now falls back to `.au-command`. The optional browser fixture from
+`41ad0dfd..1e39b622` still asserted the old limit (CSS-hidden control leaves focus on `body`) and
+had no CSS-hidden ancestor case, so run unchanged against this runtime it would fail. It was
+integrated and its cases updated; the hidden Search button limitation stays.
+
+**What changed.**
+
+- `mac/dev/search-focus-browser.html`: 11 checks per mode (`CHECKS_PER_MODE = 11`, expected 23):
+  the CSS-hidden control case now expects the Search button, a CSS-hidden ancestor case is added,
+  and the hidden Search button limit is kept. Direct and Mesh.
+- `mac/dev/search-focus-browser.js`: Fable option 2. Comments and `<script>` bodies are removed
+  before the scan; every `<pre>` opening tag is tokenized quote-aware and exactly; the whole
+  attribute text must be consumed; a repeated attribute name is an error; exactly one `<pre
+  id="report">` is required; `data-verdict`, `data-pass`, `data-fail` and `data-expected` are read
+  by exact name. The R3 decimal safe-integer and consistency checks are unchanged.
+
+**Runs** (Chrome 158.0.8127.108 headless, throwaway profile; pinned Node v22.24.0 at
+`~/orca/tmp/node-22.24.0/bin`; exits read from the log).
+
+| Tree | Command | Exit | Report |
+|---|---|---|---|
+| This tree | `node mac/dev/search-focus-browser.js` | 0 | PASS 23/23 |
+| Old runtime, `b50a972a^:shared/ui-search.js` in a disposable copy | runner copied beside it | 1 | FAIL 19/23: the 4 CSS-hidden control/ancestor cases focus `body`; ordinary dismissal, the attribute-hidden cases and the limit pass |
+
+**Report contract proofs** (disposable copies in `~/orca/tmp/r4-search-focus`, each the real page
+plus one override, throwaway Chrome profile; exits read from the log).
+
+| Report | Exit |
+|---|---|
+| `data-fail` renamed to `data-data-fail` | 1, `the report is malformed: fail=null is not a decimal safe integer` |
+| `data-verdict="PASSX"` (a prefixed verdict) | 1, `the report is malformed: verdict="PASSX"` |
+| A comment holding a PASS report before the real FAIL report | 1, `the report says FAIL, not PASS` and `1 check(s) failed` (the real report was read, the comment was skipped) |
+| Two `<pre id="report">` elements | 1, `the page produced 2 reports; exactly one is required` |
+| `data-pass="1e3"` (non-decimal) | 1, `the report is malformed: pass="1e3" is not a decimal safe integer` |
+| `data-pass="22"` with expected 23 | 1, `the page reports 22 passed, expected 23` |
+
+**Other exits** (pinned Node v22.24.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Node focus fixture | `node shared/test/search-dismiss.js` | 0 (12 pass) |
+| Search index | `node shared/test/search.js` | 0 (`search: ok`) |
+| Gear open | `node shared/test/search-opens-gear.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 (`page-scripts: ok (the tour offers only the Mac)`) |
+| Syntax, runner | `node --check mac/dev/search-focus-browser.js` | 0 |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+**Limits.**
+
+- Headless Chrome only: no rendered window, screenshot, VoiceOver or Electron run.
+- The hidden Search button limit remains: focus stays on `body`, no exception.
+- The parser proves what Chrome serializes; a duplicate attribute name cannot be produced by the
+  DOM, so its rejection is read by inspection.
+- The no-browser skip branch was not exercised on this Mac (Chrome is installed).
+- Nothing is pushed.

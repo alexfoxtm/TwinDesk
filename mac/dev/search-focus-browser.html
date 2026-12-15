@@ -1,0 +1,312 @@
+<!doctype html>
+<!-- TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Search focus fixture</title>
+  <!--
+    Optional browser fixture for the focus fallback in shared/ui-search.js close().
+    It is local, not in the hosted gate (test.yml runs shared/test/*.js): shared/test/search-dismiss.js
+    is the node fixture. A synchronous event-handler error is trapped and fails the check that
+    caused it, so the "no exception" case is verified rather than swallowed by dispatchEvent. The
+    checks run synchronously, so no asynchronous rejection is tested or claimed.
+
+    What it proves that the node fixture cannot: the close path runs in a real DOM, so
+    isConnected, Element.closest('[hidden], [inert]'), disabled and document.activeElement
+    after a removal are the browser's own, not a harness stub (the node harness returns
+    null from closest(), so a hidden control is never exercised there).
+
+    Run it:
+      node mac/dev/search-focus-browser.js      # headless Chrome, prints the report
+    or open this file in a browser and read the Results list.
+
+    Cases, in Direct and Mesh: Escape, ⌘K and an overlay click each return focus to the
+    control that opened search; a control that was replaced, hidden, hidden under an
+    ancestor, made inert or disabled while search was open hands focus to the Search
+    button. A control, or an ancestor, hidden only by CSS (display: none, no hidden
+    attribute) hands focus to the Search button too, because close() keeps a focus() only
+    when it actually took. One limit is recorded the same way: a hidden Search button
+    leaves nothing to focus, so focus stays on the body and no exception is thrown.
+  -->
+  <style>
+    body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 24px auto; max-width: 900px; padding: 0 18px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    .lead { color: #666; margin: 0 0 18px; }
+    #results { padding-left: 0; list-style: none; }
+    #results li { padding: 3px 0 3px 52px; position: relative; }
+    #results li::before { position: absolute; left: 0; font-weight: 700; font-size: 11px; top: 5px; }
+    #results li.ok::before { content: 'PASS'; color: #1a7f37; }
+    #results li.fail::before { content: 'FAIL'; color: #c62828; }
+    #results li.fail { color: #c62828; }
+    #report { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: #f6f6f8; border-radius: 8px; padding: 10px; white-space: pre-wrap; }
+    #shell { border: 1px dashed #ccc; border-radius: 10px; padding: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Search focus fixture</h1>
+  <p class="lead">The real <code>shared/ui-search.js</code> close path in a real browser DOM, opened from
+    synthetic Direct and Mesh shells. Optional and manual: not required by the hosted gate.</p>
+
+  <div id="shell">
+    <div id="nav"></div>
+    <button id="command" class="au-command" type="button">Search</button>
+    <div id="pages"></div>
+    <div id="context"></div>
+  </div>
+
+  <h2>Results</h2>
+  <ol id="results"></ol>
+  <pre id="report">Running…</pre>
+
+  <script>
+  'use strict';
+  // A minimal UI kit: only what shared/ui-search.js calls, built on the real document
+  // so focus, hidden, inert, closest and removal are the browser's own.
+  (function () {
+    const el = (tag, props = {}, children = []) => {
+      const e = document.createElement(tag);
+      for (const [k, v] of Object.entries(props)) {
+        if (k === 'class') e.className = v;
+        else if (k === 'text') e.textContent = v;
+        else if (k === 'attrs') for (const [a, av] of Object.entries(v)) e.setAttribute(a, av);
+        else if (k in e) e[k] = v;
+        else e.setAttribute(k, v);
+      }
+      for (const c of [].concat(children)) if (c != null && c !== false) e.append(c);
+      return e;
+    };
+    window.UI = {
+      tabs: [],
+      baseOf: (d) => d.id,
+      pageEl: () => null, // no page is built here: search only needs the nav names
+      el,
+      icon: () => el('i'),
+      go: () => {},
+    };
+    window.I18n = { t: (s) => s };
+    window.TDSearch = { forApp: () => [], match: () => [] };
+  })();
+  </script>
+  <script src="../../shared/ui-search.js"></script>
+  <script>
+  'use strict';
+  (function () {
+    const MODES = { direct: ['connection', 'general'], mesh: ['overview', 'general', 'multi'] };
+    const CHECKS_PER_MODE = 11;
+    const nav = document.getElementById('nav');
+    const pages = document.getElementById('pages');
+    const context = document.getElementById('context');
+    const command = document.getElementById('command');
+    const results = [];
+
+    // dispatchEvent does not rethrow a listener's exception, so an error thrown inside a
+    // keydown/mousedown handler would go unnoticed. Record it, and fail the check that caused it.
+    // Synchronous only: each check runs to completion before it returns, so a later microtask or
+    // promise rejection would land after the check already passed. The fixture makes no claim
+    // about those, and the probe below proves only the synchronous trap.
+    const uncaught = [];
+    window.addEventListener('error', (e) => uncaught.push(e.message || String(e.error)));
+
+    function assert(ok, why) { if (!ok) throw new Error(why); }
+    function check(name, fn) {
+      const before = uncaught.length;
+      try {
+        fn();
+        if (uncaught.length > before) throw new Error(`uncaught: ${uncaught.slice(before).join('; ')}`);
+        results.push({ name, ok: true });
+      } catch (e) {
+        results.push({ name, ok: false, error: e && e.message ? e.message : String(e) });
+      }
+    }
+    const input = () => document.querySelector('.search-pop .search-input');
+    const overlay = () => document.querySelector('.search-overlay');
+    const focused = () => {
+      const a = document.activeElement;
+      return a === document.body ? 'body' : (a.id || a.className || a.tagName);
+    };
+    function setupMode(mode) {
+      nav.replaceChildren();
+      for (const base of MODES[mode]) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'nav-item';
+        item.dataset.base = base;
+        const label = document.createElement('span');
+        label.className = 'label';
+        label.textContent = base;
+        item.append(label);
+        nav.append(item);
+      }
+      UI.tabs = MODES[mode].map((id) => ({ id }));
+      pages.hidden = false;
+    }
+    let n = 0;
+    function freshTrigger() {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.id = 'trigger-' + (++n);
+      b.textContent = 'Opened search ' + n;
+      context.append(b);
+      return b;
+    }
+    function openFrom(trigger) {
+      trigger.focus();
+      assert(document.activeElement === trigger, 'the trigger takes focus before opening');
+      UI.search();
+      assert(document.activeElement === input(), 'the search input takes focus, not ' + focused());
+    }
+    const escape = () => input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    const cmdK = () => input().dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }));
+    const clickAway = () => overlay().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+
+    // Prove the trap works before relying on it: a listener that throws must be recorded.
+    check('the error trap records an uncaught event-handler error', () => {
+      const at = uncaught.length;
+      const probe = document.createElement('button');
+      probe.addEventListener('click', () => { throw new Error('probe: expected uncaught error'); });
+      probe.dispatchEvent(new MouseEvent('click'));
+      assert(uncaught.length === at + 1, 'the thrown error was not recorded');
+      uncaught.length = at; // the probe's error is expected, not a fixture failure
+    });
+
+    for (const mode of Object.keys(MODES)) {
+      setupMode(mode);
+
+      check(`${mode}: Escape returns focus to the control that opened search`, () => {
+        const trigger = freshTrigger();
+        openFrom(trigger);
+        escape();
+        assert(!overlay(), 'the dialog is closed');
+        assert(document.activeElement === trigger, 'focus is on ' + focused() + ', expected the trigger');
+      });
+
+      check(`${mode}: ⌘K returns focus to the control that opened search`, () => {
+        const trigger = freshTrigger();
+        openFrom(trigger);
+        cmdK();
+        assert(!overlay(), 'the dialog is closed');
+        assert(document.activeElement === trigger, 'focus is on ' + focused() + ', expected the trigger');
+      });
+
+      check(`${mode}: an overlay click returns focus to the control that opened search`, () => {
+        const trigger = freshTrigger();
+        openFrom(trigger);
+        clickAway();
+        assert(!overlay(), 'the dialog is closed');
+        assert(document.activeElement === trigger, 'focus is on ' + focused() + ', expected the trigger');
+      });
+
+      check(`${mode}: a replaced control hands focus to the Search button`, () => {
+        const trigger = freshTrigger();
+        openFrom(trigger);
+        trigger.remove();
+        escape();
+        assert(!overlay(), 'the dialog is closed');
+        assert(document.activeElement === command, 'focus is on ' + focused() + ', expected the Search button');
+      });
+
+      check(`${mode}: a hidden control hands focus to the Search button`, () => {
+        const trigger = freshTrigger();
+        openFrom(trigger);
+        trigger.hidden = true;
+        escape();
+        assert(document.activeElement === command, 'focus is on ' + focused() + ', expected the Search button');
+        trigger.remove();
+      });
+
+      check(`${mode}: a control hidden under an ancestor hands focus to the Search button`, () => {
+        const wrap = document.createElement('div');
+        context.append(wrap);
+        const trigger = freshTrigger();
+        wrap.append(trigger);
+        openFrom(trigger);
+        wrap.hidden = true;
+        escape();
+        assert(document.activeElement === command, 'focus is on ' + focused() + ', expected the Search button');
+        wrap.remove();
+      });
+
+      check(`${mode}: an inert control hands focus to the Search button`, () => {
+        const wrap = document.createElement('div');
+        context.append(wrap);
+        const trigger = freshTrigger();
+        wrap.append(trigger);
+        openFrom(trigger);
+        wrap.inert = true;
+        escape();
+        assert(document.activeElement === command, 'focus is on ' + focused() + ', expected the Search button');
+        wrap.remove();
+      });
+
+      check(`${mode}: a disabled control hands focus to the Search button`, () => {
+        const trigger = freshTrigger();
+        openFrom(trigger);
+        trigger.disabled = true;
+        escape();
+        assert(document.activeElement === command, 'focus is on ' + focused() + ', expected the Search button');
+        trigger.remove();
+      });
+
+      check(`${mode}: a control hidden only by CSS hands focus to the Search button`, () => {
+        const trigger = freshTrigger();
+        openFrom(trigger);
+        trigger.style.display = 'none'; // CSS only: no hidden attribute
+        escape();
+        assert(!overlay(), 'the dialog is closed');
+        assert(document.activeElement === command, 'focus is on ' + focused() + ', expected the Search button');
+        trigger.remove();
+      });
+
+      check(`${mode}: a control under an ancestor hidden only by CSS hands focus to the Search button`, () => {
+        const wrap = document.createElement('div');
+        context.append(wrap);
+        const trigger = freshTrigger();
+        wrap.append(trigger);
+        openFrom(trigger);
+        wrap.style.display = 'none'; // CSS only: no hidden attribute on the ancestor
+        escape();
+        assert(!overlay(), 'the dialog is closed');
+        assert(document.activeElement === command, 'focus is on ' + focused() + ', expected the Search button');
+        wrap.remove();
+      });
+
+      check(`${mode}: limit — with no usable control focus stays on the body, no exception`, () => {
+        const trigger = freshTrigger();
+        openFrom(trigger);
+        trigger.remove();
+        command.hidden = true;
+        escape();
+        assert(!overlay(), 'the dialog is closed');
+        assert(document.activeElement === document.body, 'focus is on ' + focused() + ', expected the body');
+        command.hidden = false;
+      });
+    }
+
+    // A check that silently stopped running must not still read as PASS.
+    const expected = Object.keys(MODES).length * CHECKS_PER_MODE + 1;
+    if (results.length !== expected) {
+      results.push({ name: 'the fixture ran every check', ok: false, error: `ran ${results.length} of ${expected}` });
+    }
+
+    // ---- paint the results ----
+    const list = document.getElementById('results');
+    for (const r of results) {
+      const li = document.createElement('li');
+      li.className = r.ok ? 'ok' : 'fail';
+      li.textContent = r.ok ? r.name : `${r.name} — ${r.error}`;
+      list.append(li);
+    }
+    const pass = results.filter((r) => r.ok).length;
+    const fail = results.length - pass;
+    const report = document.getElementById('report');
+    report.dataset.verdict = fail ? 'FAIL' : 'PASS';
+    report.dataset.pass = String(pass);
+    report.dataset.fail = String(fail);
+    report.dataset.expected = String(expected);
+    report.textContent = `${fail ? 'FAIL' : 'PASS'} ${pass}/${results.length}`
+      + (fail ? '\n' + results.filter((r) => !r.ok).map((r) => `${r.name} — ${r.error}`).join('\n') : '');
+    window.__searchFocusFixture = { pass, fail, results };
+  })();
+  </script>
+</body>
+</html>
