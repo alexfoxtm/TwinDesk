@@ -7932,3 +7932,88 @@ The fixture's synthetic `focus()` now models the browser rule: the nearest ances
 - Each mutant reverts one product file at a time; both are caught.
 - The host Node is 26.15.0; the pinned 22.24.0 (`.node-version`) produced the recorded exits.
 - Nothing is pushed.
+
+---
+
+# Fix receipt: Fold-cover file transfer actions stay whole (SubQ writer, round 1/3)
+
+- worktree: this checkout (`.t3/worktrees/twindesk/t3-c4a7581d-19299ee528388f06`), branch `t3/fold-transfer-controls`, base `d1327193`.
+- scope: `android/app/src/main/java/com/twindesk/android/LocalSendUi.kt`, the new `android/app/src/test/java/com/twindesk/android/FileTransferActionsLayoutTest.kt`, one `docs/tests.md` row, this receipt. Nothing else.
+- direction: check the Android file transfer actions on the Galaxy Fold cover (360 dp) at the largest font (font scale 2) with a long file name for unreachable or clipped controls. Fix only what reproduced. No device or input, contacts, signing, stash, push, delegation or app build.
+
+## Finding (reproduced)
+
+The LocalSend transfer row for a live outgoing transfer that asks for its PIN put the 110 dp PIN field, Send and Cancel in one shared `Row` inside `MacRow`. `MacRow` measures that `Row` at the content width (272 dp after the page's 24 dp and the row's 20 dp each side), so the field and Send took 110 + 8 + 89 dp and Cancel was measured with the remaining 65 dp; it shrank to its 58 dp minimum (57 dp after rounding) and its `maxLines = 1` label was clipped. Cancel was still tappable but unreadable. The other transfer actions (offer Decline/Accept, waiting Resume/Remove, in-progress Pause/Cancel, copied Copy/Save, address Add, peer Send…) measured at or above their label width and fit.
+
+## Fix
+
+The PIN controls now stack: a `Column` with the PIN field, then a `Row` of Send and, while the transfer is live, Cancel. Nothing else in the row changed, and a transfer that does not ask for a PIN keeps its single Cancel as before. The comment in the code says why the stack is there.
+
+## Regression test
+
+`FileTransferActionsLayoutTest.aTransferAskingForItsPinKeepsSendAndCancelWhole` renders the real `LocalSendCards` in a 360 dp Compose view with `fontScale = 2`, one live outgoing transfer asking for a PIN and a 72-unit file name, and native graphics for real text widths. It first measures an unconstrained `LocalSendButton("Cancel")` (110 dp), then asserts the row's Cancel keeps that width and that Send and Cancel are inside the screen.
+
+## Exits (read from the logs)
+
+The compile slot `~/orca/tmp/twindesk-compile-slot` was taken and released by hand with `tools/build/local-build.sh`'s lock protocol (that script only builds APKs). From `android/`:
+
+| Check | Command | Exit |
+|---|---|---|
+| Red: fix reverted (mutant) | `./gradlew --no-daemon :app:testFullDebugUnitTest --tests 'com.twindesk.android.FileTransferActionsLayoutTest' --offline` | 1 (`AssertionError at FileTransferActionsLayoutTest.kt:67`: `Cancel is squeezed to 57.0 dp; its label needs 110.0 dp, so it is clipped`) |
+| Green: fix in place | the same | 0 (1 test, 0 failures; `BUILD SUCCESSFUL`) |
+| Adjacent: LocalSend open routing | `./gradlew --no-daemon :app:testFullDebugUnitTest --tests 'com.twindesk.android.LocalSendOpenTest' --offline` | 0 (3 tests, 0 failures) |
+
+## Limits
+
+- Robolectric only: a Compose layout at the cover's width and the largest font, with real text widths, but no Galaxy Fold or other device, no touch, and no TalkBack run. The buttons' bounds and widths are asserted; a rendered screenshot is not.
+- Only the PIN transfer row reproduced, and it is the only one the committed test covers. The other actions (offer Decline/Accept, waiting Resume/Remove, in-progress Pause/Cancel, copied Copy/Save, address Add, peer Send…) were measured in an exploratory pass during this check; none was squeezed below its label width or placed outside 360 dp.
+- Nothing is pushed, and no app build or signing ran.
+
+---
+
+# Fix receipt: a transfer's actions wrap when the language is longer (SubQ writer, round 2/3)
+
+- worktree: this checkout (`.t3/worktrees/twindesk/t3-c4a7581d-19299ee528388f06`), branch `t3/fold-transfer-controls`, base `71ad11d9` (round 1). Head: this commit (the receipt is committed with it).
+- scope: `android/app/src/main/java/com/twindesk/android/LocalSendUi.kt`, `android/app/src/test/java/com/twindesk/android/FileTransferActionsLayoutTest.kt`, one `docs/tests.md` row, this receipt. Nothing else.
+- direction: Astra's HOLD on round 1: after the PIN field moved, Send and Cancel still shared a non-wrapping Row. Reproduce the real translated Compose widths first, cover both buttons' natural widths in English and Russian, let the actions wrap or stack when needed, keep the actions and the no-PIN behavior. Offline targeted unit tests only; no device or input, contacts, signing, stash, push, delegation or heavy builds.
+
+## Correction to the round-1 receipt
+
+Round 1's Limits said the other actions "measured at or above their label width and fit" and the row's actions "stay whole". That pass was English only, and it asserted only Cancel. It overstated the coverage: with the same layout, Russian at the same 360 dp and font scale 2 does not fit on one line (below). That claim is withdrawn; the committed test now covers what the docs row says it does.
+
+## Finding (reproduced with real Compose widths)
+
+`FileTransferActionsLayoutTest` renders the real `LocalSendCards` at 360 dp and font scale 2 with a 72-unit file name, in English and in Russian (`I18n.init` reading the app's `assets/i18n/ru.json`, as on the phone), measures each button's natural width on its own, then compares with the laid-out width. Before the fix:
+
+| Language | Send | Cancel | Together (with the 8 dp gap) | Available | Cancel laid out |
+|---|---|---|---|---|---|
+| English | 89 dp | 110 dp | 207 dp | 272 dp | 110 dp, whole |
+| Russian | 163 dp | 124 dp | 295 dp | 272 dp | 101 dp, 23 dp clipped |
+
+The inner Row did not wrap, so Cancel, measured last, got what was left and its single-line label was clipped. Send kept its width only because it is measured first. German was not measured; the estimate in the brief was 277 dp together, also over 272.
+
+## Fix
+
+The Send/Cancel Row is a `FlowRow` now (`Arrangement.spacedBy(8.dp, Alignment.End)` across, `Arrangement.spacedBy(8.dp)` down): one right-aligned line when both fit (English, 207 of 272), Cancel under Send when they do not (Russian, 295 of 272). The PIN field still sits above them in its Column, a transfer that does not ask for a PIN still gets its single Cancel, and no action was removed or renamed.
+
+## Regression test
+
+- `aTransferAskingForItsPinKeepsEveryActionWholeInEveryLanguage`: for English and Russian, measures Send and Cancel on their own, then asserts each laid-out button keeps its natural width (±0.5 dp), stays inside the 360 dp screen, and that the two share a line when they fit or stack when they do not.
+- `aTransferWithoutItsPinKeepsItsOneWholeCancel`: in Russian, a live transfer without a PIN shows one Cancel, whole and inside the screen.
+
+## Exits (read from the logs)
+
+The compile slot `~/orca/tmp/twindesk-compile-slot` was taken and released by hand with `tools/build/local-build.sh`'s lock protocol (that script only builds APKs). From `android/`:
+
+| Check | Command | Exit |
+|---|---|---|
+| Red: before the `LocalSendUi.kt` fix | `./gradlew --no-daemon :app:testFullDebugUnitTest --tests 'com.twindesk.android.FileTransferActionsLayoutTest' --offline` | 1 (`AssertionError`: `ru: Отмена is 101.0 dp wide; its label needs 124.0 dp, so it is clipped`; 2 tests, 1 failed, the no-PIN test passed) |
+| Green: fix in place | the same | 0 (2 tests, 0 failures) |
+| Adjacent: LocalSend open routing | `./gradlew --no-daemon :app:testFullDebugUnitTest --tests 'com.twindesk.android.FileTransferActionsLayoutTest' --tests 'com.twindesk.android.LocalSendOpenTest' --offline` | 0 (2 + 3 tests, 0 failures; `BUILD SUCCESSFUL`) |
+
+## Limits
+
+- Robolectric only: a Compose layout at the cover's width and the largest font with real text widths, but no Galaxy Fold or other device, no touch and no TalkBack. Bounds and widths are asserted; no screenshot is.
+- Two languages: English and Russian. German was estimated but not measured, and no other language is covered.
+- Only the PIN row's actions are laid out. The PIN field's own width (110 dp) is not asserted, and no other transfer row is covered.
+- Nothing is pushed, and no app build or signing ran.
