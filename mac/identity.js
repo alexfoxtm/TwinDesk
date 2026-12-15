@@ -5,6 +5,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
+const path = require('path');
 const { execFileSync } = require('child_process');
 const { app, dialog, safeStorage } = require('electron');
 const P = require('../shared/protocol.js');
@@ -33,18 +34,64 @@ function checkedIdentity(keyPem, certPem) {
   return { keyPem, certPem, fp: P.normFingerprint(cert.fingerprint256) };
 }
 
-// Write the sealed key and its certificate as one file, then prove they read back before
-// retiring the legacy key. A failed proof restores what was there (or removes a first copy)
-// and throws with the legacy key still in place: no path deletes it behind an unverified seal.
-function publishSealedIdentity(identityFile, value, legacyKeyPath, fingerprint) {
-  const target = store.filePath(identityFile);
-  let previous = null;
+function readOptionalBytes(file) {
   try {
-    previous = fs.readFileSync(target);
+    return fs.readFileSync(file);
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
+    return null;
   }
-  store.write(identityFile, value);
+}
+
+function sameBytes(a, b) {
+  if (a === null || b === null) return a === b;
+  return a.equals(b);
+}
+
+// Another copy of TwinDesk owns the sealed file now. Its bytes stay, the legacy key stays,
+// and the message names neither a path nor any key material.
+function identityChangedError() {
+  const error = new Error('The saved Mac identity changed while it was being verified');
+  error.code = 'IDENTITY_CHANGED';
+  return error;
+}
+
+// The rollback itself failed: a recovery problem, not a Keychain denial. Its own code lets
+// startup say so, and its message carries no path and none of the underlying error text.
+function identityRestoreError(cause) {
+  const error = new Error('The saved Mac identity could not be restored');
+  error.code = 'IDENTITY_ROLLBACK';
+  error.cause = cause;
+  return error;
+}
+
+// Create the sealed key and its certificate as one file, prove they read back, and only then
+// retire the legacy key. The file is created exclusively: a tls.json another copy published
+// meanwhile is never overwritten, and a copy that replaces it during the proof is never
+// deleted, restored over, or returned as if it were ours.
+function publishSealedIdentity(identityFile, value, legacyKeyPath, fingerprint) {
+  const target = store.filePath(identityFile);
+  // Migration is reached only when tls.json was absent, so one on disk now is another copy's.
+  if (readOptionalBytes(target) !== null) throw identityChangedError();
+  const ours = Buffer.from(JSON.stringify(value, null, 2));
+  const tmp = `${target}.${process.pid}.publish.tmp`;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(tmp, ours);
+  try {
+    try {
+      // A hard link publishes the bytes atomically and fails if the file appeared meanwhile.
+      fs.linkSync(tmp, target);
+    } catch (err) {
+      if (err.code === 'EEXIST') throw identityChangedError();
+      // Only a filesystem that has no hard links falls back; a real write error is not one.
+      if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'EMLINK'].includes(err.code)) throw err;
+      if (readOptionalBytes(target) !== null) throw identityChangedError();
+      fs.renameSync(tmp, target);
+    }
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+
   let published = null;
   try {
     const { encryptedKey, certPem } = JSON.parse(fs.readFileSync(target, 'utf8'));
@@ -52,26 +99,24 @@ function publishSealedIdentity(identityFile, value, legacyKeyPath, fingerprint) 
   } catch {
     published = null;
   }
-  if (published === null || published.fp !== fingerprint) {
-    let rollbackError = null;
-    try {
-      if (previous === null) {
-        fs.rmSync(target, { force: true });
-      } else {
-        // Put the previous copy back atomically, the way store.write publishes.
-        const tmp = `${target}.${process.pid}.rollback.tmp`;
-        fs.writeFileSync(tmp, previous);
-        fs.renameSync(tmp, target);
-      }
-    } catch (err) {
-      rollbackError = err;
-    }
-    const error = new Error('The saved Mac identity did not read back');
-    if (rollbackError) error.cause = rollbackError;
-    throw error;
+
+  // The decrypt may have let another copy replace the file. Read it again: only our bytes
+  // may be rolled back, and only our bytes may retire the legacy key.
+  if (!sameBytes(readOptionalBytes(target), ours)) throw identityChangedError();
+
+  if (published !== null && published.fp === fingerprint) {
+    fs.rmSync(legacyKeyPath, { force: true });
+    return published;
   }
-  fs.rmSync(legacyKeyPath, { force: true });
-  return published;
+
+  try {
+    if (!sameBytes(readOptionalBytes(target), ours)) throw identityChangedError();
+    fs.rmSync(target, { force: true });
+  } catch (err) {
+    if (err.code === 'IDENTITY_CHANGED') throw err;
+    throw identityRestoreError(err);
+  }
+  throw new Error('The saved Mac identity did not read back');
 }
 
 function loadTlsIdentity() {
@@ -137,9 +182,19 @@ function load(settings) {
 function loadForStartup(settings) {
   try {
     return load(settings);
-  } catch {
-    dialog.showErrorBox('TwinDesk could not load its device identity',
-      'Check that your login Keychain is unlocked and allows TwinDesk access, then reopen TwinDesk.');
+  } catch (err) {
+    // A rollback that failed, or a sealed file another copy replaced, is a recovery problem:
+    // say so without naming a path, the inner error, or the Keychain.
+    if (err && err.code === 'IDENTITY_ROLLBACK') {
+      dialog.showErrorBox('TwinDesk could not restore its saved device identity',
+        'Quit every other copy of TwinDesk, then reopen it. Your existing identity was kept.');
+    } else if (err && err.code === 'IDENTITY_CHANGED') {
+      dialog.showErrorBox('TwinDesk found a different saved device identity',
+        'Another copy of TwinDesk may be running. Quit every other copy, then reopen TwinDesk.');
+    } else {
+      dialog.showErrorBox('TwinDesk could not load its device identity',
+        'Check that your login Keychain is unlocked and allows TwinDesk access, then reopen TwinDesk.');
+    }
     app.quit();
     return null;
   }

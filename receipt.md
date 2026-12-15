@@ -5798,3 +5798,43 @@ edited, and nothing was stashed.
   entitlement was read or changed.
 - The one in-flight readiness gate stays a design model in the test.
 - No device or input, no contacts, no build, no stash, push or delegation.
+
+---
+
+# Receipt: a concurrent writer owns tls.json (SubQ writer FIX, round 3/3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-4c07e2f1-535575386625db94`
+- Branch: `t3/verify-identity-retirement`, base `c7849b56` (round 2)
+- Files: `mac/identity.js`, `mac/test/identity-startup.test.js`, `docs/mac-identity-startup.md`, `docs/tests.md`, this receipt. No push, no device, no signing, no heavy build, no delegation.
+
+## Astra HOLD and fix
+
+1. **A tls.json that appeared before the publish was overwritten.** Migration is reached only when `tls.json` was absent, so a file on disk now belongs to another copy. `publishSealedIdentity` now refuses when one is present and creates its own exclusively (a hard link, which fails atomically with `EEXIST`; a checked rename only on a filesystem without hard links). The other copy, and the legacy key, stay.
+2. **A replacement during the decrypt was mishandled.** The file is read again after the decrypt. A failed read-back rolls back only when the bytes are still this process's, so it never deletes or restores over the other copy. A successful read-back retires `key.pem` and returns only when the bytes are still this process's; otherwise it returns nothing and keeps the legacy key.
+3. **A failed rollback looked like a Keychain problem.** It now throws `IDENTITY_ROLLBACK`, and `loadForStartup` shows a distinct, fixed recovery message with no path, inner error or Keychain wording. A concurrent replacement (`IDENTITY_CHANGED`) has its own message. The generic Keychain dialog is unchanged for a real denial.
+
+## Tests (red first, exit read from the log)
+
+Interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin). Synthetic `safeStorage` (a reversible byte transform) and stubbed Electron; no real Keychain, profile, key or signer.
+
+| Check | Command | Exit |
+|---|---|---|
+| Before the fix | `node --test mac/test/identity-startup.test.js` | 1 (`# pass 13`, `# fail 4`: the four new cases) |
+| After the fix | `node --test mac/test/identity-startup.test.js mac/test/identity-storage.test.js` | 0 (`# tests 27`, `# pass 27`, `# fail 0`) |
+| Syntax | `node --check mac/identity.js`, `node --check mac/test/identity-startup.test.js` | 0 each |
+
+New cases: a `tls.json` published before the write is untouched; a failed read-back does not delete one that replaced it during the decrypt; a verified publish over it retires no legacy key; a failed rollback shows the distinct path-free dialog.
+
+## Mutants (applied alone, run, reverted from a backup)
+
+| Mutant | Exit | Caught by |
+|---|---|---|
+| both "still our bytes" guards removed | 1 | `a failed read-back never deletes a tls.json that replaced it during the decrypt`, `a verified publish does not retire the legacy key when tls.json was replaced meanwhile` |
+| the `IDENTITY_ROLLBACK` dialog branch disabled | 1 | `a failed rollback is a distinct, path-free recovery error, not the Keychain dialog` |
+
+## Limits
+
+- The fixture stubs Electron and `safeStorage`; it proves the control flow and byte preservation, not OS behavior or a real Keychain prompt.
+- The exclusive create is atomic for the absent case (hard link). For the fallback rename on a filesystem without hard links, a replacement landing between the last check and the rename could still be overwritten; no portable compare-and-swap exists.
+- The in-flight readiness gate stays a design model in the test.
+- No real Keychain, profile, key, signer or entitlement was read or changed; no device or input, contacts, stash, push or delegation.

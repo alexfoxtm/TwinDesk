@@ -49,7 +49,7 @@ function fixture(t, { encryptionAvailable = true } = {}) {
   };
   const electron = {
     app: { getPath: () => dir, quit() { calls.quit++; } },
-    dialog: { showErrorBox() { calls.dialog++; } },
+    dialog: { showErrorBox(title, message) { calls.dialog++; calls.dialogText = { title, message }; } },
     safeStorage,
   };
   const originalLoad = Module._load;
@@ -213,13 +213,17 @@ test('a second load reuses the sealed key and certificate without sealing again'
 test('a failed publish keeps the legacy key and leaves no sealed identity', (t) => {
   const { load, generateLegacy } = fixture(t);
   const legacy = generateLegacy();
-  const original = store.write;
+  const original = fs.writeFileSync;
   let fail = true;
-  t.mock.method(store, 'write', (name, data) => {
-    if (fail) throw new Error('disk full');
-    return original(name, data);
+  const mock = t.mock.method(fs, 'writeFileSync', (file, data, ...rest) => {
+    if (fail && String(file).endsWith('.publish.tmp')) throw new Error('disk full');
+    return original(file, data, ...rest);
   });
-  assert.throws(load, /disk full/);
+  try {
+    assert.throws(load, /disk full/);
+  } finally {
+    mock.mock.restore();
+  }
   assert.equal(fs.readFileSync(store.filePath('identity/key.pem'), 'utf8'), legacy.keyPem, 'legacy key kept');
   assert.equal(fs.existsSync(store.filePath('identity/tls.json')), false, 'nothing published');
 
@@ -249,18 +253,67 @@ test('a sealed copy that does not read back is not retired: the legacy key is ke
   assert.equal(fs.existsSync(legacyKey), false);
 });
 
-test('a failed migration restores the tls.json another writer published meanwhile', (t) => {
+test('a tls.json another writer published before the publish is never overwritten', (t) => {
   const { load, generateLegacy, state } = fixture(t);
-  generateLegacy();
+  const legacy = generateLegacy();
   const sealed = store.filePath('identity/tls.json');
   const legacyKey = store.filePath('identity/key.pem');
-  const previous = Buffer.from('{"encryptedKey":"older","certPem":"older"}');
-  state.onEncrypt = () => fs.writeFileSync(sealed, previous);
-  state.decryptPlan = [new Error('read-back denied')];
+  const other = Buffer.from('{"encryptedKey":"other","certPem":"other"}');
+  state.onEncrypt = () => fs.writeFileSync(sealed, other);
 
-  assert.throws(load, /did not read back/);
-  assert.deepEqual(fs.readFileSync(sealed), previous, 'the previous copy is restored byte for byte');
-  assert.equal(fs.existsSync(legacyKey), true, 'the legacy key is kept');
+  assert.throws(load, (err) => err.code === 'IDENTITY_CHANGED');
+  assert.deepEqual(fs.readFileSync(sealed), other, "the other writer's copy is untouched");
+  assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
+});
+
+test('a failed read-back never deletes a tls.json that replaced it during the decrypt', (t) => {
+  const { load, generateLegacy, state } = fixture(t);
+  const legacy = generateLegacy();
+  const sealed = store.filePath('identity/tls.json');
+  const legacyKey = store.filePath('identity/key.pem');
+  const other = Buffer.from('{"encryptedKey":"other","certPem":"other"}');
+  // The decrypt reads our ciphertext, then another copy replaces the file and it throws.
+  state.decryptPlan = [() => { fs.writeFileSync(sealed, other); throw new Error('read-back denied'); }];
+
+  assert.throws(load, (err) => err.code === 'IDENTITY_CHANGED');
+  assert.deepEqual(fs.readFileSync(sealed), other, 'the replacement is left in place, not removed');
+  assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
+});
+
+test('a verified publish does not retire the legacy key when tls.json was replaced meanwhile', (t) => {
+  const { load, generateLegacy, state } = fixture(t);
+  const legacy = generateLegacy();
+  const sealed = store.filePath('identity/tls.json');
+  const legacyKey = store.filePath('identity/key.pem');
+  const other = Buffer.from('{"encryptedKey":"other","certPem":"other"}');
+  // The decrypt succeeds on our ciphertext, but the disk now holds another copy.
+  state.decryptPlan = [(plain) => { fs.writeFileSync(sealed, other); return plain; }];
+
+  assert.throws(load, (err) => err.code === 'IDENTITY_CHANGED');
+  assert.deepEqual(fs.readFileSync(sealed), other, 'the other copy stays');
+  assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is not retired');
+});
+
+test('a failed rollback is a distinct, path-free recovery error, not the Keychain dialog', (t) => {
+  const { calls, loadForStartup, generateLegacy, state } = fixture(t);
+  generateLegacy();
+  const sealed = store.filePath('identity/tls.json');
+  state.decryptPlan = [new Error('read-back denied')];
+  const originalRm = fs.rmSync;
+  const mock = t.mock.method(fs, 'rmSync', (file, options) => {
+    if (file === sealed) throw new Error(`EACCES: ${file}`);
+    return originalRm(file, options);
+  });
+  try {
+    assert.equal(loadForStartup(), null);
+  } finally {
+    mock.mock.restore();
+  }
+  assert.equal(calls.dialog, 1, 'one dialog');
+  assert.equal(calls.quit, 1, 'one quit');
+  const shown = `${calls.dialogText.title} ${calls.dialogText.message}`;
+  assert.match(shown, /identity/i, 'it names the identity');
+  assert.doesNotMatch(shown, /Keychain|tls\.json|EACCES|\//i, 'no Keychain prompt, path or inner error');
 });
 
 // ---------------------------------------------------------------------------

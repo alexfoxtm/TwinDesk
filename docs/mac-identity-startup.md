@@ -75,18 +75,25 @@ An existing `encryptedKey` is never re-sealed and an existing certificate is nev
 Migration writes the sealed copy and the certificate together, then verifies before deleting the legacy key:
 
 ```
-previous = read(tls.json)            // bytes, or absent
-write(tls.json, { encryptedKey, certPem })
+assert tls.json is still absent        // migration runs only when it was
+create tls.json exclusively with { encryptedKey, certPem }
+                                      // a file that appeared meanwhile is never overwritten
 if not (read back, decrypt, key matches cert, fingerprint equal):
-    if previous was absent: remove tls.json
-    else: write(tls.json, previous)
+    if tls.json is still exactly what this process wrote: remove it
+    else: leave the other copy untouched
     throw                            // key.pem is untouched
-remove key.pem
+if tls.json is still exactly what this process wrote:
+    remove key.pem
+    return the verified identity
+else:
+    throw                            // key.pem is kept; the other copy stays
 ```
 
 - Verification is a real read-back and decrypt, not just a file-exists check.
+- The migration is reached only when `tls.json` was absent, so one on disk at publish time belongs to another copy. It is never overwritten, and it is never deleted or restored over if it replaces ours during the decrypt.
+- The file is read again after the decrypt. Only the bytes this process wrote may be rolled back, and only they may retire `key.pem`; a successful decrypt of a file the disk no longer holds returns nothing.
 - `key.pem` is removed only after verification.
-- If rollback itself fails, the legacy key is still kept and the failure is reported. No path leaves the legacy key deleted with an unverified sealed copy.
+- If rollback itself fails, the legacy key is still kept and the failure is reported as its own recovery error (`IDENTITY_ROLLBACK`), not as a Keychain denial. Its message names no path and no inner error. No path leaves the legacy key deleted with an unverified sealed copy.
 - A publish that throws before the rename leaves the legacy key in place (the fixture checks this against the real `identity.js`).
 
 ## Invariants and where they are checked
@@ -102,7 +109,8 @@ remove key.pem
 | An existing `encryptedKey` and certificate are reused | real `identity.js` |
 | A failed publish keeps the legacy key | real `identity.js` |
 | Both mains gate every listener on the one load, consume `macId`/`macName` from it, and Mesh's `selfId` is the loaded `macId` | source scan of both mains, with mutants |
-| Verified publish, restore on failure | real `identity.js`, synthetic `safeStorage` |
+| Verified publish: an appeared `tls.json` is never overwritten, a replacement during the decrypt is never deleted, restored over or returned, and the legacy key is retired only for the bytes this process verified | real `identity.js`, synthetic `safeStorage` |
+| A failed rollback is a distinct, path-free recovery dialog, not the Keychain one | real `identity.js` and `loadForStartup`, synthetic `safeStorage` |
 
 ## Limits
 
