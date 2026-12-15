@@ -4060,7 +4060,7 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 
 ## 2026-12-15 · Expired signing card
 
-Writer 2/8, round 1/3, on `0e4afed0`, branch `t3/polish-mac-signing-panel`. Head: this commit, on top of `0e4afed0`.
+Writer 2/8, round 1/3, on `0e4afed0`, branch `t3/polish-mac-signing-panel`. Some claims below are corrected in the round-2 receipt at the end of this file. Head: this commit, on top of `0e4afed0`.
 
 ### What changed
 
@@ -4080,3 +4080,51 @@ Writer 2/8, round 1/3, on `0e4afed0`, branch `t3/polish-mac-signing-panel`. Head
 - The wrapping is verified by rendering the fixture, not by the Node test; the test pins only the class hook the styling selects.
 - German copy stands in for long translations; no other language was rendered, and only the light appearance was.
 - No live Mac window was resized, and no device, input, account, signing, network or heavy build was used.
+
+## 2026-12-15 · Expired signing card, round 2
+
+Writer 2/8, round 2/3, on `2785c9ab`, branch `t3/polish-mac-signing-panel`. Head: this commit, on top of `2785c9ab`.
+
+### Why
+
+Round 1 scoped the `.ios-expired` rules to `mac/control.css`, which only the Direct window loads. The Mesh window loads `mac/mesh/control.css` and `mac/mesh/control-pages.css`, so Mesh never got the wrapping.
+
+### What changed
+
+- `mac/control-layout.css`: the `.ios-expired` rules, moved here from `mac/control.css`. Both `mac/control.html` (Direct) and `mac/mesh/control.html` (Mesh) link this sheet after their own, so one rule set serves both windows. New rule `.ios-expired .row .controls:empty { display: none; }`: an empty controls cell was growing and taking width from the hint.
+- `mac/control.css`: the block removed.
+- `shared/ui-ios-sign.js`: the comment names `mac/control-layout.css`.
+- `mac/dev/ios-sign-expired.html`: the fixture takes `?mode=direct` (default) or `?mode=mesh`, loads both windows' real stylesheet sets and applies the chosen one with `media`, always with `mac/control-layout.css`. It renders the real card with a long device name (`Annas iPhone 15 Pro Max von der Arbeit`), German copy and a long Apple ID address in the fields and in the saved-session hint, at 320, 484 and 760 px plus the not-seen and saved-session states.
+- `shared/test/ui-ios-sign.js`: asserts `.ios-expired .row` and the `:empty` rule are in the layout sheet, that `mac/control.css` has no `.ios-expired`, and that both windows link the layout sheet.
+- `docs/tests.md`: the Mac iOS signing identity row says the wrapping lives in the layout sheet both windows load.
+
+### Corrections to the round-1 receipt
+
+| Round 1 said | What was observed |
+|---|---|
+| "its text column may shrink" | Understated. In Mesh, with no rules, the 320 px action row squeezed the hint to 47 px and the row grew to 303 px tall. In Direct, the empty controls cell grew and left the hint 219 px of a 294 px row. Both are fixed; the hint now gets 294 px in both modes at 320 px. |
+| "both fields and both long German buttons wrap inside the card" | There is one button, not two. The card shows `Refresh all` (or `Sign in and refresh all` when typing) when the device is seen, and `Search again` when it is not; they are mutually exclusive. Both fields show together only in the typed Apple ID form, and are hidden with a saved session or when the device is not seen. |
+| "only the light appearance was" rendered | True of round 1. This round renders light and dark for both modes and confirms the dark tokens apply (body `#1e1e1f`, muted text `#98989d`). |
+| "484 px (the minimum Mac window's content width: 760 − 220 sidebar − 56 page padding)" | Not asserted as a minimum. The sidebar is 200 px in `mac/control-layout.css`, so that arithmetic is stale, and the window's minimum width is 760 px (`mac/main.js`). 484 is a stress width, as the fixture now labels it. |
+
+### Evidence
+
+`~/orca/tmp/node-22.24.0/bin/node` is the `.node-version` pin.
+
+| Check | Command | Exit |
+|---|---|---|
+| UI fixture, green | `node shared/test/ui-ios-sign.js` | 0 (`ui-ios-sign: ok`) |
+| Mutant: rules put back in `mac/control.css` | the same, rules moved back | 1 (`did not match /\.ios-expired \.row \{/` on the layout sheet) |
+| Mutant: `:empty` rule removed | the same | 1 (`did not match /\.ios-expired \.row \.controls:empty \{ display: none; \}/`) |
+| Syntax of both changed JS files | `node --check` | 0 each |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`26 reachable, 0 not`) |
+
+Rendered in Chrome through `agent-browser` at a 1500×1400 viewport. After the change Direct and Mesh measure identically: at 320 px the header row is 131 px tall with the hint at 294 px and the controls cell at 0, the two field rows are 95 px with a 260 px input, and the action row is 98 px with one 231 px button; at 484 px the action row is 95 px with the hint at 189 px and one 259 px button; at 760 px the field rows are one line. No row has horizontal overflow (`scrollWidth === clientWidth`) at any width. Screenshots: `~/orca/tmp/ios-sign-fixture-r2/{direct,mesh}-{light,dark}.png`.
+
+### Limitations
+
+- The wrapping is verified by DOM measurement and screenshots in Chrome, not by the Node test; the Node test pins the class hook and the sheet placement.
+- No live Mac window or Electron app ran, so the widths are fixture stage widths. 484 is a stress width, not the asserted minimum.
+- German stands in for long translations; no other language was rendered.
+- Dark appearance was forced through `prefers-color-scheme` in Chrome; the app follows the OS.
+- No device, input, contact, account, signing, network or heavy build was used, and nothing was pushed.

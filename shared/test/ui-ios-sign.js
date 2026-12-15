@@ -4,6 +4,8 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.hidden = false; this.value = ''; this.textContent = ''; this.className = ''; this.attrs = {}; this.style = {}; this.parent = null; }
@@ -310,6 +312,17 @@ update(exp({ saved: { email: 'a@b.c', other: false } }));
 assert.strictEqual(card('Expired').hidden, false);
 // Marked for the styling that wraps its rows instead of clipping them at a narrow width.
 assert.match(card('Expired').className, /(^|\s)ios-expired(\s|$)/);
+// That styling must live in the layout sheet both the Direct and the Mesh window load; in the
+// Direct-only sheet it never reaches Mesh. An empty controls cell takes no width from the hint.
+const root = path.resolve(__dirname, '..', '..');
+const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+const layoutCss = read('mac/control-layout.css');
+assert.match(layoutCss, /\.ios-expired \.row \{/);
+assert.match(layoutCss, /\.ios-expired \.row \.controls:empty \{ display: none; \}/);
+assert.doesNotMatch(read('mac/control.css'), /\.ios-expired/);
+for (const page of ['mac/control.html', 'mac/mesh/control.html']) {
+  assert.match(read(page), /control-layout\.css/, `${page} loads the layout sheet`);
+}
 assert.ok(order().indexOf('Expired') < order().indexOf('Devices'), order().join());
 assert.match(card('Expired').children.find((c) => c.label).label.textContent, /TwinDesk has expired on An iPhone/);
 const expInputs = () => find(card('Expired'), (n) => n.tag === 'input');
