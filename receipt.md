@@ -5271,3 +5271,57 @@ false, so it is unchanged.
   delegated.
 - The proof covers that the first move came on the lane rather than the WSS;
   the rest of the suite still covers loss, ordering and the WSS fallback.
+
+# Receipt: each arrow checked on its own, from the middle tile
+
+- Branch: `t3/independent-arrow-tests` (from `e82d2d18`)
+- One commit: the test and this receipt.
+- Test-only: `shared/test/device-tiles-keyboard.js`; `shared/ui-device-parts.js`
+  is untouched in the commit.
+
+## Why
+
+The arrow block pressed ArrowRight and then ArrowLeft on one editor before
+asserting the order. A broken pair -- both keys dead, or right moving and left
+compensating -- left the order as expected, so the suite passed while neither
+arrow worked. The modifier loop had the same shape for each modifier: two
+presses, then one assertion.
+
+## What changed
+
+`arrowCase(key, extra, want, label)` builds a fresh tiles editor with its own
+storage key, renders the standard `[a, b, c]`, starts Customize, focuses the
+middle tile `b`, presses one key, and asserts the order and the focused tile
+immediately. It runs for ArrowRight (expects `[a, c, b]`) and ArrowLeft
+(expects `[b, a, c]`), then for each of Alt, Meta, Ctrl and Shift with both
+arrows (expects `[a, b, c]` and focus `b`). No press is undone before its
+assertion. The shifted Delete/Backspace check now focuses `a` first, since the
+arrow cases no longer leave that editor in place.
+
+## Mutants (each applied alone to shared/ui-device-parts.js, run, then reverted)
+
+| Mutant | Exit | Caught by |
+|---|---|---|
+| the modifier guard disabled (`if (false && (...)) return;`) | 1 | `Alt+ArrowRight: the order right after the key` |
+| ArrowLeft moves right (`? -1 : 1` -> `1`) | 1 | the pre-existing `the first tile does not move earlier` |
+| ArrowLeft does nothing (`? -1 : 1` -> `0`) | 1 | `ArrowLeft from the middle: the order right after the key` (the first-tile check passes with this mutant) |
+
+## Tests (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the
+`.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Syntax | `node --check shared/test/device-tiles-keyboard.js` | 0 |
+| The suite | `node shared/test/device-tiles-keyboard.js` | 0 (`device-tiles-keyboard: keyboard reorder, removal and focus retention passed`) |
+
+`docs/tests.md`'s row for the suite already says a modified arrow changes
+nothing and keeps the focus; the behavior it describes is unchanged, so it
+stays.
+
+## Limitations
+
+- No device, no contacts, no signing; nothing stashed, pushed or delegated. No
+  browser fixture was edited.
+

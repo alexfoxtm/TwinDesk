@@ -211,23 +211,33 @@ const removeBtn = tile('a').querySelectorAll('.dv-tile-x')[0];
 press(removeBtn, 'Delete');
 assert.deepEqual(order(), ['a', 'b', 'c'], 'a key on the remove control removes nothing');
 
-// Arrow keys move the focused tile, and the focus follows it through the redraw.
-tile('a').focus();
-press(tile('a'), 'ArrowRight');
-assert.deepEqual(order(), ['b', 'a', 'c'], 'ArrowRight moves the tile later');
-assert.equal(document.activeElement.dataset.tile, 'a', 'focus stays on the moved tile');
-press(document.activeElement, 'ArrowLeft');
-assert.deepEqual(order(), ['a', 'b', 'c'], 'ArrowLeft moves it earlier again');
-assert.equal(document.activeElement.dataset.tile, 'a', 'focus stays after moving earlier');
+// Arrow keys move the focused tile one step, and the focus follows it through the redraw.
+// Each key gets its own editor, focused on the middle tile, and is asserted at once: pressing
+// right and then left on one editor before asserting would let a broken pair cancel out.
+const arrowCase = (key, extra, want, label) => {
+  const t = UI.deviceParts.tiles({ key: `arrow-${label}`, standard });
+  t.render(defs);
+  t.toggle();
+  const now = () => t.grid.querySelectorAll('.dv-tile');
+  const start = now().find((n) => n.dataset.tile === 'b');
+  start.focus();
+  press(start, key, extra);
+  assert.deepEqual(now().map((n) => n.dataset.tile), want, `${label}: the order right after the key`);
+  assert.equal(document.activeElement.dataset.tile, 'b', `${label}: the focus right after the key`);
+};
+
+arrowCase('ArrowRight', {}, ['a', 'c', 'b'], 'ArrowRight from the middle');
+arrowCase('ArrowLeft', {}, ['b', 'a', 'c'], 'ArrowLeft from the middle');
 
 // A modifier keeps its own meaning: Shift+Arrow extends a selection in some controls and
 // Shift+Delete is Cut on Windows, so none of these is a tile key.
-for (const mod of [{ altKey: true }, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }]) {
-  press(document.activeElement, 'ArrowRight', mod);
-  press(document.activeElement, 'ArrowLeft', mod);
+for (const [mod, name] of [[{ altKey: true }, 'Alt'], [{ metaKey: true }, 'Meta'], [{ ctrlKey: true }, 'Ctrl'], [{ shiftKey: true }, 'Shift']]) {
+  arrowCase('ArrowRight', mod, ['a', 'b', 'c'], `${name}+ArrowRight`);
+  arrowCase('ArrowLeft', mod, ['a', 'b', 'c'], `${name}+ArrowLeft`);
 }
-assert.deepEqual(order(), ['a', 'b', 'c'], 'a modified arrow does not reorder');
-assert.equal(document.activeElement.dataset.tile, 'a', 'a modified arrow keeps the focus');
+
+// Back on the first tile, a shifted Delete is Cut, not a removal.
+tile('a').focus();
 press(document.activeElement, 'Delete', { shiftKey: true });
 press(document.activeElement, 'Backspace', { shiftKey: true });
 assert.deepEqual(order(), ['a', 'b', 'c'], 'a shifted delete removes nothing');
