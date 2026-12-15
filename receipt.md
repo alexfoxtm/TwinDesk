@@ -7740,3 +7740,45 @@ regular and spaced paths (exit 0 each). In the spaced path, overriding both
 stylesheets with d1327193 now fails with 66 diagnostics (exit 1). Removing or
 duplicating the Direct stylesheet link in scratch failed with the expected count
 of zero or two (exit 1 each). Syntax passed. Synthetic page only, no device input.
+
+---
+
+# Receipt: German Files layout at 760 px, Direct and Multi-device
+
+- Worktree: this T3 worktree of the TwinDesk fork.
+- Files: `mac/dev/files-layout-check.js`, `mac/dev/files-rendered.html`, `docs/tests.md`, this receipt. No runtime file changed.
+- Direction: fixture-only evidence. No push, no device or screen input, no contacts, no signing, no stash, no delegation, no heavy build.
+
+## What changed
+
+- The check now runs English at 760 and 1200 px as before, and German at 760 px in both Direct and Multi-device. The German page is the same fixture with `?language=de`; the page's own `shared/lang/pick.js` loads the real `shared/lang/de.js`, and `mac/i18n.js` applies it, so the measured text is the shipping catalog, not a copy.
+- Control expectations are keyed by the English source string (`Choose…`, `Share a folder`, `Show`, `Pause`, `Devices…`, `Stop sharing`). The fixture reports `I18n.t(key)` for each, and the check matches those rendered labels, so English and German assert the same controls without a second catalog in the check.
+- The fixture finds the Network folders and Across devices cards, the Shared folders tab and the pausable row through `I18n.t(...)` or the row's `data-pause-batch`, not English literals.
+- Each control's own label is measured (`scrollWidth - clientWidth`), and the page's controls, card titles, notes, hints, labels and row text are scanned in the open tab and then in every tab. An element counts only when its box really clips (`overflow` not `visible`), so text that merely paints outside is left to the geometric row checks.
+- Each Chrome run uses its own profile directory. The Files page remembers its open tab in `localStorage`; with one shared profile the next width or language started on the tab the previous run left open, and four of the six runs measured hidden rows.
+
+## Finding: no reproducible translation clipping
+
+With the shipping stylesheets, German at 760 px passes in Direct and Multi-device: no target text or hint overflows, no text paints over a control, every expected control is visible and inside its row and card, no control label is cut, and the page-wide scan of every tab finds no clipped element. German is longer than English and still fits: the shared-folder hint wraps to 7 lines instead of 6, `Auswählen …` is 95.6 px instead of 74.6, `Freigabe beenden` is 123.9 px instead of 93.5.
+
+## Exits (read from the logs)
+
+Chrome: installed `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. No Node pin was needed; the check uses only built-in modules.
+
+| Run | Command | Exit |
+|---|---|---|
+| Green, shipping CSS | `node mac/dev/files-layout-check.js` | 0 (`ok: ... English at 760 and 1200 px and German at 760 px ...`) |
+| Green, `df500649` CSS in `$HOME/orca/tmp/files-css-df` | `FILES_CSS_DIRECT=... FILES_CSS_MESH=... node mac/dev/files-layout-check.js` | 0 |
+| Red, `d1327193` CSS in `$HOME/orca/tmp/files-css` | `FILES_CSS_DIRECT=... FILES_CSS_MESH=... node mac/dev/files-layout-check.js` | 1 (`99 failure(s)`: 19 per Direct run, 14 per Multi-device run) |
+| Syntax | `node --check mac/dev/files-layout-check.js` | 0 |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+Under the old CSS, the German 760 px Direct run is the same failing rows as English with longer text: Network folder cut 1229 px and 141.6 over its controls (95.6 over `Auswählen …`, 38 over the switch); Recent 1333 and 74.4 over `Anzeigen`; Pause 759 and 56.2; shared folder 1294 and 205.1 (73.2 over `Geräte …`, 123.9 over `Freigabe beenden`); progress note 673 px outside its card. English at the same run: Network 1208 and 74.6 + 38; Recent 1311 and 52.9; Pause 759 and 56.2; shared 1267 and 76.4 + 93.5; note 673. Multi-device has 14 failures per run (Network folders is hidden there).
+
+## Limits
+
+One synthetic state, one width for German (760 px), and only the German catalog among the eight non-English ones. Chrome's macOS rendering and installed fonts decide the exact pixels, so the numbers are not portable. The page-wide scan covers controls, card titles, notes, hints, labels and row text, not every DOM node; the per-tab scan runs after the measured rows. No real file, folder, app or device is read. The check needs Chrome and is not in hosted CI.
+
+## AGENTS.md
+
+No change: no line became false. Its translation rule (English source is the key, render with `textContent`) and its test rules already cover this fixture, and `docs/tests.md` carries the coverage row.
