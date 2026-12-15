@@ -9406,3 +9406,95 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; 
 - The updater's fake document has no layout, so a control hidden only by CSS is not modelled there.
 - The Tab default action itself is the browser's: the tests assert `preventDefault` and the focus each handler sets.
 - No app build and no real Electron window; nothing is pushed.
+
+---
+
+# Receipt: updater modal overflowing notes focus stop (SubQ writer, round 2)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-54397bde-6fd0888037e1a4d7`
+- Branch: `t3/mac-updater-tab-containment`, base `6f24ef55` (the round-1 updater Tab containment commit)
+- Files: `shared/ui-updater-modal.js`, `shared/test/ui-updater-modal.js`, `docs/tests.md`, this receipt. No push, no device or screen input, no contacts, no signing, no stash, no delegation, no build, no Photos edits.
+
+## Finding (R2 HOLD)
+
+The round-1 wrap built its item list from buttons only. `.updater-notes` is capped by `max-height: 220px` and scrolls (`shared/updater.css:190-203`), so once the release notes overflow it is a native Chromium focus stop sitting before the buttons. Update→Tab wrapped to Skip and Skip→Shift+Tab wrapped to Update, bypassing it in both directions.
+
+## Change
+
+`shared/ui-updater-modal.js`: the Tab branch now starts its item list with `overlay._refs.notesBox` when `notes.scrollHeight > notes.clientHeight`, then appends the visible, enabled buttons as before. So Tab from the last control goes to the notes, Shift+Tab from the notes goes to the last control, and Shift+Tab from the first control is left to the browser so it can reach the notes. A notes body that fits is not a stop and the buttons wrap between themselves. No `tabindex` is set: Chromium already focuses the box exactly when it overflows (checked below). Escape, the closed guard and every other modal path are unchanged.
+
+`shared/test/ui-updater-modal.js`: the fake elements gained `scrollHeight`/`clientHeight` (0 by default). The existing 80-item `long` fixture is shown and measured as 900/220; the cases assert Tab from Update lands on the notes, Tab from the notes is free, Shift+Tab from the notes wraps to Update, and Shift+Tab from Skip is free. Then 120/120 asserts the short body is skipped and Tab wraps to the first control.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Exit |
+|---|---|
+| Red first, `shared/test/ui-updater-modal.js` (long fixture, before the fix) | 1 (`AssertionError: Tab wraps to the overflowing notes before the first control`) |
+| After the fix, the same | 0 |
+| Adjacent `shared/test/web-fork-links.js` (reads this source) | 0 |
+| Adjacent `shared/test/updater-precedence.js` | 0 |
+| Adjacent `shared/test/ui-glass-updater-banner.js` | 0 |
+| `node --check` on both changed `.js` | 0 each |
+| Reachability `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Mutants (each applied alone, run, reverted)
+
+| Mutant | Exit | Caught by |
+|---|---|---|
+| Notes not added to the list (the red state) | 1 | `Tab wraps to the overflowing notes before the first control` |
+| `scrollHeight > clientHeight` → `>=` | 1 | `a short notes body is skipped: Tab wraps to the first control` |
+| Shift+Tab wrap `index <= 0` → `index < 0` | 1 | `Shift+Tab at the overflowing notes is contained` |
+
+## Real DOM check (scratch)
+
+`~/orca/tmp/updater-notes-dom/check.html`, headless Chrome with the shipping `shared/updater.css` and a synthetic 80-item body, result read from `--dump-dom`:
+
+- Long body: overflow true (`scrollHeight` 1853 > `clientHeight` 244), `tabIndex` -1, `element.focus()` moves `document.activeElement` to it.
+- Short body: 144/144, not overflowing, `focus()` does not move focus.
+
+So overflow is exactly the native focus stop, and no `tabindex` is needed.
+
+## Limits
+
+The fake document has no layout: overflow in the fixture is synthetic numbers fed to the real script. The real-DOM scratch confirms the focusability and the overflow boundary, not a full Tab traversal, and no Electron window ran (nothing installed here). Focus wrapping is asserted in the fixture only; no device was touched.
+
+## AGENTS.md
+
+No change: no line became false. This touches no permission, URL scheme, protocol or capability, and `docs/tests.md` carries the updated coverage row.
+
+---
+
+# Receipt: integrate the updater notes focus stop onto the Photos/updater head (SubQ)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4e63d4f7-d6125bc4e2089f87`
+- Branch: `t3/integrate-photos-updater-boundaries`, base `59804e09` (the Photos + updater round-1 integration).
+- Integrated: updater `6f24ef55..4022d5cc`, which is the single commit `4022d5cc` (the overflowing-notes focus stop). No device or screen input, contacts, real update, signing, stash, push, delegation or heavy build.
+
+## What was kept
+
+`shared/ui-updater-modal.js` is byte-for-byte the updater tip (`git diff 4022d5cc -- shared/ui-updater-modal.js` is empty) and `shared/ui-media.js` is byte-for-byte the Photos tip (`git diff 74432059 -- shared/ui-media.js` is empty). `shared/test/ui-updater-modal.js` was identical to `6f24ef55` at the base, so the lane's patch applied cleanly. The lane's `docs/tests.md` Updater modal row is kept as it wrote it, the Photos row is untouched, and the lane receipt above is kept with this one appended.
+
+## Conflict
+
+None in source, test or docs: the base's updater source and test were exactly `6f24ef55`. Only `receipt.md` differs from the lane's parent, because this tree already holds the Photos and round-1 receipts, so the lane receipt was appended after a separator.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Updater suite (80-line notes, long and short body) | `node --test shared/test/ui-updater-modal.js` | 0 (1 test, 1 pass) |
+| Photos suite (body focus, both Escape orders, prompt over the viewer) | `node --test shared/test/ui-media.js` | 0 (29 tests, 29 pass) |
+| Adjacent suites | `node --test shared/test/updater-precedence.js shared/test/ui-glass-updater-banner.js shared/test/web-fork-links.js` | 0 (6 tests, 6 pass) |
+| Syntax | `node --check` on `shared/ui-updater-modal.js` · `shared/test/ui-updater-modal.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The updater test uses a fake document with no layout: overflow is synthetic `scrollHeight`/`clientHeight` numbers fed to the real script, and the Tab default action is the browser's, so only `preventDefault` and the focus the handler sets are asserted.
+- The combined Photos assertions run in the synthetic DOM of `shared/test/ui-media.js` with the real updater handler; it is not a native browser Tab walk.
+- The optional Photos browser fixture (`shared/test/photos-viewer-focus.html`) was not run: it does not open the updater, so it adds nothing to this notes focus stop.
+- No app build and no real Electron window; nothing is pushed.
