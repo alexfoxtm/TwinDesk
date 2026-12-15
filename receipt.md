@@ -10467,3 +10467,43 @@ Headless Chrome exits 0 whether the page passes or fails; the verdict is the `#s
 - Row heights are the page's own CSS, so the exact `scrollTop` numbers are that layout's; the check asserts 0 versus non-zero, not a shipping-window number.
 - The UI kit is a stand-in, and the outbox sits inside the Files page, so the records run in both Direct and Multi-device even though the outbox is mode-independent.
 - No real file transfer, device or screen input, contact, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
+
+# Receipt: Resume with Keep files to send off (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-03bd238e-70ad693680d128e0`
+- Branch: `t3/preserve-paused-zero-retention-files`, fast-forwarded from `94eb6cd1` to `00789297` (the worktree was clean)
+- Files: `shared/outbox.js`, `shared/test/outbox.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+The HOLD on the Direct preload enabling Resume: with Files › Keep files to send off at Off (`outboxHours` 0, `keepMs` 0), `Outbox.resume` set the paused entry to `waiting`, stamped `at = now`, and then `flush`'s prune dropped it at once (`now - at < 0` is false) before the send loop saw it. The entry was gone even when its matching device was connected and the sender would have accepted it; a resume with no device lost it too. `shared/outbox.js` is what the review at `~/orca/tmp/direct-247-review.VxPExh/` flagged (`direct_resume.log`: `{outboxHours: 0, afterPause: 'paused', entriesAfterResume: 0, sent: []}`).
+
+## What changed
+
+- `shared/test/outbox.js`: regression first. At `hours = 0` it keeps a two-file paused entry, then asserts that Resume with no device, with another device connected, and with the matching device connected but the sender refusing, each returns false and leaves the same entry `paused` with its original `at` and sends nothing. With the sender accepting and one file deleted meanwhile, Resume sends exactly one entry, carrying the original `cont` and only the file that still exists, and the entry is gone only then. A sender that calls Resume again for the same id from inside its send still sends one copy. A paused entry is still kept a week, then dropped.
+- `shared/outbox.js`: `resume` branches when `keepMs <= 0` to `_resumeNow` instead of marking the entry waiting. `_resumeNow` sends one explicit copy only when the connected device is the entry's own (`e.peer === peer().id`), filters the files to those that still exist exactly as `flush` does, removes the entry only after `sendFn` accepted it, and touches neither `state` nor `at` otherwise; it never calls `flush`, so nothing is sent on reconnect. A `Set` of in-flight ids keeps a reentrant resume from sending a second copy. Nonzero retention keeps the old path (waiting, new `at`, flush), and `keep`/`add`/prune/persistence are untouched.
+- `docs/tests.md`: a new row, "Files resume with nothing kept", with the receipt and limits.
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/outbox.js`, this tree | 0 (`outbox: ok`) |
+| the same test against `00789297`'s `shared/outbox.js` in a disposable tree | 1 (`AssertionError: true !== false`, `shared/test/outbox.js:107`) |
+| probe: hours 0, paused entry, its device connected, sender accepts, `00789297` outbox | 0; `{hours:0, ret:true, entries:0, sent:0}` (the entry is lost, nothing sent) |
+| the same probe, this tree's outbox | 0; `{hours:0, ret:true, entries:0, sent:1}` |
+| `node --check shared/outbox.js`, `node --check shared/test/outbox.js` | 0 each |
+| `node --test mac/test/preload-file-actions.test.js` | 0 (2 tests, 2 pass, 0 fail) |
+| `node --test mac/test/photo-save-as.test.js` | 0 (24 tests, 24 pass, 0 fail) |
+| `node shared/test/timeline.js` | 0 |
+| `node shared/test/ui-files-transfer-focus.js` | 0 (`Pause, Resume and Remove keep their own transfer across a redraw`) |
+| `node mac/mesh/test/sendset.test.js` | not run: no `node_modules` in this worktree (`Cannot find module 'ws'`), unrelated to this change |
+
+The red run and the probe used disposable copies under `~/orca/tmp/outbox-regression.ZSMBsQ`; they are not committed. The suite stops at its first failing assertion.
+
+## Limits
+
+- Synthetic files in a temp folder and a stub sender; no real file transfer, device or screen input, contact, signing, stash, push, delegation or heavy build was used.
+- The regression only reads the outbox in memory (and a small JSON file the earlier cases already used); it does not run Electron or a receiver.
+- `mac/mesh/test/sendset.test.js` exercises the mesh outbox too, but it could not load in this worktree for the missing `ws` dependency; `shared/test/outbox.js` and `mac/test/photo-save-as.test.js` cover the shared and Direct paths.
