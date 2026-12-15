@@ -9805,3 +9805,43 @@ The red runs used disposable copies of the test and the outbox in the session te
 - The outbox is mounted once; it is mode-independent. Pause in `mac/ui-files.js` is not touched by this change.
 - The red focus run used a hybrid copy (new names, old focus restore), because the suite stops at the first failing assertion; it was deleted and is not committed.
 - No real file transfer, device or screen input, contact, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
+
+# Receipt: outbox Remove regression in the real browser fixture (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-63fb38b8-e851c8b6210847cb`
+- Branch: `t3/files-transfer-remove-regression`, fast-forwarded from `94eb6cd1` to `b0c0f12d` (the worktree was clean)
+- Files: `shared/test/files-transfer-focus.html`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+`b0c0f12d` names each outbox Remove and restores the same action of the same entry after a redraw, and `shared/test/ui-files-transfer-focus.js` checks it in a synthetic DOM. The optional page from `~/orca/tmp/outbox-remove-dom.7SHZLK/shared/test/files-transfer-remove-focus.html` proved the same in a real browser DOM but duplicated its whole UI kit and outbox mount. This task folds those Remove cases into the existing Files transfer browser fixture so the real `mac/ui-files.js` page and the one harness are reused.
+
+## What changed
+
+- `shared/test/files-transfer-focus.html`: kept the four existing records per mode (Pause, its scroll, Resume, its scroll) and added six Remove records per mode, using the existing `record`, `render`, `state`, `entry`, `mount` harness:
+  - mixed waiting and paused duplicate names get three different Remove names, numbered over every row, not an id, and each Remove forgets its own entry;
+  - whitespace twins (`Q1 notes.txt` beside `Q1  notes.txt`) get two names while each keeps its raw spacing;
+  - a name already ending like an ordinal (`dup.txt (1 of 2)`) beside two `dup.txt` rows still leaves three names, all renumbered `1 of 3`..`3 of 3`;
+  - after a redraw the exact new Remove of the same entry has focus and still forgets it;
+  - a Remove focused below the fold, then scrolled out of view, stays at `scrollTop` 0 across a redraw, keeps the focus, and still forgets its entry;
+  - when the focused entry is gone, no other transfer gets the focus.
+- `docs/tests.md`: the Files transfer focus in a real browser row now records the Remove coverage and the two runtime verdicts.
+- No runtime file is edited.
+
+## Exits (read from the logs, local Chrome headless on macOS, Node v26.15.0)
+
+| Check | Exit |
+|---|---|
+| `"Google Chrome" --headless=new ... --dump-dom "file://$PWD/shared/test/files-transfer-focus.html"`, `b0c0f12d` tree | Chrome 0; `#summary` `PASS - 20 passed, 0 failed` |
+| the same page against `704b4d95`'s `shared/ui-outbox.js` in a disposable tree | Chrome 0; `#summary` `FAIL - 10 passed, 10 failed` (both modes: duplicate Remove names collapse to `Remove`, whitespace twins to one, the ordinal collision to one, and the redraw loses the Remove focus) |
+| `node shared/test/ui-files-transfer-focus.js` | 0 |
+
+Headless Chrome exits 0 whether the page passes or fails; the verdict is the `#summary` line of the dumped DOM. The red run used a disposable tree under `~/orca/tmp` with the page and `704b4d95`'s `shared/ui-outbox.js` (`mac/ui-files.js` is identical between the two commits); it is not committed.
+
+## Limits
+
+- The browser is headless Chrome over `file://`; no accessibility tree is read, so names come from `aria-label` and the fallback text.
+- Row heights are the page's own CSS, so the exact `scrollTop` numbers are that layout's; the check asserts 0 versus non-zero, not a shipping-window number.
+- The UI kit is a stand-in, and the outbox sits inside the Files page, so the records run in both Direct and Multi-device even though the outbox is mode-independent.
+- No real file transfer, device or screen input, contact, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
