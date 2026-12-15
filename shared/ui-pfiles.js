@@ -257,7 +257,11 @@ UI.tab({
           input.setSelectionRange(0, end);
         });
       } else {
-        r = UI.row(it.name, hint.filter(Boolean).join(', '), it.dir ? [el('span', { class: 'chev', text: '›' })] : [UI.button(tr('Save'), () => save([it.name]), 'small')], {
+        // A folder opens from a real button, so a keyboard reaches it: the row itself stays a
+        // plain row, and its checkbox and pointer click keep working as before.
+        const openBtn = it.dir ? el('button', { class: 'chev hub-fs-open', text: '›', attrs: { 'aria-label': tr('Open {folder}', { folder: it.name }), 'data-literal': '' } }) : null;
+        if (openBtn) openBtn.onclick = () => open(join(it.name));
+        r = UI.row(it.name, hint.filter(Boolean).join(', '), it.dir ? [openBtn] : [UI.button(tr('Save'), () => save([it.name]), 'small')], {
           literal: true,
         });
         r.classList.add('clickable');

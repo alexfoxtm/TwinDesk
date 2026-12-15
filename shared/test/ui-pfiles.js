@@ -1,6 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Phone Files (shared/ui-pfiles.js): Shift-click range selection, preserved flows,
-// anchor invalidation and Delete confirmation via the production click handlers.
+// anchor invalidation, Delete confirmation and a folder row's native keyboard control
+// via the production click handlers.
 // Run: node shared/test/ui-pfiles.js
 'use strict';
 
@@ -385,6 +386,40 @@ test('Shift-click selects inclusive sorted ranges across files/directories and p
   // Plain click on a directory row preserves normal folder navigation.
   f.clickNode(f.rowByName('Alpha').label);
   assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: 'Alpha', hidden: false });
+});
+
+test('a folder row opens from a native keyboard control while its checkbox and pointer click keep working', () => {
+  const f = mountPfiles();
+  f.deliverList('', [
+    { name: 'Docs', dir: true, n: 2 },
+    { name: 'a.txt', dir: false, size: 1 },
+  ]);
+  const before = f.asked.length;
+  const dirRow = f.rowByName('Docs');
+  const openBtn = dirRow.querySelector('button');
+  assert.ok(openBtn, 'a folder row has a native control');
+  assert.equal(openBtn.tag, 'button');
+  assert.equal(openBtn.getAttribute('aria-label'), 'Open Docs');
+  assert.equal(dirRow.getAttribute('tabindex'), undefined, 'the row itself stays a row');
+  assert.equal(f.rowByName('a.txt').querySelector('button').textContent, 'Save');
+
+  // The checkbox still selects, and selecting does not navigate.
+  f.clickNode(f.checkOf(f.rowByName('Docs')));
+  assert.equal(f.asked.length, before);
+  assert.deepEqual(f.chosenNames(), ['Docs']);
+
+  // Activating the native control opens the folder exactly once. A real browser
+  // gives Enter and Space on a <button>; the fixture runs that same click.
+  f.clickNode(f.rowByName('Docs').querySelector('button'));
+  assert.equal(f.asked.length, before + 1);
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: 'Docs', hidden: false });
+
+  // A plain pointer click elsewhere on the row still opens it, exactly once.
+  f.deliverList('Docs', [{ name: 'Sub', dir: true, n: 1 }, { name: 'b.txt', dir: false, size: 2 }]);
+  const asks = f.asked.length;
+  f.clickNode(f.rowByName('Sub').label);
+  assert.equal(f.asked.length, asks + 1);
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: 'Docs/Sub', hidden: false });
 });
 
 test('navigation, refresh and device changes retire stale selection and pending deletes', () => {

@@ -233,6 +233,15 @@
 .hub-fs-check { flex: none; margin: 0; }
 .hub-fs-ico { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linejoin: round; }
 .hub-fs-ico.dir { stroke: var(--accent); fill: var(--accent-soft); }
+/* The folder row's Open control: a native button styled as the row's chevron, kept a
+   pointer target of at least 24px without growing the row. */
+.hub-fs-open {
+  min-width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: 5px; background: none;
+  display: inline-grid; place-items: center; color: var(--faint); font: inherit; font-size: 16px;
+  line-height: 1; cursor: pointer;
+}
+.hub-fs-open:hover { color: var(--muted); }
+.hub-fs-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .hub-fs-status { margin-top: 8px; }
 .hub-media-bar .btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 

@@ -11801,3 +11801,38 @@ The red tree holds only the three `d31730f1` files plus symlinks to this worktre
 - The DOM is synthetic: no real browser layout, paint, screen reader or Search dialog was exercised; the regression reads the rendered Search titles, not a click on the result.
 - Only the three suites above ran, not the full hosted gate.
 - No real data or file transfer, device or screen input, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.
+
+# Receipt: Phone Files folder rows are keyboard reachable (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-bfdb35e3-2122ca8008268ec0`.
+- Base: fast-forward `94eb6cd1..043fe040` on a clean checkout (`git merge --ff-only 043fe040`). No push.
+- Task: the Mac Files evidence report `~/orca/tmp/mac-files-report-766c7c53.md`, finding F1 (P1): a Phone Files folder row was pointer-only, so a keyboard could not enter a folder.
+
+## What changed
+
+- `shared/ui-pfiles.js` (+5/−1): a directory row's chevron is now a native `<button class="chev hub-fs-open">` named `Open {folder}` (the folder name filled in), whose click runs the same `open(join(name))` as the row. The row stays a plain div with no `tabindex`, its checkbox is untouched, and its pointer click is untouched: `UI.row`'s handler ignores targets inside `input,button,select`, so a button click opens exactly once and a click elsewhere on the row opens exactly once. File rows keep only Save.
+- `shared/phonehub.css` (+9): `.hub-fs-open` resets the native button to the chevron look, keeps a 24×24 minimum target without growing the row, and gives `:hover` and `:focus-visible` states from existing tokens.
+- `shared/lang/*.js` (one line in each of the nine catalogs): `Open {folder}`; the non-English values translate Open and keep the placeholder. English stays the key.
+- `shared/test/ui-pfiles.js` (+36): the regression, written first. It asserts the folder row's native button and name, that the row has no `tabindex`, that a file row still has only Save, that the checkbox still selects without a list request, that the button opens the folder exactly once, and that a plain row click still opens it exactly once.
+- `docs/tests.md`: a new `Phone file keyboard` row.
+- `receipt.md`: this receipt appended.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0; logs in `~/orca/tmp/t3-bfdb35e3-2122ca8008268ec0/logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red at `043fe040` | `node shared/test/ui-pfiles.js` in `~/orca/tmp/t3-bfdb35e3-2122ca8008268ec0/red`, holding `043fe040`'s `shared/ui-pfiles.js` and this test | `1` (AssertionError: `a folder row has a native control`) |
+| Phone Files | `node shared/test/ui-pfiles.js` | `0` (5 pass, 0 fail) |
+| i18n catalogs | `node shared/test/i18n.js` | `0` (`3915 catalog entries passed`) |
+| Mac i18n | `node shared/test/mac-i18n.js` | `0` |
+| Mac i18n features | `node shared/test/i18n-mac.js` | `0` |
+| Phone error i18n | `node shared/test/i18n-phone-errors.js` | `0` |
+| Language pick | `node shared/test/lang-pick.js` | `0` |
+| Syntax | `node --check` on the nine catalogs and `shared/ui-pfiles.js` | `0` (each) |
+
+## Limits
+
+- No Phone Files browser fixture exists in this tree and none was added, so native Enter and Space activation on the button was not exercised: that is the browser's behavior for a real `<button>`, while the synthetic fixture runs the same click handler. A rendered fixture would be a new full UI-kit page, beyond this narrow change.
+- The DOM is synthetic: no real browser layout, paint or screen reader was exercised. No device, contacts or screen input was used.
+- Only the suites above ran, not the full hosted gate.
+- No real data or file transfer, device or screen input, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.

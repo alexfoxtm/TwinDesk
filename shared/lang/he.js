@@ -950,6 +950,7 @@
   "Open {app}’s App info on the phone": "פתח את הפרטים של {app} בטלפון",
   "Open {app} · Right-click to add it to the Dock": "פתח את {app}. לחיצה ימנית להוספה ל-Dock",
   "Open {app} · Right-click to pin it to Start": "פתח את {app}. לחיצה ימנית להצמדה להתחל",
+  "Open {folder}": "פתח {folder}",
   "Open {me}’s apps on {name}": "פתח אפליקציות של {me} ב-{name}",
   "Open {name}’s apps on {me}": "פתח אפליקציות של {name} ב-{me}",
   "Open {name}’s shared folder": "פתח את התיקייה המשותפת של {name}",
