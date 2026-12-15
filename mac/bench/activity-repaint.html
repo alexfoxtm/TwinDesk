@@ -24,10 +24,11 @@
       the row captured before the pushes is detached and no longer describes the screen;
     - ONE visible edit after those ticks and that Copy, with the clock held still so every record
       belongs to it: the edited notification row's Copy is focused (and left with the label a
-      click leaves), its title changes, and a fresh clone is rendered. The observer is drained
-      again: exactly that row must be replaced, an unchanged sibling must keep its node and
-      button, focus must be back on the rebuilt row's Copy action, and that Copy must read the
-      edited item. A renderer that rebuilds the row but drops focus fails only this check.
+      click leaves), its title changes, and a fresh clone is rendered. A fresh, equivalent
+      observer is drained again: exactly that row must be replaced, an unchanged sibling must keep
+      its node and button, focus must be back on the rebuilt row's Copy action (a new button, not
+      the old one still focused because the edit was ignored), and that Copy must read the edited
+      item. A renderer that rebuilds the row but drops focus fails only this check.
   It writes one JSON object into #bench-result. The runner reads it; open this page in Chrome
   to see it by hand. No notification, device, clipboard or network is touched.
 -->
@@ -273,10 +274,14 @@
         const editRowReplaced = editLiveRow != null && editLiveRow !== editRow;
         const editSiblingKept = editLiveSibling === editSibling && list.contains(editSibling);
         const editSiblingButtonKept = editSiblingKept && editSibling.contains(editSiblingBtn);
-        const editFocusRestored = editLiveRow != null && editLiveRow.contains(editActive) && isCopy(editActive);
+        const editLiveBtn = copyIn(editLiveRow);
+        // Focus counts as restored only when the edit actually replaced the row and its button and
+        // the new Copy is the focused one. An ignored edit leaves the old row and its still-focused
+        // button in place; that is the same button, not a restore, so it must not report yes.
+        const editFocusRestored = editRowReplaced && editLiveBtn != null && editLiveBtn !== editBtn
+          && editActive === editLiveBtn && isCopy(editActive);
         const editFocusLost = editActive === document.body || editActive == null;
         const editShownTitle = editLiveRow ? editLiveRow.querySelector('.hist-preview').textContent : null;
-        const editLiveBtn = copyIn(editLiveRow);
         copies.length = 0;
         if (editLiveBtn) editLiveBtn.onclick();
         const editCopyText = editLiveBtn ? (copies[0] || '') : null;

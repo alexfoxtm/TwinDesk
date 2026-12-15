@@ -18,9 +18,11 @@
 //
 // After those ticks and that Copy, one visible edit is measured with the clock held still: the
 // edited notification row's Copy is focused, its title changes, and a fresh clone is rendered.
-// The same observer is drained again and must see exactly that row replaced (one list rebuild,
-// one row, one element added and removed), the unchanged sibling row and its button kept, focus
-// back on the rebuilt row's Copy action, and that Copy reading the edited item.
+// A fresh, equivalent observer is drained again and must see exactly that row replaced (one list
+// rebuild, one row, one element added and removed), the unchanged sibling row and its button
+// kept, focus back on the rebuilt row's new Copy action, and that Copy reading the edited item.
+// Focus counts only on that new button: an ignored edit keeps the old row and its focused button,
+// which is not a restore.
 //
 // The counts are the evidence, not the time: there is no timing threshold and the elapsed time is
 // not compared. Chrome is used as installed, with no npm dependency. `CHROME` overrides the
