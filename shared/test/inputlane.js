@@ -199,9 +199,21 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
     const evs = [];
     h.on('move', (s) => moves.push({ ...s })); // the lane reuses its move object
     h.on('event', (m) => evs.push(m));
-    g.active(true);
+
+    // Packets from someone without the key: ignored. Before any legitimate send: once the lane has
+    // a move and is driving, a ping or tail resend can land in the wait and be counted as the
+    // stranger's (a blocked loop makes an overdue ping fire right after it resumes).
+    const dgram = require('dgram');
+    const s = dgram.createSocket('udp4');
     const mt2 = new L.MoveTotals();
     mt2.reset(1);
+    const n = moves.length;
+    await new Promise((r) => s.send(L.seal(Buffer.alloc(32), L.TYPE.MOVE, 1, L.encodeMove(mt2.current())), h.port, '127.0.0.1', r));
+    await wait(30);
+    s.close();
+    assert.strictEqual(moves.length, n, 'a stranger’s packet');
+
+    g.active(true);
     for (let i = 0; i < 50; i++) g.sendMove(mt2.add(1, -1));
     await until(() => moves.length && moves[moves.length - 1].mn === 50);
     assert.ok(moves.length < 20, `throttled (${moves.length} packets for 50 moves)`);
@@ -214,21 +226,6 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
     await until(() => evs.length);
     assert.strictEqual(evs[0].code, 'KeyA');
     assert.strictEqual(evs[0].es, 1);
-
-    // Packets from someone without the key: ignored.
-    const dgram = require('dgram');
-    const s = dgram.createSocket('udp4');
-    // While it is driving, the lane resends the latest totals with every ping, and a tail resend
-    // may still be on its way, so one of those expected copies can land in the wait below and be
-    // counted as the stranger's move (the gate saw 5 for 4). Wait for one expected copy first:
-    // the next ping is a whole interval away (250 ms while active), far longer than the wait.
-    const beforeStranger = moves.length;
-    await until(() => moves.length > beforeStranger);
-    const n = moves.length;
-    await new Promise((r) => s.send(L.seal(Buffer.alloc(32), L.TYPE.MOVE, 1, L.encodeMove(mt2.current())), h.port, '127.0.0.1', r));
-    await wait(30);
-    s.close();
-    assert.strictEqual(moves.length, n, 'a stranger’s packet');
 
     // One side goes silent: the other's lane goes down within three pings.
     const downAt = Date.now();
