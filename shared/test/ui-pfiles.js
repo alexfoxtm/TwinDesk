@@ -129,7 +129,10 @@ function mountPfiles({ offline = false } = {}) {
   const UI = {
     el,
     state,
-    api: { hub: (msg) => calls.push(JSON.parse(JSON.stringify(msg))) },
+    api: {
+      hub: (msg) => calls.push(JSON.parse(JSON.stringify(msg))),
+      pathsOf: (files) => files.map((file) => file.path),
+    },
     tab(def) { tab = def; },
     hubTop: () => ({ el: el('div'), render() {} }),
     wifiGate() {
@@ -210,8 +213,9 @@ function mountPfiles({ offline = false } = {}) {
   render(state);
 
   const browser = body.querySelector('.hub-fs-browser');
-  const [selBar, , listCard, status] = browser.children;
+  const [selBar, , listCard, status, live] = browser.children;
   const list = listCard.card.children[0];
+  const wrap = browser.parentNode;
   const [selText, , , saveBtn, renameBtn, moveBtn, deleteBtn, , clearBtn] = selBar.children;
 
   // Simulate browser click dispatch (including native checkbox toggle + bubbling to row.onclick).
@@ -251,6 +255,11 @@ function mountPfiles({ offline = false } = {}) {
   const chosenNames = () => rows().filter((r) => r.classList.contains('chosen')).map((r) => r.label.textContent);
   const checkedNames = () => rows().filter((r) => checkOf(r).checked).map((r) => r.label.textContent);
   const deliverList = (path, items, extra = {}) => received.get('fs.list')({ path, items, ...extra });
+  const done = (m) => received.get('fs.done')(m);
+  const drop = (files) => {
+    const event = { preventDefault() {}, dataTransfer: { types: ['Files'], files } };
+    for (const fn of wrap._listeners.drop) fn(event);
+  };
   const changeDevice = () => {
     // Check the reset itself before showing the page can request another listing.
     page.hidden = true;
@@ -258,9 +267,9 @@ function mountPfiles({ offline = false } = {}) {
   };
 
   return {
-    asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, clearBtn, status,
+    asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, clearBtn, status, live,
     state, render: () => render(state), body, document, browser,
-    rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, changeDevice,
+    rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, done, drop, changeDevice,
   };
 }
 
@@ -422,19 +431,48 @@ test('a folder row opens from a native keyboard control while its checkbox and p
   assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: 'Docs/Sub', hidden: false });
 });
 
-test('the status line is a polite live region, so progress and errors are announced and the listing is not', () => {
+test('the visible status keeps its exact text while a separate polite region announces no names, folders or raw errors', () => {
   const f = mountPfiles();
-  assert.equal(f.status.getAttribute('role'), 'status');
-  assert.equal(f.status.getAttribute('aria-live'), 'polite');
+  // Only the separate region is live: the visible line may show a name without it being read.
+  assert.equal(f.status.getAttribute('aria-live'), undefined);
+  assert.equal(f.status.getAttribute('role'), undefined);
+  assert.equal(f.live.getAttribute('role'), 'status');
+  assert.equal(f.live.getAttribute('aria-live'), 'polite');
 
-  // An error reaches the live region instead of staying silent.
-  f.deliverList('', [], { error: 'Permission denied' });
-  assert.equal(f.status.textContent, 'Permission denied');
+  // A listing error stays verbatim on screen; the region says only that it failed.
+  f.deliverList('', [], { error: 'Permission denied: /Users/me/secret.txt' });
+  assert.equal(f.status.textContent, 'Permission denied: /Users/me/secret.txt');
+  assert.equal(f.live.textContent, 'That didn’t work');
+  assert.equal(f.live.textContent.includes('secret.txt'), false);
 
-  // A listing announces its free space, never the names it contains.
+  // A successful listing's free space has no names, so the region may repeat it; the listing's
+  // file names never reach it.
   f.deliverList('', [{ name: 'secret.txt', dir: false, size: 3 }], { total: 64e9, free: 12e9 });
   assert.equal(f.status.textContent, '12.0 GB free of 64.0 GB');
-  assert.equal(f.status.textContent.includes('secret.txt'), false);
+  assert.equal(f.live.textContent, '12.0 GB free of 64.0 GB');
+  assert.equal(f.live.textContent.includes('secret.txt'), false);
+
+  // One Save shows the file's name on screen; the region says only that saving started.
+  f.clickNode(f.rowByName('secret.txt').label);
+  f.clickNode(f.saveBtn);
+  assert.equal(f.status.textContent, 'Saving secret.txt to Mac’s Downloads…');
+  assert.equal(f.live.textContent, 'Saving');
+  assert.equal(f.live.textContent.includes('secret.txt'), false);
+
+  // Send shows the open folder on screen; the region repeats neither it nor the path sent.
+  f.deliverList('', [{ name: 'Docs', dir: true, n: 1 }]);
+  f.clickNode(f.rowByName('Docs').label);
+  f.drop([{ path: '/Users/me/secret.txt' }]);
+  assert.equal(f.status.textContent, 'Sending a file to Docs…');
+  assert.equal(f.live.textContent, 'Sending…');
+  assert.equal(f.live.textContent.includes('Docs'), false);
+  assert.equal(f.live.textContent.includes('/Users/me'), false);
+
+  // A failed action's raw error stays on screen only too.
+  f.done({ ok: false, error: 'ENOENT: /Users/me/secret.txt' });
+  assert.equal(f.status.textContent, 'ENOENT: /Users/me/secret.txt');
+  assert.equal(f.live.textContent, 'That didn’t work');
+  assert.equal(f.live.textContent.includes('/Users/me'), false);
 });
 
 test('navigation, refresh and device changes retire stale selection and pending deletes', () => {
