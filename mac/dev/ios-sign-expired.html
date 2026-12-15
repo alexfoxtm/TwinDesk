@@ -207,21 +207,37 @@
     // ?check: measure the rendered card for mac/dev/ios-sign-layout-check.js, which reads this page
     // in headless Chrome. Each stage reports its own width, the card's width and every row's
     // scrollWidth against clientWidth, so a row (or a card) that really overflows is data, not a
-    // judgement from a screenshot. Read the numbers for the widths that matter; nothing is sent.
+    // judgement from a screenshot. Each hint also reports its own overflow and rendered line count:
+    // a squeezed hint can clip its text (scrollWidth past clientWidth) or wrap into many lines
+    // without the row itself overflowing. Read the numbers for the widths that matter; nothing is sent.
     if (new URLSearchParams(location.search).has('check')) {
       const px = (n) => (n ? Math.round(n.getBoundingClientRect().width * 10) / 10 : 0);
+      // Rendered line boxes of an element's text, deduped by top: a block's text wraps one rect per
+      // line, and a hidden or empty element has none.
+      const lines = (el) => {
+        if (!el) return 0;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+      };
       const stages = [...document.querySelectorAll('.stage')].map((stage) => {
         const card = stage.querySelector('.ios-expired');
-        const rows = [...(card ? card.querySelectorAll('.row') : [])].map((row) => ({
-          overflow: row.scrollWidth - row.clientWidth,
-          row: px(row),
-          hint: px(row.querySelector('.hint')),
-          text: px(row.querySelector('.text')),
-          controls: px(row.querySelector('.controls')),
-          // Every button, hidden ones included: a hidden one measures 0 and must not stand in for
-          // the visible action beside it.
-          buttons: [...row.querySelectorAll('.btn')].map(px),
-        }));
+        const rows = [...(card ? card.querySelectorAll('.row') : [])].map((row) => {
+          const hint = row.querySelector('.hint');
+          return {
+            overflow: row.scrollWidth - row.clientWidth,
+            row: px(row),
+            hint: px(hint),
+            // Content wider than the box: the hint's own text is clipped, even when the row fits.
+            hintOverflow: hint ? hint.scrollWidth - hint.clientWidth : 0,
+            hintLines: lines(hint),
+            text: px(row.querySelector('.text')),
+            controls: px(row.querySelector('.controls')),
+            // Every button, hidden ones included: a hidden one measures 0 and must not stand in for
+            // the visible action beside it.
+            buttons: [...row.querySelectorAll('.btn')].map(px),
+          };
+        });
         return {
           id: stage.id,
           stage: px(stage),
