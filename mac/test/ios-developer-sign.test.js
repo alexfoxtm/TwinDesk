@@ -1634,6 +1634,77 @@ test('profileExpiry: a lookup that registers after forget cannot replace the fre
   assert.equal(await developer.profileExpiry(IPAD), f.ends, 'the fresh result is remembered');
 });
 
+test('profileExpiry: a decode that settles after its map was retired leaves the newer decode in place', async (t) => {
+  const f = await fixture(t);
+  let decodes = 0;
+  const realMkdtemp = fs.mkdtemp;
+  t.mock.method(fs, 'mkdtemp', (...args) => { decodes++; return realMkdtemp(...args); });
+  let cms = 0;
+  let releaseA, reachedA, releaseB, reachedB;
+  const aHeld = new Promise((resolve) => { releaseA = resolve; });
+  const atA = new Promise((resolve) => { reachedA = resolve; });
+  const bHeld = new Promise((resolve) => { releaseB = resolve; });
+  const atB = new Promise((resolve) => { reachedB = resolve; });
+  const exec = async (file, args, options) => {
+    if (file === '/usr/bin/security' && args[0] === 'cms') {
+      cms++;
+      if (cms === 1) { reachedA(); await aHeld; }
+      else if (cms === 2) { reachedB(); await bHeld; }
+    }
+    return f.exec(file, args, options);
+  };
+  // Hold A's expiry cleanup: A's abort removes its entry at once, but its decode settles only
+  // after this cleanup, so the settle lands once B has already registered a new map.
+  let releaseCleanup, reachedCleanup, cleaned;
+  const cleanupHeld = new Promise((resolve) => { releaseCleanup = resolve; });
+  const atCleanup = new Promise((resolve) => { reachedCleanup = resolve; });
+  const atCleaned = new Promise((resolve) => { cleaned = resolve; });
+  const realRm = fs.rm;
+  t.mock.method(fs, 'rm', async (target, options) => {
+    if (String(target).includes('twindesk-ios-expiry-')) {
+      reachedCleanup();
+      await cleanupHeld;
+      const result = await realRm(target, options);
+      cleaned();
+      return result;
+    }
+    return realRm(target, options);
+  });
+  // The ninth stat is C's last, so after it C reaches its join decision without another await.
+  const realStat = fs.stat;
+  let stats = 0;
+  let ninth;
+  const atNinth = new Promise((resolve) => { ninth = resolve; });
+  t.mock.method(fs, 'stat', async (...args) => {
+    const value = await realStat(...args);
+    if (++stats === 9) ninth();
+    return value;
+  });
+  const developer = create({ exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+  const abort = new AbortController();
+  const a = developer.profileExpiry(IPAD, abort.signal);
+  const aRejected = assert.rejects(a, { name: 'AbortError' });
+  await atA;
+  abort.abort(); // A is the only waiter: its entry goes now, its decode keeps running
+  releaseA();
+  await atCleanup;
+  const b = developer.profileExpiry(IPAD); // the same generation, a fresh map
+  await atB;
+  releaseCleanup(); // A settles now, after B registered
+  await atCleaned;
+  await next(); // A's settle has run
+  const c = developer.profileExpiry(IPAD);
+  await atNinth;
+  await next();
+  assert.equal(decodes, 2, 'C joined B instead of starting a third decode');
+  releaseB();
+  await aRejected;
+  assert.equal(await b, f.ends);
+  assert.equal(await c, f.ends, 'B’s one decode serves C too');
+  assert.equal(await developer.profileExpiry(IPAD), f.ends);
+  assert.equal(decodes, 2, 'the shared result is remembered');
+});
+
 test('profileExpiry: a shared decode that crosses the profile expiry returns zero, never a past date', async (t) => {
   const f = await fixture(t);
   let clock = Date.now();

@@ -519,6 +519,13 @@ function create({
     // fresh generation's decode, and its failure is never remembered as the fresh result.
     let waiting = expiryPending.get(token);
     if (!waiting) { waiting = new Map(); expiryPending.set(token, waiting); }
+    // Remove this caller's entry, and the generation's map only while it is still the current
+    // one: a decode that settles late (after its map was already retired) must never delete a
+    // newer map another decode registered under the same token.
+    const release = (entry) => {
+      if (waiting.get(pendingKey) === entry) waiting.delete(pendingKey);
+      if (!waiting.size && expiryPending.get(token) === waiting) expiryPending.delete(token);
+    };
     let pending = waiting.get(pendingKey);
     if (!pending) {
       const controller = new AbortController();
@@ -536,8 +543,7 @@ function create({
       })();
       const settle = () => {
         entry.settled = true;
-        if (waiting.get(pendingKey) === entry) waiting.delete(pendingKey);
-        if (!waiting.size) expiryPending.delete(token);
+        release(entry);
       };
       entry.promise.then(settle, settle);
       entry.promise.catch(() => {}); // a decode nobody waits on any more must not go unhandled
@@ -554,8 +560,7 @@ function create({
     } finally {
       pending.waiters--;
       if (!pending.waiters && !pending.settled) {
-        if (waiting.get(pendingKey) === pending) waiting.delete(pendingKey);
-        if (!waiting.size) expiryPending.delete(token);
+        release(pending);
         pending.controller.abort();
       }
     }
