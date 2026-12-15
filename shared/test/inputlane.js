@@ -218,6 +218,12 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
     // Packets from someone without the key: ignored.
     const dgram = require('dgram');
     const s = dgram.createSocket('udp4');
+    // While it is driving, the lane resends the latest totals with every ping, and a tail resend
+    // may still be on its way, so one of those expected copies can land in the wait below and be
+    // counted as the stranger's move (the gate saw 5 for 4). Wait for one expected copy first:
+    // the next ping is a whole interval away (250 ms while active), far longer than the wait.
+    const beforeStranger = moves.length;
+    await until(() => moves.length > beforeStranger);
     const n = moves.length;
     await new Promise((r) => s.send(L.seal(Buffer.alloc(32), L.TYPE.MOVE, 1, L.encodeMove(mt2.current())), h.port, '127.0.0.1', r));
     await wait(30);

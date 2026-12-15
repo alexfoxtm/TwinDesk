@@ -8190,3 +8190,52 @@ The test covers the R2 cancel list (Cancel/Escape, a paired phone reconnecting, 
 
 - Docs only. No Mac was locked, the prompt was never shown, and no device, screen or input was touched. Nothing was signed and nothing is pushed.
 - The Wi-Fi leave path itself has no automated test; the qualification comes from reading the wiring.
+
+---
+
+# Receipt: inputlane stranger-packet timing isolation (round 1/3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-5672221f-3f0bab34d0668f81`
+- Branch: `t3/inputlane-timing-isolation`, base `8d2c22d1`
+- Files: `shared/test/inputlane.js`, this receipt. Test-only: no runtime, packet type, protocol or authentication change. No push, device, input, signing, contacts or build.
+- Head: this commit (the receipt is committed with it).
+
+## Finding
+
+`shared/test/inputlane.js:225` (`a stranger's packet`) is intermittent: `moves.length` is 5 against the 4 sampled just before. The preceding scenario drives 50 moves with the lane active, and `_pingLoop` resends the latest MOVE totals with every ping (250 ms while active) for `RESEND_FOR_MS` (3 s); a tail resend may also still be on its way. Those are expected loopback copies, but the test sampled `n` between them and then counted the next one as the stranger's.
+
+## Evidence (base `8d2c22d1`, disposable instrumented copy, not committed)
+
+The harness logs each move's arrival relative to the `n` sample, neutralizes the separate `:210` assertion (logging any mismatch), and aligns the 30 ms stranger wait with the next expected ping. It reproduced the `:225` failure in 2 of 3 runs:
+
+| Run | Moves relative to the `n` sample | Result |
+|---|---|---|
+| 1 | `1@-502ms 50@-500ms 50@-491ms 50@-475ms 50@-251ms 50@1ms` | 1: `a stranger's packet`, actual 6 expected 5 |
+| 2 | `1@-502ms 50@-500ms 50@-490ms 50@-476ms 50@-252ms 50@1ms` | 1: same |
+| 3 | (no copy inside the wait) | 0 |
+
+The `50@1ms` copy is a ping resend of the last totals. The stranger's packet is sealed with a zero key and is rejected in `open()`, so it cannot emit a move.
+
+## Fix
+
+`shared/test/inputlane.js` only: before sampling `n`, wait for one expected MOVE copy (`await until(() => moves.length > beforeStranger)`). After it, the next ping is a full interval away (250 ms while active), far longer than the 30 ms wait. Every existing assertion is kept; no runtime code changed.
+
+## Exits (read from the logs)
+
+| Tree | Check | Exit |
+|---|---|---|
+| base `8d2c22d1` | `node shared/test/inputlane.js` x60 | 56 x 0; 4 x 1 (3 x `:210 two tail resends`, 1 x `:225 a stranger's packet`, actual 5 expected 4) |
+| base, aligned harness | `node shared/test/.tmp-inputlane-timing.js` x3 | 2 x 1 at `:225`, 1 x 0 |
+| fixed | `node shared/test/inputlane.js` | 0 (`inputlane: ok`) |
+| fixed | `node shared/test/inputlane.js` x100 | 88 x 0; 12 x 1, none at `:225` (10 x `:210 two tail resends`, 2 x `:196 rtt`) |
+| fixed, aligned harness | `node shared/test/.tmp-inputlane-fixed.js` x5 | 5 x 0 |
+
+The aligned harnesses are disposable copies with logging and alignment; they are not committed.
+
+## Limits
+
+- The `:225` interference is isolated, but this suite has other timing-sensitive assertions under load: `:210` (two tail resends, itself inflated by a ping copy in some runs) and `:196` (rtt < 50 ms). They failed before this change and still do; they are outside this task's `:225` scope and were not changed.
+- The wait costs at most one ping interval (~250 ms) per run.
+- Repro is probabilistic without the alignment (1 in 60 here); the alignment is what makes the negative exit repeatable.
+- No device or input was touched, and nothing is pushed.
+- `docs/tests.md` has no input-lane row and `docs/protocol.md` only lists the suite, so no doc line became false; no docs change.
