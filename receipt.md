@@ -4165,6 +4165,7 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-vers
 ### Limits
 
 No device, contacts, input, signing, stash, push, delegation or heavy build was used. No real Electron window was exercised; the suites stub Electron. The Multi-device suppression clearing is asserted with a stub pop-up because Multi-device items carry no live metadata.
+
 ## 2026-12-15 · Mac Mesh notification action and dismiss routing (round 1/3)
 
 - Branch `t3/preserve-notification-origin-routing`, base `0e4afed0`.
@@ -4212,3 +4213,52 @@ No device, contacts, input, signing, stash, push, delegation or heavy build was 
 Coordinator verification for 0f188149 on ae704d7d
 
 Astra passed the routing change. The first sweep passed 509 of 510 checks. The sole failure was the two-device signing fixture at line 621. After integrating ae704d7d the corrected fixture, Mesh actions and adjacent notification tests all exited 0. The unchanged network cache suite passed 36 of 36 on 40e22365. No real messages or device input.
+
+## 2026-12-15 · Round 3: native toast and pinned draft answer for their exact item and session
+
+- Worktree `~/.t3/worktrees/twindesk/t3-d7da5174-472af12a2df834e5`, branch `t3/scope-popup-transfer-identity`.
+- Base for this round: `ff448c23`, which is Round 2 (`2b9c0b3e`) plus a cherry-pick of fork main's `de69cb56`. No stash, no base change, no push.
+
+### Why
+
+Two same-ID gaps survived Round 2. (1) The Direct native toast's Read called `act(id, i)` with no origin, while `_show` replaces the history row by ID alone: after B connected and posted the same ID, A's toast ran B's row and sent B's Archive. (2) A pinned Reply draft keeps its old window while a replacement row takes the same origin and ID; the pop-up callbacks passed only `(id, from)`, so the draft's late Read or dismiss resolved the replacement. A reconnect also keeps the device and its pairing, so a pairing check alone does not retire an old toast's session.
+
+### What changed
+
+- `shared/notifacts.js`: `act`, `dismiss` and `reply` take an optional exact item, and refuse when the resolved row is not that object. The shared pop-up callbacks in `present` pass the window's displayed item. The Mesh `act` uses the same exact check.
+- `mac/notifs.js`: `_show` records the live outbound socket as a non-enumerable `originSocket`; the native toast's Read passes its origin and exact item, and its Reply passes its exact item. `send` refuses when the item's originating socket is no longer the live outbound one.
+- `mac/mesh/notifs.js`: `dismiss(id, from, exact)` refuses a replacement row; de69cb56's origin/ID routing is unchanged.
+- `docs/tests.md`: the pop-up row and the Mesh routing row state the native-toast, reconnect and pinned-draft rules.
+
+### Tests first (pre-fix tree `ff448c23`, only the new test files copied in)
+
+| Command | Exit | First failure |
+|---|---|---|
+| `node shared/test/notif-quiet-wiring.js` | 1 | `direct native: A’s Read never sends B’s Archive` |
+| `NODE_PATH=<repo>/mac/node_modules node mac/mesh/test/notif-actions.test.js` | 1 | `a replaced draft’s action is refused` |
+
+### After the change
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Command | Exit |
+|---|---|
+| `node shared/test/notif-quiet-wiring.js` | 0 |
+| `NODE_PATH=<repo>/mac/node_modules node mac/mesh/test/notif-actions.test.js` | 0 |
+| `node --test mac/test/notif-reply.test.js mac/test/notif-open-app.test.js mac/test/notif-launch.test.js` | 0 (61 tests, 61 pass) |
+| `node --test mac/test/phoneview-profile.test.js` | 0 (10 tests, 10 pass) |
+| `node mac/test/notif-gear-settings.js` · `notification-permission.js` · `otp-privacy.test.js` · `otp-type-shortcut.test.js` | 0 each |
+| `node shared/test/notifpop.js` · `notif-quiet.js` · `notif-copy.js` · `notif-guard.js` · `notif-origin.js` · `notif-look.js` · `notif-from-apps.js` · `notificon.js` · `otp-offer.js` · `device-overview-top.js` · `i18n-mac-features.js` · `phone-apps-ui.test.js` · `profile-apps-visibility.js` | 0 each |
+| `node --check` on `shared/notifacts.js`, `mac/notifs.js`, `mac/mesh/notifs.js`, `shared/test/notif-quiet-wiring.js`, `mac/mesh/test/notif-actions.test.js` | 0 each |
+
+### Merge with fork main (`de69cb56`)
+
+Cherry-picked onto Round 2 as `ff448c23`; only `receipt.md` conflicted, and both receipts were kept. One semantic conflict was resolved deliberately: de69cb56's tests expected the pop-up's `gone` fallback to be called with no origin (`from: undefined`), while Round 2's `_closeMatchingPopup` passes the exact origin so another origin's same-ID window stays up. The two expectations in `mac/mesh/test/notif-actions.test.js` now name `'phone'`; the routing decision (which window closes) is unchanged, and the call is more specific. de69cb56's other routing tests pass unchanged.
+
+### Shared sweep
+
+`node shared/test/*.js` except `movebench.js` (374 runs): 362 exit 0 and the same 12 exit 1 as at `0e4afed0` (`ble-lan`, `cableonly`, `cam-multi.test`, `fx2-welcome`, `hub-audio-route.test`, `laptop-power-servers`, `locktunnel`, `photobackup-flow`, `proximity-lock`, `quiet-servers`, `reclaim`, `tailnet-5g`, e.g. `Cannot find module 'ws'`). None matches this change.
+
+### Limits
+
+Synthetic stubs only: Electron and the pop-up/notification objects are faked. No real notification, device, contacts, input, signing, stash, push, delegation or heavy build was used. The pinned-draft window is driven through the real `NotifPop` IPC handlers in the Direct fixture; the Mesh exact check is called on the `Notifs` object, not through a live window. `mac/mesh/test/*` has 22 suites that fail for a missing `ws` module in this environment, unrelated to this change.

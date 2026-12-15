@@ -309,7 +309,7 @@ function exactOriginAndClearedHistoryStillCloseTheRightPopup() {
   f.notifs.history = [];
   f.notifs.pop = popFixture([{ id: 'left', item: { from: 'phone' } }]);
   assert.strictEqual(call({ id: 'left', dismiss: true }), true, 'zero history rows: the popup origin is used');
-  assert.deepStrictEqual(f.notifs.pop.calls, [{ id: 'left', from: undefined }]);
+  assert.deepStrictEqual(f.notifs.pop.calls, [{ id: 'left', from: 'phone' }]);
   assert.strictEqual(f.notifs.pop.wins.length, 0, 'that window closes');
 
   // An explicit origin closes only its own window, never another origin's.
@@ -328,9 +328,24 @@ function dismissDefersToThePopupsOwnLifecycle() {
   f.notifs.history = [];
   f.notifs.pop = popFixture([{ id: 'draft', item: { from: 'phone' }, typing: true }]);
   assert.strictEqual(call({ id: 'draft', dismiss: true }), true);
-  assert.deepStrictEqual(f.notifs.pop.calls, [{ id: 'draft', from: undefined }]);
+  assert.deepStrictEqual(f.notifs.pop.calls, [{ id: 'draft', from: 'phone' }]);
   assert.strictEqual(f.notifs.pop.wins.length, 1, 'a Reply being typed is not force-closed');
   assert.strictEqual(f.notifs.pop.wins[0].expired, true, 'its offer is marked gone by the popup');
+}
+
+// A pinned draft's callbacks carry the exact item they showed. A same-origin replacement
+// row with the same ID is never the one a late Read or dismiss answers.
+function exactItemNeverAnswersForItsReplacement() {
+  const f = fixture();
+  const old = { id: 'draft', from: 'phone', actions: ['Read'], actionPeer: f.mesh.get('phone') };
+  const replacement = { id: 'draft', from: 'phone', actions: ['Read'], actionPeer: f.mesh.get('phone') };
+  f.notifs.history = [replacement];
+  assert.strictEqual(f.notifs.act('draft', 0, 'phone', old), false, 'a replaced draft’s action is refused');
+  assert.deepStrictEqual(f.sent, [], 'and is never sent to the device');
+  assert.strictEqual(f.notifs.dismiss('draft', 'phone', old), false, 'a replaced draft’s dismiss is refused');
+  assert.deepStrictEqual(f.notifs.history, [replacement], 'and removes nothing');
+  assert.strictEqual(f.notifs.act('draft', 0, 'phone', replacement), true, 'the displayed item still acts');
+  assert.deepStrictEqual(f.sent, [{ id: 'phone', msg: { t: 'notif.act', id: 'draft', i: 0 } }]);
 }
 
 function exactReplyAndPrivateRelay() {
@@ -520,6 +535,7 @@ try {
   ambiguousOriginlessDismissKeepsThePopup();
   exactOriginAndClearedHistoryStillCloseTheRightPopup();
   dismissDefersToThePopupsOwnLifecycle();
+  exactItemNeverAnswersForItsReplacement();
   exactReplyAndPrivateRelay();
   privacyRelayBoundaries();
   refusesRelayAndDisconnectedActions();

@@ -126,9 +126,9 @@ function withPhoneActions(Cls) {
       }
       if (this.history.length !== had) this.changed();
     },
-    reply(id, text, from, session) {
+    reply(id, text, from, session, exact) {
       const item = (this.history || []).find((h) => h.id === id && h.from === from && h.replySession === session);
-      if (!item || !replyIsCurrent(this, item) || typeof text !== 'string' || !text.trim()) return false;
+      if (!item || (exact && item !== exact) || !replyIsCurrent(this, item) || typeof text !== 'string' || !text.trim()) return false;
       const msg = { t: 'notif.reply', id, text: text.slice(0, 5000) };
       if (item.replyVersion) msg.replyVersion = item.replyVersion;
       if (this.sendReply(item, msg) === false) return false;
@@ -136,14 +136,14 @@ function withPhoneActions(Cls) {
       this.changed();
       return true;
     },
-    act(id, i, from) {
+    act(id, i, from, exact) {
       const item = this.shownItem(id, from);
-      if (!item || !Number.isInteger(i) || !(item.actions || [])[i]) return false;
+      if (!item || (exact && item !== exact) || !Number.isInteger(i) || !(item.actions || [])[i]) return false;
       return this.send({ t: 'notif.act', id: item.id, i }, item) !== false;
     },
-    dismiss(id, from) {
+    dismiss(id, from, exact) {
       const item = this.shownItem(id, from);
-      if (!item) return false;
+      if (!item || (exact && item !== exact)) return false;
       this.send({ t: 'notif.dismiss', id: item.id }, item);
       this.gone(item.id, item.from);
       return true;
@@ -212,9 +212,9 @@ function withMeshPhoneActions(Cls) {
       if (typeof from === 'string' && from) return all.find((h) => h.from === from) || null;
       return all.length === 1 ? all[0] : null;
     },
-    act(id, i, from) {
+    act(id, i, from, exact) {
       const item = this.offerOf(id, from);
-      if (!item || !Number.isInteger(i) || !(item.actions || [])[i]) return false;
+      if (!item || (exact && item !== exact) || !Number.isInteger(i) || !(item.actions || [])[i]) return false;
       return this.sendTo(item, { t: 'notif.act', id: item.id, i });
     },
     dismiss(id, from) {
@@ -282,9 +282,11 @@ function present(n, item, m, { from, code, icon, otpId, autoCopy = true } = {}) 
         look: () => (n.cfg && n.cfg.look === 'capsule' ? 'capsule' : 'card'), // #355
         getLanguage: () => languageOf(n),
         // Keyed by origin and ID: another origin's same-ID notification never takes the click.
-        act: (id, i, it) => n.act(id, i, it && it.from),
-        reply: (it, text) => n.reply(it.id, text, it.from, it.replySession),
-        dismiss: (id, it) => n.dismiss(id, it && it.from),
+        // The exact item the window displays is passed too, so a replacement row that reuses
+        // its origin and ID never answers for a pinned draft's old Read or dismiss.
+        act: (id, i, it) => n.act(id, i, it && it.from, it),
+        reply: (it, text) => n.reply(it.id, text, it.from, it.replySession, it),
+        dismiss: (id, it) => n.dismiss(id, it && it.from, it),
         // Every field comes from the window's current item, never from the present() call that
         // made the pop-up: an in-place update changes the app, phone, pairing and origin together.
         // A work or cloned app's notification never opens the personal copy (shared/notif-origin.js).

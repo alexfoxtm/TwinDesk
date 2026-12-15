@@ -762,8 +762,11 @@ Notifs.prototype.send = function (message) {
 // notification is never sent to, removed or closed. A window left after its history is cleared
 // is closed only when the request names its origin, or when history has no row with that ID at
 // all: an originless request must never borrow an ambiguous ID's window origin.
-Notifs.prototype.dismiss = function (id, from) {
+Notifs.prototype.dismiss = function (id, from, exact) {
   const item = this.offerOf(id, from);
+  // A pinned draft's window carries the item it showed: a replacement row that reuses
+  // its origin and ID is never sent to, removed or closed by its late dismiss.
+  if (item && exact && item !== exact) return false;
   if (!item) {
     if (typeof from === 'string' && from) return this._closeMatchingPopup(id, from);
     if ((this.history || []).some((h) => h && h.id === str(id, 200))) return false;

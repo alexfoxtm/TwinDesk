@@ -329,6 +329,12 @@ class Notifs extends EventEmitter {
       if (this.historyIcons.size > 60) this.historyIcons.delete(this.historyIcons.keys().next().value);
     }
     if (from) item.from = from;
+    // The exact session this toast or window was shown from. A reconnect keeps the device
+    // and its pairing but gets a new socket, so the old one must not act for the new one.
+    if (from) {
+      const originSocket = this.replySocket(from);
+      if (originSocket) Object.defineProperty(item, 'originSocket', { value: originSocket });
+    }
     // The pairing and posting user this click was made under. The click handler compares the
     // pairing with the live one, so a toast from before Forget + a fresh pairing refuses.
     item.pairId = (ctx && ctx.pairId) || '';
@@ -382,7 +388,7 @@ class Notifs extends EventEmitter {
       ...(item.reply ? { hasReply: true, replyPlaceholder: 'Reply' } : {}),
     });
     n.on('reply', (_e, text) => {
-      if (this.reply(item.id, text, item.from, item.replySession) !== false || typeof text !== 'string' || !text.trim()) return;
+      if (this.reply(item.id, text, item.from, item.replySession, item) !== false || typeof text !== 'string' || !text.trim()) return;
       // Refused (its offer expired or moved): the typed words come back here, never silently lost.
       try {
         new Notification({ title: item.title, subtitle: 'Not sent', body: text.slice(0, 5000) }).show();
@@ -394,7 +400,7 @@ class Notifs extends EventEmitter {
       if (otpOffer && i === 0) return void this.useOtp(otpOffer.id);
       const copyIndex = otpOffer ? 1 : 0;
       if (code && i === copyIndex) return void this.copyOtp(code);
-      this.act(item.id, i - otpActions.length);
+      this.act(item.id, i - otpActions.length, item.from, item);
     });
     this.live.push(n);
     // One hold per toast: close and its 60 s timer each clear at most once, so an old
@@ -437,6 +443,9 @@ class Notifs extends EventEmitter {
     const c = this.server.current;
     if (!c || !item || c.deviceId !== item.from) return false;
     if (item.pairId && c.pairId !== item.pairId) return false;
+    // A pairing survives a reconnect, so the live outbound socket must still be the one the
+    // notification was shown from: a newer session for the same device is not it.
+    if (item.originSocket && this.replySocket(item.from) !== item.originSocket) return false;
     this.server.sendToClient(m);
     return true;
   }
