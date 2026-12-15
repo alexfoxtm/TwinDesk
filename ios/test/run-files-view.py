@@ -29,11 +29,12 @@ SOURCE = os.path.join(ROOT, "ios", "TwinDesk", "UI", "FilesView.swift")
 # exactly four spaces and a brace.
 DECLARATIONS = {
     "sendButtons": "    private var sendButtons: some View {",
-    "transfer": "    private func transfer(_ b: Files.Batch) -> some View {",
+    "transfer": "    private func transfer(_ b: Files.Batch, _ cancels: [UUID: String]) -> some View {",
     "transferIcon": "    private func transferIcon(_ b: Files.Batch) -> some View {",
     "transferName": "    private func transferName(_ b: Files.Batch) -> some View {",
     "transferState": "    private func transferState(_ b: Files.Batch) -> some View {",
-    "transferCancel": "    @ViewBuilder private func transferCancel(_ b: Files.Batch) -> some View {",
+    "transferCancel": "    @ViewBuilder private func transferCancel(_ b: Files.Batch, _ cancels: [UUID: String]) -> some View {",
+    "cancelLabels": "    private func cancelLabels() -> [UUID: String] {",
 }
 
 # The page body is pinned in the production text, not compiled: the harness stubs only the
@@ -251,12 +252,16 @@ __TRANSFER_NAME__
 __TRANSFER_STATE__
 
 __TRANSFER_CANCEL__
+
+__CANCEL_LABELS__
 }
 
 extension Harness {
     func testSendButtons() -> some View { sendButtons }
-    func testTransfer(_ b: Files.Batch) -> some View { transfer(b) }
-    func testCancel(_ b: Files.Batch) -> some View { transferCancel(b) }
+    func testTransfer(_ b: Files.Batch) -> some View { transfer(b, cancelLabels()) }
+    func testTransfer(_ b: Files.Batch, _ labels: [UUID: String]) -> some View { transfer(b, labels) }
+    func testCancel(_ b: Files.Batch) -> some View { transferCancel(b, cancelLabels()) }
+    func testCancelLabels() -> [UUID: String] { cancelLabels() }
 }
 
 var failures = 0
@@ -377,6 +382,27 @@ check(reads30 <= 2 * 30, "30 active sends: Cancel reads at most two leaves per s
 check(reads60 <= 2 * 60, "60 active sends: Cancel reads at most two leaves per send")
 check(reads60 <= 2 * reads30 + 4, "leaf reads grow with the sends, not with their pairs")
 
+// ---- the whole visible list: the page builds the Cancel labels once, not per row ----
+let listReads: (Int) -> Int = { n in
+    let sends = (0..<n).map { i in
+        Files.Batch(id: "out-page-\(i)", dir: "out", name: "folder\(i)/file\(i).bin", count: 1, bytes: 10)
+    }
+    core.files.batches = Array(sends.reversed()) // newest first, as the page keeps them
+    nameReads = 0
+    let labels = h.testCancelLabels()
+    for b in sends { _ = h.testTransfer(b, labels) }
+    core.files.batches = []
+    return nameReads
+}
+// A row also reads its own name for the two variants' Text, so the budget is one leaf per send
+// plus two names per row; a labels pass rebuilt per row would read a leaf per row per send.
+let list30 = listReads(30)
+let list60 = listReads(60)
+print("measured: \(list30) leaf reads for the 30-row list, \(list60) for 60")
+check(list30 <= 30 + 2 * 30 + 4, "30 rows: the list reads each leaf once, not once per row")
+check(list60 <= 60 + 2 * 60 + 4, "60 rows: the list reads each leaf once, not once per row")
+check(list60 <= 2 * list30 + 4, "list leaf reads grow with the sends, not rows times sends")
+
 // A count over one keeps the items note beside the bytes.
 let many = Files.Batch(id: "out-2", dir: "out", name: "3 items", count: 3, bytes: 3000)
 events = []
@@ -428,7 +454,9 @@ def main():
         ("sendButtons", "VStack(spacing: 12) { buttons }", "the send row stacks at an accessibility size"),
         ("sendButtons", "HStack(spacing: 12) { buttons }", "the send row stays side by side otherwise"),
         ("transfer", "transferState(b).fixedSize()", "the state keeps its size beside the name"),
-        ("transfer", "transferCancel(b).fixedSize()", "Cancel keeps its size beside the name"),
+        ("transfer", "transferCancel(b, cancels).fixedSize()", "Cancel keeps its size beside the name"),
+        ("page", "let cancels = cancelLabels()", "the page builds the Cancel labels once"),
+        ("page", "transfer(b, cancels)", "each row gets the shared Cancel labels"),
         ("transferName", ".lineLimit(2)", "the name keeps two lines"),
         ("transferName", ".truncationMode(.middle)", "the name truncates in the middle"),
         ("transferCancel", ".controlSize(.small)", "Cancel is a small control"),

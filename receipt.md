@@ -7114,3 +7114,64 @@ Both implementations were checked on their own: the committed regression loops o
 - Node v26.15.0 on this Mac. The bind is stubbed in-process: no real relay socket, port 47802, ADB device or cable is involved, so a real `EADDRINUSE` and its recovery are not exercised.
 - The probe is a disposable scratch file in `$TMPDIR`; it is not committed.
 - No device, screen input, contacts, real relay, signing, stash, push, delegation or heavy build ran.
+
+---
+
+# Receipt: Files Cancel labels built once per page render (SubQ writer)
+
+- Worktree: this one, branch `t3/ios-files-voiceover-performance`, base `bed42130`.
+- Files: `ios/TwinDesk/UI/FilesView.swift`, `ios/test/run-files-view.py`,
+  `ios/test/run-files-transfer-typecheck.py`, `docs/tests.md`, this receipt. No catalog changed.
+  No device or input, contacts, real data, signing, stash, push, delegation or heavy build.
+
+## Why
+
+Round 3 made one Cancel linear, but every Cancel still rebuilt the whole active-send group:
+filter, leaf reads, counts, places, base labels and the collision check. The page draws up to 30
+rows, each unfinished outgoing row draws Cancel twice through `ViewThatFits`, so a 30-row render
+repeated that pass 60 times. The work per render was rows times sends, not sends.
+
+## Fix
+
+`cancelLabels()` in `FilesView.swift` builds the final accessibility label for every running
+send once: active sends oldest first, one leaf read each, counts and places by name, the same
+round-1 numbering, and the same renumber-everything branch when any two base labels collide. The
+page body calls it once before the rows and hands the `[UUID: String]` map to `transfer`, which
+passes it to both `transferCancel` variants. A row is now a dictionary lookup; its fallback (only
+when the map has no entry) still reduces a name to its leaf, and the button still cancels
+`b.id`. Labels, their uniqueness, leaf-only privacy, oldest-first ordering and the action are
+unchanged.
+
+## Regression first
+
+`ios/test/run-files-view.py` gained a whole-visible-list benchmark: 30 (then 60) active sends,
+every row rendered through `transfer`, batch-name reads counted. Run against the round-3 code
+with each row computing its own labels:
+
+| Tree | Command | Exit | Name reads, 30-row list |
+|---|---|---|---|
+| Before the fix (`bed42130` shape) | `python3 ios/test/run-files-view.py` | 1 (3 FAIL) | 1860 for 30 rows, 7320 for 60 |
+| After the fix | `python3 ios/test/run-files-view.py` | 0 (`files-view: send row and transfer rows passed`) | 90 for 30 rows, 180 for 60 |
+
+90 is one leaf per send (30) plus the two name texts each row draws (60). The budget allows
+`sends + 2 * rows + 4`; a labels pass rebuilt per row fails it by a wide margin. The per-Cancel
+bound stays: `measured: 30 leaf reads for 30 active sends, 60 for 60`.
+
+## Other exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Device-SDK typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | 0 (`files-transfer-typecheck: the Files transfer rows typecheck against the iPhoneOS SwiftUI SDK`) |
+| Parse | `xcrun swiftc -parse -swift-version 5 ios/TwinDesk/UI/FilesView.swift` | 0 |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`27 reachable, 0 not`) |
+
+## Limits
+
+- The fixture records label strings and counts name reads; it does not run VoiceOver, layout or a
+  device. The page body is pinned in text, not compiled: the pins check that it builds the labels
+  once and hands them to the rows, but the whole page is not typechecked.
+- A label is this moment's number among active sends, so it can renumber as sends start or finish;
+  at any moment the labels are distinct.
+- It counts unfinished outgoing batches beyond the 30 rows drawn, which cannot be reached anyway.
+- The translations are existing catalogs, not reviewed by a speaker.
+- No app build; nothing is pushed.

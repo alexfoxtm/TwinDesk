@@ -62,9 +62,11 @@ struct FilesView: View {
                 }
             } right: {
                 if !core.files.batches.isEmpty {
+                    // Built once here, not once per row: each Cancel is then a lookup.
+                    let cancels = cancelLabels()
                     SectionTitle(text: tr("Transfers"))
                     VStack(spacing: 14) {
-                        ForEach(core.files.batches.prefix(30), id: \.rowID) { b in transfer(b) }
+                        ForEach(core.files.batches.prefix(30), id: \.rowID) { b in transfer(b, cancels) }
                     }
                     .glassCard()
                 }
@@ -106,7 +108,7 @@ struct FilesView: View {
         .disabled(!core.connected)
     }
 
-    private func transfer(_ b: Files.Batch) -> some View {
+    private func transfer(_ b: Files.Batch, _ cancels: [UUID: String]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             // The name gives way first; the state and Cancel keep their size. When even those do
             // not fit (an accessibility size in a narrow Split View), they move under the name.
@@ -116,7 +118,7 @@ struct FilesView: View {
                     transferName(b)
                     Spacer(minLength: 8)
                     transferState(b).fixedSize()
-                    transferCancel(b).fixedSize()
+                    transferCancel(b, cancels).fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -126,7 +128,7 @@ struct FilesView: View {
                     HStack(spacing: 8) {
                         transferState(b)
                         Spacer(minLength: 8)
-                        transferCancel(b)
+                        transferCancel(b, cancels)
                     }
                 }
             }
@@ -153,44 +155,57 @@ struct FilesView: View {
             .font(.caption).foregroundStyle(b.ok || b.cancelled ? Color.secondary : Color.orange)
     }
 
-    @ViewBuilder private func transferCancel(_ b: Files.Batch) -> some View {
+    @ViewBuilder private func transferCancel(_ b: Files.Batch, _ cancels: [UUID: String]) -> some View {
         if b.dir == "out" && !b.finished {
             // Several sends can run at once, so each Cancel names the transfer it stops.
             // Only the leaf: a folder send keeps relative paths in b.name.
-            let leaf: (Files.Batch) -> String = { batch in
-                let name = (batch.name as NSString).lastPathComponent
-                return name.isEmpty ? batch.name : name
-            }
-            // Oldest first, so a number is the send's place in the order they started.
-            let active = Array(core.files.batches.filter { $0.dir == "out" && !$0.finished }.reversed())
-            // One leaf read per send, then counts and places by name. A label is a lookup, never
-            // a rescan of every send, so drawing 30 rows stays linear instead of 30 scans each.
-            let leaves = Dictionary(active.map { ($0.rowID, leaf($0)) }, uniquingKeysWith: { first, _ in first })
-            let counts = leaves.values.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
-            var seen: [String: Int] = [:]
-            let places = active.reduce(into: [UUID: Int]()) { places, batch in
-                let name = leaves[batch.rowID] ?? leaf(batch)
-                let place = (seen[name] ?? 0) + 1
-                seen[name] = place
-                places[batch.rowID] = place
-            }
-            // Two sends can share a leaf name (or an item count), so number those that do.
-            let base: (Files.Batch) -> String = { batch in
-                let name = leaves[batch.rowID] ?? leaf(batch)
-                let plain = tr("Cancel sending {name}", ["name": name])
-                guard let same = counts[name], same > 1, let place = places[batch.rowID] else { return plain }
-                return tr("Cancel sending {name} ({index} of {count})", ["name": name, "index": place, "count": same])
-            }
-            let bases = active.map(base)
-            // A numbered name can equal another send's plain name ("2 items (1 of 2)"), so
-            // when any two labels collide, number every active send by its unique place.
-            let place = active.firstIndex { $0.rowID == b.rowID }
-            let unique: String? = (Set(bases).count < bases.count ? place : nil).map {
-                tr("Cancel sending {name} ({index} of {count})", ["name": leaf(b), "index": $0 + 1, "count": active.count])
+            let leaf: () -> String = {
+                let name = (b.name as NSString).lastPathComponent
+                return name.isEmpty ? b.name : name
             }
             Button(tr("Cancel"), role: .destructive) { core.files.cancel(b.id) }
                 .secondaryButton().controlSize(.small)
-                .accessibilityLabel(unique ?? base(b))
+                .accessibilityLabel(cancels[b.rowID] ?? tr("Cancel sending {name}", ["name": leaf()]))
+        }
+    }
+
+    // The accessibility label for every running send, in one pass per page render: the rows
+    // then look theirs up instead of rebuilding the group for each Cancel. Leaf only, oldest
+    // first, and numbered when two sends would otherwise sound alike.
+    private func cancelLabels() -> [UUID: String] {
+        let leaf: (Files.Batch) -> String = { batch in
+            let name = (batch.name as NSString).lastPathComponent
+            return name.isEmpty ? batch.name : name
+        }
+        // Oldest first, so a number is the send's place in the order they started.
+        let active = Array(core.files.batches.filter { $0.dir == "out" && !$0.finished }.reversed())
+        // One leaf read per send, then counts and places by name. A label is a lookup, never
+        // a rescan of every send.
+        let leaves = Dictionary(active.map { ($0.rowID, leaf($0)) }, uniquingKeysWith: { first, _ in first })
+        let counts = leaves.values.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+        var seen: [String: Int] = [:]
+        let places = active.reduce(into: [UUID: Int]()) { places, batch in
+            let name = leaves[batch.rowID] ?? leaf(batch)
+            let place = (seen[name] ?? 0) + 1
+            seen[name] = place
+            places[batch.rowID] = place
+        }
+        // Two sends can share a leaf name (or an item count), so number those that do.
+        let base: (Files.Batch) -> String = { batch in
+            let name = leaves[batch.rowID] ?? leaf(batch)
+            let plain = tr("Cancel sending {name}", ["name": name])
+            guard let same = counts[name], same > 1, let place = places[batch.rowID] else { return plain }
+            return tr("Cancel sending {name} ({index} of {count})", ["name": name, "index": place, "count": same])
+        }
+        let bases = active.map(base)
+        // A numbered name can equal another send's plain name ("2 items (1 of 2)"), so when
+        // any two labels collide, number every active send by its unique place.
+        let renumbered = Set(bases).count < bases.count
+        return active.enumerated().reduce(into: [UUID: String]()) { labels, pair in
+            let (index, batch) = pair
+            labels[batch.rowID] = renumbered
+                ? tr("Cancel sending {name} ({index} of {count})", ["name": leaf(batch), "index": index + 1, "count": active.count])
+                : bases[index]
         }
     }
 
