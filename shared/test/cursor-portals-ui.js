@@ -785,6 +785,33 @@ assert.ok(byClass('cp-rule').attributes['aria-label'].includes('This Mac'), 'ful
     assert.equal(document.activeElement.attributes['data-rule-id'], before.attributes['data-rule-id'], `${panelCls}: focus returns to the same portal`);
   }
 
+  // Focus on the second rule's saved line survives a reorder: the rebuilt line is found by its
+  // rule id, not as the first saved hit line in the panel. A first-line-only lookup would put
+  // focus on another rule's line once the order changes.
+  {
+    const ordA = mk('ord-a', { source: { display: '1', side: 'left', from: 0, to: 1 }, target: { display: '3', side: 'left', from: 0, to: 1 } });
+    const ordB = mk('ord-b', { source: { display: '1', side: 'right', from: 0, to: 1 }, target: { display: '3', side: 'right', from: 0, to: 1 } });
+    const ordC = mk('ord-c', { source: { display: '2', side: 'top', from: 0, to: 1 }, target: { display: '4', side: 'top', from: 0, to: 1 } });
+    const ordered = (list) => ({ kvm: { portalsOn: true }, input: { where: 'home', portals: { supported: true, on: true, mine, peers: [{ ...pc, rules: list }] } } });
+    const savedHits = (panelCls) => all(byClass(panelCls)).filter((n) => classOf(n).split(' ').includes('cp-saved-hit'));
+    const geom = (n) => ['x1', 'y1', 'x2', 'y2'].map((k) => n.attributes[k]).join(',');
+    for (const panelCls of ['cp-mine', 'cp-theirs']) {
+      editor.update(ordered([ordA, ordB, ordC]));
+      const hits = savedHits(panelCls);
+      assert.equal(hits.length, 3, `${panelCls}: one saved hit line per rule`);
+      const focused = hits[1];
+      assert.equal(focused.attributes['data-rule-id'], 'ord-b', `${panelCls}: the focused line is the second rule, not the first`);
+      const before = geom(focused);
+      focused.focus();
+      editor.update(ordered([ordC, ordA, ordB])); // the focused rule is no longer first
+      const after = savedHits(panelCls);
+      assert.equal(after[0].attributes['data-rule-id'], 'ord-c', `${panelCls}: another rule now draws the first line`);
+      assert.ok(classOf(document.activeElement).split(' ').includes('cp-saved-hit'), `${panelCls}: focus returns to a saved line`);
+      assert.equal(document.activeElement.attributes['data-rule-id'], 'ord-b', `${panelCls}: focus follows the rule id, not the first line`);
+      assert.equal(geom(document.activeElement), before, `${panelCls}: focus returns to the same line of that rule`);
+    }
+  }
+
   // A focused peer that disconnects is not replaced by another peer's rule with the same id: the
   // hit line keeps the peer it was drawn for, so focus falls back to the card and Delete on the
   // card cannot remove the replacement peer's rule.
