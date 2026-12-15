@@ -802,6 +802,31 @@ assert.ok(byClass('cp-rule').attributes['aria-label'].includes('This Mac'), 'ful
     document.dispatchEvent('keydown', { key: 'Delete', target: document.activeElement, preventDefault() {} });
     assert.equal(saved, null, "Delete on the card does not remove the replacement peer's rule");
   }
+
+  // A focused list row keeps its own peer too. Rule ids are unique only within a peer, so after
+  // the focused peer disconnects a replacement peer that reuses the id must not inherit the row
+  // focus, or Delete would remove the replacement peer's rule.
+  {
+    const peerA = { ...pc, id: 'peer-a', rules: [mk('pol-1')] };
+    const peerB = { ...pc, id: 'peer-b', rules: [mk('pol-1')] };
+    const withPeer = (peer) => ({ kvm: { portalsOn: true }, input: { where: 'home', portals: { supported: true, on: true, mine, peers: [peer] } } });
+    editor.update(withPeer(peerA));
+    const rowA = allByClass('cp-rule')[0];
+    assert.ok(rowA, 'the focused peer draws a list row');
+    rowA.focus();
+    assert.equal(document.activeElement, rowA);
+    // Same peer, same rule: the rebuilt row still takes the focus back.
+    editor.update(withPeer({ ...peerA, rules: [mk('pol-1'), mk('pol-2')] }));
+    assert.notEqual(document.activeElement, rowA, 'the list row was rebuilt');
+    assert.ok(classOf(document.activeElement).split(' ').includes('cp-rule'), 'focus returns to the same peer row across a redraw');
+    assert.equal(document.activeElement.attributes['data-rule-id'], 'pol-1');
+    // Replacement peer, same rule id: focus falls back to the card.
+    saved = null;
+    editor.update(withPeer(peerB));
+    assert.equal(document.activeElement, editor.el, 'focus falls back to the card when the focused peer is gone');
+    document.dispatchEvent('keydown', { key: 'Delete', target: document.activeElement, preventDefault() {} });
+    assert.equal(saved, null, "Delete on the card does not remove the replacement peer's rule");
+  }
 }
 
 console.log('cursor portal editor: switch, visual pick, keys, add, edit in place, drag, hover, make room, split target, undo, Escape, remove, context menu, local/remote reverse, icons, shortcuts, history passed');
