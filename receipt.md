@@ -4075,3 +4075,22 @@ Files: `shared/iossign.js`, `shared/test/iossign.js`, `docs/tests.md`, this rece
 | Adjacent | `iossign-headless.js`, `iossign-keyring.js`, `ui-ios-sign.js` | 0 each |
 
 Limitations: the 24-hour rule is mirrored, not shared; the helper remains its authority, and a saved session with no expiry known is still offered and can still be refused there. No helper build, device or real signing ran.
+
+## 2026-12-15 · Saved session eligibility, round 2
+
+Base `487adbc6` (`ios: offer only saved sessions the helper can use without a password`). Round 2/3, correcting a review HOLD.
+
+The 24-hour rule was applied to the selected device's own copy and to the fallback separately. A selected phone A whose own session crossed the margin while its card was displayed could therefore fall back to another device B with a different email: `installSaved` and `revive` would then sign A with B's account without saying so. `_saved` now allows that fallback, once A's own copy is signed in but no longer usable without a password, only for the same Apple ID (email trimmed and compared case-insensitively). Another account, an empty identity on either side, or a missing identity is refused; the same account on another device is still used. With no own facts, or an own copy that is not signed in, the earlier behavior is unchanged.
+
+Files: `shared/iossign.js`, `shared/test/iossign.js`, `docs/tests.md`, this receipt.
+
+| Check | Command | Exit |
+|---|---|---|
+| New assertions before the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/iossign.js` | 1 (`crossed the margin: another account is not offered`, actual `{email: 'x@y.z', other: true}`) |
+| After the fix | the same, 6 runs | 0 each (`iossign: ok`, 6/6) |
+| Mutant: empty own identity treated as no gate | the same | 1 (`own identity unknown: no substitution`) |
+| Mutant: email compared case-sensitively | the same | 1 (`the same Apple ID is still offered`) |
+| Adjacent | `iossign-headless.js`, `iossign-keyring.js`, `ui-ios-sign.js` | 0 each |
+| Syntax | `node --check shared/iossign.js` | 0 |
+
+Limitations: the same-account test compares the email Apple recorded in the kept facts; a changed Apple ID email is read as another account and refused. The helper remains the authority for the state it receives. A pre-existing race in the older "Two devices seen" test (device recorded before the async scan lists it) fails intermittently at HEAD too (2/10 without this change, 1/10 with it); it is untouched here. No helper build, device, real account or signing ran.

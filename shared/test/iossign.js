@@ -401,6 +401,34 @@ const until = async (what, fn) => {
   // No expiry known (a copy kept before the facts were): still offered, the helper decides from the state.
   r.sign.setCfg({ keptFacts: { [SAVED_OTHER]: { email: 'x@y.z', signedIn: true, until: 0 } } });
   assert.deepStrictEqual(r.sign.view.saved, { email: 'x@y.z', other: true }, 'no expiry known: still offered');
+  // Across the cutoff: the card was shown with this device's own session, which then crossed the
+  // 24-hour margin before the click. Another device's copy may stand in only for the same Apple ID,
+  // never another account and never an unknown identity.
+  r.sign.kept[UDID] = { email: 'a@b.c', xcode_token: 't', xcode_token_expiry: String(FUTURE) };
+  const facts = (own, other) => r.sign.setCfg({ keptFacts: { [UDID]: own, [SAVED_OTHER]: other } });
+  facts({ email: 'a@b.c', signedIn: true, until: Date.now() + 25 * 3600 * 1000 },
+    { email: 'x@y.z', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
+  assert.deepStrictEqual(r.sign.view.saved, { email: 'a@b.c', other: false }, 'shown with its own session');
+  facts({ email: 'a@b.c', signedIn: true, until: Date.now() + 3600 * 1000 },
+    { email: 'x@y.z', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
+  assert.strictEqual(r.sign.view.saved, null, 'crossed the margin: another account is not offered');
+  const nSaved = reqs7.length;
+  r.sign.act({ a: 'installSaved' });
+  assert.strictEqual(reqs7.length, nSaved, 'installSaved refuses instead of signing another account');
+  assert.match(r.sign.last.error.message, /No saved session/);
+  r.sign.kept[SAVED_OTHER] = { email: 'A@B.c', xcode_token: 't', xcode_token_expiry: String(FUTURE) };
+  facts({ email: 'a@b.c', signedIn: true, until: Date.now() + 3600 * 1000 },
+    { email: 'A@B.c', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
+  assert.deepStrictEqual(r.sign.view.saved, { email: 'A@B.c', other: true }, 'the same Apple ID is still offered');
+  r.sign.act({ a: 'installSaved' });
+  assert.strictEqual(reqs7.length, nSaved + 1);
+  assert.strictEqual(reqs7.at(-1).req.state.email, 'A@B.c');
+  facts({ email: '', signedIn: true, until: Date.now() + 3600 * 1000 },
+    { email: 'a@b.c', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
+  assert.strictEqual(r.sign.view.saved, null, 'own identity unknown: no substitution');
+  facts({ email: 'a@b.c', signedIn: true, until: Date.now() + 3600 * 1000 },
+    { email: '', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
+  assert.strictEqual(r.sign.view.saved, null, 'the other identity unknown: no substitution');
   // Keep a copy off: never offered
   r.sign.setCfg({ keep: false, keptFacts: { [UDID]: stateFacts(r.sign.kept[UDID]) } });
   assert.strictEqual(r.sign.view.saved, null);
@@ -736,6 +764,28 @@ const until = async (what, fn) => {
   r.sign.act({ a: 'revive', udid: UDID });
   assert.strictEqual(reqs8.length, 2, 'under a day left: not started');
   assert.match(r.sign.last.error.message, /No saved session/);
+  // Across the cutoff while the expired card is shown: revive uses another device's copy only
+  // for the same Apple ID, and refuses when either identity is unknown.
+  const SAVED_B = '00008110-000000000000BBBB';
+  r.sign.kept[UDID] = { email: 'a@b.c', xcode_token: 't', xcode_token_expiry: String(FUTURE) };
+  r.sign.kept[SAVED_B] = { email: 'x@y.z', xcode_token: 't', xcode_token_expiry: String(FUTURE) };
+  const facts2 = (own, other) => r.sign.setCfg({ keptFacts: { [UDID]: own, [SAVED_B]: other } });
+  facts2({ email: 'a@b.c', signedIn: true, until: Date.now() + 25 * 3600 * 1000 },
+    { email: 'x@y.z', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
+  assert.deepStrictEqual(r.sign.view.saved, { email: 'a@b.c', other: false }, 'the card shows its own session');
+  facts2({ email: 'a@b.c', signedIn: true, until: Date.now() + 3600 * 1000 },
+    { email: 'x@y.z', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
+  assert.strictEqual(r.sign.view.saved, null, 'revive: crossed the margin, another account is not offered');
+  const n2 = reqs8.length;
+  r.sign.act({ a: 'revive', udid: UDID });
+  assert.strictEqual(reqs8.length, n2, 'revive refuses after the cutoff instead of signing another account');
+  assert.match(r.sign.last.error.message, /No saved session/);
+  r.sign.kept[SAVED_B] = { email: 'a@b.c', xcode_token: 't', xcode_token_expiry: String(FUTURE) };
+  facts2({ email: 'a@b.c', signedIn: true, until: Date.now() + 3600 * 1000 },
+    { email: 'a@b.c', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
+  r.sign.act({ a: 'revive', udid: UDID });
+  assert.strictEqual(reqs8.length, n2 + 1, 'the same Apple ID is still used');
+  assert.strictEqual(reqs8.at(-1).req.state.email, 'a@b.c');
   // A run already going: the notification waits
   r.sign.setCfg({ told: '' });
   r.sign.run = { from: 'kept' };

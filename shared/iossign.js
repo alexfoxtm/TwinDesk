@@ -1310,7 +1310,14 @@ class IosSign extends EventEmitter {
     if (ok(own)) return { udid, email: own.email || '' };
     const all = this.cfg().keptFacts;
     if (!all || typeof all !== 'object') return null;
-    const other = Object.keys(all).find((u) => u !== udid && ok(all[u]));
+    // The card was shown while this device's own signed-in copy was usable, and it crossed the
+    // margin before the click: another device's copy may stand in only for the same Apple ID.
+    // Never another account, and never when either identity is unknown: that would sign this
+    // device with an account the person did not choose.
+    const account = (f) => str(f && f.email, 200).trim().toLowerCase();
+    const owner = own && own.signedIn ? account(own) : null;
+    const other = Object.keys(all).find((u) => u !== udid && ok(all[u])
+      && (owner === null || (!!owner && account(all[u]) === owner)));
     return other ? { udid: other, email: str(all[other].email, 200) } : null;
   }
 
