@@ -4743,3 +4743,53 @@ Interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` p
 - The fixture stubs Electron windows and IPC; it checks the manager's list, pinning and return value, not real window drawing or focus.
 - The `shown` counters live in `mac/notifs.js` and `mac/mesh/notifs.js`; the test checks the `present()` answer they branch on, not the counters themselves.
 - No device, real notifications, signing, build, push or delegation ran.
+
+---
+
+# Receipt: Escape on an empty Reply ends the typing protection (SubQ writer FIX, round 3/3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-4effc393-c54d0a866162c156`
+- Branch: `t3/preserve-notification-reply-drafts`, base `b45d7ea3` (round 2)
+- Files: `shared/notifpop-page.js`, `shared/preload-notifpop.js`, `shared/notifpop.js`, `shared/test/notifpop-escape.js`, `docs/tests.md`, this receipt. No push, no device or input, no contact, no stash, no signing, no heavy build, no delegation.
+
+## Review HOLD and fix
+
+Opening Reply set `typing` on the manager, and the page's Escape handler only hid the row: nothing ever sent the end of typing. The window kept `typing` forever, so `_arm()` never ran again (it stays open) and the cap saw a draft forever; after three cancelled Replies every slot was a draft and every new distinct pop-up was dropped.
+
+- `shared/notifpop-page.js`: Escape hides Reply as before, then sends `api.typing(false)` only when the box is empty. Words in the box are a draft and keep both the words and the protection.
+- `shared/preload-notifpop.js`: `typing(on)` forwards `on !== false`; a missing argument still means typing, as an older page sends.
+- `shared/notifpop.js`: the `notifpop:typing` handler sets `typing` from the argument, re-arms the timer (`_arm`) on both edges, and focuses only when typing starts. `_arm` already returns while the pointer is on the window or Reply is open and runs again on hover-out.
+- No change to `show()`, pinning, the cap, `_close`, `closed`, `gone()`, expiry or the reply/act/dismiss paths.
+
+## Tests (red first)
+
+`shared/test/notifpop-escape.js` (new) loads the actual page script in a synthetic DOM, the actual preload with a synthetic `contextBridge`/`ipcRenderer`, and the actual manager with Electron's window and IPC stubbed; no real message, contact, device or window.
+
+- three windows, Reply then Escape empty each: `typing` false and a timer armed for each, then a fourth distinct pop-up opens and the cap holds;
+- Escape with `half a thought` in the box: `typing` stays true, the words stay, and the draft survives a fourth pop-up;
+- an offer that expired while typing keeps its window, then Escape empty clears typing and arms it to close.
+
+| Check | Command | Exit |
+|---|---|---|
+| New test, before the fix | `node shared/test/notifpop-escape.js` | 1 (`AssertionError: A: an empty cancelled Reply ends typing`, `true !== false`) |
+| New test, after the fix | `node shared/test/notifpop-escape.js` | 0 (`notifpop escape ok`) |
+| R2 pinning and bookkeeping | `node shared/test/notifpop-cap.js` | 0 (`notifpop cap ok`) |
+| Reused-ID draft behavior | `node shared/test/notifpop.js` | 0 (`notifpop ok`) |
+| Adjacent shared notification tests | every `shared/test/notif*.js` | 0 each |
+| Syntax | `node --check shared/notifpop.js shared/notifpop-page.js shared/preload-notifpop.js shared/test/notifpop-escape.js` (one at a time) | 0 each |
+
+Interpreter: Node v26.15.0 on this Mac (`.node-version` pins 22.24.0). Exits read from the log.
+
+## Mutants
+
+| Mutant (applied alone, run, reverted) | Caught by |
+|---|---|
+| manager always sets `typing = true` | `node shared/test/notifpop-escape.js` exit 1 (`A: an empty cancelled Reply ends typing`); reverted, exit 0 |
+| preload sends no argument (`typing: () => send(...)`) | same, exit 1; reverted, exit 0 |
+| page sends `typing(false)` even with words in the box | same, exit 1 (`a non-empty draft stays typing`); reverted, exit 0 |
+
+## Limitations
+
+- The fixture stubs the DOM and Electron; it checks the message chain and the manager's state, timer and list, not real drawing, focus or window lifetime.
+- The 7 s timer is asserted as armed, not waited out.
+- No device, real notification, signing, build, push or delegation ran.

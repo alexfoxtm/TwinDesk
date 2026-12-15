@@ -73,11 +73,14 @@ class NotifPop {
       this._arm(w);
       if (w.hover && w.extra.otpId && this.opts.armTarget) void this.opts.armTarget(w.extra.otpId);
     });
-    ipcMain.on('notifpop:typing', (e) => {
+    ipcMain.on('notifpop:typing', (e, on) => {
       const w = of(e);
       if (!w) return;
-      w.typing = true;
+      // Escape on an empty Reply sends false: the window is no longer a draft, so the cap may close
+      // it and its own timer runs again. An older renderer sends nothing, which still means typing.
+      w.typing = on !== false;
       this._arm(w);
+      if (!w.typing) return;
       try { w.win.setFocusable(true); w.win.focus(); w.win.webContents.focus(); } catch (_) { /* typed after a click */ }
     });
     ipcMain.on('notifpop:act', (e, i) => {
