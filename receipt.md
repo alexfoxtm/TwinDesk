@@ -11801,3 +11801,30 @@ The red tree holds only the three `d31730f1` files plus symlinks to this worktre
 - The DOM is synthetic: no real browser layout, paint, screen reader or Search dialog was exercised; the regression reads the rendered Search titles, not a click on the result.
 - Only the three suites above ran, not the full hosted gate.
 - No real data or file transfer, device or screen input, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.
+
+---
+
+# Receipt: Phone Files selection keeps its rows and focus (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-079f7f55-74442f3e78fed1dd`, branch `t3/phone-files-checkbox-focus`.
+- Base: fast-forward `94eb6cd1..043fe040` on a clean checkout. No push.
+- Scope: only F2 from `~/orca/tmp/mac-files-report-766c7c53.md`: a Phone Files selection rebuilt the whole list, detaching the focused checkbox. F1 (keyboard-operable folder rows), F3-F12, folder navigation, the inline editors' own focus and the File Shelf are not touched.
+- Change: `shared/ui-pfiles.js` now has `paintChosen()`, used by every selection-only path (checkbox toggle, Shift range, All, Save, confirmed Delete, Done). It toggles each painted row's `chosen` class and checkbox in place, and refreshes the selection bar and Rename/Move visibility, instead of `list.replaceChildren(...)`. Rows remember their name in `_fsName`. A full `paint()` still runs when an inline Rename/Move editor opens or closes (guarded by `paintedEditing`), and on navigation, listing, device change and import, so no editor is left behind. Every action and the selection state are unchanged.
+- Regression first: a new case in `shared/test/ui-pfiles.js` focuses a checkbox, selects it, selects a second row and deselects; it asserts `document.activeElement`, node identity and attachment after each step. It fails on `043fe040` and passes with the fix.
+- `docs/tests.md`: new `Phone file selection focus` row.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0, `.node-version`; host node 26.15.0; logs in `~/orca/tmp/t3-pfiles-focus/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, base `043fe040` | `node shared/test/ui-pfiles.js` in a scratch tree with `043fe040`'s `shared/ui-pfiles.js` | `1` (`the chosen row stays in the list`) |
+| Green, fixed | `node shared/test/ui-pfiles.js` | `0` (5 pass, 0 fail) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Host Node 26.15.0 | `node shared/test/ui-pfiles.js` | `0` (5 pass, 0 fail) |
+
+## Limits
+
+- The DOM is synthetic: the harness models focus, node attachment and click dispatch, but there is no real browser layout, paint, accessibility tree or screen reader, and no device or screen input.
+- The red tree holds only `043fe040`'s `shared/ui-pfiles.js` plus this worktree's `shared/ui-share-lists.js` and test, so it is not a full merge.
+- Only `shared/test/ui-pfiles.js` ran (no other suite consumes `shared/ui-pfiles.js`); not the full hosted gate or any Android/iOS/Mac build.
+- No real data, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.

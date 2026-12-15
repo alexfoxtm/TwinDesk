@@ -37,6 +37,7 @@ UI.tab({
     let anchor = null; // last plain-selected name in cwd for Shift-click range
     let confirmDelete = false;
     let editing = null; // { a, name } for the inline rename or move field
+    let paintedEditing = null; // the editing state the list was last drawn with
     let refs = 0;
 
     function clearSelection() {
@@ -68,10 +69,10 @@ UI.tab({
       if (!confirmDelete) { confirmDelete = true; return paint(); }
       act({ a: 'delete', path: cwd, paths: [...chosen].map(join) });
       clearSelection();
-      paint();
+      paintChosen();
     }, 'small');
     const allBtn = UI.button(tr('All'), () => chooseAll(), 'small');
-    const clearBtn = UI.button(tr('Done'), () => { clearSelection(); paint(); }, 'small');
+    const clearBtn = UI.button(tr('Done'), () => { clearSelection(); paintChosen(); }, 'small');
     const folderBtn = UI.saveFolderButton();
     const folderRow = UI.saveFolderRow();
     const selBar = el('div', { class: 'hub-media-bar hub-fs-sel' }, [selText, el('span', { class: 'hub-grow' }), folderBtn, saveBtn, renameBtn, moveBtn, deleteBtn, allBtn, clearBtn]);
@@ -167,7 +168,7 @@ UI.tab({
       UI.hubAsk({ t: 'fs.save', paths: names.map(join) });
       status.textContent = tr(names.length === 1 ? 'Saving {file} to {me}’s {folder}…' : 'Saving {count} items to {me}’s {folder}…', { file: names[0], count: names.length, me: UI.fill('{me}'), folder: UI.receivedName(UI.state) });
       clearSelection();
-      paint();
+      paintChosen();
     }
 
     function setChoice(name, selected) {
@@ -179,7 +180,7 @@ UI.tab({
         if (anchor === name) anchor = null;
       }
       confirmDelete = false;
-      paint();
+      paintChosen();
     }
 
     function toggleChoice(name) {
@@ -195,13 +196,13 @@ UI.tab({
       const hi = Math.max(from, to);
       for (let i = lo; i <= hi; i++) chosen.add(items[i].name);
       confirmDelete = false;
-      paint();
+      paintChosen();
     }
 
     function chooseAll() {
       for (const x of items) chosen.add(x.name);
       confirmDelete = false;
-      paint();
+      paintChosen();
     }
 
     // Ctrl+A (⌘A) on this page chooses every row, unless typing in a field.
@@ -272,6 +273,7 @@ UI.tab({
       r.classList.add('hub-fs-row');
       r.classList.toggle('chosen', chosen.has(it.name));
       r.prepend(check, UI.icon(it.dir ? 'folder' : 'doc', `hub-fs-ico${it.dir ? ' dir' : ''}`));
+      r._fsName = it.name; // identity for an in-place selection update, independent of the label
       return r;
     }
 
@@ -295,6 +297,29 @@ UI.tab({
       selText.textContent = tr('{count} chosen', { count: chosen.size });
       saveBtn.setAttribute('data-literal', '');
       deleteBtn.setAttribute('data-literal', '');
+      saveBtn.textContent = importTo ? tr('Import to {folder}', { folder: importTo.name }) : tr('Save to {me}', { me: UI.fill('{me}') });
+      deleteBtn.textContent = confirmDelete ? tr(chosen.size === 1 ? 'Delete {file}?' : 'Delete {count} items?', { file: [...chosen][0], count: chosen.size }) : tr('Delete');
+      deleteBtn.classList.toggle('danger', confirmDelete);
+      paintedEditing = editing;
+    }
+
+    // A selection-only change updates the rows in place: the checkbox the person is on keeps
+    // focus (a rebuild would detach it), and a 5000-entry folder is not redrawn for one click.
+    // A full paint still runs whenever a row's own shape changes, i.e. an inline Rename or Move
+    // editor opens or closes.
+    function paintChosen() {
+      if (editing || paintedEditing) return paint();
+      renameBtn.hidden = chosen.size !== 1;
+      moveBtn.hidden = renameBtn.hidden || UI.deviceKind(UI.state) !== 'android';
+      for (const r of list.children) {
+        if (r._fsName == null) continue;
+        const on = chosen.has(r._fsName);
+        r.classList.toggle('chosen', on);
+        const check = r.querySelector('input');
+        if (check) check.checked = on;
+      }
+      selBar.hidden = !chosen.size;
+      selText.textContent = tr('{count} chosen', { count: chosen.size });
       saveBtn.textContent = importTo ? tr('Import to {folder}', { folder: importTo.name }) : tr('Save to {me}', { me: UI.fill('{me}') });
       deleteBtn.textContent = confirmDelete ? tr(chosen.size === 1 ? 'Delete {file}?' : 'Delete {count} items?', { file: [...chosen][0], count: chosen.size }) : tr('Delete');
       deleteBtn.classList.toggle('danger', confirmDelete);

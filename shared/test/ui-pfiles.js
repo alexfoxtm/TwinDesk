@@ -452,6 +452,33 @@ test('navigation, refresh and device changes retire stale selection and pending 
   assert.deepEqual(f.chosenNames(), ['e.txt'], 'device change invalidated anchor before Shift-click');
 });
 
+test('a selection change keeps each row and its checkbox, so focus stays where the person is', () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  const a = f.checkOf(f.rowByName('a.txt'));
+  const b = f.checkOf(f.rowByName('b.txt'));
+  a.focus();
+  f.clickNode(a);
+  assert.deepEqual(f.chosenNames(), ['a.txt']);
+  assert.equal(a.parentNode, f.rowByName('a.txt'), 'the chosen row stays in the list');
+  assert.equal(f.checkOf(f.rowByName('a.txt')), a, 'the same checkbox node is still there');
+  assert.equal(f.document.activeElement, a, 'focus never leaves the checkbox');
+
+  b.focus();
+  f.clickNode(b);
+  assert.deepEqual(f.chosenNames(), ['a.txt', 'b.txt']);
+  assert.equal(f.document.activeElement, b, 'a second selection keeps its own focus');
+  assert.equal(f.checkOf(f.rowByName('a.txt')), a, 'the first selection was not rebuilt either');
+  assert.equal(f.checkOf(f.rowByName('b.txt')), b);
+
+  a.focus();
+  f.clickNode(a); // deselect
+  assert.deepEqual(f.chosenNames(), ['b.txt']);
+  assert.equal(a.checked, false);
+  assert.equal(f.checkOf(f.rowByName('a.txt')), a, 'deselecting updates the same node');
+  assert.equal(f.document.activeElement, a);
+});
+
 test('Phone Files settings stay reachable offline and over Bluetooth, and an import returns to files', () => {
   const f = mountPfiles({ offline: true });
   const main = f.body.querySelector('.gear-main');
