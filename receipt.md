@@ -11392,3 +11392,54 @@ Logs: `~/orca/tmp/run-files-view-integrated.log`, `~/orca/tmp/run-files-transfer
   synthetic state; no real browser layout, paint or screen reader was exercised.
 - No real file transfer, device or screen input, contacts, signing, push, stash, delegation or
   heavy build was used. The only Git action is a local commit.
+
+---
+
+# Receipt: hide the inert Encrypt file transfers row before the first render (R2)
+
+- Worktree: `.t3/worktrees/twindesk/t3-aefeb79f-366e7e60d55ffd96`
+- Branch: `t3/mesh-encrypt-row-visibility`, fast-forwarded `94eb6cd1 -> d31730f1`
+- Files: `mac/ui-files.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`, this receipt
+
+## What changed
+
+- `shared/test/ui-files-transfer-focus.js` (existing fixture, Direct and Multi-device): before the
+  page's first state render, the Encrypt file transfers row is found and asserted hidden in
+  Multi-device and shown in Direct. The later checks reuse the same lookups; nothing else moved.
+- `mac/ui-files.js`: `encryptRow.hidden` is set where the row is constructed, from the existing
+  `UI.inMesh` guard (`!!(UI.inMesh && UI.inMesh())`). The render keeps the same value but writes it
+  only when it differs. Unencrypted transfers (`fxPlain`) are one-to-one only, and Multi-device's
+  file engine has no plain key (`docs/mesh.md`), so the switch could not change anything there.
+  The window's mode is fixed for its life (`multi.json` is read at start; turning Multi-device on
+  restarts), so the construction value cannot change later. Direct keeps the row, the switch, its
+  hint and its `api.setFiles({ plain: !v })` behavior.
+- The bug this closes: Search indexes a page by its rows and can read a page that never rendered
+  (its Settings tab was remembered while another page opened). A row hidden only in the render was
+  still offered in Multi-device until the first files state arrived.
+- `docs/tests.md`: the Files transfer focus coverage row says the Encrypt row is checked before the
+  first render and after it.
+- No transport, settings, permissions, IPC or Search change.
+
+## Tests (exit read from the log)
+
+Pinned Node `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, `.node-version` 22.24.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` in a scratch copy (`~/orca/tmp/r2-pre-fix`) of the `d31730f1` page plus the new test | 1 (AssertionError: `Multi-device: before the first render the Encrypt file transfers row is hidden`, false !== true) |
+| Files transfer focus, after the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 0 |
+| Files long names | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-narrow.js` | 0 (3 pass, 0 fail) |
+| Search index (focused Search) | `~/orca/tmp/node-22.24.0/bin/node shared/test/search.js` | 0 (`search: ok`) |
+| Search opens a gear (focused Search) | `~/orca/tmp/node-22.24.0/bin/node shared/test/search-opens-gear.js` | 0 (4 pass, 0 fail) |
+
+Logs: `~/orca/tmp/r2-encrypt-row-pre-render/{pre-fix,files,files-narrow,search,search-opens-gear}.log`.
+
+## Limits
+
+- Visibility is asserted on the synthetic DOM in `shared/test/ui-files-transfer-focus.js` with
+  synthetic state; no real browser layout, paint, screen reader or Search dialog was exercised.
+  The Search consequence is covered only by the row-visibility assertion, since Search was not
+  changed and its tests read synthetic pages.
+- The pre-fix run used a scratch copy outside the worktree, which never held the old code.
+- No real data or file transfer, device or screen input, contacts, signing, push, delegation,
+  stash or heavy build was used. The only Git action is a local commit.
