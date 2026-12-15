@@ -1346,11 +1346,18 @@ test('an unreadable unrelated profile in a mixed store is skipped before it can 
   const f = await fixture(t);
   const unreadable = path.join(f.profileDir, `${token}.mobileprovision`);
   await fs.writeFile(unreadable, `not-a-profile ${token}`);
+  const denied = path.join(f.profileDir, `${token}-denied.mobileprovision`);
+  await fs.writeFile(denied, token);
+  const read = fs.readFile;
+  t.mock.method(fs, 'readFile', async (file, ...args) => {
+    if (file === denied) throw Object.assign(new Error(token), { code: 'EACCES' });
+    return read(file, ...args);
+  });
   f.unreadableCms = async (file) => (await fs.readFile(file, 'utf8')).includes(token);
   const receipt = await f.developer.install(target, new AbortController().signal);
   assert.equal(receipt.expires, f.ends);
   assert.ok(f.calls.some((call) => call[0] === '/usr/bin/codesign'));
-  assert.ok(diagnostics.includes(SKIPPED_UNREADABLE));
+  assert.equal(diagnostics.filter((line) => line === SKIPPED_UNREADABLE).length, 2);
   assert.ok(diagnostics.filter((line) => line.includes('unreadable') || line.includes('Skipped') || line.includes(token)).every((line) => !privateLine(line)));
 
   const r = await renewRig(t, async (rig) => {

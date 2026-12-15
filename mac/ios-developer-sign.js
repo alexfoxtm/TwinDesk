@@ -10,7 +10,7 @@ const { promisify } = require('node:util');
 const { DEVELOPER_APP: APP } = require('../shared/iossign.js');
 const { compare, parse } = require('../shared/updates.js');
 const { profileUsability } = require('./ios-profile-usability.js');
-const { decodeProfile } = require('./ios-profile-facts.js');
+const { decodeProfile, SKIPPED_UNREADABLE } = require('./ios-profile-facts.js');
 
 const TEAM = '5H4D7574Z4';
 const IDENTITY = '80F731EE19E02914C4634D57E8F7B1ADDDD63FD2';
@@ -339,7 +339,15 @@ function create({
       for (const file of files.sort((a, b) => a.name.localeCompare(b.name))) {
         signal.throwIfAborted();
         if (!file.isFile() || !file.name.endsWith('.mobileprovision')) continue;
-        const raw = await fs.readFile(path.join(dir, file.name));
+        let raw;
+        try { raw = await fs.readFile(path.join(dir, file.name)); } catch (error) {
+          signal.throwIfAborted();
+          // A vanished or inaccessible entry cannot be attributed to this app. Other I/O
+          // failures must surface so a broken store is never mistaken for an empty one.
+          if (!['ENOENT', 'EACCES', 'EPERM'].includes(error.code)) throw error;
+          console.error(SKIPPED_UNREADABLE);
+          continue;
+        }
         await fs.writeFile(snapshot, raw);
         // The one decoder, shared with the renewal floor (mac/ios-profile-facts.js): another
         // app's or team's profile is null and skipped, and so is a profile security cannot decode
