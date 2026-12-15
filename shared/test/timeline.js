@@ -862,6 +862,49 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   assert.strictEqual(h.doc.activeElement, h.doc.body, 'a filtered-out item hands focus to no other');
 }
 
+// The same restoration for Show, positively: a visible edit that keeps the row's identity and
+// its Show action gives that Show the focus back without scrolling, and the restored button
+// still reveals the edited item. The row's title is its file count (an empty name and a folder
+// path), so a count change edits what the row shows without changing its id.
+{
+  let now = 1700000000000;
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(now); }
+    static now() { return now; }
+  }
+  const calls = [];
+  const h = harness({ revealDrop: (i) => calls.push(['reveal', i]) }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: () => 'ago',
+  });
+  const titleOfRow = (r) => r.children[1].children[0].textContent;
+  const buttonOf = (row, label) => row.children.find((c) => c.tag === 'button' && (!label || c.textContent === label));
+  const file = { name: '', path: '/tmp/inbox/', at: now, ok: true, files: 3, revealId: 'rid-1' };
+  const idOf = (entry) => TL.build({ files: { recent: [entry] } })[0].id;
+  h.render({ files: { recent: [file] } });
+  const row = h.list.children[0];
+  const show = buttonOf(row, 'Show in Finder');
+  assert.strictEqual(titleOfRow(row), '3 files');
+  assert.ok(show, 'the file row has a Show action');
+  assert.strictEqual(show.getAttribute('data-action'), 'reveal');
+  show.focus({ preventScroll: true });
+  assert.strictEqual(h.doc.activeElement, show);
+
+  const editedFile = { ...file, files: 4 };
+  assert.strictEqual(idOf(editedFile), idOf(file), 'the visible edit keeps the row identity');
+  h.render({ files: { recent: [editedFile] } });
+  const edited = h.list.children[0];
+  assert.notStrictEqual(edited, row, 'the visible edit really replaced the row');
+  assert.strictEqual(titleOfRow(edited), '4 files', 'the edited title is shown');
+  const restored = buttonOf(edited, 'Show in Finder');
+  assert.ok(restored, 'Show is still offered after the edit');
+  assert.strictEqual(restored, h.doc.activeElement, 'focus follows the same item and the Show action');
+  assert.strictEqual(restored.focusedWith.preventScroll, true, 'the restored focus does not scroll');
+  calls.length = 0;
+  restored.onclick();
+  assert.deepStrictEqual(calls, [['reveal', 'rid-1']], 'the restored Show reveals the edited item');
+}
+
 // Two mesh peers can post the same notification id at the same time. Mesh keeps one row per origin
 // and id, so Activity keeps both rows, and the focus guard is unique per id and origin: the second
 // phone's row must not stop the first phone's own row from getting focus back after an edit. The

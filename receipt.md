@@ -12932,3 +12932,38 @@ The R3 commit message (`168dbed1`) reports the available Node as 22.22.3 and say
 - The red tree holds only `0aad4c25`'s `shared/ui-pfiles.js` and `shared/ui-share-lists.js` plus the integrated test, so it is not a full merge.
 - Only `shared/test/ui-pfiles.js` ran (no other suite consumes `shared/ui-pfiles.js`); not the full hosted gate or any Android/iOS/Mac build.
 - No device or screen input, contact, real data, signing, push, stash, delegation or heavy build was used. The Git actions are the fast-forward to `0aad4c25` and one local commit.
+
+---
+
+# Receipt: positive Show focus restoration on a visible Activity edit
+
+- Branch: `t3/show-focus-restoration-test`, fast-forwarded to `17f1fcfb` before the change.
+- Test-only: `shared/test/timeline.js` gains 43 lines; no runtime file changes.
+
+## Why
+
+`docs/tests.md` recorded that the Activity focus restoration was asserted for Copy and
+only for Show *lost*, never for Show *restored*. A mutant that restores only Copy
+therefore passed the suite.
+
+## What the new case pins
+
+A file row with an empty name and the folder path `/tmp/inbox/` shows its file count as
+its title (`3 files`). Its id is `file:in:<at>::/tmp/inbox/`, so changing the count to 4
+is a visible edit that keeps the row identity. Show stays offered (`path` and `ok`
+unchanged). Show is focused, the count changes, and the test asserts the row was
+replaced, the title now reads `4 files`, the rebuilt row's Show is `document.activeElement`
+with `preventScroll`, and clicking it reveals `rid-1`.
+
+## Exits (read from the logs, pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Unchanged tree | `node shared/test/timeline.js` | 0 |
+| Mutant: `focusAction` returns unless the action is Copy | same | 1 (`focus follows the same item and the Show action`) |
+| Runtime restored | same | 0 |
+
+## Limits
+
+- The harness's DOM models focus and the drop on removal; it is not real browser focus.
+- No device, screen input, contacts, signing, heavy build, push, stash or delegation ran.
