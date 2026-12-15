@@ -4057,3 +4057,37 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 **ACCEPT** for `t3/refresh-identity-guard`. Independent Grok review of the full correction, including the Astra access-denied change, passed. Applied linearly on the signed-app port so main advances only by fast-forward.
 
 **Keychain remains held.** Local follow-up `c1595a6f` preserves an encrypted login fallback across signing changes and refuses to write a new plaintext key. All 22 identity and keychain fixture checks passed. The real helper profile is still missing.
+
+## 2026-12-15 · Mac Mesh sidebar keeps a web device's page
+
+**FIX** on `t3/fix-mesh-sidebar-selection`, base `0e4afed0`, round 1/3.
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-72fae7fe-85f5cf44e960c6e3`
+- Head: this commit (the receipt is committed with it)
+- Scope: `mac/mesh/ui-start.js` (owned), `mac/mesh/test/sidebar-rest.test.js`, `docs/tests.md`.
+
+### Why
+
+Selecting a TV or phone from the sidebar while a web device's Overview (`wd-overview`) was open left the web page active after the selection was confirmed. `availableFor(kind)` listed every registered view that `M.sectionVisible` accepts for the kind, web-only pages included. `M.targetSection('wd-overview', 'phone', available)` therefore returned `wd-overview` itself, and `show()` kept `UI.webDev` set. The same list feeds the connect branch of `pick`, so connecting a nearby phone had the same effect.
+
+### What changed
+
+- `availableFor` now drops `def.web` views: a web device's pages are that device's, not a section of a TV, phone or computer kind. Phone-only pages are untouched.
+- New tests in `sidebar-rest.test.js`: selecting a TV and connecting a phone each from the open web Overview; each asserts the device's own Overview opens, the web page is no longer selected, and (phone) that `calls` stays in the sidebar. The fixture gained an `overview-android` variant and a `connectPhone` stub.
+- `docs/tests.md` gained the matching row. `shared/sidebar-model.js` needed no change.
+
+### Tests
+
+| Check | Command | Result |
+|---|---|---|
+| Sidebar suite after the fix | `node mac/mesh/test/sidebar-rest.test.js` | 4/4 pass, exit 0 |
+| Sidebar suite before the fix | same, filter removed | both new tests fail (`the TV opens its own Overview`, `the phone opens its own Overview`) |
+| Sidebar model | `node shared/test/sidebar-model.js` | all passed, exit 0 |
+| Phone want-select | `node shared/test/phone-want-select.js` | ok, exit 0 |
+| Every Mac module loads | `NODE_PATH=<existing mac/node_modules of another worktree> node mac/mesh/test/load-all.js` | 112 modules required, 36 classes built, exit 0 |
+| Syntax | `node --check mac/mesh/ui-start.js mac/mesh/test/sidebar-rest.test.js` | exit 0 |
+
+### Limits
+
+- `mac/node_modules` is not installed in this worktree, so `load-all.js` ran read-only against an existing `mac/node_modules` from another TwinDesk worktree through `NODE_PATH`; the documented `$PWD/mac/node_modules` path is unavailable here.
+- No device input, device, install, signing, contact, heavy build, stash, push or delegation was used.

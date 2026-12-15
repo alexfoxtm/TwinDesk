@@ -116,6 +116,7 @@ async function boot(initial) {
       getState: async () => initial,
       setTab: (id) => opened.push([id, UI.state.client?.id]),
       selectPeer: (id) => new Promise((resolve, reject) => requests.push({ id, resolve, reject })),
+      connectPhone: (id) => opened.push(['connect', id]),
     },
   };
   const context = {
@@ -136,6 +137,7 @@ async function boot(initial) {
   for (const def of [
     { id: 'overview', for: ['computer'] },
     { id: 'overview-tv', variantOf: 'overview', for: ['tv'] },
+    { id: 'overview-android', variantOf: 'overview', for: ['android'] },
     { id: 'receive', for: ['computer'] }, { id: 'calls', for: ['android'] },
     { id: 'wd-overview', web: true }, { id: 'general', bottom: true },
   ]) UI.tab({ title: def.id, build: () => {}, ...def });
@@ -195,6 +197,33 @@ test('TV and web shortcuts open for the named computer after selection is confir
   assert.deepEqual(shell.opened.at(-1), ['receive', b.id]);
   assert.equal(shell.tab('meshmgr').focused, undefined);
   assert.deepEqual(shell.errors, []);
+});
+
+test('selecting a TV while a web device page is open shows the TV page', async () => {
+  const shell = await boot(state(tv));
+  shell.web();
+  assert.equal(shell.tab('wd-overview').attrs['aria-selected'], 'true');
+  shell.tile(tv.id).onclick();
+  shell.requests[0].resolve(true);
+  shell.publish(state(tv));
+  await flush();
+  assert.equal(shell.tab('overview-tv').attrs['aria-selected'], 'true', 'the TV opens its own Overview');
+  assert.notEqual(shell.tab('wd-overview').attrs['aria-selected'], 'true', 'the web device page is left');
+});
+
+test('connecting a phone while a web device page is open shows the phone page', async () => {
+  const near = { id: 'near', name: 'Nearby Phone', os: 'android' };
+  const initial = state(tv);
+  initial.phone.nearby = [{ id: near.id, name: near.name, os: near.os }];
+  const shell = await boot(initial);
+  shell.web();
+  assert.equal(shell.tab('wd-overview').attrs['aria-selected'], 'true');
+  shell.tile(near.id).onclick();
+  shell.publish(state(near, [near, tv, a, b]));
+  await flush();
+  assert.equal(shell.tab('overview-android').attrs['aria-selected'], 'true', 'the phone opens its own Overview');
+  assert.notEqual(shell.tab('wd-overview').attrs['aria-selected'], 'true', 'the web device page is left');
+  assert.equal(shell.tab('calls').parentElement.hidden, false, 'phone-only sections stay in the sidebar');
 });
 
 test('a failed, expired, disconnected or superseded selection cannot open a stale computer page', async () => {
