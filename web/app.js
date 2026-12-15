@@ -487,6 +487,15 @@
   const CABLE_MS = 8000; // on the USB-C cable, shorter: the cable may have come out
   let probeBy = 0; // after a sleep or a network change, one heartbeat to answer before the deadline
   let silentDrop = false; // the close now coming is ours: the socket missed its deadline
+  let pingTimer; // the running heartbeat's interval
+  // The heartbeat belongs to the socket that was welcomed: when that socket goes, so do its timer and
+  // its clock. Left behind, its expired deadline would close the next socket on the next tick, before
+  // that socket has had a chance to answer anything.
+  function stopHeartbeat() {
+    clearInterval(pingTimer);
+    pingTimer = undefined;
+    lastPong = 0;
+  }
   // A send with no open socket fails (false) instead of waiting in a queue: a stale action (lock the
   // computer, start the camera) must not fire minutes later when the socket comes back.
   const send = (m) => {
@@ -577,6 +586,9 @@
       if (ws !== sock && !(prev && prev.sock === sock)) return;
       let m; try { m = JSON.parse(e.data); } catch (_) { return; }
       if (m.t === 'nonce') {
+        // The nonce is the live socket speaking, and hello answers it: restart the clock here too.
+        lastPong = performance.now();
+        probeBy = 0;
         if (S.creds && typeof m.n === 'string') sock.send(JSON.stringify({ t: 'hello', id: S.creds.id, proof: helloProof(S.creds.key, m.n), os: ME.os, model: ME.model, name: load().name || '', screenRoute }));
         return;
       }
@@ -586,12 +598,21 @@
       onMessage(m);
     };
     sock.onclose = (e) => {
-      if (prev && prev.sock === sock) { if (ws && ws.readyState === 1) return; prev = null; return; }
+      if (prev && prev.sock === sock) {
+        // The socket being moved away from carried the heartbeat; it just died, so its clock goes too.
+        stopHeartbeat();
+        if (ws && ws.readyState === 1) return;
+        prev = null;
+        return;
+      }
       if (ws !== sock) return;
       ws = null;
       const silent = silentDrop;
       silentDrop = false;
       if (prev && moveBack()) return render();
+      // Nothing moves back: this socket's heartbeat ends with it, so the socket dialed below is never
+      // declared silent for this one's missed pongs before it is welcomed.
+      stopHeartbeat();
       // The cable came out under it: straight back on the page's own address.
       if (via && e.code !== 4001 && e.code !== 4002 && !S.paused) {
         resumeScreen = overlay?.kind === 'viewer';
@@ -645,7 +666,6 @@
     send({ t: 'pair', code, ...(code === S.pairCode && S.pairQk ? { qk: S.pairQk } : {}), os: ME.os, model: ME.model, name: load().name || ME.model, screenRoute });
   }
 
-  let pingTimer;
   function onMessage(m) {
     switch (m.t) {
       case 'paired':
@@ -781,7 +801,7 @@
       default: break;
     }
     if (m.t === 'welcome' || m.t === 'paired') {
-      clearInterval(pingTimer);
+      stopHeartbeat();
       lastPong = performance.now();
       probeBy = 0;
       const ping = () => {
