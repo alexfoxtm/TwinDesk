@@ -27,6 +27,9 @@ internal data class PointerScreen(
     // Android reports the panel in use as on. Defaults to true so a faked screen is "in use"
     // unless a test says otherwise.
     val on: Boolean = true,
+    // A display an app made (a screen-share mirror, scrcpy's app window): Android reports it on
+    // while it runs, so its state says nothing about the panel the person is looking at.
+    val virtual: Boolean = false,
 )
 
 // The name scrcpy gives the virtual display behind a Mac app window (mac/vendor/scrcpy-server).
@@ -41,7 +44,8 @@ internal data class ScreenState(val id: Int, val on: Boolean, val virtual: Boole
 // folded, the cover display is on and the inner one off (the cover has its own id, 1 on
 // Samsung, so an id check must never drop it). The default display wins while it is on, as it
 // always did; another display counts only when the default is off, and the default is the
-// fallback when nothing says it is on or the list is empty.
+// fallback when nothing says it is on or the list is empty. A display an app made is never a
+// candidate, whatever state Android reports for it.
 internal fun activeDisplayId(screens: List<ScreenState>, defaultId: Int = Display.DEFAULT_DISPLAY): Int {
     val usable = screens.filter { !it.virtual }
     return usable.firstOrNull { it.on && it.id == defaultId }?.id
@@ -50,6 +54,11 @@ internal fun activeDisplayId(screens: List<ScreenState>, defaultId: Int = Displa
         ?: screens.firstOrNull { it.id == defaultId }?.id
         ?: defaultId
 }
+
+// The id of the display the screen shares follow. Same rule as the pointer: the panel in use
+// (a foldable's cover while folded), so the picture's size, density and re-encode are the panel's.
+internal fun captureDisplayId(screens: List<ScreenState>, defaultId: Int = Display.DEFAULT_DISPLAY): Int =
+    activeDisplayId(screens, defaultId)
 
 // A display change matters for the shared picture when it is the active display's or the
 // default's: the fold turns one panel off as the other comes on, and either event may arrive
@@ -68,14 +77,25 @@ internal data class ShareDisplay(val virtualId: Int, val mirrorId: Int, val foll
 internal fun ShareDisplay.following(screens: List<ScreenState>, defaultId: Int = Display.DEFAULT_DISPLAY): ShareDisplay =
     copy(followId = activeDisplayId(screens, defaultId))
 
+// A display an app made: a screen-share mirror is a private virtual display, and scrcpy's app
+// window is public but still not a panel. Android reports either on while it runs.
+internal fun Display.madeByApp(): Boolean =
+    flags and Display.FLAG_PRIVATE != 0 || name == APP_WINDOW_DISPLAY
+
 // The active display, from DisplayManager. Null when it has none.
 internal fun activeDisplay(manager: DisplayManager?): Display? {
     val displays = manager?.displays ?: return null
     val id = activeDisplayId(displays.map {
-        ScreenState(it.displayId, it.state == Display.STATE_ON, it.flags and Display.FLAG_PRIVATE != 0)
+        ScreenState(it.displayId, it.state == Display.STATE_ON, it.madeByApp())
     })
-    return displays.firstOrNull { it.displayId == id } ?: displays.firstOrNull()
+    return displays.firstOrNull { it.displayId == id } ?: displays.firstOrNull { !it.madeByApp() } ?: displays.firstOrNull()
 }
+
+// The display the screen shares read their geometry from: the panel in use, or the default when
+// none says it is on. Mirror.kt and PeerScreen.kt both go through it, so a fold's cover display
+// sizes and re-encodes the picture instead of the dark inner panel.
+internal fun captureDisplay(manager: DisplayManager?): Display? =
+    activeDisplay(manager) ?: manager?.getDisplay(Display.DEFAULT_DISPLAY)
 
 // The DeX monitor is a real presentation display. A Mac app window is scrcpy's virtual display:
 // it is created public and for presentation too (virtual-display flags 0x1CB), so presentation
@@ -88,11 +108,13 @@ internal fun activeDisplay(manager: DisplayManager?): Display? {
 internal fun pointerDisplay(screens: List<PointerScreen>, deskMode: Boolean): PointerScreen? {
     if (screens.isEmpty()) return null
     // The panel in use: the cover display while folded, the inner one otherwise. A faked screen
-    // with no state stays the default.
-    val id = activeDisplayId(screens.map { ScreenState(it.id, it.on, it.appWindow) })
-    val active = screens.firstOrNull { it.id == id } ?: screens.first()
+    // with no state stays the default. A display an app made (the mirror, scrcpy's window) is
+    // never a candidate even while Android reports it on.
+    val id = activeDisplayId(screens.map { ScreenState(it.id, it.on, it.virtual) })
+    // Never let list order hand the pointer to a virtual display when the chosen id is absent.
+    val active = screens.firstOrNull { it.id == id } ?: screens.firstOrNull { !it.virtual } ?: screens.first()
     if (!deskMode) return active
-    return screens.firstOrNull { !it.isDefault && it.presentation && !it.appWindow }
+    return screens.firstOrNull { !it.isDefault && it.presentation && !it.appWindow && !it.virtual }
         ?: active
 }
 
@@ -118,6 +140,7 @@ internal fun Display.pointerScreen(): PointerScreen {
         presentation = flags and Display.FLAG_PRESENTATION != 0,
         appWindow = name == APP_WINDOW_DISPLAY,
         on = state == Display.STATE_ON,
+        virtual = madeByApp(),
     )
 }
 
