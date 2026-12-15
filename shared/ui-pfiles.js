@@ -216,12 +216,17 @@ UI.tab({
     function row(it) {
       const check = el('input', { type: 'checkbox', class: 'hub-fs-check', attrs: { 'data-literal': '', 'aria-label': tr('Choose {file}', { file: it.name }) } });
       check.checked = chosen.has(it.name);
-      check.onclick = (e) => {
-        if (!e.shiftKey) return;
-        e.preventDefault();
-        shiftSelect(it.name);
+      // A Shift-click ranges from the anchor. Its own toggle is left to happen: a prevented
+      // checkbox click is reverted by the browser after this handler returns, which would
+      // uncheck the range's endpoint. The change that follows does the range, not a toggle.
+      let shiftClick = false;
+      check.onclick = (e) => { shiftClick = e.shiftKey; };
+      check.onchange = () => {
+        const shift = shiftClick;
+        shiftClick = false;
+        if (shift) shiftSelect(it.name);
+        else setChoice(it.name, check.checked);
       };
-      check.onchange = () => setChoice(it.name, check.checked);
       const when = it.at ? UI.clock(it.at) : '';
       const hint = it.dir ? [it.n != null ? tr(it.n === 1 ? '{count} item' : '{count} items', { count: it.n }) : tr('Folder'), when] : [UI.bytes(it.size || 0), when];
       let r;

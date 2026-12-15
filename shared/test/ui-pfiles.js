@@ -364,12 +364,19 @@ test('Shift-click selects inclusive sorted ranges across files/directories and p
   // Native checkbox activation also supports Shift clicks.
   f.clickNode(f.checkOf(f.rowByName('Zebra')));
   assert.deepEqual(f.chosenNames(), ['Zebra']);
-  const shiftCheck = f.clickNode(f.checkOf(f.rowByName('file2.txt')), { shiftKey: true });
-  assert.equal(shiftCheck.defaultPrevented, true);
+  const endpoint = f.checkOf(f.rowByName('file2.txt'));
+  endpoint.focus();
+  f.clickNode(endpoint, { shiftKey: true });
   assert.deepEqual(f.chosenNames(), ['Zebra', 'file1.txt', 'file2.txt']);
+  // The Shift-click's own toggle is not prevented: a prevented checkbox click is reverted
+  // by the browser after the handler, which would leave the range's endpoint unchecked.
+  assert.deepEqual(f.checkedNames(), ['Zebra', 'file1.txt', 'file2.txt']);
+  assert.equal(f.document.activeElement, endpoint, 'the Shift-clicked checkbox keeps focus');
+  assert.equal(f.checkOf(f.rowByName('file2.txt')), endpoint, 'the row was not rebuilt');
   // Shift-clicking an already-checked checkbox keeps it selected.
   f.clickNode(f.checkOf(f.rowByName('file2.txt')), { shiftKey: true });
   assert.deepEqual(f.chosenNames(), ['Zebra', 'file1.txt', 'file2.txt']);
+  assert.deepEqual(f.checkedNames(), ['Zebra', 'file1.txt', 'file2.txt']);
 
   // Save emits fs.save for the range and retires its selection and Delete confirmation.
   f.clickNode(f.deleteBtn);

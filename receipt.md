@@ -11828,3 +11828,50 @@ The red tree holds only the three `d31730f1` files plus symlinks to this worktre
 - The red tree holds only `043fe040`'s `shared/ui-pfiles.js` plus this worktree's `shared/ui-share-lists.js` and test, so it is not a full merge.
 - Only `shared/test/ui-pfiles.js` ran (no other suite consumes `shared/ui-pfiles.js`); not the full hosted gate or any Android/iOS/Mac build.
 - No real data, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.
+
+---
+
+# Receipt: Phone Files Shift-click keeps its endpoint checked (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-079f7f55-74442f3e78fed1dd`, branch `t3/phone-files-checkbox-focus`.
+- Base: `6fbbbf56` on a clean checkout. No push.
+
+## R2 finding and what was wrong
+
+A Shift-click on a Phone Files checkbox called `preventDefault()` and then `shiftSelect()` in place. Chrome toggles a checkbox before the click handler and, because the click was canceled, restores its pre-click checked state after the handler returns. `shiftSelect()` had already checked the range's endpoint through `paintChosen()`, so the browser then unchecked that endpoint: the row stayed `chosen` while its checkbox read unchecked.
+
+## Chrome evidence (real DOM, trusted input)
+
+A scratch page (`~/orca/tmp/pfiles-r2/pfiles.html`) loads the real `shared/ui-share-lists.js` and `shared/ui-pfiles.js` with a stand-in UI kit on the real document, delivers five synthetic `fs.list` entries, anchors on `file1.txt` with an ordinary click, marks every row node and focuses `file10.txt`. A CDP driver (`~/orca/tmp/pfiles-r2/cdp.js`) sends a trusted Shift mouse click (`Input.dispatchMouseEvent`, modifiers 8):
+
+| Tree | After Shift-click `file10.txt` | Rows rebuilt | Focus |
+|---|---|---|---|
+| `6fbbbf56` | chosen `file1, file2, file10`; checked `file1, file2` (endpoint unchecked) | no | on the endpoint checkbox |
+| fixed | chosen and checked `file1, file2, file10` | no | on the endpoint checkbox |
+
+On the fixed tree the same run then Shift-clicks `file2` (range kept), plain-clicks `file2` twice (deselect, then select as the new anchor) and Shift-clicks `Zebra`; each step's chosen rows and checked boxes agree and no row node is replaced. Chrome 159.0.8154.108, headless.
+
+## Change
+
+`shared/ui-pfiles.js`: a checkbox Shift-click no longer prevents the click. The row's click records the Shift key, and the change that follows runs `shiftSelect()` instead of the single toggle. A normal click still toggles and sets the anchor; the range, focus and in-place update are unchanged. `docs/tests.md`: the `Phone file selection keeps rows, focus and checked state` row now states the Shift-click endpoint and focus.
+
+## Regression
+
+`shared/test/ui-pfiles.js` now asserts that after a Shift-click the checked rows equal the chosen rows, that focus is still on the endpoint checkbox and that its row was not rebuilt; it also keeps the already-checked second Shift-click.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0, `.node-version`; host node 26.15.0; logs in `~/orca/tmp/pfiles-r2/logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, base `6fbbbf56` | `node shared/test/ui-pfiles.js` in `~/orca/tmp/pfiles-r2/red` with `6fbbbf56`'s `shared/ui-pfiles.js` | `1` (`AssertionError`: expected `['Zebra','file1.txt','file2.txt']`, actual `['Zebra','file1.txt']`) |
+| Green, fixed | `node shared/test/ui-pfiles.js` | `0` (5 pass, 0 fail) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Host Node 26.15.0 | `node shared/test/ui-pfiles.js` | `0` (5 pass, 0 fail) |
+
+## Limits
+
+- The Chrome page and CDP driver are scratch (`~/orca/tmp/pfiles-r2`), not committed; the committed regression is the Node harness, which models the browser's canceled-click revert.
+- The Chrome page uses a stand-in UI kit and synthetic list entries: no real phone, file, device or screen input.
+- The red tree holds only `6fbbbf56`'s `shared/ui-pfiles.js` plus this worktree's `shared/ui-share-lists.js` and test, so it is not a full merge.
+- Only `shared/test/ui-pfiles.js` ran (no other suite consumes `shared/ui-pfiles.js`); not the full hosted gate or any Android/iOS/Mac build.
+- No real data, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.
