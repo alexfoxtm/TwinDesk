@@ -229,12 +229,16 @@ function discoveryInterfaceIndependence() {
     assert.deepEqual(discovery.list().map((d) => d.id).sort(), ['lan-peer', 'll-peer'],
       'beacons are still found on the LAN and link-local interfaces while a send fails');
 
+    sent.length = 0;
     replies.set('192.0.2.255', { code: 'EHOSTUNREACH' });
     discovery.probe();
+    assert.deepEqual(sent, targets, 'a LAN error does not stop the other sends either');
     assert.deepEqual([discovery.status.localNetwork, discovery.status.localNetworkWasBlocked],
       [false, true], 'a LAN error marks the block');
+    sent.length = 0;
     replies.delete('192.0.2.255');
     discovery.probe();
+    assert.deepEqual(sent, targets, 'a LAN success still sends every target while link-local fails');
     assert.deepEqual([discovery.status.localNetwork, discovery.status.localNetworkWasBlocked],
       [true, true], 'another interface\'s success restores access while the link-local link still fails');
     assert.deepEqual(discovery.list().map((d) => d.id).sort(), ['lan-peer', 'll-peer'],
