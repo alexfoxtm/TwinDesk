@@ -94,10 +94,83 @@ o.remove(o.view[0].id);
 assert.strictEqual(o.view.length, 0);
 // Keep files to send off: nothing kept (a pause still is: the user asked for it).
 hours = 0;
+peer = null;
 assert.strictEqual(o.add([a]), null);
 assert.strictEqual(o.keep([{ path: a, rel: 'a.txt', size: 1 }], { why: 'cut', cont: 'x' }), null);
-assert.ok(o.keep([{ path: a, rel: 'a.txt', size: 1 }], { why: 'paused', cont: 'x' }));
+const paused = o.keep([{ path: a, rel: 'paused-a.txt', size: 1 }, { path: b, rel: 'paused-b.txt', size: 2 }], { why: 'paused', cont: 'batch3' });
+assert.ok(paused);
 assert.strictEqual(o.view.length, 1);
+const pausedAt = o.view[0].at;
+const sentBefore = sent.length;
+
+// Resume with no device connected: it stays paused as it was, and nothing is sent on its own.
+assert.strictEqual(o.resume(paused), false);
+assert.deepStrictEqual(o.view.map((e) => [e.state, e.at]), [['paused', pausedAt]]);
+
+// Another device connected: not the one this entry is for, so Resume still does nothing.
+peer = { id: 'phone', name: 'Pixel' };
+o.connected();
+assert.strictEqual(o.resume(paused), false);
+assert.deepStrictEqual(o.view.map((e) => [e.state, e.at]), [['paused', pausedAt]]);
+assert.strictEqual(sent.length, sentBefore);
+
+// Its own device is back but the sender can't take it: still paused, still nothing lost.
+peer = { id: 'pc1', name: 'Studio' };
+o.connected();
+accept = false;
+assert.strictEqual(o.resume(paused), false);
+assert.deepStrictEqual(o.view.map((e) => [e.state, e.at]), [['paused', pausedAt]]);
+assert.strictEqual(sent.length, sentBefore);
+
+// Accepted: Resume delivers it once to its own device, and only then is it removed.
+// A file gone meanwhile is skipped, as on a normal flush.
+fs.rmSync(b);
+accept = true;
+assert.strictEqual(o.resume(paused), true);
+assert.strictEqual(sent.length, sentBefore + 1);
+const resumed = sent.pop();
+assert.strictEqual(resumed.cont, 'batch3');
+assert.deepStrictEqual(resumed.list.map((f) => f.rel), ['paused-a.txt']);
+assert.strictEqual(o.view.length, 0);
+fs.writeFileSync(b, 'bb');
+
+// A sender that resumes the same entry again while sending it must not send a second copy.
+{
+  const once = [];
+  let reentered = null;
+  const o2 = new Outbox({ hours: () => 0, peer: () => ({ id: 'pc1', name: 'Studio' }), now: () => now, send: (e) => { once.push(e); if (reentered === null) reentered = o2.resume(e.id); return true; } });
+  const id2 = o2.keep([{ path: a, rel: 'again.txt', size: 1 }], { why: 'paused', cont: 'batch4' });
+  assert.strictEqual(o2.resume(id2), true);
+  assert.strictEqual(once.length, 1);
+  assert.strictEqual(reentered, false);
+  assert.strictEqual(o2.view.length, 0);
+}
+
+// Keep files to send off off: a pause still waits a week at most, and Resume at that deadline
+// drops it instead of sending it, even to its own connected device (no view needed first).
+{
+  let t = 1e12;
+  const late = [];
+  const o3 = new Outbox({ hours: () => 0, peer: () => ({ id: 'pc1', name: 'Studio' }), now: () => t, send: (e) => { late.push(e); return true; } });
+  const id3 = o3.keep([{ path: a, rel: 'late.txt', size: 1 }], { why: 'paused', cont: 'batch6' });
+  t += 7 * 86400000; // exactly the week
+  assert.strictEqual(o3.resume(id3), false);
+  assert.strictEqual(late.length, 0);
+  assert.strictEqual(o3.entries.length, 0);
+}
+// A millisecond before it, Resume still delivers it once.
+{
+  let t = 1e12;
+  const edge = [];
+  const o4 = new Outbox({ hours: () => 0, peer: () => ({ id: 'pc1', name: 'Studio' }), now: () => t, send: (e) => { edge.push(e); return true; } });
+  const id4 = o4.keep([{ path: a, rel: 'edge.txt', size: 1 }], { why: 'paused', cont: 'batch7' });
+  t += 7 * 86400000 - 1;
+  assert.strictEqual(o4.resume(id4), true);
+  assert.strictEqual(edge.length, 1);
+}
+
+// A paused entry with Keep files to send off still waits a week, then is dropped.
+assert.ok(o.keep([{ path: a, rel: 'week.txt', size: 1 }], { why: 'paused', cont: 'batch5' }));
 now += 8 * 86400000; // … for a week
 assert.strictEqual(o.view.length, 0);
 

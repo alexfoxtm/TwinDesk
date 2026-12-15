@@ -57,6 +57,9 @@ class NetLink extends EventEmitter {
   //   hotspot(why, peerOs) -> true: ask the person for the peer's hotspot instead (the Mac with a phone, screen);
 //   cable() -> true: the peer (a phone) is on a USB cable here and was asked onto it: no Wi-Fi link.
   //   fallback() -> true: General › Network fallback is on (a link when the network drops, above).
+  //   session() -> an opaque token for the session now (Direct: its context object, kept across a
+  //     socket promotion). Held files, needs and waiters belong to the token that made them: a
+  //     replacement retires them without sending any of the old one. Absent: one session (Mesh).
   constructor(opts) {
     super();
     this.o = opts;
@@ -69,6 +72,9 @@ class NetLink extends EventEmitter {
     this.peerCaps = null;
     this.noHost = false; // hosting didn't work here this session
     this.held = [];
+    this.heldOwner = undefined; // the session (opaque) the held queue belongs to
+    this.owner = undefined; // the session started() last served
+    this.session = typeof opts.session === 'function' ? opts.session : null;
     this.waiters = [];
     this.timers = {};
     this.generation = 0;
@@ -94,8 +100,12 @@ class NetLink extends EventEmitter {
 
   // ---- the session ----
 
-  // A session started: on Bluetooth, say what we can do.
-  started() {
+  // A session started: on Bluetooth, say what we can do. With a session getter, a different one
+  // than before owns this hook now: the old one's held files, needs and waiters are retired first.
+  started(session) {
+    const owner = this.session ? (session === undefined ? this._session() : session) : undefined;
+    if (this.session && this.owner !== undefined && this.owner !== owner) this._retire(owner);
+    this.owner = owner;
     this.peerCaps = null;
     this.noHost = false;
     this.lanBack = 0;
@@ -157,10 +167,16 @@ class NetLink extends EventEmitter {
   caps() {
     if (!this.onBle) return;
     const band5 = this.o.band5 ? this.o.band5() : true;
-    this.o.send({ t: T.NET_CAPS, host: this._canHost(), join: this._canJoin(), hotspot: false, ...(band5 === false ? { band5: false } : {}) });
+    this._send({ t: T.NET_CAPS, host: this._canHost(), join: this._canJoin(), hotspot: false, ...(band5 === false ? { band5: false } : {}) });
   }
 
-  ended() {
+  ended(session) {
+    // With a session getter, a close for the old session that arrives after the new one started
+    // is not the new one's end (server.js makes the replacement current first).
+    if (this.session && this.owner !== undefined) {
+      const gone = session === undefined ? this._session() : session;
+      if (gone !== this.owner) return;
+    }
     clearTimeout(this.timers.linger);
     clearTimeout(this.timers.back);
     this.noHost = false;
@@ -168,9 +184,11 @@ class NetLink extends EventEmitter {
     this.peerNeeds.clear();
     this.peerCaps = null;
     this.held = [];
+    this.heldOwner = undefined;
     this.sendRaw = null;
     this._settle(false);
     this._down();
+    this.owner = undefined;
     this.error = '';
     this._set('idle');
   }
@@ -191,7 +209,7 @@ class NetLink extends EventEmitter {
         clearTimeout(this.timers.linger);
         if (m.keep && this.linked) return; // on the link already: only keep it up
         if (this.state === 'hosting' || this.state === 'joined') return this._joinMsg();
-        if (this._plan() !== 'me') return this.o.send({ t: T.NET_JOIN, error: 'can’t host' });
+        if (this._plan() !== 'me') return this._send({ t: T.NET_JOIN, error: 'can’t host' });
         return this._startHost();
       case T.NET_JOIN:
         if (m.error && m.retry && this._plan() === 'me') return this._startHost(); // it couldn't host after all
@@ -218,7 +236,7 @@ class NetLink extends EventEmitter {
       // Already on a link made for something else: kept up for this too (on both sides), else
       // it would come down under a transfer or a screen started on it.
       if (this.linked) {
-        if (!this.needs.has(why)) this.o.send({ t: T.NET_NEED, why, keep: true });
+        if (!this.needs.has(why)) this._send({ t: T.NET_NEED, why, keep: true });
         this.needs.set(why, { idleMs, last: Date.now() });
         this._arm();
         clearTimeout(this.timers.linger);
@@ -237,14 +255,14 @@ class NetLink extends EventEmitter {
 
   release(why) {
     if (!this.needs.delete(why)) return;
-    this.o.send({ t: T.NET_RELEASE, why });
+    this._send({ t: T.NET_RELEASE, why });
     this._maybeDown();
     this.emit('change');
   }
 
   // The person gave up (the banner's Cancel): everything this side asked for, now.
   cancel() {
-    for (const why of [...this.needs.keys()]) this.o.send({ t: T.NET_RELEASE, why });
+    for (const why of [...this.needs.keys()]) this._send({ t: T.NET_RELEASE, why });
     this.needs.clear();
     clearTimeout(this.timers.linger);
     this._down();
@@ -256,7 +274,7 @@ class NetLink extends EventEmitter {
 
   // Back to Bluetooth (the person): what either side needed it for ends now, on both.
   drop() {
-    if (this.o.current()) this.o.send({ t: T.NET_RELEASE, why: '', all: true });
+    if (this.o.current()) this._send({ t: T.NET_RELEASE, why: '', all: true });
     this._drop();
   }
 
@@ -284,9 +302,15 @@ class NetLink extends EventEmitter {
   // Outgoing session messages: files wait for Wi-Fi. True = held (sent later through sendRaw).
   holdOut(msg, sendRaw) {
     if (msg.t === T.FILE_CHUNK) this.touch('files');
-    if (!HOLD.has(msg.t) && !(this.held.length && msg.t.startsWith('file.'))) return false;
-    if (!this.onBle && this.linked && HOLD.has(msg.t)) this.need('files', FILES_IDLE_MS); // on a link made here: keep it up for these
+    const hold = HOLD.has(msg.t);
+    if (!hold && !(this.held.length && msg.t.startsWith('file.'))) return false;
+    const owner = this.session ? this._session() : undefined;
+    // What is held belongs to the session that offered it: a replacement retires it first.
+    if (this.session && this.held.length && owner !== this.heldOwner) this._retire(owner);
+    if (!hold && !this.held.length) return false; // the queue it followed was retired
+    if (!this.onBle && this.linked && hold) this.need('files', FILES_IDLE_MS); // on a link made here: keep it up for these
     if (!this.onBle || !this.possible) return false;
+    if (!this.held.length) this.heldOwner = owner;
     this.held.push(msg);
     this.sendRaw = sendRaw;
     if (this.held.length === 1) {
@@ -304,6 +328,33 @@ class NetLink extends EventEmitter {
   }
 
   // ---- internals ----
+
+  // The session now (opaque), or null when there is no getter (one session, as in Mesh).
+  _session() {
+    return this.session ? this.session() : null;
+  }
+
+  // A control message for the session it is about: never put on another session that replaced it.
+  _send(msg, owner = this.owner) {
+    if (this.session && owner !== undefined && this._session() !== owner) return false;
+    this.o.send(msg);
+    return true;
+  }
+
+  // A new session owns this hook: the old one's held files, needs and waiters are retired
+  // without sending anything of the old one through the new session.
+  _retire(owner) {
+    this.held = [];
+    this.sendRaw = null;
+    this.heldOwner = undefined;
+    this.needs.clear();
+    this.peerNeeds.clear();
+    this._settle(false);
+    this._down(); // still the old owner: its link is left, and nothing is said to the new one
+    clearTimeout(this.timers.back);
+    this.owner = owner;
+    this._set('idle');
+  }
 
   _plan() {
     const c = this.o.current();
@@ -326,13 +377,13 @@ class NetLink extends EventEmitter {
       this.error = '';
       this._set('asking');
       this._deadline(OPEN_TIMEOUT_MS);
-      this.o.send({ t: T.NET_NEED, why });
+      this._send({ t: T.NET_NEED, why });
       return;
     }
     if (this.o.hotspot && this.o.hotspot(why, c && c.os)) {
       this.kind = 'hotspot';
       this.error = '';
-      this.o.send({ t: T.NET_HOTSPOT, on: true });
+      this._send({ t: T.NET_HOTSPOT, on: true });
       this._set('hotspot');
       this._deadline(HOTSPOT_TIMEOUT_MS);
       return;
@@ -344,7 +395,7 @@ class NetLink extends EventEmitter {
     if (plan === 'me') return this._startHost();
     this._set('asking');
     this._deadline();
-    this.o.send({ t: T.NET_NEED, why });
+    this._send({ t: T.NET_NEED, why });
   }
 
   _deadline(ms = ASK_TIMEOUT_MS) {
@@ -387,20 +438,20 @@ class NetLink extends EventEmitter {
     this.caps();
     const mine = [...this.needs.keys()];
     if (this._plan() !== 'peer' || (!mine.length && !detail)) {
-      if (detail) this.o.send({ t: T.NET_JOIN, error: detail });
+      if (detail) this._send({ t: T.NET_JOIN, error: detail });
       return this._fail(error);
     }
     console.log(`[netlink] ${error}: the other side hosts`);
     this._down();
     if (!mine.length) {
       // Only the other side needs it: it hosts once it hears (an older version gives up instead).
-      this.o.send({ t: T.NET_JOIN, error: detail, retry: true });
+      this._send({ t: T.NET_JOIN, error: detail, retry: true });
       return this._set('idle');
     }
     this.error = '';
     this._set('asking');
     this._deadline();
-    for (const why of mine) this.o.send({ t: T.NET_NEED, why });
+    for (const why of mine) this._send({ t: T.NET_NEED, why });
   }
 
   // The other side couldn't join our network and hosts its own instead: ours goes, theirs comes.
@@ -415,7 +466,7 @@ class NetLink extends EventEmitter {
 
   _joinMsg() {
     if (!this.hostReady || this.state !== 'hosting') return;
-    this.o.send({ t: T.NET_JOIN, ssid: this.ssid, pass: this.pass });
+    this._send({ t: T.NET_JOIN, ssid: this.ssid, pass: this.pass });
   }
 
   async _join(ssid, pass, hotspot = false) {
@@ -436,7 +487,7 @@ class NetLink extends EventEmitter {
       if (generation !== this.generation) return false;
       // Its network doesn't work here: ours, when we can (it can't host again: noHost there).
       const swap = !hotspot && this._canHost() && !!this.peerCaps && this.peerCaps.join;
-      if (!hotspot) this.o.send({ t: T.NET_JOINED, ok: false, error: e.message, retry: swap || undefined });
+      if (!hotspot) this._send({ t: T.NET_JOINED, ok: false, error: e.message, retry: swap || undefined });
       if (swap) {
         console.log(`[netlink] couldn’t join ${ssid} (${e.message}): hosting here`);
         this.o.join.stop().catch(() => {});
@@ -447,7 +498,7 @@ class NetLink extends EventEmitter {
       return false;
     }
     if (generation !== this.generation) return false;
-    if (!hotspot) this.o.send({ t: T.NET_JOINED, ok: true });
+    if (!hotspot) this._send({ t: T.NET_JOINED, ok: true });
     this._set('joined');
     return true;
   }
@@ -480,7 +531,7 @@ class NetLink extends EventEmitter {
     const was = this.state;
     if ((was === 'joining' || was === 'joined') && this.o.join) this.o.join.stop().catch(() => {});
     if (was === 'hosting' && this.o.host) this.o.host.stop().catch(() => {});
-    if (was === 'hotspot' && this.o.current()) this.o.send({ t: T.NET_HOTSPOT, on: false });
+    if (was === 'hotspot' && this.o.current()) this._send({ t: T.NET_HOTSPOT, on: false });
     this.ssid = '';
     this.pass = '';
   }
@@ -488,9 +539,13 @@ class NetLink extends EventEmitter {
   _flush() {
     const held = this.held;
     const sendRaw = this.sendRaw;
+    const owner = this.heldOwner;
     this.held = [];
     this.sendRaw = null;
-    if (held.length && sendRaw) for (const m of held) sendRaw(m);
+    this.heldOwner = undefined;
+    if (!held.length || !sendRaw) return;
+    if (this.session && owner !== this._session()) return; // its session is gone: nothing of it goes out
+    for (const m of held) sendRaw(m);
   }
 
   _settle(ok) {

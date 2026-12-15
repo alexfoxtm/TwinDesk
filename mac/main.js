@@ -1850,6 +1850,7 @@ function setupNet() {
   svc.net = new NetLink({
     os: P.OS.MAC,
     send: (m) => peer.sendNow(m),
+    session: () => peer.current, // a held file belongs to the exact context that offered it (peer.js)
     current: () => {
       const c = peer.current;
       return c && { deviceId: c.deviceId, os: c.os, role: c.role, transport: c.transport === 'ble' ? 'ble' : 'ip', address: c.address };
@@ -1881,7 +1882,7 @@ function setupNet() {
   });
   svc.net.on('change', refreshBlePace); // joining or leaving a Wi-Fi Direct group reopens the 3 s settle
   svc.net.on('dropped', () => settings.sharing.on && actions.setSharing(false)); // Bluetooth can't carry the screen
-  peer.hold = (m) => svc.net.holdOut(m, (x) => peer.sendNow(x));
+  peer.hold = (m, ctx) => svc.net.holdOut(m, (x) => peer.sendHeld(x, ctx));
   peer.tap = (m) => svc.net.onMessage(m);
   peer.fx.active = () => svc.net.touch('files'); // fast files on a link made for them keep it up, as file.chunk does
 
@@ -1900,8 +1901,8 @@ function setupNet() {
       : t('The faster way failed: {why}. TwinDesk tries it again in a minute. Settings › General › Advanced › Engines in use', why);
     try { new Notification({ title, body }).show(); } catch {}
   };
-  peer.on('client', () => svc.net.started());
-  peer.on('closed', () => svc.net.ended());
+  peer.on('client', (ctx) => svc.net.started(ctx));
+  peer.on('closed', (ctx) => svc.net.ended(ctx));
   peer.on('transport', () => {
     svc.net.transport(); // Network fallback: a link when the network dropped
     pushState();
