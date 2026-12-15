@@ -59,6 +59,7 @@ function search({ settingsHidden = true, inSettings = true, closeBeforePick = fa
     activeElement: null, body: el('body'),
     getElementById: (id) => (id === 'pages' ? { hidden: false } : null),
     querySelectorAll: (sel) => (sel.startsWith('#nav') ? [navItem] : []),
+    querySelector: () => null, // no shell button here: closing has nothing to fall back to
   };
   const S = { forApp: () => [], match: (q, all, label) => all.filter((e) => label(e).toLowerCase().includes(q.toLowerCase())) };
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'shared/ui-search.js'), 'utf8'), {
