@@ -8190,3 +8190,41 @@ The test covers the R2 cancel list (Cancel/Escape, a paired phone reconnecting, 
 
 - Docs only. No Mac was locked, the prompt was never shown, and no device, screen or input was touched. Nothing was signed and nothing is pushed.
 - The Wi-Fi leave path itself has no automated test; the qualification comes from reading the wiring.
+
+---
+
+# Receipt: accessible names for Pause and Resume across simultaneous transfers (SubQ writer)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-01a880b9-750c80b9b6224e70`
+- Branch: `t3/accessible-transfer-controls`, base `8d2c22d1`
+- Head: this commit (the receipt is committed with it)
+- Files: `mac/ui-files.js`, `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`, this receipt
+
+## Why
+
+With two transfers at once, every Pause button's accessible name was just `Pause`, and every outbox Resume was just `Resume`: identical, and saying nothing about the transfer each acts on. A screen-reader user could not tell which one they were on.
+
+## What changed
+
+- Pause keeps its visible text and click. Its `aria-label` is `Pause: Sending {file}`, composed from the existing `Pause` and `Sending {file}` strings, where the file is the same short label the row shows (`{count} items` for a batch of several, otherwise the file name).
+- Resume keeps its visible text and click. Its `aria-label` is `Resume: {file}`, or `Resume: {count} file(s)` when an entry has several files, using the existing `Resume`, `{count} file` and `{count} files` strings.
+- No full folder path is used, and no new English string was added.
+- `AGENTS.md` needed no change: it describes how to build, and no line in it became false.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 1 (`Direct: two transfers never share one accessible name`, actual `Pause`, expected `Pause`) |
+| Regression after the fix | the same | 0 |
+| Outbox | `~/orca/tmp/node-22.24.0/bin/node shared/test/outbox.js` | 0 |
+| Files narrow | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-narrow.js` | 0 (3 pass, 0 fail) |
+| Literal file labels | `~/orca/tmp/node-22.24.0/bin/node shared/test/label-literal-files.js` | 0 (1 pass, 0 fail) |
+| Mac i18n | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-mac.js` | 0 |
+
+## Limits
+
+- The DOM is synthetic (node `vm`), not a real browser; no VoiceOver or TalkBack was run, so the accessible-name assertions read `aria-label` and the fallback text, not a platform accessibility tree.
+- No device or screen input, no real transfer, no signing, no contacts, no push, no stash and no delegation were used. No heavy build was run.

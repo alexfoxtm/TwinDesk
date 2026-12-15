@@ -325,7 +325,10 @@ UI.tab({
         { count: b.count, name: pc, percent: b.bytes ? pctOf(b.got, b.bytes) : pctOf(b.done, b.count) })),
         ...f.receiving.map((r) => I18n.t('Receiving {file}  {progress}%', { file: r.name, progress: pctOf(r.got, r.size) })),
         ...(f.receivingMore ? [I18n.t('{count} more files waiting', { count: f.receivingMore })] : []),
-        ...outB.map((b) => ({ text: I18n.t('Sending {file} to {name} · {percent} %', { file: b.items > 1 ? I18n.t('{count} items', { count: b.items }) : b.name, name: pc, percent: pctOf(b.sent, b.bytes) }), pause: b.canPause ? b.id : '' })),
+        ...outB.map((b) => {
+          const file = b.items > 1 ? I18n.t('{count} items', { count: b.items }) : b.name;
+          return { text: I18n.t('Sending {file} to {name} · {percent} %', { file, name: pc, percent: pctOf(b.sent, b.bytes) }), pause: b.canPause ? b.id : '', file };
+        }),
         ...f.sending.map((r) => I18n.t('Sending {file}  {progress}%', { file: r.name, progress: pctOf(r.sent, r.size) })),
         ...(f.sendingMore ? [I18n.t('{count} more files waiting', { count: f.sendingMore })] : []),
       ];
@@ -340,6 +343,8 @@ UI.tab({
         progress.replaceChildren(...lines.map((l) => {
           if (typeof l === 'string' || !l.pause) return UI.note('info', typeof l === 'string' ? l : l.text, { literal: true });
           const pause = UI.button(I18n.t('Pause'), () => api.pauseSend(l.pause), 'small');
+          // Every Pause reads the same; the row's file names which transfer this one pauses.
+          pause.setAttribute('aria-label', `${I18n.t('Pause')}: ${I18n.t('Sending {file}', { file: l.file })}`);
           pause.dataset.pauseBatch = l.pause;
           pauses.set(l.pause, pause);
           return UI.row(l.text, '', [pause], { literal: true });

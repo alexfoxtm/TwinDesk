@@ -33,6 +33,8 @@
       list.replaceChildren(...box.map((e) => {
         const resume = e.state === 'paused' ? UI.button(t('Resume'), () => api.resumeSend(e.id), 'small') : null;
         if (resume) {
+          // Every Resume reads the same; the entry's file (or count) names which one this resumes.
+          resume.setAttribute('aria-label', `${t('Resume')}: ${e.name || t(e.files === 1 ? '{count} file' : '{count} files', { count: e.files })}`);
           resume.dataset.resumeSend = e.id;
           resumes.set(e.id, resume);
         }

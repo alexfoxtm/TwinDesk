@@ -263,6 +263,22 @@ for (const mesh of [false, true]) {
   assert.equal(focusedPause(document), 's7', `${mode}: and the focus is still on that batch`);
   document.activeElement.onclick();
   assert.deepEqual(calls.filter((c) => c[0] === 'pauseSend').pop(), ['pauseSend', 's7'], `${mode}: the focused Pause still pauses its own batch`);
+
+  // Two transfers at once: the visible text stays Pause, and each accessible name says
+  // which transfer that button pauses, by file, never by a full folder path.
+  render(state({ files: { outBatches: [batch('n1', 10), batch('n2', 40)] } }));
+  const named = buttons(body, 'Pause');
+  assert.equal(named.length, 2, `${mode}: two batches have two Pause buttons`);
+  assert.equal(named[0].textContent, 'Pause', `${mode}: the visible Pause text is kept`);
+  const nameOf = (b) => b.getAttribute('aria-label') || b.textContent;
+  assert.notEqual(nameOf(named[0]), nameOf(named[1]), `${mode}: two transfers never share one accessible name`);
+  assert.match(nameOf(named[0]), /n1\.txt/, `${mode}: the first Pause names its own file`);
+  assert.match(nameOf(named[1]), /n2\.txt/, `${mode}: the second Pause names its own file`);
+  assert.ok(!nameOf(named[0]).includes('n2.txt'), `${mode}: the first Pause does not name the other transfer`);
+  assert.ok(!nameOf(named[0]).includes('/'), `${mode}: the accessible name keeps no folder path`);
+  named[0].onclick();
+  named[1].onclick();
+  assert.deepEqual(calls.filter((c) => c[0] === 'pauseSend').slice(-2), [['pauseSend', 'n1'], ['pauseSend', 'n2']], `${mode}: each named Pause still pauses its own batch`);
 }
 
 // ---- the outbox's Resume button (shared/ui-outbox.js) ----
@@ -348,6 +364,25 @@ function mountOutbox() {
   assert.equal(focusedResume(document), 's7', 'and the focus is still on that entry');
   document.activeElement.onclick();
   assert.deepEqual(resumed, ['s7'], 'the focused Resume still resumes its own entry');
+
+  // Two paused entries: the visible text stays Resume, and each accessible name says which
+  // entry that button resumes, by file, never by a full folder path.
+  box.update({ outboxHours: 24, outbox: [entry('u1', { name: 'first.txt' }), entry('u2', { name: 'second.txt' })] });
+  const named = buttons(box.card, 'Resume');
+  assert.equal(named.length, 2, 'two paused entries have two Resume buttons');
+  assert.equal(named[0].textContent, 'Resume', 'the visible Resume text is kept');
+  const nameOf = (b) => b.getAttribute('aria-label') || b.textContent;
+  assert.notEqual(nameOf(named[0]), nameOf(named[1]), 'two entries never share one accessible name');
+  assert.match(nameOf(named[0]), /first\.txt/, 'the first Resume names its own file');
+  assert.match(nameOf(named[1]), /second\.txt/, 'the second Resume names its own file');
+  assert.ok(!nameOf(named[0]).includes('/'), 'the accessible name keeps no folder path');
+  named[0].onclick();
+  named[1].onclick();
+  assert.deepEqual(resumed.slice(-2), ['u1', 'u2'], 'each named Resume still resumes its own entry');
+
+  // An entry of several files has no single name: its accessible name says how many.
+  box.update({ outboxHours: 24, outbox: [entry('u3', { name: '', files: 3 })] });
+  assert.match(buttons(box.card, 'Resume')[0].getAttribute('aria-label'), /3 files/, 'a multi-file Resume says how many files');
 }
 
 console.log('ui-files-transfer-focus: Pause and Resume keep their own transfer across a redraw');
