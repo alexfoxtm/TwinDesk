@@ -686,6 +686,8 @@ real-file mutant was also run: `B7F30006` -> `B7F30005` in `BleServe.swift` turn
 and `git checkout` restored it.
 # Receipt: SubQ writer FIX, round 3/3 (TwinDesk foldable display) — ACCEPT-WITH-LIMITATION
 
+# Receipt: SubQ writer FIX, round 3/3 (TwinDesk foldable display) — ACCEPT-WITH-LIMITATION
+
 - Worktree: `~/orca/tmp/t3-cover-display-3`
 - Branch: `t3-cover-display-3`, base `4ea166b7` (round 2)
 - Head: this commit (the receipt is committed with it)
