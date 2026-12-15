@@ -220,12 +220,18 @@ press(document.activeElement, 'ArrowLeft');
 assert.deepEqual(order(), ['a', 'b', 'c'], 'ArrowLeft moves it earlier again');
 assert.equal(document.activeElement.dataset.tile, 'a', 'focus stays after moving earlier');
 
-// A modifier keeps its own meaning.
-press(document.activeElement, 'ArrowRight', { altKey: true });
-press(document.activeElement, 'ArrowRight', { metaKey: true });
-press(document.activeElement, 'ArrowRight', { ctrlKey: true });
+// A modifier keeps its own meaning: Shift+Arrow extends a selection in some controls and
+// Shift+Delete is Cut on Windows, so none of these is a tile key.
+for (const mod of [{ altKey: true }, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }]) {
+  press(document.activeElement, 'ArrowRight', mod);
+  press(document.activeElement, 'ArrowLeft', mod);
+}
 assert.deepEqual(order(), ['a', 'b', 'c'], 'a modified arrow does not reorder');
 assert.equal(document.activeElement.dataset.tile, 'a', 'a modified arrow keeps the focus');
+press(document.activeElement, 'Delete', { shiftKey: true });
+press(document.activeElement, 'Backspace', { shiftKey: true });
+assert.deepEqual(order(), ['a', 'b', 'c'], 'a shifted delete removes nothing');
+assert.equal(document.activeElement.dataset.tile, 'a', 'a shifted delete keeps the focus');
 
 // Delete removes it, and the focus lands on the tile that took its place.
 press(document.activeElement, 'Delete');
@@ -251,5 +257,38 @@ assert.equal(document.activeElement.tag, 'select', 'focus falls back to the edit
 // Done ends customization and the keys are ordinary again.
 tiles.toggle();
 assert.deepEqual(order(), [], 'nothing to draw after Done');
+
+// ---- a saved tile whose page is gone keeps its place, and the keys step over it ----
+// Saved [a, b, c] with b not offered any more draws [a, c]: an arrow moves among the drawn tiles,
+// b keeps its saved slot, and Delete's focus skips b to the next drawn tile (then Rows).
+const two = UI.deviceParts.tiles({ key: 'thin', standard });
+const offered = standard.items.filter((it) => it.id !== 'b')
+  .map((it) => ({ id: it.id, label: it.id.toUpperCase(), icon: '', has: true, on: false, run() {} }));
+two.render(offered);
+const now2 = () => two.grid.querySelectorAll('.dv-tile');
+const order2 = () => now2().map((n) => n.dataset.tile);
+const tile2 = (id) => now2().find((n) => n.dataset.tile === id);
+const saved2 = () => JSON.parse(localStorage.getItem('twindesk.tiles.thin') || 'null');
+
+assert.deepEqual(order2(), ['a', 'c'], 'a saved tile with no page is not drawn');
+assert.equal(two.toggle(), true, 'Customize starts on the second card');
+
+tile2('a').focus();
+press(tile2('a'), 'ArrowRight');
+assert.deepEqual(order2(), ['c', 'a'], 'the arrow steps over the tile that is not drawn');
+assert.deepEqual(saved2().items.map((x) => x.id), ['c', 'b', 'a'], 'the undrawn tile keeps its saved place');
+assert.equal(document.activeElement.dataset.tile, 'a', 'the focus follows the moved tile');
+press(document.activeElement, 'ArrowLeft');
+assert.deepEqual(order2(), ['a', 'c'], 'the arrow steps back');
+assert.deepEqual(saved2().items.map((x) => x.id), ['a', 'b', 'c'], 'a round trip restores the saved order');
+
+tile2('a').focus();
+press(tile2('a'), 'Delete');
+assert.deepEqual(order2(), ['c'], 'Delete removes the focused tile');
+assert.equal(document.activeElement.dataset.tile, 'c', 'the focus skips the undrawn tile to the next drawn one');
+press(document.activeElement, 'Delete');
+assert.deepEqual(order2(), [], 'the last drawn tile is gone');
+assert.equal(document.activeElement.tag, 'select', 'with nothing drawn the focus falls to Rows');
+assert.deepEqual(saved2().items.map((x) => x.id), ['b'], 'the undrawn tile is still saved');
 
 console.log('device-tiles-keyboard: keyboard reorder, removal and focus retention passed');

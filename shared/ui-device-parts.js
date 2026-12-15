@@ -268,22 +268,34 @@
         if (it) { it.s = v; save(); draw(); }
       });
       const selName = el('b', { class: 'dv-tiles-sel' });
+      // A tile the page no longer offers (or, outside Customize, one that is unavailable) is kept in
+      // the layout but not drawn: the keys step over it, and it keeps its saved place.
+      const isShown = (x) => {
+        const d = defs.find((y) => y.id === x.id);
+        return !!d && (editing || d.has !== false);
+      };
       const moveBy = (d) => {
-        const i = layout.items.findIndex((x) => x.id === sel);
+        const shown = layout.items.filter(isShown);
+        const i = shown.findIndex((x) => x.id === sel);
         if (i < 0) return;
         const j = i + d;
-        if (j < 0 || j >= layout.items.length) { draw(); return; } // at an end: keep the selection shown
-        layout.items.splice(j, 0, layout.items.splice(i, 1)[0]);
+        if (j < 0 || j >= shown.length) { draw(); return; } // at an end: keep the selection shown
+        // Swap the two drawn tiles' places, so a tile that is not drawn keeps its own.
+        const a = layout.items.findIndex((x) => x.id === shown[i].id);
+        const b = layout.items.findIndex((x) => x.id === shown[j].id);
+        [layout.items[a], layout.items[b]] = [layout.items[b], layout.items[a]];
         save(); draw();
       };
-      // Removed by the pointer's − or the keyboard's Delete; the next tile (or the editor) gets
-      // the focus after the redraw, since the focused tile is about to be replaced.
+      // Removed by the pointer's − or the keyboard's Delete; the next drawn tile (or the editor)
+      // gets the focus after the redraw, since the focused tile is about to be replaced.
       const removeAt = (id) => {
         const i = layout.items.findIndex((x) => x.id === id);
         if (i < 0) return;
         layout.items.splice(i, 1);
         if (sel === id) sel = null;
-        const next = layout.items[Math.min(i, layout.items.length - 1)];
+        // The next tile still drawn, else the one before it, else the editor's rows control.
+        const next = layout.items.slice(i).find(isShown)
+          || layout.items.slice(0, i).reverse().find(isShown);
         focusTile = next ? next.id : null;
         focusEditor = !next;
         save(); draw();
@@ -366,7 +378,7 @@
             // keyboard) to remove. Keys aimed at a control inside it are that control's.
             b.onkeydown = (e) => {
               if (!editing || e.target !== b || e.isComposing || e.defaultPrevented) return;
-              if (e.altKey || e.ctrlKey || e.metaKey) return;
+              if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
               if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
                 e.preventDefault();
                 sel = d.id;
@@ -417,9 +429,10 @@
         selHint.hidden = !!d;
         if (d) {
           selName.textContent = d.label;
-          const i = layout.items.indexOf(it);
+          const near = layout.items.filter(isShown);
+          const i = near.findIndex((x) => x.id === it.id);
           earlier.disabled = i <= 0;
-          later.disabled = i >= layout.items.length - 1;
+          later.disabled = i >= near.length - 1;
           // Large is two by two: with one row, small or wide.
           sizeSeg.el.querySelectorAll('button')[2].hidden = layout.rows === 1;
           sizeSeg.set(it.s === 'b' && layout.rows === 1 ? 'w' : it.s);
