@@ -62,6 +62,8 @@ test('an active Send to A survives B replacing A and stays silent toward B', asy
   assert.equal(sender.ready.length, 0, 'B’s accept is ignored');
   assert.deepEqual(to(sent, B, T.FILE_CHUNK), [], 'no chunk goes to B');
   assert.deepEqual(to(sent, B, T.FILE_END), [], 'no file.end goes to B');
+  assert.equal(sender.outgoing.get(offer.id).state, 'offered', 'the file is still offered after B’s accept');
+  assert.equal(sender.batches.get(batch).admitted, false, 'B’s accept does not admit the batch');
 
   // A late accept from the owner is kept, but its file still does not go to B.
   server.emit(`t:${T.FILE_ACCEPT}`, { id: offer.id }, A);

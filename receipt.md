@@ -11540,3 +11540,20 @@ Logs are under `~/orca/tmp/direct-owner-integration/`.
 - Synthetic contexts, stub transports and small temp files; no real file transfer, device, screen input, contact, signing, push, stash, delegation or heavy build was used.
 - The mid-offer session replacement is synchronous in the stub; a real welcome arrives between tasks, which is why the guard matters only on the messages sent after it.
 - Ownership is by authenticated context identity for Direct only; Mesh and a relay view that hands out a fresh object per read keep their previous behavior.
+
+## Test precision: a replaced session's accept leaves A's file offered
+
+- Worktree: `.t3/worktrees/twindesk/t3-0fe859a8-ee72f61df11745d7` (clean), fast-forwarded from `94eb6cd1` to `35b43f95`.
+- Change: `mac/test/filesend-owner.test.js` only. After B (the replacement) accepts A's offer, the test now also asserts `outgoing.get(offer.id).state === 'offered'` and `batches.get(batch).admitted === false`. No runtime change.
+
+### Exits (pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node --check mac/test/filesend-owner.test.js` | 0 |
+| `node mac/test/filesend-owner.test.js` | 0 (5 tests, 5 pass, 0 fail; duration 19.18 ms) |
+
+### Limits
+
+- Synthetic contexts, a stub server and one small temp file; no real file transfer, device, screen input, contact, signing, push, stash, delegation or heavy build was used.
+- Test-only precision: the new assertions pin behavior the runtime already had, so they pass on the base and do not by themselves prove a runtime fix.
