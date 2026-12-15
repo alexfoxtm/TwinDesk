@@ -4057,11 +4057,11 @@ Not exercised: a real data protection item (the entitlement is unavailable here)
 ## Findings applied (Astra review of `74c79590..e2d0ff5e`, HOLD: two FAILs)
 
 1. **Helper signed without keychain entitlements.** The hardened-runtime loop signed every executable, twindesk-keychain included, with the app's `entitlements.plist`, which grants no keychain access group, so the data protection item stayed unreachable and the build silently kept the prompt-prone login-keychain fallback. `mac/build-app.sh` now writes `$WORK/keychain.entitlements` carrying `keychain-access-groups` = `<team>.io.github.alexfoxtm.twindesk` (the app's own group; the same team/id shape the camera entitlements use) and signs twindesk-keychain with it, not the app's file. With no team there is no group, and the helper keeps the app's entitlements. The ad-hoc path is unchanged on purpose: an ad-hoc signature has no team or profile to authorize a restricted group, and its `--deep` pass re-signs nested code with no entitlements anyway (said in the comment).
-2. **Migration writes outside the error handler.** In `mac/identity.js` `keepUnderDataProtection`, `secrets.reseal(sealed)` and `store.write(IDENTITY, ...)` ran before the `try`, so a throw reached `loadTlsIdentity` -> `load` -> `loadForStartup` and quit the app with an error box even though the legacy identity was readable. The whole migrate step (re-seal, write, read-back, marker) is inside one `try`; any failure writes no marker and returns normally, so the already-loaded identity is used and the next launch retries. `store.write` is atomic (temp file + rename), so a failed write leaves the previous file.
+2. **Migration writes outside the error handler.** In `mac/identity.js` `keepUnderDataProtection`, `secrets.reseal(sealed)` and `store.write(IDENTITY, ...)` ran before the `try`, so a throw reached `loadTlsIdentity` -> `load` -> `loadForStartup` and quit the app with an error box even though the legacy identity was readable. The whole migrate step (re-seal, write, read-back, marker) is inside one `try`; any failure writes no marker and returns normally, so the already-loaded identity is used. `store.write` is atomic (temp file + rename), so a failed re-seal or write leaves the legacy value and the next launch retries. A read-back failure happens after the rename: the migrated value is in the file, `keychain.js` declines to re-seal an already-migrated value, so the next healthy launch writes no marker either. No identity is lost in either case (round 3 corrects the round-2 wording, which said the next launch retries in every case).
 
 ## Honest fallback (unchanged, and still not observed)
 
-The current Apple Development signing (certificate `86RNYWFF97`, team `5H4D7574Z4`) has no provisioning profile granting a keychain group. macOS therefore still refuses the group at runtime, the helper reports the refusal, and the store falls back to the login keychain. Real no-prompt behavior remains **unverified**; Apple TN3137 says a provisioning profile is required. The entitlement makes the silent path possible once such a profile is used; it does not make it observed today. No real data protection item, fresh signed app launch, upgrade launch or prompt dialog was exercised. The person's existing keychain items were not modified and no secret value was read.
+The current Apple Development signing (certificate `86RNYWFF97`, team `5H4D7574Z4`) has no provisioning profile granting a keychain group. The round-1 probe recorded what that means when the group is claimed anyway: AMFI **kills** the process (SIGKILL) rather than returning a refusal. A simulated SIGKILL still reaches the JS fallback, so startup and the login-keychain identity are preserved, but the helper stays unusable for the session. Round 3 therefore signs the helper with the group only when `MAC_KEYCHAIN_PROFILE` authorizes it; without one it is signed unentitled, cannot be killed for the restricted entitlement, and the store falls back to the login keychain. Real no-prompt behavior remains **unverified**; Apple TN3137 says a provisioning profile is required, and none was available here. No real data protection item, fresh signed app launch, upgrade launch or prompt dialog was exercised. The person's existing keychain items were not modified and no secret value was read.
 
 ## Tests (exit read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
 
@@ -4081,4 +4081,54 @@ Mutants (each applied alone, run, then reverted):
 
 ## Unresolved
 
-- No full app build and no device test. The entitlement's runtime grant still needs a provisioning profile that authorizes the group.
+- No full app build and no device test. The helper is signed with its keychain group only when `MAC_KEYCHAIN_PROFILE` authorizes it; no such profile was available here, so the data protection path remains unobserved at runtime.
+
+---
+
+# Receipt: macOS keychain prompt, round 3/3 (SubQ writer FIX)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-47e7cb29-cbfc119aefa4c830`, the same one as rounds 1-2.
+- Branch: `t3/macos-keychain-prompt`, base `74303818` (round 2).
+- Head: this commit (the receipt is committed with it).
+- Files: `mac/build-app.sh`, `mac/scripts/check-keychain-profile.js` (new), `mac/identity.js`, `mac/test/keychain.test.js`, `mac/test/build-app-stale.js`, `mac/test/identity-storage.test.js`, `docs/tests.md`, this receipt.
+- No push, no install, no device, no screen input.
+
+## Finding applied (Astra re-review of `74c79590..74303818`, HOLD: one blocking finding)
+
+**The helper can still be killed by AMFI.** Round 2 keyed the restricted keychain entitlement on the team string alone. With `TEAM` set but no authorizing provisioning profile, signing succeeds while macOS refuses execution (SIGKILL) of `twindesk-keychain`, which had no profile of its own; the lane's own round-1 probe recorded SIGKILL under exactly this condition. A simulated SIGKILL reaches the JS fallback (startup preserved) but leaves an unusable helper.
+
+## Fix
+
+- `MAC_KEYCHAIN_PROFILE` (a new, dedicated env var) is the explicit helper provisioning authorization. The helper is signed with `$WORK/keychain.entitlements` only when it is set **and** a real signing identity is in use.
+- `mac/scripts/check-keychain-profile.js` verifies the profile before anything is signed, fail closed: its `application-identifier` must cover the helper's bundle id `<team>.io.github.alexfoxtm.twindesk.keychain` (or `<team>.*`), and its `keychain-access-groups` must include the group the entitlements name, `<team>.io.github.alexfoxtm.twindesk` (or `<team>.*`), with the team prefix matching `$TEAM`. A profile that grants some other group is refused, so the build can never produce a helper macOS would kill.
+- Apple's rule (TN3137; "Signing a Daemon with a Restricted Entitlement"): a standalone executable cannot embed a provisioning profile, so it cannot claim a restricted entitlement. The build now wraps the helper as an app-like bundle, `twindesk-keychain.app` (`Contents/MacOS/twindesk-keychain`, `Contents/Info.plist` with `CFBundleIdentifier` `io.github.alexfoxtm.twindesk.keychain`, `Contents/embedded.provisionprofile`), and signs the bundle with the keychain entitlements (group, application identifier, team identifier), never the bare file.
+- `mac/identity.js` prefers the bundle's executable and falls back to the plain helper. Without the profile the helper keeps the app's ordinary entitlements (no keychain group): it stays executable, and the store falls back to the login keychain at runtime.
+
+## Round-2 wording corrected
+
+- "the next launch retries" was a blanket claim. It holds for a failed re-seal or write (the legacy value stays). A read-back failure happens after the write's rename: the migrated value is in `tls.json`, and `keychain.js` declines to re-seal an already-migrated value, so the next healthy launch writes no marker either. The identity still loads (the legacy `encryptedKey` stays as the fallback); no identity loss was observed. `identity-storage.test.js` now pins this exact sequence.
+- The SIGKILL fallback is recorded honestly: with the group claimed and no authorizing profile, AMFI kills the helper; the JS fallback preserves startup but the helper is unusable for the session. Round 3 removes that condition by not signing the group without a profile.
+
+## Tests (exit read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Keychain store, bridge and signing pin | `node mac/test/keychain.test.js` | 0 (`keychain: ok`) |
+| Packaging fixture: fallback, authorized, refused | `node mac/test/build-app-stale.js` | 0 (`build-app-stale: ok`) |
+| Identity storage and the migration regressions | `node --test mac/test/identity-storage.test.js` | 0 (12 pass, 0 fail) |
+| Syntax | `node --check` on the five changed JS files | 0 each |
+| Shell syntax | `sh -n mac/build-app.sh` | 0 |
+| Adjacent | `node mac/test/fork-isolation.js`, `node mac/test/local-signing-identity.js` | 0 each |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+The packaging fixture now builds four times: (1) team set, no profile: the helper is signed with the app's ordinary `entitlements.plist`, no `keychain.entitlements`, no bundle; (2) neither team nor profile: the same fallback; (3) profile present: the bundle with the embedded profile is signed with `keychain.entitlements` carrying the group and the helper application id; (4) a profile granting another group: the build exits 1 before signing.
+
+Mutant (applied alone, run, then reverted):
+
+| Mutant | Caught by |
+|---|---|
+| round-2 `build-app.sh` (`74303818`: the team alone signs the helper with the keychain group) | `build-app-stale.js` scenario 1: the helper sign line carries `keychain.entitlements`, expected not to |
+
+## Honest limits
+
+Real no-prompt behavior remains **unverified**: no provisioning profile that grants the group was available here (Apple TN3137), so no real data protection item, signed app launch, upgrade launch or prompt dialog was exercised. The person's existing keychain items were not modified and no secret value was read. No full app build and no device test; nothing is pushed.

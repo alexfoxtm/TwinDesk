@@ -189,14 +189,19 @@ for (const name of ['AlexfoxtmTwinDesk Safe Storage', 'io.github.alexfoxtm.twind
   assert.doesNotMatch(swift, /kSecAttrAccessGroup|SecKeychain|kSecUseDataProtectionKeychain as String\] = false/);
 }
 
-// 11. The helper is signed with its own keychain entitlements carrying the app's group, not the
-// app's entitlements (which grant no keychain group): otherwise the data protection item stays
-// unreachable even when the signing could use it. The group is the team plus this app's id.
+// 11. The helper is signed with its own keychain entitlements carrying the app's group only when
+// MAC_KEYCHAIN_PROFILE authorizes it: a restricted entitlement without a matching profile gets
+// the process killed at launch, so the group must never be unconditional on the team. The profile
+// is checked, the helper ships app-like with the profile embedded, and without one it keeps the
+// app's ordinary entitlements (which grant no keychain group) and the store falls back.
 {
   const build = fs.readFileSync(path.join(__dirname, '..', 'build-app.sh'), 'utf8');
-  assert.match(build, /KEYCHAIN_HELPER="\$APP\/Contents\/Resources\/app\/mac-helper\/\.build\/release\/twindesk-keychain"/);
+  assert.match(build, /KEYCHAIN_HELPER_BARE="\$APP\/Contents\/Resources\/app\/mac-helper\/\.build\/release\/twindesk-keychain"/);
+  assert.match(build, /if \[ -n "\$\{MAC_KEYCHAIN_PROFILE:-\}" \]/);
+  assert.match(build, /node scripts\/check-keychain-profile\.js "\$MAC_KEYCHAIN_PROFILE" "\$TEAM"/);
   assert.match(build, /<key>keychain-access-groups<\/key><array><string>\$TEAM\.io\.github\.alexfoxtm\.twindesk<\/string><\/array>/);
-  assert.match(build, /\[ "\$f" = "\$KEYCHAIN_HELPER" \][\s\S]*?--entitlements "\$KEYCHAIN_ENTITLEMENTS"/);
+  assert.match(build, /cp "\$MAC_KEYCHAIN_PROFILE" "\$KEYCHAIN_BUNDLE\/Contents\/embedded\.provisionprofile"/);
+  assert.match(build, /codesign[^\n]*--entitlements "\$KEYCHAIN_ENTITLEMENTS" "\$KEYCHAIN_BUNDLE"/);
   const app = fs.readFileSync(path.join(__dirname, '..', 'entitlements.plist'), 'utf8');
   assert.doesNotMatch(app, /keychain-access-groups/);
 }

@@ -43,11 +43,16 @@ function checkedIdentity(keyPem, certPem) {
 
 // The native data protection item, only for the packaged app: a dev copy must never touch the
 // installed app's keychain item. Without the helper (or the signature's keychain group, which
-// the helper then reports) the store falls back to the login keychain.
+// the helper then reports) the store falls back to the login keychain. A build that authorized
+// the keychain group ships the helper app-like with its embedded profile (build-app.sh), so the
+// bundle's executable is preferred; the plain helper is the always-executable fallback.
 function dataProtection() {
   if (process.platform !== 'darwin' || !app.isPackaged) return null;
-  const helper = path.join(__dirname, '..', 'mac-helper', '.build', 'release', 'twindesk-keychain');
-  if (!fs.existsSync(helper)) return null;
+  const release = path.join(__dirname, '..', 'mac-helper', '.build', 'release');
+  const bundled = path.join(release, 'twindesk-keychain.app', 'Contents', 'MacOS', 'twindesk-keychain');
+  const plain = path.join(release, 'twindesk-keychain');
+  const helper = fs.existsSync(bundled) ? bundled : fs.existsSync(plain) ? plain : null;
+  if (!helper) return null;
   return require('./dp-keychain.js').create({ helper });
 }
 
@@ -58,9 +63,11 @@ function secrets() {
 // Move the saved key to the data protection item once, and only after the file written for it
 // reads back. The old value stays in encryptedKey: a build that cannot open the new item starts
 // from the login keychain instead of losing the identity. The marker is what makes it once.
-// Migration is an upgrade, never a requirement: a failed re-seal, write or read-back leaves the
-// legacy value in the file, writes no marker and returns normally, so the identity that already
-// loaded is used and the next launch tries again.
+// Migration is an upgrade, never a requirement: a failed re-seal or write leaves the legacy value
+// in the file, writes no marker and returns normally, so the identity that already loaded is used
+// and the next launch tries again. A failed read-back happens after the write: the migrated value
+// stays in the file, keychain.js declines to re-seal an already-migrated value, so the next
+// launch loads it and writes no marker either. No identity is lost in any of these cases.
 function keepUnderDataProtection(secrets, sealed, keyPem, certPem) {
   const marker = store.filePath(MARKER);
   if (fs.existsSync(marker)) return;

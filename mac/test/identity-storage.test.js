@@ -216,3 +216,56 @@ test('a failed one-time re-seal keeps the loaded identity, the saved file and no
   assert.deepEqual(fs.readFileSync(identityFile), saved, 'the file was rewritten');
   assert.equal(fs.existsSync(marker), false, 'a marker was written without a read-back');
 });
+
+test('a read-back failure after the write loses no identity, and the next healthy launch writes no marker', (t) => {
+  const options = { keychain: null };
+  const { load, generateLegacy } = fixture(t, true, options);
+  const legacy = generateLegacy();
+  const first = load(); // migrates key.pem into tls.json through the login keychain
+  const identityFile = store.filePath('identity/tls.json');
+  const marker = store.filePath('identity/keychain-v2');
+  assert.equal(fs.existsSync(marker), false, 'no marker yet');
+
+  // The re-seal succeeds and the write lands, but reading the written value back fails: the
+  // migrated value stays in the file and no marker is written. keychain.js declines to re-seal
+  // an already-migrated value, so the next healthy launch writes no marker either.
+  let resealed = false;
+  options.keychain = {
+    PREFIX: 'tdk2:',
+    createStore: () => ({
+      available: () => true,
+      unseal: (value) => {
+        if (value.startsWith('tdk2:')) throw new Error('the read-back failed');
+        return legacy.keyPem;
+      },
+      reseal: (value) => {
+        if (value.startsWith('tdk2:')) return null;
+        resealed = true;
+        return 'tdk2:migrated';
+      },
+      seal: () => 'tdk2:migrated',
+    }),
+  };
+  const second = load();
+  assert.equal(second.fp, first.fp);
+  assert.equal(second.keyPem, first.keyPem);
+  assert.equal(resealed, true, 'the re-seal ran');
+  assert.match(fs.readFileSync(identityFile, 'utf8'), /"key":\s*"tdk2:migrated"/, 'the migrated value was written');
+  assert.equal(fs.existsSync(marker), false, 'a marker was written without a read-back');
+
+  // A healthy data protection item on the next launch: the migrated value opens, and the marker
+  // is still not written because there is nothing left to migrate.
+  options.keychain = {
+    PREFIX: 'tdk2:',
+    createStore: () => ({
+      available: () => true,
+      unseal: (value) => legacy.keyPem,
+      reseal: () => null,
+      seal: () => 'tdk2:migrated',
+    }),
+  };
+  const third = load();
+  assert.equal(third.fp, first.fp);
+  assert.equal(third.keyPem, first.keyPem);
+  assert.equal(fs.existsSync(marker), false, 'the already-migrated value was re-sealed into a marker');
+});

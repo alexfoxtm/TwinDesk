@@ -312,21 +312,30 @@ OPTIONS=""
 
 # twindesk-keychain has its own identifier, so the app's entitlements (JIT and device access, no
 # keychain group) leave it without access to the app's data protection keychain item: the helper
-# is then refused and the store keeps the prompt-prone login-keychain fallback. It is signed with
-# its own file carrying the app's keychain access group, <team>.<app id>; with no team there is no
-# group and it keeps the app's entitlements. macOS grants the group only when a provisioning
-# profile authorizes it (Apple TN3137), which the current Apple Development signing does not, so
-# the helper still reports the refusal at runtime and the store still falls back: this makes the
-# silent path possible, it does not yet make it observed.
-KEYCHAIN_HELPER="$APP/Contents/Resources/app/mac-helper/.build/release/twindesk-keychain"
+# is then refused and the store keeps the prompt-prone login-keychain fallback. A keychain group
+# is a restricted entitlement, and macOS grants it only to code an embedded provisioning profile
+# authorizes; code that claims it without one is killed at launch (AMFI), not merely refused.
+# Apple TN3137: a standalone executable cannot embed a profile, so the helper ships as an
+# app-like bundle (twindesk-keychain.app, its own Info.plist and embedded profile) and is signed
+# with the app's keychain access group, <team>.<app id>, only when MAC_KEYCHAIN_PROFILE names a
+# profile that check-keychain-profile.js confirms grants that group for the helper. Otherwise it
+# stays a plain helper signed with the app's ordinary entitlements: always executable, and the
+# store falls back to the login keychain at runtime.
+KEYCHAIN_HELPER_BARE="$APP/Contents/Resources/app/mac-helper/.build/release/twindesk-keychain"
+KEYCHAIN_BUNDLE="$APP/Contents/Resources/app/mac-helper/.build/release/twindesk-keychain.app"
+KEYCHAIN_HELPER="$KEYCHAIN_HELPER_BARE"
 KEYCHAIN_ENTITLEMENTS=""
-if [ -n "$TEAM" ]; then
+if [ -n "${MAC_KEYCHAIN_PROFILE:-}" ] && { [ -n "$MAC_IDENTITY" ] || [ -n "$LOCAL_IDENTITY" ]; }; then
+  [ -n "$TEAM" ] || { echo 'error: MAC_KEYCHAIN_PROFILE needs MAC_TEAM_ID or APPLE_TEAM_ID' >&2; exit 1; }
+  node scripts/check-keychain-profile.js "$MAC_KEYCHAIN_PROFILE" "$TEAM"
   KEYCHAIN_ENTITLEMENTS="$WORK/keychain.entitlements"
   cat > "$KEYCHAIN_ENTITLEMENTS" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>keychain-access-groups</key><array><string>$TEAM.io.github.alexfoxtm.twindesk</string></array>
+  <key>com.apple.application-identifier</key><string>$TEAM.io.github.alexfoxtm.twindesk.keychain</string>
+  <key>com.apple.developer.team-identifier</key><string>$TEAM</string>
 </dict></plist>
 PLIST
 fi
@@ -353,16 +362,41 @@ if [ -n "$MAC_IDENTITY" ] || [ -n "$LOCAL_IDENTITY" ]; then
   # location only to code that has them (the helpers too). --deep would sign the nested code with
   # none. Each Mach-O file first (deepest first: adb, the helpers, Electron's libraries), then
   # the frameworks and helper apps as bundles, the share extension, the app.
+  if [ -n "$KEYCHAIN_ENTITLEMENTS" ]; then
+    # App-like, as Apple's rule requires: the profile authorizes a bundle's main executable,
+    # never a bare file. The executable moves inside, and the profile travels with it.
+    mkdir -p "$KEYCHAIN_BUNDLE/Contents/MacOS"
+    mv "$KEYCHAIN_HELPER_BARE" "$KEYCHAIN_BUNDLE/Contents/MacOS/twindesk-keychain"
+    cp "$MAC_KEYCHAIN_PROFILE" "$KEYCHAIN_BUNDLE/Contents/embedded.provisionprofile"
+    cat > "$KEYCHAIN_BUNDLE/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>io.github.alexfoxtm.twindesk.keychain</string>
+  <key>CFBundleName</key><string>TwinDesk Keychain</string>
+  <key>CFBundleDisplayName</key><string>TwinDesk Keychain</string>
+  <key>CFBundleExecutable</key><string>twindesk-keychain</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VER</string>
+  <key>CFBundleVersion</key><string>$FORK_BUILD</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+</dict></plist>
+PLIST
+    KEYCHAIN_HELPER="$KEYCHAIN_BUNDLE/Contents/MacOS/twindesk-keychain"
+  fi
   find "$APP/Contents" -type f ! -path "$APP/Contents/MacOS/*" ! -path "$APPEX/*" ! -path "$SYSEXT/*" | while IFS= read -r f; do
     file -b "$f" | grep -q 'Mach-O' && printf '%s\t%s\n' "$(printf '%s' "$f" | tr -cd / | wc -c)" "$f"
   done | sort -rn | cut -f2- | while IFS= read -r f; do
     # A library gets none: entitlements belong to executables (a dylib's are meaningless, and
-    # notarization can flag them); executables (adb, the helpers) keep them. twindesk-keychain
-    # gets its own, with the keychain access group (see above), not the app's.
-    if [ -n "$KEYCHAIN_ENTITLEMENTS" ] && [ "$f" = "$KEYCHAIN_HELPER" ]; then codesign --force $OPTIONS $SIGN "$ID" --entitlements "$KEYCHAIN_ENTITLEMENTS" "$f"
+    # notarization can flag them); executables (adb, the helpers) keep them. twindesk-keychain's
+    # executable is inside its app-like bundle, which is signed below with its own keychain
+    # entitlements (see above), not the app's.
+    if [ -n "$KEYCHAIN_ENTITLEMENTS" ] && [ "$f" = "$KEYCHAIN_HELPER" ]; then continue
     elif file -b "$f" | grep -Eq 'shared library|Mach-O .* bundle'; then codesign --force $OPTIONS $SIGN "$ID" "$f"
     else codesign --force $OPTIONS $SIGN "$ID" --entitlements "$ENTITLEMENTS" "$f"; fi
   done
+  [ -z "$KEYCHAIN_ENTITLEMENTS" ] || codesign --force $OPTIONS $SIGN "$ID" --entitlements "$KEYCHAIN_ENTITLEMENTS" "$KEYCHAIN_BUNDLE"
   for b in "$APP"/Contents/Frameworks/*.framework "$APP"/Contents/Frameworks/*.app; do
     [ -e "$b" ] && codesign --force $OPTIONS $SIGN "$ID" --entitlements "$ENTITLEMENTS" "$b"
   done
