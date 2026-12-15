@@ -47,23 +47,47 @@ const fit = controls.slice(fitStart, fitEnd);
 assert.strictEqual((fit.match(/core\.dev\.can\.contains\(/g) || []).length, 0,
   'the layout choice must not add or drop a control by capability');
 
-// Each control sits behind exactly one capability gate, and that gate is the action it runs:
-// Lock for lock, Sleep for sleep, Focus for dnd.
-const parts = group.split(/if core\.dev\.can\.contains\(\.(\w+)\)\s*\{/).slice(1);
-assert.strictEqual(parts.length, 6, 'three controls, each behind one capability gate');
-const offered = [];
+// Each control is its own `if` branch, read through the brace that closes it: splitting on the
+// gate alone would let an `else if` (Sleep) or an `else` (Focus) keep the previous gate's name,
+// and a label swapped between two controls would still satisfy an action-only check.
+const EXPECTED = [['lock', 'Lock'], ['sleep', 'Sleep'], ['dnd', 'Focus']];
+const branches = [];
+let cursor = 0;
+for (;;) {
+  const gate = /if core\.dev\.can\.contains\(\.(\w+)\)\s*\{/.exec(group.slice(cursor));
+  if (!gate) break;
+  const at = cursor + gate.index;
+  assert.ok(!/\belse\s*$/.test(group.slice(0, at)),
+    `${gate[1]} must be its own if, not an else or else if`);
+  const open = at + gate[0].length - 1;
+  let depth = 0;
+  let close = -1;
+  for (let i = open; i < group.length; i += 1) {
+    if (group[i] === '{') depth += 1;
+    else if (group[i] === '}') {
+      depth -= 1;
+      if (depth === 0) { close = i; break; }
+    }
+  }
+  assert.ok(close !== -1, `the ${gate[1]} branch is not closed`);
+  branches.push([gate[1], group.slice(open + 1, close)]);
+  cursor = close + 1;
+}
+assert.strictEqual(branches.length, 3, 'three controls, each behind one capability gate');
+assert.match(group.slice(cursor), /^\s*\}\s*$/,
+  'nothing follows the last control but the group\'s own closing brace');
+assert.deepStrictEqual(branches.map(([cap]) => cap).sort(), ['dnd', 'lock', 'sleep'], 'each capability once');
 const bodies = {};
-for (let i = 0; i < parts.length; i += 2) {
-  const cap = parts[i];
-  const body = parts[i + 1];
-  offered.push(cap);
+for (const [cap, body] of branches) {
+  const label = EXPECTED.find(([c]) => c === cap)[1];
   bodies[cap] = body;
   assert.strictEqual((body.match(/Button \{/g) || []).length, 1, `one button for ${cap}`);
   assert.strictEqual((body.match(/core\.dev\.act\(/g) || []).length, 1, `one action for ${cap}`);
-  assert.match(body, new RegExp(`core\\.dev\\.act\\("${cap}"`),
-    `the ${cap} control is offered only by its own capability and performs ${cap}`);
+  assert.strictEqual((body.match(/Label\(tr\(/g) || []).length, 1, `one label for ${cap}`);
+  assert.match(body,
+    new RegExp(`Button \\{[\\s\\S]*?core\\.dev\\.act\\("${cap}"[\\s\\S]*?\\}\\s*label:\\s*\\{\\s*Label\\(tr\\("${label}"\\)`),
+    `the ${cap} button is labelled ${label} and performs ${cap}`);
 }
-assert.deepStrictEqual(offered.slice().sort(), ['dnd', 'lock', 'sleep'], 'each capability once');
 
 // Focus sends no fixed value: it flips what the peer last reported, and its symbol shows
 // that same state.

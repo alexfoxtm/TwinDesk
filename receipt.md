@@ -5211,3 +5211,49 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0; the host 
 
 - Source text only: no device, render, Dynamic Type size or VoiceOver is exercised.
 - The mutation was applied to `ios/TwinDesk/UI/HomeView.swift` only to verify the test, then reverted with `git checkout`; the committed tree has no product change.
+
+---
+
+# Receipt: iOS Home adaptive controls source test, round 2/3 (SubQ writer, test-only HOLD)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-cfd0b566-7a7de31a141f9132`
+- Branch: `t3/ios-home-adaptive-controls-test`, base `eaf2c094`
+- Head: this commit (the receipt is committed with it)
+- Files: `shared/test/ios-home-control-row.js`, `docs/tests.md`, this receipt. No product code, no push, no device, no build.
+
+## Why (the HOLD)
+
+Round 1 split the `controlButtons` group on `if core.dev.can.contains(.X) {` and treated everything up to the next gate as that gate's body. That accepts three wrong trees:
+- Sleep written as `else if core.dev.can.contains(.sleep)`: the regex still matches inside `else if`.
+- Focus written in an `else { ... }` after two gates: its button is still attributed to the last matched gate (or the length check is the only thing that notices).
+- a label swapped between two controls: only the action was compared with the gate.
+
+The body also ran past the branch's closing brace, so content after `}` was attributed to the gate before it.
+
+## Change
+
+Each `if core.dev.can.contains(.X) {` is now read to the brace that closes it (depth-counted), so a branch is exactly its own Swift body. A gate preceded by `else` is refused, and after the last branch only the group's own closing brace may remain, so an `else` branch cannot hide. Per branch the test asserts exactly one `Button {`, one `core.dev.act(`, one `Label(tr(`, and one combined pattern that binds the button's action `core.dev.act("X"...)` to `label: { Label(tr("Expected"))`, with Lock for lock, Sleep for sleep, Focus for dnd. The Focus toggle and symbol assertions still read the dnd branch.
+
+`docs/tests.md`'s iPhone Home control row now says the branches are read through their closing braces and that button, action and label are bound together.
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node shared/test/ios-home-control-row.js` | 0 (`the control row falls back to a column, every control kept and mapped`) |
+| Mutant: Focus's gate is `else` | same, on a temp copy of `HomeView.swift` | 1 (`three controls, each behind one capability gate`) |
+| Mutant: Sleep's gate is `else if core.dev.can.contains(.sleep)` | same | 1 (`sleep must be its own if, not an else or else if`) |
+| Mutant: Lock's label swapped to `Sleep` | same | 1 (`the lock button is labelled Lock and performs lock`) |
+| Mutant: Lock's action swapped to `sleep` | same | 1 (`the Lock control is defined once`) |
+| Restored source | same | 0 |
+| Syntax | `node --check shared/test/ios-home-control-row.js` | 0 |
+
+The mutants were applied to a disposable copy under `~/orca/tmp/ios-home-mutants.NLvvbO`, never to the worktree's `HomeView.swift`.
+
+## Limits
+
+- Source text only: no device, render, Dynamic Type size or VoiceOver is exercised.
+- Brace matching is textual; it assumes no brace inside a Swift string literal in this group (there is none). A future branch with one would need a real parser.
+- The combined pattern tolerates formatting inside a branch; it does not prove the button is not also wired elsewhere in the same branch beyond the one-button/one-action/one-label counts.
