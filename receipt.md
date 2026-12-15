@@ -4073,3 +4073,35 @@ The fix stops the active ping, waits for the throttled stream and its tails to d
 | Excess resend | `TAIL_MS = [8, 24, 40]` | 3/3 exit 1 (`two tail resends, and no more`) |
 
 `docs/tests.md` has no row for `shared/inputlane.js`, so nothing there became false and it is unchanged. The separate `rtt < 50` assertion (line 196) is still load-flaky; it is outside this task and left for the owner.
+
+---
+
+## 2026-12-15 · Input lane tail resends, round 2
+
+Revision of `shared/test/inputlane.js` after the HOLD on `95aeb977`. No runtime code changed; the
+receipt commit follows `95aeb977` on `t3/stabilize-inputlane-tail-resends`.
+
+The exact 8/24 ms resend schedule is now pinned on a controlled clock: `withClock` gives one
+synchronous block the lane's `setTimeout`/`setInterval`/`clear*` and `performance.now`. The final
+move is sent while the lane is active with its 250 ms ping armed. The test asserts exactly two
+one-shot tail timers at `[8, 24]` ms, one MOVE at once, nothing at 7 ms, the first resend at 8 ms,
+nothing at 23 ms, the second at 24 ms, and no third after another 200 ms (still short of the ping),
+with every copy carrying the final position `[50, -50]`. The wall-clock race is gone: the active
+burst is discarded, and the real loopback test drains the idle lane until it has been quiet for
+150 ms (no fixed round count; a 15 s deadline only turns a hang into a failure) before its one idle
+send.
+
+| Check | Command | Result |
+|---|---|---|
+| Isolated | `node shared/test/inputlane.js` ×10 | 10/10 exit 0 |
+| Under load | 3 rounds of 20 concurrent | 60/60 exit 0 |
+| Control copy | unmutated test in a scratch tree | exit 0 |
+| Missing resend | `TAIL_MS = [8]` | 3/3 exit 1 (`the tail is exactly 8 and 24 ms`) |
+| Extra resend | `TAIL_MS = [8, 24, 40]` | 3/3 exit 1 (same) |
+| Second delayed | `TAIL_MS = [8, 90]` | 3/3 exit 1 (same) |
+| Tail off while active | `_tail` returns when `isActive` | 3/3 exit 1 (same) |
+| Resend off while active | `_resendMove` no-ops when `isActive` | 3/3 exit 1 (`the first resend at 8 ms`) |
+
+Retained in the real loopback test: the throttle bound (50 moves, `< 20` packets), the final
+position, and the down coverage (the host stops, the guest goes down within 1.5 s, and a move falls
+back to WSS `k.mm`). `docs/tests.md` has no row for `shared/inputlane.js`, so it is unchanged.

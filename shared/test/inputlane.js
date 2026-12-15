@@ -7,6 +7,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { performance } = require('perf_hooks');
 const L = require('../inputlane.js');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -17,6 +18,50 @@ const until = async (fn, ms = 2000) => {
     await wait(5);
   }
 };
+
+// A controlled clock for one synchronous block: the lane's setTimeout/setInterval and
+// performance.now are the test's, so a timer fires exactly when the test advances to it and
+// nothing waits on wall time. The real ones come back when fn returns.
+const realTimers = { setTimeout, clearTimeout, setInterval, clearInterval, now: performance.now };
+function withClock(fn) {
+  let t = 1000; // past the lane's zero start: its first move is not throttled
+  let id = 0;
+  const timers = new Map(); // id -> {at, delay, fn, every}
+  const add = (cb, ms, every) => {
+    const h = { id: ++id, at: t + Math.max(0, ms | 0), delay: Math.max(0, ms | 0), fn: cb, every };
+    h.unref = () => h;
+    h.refresh = () => { h.at = t + h.delay; return h; };
+    timers.set(h.id, h);
+    return h;
+  };
+  global.setTimeout = (cb, ms) => add(cb, ms, 0);
+  global.clearTimeout = (h) => { if (h) timers.delete(h.id); };
+  global.setInterval = (cb, ms) => add(cb, ms, Math.max(1, ms | 0));
+  global.clearInterval = (h) => { if (h) timers.delete(h.id); };
+  performance.now = () => t;
+  const clock = {
+    now: () => t,
+    // One-shot timers pending, by delay: the tail's two are exactly TAIL_MS.
+    timeouts: () => [...timers.values()].filter((h) => !h.every).map((h) => h.delay).sort((a, b) => a - b),
+    advance(ms) {
+      const end = t + ms;
+      for (;;) {
+        let next = null;
+        for (const h of timers.values()) if (h.at <= end && (!next || h.at < next.at || (h.at === next.at && h.id < next.id))) next = h;
+        if (!next) break;
+        t = next.at;
+        if (next.every) next.at = t + next.every; else timers.delete(next.id);
+        next.fn();
+      }
+      t = end;
+    },
+  };
+  try { return fn(clock); } finally {
+    global.setTimeout = realTimers.setTimeout; global.clearTimeout = realTimers.clearTimeout;
+    global.setInterval = realTimers.setInterval; global.clearInterval = realTimers.clearInterval;
+    performance.now = realTimers.now;
+  }
+}
 
 const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't hold the process
 (async () => {
@@ -178,6 +223,45 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
     delete process.env.TWINDESK_NO_IL;
   }
 
+  // ---- the tail resends, on a controlled clock ----
+  // The active lane's final move goes out once, then exactly twice more, at 8 ms and 24 ms. The
+  // clock makes those exact and keeps the ping out of the window: while active it runs every
+  // 250 ms and resends the latest move, which is what made a wall-clock count a race. Advancing
+  // only 200 ms after the second resend proves no third one, the ping's or the tail's.
+  withClock((clock) => {
+    const lane = new L.InputLane({ role: 'guest' });
+    lane.keys = L.deriveKeys(KEY, 'guest');
+    lane.peer = { address: '127.0.0.1', port: 9 };
+    const got = [];
+    lane.sock = { send: (pkt) => got.push(L.open(lane.keys.tx, pkt)) };
+    lane.up = true;
+    lane.lastPong = clock.now();
+    lane.active(true); // the ping is armed, on the clock: it does not fire before 250 ms
+    lane.moveAt = 0;
+    const total = new L.MoveTotals();
+    total.reset(1);
+    for (let i = 0; i < 50; i++) total.add(1, -1);
+    const moves = () => got.filter((p) => p && p.type === L.TYPE.MOVE);
+    lane.sendMove(total.current());
+    assert.deepStrictEqual(clock.timeouts(), [8, 24], 'the tail is exactly 8 and 24 ms');
+    assert.strictEqual(moves().length, 1, 'the final move goes at once');
+    clock.advance(7);
+    assert.strictEqual(moves().length, 1, 'nothing before 8 ms');
+    clock.advance(1);
+    assert.strictEqual(moves().length, 2, 'the first resend at 8 ms');
+    clock.advance(15);
+    assert.strictEqual(moves().length, 2, 'nothing before 24 ms');
+    clock.advance(1);
+    assert.strictEqual(moves().length, 3, 'the second resend at 24 ms');
+    clock.advance(200);
+    assert.strictEqual(moves().length, 3, 'no third resend, and the ping added none');
+    assert.ok(moves().every((p) => {
+      const s = L.decodeMove(p.body);
+      return s.mn === 50 && s.cx === 50 && s.cy === -50;
+    }), 'every copy carries the final position');
+    lane.close();
+  });
+
   // ---- two lanes on 127.0.0.1 ----
   {
     const g = new L.InputLane({ role: 'guest' });
@@ -206,23 +290,27 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
     await until(() => moves.length && moves[moves.length - 1].mn === 50);
     assert.ok(moves.length < 20, `throttled (${moves.length} packets for 50 moves)`);
 
-    // The tail alone. A loaded machine spreads the 50 sends over more than one throttle window and
-    // lets an active ping send the latest move again, so counting from the first mn 50 packet is a
-    // race. Stop the active ping, let the stream and its tails drain, then a send on the idle lane
-    // is the only move in flight: it goes out at once, twice more after TAIL_MS, and stops.
+    // The tail alone, on the idle lane. The burst above is not a baseline: under load its 50
+    // sends span several throttle windows and the active ping resends the latest move. Discard
+    // it: go idle, then drain until the lane has been quiet for longer than the longest tail
+    // (24 ms) plus a throttle window. There is no fixed round count; the deadline only turns a
+    // hang into a failure. Then one send is the only move in flight: it goes out, twice more
+    // after TAIL_MS, and stops.
     g.active(false);
     let settled = moves.length;
-    for (let quiet = 0; quiet < 2; ) {
-      await wait(40);
-      if (moves.length === settled) quiet++;
-      else { quiet = 0; settled = moves.length; }
+    let quietSince = Date.now();
+    const drainBy = Date.now() + 15000;
+    while (Date.now() - quietSince < 150) {
+      if (Date.now() > drainBy) throw new Error('the idle lane never drained');
+      await wait(25);
+      if (moves.length !== settled) { settled = moves.length; quietSince = Date.now(); }
     }
     const tail = moves.length;
     g.sendMove(mt2.add(0, 0));
     await until(() => moves.length >= tail + 3, 4000);
-    assert.strictEqual(moves.length, tail + 3, 'two tail resends');
-    assert.deepStrictEqual([moves[moves.length - 1].cx, moves[moves.length - 1].cy], [50, -50]);
-    await wait(80);
+    assert.strictEqual(moves.length, tail + 3, 'the send and its two resends');
+    assert.deepStrictEqual([moves[moves.length - 1].cx, moves[moves.length - 1].cy], [50, -50], 'the final position');
+    await wait(120);
     assert.strictEqual(moves.length, tail + 3, 'two tail resends, and no more');
     g.active(true); // the down test below counts on the active (250 ms) ping
 
