@@ -4121,10 +4121,68 @@ Round 1 scoped the `.ios-expired` rules to `mac/control.css`, which only the Dir
 
 Rendered in Chrome through `agent-browser` at a 1500×1400 viewport. After the change Direct and Mesh measure identically: at 320 px the header row is 131 px tall with the hint at 294 px and the controls cell at 0, the two field rows are 95 px with a 260 px input, and the action row is 98 px with one 231 px button; at 484 px the action row is 95 px with the hint at 189 px and one 259 px button; at 760 px the field rows are one line. No row has horizontal overflow (`scrollWidth === clientWidth`) at any width. Screenshots: `~/orca/tmp/ios-sign-fixture-r2/{direct,mesh}-{light,dark}.png`.
 
+Corrected in the round-3 receipt at the end of this file: at 484 px the 259 px is the controls cell; its visible button is 231 px.
+
 ### Limitations
 
 - The wrapping is verified by DOM measurement and screenshots in Chrome, not by the Node test; the Node test pins the class hook and the sheet placement.
 - No live Mac window or Electron app ran, so the widths are fixture stage widths. 484 is a stress width, not the asserted minimum.
 - German stands in for long translations; no other language was rendered.
 - Dark appearance was forced through `prefers-color-scheme` in Chrome; the app follows the OS.
+- No device, input, contact, account, signing, network or heavy build was used, and nothing was pushed.
+
+## 2026-12-15 · Expired signing card, round 3
+
+Writer 2/8, round 3/3, on `94d5b937`, branch `t3/polish-mac-signing-panel`. Head: this commit, on top of `94d5b937`. No production change.
+
+### Why
+
+Round 2's measured sentence named the 484 px controls cell's width as the button's. It also left the layout evidence as a screenshot judgement; this round makes it a repeatable check over the existing fixture.
+
+### Correction to the round-2 measurement
+
+| Round 2 said | What was measured (Chrome, fixture stage) |
+|---|---|
+| "at 484 px the action row is 95 px with the hint at 189 px and one 259 px button" | At 484 px the action row's hint is 189 px (188.7), its controls cell is 259 px (259.3) and its visible button is 231 px (230.6). The 259 was the controls cell, not the button. The button is the same 231 px at 320 and 760. |
+
+The hint figure and the 259 px cell were right; only the button's width was misattributed. Direct and Mesh still measure identically.
+
+### What changed
+
+- `mac/dev/ios-sign-expired.html`: `?check` measures each rendered stage (stage, card, card overflow, and per row its scrollWidth against clientWidth, hint, text, controls and every button width) and writes JSON to `#layout-check`. It renders and sends nothing.
+- `mac/dev/ios-sign-layout-check.js` (new): runs that page in headless Chrome for `?mode=direct` and `?mode=mesh` with no npm dependency, and fails when a row overflows its box, the card overflows its stage, the action row loses its hint, controls cell or visible button, a button is wider than its controls cell, or Direct and Mesh differ at 320, 484 or 760 px. `CHROME` overrides the browser path.
+- `docs/tests.md`: the Mac iOS signing identity row records the layout check, and the command list says how to run it and that it needs Chrome.
+
+### Measurements at the required widths (Direct = Mesh)
+
+All rows at every width have `scrollWidth === clientWidth` (overflow 0), and the card never overflows its stage. The action row, the last row of the card:
+
+| Width | Hint | Controls cell | Visible button |
+|---|---|---|---|
+| 320 | 294 | 294 | 231 (230.6) |
+| 484 | 189 (188.7) | 259 (259.3) | 231 (230.6) |
+| 760 | 327 (326.7) | 397 (397.3) | 231 (230.6) |
+
+### Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Layout check, green | `node mac/dev/ios-sign-layout-check.js` | 0 (`ok: no row of the Expired card overflows at 320, 484 or 760 px, in Direct and Mesh`) |
+| Mutant: the hint cannot wrap | the same, `.ios-expired .row .hint { white-space: nowrap; }` added to `mac/control-layout.css` | 1 (16 failures, first `direct f1 row 1: overflows its box by 938 px`) |
+| Mutant: the `.ios-expired` rules removed | the same | 0, see Limits |
+| No Chrome | `CHROME=/nonexistent/chrome node mac/dev/ios-sign-layout-check.js` | 2 (`skip: no Chrome at /nonexistent/chrome; set CHROME=<path>. Nothing was checked.`) |
+| Syntax | `node --check mac/dev/ios-sign-layout-check.js` | 0 |
+| UI fixture | `node shared/test/ui-ios-sign.js` | 0 (`ui-ios-sign: ok`) |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+The mutant edit was reverted; `git diff --exit-code -- mac/control-layout.css` was clean afterwards.
+
+### Limits
+
+- The check measures overflow and structure; it does not assert the exact pixel values above. They depend on Chrome, its font, and the platform, and are recorded here as the reviewed measurement.
+- With the `.ios-expired` wrapping rules removed the check still exits 0: the base flex row squeezes the hint (53 px at 320 in Mesh) instead of overflowing. It is a guard against real overflow, not a regression test of the wrapping itself; `shared/test/ui-ios-sign.js` pins the rules' presence and sheet.
+- Chrome must be installed. Without it the check skips with exit 2, so a green run is the only run that proves anything. It is not in hosted CI.
+- Only the light appearance and the fixture's German copy were measured, at fixture stage widths, not in a live Mac window or Electron app.
 - No device, input, contact, account, signing, network or heavy build was used, and nothing was pushed.
