@@ -1,3 +1,59 @@
+# Receipt: the pointer never follows a private mirror
+
+- Branch: `t3/pointer-privacy-fix` (from fork main `74c79590`)
+- Code head: `d295e83712a9a965840e228fc9f66d3b129ffd9b`
+- This receipt commit is on top; code diff vs `74c79590` is two files only.
+
+## Why
+
+Astra settle HOLD named this the single remaining REAL High: `PointerScreen`
+did not propagate `Display.FLAG_PRIVATE`, so `pointerDisplay()` built its
+`ScreenState` with `appWindow` only and neither the panel choice nor either
+fallback excluded a screen-share mirror (private virtual display, `AUTO_MIRROR`
+alone, `STATE_ON` while running). With the inner panel off, the mirror could
+take the pointer and the Mac was told the mirror's scaled size.
+
+## What changed (code commit `d295e837`)
+
+`android/app/src/main/java/com/twindesk/android/PointerDisplay.kt` (+17/−6):
+
+- `PointerScreen.virtual` (default `false`).
+- `Display.madeByApp()` = `FLAG_PRIVATE` set or the scrcpy app-window name.
+- `Display.pointerScreen()` sets `virtual = madeByApp()`; `activeDisplay()`
+  maps with `madeByApp()` and falls back past app-made displays.
+- `pointerDisplay()` maps with `it.virtual`, active fallback is
+  `firstOrNull{id} ?: firstOrNull{!virtual} ?: first()`, DeX pick adds
+  `&& !virtual`.
+- `activeDisplayId`, `displayChangeMatters`, `ShareDisplay`/`following`
+  untouched: `followId` behavior preserved.
+
+`android/app/src/test/java/com/twindesk/android/PointerDisplayTest.kt` (+48):
+
+- `aVirtualDisplayIsNeverThePointerTargetEvenWhenOn` (private mirror before
+  cover, private-only mirror-first fallback, scrcpy window, DeX
+  private-presentation without monitor).
+- `aPrivateMirrorDisplayIsNotThePointer` (real `ShadowDisplayManager` display
+  with `FLAG_PRIVATE` + `STATE_ON`).
+- Default-panel-off was already covered by
+  `thePointerFollowsTheCoverDisplayWhenTheInnerPanelIsOff`, kept as is.
+
+## Tests
+
+| Suite | Command (from `android/`) | Result |
+|---|---|---|
+| `PointerDisplayTest` | `./gradlew :app:testFullDebugUnitTest --tests 'com.twindesk.android.PointerDisplayTest' --tests 'com.twindesk.android.PointerTest' --tests 'com.twindesk.android.PointerFrameTest' --offline` | 12 + 11 + 4 = 27/27, 0 failures, 0 errors |
+| Mutation | source fix reverted | both new tests fail (writer-checked) |
+| Astra 6.3 re-verify | independent, `--rerun` 12/12 | **PASS — mergeable**, no scope creep, no secrets/signing/owner-blocked items |
+
+## Push
+
+- FF check: `origin/main` (`74c79590`) is an ancestor of this branch; push is
+  `git push origin t3/pointer-privacy-fix` (new ref, no force, no tag moves).
+- Keychain lane (`t3/macos-keychain-prompt`, Astra HOLD on missing helper
+  entitlements + migration-write abort risk) stays parked, untouched.
+
+---
+
 # Integration receipt: t3-integrated-final2 (SubQ writer, round 1/3)
 
 - worktree: `~/orca/tmp/t3-integrated-final2`
