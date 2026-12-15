@@ -29,7 +29,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   // Deterministic operation counts for the cost tests: a repaint's class toggles, a
   // day label's date formatting and a picker option's creation, whatever the size of
   // the loaded library.
-  const ops = { toggles: 0, dayLabels: 0, options: 0 };
+  const ops = { toggles: 0, dayLabels: 0, options: 0, optionMoves: 0, optionRemoves: 0 };
   class CountingDate extends Date {
     toLocaleDateString(...args) { ops.dayLabels++; return super.toLocaleDateString(...args); }
   }
@@ -138,7 +138,20 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
         if (!this.parentNode) return;
         const i = this.parentNode.children.indexOf(this);
         if (i >= 0) this.parentNode.children.splice(i, 1);
+        if (this.tag === 'option') ops.optionRemoves++;
         detach(this);
+      },
+      insertBefore(n, ref) {
+        if (!n || typeof n !== 'object') return n;
+        if (n.parentNode) {
+          const i = n.parentNode.children.indexOf(n);
+          if (i >= 0) n.parentNode.children.splice(i, 1);
+        }
+        const at = ref ? this.children.indexOf(ref) : -1;
+        if (at >= 0) this.children.splice(at, 0, n); else this.children.push(n);
+        n.parentNode = this;
+        if (n.tag === 'option') ops.optionMoves++;
+        return n;
       },
       matches(selector) {
         return selector.split(',').map((s) => s.trim()).some((s) => {
@@ -171,12 +184,20 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
       append(...nodes) {
         for (const n of nodes) {
           if (n == null || n === false) continue;
-          if (typeof n === 'object') n.parentNode = this;
+          if (typeof n === 'object') {
+            n.parentNode = this;
+            if (n.tag === 'option') ops.optionMoves++;
+          }
           this.children.push(n);
         }
       },
       replaceChildren(...nodes) {
-        for (const c of this.children) if (c && typeof c === 'object') detach(c);
+        for (const c of this.children) {
+          if (c && typeof c === 'object') {
+            if (c.tag === 'option') ops.optionRemoves++;
+            detach(c);
+          }
+        }
         this.children = [];
         this.append(...nodes);
       },
@@ -551,6 +572,54 @@ test('Paging a large library repaints only what changed and formats each day onc
   assert.equal(s.daySelect.value, keptDay, 'the picker keeps its chosen day');
   assert.equal(s.daySelect.children[1], kept, 'a day that did not change keeps its option');
   assert.match(s.daySelect.children[0].textContent, /\(1 loaded\)$/);
+});
+
+test('Paging a large library reattaches each day option once and removes none', () => {
+  const dayTs = (n) => { const d = new Date(2026, 10, 27, 12); d.setDate(d.getDate() - n); return d.getTime(); };
+  const page = (p) => Array.from({ length: 120 }, (_, i) => {
+    const n = p * 120 + i;
+    return { id: `p${n}`, video: false, at: dayTs(Math.floor(n / 2)), name: `P_${n}.jpg`, size: 1 };
+  });
+  const f = mountMedia();
+  f.selectBtn.onclick();
+  f.ops.optionMoves = 0;
+  f.ops.optionRemoves = 0;
+  let next = '';
+  for (let p = 0; p < 10; p++) {
+    f.deliverList(page(p), { before: next, more: p < 9, next: `n${p + 1}` });
+    next = `n${p + 1}`;
+  }
+  assert.equal(f.daySelect.children.length, 600);
+  // Rebuilding the whole option list per page reattached 3300 options and detached 2700.
+  // A page only adds days after the loaded ones, so each option is attached once and none leaves.
+  assert.deepEqual([f.ops.optionMoves, f.ops.optionRemoves], [600, 0],
+    `reattached ${f.ops.optionMoves} options, removed ${f.ops.optionRemoves}`);
+
+  // The order stays newest day first, and the chosen day is the real selected option.
+  const values = f.daySelect.children.map((o) => o.value);
+  assert.deepEqual(values, [...values].sort().reverse());
+  const chosen = f.daySelect.children[3];
+  f.pickDay(chosen.value);
+  assert.equal(f.daySelect.value, chosen.value);
+  f.deliverDelete({ ids: ['p0'], failed: 0, confirm: 0 });
+  assert.equal(f.daySelect.value, chosen.value, 'the chosen day survives a count change');
+  assert.equal(f.daySelect.children[3], chosen, 'the selected option element is reused');
+  assert.match(f.daySelect.children[0].textContent, /\(1 loaded\)$/);
+
+  // A later page with a day newer than every loaded one moves that single option to the
+  // front; the rest keep their order and identity.
+  const last = f.daySelect.children[f.daySelect.children.length - 1];
+  f.ops.optionMoves = 0;
+  f.ops.optionRemoves = 0;
+  f.deliverList([{ id: 'newer', video: false, at: dayTs(-1), name: 'N.jpg', size: 1 }], { before: next, more: false, next: '' });
+  assert.equal(f.daySelect.children.length, 601);
+  const newer = new Date(dayTs(-1));
+  const newerKey = `${newer.getFullYear()}-${String(newer.getMonth() + 1).padStart(2, '0')}-${String(newer.getDate()).padStart(2, '0')}`;
+  assert.equal(f.daySelect.children[0].value, newerKey);
+  assert.equal(f.ops.optionMoves, 1, 'only the out-of-place option is reattached');
+  assert.equal(f.ops.optionRemoves, 0);
+  assert.equal(f.daySelect.children[f.daySelect.children.length - 1], last, 'the rest keep their identity');
+  assert.equal(f.daySelect.value, chosen.value, 'the chosen day is still selected after a reorder');
 });
 
 test('Photos grid keyboard: day headings are not tab stops and a removed focused tile hands focus to a tile', () => {
