@@ -767,6 +767,41 @@ assert.ok(byClass('cp-rule').attributes['aria-label'].includes('This Mac'), 'ful
   rows[0].focus();
   document.dispatchEvent('keydown', { key: 'Backspace', target: rows[0], preventDefault() {} });
   assert.equal(saved.rules.length, 1, 'Backspace removes the focused portal');
+
+  // Keyboard focus on a saved SVG portal line survives a redraw: the hit line is rebuilt each
+  // redraw, so it is found again by its rule id in the panel it was focused in.
+  editor.update(portalState());
+  const hitIn = (cls) => all(byClass(cls)).find((n) => classOf(n).split(' ').includes('cp-saved-hit'));
+  for (const panelCls of ['cp-mine', 'cp-theirs']) {
+    editor.update(portalState());
+    const before = hitIn(panelCls);
+    assert.ok(before, `a saved portal hit line is drawn in ${panelCls}`);
+    before.focus();
+    assert.equal(document.activeElement, before);
+    editor.update({ kvm: { portalsOn: true }, input: { where: 'home', portals: { supported: true, on: true, mine, peers: [{ ...pc, rules: [r1, r2, mk(`pol-3-${panelCls}`, { source: { display: '2', side: 'left', from: 0, to: 1 }, target: { display: '3', side: 'left', from: 0, to: 1 } })] }] } } });
+    assert.notEqual(document.activeElement, before, `${panelCls}: the old hit line was replaced`);
+    assert.ok(classOf(document.activeElement).split(' ').includes('cp-saved-hit'), `${panelCls}: focus returns to the rebuilt saved line, not the card`);
+    assert.ok(all(byClass(panelCls)).includes(document.activeElement), `${panelCls}: focus returns within the same panel`);
+    assert.equal(document.activeElement.attributes['data-rule-id'], before.attributes['data-rule-id'], `${panelCls}: focus returns to the same portal`);
+  }
+
+  // A focused peer that disconnects is not replaced by another peer's rule with the same id: the
+  // hit line keeps the peer it was drawn for, so focus falls back to the card and Delete on the
+  // card cannot remove the replacement peer's rule.
+  {
+    const peerA = { ...pc, id: 'peer-a', rules: [mk('pol-1')] };
+    const peerB = { ...pc, id: 'peer-b', rules: [mk('pol-1')] };
+    const withPeer = (peer) => ({ kvm: { portalsOn: true }, input: { where: 'home', portals: { supported: true, on: true, mine, peers: [peer] } } });
+    editor.update(withPeer(peerA));
+    const hitA = all(byClass('cp-mine')).find((n) => classOf(n).split(' ').includes('cp-saved-hit'));
+    assert.ok(hitA, 'the focused peer draws a saved hit line');
+    hitA.focus();
+    saved = null;
+    editor.update(withPeer(peerB));
+    assert.equal(document.activeElement, editor.el, 'focus falls back to the card when the focused peer is gone');
+    document.dispatchEvent('keydown', { key: 'Delete', target: document.activeElement, preventDefault() {} });
+    assert.equal(saved, null, "Delete on the card does not remove the replacement peer's rule");
+  }
 }
 
 console.log('cursor portal editor: switch, visual pick, keys, add, edit in place, drag, hover, make room, split target, undo, Escape, remove, context menu, local/remote reverse, icons, shortcuts, history passed');

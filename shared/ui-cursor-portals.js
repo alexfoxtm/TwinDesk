@@ -336,6 +336,16 @@ const CursorPortalsUI = {
       const active = typeof document !== 'undefined' ? document.activeElement : null;
       if (!isInCard(active) && typeof wrap.focus === 'function') wrap.focus({ preventScroll: true });
     };
+    // A saved portal's hit line is rebuilt on every redraw, so it is found again by its rule id.
+    const findSavedHit = (root, id) => {
+      if (!root || !id) return null;
+      for (const child of Array.from(root.children || [])) {
+        if (hasClass(child, 'cp-saved-hit') && getAttr(child, 'data-rule-id') === id) return child;
+        const found = findSavedHit(child, id);
+        if (found) return found;
+      }
+      return null;
+    };
     const isInputNode = (node) => {
       if (!node) return false;
       const tag = String(node.tagName || node.tag || '').toLowerCase();
@@ -749,6 +759,8 @@ const CursorPortalsUI = {
           x1: a.x, y1: a.y, x2: b.x, y2: b.y,
           class: 'cp-saved-hit', tabindex: 0, role: 'button',
           'data-rule-id': rule.id,
+          // The rule id is only unique within a peer, so the line also names the peer it was drawn for.
+          'data-peer-id': peerId,
           'aria-label': `${t('Edit portal')}: ${summary}`,
         };
         if (info.coincident) hitAttrs['data-coincident'] = 'true';
@@ -1695,6 +1707,7 @@ const CursorPortalsUI = {
       if (!isInCard(active)) return null;
       if (hasClass(active, 'cp-handle')) return { kind: 'handle', end: getAttr(active, 'data-end'), which: getAttr(active, 'data-handle') };
       if (hasClass(active, 'cp-rule')) return { kind: 'row', id: getAttr(active, 'data-rule-id') };
+      if (hasClass(active, 'cp-saved-hit')) return { kind: 'saved', id: getAttr(active, 'data-rule-id'), peer: getAttr(active, 'data-peer-id'), end: isNodeIn(active, theirsP.el) ? 'dst' : 'src' };
       return { kind: 'node', node: active };
     }
     function restoreFocus(savedFocus) {
@@ -1706,6 +1719,10 @@ const CursorPortalsUI = {
       } else if (savedFocus.kind === 'row') {
         const entry = rowControls.get(savedFocus.id);
         if (entry && entry.row && typeof entry.row.focus === 'function') { entry.row.focus(); return; }
+      } else if (savedFocus.kind === 'saved' && savedFocus.peer === peerId) {
+        const P = savedFocus.end === 'dst' ? theirsP : mineP;
+        const hit = findSavedHit(P.svg, savedFocus.id);
+        if (hit && typeof hit.focus === 'function') { hit.focus(); return; }
       } else if (savedFocus.kind === 'node' && isInCard(savedFocus.node)) {
         return;
       }

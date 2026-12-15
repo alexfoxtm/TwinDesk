@@ -5409,3 +5409,100 @@ above, 21/21 green. Round 2 reran the same related suites in this worktree: exit
 
 - Robolectric dispatches the events to the `ComposeView`; no device, emulator or real WebView content ran.
 - The native view is a recording `View`, not the WebView, so the assertion is about which actions interop delivers, not what a WebView would do with them.
+
+---
+
+# Receipt: keyboard focus restore onto saved SVG portal lines (SubQ writer FIX, round 1/3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d19364fd-414cdebe1c45cbb5`
+- Branch: `t3/restore-svg-keyboard-focus`, base `984910e1`
+- Files: `shared/ui-cursor-portals.js`, `shared/test/cursor-portals-ui.js`, `docs/tests.md`, `UPSTREAMS.md`, this receipt. No push, no device, no build, no stash.
+- Task: the deferred item in `UPSTREAMS.md` under the #475/#474 integration, "focus restore onto saved SVG portal lines (the hit line is rebuilt each redraw)".
+
+## Finding
+
+`drawPanel()` clears each panel's SVG (`svg.replaceChildren()`) on every redraw, so a saved portal's focusable hit line (`.cp-saved-hit`, `tabindex=0`) is a new node each time. `captureFocus()` kept a focused hit line as a generic `{ kind: 'node' }`, and `restoreFocus()` did nothing for a detached node, so focus fell to the card. Verified before the fix: the new assertion failed with `cp-mine: focus returns to the rebuilt saved line, not the card` (exit 1).
+
+## Fix (code only, narrow)
+
+- `findSavedHit(root, id)`: walks the panel's SVG for the rebuilt `.cp-saved-hit` carrying the rule id.
+- `captureFocus()`: a focused hit line becomes `{ kind: 'saved', id, end }`, where `end` is `dst` when it is in the Destination panel and `src` otherwise.
+- `restoreFocus()`: finds the rebuilt hit line in that panel and focuses it. If the portal is gone (removed, or now hidden while editing), it falls back to the card exactly as before.
+
+Unchanged: `Enter`/`Space`, `ContextMenu`/`Shift+F10`, `Tab`, `Backspace`/`Delete`, the pointer handlers, the pairing/permission paths, and the menu focus rules.
+
+## Exits (read from the log)
+
+Node v26.15.0 on the host.
+
+| Check | Command | Exit |
+|---|---|---|
+| Green after the fix | `node shared/test/cursor-portals-ui.js` | 0 (`cursor portal editor: … history passed`) |
+| Mutant: restore branch disabled (`if (false && hit …)`) | same | 1 (`cp-mine: focus returns to the rebuilt saved line, not the card`) |
+| Mutant: capture always `end: 'src'` | same | 1 (`cp-theirs: focus returns within the same panel`) |
+| Restored | same | 0 |
+| Adjacent: KVM geometry | `node shared/test/cursor-portals-kvm.js` | 0 |
+| Adjacent: rule model | `node shared/test/cursor-portals.js` | 0 |
+| Adjacent: process | `node shared/test/cursor-portals-process.js` | 0 |
+| Adjacent: IPC | `node shared/test/cursor-portals-ipc.js` | 0 |
+| Syntax | `node --check shared/ui-cursor-portals.js`, `node --check shared/test/cursor-portals-ui.js` | 0 each |
+
+## Docs
+
+- `docs/tests.md`, Cursor portal direction row: adds that a saved SVG portal line keeps keyboard focus across a redraw, in the panel it was focused in.
+- `UPSTREAMS.md` #475/#474 row: the deferred note now records that the fork has it.
+
+## Limits
+
+- The page is the stand-in fake DOM in `shared/test/cursor-portals-ui.js`, not a real browser: no pixels, and its `focus()` only sets `document.activeElement`, so no real focus/blur event dispatch or `:focus-visible` styling is asserted.
+- Only saved portal hit lines are restored. Edge hit lines (`.cp-edge`) and the selected-range bar remain generic nodes and still fall back to the card.
+- A portal removed, or entering edit mode where no hit line is drawn, loses the line and restores to the card as before.
+- No device, screen input, contacts, signing or heavy build ran.
+
+---
+
+# Receipt: focus restore keeps the peer (SubQ writer FIX, round 2/3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d19364fd-414cdebe1c45cbb5`
+- Branch: `t3/restore-svg-keyboard-focus`, base `3ce71d82` (round 1)
+- Files: `shared/ui-cursor-portals.js`, `shared/test/cursor-portals-ui.js`, `docs/tests.md`, `UPSTREAMS.md`, this receipt. No push, no device, no build, no stash.
+
+## Finding
+
+Rule ids are unique only within one peer. A focused saved hit line was captured as `{ kind: 'saved', id, end }`, so if the focused peer disconnected and a replacement peer reused that rule id, `restoreFocus()` focused the replacement's hit line. The document Delete handler reads `data-rule-id` from the focused node and removes that rule from the selected peer, so Delete could remove another peer's rule.
+
+## Fix
+
+- The saved hit line carries `data-peer-id`, the peer it was drawn for.
+- `captureFocus()` records it as `peer`.
+- `restoreFocus()` restores only when `savedFocus.peer === peerId`; otherwise it falls back to the card as before.
+
+The legitimate redraw restore is unchanged: same peer, same rule id, same panel.
+
+## Exits (read from the log)
+
+Node v26.15.0 on the host.
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node shared/test/cursor-portals-ui.js` | 1 (`focus falls back to the card when the focused peer is gone`) |
+| Green after the fix | same | 0 (`… history passed`) |
+| Mutant: peer check removed | same | 1 (same assertion) |
+| Restored | same | 0 |
+| Adjacent: KVM geometry | `node shared/test/cursor-portals-kvm.js` | 0 |
+| Adjacent: rule model | `node shared/test/cursor-portals.js` | 0 |
+| Adjacent: process | `node shared/test/cursor-portals-process.js` | 0 |
+| Adjacent: IPC | `node shared/test/cursor-portals-ipc.js` | 0 |
+| Syntax | `node --check shared/ui-cursor-portals.js`, `node --check shared/test/cursor-portals-ui.js` | 0 each |
+
+## Docs
+
+- `docs/tests.md`, Cursor portal direction row: the focus restore is same-peer only, so a replacement peer that reuses the rule id cannot be deleted by an inherited focus.
+- `UPSTREAMS.md` #475/#474 row: the fork note says the restore is only while the same computer is selected.
+
+## Limits
+
+- The test uses the stand-in fake DOM, not a real browser; `focus()` only sets `document.activeElement`, so no focus/blur events or `:focus-visible` styling are asserted.
+- Only the saved hit line is guarded. The list row restore (`kind: 'row'`) still matches by rule id alone, so a replacement peer's row with the same id could take focus the same way. Left as is because the finding named the hit line.
+- A peer that disconnects with no replacement loses the line and restores to the card as before.
+- No device, screen input, contacts, signing or heavy build ran.
