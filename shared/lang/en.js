@@ -1186,6 +1186,7 @@
   "Rename": "Rename",
   "Reply": "Reply",
   "Reply here once the phone shows this chat’s notification again.": "Reply here once the phone shows a notification from this chat.",
+  "This notification expired. Reply from the next notification.": "This notification expired. Reply from the next notification.",
   "Resolution": "Resolution",
   "Restart": "Restart",
   "Restart TwinDesk": "Restart TwinDesk",

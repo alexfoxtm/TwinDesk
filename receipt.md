@@ -6615,3 +6615,54 @@ test file matches its committed form.
 - Test-only: no product code changed, no build ran, nothing installed.
 - The fake DOM is a stand-in page; no real browser, device or input was involved.
 - No contacts, signing, stash, push or delegation.
+
+---
+
+# Receipt: the expired Reply notice points at the next notification
+
+- Worktree: `.t3/worktrees/twindesk/t3-3d2f0a68-3b5b6fd3f99941c4`
+- Branch: `t3/clarify-expired-reply-copy`, based on `63ac94ab`
+- Files: `shared/notifpop-page.js`, the nine `shared/lang/*.js` catalogs, `shared/test/notifpop-escape.js`,
+  `docs/tests.md` (its existing pop-up Reply row), this receipt. No push.
+
+## Why
+
+After the phone's `gone`, an open Reply window is marked expired and its typed words are kept, but
+the old notice said "Reply here once the phone shows this chat's notification again." That reads as
+if the kept draft could be sent once a notification returns. In Direct and Mesh a `gone` removes the
+history row and the next post is bound to a new Reply session, so the old draft stays on its expired
+window and cannot send to the replacement.
+
+## Change
+
+Only the expired notice changed, to "This notification expired. Reply from the next notification."
+It names no draft, so it reads the same with or without one, and it does not promise a resend. The
+previous key is untouched because `shared/ui-messages.js` still uses it for chat notes. The new key
+is in `en` and translated in `de`, `es`, `he`, `pt-BR`, `ru`, `tr`, `zh-CN` and `zh-TW`; the runtime
+(draft keeping, Send disabled, expiry, timers) is unchanged.
+
+`shared/test/notifpop-escape.js` asserts the exact notice and a disabled Send both without a draft
+and with a kept draft, which still stays in the box. `docs/tests.md`'s pop-up Reply cancellation row
+now says the same.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Pop-up Reply fixture | `~/orca/tmp/node-22.24.0/bin/node shared/test/notifpop-escape.js` | 0 (`notifpop escape ok`) |
+| Catalog keys and placeholders | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n.js` | 0 (3914 catalog entries) |
+| Pop-up manager | `~/orca/tmp/node-22.24.0/bin/node shared/test/notifpop.js` | 0 (`notifpop ok`) |
+| Pop-up cap | `~/orca/tmp/node-22.24.0/bin/node shared/test/notifpop-cap.js` | 0 (`notifpop cap ok`) |
+| Catalog loading | `~/orca/tmp/node-22.24.0/bin/node shared/test/lang-pick.js` | 0 (9 pages load one language) |
+| Syntax (each file) | `~/orca/tmp/node-22.24.0/bin/node --check shared/notifpop-page.js` then the same for `shared/test/notifpop-escape.js` | 0 each |
+| Mutation: the old notice restored in the page | the fixture command above | 1 (`without a draft: the notice points at the next notification`; actual was the old key) |
+
+The mutation was reverted; `git diff` shows only the intended changes.
+
+## Limits
+
+- Synthetic renderer only: a stand-in DOM and Electron, the real page/preload/manager scripts. No
+  real notification, window, phone, device or input.
+- The assertions read the English source; the eight translations pass the catalog key/placeholder
+  check but were not rendered or reviewed by a native speaker.
+- No contacts, signing, stash, push, delegation or heavy build.

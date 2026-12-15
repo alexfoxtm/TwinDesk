@@ -1184,6 +1184,7 @@
   "Rename": "Yeniden adlandır",
   "Reply": "Yanıtla",
   "Reply here once the phone shows this chat’s notification again.": "Telefon bu sohbetin bildirimini tekrar gösterdiğinde burada yanıtlayın.",
+  "This notification expired. Reply from the next notification.": "Bu bildirim sona erdi. Bir sonraki bildirimden yanıtlayın.",
   "Resolution": "Çözünürlük",
   "Restart": "Yeniden başlat",
   "Restart TwinDesk": "TwinDesk'i Yeniden Başlat",

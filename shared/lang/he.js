@@ -1175,6 +1175,7 @@
   "Rename": "שנה שם",
   "Reply": "השב",
   "Reply here once the phone shows this chat’s notification again.": "השב כאן לאחר שהטלפון יציג התראה מצ'אט זה.",
+  "This notification expired. Reply from the next notification.": "ההתראה הזו פגה. השב מתוך ההתראה הבאה.",
   "Resolution": "רזולוציה",
   "Restart": "הפעל מחדש",
   "Restart TwinDesk": "הפעל מחדש את TwinDesk",

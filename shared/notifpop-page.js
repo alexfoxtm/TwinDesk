@@ -92,8 +92,9 @@
     row.replaceChildren(...btns);
     row.hidden = !btns.length || replying;
     $('replyRow').hidden = !replying;
-    // Refused or expired: the typed words stay in the box; an expired offer cannot be sent again.
-    $('notice').textContent = st.notice === 'expired' ? t('Reply here once the phone shows this chat’s notification again.')
+    // Refused or expired: the typed words stay in the box. An expired offer cannot send, and in
+    // Direct and Mesh the next notification is a new Reply session, so the notice points there.
+    $('notice').textContent = st.notice === 'expired' ? t('This notification expired. Reply from the next notification.')
       : st.notice === 'refused' ? t('Not sent') : '';
     $('notice').hidden = !$('notice').textContent;
     $('send').disabled = st.notice === 'expired';
