@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Renders mac/dev/ios-sign-expired.html in headless Chrome for both windows (Direct and Mesh) and
-// asserts that the Expired signing card really fits: no row of the card overflows its own box and
-// the card never overflows its stage, at 320, 484 and 760 px. The fixture measures itself in
-// ?check mode; this runner only reads the numbers. Chrome is used as installed, with no npm
-// dependency. `CHROME` overrides the browser path. It is not part of hosted CI.
+// asserts that the Expired signing card really fits and its hints stay usable: no row or hint of
+// the card overflows its own box, every visible hint renders its text, and at the narrowest width
+// the controls never squeeze the text column below their own width, at 320, 484 and 760 px. The
+// fixture measures itself in ?check mode; this runner only reads the numbers. Chrome is used as
+// installed, with no npm dependency. `CHROME` overrides the browser path and `FIXTURE` the page,
+// so a disposable copy can be checked. It is not part of hosted CI.
 //
 // Exit: 0 every required width passed; 1 an assertion failed; 2 no Chrome, so nothing was checked.
 'use strict';
@@ -27,10 +29,14 @@ if (!chrome || !fs.existsSync(chrome)) {
   process.exit(2);
 }
 
-const fixture = path.join(__dirname, 'ios-sign-expired.html');
+const fixture = process.env.FIXTURE
+  ? path.resolve(process.env.FIXTURE)
+  : path.join(__dirname, 'ios-sign-expired.html');
 const MODES = ['direct', 'mesh'];
 // The fixture's f1, f2, f3 are the Apple ID form at 320, 484 and 760 px.
 const REQUIRED = [['f1', 320], ['f2', 484], ['f3', 760]];
+// The narrowest required width, where a row's controls must wrap under its text, not squeeze it.
+const NARROW = Math.min(...REQUIRED.map(([, width]) => width));
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-layout-check.'));
 
 const read = (mode) => {
@@ -67,7 +73,8 @@ for (const mode of MODES) {
     const line = (key) => rows.map((r) => r[key]).join('/');
     console.log(
       `  ${stage.id} stage ${stage.stage}: card ${stage.card} (overflow ${stage.cardOverflow}), ` +
-      `rows ${line('row')}, hint ${line('hint')}, controls ${line('controls')}, ` +
+      `rows ${line('row')}, hint ${line('hint')} (overflow ${line('hintOverflow')}, lines ${line('hintLines')}), ` +
+      `controls ${line('controls')}, ` +
       `buttons ${rows.map((r) => `[${r.buttons.join(',')}]`).join('/')}, ` +
       `row overflow ${line('overflow')}`,
     );
@@ -80,6 +87,16 @@ for (const mode of MODES) {
     if (stage.cardOverflow > 0) fail(`${mode} ${id}: card content overflows by ${stage.cardOverflow} px`);
     stage.rows.forEach((row, i) => {
       if (row.overflow > 0) fail(`${mode} ${id} row ${i + 1}: overflows its box by ${row.overflow} px`);
+      // A hint with width is visible: it must not clip its own text, and it must render a line.
+      if (row.hint > 0) {
+        if (row.hintOverflow > 0) fail(`${mode} ${id} row ${i + 1}: the hint clips its text by ${row.hintOverflow} px`);
+        if (!(row.hintLines > 0)) fail(`${mode} ${id} row ${i + 1}: the hint renders no line`);
+      }
+      // At the narrowest width the controls must wrap under the text instead of shrinking it: a
+      // text column narrower than the controls it shares a line with is the squeeze this guards.
+      if (stage.stage === NARROW && row.hint > 0 && row.controls > 0 && row.text + 1 < row.controls) {
+        fail(`${mode} ${id} row ${i + 1}: the controls (${row.controls} px) squeeze the text (${row.text} px) at ${NARROW} px; they should wrap under it`);
+      }
     });
     const action = stage.rows[stage.rows.length - 1];
     if (!action) { fail(`${mode} ${id}: no rows`); continue; }
@@ -105,4 +122,4 @@ if (failures.length) {
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log(`\nok: no row of the Expired card overflows at 320, 484 or 760 px, in Direct and Mesh (Chrome ${chrome})`);
+console.log(`\nok: no row or hint of the Expired card overflows, and no hint is starved, at 320, 484 or 760 px, in Direct and Mesh (Chrome ${chrome})`);

@@ -5271,3 +5271,41 @@ false, so it is unchanged.
   delegated.
 - The proof covers that the first move came on the lane rather than the WSS;
   the rest of the suite still covers loss, ordering and the WSS fallback.
+
+## 2026-12-15 · Expired signing card layout check: hint usability
+
+Implementation sub-agent, round 1/1, on `e82d2d18`, worktree `t3-dab72bd2-0f0eb3788ca67cc8`. Test-only: `mac/dev/ios-sign-layout-check.js`, its fixture `mac/dev/ios-sign-expired.html`, `docs/tests.md` and this receipt. No runtime code changed.
+
+### Why
+
+The round-3 check above measured only each row's `scrollWidth` against `clientWidth`. With the `.ios-expired` wrapping rules removed, the base flex row shrinks the text column (`min-width: 0`) instead of overflowing, so the row report stays at 0 and the check still exited 0. At 320 px the action hint was 53 px wide with its text clipped, and the row grew to 285 px tall.
+
+### What changed
+
+- `mac/dev/ios-sign-expired.html`: each row now also reports `hintOverflow` (the hint's `scrollWidth` minus `clientWidth`) and `hintLines` (the rendered line boxes of the hint's text via a `Range`, deduped by top). Hidden and empty hints report 0 lines.
+- `mac/dev/ios-sign-layout-check.js`: `FIXTURE` selects the page, so a disposable copy can be checked. New failures: a visible hint that clips its text, a visible hint that renders no line, and, at the narrowest required width (320 px), a row whose controls are wider than its text column. The last is the squeeze itself: if the controls do not fit, they must wrap under the text rather than take its width. All three are comparisons of measured widths and line counts, with no pinned font, colour or pixel value.
+- `docs/tests.md`: the command paragraph and the Mac iOS signing identity row say what the check now asserts and that `FIXTURE` overrides the page.
+
+### Evidence
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin), Chrome `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`.
+
+The red proof used a disposable copy: `mac/dev/zz-red-layout.css` was `mac/control-layout.css` with the `.ios-expired` block deleted (0 `.ios-expired` selectors left), and `mac/dev/zz-red.html` was the fixture linking it. Both were deleted afterwards; `git status` shows only the four committed paths.
+
+| Check | Command | Exit |
+|---|---|---|
+| Green, unchanged runtime | `node mac/dev/ios-sign-layout-check.js` | 0 (`ok: no row or hint of the Expired card overflows, and no hint is starved, at 320, 484 or 760 px, in Direct and Mesh`) |
+| Red, wrapping rules removed | `FIXTURE=mac/dev/zz-red.html node mac/dev/ios-sign-layout-check.js` | 1 (8 failures, first `direct f1 row 2: the controls (154 px) squeeze the text (130 px) at 320 px; they should wrap under it`, and `direct f1 row 4: the hint clips its text by 41 px`) |
+| No Chrome | `CHROME=/nonexistent/chrome node mac/dev/ios-sign-layout-check.js` | 2 (`skip: no Chrome at /nonexistent/chrome; set CHROME=<path>. Nothing was checked.`) |
+| Syntax | `node --check mac/dev/ios-sign-layout-check.js` | 0 |
+| UI fixture | `node shared/test/ui-ios-sign.js` | 0 (`ui-ios-sign: ok`) |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+The red run failed in both modes on all three folded rows; the green run has hint overflow 0 on every row of every stage. At 320 px the action hint is 294 px over 3 lines in both modes, against 53 px over 17 lines in the red copy.
+
+### Limits
+
+- The squeeze rule is asserted at 320 px only: at 484 and 760 px the card may share a line with its controls, and the hint still wraps to a readable shape (5 lines at most here).
+- The assertions are relational, not the exact widths. Chrome, its fonts and the platform still decide the numbers, which is why none are pinned.
+- German copy stands in for long translations, and only the light appearance was rendered, at fixture stage widths, not in a live Mac window or Electron app.
+- No runtime edit, device, input, account, contact, stash, signing, push, delegation or heavy build was used.
