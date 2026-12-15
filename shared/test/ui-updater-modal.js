@@ -16,7 +16,7 @@ let activeElement = null;
 function el(tag) {
   return {
     tag, className: '', hidden: false, disabled: false, title: '', textContent: '', innerHTML: '',
-    attrs: {}, children: [], scrollHeight: 0, clientHeight: 0,
+    attrs: {}, children: [], scrollHeight: 0, clientHeight: 0, scrollWidth: 0, clientWidth: 0,
     setAttribute(k, v) { this.attrs[k] = v; },
     append(...items) { this.children.push(...items); },
     insertBefore(node, before) {
@@ -170,5 +170,28 @@ longItems[longItems.length - 1].focus();
 event = press('Tab');
 assert.equal(event.prevented, true, 'Tab at the last control is still contained with short notes');
 assert.equal(document.activeElement, longItems[0], 'a short notes body is skipped: Tab wraps to the first control');
+
+// A one-line digest (a long unbroken hash) widens the notes without making it taller, and the
+// box scrolls sideways too, so a body that only overflows horizontally is the same focus stop.
+notes.scrollHeight = 120;
+notes.clientHeight = 120;
+notes.scrollWidth = 900;
+notes.clientWidth = 220;
+longItems[longItems.length - 1].focus();
+event = press('Tab');
+assert.equal(event.prevented, true, 'Tab at the last control is contained with wide notes');
+assert.equal(document.activeElement, notes, 'Tab wraps to the sideways-overflowing notes');
+
+notes.focus();
+event = press('Tab', true);
+assert.equal(event.prevented, true, 'Shift+Tab at the wide notes is contained');
+assert.equal(document.activeElement, longItems[longItems.length - 1], 'Shift+Tab wraps from the wide notes to the last control');
+
+notes.scrollWidth = 220;
+notes.clientWidth = 220;
+longItems[longItems.length - 1].focus();
+event = press('Tab');
+assert.equal(event.prevented, true, 'Tab at the last control is contained when the notes fit both ways');
+assert.equal(document.activeElement, longItems[0], 'a body that fits both ways is skipped: Tab wraps to the first control');
 
 console.log('ui-updater-modal: synthetic releases render their own versions and notes');

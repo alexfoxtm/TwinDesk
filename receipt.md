@@ -9498,3 +9498,43 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; 
 - The combined Photos assertions run in the synthetic DOM of `shared/test/ui-media.js` with the real updater handler; it is not a native browser Tab walk.
 - The optional Photos browser fixture (`shared/test/photos-viewer-focus.html`) was not run: it does not open the updater, so it adds nothing to this notes focus stop.
 - No app build and no real Electron window; nothing is pushed.
+
+---
+
+# Receipt: the updater notes stop counts sideways overflow too (SubQ, R3 HOLD)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4e63d4f7-d6125bc4e2089f87`
+- Branch: `t3/integrate-photos-updater-boundaries`, base `1e053d00`.
+- Direction: close the R3 HOLD that the overflowing-notes focus stop only checked height. No device or screen input, contacts, real update, signing, stash, push, delegation or heavy build.
+
+## Why (R3 HOLD)
+
+The notes body is capped by CSS with `overflow-y: auto`, so a body that is wider than the box (a one-line digest, a long unbroken hash) also scrolls, sideways, while its height fits. It is then a native focus stop, but `shared/ui-updater-modal.js` pushed it into the Tab ring only when `scrollHeight > clientHeight`, so Tab skipped it and could leave the dialog's first stop unreachable from the end.
+
+## What changed
+
+- `shared/test/ui-updater-modal.js` first: the fake element carries `scrollWidth`/`clientWidth`, and a wide one-line digest with equal heights (900/220 wide, 120/120 tall) asserts both directions: Tab at the last control wraps to the notes, Shift+Tab from the notes wraps to the last control. A body that fits both ways stays skipped. The existing tall (900/220) and short (120/120) cases are kept as they were. The regression failed before the fix (`Tab wraps to the sideways-overflowing notes`: actual was the skip button) and passes after.
+- `shared/ui-updater-modal.js`: the stop condition is now `notes.scrollHeight > notes.clientHeight || notes.scrollWidth > notes.clientWidth`, with the comment naming both directions.
+- `docs/tests.md`: the Updater modal row now says overflow is either direction (a wide digest is a stop) and that a body fitting both ways is not.
+- `shared/ui-media.js` and its test are untouched; the Photos suite still mounts the real updater and stays green.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Updater suite (tall, wide, short notes) | `node --test shared/test/ui-updater-modal.js` | 0 (1 test, 1 pass) |
+| Photos suite (mounts the real updater) | `node --test shared/test/ui-media.js` | 0 (29 tests, 29 pass) |
+| Adjacent suites | `node --test shared/test/updater-precedence.js shared/test/ui-glass-updater-banner.js shared/test/web-fork-links.js` | 0 (6 tests, 6 pass) |
+| Syntax | `node --check` on `shared/ui-updater-modal.js` · `shared/test/ui-updater-modal.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Real DOM (headless Chrome, `--allow-file-access-from-files`)
+
+Fixture `~/orca/tmp/updater-wide/fixture.html` follows the scratch `review214.mp0eG8V8/fixture-control.html`: it loads this tree's `shared/updater.css` and the real `shared/ui-updater-modal.js`, then reports the notes sizes and where Tab lands. With a `SHA-512: ` + 128 `a` digest the notes measured `scrollWidth/clientWidth` 922/488 and equal heights 102/102; Tab from the last control reached the notes, and Shift+Tab from the notes reached the last control. The 80-line body (1833/206 tall) and the short body (118/118, no stop) behave as before. Against the pre-fix file (`git show HEAD:shared/ui-updater-modal.js`) the same wide case put Tab on the skip button, reproducing the HOLD.
+
+## Limits
+
+- The fixture drives the real handler with a plain event object and reads `preventDefault` and the focus it sets; it does not walk the browser's native Tab order.
+- No Electron window and no app build; nothing is pushed.
