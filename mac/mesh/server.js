@@ -78,8 +78,23 @@ class Server extends EventEmitter {
       this.port = this.https.address().port;
       this.emit('listening');
     });
-    this.tick = tick ? setInterval(() => this.liveness(), TICK_MS) : null;
+    this.tick = null; // the liveness timer: armed only while sockets exist (_arm), as in Direct mode (mac/server.js)
+    this.tickEnabled = tick; // tests with a fake clock call liveness() themselves
     this.unquiet = tick ? Quiet.onChange(() => this.liveness()) : null; // a hold reaches the other end at once
+  }
+
+  // Pings and silence checks every TICK_MS while any socket is open; with none, nothing wakes the app.
+  _arm() {
+    if (this.tick || !this.tickEnabled || this.closed) return;
+    this.tick = setInterval(() => {
+      this.liveness();
+      if (!this.sockets.size) this._disarm();
+    }, TICK_MS);
+  }
+
+  _disarm() {
+    clearInterval(this.tick);
+    this.tick = null;
   }
 
   // The primary client: setPrimary()'s device while it is connected; else the most recently
@@ -147,6 +162,7 @@ class Server extends EventEmitter {
       if (waiting.length >= 16) waiting[0].ws.terminate(); // a Set keeps insertion order: the oldest
     }
     this.sockets.add(ctx);
+    this._arm(); // liveness is needed only while something is connected
     ws.on('message', (data, isBinary) => this._onMessage(ws.ctx, data, isBinary, ws));
     CloseInfo.watch(ws, req.socket, now);
     ws.on('close', (code, reason) => this._onSocketClose(ws, code, reason));
@@ -179,6 +195,7 @@ class Server extends EventEmitter {
     }
     this.laptopPower?.dropCtx(ctx);
     this.sockets.delete(ctx);
+    if (!this.sockets.size) this._disarm(); // nothing left to keep alive
     const wasCurrent = ctx.authed && this.clients.get(ctx.deviceId) === ctx;
     if (wasCurrent) this.clients.delete(ctx.deviceId);
     this.ilPool.drop(ctx); // its input lane (shared/inputlane.js)
@@ -486,7 +503,7 @@ class Server extends EventEmitter {
 
   close() {
     this.closed = true;
-    clearInterval(this.tick);
+    this._disarm();
     if (this.unquiet) this.unquiet();
     this.ilPool.close();
     clearTimeout(this.graceTimer);

@@ -168,7 +168,9 @@ class Kvm extends EventEmitter {
     this.hub.bus.onPeer('transport', (id) => this._bleCheck(id));
     this.hub.on('selected', (id) => this._onSelected(id));
 
-    setInterval(() => this._tick(), 250);
+    // The 250 ms keep-alive and silence check runs only while input is shared (driving or driven),
+    // as Direct mode's does (mac/kvm.js _setMode): at home it would wake 4x/s to return at once.
+    this.ticker = null;
     const checkPortals = () => this.helper.request('portalCapabilities', {}, 1000).then((r) => {
       this.helperPortalVersion = r && r.version === PORTAL_VERSION ? PORTAL_VERSION : 0;
       this.helperLocalPortals = !!this.helperPortalVersion && r.localDisplays === true;
@@ -666,6 +668,14 @@ class Kvm extends EventEmitter {
     const prev = this.mode;
     if (prev !== mode) console.log(`[kvm] ${prev} -> ${mode}${message ? ` (${message})` : ''}`);
     this.mode = mode;
+    // The 250 ms keep-alive and silence check: armed only while input is shared, as Direct mode
+    // (mac/kvm.js); at home nothing needs it.
+    if (mode === 'home') {
+      clearInterval(this.ticker);
+      this.ticker = null;
+    } else if (!this.ticker) {
+      this.ticker = setInterval(() => this._tick(), 250);
+    }
     if (prev === 'driving' && mode !== 'driving') this.lanes.drive.idle(); // the helper's lane: no more moves from the tap
     this.lanes.active(mode !== 'home'); // the partner's lane pinged more often
     // The partner link is busy while input is shared; idle at home.
@@ -1701,6 +1711,8 @@ class Kvm extends EventEmitter {
 
   // App quitting: give everything back.
   shutdown() {
+    clearInterval(this.ticker);
+    this.ticker = null;
     this._cancelPortalCheck(true, false);
     if (this.mode === 'driving') this.goHome('');
     else if (this.mode === 'driven') this._sendHome(undefined, '');
