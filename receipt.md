@@ -12829,3 +12829,106 @@ Node v26.15.0 on the host.
 - `WAIT_MS` is 2000 ms, so a transition slower than that fails instead of hanging; the whole fixture keeps its 5 s guard.
 - The 250 ms delay is a synthetic proof knob, not a claim about real transport latency. The real take timeout is 1000 ms, so a longer proof delay times out by design.
 - No device, screen input, contacts, signing, heavy build, push, stash or delegation ran.
+
+---
+
+# Receipt: Phone Files selection keeps its rows and focus (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-079f7f55-74442f3e78fed1dd`, branch `t3/phone-files-checkbox-focus`.
+- Base: fast-forward `94eb6cd1..043fe040` on a clean checkout. No push.
+- Scope: only F2 from `~/orca/tmp/mac-files-report-766c7c53.md`: a Phone Files selection rebuilt the whole list, detaching the focused checkbox. F1 (keyboard-operable folder rows), F3-F12, folder navigation, the inline editors' own focus and the File Shelf are not touched.
+- Change: `shared/ui-pfiles.js` now has `paintChosen()`, used by every selection-only path (checkbox toggle, Shift range, All, Save, confirmed Delete, Done). It toggles each painted row's `chosen` class and checkbox in place, and refreshes the selection bar and Rename/Move visibility, instead of `list.replaceChildren(...)`. Rows remember their name in `_fsName`. A full `paint()` still runs when an inline Rename/Move editor opens or closes (guarded by `paintedEditing`), and on navigation, listing, device change and import, so no editor is left behind. Every action and the selection state are unchanged.
+- Regression first: a new case in `shared/test/ui-pfiles.js` focuses a checkbox, selects it, selects a second row and deselects; it asserts `document.activeElement`, node identity and attachment after each step. It fails on `043fe040` and passes with the fix.
+- `docs/tests.md`: new `Phone file selection focus` row.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0, `.node-version`; host node 26.15.0; logs in `~/orca/tmp/t3-pfiles-focus/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, base `043fe040` | `node shared/test/ui-pfiles.js` in a scratch tree with `043fe040`'s `shared/ui-pfiles.js` | `1` (`the chosen row stays in the list`) |
+| Green, fixed | `node shared/test/ui-pfiles.js` | `0` (5 pass, 0 fail) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Host Node 26.15.0 | `node shared/test/ui-pfiles.js` | `0` (5 pass, 0 fail) |
+
+## Limits
+
+- The DOM is synthetic: the harness models focus, node attachment and click dispatch, but there is no real browser layout, paint, accessibility tree or screen reader, and no device or screen input.
+- The red tree holds only `043fe040`'s `shared/ui-pfiles.js` plus this worktree's `shared/ui-share-lists.js` and test, so it is not a full merge.
+- Only `shared/test/ui-pfiles.js` ran (no other suite consumes `shared/ui-pfiles.js`); not the full hosted gate or any Android/iOS/Mac build.
+- No real data, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.
+
+---
+
+# Receipt: Phone Files Shift-click keeps its endpoint checked (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-079f7f55-74442f3e78fed1dd`, branch `t3/phone-files-checkbox-focus`.
+- Base: `6fbbbf56` on a clean checkout. No push.
+
+## R2 finding and what was wrong
+
+A Shift-click on a Phone Files checkbox called `preventDefault()` and then `shiftSelect()` in place. Chrome toggles a checkbox before the click handler and, because the click was canceled, restores its pre-click checked state after the handler returns. `shiftSelect()` had already checked the range's endpoint through `paintChosen()`, so the browser then unchecked that endpoint: the row stayed `chosen` while its checkbox read unchecked.
+
+## Chrome evidence (real DOM, trusted input)
+
+A scratch page (`~/orca/tmp/pfiles-r2/pfiles.html`) loads the real `shared/ui-share-lists.js` and `shared/ui-pfiles.js` with a stand-in UI kit on the real document, delivers five synthetic `fs.list` entries, anchors on `file1.txt` with an ordinary click, marks every row node and focuses `file10.txt`. A CDP driver (`~/orca/tmp/pfiles-r2/cdp.js`) sends a trusted Shift mouse click (`Input.dispatchMouseEvent`, modifiers 8):
+
+| Tree | After Shift-click `file10.txt` | Rows rebuilt | Focus |
+|---|---|---|---|
+| `6fbbbf56` | chosen `file1, file2, file10`; checked `file1, file2` (endpoint unchecked) | no | on the endpoint checkbox |
+| fixed | chosen and checked `file1, file2, file10` | no | on the endpoint checkbox |
+
+On the fixed tree the same run then Shift-clicks `file2` (range kept), plain-clicks `file2` twice (deselect, then select as the new anchor) and Shift-clicks `Zebra`; each step's chosen rows and checked boxes agree and no row node is replaced. Chrome 159.0.8154.108, headless.
+
+## Change
+
+`shared/ui-pfiles.js`: a checkbox Shift-click no longer prevents the click. The row's click records the Shift key, and the change that follows runs `shiftSelect()` instead of the single toggle. A normal click still toggles and sets the anchor; the range, focus and in-place update are unchanged. `docs/tests.md`: the `Phone file selection keeps rows, focus and checked state` row now states the Shift-click endpoint and focus.
+
+## Regression
+
+`shared/test/ui-pfiles.js` now asserts that after a Shift-click the checked rows equal the chosen rows, that focus is still on the endpoint checkbox and that its row was not rebuilt; it also keeps the already-checked second Shift-click.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0, `.node-version`; host node 26.15.0; logs in `~/orca/tmp/pfiles-r2/logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, base `6fbbbf56` | `node shared/test/ui-pfiles.js` in `~/orca/tmp/pfiles-r2/red` with `6fbbbf56`'s `shared/ui-pfiles.js` | `1` (`AssertionError`: expected `['Zebra','file1.txt','file2.txt']`, actual `['Zebra','file1.txt']`) |
+| Green, fixed | `node shared/test/ui-pfiles.js` | `0` (5 pass, 0 fail) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Host Node 26.15.0 | `node shared/test/ui-pfiles.js` | `0` (5 pass, 0 fail) |
+
+## Limits
+
+- The Chrome page and CDP driver are scratch (`~/orca/tmp/pfiles-r2`), not committed; the committed regression is the Node harness, which models the browser's canceled-click revert.
+- The Chrome page uses a stand-in UI kit and synthetic list entries: no real phone, file, device or screen input.
+- The red tree holds only `6fbbbf56`'s `shared/ui-pfiles.js` plus this worktree's `shared/ui-share-lists.js` and test, so it is not a full merge.
+- Only `shared/test/ui-pfiles.js` ran (no other suite consumes `shared/ui-pfiles.js`); not the full hosted gate or any Android/iOS/Mac build.
+- No real data, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.
+
+---
+
+# Receipt R3: Phone Files selection and select-all integrated onto the status fix (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-b5716207-001fac7809d73dac`, branch `t3/integrate-pfiles-receipts`.
+- Base: fast-forward `94eb6cd1..0aad4c25` on a clean checkout (it already carries the status fix through `02fec6dd` and the sidebar focus fix `fd5388d2`). Then only the net `98473125..168dbed1` (`ba13c433`, `168dbed1`) was squash-merged onto it. No push, no stash.
+- Preserved: the visible status line and its separate polite region, the sidebar focus membership fix, and every other `0aad4c25` change. The conflicts were the test's `mountPfiles` return object and the end of this file. `shared/ui-pfiles.js` after the merge is byte-identical to `git merge-file` of `0aad4c25` with the net source change, so there is no extra edit. The test's return object is the union of both sides (`status, live, done, drop` from the checkout, `el, pressKey` from the source); every other line the source test diff adds is present. `docs/tests.md` takes the source row as amended by `168dbed1` (Cmd/Ctrl+A and the Shift endpoint), and the source receipt delta above is appended once, verbatim.
+
+## R3 correction
+
+The R3 commit message (`168dbed1`) reports the available Node as 22.22.3 and says the pinned 22.24.0 is not installed. That does not hold in this checkout: `~/orca/tmp/node-22.24.0/bin/node` is v22.24.0 and matches `.node-version` (`22.24.0`), so every exit below was measured with the pin, not the host Node. The source receipt's `5 pass` is for its own tree; this integrated tree runs 8 tests.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; host node v26.15.0; logs in `~/orca/tmp/t3-pfiles-r3-integrate/logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, `0aad4c25`'s `shared/ui-pfiles.js` and `shared/ui-share-lists.js` plus the integrated test | `node shared/test/ui-pfiles.js` in `~/orca/tmp/t3-pfiles-r3-integrate/red` | `1` (5 pass, 3 fail: the Shift-click endpoint was rebuilt, the in-place selection lost its checkbox, and Cmd/Ctrl+A was `expected: true, actual: false`) |
+| Green, integrated | `node shared/test/ui-pfiles.js` | `0` (8 pass, 0 fail) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Host Node 26.15.0 | `node shared/test/ui-pfiles.js` | `0` (8 pass, 0 fail) |
+| Selection diff | `shared/ui-pfiles.js` against a three-way merge of `0aad4c25` and the net source change | identical, and the staged change touches only `docs/tests.md`, `receipt.md`, `shared/test/ui-pfiles.js` and `shared/ui-pfiles.js` |
+
+## Limits
+
+- The DOM is synthetic: focus, node attachment and click dispatch are modelled, but there is no real browser layout, paint, accessibility tree or screen reader, and no device or screen input.
+- The red tree holds only `0aad4c25`'s `shared/ui-pfiles.js` and `shared/ui-share-lists.js` plus the integrated test, so it is not a full merge.
+- Only `shared/test/ui-pfiles.js` ran (no other suite consumes `shared/ui-pfiles.js`); not the full hosted gate or any Android/iOS/Mac build.
+- No device or screen input, contact, real data, signing, push, stash, delegation or heavy build was used. The Git actions are the fast-forward to `0aad4c25` and one local commit.
