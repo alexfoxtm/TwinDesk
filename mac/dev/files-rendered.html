@@ -1,0 +1,349 @@
+<!doctype html>
+<!-- TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. -->
+<!--
+  Dev fixture: the real Mac Files page, built by the shipping mac/ui-files.js builder on top of the
+  shipping UI kit (mac/control.js, shared/ui-look.js, shared/ui-feed.js, shared/ui-shelf.js,
+  shared/ui-localsend.js, shared/ui-drive.js, shared/ui-outbox.js), with synthetic state only.
+
+  It is driven by mac/dev/files-layout-check.js: the check replaces the stylesheet block below with
+  the exact <link> list of mac/control.html (Direct) or mac/mesh/control.html (Multi-device), so the
+  page is measured with the shipping styles of that window at 760 px (the window minimum) and a wide
+  width. ?mode=mesh adds the shell's MESH pill, which is what makes UI.inMesh() true.
+
+  Nothing here talks to the app: window.macshare is a no-op stub, the state is made up, and no file
+  is read or sent. Open mac/dev/files-rendered.html in a browser for the unstyled harness; the
+  check needs Chrome for the real measurement.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Files page · rendered regression</title>
+  <!-- CSS:BEGIN (files-layout-check.js replaces this block with the window's own stylesheets) -->
+  <link rel="stylesheet" href="../control.css">
+  <link rel="stylesheet" href="../control-pages.css">
+  <link rel="stylesheet" href="../control-layout.css">
+  <link rel="stylesheet" href="../../shared/aurora-shell.css">
+  <!-- CSS:END -->
+  <script>
+    // The shipping shell puts au-shell on <html> (shared/aurora-shell.js); the sidebar geometry at
+    // 760 px depends on it.
+    document.documentElement.classList.add('au-shell');
+  </script>
+</head>
+<body>
+  <nav id="sidebar" aria-label="Sections">
+    <div class="side-drag" aria-hidden="true"></div>
+    <div class="identity">
+      <div class="app-mark" aria-hidden="true"></div>
+      <div class="who">
+        <div class="app-name">TwinDesk</div>
+        <div class="peer"><span id="peer-dot" class="dot"></span><span id="peer-text">Synthetic peer</span></div>
+      </div>
+    </div>
+    <div id="side-scroll"><div id="phones"></div><div id="webdevs"></div><ul id="nav" role="tablist"></ul></div>
+  </nav>
+  <main id="content">
+    <div class="drag-strip" aria-hidden="true"></div>
+    <div id="pages"></div>
+  </main>
+
+  <script>
+    // A harness error is data too: the check reads it instead of guessing from a missing <pre>.
+    window.addEventListener('error', (e) => {
+      const p = document.createElement('pre');
+      p.id = 'layout-check';
+      p.textContent = JSON.stringify({ error: String(e.message || e), stack: e.error && e.error.stack });
+      document.body.append(p);
+    });
+    // Everything the Files builder touches through the preload bridge, as no-ops. A property it
+    // merely tests for truthiness (manageSharedFolders, openDrive, showFileShelf) reads as present.
+    window.macshare = new Proxy({}, { get: (target, key) => (key in target ? target[key] : () => {}) });
+    const MODE = new URLSearchParams(location.search).get('mode') === 'mesh' ? 'mesh' : 'direct';
+    // The Multi-device shell's own MESH pill: UI.inMesh() looks for it, and the Direct shell has none.
+    if (MODE === 'mesh') {
+      const pill = document.createElement('span');
+      pill.className = 'mesh-pill';
+      pill.textContent = 'MESH';
+      document.querySelector('.app-name').append(pill);
+    }
+  </script>
+  <script src="../../shared/lang/en.js"></script>
+  <script src="../../shared/lang/pick.js"></script>
+  <script src="../../shared/i18n.js"></script>
+  <script src="../i18n.js"></script>
+  <script src="../../shared/protocol.js"></script>
+  <script src="../control.js"></script>
+  <script src="../../shared/ui-kinds.js"></script>
+  <script src="../../shared/ui-look.js"></script>
+  <script src="../../shared/ui-new.js"></script>
+  <script src="../../shared/ui-share-lists.js"></script>
+  <script src="../../shared/ui-shelf.js"></script>
+  <script src="../../shared/ui-feed.js"></script>
+  <script src="../../shared/ui-localsend.js"></script>
+  <script src="../../shared/ui-drive.js"></script>
+  <script src="../../shared/ui-outbox.js"></script>
+  <script src="../ui-files.js"></script>
+
+  <script>
+    // ---- synthetic data only: no real device, folder, contact or file ----
+    const LONG_FILE = 'Synthetic_Transfer_' + 'X'.repeat(120) + '.bin';
+    const SMB_PATH = '/Users/example/Synthetic/Network_' + 'F'.repeat(120) + '/nested/' + 'G'.repeat(60) + '/shared-folder';
+    const SHARED_PATH = '/Users/example/Synthetic/Shared_' + 'S'.repeat(120) + '/nested/' + 'T'.repeat(60) + '/phone-folder';
+    const RECENT_PATH = '/Users/example/Synthetic/Received_' + 'R'.repeat(120) + '/nested/' + 'U'.repeat(60) + '/picture.png';
+    const DRIVE_PATH = '/Users/example/Synthetic/Drive_' + 'D'.repeat(120) + '/nested/' + 'V'.repeat(60);
+    // The page shows paths through tilde(), which drops /Users/<name>, so rows are found by a
+    // segment that survives it.
+    const NET_MARK = 'Network_' + 'F'.repeat(20);
+    const SHARED_MARK = 'Shared_' + 'S'.repeat(20);
+    const RECENT_MARK = 'Received_' + 'R'.repeat(20);
+
+    const state = {
+      client: { id: 'peer-1', os: 'win', name: 'Synthetic PC' },
+      macName: 'Synthetic Mac',
+      peers: [{ id: 'peer-1', selected: true, connected: true, name: 'Synthetic PC', os: 'win' }],
+      files: {
+        acceptDrops: true, dragEdge: true, plain: false, reveal: true, clipReceived: true, shortcuts: true,
+        copyKeys: 'Control+Alt+C', pasteKeys: 'Control+Alt+V', clip: {},
+        folder: '/Users/example/Downloads', defaultFolder: '/Users/example/Downloads',
+        outboxHours: 24, outboxPeer: 'Synthetic Phone', outbox: [],
+        inBatches: [{ kind: 'receive', count: 2, got: 42, bytes: 100, done: 1 }],
+        receiving: [{ name: LONG_FILE, got: 42, size: 100 }],
+        receivingMore: 0,
+        outBatches: [{ id: 'batch-1', name: LONG_FILE, items: 1, sent: 42, bytes: 100, left: 2, canPause: true }],
+        sending: [], sendingMore: 0,
+        recent: [{ name: LONG_FILE, path: RECENT_PATH, ok: true, at: Date.now() - 60000 }],
+        sent: [{ name: LONG_FILE, where: RECENT_PATH, ok: true, at: Date.now() - 120000 }],
+      },
+      smb: {
+        sharing: true, folder: SMB_PATH, defaultFolder: SMB_PATH, connectPc: true,
+        mounted: false, wifi: false, mounting: false, mountError: '', shareBusy: false, shareError: '',
+        drives: [{ id: 'drive-1', name: 'Synthetic Phone', drive: DRIVE_PATH }],
+      },
+      sharedFolderShares: [{ id: 'share-1', folder: SHARED_PATH, devices: ['phone-1'] }],
+      sharedFolderDevices: [{ id: 'phone-1', name: 'Synthetic Phone' }],
+      drive: { on: false, folder: DRIVE_PATH },
+      folders: { list: [], offers: [], devices: [], max: 10 },
+      localsend: { cfg: { on: false }, offers: [], peers: [], transfers: [], adding: false, addError: '', error: '' },
+      folderSync: null,
+      layout: {},
+    };
+
+    // The shell builds the page: section.page#page-files > header.page-head + div.page-body.
+    const def = UI.tabs.find((d) => d.id === 'files');
+    const page = UI.el('section', { class: 'page', id: 'page-files', attrs: { role: 'tabpanel' } });
+    page.append(
+      UI.el('header', { class: 'page-head' }, [UI.el('div', { class: 'titles' }, [
+        UI.el('h1', {}, [UI.el('span', { text: def.title })]),
+        UI.el('p', { text: def.desc }),
+      ])]),
+    );
+    const body = UI.el('div', { class: 'page-body' });
+    page.append(body);
+    document.getElementById('pages').append(page);
+    const render = def.build(body);
+    render(state);
+
+    // ---- measurement for files-layout-check.js ----
+    const round = (n) => (n ? Math.round(n * 10) / 10 : 0);
+    const box = (e) => (e ? e.getBoundingClientRect() : null);
+    const width = (e) => round(box(e) ? box(e).width : 0);
+    const css = (e, p) => (e ? parseFloat(getComputedStyle(e)[p]) || 0 : 0);
+    const lines = (e) => {
+      if (!e) return 0;
+      const range = document.createRange();
+      range.selectNodeContents(e);
+      return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    };
+    // Every rectangle the text really paints, line by line. A wrapped hint is several, and a
+    // scroll width alone cannot say where each line ends or which control it reaches.
+    const textRects = (e) => {
+      if (!e) return [];
+      const range = document.createRange();
+      range.selectNodeContents(e);
+      return [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+    };
+    // How far two boxes overlap on the line band they share; 0 when they are on different lines.
+    const overlap = (a, b) => (Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top)
+      ? Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) : 0);
+    const worstOverlap = (rects, b) => (b ? round(Math.max(0, ...rects.map((r) => overlap(r, b)))) : 0);
+    // What a person sees, not what the element alone says: opacity composes down the ancestors,
+    // and display: none or visibility: hidden on one of them removes it entirely.
+    function effective(e) {
+      let opacity = 1;
+      let hiddenBy = '';
+      for (let n = e; n && n.nodeType === 1; n = n.parentElement) {
+        const s = getComputedStyle(n);
+        const o = parseFloat(s.opacity);
+        opacity *= Number.isFinite(o) ? o : 1;
+        if (!hiddenBy && s.display === 'none') hiddenBy = 'display: none';
+        if (!hiddenBy && s.visibility === 'hidden') hiddenBy = 'visibility: hidden';
+      }
+      return { opacity: round(opacity * 100) / 100, hiddenBy };
+    }
+    const shown = (e) => {
+      if (!e || !e.isConnected) return false;
+      const r = box(e);
+      const eff = effective(e);
+      return !!r && r.width > 0 && r.height > 0 && !eff.hiddenBy && eff.opacity > 0;
+    };
+    // The page enters with a rise/fade animation (mac/control.css @keyframes rise). Measure the
+    // settled page, as a person sees it once it has arrived, not a frame at opacity 0.
+    const settle = () => {
+      for (const a of document.getAnimations()) {
+        try { a.finish(); } catch (_) { /* an infinite or paused animation is left as it is */ }
+      }
+    };
+
+    // The card's padding box, where overflow: hidden actually clips.
+    const cardBox = (card) => {
+      const r = box(card);
+      if (!r) return null;
+      const left = r.left + css(card, 'borderLeftWidth');
+      const top = r.top + css(card, 'borderTopWidth');
+      return { left, top, right: left + card.clientWidth, bottom: top + card.clientHeight };
+    };
+    // How far a box reaches outside another, on the worst side; 0 when it is inside.
+    const outside = (inner, outer) => (inner && outer
+      ? round(Math.max(0, inner.right - outer.right, outer.left - inner.left, inner.bottom - outer.bottom, outer.top - inner.top))
+      : 0);
+    // Each control itself, not just its wrapper: a button or switch can be hidden, or stick out
+    // of the row or the clipping card, while the .controls cell around it measures fine. Its own
+    // box is compared with the text's real line rectangles, and visibility is what a person sees
+    // (the whole ancestor chain), not the element's own style alone.
+    function controlInfo(c, card, row, rects) {
+      const r = box(c);
+      const eff = effective(c);
+      const isSwitch = c.matches('input');
+      return {
+        kind: isSwitch ? 'switch' : 'button',
+        label: isSwitch ? (c.getAttribute('aria-label') || '') : c.textContent.trim(),
+        visible: shown(c),
+        opacity: eff.opacity,
+        hiddenBy: eff.hiddenBy || undefined,
+        width: width(c), height: round(r ? r.height : 0),
+        textOverlap: worstOverlap(rects, r),
+        outsideCard: outside(r, cardBox(card)),
+        outsideRow: outside(r, box(row)),
+      };
+    }
+
+    function measureRow(id, row, { why = '', text: textSel = '.text', controls: controlsSel = '.controls', hint: hintSel = '.hint' } = {}) {
+      if (!row) return { id, unsupported: why || 'not built' };
+      const text = row.querySelector(textSel);
+      const controls = row.querySelector(controlsSel);
+      const hint = hintSel ? row.querySelector(hintSel) : null;
+      const card = row.closest('.card');
+      const tr = box(text);
+      if (!row.offsetParent || !tr || !tr.width) return { id, unsupported: why || 'hidden in this window' };
+      const rects = textRects(text);
+      const cr = box(controls);
+      const cardRight = card ? box(card).right - css(card, 'borderRightWidth') : 0;
+      return {
+        id, hintExpected: !!hintSel,
+        row: width(row), text: width(text), hint: width(hint), controlsWidth: width(controls),
+        textOverflow: text.scrollWidth - text.clientWidth,
+        hintOverflow: hint ? hint.scrollWidth - hint.clientWidth : 0,
+        hintLines: lines(hint),
+        paintOverControls: worstOverlap(rects, cr),
+        controlsOutsideCard: cr ? round(Math.max(0, cr.right - cardRight)) : 0,
+        controls: [...row.querySelectorAll('.btn, input.switch')].map((c) => controlInfo(c, card, row, rects)),
+      };
+    }
+
+    function measureNote(id, note, why) {
+      if (!note) return { id, unsupported: why || 'not built' };
+      const card = note.closest('.card');
+      if (!note.offsetParent || !box(note).width) return { id, unsupported: why || 'hidden in this window' };
+      const cardRight = card ? box(card).right - css(card, 'borderRightWidth') : 0;
+      const nr = box(note);
+      const range = document.createRange();
+      range.selectNodeContents(note);
+      const painted = Math.max(nr.right, ...[...range.getClientRects()].map((r) => r.right));
+      return {
+        id, width: width(note), textOverflow: note.scrollWidth - note.clientWidth,
+        paintedOutsideCard: round(Math.max(0, painted - cardRight)),
+      };
+    }
+
+    const rows = () => [...page.querySelectorAll('.row')];
+    const rowWith = (needle, extra) => rows().find((r) => r.textContent.includes(needle) && (!extra || extra(r)));
+    const noteWith = (needle) => [...page.querySelectorAll('.note')].find((n) => n.textContent.includes(needle));
+    const wrapTitled = (title) => [...page.querySelectorAll('.card-wrap')].find((w) => (w.querySelector('.card-title') || {}).textContent === title);
+    const netFolders = wrapTitled('Network folders');
+    const across = wrapTitled('Across devices');
+
+    const histWith = (needle) => [...page.querySelectorAll('.hist-item')].find((r) => r.textContent.includes(needle));
+    settle();
+    const measured = [
+      measureRow('network-folder-path', rowWith(NET_MARK), { why: netFolders && netFolders.hidden ? 'Network folders is hidden in Multi-device (mac/ui-files.js sets netFolders.hidden = inMesh)' : '' }),
+      measureRow('recent-path', histWith(RECENT_MARK), { text: '.hist-text', controls: '.btn' }),
+      measureRow('progress-pause', rowWith(LONG_FILE, (r) => !!r.querySelector('.btn') && r.querySelector('.btn').textContent === 'Pause'), { hint: null }),
+      measureNote('progress-note', noteWith(LONG_FILE)),
+    ];
+
+    // The Shared folders tab is a supported state, only hidden until opened. Open it the way a
+    // person would (its tab button) and measure the long shared folder path there.
+    const tabBtn = [...page.querySelectorAll('.tab-btn')].find((b) => b.textContent === 'Shared folders');
+    if (tabBtn) tabBtn.click();
+    settle();
+    measured.push(measureRow('shared-folder-path', rowWith(SHARED_MARK), { why: tabBtn ? '' : 'Shared folders tab is not in this build' }));
+
+    // Missing-state probe, last: the builder returns before painting the page when files or smb
+    // is absent (mac/ui-files.js: if (!f || !m) return). There is no new page to measure there, so
+    // the property checked is that the page already painted is left exactly as it was: its
+    // content, its attributes, and whether it is still painted with the same box. Each is probed
+    // separately, so a return that protects one but clears or hides the page for the other is
+    // caught. Attributes and rendered visibility matter because hiding #page-files itself (a
+    // hidden attribute, display: none) leaves innerHTML untouched.
+    const attrsOf = (e) => [...e.attributes].map((a) => `${a.name}=${JSON.stringify(a.value)}`).sort().join(' ');
+    const pageSnap = () => {
+      const r = box(page);
+      return {
+        html: page.innerHTML, attrs: attrsOf(page), painted: shown(page),
+        box: r ? `${round(r.width)}x${round(r.height)}` : 'none',
+      };
+    };
+    const missingState = {};
+    for (const [name, patch] of [['files', { files: null }], ['smb', { smb: null }]]) {
+      const before = pageSnap();
+      try {
+        render({ ...state, ...patch });
+        settle();
+        if (!page.isConnected) {
+          missingState[name] = 'page removed';
+          continue;
+        }
+        const after = pageSnap();
+        const changed = [];
+        if (after.html !== before.html) changed.push('content');
+        if (after.attrs !== before.attrs) changed.push(`attributes (${before.attrs || 'none'} -> ${after.attrs || 'none'})`);
+        if (after.painted !== before.painted) changed.push(`painted (${before.painted} -> ${after.painted})`);
+        if (after.box !== before.box) changed.push(`box (${before.box} -> ${after.box})`);
+        missingState[name] = changed.length ? `changed: ${changed.join('; ')}` : 'unchanged';
+      } catch (e) {
+        missingState[name] = `threw: ${e.message}`;
+      }
+    }
+
+    const out = document.createElement('pre');
+    out.id = 'layout-check';
+    out.textContent = JSON.stringify({
+      mode: MODE,
+      width: window.innerWidth,
+      states: {
+        networkFolders: netFolders ? (netFolders.hidden ? 'hidden' : 'shown') : 'missing',
+        acrossDevices: across ? (across.hidden ? 'hidden' : 'shown') : 'missing',
+        mesh: !!(UI.inMesh && UI.inMesh()),
+        sharedTab: !!tabBtn,
+        optional: {
+          drive: !!UI.driveCard, outbox: !!UI.outboxCard, shelf: !!UI.shelfTab,
+          localsend: !!UI.localsend, newPill: !!UI.withNew,
+        },
+        missingState,
+      },
+      measured,
+    });
+    document.body.append(out);
+  </script>
+</body>
+</html>

@@ -7540,3 +7540,203 @@ Worktree this one, branch `t3/fix-mac-discovery-recovery`, base `14ee9e6b`. Scop
 
 - The same synthetic stub as R1: no real socket, route table, or live `EHOSTDOWN`/`EHOSTUNREACH`; the mutant lives in memory and is not a production change.
 - The mutant models one failure shape, dropping the target once the `EHOSTDOWN` key is recorded. It does not enumerate every way link-local could be skipped.
+
+# Receipt: Mac Files rendered layout regression (SubQ writer)
+
+- Worktree: the T3 worktree on branch `t3/mac-files-rendered-regression`, base `d1327193`
+  (`Check Mac modifier forwarding against selected upstream sequences`).
+- Files: `mac/dev/files-rendered.html`, `mac/dev/files-layout-check.js`, `docs/tests.md`, this
+  receipt. No production file is edited and no CSS rule is added or duplicated.
+- Direction: independent new coverage from `d1327193`. The wrap fix lives only on another line
+  (`5d6d3a6d`), so its CSS is used from disposable scratch for the green run and this tree's CSS is
+  the red run. Nothing is installed, signed, stashed, pushed or delegated.
+
+## What the regression does
+
+`mac/dev/files-rendered.html` builds the real Files page: the shipping `mac/ui-files.js` builder on
+the real UI kit (`mac/control.js`, `shared/ui-look.js`, `shared/ui-feed.js`, `shared/ui-shelf.js`,
+`shared/ui-new.js`, `shared/ui-share-lists.js`, `shared/ui-localsend.js`, `shared/ui-drive.js`,
+`shared/ui-outbox.js`). `window.macshare` is a no-op surrogate and the state is synthetic: invented
+device names, file names and `/Users/example/...` paths, with no real data.
+
+`mac/dev/files-layout-check.js` reads the stylesheet list of `mac/control.html` (Direct) or
+`mac/mesh/control.html` (Multi-device), so the page is measured with that window's shipping CSS, in
+headless Chrome, at 760 px (the window minimum) and 1200 px (wide). Per run it asserts: the page is
+the requested width; `UI.inMesh()` follows the window; Network folders is shown in Direct and hidden
+in Multi-device; Across devices is the reverse; the Shared folders tab is in the build; each long
+folder path, Recent path, progress note and pausable progress row is either measured or explicitly
+unsupported. A measured target must have no text or hint scroll overflow, a wrapped hint, a controls
+cell, no painted text reaching its controls, and no control outside its card.
+
+`FILES_CSS_DIRECT` / `FILES_CSS_MESH` replace only that window's `control-pages.css`; every other
+stylesheet stays the shipping one. A wrong override path fails instead of silently measuring base.
+
+## Exits (read from the logs)
+
+| Run | Command | Exit |
+|---|---|---|
+| Red, base CSS | `node mac/dev/files-layout-check.js` | 1 (`46 failure(s)`) |
+| Green, `5d6d3a6d` CSS in scratch | extract both `control-pages.css` from `5d6d3a6d` under `$HOME/orca/tmp/files-css`, then `FILES_CSS_DIRECT=... FILES_CSS_MESH=... node mac/dev/files-layout-check.js` | 0 (`ok: ... at 760 and 1200 px in Direct and Multi-device`) |
+| Syntax | `node --check mac/dev/files-layout-check.js` | 0 |
+
+Both runs used the installed Google Chrome (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`).
+
+## Measurements (base CSS, 760 px, Direct; Multi-device is the same for these rows)
+
+| Target | Text cut by | Painted over controls |
+|---|---|---|
+| Network folder path (Choose + switch) | 1208 px | 1195.8 px |
+| Recent path (Show) | 1311 px | 1299 px |
+| Progress pause row (Pause) | 759 px | 747.3 px |
+| Shared folder path (Devices + Stop sharing) | 1267 px | 1255.2 px |
+| Progress note | 673 px | 673 px outside its card |
+
+At 1200 px the same targets still fail (Network 802/789.6, Recent 905/892.9, pause 353/341.2,
+shared 861/849, note 267/266.9). With the `5d6d3a6d` CSS every measured target reports 0 overflow
+and 0 overlap at both widths in both windows.
+
+## Unsupported states, not passes
+
+- Network folders is hidden in Multi-device (`mac/ui-files.js` sets `netFolders.hidden = inMesh`), so
+  that path is recorded unsupported there instead of passing or failing.
+- A state without `files` or `smb` returns before the page is painted; the probe records that the
+  built page is left as it was, which is unmeasurable.
+- The fixture loads the cards the shell loads; if an optional module is ever absent the check prints
+  it as an unsupported state rather than counting it green.
+
+## Limits
+
+English only; one synthetic state; Chrome's macOS rendering and the installed fonts decide the exact
+pixels. The check is not in hosted CI (it needs Chrome). No Android, iOS, Windows or Linux page is
+rendered, no real file, folder, device, contact or app is read, and no input is sent.
+
+---
+
+# Receipt: Mac Files rendered layout, round 2 (R2 findings)
+
+- Worktree: the T3 worktree on branch `t3/mac-files-rendered-regression`, R2 base `160321ac`.
+- Files: `mac/dev/files-layout-check.js`, `mac/dev/files-rendered.html`, `docs/tests.md`, this
+  receipt. No production file is edited, the CSS included.
+
+## R2 findings and how each is closed
+
+1. **Every target could be missing and the run still passed.** The check now owns the list of five
+   targets and requires each exactly once per window and width. Only `network-folder-path` may be
+   unsupported, and only in Multi-device when the record itself names that the card is hidden there.
+   A vanished target, a duplicate, any other unsupported record and an unexpected target all fail.
+2. **Only the `.controls` wrapper was checked.** The fixture now reports every button and switch in
+   each measured row with its own box: label, kind, visible, width, height, and how far it reaches
+   outside its row and its clipping card. The check requires each expected control once (Choose…
+   and the Share a folder switch, Show, Pause, Devices… and Stop sharing), visible and inside both
+   boxes, so a hidden switch or a button pushed past the wrapper still fails.
+3. **The missing-state claim was unmeasured.** A state without files and one without smb are probed
+   separately, and the painted page must be unchanged after each; the old "unmeasurable" string is
+   gone. A probe that throws or changes the page fails, and the two are reported by name.
+4. **Before/after and mutations.** Exits below. Each mutant runs in a scratch mirror that symlinks
+   the repository and copies only the fixture or `mac/ui-files.js`, so no source file is edited.
+
+## Exits (read from the logs)
+
+| Run | Command | Exit |
+|---|---|---|
+| Red, base CSS | `node mac/dev/files-layout-check.js` | 1 (`46 failure(s)`) |
+| Green, `df500649` CSS in scratch | extract both `control-pages.css` from `df500649` under `$HOME/orca/tmp/files-css`, then `FILES_CSS_DIRECT=... FILES_CSS_MESH=... node mac/dev/files-layout-check.js` | 0 (`ok: ... at 760 and 1200 px in Direct and Multi-device`) |
+| Mutant: Network mark no longer matches | same, scratch fixture copy | 1 (`network-folder-path: unsupported (not built)`, both widths) |
+| Mutant: Share a folder switch hidden | same, scratch fixture copy | 1 (`switch "Share a folder" is not visible`, `648.4 px outside its card` and row) |
+| Mutant: CSS shifts every `.controls .btn` 900 px right | same, scratch CSS copy | 1 (`button "Choose…" is 837.8 px outside its card`, `838` outside its row; Pause too) |
+| Mutant: files-missing render clears the sections | same, scratch `mac/ui-files.js` copy | 1 (`a state without files left the page changed`, all four runs) |
+| Mutant: smb-missing render clears the sections | same, scratch `mac/ui-files.js` copy | 1 (`a state without smb left the page changed`, all four runs) |
+| Syntax | `node --check mac/dev/files-layout-check.js` | 0 |
+
+Both real runs and every mutant used the installed Google Chrome
+(`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`).
+
+## Limits
+
+English only; one synthetic state; Chrome's macOS rendering and installed fonts decide the exact
+pixels. The check is not in hosted CI because it needs Chrome. No device, simulator or emulator is
+touched, no screen input is sent, no contact is messaged, nothing is signed, and no real file,
+folder, app or device is read. The control labels are the English copy, so a copy change updates the
+check; the in-bounds test is geometric (row and card boxes), not a visual judgement.
+
+---
+
+# Receipt: Mac Files rendered layout, round 3 (R3 findings)
+
+- Worktree: the T3 worktree on branch `t3/mac-files-rendered-regression`, R3 base `d8b806b9`.
+- Files: `mac/dev/files-layout-check.js`, `mac/dev/files-rendered.html`, `docs/tests.md`, this
+  receipt. No production file is edited, the CSS included, and no source file is mutated.
+
+## R3 findings and how each is closed
+
+1. **Overlap was measured from a scroll width against the `.controls` wrapper, not from what the
+   text paints against each control.** The fixture now takes every line rectangle of the `.text`
+   contents (`Range.getClientRects()`, so a wrapped hint is several) and reports, per control, the
+   worst overlap with that control's own box on a shared line band. `paintOverControls` uses the
+   same rectangles against the wrapper. The check fails on any per-control overlap.
+2. **Visibility was the element's own style, so `opacity: 0` passed.** Visibility is now effective:
+   the box must be non-empty, no ancestor may be `display: none` or `visibility: hidden`, and
+   opacity is composed down the whole ancestor chain. The page's entry animation (`@keyframes
+   rise` in `mac/control.css`) is finished first (`document.getAnimations().forEach(a =>
+   a.finish())`), otherwise every card content reads as opacity 0 at dump time; the check would
+   have been green for the wrong reason.
+3. **The missing-state probe compared `innerHTML`, so hiding `#page-files` itself passed.** It now
+   snapshots the page's content, its attributes, whether it is painted (effective visibility) and
+   its box, and reports which of them changed. Hiding the page with a `hidden` attribute, or an
+   ancestor at `display: none` (which leaves the page's own attributes untouched), both fail, and
+   the two missing states are still probed separately.
+
+## Exits (read from the logs)
+
+| Run | Command | Exit |
+|---|---|---|
+| Red, base CSS at `d1327193` | `node mac/dev/files-layout-check.js` | 1 (`66 failure(s)`) |
+| Green, `df500649` CSS in scratch | extract both `control-pages.css` from `df500649` under `$HOME/orca/tmp/files-r3-css`, then `FILES_CSS_DIRECT=... FILES_CSS_MESH=... node mac/dev/files-layout-check.js` | 0 (`ok: ... at 760 and 1200 px in Direct and Multi-device`) |
+| Syntax | `node --check mac/dev/files-layout-check.js` | 0 |
+| Mutant: Pause shifted 80 px left under its text, inside its card (old check) | scratch mirror, `position: relative; left: -80px` on the Pause button | 0 |
+| Same mutant, this check | same | 1 (`the text paints 56.2 px over button "Pause"`, four runs) |
+| Mutant: Pause at `opacity: 0` (old check) | scratch mirror, inline opacity on Pause | 0 |
+| Same mutant, this check | same | 1 (`button "Pause" is not visible (opacity 0)`, four runs) |
+| Mutant: a missing files state sets `#page-files` `hidden` (old check) | scratch mirror, `mac/ui-files.js` copy | 0 |
+| Same mutant, this check | same | 1 (`a state without files left the page changed: attributes (... -> ... hidden=""); painted (true -> false); box (... -> 0x0)`, four runs) |
+| Mutant: a missing files state sets `display: none` on `#page-files`' ancestor (old check) | scratch mirror, `mac/ui-files.js` copy | 0 |
+| Same mutant, this check | same | 1 (`a state without files left the page changed: painted (true -> false); box (... -> 0x0)`, four runs) |
+
+The red run's new per-control failures at 760 px Direct: Network folder text 1208 px cut, 74.6 px
+over Choose… and 38 over its switch; Recent 1311 cut, 52.9 over Show; Pause 759 cut, 56.2 over
+Pause; shared folder 1267 cut, 76.4 over Devices… and 93.5 over Stop sharing; progress note 673 px
+outside its card. R2 recorded 46 failures before the per-control overlap assertions; the count is
+not comparable, the exit is the same 1.
+
+## Mutant mirror
+
+Each mutant runs in `$HOME/orca/tmp/files-r3-mirror`, a scratch mirror made with
+`cp -Rs <repo>/mac <repo>/shared` so every file is a symlink to the repository except the one
+copied over: the check, the fixture or `mac/ui-files.js`. The check itself must be a real copy, not
+a symlink: Node resolves a symlinked script to its real path, so a symlinked check would silently
+measure the repository fixture instead of the mutant. The old-check rows use
+`git show d8b806b9:mac/dev/...` for both the check and the fixture. Every mutant ran with the
+`df500649` CSS. The Pause shift and opacity logs each contain four expected control failures and
+four additional hidden-page failures. Their exit codes alone do not isolate the cause. All runs used the
+installed Google Chrome (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`).
+
+## Limits
+
+English only; one synthetic state; Chrome's macOS rendering and installed fonts decide the exact
+pixels. The check is not in hosted CI because it needs Chrome. No device, simulator or emulator is
+touched, no screen input is sent, no contact is messaged, nothing is signed, and no real file,
+folder, app or device is read. The control labels are the English copy, so a copy change updates
+the check; the overlap and in-bounds tests are geometric, not a visual judgement.
+
+## 2026-12-15 — Files layout check integration
+
+The old stylesheets came from d1327193. The installed wrap rules in fork main
+match df500649. In a scratch checkout named `check space`, the original runner
+ignored both explicit overrides and passed with the old CSS requested (exit 0).
+Decode the shell URLs before matching paths and require one target per override.
+
+With Node 22.24.0 and headless Chrome, the integrated runner passed in both the
+regular and spaced paths (exit 0 each). In the spaced path, overriding both
+stylesheets with d1327193 now fails with 66 diagnostics (exit 1). Removing or
+duplicating the Direct stylesheet link in scratch failed with the expected count
+of zero or two (exit 1 each). Syntax passed. Synthetic page only, no device input.
