@@ -6934,3 +6934,38 @@ That is 1,800 name reads per 30-row redraw after, from 57,660 before (32× less)
 - It measures one Cancel call. The 30-row redraw figure is that count times the rows and variants the page draws, as the reviewer counted them.
 - The label strings are still not spoken by VoiceOver, and no iPad or iPhone was run.
 - No app build; nothing is pushed.
+
+## 2026-12-15 · Search focus fallback verified in a real browser DOM (R1)
+
+Worktree this one, branch `t3/verify-ui-search-focus`, base `41ad0dfd`. Scope: `shared/test/search-focus-browser.html` (new), `shared/test/search-focus-browser.js` (new), `docs/tests.md`, this receipt. No product edit: `shared/ui-search.js` is unchanged (`git diff --quiet shared/ui-search.js` passes). No device or input, contacts, signing, stash, push, delegation or heavy build.
+
+**What is verified.** The fallback `close()` added at `c67474e2` focuses the remembered control only while `isConnected`, not disabled and not under `[hidden]`/`[inert]`, else the shell's `.au-command` Search button. The node fixture `shared/test/search-dismiss.js` uses a hand-rolled DOM whose `closest()` returns null, so the hidden case is never exercised there; this fixture runs the real `shared/ui-search.js` in Chrome's DOM, where `closest`, `inert`, `disabled` and `document.activeElement` after a removal are the browser's own.
+
+**Cases (20).** Direct and Mesh synthetic shells, each: Escape, ⌘K and an overlay click return focus to the initiating control; a control removed, hidden itself, hidden under an ancestor, made inert or disabled while search was open focuses `.au-command`, never `body`. Two recorded limits: a control hidden only by CSS (`display:none`, no `hidden` attribute) is not detected, and a hidden Search button leaves focus on `body` with no exception. The runner skips and exits 0 when no Chrome/Chromium is found.
+
+| Tree | Command | Exit | Report |
+|---|---|---|---|
+| Post-fix (this tree), host Node v26.15.0 | `node shared/test/search-focus-browser.js` | 0 | PASS 20/20 |
+| Post-fix, pinned Node v22.24.0 | `~/orca/tmp/node-22.24.0/bin/node shared/test/search-focus-browser.js` | 0 | PASS 20/20 |
+| Pre-fix, disposable copy of `c67474e2^:shared/ui-search.js` in `~/orca/tmp/search-focus-baseline` | `node shared/test/search-focus-browser.js` | 1 | FAIL 10/20: the 10 replaced/hidden/ancestor/inert/disabled cases focus `body`; ordinary dismissal and the two limits pass |
+
+Chrome 158.0.8127.108 (headless, throwaway `--user-data-dir`). The baseline copy under `~/orca/tmp` was deleted-recreated, never the worktree.
+
+**Other exits** (read from the log).
+
+| Check | Command | Exit |
+|---|---|---|
+| Node focus fixture | `node shared/test/search-dismiss.js` | 0 |
+| Search index | `node shared/test/search.js` | 0 (`search: ok`) |
+| Gear open | `node shared/test/search-opens-gear.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 (`page-scripts: ok (the tour offers only the Mac)`) |
+| Syntax, runner | `node --check shared/test/search-focus-browser.js` | 0 |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+**Limits.**
+
+- Headless Chrome only: no rendered window, screenshot, VoiceOver or Electron run. The fixture proves DOM focus behavior, not how the window looks.
+- The two recorded limits are the boundary of `usable()`: CSS-only hidden controls and a missing/hidden Search button are not covered by the fallback.
+- The skip branch was not exercised on this Mac (Chrome is installed); it is read by inspection.
+- The hosted gate is Ubuntu and has no Chrome, so there the runner skips and exits 0; the fixture is optional by design.
+- No app build; nothing is pushed.
