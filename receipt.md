@@ -6701,3 +6701,19 @@ Synthetic renderer only: no real notification, window, phone, contacts or device
 | Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
 
 Round-2 limits: no mutant was rerun; the clock stubs the manager's timers only, and the page keeps its own immediate `setTimeout`, so page-side timing is not modelled. No device, input, contacts, real notification, signing, stash, push, delegation or heavy build ran.
+
+## 2026-12-15 — Photos time-zone regrouping decision
+
+**DROP** the proposed day-index and time-zone changes in 25d78ff6..c2d0ddc3.
+This closes the item. No owner decision or further implementation pass is pending.
+
+Independent review reproduced a selection change in the synthetic Photos fixture
+after the third round and the extra post-design pass. If the picker has focus
+when the time zone changes, clicking Select loaded day can blur the picker first.
+The blur repaints the options before the click handler runs. That same click can
+then select a different day or include a photo that the previous label excluded.
+The button-already-focused tests passed but missed that event order.
+
+The performance gain does not justify selecting unseen items for a possible
+Save or Remove action. Leave the candidate out of fork main and retain the
+independent picker option reuse from 467ab8b6. No runtime change in this decision.
