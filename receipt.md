@@ -6615,3 +6615,56 @@ test file matches its committed form.
 - Test-only: no product code changed, no build ran, nothing installed.
 - The fake DOM is a stand-in page; no real browser, device or input was involved.
 - No contacts, signing, stash, push or delegation.
+
+---
+
+# Receipt: Home controls typecheck against the iPhoneOS SDK at iOS 16
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-57d42247-99dd5ea01ff4affd`
+- Branch: `t3/verify-home-control-typechecking`, base `63ac94ab`
+- Files: `ios/test/run-home-controls-typecheck.py` (new), `docs/tests.md`, this receipt. Test-only:
+  no product code, no change to `shared/test/ios-home-control-row.js`, no revival of the held text
+  pin, no push.
+
+## Why
+
+`shared/test/ios-home-control-row.js` is a source-text pin: it proves the `ViewThatFits` wrapper
+and the shared `controlButtons` group are shaped as reviewed, but it never compiles them. A
+stubbed `ViewThatFits`, `HStack` or `Button` has no generic constraint and no availability, so an
+SDK signature change, an API newer than the iOS 16 deployment target, or a generic-inference
+failure still passes it. That is a meaningful uncovered gap for the adaptive controls, so this
+adds a small standalone extraction fixture in the `run-files-transfer-typecheck.py` pattern.
+
+## What the fixture does
+
+It reads `ios/TwinDesk/UI/HomeView.swift`, extracts the `controls` card and the `controlButtons`
+group by their exact declarations, and typechecks them with
+`xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios16.0` against the real SwiftUI,
+with production `I18n.swift` for `tr`. The Core object (Computer, DevCtl with its Can OptionSet)
+and the CardHeader, osSymbol, batteryText, glassCard and secondaryButton stand-ins are minimal.
+Nothing links, runs, renders, or needs a device or signing.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `python3 ios/test/run-home-controls-typecheck.py` | 0 |
+| Existing text pin (unchanged) | `node shared/test/ios-home-control-row.js` | 0 |
+| Mutant: `ContentUnavailableView(...)` (iOS 17) added to the card | text pin | 0 |
+| Same mutant | the new typecheck | 1 (`'ContentUnavailableView' is only available in iOS 17.0 or newer`) |
+| Mutant: Slider binding's get returns `Double?` | text pin | 0 |
+| Same mutant | the new typecheck | 1 (`value of optional type 'Double?' must be unwrapped to a value of type 'Double'`) |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 |
+
+The mutants ran on disposable copies under `~/orca/tmp`; the worktree's `HomeView.swift` was
+never edited (`git diff --quiet ios/TwinDesk/UI/HomeView.swift` passes).
+
+## Limits
+
+- Swift typecheck only: no device, simulator, render, Dynamic Type size, VoiceOver or app build is
+  exercised, and `-typecheck` proves the declarations compile, not how they lay out.
+- Structure is still the text pin's job; this fixture does not assert that `ViewThatFits` remains
+  in the card, only that whatever declarations are there compile at iOS 16.
+- The extraction assumes the anchored declarations close at four-space indentation; a change to
+  that shape exits with a clear message rather than passing silently.
+- The glass modifiers and Core types are stand-ins, so their real signatures are not checked here.
