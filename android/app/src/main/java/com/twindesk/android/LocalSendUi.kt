@@ -131,11 +131,18 @@ fun LocalSendCards(core: Core, v: Int) {
                 val label = LocalSend.line(t) + if (t.state == "running") " · ${Files.pct(t.done, t.total)}%" else ""
                 var pin by rememberSaveable { mutableStateOf("") }
                 MacRow(label, if (t.total > 0) FileClip.size(t.total) else "", first = i == 0) {
+                    // The PIN field and the actions stack: in one Row the field would keep its width
+                    // and the last button would be squeezed to its minimum, its label clipped, at a
+                    // large font on a narrow screen (the Fold cover).
                     if (ls.asksPin(t.id)) {
-                        LocalSendField(pin, tr("PIN"), 110, KeyboardType.Text) { pin = it.take(64) }
-                        LocalSendButton(tr("Send"), enabled = pin.isNotEmpty()) { ls.sendWithPin(t.id, pin) }
-                    }
-                    if (t.live) LocalSendButton(tr("Cancel")) { ls.cancel(t.id) }
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LocalSendField(pin, tr("PIN"), 110, KeyboardType.Text) { pin = it.take(64) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                LocalSendButton(tr("Send"), enabled = pin.isNotEmpty()) { ls.sendWithPin(t.id, pin) }
+                                if (t.live) LocalSendButton(tr("Cancel")) { ls.cancel(t.id) }
+                            }
+                        }
+                    } else if (t.live) LocalSendButton(tr("Cancel")) { ls.cancel(t.id) }
                     if (!t.live && t.incoming && t.arrived > 0) LocalSendButton(tr("Show")) { ls.openIntent(t)?.let { runCatching { ctx.startActivity(it) } } }
                 }
             }

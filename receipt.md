@@ -6309,3 +6309,39 @@ a fork regression: upstream's Mac has the same shape.
 | Viewer bit parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
 | Mac text input | `node mac/test/input-text.js` | 0 |
 | Mod settle planner | `xcrun swiftc -o ~/orca/tmp/t3-input-mods/mod-settle Sources/macshare-helper/ModSettle.swift test/mod-settle.swift && ~/orca/tmp/t3-input-mods/mod-settle` (from `mac-helper/`) | 0 (`mod settle: ok`) |
+
+---
+
+# Fix receipt: Fold-cover file transfer actions stay whole (SubQ writer, round 1/3)
+
+- worktree: this checkout (`.t3/worktrees/twindesk/t3-c4a7581d-19299ee528388f06`), branch `t3/fold-transfer-controls`, base `d1327193`.
+- scope: `android/app/src/main/java/com/twindesk/android/LocalSendUi.kt`, the new `android/app/src/test/java/com/twindesk/android/FileTransferActionsLayoutTest.kt`, one `docs/tests.md` row, this receipt. Nothing else.
+- direction: check the Android file transfer actions on the Galaxy Fold cover (360 dp) at the largest font (font scale 2) with a long file name for unreachable or clipped controls. Fix only what reproduced. No device or input, contacts, signing, stash, push, delegation or app build.
+
+## Finding (reproduced)
+
+The LocalSend transfer row for a live outgoing transfer that asks for its PIN put the 110 dp PIN field, Send and Cancel in one shared `Row` inside `MacRow`. `MacRow` measures that `Row` at the content width (272 dp after the page's 24 dp and the row's 20 dp each side), so the field and Send took 110 + 8 + 89 dp and Cancel was measured with the remaining 65 dp; it shrank to its 58 dp minimum (57 dp after rounding) and its `maxLines = 1` label was clipped. Cancel was still tappable but unreadable. The other transfer actions (offer Decline/Accept, waiting Resume/Remove, in-progress Pause/Cancel, copied Copy/Save, address Add, peer Send…) measured at or above their label width and fit.
+
+## Fix
+
+The PIN controls now stack: a `Column` with the PIN field, then a `Row` of Send and, while the transfer is live, Cancel. Nothing else in the row changed, and a transfer that does not ask for a PIN keeps its single Cancel as before. The comment in the code says why the stack is there.
+
+## Regression test
+
+`FileTransferActionsLayoutTest.aTransferAskingForItsPinKeepsSendAndCancelWhole` renders the real `LocalSendCards` in a 360 dp Compose view with `fontScale = 2`, one live outgoing transfer asking for a PIN and a 72-unit file name, and native graphics for real text widths. It first measures an unconstrained `LocalSendButton("Cancel")` (110 dp), then asserts the row's Cancel keeps that width and that Send and Cancel are inside the screen.
+
+## Exits (read from the logs)
+
+The compile slot `~/orca/tmp/twindesk-compile-slot` was taken and released by hand with `tools/build/local-build.sh`'s lock protocol (that script only builds APKs). From `android/`:
+
+| Check | Command | Exit |
+|---|---|---|
+| Red: fix reverted (mutant) | `./gradlew --no-daemon :app:testFullDebugUnitTest --tests 'com.twindesk.android.FileTransferActionsLayoutTest' --offline` | 1 (`AssertionError at FileTransferActionsLayoutTest.kt:67`: `Cancel is squeezed to 57.0 dp; its label needs 110.0 dp, so it is clipped`) |
+| Green: fix in place | the same | 0 (1 test, 0 failures; `BUILD SUCCESSFUL`) |
+| Adjacent: LocalSend open routing | `./gradlew --no-daemon :app:testFullDebugUnitTest --tests 'com.twindesk.android.LocalSendOpenTest' --offline` | 0 (3 tests, 0 failures) |
+
+## Limits
+
+- Robolectric only: a Compose layout at the cover's width and the largest font, with real text widths, but no Galaxy Fold or other device, no touch, and no TalkBack run. The buttons' bounds and widths are asserted; a rendered screenshot is not.
+- Only the PIN transfer row reproduced, and it is the only one the committed test covers. The other actions (offer Decline/Accept, waiting Resume/Remove, in-progress Pause/Cancel, copied Copy/Save, address Add, peer Send…) were measured in an exploratory pass during this check; none was squeezed below its label width or placed outside 360 dp.
+- Nothing is pushed, and no app build or signing ran.
