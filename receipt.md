@@ -7798,10 +7798,10 @@ The German run only asserted `I18n.locale === 'de'`. The page's `I18n.create('de
 
 ## What changed
 
-- The check loads the shipping catalogs itself (`require` of `shared/lang/en.js` and `de.js`; a missing file is a named failure, exit 1) and requires every rendered control label to equal that catalog's text. The page's labels are still produced by the fixture from `I18n.t(key)`, but they are now compared with an independent copy, not trusted.
+- The check loads the shipping catalogs itself (`require` of `shared/lang/en.js` and `de.js`; a missing file is a named failure, exit 1) and requires each of the six control labels it asserts by name (`Choose…`, `Share a folder`, `Show`, `Pause`, `Devices…`, `Stop sharing`) to equal that catalog's text; every other string, such as `Clear`, is only scanned for a cut, not compared with the catalog. The page's labels are still produced by the fixture from `I18n.t(key)`, but they are now compared with an independent copy, not trusted.
 - A translated sentinel is required in every German run: at least one measured control must render the catalog's German label where German differs from English. `Pause` is the same in both and cannot serve; `Show`/`Anzeigen`, `Devices…`/`Geräte …` and `Stop sharing`/`Freigabe beenden` are measured in Direct and Multi-device, and the Network folder controls add `Choose…`/`Auswählen …` and `Share a folder`/`Ordner freigeben` in Direct.
 - Negative control: `FILES_LANG_OMIT=de` withholds the fixture's `pick.js` script for that language, which is what an absent `de.js` looks like (locale `de`, English text). The shipping page and fixture are untouched; only the check's generated copy for that run omits it.
-- `docs/tests.md` and this receipt now name the measured controls: buttons and switches, tab buttons, card titles, notes, hints, page head, labels and row text. The native `<select>` in the outbox is not measured (its closed box carries no text label and its popup belongs to Chrome), so no row claims "every control".
+- `docs/tests.md` and this receipt now name what is measured: the six control labels are compared with the catalog, and buttons and switches, tab buttons, card titles, notes, hints, page head, labels and row text are scanned for a cut. The native `<select>` in the outbox is not measured, neither its closed box's selected option nor its popup (both are drawn by Chrome), so no row claims "every control".
 
 ## Exits (read from the logs)
 
@@ -7818,8 +7818,16 @@ The negative control's 12 failures: in both `de direct 760 px` and `de mesh 760 
 
 ## Limits
 
-One synthetic state, German only at 760 px, and only the German catalog among the eight non-English ones. Chrome's macOS rendering and installed fonts decide the pixels, so the numbers are not portable. The page-wide scan covers the selectors above, not every DOM node; the native outbox `<select>` is skipped. The old-CSS (`d1327193`, 99 failures) and `df500649` (0) numbers in `docs/tests.md` are inherited from the previous round and were not rerun here; this round ran the green check and the negative control. No real file, folder, app or device is read. The check needs Chrome and is not in hosted CI.
+One synthetic state, German only at 760 px, and only the German catalog among the eight non-English ones. Chrome's macOS rendering and installed fonts decide the pixels, so the numbers are not portable. The page-wide scan covers the selectors above, not every DOM node; the native outbox `<select>` is skipped, its closed box's selected option as well as its popup. The old-CSS (`d1327193`, 99 failures) and `df500649` (0) numbers in `docs/tests.md` are inherited from the previous round and were not rerun here; this round ran the green check and the negative control. No real file, folder, app or device is read. The check needs Chrome and is not in hosted CI.
 
 ## AGENTS.md
 
 No change: no line became false. Its translation rule (English source is the key, render with `textContent`), its "read the exit code from the log" rule and its test rules already cover this check, and `docs/tests.md` carries the coverage row.
+
+## R3 docs fix (2026-12-15)
+
+- Finding: this receipt and `docs/tests.md` said every rendered label is compared with the catalog. The check compares only the six labels the fixture reports (`Choose…`, `Share a folder`, `Show`, `Pause`, `Devices…`, `Stop sharing`); every other string, such as `Clear` (`mac/ui-files.js:210`), is only scanned for a cut.
+- The native `<select>` in the outbox stays unmeasured, now stated for its closed box's selected option as well as its popup: Chrome draws both.
+- No code changed. Verified at `52659050` by reading `mac/dev/files-layout-check.js` (the `out.labels` comparison and the `out.scan` cut loop) and `mac/dev/files-rendered.html` (the six-key `labels` object and the `scanPage()` selectors, which include `.btn` but no `select`).
+- Reachability after the docs edit: `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` exits 0.
+- Left as is, since this fix changes no code: the check's own header comment (`mac/dev/files-layout-check.js:12`) still says "every rendered control label must equal its catalog text".
