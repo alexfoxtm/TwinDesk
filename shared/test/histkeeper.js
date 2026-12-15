@@ -166,6 +166,51 @@ rk.act({ do: 'unlock', what: 'notifs' });
 assert.deepStrictEqual(rnotifs.history.map((n) => n.id).sort(), ['r1', 'r2', 'r3'], 'the next session gets the kept ones and the new one');
 fs.rmSync(rdir, { recursive: true, force: true });
 
+// Unlocking notifications keeps every row already on the page, as it is. Two phones can use the
+// same id, and a kept row with that id, even a newer one with no origin, must not replace either.
+// Kept rows only fill what is left of the cap, each saved id once, and the page ends newest first.
+// Synthetic page lists and a temp store; no real notifications.
+const mdir = fs.mkdtempSync(path.join(os.tmpdir(), 'histkeeper-merge-'));
+const mkWatched = (history = []) => ({ history, clearHistory() { this.history = []; } });
+const when = Date.now();
+let mnotifs = mkWatched();
+let mk = new HistoryKeeper({ dir: mdir, notifs: mnotifs, wrap });
+mk.act({ do: 'set', save: true, days: 7 });
+mnotifs.history = [
+  { id: 'same', app: 'chat', title: 'kept newer', at: when + 10000 },
+  { id: 'other', app: 'chat', title: 'kept other', at: when + 5000 },
+];
+const liveA = { id: 'same', app: 'phone-a', title: 'live A', at: when - 1000, actions: [{ label: 'Reply' }], origin: 'a' };
+const liveB = { id: 'same', app: 'phone-b', title: 'live B', at: when - 2000, actions: [{ label: 'Open' }], origin: 'b' };
+mnotifs = mkWatched([liveA, liveB]);
+mk = new HistoryKeeper({ dir: mdir, notifs: mnotifs, wrap });
+mk.act({ do: 'unlock', what: 'notifs' });
+assert.ok(mnotifs.history.includes(liveA) && mnotifs.history.includes(liveB), 'both live rows stay, same id or not');
+assert.strictEqual(mnotifs.history.filter((n) => n.id === 'same').length, 2, 'the kept row with a live id is not added again');
+assert.ok(!mnotifs.history.some((n) => n.title === 'kept newer'), 'a newer kept row does not replace a live one');
+assert.strictEqual(mnotifs.history.find((n) => n === liveA).actions, liveA.actions, 'a live row keeps its actions');
+assert.deepStrictEqual(mnotifs.history.map((n) => n.at), [when + 5000, when - 1000, when - 2000], 'newest first');
+// An empty store: the live rows still both stay.
+mk.act({ do: 'clear' });
+mnotifs = mkWatched([{ ...liveA }, { ...liveB }]);
+mk = new HistoryKeeper({ dir: mdir, notifs: mnotifs, wrap });
+mk.act({ do: 'unlock', what: 'notifs' });
+assert.strictEqual(mnotifs.history.length, 2, 'an empty kept list drops no live row');
+// The cap: kept rows fill only what is left; a full page keeps all its rows.
+const cdir = fs.mkdtempSync(path.join(os.tmpdir(), 'histkeeper-cap-'));
+let cpage = mkWatched();
+let ck = new HistoryKeeper({ dir: cdir, notifs: cpage, wrap });
+ck.act({ do: 'set', save: true, days: 7 });
+cpage.history = [{ id: 'extra', app: 'chat', title: 'kept extra', at: when + 10000 }];
+const full = Array.from({ length: 50 }, (_, i) => ({ id: 'live' + i, app: 'chat', title: 'live ' + i, at: when - i * 1000 }));
+cpage = mkWatched(full);
+ck = new HistoryKeeper({ dir: cdir, notifs: cpage, wrap });
+ck.act({ do: 'unlock', what: 'notifs' });
+assert.strictEqual(cpage.history.length, 50, 'the cap is not exceeded');
+assert.ok(!cpage.history.some((n) => n.id === 'extra'), 'a kept row waits when the page fills the cap');
+fs.rmSync(mdir, { recursive: true, force: true });
+fs.rmSync(cdir, { recursive: true, force: true });
+
 // Off: nothing kept, the files gone.
 k.act({ do: 'set', save: false });
 assert.ok(!fs.existsSync(path.join(dir, 'clipboard.hist')) && !fs.existsSync(path.join(dir, 'clipboard.key')));

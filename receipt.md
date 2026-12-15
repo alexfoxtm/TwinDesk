@@ -10351,3 +10351,64 @@ The scratch copy was `git archive 704b4d95 | tar -x` in a temp dir with the head
 ## Correction: the iOS receipt at `b700c6ea` (another branch)
 
 The receipt at `b700c6ea` (`t3/ios-files-cancel-accessibility-collisions`) says in its Limits: "Whitespace is the only normalization: case and Unicode form still compare as different." Precisely: only whitespace is explicitly normalized. Swift string equality already treats canonically equivalent Unicode as equal - a precomposed "é" and "e" + U+0301 are one key in `==`, `Set` and `Dictionary`. What still compares as different is case, and compatibility forms that are not canonically equivalent (ligatures, full-width characters).
+
+---
+
+# Receipt: keep every live notification row on unlock (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-82f102c2-08c9732915e1e51d`
+- Branch: `t3/histkeeper-preserve-live-rows`, fast-forwarded `94eb6cd1` to `48d85ba7` (no divergence)
+- Files: `shared/histkeeper.js`, `shared/test/histkeeper.js`, `docs/tests.md`, this receipt
+- Scope: only the notification page merge in `unlock()`. `p.restoring` is kept; the clipboard path, the store merge (`shared/histkeep.js`), `pagePins`, the cap, the fields and the actions are unchanged.
+
+## What changed
+
+- `mergeNotifs(live, kept, max)` is the notification page's unlock merge. Every live row stays as it is, the same object with its actions: two phones can use the same id, and a kept row is never allowed to displace a live one, however new it is and even with no origin. The kept rows fill only the remaining cap, each saved id once and only when no live row has that id, and the result is sorted newest first. Saved rows stay inert plain objects.
+- The regression test first, in `shared/test/histkeeper.js`: two live rows with the same id from different phones, a kept row with that id and a newer time, a kept row with another id; then an empty store; then a page of 50 live rows with one kept row waiting. Synthetic page lists and a temp store, no real notifications or data.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0, the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/histkeeper.js` | 1 (`both live rows stay, same id or not`, line 188) |
+| Regression after the fix | the same command | 0 (`histkeeper: ok`) |
+| Syntax | `node --check shared/histkeeper.js` and `shared/test/histkeeper.js` | 0 each |
+
+## Limits
+
+- Local only: no device or screen input, no contacts, no signing, no push, no stash, no delegation and no heavy build.
+- The page and the store are synthetic; the test asserts the row objects and their actions, not a rendered notification list.
+- The cap check uses the notification cap (50) as the app sets it; the clipboard cap is not touched.
+
+---
+
+# Receipt: integrate the histkeeper live-row delta into `7c9dc67d`
+
+- Worktree: `.t3/worktrees/twindesk/t3-f35b89f6-fb51ba0aed424bcc`
+- Branch: `t3/integrate-histkeep-delta`, fast-forwarded `94eb6cd1` to `7c9dc67d` (no divergence), then the delta `48d85ba7..66f23d43` (only `66f23d43`) applied without committing its history.
+- Files: `shared/histkeeper.js`, `shared/test/histkeeper.js`, `docs/tests.md`, this receipt. Every other doc stays as it was at `7c9dc67d`.
+
+## What changed
+
+- `shared/histkeeper.js` and `shared/test/histkeeper.js` are exactly the delta's blobs, `080ddc1d80a7efbb880d6a588c65d9dbef3dfcb5` and `6a25ed299789747736d22cf09fa8794757c648a8`, the same as `66f23d43`. `7c9dc67d`'s runtime and test were already the delta's base (`66d9986eeecaf11b43c07cd3a4b15c69facf567b` and `e0a26a33f4f21737d466c867281984e2e0ff8f40`, the `48d85ba7` blobs), so the patch changed neither beyond the delta.
+- `docs/tests.md`: only the `Kept history and pins` row gained the delta's merge assertions; the four other docs changes `7c9dc67d` brought are untouched.
+- `receipt.md`: the receipts at `7c9dc67d`, including the `e65f7ec8` correction, are kept; only the delta's receipt block and this section were appended.
+
+## Integration exits (read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Delta regression before the fix (scratch: the `7c9dc67d` shared tree with the delta's test) | `~/orca/tmp/node-22.24.0/bin/node shared/test/histkeeper.js` | 1 (`both live rows stay, same id or not`, line 188) |
+| Integrated suite | the same command in this worktree | 0 (`histkeeper: ok`) |
+| Syntax | `node --check shared/histkeeper.js` · `node --check shared/test/histkeeper.js` | 0 each |
+| Equivalence | the integrated blob ids compared with `66f23d43`'s | equal for both files |
+
+The logs and the disposable scratch tree are under `~/orca/tmp/histkeep-integration-f35b89f6`, outside the repository.
+
+## Limits
+
+- Local only: no device or screen input, no contacts, no signing, no push, no stash, no delegation and no heavy build.
+- The page and the store are synthetic; the test asserts the row objects and their actions, not a rendered notification list.
+- No real notification data was read or written.
