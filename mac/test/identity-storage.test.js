@@ -14,7 +14,7 @@ const vm = require('node:vm');
 const P = require('../../shared/protocol.js');
 const store = require('../store');
 
-function fixture(t, encryptionAvailable = true) {
+function fixture(t, encryptionAvailable = true, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-identity-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   store.init(dir);
@@ -42,6 +42,8 @@ function fixture(t, encryptionAvailable = true) {
   const originalLoad = Module._load;
   t.mock.method(Module, '_load', function (request, ...args) {
     if (request === 'electron') return electron;
+    // keychain: a stand-in for ../keychain.js, to control the vault the migration sees.
+    if (options.keychain && request === './keychain.js') return options.keychain;
     return originalLoad.call(this, request, ...args);
   });
   function identityModule() {
@@ -185,4 +187,32 @@ test('migration rejects a legacy key that does not match its certificate', (t) =
   assert.throws(load, /certificate does not match its private key/i);
   assert.equal(fs.existsSync(store.filePath('identity/key.pem')), true);
   assert.equal(fs.existsSync(store.filePath('identity/tls.json')), false);
+});
+
+test('a failed one-time re-seal keeps the loaded identity, the saved file and no marker', (t) => {
+  const options = { keychain: null };
+  const { load, generateLegacy } = fixture(t, true, options);
+  const legacy = generateLegacy();
+  const first = load(); // migrates key.pem into tls.json through the login keychain
+  const identityFile = store.filePath('identity/tls.json');
+  const marker = store.filePath('identity/keychain-v2');
+  const saved = fs.readFileSync(identityFile);
+  assert.equal(fs.existsSync(marker), false, 'no marker yet');
+
+  // The saved legacy value still opens, but the one-time re-seal under the data protection
+  // item throws. The migration is an upgrade: it must not turn into a startup failure.
+  options.keychain = {
+    PREFIX: 'tdk2:',
+    createStore: () => ({
+      available: () => true,
+      unseal: () => legacy.keyPem,
+      reseal: () => { throw new Error('the vault failed mid-migration'); },
+      seal: () => { throw new Error('the vault failed mid-migration'); },
+    }),
+  };
+  const second = load();
+  assert.equal(second.fp, first.fp);
+  assert.equal(second.keyPem, first.keyPem);
+  assert.deepEqual(fs.readFileSync(identityFile), saved, 'the file was rewritten');
+  assert.equal(fs.existsSync(marker), false, 'a marker was written without a read-back');
 });

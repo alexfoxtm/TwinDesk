@@ -189,4 +189,16 @@ for (const name of ['AlexfoxtmTwinDesk Safe Storage', 'io.github.alexfoxtm.twind
   assert.doesNotMatch(swift, /kSecAttrAccessGroup|SecKeychain|kSecUseDataProtectionKeychain as String\] = false/);
 }
 
+// 11. The helper is signed with its own keychain entitlements carrying the app's group, not the
+// app's entitlements (which grant no keychain group): otherwise the data protection item stays
+// unreachable even when the signing could use it. The group is the team plus this app's id.
+{
+  const build = fs.readFileSync(path.join(__dirname, '..', 'build-app.sh'), 'utf8');
+  assert.match(build, /KEYCHAIN_HELPER="\$APP\/Contents\/Resources\/app\/mac-helper\/\.build\/release\/twindesk-keychain"/);
+  assert.match(build, /<key>keychain-access-groups<\/key><array><string>\$TEAM\.io\.github\.alexfoxtm\.twindesk<\/string><\/array>/);
+  assert.match(build, /\[ "\$f" = "\$KEYCHAIN_HELPER" \][\s\S]*?--entitlements "\$KEYCHAIN_ENTITLEMENTS"/);
+  const app = fs.readFileSync(path.join(__dirname, '..', 'entitlements.plist'), 'utf8');
+  assert.doesNotMatch(app, /keychain-access-groups/);
+}
+
 console.log('keychain: ok');

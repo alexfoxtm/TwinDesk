@@ -58,14 +58,17 @@ function secrets() {
 // Move the saved key to the data protection item once, and only after the file written for it
 // reads back. The old value stays in encryptedKey: a build that cannot open the new item starts
 // from the login keychain instead of losing the identity. The marker is what makes it once.
+// Migration is an upgrade, never a requirement: a failed re-seal, write or read-back leaves the
+// legacy value in the file, writes no marker and returns normally, so the identity that already
+// loaded is used and the next launch tries again.
 function keepUnderDataProtection(secrets, sealed, keyPem, certPem) {
   const marker = store.filePath(MARKER);
   if (fs.existsSync(marker)) return;
-  const resealed = secrets.reseal(sealed);
-  if (!resealed) return;
-  const legacy = sealed.startsWith('enc:') ? { encryptedKey: sealed.slice(4) } : {};
-  store.write(IDENTITY, { key: resealed, ...legacy, certPem });
   try {
+    const resealed = secrets.reseal(sealed);
+    if (!resealed) return;
+    const legacy = sealed.startsWith('enc:') ? { encryptedKey: sealed.slice(4) } : {};
+    store.write(IDENTITY, { key: resealed, ...legacy, certPem });
     const written = JSON.parse(fs.readFileSync(store.filePath(IDENTITY), 'utf8'));
     if (secrets.unseal(written.key) === keyPem) fs.writeFileSync(marker, 'v2\n', { mode: 0o600 });
   } catch (_) {

@@ -63,16 +63,18 @@ function makeCheckout() {
   write(path.join(mac, 'scripts/fetch-adb.sh'), fs.readFileSync(path.join(__dirname, '..', 'scripts', 'fetch-adb.sh')), 0o755);
   write(path.join(mac, 'vendor/adb/adb'), '#!/bin/bash\nexit 0\n', 0o755);
 
-  // Every native/mobile helper the staging step copies, as plain files.
+  // Every native/mobile helper the staging step copies, as plain files, except twindesk-keychain:
+  // a real Mach-O, so the signing loop treats it as the executable it is in a real build.
   write(path.join(root, 'mac-helper/build.sh'), `#!/bin/bash
 set -e
 cd "$(dirname "$0")"
 mkdir -p .build/release .build/embedded-network
 for f in macshare-helper macshare-helper-multi macshare-dockstub macshare-calls macshare-iosusb \\
   libtwindesk-nowplaying.dylib twindesk-gmessages twindesk-gmessages-transport twindesk-network \\
-  twindesk-vcam twindesk-camera macshare-share twindesk-keychain; do
+  twindesk-vcam twindesk-camera macshare-share; do
   printf 'helper %s\\n' "$f" > ".build/release/$f"
 done
+cp /usr/bin/true .build/release/twindesk-keychain
 printf 'network\\n' > .build/embedded-network/twindesk-network
 printf 'notices\\n' > .build/embedded-network/TwinDeskNetworkNotices.txt
 `, 0o755);
@@ -103,6 +105,22 @@ if [ "$1" = -dr ]; then
   echo 'designated => identifier "io.github.alexfoxtm.twindesk" and anchor apple generic' >&2
   exit 0
 fi
+{
+  printf 'codesign'
+  for arg in "$@"; do printf ' %s' "$arg"; done
+  printf '\\n'
+} >> "$CODESIGN_LOG"
+# Keep the entitlements each signed target got, named by the target's basename, so the test
+# can read them after the build's work directory is gone.
+target="\${!#}"
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = --entitlements ]; then
+    mkdir -p "$CODESIGN_ENT_DIR"
+    cp "$arg" "$CODESIGN_ENT_DIR/$(basename "$target")"
+  fi
+  prev="$arg"
+done
 exit 0
 `, 0o755);
   // The packager's observable output: the stage as Contents/Resources/app, a real Mach-O main
@@ -158,6 +176,9 @@ function run(ctx) {
       HOME: path.join(ctx.tmp, 'home'),
       TMPDIR: os.tmpdir(),
       MAC_IDENTITY: 'Fixture Identity',
+      MAC_TEAM_ID: 'FIXTURETEAM',
+      CODESIGN_LOG: path.join(ctx.tmp, 'codesign.log'),
+      CODESIGN_ENT_DIR: path.join(ctx.tmp, 'entitlements'),
     },
     encoding: 'utf8',
   });
@@ -219,6 +240,19 @@ function main() {
     assert.equal(fs.existsSync(path.join(app, 'Contents/Resources/app/mac/STALE-STAGE')), false, 'stale stage file');
     assert.equal(fs.existsSync(path.join(app, 'STALE-APP')), false, 'stale intermediate app');
     assert.equal(fs.existsSync(path.join(app, 'Contents/Resources/app/STALE-PREVIOUS')), false, 'previous-before copy');
+    // twindesk-keychain is signed with its own entitlements, carrying the app's keychain access
+    // group; the app's own entitlements grant none, which is what left the data protection item
+    // unreachable.
+    const signLines = fs.readFileSync(path.join(ctx.tmp, 'codesign.log'), 'utf8').trim().split('\n');
+    const helperSign = signLines.find((line) => line.includes('twindesk-keychain'));
+    assert.ok(helperSign, 'the keychain helper was signed');
+    assert.match(helperSign, /--entitlements \S+keychain\.entitlements/);
+    const entDir = path.join(ctx.tmp, 'entitlements');
+    const helperEnt = fs.readFileSync(path.join(entDir, 'twindesk-keychain'), 'utf8');
+    assert.match(helperEnt, /<key>keychain-access-groups<\/key>/);
+    assert.match(helperEnt, /<string>FIXTURETEAM\.io\.github\.alexfoxtm\.twindesk<\/string>/);
+    const appEnt = fs.readFileSync(path.join(entDir, 'TwinDesk Fork.app'), 'utf8');
+    assert.doesNotMatch(appEnt, /keychain-access-groups/);
     // The packager's own work directory (the stage and the intermediate app inside it) is
     // cleaned on exit, whatever happened: nothing named .build.* stays in dist.
     assert.deepEqual(

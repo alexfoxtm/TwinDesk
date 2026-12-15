@@ -4043,3 +4043,42 @@ Not exercised: a real data protection item (the entitlement is unavailable here)
 - The two existing legacy items keep their ACLs. If a differently signed build made them, the prompt remains until the person allows it once or the item is recreated.
 - Other safeStorage consumers (`shared/obs.js`, `shared/histkeep.js`, `mac/smb.js`, `shared/deck.js`, `shared/iossign-host.js`, the Mesh hotspot password) still call it directly, and the Google Messages helper still uses a legacy SecItem item. They are on demand, not launch; moving them is the next round.
 - No full app build and no device test.
+
+---
+
+# Receipt: macOS keychain prompt, round 2/3 (SubQ writer FIX)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-47e7cb29-cbfc119aefa4c830`, the same one as round 1.
+- Branch: `t3/macos-keychain-prompt`, base `e2d0ff5e` (round 1).
+- Head: this commit (the receipt is committed with it).
+- Files: `mac/build-app.sh`, `mac/identity.js`, `mac/test/keychain.test.js`, `mac/test/build-app-stale.js`, `mac/test/identity-storage.test.js`, `docs/tests.md`, this receipt.
+- No push, no install, no device, no screen input.
+
+## Findings applied (Astra review of `74c79590..e2d0ff5e`, HOLD: two FAILs)
+
+1. **Helper signed without keychain entitlements.** The hardened-runtime loop signed every executable, twindesk-keychain included, with the app's `entitlements.plist`, which grants no keychain access group, so the data protection item stayed unreachable and the build silently kept the prompt-prone login-keychain fallback. `mac/build-app.sh` now writes `$WORK/keychain.entitlements` carrying `keychain-access-groups` = `<team>.io.github.alexfoxtm.twindesk` (the app's own group; the same team/id shape the camera entitlements use) and signs twindesk-keychain with it, not the app's file. With no team there is no group, and the helper keeps the app's entitlements. The ad-hoc path is unchanged on purpose: an ad-hoc signature has no team or profile to authorize a restricted group, and its `--deep` pass re-signs nested code with no entitlements anyway (said in the comment).
+2. **Migration writes outside the error handler.** In `mac/identity.js` `keepUnderDataProtection`, `secrets.reseal(sealed)` and `store.write(IDENTITY, ...)` ran before the `try`, so a throw reached `loadTlsIdentity` -> `load` -> `loadForStartup` and quit the app with an error box even though the legacy identity was readable. The whole migrate step (re-seal, write, read-back, marker) is inside one `try`; any failure writes no marker and returns normally, so the already-loaded identity is used and the next launch retries. `store.write` is atomic (temp file + rename), so a failed write leaves the previous file.
+
+## Honest fallback (unchanged, and still not observed)
+
+The current Apple Development signing (certificate `86RNYWFF97`, team `5H4D7574Z4`) has no provisioning profile granting a keychain group. macOS therefore still refuses the group at runtime, the helper reports the refusal, and the store falls back to the login keychain. Real no-prompt behavior remains **unverified**; Apple TN3137 says a provisioning profile is required. The entitlement makes the silent path possible once such a profile is used; it does not make it observed today. No real data protection item, fresh signed app launch, upgrade launch or prompt dialog was exercised. The person's existing keychain items were not modified and no secret value was read.
+
+## Tests (exit read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Keychain store, bridge and signing pin | `node mac/test/keychain.test.js` | 0 (`keychain: ok`) |
+| Packaging fixture, helper's signing entitlements | `node mac/test/build-app-stale.js` | 0 (`build-app-stale: ok`) |
+| Identity storage and the migration regression | `node --test mac/test/identity-storage.test.js` | 0 (11 pass) |
+| Syntax | `sh -n mac/build-app.sh`; `node --check` on the four changed JS files | 0 each |
+
+Mutants (each applied alone, run, then reverted):
+
+| Mutant | Caught by |
+|---|---|
+| round-1 `build-app.sh` (helper gets the app's entitlements) | `build-app-stale.js` (no `keychain.entitlements` sign) and `keychain.test.js` (no `keychain-access-groups`) |
+| round-1 `identity.js` (re-seal and write outside the `try`) | `identity-storage.test.js`: `a failed one-time re-seal keeps the loaded identity, the saved file and no marker` |
+
+## Unresolved
+
+- No full app build and no device test. The entitlement's runtime grant still needs a provisioning profile that authorizes the group.

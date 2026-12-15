@@ -310,6 +310,27 @@ node scripts/stamp-main-uuid.js "$APP"
 ENTITLEMENTS="entitlements.plist"
 OPTIONS=""
 
+# twindesk-keychain has its own identifier, so the app's entitlements (JIT and device access, no
+# keychain group) leave it without access to the app's data protection keychain item: the helper
+# is then refused and the store keeps the prompt-prone login-keychain fallback. It is signed with
+# its own file carrying the app's keychain access group, <team>.<app id>; with no team there is no
+# group and it keeps the app's entitlements. macOS grants the group only when a provisioning
+# profile authorizes it (Apple TN3137), which the current Apple Development signing does not, so
+# the helper still reports the refusal at runtime and the store still falls back: this makes the
+# silent path possible, it does not yet make it observed.
+KEYCHAIN_HELPER="$APP/Contents/Resources/app/mac-helper/.build/release/twindesk-keychain"
+KEYCHAIN_ENTITLEMENTS=""
+if [ -n "$TEAM" ]; then
+  KEYCHAIN_ENTITLEMENTS="$WORK/keychain.entitlements"
+  cat > "$KEYCHAIN_ENTITLEMENTS" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>keychain-access-groups</key><array><string>$TEAM.io.github.alexfoxtm.twindesk</string></array>
+</dict></plist>
+PLIST
+fi
+
 if [ -n "$MAC_IDENTITY" ]; then
   SIGN="--sign"
   ID="$MAC_IDENTITY"
@@ -336,8 +357,10 @@ if [ -n "$MAC_IDENTITY" ] || [ -n "$LOCAL_IDENTITY" ]; then
     file -b "$f" | grep -q 'Mach-O' && printf '%s\t%s\n' "$(printf '%s' "$f" | tr -cd / | wc -c)" "$f"
   done | sort -rn | cut -f2- | while IFS= read -r f; do
     # A library gets none: entitlements belong to executables (a dylib's are meaningless, and
-    # notarization can flag them); executables (adb, the helpers) keep them.
-    if file -b "$f" | grep -Eq 'shared library|Mach-O .* bundle'; then codesign --force $OPTIONS $SIGN "$ID" "$f"
+    # notarization can flag them); executables (adb, the helpers) keep them. twindesk-keychain
+    # gets its own, with the keychain access group (see above), not the app's.
+    if [ -n "$KEYCHAIN_ENTITLEMENTS" ] && [ "$f" = "$KEYCHAIN_HELPER" ]; then codesign --force $OPTIONS $SIGN "$ID" --entitlements "$KEYCHAIN_ENTITLEMENTS" "$f"
+    elif file -b "$f" | grep -Eq 'shared library|Mach-O .* bundle'; then codesign --force $OPTIONS $SIGN "$ID" "$f"
     else codesign --force $OPTIONS $SIGN "$ID" --entitlements "$ENTITLEMENTS" "$f"; fi
   done
   for b in "$APP"/Contents/Frameworks/*.framework "$APP"/Contents/Frameworks/*.app; do
@@ -353,7 +376,9 @@ if [ -n "$MAC_IDENTITY" ] || [ -n "$LOCAL_IDENTITY" ]; then
   fi
   codesign --force $OPTIONS $SIGN "$ID" --entitlements "$ENTITLEMENTS" "$APP"
 else
-  # Explicit disposable build: helpers first, then the edited app bundle.
+  # Explicit disposable build: helpers first, then the edited app bundle. No keychain access
+  # group here: an ad-hoc signature has no team or provisioning profile to authorize one, and
+  # the --deep sign below re-signs nested code with no entitlements anyway.
   for b in "$APP"/Contents/Resources/app/mac-helper/.build/release/* "$APP"/Contents/Resources/app/ios-signer/bin/*/* "$APP"/Contents/Resources/app/ios-control/bin/*/*; do [ -f "$b" ] && codesign --force $SIGN "$ID" "$b"; done
   codesign --force $SIGN "$ID" -i io.github.alexfoxtm.twindesk "$APP/Contents/MacOS/twindesk-vcam"
   codesign --force --deep $SIGN "$ID" "$APP"
