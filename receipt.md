@@ -12492,3 +12492,47 @@ Round 2 (this commit), in `shared/ui-drive.js`:
 
 - The DOM is a stub in Node: no real browser, accessibility tree or screen reader, and the host redraw is simulated by pushing snapshot objects, not by running the Electron app.
 - No folder on disk was read or written, no device was touched, and nothing was pushed.
+
+---
+
+# Receipt: shared-folder editor focus after a rebuild (SubQ writer fix, round 1/3)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-b11fc8a8-b2699100702a5737`
+- Branch: `t3/drive-dialog-focus`, base `c4e98428` (R2 of the dialog fix)
+- Files: `shared/ui-drive.js`, `shared/test/ui-drive.js`, `docs/drive.md`, `docs/tests.md`, this receipt.
+  No push, no device, no input, no signing, no build.
+
+## Finding
+
+`shared/ui-drive.js` asked `had.isConnected()` as a function, but `isConnected` is the native DOM
+boolean property (every other product use in this tree treats it so). The test's DOM stub also
+modelled it as a method, which hid the bug; with the stub modelling the native getter, four tests
+fail (`had.isConnected is not a function`): Escape, Cancel, Save and the no-device/sheet case.
+
+The check also read connectivity after the list rebuild, when the old focused node is already
+detached, so a person who moved to another folder's Edit button before the host's next redraw had
+focus pulled back to the folder they had left.
+
+## Fix
+
+- `shared/ui-drive.js`: read `had.isConnected` as the boolean property, captured before the rebuild
+  (`hadConnected`). `focusBack` remembers the Edit node it last restored to (`node`); once restored,
+  a redraw keeps the focus only while it is still on that node or has dropped to the body, and
+  otherwise clears `focusBack` and focuses nothing.
+- `shared/test/ui-drive.js`: the DOM stub models `isConnected` as a getter, as a browser does; new
+  regression `focus moved to another folder's Edit button is not pulled back by the next redraw`
+  (Cancel restores Alpha, the person tabs to Beta, the host's redraw takes no focus).
+- `docs/drive.md` and the `docs/tests.md` Shared-folder editor row state the moved-focus case.
+
+## Exits (read from the log, pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node shared/test/ui-drive.js` | 0 (9 tests, 9 pass, 0 fail) |
+| Mutant: the restored-focus guard removed (scratch copy) | same | 1 (8 pass, 1 fail: `focus moved to another folder's Edit button is not pulled back by the next redraw`) |
+| Syntax | `node --check shared/ui-drive.js` and `node --check shared/test/ui-drive.js` | 0 each |
+
+## Unresolved
+
+None. The DOM is still a stub (no browser, accessibility tree or screen reader), and no device was
+touched.

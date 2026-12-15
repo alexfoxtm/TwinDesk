@@ -2,7 +2,8 @@
 // The shared-folder editor (shared/ui-drive.js): the native dialog is named by its heading (and
 // nothing inside it is a second dialog), and closing it (Escape, Cancel, Save, Stop) returns focus
 // to the same folder's rebuilt Edit button, across the host's next redraw too, and only when the
-// editor had focus. Each host snapshot is a new object, as the app sends it.
+// editor had focus; a control the person moved to is never robbed of it. Each host snapshot is a
+// new object, as the app sends it.
 // Run: ~/orca/tmp/node-22.24.0/bin/node shared/test/ui-drive.js
 'use strict';
 
@@ -78,19 +79,19 @@ function makeDocument() {
         };
         return walk(this);
       },
-      isConnected() {
+      get isConnected() {
         let n = this;
         while (n.parent) n = n.parent;
         return n === document.body;
       },
       focus() {
         document.focusAttempts.push(this);
-        if (this.isConnected()) document.activeElement = this;
+        if (this.isConnected) document.activeElement = this;
       },
       showModal() { this.open = true; this.returnTo = document.activeElement; this.focus(); },
       close() {
         this.open = false;
-        document.activeElement = this.returnTo && this.returnTo.isConnected() ? this.returnTo : document.body;
+        document.activeElement = this.returnTo && this.returnTo.isConnected ? this.returnTo : document.body;
       },
       classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     };
@@ -294,6 +295,18 @@ test('Save sends only {id, devices}, and focus survives the host\'s changed-devi
   // The host applies it and sends a new snapshot: same folder, different devices.
   push({ list: view().list.map((f) => (f.id === 'b' ? { ...f, devices: ['d1'] } : f)) });
   assertFocusOn(document, 'Beta');
+});
+
+test('focus moved to another folder\'s Edit button is not pulled back by the next redraw', () => {
+  const { document, push, view } = mount();
+  const dialog = open(document, 0);
+  buttonNamed(dialog, 'Cancel').onclick(); // focus goes back to Alpha's Edit
+  assertFocusOn(document, 'Alpha');
+  document.focusAttempts.length = 0;
+  document.activeElement = editButtonFor(document, 'Beta'); // the person tabs on to Beta
+  push({ list: view().list.map((f) => (f.id === 'b' ? { ...f, connected: false } : f)) });
+  assert.equal(document.focusAttempts.length, 0, 'the next redraw takes no focus from Beta');
+  assert.equal(document.activeElement, document.body, 'the rebuilt list drops the old button to the body');
 });
 
 test('Stop sends the id; a folder the host dropped is not brought back, and focus goes nowhere', () => {

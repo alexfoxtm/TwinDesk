@@ -99,16 +99,22 @@
 
     let shade = null, shadeKey = '';
     const editBtns = new Map(); // folder id -> its Edit button in the current list
-    let focusBack = null; // {id, restored}: the Edit button that takes focus back after a redraw
-    function restoreFocus(had) {
+    // {id, node, restored}: the Edit button that takes focus back after a redraw, and the one it
+    // last went back to. `isConnected` is the native boolean property, read before a rebuild.
+    let focusBack = null;
+    function restoreFocus(had, hadConnected) {
       if (!focusBack) return;
       const back = editBtns.get(focusBack.id);
       if (!back) { focusBack = null; return; } // the folder is gone: focus nothing, never another
-      // The person has moved on to another control that is still there: leave it alone.
-      if (had && had !== document.body && had !== back && had.isConnected()) { focusBack = null; return; }
-      if (had === document.body && focusBack.restored) { focusBack = null; return; }
+      // Once focus is back, the person may move to another control before the next host redraw
+      // (another folder's Edit, by keyboard): leave that focus alone, never pull it back here.
+      if (focusBack.restored && (had === document.body || (had !== focusBack.node && hadConnected))) {
+        focusBack = null;
+        return;
+      }
       back.focus();
       focusBack.restored = true;
+      focusBack.node = back;
     }
 
     function drawPopup(fv) {
@@ -153,6 +159,7 @@
       if (key === foldersKey) return;
       foldersKey = key;
       const had = document.activeElement; // before the rebuild takes it away
+      const hadConnected = !!(had && had.isConnected); // before the rebuild disconnects it
       box.textContent = '';
       editBtns.clear(); // only the buttons in this list can take focus back
       const list = fv.list || [];
@@ -189,7 +196,7 @@
       }
       addBtn.disabled = list.length >= (fv.max || 10);
       drawPopup(fv);
-      restoreFocus(had);
+      restoreFocus(had, hadConnected);
     }
 
     // ---- a sheet from the app (Share a folder's picker, or the file manager's Share folder) ----
