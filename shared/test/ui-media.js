@@ -14,11 +14,12 @@ const { test } = require('node:test');
 process.env.TZ = 'America/Los_Angeles';
 
 const source = fs.readFileSync(require.resolve('../ui-media.js'), 'utf8');
+const updaterSource = fs.readFileSync(require.resolve('../ui-updater-modal.js'), 'utf8');
 const I18n = require('../i18n.js');
 const P = require('../protocol.js');
 const { PhoneHub } = require('../phonehub.js');
 
-function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-phone', session = 0, locale = 'en' } = {}) {
+function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-phone', session = 0, locale = 'en', updater = false, updaterAfterPage = false } = {}) {
   const received = new Map();
   const asked = [];
   const acted = [];
@@ -120,6 +121,12 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
       focus() { if (this.tabIndex >= 0) focusState.active = this; },
       blur() { if (focusState.active === this) focusState.active = null; },
       getBoundingClientRect() { return typeof this._rect === 'function' ? this._rect() : (this._rect || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }); },
+      // Visibility as the layout reports it: nothing in a hidden subtree. The real
+      // shared/ui-media.js reads it through getClientRects, as ui-search.js reads its dialogs.
+      getClientRects() {
+        for (let cur = this; cur; cur = cur.parentNode) if (cur._hidden) return [];
+        return [{ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }];
+      },
       closest(sel) {
         let cur = this;
         while (cur) {
@@ -156,7 +163,13 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
       matches(selector) {
         return selector.split(',').map((s) => s.trim()).some((s) => {
           if (s.startsWith('.')) return this.classList.contains(s.slice(1));
-          if (s.startsWith('[') && s.endsWith(']')) return s.slice(1, -1) in this.attrs || s.slice(1, -1).replace(/^data-/, '') in this.dataset;
+          if (s.startsWith('[') && s.endsWith(']')) {
+            const m = s.slice(1, -1).match(/^([^=]+)(?:="([^"]*)")?$/);
+            if (!m) return false;
+            const name = m[1].trim();
+            const actual = name.startsWith('data-') ? this.dataset[name.slice(5)] : this.attrs[name];
+            return m[2] === undefined ? actual !== undefined : String(actual) === m[2];
+          }
           return this.tag === s.toLowerCase();
         });
       },
@@ -297,14 +310,18 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const docEm = makeEmitter(docListeners);
   const win = { I18n: I18n.create(locale), addEventListener: winEm.addEventListener, removeEventListener: winEm.removeEventListener, dispatch: winEm.dispatch };
   const doc = {
+    readyState: 'complete',
+    body: bodyEl,
+    createElement: (tag) => el(tag),
     get activeElement() { return focusState.active || bodyEl; },
     set activeElement(v) { focusState.active = v === bodyEl ? null : v; },
     getElementById: (id) => (id === 'content' ? contentEl : null),
+    querySelectorAll: (selector) => bodyEl.querySelectorAll(selector),
     addEventListener: docEm.addEventListener,
     removeEventListener: docEm.removeEventListener,
     dispatch: docEm.dispatch,
   };
-  vm.runInNewContext(source, {
+  const context = {
     UI,
     window: win,
     document: doc,
@@ -314,12 +331,21 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
     setTimeout,
     clearTimeout,
     console,
-  });
+  };
+  vm.runInNewContext(source, context);
+  // The real update prompt, so its focus and its own Escape handler are the shipped ones.
+  // Its keydown listener is registered when its elements are made: loading it before the page
+  // puts the prompt's listener first, loading it after puts the viewer's first.
+  if (updater && !updaterAfterPage) vm.runInNewContext(updaterSource, context);
 
   const body = el('section');
   const page = el('div');
   const render = tab.build(body, page);
   render(state);
+  if (updater && updaterAfterPage) vm.runInNewContext(updaterSource, context);
+  const updaterOverlay = updater
+    ? bodyEl.children.find((n) => n.classList && n.classList.contains('updater-overlay')) || null
+    : null;
   const pushState = () => {
     if (!page.hidden) render(state);
     for (const fn of stateListeners) fn(state);
@@ -329,7 +355,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const viewer = body.children[4];
   const [viewerStage, viewerBar] = viewer.children;
   const [prevBtn, bigImg, nextBtn] = viewerStage.children;
-  const [, bigRemove] = viewerBar.children;
+  const [, bigRemove, bigCopy, , , , bigSave, , closeBtn] = viewerBar.children;
   const [albumList, main] = wrap.children;
   const [bar, moveBar, grid] = main.children;
   const [moveNote, moveTrash, moveKeep, moveRetry] = moveBar.children;
@@ -360,7 +386,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
 
   return {
     state, asked, acted, startMove, moveBar, moveNote, moveTrash, moveKeep, moveRetry, ops,
-    deliverMove: (m) => deliver('media.move', { key: state.hub.photoMoveKey, ...m }), wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, grid, contentEl, doc, win, page, pushState,
+    deliverMove: (m) => deliver('media.move', { key: state.hub.photoMoveKey, ...m }), wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, bigCopy, bigSave, closeBtn, grid, contentEl, doc, win, page, pushState, updaterOverlay,
     albumList, status, selectionLimit, dayWrap, daySelect, dayBtn, removeBtn, saveBtn, selectBtn, dragBox,
     tiles, tileIds, chosenIds, tileById, dayHeadings, deliverList, deliverAlbums, deliverDelete, deliverView, deliverThumb, pickDay, clickFilter, changeDevice, render,
   };
@@ -743,14 +769,14 @@ test('Photos viewer keyboard: removing the opener while another picture shows ke
   const day = localTs(2026, 11, 27, 12);
   f.deliverList(['a', 'b', 'c'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
 
-  // Open from A and step to C with the arrow keys, so no viewer control takes the focus: it
-  // stays on the tile that opened the viewer.
+  // Open from A and step to C with the arrow keys: opening puts the keyboard on the viewer's
+  // Close control, and arrow navigation does not move it off the viewer.
   f.tileById('a').focus();
   f.tileById('a').onclick();
   f.doc.dispatch('keydown', { key: 'ArrowRight' });
   f.doc.dispatch('keydown', { key: 'ArrowRight' });
   assert.equal(f.asked.at(-1).id, 'c', 'the viewer shows C');
-  assert.equal(f.doc.activeElement, f.tileById('a'), 'the opener tile still holds the focus');
+  assert.equal(f.doc.activeElement, f.closeBtn, 'the viewer owns the keyboard, not the tile behind it');
 
   // A leaves while the viewer is open. Nothing in the grid may take the keyboard: on close it
   // goes to the opener (gone), then the picture last shown (C), never to a neighbour like B.
@@ -772,6 +798,283 @@ test('Photos viewer keyboard: a tile focused behind the viewer does not take the
   f.tileById('c').focus(); // a stray focus behind the open viewer
   f.doc.dispatch('keydown', { key: 'Escape' });
   assert.equal(f.doc.activeElement, f.tileById('b'), 'closing goes to the opener, not the tile focused behind it');
+});
+
+test('Photos viewer keyboard: opening moves the focus into the viewer and Tab cycles there, never behind it', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList(['a', 'b', 'c'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
+
+  const inside = (n) => {
+    for (let cur = n; cur; cur = cur.parentNode) if (cur === f.viewer) return true;
+    return false;
+  };
+
+  // Opening from a tile moves the keyboard into the viewer's own controls, so the tile behind
+  // the overlay is not left holding the focus.
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  assert.equal(f.viewer.hidden, false);
+  assert.equal(inside(f.doc.activeElement), true, 'opening moves the focus into the viewer');
+
+  // Tab and Shift+Tab are handled by the viewer, so the browser never moves to the controls
+  // behind it, and both directions cycle every focusable viewer control.
+  const controls = f.viewer.querySelectorAll('button').filter((b) => !b.hidden && !b.disabled);
+  assert.ok(controls.length >= 3, 'the viewer has several controls to cycle');
+  const walk = (shiftKey) => {
+    const seen = [];
+    for (let i = 0; i < controls.length + 1; i++) {
+      const ev = f.doc.dispatch('keydown', { key: 'Tab', shiftKey });
+      assert.equal(ev.defaultPrevented, true, 'the viewer handles Tab');
+      assert.equal(inside(f.doc.activeElement), true, 'Tab stays in the viewer');
+      seen.push(f.doc.activeElement);
+    }
+    return seen;
+  };
+  const forward = walk(false);
+  assert.equal(new Set(forward.slice(0, controls.length)).size, controls.length, 'Tab reaches every control');
+  assert.equal(forward[controls.length], forward[0], 'Tab wraps around');
+  const backward = walk(true);
+  assert.equal(new Set(backward.slice(0, controls.length)).size, controls.length, 'Shift+Tab reaches every control');
+  assert.equal(backward[controls.length], backward[0], 'Shift+Tab wraps around');
+
+  // The trap does not change the reviewed close behavior: Escape still returns to the opener.
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.viewer.hidden, true);
+  assert.equal(f.doc.activeElement, f.tileById('a'), 'Escape returns focus to the opener');
+});
+
+test('Photos viewer keyboard: an update prompt opened over it owns Tab and Escape until it closes', () => {
+  const f = mountMedia({ canRemove: true, updater: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList([{ id: 'a', video: false, at: day, name: 'A.jpg', size: 10 }]);
+  const insideViewer = (n) => {
+    for (let cur = n; cur; cur = cur.parentNode) if (cur === f.viewer) return true;
+    return false;
+  };
+
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  assert.equal(insideViewer(f.doc.activeElement), true, 'the viewer owns the keyboard first');
+
+  // The newer update prompt opens above the viewer and focuses Update Now.
+  f.win.UpdaterModal.show({ latest: '3.3.4-172', current: '3.3.4-168', releaseNotes: '' });
+  const overlay = f.updaterOverlay;
+  const updateBtn = overlay._refs.updateBtn;
+  assert.equal(overlay.hidden, false, 'the update prompt is open');
+  assert.equal(f.doc.activeElement, updateBtn, 'the prompt takes the keyboard to Update Now');
+
+  // The prompt owns Tab: at its ends it wraps over its own controls, and a Tab between them is
+  // left to the browser. The viewer behind it never handles the key or pulls the focus back.
+  const promptControls = overlay.querySelectorAll('button').filter((b) => !b.disabled && !b.hidden);
+  const firstControl = promptControls[0];
+  const lastControl = promptControls[promptControls.length - 1];
+  const insidePrompt = (n) => {
+    for (let cur = n; cur; cur = cur.parentNode) if (cur === overlay) return true;
+    return false;
+  };
+  assert.equal(f.doc.activeElement, lastControl, 'Update Now is the prompt’s last control and holds the focus');
+
+  let event = f.doc.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true, 'the prompt handles Tab at its last control');
+  assert.equal(f.doc.activeElement, firstControl, 'Tab wraps to the prompt’s first control');
+  assert.equal(insidePrompt(f.doc.activeElement), true, 'the focus stays in the prompt');
+  assert.equal(insideViewer(f.doc.activeElement), false, 'the viewer behind it never takes the focus');
+
+  event = f.doc.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(event.defaultPrevented, true, 'the prompt handles Shift+Tab at its first control');
+  assert.equal(f.doc.activeElement, lastControl, 'Shift+Tab wraps to the prompt’s last control');
+  assert.equal(insidePrompt(f.doc.activeElement), true, 'the focus stays in the prompt');
+  assert.equal(insideViewer(f.doc.activeElement), false, 'the viewer behind it never takes the focus');
+
+  promptControls[1].focus();
+  event = f.doc.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, false, 'a Tab between prompt controls is left to the browser');
+  assert.equal(f.doc.activeElement, promptControls[1], 'the middle Tab moves no focus itself');
+  assert.equal(insideViewer(f.doc.activeElement), false);
+
+  // Escape closes the prompt, not the viewer behind it.
+  const esc = f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(esc.defaultPrevented, true, 'the prompt handles Escape');
+  assert.equal(overlay.hidden, true, 'Escape closes the prompt');
+  assert.equal(f.viewer.hidden, false, 'the viewer behind it stays open');
+
+  // With the prompt gone the viewer traps again, and its Escape still restores the opener.
+  const tab = f.doc.dispatch('keydown', { key: 'Tab' });
+  assert.equal(tab.defaultPrevented, true, 'the viewer handles Tab again');
+  assert.equal(insideViewer(f.doc.activeElement), true, 'the keyboard is back in the viewer');
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.viewer.hidden, true);
+  assert.equal(f.doc.activeElement, f.tileById('a'), 'Escape still returns to the opener');
+});
+
+test('Photos viewer keyboard: a control hidden or disabled by the next picture hands the focus to one still there, both ways', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList([
+    { id: 'p', video: false, at: day, name: 'P.jpg', size: 10 },
+    { id: 'v', video: true, at: day, name: 'V.mp4', size: 20, dur: 4000 },
+  ]);
+
+  // The overlay is a modal dialog, so the keyboard that stays inside it has a named place.
+  assert.equal(f.viewer.getAttribute('role'), 'dialog', 'the viewer is a dialog');
+  assert.equal(f.viewer.getAttribute('aria-modal'), 'true', 'the viewer is modal');
+
+  const inside = (n, root = f.viewer) => {
+    for (let cur = n; cur; cur = cur.parentNode) if (cur === root) return true;
+    return false;
+  };
+  const available = () => f.viewer.querySelectorAll('button').filter((b) => !b.hidden && !b.disabled);
+  const assertValidFocus = (why) => {
+    assert.equal(inside(f.doc.activeElement), true, why);
+    assert.equal(available().includes(f.doc.activeElement), true, why);
+  };
+  const tabTo = (target) => {
+    for (let i = 0; i < 12 && f.doc.activeElement !== target; i++) f.doc.dispatch('keydown', { key: 'Tab' });
+    assert.equal(f.doc.activeElement, target, 'Tab reaches the control');
+  };
+
+  // A loaded photo gives Copy its picture, so Copy is one of the controls the keyboard reaches.
+  f.tileById('p').focus();
+  f.tileById('p').onclick();
+  f.deliverView({ id: 'p', data: 'data:image/jpeg;base64,AAAA' });
+  tabTo(f.bigCopy);
+
+  // The next picture is a video: Copy leaves. The focus must not fall to the page body.
+  f.doc.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(f.asked.at(-1).id, 'v', 'the viewer shows the video');
+  assertValidFocus('a hidden control hands the focus to one still there, not the body');
+
+  // Back to the photo: the control that took it is still available and keeps it.
+  const held = f.doc.activeElement;
+  f.doc.dispatch('keydown', { key: 'ArrowLeft' });
+  assert.equal(f.asked.at(-1).id, 'p', 'the viewer shows the photo again');
+  assert.equal(f.doc.activeElement, held, 'a control that stays available keeps the focus');
+  assertValidFocus('the reverse step keeps a valid control focused');
+
+  // Escape still restores the reviewed target: the tile that opened the viewer.
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.viewer.hidden, true);
+  assert.equal(f.doc.activeElement, f.tileById('p'), 'Escape still returns to the opener');
+
+  // The same when the control is disabled rather than hidden: stepping to another photo
+  // drops the copied picture, so Copy stays visible but disabled.
+  const g = mountMedia({ canRemove: true });
+  g.deliverList([
+    { id: 'x', video: false, at: day, name: 'X.jpg', size: 10 },
+    { id: 'y', video: false, at: day, name: 'Y.jpg', size: 10 },
+  ]);
+  g.tileById('x').focus();
+  g.tileById('x').onclick();
+  g.deliverView({ id: 'x', data: 'data:image/jpeg;base64,BBBB' });
+  for (let i = 0; i < 12 && g.doc.activeElement !== g.bigCopy; i++) g.doc.dispatch('keydown', { key: 'Tab' });
+  assert.equal(g.doc.activeElement, g.bigCopy, 'Tab reaches Copy');
+  g.doc.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(g.asked.at(-1).id, 'y', 'the viewer shows the next photo');
+  assert.equal(g.bigCopy.disabled, true, 'Copy has no picture for the new one yet');
+  assert.equal(inside(g.doc.activeElement, g.viewer), true, 'a disabled control hands the focus to one still there, not the body');
+  assert.equal(g.viewer.querySelectorAll('button').filter((b) => !b.hidden && !b.disabled).includes(g.doc.activeElement), true, 'the new focus is an available control');
+});
+
+test('Photos viewer keyboard: dropping the previous or next picture hands the keyboard off the disabled step button', () => {
+  const day = localTs(2026, 11, 27, 12);
+  const list = ['a', 'b', 'c'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 }));
+  const available = (f) => f.viewer.querySelectorAll('button').filter((b) => !b.hidden && !b.disabled);
+  const inside = (n, root) => {
+    for (let cur = n; cur; cur = cur.parentNode) if (cur === root) return true;
+    return false;
+  };
+
+  // Previous holds the focus and its picture leaves: B is now first, so Previous disables.
+  const f = mountMedia({ canRemove: true });
+  f.deliverList(list);
+  f.tileById('b').focus();
+  f.tileById('b').onclick();
+  f.prevBtn.focus();
+  assert.equal(f.doc.activeElement, f.prevBtn, 'Previous holds the focus');
+  f.deliverDelete({ ids: ['a'], failed: 0, confirm: 0 });
+  assert.equal(f.prevBtn.disabled, true, 'Previous is disabled once A is gone and B is first');
+  assert.equal(inside(f.doc.activeElement, f.viewer), true, 'the focus stays in the viewer, not on the body');
+  assert.equal(available(f).includes(f.doc.activeElement), true, 'the focus is on a control still there');
+
+  // The mirror: Next holds the focus and the last picture leaves, so Next disables.
+  const g = mountMedia({ canRemove: true });
+  g.deliverList(list);
+  g.tileById('b').focus();
+  g.tileById('b').onclick();
+  g.nextBtn.focus();
+  assert.equal(g.doc.activeElement, g.nextBtn, 'Next holds the focus');
+  g.deliverDelete({ ids: ['c'], failed: 0, confirm: 0 });
+  assert.equal(g.nextBtn.disabled, true, 'Next is disabled once C is gone and B is last');
+  assert.equal(inside(g.doc.activeElement, g.viewer), true, 'the focus stays in the viewer, not on the body');
+  assert.equal(available(g).includes(g.doc.activeElement), true, 'the focus is on a control still there');
+});
+
+test('Photos viewer keyboard: deleting the last picture under the update prompt leaves the prompt its focus', () => {
+  const f = mountMedia({ canRemove: true, updater: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList([{ id: 'a', video: false, at: day, name: 'A.jpg', size: 10 }]);
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+
+  f.win.UpdaterModal.show({ latest: '3.3.4-172', current: '3.3.4-168', releaseNotes: '' });
+  const updateBtn = f.updaterOverlay._refs.updateBtn;
+  assert.equal(f.doc.activeElement, updateBtn, 'the prompt holds the focus');
+
+  // The only picture leaves, so the viewer closes under the prompt.
+  f.deliverDelete({ ids: ['a'], failed: 0, confirm: 0 });
+  assert.equal(f.viewer.hidden, true, 'the viewer closed with its last picture');
+  assert.equal(f.doc.activeElement, updateBtn, 'the closing viewer does not steal the prompt focus');
+});
+
+test('Photos viewer keyboard: a visible prompt with the body focused owns Tab, Shift+Tab, the arrows and Escape, whichever listener ran first', () => {
+  const day = localTs(2026, 11, 27, 12);
+  const insideViewer = (f, n) => {
+    for (let cur = n; cur; cur = cur.parentNode) if (cur === f.viewer) return true;
+    return false;
+  };
+  for (const updaterAfterPage of [false, true]) {
+    const order = updaterAfterPage ? 'the viewer listener first' : 'the prompt listener first';
+    const f = mountMedia({ canRemove: true, updater: true, updaterAfterPage });
+    f.deliverList(['a', 'b'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
+    f.tileById('a').focus();
+    f.tileById('a').onclick();
+    f.win.UpdaterModal.show({ latest: '3.3.4-172', current: '3.3.4-168', releaseNotes: '' });
+
+    // Nothing in the prompt holds the focus: the body does, and the prompt is still visibly open.
+    f.updaterOverlay._refs.updateBtn.blur();
+    assert.equal(f.doc.activeElement, f.doc.body, `with ${order}, nothing is focused`);
+
+    const promptControls = f.updaterOverlay.querySelectorAll('button').filter((b) => !b.disabled && !b.hidden);
+    const insidePrompt = (n) => {
+      for (let cur = n; cur; cur = cur.parentNode) if (cur === f.updaterOverlay) return true;
+      return false;
+    };
+    const asked = f.asked.length;
+    const tab = f.doc.dispatch('keydown', { key: 'Tab' });
+    assert.equal(tab.defaultPrevented, true, `the prompt handles Tab (${order})`);
+    assert.equal(f.doc.activeElement, promptControls[0], `Tab reaches the prompt’s first control (${order})`);
+    const shiftTab = f.doc.dispatch('keydown', { key: 'Tab', shiftKey: true });
+    assert.equal(shiftTab.defaultPrevented, true, `the prompt handles Shift+Tab (${order})`);
+    assert.equal(f.doc.activeElement, promptControls[promptControls.length - 1], `Shift+Tab wraps to the prompt’s last control (${order})`);
+    for (const key of ['ArrowLeft', 'ArrowRight']) {
+      const ev = f.doc.dispatch('keydown', { key });
+      assert.equal(ev.defaultPrevented, false, `the viewer does not handle ${key} (${order})`);
+    }
+    assert.equal(f.asked.length, asked, `the arrows do not step the viewer (${order})`);
+    assert.equal(f.viewer.hidden, false, `the viewer stays open (${order})`);
+    assert.equal(insideViewer(f, f.doc.activeElement), false, `the viewer does not pull the focus in (${order})`);
+    assert.equal(insidePrompt(f.doc.activeElement), true, `the prompt keeps the focus (${order})`);
+
+    // Escape closes the prompt only; the viewer's own Escape still works after it.
+    const esc = f.doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(esc.defaultPrevented, true, `the prompt handles Escape (${order})`);
+    assert.equal(f.updaterOverlay.hidden, true, `Escape closes the prompt (${order})`);
+    assert.equal(f.viewer.hidden, false, `the viewer behind the prompt stays open (${order})`);
+    f.doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(f.viewer.hidden, true, `the viewer's Escape still closes it after the prompt (${order})`);
+    assert.equal(f.doc.activeElement, f.tileById('a'), `and returns to the opener (${order})`);
+  }
 });
 
 test('Day headings follow the app language', () => {

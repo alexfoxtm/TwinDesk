@@ -239,9 +239,35 @@
     };
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !overlay.hidden) {
+      if (overlay.hidden) return;
+      if (e.key === 'Escape') {
         e.preventDefault();
         hide();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      // Keep Tab and Shift+Tab inside the dialog by wrapping at its ends. The notes
+      // box is capped by CSS and is a native focus stop once its body overflows, in
+      // either direction: a long body scrolls down, and a wide unbroken line (a digest)
+      // scrolls sideways with the same height. It sits before the buttons, so an
+      // overflowing one is the dialog's first stop. Only what a person can reach
+      // counts: a hidden or disabled button is not an end, and a notes body that fits
+      // both ways is not a stop.
+      const notes = overlay._refs && overlay._refs.notesBox;
+      const items = [];
+      if (notes && (notes.scrollHeight > notes.clientHeight || notes.scrollWidth > notes.clientWidth)) items.push(notes);
+      items.push(...Array.from(overlay.querySelectorAll('button'))
+        .filter((btn) => !btn.disabled && !btn.hidden));
+      if (!items.length) return;
+      const index = items.indexOf(document.activeElement);
+      if (e.shiftKey) {
+        if (index <= 0) {
+          e.preventDefault();
+          items[items.length - 1].focus();
+        }
+      } else if (index === -1 || index === items.length - 1) {
+        e.preventDefault();
+        items[0].focus();
       }
     });
 

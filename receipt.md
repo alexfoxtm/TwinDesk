@@ -9765,3 +9765,508 @@ The harness is the scratch `~/orca/tmp/files-a11y-labels`, adapted for whitespac
 
 - Local only: no push, no device or input, no contacts, no signing, no heavy build.
 - The harness's bridge is a recording stub and reads `aria-label`; no platform accessibility tree was run.
+
+---
+
+# Receipt: Photos viewer keeps the keyboard while it is open
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4cf4a1b6-a09f7dd28f1d30fc`
+- Branch: `t3/mac-photos-viewer-focus`, base `1eebaf69` (fork main).
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No picker or time-zone code changed. No device or input, contacts, real photos, signing, stash, push, delegation or heavy build.
+
+## Why
+
+The viewer is a full-screen overlay (`.hub-viewer`, `position: fixed; inset: 0`), but it was
+not a dialog and nothing moved or contained the keyboard. Opening it left the focus on the
+tile behind the overlay, and Tab walked into the page controls under it. Both symptoms
+reproduced in the synthetic DOM: the new test failed before the fix at
+`opening moves the focus into the viewer`, and with only that part fixed it failed at
+`the viewer handles Tab`.
+
+## What changed
+
+`shared/ui-media.js` (+26/−2):
+
+- `viewer` gets `role="dialog"`, `aria-modal="true"` and `aria-label` from the existing
+  `Photos` string (no new translation key).
+- `view()` focuses the viewer's Close control when it opens (`!wasOpen`), never on a step or a
+  later picture. The opener id is still recorded first, so the reviewed Escape restore is
+  unchanged.
+- `trapViewerTab()` handles Tab and Shift+Tab while the viewer is open and cycles the viewer's
+  visible, enabled buttons, wrapping both ways. It reads the list on each press, so a control
+  hidden or disabled by the current picture is skipped. An open context menu is closed first,
+  so it cannot hold the focus outside the trap.
+
+`shared/test/ui-media.js` (+50/−4): one synthetic regression test. The existing
+"removing the opener while another picture shows" test now expects the Close control instead
+of the tile behind at its intermediate step; its Escape-to-C outcome is unchanged.
+
+`docs/tests.md`: the Photos grid keyboard row now states the while-open rule.
+
+## Exits (read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node --test --test-name-pattern 'opening moves the focus' shared/test/ui-media.js` | 1 (`opening moves the focus into the viewer`, false !== true) |
+| Mutant: focus-on-open removed | same | 1 (same assertion) |
+| Mutant: Tab trap removed | same | 1 (`the viewer handles Tab`, false !== true) |
+| Suite after the fix | `node --test shared/test/ui-media.js` | 0 (24 tests, 24 pass, 0 fail) |
+| Syntax | `node --check shared/ui-media.js` · `node --check shared/test/ui-media.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+Each mutant was reverted and the suite re-run green (24/24).
+
+## Limits
+
+- The test runs in the synthetic DOM of `shared/test/ui-media.js`: it models focus,
+  focusability and the blur on hiding or removal, not real browser focus, a rendered viewer or
+  a screen reader. Tab is asserted as handled and cycling, not as a real browser tab walk.
+- Background controls are kept out by `aria-modal` plus the Tab trap; no `inert` is set on
+  the page, so a programmatic focus behind the overlay is still possible (the existing
+  stray-focus test keeps covering the close restore for that case).
+- No real photos, device, screen input, contacts, signing, push or heavy build were used.
+- No picker or time-zone behavior was touched; the suite's `TZ` pin is unchanged.
+- `AGENTS.md` needed no edit: this change made none of its lines false.
+
+---
+
+# Receipt R2: Photos viewer keeps the keyboard on a control that is still there
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4cf4a1b6-a09f7dd28f1d30fc`
+- Branch: `t3/mac-photos-viewer-focus`, R2 base `ec11c08b` (R1), itself on `1eebaf69` (fork main).
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No picker or time-zone code changed. No browser fixture, device or input, contacts, real photos, signing, stash, push, delegation or heavy build.
+
+## Why (the R2 hold)
+
+Astra held R1: with a loaded photo open, Tab to Copy and ArrowRight to a video left the
+keyboard on the page body. Copy is hidden for a video, and a browser drops the focus of a
+hidden (or disabled) control to the body, outside the modal the R1 trap had just set up. The
+trap only ran on the next Tab, so the viewer was open with nothing focused. The same hole is
+there whenever a repaint takes the focused control: a new picture drops the copied data (Copy
+disabled), a move disables Save As, a permission change hides Remove.
+
+## What changed
+
+`shared/ui-media.js` (+21/−0):
+
+- `rehomeViewerFocus(focused)` runs after a repaint that can hide or disable controls. It does
+  nothing when the viewer is closed, when the focused node is not one of the viewer's buttons
+  (a tile behind the overlay, or the body), or when that control is still available: a valid
+  control keeps the focus. Otherwise it takes the nearest available control after the lost one
+  in reading order, then before it, then the first.
+- `paintBig()` reads the focused control before it changes any `hidden` or `disabled`, then
+  rehomes after. Reading first is what makes a hidden control recoverable: by the time the
+  repaint ends, the browser has already moved the focus to the body.
+- `view()` does the same around the previous/next `disabled` updates, which happen after
+  `paintBig()`. Opening and closing are unchanged: a fresh open still focuses Close, and
+  closing still restores through `returnViewerFocus`.
+
+`shared/test/ui-media.js` (+72/−2): `bigCopy` and `bigSave` are exposed from the mount, and one
+synthetic regression test covers the modal role, the hidden transition (photo to video), the
+reverse step (a control that stays available keeps the focus), the Escape restore, and the
+disabled transition (photo to photo with the copied data gone).
+
+`docs/tests.md`: the Photos grid keyboard row now states the rehome rule.
+
+## Exits (read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node --test --test-name-pattern 'hidden or disabled by the next picture' shared/test/ui-media.js` | 1 (`a hidden control hands the focus to one still there, not the body`, false !== true) |
+| Mutant: rehome only for hidden controls | same | 1 (`the new focus is an available control`, the disabled half) |
+| Suite after the fix | `node --test shared/test/ui-media.js` | 0 (25 tests, 25 pass, 0 fail) |
+| Syntax | `node --check shared/ui-media.js` · `node --check shared/test/ui-media.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+The mutant was reverted and the suite re-run green (25/25).
+
+## Limits
+
+- The test runs in the synthetic DOM of `shared/test/ui-media.js`, which models focus and the
+  blur on hiding but not the blur a browser applies to a disabled control. The disabled half
+  is still meaningful: the fix reads the focused node before the repaint, so it moves the
+  focus whether or not the harness blurs it; the mutant above shows the assertion fails if the
+  rehome is limited to hidden controls.
+- No real browser, rendered viewer, screen reader or real photo was used. Which control takes
+  the focus (nearest after, then before) is asserted through the test's availability check,
+  not as a visual reading.
+- No picker or time-zone behavior was touched; the suite's `TZ` pin is unchanged.
+- `AGENTS.md` needed no edit: this change made none of its lines false.
+
+---
+
+# Receipt R3: Photos viewer yields the keyboard to a newer modal
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4cf4a1b6-a09f7dd28f1d30fc`
+- Branch: `t3/mac-photos-viewer-focus`, base `15f332b7` (R2), itself on `1eebaf69` (fork main).
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No devices or screen input, contacts, real updates, signing, stash, push, delegation or heavy build.
+
+## Why (the R3 hold)
+
+Astra held R2 High: with the Photos viewer open, a newer update prompt opens above it and focuses
+Update Now. Shift+Tab then focused the Photos Close control behind the prompt, because the viewer's
+document keydown trap prevented the browser's own Tab and cycled only viewer controls. The prompt
+is a second modal (`role=dialog`, `aria-modal=true`), so the viewer behind it must not handle keys.
+
+## What changed
+
+`shared/ui-media.js` (+13/−0):
+
+- `higherModalOwnsFocus()` reads `document.activeElement`, finds its nearest
+  `[aria-modal="true"]` ancestor, and reports true when that dialog is open and is not the viewer.
+- The document keydown handler returns early in that case, so Tab, Shift+Tab, the arrow keys and
+  Escape belong to the newer prompt. It also returns when `e.defaultPrevented`, for a build where
+  the prompt's handler runs first, hides its own overlay and handles Escape before this handler.
+- With no newer modal the viewer's trap, arrow steps and Escape restore are unchanged.
+
+`shared/test/ui-media.js` (+70/−6): the mount can load the real `shared/ui-updater-modal.js` in the
+same vm context as the real Photos page (the fake document gained `body`, `createElement`, and
+attribute-value matching for `[aria-modal="true"]`). One regression opens the viewer, shows the
+prompt, and checks that Tab and Shift+Tab are not cancelled and do not pull focus into the viewer,
+that Escape hides the prompt and leaves the viewer open, and that the viewer traps again and its
+Escape returns to the opener afterwards.
+
+`docs/tests.md`: the Photos grid keyboard row now states the newer-modal rule and that the fixture
+loads the real update prompt.
+
+## Exits (read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node --test --test-name-pattern 'update prompt' shared/test/ui-media.js` | 1 (`the viewer does not handle Shift+Tab for the prompt`, true !== false) |
+| Regression after the fix | same | 0 (1 test, 1 pass) |
+| Suite | `node --test shared/test/ui-media.js` | 0 (26 tests, 26 pass, 0 fail) |
+| Syntax | `node --check shared/ui-media.js` · `node --check shared/test/ui-media.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+| Browser fixture, before reconciling (scratch) | headless Chrome `--dump-dom` on `692cdbbf:shared/test/photos-viewer-focus.html` with this `ui-media.js` | `FAIL — 2 passed, 1 failed` |
+| Browser fixture, reconciled (scratch) | same, with the focus assertion and an update-prompt case | `PASS — 4 passed, 0 failed` |
+
+## Optional browser fixture: needed changes
+
+`shared/test/photos-viewer-focus.html` from `692cdbbf` is not in this tree and is not in the gate.
+Run in disposable scratch against the current viewer, its first case failed: it asserted that the
+opener tile keeps the focus after opening and arrow navigation, which R2 changed (opening focuses
+Close). Reconciled in scratch and passing in headless Chrome, it needs:
+
+- Case 1: after `onclick()` and the arrow keys, assert the active element is inside the viewer
+  (the Close control), not the opener tile. Escape still returns to the opener.
+- A new case: load `../ui-updater-modal.js`, open the viewer, call `UpdaterModal.show(...)`, then
+  assert Shift+Tab is not cancelled and focus stays on Update Now, Escape hides the prompt and
+  leaves the viewer open, and the viewer's own Escape afterwards closes it to the opener.
+- Cases 2 and 3 (opener removed while a third picture shows; the last tiles leave) still pass
+  unchanged. The scratch copy is not committed.
+
+## Limits
+
+- The node fixture runs in the synthetic DOM of `shared/test/ui-media.js`: it models focus and
+  attributes, not a browser's native Tab movement. It proves the viewer does not cancel the key
+  or move focus itself; the scratch browser fixture proves the real ordering in Chrome.
+- The update prompt was never shown from a real update and no real update was checked or installed;
+  its synthetic release object only opens the modal.
+- No screen input, device, contact, signing, push or heavy build was used.
+
+---
+
+# Receipt: Photos viewer keyboard, integration and the Fable A pass
+
+- Worktree: this one (`t3-d24725b2-54287aec5705e216`), branch `t3/photos-viewer-focus-fable`, base `7745694d`.
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `shared/test/photos-viewer-focus.html`, `docs/tests.md`, this receipt. No updater file changed. No device or input, contacts, real photos, signing, stash, push, delegation or heavy build.
+
+## Integration of the Photos viewer keyboard lane
+
+`1eebaf69..809d7efd` (three commits: the viewer becomes a modal that keeps the keyboard, a lost control hands it to one still there, a newer modal owns it) was applied on `7745694d`. `shared/ui-media.js` and `shared/test/ui-media.js` were unchanged since `1eebaf69`, so they are the lane's files exactly. `docs/tests.md` keeps this tree's current grid and browser fixture text; only the viewer sentences were added. The lane's three receipts are appended above, each once, by taking the lines its tip adds to the end of `receipt.md`; no existing receipt was edited.
+
+## Fable A, and what changed on top
+
+- **A newer modal is read from the layout, not the focus.** `higherModalOwnsFocus()` (the focused element's nearest `[aria-modal="true"]` ancestor) became `otherModalOpen()`: every `[aria-modal="true"]` except the viewer counts when it has client rects, the visibility read `shared/ui-search.js` uses for its dialogs. So a hidden prompt does not count, and with the body focused (nothing focused in the prompt) an open prompt still owns the keyboard.
+- **The close restore does not steal a prompt's focus.** `returnViewerFocus()` clears the opener first, then returns when `otherModalOpen()`. Deleting the last picture closes the viewer; the prompt keeps the keyboard.
+- **One `paintSteps()` for both repaints.** It reads `document.activeElement` before `prev.disabled`/`next.disabled` change and calls `rehomeViewerFocus()` after. `view()` and `drop()` both use it, so dropping the previous picture at the start (or the next at the end) no longer leaves the focus on a disabled button or the body.
+- **`defaultPrevented` stays first.** A prompt handler that ran first, hid its overlay and handled the key still owns it; `otherModalOpen()` is checked after it.
+- **Escape after the prompt.** Once the prompt is gone the viewer traps again and its Escape still restores the opener.
+
+`docs/tests.md`: the Photos grid keyboard row states the layout-read prompt rule, the close-restore guard and the step-button rehome. `shared/test/photos-viewer-focus.html`: the header comment and case 1 (line 197) now assert that opening moves the focus inside the viewer and the arrows leave it there; the three Escape checks are unchanged.
+
+## Red first, then green
+
+The three new tests were run against the integrated lane code (`809d7efd`'s `shared/ui-media.js`) in a scratch copy, with the pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0).
+
+| Tree | Command | Exit | Result |
+|---|---|---|---|
+| Before the Fable fixes | `node --test shared/test/ui-media.js` | 1 | 29 tests, 26 pass, 3 fail: `the focus is on a control still there` (dropping the neighbour), `the closing viewer does not steal the prompt focus` (last deletion under the prompt), `the viewer does not handle Tab (the prompt listener first)` (body focused, visible prompt) |
+| After the fixes | the same | 0 | 29 tests, 29 pass, 0 fail |
+
+## Exits (read from the log; pinned Node v22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Photos suite | `node --test shared/test/ui-media.js` | 0 (29 tests, 29 pass, 0 fail) |
+| Browser fixture, real DOM | headless Chrome 158.0.8127.108, throwaway `--user-data-dir`, `--virtual-time-budget=5000 --dump-dom` on `file://$PWD/shared/test/photos-viewer-focus.html` | 0 (`PASS — 3 passed, 0 failed`) |
+| Syntax | `node --check shared/ui-media.js` · `node --check shared/test/ui-media.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+- The node suite runs in the synthetic DOM of `shared/test/ui-media.js`: it models focus, focusability, the blur on hiding or removal, and now `getClientRects` as "nothing hidden in the subtree". It is not a browser's layout or native Tab walk; the Chrome fixture covers the real focus for the three close-order cases only.
+- `otherModalOpen()` counts any visible `[aria-modal="true"]` other than the viewer, whatever opened it. That is the intended meaning (a newer modal owns the keyboard), but it also yields to a modal that is visible without being on top in this page's own z-order; none exists in the Photos page today.
+- The updater's own markup and handler were used as shipped; no updater file changed.
+- The harness gained `getClientRects`, `document.querySelectorAll`, and an `updaterAfterPage` mount option (to run the prompt's keydown listener before or after the viewer's). Both listener orders are asserted; the prompt's Escape is the shipped handler.
+- The Chrome fixture is optional and not in the hosted gate.
+
+---
+
+# Receipt: updater modal Tab containment (SubQ writer, round 1/3)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-54397bde-6fd0888037e1a4d7`
+- Branch: `t3/mac-updater-tab-containment`, base `55528218` (`origin/main`, equal to the branch head before this change)
+- Files: `shared/ui-updater-modal.js`, `shared/test/ui-updater-modal.js`, `docs/tests.md`, this receipt. No push, no device or screen input, no contacts, no signing, no stash, no delegation, no build.
+
+## Finding
+
+The updater overlay is `role=dialog` with `aria-modal=true`, focuses its update button on show, and handled only Escape. A Tab from the last control (or Shift+Tab from the first) moved focus into the page behind it.
+
+## Change
+
+`shared/ui-updater-modal.js`: the existing document keydown handler now returns while the overlay is hidden; Escape still hides; on Tab it reads the overlay's buttons, keeps only `!disabled && !hidden`, and wraps: Shift+Tab from the first (or from outside) goes to the last, Tab from the last (or from outside) goes to the first. A Tab in the middle is not prevented. No other modal, callback or update call changed.
+
+`shared/test/ui-updater-modal.js`: the fake document records its listeners, elements gained `focus()` and `querySelectorAll()`, and the new cases assert the wrap at both ends, the middle Tab untouched, Escape closing, and closed: Tab not consumed and focus not moved, Escape not consumed.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Exit |
+|---|---|
+| Regression before the fix, `shared/test/ui-updater-modal.js` | 1 (`AssertionError: Tab at the last control is contained`) |
+| After the fix, the same | 0 |
+| Adjacent `shared/test/web-fork-links.js` (reads this source) | 0 |
+| Adjacent `shared/test/updater-precedence.js` | 0 |
+| Adjacent `shared/test/ui-glass-updater-banner.js` | 0 |
+| `node --check` on both changed `.js` | 0 each |
+| Reachability `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Mutants (each applied alone, run, reverted)
+
+| Mutant | Exit | Caught by |
+|---|---|---|
+| Tab wrap condition `index === -1 \|\| index === items.length - 1` → `false` | 1 | `Tab at the last control is contained` |
+| Closed guard `if (overlay.hidden) return;` removed | 1 | `Escape is not consumed while closed` |
+
+## Limits
+
+The fake document has no layout, so "visible" is the `hidden` property plus `disabled`; a control hidden only by CSS is not modelled. Focus wrapping is asserted in the fixture only, not in a real Electron window or on a device (none touched). The Tab default action itself is the browser's: the test asserts preventDefault and the focus the handler sets.
+
+## AGENTS.md
+
+No change: no line became false. This touches no permission, URL scheme, protocol or capability, and `docs/tests.md` carries the updated coverage row.
+
+---
+
+# Receipt: Photos viewer and updater Tab containment integrated
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4e63d4f7-d6125bc4e2089f87`
+- Branch: `t3/integrate-photos-updater-boundaries`, base `55528218` (fork `main`).
+- Integrated: Photos `7745694d..74432059` and updater `55528218..6f24ef55` as one change on `55528218`. No device or screen input, contacts, real update, signing, stash, push, delegation or heavy build.
+
+## What was kept
+
+`shared/ui-media.js` is byte-for-byte the Photos tip (`git diff 74432059 -- shared/ui-media.js` is empty) and `shared/ui-updater-modal.js` is byte-for-byte the updater tip (`git diff 6f24ef55 -- shared/ui-updater-modal.js` is empty). Both `docs/tests.md` rows (Photos grid keyboard, Updater modal) are kept as each lane wrote them. The two lane receipts above are kept and this one is appended.
+
+## Conflict
+
+Only `receipt.md` conflicted, both times because each lane appended its receipt after a different base. Resolved by keeping the receipts already in this tree and appending the incoming lane's receipt after a separator. No source or docs row conflicted.
+
+## Reconciled combined assertions
+
+The Photos synthetic suite mounts the real updater. The updater's new trap consumes boundary Tab, so two Photos tests had assertions that the old updater left Tab untouched. They now assert the combined behaviour, with the Photos property unchanged: the viewer never handles the key and never pulls focus out of the newer modal.
+
+- Update prompt over the viewer: Update Now (the last prompt control) holds the focus; Tab there is prevented and wraps to the first prompt control; Shift+Tab at the first is prevented and wraps to the last; a Tab between prompt controls is not prevented. The focus stays inside the prompt and never inside the viewer.
+- Body focused with the prompt visibly open, in both listener orders: Tab reaches the first prompt control and Shift+Tab wraps to the last, both prevented by the prompt; the arrows are still not handled by the viewer and do not step it; Escape closes the prompt only, the viewer stays open, and the viewer's own Escape then closes it and returns to the opener.
+- All other Photos and updater tests are retained unchanged.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Photos suite | `node --test shared/test/ui-media.js` | 0 (29 tests, 29 pass, 0 fail) |
+| Updater suite | `node --test shared/test/ui-updater-modal.js` | 0 (1 test, 1 pass) |
+| Adjacent suites | `node --test shared/test/updater-precedence.js shared/test/ui-glass-updater-banner.js shared/test/web-fork-links.js` | 0 (6 tests, 6 pass) |
+| Photos browser fixture, real DOM | headless Chrome, throwaway profile, `--virtual-time-budget=5000 --dump-dom` on `file://$PWD/shared/test/photos-viewer-focus.html` | 0 (`PASS — 3 passed, 0 failed`) |
+| Syntax | `node --check` on `shared/ui-media.js` · `shared/test/ui-media.js` · `shared/ui-updater-modal.js` · `shared/test/ui-updater-modal.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The combined Photos assertions run in the synthetic DOM of `shared/test/ui-media.js`: it models focus, focusability, the blur on hiding or removal, `getClientRects` as "nothing hidden in the subtree", and the real updater's keydown handler. It is not a browser's native Tab walk; the Chrome fixture covers the real focus for the Photos close-order cases only and does not open the updater.
+- The updater's fake document has no layout, so a control hidden only by CSS is not modelled there.
+- The Tab default action itself is the browser's: the tests assert `preventDefault` and the focus each handler sets.
+- No app build and no real Electron window; nothing is pushed.
+
+---
+
+# Receipt: updater modal overflowing notes focus stop (SubQ writer, round 2)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-54397bde-6fd0888037e1a4d7`
+- Branch: `t3/mac-updater-tab-containment`, base `6f24ef55` (the round-1 updater Tab containment commit)
+- Files: `shared/ui-updater-modal.js`, `shared/test/ui-updater-modal.js`, `docs/tests.md`, this receipt. No push, no device or screen input, no contacts, no signing, no stash, no delegation, no build, no Photos edits.
+
+## Finding (R2 HOLD)
+
+The round-1 wrap built its item list from buttons only. `.updater-notes` is capped by `max-height: 220px` and scrolls (`shared/updater.css:190-203`), so once the release notes overflow it is a native Chromium focus stop sitting before the buttons. Update→Tab wrapped to Skip and Skip→Shift+Tab wrapped to Update, bypassing it in both directions.
+
+## Change
+
+`shared/ui-updater-modal.js`: the Tab branch now starts its item list with `overlay._refs.notesBox` when `notes.scrollHeight > notes.clientHeight`, then appends the visible, enabled buttons as before. So Tab from the last control goes to the notes, Shift+Tab from the notes goes to the last control, and Shift+Tab from the first control is left to the browser so it can reach the notes. A notes body that fits is not a stop and the buttons wrap between themselves. No `tabindex` is set: Chromium already focuses the box exactly when it overflows (checked below). Escape, the closed guard and every other modal path are unchanged.
+
+`shared/test/ui-updater-modal.js`: the fake elements gained `scrollHeight`/`clientHeight` (0 by default). The existing 80-item `long` fixture is shown and measured as 900/220; the cases assert Tab from Update lands on the notes, Tab from the notes is free, Shift+Tab from the notes wraps to Update, and Shift+Tab from Skip is free. Then 120/120 asserts the short body is skipped and Tab wraps to the first control.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Exit |
+|---|---|
+| Red first, `shared/test/ui-updater-modal.js` (long fixture, before the fix) | 1 (`AssertionError: Tab wraps to the overflowing notes before the first control`) |
+| After the fix, the same | 0 |
+| Adjacent `shared/test/web-fork-links.js` (reads this source) | 0 |
+| Adjacent `shared/test/updater-precedence.js` | 0 |
+| Adjacent `shared/test/ui-glass-updater-banner.js` | 0 |
+| `node --check` on both changed `.js` | 0 each |
+| Reachability `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Mutants (each applied alone, run, reverted)
+
+| Mutant | Exit | Caught by |
+|---|---|---|
+| Notes not added to the list (the red state) | 1 | `Tab wraps to the overflowing notes before the first control` |
+| `scrollHeight > clientHeight` → `>=` | 1 | `a short notes body is skipped: Tab wraps to the first control` |
+| Shift+Tab wrap `index <= 0` → `index < 0` | 1 | `Shift+Tab at the overflowing notes is contained` |
+
+## Real DOM check (scratch)
+
+`~/orca/tmp/updater-notes-dom/check.html`, headless Chrome with the shipping `shared/updater.css` and a synthetic 80-item body, result read from `--dump-dom`:
+
+- Long body: overflow true (`scrollHeight` 1853 > `clientHeight` 244), `tabIndex` -1, `element.focus()` moves `document.activeElement` to it.
+- Short body: 144/144, not overflowing, `focus()` does not move focus.
+
+So overflow is exactly the native focus stop, and no `tabindex` is needed.
+
+## Limits
+
+The fake document has no layout: overflow in the fixture is synthetic numbers fed to the real script. The real-DOM scratch confirms the focusability and the overflow boundary, not a full Tab traversal, and no Electron window ran (nothing installed here). Focus wrapping is asserted in the fixture only; no device was touched.
+
+## AGENTS.md
+
+No change: no line became false. This touches no permission, URL scheme, protocol or capability, and `docs/tests.md` carries the updated coverage row.
+
+---
+
+# Receipt: integrate the updater notes focus stop onto the Photos/updater head (SubQ)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4e63d4f7-d6125bc4e2089f87`
+- Branch: `t3/integrate-photos-updater-boundaries`, base `59804e09` (the Photos + updater round-1 integration).
+- Integrated: updater `6f24ef55..4022d5cc`, which is the single commit `4022d5cc` (the overflowing-notes focus stop). No device or screen input, contacts, real update, signing, stash, push, delegation or heavy build.
+
+## What was kept
+
+`shared/ui-updater-modal.js` is byte-for-byte the updater tip (`git diff 4022d5cc -- shared/ui-updater-modal.js` is empty) and `shared/ui-media.js` is byte-for-byte the Photos tip (`git diff 74432059 -- shared/ui-media.js` is empty). `shared/test/ui-updater-modal.js` was identical to `6f24ef55` at the base, so the lane's patch applied cleanly. The lane's `docs/tests.md` Updater modal row is kept as it wrote it, the Photos row is untouched, and the lane receipt above is kept with this one appended.
+
+## Conflict
+
+None in source, test or docs: the base's updater source and test were exactly `6f24ef55`. Only `receipt.md` differs from the lane's parent, because this tree already holds the Photos and round-1 receipts, so the lane receipt was appended after a separator.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Updater suite (80-line notes, long and short body) | `node --test shared/test/ui-updater-modal.js` | 0 (1 test, 1 pass) |
+| Photos suite (body focus, both Escape orders, prompt over the viewer) | `node --test shared/test/ui-media.js` | 0 (29 tests, 29 pass) |
+| Adjacent suites | `node --test shared/test/updater-precedence.js shared/test/ui-glass-updater-banner.js shared/test/web-fork-links.js` | 0 (6 tests, 6 pass) |
+| Syntax | `node --check` on `shared/ui-updater-modal.js` · `shared/test/ui-updater-modal.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The updater test uses a fake document with no layout: overflow is synthetic `scrollHeight`/`clientHeight` numbers fed to the real script, and the Tab default action is the browser's, so only `preventDefault` and the focus the handler sets are asserted.
+- The combined Photos assertions run in the synthetic DOM of `shared/test/ui-media.js` with the real updater handler; it is not a native browser Tab walk.
+- The optional Photos browser fixture (`shared/test/photos-viewer-focus.html`) was not run: it does not open the updater, so it adds nothing to this notes focus stop.
+- No app build and no real Electron window; nothing is pushed.
+
+---
+
+# Receipt: the updater notes stop counts sideways overflow too (SubQ, R3 HOLD)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4e63d4f7-d6125bc4e2089f87`
+- Branch: `t3/integrate-photos-updater-boundaries`, base `1e053d00`.
+- Direction: close the R3 HOLD that the overflowing-notes focus stop only checked height. No device or screen input, contacts, real update, signing, stash, push, delegation or heavy build.
+
+## Why (R3 HOLD)
+
+The notes body is capped by CSS with `overflow-y: auto`, so a body that is wider than the box (a one-line digest, a long unbroken hash) also scrolls, sideways, while its height fits. It is then a native focus stop, but `shared/ui-updater-modal.js` pushed it into the Tab ring only when `scrollHeight > clientHeight`, so Tab skipped it and could leave the dialog's first stop unreachable from the end.
+
+## What changed
+
+- `shared/test/ui-updater-modal.js` first: the fake element carries `scrollWidth`/`clientWidth`, and a wide one-line digest with equal heights (900/220 wide, 120/120 tall) asserts both directions: Tab at the last control wraps to the notes, Shift+Tab from the notes wraps to the last control. A body that fits both ways stays skipped. The existing tall (900/220) and short (120/120) cases are kept as they were. The regression failed before the fix (`Tab wraps to the sideways-overflowing notes`: actual was the skip button) and passes after.
+- `shared/ui-updater-modal.js`: the stop condition is now `notes.scrollHeight > notes.clientHeight || notes.scrollWidth > notes.clientWidth`, with the comment naming both directions.
+- `docs/tests.md`: the Updater modal row now says overflow is either direction (a wide digest is a stop) and that a body fitting both ways is not.
+- `shared/ui-media.js` and its test are untouched; the Photos suite still mounts the real updater and stays green.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Updater suite (tall, wide, short notes) | `node --test shared/test/ui-updater-modal.js` | 0 (1 test, 1 pass) |
+| Photos suite (mounts the real updater) | `node --test shared/test/ui-media.js` | 0 (29 tests, 29 pass) |
+| Adjacent suites | `node --test shared/test/updater-precedence.js shared/test/ui-glass-updater-banner.js shared/test/web-fork-links.js` | 0 (6 tests, 6 pass) |
+| Syntax | `node --check` on `shared/ui-updater-modal.js` · `shared/test/ui-updater-modal.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Real DOM (headless Chrome, `--allow-file-access-from-files`)
+
+Fixture `~/orca/tmp/updater-wide/fixture.html` follows the scratch `review214.mp0eG8V8/fixture-control.html`: it loads this tree's `shared/updater.css` and the real `shared/ui-updater-modal.js`, then reports the notes sizes and where Tab lands. With a `SHA-512: ` + 128 `a` digest the notes measured `scrollWidth/clientWidth` 922/488 and equal heights 102/102; Tab from the last control reached the notes, and Shift+Tab from the notes reached the last control. The 80-line body (1833/206 tall) and the short body (118/118, no stop) behave as before. Against the pre-fix file (`git show HEAD:shared/ui-updater-modal.js`) the same wide case put Tab on the skip button, reproducing the HOLD.
+
+## Limits
+
+- The fixture drives the real handler with a plain event object and reads `preventDefault` and the focus it sets; it does not walk the browser's native Tab order.
+- No Electron window and no app build; nothing is pushed.
+
+---
+
+# Integration receipt: net `55528218..1aabd7b1` onto `704b4d95` (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-67e98ab9-f13d9d2521023621`
+- Branch: `t3/integrate-net-commits`, base `704b4d95` (fork line from `55528218`)
+- Integrated range: `55528218..1aabd7b1` (`59804e09`, `1e053d00`, `1aabd7b1`); merge base `55528218`
+- Files: `shared/ui-media.js`, `shared/ui-updater-modal.js`, `shared/test/ui-media.js`, `shared/test/ui-updater-modal.js`, `shared/test/photos-viewer-focus.html`, `docs/tests.md`, this receipt. No runtime scope beyond the reviewed range.
+- Head: this commit (the receipt is committed with it).
+
+## What the integration kept
+
+- The source and test blobs are byte identical to `1aabd7b1` (git blob IDs): `shared/ui-media.js` `302ec3b7`, `shared/ui-updater-modal.js` `857bf14e`, `shared/test/ui-media.js` `49dde9e9`, `shared/test/ui-updater-modal.js` `54e6a225`, `shared/test/photos-viewer-focus.html` `37298b60`. Each file's diff against `704b4d95` is byte equal to its diff `55528218..1aabd7b1`.
+- Later docs: `704b4d95`'s `docs/tests.md` is kept whole; only the two rows the range changes, `Photos grid keyboard` and `Updater modal`, are replaced by `1aabd7b1`'s versions. Line count is unchanged and those are the only differing lines.
+- Later receipts: `704b4d95`'s `receipt.md` is kept whole as an exact prefix, then the source receipt delta (472 added lines, no deletions) is appended, then this one. The appended block equals the tail of `1aabd7b1`'s receipt.
+
+## Exits (read from the logs)
+
+| Check | Exit |
+|---|---|
+| `node --test shared/test/ui-media.js`, integrated tree, Node v26.15.0 | 0 (29 passed, 0 failed) |
+| `node --test shared/test/ui-updater-modal.js`, integrated tree | 0 (1 passed, 0 failed) |
+| `node --check` on the four JS files | 0 each |
+| Photos Chrome fixture, `shared/test/photos-viewer-focus.html`, headless Chrome `--virtual-time-budget=5000 --dump-dom` | 0 (`PASS - 3 passed, 0 failed`) |
+
+## Limits
+
+- Local only: no real update, no device or screen input, no contacts, no signing, no stash, no push, no delegation and no heavy build.
+- The Chrome fixture is optional and manual, not in the hosted gate; it runs a synthetic `onclick()`, not a real click, and reads DOM focus, not a platform accessibility tree.
+- The node suites run in a synthetic DOM (node `vm`), not real browser focus.
+- The docs merge is a row-prefix replacement, not a textual merge: it asserts exactly one row starts with each prefix. A future rename of either row would fail the script rather than silently skip it.
+- The receipt merge is append-only by construction and was checked by prefix and tail equality, not by semantic dedupe.
