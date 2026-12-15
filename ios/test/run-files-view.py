@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # TwinDesk — GPL-3.0, see LICENSE.
-"""Pins the Files page's send row and transfer rows.
+"""Pins the Files page's body, send row and transfer rows.
 
 The runner reads ios/TwinDesk/UI/FilesView.swift and extracts the real sendButtons,
 transfer, transferIcon, transferName, transferState and transferCancel declarations. It
 compiles them in a harness whose SwiftUI views are recording stubs and whose Files.Batch is
-the production shape. A regression in those declarations fails a scenario below.
+the production shape. A regression in those declarations fails a scenario below. The page
+body itself is pinned in the production text: it must keep PageScroll, and the Received
+folder caption must keep wrapping with no line limit.
 
 What the stubs can see: which views are built, the whole name handed to Text, the two-line
 limit and middle truncation, every Cancel button and the batch it cancels, the state words and
@@ -34,6 +36,10 @@ DECLARATIONS = {
     "transferCancel": "    @ViewBuilder private func transferCancel(_ b: Files.Batch) -> some View {",
 }
 
+# The page body is pinned in the production text, not compiled: the harness stubs only the
+# rows, and the body needs the whole page. It is the first body in the file (FilesView).
+PAGE = "    var body: some View {"
+
 
 def extract(lines, anchor):
     try:
@@ -44,6 +50,20 @@ def extract(lines, anchor):
         if lines[end] == "    }":
             return "\n".join(lines[start:end + 1])
     sys.exit(f"The declaration at {anchor!r} never closes at four-space indentation.")
+
+
+def modifiers_after(lines, first_line):
+    """The chained modifier lines right under the first line that contains first_line."""
+    start = next((i for i, line in enumerate(lines) if first_line in line), None)
+    if start is None:
+        sys.exit(f"FilesView.swift no longer has the line: {first_line!r}. Update this pin with the view.")
+    chain = []
+    for line in lines[start + 1:]:
+        text = line.strip()
+        if not text.startswith("."):
+            break
+        chain.append(text)
+    return chain
 
 
 HARNESS = r"""import SwiftUI
@@ -249,7 +269,7 @@ check(events.filter { $0 == "text:\(longName)" }.count == 2, "the whole 194-unit
 check(events.filter { $0 == "lineLimit:Optional(2)" }.count == 2, "the name is limited to two lines in both variants")
 check(events.filter { $0 == "truncate:middle" }.count == 2, "the name truncates in the middle, keeping the extension")
 check(events.contains("progress:0.25"), "the progress bar follows the batch")
-check(events.contains("text:25%"), "the state shows the rounded percent")
+check(events.contains("text:25%"), "the state shows the truncated percent")
 check(buttonLabels == ["Cancel", "Cancel"], "each row variant offers Cancel for an unfinished send")
 for action in buttonActions { action() }
 check(core.files.cancelled == ["out-1", "out-1"], "each Cancel cancels that batch")
@@ -296,9 +316,11 @@ def main():
     with open(SOURCE, encoding="utf-8") as f:
         lines = f.read().splitlines()
     parts = {name: extract(lines, anchor) for name, anchor in DECLARATIONS.items()}
+    page = extract(lines, PAGE)
 
     # What the recording stubs cannot observe stays pinned in the production text.
     pins = [
+        ("page", "PageScroll(title: tr(\"File Sharing\"))", "the files page is measured by PageScroll"),
         ("sendButtons", "typeSize.isAccessibilitySize", "the send row asks the text size"),
         ("sendButtons", "VStack(spacing: 12) { buttons }", "the send row stacks at an accessibility size"),
         ("sendButtons", "HStack(spacing: 12) { buttons }", "the send row stays side by side otherwise"),
@@ -309,12 +331,26 @@ def main():
         ("transferCancel", ".controlSize(.small)", "Cancel is a small control"),
     ]
     failed = False
+    sources = dict(parts, page=page)
     for part, text, what in pins:
-        if text in parts[part]:
+        if text in sources[part]:
             print(f"ok: {what}")
         else:
             failed = True
             print(f"FAIL: {what} ({part} lost {text!r})")
+
+    # The Received caption ends with the destination, so a line limit truncates it away at a
+    # large German size in a 320 pt column. Pin the real page body's caption chain.
+    caption = 'Text(tr("Files › On My {device} › TwinDesk", ["device": Device.word]))'
+    chain = modifiers_after(page.splitlines(), caption)
+    if any(m.startswith(".lineLimit") for m in chain):
+        failed = True
+        print("FAIL: the Received folder caption has a line limit")
+    elif ".multilineTextAlignment(.leading)" not in chain:
+        failed = True
+        print("FAIL: the Received folder caption lost its leading alignment")
+    else:
+        print("ok: the Received folder caption wraps without a line limit")
 
     harness = HARNESS
     # Camel case to the placeholder spelling used above: sendButtons -> __SEND_BUTTONS__.

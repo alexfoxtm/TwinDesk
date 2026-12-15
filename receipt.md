@@ -4066,7 +4066,7 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 - branch: `t3/ipad-files-polish`, base `0e4afed0` (`ios: specify the UIKit mask type for the orientation request`)
 - head: this receipt's commit
 - scope: `ios/TwinDesk/UI/FilesView.swift`; this receipt and `docs/tests.md`; new `ios/test/run-files-view.py`. No other file.
-- direction: iPad Files polish. The compact iPhone layout, permissions, pickers, transfer calls and `ShareDestinationSheet` are unchanged. No push, no device, no install, no signing.
+- direction: iPad Files polish. `FilesView` is shared by iPhone and iPad, so the compact iPhone layout changed too: the page now uses `PageScroll`, the send actions stack at an accessibility size, the Received path and copied-file name wrap instead of clipping, and a transfer row wraps. Permissions, pickers, transfer calls and `ShareDestinationSheet` are unchanged. No push, no device, no install, no signing.
 
 ## Verified issue (read from the code)
 
@@ -4083,10 +4083,41 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 
 | Command | Exit | Result |
 |---|---|---|
-| `python3 ios/test/run-files-view.py` | 0 | 17 stub checks and 8 source pins: send row HStack/VStack by type size with both labels; whole 194-unit name in both row variants; `lineLimit(2)`; middle truncation; Cancel twice, each cancelling `out-1`; no Cancel for a finished or incoming batch; Done/Failed/Cancelled; count note; progress 0.25 |
+| `python3 ios/test/run-files-view.py` | 0 | 19 stub checks and 8 source pins: send row HStack/VStack by type size with both labels; whole 194-unit name in both row variants; `lineLimit(2)`; middle truncation; Cancel twice, each cancelling `out-1`; no Cancel for a finished or incoming batch; Done/Failed/Cancelled; count note; progress 0.25; the state percent is truncated (`Int(progress * 100)`), not rounded |
 | `xcrun swiftc -parse -swift-version 5 ios/TwinDesk/UI/FilesView.swift` | 0 | syntax only |
 | `node shared/test/ios-i18n.js` | 0 | 1193 texts in 8 languages, placeholders checked; the page adds no new `tr()` key |
 
 ## Visual limits
 
 No Xcode build, simulator or device was used (no heavy build, no device input). No screenshot, Split View resize, VoiceOver, dynamic-type render or live file transfer was exercised; the stub records construction, not layout. The full app compile, the rendered page at 320 pt and accessibility sizes, and a real transfer remain unverified here and are the next reviewer's check.
+
+---
+
+# Files page iPad polish (round 2/3)
+
+- worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-b897324c-24b46bd4051ff6cc`
+- branch: `t3/ipad-files-polish`, base `9e1e1b60` (round 1)
+- head: this receipt's commit
+- scope: `ios/TwinDesk/UI/FilesView.swift`, `ios/test/run-files-view.py`, `docs/tests.md`, this receipt. No other file.
+- direction: round-2 review findings only. The round-1 rows, pins and the transfer layout are preserved. No push, no device, no install, no signing.
+
+## Findings and change
+
+- **Received folder caption.** Round 1 added `.lineLimit(2)` to `Text(tr("Files › On My {device} › TwinDesk"))`. German is `Dateien › Auf meinem {device} › TwinDesk`, and the destination is the last word, so at an accessibility size in a 320 pt column it wrapped past two lines and the tail (the destination) was truncated away. The limit is removed; the caption keeps `.multilineTextAlignment(.leading)` and wraps as far as it needs.
+- **Fixture did not pin the page.** `run-files-view.py` extracted only the row helpers into stubs, so a return to a bare `ScrollView` or a re-added caption limit still passed. It now extracts the real `FilesView` body and pins `PageScroll(title: tr("File Sharing"))` and the Received caption's modifier chain: no `lineLimit`, leading alignment kept. Mutants for both fail.
+- **Round-1 receipt corrected.** It said 17 stub checks; the fixture has 19. It said the compact iPhone layout was unchanged; `FilesView` is shared by iPhone and iPad, so `PageScroll`, the accessibility stacking, the wrapping Received path and copied-file name, and the transfer row changed there too. Only permissions, pickers, transfer calls and `ShareDestinationSheet` did not.
+- **Percent wording.** `transferState` uses `Int(b.progress * 100)`, which truncates (0.999 shows 99%). `docs/tests.md` and the fixture label now say truncated, not rounded.
+
+## Checks (exit read from the log)
+
+| Command | Exit | Result |
+|---|---|---|
+| `python3 ios/test/run-files-view.py` | 0 | 19 stub checks and 10 pins: every round-1 row, plus the page pinned to `PageScroll` and the Received caption pinned to no line limit with leading alignment |
+| Mutant: `.lineLimit(2)` back on the Received caption | 1 | `FAIL: the Received folder caption has a line limit` |
+| Mutant: `PageScroll(title: tr("File Sharing"))` → `ScrollView` | 1 | `FAIL: the files page is measured by PageScroll (page lost ...)` |
+| `xcrun swiftc -parse -swift-version 5 ios/TwinDesk/UI/FilesView.swift` | 0 | syntax only |
+| `node shared/test/ios-i18n.js` | 0 | 1193 texts in 8 languages, placeholders checked; no new `tr()` key |
+
+## Visual limits
+
+No Xcode build, simulator or device was used (no heavy build, no device input). The fixture records construction and the production modifier chain, not layout: the 320 pt German render, Split View resize, VoiceOver and a live transfer remain unverified here.

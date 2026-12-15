@@ -38,10 +38,11 @@ struct FilesView: View {
                         Image(systemName: "folder.fill").foregroundStyle(.blue).glassChip(42, tint: .blue)
                         VStack(alignment: .leading) {
                             Text(tr("Received")).font(.body.weight(.semibold))
+                            // The destination is the last word, so no line limit: at a large
+                            // German size in a 320 pt column it wraps past two lines.
                             Text(tr("Files › On My {device} › TwinDesk", ["device": Device.word]))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                         }
                         Spacer()
