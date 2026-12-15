@@ -466,7 +466,8 @@ function create({
   // missing, expired or invalid. Read only: no signing, Xcode, keychain or device. Remembered per
   // device and profile listing (names, sizes, times), so it decodes again only after a change.
   // Identical concurrent lookups share one decode. Each caller keeps its own cancellation, and the
-  // shared decode stops only when its last caller has left.
+  // shared decode stops only when its last caller has left. Shared work belongs to the device
+  // generation its caller captured: a forget retires it, so no later lookup joins or remembers it.
   const expiryKnown = new Map();
   const expiryPending = new Map();
 
@@ -512,9 +513,12 @@ function create({
 
     const pendingKey = `${exact}\0${key}`;
     let pending = expiryPending.get(pendingKey);
+    // A lookup registered before a forget belongs to the retired generation. This caller captured
+    // the current one, so it starts its own decode instead of joining that one's failure or result.
+    if (pending && pending.token !== token) pending = null;
     if (!pending) {
       const controller = new AbortController();
-      const entry = { controller, waiters: 0, settled: false };
+      const entry = { token, controller, waiters: 0, settled: false };
       // A decode failure is 0 for every caller, as before. A setup or cleanup failure still
       // rejects, so the caller's own signal decides whether it is an abort or an error.
       entry.promise = (async () => {
@@ -539,7 +543,9 @@ function create({
     let expires = 0;
     try {
       const outcome = await cancellable(pending.promise, signal);
-      if (!outcome.failed) expires = outcome.expires;
+      // A shared decode can outlive the profiles it read. Whoever receives an expiry that has
+      // already passed gets 0, never a stale date a caller could mistake for usable.
+      if (!outcome.failed && outcome.expires * 1000 > Date.now()) expires = outcome.expires;
     } finally {
       pending.waiters--;
       if (!pending.waiters && !pending.settled) {

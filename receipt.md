@@ -4087,3 +4087,34 @@ Commands and exits (pinned Node v22.24.0, `~/orca/tmp/node-22.24.0/bin/node`; ex
 | `node --check mac/ios-developer-sign.js` and `node --check mac/test/ios-developer-sign.test.js` | 0 each |
 
 Coverage row added: `docs/tests.md` · Mac iOS profile expiry lookup.
+
+## 2026-12-15 · Profile expiry generation and expiry guard
+
+Worktree `~/.t3/worktrees/twindesk/t3-f182575f-d1c88d2a05ef792a` (writer 6/8, round 2/3), branch `t3/ios-profile-expiry-performance`, base `16b12790`. Head: this commit (the receipt is committed with it). No push, no device, no signing.
+
+Two review findings on the round-1 sharing change:
+
+1. **A forgotten lookup could still serve and cache for the next one.** A started, `forget` ran while A was suspended in `readdir` (before A registered its in-flight entry), and then A registered under the same device and listing key. B, started later, joined A's decode. A's transient `security cms` failure therefore returned 0 to B, and B remembered that 0 for the device. Fixed by scoping in-flight work to the device generation its caller captured: each entry carries the caller's settled-facts token, and a caller joins only an entry with that same token. A `forget` removes the token, so a later caller starts its own decode and, because its token is still current, remembers only its own result. Coalescing for identical callers and separate cancellation are unchanged.
+2. **A shared decode could hand out an already expired timestamp.** The decode decides usability with the clock read at its start. When it finished after the profiles expired, a late caller that joined it received a positive expiry in the past. Fixed at receipt: a caller gets the decoded expiry only while `expires * 1000 > Date.now()`, otherwise 0.
+
+Two synthetic tests reproduce both, deterministically: a held first `cms` call plus an `fs.stat` counter that releases the decode only after the second lookup has made its join decision, and a mocked clock moved past the fixture expiry while the one decode is held.
+
+| Scenario | Before | After |
+|---|---|---|
+| Forget before registration, first decode fails transiently | later lookup returns 0 and remembers it | later lookup decodes its own three profiles and remembers `f.ends` |
+| Shared decode finishes after the profile expiry | callers receive the past timestamp | callers receive 0 |
+
+Commands and exits (Node v26.15.0 on this Mac; exit read from the log):
+
+| Check | Exit |
+|---|---|
+| `node --test --test-name-pattern profileExpiry mac/test/ios-developer-sign.test.js`, before the change | 1 (both new tests failed: generation `0 !== 1797443281`, crossed expiry `1797443281 !== 0`) |
+| same, after the change | 0 (7/7) |
+| same, 20 consecutive runs | 0 each (0 failed runs) |
+| `node --test mac/test/ios-developer-sign.test.js` | 0 (45/45) |
+| `node --test mac/test/stage-ios-ipa.test.js` | 0 |
+| `node shared/test/iossign.js` | 0 |
+| `node shared/test/ui-ios-sign.js` | 0 |
+| `node --check mac/ios-developer-sign.js` and `node --check mac/test/ios-developer-sign.test.js` | 0 each |
+
+Coverage row updated: `docs/tests.md` · Mac iOS profile expiry lookup.
