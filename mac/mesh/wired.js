@@ -185,10 +185,20 @@ class Wired extends EventEmitter {
   _relay() {
     if (!this.relayStart) {
       this.relayStart = this.turn.start().then(() => {
+        if (this.relayFails) console.log(`[wired] relay on ${TURN_PORT}: bound after ${this.relayFails} failed attempt${this.relayFails === 1 ? '' : 's'}`);
+        this.relayFails = 0;
+        this.relaySeen = null;
         this.turnOk = true;
         return true;
       }, (e) => {
-        console.error(`[wired] relay on ${TURN_PORT}: ${e.message}`);
+        const msg = (e && e.message) || String(e);
+        this.relayFails = (this.relayFails || 0) + 1;
+        // One line per outage: the next poll retries, but an identical error is not said again.
+        this.relaySeen = this.relaySeen || new Set();
+        if (!this.relaySeen.has(msg)) {
+          this.relaySeen.add(msg);
+          console.error(`[wired] relay on ${TURN_PORT}: ${msg}`);
+        }
         this.relayStart = null; // tried again with the next poll
         return false;
       });

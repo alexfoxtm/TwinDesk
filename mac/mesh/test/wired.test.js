@@ -85,6 +85,44 @@ async function main() {
       w.stop();
     }
   }
+  // A relay that cannot bind is retried every poll: its identical error is said once per outage,
+  // not once per retry, and a relay that recovers starts a fresh outage if it fails again.
+  for (const Cable of [Wired, DirectWired]) {
+    const raw = { current: null, port: 47800 };
+    const peer = Object.assign(new EventEmitter(), { all: () => [], ctxOf: () => null });
+    const adb = { available: true, devices: async () => [] };
+    const w = new Cable({ adb, raw, peer, getId: () => 'pc', getName: () => 'PC' });
+    const errors = [];
+    const logs = [];
+    const { error, log } = console;
+    console.error = (line) => errors.push(line);
+    console.log = (line) => logs.push(line);
+    try {
+      w.turn.start = async () => { throw new Error('listen EADDRINUSE: address already in use 127.0.0.1:47802'); };
+      for (let i = 0; i < 4; i++) assert.equal(await w._relay(), false);
+      assert.equal(errors.length, 1, 'one line per outage, not one per retry');
+      assert.match(errors[0], /EADDRINUSE/);
+      assert.equal(w.turnOk, false);
+
+      w.turn.start = async () => { throw new Error('listen EACCES: permission denied 127.0.0.1:47802'); };
+      assert.equal(await w._relay(), false);
+      assert.equal(errors.length, 2, 'a different error is said too');
+
+      w.turn.start = async () => {};
+      assert.equal(await w._relay(), true);
+      assert.equal(w.turnOk, true);
+      assert.deepStrictEqual(logs, ['[wired] relay on 47802: bound after 5 failed attempts']);
+
+      w.relayStart = null; // the relay is never restarted for real; a new outage must still log
+      w.turn.start = async () => { throw new Error('listen EADDRINUSE: address already in use 127.0.0.1:47802'); };
+      assert.equal(await w._relay(), false);
+      assert.equal(errors.length, 3, 'after recovery the same error is a new outage');
+    } finally {
+      console.error = error;
+      console.log = log;
+      w.stop();
+    }
+  }
   console.log('wired: passed');
 }
 
