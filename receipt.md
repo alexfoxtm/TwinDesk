@@ -5506,3 +5506,150 @@ Node v26.15.0 on the host.
 - Only the saved hit line is guarded. The list row restore (`kind: 'row'`) still matches by rule id alone, so a replacement peer's row with the same id could take focus the same way. Left as is because the finding named the hit line.
 - A peer that disconnects with no replacement loses the line and restores to the card as before.
 - No device, screen input, contacts, signing or heavy build ran.
+
+---
+
+# Receipt: the pop-up cap never closes a Reply draft (SubQ writer FIX, round 1/3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-4effc393-c54d0a866162c156`
+- Branch: `t3/preserve-notification-reply-drafts`, base `043bbfb2`
+- Files: `shared/notifpop.js`, `shared/test/notifpop-cap.js`, `docs/tests.md`, this receipt. No push, no device, no signing, no heavy build, no delegation.
+
+## Finding
+
+`NotifPop.show()` kept the three-window cap with
+`while (wins.length > MAX) this._close(wins[wins.length - 1])`, which closes the
+oldest window whatever it holds. A Reply being typed lives in its window
+(`notifpop:typing` sets `typing`; `_arm` returns while it is set), so with an
+older draft open and newer plain pop-ups beside it a new notification closed the
+draft and its typed text; with all three windows typing one draft was always
+discarded.
+
+## Fix
+
+`shared/notifpop.js` `show()`: before opening a new window, while the list is at
+the cap close the oldest window that is not typing
+(`[...wins].reverse().find((x) => !x.typing)`). When every window is a draft the
+new pop-up is dropped before it opens (`return`), so no draft is discarded and
+the list stays at the cap. Newest-first ordering, and the plain oldest-first
+eviction when no draft is present, are unchanged. No act, dismiss, reply or
+session path is touched.
+
+## Tests
+
+`shared/test/notifpop-cap.js` (new; a synthetic Electron `BrowserWindow` and
+`ipcMain` stub, no real message, contact or device): a draft that is the oldest
+window survives a fourth pop-up while the oldest non-draft closes; a newest
+draft is protected the same way with the order checked; with all three windows
+typing the fourth is dropped before it opens and the list stays at three; with
+no drafts the oldest still closes and the newest is first; under the cap
+nothing closes.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| New test | `node shared/test/notifpop-cap.js` | 0 (`notifpop cap ok`) |
+| Existing pop-up test | `node shared/test/notifpop.js` | 0 (`notifpop ok`) |
+| Adjacent shared notification tests | every `shared/test/notif*.js` | 0 each |
+| Syntax | `node --check shared/notifpop.js` and `node --check shared/test/notifpop-cap.js` | 0 each |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`26 reachable, 0 not`) |
+
+## Mutants
+
+| Mutant (applied alone, run, reverted) | Caught by |
+|---|---|
+| the old unconditional oldest close (`while (wins.length > MAX) this._close(wins[wins.length - 1])`) | `node shared/test/notifpop-cap.js` exit 1 (`AssertionError: the Reply draft stays`); reverted, exit 0 |
+
+## Unresolved
+
+None.
+
+---
+
+# Receipt: the pop-up cap pins only an opened replacement, and a drop is not a show (SubQ writer FIX, round 2/3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-4effc393-c54d0a866162c156`
+- Branch: `t3/preserve-notification-reply-drafts`, base `a013a615` (round 1)
+- Files: `shared/notifpop.js`, `shared/notifacts.js`, `shared/test/notifpop-cap.js`, `docs/tests.md`, this receipt. No push, no device, no signing, no heavy build, no delegation.
+
+## Findings and fix
+
+1. **A dropped pop-up still pinned the draft it could not replace.** `show()` set `had.pinned = true` as soon as a reused ID conflicted with a typed Reply, before the cap loop; when every slot was a draft the loop then dropped the new pop-up. The pinned draft was skipped by every later `find`, so an update from its own phone opened a second window for the same ID once a slot freed. Pinning now happens after the cap loop, only when the replacement window really opens; a drop leaves the draft unpinned, so its updates still update it in place and no duplicate opens.
+2. **A dropped pop-up was reported as shown.** `show()` returned nothing in every path and `present()` always answered `'popup'`, so Direct and Mesh incremented `shown` (and held a pop-up's sound) for a pop-up that never opened, and `_presentOtpOffer()` marked a synthetic offer presented. `show()` now returns its window when it showed or updated one and `null` when it dropped the pop-up; `present()` maps `null` to `'none'`.
+
+## Tests (red first)
+
+`shared/test/notifpop-cap.js` adds two synthetic cases (Electron stubbed, no real message, contact or device):
+
+- three drafts, a reused ID from another phone, then a Reply closes one draft: the update from the original phone must update the original window and no second `A` may open;
+- with every slot a draft, the dropped pop-up returns `null` and `present()` answers `'none'`.
+
+| Check | Command | Exit |
+|---|---|---|
+| New pin case, before the fix | `node shared/test/notifpop-cap.js` | 1 (`AssertionError: no duplicate A`, `2 !== 1`) |
+| New drop case, before its fix (pin fixed) | same, in a scratch copy with `shared/notifacts.js` at `HEAD` | 1 (`AssertionError: a dropped pop-up is not a shown one`, `'popup' !== 'none'`) |
+| Both fixes, green | `node shared/test/notifpop-cap.js` | 0 (`notifpop cap ok`) |
+| Existing pop-up behavior | `node shared/test/notifpop.js` | 0 (`notifpop ok`) |
+| Adjacent shared notification tests | every `shared/test/notif*.js` | 0 each |
+| Mac notification suites | `notif-gear-settings`, `notif-launch.test`, `notif-open-app.test`, `notif-reply.test`, `notification-permission`, `mesh/notif-actions.test` | 0 each |
+| Syntax | `node --check shared/notifpop.js`, `shared/notifacts.js`, `shared/test/notifpop-cap.js` | 0 each |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`26 reachable, 0 not`) |
+
+Interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin). Exits read from the log.
+
+## Limitations
+
+- The fixture stubs Electron windows and IPC; it checks the manager's list, pinning and return value, not real window drawing or focus.
+- The `shown` counters live in `mac/notifs.js` and `mac/mesh/notifs.js`; the test checks the `present()` answer they branch on, not the counters themselves.
+- No device, real notifications, signing, build, push or delegation ran.
+
+---
+
+# Receipt: Escape on an empty Reply ends the typing protection (SubQ writer FIX, round 3/3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-4effc393-c54d0a866162c156`
+- Branch: `t3/preserve-notification-reply-drafts`, base `b45d7ea3` (round 2)
+- Files: `shared/notifpop-page.js`, `shared/preload-notifpop.js`, `shared/notifpop.js`, `shared/test/notifpop-escape.js`, `docs/tests.md`, this receipt. No push, no device or input, no contact, no stash, no signing, no heavy build, no delegation.
+
+## Review HOLD and fix
+
+Opening Reply set `typing` on the manager, and the page's Escape handler only hid the row: nothing ever sent the end of typing. The window kept `typing` forever, so `_arm()` never ran again (it stays open) and the cap saw a draft forever; after three cancelled Replies every slot was a draft and every new distinct pop-up was dropped.
+
+- `shared/notifpop-page.js`: Escape hides Reply as before, then sends `api.typing(false)` only when the box is empty. Words in the box are a draft and keep both the words and the protection.
+- `shared/preload-notifpop.js`: `typing(on)` forwards `on !== false`; a missing argument still means typing, as an older page sends.
+- `shared/notifpop.js`: the `notifpop:typing` handler sets `typing` from the argument, re-arms the timer (`_arm`) on both edges, and focuses only when typing starts. `_arm` already returns while the pointer is on the window or Reply is open and runs again on hover-out.
+- No change to `show()`, pinning, the cap, `_close`, `closed`, `gone()`, expiry or the reply/act/dismiss paths.
+
+## Tests (red first)
+
+`shared/test/notifpop-escape.js` (new) loads the actual page script in a synthetic DOM, the actual preload with a synthetic `contextBridge`/`ipcRenderer`, and the actual manager with Electron's window and IPC stubbed; no real message, contact, device or window.
+
+- three windows, Reply then Escape empty each: `typing` false and a timer armed for each, then a fourth distinct pop-up opens and the cap holds;
+- Escape with `half a thought` in the box: `typing` stays true, the words stay, and the draft survives a fourth pop-up;
+- an offer that expired while typing keeps its window, then Escape empty clears typing and arms it to close.
+
+| Check | Command | Exit |
+|---|---|---|
+| New test, before the fix | `node shared/test/notifpop-escape.js` | 1 (`AssertionError: A: an empty cancelled Reply ends typing`, `true !== false`) |
+| New test, after the fix | `node shared/test/notifpop-escape.js` | 0 (`notifpop escape ok`) |
+| R2 pinning and bookkeeping | `node shared/test/notifpop-cap.js` | 0 (`notifpop cap ok`) |
+| Reused-ID draft behavior | `node shared/test/notifpop.js` | 0 (`notifpop ok`) |
+| Adjacent shared notification tests | every `shared/test/notif*.js` | 0 each |
+| Syntax | `node --check shared/notifpop.js shared/notifpop-page.js shared/preload-notifpop.js shared/test/notifpop-escape.js` (one at a time) | 0 each |
+
+Interpreter: Node v26.15.0 on this Mac (`.node-version` pins 22.24.0). Exits read from the log.
+
+## Mutants
+
+| Mutant (applied alone, run, reverted) | Caught by |
+|---|---|
+| manager always sets `typing = true` | `node shared/test/notifpop-escape.js` exit 1 (`A: an empty cancelled Reply ends typing`); reverted, exit 0 |
+| preload sends no argument (`typing: () => send(...)`) | same, exit 1; reverted, exit 0 |
+| page sends `typing(false)` even with words in the box | same, exit 1 (`a non-empty draft stays typing`); reverted, exit 0 |
+
+## Limitations
+
+- The fixture stubs the DOM and Electron; it checks the message chain and the manager's state, timer and list, not real drawing, focus or window lifetime.
+- The 7 s timer is asserted as armed, not waited out.
+- No device, real notification, signing, build, push or delegation ran.

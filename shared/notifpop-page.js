@@ -116,7 +116,13 @@
     if (text) api.reply(text);
   };
   $('replyBox').addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { replying = false; render(); }
+    if (e.key !== 'Escape') return;
+    replying = false;
+    render();
+    // An empty Reply is cancelled: the manager stops protecting the window and re-arms its timer,
+    // or it would stay open forever and, three of them, pin every slot against new pop-ups. Words
+    // still in the box are a draft, kept and still protected.
+    if (!$('replyBox').value.trim()) api.typing(false);
   });
   $('main').onclick = () => api.open();
   $('x').onclick = (e) => { e.stopPropagation(); api.close(); };

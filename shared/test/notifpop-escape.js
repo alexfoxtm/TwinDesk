@@ -1,0 +1,180 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// shared/notifpop-page.js + preload-notifpop.js + notifpop.js: Escape on an empty Reply ends the
+// typing protection and re-arms the timer, so three cancelled Replies do not pin every window and
+// drop every new pop-up; a non-empty draft keeps its protection. The page, the preload and the
+// manager are the real scripts, with a synthetic DOM, window and IPC (no real message or device).
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const Module = require('module');
+
+const ROOT = path.join(__dirname, '..');
+const handlers = {};
+const windows = [];
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function makeElement(tag) {
+  const listeners = {};
+  const el = {
+    tag, style: {}, textContent: '', hidden: false, value: '', disabled: false, src: '', children: [],
+    classList: {
+      _s: new Set(),
+      add(c) { this._s.add(c); },
+      remove(c) { this._s.delete(c); },
+      toggle(c, on) { const want = on === undefined ? !this._s.has(c) : !!on; if (want) this._s.add(c); else this._s.delete(c); return want; },
+      contains(c) { return this._s.has(c); },
+    },
+    getAttribute(name) { return name === 'src' ? el.src : null; },
+    setAttribute(name, v) { if (name === 'src') el.src = v; },
+    replaceChildren(...kids) { el.children = kids; },
+    appendChild(kid) { el.children.push(kid); return kid; },
+    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    dispatch(type, ev) { for (const fn of listeners[type] || []) fn(ev); },
+    focus() {},
+    getBoundingClientRect() { return { height: 120 }; },
+  };
+  return el;
+}
+
+const IDS = ['icon', 'app', 'time', 'avatar', 'title', 'body', 'pic', 'live', 'fill', 'pct', 'buttons',
+  'replyRow', 'notice', 'send', 'replyBox', 'main', 'x', 'card'];
+
+function makeDocument() {
+  const els = {};
+  for (const id of IDS) els[id] = makeElement('div');
+  const body = makeElement('body');
+  const listeners = {};
+  return {
+    els, body,
+    getElementById(id) { return els[id] || (els[id] = makeElement('div')); },
+    createElement(tag) { return makeElement(tag); },
+    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    dispatch(type, ev) { for (const fn of listeners[type] || []) fn(ev); },
+  };
+}
+
+// One real preload and one real page per window, wired to that window's webContents.
+function openRenderer(win) {
+  const wc = win.webContents;
+  const ipcRenderer = {
+    send(channel, ...args) { const h = handlers[channel]; if (h) h({ sender: wc }, ...args); },
+    invoke(channel, ...args) { return Promise.resolve().then(() => (handlers[channel] ? handlers[channel]({ sender: wc }, ...args) : undefined)); },
+    on(channel, fn) { (wc.listeners[channel] = wc.listeners[channel] || []).push(fn); },
+  };
+  const preloadWindow = {};
+  const contextBridge = { exposeInMainWorld(name, api) { preloadWindow[name] = api; } };
+  const electron = { contextBridge, ipcRenderer };
+  const preloadSrc = fs.readFileSync(path.join(ROOT, 'preload-notifpop.js'), 'utf8');
+  new Function('require', 'window', preloadSrc)((n) => (n === 'electron' ? electron : require(n)), preloadWindow);
+
+  const document = makeDocument();
+  const window = { notifpop: preloadWindow.notifpop };
+  const pageSrc = fs.readFileSync(path.join(ROOT, 'notifpop-page.js'), 'utf8');
+  new Function('window', 'document', 'location', 'requestAnimationFrame', 'setInterval', 'setTimeout', pageSrc)(
+    window, document, { search: '' }, (fn) => fn(), () => 0, (fn) => { fn(); return 0; });
+  win.page = { document, window };
+}
+
+class BrowserWindow {
+  constructor() {
+    this.webContents = {
+      listeners: {},
+      send(channel, payload) { for (const fn of this.listeners[channel] || []) fn({}, payload); },
+      on(channel, fn) { (this.listeners[channel] = this.listeners[channel] || []).push(fn); },
+      focus() {},
+    };
+    this.closed = false;
+    windows.push(this);
+  }
+  setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} on() {} setBounds() {} showInactive() {}
+  setFocusable() {} focus() {}
+  loadFile() { openRenderer(this); }
+  close() { this.closed = true; }
+  isDestroyed() { return false; }
+}
+
+const electron = {
+  ipcMain: { handle: (n, f) => { handlers[n] = f; }, on: (n, f) => { handlers[n] = f; } },
+  BrowserWindow, nativeTheme: {},
+  screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1000, height: 800 } }) },
+};
+const load = Module._load;
+Module._load = function (request, ...rest) { return request === 'electron' ? electron : load.call(this, request, ...rest); };
+const { NotifPop } = require('../notifpop.js');
+
+const item = (id) => ({ id, app: 'com.fixture', title: id, reply: true });
+const winOf = (pop, id) => pop.wins.find((w) => w.id === id);
+const pageOf = (pop, id) => windows.find((x) => x.page && pop.wins.some((w) => w.win === x && w.id === id)).page;
+
+function fresh() {
+  windows.length = 0;
+  return new NotifPop({ reply: () => true });
+}
+function clickReply(pop, id) {
+  const page = pageOf(pop, id);
+  const button = page.document.els.buttons.children.find((b) => b.textContent === 'Reply');
+  assert.ok(button, `Reply is offered for ${id}`);
+  button.onclick({ stopPropagation() {} });
+  return page;
+}
+function escape(page) {
+  page.document.els.replyBox.dispatch('keydown', { key: 'Escape' });
+}
+
+// Three Replies opened and cancelled empty: each window stops being a draft, so a new pop-up opens.
+(async () => {
+  {
+    const pop = fresh();
+    for (const id of ['A', 'B', 'C']) pop.show(item(id));
+    await tick();
+    for (const id of ['A', 'B', 'C']) {
+      const page = clickReply(pop, id);
+      page.document.els.replyBox.value = '';
+      escape(page);
+      assert.strictEqual(winOf(pop, id).typing, false, `${id}: an empty cancelled Reply ends typing`);
+      assert.ok(winOf(pop, id).timer, `${id}: the close timer is re-armed`);
+    }
+    const d = pop.show(item('D'));
+    assert.ok(d, 'a new distinct pop-up opens after three cancelled empty Replies');
+    assert.strictEqual(pop.wins.length, 3, 'the cap still holds');
+    assert.ok(pop.wins.some((w) => w.id === 'D'), 'D is the newest window');
+    pop.closeAll();
+  }
+
+  // A non-empty draft keeps its protection and its words when Escape hides the Reply row.
+  {
+    const pop = fresh();
+    for (const id of ['A', 'B', 'C']) pop.show(item(id));
+    await tick();
+    const page = clickReply(pop, 'A');
+    page.document.els.replyBox.value = 'half a thought';
+    escape(page);
+    assert.strictEqual(winOf(pop, 'A').typing, true, 'a non-empty draft stays typing');
+    assert.strictEqual(page.document.els.replyBox.value, 'half a thought', 'the draft words stay');
+    pop.show(item('D'));
+    assert.ok(pop.wins.some((w) => w.id === 'A'), 'the draft is not closed to make room');
+    pop.closeAll();
+  }
+
+  // An offer that expired while typing still keeps its window until Escape ends the empty Reply,
+  // and then closes on its own timer rather than being pinned forever.
+  {
+    const pop = fresh();
+    pop.show(item('A'));
+    await tick();
+    const page = clickReply(pop, 'A');
+    pop.gone('A');
+    assert.strictEqual(winOf(pop, 'A').expired, true, 'the offer expired but the draft window stays');
+    page.document.els.replyBox.value = '';
+    escape(page);
+    assert.strictEqual(winOf(pop, 'A').typing, false, 'the expired draft stops typing');
+    assert.ok(winOf(pop, 'A').timer, 'the expired window is armed to close');
+    pop.closeAll();
+  }
+
+  Module._load = load;
+  console.log('notifpop escape ok');
+})();

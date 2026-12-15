@@ -9,7 +9,7 @@ contextBridge.exposeInMainWorld('notifpop', {
   onState: (fn) => ipcRenderer.on('notifpop:state', (_e, s) => fn(s)),
   size: (h) => ipcRenderer.send('notifpop:size', h),
   hover: (on) => ipcRenderer.send('notifpop:hover', !!on),
-  typing: () => ipcRenderer.send('notifpop:typing'),
+  typing: (on) => ipcRenderer.send('notifpop:typing', on !== false),
   act: (i) => ipcRenderer.send('notifpop:act', i),
   reply: (text) => ipcRenderer.send('notifpop:reply', text),
   copy: () => ipcRenderer.send('notifpop:copy'),
