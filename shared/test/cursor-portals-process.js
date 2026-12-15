@@ -35,6 +35,7 @@ if (process.argv[2] === 'peer') {
     input: { releaseAll() {} }, drop, fileSend });
   Module._load = originalLoad;
   kvm.helperPortalVersion = 3;
+  kvm.on('where', (mode, prev) => process.send({ type: 'where', mode, prev }));
   if (id === 'A') settings.kvm.portalsByPeer.B = [
     { id: 'msi', source: { display: '2', side: 'bottom', from: 0, to: 0.1 },
       target: { display: '3', side: 'bottom', from: 0, to: 1 }, modifiers: ['Command'], key: '' },
@@ -52,35 +53,74 @@ if (process.argv[2] === 'peer') {
   const children = ['A', 'B'].map((id) => fork(__filename, ['peer', id], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] }));
   let seq = 0;
   const waiters = new Map();
+  // A wire can take longer than any fixed pause under load. The peer reports every mode
+  // change, so the coordinator waits for the transition it expects, bounded by WAIT_MS.
+  const WIRE_DELAY_MS = Number(process.env.CURSOR_PORTALS_WIRE_DELAY_MS) || 0; // proof knob: synthetic delivery delay
+  const WAIT_MS = 2000;
+  const whereWaiters = new Set();
+  const delayed = new Set();
   const timeout = setTimeout(() => { console.error('two-process simulation timed out'); process.exitCode = 1; cleanup(); }, 5000);
-  function cleanup() { clearTimeout(timeout); for (const child of children) child.kill(); }
+  function cleanup() {
+    clearTimeout(timeout);
+    for (const timer of delayed) clearTimeout(timer);
+    delayed.clear();
+    for (const waiter of whereWaiters) clearTimeout(waiter.timer);
+    whereWaiters.clear();
+    for (const child of children) child.kill();
+  }
+  function forward(target, message) {
+    if (!WIRE_DELAY_MS) { target.send({ type: 'wire', message }); return; }
+    const timer = setTimeout(() => { delayed.delete(timer); target.send({ type: 'wire', message }); }, WIRE_DELAY_MS);
+    delayed.add(timer);
+  }
+  function waitWhere(child, mode, label) {
+    return new Promise((resolve, reject) => {
+      const waiter = { child, mode, label, resolve, timer: null };
+      waiter.timer = setTimeout(() => {
+        whereWaiters.delete(waiter);
+        reject(new Error(`timed out after ${WAIT_MS} ms waiting for ${label} to be ${mode}`));
+      }, WAIT_MS);
+      whereWaiters.add(waiter);
+    });
+  }
+  function seenWhere(child, mode) {
+    for (const waiter of whereWaiters) {
+      if (waiter.child !== child || waiter.mode !== mode) continue;
+      clearTimeout(waiter.timer);
+      whereWaiters.delete(waiter);
+      waiter.resolve();
+    }
+  }
   const ready = children.map((child, index) => new Promise((resolve, reject) => {
     child.on('error', reject);
     child.on('exit', (code) => { if (code && !process.exitCode) { process.exitCode = code; cleanup(); } });
     child.on('message', (m) => {
       if (m.type === 'ready') resolve();
-      else if (m.type === 'wire') children[1 - index].send({ type: 'wire', message: m.message });
+      else if (m.type === 'wire') forward(children[1 - index], m.message);
+      else if (m.type === 'where') seenWhere(child, m.mode);
       else if (waiters.has(m.request)) { waiters.get(m.request)(m); waiters.delete(m.request); }
     });
   }));
   const ask = (child, type) => new Promise((resolve) => { const request = ++seq; waiters.set(request, resolve); child.send({ type, request }); });
-  const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
   (async () => {
     await Promise.all(ready);
     const [a, b] = children;
     const [ad, bd] = await Promise.all([ask(a, 'displays'), ask(b, 'displays')]);
     a.send({ type: 'init', message: bd.displays }); b.send({ type: 'init', message: ad.displays });
-    await pause();
-    const initial = await ask(a, 'state');
+    const initial = await ask(a, 'state'); // after both inits on the same channels: ordered, no pause needed
     const rule = initial.commands.filter((c) => c.cmd === 'kvmConfig').at(-1).args.portals[0];
     assert.deepEqual(rule.modifiers, ['Command']);
     assert.equal(rule.source.display, '2');
-    a.send({ type: 'portal' }); await pause();
+    const crossed = [waitWhere(a, 'driving', 'A'), waitWhere(b, 'driven', 'B')];
+    a.send({ type: 'portal' });
+    await Promise.all(crossed);
     const [outA, outB] = await Promise.all([ask(a, 'state'), ask(b, 'state')]);
     assert.equal(outA.mode, 'driving'); assert.equal(outB.mode, 'driven');
     assert.equal(outB.commands.filter((c) => c.cmd === 'placePortal').at(-1).args.display, '3');
     assert.equal(outB.commands.filter((c) => c.cmd === 'armReturn').at(-1).args.portal.display, '3');
-    b.send({ type: 'return' }); await pause();
+    const returned = [waitWhere(a, 'home', 'A'), waitWhere(b, 'home', 'B')];
+    b.send({ type: 'return' });
+    await Promise.all(returned);
     const [homeA, homeB] = await Promise.all([ask(a, 'state'), ask(b, 'state')]);
     assert.equal(homeA.mode, 'home'); assert.equal(homeB.mode, 'home');
     assert.equal(homeA.commands.filter((c) => c.cmd === 'capture').at(-1).args.on, false);

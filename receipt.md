@@ -12675,3 +12675,53 @@ Regression first: a new test puts an artificial control outside the list on `doc
 - The focus is the vm stub's (`Element.focus` records the options and sets `activeElement`), not real browser focus; the stub does not blur the previous element, so the assertions read the focused tile and the outside control's focus count rather than the active element.
 - No browser, device, screen input, contact, real data, signing, push, stash, delegation or heavy build was used.
 - The reported behavior is at this tree only.
+
+---
+
+# Receipt: the two-process cursor-portal fixture waits for the transition (SubQ writer FIX)
+
+- Worktree: `.t3/worktrees/twindesk/t3-e44f027e-f5a097515dc3efde`
+- Branch: `t3/stabilize-cursor-portal-test`, base `fd5388d2` (fast-forwarded from `94eb6cd1`; clean worktree)
+- Files: `shared/test/cursor-portals-process.js`, this receipt. No runtime change, no push, no device or screen input, no contacts, no signing, no heavy build, no delegation, no stash.
+
+## Finding
+
+The fixture synchronized the two peers with `await pause()` (`setTimeout` 50 ms) after `portal` and after `return`. Under the coordinator sweep the forwarded wire message sometimes arrived after that pause: 7 of 40 parallel runs failed on the old code, 6 at line 80 (`outB.mode` `home` vs `driven`) and one at line 85 (`homeA.mode` `driving` vs `home`). It passed standalone. A fixed pause is a guess at delivery time, not a check.
+
+## Fix
+
+- Each peer reports every KVM mode change: `kvm.on('where', …)` sends `{ type: 'where', mode, prev }`.
+- `waitWhere(child, mode, label)` registers a waiter before the trigger and resolves only when that child reports the expected mode; it rejects after `WAIT_MS` (2000 ms) naming the child and the mode. `cleanup()` clears its timer.
+- After `portal`, the coordinator waits for A `driving` and B `driven`; after `return`, it waits for A and B `home`. The existing `assert.equal` checks stay, so a reached-but-wrong state still fails.
+- The pause after `init` is removed: `init` and the following `state` request travel on the same IPC channel, so they are already ordered.
+- `CURSOR_PORTALS_WIRE_DELAY_MS` (default 0) delays the coordinator's wire forwarding, so the fixture itself can be proved under synthetic delayed delivery. It is inert unless set.
+
+## Exits (read from the log)
+
+Node v26.15.0 on the host.
+
+| Check | Command | Exit |
+|---|---|---|
+| Normal | `node shared/test/cursor-portals-process.js` | 0 (`two-process IPC simulation: MSI portal and return passed`) |
+| Synthetic delivery delay, 250 ms | `CURSOR_PORTALS_WIRE_DELAY_MS=250 node shared/test/cursor-portals-process.js` | 0 (same line) |
+| Same 250 ms delay injected externally, current fixture | `PROOF_WIRE_DELAY_MS=250 NODE_OPTIONS="--require $HOME/orca/tmp/cp-proof/delay-wire.js" node shared/test/cursor-portals-process.js` | 0 (same line) |
+| Same 250 ms delay injected externally, old fixture at `fd5388d2` | same, run from `~/orca/tmp/cp-proof` | 1 (`'home' !== 'driven'` at old line 80) |
+| Coordinator sweep, normal, 60 parallel | same as Normal | 60/60 exit 0 |
+| Coordinator sweep, 250 ms delay, 20 parallel | same as delay row | 20/20 exit 0 |
+| Failure check: wait for a transition that never happens (`waitWhere(b, 'driving')` in a scratch copy) | same as Normal | 1 (`timed out after 2000 ms waiting for B to be driving`) |
+| Adjacent: rule model | `node shared/test/cursor-portals.js` | 0 |
+| Adjacent: KVM routing | `node shared/test/cursor-portals-kvm.js` | 0 |
+| Adjacent: IPC | `node shared/test/cursor-portals-ipc.js` | 0 |
+| Adjacent: editor | `node shared/test/cursor-portals-ui.js` | 0 |
+| Syntax | `node --check shared/test/cursor-portals-process.js` | 0 |
+
+## Docs
+
+- `docs/tests.md` needs no change: no row describes this fixture's timing, and the product behavior it covers is unchanged. The Gate section already runs it as part of `shared/test/*.js`.
+
+## Limits
+
+- The synchronization observes KVM mode transitions, not the wire message itself: a run that ends in the expected mode passes even if it took an unexpected path. The existing state and helper-command assertions still pin the path's outcome.
+- `WAIT_MS` is 2000 ms, so a transition slower than that fails instead of hanging; the whole fixture keeps its 5 s guard.
+- The 250 ms delay is a synthetic proof knob, not a claim about real transport latency. The real take timeout is 1000 ms, so a longer proof delay times out by design.
+- No device, screen input, contacts, signing, heavy build, push, stash or delegation ran.
