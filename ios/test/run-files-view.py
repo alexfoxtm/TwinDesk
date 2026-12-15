@@ -532,9 +532,10 @@ check(events.filter { $0.hasPrefix("image:arrow.down") }.count == 2, "an incomin
 
 // ---- localized Cancel labels: the shipped catalogs and the production tr ----
 // The checks above run English through the production tr with an empty catalog. From here
-// tr() reads ios/TwinDesk/Lang/<code>.json through the catalog stub. German and Turkish put
-// the name before the verb, and the Turkish and Chinese ordinal suffix holds a "/", which the
-// leaf reduction treats as a path separator.
+// tr() reads ios/TwinDesk/Lang/<code>.json through the catalog stub. Only the label map
+// cancelLabels() returns is exercised, not the Cancel Button or its fallback, and every send's
+// exact label is asserted by rowID: a template replaced by English fails even though it still
+// contains the file name.
 let langDir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : ""
 func loadCatalog(_ code: String) {
     I18n.shared.catalog = [:]
@@ -549,14 +550,27 @@ let leafOf: (String) -> String = { name in
     let n = (name as NSString).lastPathComponent
     return n.isEmpty ? name : n
 }
-let catalogLabels: (String, [String]) -> [String] = { code, names in
+// The exact label the shipped catalog gives a send, built from the catalog text here and not
+// from cancelLabels()'s own template choices.
+let plainLabel: (String) -> String = { name in tr(plainKey, ["name": name]) }
+let numberedLabel: (String, Int, Int) -> String = { name, index, count in
+    tr(numberedKey, ["name": name, "index": index, "count": count])
+}
+// Every send must have exactly one entry, none missing, and each entry must be the expected
+// label. The expected labels come from the catalog, so an English-only label fails.
+let exactLabels: (String, String, [String], [String]) -> Void = { code, what, names, expected in
     let sends = names.enumerated().map {
-        Files.Batch(id: "loc-\(code)-\($0.offset)", dir: "out", name: $0.element, count: 1, bytes: 10)
+        Files.Batch(id: "exact-\(code)-\(what)-\($0.offset)", dir: "out", name: $0.element, count: 1, bytes: 10)
     }
     core.files.batches = Array(sends.reversed()) // newest first, as the page keeps them
     let map = h.testCancelLabels()
     core.files.batches = []
-    return sends.map { map[$0.rowID] ?? "<missing>" }
+    let missing = sends.enumerated().filter { map[$0.element.rowID] == nil }.map { $0.offset }
+    check(missing.isEmpty && map.count == sends.count,
+          "\(code): \(what) labels every rowID once, none missing")
+    for (i, batch) in sends.enumerated() {
+        check(map[batch.rowID] == expected[i], "\(code): \(what) row \(i) reads exactly \(expected[i])")
+    }
 }
 // The literal name whose plain Cancel label would equal `name`'s numbered one, ignoring the
 // leaf reduction: nil when the templates leave no such split (German, Turkish word order).
@@ -578,36 +592,26 @@ for code in ["de", "es", "he", "pt-BR", "ru", "tr", "zh-CN", "zh-TW"] {
     print("===== \(code) =====")
     check(I18n.shared.text(plainKey) != plainKey, "\(code): the catalog translates the plain Cancel template")
     check(I18n.shared.text(numberedKey) != numberedKey, "\(code): the catalog translates the numbered Cancel template")
-    let first = tr(plainKey, ["name": "report.pdf"])
-    let second = tr(plainKey, ["name": "other.pdf"])
-    check(first.contains("report.pdf") && second.contains("other.pdf") && first != second,
-          "\(code): the whole name is kept and two sends read apart")
-    check(!first.contains("{name}"), "\(code): the name placeholder is filled")
-    let numbered = tr(numberedKey, ["name": "report.pdf", "index": 1, "count": 2])
-    check(numbered != first && numbered.contains("1") && numbered.contains("2")
-          && !numbered.contains("{index}") && !numbered.contains("{count}"),
-          "\(code): the numbered template fills its place and count")
-    if code == "de" {
-        check(first.hasPrefix("Senden von ") && first.hasSuffix(" abbrechen"), "de: the verb follows the name")
-    }
-    if code == "tr" {
-        check(first.hasPrefix("report.pdf") && first.hasSuffix("iptal et"), "tr: the name leads and the verb follows")
-    }
-    let path = catalogLabels(code, ["Photos/IMG_0001.HEIC"])
-    check(path.count == 1 && path[0].contains("IMG_0001.HEIC") && !path[0].contains("Photos/"),
-          "\(code): a folder path is reduced to its leaf")
-    let twins = catalogLabels(code, ["Q1 notes.txt", "Q1  notes.txt", "Q1 notes.txt "])
-    check(Set(twins).count == 3, "\(code): three spacing twins get three Cancel labels")
-    check(Set(twins.map(flat)).count == 3, "\(code): the three stay distinct once whitespace is collapsed")
+    exactLabels(code, "plain", ["report.pdf"], [plainLabel("report.pdf")])
+    exactLabels(code, "path", ["Photos/IMG_0001.HEIC"], [plainLabel("IMG_0001.HEIC")])
+    let twins = ["Q1 notes.txt", "Q1  notes.txt", "Q1 notes.txt "]
+    exactLabels(code, "twins", twins,
+                [numberedLabel(twins[0], 1, 3), numberedLabel(twins[1], 2, 3), numberedLabel(twins[2], 3, 3)])
+    let shared = ["IMG_0001.HEIC", "IMG_0001.HEIC"]
+    exactLabels(code, "ordinal", shared, [numberedLabel(shared[0], 1, 2), numberedLabel(shared[1], 2, 2)])
     if let literal = literalSuffix("2 items") {
-        if literal.contains("/") {
-            check(leafOf(literal) != literal, "\(code): the ordinal's slash makes the literal a path, not a leaf")
-            check(Set(catalogLabels(code, ["2 items", "2 items", literal]).map(flat)).count == 3,
-                  "\(code): a slash-bearing literal stays distinct from the numbered sends")
+        let names = ["2 items", "2 items", literal]
+        let leaves = names.map(leafOf)
+        let bases = [numberedLabel(leaves[0], 1, 2), numberedLabel(leaves[1], 2, 2), plainLabel(leaves[2])]
+        let renumbered = Set(bases.map(flat)).count < bases.count
+        let expected = renumbered
+            ? names.indices.map { numberedLabel(leaves[$0], $0 + 1, names.count) }
+            : bases
+        exactLabels(code, "collision", names, expected)
+        if leaves[2] == literal {
+            check(renumbered, "\(code): a literal ordinal name renumbers every send")
         } else {
-            check(leafOf(literal) == literal, "\(code): the literal ordinal suffix is a plain file name")
-            check(Set(catalogLabels(code, ["2 items", "2 items", literal]).map(flat)).count == 3,
-                  "\(code): a literal ordinal name renumbers every send")
+            check(!renumbered, "\(code): a slash-bearing literal stays distinct from the numbered sends")
         }
     } else {
         check(code == "de" || code == "tr", "\(code): no literal ordinal suffix is reachable (word order)")
