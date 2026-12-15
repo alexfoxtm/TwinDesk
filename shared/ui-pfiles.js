@@ -83,9 +83,14 @@ UI.tab({
     newName.addEventListener('keydown', (e) => { if (e.key === 'Enter') mkdir(); else if (e.key === 'Escape') newRow.hidden = true; });
 
     const list = el('div', { class: 'hub-list hub-fs-list' });
+    // The status line keeps the exact text it shows, names and paths included. A separate polite
+    // region announces the same events in generic words, so a screen reader never reads a file
+    // name, a folder or a raw error aloud.
     const status = el('div', { class: 'hint hub-fs-status', attrs: { 'data-literal': '' } });
+    const live = el('div', { class: 'hub-fs-live', attrs: { 'data-literal': '', role: 'status', 'aria-live': 'polite' } });
+    const announce = (text) => { live.textContent = text; };
     const listCard = UI.card('', [list]);
-    const browser = el('div', { class: 'hub-fs-browser', hidden: true }, [selBar, newRow, listCard, status]);
+    const browser = el('div', { class: 'hub-fs-browser', hidden: true }, [selBar, newRow, listCard, status, live]);
     const wrap = el('div', { class: 'hub-fs' }, [bar, browser]);
     // Shared folders work independently of the switch and All files access.
     const fm = navigator.platform.startsWith('Mac') ? 'Finder' : navigator.platform.startsWith('Win') ? tr('Explorer') : tr('the file manager');
@@ -166,6 +171,7 @@ UI.tab({
       if (!names.length) return;
       UI.hubAsk({ t: 'fs.save', paths: names.map(join) });
       status.textContent = tr(names.length === 1 ? 'Saving {file} to {me}’s {folder}…' : 'Saving {count} items to {me}’s {folder}…', { file: names[0], count: names.length, me: UI.fill('{me}'), folder: UI.receivedName(UI.state) });
+      announce(tr('Saving'));
       clearSelection();
       paint();
     }
@@ -311,6 +317,7 @@ UI.tab({
         items = [];
         clearSelection();
         status.textContent = tr(m.error);
+        announce(tr('That didn’t work'));
       } else {
         items = (m.items || []).filter((x) => x && typeof x.name === 'string' && x.name)
           .sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
@@ -322,11 +329,15 @@ UI.tab({
         }
         const gb = (n) => `${(n / 1e9).toFixed(n >= 1e11 ? 0 : 1)} GB`;
         status.textContent = m.total ? tr('{free} free of {total}', { free: gb(m.free || 0), total: gb(m.total) }) : '';
+        announce(status.textContent);
       }
       paint();
     });
     UI.hubOn('fs.done', (m) => {
-      if (!m.ok) status.textContent = tr(m.error || 'That didn’t work');
+      if (!m.ok) {
+        status.textContent = tr(m.error || 'That didn’t work');
+        announce(tr('That didn’t work'));
+      }
       if ((m.path || '') === cwd) UI.hubAsk({ t: 'fs.list', path: cwd, hidden });
     });
 
@@ -346,6 +357,7 @@ UI.tab({
       if (paths.length) {
         api.hub({ do: 'upload', path: cwd, paths });
         status.textContent = tr(paths.length === 1 ? 'Sending a file to {folder}…' : 'Sending {count} items to {folder}…', { count: paths.length, folder: cwd || tr('Storage') });
+        announce(tr('Sending…'));
       }
     });
 

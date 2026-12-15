@@ -243,6 +243,11 @@
 .hub-fs-open:hover { color: var(--muted); }
 .hub-fs-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .hub-fs-status { margin-top: 8px; }
+/* The polite live region beside it: announced, never shown. */
+.hub-fs-live {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
 .hub-media-bar .btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 
 /* ---------- the call window ---------- */

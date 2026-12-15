@@ -12675,3 +12675,63 @@ Regression first: a new test puts an artificial control outside the list on `doc
 - The focus is the vm stub's (`Element.focus` records the options and sets `activeElement`), not real browser focus; the stub does not blur the previous element, so the assertions read the focused tile and the outside control's focus count rather than the active element.
 - No browser, device, screen input, contact, real data, signing, push, stash, delegation or heavy build was used.
 - The reported behavior is at this tree only.
+
+# Receipt: Phone Files status is a polite live region (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-6a2fef67-7d09477caf174fc8`, verified clean at `ca982a04` before branching. Local branch `t3/phone-files-status-live` from `38d2c00a`. No push.
+- Task: the Mac Files evidence report `~/orca/tmp/mac-files-report-766c7c53.md`, finding F4 (P2): Phone Files async status and errors were not announced. Confirmed at `shared/ui-pfiles.js:86`, where the status line was a plain `div.hint`.
+
+## What changed
+
+- `shared/ui-pfiles.js` (+3/−1): the status line gains `role="status"` and `aria-live="polite"`, the same pair `shared/ui-media.js` and `mac/ui-files.js` already use. Its writers are unchanged: Save and Send progress, listing errors, `fs.done` errors and the listing's free-space line. Row names stay in the list and never enter this region. **Corrected by the R2 receipt below:** the status line carries a saved file's name, the open folder and raw error text, so making that same line live reads them aloud. The line is no longer live; a separate hidden region announces generic words.
+- `shared/test/ui-pfiles.js` (+17/−2): the regression, written first. It asserts both live attributes, that a listing error's text reaches the region, and that a successful listing with a file named `secret.txt` shows only `12.0 GB free of 64.0 GB`, never the name. **Corrected below:** it checked the attributes but not the names, folder and errors that the live line also received.
+- `docs/tests.md`: a new `Phone file status` row.
+- `receipt.md`: this receipt.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0; logs in `~/orca/tmp/t3-6a2fef67-7d09477caf174fc8/logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red at `38d2c00a` | `node shared/test/ui-pfiles.js` with the new test and the old source | `1` (5 pass, 1 fail: the live-region test's first assertion) |
+| Phone Files | `node shared/test/ui-pfiles.js` | `0` (6 pass, 0 fail) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` (each) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is synthetic: the attributes and text changes are asserted, but no screen reader, real browser layout or paint was exercised.
+- The free-space line shares the live region, since it is the folder's status and not a file name. A listing with unchanged free space may still mutate the text node, so a screen reader's repeat behavior is not measured here. **Corrected below:** it shares only the hidden announcement region, never the visible line; Save, Send and errors are announced as generic words there.
+- No Phone Files browser fixture exists in this tree and none was added; a rendered fixture would be a new full UI-kit page, beyond this narrow change.
+- Only the Phone Files suite and the syntax checks above ran, not the full hosted gate.
+- No new worktree, full archive, real data, device or screen input, contacts, signing, stash, push, delegation or heavy build was used. The only Git action is a local commit; the only scratch is the two logs above.
+
+# Receipt R2: Phone Files announces generically, never names, folders or raw errors (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-6a2fef67-7d09477caf174fc8`, at `520cd964`, local branch `t3/phone-files-status-live`. No push.
+- Why R2: `520cd964` made the visible Phone Files status line itself the polite live region. That line is written with a saved file's name (`names[0]`), with the open folder for a Send, and with the raw error text, which can carry a path. A screen reader would read each aloud.
+- The two claims corrected in place above: the status line does receive names, and the regression checked the attributes but not what reached the region.
+
+## What changed
+
+- `shared/ui-pfiles.js`: the visible `status` line keeps exactly the text it showed and is no longer live. A separate visually hidden `live` region carries `role="status"` and `aria-live="polite"` and receives only generic text: `Saving` (existing catalog key) after a Save, `Sending…` after a drop, `That didn’t work` for a listing or action error, and the listing's free-space text, which has no names. No file name, folder or raw error goes there.
+- `shared/phonehub.css`: `.hub-fs-live`, the standard clipped visually hidden rule.
+- `shared/test/ui-pfiles.js`: the regression. The visible line has no `role` or `aria-live`, the hidden region has both. A listing error `Permission denied: /Users/me/secret.txt` stays verbatim on screen while the region says `That didn’t work`. A listing with `secret.txt` repeats only `12.0 GB free of 64.0 GB`. One Save shows `Saving secret.txt to Mac’s Downloads…` on screen and `Saving` in the region. A dropped `/Users/me/secret.txt` in `Docs` shows `Sending a file to Docs…` and `Sending…`. A failed action `ENOENT: /Users/me/secret.txt` stays on screen and the region says `That didn’t work`.
+- `docs/tests.md`: the `Phone file status` row corrected to the split and the generic announcements.
+- `receipt.md`: this receipt.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red at `520cd964` | `node shared/test/ui-pfiles.js` with the new test and the old source, in a scratch copy under `~/orca/tmp/pfiles-status-red.Vagvj6` | `1` (5 pass, 1 fail: the visible status still had `aria-live="polite"`) |
+| Phone Files | `node shared/test/ui-pfiles.js` | `0` (6 pass, 0 fail) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` (each) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is synthetic: the attributes and text changes are asserted, but no screen reader, real browser layout or paint was exercised, so the hidden rule is not rendered here.
+- `Saving` is the existing catalog key; most languages leave it in English (Hebrew translates it). Send and the error use `Sending…` and `That didn’t work`, which the catalogs translate. That gap is in the catalog, not introduced here.
+- Repeated identical announcements are not measured: a screen reader's repeat behavior for the same text is outside a synthetic DOM.
+- Only the Phone Files suite and the checks above ran, not the full hosted gate.
+- No new worktree, full archive, real data, device or screen input, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit; the only scratch is the red-run copy above.
