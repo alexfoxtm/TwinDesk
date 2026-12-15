@@ -12710,3 +12710,40 @@ On the fixed tree the same run then Shift-clicks `file2` (range kept), plain-cli
 - The red tree holds only `6fbbbf56`'s `shared/ui-pfiles.js` plus this worktree's `shared/ui-share-lists.js` and test, so it is not a full merge.
 - Only `shared/test/ui-pfiles.js` ran (no other suite consumes `shared/ui-pfiles.js`); not the full hosted gate or any Android/iOS/Mac build.
 - No real data, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.
+
+---
+
+# Receipt: Phone Files inline Rename/Move focus and stale editor (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-15e01701-76087c7170e06ae6`, branch `t3/phone-files-rename-focus`.
+- Base: fast-forwarded to `168dbed1` on a clean checkout. No push.
+
+## Change
+
+`shared/ui-pfiles.js`:
+
+- An inline Rename or Move that is canceled (Escape or its Cancel button) returns focus to the button that opened it. Before, only an invalid Move did; a canceled Rename left the keyboard on `<body>`.
+- An invalid Rename submit (empty or slashed name) keeps the field open with focus in it, as Move already did. An unchanged name closes the field and returns focus to Rename.
+- `paint()` closes an editor when its own button or its chosen name goes away, for Rename as well as Move. A refresh that prunes the choice can no longer reopen the old field when the same name comes back.
+
+`docs/tests.md`: a `Phone file inline edit focus` row.
+
+## Regression
+
+`shared/test/ui-pfiles.js` now models browser focus (a focused node removed from the document leaves focus on `<body>`) and adds four cases: Escape on each field, the Cancel button on each field, invalid and unchanged Rename names, and a pruned choice that must not reopen. The Move, selection and action assertions are unchanged.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0, `.node-version`; logs in `~/orca/tmp/t3-pfiles-inline/logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, base `168dbed1` | `node red/test/ui-pfiles.test.js` with `168dbed1`'s `shared/ui-pfiles.js` and this worktree's test | `1` (4 fail: the four new cases; 7 pass) |
+| Green, fixed | `node shared/test/ui-pfiles.js` | `0` (11 pass, 0 fail) |
+| Scratch focus harness | `node ~/orca/tmp/pfiles-inline-focus/test/inline-focus.test.js shared` | `0` (7/7) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+
+## Limits
+
+- The DOM is synthetic: it models focus, node attachment and click dispatch, but not real browser layout, paint, an accessibility tree or a screen reader.
+- No device, screen input, contacts or real data was used.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or an Android/iOS/Mac build.
+- No signing, push, stash, delegation or heavy build. The only Git action is a local commit.

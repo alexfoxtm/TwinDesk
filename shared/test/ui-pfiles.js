@@ -64,7 +64,11 @@ function mountPfiles({ offline = false } = {}) {
         this._listeners = this._listeners || {};
         (this._listeners[type] = this._listeners[type] || []).push(fn);
       },
-      focus() { document.activeElement = this; },
+      // A node keeps focus only while it is in the document; removing the focused node
+      // leaves the keyboard on <body>, as a browser does.
+      focus() {
+        for (let n = this; n; n = n.parentNode) if (n === document.body) { document.activeElement = this; return; }
+      },
       select() {},
       setSelectionRange() {},
       contains(target) {
@@ -106,7 +110,11 @@ function mountPfiles({ offline = false } = {}) {
         this.children.unshift(...valid);
       },
       replaceChildren(...nodes) {
-        for (const c of this.children) if (c && typeof c === 'object') c.parentNode = null;
+        for (const c of this.children) {
+          if (!c || typeof c !== 'object') continue;
+          if (c.contains(document.activeElement)) document.activeElement = document.body;
+          c.parentNode = null;
+        }
         this.children = [];
         this.append(...nodes);
       },
@@ -210,8 +218,12 @@ function mountPfiles({ offline = false } = {}) {
   });
   vm.runInContext(shareLists, context);
   vm.runInContext(source, context);
+  const root = el('body');
+  document.body = root;
+  document.activeElement = root;
   const body = el('section');
   const page = el('div', {}, [body]);
+  root.append(page);
   const render = tab.build(body, page);
   render(state);
 
@@ -257,6 +269,14 @@ function mountPfiles({ offline = false } = {}) {
   const chosenNames = () => rows().filter((r) => r.classList.contains('chosen')).map((r) => r.label.textContent);
   const checkedNames = () => rows().filter((r) => checkOf(r).checked).map((r) => r.label.textContent);
   const deliverList = (path, items, extra = {}) => received.get('fs.list')({ path, items, ...extra });
+  const inputByLabel = (label) => rows()
+    .flatMap((row) => row.querySelector('.text')?.children || [])
+    .find((node) => node.tag === 'input' && node.getAttribute('aria-label') === label);
+  const buttonInList = (text) => rows()
+    .flatMap((row) => row.querySelector('.controls')?.children || [])
+    .find((node) => node.tag === 'button' && node.textContent === text);
+  const key = (input, k) => input._listeners.keydown.forEach((fn) => fn({ key: k }));
+  const tick = () => new Promise((r) => setTimeout(r, 0));
   const changeDevice = () => {
     // Check the reset itself before showing the page can request another listing.
     page.hidden = true;
@@ -278,6 +298,7 @@ function mountPfiles({ offline = false } = {}) {
     asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, clearBtn,
     state, render: () => render(state), body, document, browser, el,
     rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, changeDevice, pressKey,
+    inputByLabel, buttonInList, key, tick,
   };
 }
 
@@ -621,4 +642,74 @@ test('Phone Files settings stay reachable offline and over Bluetooth, and an imp
   assert.equal(main.querySelector('.import-card').querySelector('.label').textContent, 'Importing into Imports');
   assert.equal(f.browser.hidden, false);
   assert.deepEqual(f.asked, [{ t: 'fs.list', path: '', hidden: false }]);
+});
+
+test('Escape cancels an inline Rename or Move, sends nothing, keeps the choice and returns focus to its button', async () => {
+  for (const [open, label] of [['rename', 'New name'], ['move', 'Move to']]) {
+    const f = mountPfiles();
+    f.deliverList('', [{ name: 'a.txt', dir: false }]);
+    f.clickNode(f.rowByName('a.txt').label);
+    const opener = open === 'rename' ? f.renameBtn : f.moveBtn;
+    f.clickNode(opener);
+    await f.tick();
+    const before = f.asked.length;
+    f.key(f.inputByLabel(label), 'Escape');
+    assert.equal(f.asked.length, before, 'Escape sends no fs.do');
+    assert.equal(f.inputByLabel(label), undefined, 'the field is closed');
+    assert.deepEqual(f.chosenNames(), ['a.txt'], 'the item stays chosen');
+    assert.equal(f.document.activeElement, opener, `canceling ${open} returns the keyboard to its button`);
+  }
+});
+
+test('the inline Cancel button gives focus back to the button that opened each field', async () => {
+  for (const [open, label] of [['rename', 'New name'], ['move', 'Move to']]) {
+    const f = mountPfiles();
+    f.deliverList('', [{ name: 'a.txt', dir: false }]);
+    f.clickNode(f.rowByName('a.txt').label);
+    const opener = open === 'rename' ? f.renameBtn : f.moveBtn;
+    f.clickNode(opener);
+    await f.tick();
+    f.clickNode(f.buttonInList('Cancel'));
+    assert.equal(f.document.activeElement, opener, `canceling ${open} with the Cancel button returns the keyboard`);
+    assert.equal(f.inputByLabel(label), undefined, 'the field is closed');
+  }
+});
+
+test('an invalid Rename keeps focus in its field, and an unchanged name returns it to Rename', async () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.renameBtn);
+  await f.tick();
+  const before = f.asked.length;
+  for (const bad of ['', 'bad/name', 'bad\\name']) {
+    const input = f.inputByLabel('New name');
+    input.value = bad;
+    f.key(input, 'Enter');
+    assert.equal(f.asked.length, before, `"${bad}" sends no fs.do`);
+    assert.equal(f.inputByLabel('New name'), input, `"${bad}" keeps the field open`);
+    assert.equal(f.document.activeElement, input, `"${bad}" keeps the keyboard in the field`);
+  }
+  const unchanged = f.inputByLabel('New name');
+  unchanged.value = ' a.txt ';
+  f.key(unchanged, 'Enter');
+  assert.equal(f.asked.length, before, 'an unchanged name sends no fs.do');
+  assert.equal(f.inputByLabel('New name'), undefined, 'an unchanged name closes the field');
+  assert.equal(f.document.activeElement, f.renameBtn, 'an unchanged name returns the keyboard to Rename');
+});
+
+test('a pruned choice does not reopen its Rename field when the same name comes back', async () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.renameBtn);
+  await f.tick();
+  f.deliverList('', [], { total: 0 });
+  assert.deepEqual(f.chosenNames(), []);
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  await f.tick();
+  assert.equal(f.inputByLabel('New name'), undefined, 'a refresh must not reopen the stale Rename field');
+  f.clickNode(f.rowByName('a.txt').label);
+  await f.tick();
+  assert.equal(f.inputByLabel('New name'), undefined, 'choosing the file must not reopen it either');
 });
