@@ -184,11 +184,19 @@ const liveA = { id: 'same', app: 'phone-a', title: 'live A', at: when - 1000, ac
 const liveB = { id: 'same', app: 'phone-b', title: 'live B', at: when - 2000, actions: [{ label: 'Open' }], origin: 'b' };
 mnotifs = mkWatched([liveA, liveB]);
 mk = new HistoryKeeper({ dir: mdir, notifs: mnotifs, wrap });
+// Read before the unlock: after it, liveA.actions would already be the replaced array if the
+// keeper replaced it in place, and comparing it with itself would miss that.
+const liveAActions = liveA.actions;
+const liveBActions = liveB.actions;
 mk.act({ do: 'unlock', what: 'notifs' });
 assert.ok(mnotifs.history.includes(liveA) && mnotifs.history.includes(liveB), 'both live rows stay, same id or not');
 assert.strictEqual(mnotifs.history.filter((n) => n.id === 'same').length, 2, 'the kept row with a live id is not added again');
 assert.ok(!mnotifs.history.some((n) => n.title === 'kept newer'), 'a newer kept row does not replace a live one');
-assert.strictEqual(mnotifs.history.find((n) => n === liveA).actions, liveA.actions, 'a live row keeps its actions');
+const rowA = mnotifs.history.find((n) => n === liveA);
+const rowB = mnotifs.history.find((n) => n === liveB);
+assert.ok(rowA && rowB, 'the live rows are still the same objects');
+assert.strictEqual(rowA.actions, liveAActions, 'a live row keeps its actions');
+assert.strictEqual(rowB.actions, liveBActions, 'and so does the other live row');
 assert.deepStrictEqual(mnotifs.history.map((n) => n.at), [when + 5000, when - 1000, when - 2000], 'newest first');
 // An empty store: the live rows still both stay.
 mk.act({ do: 'clear' });
