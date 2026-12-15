@@ -5332,3 +5332,50 @@ not remove a second tile.
 - Headless Chrome was the browser: the in-app browser tools were not attached in this T3 Code
   session (`browser.not_attached`), so the page was not run in the user's in-app browser.
 - No pointer drag, Electron window, device, or visual review beyond the page's own styles.
+
+---
+
+# Receipt: Home tiles keyboard fixture, round 2 (SubQ writer FIX)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-d4bb4828-d9fc243acb57411c`
+- Branch: `t3/home-tiles-keyboard-fixture`, base round 1 `ac38bdfd`
+- Head: this commit (the receipt is committed with it)
+- Files: `shared/test/device-tiles-keyboard.html`, `docs/tests.md`, this receipt. No product file changed; `shared/ui-device-parts.js` is untouched.
+- No real device or input, contact, signing, stash, push, delegation or heavy build.
+
+## Finding
+
+`shared/test/device-tiles-keyboard.html:128-130` probed storage with an undeclared `PREFIX`:
+
+    try {
+      localStorage.setItem(PREFIX + 'probe', '1');
+      localStorage.removeItem(PREFIX + 'probe');
+    } catch (_) { storageOk = false; }
+
+`PREFIX` is defined nowhere in the page, so the probe threw `ReferenceError` before touching storage. The `catch` swallowed it and set `storageOk = false`, so every `if (storageOk)` saved-layout assertion (the hidden tile's slot, the round trip, the empty layout after removal) was skipped while the page still painted `PASS`. The page could not tell a broken editor from working storage.
+
+## Fix
+
+- The probe uses the page's own key builder, `storeKey('probe')` (`twindesk.tiles.probe`).
+- When storage is unavailable the page records an explicit `SKIP` result for `saved layout persistence` (painted and counted in the summary) instead of passing silently.
+- A new check, `the hidden-slot saved check runs and catches a mutation`, mounts the hidden-tile case, moves `a` past the undrawn `b`, asserts the real saved order is `['c','b','a']`, then feeds the same comparison a mutated `['c','a','b']` and fails unless it is rejected. It runs only when storage works; otherwise the skip above covers it.
+- `hidden-probe` was added to the keys cleared before a run.
+
+## Evidence (headless Chrome, real profile storage)
+
+Served the repository root with `python3 -m http.server` and ran `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new --disable-gpu --no-first-run --no-default-browser-check --user-data-dir=... --virtual-time-budget=4000 --dump-dom <url>`.
+
+| Check | Result |
+|---|---|
+| Fixture, after the fix | `PASS — 9 passed, 0 failed, 0 skipped` (the 8 round-1 checks plus the new saved-check proof) |
+| Mutant A: `PREFIX + 'probe'` restored | `PASS — 8 passed, 0 failed, 1 skipped`, with a painted `SKIP` for `saved layout persistence`; no longer a silent pass |
+| Mutant B: hidden-slot expectation swapped to `['c','a','b']` | `FAIL — 8 passed, 1 failed, 0 skipped`; `hidden saved tile ... b keeps its saved slot: expected ["c","a","b"], got ["c","b","a"]` |
+| Node fixture | `node shared/test/device-tiles-keyboard.js` exits 0 (`keyboard reorder, removal and focus retention passed`) |
+
+Mutant copies were served as temporary files under `shared/test/` and deleted; `git status` showed only the intended `shared/test/device-tiles-keyboard.html` edit before this receipt.
+
+## Limits
+
+- The browser is headless Chrome; no in-app browser, pointer drag, Electron window or device input ran.
+- The mutation proof is the fixture's own comparison (`deepEq`) plus the two served mutants above; it does not exercise a closed or quota-full storage inside the editor, only that the saved-layout checks are no longer skipped silently when storage is closed (they are reported skipped).
+- The fixture stays optional and manual, outside the hosted gate.

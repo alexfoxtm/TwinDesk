@@ -122,11 +122,11 @@
     const storeKey = (k) => 'twindesk.tiles.' + k;
     const standard = { rows: 1, items: [{ id: 'a', s: 's' }, { id: 'b', s: 's' }, { id: 'c', s: 's' }] };
     const defsFor = (ids) => ids.map((id) => ({ id, label: id.toUpperCase(), icon: '', has: true, on: false, run() {} }));
-    const KEYS = ['reorder', 'delete', 'hidden', 'hold-delete', 'hold-backspace', 'hold-fallback', 'controls', 'hold-manual'];
+    const KEYS = ['reorder', 'delete', 'hidden', 'hidden-probe', 'hold-delete', 'hold-backspace', 'hold-fallback', 'controls', 'hold-manual'];
 
     try {
-      localStorage.setItem(PREFIX + 'probe', '1');
-      localStorage.removeItem(PREFIX + 'probe');
+      localStorage.setItem(storeKey('probe'), '1');
+      localStorage.removeItem(storeKey('probe'));
     } catch (_) { storageOk = false; }
     // This run starts from the standard layout, never from a layout an earlier run saved.
     for (const k of KEYS) { try { localStorage.removeItem(storeKey(k)); } catch (_) { /* storage closed */ } }
@@ -143,6 +143,10 @@
       catch (e) { results.push({ name, ok: false, error: e && e.message ? e.message : String(e) }); }
     }
     function skip(name, why) { results.push({ name, skip: true, why }); }
+
+    // The saved-layout assertions below run only when storage works. Say so, rather than
+    // passing silently when a browser has localStorage closed.
+    if (!storageOk) skip('saved layout persistence', 'localStorage is unavailable, so the saved-layout assertions are skipped');
 
     function mount(key, layout, defs) {
       const host = document.createElement('div');
@@ -223,6 +227,21 @@
       deepEq(s.order(), [], 'the last drawn tile is gone');
       eq(document.activeElement.tagName, 'SELECT', 'the hidden tile is skipped and focus falls to Rows');
       if (storageOk) deepEq(s.saved().items.map((x) => x.id), ['b'], 'the hidden tile is still saved');
+    });
+
+    // ---- 3b. the hidden-slot saved check is live: it reads real storage and rejects a mutation ----
+    // Without this, a broken PREFIX (or a closed storage) turns the saved-layout assertions into
+    // no-ops and the page still paints PASS.
+    if (storageOk) record('the hidden-slot saved check runs and catches a mutation', () => {
+      const s = mount('hidden-probe', standard, defsFor(['a', 'c'])); // b is saved, not offered
+      s.tiles.toggle();
+      s.tile('a').focus();
+      press(document.activeElement, 'ArrowRight');
+      const saved = s.saved().items.map((x) => x.id);
+      deepEq(saved, ['c', 'b', 'a'], 'the hidden slot is really saved between the two drawn tiles');
+      let caught = false;
+      try { deepEq(saved, ['c', 'a', 'b'], 'a mutated saved order'); } catch (_) { caught = true; }
+      if (!caught) throw new Error('a mutated saved order was not caught, so the hidden-slot check proves nothing');
     });
 
     // ---- 4. a repeated keydown removes nothing ----
