@@ -10307,3 +10307,39 @@ The new checks cover three whitespace twins (`Q1 notes.txt`, `Q1  notes.txt`, `Q
 - The SDK typecheck compiles the page only: no run, layout, rendering, device or Split View resize.
 - Whitespace is the only normalization: case and Unicode form still compare as different.
 - No device or screen input, no contacts, no signing, no stash, no push, no delegation and no heavy build were used.
+
+---
+
+# Receipt: Direct Files Pause, Resume and Remove reach their IPC actions (SubQ)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-59dba25f-237e70465b9b92e5`
+- Branch: `t3/fix-direct-preload-file-actions`, base `f44639ed`.
+- Direction: fix only the Direct control preload's missing exports for three existing actions. No permission, IPC handler or transfer changes; no real transfers, devices or input, contacts, signing, stash, push, delegation or heavy build.
+
+## Why
+
+`mac/ui-files.js` calls `api.pauseSend(l.pause)`, and `shared/ui-outbox.js` (the Files page's waiting-to-send card, used in Direct too) calls `api.resumeSend(id)` and `api.forgetSend(id)`. `mac/ipc.js` already registers `pauseSend`, `resumeSend` and `forgetSend` from its `actions` object, and `mac/mesh/preload-control.js` already exposes all three. The Direct `mac/preload-control.js` ACTIONS list omitted them, so in Direct these controls called undefined functions.
+
+## What changed
+
+- `mac/test/preload-file-actions.test.js` first: for Direct and Multi-device it loads the real preload against a stubbed Electron (`contextBridge`, `ipcRenderer.send`, `webUtils`) and asserts the three functions exist; calling them must send exactly `['pauseSend', 'batch-7']`, `['resumeSend', 'entry-7']`, `['forgetSend', 'entry-7']`.
+- `mac/preload-control.js`: added `pauseSend`, `resumeSend` and `forgetSend` to ACTIONS beside `cancelSend`, matching the Multi-device preload. Nothing else changed.
+- `docs/tests.md`: new coverage row "Files transfer actions on the Mac".
+- `receipt.md`: this receipt.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix (HEAD preload in a scratch tree) | `node --test mac/test/preload-file-actions.test.js` | 1 (2 tests: 1 pass, 1 fail; `Direct exposes pauseSend`: undefined; Multi-device passed) |
+| After the fix | `node --test mac/test/preload-file-actions.test.js` | 0 (2 tests, 2 pass) |
+| Syntax | `node --check mac/preload-control.js` · `node --check mac/test/preload-file-actions.test.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Electron is stubbed: the test asserts the exposed functions and the exact channel and argument each sends, not a rendered Files page or a real IPC round trip.
+- No transfer runs, no file is sent, and no device or screen input is used.
+- The IPC handlers themselves were not changed or re-tested; the fix is the three preload exports only.
