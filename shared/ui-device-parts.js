@@ -385,6 +385,9 @@
                 moveBy(e.key === 'ArrowLeft' ? -1 : 1);
               } else if (e.key === 'Delete' || e.key === 'Backspace') {
                 e.preventDefault();
+                // Holding the key repeats the keydown, and the redraw has just moved the focus to
+                // another tile: acting on a repeat would remove that one too. One press, one tile.
+                if (e.repeat) return;
                 removeAt(d.id);
               }
             };
