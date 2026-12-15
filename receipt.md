@@ -5176,3 +5176,52 @@ In Apple ID mode (`this.developer` present, not local), the picker offers a devi
 - `_offered()` mirrors `_udid`'s `have`; the two can no longer disagree, but a future picker rule must be put in `_offered()` to stay mirrored.
 - The page still lists the cached CoreDevice row; only its selectability and the notice's `seen` are aligned. A phone the picker cannot offer gets the cable hint, not the refresh form.
 - The release lookup is stubbed on the class for the whole fixture; no GitHub request is made. Nothing is pushed.
+
+---
+
+# Receipt: keyboard focus restore onto saved SVG portal lines (SubQ writer FIX, round 1/3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d19364fd-414cdebe1c45cbb5`
+- Branch: `t3/restore-svg-keyboard-focus`, base `984910e1`
+- Files: `shared/ui-cursor-portals.js`, `shared/test/cursor-portals-ui.js`, `docs/tests.md`, `UPSTREAMS.md`, this receipt. No push, no device, no build, no stash.
+- Task: the deferred item in `UPSTREAMS.md` under the #475/#474 integration, "focus restore onto saved SVG portal lines (the hit line is rebuilt each redraw)".
+
+## Finding
+
+`drawPanel()` clears each panel's SVG (`svg.replaceChildren()`) on every redraw, so a saved portal's focusable hit line (`.cp-saved-hit`, `tabindex=0`) is a new node each time. `captureFocus()` kept a focused hit line as a generic `{ kind: 'node' }`, and `restoreFocus()` did nothing for a detached node, so focus fell to the card. Verified before the fix: the new assertion failed with `cp-mine: focus returns to the rebuilt saved line, not the card` (exit 1).
+
+## Fix (code only, narrow)
+
+- `findSavedHit(root, id)`: walks the panel's SVG for the rebuilt `.cp-saved-hit` carrying the rule id.
+- `captureFocus()`: a focused hit line becomes `{ kind: 'saved', id, end }`, where `end` is `dst` when it is in the Destination panel and `src` otherwise.
+- `restoreFocus()`: finds the rebuilt hit line in that panel and focuses it. If the portal is gone (removed, or now hidden while editing), it falls back to the card exactly as before.
+
+Unchanged: `Enter`/`Space`, `ContextMenu`/`Shift+F10`, `Tab`, `Backspace`/`Delete`, the pointer handlers, the pairing/permission paths, and the menu focus rules.
+
+## Exits (read from the log)
+
+Node v26.15.0 on the host.
+
+| Check | Command | Exit |
+|---|---|---|
+| Green after the fix | `node shared/test/cursor-portals-ui.js` | 0 (`cursor portal editor: … history passed`) |
+| Mutant: restore branch disabled (`if (false && hit …)`) | same | 1 (`cp-mine: focus returns to the rebuilt saved line, not the card`) |
+| Mutant: capture always `end: 'src'` | same | 1 (`cp-theirs: focus returns within the same panel`) |
+| Restored | same | 0 |
+| Adjacent: KVM geometry | `node shared/test/cursor-portals-kvm.js` | 0 |
+| Adjacent: rule model | `node shared/test/cursor-portals.js` | 0 |
+| Adjacent: process | `node shared/test/cursor-portals-process.js` | 0 |
+| Adjacent: IPC | `node shared/test/cursor-portals-ipc.js` | 0 |
+| Syntax | `node --check shared/ui-cursor-portals.js`, `node --check shared/test/cursor-portals-ui.js` | 0 each |
+
+## Docs
+
+- `docs/tests.md`, Cursor portal direction row: adds that a saved SVG portal line keeps keyboard focus across a redraw, in the panel it was focused in.
+- `UPSTREAMS.md` #475/#474 row: the deferred note now records that the fork has it.
+
+## Limits
+
+- The page is the stand-in fake DOM in `shared/test/cursor-portals-ui.js`, not a real browser: no pixels, and its `focus()` only sets `document.activeElement`, so no real focus/blur event dispatch or `:focus-visible` styling is asserted.
+- Only saved portal hit lines are restored. Edge hit lines (`.cp-edge`) and the selected-range bar remain generic nodes and still fall back to the card.
+- A portal removed, or entering edit mode where no hit line is drawn, loses the line and restores to the card as before.
+- No device, screen input, contacts, signing or heavy build ran.
