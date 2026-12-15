@@ -1,0 +1,351 @@
+<!doctype html>
+<!-- TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Home tiles keyboard fixture</title>
+  <!--
+    Optional browser fixture for the Home/Overview tiles editor in shared/ui-device-parts.js.
+    It is not part of the hosted gate (test.yml runs shared/test/*.js, not this file).
+
+    Run it:
+      python3 -m http.server 8000        # from the repository root
+      open http://localhost:8000/shared/test/device-tiles-keyboard.html
+    or open this file directly in a browser.
+
+    What it proves that the node fixture cannot: the editor runs in a real DOM, so
+    document.activeElement after a reorder or removal is a real focus, and hidden
+    (saved but not drawn) tiles are skipped by real focus. The interactive panel at
+    the bottom records genuine browser auto-repeat when a person holds Delete; the
+    automated checks dispatch a KeyboardEvent with repeat: true instead, since a
+    script cannot make the browser repeat a key.
+  -->
+  <link rel="stylesheet" href="../ui-look.css">
+  <link rel="stylesheet" href="../ui-device.css">
+  <style>
+    body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 24px auto; max-width: 900px; padding: 0 18px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    h2 { font-size: 15px; margin: 26px 0 8px; }
+    .lead { color: #666; margin: 0 0 18px; }
+    .stage { display: grid; gap: 22px; }
+    .case { border: 1px solid #d9d9de; border-radius: 10px; padding: 10px 12px; }
+    .case h3 { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: #777; margin: 0 0 8px; font-weight: 600; }
+    ol#results { padding-left: 0; list-style: none; }
+    ol#results li { padding: 3px 0 3px 24px; position: relative; }
+    ol#results li::before { position: absolute; left: 0; font-weight: 700; }
+    ol#results li.ok::before { content: 'PASS'; color: #1a7f37; font-size: 11px; top: 5px; }
+    ol#results li.fail::before { content: 'FAIL'; color: #c62828; font-size: 11px; top: 5px; }
+    ol#results li.skip::before { content: 'SKIP'; color: #9a6700; font-size: 11px; top: 5px; }
+    ol#results li.fail { color: #c62828; }
+    #summary { font-weight: 600; }
+    .limits { color: #555; font-size: 12.5px; }
+    #hold-log { background: #f6f6f8; border-radius: 8px; padding: 8px 10px; max-height: 180px; overflow: auto; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+    #hold-verdict { font-weight: 600; }
+    .hintText { color: #666; }
+  </style>
+</head>
+<body>
+  <h1>Home tiles keyboard fixture</h1>
+  <p class="lead">The real tiles editor from <code>shared/ui-device-parts.js</code>, in a real browser DOM, with synthetic tiles.
+    Optional and manual: this page is not in the hosted test gate.</p>
+
+  <div id="stage" class="stage"></div>
+
+  <h2>Results</h2>
+  <ol id="results"></ol>
+  <p id="summary">Running…</p>
+
+  <h2>Genuine browser key repeat (manual)</h2>
+  <p class="hintText">Click <em>Focus the first tile</em>, then hold the key labelled delete (Delete or Backspace) for a second.
+    The browser generates the repeats; the fixture only records them. Expected: one tile removed, then no more.</p>
+  <div class="case">
+    <button id="hold-focus" class="btn">Focus the first tile</button>
+    <div id="hold-editor"></div>
+    <p id="hold-verdict">No genuine repeat seen yet.</p>
+    <pre id="hold-log"></pre>
+  </div>
+
+  <script>
+  'use strict';
+  // A minimal UI kit: only what the tiles editor in shared/ui-device-parts.js calls,
+  // built on the real document so focus, keydown and hidden are the browser's own.
+  (function () {
+    const el = (tag, props = {}, children = []) => {
+      const e = document.createElement(tag);
+      for (const [k, v] of Object.entries(props)) {
+        if (k === 'class') e.className = v;
+        else if (k === 'text') e.textContent = v;
+        else if (k === 'attrs') for (const [a, av] of Object.entries(v)) e.setAttribute(a, av);
+        else if (k in e) e[k] = v;
+        else e.setAttribute(k, v);
+      }
+      for (const c of [].concat(children)) if (c != null && c !== false) e.append(c);
+      return e;
+    };
+    const button = (text, onclick, cls = '') => {
+      const b = el('button', { class: `btn ${cls}`.trim(), text });
+      b.onclick = onclick;
+      return b;
+    };
+    const select = (options, onChange) => {
+      const s = el('select');
+      const fill = (opts) => s.replaceChildren(...opts.map((o) => el('option', { value: String(o.value), text: o.label })));
+      fill(options);
+      s.onchange = () => onChange(s.value);
+      return { el: s, options: fill, set(v) { s.value = String(v); } };
+    };
+    const segmented = (options, onChange) => {
+      const root = el('div', { class: 'seg', attrs: { role: 'radiogroup' } });
+      const btns = options.map((o) => {
+        const b = el('button', { text: o.label, attrs: { role: 'radio' } });
+        b.onclick = () => onChange(o.value);
+        root.append(b);
+        return [o.value, b];
+      });
+      return {
+        el: root,
+        set(v) { for (const [val, b] of btns) { b.classList.toggle('on', val === v); b.setAttribute('aria-checked', String(val === v)); } },
+        disable(d) { for (const [, b] of btns) b.disabled = !!d; },
+      };
+    };
+    window.UI = { el, button, select, segmented };
+  })();
+  </script>
+  <script src="../ui-device-parts.js"></script>
+  <script>
+  'use strict';
+  (function () {
+    const stage = document.getElementById('stage');
+    const results = [];
+    let storageOk = true;
+    // The tiles editor stores its layout under 'twindesk.tiles.' + key.
+    const storeKey = (k) => 'twindesk.tiles.' + k;
+    const standard = { rows: 1, items: [{ id: 'a', s: 's' }, { id: 'b', s: 's' }, { id: 'c', s: 's' }] };
+    const defsFor = (ids) => ids.map((id) => ({ id, label: id.toUpperCase(), icon: '', has: true, on: false, run() {} }));
+    const KEYS = ['reorder', 'delete', 'hidden', 'hidden-probe', 'hold-delete', 'hold-backspace', 'hold-fallback', 'controls', 'hold-manual'];
+
+    try {
+      localStorage.setItem(storeKey('probe'), '1');
+      localStorage.removeItem(storeKey('probe'));
+    } catch (_) { storageOk = false; }
+    // This run starts from the standard layout, never from a layout an earlier run saved.
+    for (const k of KEYS) { try { localStorage.removeItem(storeKey(k)); } catch (_) { /* storage closed */ } }
+
+    function eq(actual, expected, what) {
+      if (actual !== expected) throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    }
+    function deepEq(actual, expected, what) {
+      const a = JSON.stringify(actual), b = JSON.stringify(expected);
+      if (a !== b) throw new Error(`${what}: expected ${b}, got ${a}`);
+    }
+    function record(name, fn) {
+      try { fn(); results.push({ name, ok: true }); }
+      catch (e) { results.push({ name, ok: false, error: e && e.message ? e.message : String(e) }); }
+    }
+    function skip(name, why) { results.push({ name, skip: true, why }); }
+
+    // The saved-layout assertions below run only when storage works. Say so, rather than
+    // passing silently when a browser has localStorage closed.
+    if (!storageOk) skip('saved layout persistence', 'localStorage is unavailable, so the saved-layout assertions are skipped');
+
+    function mount(key, layout, defs) {
+      const host = document.createElement('div');
+      stage.append(host);
+      const tiles = UI.deviceParts.tiles({ key, standard: layout });
+      host.append(tiles.grid, tiles.editor);
+      tiles.render(defs);
+      return {
+        tiles, host, grid: tiles.grid, editor: tiles.editor,
+        drawn: () => [...tiles.grid.querySelectorAll('.dv-tile')],
+        order: () => [...tiles.grid.querySelectorAll('.dv-tile')].map((n) => n.dataset.tile),
+        tile: (id) => [...tiles.grid.querySelectorAll('.dv-tile')].find((n) => n.dataset.tile === id),
+        saved: () => {
+          try { return JSON.parse(localStorage.getItem(storeKey(key)) || 'null'); } catch (_) { return null; }
+        },
+      };
+    }
+    const press = (target, key, init = {}) => {
+      const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(ev);
+      return ev;
+    };
+    const focusTile = (id) => {
+      const n = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.tile;
+      if (n !== id) throw new Error(`expected the focused tile to be ${id}, it was ${n || document.activeElement.tagName}`);
+    };
+
+    // ---- 1. arrow reorder keeps real focus on the moved tile across the redraw ----
+    record('arrow reorder moves the tile and keeps real DOM focus on it', () => {
+      const s = mount('reorder', standard, defsFor(['a', 'b', 'c']));
+      s.tiles.toggle();
+      s.tile('a').focus();
+      eq(document.activeElement, s.tile('a'), 'a tile takes real focus');
+      press(document.activeElement, 'ArrowRight');
+      deepEq(s.order(), ['b', 'a', 'c'], 'ArrowRight moves it later');
+      focusTile('a');
+      eq(document.activeElement, s.tile('a'), 'focus is on the redrawn node, not the detached one');
+      press(document.activeElement, 'ArrowLeft');
+      deepEq(s.order(), ['a', 'b', 'c'], 'the second key reaches the redrawn tile');
+      focusTile('a');
+    });
+
+    // ---- 2. Delete/Backspace move real focus to the next drawn tile ----
+    record('Delete and Backspace remove the focused tile and focus the next drawn one', () => {
+      const s = mount('delete', standard, defsFor(['a', 'b', 'c']));
+      s.tiles.toggle();
+      s.tile('a').focus();
+      press(document.activeElement, 'Delete');
+      deepEq(s.order(), ['b', 'c'], 'Delete removes it');
+      focusTile('b');
+      eq(document.activeElement, s.tile('b'), 'focus lands on the redrawn next tile');
+      press(document.activeElement, 'Backspace');
+      deepEq(s.order(), ['c'], 'Backspace removes too');
+      focusTile('c');
+      press(document.activeElement, 'Delete');
+      deepEq(s.order(), [], 'the last tile is gone');
+      eq(document.activeElement.tagName, 'SELECT', 'focus falls back to the rows picker');
+      if (storageOk) deepEq(s.saved().items, [], 'the saved layout is empty');
+    });
+
+    // ---- 3. a saved tile the page no longer offers is not drawn but keeps its place ----
+    record('hidden saved tile: arrows step over it and Delete focus skips it', () => {
+      const s = mount('hidden', standard, defsFor(['a', 'c'])); // b is saved, not offered
+      deepEq(s.order(), ['a', 'c'], 'b is not drawn');
+      s.tiles.toggle();
+      s.tile('a').focus();
+      press(document.activeElement, 'ArrowRight');
+      deepEq(s.order(), ['c', 'a'], 'the arrow moves past the hidden tile');
+      focusTile('a');
+      if (storageOk) deepEq(s.saved().items.map((x) => x.id), ['c', 'b', 'a'], 'b keeps its saved slot');
+      press(document.activeElement, 'ArrowLeft');
+      deepEq(s.order(), ['a', 'c'], 'the arrow steps back');
+      if (storageOk) deepEq(s.saved().items.map((x) => x.id), ['a', 'b', 'c'], 'a round trip restores the order');
+      press(document.activeElement, 'Delete');
+      deepEq(s.order(), ['c'], 'Delete removes a');
+      focusTile('c');
+      press(document.activeElement, 'Delete');
+      deepEq(s.order(), [], 'the last drawn tile is gone');
+      eq(document.activeElement.tagName, 'SELECT', 'the hidden tile is skipped and focus falls to Rows');
+      if (storageOk) deepEq(s.saved().items.map((x) => x.id), ['b'], 'the hidden tile is still saved');
+    });
+
+    // ---- 3b. the hidden-slot saved check is live: it reads real storage and rejects a mutation ----
+    // Without this, a broken PREFIX (or a closed storage) turns the saved-layout assertions into
+    // no-ops and the page still paints PASS.
+    if (storageOk) record('the hidden-slot saved check runs and catches a mutation', () => {
+      const s = mount('hidden-probe', standard, defsFor(['a', 'c'])); // b is saved, not offered
+      s.tiles.toggle();
+      s.tile('a').focus();
+      press(document.activeElement, 'ArrowRight');
+      const saved = s.saved().items.map((x) => x.id);
+      deepEq(saved, ['c', 'b', 'a'], 'the hidden slot is really saved between the two drawn tiles');
+      let caught = false;
+      try { deepEq(saved, ['c', 'a', 'b'], 'a mutated saved order'); } catch (_) { caught = true; }
+      if (!caught) throw new Error('a mutated saved order was not caught, so the hidden-slot check proves nothing');
+    });
+
+    // ---- 4. a repeated keydown removes nothing ----
+    for (const key of ['Delete', 'Backspace']) {
+      record(`${key}: a repeat flag removes no further tile`, () => {
+        const s = mount('hold-' + key.toLowerCase(), standard, defsFor(['a', 'b', 'c']));
+        s.tiles.toggle();
+        s.tile('a').focus();
+        press(document.activeElement, key);
+        deepEq(s.order(), ['b', 'c'], 'the press removes the focused tile');
+        focusTile('b');
+        press(document.activeElement, key, { repeat: true });
+        deepEq(s.order(), ['b', 'c'], 'the repeat removes nothing');
+        focusTile('b');
+        press(document.activeElement, key);
+        deepEq(s.order(), ['c'], 'a separate press removes again');
+        focusTile('c');
+      });
+    }
+
+    record('a repeat after the last-drawn focus fallback removes nothing', () => {
+      const s = mount('hold-fallback', standard, defsFor(['a', 'c'])); // b hidden between
+      s.tiles.toggle();
+      s.tile('c').focus();
+      press(document.activeElement, 'Delete');
+      deepEq(s.order(), ['a'], 'the last drawn tile goes');
+      focusTile('a');
+      press(document.activeElement, 'Delete', { repeat: true });
+      deepEq(s.order(), ['a'], 'the repeat removes nothing');
+      focusTile('a');
+      press(document.activeElement, 'Delete');
+      deepEq(s.order(), [], 'a separate press removes the last one');
+      eq(document.activeElement.tagName, 'SELECT', 'then focus is on Rows');
+    });
+
+    // ---- 5. keys from another control are that control's ----
+    record('a key on the remove control or the rows picker changes nothing', () => {
+      const s = mount('controls', standard, defsFor(['a', 'b', 'c']));
+      s.tiles.toggle();
+      const remove = s.tile('a').querySelector('.dv-tile-x');
+      press(remove, 'Delete');
+      deepEq(s.order(), ['a', 'b', 'c'], 'the remove control key removes nothing');
+      const rows = s.editor.querySelector('select');
+      press(rows, 'ArrowRight');
+      press(rows, 'Delete');
+      deepEq(s.order(), ['a', 'b', 'c'], 'the rows picker key changes nothing');
+    });
+
+    // ---- outside Customize the tiles are ordinary shortcuts ----
+    record('outside Customize the keys change nothing', () => {
+      const s = mount('outside', standard, defsFor(['a', 'b', 'c']));
+      s.tile('a').focus();
+      press(document.activeElement, 'ArrowRight');
+      press(document.activeElement, 'Delete');
+      deepEq(s.order(), ['a', 'b', 'c'], 'no reorder, no removal');
+      focusTile('a');
+    });
+
+    // ---- paint the results ----
+    const list = document.getElementById('results');
+    for (const r of results) {
+      const li = document.createElement('li');
+      li.className = r.skip ? 'skip' : r.ok ? 'ok' : 'fail';
+      li.textContent = r.skip ? `${r.name} — skipped: ${r.why}` : r.ok ? r.name : `${r.name} — ${r.error}`;
+      list.append(li);
+    }
+    const pass = results.filter((r) => r.ok).length;
+    const fail = results.filter((r) => r.ok === false).length;
+    const skipped = results.filter((r) => r.skip).length;
+    document.getElementById('summary').textContent =
+      `${fail ? 'FAIL' : 'PASS'} — ${pass} passed, ${fail} failed, ${skipped} skipped`;
+    window.__tilesFixture = { pass, fail, skipped, results };
+
+    // ---- genuine repeat, recorded when a person holds the key ----
+    (function () {
+      const host = document.getElementById('hold-editor');
+      const tiles = UI.deviceParts.tiles({ key: 'hold-manual', standard });
+      host.append(tiles.grid, tiles.editor);
+      tiles.render(defsFor(['a', 'b', 'c']));
+      tiles.toggle();
+      const order = () => [...tiles.grid.querySelectorAll('.dv-tile')].map((n) => n.dataset.tile);
+      const tile = (id) => [...tiles.grid.querySelectorAll('.dv-tile')].find((n) => n.dataset.tile === id);
+      const log = document.getElementById('hold-log');
+      const verdict = document.getElementById('hold-verdict');
+      let repeats = 0;
+      const lines = [];
+      document.getElementById('hold-focus').addEventListener('click', () => {
+        const first = tile('a');
+        if (first) first.focus();
+      });
+      tiles.grid.addEventListener('keydown', (e) => {
+        if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+        if (e.repeat) repeats++;
+        lines.push(`${e.key} repeat=${e.repeat} trusted=${e.isTrusted} order=${order().join('') || 'empty'} focus=${(document.activeElement.dataset && document.activeElement.dataset.tile) || document.activeElement.tagName}`);
+        log.textContent = lines.slice(-30).join('\n');
+        if (e.repeat) {
+          verdict.textContent = order().join('') === 'bc' && repeats >= 1
+            ? 'PASS: the browser repeated the key, and only the first tile was removed.'
+            : `FAIL: after ${repeats} repeat(s) the order is ${order().join('') || 'empty'}, expected bc.`;
+          verdict.style.color = order().join('') === 'bc' ? '#1a7f37' : '#c62828';
+        }
+      });
+    })();
+  })();
+  </script>
+</body>
+</html>

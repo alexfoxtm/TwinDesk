@@ -6048,3 +6048,111 @@ shared/ui-cursor-portals.js` passes afterwards.
 - Test-only: no product code changed, no build ran, nothing installed.
 - The fake DOM is a stand-in page; no real browser, device or input was involved.
 - No contacts, signing, stash, push or delegation.
+
+---
+
+# Receipt: Home tiles keyboard fixture in a real browser (Round 1)
+
+- Branch: `t3/home-tiles-keyboard-fixture`, base `e82d2d18` (fork main).
+- Files: `shared/test/device-tiles-keyboard.html` (new), `docs/tests.md`, this receipt.
+  No production file changed; `shared/ui-device-parts.js` is untouched.
+- No device input, real account, contact, stash, push, signing, delegation or heavy build.
+
+## What
+
+A standalone, optional browser fixture next to the node one. The page loads the real tiles
+editor from `shared/ui-device-parts.js` against a minimal UI shim built on the real document,
+so `document.activeElement`, `focus()`, `hidden`, and keydown are the browser's own, with
+synthetic tile definitions. It runs eight checks on load, paints PASS/FAIL for each, and
+exposes `window.__tilesFixture` (`{pass, fail, skipped, results}`). It is not in the hosted
+gate: `test.yml` runs `shared/test/*.js`, not this HTML.
+
+The eight checks:
+
+1. Arrow reorder moves the tile and keeps real focus on the redrawn node (a second arrow
+   proves the focused node is not the detached one).
+2. Delete and Backspace remove the focused tile, focus the next drawn tile, then Rows.
+3. A saved tile the page no longer offers is not drawn: an arrow steps over it, its saved
+   slot is kept over a round trip, Delete's focus skips it, and it stays saved after both
+   drawn tiles are removed.
+4. Delete with `repeat: true` removes no further tile.
+5. Backspace with `repeat: true` removes no further tile.
+6. A repeat after the last-drawn focus fallback removes nothing, and a separate press does.
+7. A key on the − control or the rows picker changes nothing.
+8. Outside Customize the keys change nothing.
+
+## Commands and exits
+
+Run from the repository root.
+
+| Step | Command | Exit / result |
+|---|---|---|
+| Serve the root | `python3 -m http.server 8765 --bind 127.0.0.1` | server, background |
+| Fixture, run 1 | `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --no-first-run --no-default-browser-check --user-data-dir="$HOME/orca/tmp/tiles-fixture/profile" --virtual-time-budget=4000 --dump-dom http://127.0.0.1:8765/shared/test/device-tiles-keyboard.html` | 0; `PASS — 8 passed, 0 failed, 0 skipped` |
+| Fixture, run 2 (same profile) | same command | 0; `PASS — 8 passed, 0 failed, 0 skipped` |
+| Genuine repeat probe | Chrome with `--remote-debugging-port=9333`, then a Node CDP script: navigate, focus the first hold-panel tile, `Input.dispatchKeyEvent` rawKeyDown Delete once and twice with `autoRepeat: true`, then keyUp | page log `repeat=false trusted=true`, then `repeat=true trusted=true` twice; order stayed `bc`; verdict `PASS: the browser repeated the key, and only the first tile was removed.` |
+| Syntax | `node --check` on each inline script and on `shared/ui-device-parts.js` | 0 each |
+
+## Findings
+
+No defect was reproduced. The real-browser focus behavior matches the existing node fixture's
+synthetic-DOM result, including hidden saved tiles, and the browser's own repeated keydown did
+not remove a second tile.
+
+## Limits
+
+- The fixture is optional and manual; it is not part of CI, so nothing fails a merge if it breaks.
+- The automated repeat checks dispatch a `KeyboardEvent` with `repeat: true`; a script cannot make
+  the browser repeat a key. The page's hold panel records genuine auto-repeat when a person holds
+  Delete, and the CDP `autoRepeat` probe (an ad hoc script outside the tree, not committed) verified
+  it once. A repeat from a real held key on a device is still manual.
+- Headless Chrome was the browser: the in-app browser tools were not attached in this T3 Code
+  session (`browser.not_attached`), so the page was not run in the user's in-app browser.
+- No pointer drag, Electron window, device, or visual review beyond the page's own styles.
+
+---
+
+# Receipt: Home tiles keyboard fixture, round 2 (SubQ writer FIX)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-d4bb4828-d9fc243acb57411c`
+- Branch: `t3/home-tiles-keyboard-fixture`, base round 1 `ac38bdfd`
+- Head: this commit (the receipt is committed with it)
+- Files: `shared/test/device-tiles-keyboard.html`, `docs/tests.md`, this receipt. No product file changed; `shared/ui-device-parts.js` is untouched.
+- No real device or input, contact, signing, stash, push, delegation or heavy build.
+
+## Finding
+
+`shared/test/device-tiles-keyboard.html:128-130` probed storage with an undeclared `PREFIX`:
+
+    try {
+      localStorage.setItem(PREFIX + 'probe', '1');
+      localStorage.removeItem(PREFIX + 'probe');
+    } catch (_) { storageOk = false; }
+
+`PREFIX` is defined nowhere in the page, so the probe threw `ReferenceError` before touching storage. The `catch` swallowed it and set `storageOk = false`, so every `if (storageOk)` saved-layout assertion (the hidden tile's slot, the round trip, the empty layout after removal) was skipped while the page still painted `PASS`. The page could not tell a broken editor from working storage.
+
+## Fix
+
+- The probe uses the page's own key builder, `storeKey('probe')` (`twindesk.tiles.probe`).
+- When storage is unavailable the page records an explicit `SKIP` result for `saved layout persistence` (painted and counted in the summary) instead of passing silently.
+- A new check, `the hidden-slot saved check runs and catches a mutation`, mounts the hidden-tile case, moves `a` past the undrawn `b`, asserts the real saved order is `['c','b','a']`, then feeds the same comparison a mutated `['c','a','b']` and fails unless it is rejected. It runs only when storage works; otherwise the skip above covers it.
+- `hidden-probe` was added to the keys cleared before a run.
+
+## Evidence (headless Chrome, real profile storage)
+
+Served the repository root with `python3 -m http.server` and ran `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new --disable-gpu --no-first-run --no-default-browser-check --user-data-dir=... --virtual-time-budget=4000 --dump-dom <url>`.
+
+| Check | Result |
+|---|---|
+| Fixture, after the fix | `PASS — 9 passed, 0 failed, 0 skipped` (the 8 round-1 checks plus the new saved-check proof) |
+| Mutant A: `PREFIX + 'probe'` restored | `PASS — 8 passed, 0 failed, 1 skipped`, with a painted `SKIP` for `saved layout persistence`; no longer a silent pass |
+| Mutant B: hidden-slot expectation swapped to `['c','a','b']` | `FAIL — 8 passed, 1 failed, 0 skipped`; `hidden saved tile ... b keeps its saved slot: expected ["c","a","b"], got ["c","b","a"]` |
+| Node fixture | `node shared/test/device-tiles-keyboard.js` exits 0 (`keyboard reorder, removal and focus retention passed`) |
+
+Mutant copies were served as temporary files under `shared/test/` and deleted; `git status` showed only the intended `shared/test/device-tiles-keyboard.html` edit before this receipt.
+
+## Limits
+
+- The browser is headless Chrome; no in-app browser, pointer drag, Electron window or device input ran.
+- The mutation proof is the fixture's own comparison (`deepEq`) plus the two served mutants above; it does not exercise a closed or quota-full storage inside the editor, only that the saved-layout checks are no longer skipped silently when storage is closed (they are reported skipped).
+- The fixture stays optional and manual, outside the hosted gate.
