@@ -4256,3 +4256,7 @@ The new `numericRelative` case runs `diagnose` from inside a temp directory on `
 
 - Unchanged from round 1: mutual satisfaction is necessary, not sufficient, for every stored keychain ACL or TCC record; no entitlements, access group, profile or keychain item is read; no notarization, Gatekeeper, hardened runtime or launch is checked; codesign's exit status and display text are trusted.
 - `path.resolve` makes the path absolute but does not resolve symlinks or require existence; `checkApp` still refuses a missing app.
+
+## Upstream attribution and orientation example
+
+Astra passed 40e22365..de5ebe9c. The 17 TwinDesk rows keep their original text and the two DuoDesk rows remain together. The orientation example now names the UIKit type. The coordinator reran python3 ios/test/run-orientation-mask.py and documentation reachability, both exit 0 with 26 of 26 documents reachable. The documentation change leaves the tested build 174 sources unchanged.
