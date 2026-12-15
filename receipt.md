@@ -9795,3 +9795,35 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0, the `.nod
 - Local only: no device or screen input, no contacts, no signing, no push, no stash, no delegation and no heavy build.
 - The page and the store are synthetic; the test asserts the row objects and their actions, not a rendered notification list.
 - The cap check uses the notification cap (50) as the app sets it; the clipboard cap is not touched.
+
+---
+
+# Receipt: the live-row actions check reads its reference before unlock (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-ef14475e-c823862236551a44`
+- Branch: `t3/fix-histkeeper-unlock-action-check`, fast-forwarded `94eb6cd1` to `66f23d43` (no divergence)
+- Files: `shared/test/histkeeper.js`, this receipt
+- Scope: test only. `shared/histkeeper.js` is unchanged; no runtime change.
+
+## What changed
+
+- The merge test checked a live row's `actions` as `mnotifs.history.find((n) => n === liveA).actions === liveA.actions`, both read after the unlock. If the keeper replaced `actions` in place, both sides would be the replaced array and the check would still pass.
+- It now captures `liveAActions` and `liveBActions` before the unlock, keeps the row references (`rowA`, `rowB`) found afterwards, and asserts each row is still the same object with the captured actions array. The row-identity check is kept.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0, the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Test after the change | `~/orca/tmp/node-22.24.0/bin/node shared/test/histkeeper.js` | 0 (`histkeeper: ok`) |
+| Negative control, old form: `liveA.actions = [{ label: 'replaced in place' }]` right after unlock, then compare with `liveA.actions` | scratch `~/orca/tmp/histkeeper-negative/old.js` | 0 (the blind spot: the replacement is missed) |
+| Negative control, new form: the same in-place replacement, then compare with the captured `liveAActions` | scratch `~/orca/tmp/histkeeper-negative/fixed.js` | 1 (`AssertionError: a live row keeps its actions`, actual `[{ label: 'replaced in place' }]`, expected `[{ label: 'Reply' }]`) |
+
+The scratch copies are the repo test with the replacement injected after the unlock; their `require` points at this worktree's `shared/histkeeper.js`. `docs/tests.md` needs no change: its row already says "the same object with its actions" and stays `existing`.
+
+## Limits
+
+- Local only: no real data, keys, devices or screen input, no signing, no push, no stash, no delegation and no heavy build.
+- The negative control simulates the in-place replacement in the test itself; it does not inject a bug into the keeper.
+- 22.24.0 is not on `PATH` on this Mac; it was run from the local `~/orca/tmp/node-22.24.0` copy.
