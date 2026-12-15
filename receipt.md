@@ -5348,3 +5348,30 @@ The 42,600 before are the six repaints per page rescanning the loaded list (39,6
 **What remains.** The picker still rebuilds all its options whenever a day's set or count changes (3,300 elements over those pages, and again on each delete). `paint()` still finds the picked day and measures the day button across the days, bounded by the day count, not the items. A sort runs when the set of days changes. None of these was changed in this round.
 
 **Limits.** The counts come from the suite's fake DOM, with no layout engine and no real phone; no wall time is claimed here. The suite ran on node 22.24.0. No real photos, phone, device input, signing, build, stash, push or delegation ran.
+
+## 2026-12-15 · Phone Photos local day cache regroups when the time zone changes (round 2)
+
+- Worktree: this checkout, branch `t3/photos-select-rescan-cost`, base `a6ca2d5b`.
+- Scope: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No push, device, input, build, signing, contacts, real photos, stash or delegation.
+
+**Finding (review HOLD).** The kept day index, the tile day attributes and the heading labels were all local-calendar values made when an item loaded. Nothing recorded which time zone they were made in, so a zone change left them stale: an item loaded as Nov 26 in Los Angeles stayed in the Nov 26 group after the process switched to New York, and selecting Nov 26 would have saved or removed it even though it is now Nov 27.
+
+**What changed.**
+
+1. `dayZone` stamps the zone the index was built in. `zoneNow()` reads `Intl.DateTimeFormat().resolvedOptions().timeZone`, falling back to the current offset only if Intl is unavailable.
+2. `syncDayZone()` compares that stamp on every day-consuming step (`paint()`, a list page before its items join the list, `selectDay()` and `drop()`). On a change it calls `rebuildDays()`: the groups and the id-to-day map are remade from the loaded list in list order, the picker's version rises, and `rebuildDayHeadings()` removes and re-places the headings over the same tile nodes without moving any tile. An unchanged zone returns after the comparison, so the kept index, the label cache and the picker guard are untouched.
+
+**Pin.** `A time zone change regroups the loaded days and headings, and day selection follows the new zone` loads i1 at 2026-11-27 06:35Z and i2 at 2026-11-26 23:20Z under `America/Los_Angeles`, switches `process.env.TZ` to `America/New_York`, repaints, then appends i3 at 2026-11-27 06:30Z. It requires headings `Nov 27 (i1) / Nov 26 (i2) / Nov 27 (i3)` in list order and picker counts 2 and 1; selecting Nov 26 must choose only i2 for both Remove and Save. It failed before the change (`headings follow the new zone`, actual `['D:2026-11-26','i1','i2']`) and passes after.
+
+**Verification (exits read from the log).**
+
+| Check | Command | Exit / result |
+|---|---|---|
+| The pin before the change | `node --test --test-name-pattern="time zone change" shared/test/ui-media.js` on `a6ca2d5b` | 1 (`headings follow the new zone`) |
+| The pin after | same | 0, 1 of 1 pass |
+| Photos suite | `node --test shared/test/ui-media.js` | 0, 18 of 18 pass |
+| Photos suite, pinned node | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | 0, 18 of 18 pass |
+| Syntax | `node --check shared/ui-media.js` and `node --check shared/test/ui-media.js` | 0 each |
+| Adjacent | `node --test shared/test/{photo-move,photo-alerts,photo-backup-lazy,ui-messages,phonehub-link.test}.js` | 0, 52 of 52 pass |
+
+**Limits.** The test changes only `process.env.TZ` for the duration of the case and restores it; no system setting changed. It runs on the suite's fake DOM with no layout engine and no real phone. No real photos, device input, signing, build, stash or push ran.

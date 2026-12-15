@@ -477,6 +477,61 @@ test('Day headings group loaded photos by local day, keep order and unknown date
   assert.deepEqual(u.tileIds(), ['n1', 'n2']);
 });
 
+test('A time zone change regroups the loaded days and headings, and day selection follows the new zone', () => {
+  const savedTZ = process.env.TZ;
+  try {
+    process.env.TZ = 'America/Los_Angeles';
+    const f = mountMedia();
+    const utc = (y, m, d, h, min) => Date.UTC(y, m - 1, d, h, min);
+    // Crosses local midnight in both zones, so a stale cache cannot pass by coincidence.
+    const i1 = utc(2026, 11, 27, 6, 35); // Los Angeles: Nov 26 22:35; New York: Nov 27 01:35
+    const i2 = utc(2026, 11, 26, 23, 20); // both zones: Nov 26
+    const i3 = utc(2026, 11, 27, 6, 30); // New York: Nov 27 01:30
+    const outline = () => f.grid.children.map((n) => (n.classList.contains('hub-day') ? `D:${n.dataset.day}`
+      : n.classList.contains('hub-tile') ? n.dataset.id : '?'));
+    const options = () => f.daySelect.children.map((o) => [o.value, /\((\d+) loaded\)/.exec(o.textContent)[1]]);
+
+    f.deliverList([
+      { id: 'i1', video: false, at: i1, name: 'IMG_1.jpg', size: 1 },
+      { id: 'i2', video: false, at: i2, name: 'IMG_2.jpg', size: 1 },
+    ], { more: true, next: 'n1' });
+    f.selectBtn.onclick();
+    assert.deepEqual(outline(), ['D:2026-11-26', 'i1', 'i2'], 'both load as Nov 26 in Los Angeles');
+    assert.deepEqual(options(), [['2026-11-26', '2']]);
+
+    // The zone changes with no new items: a repaint must regroup the loaded list and its headings.
+    process.env.TZ = 'America/New_York';
+    f.daySelect.onblur();
+    assert.deepEqual(outline(), ['D:2026-11-27', 'i1', 'D:2026-11-26', 'i2'], 'headings follow the new zone');
+    assert.deepEqual(options(), [['2026-11-27', '1'], ['2026-11-26', '1']], 'the picker follows the new zone');
+    assert.equal(f.tileById('i1').dataset.day, '2026-11-27');
+    assert.equal(f.tileById('i2').dataset.day, '2026-11-26');
+
+    // A page appended in the new zone joins the right day, without a duplicate heading.
+    f.deliverList([{ id: 'i3', video: false, at: i3, name: 'IMG_3.jpg', size: 1 }],
+      { before: 'n1', more: false, next: '' });
+    assert.deepEqual(outline(), ['D:2026-11-27', 'i1', 'D:2026-11-26', 'i2', 'D:2026-11-27', 'i3']);
+    assert.deepEqual(options(), [['2026-11-27', '2'], ['2026-11-26', '1']]);
+
+    // Selecting Nov 26 must target only i2, for Remove and for Save.
+    f.pickDay('2026-11-26');
+    f.dayBtn.onclick();
+    assert.deepEqual(f.chosenIds(), ['i2']);
+    f.removeBtn.onclick();
+    f.removeBtn.onclick();
+    assert.deepEqual(f.asked.filter((m) => m.t === 'media.delete').map((m) => m.ids), [['i2']]);
+
+    f.selectBtn.onclick();
+    f.pickDay('2026-11-26');
+    f.dayBtn.onclick();
+    assert.deepEqual(f.chosenIds(), ['i2']);
+    f.saveBtn.onclick();
+    assert.deepEqual(f.asked.filter((m) => m.t === 'media.save').map((m) => m.ids), [['i2']]);
+  } finally {
+    process.env.TZ = savedTZ;
+  }
+});
+
 test('Paging a large library repaints only what changed and formats each day once', () => {
   const dayTs = (n) => { const d = new Date(2026, 10, 27, 12); d.setDate(d.getDate() - n); return d.getTime(); };
   const page = (p) => Array.from({ length: 120 }, (_, i) => {

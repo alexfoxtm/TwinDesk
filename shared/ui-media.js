@@ -201,6 +201,7 @@ UI.tab({
     const dayOfId = new Map(); // item id -> its day key (an item with no usable date is not kept)
     let daysSorted = null; // the groups, newest day first, while the set of days is unchanged
     let dayVersion = 0; // rises whenever the picker's options would change (a day, a count, a label)
+    let dayZone = null; // the time zone the day index and headings were built in
     let viewing = null;
     let galleryPhone = null; // the phone and session that populated the current results
     let zoom = MIN_ZOOM;
@@ -594,6 +595,71 @@ UI.tab({
       return daysSorted;
     }
 
+    // The zone the local-calendar day keys currently mean. TZ can change while the page is open,
+    // and a Date made before the change keeps the old zone's day, so the index is stamped.
+    function zoneNow() {
+      try {
+        if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+          const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+          if (zone) return zone;
+        }
+      } catch (_) {}
+      try { return `offset:${new Date().getTimezoneOffset()}`; } catch (_) { return ''; }
+    }
+
+    // Re-place the day headings over the loaded tiles in list order after a zone change. Every
+    // tile keeps its node and its place; only the headings and each tile's day are rewritten.
+    function rebuildDayHeadings() {
+      const atOfId = new Map(items.map((it) => [it.id, it.at]));
+      const ordered = [];
+      let last = '';
+      for (const node of [...grid.children]) {
+        if (node.classList && node.classList.contains('hub-day')) continue;
+        if (node.classList && node.classList.contains('hub-tile')) {
+          const key = dayOfId.get(node.dataset.id) || '';
+          node.dataset.day = key;
+          if (key && key !== last) {
+            ordered.push(dayHeading({ at: atOfId.get(node.dataset.id) }, key));
+            last = key;
+          }
+        }
+        ordered.push(node);
+      }
+      lastDayKey = last;
+      grid.replaceChildren(...ordered);
+    }
+
+    // Rebuild the kept day index from the loaded list. Only a zone change does this: ids keep
+    // list order, a day keeps one group, and the picker's version rises so its options follow.
+    function rebuildDays() {
+      dayGroups.clear();
+      dayOfId.clear();
+      daysSorted = null;
+      for (const it of items) {
+        const key = dayKeyOf(it);
+        if (!key) continue;
+        let g = dayGroups.get(key);
+        if (!g) {
+          g = { key, label: dayLabelFor(key, it.at), ids: [] };
+          dayGroups.set(key, g);
+        }
+        g.ids.push(it.id);
+        dayOfId.set(it.id, key);
+      }
+      dayVersion++;
+      rebuildDayHeadings();
+    }
+
+    // A zone change invalidates every cached local day at once. An unchanged zone costs one
+    // comparison and keeps the index, the labels and the picker guard as they were.
+    function syncDayZone() {
+      const zone = zoneNow();
+      if (zone === dayZone) return false;
+      dayZone = zone;
+      rebuildDays();
+      return true;
+    }
+
     function daySelection(key, days) {
       const day = days.find((d) => d.key === key);
       const add = day ? day.ids.filter((id) => !chosen.has(id)) : [];
@@ -602,6 +668,7 @@ UI.tab({
 
     function selectDay() {
       if (!selecting) return;
+      syncDayZone();
       const sel = daySelection(pickedDay, loadedDays());
       if (!sel.add.length) return;
       if (sel.exceeds) { paint(); return; }
@@ -701,6 +768,7 @@ UI.tab({
     }
 
     function paint() {
+      syncDayZone();
       wrap.classList.toggle('selecting', selecting);
       if (!selecting || !chosen.size) confirmRemove = null;
       const days = selecting ? loadedDays() : [];
@@ -860,6 +928,7 @@ UI.tab({
         switchedViewing = true;
       }
       items = items.filter((x) => !gone.has(x.id));
+      syncDayZone();
       forgetDays(gone);
       for (const id of gone) {
         const t = tiles.get(id);
@@ -996,6 +1065,8 @@ UI.tab({
       asking = false;
       let fresh = (m.items || []).filter((x) => x && x.id && !tiles.has(x.id));
       if (m.saveKey || m.moveKey) fresh = fresh.map((it) => ({ ...it, saveKey: m.saveKey, moveKey: m.moveKey }));
+      // Before the new items join the list: a zone change rebuilds the old days from items alone.
+      syncDayZone();
       items = items.concat(fresh);
       more = !!m.more;
       nextKey = m.next || nextKey;
