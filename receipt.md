@@ -12932,3 +12932,41 @@ The R3 commit message (`168dbed1`) reports the available Node as 22.22.3 and say
 - The red tree holds only `0aad4c25`'s `shared/ui-pfiles.js` and `shared/ui-share-lists.js` plus the integrated test, so it is not a full merge.
 - Only `shared/test/ui-pfiles.js` ran (no other suite consumes `shared/ui-pfiles.js`); not the full hosted gate or any Android/iOS/Mac build.
 - No device or screen input, contact, real data, signing, push, stash, delegation or heavy build was used. The Git actions are the fast-forward to `0aad4c25` and one local commit.
+
+---
+
+# Receipt: the kvm-chain phone fixture waits for B's release (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-dfd6cf88-47400d722f6dc81f`, branch `t3/fix-kvm-chain-fixture-ordering`.
+- Base: fast-forward `94eb6cd1..a4f8ec92` on a clean checkout. No push, no stash.
+- Files: `mac/mesh/test/kvm-chain.test.js`, this receipt. No runtime change, no device or screen input, no contacts, no signing, no delegation, no heavy build.
+
+## Finding
+
+In the phone-at-the-end test, A takes the phone through the bridge and is `driving` it as soon as the bridge answers (`setImmediate`), while the `kvm.release` A sent to B is still travelling on B's socket. Line 351 asserted the count immediately, so a loaded machine saw `0 !== 1` even though B is released a moment later. It passes standalone because the release arrives first.
+
+Reproduced before the fix: 30 parallel copies of the file, 1 failed (`log-20.txt`: `AssertionError [ERR_ASSERTION]: B was released`, `0 !== 1`, line 351).
+
+## Fix
+
+- One bounded `waitFor(() => got(B, T.KVM_RELEASE).length >= 1, 'B gets kvm.release')` before the existing assertions.
+- The exact count assertion (`=== 1`) and `B.kvm.mode === 'home'` are unchanged, so a duplicate release or a wrong mode still fails. Fixture only.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; `NODE_PATH` a sibling worktree's `mac/node_modules` for `ws`; logs in `~/orca/tmp/kvm-chain-repro/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Before, standalone | `node mac/mesh/test/kvm-chain.test.js` | `0` (6 passed) |
+| Before, 30 parallel copies | same file, 30 at once | 1 of 30 failed at line 351 (`0 !== 1`) |
+| Synthetic 400 ms release delay, old fixture (`a4f8ec92`, scratch copy, removed) | `PROOF_RELEASE_DELAY_MS=400 NODE_OPTIONS="--require ~/orca/tmp/kvm-chain-repro/delay-release.js" node mac/mesh/test/kvm-chain-old.tmp.js` | `1` (same line 351, `0 !== 1`) |
+| Same 400 ms delay, fixed fixture | same, `mac/mesh/test/kvm-chain.test.js` | `0` (6 passed) |
+| Fixed, standalone | `node mac/mesh/test/kvm-chain.test.js` | `0` (6 passed) |
+| Fixed, 60 parallel copies | same file, 60 at once | 60/60 `0` |
+| Syntax | `node --check mac/mesh/test/kvm-chain.test.js` | `0` |
+
+## Limits
+
+- The 400 ms delay is a proof-only hook (`delay-release.js`, scratch, not committed); it delays inbound `kvm.release` JSON frames, not real transport latency.
+- The bounded wait is 10 s (the harness default), so a release that never arrives fails the test instead of hanging forever.
+- Parallel copies are a load simulation, not the coordinator's own sweep; no other suite ran, and no Android/iOS/Mac build.
+- `docs/tests.md` needs no change: no row names this fixture, and the product behavior it covers is unchanged.
