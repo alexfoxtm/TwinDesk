@@ -6408,3 +6408,44 @@ Interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` p
 - A mutant run stops at the first failed assertion, so the two extra mutant rows mute the earlier
   assertion or scenarios to show each later check is load-bearing.
 - No device or input, contacts, signing, stash, push, delegation or heavy build ran.
+
+## 2026-12-15 · Photos day picker reuses its options (round 1, SubQ writer)
+
+Worktree `~/.t3/worktrees/twindesk/t3-39b42931-bce7a782e8b047a2`, branch
+`t3/photos-picker-option-reuse`, base `08ebbbe7`. Scope: `shared/ui-media.js`,
+`shared/test/ui-media.js`, `docs/tests.md`, this receipt. No device or input, contacts,
+signing, stash, push, delegation or heavy build. Day grouping and time-zone code were
+left as they are.
+
+**Why.** Every paint in Select mode that saw a changed day signature rebuilt the whole
+day `<select>` with `replaceChildren`. Appending a page changed the last day's count,
+and removing one item changed one count, so both recreated every option: 3300 option
+elements over 10 pages of 120 items (600 days), and 600 more for one removal.
+
+**Fix** (`paint()` in `shared/ui-media.js`): a `dayOptions` map keyed by day key keeps
+each option. On a changed signature, options for days no longer loaded are removed,
+changed labels are updated in place, missing days get a new option, and
+`replaceChildren` runs only when the order or the set changed. Sorting still comes
+from `loadedDays()` (newest first), the update still waits while the select has focus
+(as before), and `daySelect.value = pickedDay` still restores the choice. Labels use
+the same `{day} ({count} loaded)` text.
+
+**Red-first test** (`shared/test/ui-media.js`): the synthetic `el` counts created
+`option` nodes (`ops.options`). The paging test asserts exactly 600 options after 10
+pages, then removes one item from a loaded day and asserts no new option, the same
+option element for an unchanged day, the kept chosen day, and the updated
+`(1 loaded)` label.
+
+Commands and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; exit read from the log):
+
+| Check | Exit |
+|---|---|
+| `node --test shared/test/ui-media.js`, before the fix | 1 (1 of 19 fails: `created 3300 picker options for 600 days`) |
+| the same, after the fix | 0 (19/19 pass) |
+| `node --check shared/ui-media.js` | 0 |
+| Adjacent: `photo-move`, `photo-alerts`, `photo-backup-lazy`, `ui-messages`, `phonehub-link.test` | 0 each |
+
+**Limits.** The fixture is a synthetic DOM in a `vm`: it counts option creations and
+models the select's children and value, not a real browser's `<select>` popup, focus
+or rendering. No rendered browser check ran and no visual change was made. No
+Android, iOS, Mac or Electron build ran.

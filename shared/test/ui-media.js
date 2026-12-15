@@ -26,9 +26,10 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const stateListeners = [];
   const docListeners = new Map();
   const winListeners = new Map();
-  // Deterministic operation counts for the cost tests: a repaint's class toggles and a
-  // day label's date formatting, whatever the size of the loaded library.
-  const ops = { toggles: 0, dayLabels: 0 };
+  // Deterministic operation counts for the cost tests: a repaint's class toggles, a
+  // day label's date formatting and a picker option's creation, whatever the size of
+  // the loaded library.
+  const ops = { toggles: 0, dayLabels: 0, options: 0 };
   class CountingDate extends Date {
     toLocaleDateString(...args) { ops.dayLabels++; return super.toLocaleDateString(...args); }
   }
@@ -93,6 +94,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const el = (tag, props = {}, children = []) => {
     const listeners = new Map();
     const em = makeEmitter(listeners);
+    if (String(tag).toLowerCase() === 'option') ops.options++;
     const node = {
       tag: String(tag).toLowerCase(),
       children: [],
@@ -526,6 +528,7 @@ test('Paging a large library repaints only what changed and formats each day onc
   const s = mountMedia();
   s.selectBtn.onclick();
   s.ops.dayLabels = 0;
+  s.ops.options = 0;
   next = '';
   for (let p = 0; p < 10; p++) {
     s.deliverList(page(p), { before: next, more: p < 9, next: `n${p + 1}` });
@@ -533,6 +536,21 @@ test('Paging a large library repaints only what changed and formats each day onc
   }
   // 600 distinct days over 10 pages. Formatting every loaded day again on each page was 3300 more.
   assert.ok(s.ops.dayLabels <= 600, `formatted ${s.ops.dayLabels} day labels`);
+  // One option per loaded day, each made once: rebuilding the whole list on each page was 3300.
+  assert.equal(s.ops.options, 600, `created ${s.ops.options} picker options for 600 days`);
+  assert.equal(s.daySelect.children.length, 600);
+
+  // Removing one item changes one day's count in place: the option is reused, not remade,
+  // and the picker keeps the day the person chose.
+  const kept = s.daySelect.children[1];
+  const keptDay = kept.value;
+  s.pickDay(keptDay);
+  s.ops.options = 0;
+  s.deliverDelete({ ids: ['p1'], failed: 0, confirm: 0 });
+  assert.equal(s.ops.options, 0, 'removing one item created no picker option');
+  assert.equal(s.daySelect.value, keptDay, 'the picker keeps its chosen day');
+  assert.equal(s.daySelect.children[1], kept, 'a day that did not change keeps its option');
+  assert.match(s.daySelect.children[0].textContent, /\(1 loaded\)$/);
 });
 
 test('Photos grid keyboard: day headings are not tab stops and a removed focused tile hands focus to a tile', () => {
