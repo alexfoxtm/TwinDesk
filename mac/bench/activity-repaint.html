@@ -21,7 +21,13 @@
       row's current text). The time must be the exact number of seconds expected at the last
       bucket boundary, not merely different from the first reading, so an empty span or an app
       label fails. The live row is looked up again in the list, because after a rebuild
-      the row captured before the pushes is detached and no longer describes the screen.
+      the row captured before the pushes is detached and no longer describes the screen;
+    - ONE visible edit after those ticks and that Copy, with the clock held still so every record
+      belongs to it: the edited notification row's Copy is focused (and left with the label a
+      click leaves), its title changes, and a fresh clone is rendered. The observer is drained
+      again: exactly that row must be replaced, an unchanged sibling must keep its node and
+      button, focus must be back on the rebuilt row's Copy action, and that Copy must read the
+      edited item. A renderer that rebuilds the row but drops focus fails only this check.
   It writes one JSON object into #bench-result. The runner reads it; open this page in Chrome
   to see it by hand. No notification, device, clipboard or network is touched.
 -->
@@ -206,6 +212,9 @@
         // expected text is that item's copyText, computed by the same page modules.
         const shownItems = window.TDTimeline.filter(window.TDTimeline.build(state), { category: 'all', query: '' }).slice(0, 400);
         const liveItem = shownItems.find((it) => it.kind === 'notif');
+        // Captured now: the single edit below clicks another Copy and reuses `copies`.
+        const copyText = liveCopy ? (copies[0] || '') : null;
+        const expectedCopy = liveItem ? liveItem.copyText : '';
         // Times are rewritten only when the 15 s bucket moves, so the last reading is the live
         // row's age at the last bucket boundary, not at the final clock. The controlled clock
         // makes that number exact, and it is what an actual advancement must equal.
@@ -213,6 +222,68 @@
         const timeExpected = liveItem && Number.isFinite(liveItem.at) ? Math.round((lastBucketAt - liveItem.at) / 1000) : null;
         const timeAdvanced = timeBeforeSeconds != null && timeAfterSeconds != null &&
           timeExpected != null && timeAfterSeconds === timeExpected && timeAfterSeconds > timeBeforeSeconds;
+
+        // ONE visible edit after the time-only ticks and Copy, with the clock held still so every
+        // mutation below belongs to the edit. The edited notification row's Copy is focused and
+        // left with the label a click leaves; its title changes; a fresh clone is rendered. The
+        // row whose visible fields changed is rebuilt, the renderer gives the same item's Copy its
+        // focus back, an unchanged sibling keeps its node, and the rebuilt Copy reads the edit.
+        const copyIn = (row) => row
+          ? [...row.querySelectorAll('button')].find((b) => b.textContent === 'Copy' || b.textContent === 'Copied')
+          : null;
+        const isCopy = (b) => !!b && b.tagName === 'BUTTON' && (b.textContent === 'Copy' || b.textContent === 'Copied');
+        const editRowsBefore = [...list.children].filter((r) => r.querySelector('.tl-kind.notif'));
+        if (editRowsBefore.length < 2) throw new Error('fewer than two notification rows before the edit');
+        const editRow = editRowsBefore[0];
+        const editSibling = editRowsBefore[1];
+        const editBtn = copyIn(editRow);
+        const editSiblingBtn = copyIn(editSibling);
+        if (!editBtn || !editSiblingBtn) throw new Error('a notification row has no Copy button before the edit');
+        editBtn.focus();
+        editBtn.textContent = 'Copied'; // the state a click leaves behind
+        if (document.activeElement !== editBtn) throw new Error('focus() did not take before the edit');
+
+        let editRebuilds = 0;
+        let editRowsRebuilt = 0;
+        let editElementsAdded = 0;
+        let editElementsRemoved = 0;
+        const editObserver = new MutationObserver(() => {});
+        editObserver.observe(list, { childList: true, subtree: true });
+        const editTitle = 'Edited notification title';
+        state.notifs.history[0].title = editTitle;
+        render(structuredClone(state));
+        const editRecords = editObserver.takeRecords();
+        editObserver.disconnect();
+        for (const rec of editRecords) {
+          for (const node of rec.addedNodes) {
+            if (node.nodeType !== 1) continue;
+            editElementsAdded++;
+            if (rec.target === list) editRowsRebuilt++;
+          }
+          for (const node of rec.removedNodes) {
+            if (node.nodeType === 1) editElementsRemoved++;
+          }
+          if (rec.target === list) editRebuilds++;
+        }
+
+        const editRowsAfter = [...list.children].filter((r) => r.querySelector('.tl-kind.notif'));
+        const editLiveRow = editRowsAfter[0];
+        const editLiveSibling = editRowsAfter[1];
+        const editActive = document.activeElement;
+        const editRowReplaced = editLiveRow != null && editLiveRow !== editRow;
+        const editSiblingKept = editLiveSibling === editSibling && list.contains(editSibling);
+        const editSiblingButtonKept = editSiblingKept && editSibling.contains(editSiblingBtn);
+        const editFocusRestored = editLiveRow != null && editLiveRow.contains(editActive) && isCopy(editActive);
+        const editFocusLost = editActive === document.body || editActive == null;
+        const editShownTitle = editLiveRow ? editLiveRow.querySelector('.hist-preview').textContent : null;
+        const editLiveBtn = copyIn(editLiveRow);
+        copies.length = 0;
+        if (editLiveBtn) editLiveBtn.onclick();
+        const editCopyText = editLiveBtn ? (copies[0] || '') : null;
+        const editItems = window.TDTimeline.filter(window.TDTimeline.build(state), { category: 'all', query: '' }).slice(0, 400);
+        const editNotifItems = editItems.filter((it) => it.kind === 'notif');
+        const editExpectedCopy = editNotifItems[0] ? editNotifItems[0].copyText : '';
+
         out.textContent = JSON.stringify({
           renderer: RENDERER,
           pushes: PUSHES,
@@ -236,8 +307,25 @@
           timeBeforeSeconds,
           timeAfterSeconds,
           timeExpected,
-          copyText: liveCopy ? (copies[0] || '') : null,
-          expectedCopy: liveItem ? liveItem.copyText : '',
+          copyText,
+          expectedCopy,
+          editPushes: 1,
+          editRebuilds,
+          editRowsRebuilt,
+          editElementsAdded,
+          editElementsRemoved,
+          editRowReplaced,
+          editSiblingKept,
+          editSiblingButtonKept,
+          editFocusRestored,
+          editFocusLost,
+          editActiveAfter: editActive === document.body ? 'BODY'
+            : editActive ? (editActive.tagName + (editActive.getAttribute('data-action') ? '[' + editActive.getAttribute('data-action') + ']' : '') + ':' + JSON.stringify(editActive.textContent))
+            : null,
+          editShownTitle,
+          editTitleCurrent: editShownTitle != null && editShownTitle.startsWith(editTitle),
+          editCopyText,
+          editExpectedCopy,
         });
       } catch (e) {
         out.textContent = JSON.stringify({ error: (e && e.stack) || String(e) });
