@@ -237,8 +237,9 @@
 
   // The kind of the selected device: its sections follow it (shared/sidebar-model.js).
   const kindOfState = (s) => (UI.isPhone(s) ? 'phone' : M.selectedKind(s.peers) === 'none' ? 'none' : 'computer');
-  // Sections that exist for a kind of device.
-  const availableFor = (kind) => [...views.keys()].filter((id) => M.sectionVisible(id, kind));
+  // Sections that exist for a kind of device. A web device's pages (shared/ui-web.js) are its own, not a
+  // device kind's: picking a TV or phone while one is open must not keep it.
+  const availableFor = (kind) => [...views.keys()].filter((id) => !views.get(id).def.web && M.sectionVisible(id, kind));
 
   // Tiles of the selected device's sections: lit while one of its own sections is open.
   function markTiles() {
