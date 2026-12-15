@@ -93,7 +93,7 @@ console.log(`renderer: ${where}`);
 console.log(`${r.notifications} notifications (the Mac cap), ${r.shown} items shown, ${r.buckets} clock buckets crossed`);
 console.log(`list rebuilds: ${r.rebuilds} (${r.rowsRebuilt} rows rebuilt) · elements created by UI.el: ${r.elCalls} (UI.icon SVGs, UI.button buttons and text nodes are not counted)`);
 console.log(`row node kept: ${yes(r.sameRow)} · Copy button kept: ${yes(r.sameButton)} · focus kept: ${yes(r.focusKept)} · "Copied" label kept: ${yes(r.copyLabelKept)}`);
-console.log(`live row's time aged: ${r.timeAfter == null ? 'UNMEASURED' : yes(r.timeAdvanced)} (${JSON.stringify(r.timeBefore)} -> ${r.timeAfter == null ? 'no live time element' : JSON.stringify(r.timeAfter)})`);
+console.log(`live row's time aged: ${r.timeAfter == null ? 'UNMEASURED' : yes(r.timeAdvanced)} (${JSON.stringify(r.timeBefore)} -> ${r.timeAfter == null ? 'no live time element' : JSON.stringify(r.timeAfter)}; seconds ${r.timeBeforeSeconds} -> ${r.timeAfterSeconds}, expected ${r.timeExpected})`);
 console.log(`live row's Copy after the ticks: ${r.copyText == null ? 'UNMEASURED (no live Copy button)' : JSON.stringify(r.copyText) + ' · matches its own item: ' + yes(r.copyText === r.expectedCopy)}`);
 
 const failures = [];
@@ -107,7 +107,11 @@ if (!r.sameButton) failures.push('the Copy button was replaced');
 if (!r.focusKept) failures.push('focus did not stay on the Copy button');
 if (!r.copyLabelKept) failures.push('the Copy button lost the label a click left on it');
 if (r.timeAfter == null) failures.push('the live row has no time element, so its ageing was not measured');
-else if (!r.timeAdvanced) failures.push("the live row's relative time did not age");
+else if (r.timeBeforeSeconds == null) failures.push(`the live row's first time is not a relative time in seconds: ${JSON.stringify(r.timeBefore)}`);
+else if (r.timeAfterSeconds == null) failures.push(`the live row's time is not a relative time in seconds: ${JSON.stringify(r.timeAfter)}`);
+else if (r.timeExpected == null) failures.push('the live item has no numeric time, so the expected reading is unknown');
+else if (r.timeAfterSeconds !== r.timeExpected) failures.push(`the live row's time reads ${r.timeAfterSeconds}s, not the expected ${r.timeExpected}s at the last bucket boundary`);
+else if (r.timeAfterSeconds <= r.timeBeforeSeconds) failures.push("the live row's relative time did not advance");
 if (r.copyText == null) failures.push('the live row has no Copy button, so Copy was not measured');
 else if (r.copyText !== r.expectedCopy) failures.push(`the live row's Copy read ${JSON.stringify(r.copyText)}, not its item's current ${JSON.stringify(r.expectedCopy)}`);
 if (failures.length) {

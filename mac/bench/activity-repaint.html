@@ -11,7 +11,9 @@
       (not the SVG icons UI.icon makes, the buttons UI.button makes, or text nodes),
     - whether the row node, the focused Copy button and the label a click left on it survived,
     - the live row's time text and what its Copy button copies after the ticks (it must be the
-      row's current text). The live row is looked up again in the list, because after a rebuild
+      row's current text). The time must be the exact number of seconds expected at the last
+      bucket boundary, not merely different from the first reading, so an empty span or an app
+      label fails. The live row is looked up again in the list, because after a rebuild
       the row captured before the pushes is detached and no longer describes the screen.
   It writes one JSON object into #bench-result. The runner reads it; open this page in Chrome
   to see it by hand. No notification, device, clipboard or network is touched.
@@ -35,6 +37,13 @@
     const PER_SECOND = 10;
     const STEP_MS = 1000 / PER_SECOND;
     const BUCKET_MS = 15000;
+    // The renderer writes ' · ' + UI.ago(at), and UI.ago is this page's stand-in over the
+    // controlled clock, so the exact reading is known. Only that shape is a time: an empty
+    // span, an app label, or any other text is not, and must not count as one.
+    const secondsAgo = (text) => {
+      const m = /^ · ago (\d+)$/.exec(typeof text === 'string' ? text : '');
+      return m ? Number(m[1]) : null;
+    };
 
     let elCalls = 0;
     const UI = {
@@ -160,13 +169,21 @@
           ? [...liveRow.querySelectorAll('button')].find((b) => b.textContent === 'Copy' || b.textContent === 'Copied')
           : null;
         const timeAfter = liveTime ? liveTime.textContent : null;
-        const timeAdvanced = timeAfter != null && timeAfter !== timeBefore;
+        const timeBeforeSeconds = secondsAgo(timeBefore);
+        const timeAfterSeconds = secondsAgo(timeAfter);
         copies.length = 0;
         if (liveCopy) liveCopy.onclick();
         // The live notification row is the first notification in the list's own order, so the
         // expected text is that item's copyText, computed by the same page modules.
         const shownItems = window.TDTimeline.filter(window.TDTimeline.build(state), { category: 'all', query: '' }).slice(0, 400);
         const liveItem = shownItems.find((it) => it.kind === 'notif');
+        // Times are rewritten only when the 15 s bucket moves, so the last reading is the live
+        // row's age at the last bucket boundary, not at the final clock. The controlled clock
+        // makes that number exact, and it is what an actual advancement must equal.
+        const lastBucketAt = Math.floor(clock.now / BUCKET_MS) * BUCKET_MS;
+        const timeExpected = liveItem && Number.isFinite(liveItem.at) ? Math.round((lastBucketAt - liveItem.at) / 1000) : null;
+        const timeAdvanced = timeBeforeSeconds != null && timeAfterSeconds != null &&
+          timeExpected != null && timeAfterSeconds === timeExpected && timeAfterSeconds > timeBeforeSeconds;
         out.textContent = JSON.stringify({
           renderer: RENDERER,
           pushes: PUSHES,
@@ -184,6 +201,9 @@
           timeAdvanced,
           timeBefore,
           timeAfter,
+          timeBeforeSeconds,
+          timeAfterSeconds,
+          timeExpected,
           copyText: liveCopy ? (copies[0] || '') : null,
           expectedCopy: liveItem ? liveItem.copyText : '',
         });

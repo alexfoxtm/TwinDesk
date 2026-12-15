@@ -7605,3 +7605,57 @@ The pre-optimization red now has 6 failures, all real: 6 rebuilds, 2,100 rows, t
 - One notification row is checked for time and Copy; the other rows are covered only by the rebuild and row counts.
 - `expectedCopy` comes from the page's own `TDTimeline` over the same state: it shows the button is bound to its current item, not that the item text is independently correct.
 - Chrome as installed. No device, input, contacts, signing, stash, push, delegation or heavy build.
+
+---
+
+# Receipt R3: the Activity benchmark asserts the exact advanced time, not just a different string
+
+- Worktree: this one (`t3-30a2d441-5a4bdb1750f96180`), branch `t3/activity-performance-benchmark`, on `f6c316db`.
+- Files: `mac/bench/activity-repaint.html`, `mac/bench/activity-repaint-bench.js`, `docs/tests.md` (the run line and the coverage row), this receipt. No runtime code.
+- Direction: fix the R3 finding only. No device, input, contacts, signing, stash, push, delegation or heavy build.
+
+## R3 finding and what was wrong
+
+`timeAdvanced` was `timeAfter != null && timeAfter !== timeBefore`. Any different string passed, so a live row whose time span was removed, emptied, or left holding only the app label (` · Messages`) counted as aged. It compared two strings, not the clock.
+
+## Fix
+
+- The page parses the renderer's own shape, ` · ago <seconds>`, with `^ · ago (\d+)$`; anything else is `null`, never a time. It reports `timeBeforeSeconds`, `timeAfterSeconds` and `timeExpected`.
+- `timeExpected` comes from the controlled clock: times are rewritten only when the 15 s bucket moves, so the expected reading is the live item's age at the last bucket boundary (`floor(clock.now / 15000) * 15000`), not at the final clock.
+- `timeAdvanced` is true only when both readings parse, the after reading equals `timeExpected`, and it is greater than the before reading. The runner fails separately for: no time element, a first or after reading that is not seconds, an unknown expected value, a wrong number, and no advance.
+- `docs/tests.md` now says the time must be the exact seconds at the last bucket boundary, so an empty span or an app label fails.
+
+## Evidence (controlled clock: 900 pushes at 10/s, 6 buckets, ` · ago 4` -> ` · ago 85` expected)
+
+| Renderer | Exit | Live time reading | Reason |
+|---|---|---|---|
+| shipping `shared/ui-timeline.js` (twice) | 0, 0 | ` · ago 4` -> ` · ago 85` (4 -> 85, expected 85) | identical output |
+| shipping, `PUSHES=300` | 0 | ` · ago 4` -> ` · ago 25` (4 -> 25, expected 25) | 2 buckets |
+| pre-optimization `cb8ba73e` (`f428c5a3^`) | 1 | ` · ago 4` -> ` · ago 85` | 6 failures: 6 rebuilds, 2100 rows, row, button, focus, label (R2's negative evidence reproduced) |
+| `a6d3dfde` | 0 | ` · ago 4` -> ` · ago 85` | retains rows |
+| mutant: time span removed on repaint | 1 | ` · ago 4` -> ` · Messages` | not seconds |
+| mutant: time span emptied on repaint | 1 | ` · ago 4` -> `""` | not seconds |
+| mutant: time span set to ` · Messages` | 1 | ` · ago 4` -> ` · Messages` | not seconds |
+| mutant: time frozen at a wrong number | 1 | ` · ago 4` -> ` · ago 84` | 84s, expected 85s |
+
+The four mutants all satisfy the old `timeAfter !== timeBefore` check, so they are exactly the false passes R3 named; the new check rejects each. `a6d3dfde` is **not** an old renderer: it is a later commit on `t3/activity-stale-copy`, not an ancestor of this HEAD, and it passes. The old negative evidence is the `cb8ba73e` run above, which matches R2's 6 failures exactly. Scratch copies and logs: `~/orca/tmp/activity-r3`.
+
+## Exits (read from the logs, `~/orca/tmp/activity-r3/logs`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Shipping (twice) | `node mac/bench/activity-repaint-bench.js` | 0 each, byte-identical |
+| Push-count override | `PUSHES=300 node mac/bench/activity-repaint-bench.js` | 0 |
+| Pre-optimization | `TIMELINE=.../ui-timeline-preopt.js node mac/bench/activity-repaint-bench.js` | 1 (6 failures) |
+| `a6d3dfde` renderer | `TIMELINE=.../ui-timeline-a6d3dfde.js node mac/bench/activity-repaint-bench.js` | 0 |
+| Mutants removed / empty / label / wrong | `TIMELINE=... node mac/bench/activity-repaint-bench.js` | 1 each |
+| Activity renderer fixture | `node shared/test/timeline.js` | 0 |
+| Syntax | `node --check mac/bench/activity-repaint-bench.js` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+- Node here is 26.15.0, not the pinned 22.24.0 of R2; the counts and readings are deterministic and two runs were identical, but the runtime version differs.
+- The time shape checked is the one this page's `UI.ago` stand-in produces; a changed renderer time format would read as not-a-time, which is a deliberate strictness, not a claim about another format.
+- The stand-in UI kit, synthetic in-memory state, one notification row for time and Copy, and no timing threshold are the same limits as R2.
+- Chrome as installed. No device, input, contacts, signing, stash, push, delegation or heavy build.
