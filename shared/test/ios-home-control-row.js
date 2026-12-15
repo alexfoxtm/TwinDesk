@@ -51,14 +51,21 @@ assert.strictEqual((fit.match(/core\.dev\.can\.contains\(/g) || []).length, 0,
 // gate alone would let an `else if` (Sleep) or an `else` (Focus) keep the previous gate's name,
 // and a label swapped between two controls would still satisfy an action-only check.
 const EXPECTED = [['lock', 'Lock'], ['sleep', 'Sleep'], ['dnd', 'Focus']];
+const groupOpen = group.indexOf('{');
+assert.ok(groupOpen !== -1, 'the controlButtons group is not opened');
 const branches = [];
-let cursor = 0;
+let cursor = groupOpen + 1;
 for (;;) {
   const gate = /if core\.dev\.can\.contains\(\.(\w+)\)\s*\{/.exec(group.slice(cursor));
   if (!gate) break;
   const at = cursor + gate.index;
-  assert.ok(!/\belse\s*$/.test(group.slice(0, at)),
-    `${gate[1]} must be its own if, not an else or else if`);
+  // Only whitespace may sit between the group's opening brace (or the previous branch's
+  // closing brace) and this gate. An `else`, an `else if`, or an `else { if ... }` wrapper
+  // would otherwise keep the gate's own name while making the control conditional on the
+  // branch before it.
+  const between = group.slice(cursor, at);
+  assert.ok(/^\s*$/.test(between),
+    `nothing but whitespace may sit before the ${gate[1]} control, found ${JSON.stringify(between.trim())}`);
   const open = at + gate[0].length - 1;
   let depth = 0;
   let close = -1;

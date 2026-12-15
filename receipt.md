@@ -5257,3 +5257,48 @@ The mutants were applied to a disposable copy under `~/orca/tmp/ios-home-mutants
 - Source text only: no device, render, Dynamic Type size or VoiceOver is exercised.
 - Brace matching is textual; it assumes no brace inside a Swift string literal in this group (there is none). A future branch with one would need a real parser.
 - The combined pattern tolerates formatting inside a branch; it does not prove the button is not also wired elsewhere in the same branch beyond the one-button/one-action/one-label counts.
+
+---
+
+# Receipt: iOS Home adaptive controls source test, round 3/3 (SubQ writer, test-only HOLD)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-cfd0b566-7a7de31a141f9132`
+- Branch: `t3/ios-home-adaptive-controls-test`, base `5a50a510` (round 2)
+- Head: this commit (the receipt is committed with it)
+- Files: `shared/test/ios-home-control-row.js`, `docs/tests.md`, this receipt. No product code, no push, no device, no build.
+
+## Why (the HOLD)
+
+Round 2 read each gate through its own closing brace, but it only refused a gate whose immediately preceding text ended in `else`. Wrapping Sleep after Lock as `else { if core.dev.can.contains(.sleep) { … } }` still passed: the text before the Sleep gate ends in `{`, not `else`, and the stray `else` brace before the Focus gate was skipped when the scan jumped to the next gate. The branch count, capability set and per-branch bindings were all still satisfied.
+
+## Change
+
+The scan now starts just after the `controlButtons` group's opening brace, and before every gate it requires the text since the group opening (first gate) or the previous branch's closing brace to be whitespace only. An `else`, an `else if`, or an `else { if … }` wrapper is therefore refused wherever it sits, and the first control is anchored to the group opening. The trailing check still allows only the group's own closing brace after the last branch.
+
+`docs/tests.md`'s iPhone Home control row now states the whitespace rule and the `else { if … }` wrapper it refuses. No AGENTS.md rule changed; its docs row was followed (reachability below).
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node shared/test/ios-home-control-row.js` | 0 (`the control row falls back to a column, every control kept and mapped`) |
+| Mutant: Sleep wrapped in `else { if core.dev.can.contains(.sleep) { … } }` after Lock (this HOLD) | same | 1 (`nothing but whitespace may sit before the sleep control, found "else {"`) |
+| Mutant: a statement before the first gate (`let _ = 0`) | same | 1 (`nothing but whitespace may sit before the lock control, found "let _ = 0"`) |
+| Previous control: Sleep as `else if` | same | 1 (`nothing but whitespace may sit before the sleep control, found "else"`) |
+| Previous control: Focus in an `else` | same | 1 (`nothing but whitespace may sit before the dnd control, found "else {"`) |
+| Previous control: Lock's label swapped to Sleep | same | 1 (`the lock button is labelled Lock and performs lock`) |
+| Previous control: Lock's action swapped to sleep | same | 1 (`the Lock control is defined once`) |
+| Previous control: dnd gate changed to `.lock` | same | 1 (`each capability once`) |
+| Restored source | same | 0 |
+| Syntax | `node --check shared/test/ios-home-control-row.js` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+The mutants were applied to a disposable tree under `~/orca/tmp/ios-home-mutants.t8CuGj` (a copy of `HomeView.swift` and the test), never to the worktree's `HomeView.swift`; `git diff` on it is empty.
+
+## Limits
+
+- Source text only: no device, render, Dynamic Type size or VoiceOver is exercised.
+- Brace matching is textual, and the whitespace rule assumes the control group holds no non-whitespace Swift statement between branches; a comment there would now fail the test. That is intended for this group, which has none.
+- The test still does not prove a control is not wired elsewhere in the same branch beyond the one-button/one-action/one-label counts.
