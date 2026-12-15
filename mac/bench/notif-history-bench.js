@@ -36,15 +36,25 @@ const num = (v, d) => (Number.isFinite(Number(v)) && v !== '' && v != null ? Mat
 const NOTIFS = num(process.env.BENCH_NOTIFS, 300);
 const TOTAL = Math.max(NOTIFS, num(process.env.BENCH_TOTAL, 600));
 const REPO_UI = path.join(ROOT, 'shared/ui-timeline.js');
-const VARIANTS = String(process.env.BENCH_UI || REPO_UI).split(',')
+// One entry per unique full path: a path listed twice is one variant, and two renders that share
+// a basename (two shared/ui-timeline.js) stay separate groups instead of overwriting each other.
+const FILES = [...new Set(String(process.env.BENCH_UI || REPO_UI).split(',')
   .map((p) => p.trim()).filter(Boolean)
-  .map((p) => ({ file: path.isAbsolute(p) ? p : path.resolve(ROOT, p) }))
-  .map((v) => ({ ...v, label: path.basename(path.dirname(v.file)) + '/' + path.basename(v.file) }));
+  .map((p) => path.resolve(ROOT, p)))];
+// Display only: the shortest trailing path segments that are unique among the variants.
+const labelOf = (file, i) => {
+  const parts = file.split(path.sep);
+  let n = 2;
+  while (n < parts.length && FILES.some((g, j) => j !== i && g.split(path.sep).slice(-n).join(path.sep) === parts.slice(-n).join(path.sep))) n++;
+  return parts.slice(-n).join(path.sep);
+};
+const VARIANTS = FILES.map((file, i) => ({ file, label: labelOf(file, i) }));
 const JSON_OUT = !!process.env.BENCH_JSON;
 
 let nodesMade = 0;
-let listWrites = 0;
-let rowsBuilt = 0;
+let listWrites = 0; // replaceChildren on the list: a full rebuild
+let rowsBuilt = 0; // rows written by such a rebuild
+let rowsReplaced = 0; // replaceChild on the list: one row replaced in place
 
 class El {
   constructor(tag, props = {}, children = []) {
@@ -73,7 +83,7 @@ class El {
     const i = this.children.indexOf(old);
     if (i < 0) return old;
     this.children[i] = next;
-    if (this.tag === 'div' && this.className === 'history tl-list') rowsBuilt++;
+    if (this.tag === 'div' && this.className === 'history tl-list') rowsReplaced++;
     return old;
   }
   replaceChildren(...items) {
@@ -140,6 +150,7 @@ function run({ advanceClock, uiFile }) {
   nodesMade = 0;
   listWrites = 0;
   rowsBuilt = 0;
+  rowsReplaced = 0;
   const realNow = Date.now;
   let now = 1700000000000 + 4000000;
   Date.now = () => now; // the frozen run keeps it: only the bucket's own repaint should move it
@@ -150,59 +161,81 @@ function run({ advanceClock, uiFile }) {
     const startNodes = nodesMade;
     const startWrites = listWrites;
     const startRows = rowsBuilt;
+    const startReplaced = rowsReplaced;
     let ms = 0;
+    let cloneUs = 0;
     const cpu0 = process.cpuUsage();
     for (let i = 0; i < PUSHES; i++) {
       if (advanceClock) now += STEP_MS;
       // What the window really gets: a fresh structured clone of the state on every push.
+      const c0 = process.cpuUsage();
       const push = structuredClone(s);
+      const c1 = process.cpuUsage(c0);
+      cloneUs += c1.user + c1.system;
       const t0 = process.hrtime.bigint();
       render(push);
       ms += Number(process.hrtime.bigint() - t0) / 1e6;
     }
     const cpu = process.cpuUsage(cpu0);
-    return { ms, cpuMs: (cpu.user + cpu.system) / 1000, writes: listWrites - startWrites, rows: rowsBuilt - startRows, nodes: nodesMade - startNodes };
+    const cpuUs = cpu.user + cpu.system;
+    // ms is wall around render only. cpuMs is the whole push loop, the clone included;
+    // renderCpuMs is that minus the cloned intervals, so the two are never confused.
+    return {
+      ms,
+      cpuMs: cpuUs / 1000,
+      renderCpuMs: (cpuUs - cloneUs) / 1000,
+      cloneCpuMs: cloneUs / 1000,
+      writes: listWrites - startWrites,
+      rows: rowsBuilt - startRows,
+      replaced: rowsReplaced - startReplaced,
+      nodes: nodesMade - startNodes,
+    };
   } finally {
     Date.now = realNow;
   }
 }
 
-const fmt = (r) => `${r.ms.toFixed(1)} ms wall · ${r.cpuMs.toFixed(1)} ms CPU · ${r.writes} list rebuilds (${r.rows} rows) · ${r.nodes} nodes created`;
+const fmt = (r) => `${r.ms.toFixed(1)} ms wall (render) · ${r.cpuMs.toFixed(1)} ms CPU push (${r.renderCpuMs.toFixed(1)} render + ${r.cloneCpuMs.toFixed(1)} clone) · ${r.writes} list rebuilds (${r.rows} rows) · ${r.replaced} row replacements · ${r.nodes} nodes created`;
 // Several runs: a single run's ms swings with the JIT and GC; the rebuild and node counts do not.
 // CPU time is reported beside wall time because a loaded machine stretches wall time, not CPU.
 function median(runs) {
   const pick = (k) => { const v = runs.map((r) => r[k]).sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; };
   const r = runs[0];
-  return { ms: pick('ms'), cpuMs: pick('cpuMs'), writes: r.writes, rows: r.rows, nodes: r.nodes };
+  return { ms: pick('ms'), cpuMs: pick('cpuMs'), renderCpuMs: pick('renderCpuMs'), cloneCpuMs: pick('cloneCpuMs'), writes: r.writes, rows: r.rows, replaced: r.replaced, nodes: r.nodes };
 }
 const REPS = Math.max(1, Number(process.env.BENCH_REPS) || 5);
 const MODES = [{ name: 'advancing', advanceClock: true }, { name: 'frozen', advanceClock: false }];
 // Interleave every render and mode inside each round, rotating the order, so machine drift and
 // the JIT warm-up land on all variants alike instead of on whichever ran first.
+// Groups are keyed by the full path, never by the display label: one label for two files would
+// merge their runs, and with BENCH_REPS=1 each group would silently lose half its samples.
+const groupKey = (v, m) => v.file + '\0' + m.name;
 const samples = new Map();
-for (const v of VARIANTS) for (const m of MODES) samples.set(v.label + ' ' + m.name, []);
+for (const v of VARIANTS) for (const m of MODES) samples.set(groupKey(v, m), []);
 for (let r = 0; r < REPS; r++) {
   const rot = (arr, k) => arr.map((_, i) => arr[(i + k) % arr.length]);
   const variants = rot(VARIANTS, r);
   const modes = rot(MODES, r);
-  for (const m of modes) for (const v of variants) samples.get(v.label + ' ' + m.name).push(run({ advanceClock: m.advanceClock, uiFile: v.file }));
+  for (const m of modes) for (const v of variants) samples.get(groupKey(v, m)).push(run({ advanceClock: m.advanceClock, uiFile: v.file }));
 }
 if (JSON_OUT) {
   for (const v of VARIANTS) for (const m of MODES) {
-    const runs = samples.get(v.label + ' ' + m.name);
+    const runs = samples.get(groupKey(v, m));
     const stat = (k) => { const a = runs.map((r) => r[k]).sort((x, y) => x - y); return { median: a[Math.floor(a.length / 2)], min: a[0], max: a[a.length - 1] }; };
-    const wall = stat('ms'), cpu = stat('cpuMs');
-    console.log(JSON.stringify({ variant: v.label, mode: m.name, pushes: PUSHES, notifs: NOTIFS, total: TOTAL, reps: REPS,
+    const wall = stat('ms'), cpu = stat('cpuMs'), renderCpu = stat('renderCpuMs'), cloneCpu = stat('cloneCpuMs');
+    const stable = ['writes', 'rows', 'replaced', 'nodes'].every((k) => runs.every((r) => r[k] === runs[0][k]));
+    console.log(JSON.stringify({ file: v.file, variant: v.label, mode: m.name, pushes: PUSHES, notifs: NOTIFS, total: TOTAL, reps: REPS,
       ms: wall.median, perPush: wall.median / PUSHES, min: wall.min, max: wall.max,
       cpuMs: cpu.median, cpuPerPush: cpu.median / PUSHES, cpuMin: cpu.min, cpuMax: cpu.max,
-      writes: runs[0].writes, rows: runs[0].rows, nodes: runs[0].nodes }));
+      renderCpuMs: renderCpu.median, cloneCpuMs: cloneCpu.median,
+      writes: runs[0].writes, rows: runs[0].rows, replaced: runs[0].replaced, nodes: runs[0].nodes, countsStable: stable }));
   }
 } else {
   console.log(`${PUSHES} unchanged pushes (${PER_SECOND}/s for ${SECONDS}s), ${NOTIFS} notifications of ${TOTAL} items, ${Math.min(TOTAL, 400)} shown, median of ${REPS} interleaved rounds:`);
   for (const m of MODES) {
     console.log(`  clock ${m.name}:`);
     for (const v of VARIANTS) {
-      const runs = samples.get(v.label + ' ' + m.name);
+      const runs = samples.get(groupKey(v, m));
       const range = (k) => { const a = runs.map((r) => r[k]).sort((x, y) => x - y); return `${a[0].toFixed(1)}–${a[a.length - 1].toFixed(1)}`; };
       const med = median(runs);
       console.log(`    ${v.label.padEnd(28)} ${fmt(med)} · ${(med.ms / PUSHES).toFixed(3)} ms/push · wall range ${range('ms')} · CPU range ${range('cpuMs')}`);

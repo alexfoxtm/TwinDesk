@@ -8138,3 +8138,75 @@ The dominant remaining cost is not avoidable this way: `describe()` runs for eve
 - `opt` is an analytical scratch variant. It is not in the tree and no production edit is proposed here.
 - 350 items are all shown; above 400 the list cap would change the row count. The state is unchanged pushes only; no visible edit or suffix change is timed, they are only covered behaviorally by the test.
 - Nothing is pushed.
+
+---
+
+# Receipt R2: Activity unchanged-push CPU correction (SubQ writer, review round 2)
+
+- Worktree: this one, base/current `e1997edb0e94470f7239235c4068d77d1a5e5ee3` (the commit the correction reviews).
+- Files: `mac/bench/notif-history-bench.js`, `docs/tests.md` (one row sentence), this receipt. No production file changed: `shared/ui-timeline.js` is untouched.
+- Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; the host node is 26.15.0).
+- No push, device, real notification, signing, stash, delegation or heavy build.
+
+## Findings corrected (R2 Astra HOLD)
+
+The first Activity bench receipt is the section above this one. It is kept as written; each of its claims is qualified here.
+
+| Prior claim | What was wrong | Now |
+|---|---|---|
+| "CPU is `process.cpuUsage` around the same loop (the `structuredClone` of the state is outside the timing, as before)" | Only the wall interval excluded the clone: `t0` was taken after `structuredClone`, but `cpu0` was taken before the loop, so the CPU figure included every clone. | `cpuMs` is named and printed as the whole push, clone-inclusive; `renderCpuMs` (that total minus the clone intervals) and `cloneCpuMs` are reported beside it. The text says "wall (render)" and "CPU push (render + clone)". |
+| The CPU medians and every percentage derived from them: primary +20.1% / +23.7%, opt recovers 35% / 52%; second run +18.4% / +20.3%, 38% / 43%; third run +25.7% / +23.9%, 37% / 35%; and the commit message's "about 20% CPU" | They are clone-inclusive. The clone is the same work in every variant, so for the slower variant a ratio on clone-inclusive CPU is **smaller** than the render-only one; the reported deltas understate the render change. They are not withdrawn as measurements, only relabeled. | The primary run is remeasured with the split below. The second and third runs were not rerun; their percentages stay clone-inclusive and are qualified, not corrected numerically. |
+| Variant grouping by `label` = parent directory name + file name | Two different files named `shared/ui-timeline.js` got one label, so they shared one `samples` array: with `BENCH_REPS=1` each group held two runs, and the JSON printed a group twice with different values. | Variants are deduplicated by resolved full path and grouped by that path; the display label is the shortest trailing path segments unique among the variants. |
+| "0 list rebuilds, 0 rows rebuilt and 0 nodes created" | One `rows` counter was incremented both by a full `replaceChildren` rebuild and by an in-place `replaceChild`, so "rows rebuilt" could not tell a rebuild from an individual replacement. | `writes` / `rows` count full list rebuilds and their rows, `replaced` counts individual `replaceChild` calls, and JSON adds `countsStable` (true only when every rep agrees). |
+
+## Grouping, before and after (BENCH_REPS=1, 1 push)
+
+`BENCH_UI=.../check-sync/shared/ui-timeline.js,.../check-opt/shared/ui-timeline.js`:
+
+| Bench | JSON lines | Distinct groups | Labels | min = median = max |
+|---|---|---|---|---|
+| `e1997edb` | 4, two of each label | 2 (advancing, frozen) | both `shared/ui-timeline.js` | no (advancing 5.1–6.5 ms) |
+| this tree | 4 | 4 (2 files × 2 modes) | `check-sync/shared/ui-timeline.js`, `check-opt/shared/ui-timeline.js` | yes, every group |
+
+## Individual replacement counts (scratch render, not committed)
+
+A scratch `ui-timeline.js` in `~/orca/tmp/notif-bench-43263/replace-check.js` replaces exactly one list row per push through `replaceChild`. With `BENCH_REPS=3` and 5 pushes, every group reports `replaced` 5 (= the pushes), `writes` 0, `rows` 0, `nodes` 5, `countsStable` true. The same counter is 0 in every Activity group below, so an unchanged push neither rebuilds the list nor replaces a row.
+
+## Remeasured primary with the split
+
+`BENCH_REPS=15 BENCH_NOTIFS=50 BENCH_TOTAL=350 BENCH_UI=base,sync,opt node mac/bench/notif-history-bench.js 1 300`, pinned Node 22.24.0. `base` = `b50a972a`, `sync` = `a6d3dfde`, `opt` = the analytical scratch variant, all from `~/orca/tmp/notif-bench-43263`. Medians over 15 interleaved rounds; wall is render-only, CPU is in ms.
+
+| Variant | Mode | Wall (render) [range] | Push CPU (clone-inclusive) [range] | Render CPU | Clone CPU |
+|---|---|---|---|---|---|
+| `base` | advancing | 361.6 [266.7–636.7] | 351.9 [336.3–398.2] | 297.0 | 54.3 |
+| `sync` | advancing | 390.3 [315.1–751.7] | 415.6 [377.5–444.7] | 362.5 | 54.4 |
+| `opt` | advancing | 391.6 [288.4–878.2] | 378.5 [352.7–433.7] | 326.1 | 52.4 |
+| `base` | frozen | 327.0 [260.0–556.3] | 357.6 [317.3–388.3] | 305.5 | 53.1 |
+| `sync` | frozen | 342.8 [301.5–890.4] | 393.9 [366.1–448.1] | 337.1 | 52.0 |
+| `opt` | frozen | 313.6 [282.7–736.9] | 360.4 [344.5–411.1] | 309.4 | 50.6 |
+
+- The clone is 50.6–54.4 ms in every group, 13–15% of the push CPU, and is the same work for all three variants.
+- `sync` vs `base`: advancing +18.1% clone-inclusive, **+22.0% render-only**; frozen +10.2% clone-inclusive, **+10.3% render-only**.
+- `opt` vs `sync`: advancing −8.9% clone-inclusive, −10.0% render-only; frozen −8.5%, −8.2%.
+- The direction and the order (`sync` slower than `base`; `opt` faster than `sync`) match the first receipt in both modes. The exact percentage is still unstable on this host (load average 40 on 18 cores during this run), which is why the first receipt's numbers and these differ.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Syntax | `node --check mac/bench/notif-history-bench.js` | 0 |
+| Production Activity tests, unchanged tree | `node shared/test/timeline.js` | 0 |
+| Default invocation still works | `node mac/bench/notif-history-bench.js 2 1` | 0 |
+| Grouping, this tree | `BENCH_REPS=1 BENCH_JSON=1 BENCH_UI=.../check-sync/shared/ui-timeline.js,.../check-opt/shared/ui-timeline.js node mac/bench/notif-history-bench.js 1 1` | 0 (4 groups, 2 labels, min = median = max each) |
+| Grouping, `e1997edb` | the same against the previous bench | 0 (2 groups, one label twice, min ≠ max) |
+| Individual replacements | `BENCH_REPS=3 BENCH_JSON=1 BENCH_UI=.../replace-check.js node mac/bench/notif-history-bench.js 1 5` | 0 (`replaced` 5, `writes` 0, `rows` 0, `nodes` 5, `countsStable` true) |
+| Remeasured primary | `BENCH_REPS=15 BENCH_NOTIFS=50 BENCH_TOTAL=350 BENCH_UI=... node mac/bench/notif-history-bench.js 1 300` | 0 |
+
+## Limits
+
+- CPU is process-wide rusage: it includes V8 background compilation, GC and the loop's own sampling. `renderCpuMs` is the push total minus the measured clone intervals; a GC that the clone's allocations trigger during a render is still counted as render.
+- Wall and CPU cover different intervals (wall: render only; CPU: the whole push). They must not be divided into each other; the wall columns are context only.
+- Each field is its own median over the reps, so `cpuMs` is not exactly `renderCpuMs + cloneCpuMs` (e.g. `sync` advancing 415.6 vs 362.5 + 54.4).
+- JSON reports the counters of the first rep and `countsStable` for all of them; the text report shows the median run's counters. They agreed in every group here.
+- The synthetic DOM, the node-count lower bound, the 400-row cap and the unchanged-pushes-only scope of the first receipt still stand. The second and third comparison runs were not rerun.
+- Nothing is pushed.
