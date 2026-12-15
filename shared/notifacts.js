@@ -296,7 +296,9 @@ function present(n, item, m, { from, code, icon, otpId, autoCopy = true } = {}) 
         armTarget: typeof n.armOtpTarget === 'function' ? (id) => n.armOtpTarget(id) : null,
       });
     }
-    n.pop.show(item, { from, code, icon, otpId: otpId || '' });
+    // A pop-up that gave way (every slot a Reply draft) showed nothing: not 'popup', so a caller
+    // does not count it as shown or mark its offer presented.
+    if (!n.pop.show(item, { from, code, icon, otpId: otpId || '' })) return 'none';
     return 'popup';
   }
   if (item.live) {

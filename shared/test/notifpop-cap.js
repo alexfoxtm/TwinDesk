@@ -22,6 +22,7 @@ const electron = {
 const load = Module._load;
 Module._load = function (request, ...rest) { return request === 'electron' ? electron : load.call(this, request, ...rest); };
 const { NotifPop } = require('../notifpop.js');
+const { present } = require('../notifacts.js');
 
 const from = (w) => ({ sender: w.webContents });
 const item = (id) => ({ id, app: 'com.fixture', title: id, reply: true });
@@ -92,6 +93,32 @@ const ids = (pop) => pop.wins.map((w) => w.id);
   pop.show(item('B'));
   assert.deepStrictEqual(ids(pop), ['B', 'A']);
   assert.strictEqual(windows[0].closed, false);
+  pop.closeAll();
+}
+
+// A reused ID from another phone while every slot is a draft is dropped without pinning the
+// draft: a later update from the original phone still reaches it, and no duplicate opens.
+{
+  const pop = fresh();
+  for (const id of ['A', 'B', 'C']) pop.show(item(id));
+  for (const win of windows) handlers['notifpop:typing'](from(win));
+  pop.show({ ...item('A'), from: 'phone-b', replySession: 'offer-b' }); // dropped: no slot can open
+  handlers['notifpop:reply'](from(windows[1]), 'Synthetic answer'); // B leaves, so a slot frees
+  pop.show({ ...item('A'), body: 'updated' });
+  assert.strictEqual(pop.wins.filter((w) => w.id === 'A').length, 1, 'no duplicate A');
+  assert.strictEqual(pop.wins.find((w) => w.id === 'A').item.body, 'updated', 'the original draft got the update');
+  pop.closeAll();
+}
+
+// A dropped pop-up reports that nothing was shown, so a caller's shown count and an offer's
+// presented mark do not move for it.
+{
+  const pop = fresh();
+  for (const id of ['A', 'B', 'C']) pop.show(item(id));
+  for (const win of windows) handlers['notifpop:typing'](from(win));
+  assert.strictEqual(pop.show(item('D')), null, 'a dropped pop-up returns nothing');
+  const n = { cfg: { style: 'twindesk' }, pop };
+  assert.strictEqual(present(n, { ...item('D'), app: 'com.fixture' }, {}), 'none', 'a dropped pop-up is not a shown one');
   pop.closeAll();
 }
 

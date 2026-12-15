@@ -4704,3 +4704,42 @@ nothing closes.
 ## Unresolved
 
 None.
+
+---
+
+# Receipt: the pop-up cap pins only an opened replacement, and a drop is not a show (SubQ writer FIX, round 2/3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-4effc393-c54d0a866162c156`
+- Branch: `t3/preserve-notification-reply-drafts`, base `a013a615` (round 1)
+- Files: `shared/notifpop.js`, `shared/notifacts.js`, `shared/test/notifpop-cap.js`, `docs/tests.md`, this receipt. No push, no device, no signing, no heavy build, no delegation.
+
+## Findings and fix
+
+1. **A dropped pop-up still pinned the draft it could not replace.** `show()` set `had.pinned = true` as soon as a reused ID conflicted with a typed Reply, before the cap loop; when every slot was a draft the loop then dropped the new pop-up. The pinned draft was skipped by every later `find`, so an update from its own phone opened a second window for the same ID once a slot freed. Pinning now happens after the cap loop, only when the replacement window really opens; a drop leaves the draft unpinned, so its updates still update it in place and no duplicate opens.
+2. **A dropped pop-up was reported as shown.** `show()` returned nothing in every path and `present()` always answered `'popup'`, so Direct and Mesh incremented `shown` (and held a pop-up's sound) for a pop-up that never opened, and `_presentOtpOffer()` marked a synthetic offer presented. `show()` now returns its window when it showed or updated one and `null` when it dropped the pop-up; `present()` maps `null` to `'none'`.
+
+## Tests (red first)
+
+`shared/test/notifpop-cap.js` adds two synthetic cases (Electron stubbed, no real message, contact or device):
+
+- three drafts, a reused ID from another phone, then a Reply closes one draft: the update from the original phone must update the original window and no second `A` may open;
+- with every slot a draft, the dropped pop-up returns `null` and `present()` answers `'none'`.
+
+| Check | Command | Exit |
+|---|---|---|
+| New pin case, before the fix | `node shared/test/notifpop-cap.js` | 1 (`AssertionError: no duplicate A`, `2 !== 1`) |
+| New drop case, before its fix (pin fixed) | same, in a scratch copy with `shared/notifacts.js` at `HEAD` | 1 (`AssertionError: a dropped pop-up is not a shown one`, `'popup' !== 'none'`) |
+| Both fixes, green | `node shared/test/notifpop-cap.js` | 0 (`notifpop cap ok`) |
+| Existing pop-up behavior | `node shared/test/notifpop.js` | 0 (`notifpop ok`) |
+| Adjacent shared notification tests | every `shared/test/notif*.js` | 0 each |
+| Mac notification suites | `notif-gear-settings`, `notif-launch.test`, `notif-open-app.test`, `notif-reply.test`, `notification-permission`, `mesh/notif-actions.test` | 0 each |
+| Syntax | `node --check shared/notifpop.js`, `shared/notifacts.js`, `shared/test/notifpop-cap.js` | 0 each |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`26 reachable, 0 not`) |
+
+Interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin). Exits read from the log.
+
+## Limitations
+
+- The fixture stubs Electron windows and IPC; it checks the manager's list, pinning and return value, not real window drawing or focus.
+- The `shown` counters live in `mac/notifs.js` and `mac/mesh/notifs.js`; the test checks the `present()` answer they branch on, not the counters themselves.
+- No device, real notifications, signing, build, push or delegation ran.

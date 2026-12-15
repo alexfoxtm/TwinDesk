@@ -135,37 +135,42 @@ class NotifPop {
     if (w.win && !w.win.isDestroyed()) w.win.webContents.send('notifpop:state', this._view(w));
   }
 
+  // Returns the window it showed or updated, or null when it showed nothing (a dropped pop-up),
+  // so a caller never counts one that never opened.
   show(item, extra = {}) {
-    if (!item || !item.id) return;
+    if (!item || !item.id) return null;
     this._wire();
-    if (item.live && this.closed.has(item.id)) return; // closed while it was filling
+    if (item.live && this.closed.has(item.id)) return null; // closed while it was filling
     // An open Reply draft stays bound to its own device, session and offer: a reused ID from
     // another phone or a new offer gets its own window instead of replacing the draft's target.
     const had = this.wins.find((w) => w.id === item.id && !w.pinned);
-    if (had && had.typing && (had.item.from !== item.from || had.item.replySession !== item.replySession)) had.pinned = true;
-    else if (had) {
+    const taken = !!(had && had.typing && (had.item.from !== item.from || had.item.replySession !== item.replySession));
+    if (had && !taken) {
       had.item = item;
       had.extra = { ...had.extra, ...extra };
       had.expired = false;
       had.notice = '';
       this._state(had);
       this._arm(had);
-      return;
+      return had;
     }
     // A finished progress bar never seen start: nothing to show it filling, a plain one is enough.
     // The cap closes the oldest window that is not a Reply being typed: a draft is never closed to
     // make room for a new pop-up. When every slot holds one, this pop-up gives way instead: it is
-    // dropped before it opens, so the drafts and the cap both stay.
+    // dropped before it opens, so the drafts and the cap both stay. The draft is pinned only once
+    // its replacement really opens, or a dropped one would send its later updates to a new window.
     while (this.wins.length >= MAX) {
       const victim = [...this.wins].reverse().find((x) => !x.typing);
-      if (!victim) return;
+      if (!victim) return null;
       this._close(victim);
     }
+    if (taken) had.pinned = true;
     const w = { id: item.id, item, extra, h: 120 };
     this.wins.unshift(w);
     if (extra && extra.otpId && this.opts.armTarget) void this.opts.armTarget(extra.otpId);
     this._open(w);
     this._arm(w);
+    return w;
   }
 
   gone(id, from) {
