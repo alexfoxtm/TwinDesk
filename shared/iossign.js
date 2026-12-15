@@ -1605,18 +1605,32 @@ class IosSign extends EventEmitter {
   // seen}, once for each device's expiry (cfg.told, a map per device), for a desktop notification.
   _sayExpired() {
     if (this._local() || this.run || this.cfg().on !== true) return;
-    const x = this._expired(this._udid());
-    const td = x && x.apps.find((a) => a.twindesk);
-    if (!td) return;
+    // The selected device's card is the page's: while its TwinDesk has expired, that expiry is the
+    // notice, and its own entry decides whether it was said. A healthy selection hides nothing:
+    // every known device with an expired TwinDesk is then considered, so one device's expiry never
+    // keeps another's from being said.
+    const sel = this._udid();
+    const own = sel ? this._expired(sel) : null;
+    const xs = own && own.apps.some((a) => a.twindesk) ? [own]
+      : Object.keys(this.apps).reverse().map((u) => this._expired(u))
+        .filter((x) => x && x.apps.some((a) => a.twindesk))
+        .map((x) => ({ ...x, seen: this.devices.some((d) => d.udid === x.udid) }));
     // Per device, so one device expiring doesn't hide another's. An older saved string (one
     // device's last, "udid expires") is read as that device's entry.
     const saved = this.cfg().told;
     const told = saved && typeof saved === 'object' ? saved
       : typeof saved === 'string' && saved ? { [saved.split(' ')[0]]: saved } : {};
-    const key = `${x.udid} ${td.expires}`;
-    if (told[x.udid] === key) return;
-    this.setCfg({ told: { ...told, [x.udid]: key } });
-    this.emit('expired', { udid: x.udid, name: x.name, seen: x.seen });
+    const next = { ...told };
+    let said = false;
+    for (const x of xs) {
+      const td = x.apps.find((a) => a.twindesk);
+      const key = `${x.udid} ${td.expires}`;
+      if (told[x.udid] === key) continue;
+      next[x.udid] = key;
+      said = true;
+      this.emit('expired', { udid: x.udid, name: x.name, seen: x.seen });
+    }
+    if (said) this.setCfg({ told: next });
   }
 
   // Update TwinDesk on the device to the latest release: this computer's copy, or the iPhone's app.

@@ -795,6 +795,30 @@ const until = async (what, fn) => {
   assert.strictEqual(told2.length, 3, 'the legacy shape still remembers A');
   r.sign.close();
 
+  // A healthy selected phone does not hide another known phone's expiry: the notice follows each
+  // device's expiry, once each, and never moves the selected target.
+  r = rig({ keep: false });
+  await until('the device', () => r.sign.view.udid === UDID && r.sign.view.available);
+  r.sign.devices = [{ udid: UDID, name: 'Healthy Phone' }, { udid: UDID2, name: 'Expired Phone' }];
+  const told3 = [];
+  r.sign.on('expired', (x) => told3.push([x.udid, x.name, x.seen]));
+  r.sign.apps[UDID] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: Math.floor(Date.now() / 1000) + 86400, twindesk: true }];
+  r.sign.apps[UDID2] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: goneAt, twindesk: true }];
+  r.sign.setCfg({ device: { 'phone-1': UDID } });
+  assert.strictEqual(r.sign._udid(), UDID, 'the healthy phone is selected');
+  assert.strictEqual(r.sign.view.expired, null, 'its card shows nothing expired');
+  r.sign._sayExpired();
+  assert.deepStrictEqual(told3, [[UDID2, 'Expired Phone', true]], 'the other phone’s expiry is still said');
+  r.sign._sayExpired();
+  assert.deepStrictEqual(told3, [[UDID2, 'Expired Phone', true]], 'once for that expiry');
+  assert.strictEqual(r.sign._udid(), UDID, 'saying it does not move the selected target');
+  assert.strictEqual(r.sign.view.expired, null, 'nor put another phone’s card on the page');
+  r.sign.setCfg({ on: false });
+  r.sign.apps[UDID2][0].expires = goneAt - 5;
+  r.sign._sayExpired();
+  assert.strictEqual(told3.length, 1, 'switched off: nothing is said');
+  r.sign.close();
+
   // USB keeps A selected after the live session moves to B. revive asks the iPhone only for that
   // same device, as refreshAll does, and does not queue B.
   r = rig({ keep: false, auto: false, mode: 'apple' });
