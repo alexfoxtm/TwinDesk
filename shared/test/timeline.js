@@ -294,6 +294,7 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel', opts
     setAttribute(k, v) { this.attrs[k] = String(v); }
     append(...items) { for (const c of items) if (c != null && c !== false) this.children.push(c); }
     replaceChildren(...items) { this.children = items.filter((c) => c != null && c !== false); }
+    replaceChild(next, old) { const i = this.children.indexOf(old); if (i >= 0) this.children[i] = next; return old; }
     get textContent() { return this._text + this.children.map((c) => typeof c === 'string' ? c : c.textContent).join(''); }
     set textContent(v) { this._text = v == null ? '' : String(v); this.children = []; }
   }
@@ -633,4 +634,78 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   assert.strictEqual(copy(), first, 'same id, time and preview: the same button, not a rebuild');
   first.onclick();
   assert.deepStrictEqual(calls, ['Ping\n' + prefix + ' second'], 'Copy reads the current item, not the stale one');
+}
+
+// The same change +1 ms later, still inside one 15 s bucket: there is no time to age, so the
+// repaint returns early, and Copy must still read the current item rather than the one its
+// button was built with.
+{
+  let now = 1700000000000;
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(now); }
+    static now() { return now; }
+  }
+  const calls = [];
+  const h = harness({ copyLiteral: (t) => calls.push(t) }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: (ts) => `ago ${Math.round((now - ts) / 1000)}`,
+  });
+  const prefix = 'p'.repeat(400); // the visible body cap (TL.BODY)
+  const state = { notifs: { history: [{ id: 'n1', at: now, appName: 'Mail', title: 'Ping', body: prefix + ' first' }] } };
+  h.render(state);
+  const row = h.list.children[0];
+  const copy = () => row.children.find((c) => c.tag === 'button');
+  const first = copy();
+  assert.ok(first, 'the notification has a Copy button');
+  const bucketOf = (ms) => Math.floor(ms / 15000);
+  now += 1;
+  assert.strictEqual(bucketOf(now), bucketOf(now - 1), 'the fixture stays inside the bucket');
+  state.notifs.history[0] = { ...state.notifs.history[0], body: prefix + ' second' };
+  h.render(state);
+  assert.strictEqual(h.list.children[0], row, 'same bucket: the same row node, not a rebuild');
+  assert.strictEqual(copy(), first, 'same id, time and preview: the same button');
+  first.onclick();
+  assert.deepStrictEqual(calls, ['Ping\n' + prefix + ' second'], 'Copy reads the current item within the bucket too');
+}
+
+// A visible edit +1 ms later, still inside one 15 s bucket: the row must show the new title.
+// Reusing the row only to refresh the item it acts on would leave the old title on screen
+// while Copy reads the new one.
+{
+  let now = 1700000000000;
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(now); }
+    static now() { return now; }
+  }
+  const calls = [];
+  const h = harness({ copyLiteral: (t) => calls.push(t) }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: (ts) => `ago ${Math.round((now - ts) / 1000)}`,
+  });
+  const state = {
+    notifs: {
+      history: [
+        { id: 'n1', at: now, appName: 'Mail', title: 'Room A', body: 'hello' },
+        { id: 'n2', at: now - 1000, appName: 'Chat', title: 'Other', body: 'there' },
+      ],
+    },
+  };
+  h.render(state);
+  const titleOfRow = (r) => r.children[1].children[0].textContent;
+  const copyOf = (r) => r.children.find((c) => c.tag === 'button');
+  const first = h.list.children[0];
+  const other = h.list.children[1];
+  const otherCopy = copyOf(other);
+  assert.ok(titleOfRow(first).startsWith('Room A'));
+  const bucketOf = (ms) => Math.floor(ms / 15000);
+  now += 1;
+  assert.strictEqual(bucketOf(now), bucketOf(now - 1), 'the fixture stays inside the bucket');
+  state.notifs.history[0] = { ...state.notifs.history[0], title: 'Room B' };
+  h.render(state);
+  assert.ok(titleOfRow(h.list.children[0]).startsWith('Room B'), 'the edited title is shown, not the old one');
+  assert.strictEqual(h.list.children[1], other, 'an unchanged row keeps its node');
+  assert.strictEqual(copyOf(h.list.children[1]), otherCopy, 'an unchanged row keeps its button');
+  calls.length = 0;
+  copyOf(h.list.children[0]).onclick();
+  assert.deepStrictEqual(calls, ['Room B\nhello'], 'Copy reads the item the row shows');
 }

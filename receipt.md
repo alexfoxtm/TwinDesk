@@ -8284,3 +8284,103 @@ Each scratch tree has `ui-media.js` at its root and the fixture under `test/`; t
 - One mount, three scenarios in sequence: scenario 2 runs after scenario 1's Escape, and
   scenario 3 after scenario 2, so the tiles are `a,b,c` → `b,c` → none.
 - `window.I18n` is absent, so labels are the English fallback; one time zone (this Mac's).
+
+---
+
+# Receipt: Activity Copy stays current inside one clock bucket
+
+- Worktree: this one, base `f428c5a3` (the Activity repaint and cross-tick Copy receipts above)
+- Files: `shared/ui-timeline.js`, `shared/test/timeline.js`, `docs/tests.md`, this receipt. No push, no device, no real notification, no signing, no build.
+
+## Finding
+
+The cross-tick fix above refreshed a row's descriptor only when the 15 s bucket moved. Inside one bucket `paint()` returned before that: `if (key === lastKey) { if (bucket === lastBucket) return; ... }`. The paint key is `[category, query, [id, at, meta.state, meta.copy, meta.historyId]]`, and a notification's `body` is capped at `TL.BODY` (400) in the title while `copyText` keeps up to `TL.COPY` (8000). A notification whose suffix changed past 400 characters therefore kept the same key and the same bucket, the row was not touched, and its Copy button still closed over the item it was built with.
+
+## Fix
+
+In the same-bucket early return, keep each row's item current in place: `for (let i = 0; i < rows.length; i++) rows[i].it = shownItems[i];`. The key is unchanged, so the rows and `shownItems` have the same length and order. No row is rebuilt, no time text is rewritten, and the bucket check still skips `describe`, `setTime` and `replaceChildren`. The bucket-change path and the rebuild path are unchanged.
+
+## Tests
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix (+1 ms, same bucket, same id/time/400-char preview, changed suffix) | `node shared/test/timeline.js` | 1 (`Copy reads the current item within the bucket too`: got `... first`, expected `... second`) |
+| After the fix | `node shared/test/timeline.js` | 0 |
+| Feed wiring | `node shared/test/ui-feed.js` | 0 (3 pass) |
+| Mac feature wiring | `node shared/test/i18n-mac-features.js` | 0 |
+| Syntax | `node --check shared/ui-timeline.js shared/test/timeline.js` | 0 each |
+
+## Benchmark (counts unchanged)
+
+`BENCH_REPS=3 node mac/bench/notif-history-bench.js 10 90` - 900 unchanged pushes, 600 synthetic multi-device items, 400 shown, median of 3, fake DOM.
+
+| | list rebuilds | rows rebuilt | nodes created |
+|---|---|---|---|
+| clock advancing (real bucket) | 0 | 0 | 0 |
+| clock frozen | 0 | 0 | 0 |
+
+The added work is one property assignment per shown row on a same-bucket push (at most 400), with no DOM write; the benchmark's ms is machine noise and is not used as evidence.
+
+## Limits
+
+- The regression is synthetic: a fake clock, a 400-character prefix plus a changed suffix, and a DOM stub. The ms is not a real window's time; nothing was measured on a real window.
+- Displayed title, extra and detail can still lag a same-bucket change until the next bucket rebuilds the row; only the item the buttons act on is refreshed here.
+- No real notification, clipboard, device, input, contact, signing, stash, push, delegation or heavy build. The commit is local.
+
+---
+
+# Receipt: Activity rows agree with what they show inside a bucket
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-40199bab-b2df1d002b0e48a1`, base `4e3821f1`
+- Files: `shared/ui-timeline.js`, `shared/test/timeline.js`, `mac/bench/notif-history-bench.js`, `docs/tests.md`, this receipt. No push, no device, no real notification, no signing, no build.
+
+## Finding
+
+R2 review (Astra) held: a visible edit +1 ms later, inside one 15 s bucket, changed a row's title from `Room A` to `Room B`. The same-bucket path refreshed only `rows[i].it`, the object the buttons close over, and wrote no DOM. The row still displayed `Room A` while its Copy read `Room B`: what was shown and what the action used disagreed.
+
+The paint key (`[category, query, [id, at, meta.state, meta.copy, meta.historyId]]`) does not cover a title, a detail, a path, or whether Copy exists, so the edit reached the reuse branch.
+
+## Fix
+
+`sync(next, age)` replaces both the same-bucket assignment and the bucket-moved describe comparison:
+
+- Each row is described (`describe`), and `sameKey` compares `describeKey` field by field.
+- Equal: the existing descriptor object is refreshed in place (`Object.assign(d, next[i], { timeEl: d.timeEl })`), so a suffix past the 400-char preview stays current for Copy, and its time is aged only when the bucket moved. The node, its buttons, their state and focus stay.
+- Different: only that row is rebuilt (`list.replaceChild(rowOf(next[i]), list.children[i])`); the other rows keep their nodes and buttons.
+- A changed paint key still does the full rebuild.
+
+The test harness and the benchmark gained `replaceChild` to mirror the DOM; the benchmark counts a replaced row in `rowsBuilt`.
+
+## Tests
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; host 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix (visible title edit, +1 ms, same bucket) | `node shared/test/timeline.js` | 1 (`the edited title is shown, not the old one`) |
+| After the fix | `node shared/test/timeline.js` | 0 |
+| Feed wiring | `node shared/test/ui-feed.js` | 0 (3 pass) |
+| Mac feature wiring | `node shared/test/i18n-mac-features.js` | 0 |
+| Syntax | `node --check shared/ui-timeline.js shared/test/timeline.js mac/bench/notif-history-bench.js` | 0 |
+
+The regression: two notifications, the first titled `Room A`; +1 ms and the title becomes `Room B`; the row must show `Room B`, the unchanged second row must keep its node and button, and the first row's Copy must read `Room B\nhello`.
+
+## Benchmark (counts unchanged)
+
+`BENCH_REPS=3 node mac/bench/notif-history-bench.js 10 90` - 900 unchanged pushes, 600 synthetic multi-device items, 400 shown, fake DOM. The base `4e3821f1` was run from a temp copy of the tree, not a second worktree.
+
+| | list rebuilds | rows rebuilt | nodes created |
+|---|---|---|---|
+| `4e3821f1` (base) | 0 | 0 | 0 |
+| this change | 0 | 0 | 0 |
+
+The extra work is per row per push: `describe` plus a field-by-field key compare for up to 400 rows, with no DOM write. The ms is not evidence: the same code gave 11,785.1/3,503.8 and 4,210.7/5,659.4 (advancing/frozen, medians of 3 and 5) against the base's 1,291.2/1,299.3, so it moves with machine load.
+
+## Limits
+
+- The regression is synthetic: a fake clock and a DOM stub. Nothing ran in a real window.
+- A row whose visible fields or actions changed is now rebuilt, but the check costs `describe` over every shown row on every push; the benchmark's ms shows that cost only as noise.
+- `sameKey` trusts the paint key for ordering: when it is unchanged the rows and shown items have the same length and ids, so index-wise replacement is exact. A reorder or a removal changes the paint key and still takes the full rebuild.
+- No real notification, clipboard, device, input, contact, signing, stash, push, delegation or heavy build. The commit is local.

@@ -177,6 +177,26 @@ UI.tab({
       };
     }
     const describeKey = (d) => [d.it.id, d.kind, d.title, d.literal, d.extra, d.detail, d.canCopy, d.canReveal];
+    const sameKey = (a, b) => {
+      const x = describeKey(a), y = describeKey(b);
+      return x.length === y.length && x.every((v, i) => v === y[i]);
+    };
+    // Bring the shown rows to `next` without rebuilding a row whose description is unchanged:
+    // its node, its buttons, their state and focus stay. An unchanged row's descriptor is
+    // refreshed in place, so a suffix past the preview stays current for Copy, and its time is
+    // aged when the clock moved. A row whose visible fields or actions changed is replaced.
+    function sync(next, age) {
+      for (let i = 0; i < next.length; i++) {
+        const d = rows[i];
+        if (sameKey(d, next[i])) {
+          Object.assign(d, next[i], { timeEl: d.timeEl });
+          if (age) setTime(d);
+        } else {
+          list.replaceChild(rowOf(next[i]), list.children[i]);
+          rows[i] = next[i];
+        }
+      }
+    }
     function setTime(d) {
       if (!d.timeEl) return;
       const when = whenOf(d.it.at);
@@ -227,24 +247,15 @@ UI.tab({
       list.hidden = none;
       if (none) empty.textContent = !q && category === 'all' && !items.length ? t('No activity yet') : t('No matching items');
       const bucket = Math.floor(Date.now() / 15000);
-      if (key === lastKey) {
-        if (bucket === lastBucket) return;
+      if (key === lastKey && rows.length === shownItems.length) {
+        // The paint key covers id, time and a few meta fields, not everything a row shows or
+        // does: a title, a detail, a path, or whether Copy exists can change under it. Describe
+        // the rows and keep each unchanged one; a suffix past the preview only refreshes Copy,
+        // a visible edit rebuilds that row.
+        const moved = bucket !== lastBucket;
         lastBucket = bucket;
-        // Only the clock moved: age each row's time in place. The rows stay, so their
-        // origin-bound buttons, whatever has focus, and any state a click left on them do too.
-        const next = shownItems.map(describe);
-        if (JSON.stringify(next.map(describeKey)) === JSON.stringify(rows.map(describeKey))) {
-          // Refresh each row's description in the same object its buttons close over: a new
-          // object would leave them acting on the item they were built with, and a field the
-          // preview key does not cover (a notification body past its 400-char preview) would go
-          // stale even though the row looks unchanged.
-          for (let i = 0; i < next.length; i++) {
-            const d = rows[i];
-            Object.assign(d, next[i], { timeEl: d.timeEl });
-            setTime(d);
-          }
-          return;
-        }
+        sync(shownItems.map(describe), moved);
+        return;
       }
       lastKey = key;
       lastBucket = bucket;
