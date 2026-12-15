@@ -4105,3 +4105,31 @@ send.
 Retained in the real loopback test: the throttle bound (50 moves, `< 20` packets), the final
 position, and the down coverage (the host stops, the guest goes down within 1.5 s, and a move falls
 back to WSS `k.mm`). `docs/tests.md` has no row for `shared/inputlane.js`, so it is unchanged.
+
+---
+
+## 2026-12-15 · Input lane tail resends, round 3
+
+Revision of `shared/test/inputlane.js` after the review of `878e9da3` reproduced lost coverage. No
+runtime code changed; this commit follows `878e9da3` on `t3/stabilize-inputlane-tail-resends`.
+
+The round-2 clock test sent one active move, so a mutant that cancels the pending tails when a second
+active MOVE arrives still passed it. A second `withClock` block now sends twice on one active lane:
+the first move `[50, -50]`, then 2 ms later (past `MOVE_GAP_MS`, before either tail) the second move
+`[51, -51]`. It asserts the two one-shot tail timers are exactly `[8, 24]` again after the second
+send, the second move goes at once, nothing at 7 ms, the first resend at 8 ms, nothing at 23 ms, the
+second at 24 ms, and no third after another 200 ms (the 250 ms ping has not fired), with every copy
+after the first carrying `mn 51` and `[51, -51]`. Cancelling the tails on the second send leaves no
+timer, and the final position would never be resent.
+
+| Check | Command | Result |
+|---|---|---|
+| Isolated | `node shared/test/inputlane.js` ×10, then ×25, then ×30 | 9/10 (one unlogged early failure), then 55/55 exit 0 |
+| Under load | 3 rounds of 20 concurrent, then 20 more | 79/80 exit 0; the one failure is an `until` timeout in the real-loopback section, not the synchronous clock block |
+| Control copy | unmutated runtime and test in a scratch tree | exit 0 |
+| Mutation: a second send while active cancels the pending tails | round-1 test · round-2 (`878e9da3`) test · this test | exit 0 · exit 0 · exit 1 (`the second move starts the tail again`) |
+| Mutation: `_tail` clears and returns | round-1 test · round-2 test · this test | exit 1 · exit 1 · exit 1 |
+
+Retained: the first clock block (one send, exactly 8 and 24 ms), the real loopback throttle bound
+(50 moves, `< 20` packets), the final position, and the bounded drain (150 ms quiet, 15 s deadline).
+`docs/tests.md` has no row for `shared/inputlane.js`, so it is unchanged.

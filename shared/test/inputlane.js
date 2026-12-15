@@ -262,6 +262,48 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
     lane.close();
   });
 
+  // ---- a second active move starts the tail again ----
+  // The tail belongs to the latest move: a second move while active must move both resends to
+  // 8 and 24 ms after itself, and every copy must carry its position. Cancelling the pending
+  // tails on the second move (the mutant) leaves no resend at all, so the pointer's final
+  // position would never be sent again.
+  withClock((clock) => {
+    const lane = new L.InputLane({ role: 'guest' });
+    lane.keys = L.deriveKeys(KEY, 'guest');
+    lane.peer = { address: '127.0.0.1', port: 9 };
+    const got = [];
+    lane.sock = { send: (pkt) => got.push(L.open(lane.keys.tx, pkt)) };
+    lane.up = true;
+    lane.lastPong = clock.now();
+    lane.active(true); // the ping is armed, on the clock: it does not fire before 250 ms
+    lane.moveAt = 0;
+    const total = new L.MoveTotals();
+    total.reset(1);
+    for (let i = 0; i < 50; i++) total.add(1, -1);
+    const moves = () => got.filter((p) => p && p.type === L.TYPE.MOVE);
+    lane.sendMove(total.current()); // [50, -50]
+    clock.advance(2); // past MOVE_GAP_MS, before either tail
+    total.add(1, -1); // [51, -51]
+    lane.sendMove(total.current());
+    assert.deepStrictEqual(clock.timeouts(), [8, 24], 'the second move starts the tail again');
+    assert.strictEqual(moves().length, 2, 'the second move goes at once');
+    clock.advance(7);
+    assert.strictEqual(moves().length, 2, 'nothing before 8 ms after the second move');
+    clock.advance(1);
+    assert.strictEqual(moves().length, 3, 'the first resend at 8 ms after the second move');
+    clock.advance(15);
+    assert.strictEqual(moves().length, 3, 'nothing before 24 ms after the second move');
+    clock.advance(1);
+    assert.strictEqual(moves().length, 4, 'the second resend at 24 ms after the second move');
+    clock.advance(200);
+    assert.strictEqual(moves().length, 4, 'no third resend, and the ping added none');
+    assert.deepStrictEqual(moves().slice(1).map((p) => {
+      const s = L.decodeMove(p.body);
+      return [s.mn, s.cx, s.cy];
+    }), [[51, 51, -51], [51, 51, -51], [51, 51, -51]], 'both resends carry the final position');
+    lane.close();
+  });
+
   // ---- two lanes on 127.0.0.1 ----
   {
     const g = new L.InputLane({ role: 'guest' });
