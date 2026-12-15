@@ -7174,3 +7174,62 @@ input, exactly one selected row pointed at by `aria-activedescendant`, at most t
   only shows that a move's cost does not follow the catalog. No screen reader was run.
 - The cap means the committed test never renders a large list: it proves the per-move property,
   not a large-list timing.
+
+---
+
+# 2026-12-15 · Search keyboard navigation: initialize every option and check every press (round 2, from 74eec9c7)
+
+- Branch: `t3/mac-search-keyboard-navigation`, base `74eec9c7` (round 1).
+- Files: `shared/ui-search.js` (option creation), `shared/test/search-keyboard.js`,
+  `docs/tests.md` (its existing row), this receipt.
+- No device or input, contacts, real profile, signing, stash, push, delegation or heavy build.
+  Dismissal (`search-dismiss.js`) is untouched.
+
+## Why (reviewer HOLD)
+
+Round 1 only rewrote the row left and the row entered, but it created each option with
+`role="option"` alone. A row that a move never entered therefore had no `aria-selected` at all,
+where the old full pass always wrote one: after a draw only the first row carried the attribute
+(`true`) and the other 11 carried none. A screen reader reading a row the selection had not yet
+touched lost its "not selected" state. The round-1 test checked only the end of a 200-move run,
+and by then every row had been entered, so it passed over the gap. It also did not check the
+selected row itself, the focus, the writes or the scroll target after a single press, so a ↓ that
+moved back, an ↑ that moved down, or a focus that left the input and returned within a press
+would all have passed.
+
+## What changed
+
+`shared/ui-search.js`: each `li` is created with `attrs: { role: 'option', 'aria-selected': 'false' }`.
+`mark()` still turns only the active row `true`; the per-move two-write budget is unchanged.
+
+`shared/test/search-keyboard.js`: after the draw it asserts every option has `aria-selected`
+(first `true`, other 11 `false`), the input points at the first row and only it is marked, then
+does the same after a redraw. Every ↓/↑ press is checked on its own: the expected row (tracked by
+the test, wrapping both ways) is the only `aria-selected="true"` and the only marked row, the input
+still has focus with zero focus calls (not even a brief one), the input points at that row, exactly
+one scroll and it targets that row, and at most two `aria-selected` writes and two class changes.
+The harness now records focus calls and scroll targets for this.
+
+## Tests (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Red first: option init reverted | `node shared/test/search-keyboard.js` | 1 (`every other row is aria-selected=false`, expected 11, actual 0) |
+| Fixed | `node shared/test/search-keyboard.js` | 0 (1 pass, 0 fail) |
+| Runner | `node --test shared/test/search-keyboard.js` | 0 (1 pass, 0 fail) |
+| Mutant: ↑ moves down (`at + 1`) | the same | 1 (`ArrowUp to 3: row 3 is selected, not another`) |
+| Mutant: focus a row then the input in `mark()` | the same | 1 (`ArrowDown to 1: no element is focused, not even briefly`, expected 0, actual 2) |
+| Syntax | `node --check shared/ui-search.js`, `node --check shared/test/search-keyboard.js` | 0 each |
+
+The mutants were temporary edits, reverted; the restored tree exits 0.
+
+## Limits
+
+- Synthetic DOM in a `vm`, not real browser focus or rendering. It proves the per-press property
+  and the initial attribute state, not timing, and no screen reader was run.
+- The focus check counts `focus()` calls; a blur with no later focus would change
+  `activeElement` without a call, but the harness has no blur path and the implementation never
+  blurs the input.
+- The dialog caps results at 12, so a move's cost is checked per move, not on a large rendered list.

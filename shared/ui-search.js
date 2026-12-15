@@ -113,7 +113,9 @@
       found = q ? S.match(q, all, (e) => (own(e) ? e.t : t(e.t))).slice(0, 12) : all.filter((e) => e.suggested).slice(0, 6);
       at = 0;
       list.replaceChildren(...found.map((e, i) => {
-        const li = el('li', { id: `td-search-result-${i}`, class: 'search-item', attrs: { role: 'option' } }, [
+        // Every option starts unselected, so a row that is never entered still reads as one
+        // to a screen reader; mark() then turns only the active row true.
+        const li = el('li', { id: `td-search-result-${i}`, class: 'search-item', attrs: { role: 'option', 'aria-selected': 'false' } }, [
           el('span', { class: 'search-title', text: own(e) ? e.t : t(e.t), attrs: { 'data-literal': '' } }),
           el('span', { class: 'search-where', text: e.isPage ? t('Page') : e.pageTitle, attrs: { 'data-literal': '' } }),
         ]);

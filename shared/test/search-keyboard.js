@@ -13,17 +13,22 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '../..');
 const SOURCE = fs.readFileSync(path.join(ROOT, 'shared/ui-search.js'), 'utf8');
 
-// A small DOM good enough for the search dialog. Attribute writes are counted on every call,
-// as a browser's MutationObserver records them even when the value does not change.
+// A small DOM good enough for the search dialog. Attribute writes, class changes, scrolls and
+// focus calls are recorded on every call, as a browser's MutationObserver records them even when
+// the value does not change and as focus can leave and come back within one key press.
 function harness() {
   const doc = { activeElement: null, body: null };
-  const stats = { replacements: 0, rowAttrs: 0, rowClassChanges: 0, scrolls: 0 };
+  const stats = {
+    replacements: 0, rowAttrs: 0, rowClassChanges: 0, scrolls: 0,
+    scrolled: [], focusCalls: [],
+  };
   const el = (tag, props = {}, children = []) => {
     const classes = new Set();
     const node = {
       tag, parent: null, children: [], attrs: {}, listeners: {}, dataset: {},
       hidden: false, disabled: false, textContent: '', value: '',
       classList: {
+        has(name) { return classes.has(name); },
         add(name) { if (!classes.has(name)) { classes.add(name); if (tag === 'li') stats.rowClassChanges++; } },
         remove(name) { if (classes.delete(name) && tag === 'li') stats.rowClassChanges++; },
         toggle(name, force) {
@@ -49,9 +54,9 @@ function harness() {
         if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this);
         this.parent = null;
       },
-      focus() { if (this.isConnected && !this.disabled) doc.activeElement = this; },
+      focus() { stats.focusCalls.push(this); if (this.isConnected && !this.disabled) doc.activeElement = this; },
       select() {},
-      scrollIntoView() { stats.scrolls++; },
+      scrollIntoView() { stats.scrolls++; stats.scrolled.push(this); },
       closest() { return null; },
       querySelector() { return null; },
     };
@@ -97,31 +102,68 @@ function harness() {
   };
 }
 
-test('a move keeps the rendered nodes and the input focus, and rewrites only the two rows that change', () => {
+test('every move keeps the expected row, the input focus and one scroll, and writes only the two rows that change', () => {
   const h = harness();
   h.open();
   h.type('feature');
-  assert.equal(h.list().children.length, 12, 'the dialog caps the rendered results');
+  const N = 12;
+  assert.equal(h.list().children.length, N, 'the dialog caps the rendered results');
   assert.equal(h.doc.activeElement, h.input(), 'the input holds focus while searching');
 
-  const rows = [...h.list().children];
-  const replacements = h.stats.replacements;
-  h.stats.rowAttrs = 0;
-  h.stats.rowClassChanges = 0;
-  h.stats.scrolls = 0;
-  const MOVES = 100;
-  for (let i = 0; i < MOVES; i++) h.key('ArrowDown');
-  for (let i = 0; i < MOVES; i++) h.key('ArrowUp');
+  let rows = h.list().children;
+  let at = 0;
 
-  assert.equal(h.stats.replacements, replacements, 'a move does not replace the result DOM');
-  assert.deepEqual(h.list().children, rows, 'the rendered rows are the same nodes');
-  assert.equal(h.doc.activeElement, h.input(), 'a move does not move focus off the input');
-  assert.equal(h.list().children.filter((n) => n.attrs['aria-selected'] === 'true').length, 1, 'one row is selected');
-  assert.equal(h.list().children.filter((n) => n.attrs['aria-selected'] === 'false').length, 11, 'the others are not');
-  assert.equal(h.input().attrs['aria-activedescendant'], h.list().children.find((n) => n.attrs['aria-selected'] === 'true').id,
-    'the input points at the selected row');
-  // Two rows change per move. A full pass over the list writes every row (12) each time.
-  assert.ok(h.stats.rowAttrs <= 2 * 2 * MOVES, `aria-selected writes: ${h.stats.rowAttrs}, expected at most ${2 * 2 * MOVES}`);
-  assert.ok(h.stats.rowClassChanges <= 2 * 2 * MOVES, `class changes: ${h.stats.rowClassChanges}, expected at most ${2 * 2 * MOVES}`);
-  assert.equal(h.stats.scrolls, 2 * MOVES, 'each move scrolls the selected row into view');
+  // The state a draw leaves: every option carries aria-selected, exactly the first is true.
+  const assertDrawn = (step) => {
+    const now = h.list().children;
+    assert.equal(now.filter((n) => n.attrs['aria-selected'] === 'true').length, 1, `${step}: one row is selected`);
+    assert.equal(now.filter((n) => n.attrs['aria-selected'] === 'false').length, N - 1, `${step}: every other row is aria-selected=false`);
+    assert.equal(now.filter((n) => !('aria-selected' in n.attrs)).length, 0, `${step}: no row is left without aria-selected`);
+    assert.equal(now[0].attrs['aria-selected'], 'true', `${step}: the first row is selected`);
+    assert.equal(h.input().attrs['aria-activedescendant'], now[0].id, `${step}: the input points at the first row`);
+    assert.ok(now[0].classList.has('on'), `${step}: the first row is marked`);
+    assert.equal(now.filter((n) => n.classList.has('on')).length, 1, `${step}: only the first row is marked`);
+  };
+  assertDrawn('initial');
+
+  // One key press, checked in full: the expected row, focus, writes, and scroll target.
+  const press = (key, expected) => {
+    h.stats.rowAttrs = 0;
+    h.stats.rowClassChanges = 0;
+    h.stats.scrolled.length = 0;
+    h.stats.focusCalls.length = 0;
+    h.key(key);
+    const now = h.list().children;
+    const step = `${key} to ${expected}`;
+    assert.equal(now, rows, `${step}: the result DOM is kept`);
+    assert.equal(h.doc.activeElement, h.input(), `${step}: the input holds focus`);
+    assert.equal(h.stats.focusCalls.length, 0, `${step}: no element is focused, not even briefly`);
+    assert.equal(now.filter((n) => n.attrs['aria-selected'] === 'true').length, 1, `${step}: one row is selected`);
+    assert.equal(now[expected].attrs['aria-selected'], 'true', `${step}: row ${expected} is selected, not another`);
+    assert.equal(h.input().attrs['aria-activedescendant'], now[expected].id, `${step}: the input points at row ${expected}`);
+    assert.ok(now[expected].classList.has('on'), `${step}: row ${expected} is marked`);
+    assert.equal(now.filter((n) => n.classList.has('on')).length, 1, `${step}: only row ${expected} is marked`);
+    assert.ok(h.stats.rowAttrs <= 2, `${step}: aria-selected writes ${h.stats.rowAttrs}, expected at most 2`);
+    assert.ok(h.stats.rowClassChanges <= 2, `${step}: class changes ${h.stats.rowClassChanges}, expected at most 2`);
+    assert.equal(h.stats.scrolled.length, 1, `${step}: the selected row is scrolled into view once`);
+    assert.equal(h.stats.scrolled[0], now[expected], `${step}: the scroll target is row ${expected}`);
+  };
+
+  const replacements = h.stats.replacements;
+  // ↓ walks forward and wraps; each press is checked, so a ↓ that moves back fails at once.
+  for (let i = 0; i < 100; i++) { at = (at + 1) % N; press('ArrowDown', at); }
+  // ↑ walks back and wraps; a ↑ that moves down fails at the first one (it would go to at + 2).
+  for (let i = 0; i < 100; i++) { at = (at - 1 + N) % N; press('ArrowUp', at); }
+  assert.equal(at, 0, '100 ↓ then 100 ↑ return to the first row');
+  assert.equal(h.stats.replacements, replacements, 'no move replaces the result DOM');
+
+  // A redraw replaces the rows and starts again from the first, every option unselected first.
+  h.type('feature');
+  assert.notEqual(h.list().children, rows, 'a redraw replaces the rows');
+  rows = h.list().children;
+  at = 0;
+  assertDrawn('redraw');
+  // ↑ from the first row wraps to the last, with the same two-write budget.
+  at = N - 1;
+  press('ArrowUp', at);
 });
