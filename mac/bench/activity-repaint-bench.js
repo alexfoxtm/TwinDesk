@@ -7,8 +7,10 @@
 // over the real shared/timeline.js, a stand-in UI kit, and synthetic state at the Mac's real
 // 50-notification cap plus clipboard, file and call rows. The page pushes that state 900 times
 // (PUSHES overrides) with the clock advancing, so six 15 s buckets pass, and reports the list
-// rebuilds, the rows rebuilt, the nodes created, whether the row node and its focused Copy button
-// with the label a click left on it survived, and what Copy then reads.
+// rebuilds, the rows rebuilt, the elements UI.el created (not UI.icon's SVGs, UI.button's buttons
+// or text nodes), whether the row node and its focused Copy button with the label a click left on
+// it survived, and what the live row's time and Copy read afterward. The live row is looked up
+// again in the list, so a rebuild is measured on the row that is on screen, not a detached one.
 //
 // The counts are the evidence, not the time: there is no timing threshold and the elapsed time is
 // not compared. Chrome is used as installed, with no npm dependency. `CHROME` overrides the
@@ -89,9 +91,10 @@ const where = timeline ? timeline : 'shared/ui-timeline.js (shipping)';
 console.log(`Activity repaint benchmark: ${r.pushes} pushes at ${r.perSecond}/s, real DOM, headless Chrome`);
 console.log(`renderer: ${where}`);
 console.log(`${r.notifications} notifications (the Mac cap), ${r.shown} items shown, ${r.buckets} clock buckets crossed`);
-console.log(`list rebuilds: ${r.rebuilds} (${r.rowsRebuilt} rows rebuilt) · DOM nodes created: ${r.nodes}`);
-console.log(`row node kept: ${yes(r.sameRow)} · Copy button kept: ${yes(r.sameButton)} · focus kept: ${yes(r.focusKept)} · "Copied" label kept: ${yes(r.copyLabelKept)} · time aged: ${yes(r.timeAdvanced)} (${r.timeBefore} -> ${r.timeAfter})`);
-if (r.sameButton) console.log(`Copy after the ticks: ${JSON.stringify(r.copyText)} · its own row's current text: ${yes(r.copyText === r.expectedCopy)}`);
+console.log(`list rebuilds: ${r.rebuilds} (${r.rowsRebuilt} rows rebuilt) · elements created by UI.el: ${r.elCalls} (UI.icon SVGs, UI.button buttons and text nodes are not counted)`);
+console.log(`row node kept: ${yes(r.sameRow)} · Copy button kept: ${yes(r.sameButton)} · focus kept: ${yes(r.focusKept)} · "Copied" label kept: ${yes(r.copyLabelKept)}`);
+console.log(`live row's time aged: ${r.timeAfter == null ? 'UNMEASURED' : yes(r.timeAdvanced)} (${JSON.stringify(r.timeBefore)} -> ${r.timeAfter == null ? 'no live time element' : JSON.stringify(r.timeAfter)})`);
+console.log(`live row's Copy after the ticks: ${r.copyText == null ? 'UNMEASURED (no live Copy button)' : JSON.stringify(r.copyText) + ' · matches its own item: ' + yes(r.copyText === r.expectedCopy)}`);
 
 const failures = [];
 if (r.notifications !== 50) failures.push(`the state has ${r.notifications} notifications, not the Mac's 50`);
@@ -103,11 +106,13 @@ if (!r.sameRow) failures.push('the row node was replaced');
 if (!r.sameButton) failures.push('the Copy button was replaced');
 if (!r.focusKept) failures.push('focus did not stay on the Copy button');
 if (!r.copyLabelKept) failures.push('the Copy button lost the label a click left on it');
-if (!r.timeAdvanced) failures.push('the relative time did not age');
-if (r.copyText !== r.expectedCopy) failures.push(`Copy read ${JSON.stringify(r.copyText)}, not the row's current ${JSON.stringify(r.expectedCopy)}`);
+if (r.timeAfter == null) failures.push('the live row has no time element, so its ageing was not measured');
+else if (!r.timeAdvanced) failures.push("the live row's relative time did not age");
+if (r.copyText == null) failures.push('the live row has no Copy button, so Copy was not measured');
+else if (r.copyText !== r.expectedCopy) failures.push(`the live row's Copy read ${JSON.stringify(r.copyText)}, not its item's current ${JSON.stringify(r.expectedCopy)}`);
 if (failures.length) {
   console.error(`\n${failures.length} failure(s):`);
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log('ok: time-only ticks rebuilt nothing and kept the row, its focus and its Copy state');
+console.log('ok: time-only ticks rebuilt nothing and kept the row, its focus and its Copy state; the live row aged and its Copy is current');

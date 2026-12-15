@@ -7,9 +7,12 @@
   state at the Mac's real 50-notification cap plus clipboard, file and call rows.
   Then it pushes the same state PUSHES times (?pushes=, default 900) with the clock advancing
   once per push, so the 15 s repaint that ages relative times runs, and records:
-    - list rebuilds and rows rebuilt (replaceChildren of .tl-list) and the DOM nodes the page made,
+    - list rebuilds and rows rebuilt (replaceChildren of .tl-list) and the elements UI.el made
+      (not the SVG icons UI.icon makes, the buttons UI.button makes, or text nodes),
     - whether the row node, the focused Copy button and the label a click left on it survived,
-    - what that button copies after the ticks (it must be its own row's current text).
+    - the live row's time text and what its Copy button copies after the ticks (it must be the
+      row's current text). The live row is looked up again in the list, because after a rebuild
+      the row captured before the pushes is detached and no longer describes the screen.
   It writes one JSON object into #bench-result. The runner reads it; open this page in Chrome
   to see it by hand. No notification, device, clipboard or network is touched.
 -->
@@ -33,12 +36,12 @@
     const STEP_MS = 1000 / PER_SECOND;
     const BUCKET_MS = 15000;
 
-    let nodesMade = 0;
+    let elCalls = 0;
     const UI = {
       state: null, api: null, tabs: [],
       tab(v) { UI.tabs.push(v); },
       el(tag, props, children) {
-        nodesMade++;
+        elCalls++;
         const node = document.createElement(tag);
         for (const [k, v] of Object.entries(props || {})) {
           if (k === 'class') node.className = v;
@@ -130,7 +133,7 @@
           replace(...items);
         };
 
-        const startNodes = nodesMade;
+        const startElCalls = elCalls;
         let buckets = 0;
         let bucket = Math.floor(clock.now / BUCKET_MS);
         for (let i = 0; i < PUSHES; i++) {
@@ -139,16 +142,31 @@
           if (next !== bucket) { bucket = next; buckets++; }
           render(structuredClone(state)); // what the window gets: a fresh clone every push
         }
-        const nodes = nodesMade - startNodes;
+        const elCallsMade = elCalls - startElCalls;
 
+        // Identity and focus are about the row captured before the pushes. They are reported as
+        // they are, even after a rebuild replaced it.
         const sameRow = list.contains(notifRow);
         const sameButton = sameRow && notifRow.contains(copyBtn);
         const focusKept = document.activeElement === copyBtn;
         const copyLabelKept = sameButton && copyBtn.textContent === 'Copied';
-        const timeAdvanced = timeEl.textContent !== timeBefore;
+
+        // Time and Copy are about the live row: after a rebuild the captured row is detached, so
+        // its frozen time text and its orphaned button would describe the old paint, not the
+        // screen. Look the notification row up again in the list.
+        const liveRow = [...list.children].find((r) => r.querySelector('.tl-kind.notif'));
+        const liveTime = liveRow ? liveRow.querySelector('.hint').lastElementChild : null;
+        const liveCopy = liveRow
+          ? [...liveRow.querySelectorAll('button')].find((b) => b.textContent === 'Copy' || b.textContent === 'Copied')
+          : null;
+        const timeAfter = liveTime ? liveTime.textContent : null;
+        const timeAdvanced = timeAfter != null && timeAfter !== timeBefore;
         copies.length = 0;
-        if (sameButton) copyBtn.onclick();
-        const n = state.notifs.history[0];
+        if (liveCopy) liveCopy.onclick();
+        // The live notification row is the first notification in the list's own order, so the
+        // expected text is that item's copyText, computed by the same page modules.
+        const shownItems = window.TDTimeline.filter(window.TDTimeline.build(state), { category: 'all', query: '' }).slice(0, 400);
+        const liveItem = shownItems.find((it) => it.kind === 'notif');
         out.textContent = JSON.stringify({
           renderer: RENDERER,
           pushes: PUSHES,
@@ -158,16 +176,16 @@
           buckets,
           rebuilds,
           rowsRebuilt,
-          nodes,
+          elCalls: elCallsMade,
           sameRow,
           sameButton,
           focusKept,
           copyLabelKept,
           timeAdvanced,
           timeBefore,
-          timeAfter: timeEl.textContent,
-          copyText: copies[0] || '',
-          expectedCopy: [n.title, n.body].filter(Boolean).join('\n'),
+          timeAfter,
+          copyText: liveCopy ? (copies[0] || '') : null,
+          expectedCopy: liveItem ? liveItem.copyText : '',
         });
       } catch (e) {
         out.textContent = JSON.stringify({ error: (e && e.stack) || String(e) });
