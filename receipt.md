@@ -6355,4 +6355,26 @@ removed while it is open hands focus to `.au-command`, never `body`. It also che
 window: no Electron run, screenshot or VoiceOver check. The fallback target is the Search
 button only. No Android, iOS or Mac build ran. A full shared-suite run was started and
 stopped after 101 files; its only failures were `MODULE_NOT_FOUND` (`ws` and similar) in this
-worktree, unrelated to search.
+worktree, unrelated to search. **Corrected by R2 below:** the run completed 142 tests, 136
+passed, 6 failed (5 missing `ws`, 1 `inputlane.js` assertion, not ws).
+
+---
+
+# Receipt R2: search focus return, corrected sweep count and failure list
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-c8e32c73-3e9b4c6b6e21faf7` at `50c10084`.
+- Files: this receipt only. No code change, no device or input, no contacts, no signing, no stash, no push, no delegation, no heavy build.
+
+## Corrections to the Limits line above
+
+- **Count:** the run was not 101 files. The completed run in `~/orca/tmp/t3-search-dismiss` (`exits.txt`) has 142 shared tests: 136 exit 0, 6 exit 1.
+- **Failures:** they were not "only `ws`". Five are missing `ws` (`Cannot find module 'ws'`, an environment gap on that `NODE_PATH`): `ble-lan.js`, `cableonly.js`, `cam-multi.test.js`, `fx2-welcome.js`, `hub-audio-route.test.js`. The sixth is a real assertion failure in `inputlane.js`, not ws: `two tail resends`, expected 4, got 3, at `shared/test/inputlane.js:210` (`inputlane.js.log`).
+- **Unrelated:** `50c10084` touches only `shared/ui-search.js`, `shared/test/search-dismiss.js`, `shared/test/search-opens-gear.js`, `docs/tests.md` and this receipt; `inputlane.js` is not among them.
+
+## Focused rerun (pinned interpreter)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Focused | `node shared/test/search-dismiss.js` | 0 (8 pass, 0 fail) |
