@@ -1,8 +1,9 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Files page on the Mac: the keyboard focus ring must stay visible on every control, in
-// light and dark, in Direct and Multi-device. The kit's soft accent halo is only about
-// 1.2:1 on the surfaces this page paints, so the page has to give the ring its own,
-// stronger colour. Measured here as WCAG contrast, not read as a colour name.
+// light and dark, Direct and Multi-device, Glass and Simple, whatever accent is chosen.
+// The accent is a runtime choice (General › Appearance: 13 swatches, the system colour, or
+// any #rrggbb), so a ring mixed from it cannot be promised at 3:1. The page draws one of
+// its own, independent of the accent. Measured here as WCAG contrast, not read as a name.
 // Run: node shared/test/ui-files-focus.js
 'use strict';
 
@@ -10,6 +11,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
+const { ACCENTS, FALLBACK } = require('../look.js');
 
 const ROOT = path.join(__dirname, '../..');
 const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -20,6 +22,9 @@ const WINDOWS = [
 // The page's focus ring sits beside these surfaces: the card and the page behind it, the
 // tab bar's tinted strip, and a control's own fill.
 const SURFACES = ['card', 'content', 'tab-bar', 'control'];
+// Every accent the window can carry: the swatches offered, the fallback, and custom ones at
+// the ends (any #rrggbb is accepted), where a ring mixed from the accent is weakest.
+const ACCENT_CHOICES = [...new Set([FALLBACK, ...ACCENTS, '#ffffff', '#000000', '#808080', '#ffff00'])];
 
 // ---- CSS bits we need: tokens, var(), color-mix() and the page's focus rule ----
 
@@ -36,14 +41,21 @@ function mediaBlock(css, query) {
   return [css.slice(start, i - 1), css.slice(0, m.index) + css.slice(i)];
 }
 const declarations = (body) => [...body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map(([, k, v]) => [k, v.trim()]);
-function rootOf(css) {
-  const m = /:root\s*\{([^}]*)\}/.exec(css);
+function block(css, selector) {
+  const m = new RegExp(`${selector}\\s*\\{([^{}]*)\\}`).exec(css);
   return m ? Object.fromEntries(declarations(m[1])) : {};
 }
+// :root of the window's control.css, light and dark.
 function tokens(css) {
   const [dark, rest] = mediaBlock(css, 'prefers-color-scheme:\\s*dark');
-  const light = rootOf(rest);
-  return { light, dark: { ...light, ...rootOf(dark) } };
+  const light = block(rest, ':root');
+  return { light, dark: { ...light, ...block(dark, ':root') } };
+}
+// :root.glass of shared/ui-glass.css, light and dark (Simple adds none of it).
+function glassTokens(css) {
+  const [dark, rest] = mediaBlock(css, 'prefers-color-scheme:\\s*dark');
+  const light = block(rest, ':root\\.glass');
+  return { light, dark: { ...light, ...block(dark, ':root\\.glass') } };
 }
 
 function resolve(value, tok) {
@@ -126,6 +138,8 @@ function focusRing(css) {
     .map(([, selector, body]) => ({ selector: selector.trim(), body }))
     .filter((r) => r.selector.split(',').some((one) => one.trim() === '#page-files :focus-visible'));
   assert.equal(rules.length, 1, 'exactly one #page-files :focus-visible rule');
+  const selectors = rules[0].selector.split(',').map((one) => one.trim());
+  assert.ok(selectors.every((one) => one === '#page-files :focus-visible'), `the ring is Files-only: ${rules[0].selector}`);
   const shadow = /(?:^|;)\s*box-shadow\s*:\s*([^;]+)/.exec(rules[0].body);
   assert.ok(shadow, 'the Files focus rule draws a box-shadow ring');
   const layer = splitTop(shadow[1]).at(-1);
@@ -134,29 +148,54 @@ function focusRing(css) {
   return { spread: parseFloat(m[1]), colour: m[2].trim() };
 }
 
-function surfaces(tok) {
-  const tabBar = over(color(tok['--nav-hover']), color(tok['--content']));
+// What the ring can sit on. In Glass the card and control are translucent over the window's
+// gradient, so each is measured over the base and over the accent's glow at its strongest (the
+// dark look lays a veil over that gradient, as its --backdrop does; without it the surface would
+// be one the window never paints).
+function backdrops(tok, glass) {
+  const base = color(tok['--base'] || tok['--content']);
+  if (!glass) return [base];
+  const glow = { ...color(tok['--accent']), a: parseFloat(tok['--ga'] || '0') };
+  const lit = over(glow, base);
+  const veil = /linear-gradient\(\s*(rgba?\([^)]*\))/.exec(tok['--backdrop'] || '');
+  const dark = veil ? color(veil[1]) : null;
+  return [base, lit].map((c) => (dark ? over(dark, c) : c));
+}
+function surfaces(tok, backdrop) {
   return {
-    card: color(tok['--card']),
-    content: color(tok['--content']),
-    'tab-bar': tabBar,
-    control: color(tok['--control']),
+    card: over(color(tok['--card']), backdrop),
+    content: backdrop,
+    'tab-bar': over(color(tok['--nav-hover']), backdrop),
+    control: over(color(tok['--control']), backdrop),
   };
 }
 
 for (const window of WINDOWS) {
-  test(`the Files focus ring is at least 3:1 on every surface, light and dark (${window.name})`, () => {
+  test(`the Files focus ring is a positive 3 px and at least 3:1 on every surface, every accent, Glass and Simple, light and dark (${window.name})`, () => {
     const pages = read(window.pages);
-    const { light, dark } = tokens(read(window.control));
+    const base = tokens(read(window.control));
+    const glass = glassTokens(read('shared/ui-glass.css'));
     const ring = focusRing(pages);
-    // Same 3 px extent as the kit's halo it replaces: the ring reaches no further, so it
-    // cannot newly clip inside a card or move anything.
-    assert.ok(ring.spread <= 3, `the ring spreads ${ring.spread} px, no more than the kit's 3 px`);
-    for (const [scheme, tok] of [['light', light], ['dark', dark]]) {
-      const colour = color(resolve(ring.colour, tok));
-      for (const [name, surface] of Object.entries(surfaces(tok))) {
-        const ratio = contrast(colour, surface);
-        assert.ok(ratio >= 3, `${scheme} ${name}: the focus ring is ${ratio.toFixed(2)}:1, under 3:1`);
+    // The ring has to be there: a rule with no spread draws nothing.
+    assert.equal(ring.spread, 3, `the ring spreads ${ring.spread} px, not 3`);
+    // It cannot be promised at 3:1 if it moves with the accent: one colour for every choice.
+    assert.doesNotMatch(ring.colour, /--accent\b/, `the ring is mixed from the accent: ${ring.colour}`);
+    for (const style of ['simple', 'glass']) {
+      for (const [scheme, baseTok] of [['light', base.light], ['dark', base.dark]]) {
+        const tok = { ...baseTok, ...(style === 'glass' ? glass[scheme] : {}) };
+        const rings = new Set();
+        for (const accent of ACCENT_CHOICES) {
+          const all = { ...tok, '--accent': accent };
+          const colour = color(resolve(ring.colour, all));
+          rings.add(JSON.stringify(colour));
+          for (const backdrop of backdrops(all, style === 'glass')) {
+            for (const [name, surface] of Object.entries(surfaces(all, backdrop))) {
+              const ratio = contrast(colour, surface);
+              assert.ok(ratio >= 3, `${style} ${scheme} ${accent} ${name}: the focus ring is ${ratio.toFixed(2)}:1, under 3:1`);
+            }
+          }
+        }
+        assert.equal(rings.size, 1, `${style} ${scheme}: the ring changes with the accent`);
       }
     }
   });
