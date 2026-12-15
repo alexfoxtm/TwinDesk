@@ -5487,3 +5487,68 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-vers
 - Two presses before any push: the later one wins locally, and a push for the earlier one is
   held as disagreement until the later one is confirmed.
 - No Mac app build, device, pop-up, notification, signing or push ran.
+
+# Receipt: Mac Pause/Resume pop-ups ends its guard on blur (round 3)
+
+- Worktree: this one. Branch `t3/pause-resume-focus-fixture`, base `093a29d6` (round 2).
+- Scope: `shared/ui-notifrules.js`, `shared/test/notif-pause.js`, `docs/tests.md`, this receipt.
+  No manager, rule or IPC file changed. Nothing pushed.
+
+## Verified issue (fixture, before the fix)
+
+Round 2 cleared `pending` only when a redraw arrived: it checked the focus at update time, and
+the confirmation. If the button lost the focus and no redraw arrived while it was away, the
+guard survived the blur. A refocus then re-armed it, so the next stale redraw was held:
+
+1. Pause is pressed (local true, `setNotifPause(true)` sent, `pending` set).
+2. The button loses the focus; no redraw arrives.
+3. The button is focused again.
+4. A redraw still carries the pre-press state (false); it is held, so the button says
+   `Resume pop-ups` while the process is not paused.
+5. The next press sends pause again instead of resume.
+
+The new block in `shared/test/notif-pause.js` reproduced it before the fix: exit 1,
+`AssertionError: a refocus does not revive an ended press` (actual `Resume pop-ups`,
+expected `Pause pop-ups`).
+
+## Change
+
+`shared/ui-notifrules.js`: the button's own `blur` listener clears `pending` at the moment the
+focus leaves, independent of any redraw. The update-time check stays as a second path (a node
+removed from the DOM can lose the focus without a blur event), and the stale-push protection is
+unchanged: while the press is unconfirmed and the button focused, a disagreeing redraw is still
+held, and a confirming redraw still ends the guard.
+
+`shared/test/notif-pause.js`: the fixture's `blur()` now runs registered blur listeners, as a
+browser does, and a blur with no redraw, a refocus and a stale redraw must follow the process.
+`docs/tests.md` states that a blur ends the guard even with no redraw in between and that a
+refocus does not revive it.
+
+## Exits (read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` was not used for these runs; the host
+`node` is v26.15.0 and ran them.
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node shared/test/notif-pause.js` | 1 (`a refocus does not revive an ended press`) |
+| Fixture after the fix | the same | 0 (`notif-pause ok`) |
+| Mutant: blur listener removed | the same | 1 (`a refocus does not revive an ended press`) |
+| Mutant: stale guard removed (`if (!pending)` dropped) | the same | 1 (`an unconfirmed press is not undone by a stale redraw`) |
+| Mutant reverted | the same | 0 (`notif-pause ok`) |
+| Syntax | `node --check shared/ui-notifrules.js` | 0 |
+| Syntax | `node --check shared/test/notif-pause.js` | 0 |
+| Related | `node shared/test/i18n-mac-features.js` | 0 |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+- The fixture is a synthetic DOM in a `vm`: its `blur()` now calls the listeners, but no real
+  browser, keyboard event, focus ring or screen reader ran.
+- Between a blur and the next redraw the button keeps its last answer; the guard is gone, so
+  the first redraw wins. A process that changed without a redraw is shown only when it pushes.
+- A disagreeing push is still held while the press is unconfirmed and focused; a blur or a
+  confirming push ends that, as before.
+- Two presses before any push: the later one wins locally, and a push for the earlier one is
+  held as disagreement until the later one is confirmed.
+- No Mac app build, device, pop-up, notification, signing or push ran.

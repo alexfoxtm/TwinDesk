@@ -77,7 +77,11 @@ function node(tag, props = {}, children = []) {
       n.append(...xs);
     },
     focus() { document.activeElement = n; },
-    blur() { if (document.activeElement === n) document.activeElement = document.body; },
+    blur() {
+      if (document.activeElement !== n) return;
+      document.activeElement = document.body;
+      if (n.listeners.blur) n.listeners.blur();
+    },
     contains(other) { return inside(other, n); },
   };
   Object.assign(n, props);
@@ -148,6 +152,13 @@ assert.equal(document.activeElement, pauseBtn, 'activating it keeps the focus');
 assert.equal(pauseBtn.textContent, 'Resume pop-ups');
 card.update(state(false)); // the older state, again
 assert.equal(pauseBtn.textContent, 'Resume pop-ups', 'an unconfirmed press is not undone by a stale redraw');
+
+// A blur ends the guard even when no redraw arrives while the button is away. Otherwise coming
+// back re-arms it for a press the person already left, and the stale answer outlives the press.
+pauseBtn.blur();
+pauseBtn.focus();
+card.update(state(false)); // stale, from before the press
+assert.equal(pauseBtn.textContent, 'Pause pop-ups', 'a refocus does not revive an ended press');
 
 // The guard used to follow the focus alone: leave the button, let a stale redraw arrive, come
 // back - it then ignored the process's real answers, and the next press sent the same pause.

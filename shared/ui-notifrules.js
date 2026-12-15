@@ -44,6 +44,9 @@ UI.notifShowCard = () => {
   // The last Pause/Resume press, until the process confirms it or the button loses the focus.
   let pending = false;
   const pauseBtn = UI.button('', () => { paused = !paused; pending = true; api.setNotifPause(paused); paintPause(); }, 'small');
+  // A blur ends the guard at once, even when no redraw arrives while the button is away:
+  // otherwise a later refocus would re-arm it for a press the person already left.
+  pauseBtn.addEventListener('blur', () => { pending = false; });
   const pauseRow = UI.row(t('Pause pop-ups'), '', [pauseBtn]);
   function paintPause() {
     pauseBtn.textContent = paused ? t('Resume pop-ups') : t('Pause pop-ups');
