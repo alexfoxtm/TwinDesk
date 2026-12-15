@@ -6298,3 +6298,34 @@ Worktree this one, branch `t3/ipad-files-voiceover-cancel`, base `08ebbbe7`. Sco
 - It counts unfinished outgoing batches even beyond the 30 rows drawn, which cannot be reached anyway.
 - The translations are drafted in the catalogs, not reviewed by a speaker.
 - No app build; nothing is pushed.
+
+## 2026-12-15 · Files Cancel names when a filename looks numbered (round 2, from 6440839a)
+
+Worktree this one, branch `t3/ipad-files-voiceover-cancel`, base `6440839a`. Scope: `ios/TwinDesk/UI/FilesView.swift`, `ios/test/run-files-view.py`, `docs/tests.md`, this receipt. No catalog changed: the fix reuses the existing numbered key, so the text count stays 1195. No device or input, contacts, signing, stash, push, delegation or heavy build.
+
+**Reachable (reviewer HOLD).** Round 1 numbered only sends that shared a leaf name. A file literally named `2 items (1 of 2)` is a lone send, so its plain label equaled the first of two numbered `2 items` batches, both announcing `Cancel sending 2 items (1 of 2)`.
+
+**Fix** (`transferCancel` in `FilesView.swift`). The label still names only the leaf. Each active (unfinished outgoing) send first gets its round-1 base label. If any two base labels are equal, every active send is instead numbered by its unique place across all active sends, oldest first: `Cancel sending {name} ({index} of {count})`. The place is unique per send, so the final labels are distinct. A lone send with no collision keeps `Cancel sending {name}`. The visible Cancel text, layout, action, the out/in permission rule and leaf-only privacy are unchanged; only the accessibility label differs.
+
+**Synthetic regression first** (`ios/test/run-files-view.py`). Two `2 items` batches plus a file named `2 items (1 of 2)` must give three different Cancel labels, and no label may contain `/`.
+
+| Tree | Command | Exit |
+|---|---|---|
+| Before the fix | `python3 ios/test/run-files-view.py` | 1 (1 FAIL: the numbered batch and the file named like it had the same Cancel name) |
+| After the fix | `python3 ios/test/run-files-view.py` | 0 (`files-view: send row and transfer rows passed`) |
+
+**Other exits** (read from the log).
+
+| Check | Command | Exit |
+|---|---|---|
+| Device-SDK typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | 0 |
+| iOS catalogs | `node shared/test/ios-i18n.js` | 0 (`1195 texts in 8 languages, placeholders checked`) |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`27 reachable, 0 not`) |
+
+**Limits.**
+
+- The fixture records label strings; it does not run VoiceOver, so how the disambiguated label is spoken, and in what order with the row's name and percent, is untested. No iPad or iPhone was run.
+- When a collision exists, every active send is renumbered, so an unrelated send's number can change as sends start or finish; at any moment the labels are distinct.
+- It counts unfinished outgoing batches even beyond the 30 rows drawn, which cannot be reached anyway.
+- The existing numbered translation is reused, not reviewed by a speaker.
+- No app build; nothing is pushed.

@@ -322,6 +322,25 @@ let twoBLabels = Set(events.filter { $0.hasPrefix("a11y:") })
 check(twoALabels != twoBLabels, "two batches with equal item counts have different Cancel names")
 core.files.batches = []
 
+// A file literally named like a numbered batch ("2 items (1 of 2)") must not equal it.
+var countA = Files.Batch(id: "out-12", dir: "out", name: "2 items", count: 2, bytes: 10)
+var countB = Files.Batch(id: "out-13", dir: "out", name: "2 items", count: 2, bytes: 10)
+var literal = Files.Batch(id: "out-14", dir: "out", name: "2 items (1 of 2)", count: 1, bytes: 10)
+core.files.batches = [literal, countB, countA]
+let labels: (Files.Batch) -> Set<String> = { b in
+    events = []
+    _ = h.testTransfer(b)
+    return Set(events.filter { $0.hasPrefix("a11y:") })
+}
+let countALabels = labels(countA)
+let countBLabels = labels(countB)
+let literalLabels = labels(literal)
+check(countALabels != literalLabels, "a numbered batch and a file named like it have different Cancel names")
+check(countBLabels != literalLabels, "the other numbered batch differs from the file named like the first")
+check(countALabels != countBLabels, "the two numbered batches still differ from each other")
+check(!countALabels.union(countBLabels).union(literalLabels).contains { $0.contains("/") }, "a disambiguated Cancel name never exposes a path")
+core.files.batches = []
+
 // A count over one keeps the items note beside the bytes.
 let many = Files.Batch(id: "out-2", dir: "out", name: "3 items", count: 3, bytes: 3000)
 events = []

@@ -157,19 +157,30 @@ struct FilesView: View {
         if b.dir == "out" && !b.finished {
             // Several sends can run at once, so each Cancel names the transfer it stops.
             // Only the leaf: a folder send keeps relative paths in b.name.
-            let leaf = (b.name as NSString).lastPathComponent
-            let name = leaf.isEmpty ? b.name : leaf
+            let leaf: (Files.Batch) -> String = { batch in
+                let name = (batch.name as NSString).lastPathComponent
+                return name.isEmpty ? batch.name : name
+            }
+            // Oldest first, so a number is the send's place in the order they started.
+            let active = Array(core.files.batches.filter { $0.dir == "out" && !$0.finished }.reversed())
             // Two sends can share a leaf name (or an item count), so number those that do.
-            let same = Array(core.files.batches.filter { other in
-                let otherLeaf = (other.name as NSString).lastPathComponent
-                return other.dir == "out" && !other.finished && (otherLeaf.isEmpty ? other.name : otherLeaf) == name
-            }.reversed())
-            let place = same.firstIndex { $0.rowID == b.rowID }
-            let plain = tr("Cancel sending {name}", ["name": name])
-            let numbered: String? = same.count > 1 ? place.map { tr("Cancel sending {name} ({index} of {count})", ["name": name, "index": $0 + 1, "count": same.count]) } : nil
+            let base: (Files.Batch) -> String = { batch in
+                let name = leaf(batch)
+                let same = active.filter { leaf($0) == name }
+                let plain = tr("Cancel sending {name}", ["name": name])
+                guard same.count > 1, let place = same.firstIndex(where: { $0.rowID == batch.rowID }) else { return plain }
+                return tr("Cancel sending {name} ({index} of {count})", ["name": name, "index": place + 1, "count": same.count])
+            }
+            let bases = active.map(base)
+            // A numbered name can equal another send's plain name ("2 items (1 of 2)"), so
+            // when any two labels collide, number every active send by its unique place.
+            let place = active.firstIndex { $0.rowID == b.rowID }
+            let unique: String? = (Set(bases).count < bases.count ? place : nil).map {
+                tr("Cancel sending {name} ({index} of {count})", ["name": leaf(b), "index": $0 + 1, "count": active.count])
+            }
             Button(tr("Cancel"), role: .destructive) { core.files.cancel(b.id) }
                 .secondaryButton().controlSize(.small)
-                .accessibilityLabel(numbered ?? plain)
+                .accessibilityLabel(unique ?? base(b))
         }
     }
 
