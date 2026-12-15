@@ -11541,3 +11541,32 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; `.node-version`
 - The pre-fix run used a scratch export outside the worktree (`git archive`, no stash); it proves the new test's assertion against `d31730f1`, not a full merge of that branch.
 - Only the suites above ran, not the full hosted gate or every `shared/test` file.
 - No real data or file transfer, device or screen input, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.
+
+---
+
+# Receipt R4: Search offers the Encrypt row only in Direct (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-00225bd9-3e8157cf7e6a6c99`, branch `t3/search-encrypt-regression`.
+- Base: fast-forward `94eb6cd1..b65ac253` on a clean checkout. No push.
+- Change: one regression added to the existing `shared/test/ui-files-transfer-focus.js` fixture. It mounts the real `mac/ui-files.js` with `td.tab.files` remembered as Settings and with no state rendered, then runs the real `shared/search-index.js` and `shared/ui-search.js` collector. Search for "encrypt" offers `Encrypt file transfers` in Direct and not in Multi-device. No production code changed.
+- The fixture's synthetic DOM gained only what the real collector reads: `parentElement`, recorded event listeners, `closest`, `scrollIntoView` and the `:scope > .text > .label` lookup. The Files mount reuses the existing DOM, UI kit and page build; no production logic was copied.
+- `docs/tests.md`: the `Files transfer focus and labels on the Mac` row now records the remembered-Settings Search check and lists `shared/search-index.js` and `shared/ui-search.js`.
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; `.node-version` is 22.24.0, the host node is 26.15.0). Exits are read from the logs in `~/orca/tmp/t3-mesh-search-encrypt`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Green at `b65ac253` | `node shared/test/ui-files-transfer-focus.js` | `EXIT[green b65ac253]=0` (`ui-files-transfer-focus: Pause and Resume keep their own transfer across a redraw`) |
+| Red at `d31730f1` | the same test against `d31730f1`'s `mac/ui-files.js`, `shared/search-index.js` and `shared/ui-search.js` in `~/orca/tmp/t3-mesh-search-encrypt/red-d31730f1` | `EXIT[red d31730f1]=1` (AssertionError: `Multi-device: Search does not offer Encrypt file transfers before the Files page renders`, actual `true`) |
+| Search index | `node shared/test/search.js` | `EXIT[search]=0` (`search: ok`) |
+
+The red tree holds only the three `d31730f1` files plus symlinks to this worktree's `shared/ui-outbox.js` and `shared/lang`, so it is not a full merge.
+
+## Limits
+
+- The DOM is synthetic: no real browser layout, paint, screen reader or Search dialog was exercised.
+- The regression reads the rendered Search titles, not a click on the result.
+- Only the two suites above ran, not the full hosted gate.
+- No real data or file transfer, device or screen input, contacts, signing, push, delegation, stash or heavy build was used. The only Git action is a local commit.
