@@ -5777,7 +5777,7 @@ a fork regression: upstream's Mac has the same shape.
 
 ## License and attribution
 
-- Every touched file carries `TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.`
+- Only the new test file `mac/test/input-mods.js` carries the fork's GPL-3.0 header (TwinDesk, inukaasith, see LICENSE), as the upstream fixture does. `UPSTREAMS.md`, `docs/tests.md` and this receipt are prose and carry none.
 - The upstream commit is GPL-3.0 and its UPSTREAMS row keeps the commit link and `@InukaAsith`'s
   credit. The replayed fixtures are rewritten for the Mac host, credit the upstream test files and
   author in their comment, and copy no code from DuoDesk.
