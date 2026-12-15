@@ -4949,3 +4949,80 @@ nothing before a separate press empties the grid and focuses Rows.
 
 `docs/tests.md`: the Mac Home tiles keyboard row now states the one-tile-per-hold rule and the
 fallback repeat case.
+
+---
+
+# Receipt: Mac Files long names in narrow panels (SubQ writer, round 1/3)
+
+- Worktree: this one (`t3-46d80005`), branch `t3/mac-files-long-name-layout`, base `877033e1`.
+  `origin/main` has one later commit (`984910e1`) that this worktree does not carry; nothing was
+  merged, rebased or stashed.
+- Files: `mac/control-pages.css`, `mac/mesh/control-pages.css`, `shared/test/ui-files-narrow.js`,
+  `docs/tests.md`, this receipt. No product JS, no device, input, contact, signing, push or
+  delegation, and no heavy build.
+
+## Reproduced (rendered, before the fix)
+
+The Files page's real class structure and the real `mac/control.css` / `mac/control-pages.css`
+were rendered in headless Chrome on macOS at the Mac window's 760 px minimum (220 px sidebar +
+28 px page gutters each side = 484 px page, 426 px card content) and at a wide 924 px page
+(866 px card). Synthetic names: long German spaced and compound names, Russian, Japanese and a
+long unbroken received path.
+
+| Surface | Measured before |
+|---|---|
+| Network folders (`.pair` grid), narrow | the `1fr` track grew to **591.797 px inside a 426 px grid**; each row was 591.8 px wide, and the Open button and switch started at x=708.2 while the card ends at 676. Both controls were **outside the card**, which is `overflow: hidden`: unreachable, not just clipped |
+| Shared folders row, narrow | the label's content was 59 px wider than its box and the hint 121 px wider; the hint painted under the Devices/Stop sharing buttons |
+| Recent row, narrow | the unbroken German path hint overflowed by **238 px** (the name preview was ellipsized on purpose, 127 px over) |
+| Send progress note, narrow | the compound German name overflowed by 14 px and the card clipped its tail |
+
+The File Shelf panel (fixed 420 px) was already sound: a long German, Russian or Japanese name
+wrapped to 2-4 lines, the name's horizontal overflow was 0, and Show in Finder ended at x=398
+inside the row (408). It got coverage only.
+
+## Fix
+
+One scoped rule, in both the Direct and the Multi-device Files stylesheets:
+
+```css
+#page-files .row .text,
+#page-files .hist-text,
+#page-files .note { overflow-wrap: anywhere; }
+```
+
+`anywhere` (not `break-word`) also lowers the min-content width, which is what lets the Network
+folders grid track and the flex rows shrink to the card instead of growing past it.
+
+## Verified (rendered, after the fix)
+
+| Surface | Narrow 426 px | Wide 866 px |
+|---|---|---|
+| Network folders track | 426 px, rows end at 675 inside the 676 px card, controls inside | 866 px, inside |
+| Shared folders label / hint overflow | 0 / 0 | 0 / 0 |
+| Recent hint overflow | 0 | 0 (previews no longer need to ellipsize) |
+| Progress note overflow | 0 | 0 |
+
+Screenshot: one `--headless=new` capture at 760 × 1400. The verdict is from the rendered DOM's
+`getBoundingClientRect` and `scrollWidth`/`clientWidth`, not from reading pixels.
+
+## Exits (read from the log; pinned Node 22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| New fixture | `node shared/test/ui-files-narrow.js` | 0 (3 tests, 0 fail) |
+| Mutant: `anywhere` → `break-word` in `mac/control-pages.css` | the same | 1 (`not ok 2 - a long name wraps in the Files page`, expected `anywhere`) |
+| Mutant: the rule removed from `mac/mesh/control-pages.css` | the same | 1 (same test) |
+| Adjacent files fixture | `node shared/test/label-literal-files.js` | 0 |
+| Syntax | `node --check shared/test/ui-files-narrow.js` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The rendered check used headless Chrome, not the Electron app; the app's window chrome,
+  zoom and user font were not exercised. No translation file was changed: the long names are
+  synthetic German, Russian and Japanese strings.
+- The committed fixture is a source pin (the wrap rule and the layout facts it depends on), not
+  a layout engine. The rendered geometry above is a local verification and is not in CI.
+- The Mac Files page at an enlarged app font, with a live transfer, and the File Shelf on a
+  received file were not exercised. No push.
