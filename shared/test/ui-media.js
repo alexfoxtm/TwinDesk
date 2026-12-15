@@ -79,6 +79,19 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
     };
   }
 
+  // Focus, as much as the photos grid needs it: a button or a control with tabindex can take
+  // focus, a plain div (a day heading) cannot, and removing or hiding the focused node hands
+  // the focus back to the body, as a browser does.
+  const focusState = { active: null };
+  const inside = (node, root) => {
+    for (let cur = node; cur; cur = cur.parentNode) if (cur === root) return true;
+    return false;
+  };
+  const detach = (n) => {
+    if (focusState.active && inside(focusState.active, n)) focusState.active = null;
+    n.parentNode = null;
+  };
+
   const el = (tag, props = {}, children = []) => {
     if (String(tag).toLowerCase() === 'option') ops.options++;
     const listeners = new Map();
@@ -90,7 +103,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
       attrs: { ...(props.attrs || {}) },
       dataset: {},
       style: {},
-      hidden: false,
+      _hidden: false,
       disabled: false,
       value: '',
       title: '',
@@ -100,6 +113,13 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
       capturedPointers: new Set(),
       setPointerCapture(id) { this.capturedPointers.add(id); },
       releasePointerCapture(id) { this.capturedPointers.delete(id); },
+      get tabIndex() {
+        if (this.attrs.tabindex !== undefined) return Number(this.attrs.tabindex);
+        if (this.disabled) return -1;
+        return ['button', 'select', 'input', 'textarea', 'a'].includes(this.tag) ? 0 : -1;
+      },
+      focus() { if (this.tabIndex >= 0) focusState.active = this; },
+      blur() { if (focusState.active === this) focusState.active = null; },
       getBoundingClientRect() { return typeof this._rect === 'function' ? this._rect() : (this._rect || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }); },
       closest(sel) {
         let cur = this;
@@ -119,7 +139,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
         if (!this.parentNode) return;
         const i = this.parentNode.children.indexOf(this);
         if (i >= 0) this.parentNode.children.splice(i, 1);
-        this.parentNode = null;
+        detach(this);
       },
       matches(selector) {
         return selector.split(',').map((s) => s.trim()).some((s) => {
@@ -157,7 +177,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
         }
       },
       replaceChildren(...nodes) {
-        for (const c of this.children) if (c && typeof c === 'object') c.parentNode = null;
+        for (const c of this.children) if (c && typeof c === 'object') detach(c);
         this.children = [];
         this.append(...nodes);
       },
@@ -166,6 +186,13 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
     Object.defineProperty(node, 'className', {
       get() { return node._className; },
       set(v) { node._className = String(v || ''); node.classList.sync(node._className); },
+    });
+    Object.defineProperty(node, 'hidden', {
+      get() { return node._hidden; },
+      set(v) {
+        node._hidden = !!v;
+        if (node._hidden && focusState.active && inside(focusState.active, node)) focusState.active = null;
+      },
     });
     if (tag === 'img') Object.defineProperty(node, 'src', {
       get() { return node.getAttribute('src'); },
@@ -180,6 +207,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
     node.append(...[].concat(children));
     return node;
   };
+  const bodyEl = el('body');
 
   let tab;
   const state = {
@@ -249,6 +277,8 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const docEm = makeEmitter(docListeners);
   const win = { I18n: I18n.create(locale), addEventListener: winEm.addEventListener, removeEventListener: winEm.removeEventListener, dispatch: winEm.dispatch };
   const doc = {
+    get activeElement() { return focusState.active || bodyEl; },
+    set activeElement(v) { focusState.active = v === bodyEl ? null : v; },
     getElementById: (id) => (id === 'content' ? contentEl : null),
     addEventListener: docEm.addEventListener,
     removeEventListener: docEm.removeEventListener,
@@ -527,6 +557,48 @@ test('A time zone change regroups the loaded days and headings, and day selectio
     assert.deepEqual(f.chosenIds(), ['i2']);
     f.saveBtn.onclick();
     assert.deepEqual(f.asked.filter((m) => m.t === 'media.save').map((m) => m.ids), [['i2']]);
+  } finally {
+    process.env.TZ = savedTZ;
+  }
+});
+
+test('A time zone regroup keeps the focused tile, and a picked day that disappears repaints the picker', () => {
+  const savedTZ = process.env.TZ;
+  try {
+    process.env.TZ = 'America/Los_Angeles';
+    const f = mountMedia();
+    const utc = (y, m, d, h, min) => Date.UTC(y, m - 1, d, h, min);
+    const atA = utc(2026, 11, 27, 6, 35); // Los Angeles: Nov 26; New York: Nov 27
+    const atB = utc(2026, 11, 26, 23, 20); // both zones: Nov 26
+
+    f.deliverList([
+      { id: 'A', video: false, at: atA, name: 'A.jpg', size: 1 },
+      { id: 'B', video: false, at: atB, name: 'B.jpg', size: 1 },
+    ]);
+    f.selectBtn.onclick();
+    f.pickDay('2026-11-26');
+    f.tileById('A').focus();
+    assert.equal(f.doc.activeElement, f.tileById('A'), 'the tile takes the focus');
+
+    // The zone changes and B is deleted. Regrouping re-places the headings through
+    // replaceChildren, which detaches every tile first: the focused A must still have it.
+    process.env.TZ = 'America/New_York';
+    f.deliverDelete({ ids: ['B'], failed: 0, confirm: 0 });
+    assert.deepEqual(f.tileIds(), ['A'], 'A survives');
+    assert.equal(f.doc.activeElement, f.tileById('A'), 'the focused tile survives the regroup and the delete');
+    assert.equal(f.tileById('A').dataset.day, '2026-11-27', 'A moved to the new zone’s day');
+    assert.deepEqual(f.daySelect.children.map((o) => o.value), ['2026-11-27'], 'the picker dropped the gone day');
+
+    // The picker itself has the focus when its picked day disappears: it must still repaint,
+    // or it would show one day while Select loaded day acts on another.
+    f.deliverList([{ id: 'C', video: false, at: utc(2026, 11, 28, 12, 0), name: 'C.jpg', size: 1 }]);
+    f.pickDay('2026-11-28');
+    f.daySelect.focus();
+    assert.equal(f.doc.activeElement, f.daySelect);
+    f.deliverDelete({ ids: ['C'], failed: 0, confirm: 0 });
+    assert.deepEqual(f.daySelect.children.map((o) => o.value), ['2026-11-27'], 'the focused picker repaints when its day goes');
+    assert.equal(f.daySelect.value, '2026-11-27', 'and shows the surviving day');
+    assert.equal(f.doc.activeElement, f.daySelect, 'the picker keeps the focus');
   } finally {
     process.env.TZ = savedTZ;
   }

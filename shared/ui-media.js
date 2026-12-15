@@ -611,6 +611,9 @@ UI.tab({
     // tile keeps its node and its place; only the headings and each tile's day are rewritten.
     function rebuildDayHeadings() {
       const atOfId = new Map(items.map((it) => [it.id, it.at]));
+      // replaceChildren detaches every child first, and a browser moves the focus to the body
+      // with the focused node. A regroup removes no tile, so the focused one is put back after.
+      const focused = document.activeElement;
       const ordered = [];
       let last = '';
       for (const node of [...grid.children]) {
@@ -627,6 +630,7 @@ UI.tab({
       }
       lastDayKey = last;
       grid.replaceChildren(...ordered);
+      if (focused && ordered.includes(focused) && typeof focused.focus === 'function') focused.focus();
     }
 
     // Rebuild the kept day index from the loaded list. Only a zone change does this: ids keep
@@ -772,14 +776,20 @@ UI.tab({
       wrap.classList.toggle('selecting', selecting);
       if (!selecting || !chosen.size) confirmRemove = null;
       const days = selecting ? loadedDays() : [];
-      if (!days.some((d) => d.key === pickedDay)) pickedDay = days[0]?.key || '';
-      if (selecting && document.activeElement !== daySelect) {
-        if (dayVersion !== dayShown) {
+      const pickedGone = !days.some((d) => d.key === pickedDay);
+      if (pickedGone) pickedDay = days[0]?.key || '';
+      if (selecting) {
+        const pickerFocused = document.activeElement === daySelect;
+        // Rebuilding the options closes an open picker, so it waits while the picker has the
+        // focus -- unless the day it showed is gone, when keeping it would show and act on
+        // different days. The focus is put back after that rebuild.
+        if (dayVersion !== dayShown && (!pickerFocused || pickedGone)) {
           dayShown = dayVersion;
           daySelect.replaceChildren(...days.map((d) => el('option', {
             value: d.key,
             text: tr('{day} ({count} loaded)', { day: d.label, count: d.ids.length }),
           })));
+          if (pickerFocused) daySelect.focus();
         }
         daySelect.value = pickedDay;
       }

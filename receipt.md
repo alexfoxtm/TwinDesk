@@ -5375,3 +5375,32 @@ The 42,600 before are the six repaints per page rescanning the loaded list (39,6
 | Adjacent | `node --test shared/test/{photo-move,photo-alerts,photo-backup-lazy,ui-messages,phonehub-link.test}.js` | 0, 52 of 52 pass |
 
 **Limits.** The test changes only `process.env.TZ` for the duration of the case and restores it; no system setting changed. It runs on the suite's fake DOM with no layout engine and no real phone. No real photos, device input, signing, build, stash or push ran.
+
+## 2026-12-15 · Phone Photos zone regroup keeps focus and repaints a vanished picked day (round 3)
+
+- Worktree: this checkout, branch `t3/photos-select-rescan-cost`, base `0608f373`.
+- Scope: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No push, device, input, build, signing, contacts, real photos, stash or delegation.
+
+**Finding (review HOLD).** With the focus on tile A, a Los Angeles to New York zone change and then a deletion of B left A on screen with no focus. `rebuildDayHeadings()` re-placed the headings with `grid.replaceChildren(...ordered)`, which detaches every child first; a browser moves the focus to the body with the focused node, and re-inserting the same node does not bring it back. The deletion then found no focused tile to restore. Separately, `paint()` skipped the day picker entirely while the picker had the focus, so when the picked day's last item was deleted the select kept showing (and could act on) a day that no longer existed.
+
+**What changed.**
+
+1. `rebuildDayHeadings()` reads `document.activeElement` before the rebuild and, after `replaceChildren`, puts the focus back on it when it is one of the re-placed nodes. A regroup removes no tile, so the focused surviving tile is always in that list; a focused node that left is not restored.
+2. `paint()` still skips rebuilding the picker's options while the picker has the focus, except when the picked day is gone (`pickedGone`): then it rebuilds the options, restores the picker's focus, and sets the value to the surviving day. The picked day is chosen from the loaded days as before. An unchanged zone still returns from `syncDayZone()` after one comparison, so paging cost is unchanged.
+3. The test fixture gains the focus model from `08ebbbe7` (a focusable button/select, a plain heading that cannot take focus, `document.activeElement`, and detaching or hiding a focused node clearing it), so the same `replaceChildren` detach that drops focus in a browser is modelled.
+
+**Pin.** `A time zone regroup keeps the focused tile, and a picked day that disappears repaints the picker` loads A (2026-11-27 06:35Z, Nov 26 in Los Angeles, Nov 27 in New York) and B (2026-11-26 23:20Z, Nov 26 in both), enters Select mode, picks Nov 26 and focuses A. After switching `process.env.TZ` to `America/New_York` it deletes B: A must survive, keep the focus, carry the Nov 27 day, and the picker must drop Nov 26. Then it loads C on Nov 28, picks that day, focuses the picker and deletes C: the picker must repaint to Nov 27 only, show Nov 27, and keep the focus. Without either fix it fails on its own assertion (focus: actual the body element; picker: options still `['2026-11-28', '2026-11-27']`).
+
+**Verification (exits read from the log).**
+
+| Check | Command | Exit / result |
+|---|---|---|
+| The pin before the heading fix | `node --test --test-name-pattern="focused tile" shared/test/ui-media.js` in a disposable copy with `0608f373`'s `ui-media.js` | 1 (`the focused tile survives the regroup and the delete`, actual the body) |
+| The pin before the picker fix | same, with only the picker hunk reverted | 1 (`the focused picker repaints when its day goes`, actual `['2026-11-28','2026-11-27']`) |
+| The pin after | `node --test --test-name-pattern="focused tile" shared/test/ui-media.js` | 0, 1 of 1 pass |
+| Photos suite | `node --test shared/test/ui-media.js` | 0, 19 of 19 pass |
+| Photos suite, pinned node | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | 0, 19 of 19 pass |
+| Syntax | `node --check shared/ui-media.js` and `node --check shared/test/ui-media.js` | 0 each |
+| Adjacent | `node --test shared/test/{photo-move,photo-alerts,photo-backup-lazy,ui-messages,phonehub-link.test}.js` | 0, 52 of 52 pass |
+
+**Limits.** The tests change only `process.env.TZ` for the duration of the case and restore it; no system setting changed. They run on the suite's fake DOM with no layout engine and no real phone; the focus model is the fixture's, not a browser's. No real photos, device input, signing, build, stash or push ran.
