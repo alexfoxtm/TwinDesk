@@ -4094,3 +4094,37 @@ The fixture's unit layer stubs codesign and plutil and records argv; its command
 - It checks no notarization, Gatekeeper assessment, stapling, hardened-runtime flag, launch, helper, or nested code identity beyond what `--deep --strict` verifies.
 - It trusts codesign's exit status and display text. It fails closed on unreadable output, but it does not parse the code directory or the certificate independently.
 - Only synthetic bundles and stub tools ran. No real app was opened, no build ran, and no device was touched.
+
+---
+
+# Receipt: Mac upgrade signing continuity, round 2 (numeric relative folder)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-45eb1d1b-120492c8cef64a18`
+- Branch: `t3/mac-signing-continuity-diagnostic`, base `d0adf863` (round 1)
+- Head: this commit (the receipt is committed with it)
+- Files: `tools/build/mac-upgrade-continuity.js`, `tools/build/mac-upgrade-continuity.test.js`, `docs/tests.md`, this receipt.
+- Direction: fix the round-1 review HOLD only. No push, no signing, no device, no build.
+
+## Finding (review HOLD)
+
+`codesign` reads an argument whose first character is a digit as a process id. A relative app path such as `168/TwinDesk Fork.app` therefore named process 168, not the bundle, and every check that followed was against the wrong target.
+
+## Fix
+
+`diagnose` now resolves both app paths once with `path.resolve`, before the team check's first `checkApp`, and passes only the resolved absolute paths to `checkApp` and `mutuallySatisfied`. The report carries `oldApp`/`newApp` resolved, and the CLI prints those. An absolute path starts with `/`, so `codesign` can no longer read it as a number.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Fixture | `node tools/build/mac-upgrade-continuity.test.js` | 0 (`mac upgrade continuity: ok`) |
+| Syntax | `node --check tools/build/mac-upgrade-continuity.js`, `node --check tools/build/mac-upgrade-continuity.test.js` | 0 each |
+| Mutant: resolution removed (relative paths passed through) | the fixture | 1 (`plutil -extract failed with exit 1` from the numeric-relative case) |
+| Restored | the fixture | 0 |
+
+The new `numericRelative` case runs `diagnose` from inside a temp directory on `168/TwinDesk Fork.app` and `169/TwinDesk Fork.app`, asserts the report holds their absolute paths, that every `.app` argument to `codesign`/`plutil` is absolute, that neither relative path is passed through, and pins the `--display --verbose=4` argv to `['--display', '--verbose=4', <resolved old path>]`. The existing pass case also asserts every `.app` argument is absolute.
+
+## Limits
+
+- Unchanged from round 1: mutual satisfaction is necessary, not sufficient, for every stored keychain ACL or TCC record; no entitlements, access group, profile or keychain item is read; no notarization, Gatekeeper, hardened runtime or launch is checked; codesign's exit status and display text are trusted.
+- `path.resolve` makes the path absolute but does not resolve symlinks or require existence; `checkApp` still refuses a missing app.

@@ -25,8 +25,11 @@
 // It then requires each app to satisfy the other's designated requirement.
 //
 // codesign and plutil are always given as an executable plus an argv array,
-// never a shell string. Any missing tool, non-zero exit, unreadable field or
-// empty requirement is a refusal (exit 1), so an unreadable app never passes.
+// never a shell string. Both app paths are resolved to absolute paths before
+// any check, because codesign reads a leading number as a process id and would
+// take a relative "168/TwinDesk Fork.app" for process 168. Any missing tool,
+// non-zero exit, unreadable field or empty requirement is a refusal (exit 1),
+// so an unreadable app never passes.
 'use strict';
 
 const fs = require('node:fs');
@@ -154,10 +157,14 @@ function mutuallySatisfied(spawn, oldApp, newApp, oldRequirement, newRequirement
 function diagnose({ oldApp, newApp, team = FORK_TEAM_ID, spawn = defaultSpawn } = {}) {
   if (!oldApp || !newApp) refuse('usage: mac-upgrade-continuity.js <old.app> <new.app> [--team TEAMID]');
   if (!/^[A-Z0-9]{10}$/.test(team)) refuse(`invalid team identifier: ${JSON.stringify(team)}`);
-  const old = checkApp(spawn, oldApp, team);
-  const fresh = checkApp(spawn, newApp, team);
-  mutuallySatisfied(spawn, oldApp, newApp, old.requirement, fresh.requirement);
-  return { old, new: fresh };
+  // Resolve once, before any check: codesign reads a leading number as a
+  // process id, so a relative "168/TwinDesk Fork.app" would be process 168.
+  const oldPath = path.resolve(oldApp);
+  const newPath = path.resolve(newApp);
+  const old = checkApp(spawn, oldPath, team);
+  const fresh = checkApp(spawn, newPath, team);
+  mutuallySatisfied(spawn, oldPath, newPath, old.requirement, fresh.requirement);
+  return { old, new: fresh, oldApp: oldPath, newApp: newPath };
 }
 
 function parseArgs(argv) {
@@ -181,7 +188,7 @@ if (require.main === module) {
   try {
     const options = parseArgs(process.argv.slice(2));
     const report = diagnose(options);
-    process.stdout.write(`${PREFIX} OK: ${options.oldApp} -> ${options.newApp}\n`);
+    process.stdout.write(`${PREFIX} OK: ${report.oldApp} -> ${report.newApp}\n`);
     process.stdout.write(`  old: ${report.old.id} team ${report.old.team}\n`);
     process.stdout.write(`  new: ${report.new.id} team ${report.new.team}\n`);
     process.stdout.write('  designated requirements are mutually satisfied\n');

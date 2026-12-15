@@ -7,6 +7,8 @@
 // Nothing is signed, installed, notarized or opened, and no real key, certificate,
 // profile or device is used. A path containing a space and a semicolon proves the
 // tools are called with an argv array: no shell runs, so nothing is executed from it.
+// A numeric relative folder proves both app paths are resolved to absolute paths
+// before any check: codesign reads a leading number as a process id.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -120,6 +122,8 @@ function unit(work) {
   const calls = accepts('two fork apps whose designated requirements are mutually satisfied', good(), oldApp, newApp);
   assert.ok(calls.every((call) => typeof call.file === 'string' && Array.isArray(call.args)),
     'every tool call is an executable plus an argv array');
+  assert.ok(calls.every((call) => call.args.filter((arg) => arg.endsWith('.app')).every((arg) => path.isAbsolute(arg))),
+    'every app path handed to a tool is absolute');
   assert.ok(calls.some((call) => call.file === 'codesign' && call.args.includes('--deep')),
     'the signature is verified');
   assert.ok(calls.filter((call) => call.args.includes('--test-requirement')).length === 2,
@@ -175,6 +179,44 @@ function unit(work) {
   assert.doesNotMatch(SOURCE, /shell:\s*true/);
   assert.doesNotMatch(SOURCE, /\bexecSync\s*\(/);
   assert.match(SOURCE, /spawnSync\(file, args/);
+}
+
+// ---- unit: a numeric relative folder is resolved before codesign sees it ----------------
+
+function numericRelative(work) {
+  // codesign reads a leading number as a process id, so "168/TwinDesk Fork.app"
+  // must never reach it as a relative path.
+  const previous = process.cwd();
+  process.chdir(work);
+  try {
+    const oldRel = path.join('168', 'TwinDesk Fork.app');
+    const newRel = path.join('169', 'TwinDesk Fork.app');
+    const oldAbs = path.resolve(oldRel);
+    const newAbs = path.resolve(newRel);
+    makeApp(oldAbs);
+    makeApp(newAbs);
+
+    const reqOld = 'identifier "io.github.alexfoxtm.twindesk"';
+    const reqNew = reqOld + ' and anchor apple generic';
+    const both = new Set([reqOld, reqNew]);
+    const { spawn, calls } = world({
+      [oldAbs]: fixture({ requirement: reqOld, satisfies: both }),
+      [newAbs]: fixture({ requirement: reqNew, satisfies: both }),
+    });
+
+    const report = diagnose({ oldApp: oldRel, newApp: newRel, spawn });
+    assert.equal(report.oldApp, oldAbs);
+    assert.equal(report.newApp, newAbs);
+    assert.ok(calls.every((call) => call.args.filter((arg) => arg.endsWith('.app')).every((arg) => path.isAbsolute(arg))),
+      'no tool receives a relative app path');
+    assert.ok(calls.every((call) => !call.args.includes(oldRel) && !call.args.includes(newRel)),
+      'the numeric relative folder is never passed through');
+    assert.ok(calls.some((call) => call.file === 'codesign' && call.args.length === 3 &&
+      call.args[0] === '--display' && call.args[1] === '--verbose=4' && call.args[2] === oldAbs),
+    'codesign argv is --display --verbose=4 and the resolved absolute app path');
+  } finally {
+    process.chdir(previous);
+  }
 }
 
 // ---- command: synthetic bundles and stub tools ------------------------------------------
@@ -285,6 +327,7 @@ function command(work) {
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-upgrade-continuity-test.'));
 try {
   unit(work);
+  numericRelative(work);
   command(work);
   console.log('mac upgrade continuity: ok');
 } finally {
