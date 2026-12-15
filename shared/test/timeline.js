@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const TL = require('../timeline.js');
+const { withMeshPhoneActions } = require('../notifacts.js');
 const Modules = require('../modules.js');
 const Side = require('../sidebar-model.js');
 const Search = require('../search-index.js');
@@ -195,6 +196,61 @@ const tied = TL.build({
 });
 assert.deepStrictEqual(tied.map((it) => it.kind), ['clip', 'notif'], 'equal times keep source order');
 
+// One id in two lists: the newer row wins wherever it is, and an equal time keeps the first seen.
+const sameId = (state) => TL.build(state).map((it) => [it.id, it.at, it.title]);
+assert.deepStrictEqual(
+  sameId({ notifs: { history: [{ id: 'same', at: 100, title: 'history older' }], active: [{ id: 'same', at: 200, title: 'active newer' }] } }),
+  [['notif:same', 200, 'active newer']], 'a newer active row replaces an older history row');
+assert.deepStrictEqual(
+  sameId({ notifs: { history: [{ id: 'same', at: 200, title: 'history newer' }], active: [{ id: 'same', at: 100, title: 'active older' }] } }),
+  [['notif:same', 200, 'history newer']], 'an older active row never replaces a newer history row');
+assert.deepStrictEqual(
+  sameId({ notifs: { history: [{ id: 'same', at: 200, title: 'first' }], active: [{ id: 'same', at: 200, title: 'second' }] } }),
+  [['notif:same', 200, 'first']], 'equal times keep the first seen');
+
+// Two phones can post one notification id. Mesh keeps both by origin, and Activity must keep both
+// rows too: a notification dedupes on its origin and id, while the id the renderer sees stays
+// notif:<id>. The items come from the real remember()/historyView() of a mesh notification list.
+{
+  const at = 1700000000000;
+  class MeshNotifs { constructor() { this.history = []; } changed() {} }
+  withMeshPhoneActions(MeshNotifs);
+  const notices = new MeshNotifs();
+  const post = (from, id, title, when) => notices.remember(
+    { id, at: when, app: 'mail', appName: 'Mail', title, body: 'body ' + title },
+    { from, origin: from, on: from });
+  const rows = () => TL.build({ notifs: { history: notices.historyView().history } });
+  const brief = (list) => list.map((it) => [it.id, it.meta.origin, it.at, it.title]);
+
+  post('phone-a', 'same', 'from A', at);
+  post('phone-b', 'same', 'from B', at);
+  assert.deepStrictEqual(
+    brief(rows()),
+    [['notif:same', 'phone-b', at, 'from B'], ['notif:same', 'phone-a', at, 'from A']],
+    'both phones keep a row for one id, each with its origin and the same renderer id');
+
+  // Same origin and id: the newer row replaces the older one, as before.
+  post('phone-a', 'same', 'A newer', at + 1000);
+  assert.deepStrictEqual(
+    brief(rows()),
+    [['notif:same', 'phone-a', at + 1000, 'A newer'], ['notif:same', 'phone-b', at, 'from B']],
+    'a newer row from one origin replaces only that origin');
+
+  // Same origin in two source lists: newer wins, and a tie keeps the first seen.
+  const one = (state) => TL.build(state).map((it) => [it.meta.origin || '', it.at, it.title]);
+  assert.deepStrictEqual(
+    one({ notifs: { history: [{ id: 'same', at: 100, from: 'A', title: 'history older' }], active: [{ id: 'same', at: 200, from: 'A', title: 'active newer' }] } }),
+    [['A', 200, 'active newer']], 'same origin keeps the newer row');
+  assert.deepStrictEqual(
+    one({ notifs: { history: [{ id: 'same', at: 200, from: 'A', title: 'first' }], active: [{ id: 'same', at: 200, from: 'A', title: 'second' }] } }),
+    [['A', 200, 'first']], 'same origin and time keeps the first seen');
+
+  // A row with no origin is its own bucket: it never answers for a named origin's row.
+  assert.deepStrictEqual(
+    one({ notifs: { history: [{ id: 'same', at: 100, title: 'no origin' }], active: [{ id: 'same', at: 100, from: 'A', title: 'origin A' }] } }),
+    [['', 100, 'no origin'], ['A', 100, 'origin A']], 'an unknown origin is its own bucket');
+}
+
 assert.deepStrictEqual(byKind('clip').map((it) => it.kind).every((k) => k === 'clip'), true);
 const clips = TL.filter(items, { category: 'clip' });
 assert.ok(clips.length && clips.every((it) => it.kind === 'clip'));
@@ -279,9 +335,12 @@ for (const locale of ['zh-CN', 'ru', 'pt-BR', 'tr']) {
 
 // The page: literal text, search caret, copy and reveal, history unlock only while it is open.
 function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel', opts = {}) {
+  // Enough of a document that a row replacement drops the focused control, as a real one does.
+  const doc = { activeElement: null, body: null };
   class El {
     constructor(tag, props = {}, children = []) {
       this.tag = tag; this.children = []; this.attrs = {}; this.hidden = false; this._text = '';
+      this.ownerDocument = doc;
       this.classList = { toggle: (c, on) => { const set = new Set((this.className || '').split(/\s+/).filter(Boolean)); if (on) set.add(c); else set.delete(c); this.className = [...set].join(' '); } };
       for (const [k, v] of Object.entries(props || {})) {
         if (k === 'class') this.className = v;
@@ -292,9 +351,25 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel', opts
       this.append(...[].concat(children || []));
     }
     setAttribute(k, v) { this.attrs[k] = String(v); }
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+    contains(node) {
+      if (!node) return false;
+      if (node === this) return true;
+      return this.children.some((c) => c && typeof c === 'object' && typeof c.contains === 'function' && c.contains(node));
+    }
+    focus(focusOpts) { this.focusedWith = focusOpts || null; doc.activeElement = this; }
     append(...items) { for (const c of items) if (c != null && c !== false) this.children.push(c); }
-    replaceChildren(...items) { this.children = items.filter((c) => c != null && c !== false); }
-    replaceChild(next, old) { const i = this.children.indexOf(old); if (i >= 0) this.children[i] = next; return old; }
+    replaceChildren(...items) {
+      const removed = this.children;
+      this.children = items.filter((c) => c != null && c !== false);
+      if (doc.activeElement && removed.some((c) => c && typeof c === 'object' && typeof c.contains === 'function' && c.contains(doc.activeElement))) doc.activeElement = doc.body;
+    }
+    replaceChild(next, old) {
+      const i = this.children.indexOf(old);
+      if (i >= 0) this.children[i] = next;
+      if (doc.activeElement && old && typeof old.contains === 'function' && old.contains(doc.activeElement)) doc.activeElement = doc.body;
+      return old;
+    }
     get textContent() { return this._text + this.children.map((c) => typeof c === 'string' ? c : c.textContent).join(''); }
     set textContent(v) { this._text = v == null ? '' : String(v); this.children = []; }
   }
@@ -315,13 +390,15 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel', opts
   vm.runInNewContext(read('shared/timeline.js') + '\n' + read(src), sandbox, { filename: src });
   const page = { isConnected: false, hidden: true, offsetParent: null };
   const body = el('div');
+  doc.body = body;
+  doc.activeElement = body;
   const render = tab.build(body, page);
   const card = body.children[0];
   const search = card.children[0].children[0];
   const chips = card.children[0].children[1].children;
   const list = card.children[1];
   const empty = card.children[2];
-  return { tab, render, page, search, chips, list, empty, UI };
+  return { tab, render, page, search, chips, list, empty, UI, doc, body };
 }
 
 {
@@ -708,4 +785,254 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   calls.length = 0;
   copyOf(h.list.children[0]).onclick();
   assert.deepStrictEqual(calls, ['Room B\nhello'], 'Copy reads the item the row shows');
+}
+
+// A visible edit replaces its row. When that row's Copy or Show had focus, the same item's same
+// action gets it back without scrolling; a row that lost the action, or a different item at that
+// index, is never focused instead.
+{
+  let now = 1700000000000;
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(now); }
+    static now() { return now; }
+  }
+  const h = harness({ copyLiteral: () => {} }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: (ts) => `ago ${Math.round((now - ts) / 1000)}`,
+  });
+  const buttonOf = (row, label) => row.children.find((c) => c.tag === 'button' && (!label || c.textContent === label));
+  const state = {
+    notifs: {
+      history: [
+        { id: 'n1', at: now, appName: 'Mail', title: 'Room A', body: 'hello' },
+        { id: 'n2', at: now - 1000, appName: 'Chat', title: 'Other', body: 'there' },
+      ],
+    },
+  };
+  h.render(state);
+  const rowA = h.list.children[0];
+  const rowB = h.list.children[1];
+  const copyA = buttonOf(rowA, 'Copy');
+  const copyB = buttonOf(rowB, 'Copy');
+  assert.ok(copyA && copyB);
+  copyA.focus({ preventScroll: true });
+  assert.strictEqual(h.doc.activeElement, copyA);
+
+  state.notifs.history[0] = { ...state.notifs.history[0], title: 'Room B' };
+  h.render(state);
+  const edited = h.list.children[0];
+  assert.notStrictEqual(edited, rowA, 'the visible edit really replaced the row');
+  assert.strictEqual(buttonOf(edited, 'Copy'), h.doc.activeElement, 'focus follows the same item and action');
+  assert.strictEqual(buttonOf(edited, 'Copy').focusedWith.preventScroll, true, 'the restored focus does not scroll');
+  assert.strictEqual(h.list.children[1], rowB, 'the other row is untouched');
+  assert.strictEqual(buttonOf(rowB, 'Copy'), copyB, 'and keeps its own button');
+
+  // An edit that removes Copy leaves focus on the body: another control is not focused instead.
+  buttonOf(edited, 'Copy').focus();
+  state.notifs.history[0] = { ...state.notifs.history[0], title: '', body: '' };
+  h.render(state);
+  assert.strictEqual(buttonOf(h.list.children[0], 'Copy'), undefined, 'no Copy is left to focus');
+  assert.strictEqual(h.doc.activeElement, h.doc.body, 'a lost action is not replaced with another');
+
+  // Show is preserved by the same rule, and lost the same way when the file can no longer be revealed.
+  const file = { name: 'a.txt', path: '/tmp/a.txt', at: now, ok: true };
+  h.render({ files: { recent: [file] } });
+  const show = buttonOf(h.list.children[0], 'Show in Finder');
+  assert.ok(show);
+  show.focus({ preventScroll: true });
+  h.render({ files: { recent: [{ ...file, ok: false }] } });
+  assert.strictEqual(buttonOf(h.list.children[0], 'Show in Finder'), undefined);
+  assert.strictEqual(h.doc.activeElement, h.doc.body, 'Show is not handed to another control');
+
+  // A filtered-out item hands focus to no other row.
+  const fresh = {
+    notifs: {
+      history: [
+        { id: 'm1', at: now, appName: 'Mail', title: 'Alpha', body: 'a' },
+        { id: 'm2', at: now - 1000, appName: 'Chat', title: 'Beta', body: 'b' },
+      ],
+    },
+  };
+  h.render(fresh);
+  const betaCopy = buttonOf(h.list.children[1], 'Copy');
+  betaCopy.focus();
+  h.search.value = 'Alpha';
+  h.search.oninput();
+  assert.strictEqual(h.list.children.length, 1);
+  assert.strictEqual(h.doc.activeElement, h.doc.body, 'a filtered-out item hands focus to no other');
+}
+
+// Two mesh peers can post the same notification id at the same time. Mesh keeps one row per origin
+// and id, so Activity keeps both rows, and the focus guard is unique per id and origin: the second
+// phone's row must not stop the first phone's own row from getting focus back after an edit. The
+// items come from the real remember()/historyView() of a mesh notification list.
+{
+  const at = 1700000000000;
+  const prefix = 'p'.repeat(180); // the row shows only this much of title + body
+  class MeshNotifs { constructor() { this.history = []; } changed() {} }
+  withMeshPhoneActions(MeshNotifs);
+  const notices = new MeshNotifs();
+  const post = (from, tail, when = at, title = prefix) => notices.remember(
+    { id: 'same', at: when, app: 'mail', appName: 'Mail', title, body: 'body ' + tail },
+    { from, origin: from, on: from });
+  const view = () => notices.historyView().history;
+
+  const calls = [];
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(at + 60000); }
+    static now() { return at + 60000; }
+  }
+  const h = harness({ copyLiteral: (t) => calls.push(t) }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: () => 'ago',
+  });
+  const copyOf = (r) => r.children.find((c) => c.tag === 'button');
+
+  post('peer-a', 'from A', at);
+  post('peer-b', 'from B', at - 1000);
+  h.render({ notifs: { history: view() } });
+  assert.strictEqual(h.list.children.length, 2, 'both peers keep a row for one id');
+  const rowA = h.list.children[0];
+  const rowB = h.list.children[1];
+  const copyA = copyOf(rowA);
+  const copyB = copyOf(rowB);
+  assert.ok(copyA && copyB, 'both notifications have a Copy button');
+  copyA.focus({ preventScroll: true });
+  copyA.textContent = 'Copied'; // the state a click leaves behind
+  assert.strictEqual(h.doc.activeElement, copyA);
+
+  // Edit peer A's own row. The id is shared with peer B, but the origin is not, so focus and
+  // action come back to A's new Copy, and B's row is not rebuilt.
+  post('peer-a', 'from A edited');
+  h.render({ notifs: { history: view() } });
+  assert.strictEqual(h.list.children.length, 2, 'still one row per peer');
+  const editedA = h.list.children[0];
+  assert.notStrictEqual(editedA, rowA, 'the edited row is rebuilt');
+  assert.strictEqual(copyOf(editedA), h.doc.activeElement, 'the same peer keeps focus despite the shared id');
+  assert.strictEqual(copyOf(editedA).focusedWith.preventScroll, true, 'the restored focus does not scroll');
+  assert.strictEqual(copyOf(editedA).textContent, 'Copy', 'the Copy state is rebuilt, not inherited');
+  assert.strictEqual(h.list.children[1], rowB, 'the other peer keeps its row');
+  assert.strictEqual(copyOf(rowB), copyB, 'and its button');
+  calls.length = 0;
+  copyOf(editedA).onclick();
+  assert.deepStrictEqual(calls, [prefix + '\nbody from A edited'], 'Copy reads the edited item');
+
+  // A visible title edit rebuilds the row again and still restores the same action.
+  copyOf(editedA).focus({ preventScroll: true });
+  post('peer-a', 'from A edited', at, 'r'.repeat(180));
+  h.render({ notifs: { history: view() } });
+  const reeditedA = h.list.children[0];
+  assert.notStrictEqual(reeditedA, editedA, 'the visible edit rebuilt the row');
+  assert.strictEqual(copyOf(reeditedA), h.doc.activeElement, 'the same item and action keep focus');
+  calls.length = 0;
+  copyOf(reeditedA).onclick();
+  assert.deepStrictEqual(calls, ['r'.repeat(180) + '\nbody from A edited'], 'Copy reads the edited title');
+}
+
+// A single-row peer switch: one row per id, and that one row changes origin. The switched row is
+// rebuilt and inherits neither focus nor the Copy state a click left; its Copy reads the new
+// peer's text. An unchanged sibling at a stable position keeps its node, button and focus. The
+// state is built here, so no producer is asserted to emit this shape.
+{
+  const at = 1700000000000;
+  const prefix = 'p'.repeat(180); // the row shows only this much of title + body
+  const calls = [];
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(at + 60000); }
+    static now() { return at + 60000; }
+  }
+  const h = harness({ copyLiteral: (t) => calls.push(t) }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: () => 'ago',
+  });
+  const copyOf = (r) => r.children.find((c) => c.tag === 'button');
+  const item = (id, from, tail, when) => ({ id, from, at: when, app: 'mail', appName: 'Mail', title: prefix, body: 'body ' + tail });
+  const state = (from) => ({ notifs: { history: [item('same', from, from, at), item('other', 'peer-a', 'two', at - 5000)] } });
+
+  h.render(state('peer-a'));
+  assert.strictEqual(h.list.children.length, 2);
+  const row1 = h.list.children[0];
+  const row2 = h.list.children[1];
+  const row2Copy = copyOf(row2);
+  const switchedCopy = copyOf(row1);
+  switchedCopy.focus({ preventScroll: true });
+  switchedCopy.textContent = 'Copied'; // the state a click leaves behind
+  assert.strictEqual(h.doc.activeElement, switchedCopy);
+
+  h.render(state('peer-b'));
+  assert.strictEqual(h.list.children.length, 2, 'the switch keeps one row for the id');
+  const switched = h.list.children[0];
+  assert.notStrictEqual(switched, row1, 'the switched row is rebuilt');
+  assert.strictEqual(h.doc.activeElement, h.doc.body, 'the switched row drops focus instead of handing it on');
+  assert.strictEqual(copyOf(switched).textContent, 'Copy', 'the switched row does not inherit Copy state');
+  calls.length = 0;
+  copyOf(switched).onclick();
+  assert.deepStrictEqual(calls, [prefix + '\nbody peer-b'], 'the switched row copies the new peer, not the old text');
+  assert.strictEqual(h.list.children[1], row2, 'the unchanged sibling keeps its node');
+  assert.strictEqual(copyOf(h.list.children[1]), row2Copy, 'and its button');
+
+  // At a stable position (no row moves) the sibling keeps focus across the other row's switch.
+  row2Copy.focus({ preventScroll: true });
+  h.render(state('peer-a'));
+  assert.strictEqual(h.doc.activeElement, row2Copy, 'an unchanged sibling at a stable position keeps focus');
+  calls.length = 0;
+  copyOf(h.list.children[1]).onclick();
+  assert.deepStrictEqual(calls, [prefix + '\nbody two'], 'the sibling still copies its own item');
+}
+
+// A reorder of two peers' rows for one id at one time. Both post through the real
+// remember()/historyView(), with an identical 400-char preview and a different suffix, and the
+// order goes from B,A to A,B. The paint key is unchanged (same ids and times), so the rows are
+// reconciled index-wise: each index now holds the other peer, so focus is not handed across
+// peers and each rebuilt Copy reads its own current suffix. A reorder intentionally drops focus;
+// it is not a stable-position repaint.
+{
+  const at = 1700000000000;
+  const preview = 'p'.repeat(180);
+  const filler = 'f'.repeat(217); // 180 + ' \u2014 ' + 217 = the 400-char preview
+  class MeshNotifs { constructor() { this.history = []; } changed() {} }
+  withMeshPhoneActions(MeshNotifs);
+  const notices = new MeshNotifs();
+  const post = (from, tail) => notices.remember(
+    { id: 'same', at, app: 'mail', appName: 'Mail', title: preview, body: filler + ' ' + tail },
+    { from, origin: from, on: from });
+  const view = () => notices.historyView().history;
+  const calls = [];
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(at + 60000); }
+    static now() { return at + 60000; }
+  }
+  const h = harness({ copyLiteral: (t) => calls.push(t) }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: () => 'ago',
+  });
+  const copyOf = (r) => r.children.find((c) => c.tag === 'button');
+  const text = (tail) => preview + '\n' + filler + ' ' + tail;
+
+  post('peer-a', 'tail A');
+  post('peer-b', 'tail B'); // remember() prepends, so the order is B,A
+  h.render({ notifs: { history: view() } });
+  assert.strictEqual(h.list.children.length, 2, 'both peers keep a row for one id');
+  const rowB = h.list.children[0];
+  const rowA = h.list.children[1];
+  const copyB = copyOf(rowB);
+  assert.ok(copyOf(rowA) && copyB, 'both rows have a Copy button');
+  copyB.focus({ preventScroll: true });
+  copyB.textContent = 'Copied'; // the state a click leaves behind
+  assert.strictEqual(h.doc.activeElement, copyB);
+
+  post('peer-a', 'tail A'); // a newer arrival from A moves its row to the front: A,B
+  h.render({ notifs: { history: view() } });
+  assert.strictEqual(h.list.children.length, 2, 'the reorder keeps both rows');
+  assert.notStrictEqual(h.list.children[0], rowB, 'the row that moved is rebuilt');
+  assert.notStrictEqual(h.list.children[1], rowA, 'and so is the row it moved past');
+  assert.strictEqual(h.doc.activeElement, h.doc.body, 'a reorder drops focus, never across peers');
+  assert.strictEqual(copyOf(h.list.children[0]).textContent, 'Copy', 'the moved row gets a fresh Copy');
+  assert.strictEqual(copyOf(h.list.children[1]).textContent, 'Copy', 'and so does the other');
+  calls.length = 0;
+  copyOf(h.list.children[0]).onclick();
+  assert.deepStrictEqual(calls, [text('tail A')], 'the first row copies its own current suffix');
+  calls.length = 0;
+  copyOf(h.list.children[1]).onclick();
+  assert.deepStrictEqual(calls, [text('tail B')], 'the second row copies its own current suffix');
 }
