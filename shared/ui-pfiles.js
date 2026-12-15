@@ -249,6 +249,7 @@ UI.tab({
           : { 'aria-label': tr('New name'), maxlength: '255' } });
         const done = (ok) => {
           if (editing !== edit) return;
+          let back = null;
           if (ok && moving) {
             const to = input.value;
             if (to.length > 1000 || to.includes('..') || /[\\\u0000-\u001f]/.test(to)
@@ -257,11 +258,16 @@ UI.tab({
             clearSelection();
           } else if (ok) {
             const name = input.value.trim();
-            if (name && name !== it.name && !/[/\\]/.test(name)) { act({ a: 'rename', path: join(it.name), name }); clearSelection(); }
+            // An empty or slashed name is not a rename: keep the field open to correct it.
+            if (name !== it.name && (!name || /[/\\]/.test(name))) return input.focus();
+            if (name && name !== it.name) { act({ a: 'rename', path: join(it.name), name }); clearSelection(); }
+            else back = renameBtn;
+          } else {
+            back = moving ? moveBtn : renameBtn;
           }
           editing = null;
           paint();
-          if (!ok && moving) moveBtn.focus();
+          if (back && !back.hidden) back.focus();
         };
         input.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(true); else if (e.key === 'Escape') done(false); });
         r = UI.row('', '', [UI.button(tr(moving ? 'Move to' : 'Rename'), () => done(true), 'small primary'), UI.button(tr('Cancel'), () => done(false), 'small')]);
@@ -310,7 +316,9 @@ UI.tab({
       renameBtn.hidden = chosen.size !== 1;
       // iPhone and iPad only handle mkdir, rename and delete on this request.
       moveBtn.hidden = renameBtn.hidden || UI.deviceKind(UI.state) !== 'android';
-      if (editing?.a === 'move' && (moveBtn.hidden || !chosen.has(editing.name))) editing = null;
+      // An editor closes when its own button or its choice goes away, so a later listing
+      // that brings the same name back cannot reopen a stale field.
+      if (editing && ((editing.a === 'move' ? moveBtn : renameBtn).hidden || !chosen.has(editing.name))) editing = null;
       list.replaceChildren(...items.map(row));
       if (!items.length) list.append(el('div', { class: 'hub-empty', text: asking === cwd ? tr('Loading…') : tr('This folder is empty') }));
       selBar.hidden = !chosen.size;
