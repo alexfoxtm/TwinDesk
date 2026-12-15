@@ -4177,3 +4177,56 @@ Real no-prompt behavior remains **unverified**: no provisioning profile that gra
 ## Honest limits
 
 The real-profile limits of round 3 stand: no provisioning profile that grants the group was available here, so no real data protection item, signed app launch, upgrade launch or prompt dialog was exercised. No full app build and no device test; nothing is pushed.
+
+---
+
+# Receipt: macOS keychain prompt, round 5/5 (SubQ writer FIX)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-47e7cb29-cbfc119aefa4c830`, the same one as rounds 1-4.
+- Branch: `t3/macos-keychain-prompt`, base `1b540da4` (round 4).
+- Head: this commit (the receipt is committed with it).
+- Files: `mac/scripts/check-keychain-profile.js`, `mac/keychain.js`, `mac/test/keychain.test.js`, `mac/test/build-app-stale.js`, `docs/tests.md`, this receipt.
+- No push, no install, no device, no screen input.
+
+## Findings applied (Astra re-review of `74c79590..1b540da4`, HOLD: one blocking finding, one nonblocking discrepancy)
+
+1. **Blocking: the profile gate failed open.** The round-4 checker located `<key>Entitlements</key>` and then scanned the following text with regexes, so a matching grant was accepted from anywhere inside the balanced substring. Two synthetic profiles that granted nothing in Entitlements were accepted: (a) an empty `<dict/>` followed by an unrelated dictionary with the matching values, and (b) the matching values nested inside Entitlements. Either would have signed the helper with a keychain group its profile does not authorize, the AMFI kill this lane exists to prevent.
+2. **Nonblocking: `ownItem` accepted inherited names.** `OWN_ITEMS[name]` also found `Object.prototype` members, so `ownItem('constructor')` returned a function instead of throwing. It never reached `spawn` with a service/account, but the documented pre-spawn refusal was not true for those names.
+
+## Fix
+
+- `check-keychain-profile.js` now parses the embedded plist structurally: a small tokenizer for the plist subset Apple writes (dict, array, string, key, scalar text; comments and the XML declaration skipped; entities decoded), walked as a tree. Only direct entries of the top-level `Entitlements` dictionary are read (`hasOwnProperty` on a null-prototype dictionary), so a grant in an unrelated dictionary, nested in a dictionary, or inside an array grants nothing. An empty Entitlements dictionary, a missing one, or a non-dictionary value is refused. A duplicate key ends the parse, so a second `Entitlements` entry cannot override an empty first one. The CLI interface, exit codes and `check`/`covers` exports are unchanged.
+- `mac/keychain.js` `ownItem` now looks up an own entry only (`Object.prototype.hasOwnProperty.call`), so `constructor`, `toString`, `hasOwnProperty` and `__proto__` are refused like any other unknown name, before any process starts.
+- Fixtures: `keychain.test.js` covers both fail-open shapes (empty Entitlements then unrelated matching dict, explicit empty pair, nested dict, nested array), a duplicate Entitlements key, and that a granting Entitlements entry is still found when it comes after an unrelated dictionary; `build-app-stale.js` builds the two fail-open profiles and expects exit 1 with nothing signed. The macOS granting, wildcard and iOS-fallback shapes stay green.
+
+## Tests (exit read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Keychain store, bridge, allowlist, profile checker unit | `node mac/test/keychain.test.js` | 0 (`keychain: ok`) |
+| Packaging fixture: fallback, authorized, refused, wildcard, empty-then-unrelated, nested | `node mac/test/build-app-stale.js` | 0 (`build-app-stale: ok`) |
+| Identity storage and the migration regressions | `node --test mac/test/identity-storage.test.js` | 0 (12 pass, 0 fail) |
+| Syntax | `node --check` on the four changed JS files | 0 each |
+| Shell syntax | `sh -n mac/build-app.sh` | 0 |
+| Adjacent | `node mac/test/fork-isolation.js`, `node mac/test/local-signing-identity.js` | 0 each |
+
+Synthetic parser probes through the CLI (`node mac/scripts/check-keychain-profile.js <profile> FIXTURETEAM`):
+
+| Profile | Exit |
+|---|---|
+| Empty Entitlements + unrelated matching dict | 1 (refused; round 4 accepted it) |
+| Matching grant nested in Entitlements | 1 (refused; round 4 accepted it) |
+| macOS granting (`com.apple.application-identifier` + group) | 0 |
+| iOS fallback (`application-identifier` + group) | 0 |
+| Wildcard (`<team>.*` for both) | 0 |
+
+Mutants (each applied alone, run, then reverted):
+
+| Mutant | Caught by |
+|---|---|
+| round-4 extraction (`1b540da4`) on the two fail-open fixtures | `keychain.test.js` new fixtures; probe: round 4 `ok=true`, round 5 `ok=false` |
+| round-4 `ownItem` (`OWN_ITEMS[name]`) | `keychain.test.js`: `ownItem('constructor')` missing expected exception |
+
+## Honest limits
+
+The real-profile limits of rounds 3-4 stand: no provisioning profile that grants the group was available here (Apple TN3137), so no real data protection item, signed app launch, upgrade launch or prompt dialog was exercised. The parser is exercised on synthetic XML only; a real CMS-wrapped profile was not available. The person's existing keychain items were not modified and no secret value was read. No full app build and no device test; nothing is pushed.

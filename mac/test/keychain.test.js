@@ -46,10 +46,12 @@ function fakeSafeStorage(options = {}) {
   };
 }
 
-// 1. The allowlist is the whole keychain surface.
+// 1. The allowlist is the whole keychain surface, and only its own entries: a name that is
+// merely inherited from Object.prototype is not an item this app owns.
 assert.equal(K.ownItem('secrets').service, 'io.github.alexfoxtm.twindesk.secrets');
 assert.equal(K.ownItem('secrets').account, 'master-v2');
-for (const name of ['AlexfoxtmTwinDesk Safe Storage', 'io.github.alexfoxtm.twindesk.google-messages', '', null]) {
+for (const name of ['AlexfoxtmTwinDesk Safe Storage', 'io.github.alexfoxtm.twindesk.google-messages', '', null,
+  'constructor', 'toString', 'hasOwnProperty', '__proto__']) {
   assert.throws(() => K.ownItem(name), /not a TwinDesk keychain item/);
 }
 
@@ -168,7 +170,9 @@ for (const name of ['AlexfoxtmTwinDesk Safe Storage', 'io.github.alexfoxtm.twind
   assert.equal(calls[1].input.toString(), 's3cret');
   bridge.remove('secrets');
   assert.deepEqual(calls[2].args, ['delete', 'io.github.alexfoxtm.twindesk.secrets', 'master-v2']);
-  assert.throws(() => bridge.get('google-messages'), /not a TwinDesk keychain item/);
+  for (const name of ['google-messages', 'constructor', 'toString', '__proto__']) {
+    assert.throws(() => bridge.get(name), /not a TwinDesk keychain item/);
+  }
   assert.equal(calls.length, 3, 'a refused name starts no process');
   const none = DP.create({ helper: '/x', run: () => ({ status: 3, stdout: Buffer.alloc(0) }) });
   assert.equal(none.get('secrets'), null);
@@ -206,9 +210,10 @@ for (const name of ['AlexfoxtmTwinDesk Safe Storage', 'io.github.alexfoxtm.twind
   assert.doesNotMatch(app, /keychain-access-groups/);
 }
 
-// 12. The profile check reads the Entitlements dictionary the way Apple spells it. A macOS
-// profile carries com.apple.application-identifier (TN3125); the unprefixed iOS spelling is read
-// only as a fallback, as check-provision-profile.js does; a key Apple does not define grants nothing.
+// 12. The profile check reads only direct entries of the top-level Entitlements dictionary: a
+// grant anywhere else grants nothing. A macOS profile carries com.apple.application-identifier
+// (TN3125); the unprefixed iOS spelling is read only as a fallback, as check-provision-profile.js
+// does; a key Apple does not define grants nothing.
 {
   const { check } = require('../scripts/check-keychain-profile.js');
   const TEAM = 'FIXTURETEAM';
@@ -233,6 +238,30 @@ for (const name of ['AlexfoxtmTwinDesk Safe Storage', 'io.github.alexfoxtm.twind
   const outside = Buffer.from(`<plist><dict><key>application-identifier</key><string>${HELPER}</string>` +
     `<key>Entitlements</key><dict><key>keychain-access-groups</key><array><string>${GROUP}</string></array></dict></dict></plist>`);
   assert.equal(check(outside, TEAM).ok, false, 'an id outside Entitlements grants nothing');
+
+  // A grant counts only as a direct entry of the top-level Entitlements dict. These are the
+  // fail-open shapes a text search accepts: matching values in a dictionary after an empty
+  // Entitlements, or nested inside it. Each grants nothing.
+  const grants = `<key>com.apple.application-identifier</key><string>${HELPER}</string>` +
+    `<key>keychain-access-groups</key><array><string>${GROUP}</string></array>`;
+  const emptyThenUnrelated = (empty) => Buffer.from(
+    `<plist><dict><key>Entitlements</key>${empty}<key>Unrelated</key><dict>${grants}</dict></dict></plist>`);
+  assert.equal(check(emptyThenUnrelated('<dict/>'), TEAM).ok, false,
+    'an empty Entitlements followed by a matching unrelated dict grants nothing');
+  assert.equal(check(emptyThenUnrelated('<dict></dict>'), TEAM).ok, false,
+    'the same with an explicit empty pair');
+  const nested = Buffer.from(
+    `<plist><dict><key>Entitlements</key><dict><key>Unrelated</key><dict>${grants}</dict></dict></dict></plist>`);
+  assert.equal(check(nested, TEAM).ok, false, 'a grant nested inside Entitlements is not a direct entry');
+  const nestedArray = Buffer.from(
+    `<plist><dict><key>Entitlements</key><dict><key>Unrelated</key><array><dict>${grants}</dict></array></dict></dict></plist>`);
+  assert.equal(check(nestedArray, TEAM).ok, false, 'a grant inside an array is not a direct entry');
+  const duplicate = Buffer.from(
+    `<plist><dict><key>Entitlements</key><dict/><key>Entitlements</key><dict>${grants}</dict></dict></plist>`);
+  assert.equal(check(duplicate, TEAM).ok, false, 'a duplicate Entitlements key is refused, not last-wins');
+  const after = Buffer.from(
+    `<plist><dict><key>Unrelated</key><dict>${grants}</dict><key>Entitlements</key><dict>${grants}</dict></dict></plist>`);
+  assert.equal(check(after, TEAM).ok, true, 'only the Entitlements entry counts, wherever it is');
 }
 
 console.log('keychain: ok');

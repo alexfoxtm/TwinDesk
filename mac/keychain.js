@@ -32,8 +32,10 @@ const OWN_ITEMS = Object.freeze({
   secrets: Object.freeze({ service: 'io.github.alexfoxtm.twindesk.secrets', account: 'master-v2' }),
 });
 
+// Only an own entry of the table is an item: a plain lookup would also find inherited names
+// ('constructor', 'toString'), and an inherited function must never reach the helper's argv.
 function ownItem(name) {
-  const item = OWN_ITEMS[name];
+  const item = Object.prototype.hasOwnProperty.call(OWN_ITEMS, name) ? OWN_ITEMS[name] : null;
   if (!item) throw new Error('not a TwinDesk keychain item');
   return item;
 }

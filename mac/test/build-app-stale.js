@@ -202,6 +202,30 @@ function profilePlist(team, group = `${team}.io.github.alexfoxtm.twindesk`,
 `;
 }
 
+// The granting values in the wrong place: an empty Entitlements dictionary followed by an
+// unrelated one, or a dictionary nested inside Entitlements. A text search accepts both; the
+// structural check must refuse them, or the build signs a helper macOS kills at launch.
+function misplacedGrantProfile(team, nested) {
+  const grant = `    <key>com.apple.application-identifier</key><string>${team}.io.github.alexfoxtm.twindesk.keychain</string>
+    <key>keychain-access-groups</key><array><string>${team}.io.github.alexfoxtm.twindesk</string></array>`;
+  const body = nested
+    ? `  <key>Entitlements</key><dict>
+    <key>Unrelated</key><dict>
+${grant}
+    </dict>
+  </dict>`
+    : `  <key>Entitlements</key><dict/>
+  <key>Unrelated</key><dict>
+${grant}
+  </dict>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+${body}
+</dict></plist>
+`;
+}
+
 function signLines(ctx) {
   return fs.readFileSync(path.join(ctx.tmp, 'codesign.log'), 'utf8').trim().split('\n');
 }
@@ -294,6 +318,23 @@ function main() {
     const profile = path.join(ctx.mac, 'fixture.provisionprofile');
     write(profile, profilePlist('FIXTURETEAM', 'FIXTURETEAM.*', 'FIXTURETEAM.*'));
     expectAuthorized(ctx, {
+      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURETEAM', MAC_KEYCHAIN_PROFILE: profile,
+    });
+  });
+  // 6. An empty Entitlements dictionary followed by an unrelated one with the granting values:
+  // refused, nothing signed. This is the fail-open shape a text search accepts.
+  withCheckout((ctx) => {
+    const profile = path.join(ctx.mac, 'fixture.provisionprofile');
+    write(profile, misplacedGrantProfile('FIXTURETEAM', false));
+    expectRefused(ctx, {
+      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURETEAM', MAC_KEYCHAIN_PROFILE: profile,
+    });
+  });
+  // 7. The granting values nested inside Entitlements: also refused, nothing signed.
+  withCheckout((ctx) => {
+    const profile = path.join(ctx.mac, 'fixture.provisionprofile');
+    write(profile, misplacedGrantProfile('FIXTURETEAM', true));
+    expectRefused(ctx, {
       MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURETEAM', MAC_KEYCHAIN_PROFILE: profile,
     });
   });
