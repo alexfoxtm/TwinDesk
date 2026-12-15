@@ -69,4 +69,37 @@ for (const mods of [undefined, null, '1', -1, 1.5, NaN]) {
   assert.strictEqual(f.events()[0].mods, 1);
 }
 
+// The upstream fixtures for this wire contract, replayed through the Mac host. The sequences and
+// the expected bits are InukaAsith/TwinDesk's (GPL-3.0, Copyright (C) 2026 inukaasith):
+// windows/test/remote-input.test.js and shared/test/linux-remote-input-mods.js.
+
+// Windows: every key-down carries the modifiers held at the viewer, as this Mac's bits after the
+// Ctrl/Cmd swap (the viewer's Command, 8, is Control here, 2), and a key-up or a key-down with no
+// mods carries none.
+{
+  const f = fixture(true);
+  f.send({ t: 'in.kd', code: 'Digit1', mods: 0 });
+  f.send({ t: 'in.kd', code: 'KeyC', mods: 8 | 1 });
+  f.send({ t: 'in.ku', code: 'KeyC' });
+  f.send({ t: 'in.kd', code: 'Enter' });
+  assert.deepStrictEqual(f.events().map((e) => e.mods), [0, 2 | 1, undefined, undefined]);
+  // Code and mods are swapped together: the same message is Command at the viewer, Control here.
+  f.send({ t: 'in.kd', code: 'MetaLeft', mods: 8 });
+  assert.deepStrictEqual(f.events().at(-1), { t: 'in.kd', code: 'ControlLeft', mods: 2 });
+  // Without the swap every bit is as sent.
+  const plain = fixture(false);
+  plain.send({ t: 'in.kd', code: 'KeyV', mods: 8 });
+  assert.strictEqual(plain.events()[0].mods, 8);
+}
+
+// Linux: a key-down that says a held Shift is not down is handed on unchanged. mac/input.js never
+// drops or invents a modifier bit; the helper decides what to let go (ModSettle).
+{
+  const f = fixture(false);
+  f.send({ t: 'in.kd', code: 'ShiftLeft', mods: 1 });
+  f.send({ t: 'in.kd', code: 'Digit4', mods: 0 }); // Shift's key-up never came
+  f.send({ t: 'in.kd', code: 'KeyA' }); // a viewer with no mods
+  assert.deepStrictEqual(f.events().map((e) => e.mods), [1, 0, undefined]);
+}
+
 console.log('mac mods input ok');
