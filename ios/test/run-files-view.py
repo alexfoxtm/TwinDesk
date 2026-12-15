@@ -364,7 +364,9 @@ core.files.batches = []
 // ---- 30 active sends: one Cancel reads each leaf a bounded number of times ----
 // The page draws up to 30 rows, and every unfinished row draws Cancel in both row variants.
 // A label that rescans all sends for each send reads a leaf once per pair; counts and
-// indexes read each leaf once per send, so this fails long before the pair count grows.
+// indexes read each leaf once per send in the ordinary case, so this fails long before the
+// pair count grows. When two labels would collide the renumber branch rereads each leaf once
+// more, which is why the bound here and below is two per send, not one.
 let leafReads: (Int) -> Int = { n in
     let sends = (0..<n).map { i in
         Files.Batch(id: "out-crowd-\(i)", dir: "out", name: "folder\(i)/file\(i).bin", count: 1, bytes: 10)
@@ -395,13 +397,36 @@ let listReads: (Int) -> Int = { n in
     return nameReads
 }
 // A row also reads its own name for the two variants' Text, so the budget is one leaf per send
-// plus two names per row; a labels pass rebuilt per row would read a leaf per row per send.
+// plus two names per row in the ordinary case, where no two labels collide; a labels pass
+// rebuilt per row would read a leaf per row per send. A collision rereads each leaf once more,
+// which the +4 slack and the two-per-send bounds above cover.
 let list30 = listReads(30)
 let list60 = listReads(60)
 print("measured: \(list30) leaf reads for the 30-row list, \(list60) for 60")
 check(list30 <= 30 + 2 * 30 + 4, "30 rows: the list reads each leaf once, not once per row")
 check(list60 <= 60 + 2 * 60 + 4, "60 rows: the list reads each leaf once, not once per row")
 check(list60 <= 2 * list30 + 4, "list leaf reads grow with the sends, not rows times sends")
+
+// ---- colliding labels: the renumber branch rereads each leaf, still two per send ----
+// A numbered name can equal another send's plain name ("2 items (1 of 2)"), which turns on the
+// renumber-everything branch. That pass reads each leaf again, so the ordinary one-read claim
+// does not hold there; the bound is the same two per send the single-Cancel checks allow.
+let collisionReads: (Int) -> Int = { n in
+    var sends = (0..<(n - 3)).map { i in
+        Files.Batch(id: "out-other-\(i)", dir: "out", name: "folder\(i)/file\(i).bin", count: 1, bytes: 10)
+    }
+    sends.append(Files.Batch(id: "out-two-a", dir: "out", name: "2 items", count: 2, bytes: 10))
+    sends.append(Files.Batch(id: "out-two-b", dir: "out", name: "2 items", count: 2, bytes: 10))
+    sends.append(Files.Batch(id: "out-literal", dir: "out", name: "2 items (1 of 2)", count: 1, bytes: 10))
+    core.files.batches = Array(sends.reversed()) // newest first, as the page keeps them
+    nameReads = 0
+    _ = h.testCancelLabels()
+    core.files.batches = []
+    return nameReads
+}
+let same30 = collisionReads(30)
+print("measured: \(same30) leaf reads for 30 sends whose labels collide")
+check(same30 <= 2 * 30, "colliding labels: the renumber pass rereads each leaf, still two per send")
 
 // A count over one keeps the items note beside the bytes.
 let many = Files.Batch(id: "out-2", dir: "out", name: "3 items", count: 3, bytes: 3000)
@@ -469,6 +494,20 @@ def main():
         else:
             failed = True
             print(f"FAIL: {what} ({part} lost {text!r})")
+
+    # A substring pin still passes when the line moves inside the row loop, so pin the shape:
+    # exactly one labels pass, and it comes strictly before the ForEach that draws the rows.
+    page_lines = page.splitlines()
+    calls = [i for i, line in enumerate(page_lines) if "cancelLabels()" in line]
+    loops = [i for i, line in enumerate(page_lines) if "ForEach(" in line]
+    if len(calls) != 1:
+        failed = True
+        print(f"FAIL: the page calls cancelLabels() {len(calls)} times; build the labels exactly once")
+    elif not loops or calls[0] >= loops[0]:
+        failed = True
+        print("FAIL: the page builds the Cancel labels inside the row loop; build them once before it")
+    else:
+        print("ok: the page builds the Cancel labels exactly once, before the rows")
 
     # The Received caption ends with the destination, so a line limit truncates it away at a
     # large German size in a 320 pt column. Pin the real page body's caption chain.

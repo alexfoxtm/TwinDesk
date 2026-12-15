@@ -7175,3 +7175,63 @@ bound stays: `measured: 30 leaf reads for 30 active sends, 60 for 60`.
 - It counts unfinished outgoing batches beyond the 30 rows drawn, which cannot be reached anyway.
 - The translations are existing catalogs, not reviewed by a speaker.
 - No app build; nothing is pushed.
+
+---
+
+# Receipt: Files Cancel labels pin and leaf-read accuracy (R2, SubQ writer)
+
+- Worktree: this one, branch `t3/ios-files-voiceover-performance`, base `b263681f`.
+- Files: `ios/test/run-files-view.py`, `docs/tests.md`, this receipt. `FilesView.swift` is
+  unchanged; a mutant was applied and restored to demonstrate the gap. No catalog changed.
+  No device or input, contacts, real data, signing, stash, push, delegation or heavy build.
+
+## Why (R2)
+
+The round-4 fixture pinned the page by substring: it checked that `let cancels = cancelLabels()`
+and `transfer(b, cancels)` appear somewhere in the body. A reviewer moved the call inside the
+`ForEach` - so every row rebuilt the whole labels pass again, the exact regression round 4 fixed -
+and the fixture stayed green. The whole-list benchmark did not catch it either: it calls
+`testCancelLabels()` itself and then renders each row with the map, so it measures the harness
+loop, not the page's.
+
+## Fix
+
+`run-files-view.py` now pins the page's shape, not just its words: `cancelLabels()` appears
+exactly once in the page body and its line is strictly before the first `ForEach(`. A moved call
+fails with `the page builds the Cancel labels inside the row loop; build them once before it`,
+and a second call fails too.
+
+The leaf-read claims are qualified: one leaf per send holds in the ordinary case, where no two
+labels collide. When a numbered name equals another send's plain name the renumber branch runs
+and reads each leaf once more, so its bound is two per send. A new collision case (27 distinct
+sends, two `2 items`, one file named `2 items (1 of 2)`) measures 60 reads, two per send, and
+checks the bound; the docs now say ordinary case for the 90-read figure.
+
+## Mutant demonstration
+
+Moved `let cancels = cancelLabels()` inside the `ForEach` in `FilesView.swift`, then restored the
+file from a scratch copy (its `git diff` is empty after).
+
+| Tree | Test | Exit | Result |
+|---|---|---|---|
+| Mutant: call inside `ForEach` | the `b263681f` `run-files-view.py` | 0 | `files-view: send row and transfer rows passed` - the gap |
+| Mutant: call inside `ForEach` | new `run-files-view.py` | 1 | `FAIL: the page builds the Cancel labels inside the row loop; build them once before it` |
+| Restored `FilesView.swift` | new `run-files-view.py` | 0 | `files-view: send row and transfer rows passed` |
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Files fixture | `python3 ios/test/run-files-view.py` | 0 (`files-view: send row and transfer rows passed`; `measured: 30 leaf reads for 30 active sends, 60 for 60`; `measured: 90 leaf reads for the 30-row list, 180 for 60`; `measured: 60 leaf reads for 30 sends whose labels collide`) |
+| Device-SDK typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | 0 (`files-transfer-typecheck: the Files transfer rows typecheck against the iPhoneOS SwiftUI SDK`) |
+
+## Limits
+
+- The page is still pinned in text, not compiled: the pin proves the single call sits before the
+  `ForEach` line, not that the closure never calls it again through some other expression. The
+  rows themselves are compiled.
+- The collision read count is an upper-bound check; it would not fail if the renumber branch were
+  later optimized to avoid the reread.
+- The fixture records label strings and counts name reads; it does not run VoiceOver, layout or a
+  device.
+- No app build; nothing is pushed.
