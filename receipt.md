@@ -10549,3 +10549,38 @@ The two red runs were this tree before the code edit (it was clean at `0b1164f5`
 
 - Synthetic time, temp files and stub senders; no real file transfer, device, screen input, contact, signing, push, delegation or heavy build was used. Nothing is pushed.
 - `mac/mesh/test/sendset.test.js` needed `ws` from another checkout's `node_modules` (`NODE_PATH`); this worktree has no install of its own.
+
+# Receipt: a1dcd8b1 and the Resume deadline wording (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-1bddb62a-1c50ceb545e216ce`
+- Base: fast-forwarded from `94eb6cd1` to local `a1dcd8b1` on a clean worktree (`git merge --ff-only`)
+- Files: `shared/test/filedrop-mesh.js`, `docs/tests.md`, this receipt
+
+## a1dcd8b1 (already local, fast-forwarded)
+
+`Resume row and the refused-A check say exactly what they cover` tightens the Resume row in `docs/tests.md` and the Multi-device refused-A check in `shared/test/filedrop-mesh.js`. Its parents' work is in the receipts above (`0b1164f5`, `1eb130ae`).
+
+## This correction (a test-only HOLD)
+
+The refused-A check read the paused row's `at` and compared it with that same read on the real clock. A refusal that reset `at` to `now()` would still pass whenever both reads fell in one millisecond, so the check could not catch it.
+
+- `shared/test/filedrop-mesh.js`: before the disconnected A keep, `set2.outbox.now` is a deterministic clock (`t = 1e12`), and it advances 1 ms before the refused Resume. The row's `at` is then compared against a value the clock has moved past.
+- `docs/tests.md`: the Resume row now says a paused entry's deadline is `max(168, outboxHours)` hours after `at`, seven days for every setting the Files page offers (0, 1, 24, 168 hours), that the exact deadline is tested only at `outboxHours` 0, and that nonzero retention is tested only while the entry is unexpired.
+- No runtime file changed in the result: the injection below was temporary and restored with `git checkout -- shared/outbox.js`, then checked byte-identical (`cmp`) to a copy taken first.
+
+## Proof the check catches a reset
+
+Temporarily, `shared/outbox.js` `_resumeNow`'s refusal read `{ e.at = this.now(); return false; }`. `node shared/test/filedrop-mesh.js` then exited 1 with `refused: still paused with its original at and name`, actual `1000000000001`, expected `1000000000000`. After the restore the same command exits 0.
+
+## Exits (pinned Node v22.24.0, `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/filedrop-mesh.js`, this tree | 0 (`filedrop-mesh: ok`) |
+| `node shared/test/outbox.js`, this tree | 0 (`outbox: ok`) |
+| `node --check shared/test/filedrop-mesh.js` | 0 |
+| `node shared/test/filedrop-mesh.js` with the injected `e.at = this.now()` refusal | 1 (`refused: still paused with its original at and name`, 1000000000001 !== 1000000000000) |
+
+## Limits
+
+Synthetic clock, synthetic files and stub senders; no real transfer, file, device, screen input, contact, signing, stash, delegation, push or heavy build. Nothing was pushed.
