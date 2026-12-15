@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -132,12 +133,17 @@ fun LocalSendCards(core: Core, v: Int) {
                 var pin by rememberSaveable { mutableStateOf("") }
                 MacRow(label, if (t.total > 0) FileClip.size(t.total) else "", first = i == 0) {
                     // The PIN field and the actions stack: in one Row the field would keep its width
-                    // and the last button would be squeezed to its minimum, its label clipped, at a
-                    // large font on a narrow screen (the Fold cover).
+                    // and the buttons would be squeezed to their minimum, their labels clipped, at a
+                    // large font on a narrow screen (the Fold cover). The actions wrap for the same
+                    // reason: Send and Cancel share a line in English (207 of 272 dp) but need 295 dp
+                    // in Russian, so there they go one under the other instead of Cancel losing 23 dp.
                     if (ls.asksPin(t.id)) {
                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             LocalSendField(pin, tr("PIN"), 110, KeyboardType.Text) { pin = it.take(64) }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 LocalSendButton(tr("Send"), enabled = pin.isNotEmpty()) { ls.sendWithPin(t.id, pin) }
                                 if (t.live) LocalSendButton(tr("Cancel")) { ls.cancel(t.id) }
                             }

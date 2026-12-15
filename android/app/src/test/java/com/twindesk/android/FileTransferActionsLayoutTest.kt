@@ -1,7 +1,7 @@
 // TwinDesk — GPL-3.0, see LICENSE.
 // File transfer actions on a Galaxy Z Fold cover (360 dp) with the largest font: every action of a
-// transfer row must stay inside the screen and keep its whole label, not be squeezed or run off the
-// right edge where it cannot be read or reached.
+// transfer row must stay inside the screen and keep its whole label, in every language, instead of
+// being squeezed or run off the right edge where it cannot be read or reached.
 package com.twindesk.android
 
 import android.os.Looper
@@ -25,11 +25,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -41,13 +43,84 @@ class FileTransferActionsLayoutTest {
     // The Files page: 24 dp each side (MainActivity Page), then MacRow's own 20 dp each side in a
     // card. The Fold cover is 360 dp wide and the largest font scale is 2.
     private val longName = "Vacation photos and videos from the whole trip, final final copy (1).zip"
+    private val available = 360f - 24 * 2 - 20 * 2
+
+    // English is the text in the code; Russian comes from assets/i18n/ru.json as on the phone and
+    // is the case the review flagged: its Send and Cancel need more than the row's 272 dp.
+    private val languages = listOf("en", "ru")
 
     @Test
-    fun aTransferAskingForItsPinKeepsSendAndCancelWhole() {
-        var naturalCancel = 0f
-        withNodes(content = { Box(Modifier.width(312.dp)) { LocalSendButton("Cancel") {} } }) { nodes, _ ->
-            naturalCancel = buttons(nodes).single { it.first == "Cancel" }.second.width
+    fun aTransferAskingForItsPinKeepsEveryActionWholeInEveryLanguage() {
+        try {
+            for (code in languages) {
+                useLanguage(code)
+                val send = tr("Send")
+                val cancel = tr("Cancel")
+                val naturalSend = naturalWidth(send)
+                val naturalCancel = naturalWidth(cancel)
+                val core = coreTransfer(askingPin = true)
+
+                withNodes(content = { LocalSendCards(core, 0) }) { nodes, width ->
+                    assertButtonsInside(nodes, width, send, cancel)
+                    val found = buttons(nodes)
+                    for ((label, needs) in listOf(send to naturalSend, cancel to naturalCancel)) {
+                        val rect = found.single { it.first == label }.second
+                        assertTrue(
+                            "$code: $label is ${rect.width} dp wide; its label needs $needs dp, so it is clipped",
+                            rect.width >= needs - 0.5f,
+                        )
+                    }
+                    val sendRect = found.single { it.first == send }.second
+                    val cancelRect = found.single { it.first == cancel }.second
+                    if (naturalSend + 8 + naturalCancel <= available) {
+                        assertTrue(
+                            "$code: Send and Cancel fit one line, but Cancel is not beside Send: $sendRect, $cancelRect",
+                            cancelRect.left >= sendRect.right - 0.5f,
+                        )
+                    } else {
+                        assertTrue(
+                            "$code: Send and Cancel need ${naturalSend + 8 + naturalCancel} dp of $available dp together, so they must stack: $sendRect, $cancelRect",
+                            cancelRect.top >= sendRect.bottom - 0.5f,
+                        )
+                    }
+                }
+            }
+        } finally {
+            useLanguage("en")
         }
+    }
+
+    @Test
+    fun aTransferWithoutItsPinKeepsItsOneWholeCancel() {
+        try {
+            useLanguage("ru")
+            val cancel = tr("Cancel")
+            val natural = naturalWidth(cancel)
+            val core = coreTransfer(askingPin = false)
+            withNodes(content = { LocalSendCards(core, 0) }) { nodes, width ->
+                assertButtonsInside(nodes, width, cancel)
+                val rect = buttons(nodes).single { it.first == cancel }.second
+                assertTrue("$cancel is ${rect.width} dp wide; its label needs $natural dp", rect.width >= natural - 0.5f)
+            }
+        } finally {
+            useLanguage("en")
+        }
+    }
+
+    // The app's language, read from the same assets as on the phone (I18n keeps it in one place, so
+    // each test puts English back).
+    private fun useLanguage(code: String) {
+        val app = RuntimeEnvironment.getApplication()
+        val store = Store(app)
+        store.setPrefsString("language", code)
+        I18n.init(app, store)
+        assertEquals(code, I18n.lang)
+        // A missing asset would quietly leave English in place, and the Russian widths with it.
+        if (code != "en") assertTrue("$code: Send was not translated", tr("Send") != "Send")
+    }
+
+    // One live outgoing transfer, with a 72-unit file name, asking for its PIN or not.
+    private fun coreTransfer(askingPin: Boolean): Core {
         val core = core()
         @Suppress("UNCHECKED_CAST")
         val history = core.localSend.read("history") as MutableList<LsTransfer>
@@ -57,18 +130,21 @@ class FileTransferActionsLayoutTest {
                 names = listOf(longName), files = 1, total = 1234567, done = 123, state = "running",
             ),
         )
-        @Suppress("UNCHECKED_CAST")
-        val again = core.localSend.read("again") as MutableMap<String, Any?>
-        again["t1"] = null // asksPin: only its key is read
+        if (askingPin) {
+            @Suppress("UNCHECKED_CAST")
+            val again = core.localSend.read("again") as MutableMap<String, Any?>
+            again["t1"] = null // asksPin reads only its key
+        }
+        return core
+    }
 
-        withNodes(content = { LocalSendCards(core, 0) }, check = { nodes, width ->
-            assertButtonsInside(nodes, width, "Send", "Cancel")
-            val cancel = buttons(nodes).single { it.first == "Cancel" }.second
-            assertTrue(
-                "Cancel is squeezed to ${cancel.width} dp; its label needs $naturalCancel dp, so it is clipped",
-                cancel.width >= naturalCancel - 0.5f,
-            )
-        })
+    // A button on its own, with room to spare, keeps its label's whole width.
+    private fun naturalWidth(label: String): Float {
+        var width = 0f
+        withNodes(content = { Box(Modifier.width(available.dp)) { LocalSendButton(label) {} } }) { nodes, _ ->
+            width = buttons(nodes).single { it.first == label }.second.width
+        }
+        return width
     }
 
     private fun buttons(nodes: List<SemanticsNode>): List<Pair<String, Rect>> {
