@@ -336,8 +336,8 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
     // sends span several throttle windows and the active ping resends the latest move. Discard
     // it: go idle, then drain until the lane has been quiet for longer than the longest tail
     // (24 ms) plus a throttle window. There is no fixed round count; the deadline only turns a
-    // hang into a failure. Then one send is the only move in flight: it goes out, twice more
-    // after TAIL_MS, and stops.
+    // hang into a failure. The drain is noise reduction, not a guarantee: count copies by this
+    // move's mn, so a late resend of an earlier move cannot pass for one of its three.
     g.active(false);
     let settled = moves.length;
     let quietSince = Date.now();
@@ -347,13 +347,13 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
       await wait(25);
       if (moves.length !== settled) { settled = moves.length; quietSince = Date.now(); }
     }
-    const tail = moves.length;
-    g.sendMove(mt2.add(0, 0));
-    await until(() => moves.length >= tail + 3, 4000);
-    assert.strictEqual(moves.length, tail + 3, 'the send and its two resends');
-    assert.deepStrictEqual([moves[moves.length - 1].cx, moves[moves.length - 1].cy], [50, -50], 'the final position');
+    const last = mt2.add(0, 0); // [50, -50]
+    const copies = () => moves.filter((m) => m.mn === last.mn);
+    g.sendMove(last);
+    await until(() => copies().length >= 3, 4000);
+    assert.deepStrictEqual(copies().map((m) => [m.cx, m.cy]), [[50, -50], [50, -50], [50, -50]], 'three copies, each at the final position');
     await wait(120);
-    assert.strictEqual(moves.length, tail + 3, 'two tail resends, and no more');
+    assert.strictEqual(copies().length, 3, 'two tail resends, and no more');
     g.active(true); // the down test below counts on the active (250 ms) ping
 
     g.sendEvent({ t: 'k.kd', code: 'KeyA', es: g.nextEs(), route: 1, mn: 50, mc: [50, -50] });

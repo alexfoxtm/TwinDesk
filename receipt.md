@@ -4133,3 +4133,44 @@ timer, and the final position would never be resent.
 Retained: the first clock block (one send, exactly 8 and 24 ms), the real loopback throttle bound
 (50 moves, `< 20` packets), the final position, and the bounded drain (150 ms quiet, 15 s deadline).
 `docs/tests.md` has no row for `shared/inputlane.js`, so it is unchanged.
+
+---
+
+## 2026-12-15 · Input lane tail counted by move number (final)
+
+Revision of the two-lanes tail block in `shared/test/inputlane.js`, the Fable pick. No runtime code
+changed; this commit follows `0929bdaa` on `t3/stabilize-inputlane-tail-resends`.
+
+The old block took `tail = moves.length` after the bounded drain and required exactly `tail + 3` new
+MOVEs. The drain is noise reduction, not a guarantee: a tail resend of the burst's last move can
+still be in flight when it exits, and the active ping's resend can add another, so a loaded machine
+saw more than three. The block now captures `last = mt2.add(0, 0)` (`[50, -50]`, a fresh `mn`), sends
+that one move, and counts only copies with `m.mn === last.mn`; it requires exactly three, each
+`[50, -50]`. The 4000 ms bound on the wait and the 120 ms excess check are kept, and the drain
+(150 ms quiet, 15 s deadline) stays as noise reduction. The two controlled-clock blocks (one active
+send; a second active send) and the rest of the real-loopback block are unchanged.
+
+Stall reproduction, in scratch copies only: the first drain poll is created as `const poll =
+wait(25)`, then a 200 ms busy wait runs before it is awaited, so the poll resolves with the lane's
+late tail packets still in flight. The HEAD test counted them (`actual 7, expected 5`); this one
+filters them out by `mn`.
+
+| Check | Command | Result |
+|---|---|---|
+| Isolated | `node shared/test/inputlane.js` ×10 (Node 22.24.0) | 10/10 exit 0 |
+| Under load | 3 rounds of 10 concurrent | 30/30 exit 0 |
+| Control copy | unmutated test and runtime in a scratch tree | exit 0 |
+| Stall, old count | HEAD test + the 200 ms stall | 5/5 exit 1 (`two tail resends, and no more`; one log: actual 7, expected 5) |
+| Stall, this count | this test + the same stall | 5/5 exit 0 |
+| Control, two-lanes alone | clock blocks disabled, unmutated runtime | 2/2 exit 0 |
+| Missing resend, two-lanes alone | `TAIL_MS = [8]`, clock blocks disabled | 2/2 exit 1 (`Error: timed out`, the 4000 ms bound) |
+| Excess resend, two-lanes alone | `TAIL_MS = [8, 24, 40]`, clock blocks disabled | 2/2 exit 1 (`two tail resends, and no more`, the 120 ms check) |
+| Missing resend, whole test | `TAIL_MS = [8]` | 3/3 exit 1 (`the tail is exactly 8 and 24 ms`) |
+| Excess resend, whole test | `TAIL_MS = [8, 24, 40]` | 3/3 exit 1 (same) |
+
+The two-lanes-alone variants disable both `withClock` calls (`if (false) withClock(...)`) so the
+clock assertions cannot catch the mutant first; the whole-test rows show they do.
+
+Limits: the separate `rtt < 50` assertion is still load-flaky and is outside this task. `docs/tests.md`
+has no row for `shared/inputlane.js`, so nothing there became false and it is unchanged. No device,
+no build, nothing pushed.
