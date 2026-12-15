@@ -959,6 +959,7 @@
   "Open {app}’s App info on the phone": "Открыть сведения о приложении {app} на телефоне",
   "Open {app} · Right-click to add it to the Dock": "Открыть {app} · Правый щелчок — добавить в Dock",
   "Open {app} · Right-click to pin it to Start": "Открыть {app} · Правый щелчок — закрепить в «Пуске»",
+  "Open {folder}": "Открыть {folder}",
   "Open {me}’s apps on {name}": "Открывать приложения {me} на {name}",
   "Open {name}’s apps on {me}": "Открывать приложения {name} на {me}",
   "Open {name}’s shared folder": "Открыть общую папку {name}",

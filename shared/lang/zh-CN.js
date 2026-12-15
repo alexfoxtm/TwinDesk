@@ -959,6 +959,7 @@
   "Open {app}’s App info on the phone": "在手机上打开 {app} 的应用信息",
   "Open {app} · Right-click to add it to the Dock": "打开 {app} · 右键可添加到程序坞",
   "Open {app} · Right-click to pin it to Start": "打开 {app} · 右键可固定到“开始”菜单",
+  "Open {folder}": "打开 {folder}",
   "Open {me}’s apps on {name}": "在 {name} 上打开 {me} 的应用",
   "Open {name}’s apps on {me}": "在 {me} 上打开 {name} 的应用",
   "Open {name}’s shared folder": "打开 {name} 的共享文件夹",

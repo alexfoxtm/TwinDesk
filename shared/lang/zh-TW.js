@@ -896,6 +896,7 @@
   "Open {app} on {device}": "在 {device} 上開啟 {app}",
   "Open {app} · Right-click to add it to the Dock": "開啟 {app} · 右鍵可新增到 Dock",
   "Open {app} · Right-click to pin it to Start": "開啟 {app} · 右鍵可固定到「開始」選單",
+  "Open {folder}": "開啟 {folder}",
   "Open {me}’s apps on {name}": "在 {name} 上開啟 {me} 的應用程式",
   "Open {name}’s apps on {me}": "在 {me} 上開啟 {name} 的應用程式",
   "Open {name}’s shared folder": "開啟 {name} 的共用資料夾",

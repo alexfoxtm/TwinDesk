@@ -959,6 +959,7 @@
   "Open {app}’s App info on the phone": "Telefonda {app} uygulamasının bilgilerini aç",
   "Open {app} · Right-click to add it to the Dock": "{app} aç · Dock'a eklemek için sağ tıklayın",
   "Open {app} · Right-click to pin it to Start": "{app} aç · Başlat'a sabitlemek için sağ tıklayın",
+  "Open {folder}": "{folder} klasörünü aç",
   "Open {me}’s apps on {name}": "{me} uygulamalarını {name} üzerinde aç",
   "Open {name}’s apps on {me}": "{name} uygulamalarını {me} üzerinde aç",
   "Open {name}’s shared folder": "{name} cihazının paylaşılan klasörünü aç",

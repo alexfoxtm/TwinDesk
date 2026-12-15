@@ -951,6 +951,7 @@
   "Open {app}’s App info on the phone": "Abrir as informações de {app} no telefone",
   "Open {app} · Right-click to add it to the Dock": "Abrir {app} · Clique com o botão direito para adicioná-lo ao Dock",
   "Open {app} · Right-click to pin it to Start": "Abrir {app} · Clique com o botão direito para fixá-lo em Iniciar",
+  "Open {folder}": "Abrir {folder}",
   "Open {me}’s apps on {name}": "Abrir os apps de {me} em {name}",
   "Open {name}’s apps on {me}": "Abrir os apps de {name} em {me}",
   "Open {name}’s shared folder": "Abrir a pasta compartilhada de {name}",

@@ -961,6 +961,7 @@
   "Open {app}’s App info on the phone": "Open {app}’s App info on the phone",
   "Open {app} · Right-click to add it to the Dock": "Open {app}. Right-click to add to the Dock",
   "Open {app} · Right-click to pin it to Start": "Open {app}. Right-click to pin to Start",
+  "Open {folder}": "Open {folder}",
   "Open {me}’s apps on {name}": "Open {me}’s apps on {name}",
   "Open {name}’s apps on {me}": "Open {name}’s apps on {me}",
   "Open {name}’s shared folder": "Open {name}’s shared folder",
