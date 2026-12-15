@@ -8021,3 +8021,76 @@ The mutant was reverted and the suite re-run green (25/25).
   not as a visual reading.
 - No picker or time-zone behavior was touched; the suite's `TZ` pin is unchanged.
 - `AGENTS.md` needed no edit: this change made none of its lines false.
+
+---
+
+# Receipt R3: Photos viewer yields the keyboard to a newer modal
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4cf4a1b6-a09f7dd28f1d30fc`
+- Branch: `t3/mac-photos-viewer-focus`, base `15f332b7` (R2), itself on `1eebaf69` (fork main).
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No devices or screen input, contacts, real updates, signing, stash, push, delegation or heavy build.
+
+## Why (the R3 hold)
+
+Astra held R2 High: with the Photos viewer open, a newer update prompt opens above it and focuses
+Update Now. Shift+Tab then focused the Photos Close control behind the prompt, because the viewer's
+document keydown trap prevented the browser's own Tab and cycled only viewer controls. The prompt
+is a second modal (`role=dialog`, `aria-modal=true`), so the viewer behind it must not handle keys.
+
+## What changed
+
+`shared/ui-media.js` (+13/−0):
+
+- `higherModalOwnsFocus()` reads `document.activeElement`, finds its nearest
+  `[aria-modal="true"]` ancestor, and reports true when that dialog is open and is not the viewer.
+- The document keydown handler returns early in that case, so Tab, Shift+Tab, the arrow keys and
+  Escape belong to the newer prompt. It also returns when `e.defaultPrevented`, for a build where
+  the prompt's handler runs first, hides its own overlay and handles Escape before this handler.
+- With no newer modal the viewer's trap, arrow steps and Escape restore are unchanged.
+
+`shared/test/ui-media.js` (+70/−6): the mount can load the real `shared/ui-updater-modal.js` in the
+same vm context as the real Photos page (the fake document gained `body`, `createElement`, and
+attribute-value matching for `[aria-modal="true"]`). One regression opens the viewer, shows the
+prompt, and checks that Tab and Shift+Tab are not cancelled and do not pull focus into the viewer,
+that Escape hides the prompt and leaves the viewer open, and that the viewer traps again and its
+Escape returns to the opener afterwards.
+
+`docs/tests.md`: the Photos grid keyboard row now states the newer-modal rule and that the fixture
+loads the real update prompt.
+
+## Exits (read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node --test --test-name-pattern 'update prompt' shared/test/ui-media.js` | 1 (`the viewer does not handle Shift+Tab for the prompt`, true !== false) |
+| Regression after the fix | same | 0 (1 test, 1 pass) |
+| Suite | `node --test shared/test/ui-media.js` | 0 (26 tests, 26 pass, 0 fail) |
+| Syntax | `node --check shared/ui-media.js` · `node --check shared/test/ui-media.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+| Browser fixture, before reconciling (scratch) | headless Chrome `--dump-dom` on `692cdbbf:shared/test/photos-viewer-focus.html` with this `ui-media.js` | `FAIL — 2 passed, 1 failed` |
+| Browser fixture, reconciled (scratch) | same, with the focus assertion and an update-prompt case | `PASS — 4 passed, 0 failed` |
+
+## Optional browser fixture: needed changes
+
+`shared/test/photos-viewer-focus.html` from `692cdbbf` is not in this tree and is not in the gate.
+Run in disposable scratch against the current viewer, its first case failed: it asserted that the
+opener tile keeps the focus after opening and arrow navigation, which R2 changed (opening focuses
+Close). Reconciled in scratch and passing in headless Chrome, it needs:
+
+- Case 1: after `onclick()` and the arrow keys, assert the active element is inside the viewer
+  (the Close control), not the opener tile. Escape still returns to the opener.
+- A new case: load `../ui-updater-modal.js`, open the viewer, call `UpdaterModal.show(...)`, then
+  assert Shift+Tab is not cancelled and focus stays on Update Now, Escape hides the prompt and
+  leaves the viewer open, and the viewer's own Escape afterwards closes it to the opener.
+- Cases 2 and 3 (opener removed while a third picture shows; the last tiles leave) still pass
+  unchanged. The scratch copy is not committed.
+
+## Limits
+
+- The node fixture runs in the synthetic DOM of `shared/test/ui-media.js`: it models focus and
+  attributes, not a browser's native Tab movement. It proves the viewer does not cancel the key
+  or move focus itself; the scratch browser fixture proves the real ordering in Chrome.
+- The update prompt was never shown from a real update and no real update was checked or installed;
+  its synthetic release object only opens the modal.
+- No screen input, device, contact, signing, push or heavy build was used.

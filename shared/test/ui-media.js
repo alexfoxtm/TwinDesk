@@ -14,11 +14,12 @@ const { test } = require('node:test');
 process.env.TZ = 'America/Los_Angeles';
 
 const source = fs.readFileSync(require.resolve('../ui-media.js'), 'utf8');
+const updaterSource = fs.readFileSync(require.resolve('../ui-updater-modal.js'), 'utf8');
 const I18n = require('../i18n.js');
 const P = require('../protocol.js');
 const { PhoneHub } = require('../phonehub.js');
 
-function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-phone', session = 0, locale = 'en' } = {}) {
+function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-phone', session = 0, locale = 'en', updater = false } = {}) {
   const received = new Map();
   const asked = [];
   const acted = [];
@@ -156,7 +157,13 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
       matches(selector) {
         return selector.split(',').map((s) => s.trim()).some((s) => {
           if (s.startsWith('.')) return this.classList.contains(s.slice(1));
-          if (s.startsWith('[') && s.endsWith(']')) return s.slice(1, -1) in this.attrs || s.slice(1, -1).replace(/^data-/, '') in this.dataset;
+          if (s.startsWith('[') && s.endsWith(']')) {
+            const m = s.slice(1, -1).match(/^([^=]+)(?:="([^"]*)")?$/);
+            if (!m) return false;
+            const name = m[1].trim();
+            const actual = name.startsWith('data-') ? this.dataset[name.slice(5)] : this.attrs[name];
+            return m[2] === undefined ? actual !== undefined : String(actual) === m[2];
+          }
           return this.tag === s.toLowerCase();
         });
       },
@@ -297,6 +304,9 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const docEm = makeEmitter(docListeners);
   const win = { I18n: I18n.create(locale), addEventListener: winEm.addEventListener, removeEventListener: winEm.removeEventListener, dispatch: winEm.dispatch };
   const doc = {
+    readyState: 'complete',
+    body: bodyEl,
+    createElement: (tag) => el(tag),
     get activeElement() { return focusState.active || bodyEl; },
     set activeElement(v) { focusState.active = v === bodyEl ? null : v; },
     getElementById: (id) => (id === 'content' ? contentEl : null),
@@ -304,7 +314,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
     removeEventListener: docEm.removeEventListener,
     dispatch: docEm.dispatch,
   };
-  vm.runInNewContext(source, {
+  const context = {
     UI,
     window: win,
     document: doc,
@@ -314,7 +324,13 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
     setTimeout,
     clearTimeout,
     console,
-  });
+  };
+  vm.runInNewContext(source, context);
+  // The real update prompt, so its focus and its own Escape handler are the shipped ones.
+  if (updater) vm.runInNewContext(updaterSource, context);
+  const updaterOverlay = updater
+    ? bodyEl.children.find((n) => n.classList && n.classList.contains('updater-overlay')) || null
+    : null;
 
   const body = el('section');
   const page = el('div');
@@ -360,7 +376,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
 
   return {
     state, asked, acted, startMove, moveBar, moveNote, moveTrash, moveKeep, moveRetry, ops,
-    deliverMove: (m) => deliver('media.move', { key: state.hub.photoMoveKey, ...m }), wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, bigCopy, bigSave, closeBtn, grid, contentEl, doc, win, page, pushState,
+    deliverMove: (m) => deliver('media.move', { key: state.hub.photoMoveKey, ...m }), wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, bigCopy, bigSave, closeBtn, grid, contentEl, doc, win, page, pushState, updaterOverlay,
     albumList, status, selectionLimit, dayWrap, daySelect, dayBtn, removeBtn, saveBtn, selectBtn, dragBox,
     tiles, tileIds, chosenIds, tileById, dayHeadings, deliverList, deliverAlbums, deliverDelete, deliverView, deliverThumb, pickDay, clickFilter, changeDevice, render,
   };
@@ -816,6 +832,50 @@ test('Photos viewer keyboard: opening moves the focus into the viewer and Tab cy
   f.doc.dispatch('keydown', { key: 'Escape' });
   assert.equal(f.viewer.hidden, true);
   assert.equal(f.doc.activeElement, f.tileById('a'), 'Escape returns focus to the opener');
+});
+
+test('Photos viewer keyboard: an update prompt opened over it owns Tab and Escape until it closes', () => {
+  const f = mountMedia({ canRemove: true, updater: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList([{ id: 'a', video: false, at: day, name: 'A.jpg', size: 10 }]);
+  const insideViewer = (n) => {
+    for (let cur = n; cur; cur = cur.parentNode) if (cur === f.viewer) return true;
+    return false;
+  };
+
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  assert.equal(insideViewer(f.doc.activeElement), true, 'the viewer owns the keyboard first');
+
+  // The newer update prompt opens above the viewer and focuses Update Now.
+  f.win.UpdaterModal.show({ latest: '3.3.4-172', current: '3.3.4-168', releaseNotes: '' });
+  const overlay = f.updaterOverlay;
+  const updateBtn = overlay._refs.updateBtn;
+  assert.equal(overlay.hidden, false, 'the update prompt is open');
+  assert.equal(f.doc.activeElement, updateBtn, 'the prompt takes the keyboard to Update Now');
+
+  // Tab and Shift+Tab belong to the prompt: the viewer neither swallows them nor pulls the
+  // focus back into itself from behind the newer modal.
+  for (const shiftKey of [true, false]) {
+    const ev = f.doc.dispatch('keydown', { key: 'Tab', shiftKey });
+    assert.equal(ev.defaultPrevented, false, `the viewer does not handle ${shiftKey ? 'Shift+Tab' : 'Tab'} for the prompt`);
+    assert.equal(f.doc.activeElement, updateBtn, 'the focus stays on the prompt, not on the viewer behind it');
+    assert.equal(insideViewer(f.doc.activeElement), false);
+  }
+
+  // Escape closes the prompt, not the viewer behind it.
+  const esc = f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(esc.defaultPrevented, true, 'the prompt handles Escape');
+  assert.equal(overlay.hidden, true, 'Escape closes the prompt');
+  assert.equal(f.viewer.hidden, false, 'the viewer behind it stays open');
+
+  // With the prompt gone the viewer traps again, and its Escape still restores the opener.
+  const tab = f.doc.dispatch('keydown', { key: 'Tab' });
+  assert.equal(tab.defaultPrevented, true, 'the viewer handles Tab again');
+  assert.equal(insideViewer(f.doc.activeElement), true, 'the keyboard is back in the viewer');
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.viewer.hidden, true);
+  assert.equal(f.doc.activeElement, f.tileById('a'), 'Escape still returns to the opener');
 });
 
 test('Photos viewer keyboard: a control hidden or disabled by the next picture hands the focus to one still there, both ways', () => {

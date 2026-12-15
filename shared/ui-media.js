@@ -1010,8 +1010,21 @@ UI.tab({
     document.addEventListener('mousedown', (e) => { if (menu && !menu.contains(e.target)) closeMenu(); }, true);
     window.addEventListener('blur', closeMenu);
 
+    // A modal opened above the viewer (the update prompt) owns the keyboard while it has the
+    // focus: its own controls take Tab and Escape, not the viewer's behind it.
+    function higherModalOwnsFocus() {
+      const active = document.activeElement;
+      if (!active || typeof active.closest !== 'function') return false;
+      const modal = active.closest('[aria-modal="true"]');
+      return !!modal && modal !== viewer && !modal.hidden;
+    }
+
     document.addEventListener('keydown', (e) => {
       if (page.hidden) return;
+      // A handler that ran first (the update prompt is loaded before this page in some
+      // builds) may have hidden its own modal and handled the key already.
+      if (e.defaultPrevented) return;
+      if (higherModalOwnsFocus()) return;
       if (drag && e.key === 'Escape') { cancelDrag(); return; }
       if (viewer.hidden) return;
       if (e.key === 'Tab') { if (menu) closeMenu(); trapViewerTab(e); }
