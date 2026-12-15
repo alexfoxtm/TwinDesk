@@ -5325,3 +5325,44 @@ stays.
 - No device, no contacts, no signing; nothing stashed, pushed or delegated. No
   browser fixture was edited.
 
+## 2026-12-15 · Home tile arrows, round 2 (receipt correction)
+
+R2 receipt-only on `ac3800d1`, branch `t3/independent-arrow-tests`. Head: this
+commit, on top of `ac3800d1`. No product or test file changed; this corrects the
+round-1 receipt's evidence.
+
+### Corrections to the round-1 receipt
+
+| Round 1 said | What the source and the in-memory mutants show |
+|---|---|
+| "The arrow block pressed ArrowRight then ArrowLeft on one editor before asserting the order" | The plain-arrow block already asserted the order and the focus right after each press (`shared/test/device-tiles-keyboard.js` at `e82d2d18`: ArrowRight, two assertions, ArrowLeft, two assertions). Only the modified-arrow loop pressed ArrowRight then ArrowLeft before its single assertion, so only a modified pair could cancel out. |
+| Mutant `ArrowLeft does nothing (? -1 : 1 -> 0)` caught by `ArrowLeft from the middle` | The row mixed two mutations. Replacing the whole ternary with `0` (`moveBy(0)`) is caught by `ArrowRight from the middle: the order right after the key` (actual `[a, b, c]`, expected `[a, c, b]`). Changing only the left branch (`e.key === 'ArrowLeft' ? 0 : 1`) is caught by `ArrowLeft from the middle: the order right after the key` (actual `[a, b, c]`, expected `[b, a, c]`). |
+| Mutant `ArrowLeft moves right (? -1 : 1 -> 1)` caught by `the first tile does not move earlier` | Re-checked and it stands: both `moveBy(1)` and `e.key === 'ArrowLeft' ? 1 : 1` fail that pre-existing assertion first. |
+
+### In-memory mutants (no file edited)
+
+Each run patched `fs.readFileSync` in a preload so the test's `vm` copy of
+`shared/ui-device-parts.js` received the mutant text; the worktree stayed clean
+(`git status` empty). Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node`
+(v22.24.0).
+
+| Mutation of `moveBy(e.key === 'ArrowLeft' ? -1 : 1)` | Exit | First failed assertion |
+|---|---|---|
+| -> `0` (whole ternary) | 1 | `ArrowRight from the middle: the order right after the key` |
+| -> `e.key === 'ArrowLeft' ? 0 : 1` (left branch only) | 1 | `ArrowLeft from the middle: the order right after the key` |
+| -> `1` (whole ternary) | 1 | `the first tile does not move earlier` |
+| -> `e.key === 'ArrowLeft' ? 1 : 1` | 1 | `the first tile does not move earlier` |
+| the modifier guard disabled (`if (false && (...)) return;`) | 1 | `Alt+ArrowRight: the order right after the key` |
+
+The unmutated suite exits 0 (`device-tiles-keyboard: keyboard reorder, removal
+and focus retention passed`).
+
+### Whitespace
+
+The round-1 receipt ended with an extra blank line; it is removed here, so
+`git diff --check e82d2d18 HEAD` passes.
+
+### Limits
+
+- Receipt-only: no product or test file edited, no build ran.
+- No device, contact, signing, stash, push or delegation.
