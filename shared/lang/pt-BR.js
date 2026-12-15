@@ -3873,7 +3873,7 @@
   "Save them in": "Save them in",
   "Saved on {name}": "Saved on {name}",
   "Save…": "Save…",
-  "Saving": "Saving",
+  "Saving": "Salvando",
   "Scan the QR code with the phone’s camera, or open one of the addresses below and enter this code.": "Scan the QR code with the phone’s camera, or open one of the addresses below and enter this code.",
   "Search again": "Search again",
   "Search conversations": "Search conversations",

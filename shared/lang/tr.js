@@ -3659,7 +3659,7 @@
   "Saved sets": "Saved sets",
   "Saved: type to change": "Saved: type to change",
   "Save…": "Save…",
-  "Saving": "Saving",
+  "Saving": "Kaydediliyor",
   "Scan the QR code with the phone’s camera, or open one of the addresses below and enter this code.": "Scan the QR code with the phone’s camera, or open one of the addresses below and enter this code.",
   "Scan the code, or open twin-desk.vercel.app": "Scan the code, or open twin-desk.vercel.app",
   "Scan with the iPhone’s camera for our iPhone page": "Scan with the iPhone’s camera for our iPhone page",
