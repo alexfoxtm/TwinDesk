@@ -67,6 +67,12 @@ UI.tab({
     // Unencrypted file transfers (shared/fastfile.js fxPlain): the switch is on while they're encrypted.
     const encryptSw = UI.switch((v) => api.setFiles({ plain: !v }), { label: I18n.t('Encrypt file transfers') });
     const encryptRow = UI.row(I18n.t('Encrypt file transfers'), '', [encryptSw], { literalHint: true });
+    // Unencrypted transfers are one-to-one only: Multi-device's file engine has no plain key
+    // (docs/mesh.md), so this switch could not change anything there. Hide it when the row is
+    // made, not only in a render: Search indexes a page by its rows and can read one that never
+    // rendered (its Settings tab was remembered). The window's mode is fixed for its life
+    // (multi.json is read at start; turning it on restarts), so this value cannot change later.
+    encryptRow.hidden = !!(UI.inMesh && UI.inMesh());
     const reveal = UI.switch((v) => api.setFiles({ reveal: v }), { label: I18n.t('Show in Finder') });
     const clipSw = UI.switch((v) => api.setFiles({ clipReceived: v }), { label: I18n.t('Copy to clipboard') });
     const folderRow = UI.row(I18n.t('Save to'), '', [UI.button(I18n.t('Choose…'), () => api.pickDropFolder(), 'small'), UI.button(I18n.t('Downloads'), () => api.resetDropFolder(), 'small')], { literalHint: true });
@@ -272,6 +278,10 @@ UI.tab({
       const inMesh = !!(UI.inMesh && UI.inMesh());
       netFolders.hidden = inMesh; // Multi-device: Across devices says it per device
       meshFolders.hidden = !inMesh;
+      // Unencrypted transfers (fxPlain) are one-to-one only: Multi-device's file engine has no
+      // plain key (docs/mesh.md), so this switch could not change anything there. The row is
+      // hidden when it is made; the window's mode is fixed, so only a differing value is written.
+      if (encryptRow.hidden !== inMesh) encryptRow.hidden = inMesh;
       for (const r of [recvPick, foldersPick, sendPick]) if (r) r.render(s);
       if (drive) drive.update(s);
       if (shelf) shelf.update(s);
