@@ -734,6 +734,52 @@ const until = async (what, fn) => {
   assert.deepStrictEqual([r.sign.view.expired.udid, r.sign.view.expired.seen], [UDID, false]);
   r.sign.close();
 
+  // The expired card's device is the only one signed: A leaves after its card rendered, and a
+  // revive for A must not sign B, the device _ready would resolve instead.
+  r = rig({ keep: false });
+  await until('the device', () => r.sign.view.udid === UDID && r.sign.view.available);
+  r.sign.setCfg({ device: {} }); // nothing bound: the sole device left is what _udid resolves
+  r.sign.info.anyIpa = true;
+  const goneAt = Math.floor(Date.now() / 1000) - 60;
+  r.sign.apps[UDID] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: goneAt, twindesk: true }];
+  r.sign.apps[UDID2] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: goneAt, twindesk: true }];
+  const reqs9 = [];
+  r.sign._start = (run, req) => reqs9.push({ run, req });
+  r.sign.devices = [{ udid: UDID2 }]; // A disconnected: B is the only one left
+  r.sign.act({ a: 'revive', udid: UDID, email: 'a@b.c', password: 'pw' });
+  assert.strictEqual(reqs9.length, 0, 'A is gone: B is not signed instead');
+  assert.strictEqual(r.sign.last.error.kind, 'device');
+  // With A present, the same request signs A.
+  r.sign.devices = [{ udid: UDID }, { udid: UDID2 }];
+  r.sign.setCfg({ device: { 'phone-1': UDID } });
+  r.sign.act({ a: 'revive', udid: UDID, email: 'a@b.c', password: 'pw' });
+  assert.deepStrictEqual(reqs9.map((x) => [x.run.udid, x.req.udid]), [[UDID, UDID]]);
+  r.sign.close();
+
+  // Each device's expiry is said once: A, B, then A again is two notifications, one per device.
+  r = rig({ keep: false });
+  await until('the device', () => r.sign.view.udid === UDID && r.sign.view.available);
+  r.sign.devices = [{ udid: UDID }, { udid: UDID2 }];
+  const told2 = [];
+  r.sign.on('expired', (x) => told2.push(x.udid));
+  r.sign.apps[UDID] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: goneAt, twindesk: true }];
+  r.sign.apps[UDID2] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: goneAt - 10, twindesk: true }];
+  const show = (u) => r.sign.setCfg({ device: { 'phone-1': u } });
+  show(UDID); r.sign._sayExpired();
+  show(UDID2); r.sign._sayExpired();
+  show(UDID); r.sign._sayExpired();
+  assert.deepStrictEqual(told2, [UDID, UDID2], 'A once, B once, A again not twice');
+  assert.deepStrictEqual(r.cfg().told, { [UDID]: `${UDID} ${goneAt}`, [UDID2]: `${UDID2} ${goneAt - 10}` }, 'each device keeps its own');
+  // A newer expiry on A is a new notification.
+  r.sign.apps[UDID][0].expires = goneAt - 20;
+  r.sign._sayExpired();
+  assert.deepStrictEqual(told2, [UDID, UDID2, UDID]);
+  // An older saved string (one device's last) is still read as that device's.
+  r.sign.setCfg({ told: `${UDID} ${goneAt - 20}` });
+  r.sign._sayExpired();
+  assert.strictEqual(told2.length, 3, 'the legacy shape still remembers A');
+  r.sign.close();
+
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('iossign: ok');
   process.exit(0);

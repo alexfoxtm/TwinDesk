@@ -1551,10 +1551,14 @@ class IosSign extends EventEmitter {
   // device the page showed, picked first when several are seen.
   revive({ udid, email, password } = {}) {
     if (this.run || !this.info) return;
-    if (typeof udid === 'string' && udid !== this._udid() && this.devices.some((d) => d.udid === udid)) this.set({ udid });
+    const asked = typeof udid === 'string' ? udid : '';
+    if (asked && asked !== this._udid() && this.devices.some((d) => d.udid === asked)) this.set({ udid: asked });
     const fail = (e) => { this.last = { error: e, from: 'here' }; this.emit('change'); };
     const u = this._ready(fail);
     if (!u) return;
+    // The device whose card was shown is the only one signed: if it left meanwhile, _ready can
+    // resolve another device, and that one is refused (as refreshAll refuses a device not shown).
+    if (asked && u !== asked) return fail({ kind: 'device', message: 'That iPhone or iPad is no longer connected: plug it in and try again' });
     const req = this._all({ op: 'install', udid: u }, u);
     if (!req.refresh_all.length) return fail({ kind: 'other', message: 'There’s nothing to refresh on the device' });
     for (const a of req.refresh_all) this.tried.set(`${u} ${a.bundle}`, Date.now());
@@ -1589,15 +1593,20 @@ class IosSign extends EventEmitter {
   }
 
   // TwinDesk has expired on a device and nothing here started its refresh: 'expired' {udid, name,
-  // seen}, once for each expiry (cfg.told), for a desktop notification.
+  // seen}, once for each device's expiry (cfg.told, a map per device), for a desktop notification.
   _sayExpired() {
     if (this._local() || this.run || this.cfg().on !== true) return;
     const x = this._expired(this._udid());
     const td = x && x.apps.find((a) => a.twindesk);
     if (!td) return;
+    // Per device, so one device expiring doesn't hide another's. An older saved string (one
+    // device's last, "udid expires") is read as that device's entry.
+    const saved = this.cfg().told;
+    const told = saved && typeof saved === 'object' ? saved
+      : typeof saved === 'string' && saved ? { [saved.split(' ')[0]]: saved } : {};
     const key = `${x.udid} ${td.expires}`;
-    if (this.cfg().told === key) return;
-    this.setCfg({ told: key });
+    if (told[x.udid] === key) return;
+    this.setCfg({ told: { ...told, [x.udid]: key } });
     this.emit('expired', { udid: x.udid, name: x.name, seen: x.seen });
   }
 

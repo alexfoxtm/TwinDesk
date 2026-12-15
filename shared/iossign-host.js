@@ -1,7 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // shared/iossign.js in an app (Mac, PC and Linux): where the signing helper is, this feature's own
 // settings file, and the vault for a kept copy.
-//   ios-signing.json  {on, auto, days, how, which, retry, cache, keep, device, alone, told}: plain, nothing secret in it.
+//   ios-signing.json  {on, auto, days, how, which, retry, cache, keep, device, alone, told: {udid: "udid expires"}}: plain, nothing secret in it.
 //   ios-developer/TwinDesk.ipa  the fork's unsigned TwinDesk build for developer mode, staged by
 //                     mac/scripts/stage-ios-ipa.sh; a copy inside the app is only a legacy fallback.
 //   ios-signing.bin   the kept copy (Keep a copy, on by default while the feature is on), sealed by the
