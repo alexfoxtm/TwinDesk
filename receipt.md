@@ -4646,3 +4646,34 @@ Commands and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; exit re
 | `node shared/test/iossign.js` | flaky and unrelated (see Unresolved) |
 
 Unresolved: `shared/test/iossign.js` alternated exit 1 (`TypeError: Cannot read properties of undefined (reading 'phone-1')` at line 621) and exit 0 across identical runs, the same pre-existing timing flake the previous receipt records. It requires only `shared/iossign.js`, not the changed module.
+
+## 2026-12-15 · Photos grid keyboard focus across day headings and tile removal
+
+Worktree `~/.t3/worktrees/twindesk/t3-9c8fad00-b252f7796b232f86`, branch `t3/mac-photos-grid-keyboard-focus`, base `043bbfb2`. Head: this commit (the receipt is committed with it). Keyboard behavior only; the pagination and performance path is untouched. No push, device, input, signing, stash or delegation.
+
+**Checked first, with no change needed.** In the synthetic DOM a day heading is a plain `div` with `role="heading"` and no `tabindex`, so `tabIndex` is -1 and `focus()` on it leaves the active element alone; every `hub-tile` is a `button` and a tab stop in list order. Day headings are already outside the tab order, so that part is evidence only.
+
+**Two reproduced focus losses, both after a deletion.**
+
+1. When a tile was removed by a `media.delete` reply while it held the focus, `drop()` removed the node and the focus fell to the page body. The heading merge in the same path never took it (headings are not focusable).
+2. Confirming Remove in Select mode hid the Remove button that had the focus (Select mode ends), so a keyboard user pressing Remove twice lost the focus to the body.
+
+**Fix** (`shared/ui-media.js` only):
+
+- `drop()` remembers the focused tile and its list index, and after the removal and heading prune focuses the next surviving tile, else the tile before it, else `selectBtn`. A heading is never a target.
+- `confirmDeletion()` notes whether Remove had the focus before `paint()` and, after it, focuses `selectBtn` (the control that stays).
+
+**Tests** (`shared/test/ui-media.js`). The synthetic DOM now models focus: `document.activeElement`, `focus()`/`blur()`, `tabIndex` (a button or a control with tabindex is focusable, a plain div is not), and clearing the focus when the active node is removed, replaced or hidden. Two tests: the heading/tab-stop check plus focus after removing the focused tile (next tile, merged heading, previous tile at the end, Select when empty), and the Remove confirmation.
+
+Commands and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; exit read from the log):
+
+| Check | Exit |
+|---|---|
+| `node --test shared/test/ui-media.js`, before the fix | 1 (2 fail: focus on the body after each removal) |
+| the same, after the fix | 0 (17/17 pass) |
+| Mutant: the `drop()` focus block removed | 1 (only the tile-removal test fails) |
+| Mutant: the `confirmDeletion()` focus move removed | 1 (only the Remove test fails) |
+| `node --check shared/ui-media.js` and `node --check shared/test/ui-media.js` | 0 each |
+| Adjacent: `photo-move`, `photo-alerts`, `photo-backup-lazy`, `ui-messages`, `phonehub-link.test` | 0 each |
+
+**Limits.** The fixture is a synthetic DOM in a `vm`: it models focus and the blur on removal or hiding, not real browser focus or tab navigation. No rendered browser check ran, and no visual change was made, so there is nothing to appearance-check. No Android, iOS, Mac or Electron build ran.

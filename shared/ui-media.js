@@ -781,8 +781,11 @@ UI.tab({
         selectionLimitNote = false;
       }
       confirmRemove = confirmBig = null;
+      const hadFocus = document.activeElement === removeBtn;
       paint();
       paintBig();
+      // Remove leaves with Select mode; a keyboard user stays on the bar, not on the body.
+      if (hadFocus) selectBtn.focus();
       status.textContent = tr(trash ? 'Moving {count} to Trash…' : 'Removing {count}…', { count: ids.length });
       void remove(armed);
       return null;
@@ -804,6 +807,11 @@ UI.tab({
     function drop(ids) {
       const gone = new Set(ids);
       if (!gone.size) return;
+      // A tile that leaves takes the keyboard with it: remember where it was so the focus
+      // can go to the next remaining tile (or the one before it), never to a day heading.
+      const active = document.activeElement;
+      const focusedId = active && active.classList && active.classList.contains('hub-tile') ? active.dataset.id : '';
+      const focusedAt = focusedId ? items.findIndex((x) => x.id === focusedId) : -1;
       let switchedViewing = false;
       if (viewing && gone.has(viewing.id)) {
         const i = items.indexOf(viewing);
@@ -821,6 +829,11 @@ UI.tab({
         chosen.delete(id);
       }
       pruneDayHeadings();
+      if (focusedAt >= 0 && gone.has(focusedId) && !tiles.has(focusedId)) {
+        const next = items[Math.min(focusedAt, items.length - 1)];
+        const target = (next && tiles.get(next.id)) || selectBtn; // a heading is never a target
+        target.focus();
+      }
       if (!items.length && !more) {
         grid.replaceChildren(el('div', { class: 'hub-empty', text: tr(kind === 'all' ? 'No photos or videos' : kind === 'videos' ? 'No videos' : kind === 'screenshots' ? 'No screenshots' : 'No photos') }));
         lastDayKey = '';
