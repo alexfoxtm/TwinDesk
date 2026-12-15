@@ -155,6 +155,34 @@
       return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
     };
 
+    // The card's padding box, where overflow: hidden actually clips.
+    const cardBox = (card) => {
+      const r = box(card);
+      if (!r) return null;
+      const left = r.left + css(card, 'borderLeftWidth');
+      const top = r.top + css(card, 'borderTopWidth');
+      return { left, top, right: left + card.clientWidth, bottom: top + card.clientHeight };
+    };
+    // How far a box reaches outside another, on the worst side; 0 when it is inside.
+    const outside = (inner, outer) => (inner && outer
+      ? round(Math.max(0, inner.right - outer.right, outer.left - inner.left, inner.bottom - outer.bottom, outer.top - inner.top))
+      : 0);
+    // Each control itself, not just its wrapper: a button or switch can be hidden, or stick out
+    // of the row or the clipping card, while the .controls cell around it measures fine.
+    function controlInfo(c, card, row) {
+      const r = box(c);
+      const style = getComputedStyle(c);
+      const isSwitch = c.matches('input');
+      return {
+        kind: isSwitch ? 'switch' : 'button',
+        label: isSwitch ? (c.getAttribute('aria-label') || '') : c.textContent.trim(),
+        visible: !!(c.offsetParent && r && r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none'),
+        width: width(c), height: round(r ? r.height : 0),
+        outsideCard: outside(r, cardBox(card)),
+        outsideRow: outside(r, box(row)),
+      };
+    }
+
     function measureRow(id, row, { why = '', text: textSel = '.text', controls: controlsSel = '.controls', hint: hintSel = '.hint' } = {}) {
       if (!row) return { id, unsupported: why || 'not built' };
       const text = row.querySelector(textSel);
@@ -169,13 +197,13 @@
       const paintRight = tr.left + Math.max(text.scrollWidth, hint ? hint.scrollWidth : 0);
       return {
         id, hintExpected: !!hintSel,
-        row: width(row), text: width(text), hint: width(hint), controls: width(controls),
+        row: width(row), text: width(text), hint: width(hint), controlsWidth: width(controls),
         textOverflow: text.scrollWidth - text.clientWidth,
         hintOverflow: hint ? hint.scrollWidth - hint.clientWidth : 0,
         hintLines: lines(hint),
         paintOverControls: cr ? round(Math.max(0, paintRight - cr.left)) : 0,
         controlsOutsideCard: cr ? round(Math.max(0, cr.right - cardRight)) : 0,
-        buttons: [...row.querySelectorAll('.btn')].map((b) => ({ text: b.textContent, width: width(b) })),
+        controls: [...row.querySelectorAll('.btn, input.switch')].map((c) => controlInfo(c, card, row)),
       };
     }
 
@@ -216,14 +244,18 @@
     measured.push(measureRow('shared-folder-path', rowWith(SHARED_MARK), { why: tabBtn ? '' : 'Shared folders tab is not in this build' }));
 
     // Missing-state probe, last: the builder returns before painting the page when files or smb
-    // is absent (mac/ui-files.js: if (!f || !m) return). That state has no rendered page to judge,
-    // so it is recorded as unsupported rather than measured as a pass.
-    let missingState = 'not probed';
-    try {
-      render({ ...state, files: null });
-      missingState = page.isConnected ? 'builder returns before painting; the built page is left as it was (unsupported to measure)' : 'page removed';
-    } catch (e) {
-      missingState = `threw: ${e.message}`;
+    // is absent (mac/ui-files.js: if (!f || !m) return). There is no new page to measure there, so
+    // the property checked is that the page already painted is left exactly as it was. Each is
+    // probed separately, so a return that protects one but clears the page for the other is caught.
+    const missingState = {};
+    for (const [name, patch] of [['files', { files: null }], ['smb', { smb: null }]]) {
+      const before = page.innerHTML;
+      try {
+        render({ ...state, ...patch });
+        missingState[name] = page.isConnected ? (page.innerHTML === before ? 'unchanged' : 'changed') : 'page removed';
+      } catch (e) {
+        missingState[name] = `threw: ${e.message}`;
+      }
     }
 
     const out = document.createElement('pre');
@@ -240,7 +272,7 @@
           drive: !!UI.driveCard, outbox: !!UI.outboxCard, shelf: !!UI.shelfTab,
           localsend: !!UI.localsend, newPill: !!UI.withNew,
         },
-        missingFilesState: missingState,
+        missingState,
       },
       measured,
     });

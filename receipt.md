@@ -6378,3 +6378,52 @@ and 0 overlap at both widths in both windows.
 English only; one synthetic state; Chrome's macOS rendering and the installed fonts decide the exact
 pixels. The check is not in hosted CI (it needs Chrome). No Android, iOS, Windows or Linux page is
 rendered, no real file, folder, device, contact or app is read, and no input is sent.
+
+---
+
+# Receipt: Mac Files rendered layout, round 2 (R2 findings)
+
+- Worktree: the T3 worktree on branch `t3/mac-files-rendered-regression`, R2 base `160321ac`.
+- Files: `mac/dev/files-layout-check.js`, `mac/dev/files-rendered.html`, `docs/tests.md`, this
+  receipt. No production file is edited, the CSS included.
+
+## R2 findings and how each is closed
+
+1. **Every target could be missing and the run still passed.** The check now owns the list of five
+   targets and requires each exactly once per window and width. Only `network-folder-path` may be
+   unsupported, and only in Multi-device when the record itself names that the card is hidden there.
+   A vanished target, a duplicate, any other unsupported record and an unexpected target all fail.
+2. **Only the `.controls` wrapper was checked.** The fixture now reports every button and switch in
+   each measured row with its own box: label, kind, visible, width, height, and how far it reaches
+   outside its row and its clipping card. The check requires each expected control once (Choose…
+   and the Share a folder switch, Show, Pause, Devices… and Stop sharing), visible and inside both
+   boxes, so a hidden switch or a button pushed past the wrapper still fails.
+3. **The missing-state claim was unmeasured.** A state without files and one without smb are probed
+   separately, and the painted page must be unchanged after each; the old "unmeasurable" string is
+   gone. A probe that throws or changes the page fails, and the two are reported by name.
+4. **Before/after and mutations.** Exits below. Each mutant runs in a scratch mirror that symlinks
+   the repository and copies only the fixture or `mac/ui-files.js`, so no source file is edited.
+
+## Exits (read from the logs)
+
+| Run | Command | Exit |
+|---|---|---|
+| Red, base CSS | `node mac/dev/files-layout-check.js` | 1 (`46 failure(s)`) |
+| Green, `df500649` CSS in scratch | extract both `control-pages.css` from `df500649` under `$HOME/orca/tmp/files-css`, then `FILES_CSS_DIRECT=... FILES_CSS_MESH=... node mac/dev/files-layout-check.js` | 0 (`ok: ... at 760 and 1200 px in Direct and Multi-device`) |
+| Mutant: Network mark no longer matches | same, scratch fixture copy | 1 (`network-folder-path: unsupported (not built)`, both widths) |
+| Mutant: Share a folder switch hidden | same, scratch fixture copy | 1 (`switch "Share a folder" is not visible`, `648.4 px outside its card` and row) |
+| Mutant: CSS shifts every `.controls .btn` 900 px right | same, scratch CSS copy | 1 (`button "Choose…" is 837.8 px outside its card`, `838` outside its row; Pause too) |
+| Mutant: files-missing render clears the sections | same, scratch `mac/ui-files.js` copy | 1 (`a state without files left the page changed`, all four runs) |
+| Mutant: smb-missing render clears the sections | same, scratch `mac/ui-files.js` copy | 1 (`a state without smb left the page changed`, all four runs) |
+| Syntax | `node --check mac/dev/files-layout-check.js` | 0 |
+
+Both real runs and every mutant used the installed Google Chrome
+(`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`).
+
+## Limits
+
+English only; one synthetic state; Chrome's macOS rendering and installed fonts decide the exact
+pixels. The check is not in hosted CI because it needs Chrome. No device, simulator or emulator is
+touched, no screen input is sent, no contact is messaged, nothing is signed, and no real file,
+folder, app or device is read. The control labels are the English copy, so a copy change updates the
+check; the in-bounds test is geometric (row and card boxes), not a visual judgement.
