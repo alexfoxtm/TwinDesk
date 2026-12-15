@@ -57,6 +57,15 @@ const rules = [
 ];
 A.settings.kvm.portalsByPeer.B = rules;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+// The accept reaches the driver after two async hops. Wait for that accept itself instead of
+// guessing a delay, so a loaded machine cannot run the watch-count assertion too early. The
+// bound only turns a missing accept into a failed assertion instead of a hang.
+const waitAccept = (route) => new Promise((resolve) => {
+  const onAccept = (m) => { if (m.route !== route) return; cleanup(); resolve(m); };
+  const timer = setTimeout(() => { cleanup(); resolve(null); }, 2000);
+  const cleanup = () => { clearTimeout(timer); A.server.off(`t:${P.T.KVM_ACCEPT}`, onAccept); };
+  A.server.on(`t:${P.T.KVM_ACCEPT}`, onAccept);
+});
 
 (async () => {
   A.kvm.config();
@@ -109,7 +118,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
   // A portal handoff starts neutral. The post-accept watch reports a continuous hold.
   const watchesBeforeHold = A.helper.commands.filter((c) => c.cmd === 'crossingWatch').length;
   A.helper.emit('event', 'portal', { id: 'laptop', offset: 0.25, crossingFlags: 1 });
-  await tick();
+  await waitAccept(A.kvm.route);
   assert.equal(A.kvm.mode, 'driving');
   assert.equal(B.kvm.mode, 'driven');
   assert.equal(A.server.messages.filter((m) => m.t === P.T.KVM_TAKE).at(-1).crossingFlags, 0,
@@ -198,8 +207,9 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
     assert.deepEqual(B.helper.commands.filter((c) => c.cmd === 'crossingFlags').at(-1).args, { flags: 0, pending: true },
       'the take bits are not trusted before the accept watch snapshot, but the stop stays armed');
     assert.ok(accept, 'the accept was withheld');
+    const accepted = waitAccept(accept.route);
     send(accept);
-    await tick();
+    await accepted;
     assert.equal(A.helper.commands.filter((c) => c.cmd === 'crossingWatch').length, watchesBefore + 1,
       'the accept starts the watch');
     A.helper.emit('event', 'ev', { ev: { t: P.T.K_CROSSING_MODIFIERS, flags: 0 } });
