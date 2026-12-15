@@ -9765,3 +9765,434 @@ The harness is the scratch `~/orca/tmp/files-a11y-labels`, adapted for whitespac
 
 - Local only: no push, no device or input, no contacts, no signing, no heavy build.
 - The harness's bridge is a recording stub and reads `aria-label`; no platform accessibility tree was run.
+
+# Receipt: Activity focus and peer origin ported onto the integrated fork head
+
+- Worktree: `.t3/worktrees/twindesk/t3-dd87d34c-18beec84c8844647`, branch `t3/activity-focus-peer-origin`.
+- Base: fast-forward `268c4456..7469fe08` (3 local commits: `cc86c96f`, `b1f09b76`, `7469fe08`). No push.
+- Ported: `864f71d0..29272b10`, three source commits: `b5a87d6f` (focus after a row edit), `2c3e6b34` (peer origin in the normalized metadata), `29272b10` (origin in the row descriptor and focus guard, the R3 fix).
+- Not imported: `efd95741` (`Keep the newer row when an Activity id appears twice`), the dedupe change. `TL.dedupeSort` keeps its one-row-per-id policy from this branch.
+
+## Source receipts kept
+
+- `b5a87d6f`: a visible edit replaces its Activity row, so focus on that row's Copy or Show fell to the body. Buttons carry `data-action`; after a replacement the same item's same action gets focus back with `preventScroll`, and a lost action or another item gets none. Its fixture now models `document.activeElement`, `focus()`, `contains()` and the drop on removal.
+- `2c3e6b34`: two mesh peers can post one notification id at one time. `fromNotif` keeps the history item's `from` as `meta.origin`, so the single kept row can be told apart when the kept item switches peer. Its paint-key fix was superseded by the next receipt; the metadata part is kept.
+- `29272b10` (R3 HOLD on `2c3e6b34`): origin in the whole-list paint key rebuilt every row when one peer replaced another's same-id post, so an unchanged sibling lost its node, button, focus and Copy state. Origin is compared in the per-row descriptor and in the focus guard instead, so only the switched row is rebuilt and gets no focus back, while a same-peer edit still does.
+
+## Integration
+
+- `sameKey` keeps `7469fe08`'s direct field comparisons (no key arrays) and adds `a.origin === b.origin`.
+- `sync` keeps the `d.it = n.it` refresh, so a suffix past the preview stays current for Copy, and adds the focus guard with `d.origin === n.origin`. The unique-id check counts in a loop rather than `filter`, so a replacement allocates no array.
+- The whole-list paint key is unchanged (no origin), so an origin-only change takes the per-row sync path.
+- `shared/timeline.js` gains only the `origin` metadata; no dedupe behavior changed.
+- The docs row keeps `7469fe08`'s benchmark text for both `mac/bench/notif-history-bench.js` and `mac/bench/activity-repaint-bench.js`, adds the focus/origin findings, and lists `shared/timeline.js`.
+- Tests: harness focus/document model; focus kept on the same action after an edit; one shared-id row rebuilt and its focus/Copy dropped on a peer switch; an unchanged sibling keeps node, button and focus. Suffix freshness is the existing `7469fe08` case and still passes.
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0). Exit codes read from the log.
+
+| Check | Command | Exit |
+|---|---|---|
+| Activity timeline fixture | `node shared/test/timeline.js` | 0 |
+| Mutant: origin out of the row comparison | `node shared/test/timeline.js` | 1 (`another peer's item is not the same row`) |
+| Mutant: origin out of the focus guard | `node shared/test/timeline.js` | 1 (`focus is dropped, not inherited`) |
+| Mutant: origin back in the whole-list paint key | `node shared/test/timeline.js` | 1 (`the unchanged sibling keeps its node`) |
+| Mutants reverted | `node shared/test/timeline.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 (`page-scripts: ok`) |
+| Syntax | `node --check shared/ui-timeline.js`, `node --check shared/timeline.js`, `node --check shared/test/timeline.js` | 0 each |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The DOM is synthetic, not real browser focus; no browser, device or input was run.
+- Origin is the history item's `from`. An item without it has `origin: ''`, so two such items that share an id and time are still told apart only by the id guard.
+- The sibling fixture's two peers post identical text, so Copy content cannot tell the rows apart; the descriptor and focus-guard mutants above cover the switched-row drop.
+- The dedupe change `efd95741` is not part of this port, so its newer-row policy is not asserted here.
+- No push, no signing, no stash, no delegation, no heavy build.
+
+---
+
+# Receipt: Activity unchanged-push CPU, `a6d3dfde` vs `b50a972a` (research)
+
+- Worktree: this one, base/current `b50a972a047d46b6def0b9f9a549e61f6e88016c` (`alexfoxtm/main`).
+- Compared commit: `a6d3dfde354c812d98b0b5af940f6575425652ea` (`t3/activity-stale-copy`, "Rebuild an Activity row when what it shows changes"); it is not an ancestor of `b50a972a`.
+- Files: `mac/bench/notif-history-bench.js` (the repeatable comparison mode), `docs/tests.md` (one row sentence), this receipt. No production file changed: `shared/ui-timeline.js` is untouched.
+- Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; the host node is 26.15.0 and `.node-version` is 22.24.0).
+- No push, device, real notification, signing, stash, delegation or heavy build.
+
+## Question
+
+What does `a6d3dfde`'s per-push `sync()` cost in CPU against the current same-bucket early return, on synthetic unchanged fresh clones of a 50-notification / 350-item Activity state, with the clock advancing and frozen? And how much of that cost is avoidable while keeping same-bucket Copy fresh and a visible edit fresh?
+
+## Method
+
+- Scratch exports only: `git show <sha>:shared/ui-timeline.js` into `~/orca/tmp/notif-bench-43263/{base,sync,opt}/ui-timeline.js`. `shared/timeline.js` is identical at both commits, so the bench loads the repo copy. Nothing from scratch is committed.
+- `base` = `b50a972a`, `sync` = `a6d3dfde`, `opt` = `a6d3dfde` with only the two avoidable costs below removed (an analytical variant, not a proposed production edit).
+- The bench mode: `BENCH_UI` (comma list of renders), `BENCH_NOTIFS`, `BENCH_TOTAL`, `BENCH_REPS`, `BENCH_JSON`. Inside each round every render and clock mode runs once, with the order rotated per round, so JIT warm-up and machine drift hit all variants alike. Counts are from the fake DOM; ms is `process.hrtime` around `render(push)`; CPU is `process.cpuUsage` around the same loop (the `structuredClone` of the state is outside the timing, as before).
+- States: 50 notifications and 350 items (180 clipboard, 80 files, 40 calls), all 350 shown (the list caps at 400). Every push is `structuredClone` of the same state.
+- Runs: 300 pushes per run, `BENCH_REPS=15`. The primary run is `1/s for 300 s`, where the 15 s bucket moves 20 times; a `10/s for 30 s` run moves it twice and is reported for reproducibility. Both clock modes in every run.
+
+## CPU medians (ms over 300 pushes, 15 interleaved rounds) and ranges
+
+Primary, `node mac/bench/notif-history-bench.js 1 300`:
+
+| Variant | Advancing median [range] | Frozen median [range] |
+|---|---|---|
+| `base` `b50a972a` | 374.3 [361.8–419.7] | 362.7 [338.5–400.5] |
+| `sync` `a6d3dfde` | 449.6 [418.7–490.8] | 448.5 [418.3–495.4] |
+| `opt` (scratch) | 423.2 [394.5–484.4] | 404.1 [388.2–446.2] |
+
+- `sync` vs `base`: **+20.1% advancing, +23.7% frozen** CPU.
+- `opt` vs `sync`: −5.9% advancing, −9.9% frozen; it recovers 35% and 52% of the added CPU, leaving +13.1% and +11.4% over `base`.
+
+Second run, `node mac/bench/notif-history-bench.js 10 30`, same reps and state:
+
+| Variant | Advancing median | Frozen median |
+|---|---|---|
+| `base` | 348.8 | 340.7 |
+| `sync` | 412.9 | 409.8 |
+| `opt` | 388.4 | 380.2 |
+
+That is +18.4% / +20.3% for `sync`, and `opt` recovers 38% / 43% of the added CPU. A third run at the same settings gave +25.7% / +23.9% for `sync` and 37% / 35% recovered. The direction is stable across runs; the exact percentage is not, because this machine's load average was about 59 on 18 cores.
+
+Wall time is context only (same table, primary run): `base` 1315.4 / 1247.8, `sync` 1695.2 / 1834.5, `opt` 1456.4 / 1418.0 (advancing / frozen). Its per-round ranges are 0.8–2.8 s, so it is not used for the delta.
+
+Every variant reported **0 list rebuilds, 0 rows rebuilt and 0 nodes created** after the first paint, in both clock modes: unchanged pushes never rebuild a row in any of the three.
+
+## Avoidable work, and what must stay
+
+`a6d3dfde` removed the same-bucket early return, so on every push it now runs `shownItems.map(describe)` and compares all shown rows. Two costs there are avoidable without losing anything the change buys:
+
+1. `sameKey` builds two 8-element arrays (`describeKey(a)`, `describeKey(b)`) plus an `.every` closure for every row. Comparing the fields directly removes both allocations.
+2. When the key is equal, `Object.assign(d, next[i], { timeEl: d.timeEl })` copies every field although all described fields are equal by definition. Only `d.it = next[i].it` is needed: the Copy button closes over the descriptor and reads `it`, so a suffix past the 400-char preview stays current. `setTime(d)` still runs only when the bucket moved.
+
+That is exactly what the `opt` scratch variant does, and it passes `a6d3dfde`'s `shared/test/timeline.js` (exit 0, including its visible-edit and stale-Copy regression), as does `sync`.
+
+The dominant remaining cost is not avoidable this way: `describe()` runs for every shown row on every push, which is the price of noticing a visible edit that the paint key does not cover. A further cut would need a cheaper change detector over the raw item fields that feed `describe` (a memo key or a producer-supplied revision), and it would have to stay derived from `describe` or it can drift from what a row actually shows. A third avoidable allocation is the fresh descriptor object per row from `map(describe)` even when the row is kept; a reusable descriptor would remove it. That one is identified, not measured.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Syntax | `node --check mac/bench/notif-history-bench.js` | 0 |
+| Production Activity tests, unchanged tree | `node shared/test/timeline.js` | 0 |
+| Default bench invocation still works | `node mac/bench/notif-history-bench.js 2 1` | 0 |
+| `sync` variant against `a6d3dfde`'s timeline test (scratch mini-tree) | `node check-sync/shared/test/timeline.js` | 0 |
+| `opt` variant against the same test | `node check-opt/shared/test/timeline.js` | 0 |
+| Primary comparison | `BENCH_REPS=15 BENCH_NOTIFS=50 BENCH_TOTAL=350 BENCH_UI=… node mac/bench/notif-history-bench.js 1 300` | 0 |
+| Reproducibility run | the same with `10 30` | 0 |
+
+## Limits
+
+- Synthetic DOM in Node, not Electron or a device: node creation is cheaper than Chromium's, so ms is a lower bound and the counts are the honest part.
+- CPU time is process-wide and includes V8 background compilation and GC; it is a proxy for the render's CPU, not an isolated thread measurement.
+- The host was heavily loaded (load average ~59 on 18 cores), which is why the report uses interleaved CPU medians with ranges and treats wall time as context.
+- `opt` is an analytical scratch variant. It is not in the tree and no production edit is proposed here.
+- 350 items are all shown; above 400 the list cap would change the row count. The state is unchanged pushes only; no visible edit or suffix change is timed, they are only covered behaviorally by the test.
+- Nothing is pushed.
+
+---
+
+# Receipt R2: Activity unchanged-push CPU correction (SubQ writer, review round 2)
+
+- Worktree: this one, base/current `e1997edb0e94470f7239235c4068d77d1a5e5ee3` (the commit the correction reviews).
+- Files: `mac/bench/notif-history-bench.js`, `docs/tests.md` (one row sentence), this receipt. No production file changed: `shared/ui-timeline.js` is untouched.
+- Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; the host node is 26.15.0).
+- No push, device, real notification, signing, stash, delegation or heavy build.
+
+## Findings corrected (R2 Astra HOLD)
+
+The first Activity bench receipt is the section above this one. It is kept as written; each of its claims is qualified here.
+
+| Prior claim | What was wrong | Now |
+|---|---|---|
+| "CPU is `process.cpuUsage` around the same loop (the `structuredClone` of the state is outside the timing, as before)" | Only the wall interval excluded the clone: `t0` was taken after `structuredClone`, but `cpu0` was taken before the loop, so the CPU figure included every clone. | `cpuMs` is named and printed as the whole push, clone-inclusive; `renderCpuMs` (that total minus the clone intervals) and `cloneCpuMs` are reported beside it. The text says "wall (render)" and "CPU push (render + clone)". |
+| The CPU medians and every percentage derived from them: primary +20.1% / +23.7%, opt recovers 35% / 52%; second run +18.4% / +20.3%, 38% / 43%; third run +25.7% / +23.9%, 37% / 35%; and the commit message's "about 20% CPU" | They are clone-inclusive. The clone is the same work in every variant, so for the slower variant a ratio on clone-inclusive CPU is **smaller** than the render-only one; the reported deltas understate the render change. They are not withdrawn as measurements, only relabeled. | The primary run is remeasured with the split below. The second and third runs were not rerun; their percentages stay clone-inclusive and are qualified, not corrected numerically. |
+| Variant grouping by `label` = parent directory name + file name | Two different files named `shared/ui-timeline.js` got one label, so they shared one `samples` array: with `BENCH_REPS=1` each group held two runs, and the JSON printed a group twice with different values. | Variants are deduplicated by resolved full path and grouped by that path; the display label is the shortest trailing path segments unique among the variants. |
+| "0 list rebuilds, 0 rows rebuilt and 0 nodes created" | One `rows` counter was incremented both by a full `replaceChildren` rebuild and by an in-place `replaceChild`, so "rows rebuilt" could not tell a rebuild from an individual replacement. | `writes` / `rows` count full list rebuilds and their rows, `replaced` counts individual `replaceChild` calls, and JSON adds `countsStable` (true only when every rep agrees). |
+
+## Grouping, before and after (BENCH_REPS=1, 1 push)
+
+`BENCH_UI=.../check-sync/shared/ui-timeline.js,.../check-opt/shared/ui-timeline.js`:
+
+| Bench | JSON lines | Distinct groups | Labels | min = median = max |
+|---|---|---|---|---|
+| `e1997edb` | 4, two of each label | 2 (advancing, frozen) | both `shared/ui-timeline.js` | no (advancing 5.1–6.5 ms) |
+| this tree | 4 | 4 (2 files × 2 modes) | `check-sync/shared/ui-timeline.js`, `check-opt/shared/ui-timeline.js` | yes, every group |
+
+## Individual replacement counts (scratch render, not committed)
+
+A scratch `ui-timeline.js` in `~/orca/tmp/notif-bench-43263/replace-check.js` replaces exactly one list row per push through `replaceChild`. With `BENCH_REPS=3` and 5 pushes, every group reports `replaced` 5 (= the pushes), `writes` 0, `rows` 0, `nodes` 5, `countsStable` true. The same counter is 0 in every Activity group below, so an unchanged push neither rebuilds the list nor replaces a row.
+
+## Remeasured primary with the split
+
+`BENCH_REPS=15 BENCH_NOTIFS=50 BENCH_TOTAL=350 BENCH_UI=base,sync,opt node mac/bench/notif-history-bench.js 1 300`, pinned Node 22.24.0. `base` = `b50a972a`, `sync` = `a6d3dfde`, `opt` = the analytical scratch variant, all from `~/orca/tmp/notif-bench-43263`. Medians over 15 interleaved rounds; wall is render-only, CPU is in ms.
+
+| Variant | Mode | Wall (render) [range] | Push CPU (clone-inclusive) [range] | Render CPU | Clone CPU |
+|---|---|---|---|---|---|
+| `base` | advancing | 361.6 [266.7–636.7] | 351.9 [336.3–398.2] | 297.0 | 54.3 |
+| `sync` | advancing | 390.3 [315.1–751.7] | 415.6 [377.5–444.7] | 362.5 | 54.4 |
+| `opt` | advancing | 391.6 [288.4–878.2] | 378.5 [352.7–433.7] | 326.1 | 52.4 |
+| `base` | frozen | 327.0 [260.0–556.3] | 357.6 [317.3–388.3] | 305.5 | 53.1 |
+| `sync` | frozen | 342.8 [301.5–890.4] | 393.9 [366.1–448.1] | 337.1 | 52.0 |
+| `opt` | frozen | 313.6 [282.7–736.9] | 360.4 [344.5–411.1] | 309.4 | 50.6 |
+
+- The clone is 50.6–54.4 ms in every group, 13–15% of the push CPU, and is the same work for all three variants.
+- `sync` vs `base`: advancing +18.1% clone-inclusive, **+22.0% render-only**; frozen +10.2% clone-inclusive, **+10.3% render-only**.
+- `opt` vs `sync`: advancing −8.9% clone-inclusive, −10.0% render-only; frozen −8.5%, −8.2%.
+- The direction and the order (`sync` slower than `base`; `opt` faster than `sync`) match the first receipt in both modes. The exact percentage is still unstable on this host (load average 40 on 18 cores during this run), which is why the first receipt's numbers and these differ.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Syntax | `node --check mac/bench/notif-history-bench.js` | 0 |
+| Production Activity tests, unchanged tree | `node shared/test/timeline.js` | 0 |
+| Default invocation still works | `node mac/bench/notif-history-bench.js 2 1` | 0 |
+| Grouping, this tree | `BENCH_REPS=1 BENCH_JSON=1 BENCH_UI=.../check-sync/shared/ui-timeline.js,.../check-opt/shared/ui-timeline.js node mac/bench/notif-history-bench.js 1 1` | 0 (4 groups, 2 labels, min = median = max each) |
+| Grouping, `e1997edb` | the same against the previous bench | 0 (2 groups, one label twice, min ≠ max) |
+| Individual replacements | `BENCH_REPS=3 BENCH_JSON=1 BENCH_UI=.../replace-check.js node mac/bench/notif-history-bench.js 1 5` | 0 (`replaced` 5, `writes` 0, `rows` 0, `nodes` 5, `countsStable` true) |
+| Remeasured primary | `BENCH_REPS=15 BENCH_NOTIFS=50 BENCH_TOTAL=350 BENCH_UI=... node mac/bench/notif-history-bench.js 1 300` | 0 |
+
+## Limits
+
+- CPU is process-wide rusage: it includes V8 background compilation, GC and the loop's own sampling. `renderCpuMs` is the push total minus the measured clone intervals; a GC that the clone's allocations trigger during a render is still counted as render.
+- Wall and CPU cover different intervals (wall: render only; CPU: the whole push). They must not be divided into each other; the wall columns are context only.
+- Each field is its own median over the reps, so `cpuMs` is not exactly `renderCpuMs + cloneCpuMs` (e.g. `sync` advancing 415.6 vs 362.5 + 54.4).
+- JSON reports the counters of the first rep and `countsStable` for all of them; the text report shows the median run's counters. They agreed in every group here.
+- The synthetic DOM, the node-count lower bound, the 400-row cap and the unchanged-pushes-only scope of the first receipt still stand. The second and third comparison runs were not rerun.
+- Nothing is pushed.
+
+---
+
+# Integration receipt: Activity notification bench, b50a972a..a2714ce2 onto 55528218 (SubQ writer)
+
+- Worktree: this T3 worktree of the TwinDesk fork, branch `t3/integrate-notif-history-benchmark`, base `55528218`.
+- Source range `b50a972a..a2714ce2` (`e1997edb`, `a2714ce2`): the optional benchmark and its two receipts. No production file changed; `shared/ui-timeline.js` is untouched.
+- Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, `.node-version`; the host node is 26.15.0).
+- No push, device or screen input, contact, signing, stash, delegation or heavy build.
+
+## What was integrated
+
+- `mac/bench/notif-history-bench.js`: the source's final file. The base already had a `replaceChild` (added by another change, incrementing `rowsBuilt`); the source has exactly one `replaceChild` implementation, incrementing the separate `rowsReplaced` counter. `grep -c 'replaceChild('` is 1 (`replaceChildren` is the other method). The defaults still reproduce the original long history: 300 notifications of 600 items, 400 shown, 180 clipboard / 80 files / 40 calls.
+- `docs/tests.md`: the Activity row keeps the base's newer text (the +1 ms bucket and visible-edit assertions) and gains the source's benchmark sentence. It is the only line changed.
+- `receipt.md`: the two source receipts are appended after the existing ones; nothing existing was replaced (`153` added, `0` deleted).
+
+## Two low reporting issues fixed
+
+1. The docs promised render CPU ranges, but the text report printed only wall and whole-push CPU ranges. The report now prints `wall range`, `push CPU range` and `render CPU range`.
+2. The report's counters came from the first run. `median()` now takes every counter (list rebuilds, rows, individual row replacements, nodes) from its own median, in both the text and the JSON report; `countsStable` still flags a disagreement.
+- The bench's header comment now names list rebuilds, row replacements and nodes, matching the counters.
+
+## Verification (exit read from the log)
+
+| Check | Command | Exit | Result |
+|---|---|---|---|
+| Syntax | `node --check mac/bench/notif-history-bench.js` | 0 | |
+| Production Activity tests | `node shared/test/timeline.js` | 0 | unchanged tree |
+| Default invocation | `node mac/bench/notif-history-bench.js 2 1` | 0 | both modes: `0 list rebuilds (0 rows) · 0 row replacements · 0 nodes created`; prints wall, push CPU and render CPU ranges |
+| Grouping | `BENCH_REPS=1 BENCH_JSON=1 BENCH_UI=a/shared/ui-timeline.js,b/shared/ui-timeline.js node mac/bench/notif-history-bench.js 1 1` | 0 | 4 groups (2 files × 2 modes), labels `a/shared/ui-timeline.js` and `b/shared/ui-timeline.js` |
+| Deduplication | the same with the one path twice | 0 | 2 lines (1 variant × 2 modes) |
+| Replacement counter | `BENCH_REPS=3 BENCH_JSON=1 BENCH_UI=replace-check.js node mac/bench/notif-history-bench.js 1 5` | 0 | `replaced` 5 (= pushes), `writes` 0, `rows` 0, `nodes` 5, `countsStable` true |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 | `27 files, 27 reachable, 0 not` |
+
+The grouping, deduplication and replacement runs used scratch copies under `~/orca/tmp/notif-bench-int/`, not the tree.
+
+## Limits
+
+- The benchmark is optional and not in the hosted gate; `docs/tests.md` says so.
+- Synthetic DOM in Node, not Electron or a device: node creation is cheaper than Chromium's, so ms is a lower bound and the counters are the honest part.
+- The counters are deterministic for a given render, so the reps agreed in every group and the median equals the first run here; the median change removes the dependence on run order but is not observable in these runs.
+- Each timing field is its own median, so `cpuMs` is not exactly `renderCpuMs + cloneCpuMs`.
+- The state is unchanged pushes only; a visible edit or suffix change is covered by `shared/test/timeline.js`, not timed.
+
+## AGENTS.md
+
+No change: no line became false. The benchmark is already covered by the Activity row in `docs/tests.md`, and the test and "read the exit code from the log" rules apply as written.
+
+---
+
+# Integration receipt: Activity notification bench CPU split, 55528218..74595212 onto 7469fe08 (SubQ writer)
+
+- Worktree: this T3 worktree of the TwinDesk fork, branch `t3/integrate-node-cpu-bench`, base `7469fe08` (fast-forwarded only, from `268c4456`; no merge commit and no rewrite).
+- Source range `55528218..74595212` (`74595212` only): the optional Node CPU bench and its two source receipts. No production file changed; `shared/ui-timeline.js` is untouched.
+- Files: `mac/bench/notif-history-bench.js`, `docs/tests.md` (one row), `receipt.md` (the source receipts appended after the fork's), this section.
+- Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, `.node-version`; the host node is 26.15.0).
+- No push, device or screen input, contact, signing, stash, delegation or heavy build.
+
+## What was integrated
+
+- `mac/bench/notif-history-bench.js`: the source's final file, byte-identical (`git hash-object` and `git rev-parse 74595212:mac/bench/notif-history-bench.js` are both `c83f5b87a83598255ebd938fd33cc6bab113f5ad`). It carries the `BENCH_UI` comparison mode, the push/render/clone CPU split, grouping by resolved full path and the separate row-replacement counter. Exactly one `replaceChild` implementation remains.
+- `docs/tests.md`: the Activity repaint row keeps every claim from `7469fe08` - the browser benchmark (`activity-repaint-bench.js`), its observer counts, focus, exact-seconds time and Copy checks - and gains the source's sentence about the Node CPU comparison invocation, its medians and ranges, and its median counters. It is the only line changed.
+- `receipt.md`: the two source receipts are appended after the fork's (`200` added, `0` deleted); nothing existing was replaced.
+
+## Verification (exit read from the log; logs in `~/orca/tmp/node-cpu-int/logs`)
+
+| Check | Command | Exit | Result |
+|---|---|---|---|
+| Syntax | `node --check mac/bench/notif-history-bench.js` | 0 | |
+| Production Activity tests | `node shared/test/timeline.js` | 0 | |
+| Node bench default | `node mac/bench/notif-history-bench.js 2 1` | 0 | both modes: 0 list rebuilds, 0 rows, 0 row replacements, 0 nodes; prints wall, push CPU and render CPU ranges |
+| Node bench comparison | `BENCH_REPS=1 BENCH_JSON=1 BENCH_UI=a/ui-timeline.js,b/ui-timeline.js node mac/bench/notif-history-bench.js 1 1` | 0 | 4 groups (2 files × 2 modes), labels `a/ui-timeline.js` and `b/ui-timeline.js`, `countsStable` true |
+| Browser bench, combined renderer | `node mac/bench/activity-repaint-bench.js` | 0 | 0 rebuilds, 0 rows, 0/0 elements, 0 UI.el, 6 buckets; row, button, focus and label kept; ` · ago 4` -> ` · ago 85`, expected 85; Copy matches its item |
+| Browser bench negative | `PUSHES=300 TIMELINE=~/orca/tmp/activity-mo/ui-timeline-clip-replacechild.js node mac/bench/activity-repaint-bench.js` | 1 | 4 failures: 2 rebuilds, 360 rows, 360/360 elements |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 | `27 files, 27 reachable, 0 not` |
+
+The comparison run used two scratch copies of the shipping renderer under `~/orca/tmp/node-cpu-int/` (not the tree); both benches' default runs used the combined tree's `shared/ui-timeline.js`.
+
+## Three low receipt notes corrected on this tree
+
+Each note above is kept as written; this is the correction.
+
+1. **Tail-resend line.** The inputlane round 2/3 receipt's base row reads: base `c326583c`, 19 x 0 and 1 x 1, the failure `:222 two tail resends`. At base `c326583c` that assertion is `shared/test/inputlane.js:210` (found with `git grep -n "two tail resends" c326583c`); the round-2 change itself (`7469fe08`) moved it to `:222`. The receipt's Limits sentence ("moved from `:210` to `:222`") is right; only the base row's `:222` is the candidate's line, not the base's.
+2. **Focus.** The Activity in-place sync receipt's Limits says "its fake DOM's `focus()` is a no-op with no active-element assertion". `shared/test/timeline.js` defines no `focus()` at all. The no-op `focus() {}` is the Node benchmark's fake DOM (`mac/bench/notif-history-bench.js:71`), and real focus is asserted by the browser benchmark (`mac/bench/activity-repaint.html` calls `copyBtn.focus()` and checks `document.activeElement`). So the timeline fixture tests no focus, and the browser benchmark is where focus is tested.
+3. **Source observer exits.** The "Rerun on integration" note says the saved source logs carried no exit marker. Precisely, the exits in the source observer receipt are reported values from the run, not readable numeric markers: `~/orca/tmp/activity-mo/logs/*.log` hold the bench output only (`shipping.log` ends with `ok: ...`, the negatives with `N failure(s):`). The two runs repeated here (shipping and the clipboard `replaceChild` negative) write `exit=` into their logs, so those two exits are readable.
+
+## Limits
+
+- Same as the source receipts: synthetic DOM in Node for the CPU bench (ms is a lower bound, the counters are the honest part); the browser bench is Chrome as installed, with no timing threshold.
+- The comparison run used two copies of the same renderer, so it verifies grouping, labels and JSON shape, not a performance difference.
+- Every command above ran on the pinned Node 22.24.0.
+- Nothing is pushed.
+
+---
+
+# Integration receipt: Activity focus/origin and Node CPU bench onto 7469fe08 (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-8edeaef6-e997d201b295e3e6`, branch `t3/activity-integration`, base `7469fe08`; both sources are its direct children (`a725fd0c^` and `bf1676b1^` are `7469fe08`).
+- Integrated `7469fe08..a725fd0c` and `7469fe08..bf1676b1`. No push, no upstream, no install, no device, no stash, no delegation, no heavy build.
+- Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, `.node-version`; the host node is 26.15.0). Chrome as installed.
+
+## Files
+
+| File | From | Result |
+|---|---|---|
+| `shared/timeline.js` | `a725fd0c` | byte-identical (`fdfb66ae3bc2c5a2589267f93c501dd1f01c288a`) |
+| `shared/ui-timeline.js` | `a725fd0c` | byte-identical (`71699915c80fe35193ae7506e11219f0ac3980f4`) |
+| `shared/test/timeline.js` | `a725fd0c` | byte-identical (`1d392b777eb31e36051a1e1ca27ceb0bc966cfcb`) |
+| `mac/bench/notif-history-bench.js` | `bf1676b1` | byte-identical (`c83f5b87a83598255ebd938fd33cc6bab113f5ad`) |
+| `docs/tests.md` | merged | one Activity row: the existing Chrome text kept, the Node CPU ranges added with `countsStable` stated as JSON-only, and the row focus and peer-origin claims added |
+| `receipt.md` | merged | the base kept, both source additions appended once, this section after them |
+
+The merged row is a union of the two source rows over `7469fe08`'s: no Chrome claim is lost, and the file list is `shared/ui-timeline.js` · `shared/timeline.js` · `mac/bench/notif-history-bench.js` · `mac/bench/activity-repaint-bench.js` · `node shared/test/timeline.js`.
+
+## Exits (read from the logs, `~/orca/tmp/activity-integration/logs`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Activity timeline fixture | `node shared/test/timeline.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 (`page-scripts: ok (the tour offers only the Mac)`) |
+| Chrome Activity bench | `node mac/bench/activity-repaint-bench.js` | 0 (0 list rebuilds, 0/0 elements, row/Copy/focus/Copied label kept, ` · ago 4` -> ` · ago 85`, expected 85, Copy matches its item) |
+| Node Activity bench, default | `node mac/bench/notif-history-bench.js 2 1` | 0 (both modes: 0 list rebuilds, 0 rows, 0 row replacements, 0 nodes; wall, push CPU and render CPU ranges printed) |
+| Node Activity bench, comparison JSON | `BENCH_REPS=1 BENCH_JSON=1 BENCH_UI=<a>/ui-timeline.js,<b>/ui-timeline.js node mac/bench/notif-history-bench.js 1 1` | 0 (4 groups: 2 paths × 2 modes, distinct labels, `countsStable` true in each JSON line) |
+
+## Limits
+
+- The Chrome bench is Chrome as installed, with no timing threshold. The Node bench is a synthetic DOM, so its ms is a lower bound and the counters are the honest part; each timing field is its own median, so `cpuMs` is not exactly `renderCpuMs + cloneCpuMs`.
+- The comparison run used two copies of the shipping renderer under `~/orca/tmp/activity-integration/`, so it verifies grouping, labels, `countsStable` and the JSON shape, not a performance difference.
+- The focus model in `shared/test/timeline.js` is synthetic; real focus is asserted only by the Chrome bench.
+- No device, screen input, contacts, signing, stash, push, delegation or heavy build.
+## Activity timeline dedupe newer-wins (2026-12-15)
+
+- Bug: `shared/timeline.js` `dedupeSort` stored `{ it, seq }` in `best` but read `prev.at` and `prev.seq`. `prev.at` was always `undefined`, so `it.at > prev.at` and `it.at === prev.at` were both false and the first row seen for an id always won, even when a newer row with the same id came later.
+- Producer shapes checked before the fix: `mac/notifs.js` keeps `history` newest-arrival first and replaces a re-post of the same id (`this.history = [item, ...(this.history || []).filter((x) => x.id !== item.id)]`, line 355), `shared/notifacts.js` `replyHistory` passes that list through, and neither Mac `notifs` view (Direct or Mesh) has an `active` list. `notifs.active` is a supported timeline input (`shared/timeline.js:202`), fed today only by timeline fixtures (`shared/test/timeline.js:57` and the three cases at 201–207); `shared/test/ui-messages.js:424–433` keeps its `active` item in `history` (line 429), not in `notifs.active`. The rule is therefore exercised through `TL.build` state, not through a producer.
+- Fix: the comparison reads the stored item, `it.at > prev.it.at`. An equal time keeps the stored row, which is the first seen. The map value, the seq it carries and the sort (`at` descending, then `seq`) are unchanged, so identity, ordering and every other rule stay as they were.
+- Regression first: three cases in `shared/test/timeline.js` after the existing tie test. Older history 100 + newer active 200 keeps 200/`active newer`; newer history 200 + older active 100 keeps 200/`history newer`; equal 200 keeps the first, `history`. Before the fix the first case failed (`[ 'notif:same', 100, 'history older' ]` against the expected 200 row); the other two already passed, as the old code kept the first row.
+
+### Exits (read from the logs)
+
+| Run | Command | Exit |
+|---|---|---|
+| Regression, before the fix | `node shared/test/timeline.js` | 1 (`AssertionError: a newer active row replaces an older history row`) |
+| Timeline suite, after the fix | `node shared/test/timeline.js` | 0 |
+| Syntax, module | `node --check shared/timeline.js` | 0 |
+| Syntax, test | `node --check shared/test/timeline.js` | 0 |
+
+### Limits
+
+Only the timeline suite was run, not the full hosted gate or the other `shared/test` files. No renderer file was edited or rendered, so the Activity page was not opened. `notifs.active` has no current Mac producer, so the history/active pair is asserted through the build input rather than a live control window. Both history lists are newest-arrival first, not necessarily newest `at` first: in Mesh, `shared/notifacts.js:184` collapses only by id and origin, so two phones can keep the same id and the later arrival is prepended, which makes the failing order (older `at` first, newer `at` later) reachable today from Mesh history alone. In Direct, `mac/notifs.js:355` replaces by id only, so one id has one row. The order was reproduced from a synthetic helper over the real `remember` and both timeline versions, not observed in a live window.
+
+## R2 producer-claims fix (2026-12-15)
+
+- Finding: two claims above were wrong. `shared/test/ui-messages.js` does not feed `notifs.active`: its `active` variable (line 424) is an item inside `notifs.history` (line 429). And the failing order is not only a shape a future list would produce: Mesh keeps two origins' rows for one id and prepends by arrival, so [older `at`, newer `at`] is reachable today.
+- No code or test changed. Re-read: `shared/notifacts.js:184` (`!(x.id === item.id && x.from === item.from)`), `mac/notifs.js:355` (`x.id !== item.id`), `shared/timeline.js:128–130` (the timeline id is `notif:<raw id>`, the origin is dropped) and `:232` (the fixed comparison).
+- Synthetic helper (session scratch, outside the repository; no Electron, no device): posts id `same` twice through the real `withMeshPhoneActions().remember`, origin A at 200 then origin B at 100, and applies Direct's line 355 to the same pair. The previous timeline is loaded from `git show HEAD^:shared/timeline.js`. Output: Mesh history `[[same, phone-B, 100], [same, phone-A, 200]]`; the previous timeline keeps `100`/`origin B older`, the fixed one `200`/`origin A newer`; Direct keeps one row `[[same, phone-B, 100]]`, which both timeline versions show. Exit 0.
+- Not observed in a live window: the order is shown reachable from the Mesh producer, and Direct's one-row-per-id history is why the pair cannot come from Direct alone.
+- AGENTS.md: no change. This corrects the receipt's producer claims; the code, the test and `docs/tests.md` row 229 stay as they are.
+
+## Mesh Activity keeps both phones' rows for one notification id (2026-12-15)
+
+- Bug: `shared/timeline.js` `dedupeSort` keyed every item by `it.id` alone. In Mesh, `shared/notifacts.js` `remember` replaces only the same id **and** origin (`!(x.id === item.id && x.from === item.from)`), so two phones that post one notification id both stay in history; Activity then kept just one of them, and the other phone's notification disappeared from the live list. `fromNotif` also dropped `from`, so the normalized row could not tell the two apart even if both were kept.
+- Fix, in `shared/timeline.js` only:
+  - `fromNotif` carries the device as `meta.origin` (`str(n.from, 200)`) while `item.id` stays `notif:<raw id>` (or `notif:<at>:<i>` without an id), so the renderer's id shape is unchanged. This is the carry from `2c3e6b34`/`29272b10`.
+  - `dedupeSort` keys a notification by the pair `JSON.stringify([origin || '', id])` with an `'n'` prefix, and every other kind by `'i' + id`. JSON keeps the pair apart whatever characters the strings hold, the prefixes keep a raw id from ever equaling a tuple, and a missing origin is its own bucket, never the same bucket as a named one.
+  - Within one bucket the rule is unchanged: the newer `at` wins and an equal time keeps the row seen first. The sort (time descending, then source order) is unchanged.
+- Reviewed newer-wins change integrated first: `efd95741` (`prev.it.at`, so the newer row wins) with its docs row and receipt, then `0544a3d2` (the receipt's producer-claim correction). Both were cherry-picked; the only conflicts were `docs/tests.md` and `receipt.md` context, resolved by keeping this tree's newer rows and appending the integrated receipt section.
+- Regression first, in `shared/test/timeline.js`: a block after the newer-wins cases builds items through the real `withMeshPhoneActions(MeshNotifs).remember` and `historyView().history` of a synthetic mesh list, then `TL.build`. It asserts that two origins of one id both survive with their own `meta.origin` and the same `notif:<id>`, that a newer re-post from one origin replaces only that origin, that one origin in two source lists keeps the newer and a tie the first, and that a row with no origin is its own bucket.
+- The `0544a3d2` receipt line "the origin is dropped" is superseded by this change: the id is still `notif:<raw id>`, and the origin now travels in `meta.origin`.
+
+### Exits (read from the logs)
+
+| Run | Command | Exit |
+|---|---|---|
+| Regression, before the fix (`shared/timeline.js` at `f597f076`) | `node shared/test/timeline.js` | 1 (`AssertionError: both phones keep a row for one id, each with its origin and the same renderer id`; actual was one row `['notif:same', undefined, 1700000000000, 'from B']`) |
+| Timeline suite, after the fix | `node shared/test/timeline.js` | 0 |
+| Messages renderer suite | `node shared/test/ui-messages.js` | 0 |
+| Feed renderer suite | `node shared/test/ui-feed.js` | 0 |
+| File Shelf receipts | `node mac/test/file-shelf-receipts.js` | 0 |
+| Syntax, module | `node --check shared/timeline.js` | 0 |
+| Syntax, test | `node --check shared/test/timeline.js` | 0 |
+
+### Limits
+
+- Only the suites above were run, not the full hosted gate or all 385 `shared/test` files. No renderer, IPC, persistence or permission file changed, and no Activity page was opened or rendered.
+- Restored history: `shared/histkeeper.js` `pickNotif` saves `id, app, appName, title, subtitle, body, at` and no origin. A restored notification row therefore has no `meta.origin` and shares the empty bucket by id: two phones' restored rows with one id collapse to one, and a restored row can sit beside a live row of the same id (different buckets) instead of replacing it. Changing that would change persistence, which this task excludes.
+- Renderer: at this tree `shared/ui-timeline.js` compares rows by `it.id` and the visible fields, not by origin (the per-row origin key is the separate `29272b10` change, not integrated here). Two rows can now share `notif:<id>`, so a peer switch with an identical preview does not rebuild the row by itself. This change only carries `meta.origin` for that key; no UI file was edited.
+- Not observed in a live window: both-rows survival is asserted through the real Mesh `remember`/`historyView` and `TL.build`, not on a running Mesh session.
+
+---
+
+# Receipt: integrate Mesh Activity origins, focus restoration and the Node bench onto 704b4d95
+
+- Worktree: `.t3/worktrees/twindesk/t3-8aba84a3-a191ba87ece52965`, branch `t3/integrate-mesh-focus-benchmarks`.
+- Base: `704b4d95` (fork main line; the Mac Files transfer labels change through `7469fe08`).
+- Integrated ranges onto that base: `7469fe08..d60b8f4e` (Activity focus/origin port and the Node CPU bench, one commit) and `7469fe08..20973001` (`4791c4ea` newer-wins, `f597f076` producer-claim correction, `20973001` origin-and-id dedupe).
+- No persistence, IPC, permission or product file outside the timeline/bench/docs set was edited.
+
+## What the integration kept
+
+- `shared/timeline.js` is `20973001`'s file: `fromNotif` keeps `from` as `meta.origin`, and `dedupeSort` keys a notification by origin and id (`'n' + JSON.stringify([origin || '', id])`, other kinds `'i' + id`) with the newer `at` winning and a tie keeping the first seen (`it.at > prev.it.at`). This is the same origin metadata `d60b8f4e` carried, so it is present once, not twice.
+- `shared/ui-timeline.js` is `d60b8f4e`'s file, with one integration change: the focus guard's uniqueness check counts rows by id **and** origin, not id alone. Two phones posting one id keep two rows; the second phone's row no longer blocks the first phone's own row from getting focus back after an edit. The origin is still compared in the per-row descriptor and the focus guard, not the whole-list paint key.
+- `mac/bench/notif-history-bench.js` is `d60b8f4e`'s file (the Node CPU ranges, interleaved variants and `countsStable` JSON flag). `mac/bench/activity-repaint-bench.js` is unchanged and still in the docs row.
+- `shared/test/timeline.js`: both test deltas are kept. The newer-wins cases and the origin-and-id dedupe block come from `20973001`. The focus harness (document, `contains`, `focus`, drop on removal) and the focus tests come from `d60b8f4e`, adapted where `20973001` changed their premise: the two-phone case now asserts two coexisting rows and a same-peer edit restoring focus across the shared id; a separate single-row peer switch (Direct keeps one row per id and its origin changes) asserts the switched row drops focus and Copy state while an unchanged sibling keeps node, button and focus.
+- `docs/tests.md`: the Activity repaint row is `d60b8f4e`'s with its "one row per id" sentence corrected to origin-and-id and the focus-uniqueness result; the Activity timeline order row is `20973001`'s; the Files transfer row stays `704b4d95`'s.
+- `receipt.md`: `704b4d95`'s receipts are kept whole; the `d60b8f4e` receipt addition and the `7469fe08..20973001` receipt addition are appended once each, then this section.
+
+## Regression first
+
+The new focus regression (edit peer A's row while peer B shares `notif:same`) fails on `d60b8f4e`'s id-only uniqueness guard and passes with the origin-aware guard. It is in `shared/test/timeline.js`.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), for the suites and the bench.
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the guard fix | `node shared/test/timeline.js` with `d60b8f4e`'s `shared/ui-timeline.js` temporarily restored | 1 (`the same peer keeps focus despite the shared id`) |
+| Timeline suite, integrated | `node shared/test/timeline.js` | 0 |
+| Adjacent renderer suites | `node shared/test/ui-messages.js` · `node shared/test/ui-feed.js` | 0 · 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 (`page-scripts: ok`) |
+| Benchmark smoke | `BENCH_REPS=1 BENCH_NOTIFS=50 BENCH_TOTAL=350 node mac/bench/notif-history-bench.js 2 2` | 0 |
+| Syntax | `node --check` on `shared/timeline.js`, `shared/ui-timeline.js`, `shared/test/timeline.js`, `mac/bench/notif-history-bench.js` | 0 each |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The DOM is synthetic (node `vm`); no real browser focus, device, screen input or real transfer was used. No Activity page was opened.
+- Restored history rows carry no origin (`shared/histkeeper.js` saves no `from`), so two restored rows with one id still share the empty bucket; changing that is persistence work, excluded here.
+- The benchmark smoke only checks that the bench runs; it is not a performance assertion, and the Chrome `activity-repaint-bench.js` was not run.
+- Superseded in the appended receipts above: `d60b8f4e`'s "not imported `efd95741`" and "one shared-id row ... on a peer switch" notes, and `20973001`'s "`shared/ui-timeline.js` ... not integrated here" note. This integration imports the dedupe and the origin-aware focus guard.
+- No push, no device or input, no real clipboard, contacts or signing, no stash, no delegation and no heavy build.

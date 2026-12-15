@@ -167,6 +167,8 @@ UI.tab({
       return {
         it,
         kind: it.kind,
+        // The device it came from: two peers can post one id at one time with equal visible fields.
+        origin: m.origin || '',
         title: titleOf(it),
         literal: literalTitle(it),
         extra: extraLabel(it),
@@ -178,7 +180,7 @@ UI.tab({
     }
     // Compare the fields a row shows without building two key arrays per row: equal means the
     // node, its buttons and their state stay, and only the item behind them is refreshed.
-    const sameKey = (a, b) => a.it.id === b.it.id && a.kind === b.kind && a.title === b.title
+    const sameKey = (a, b) => a.it.id === b.it.id && a.origin === b.origin && a.kind === b.kind && a.title === b.title
       && a.literal === b.literal && a.extra === b.extra && a.detail === b.detail
       && a.canCopy === b.canCopy && a.canReveal === b.canReveal;
     // Bring the shown rows to `next` without rebuilding a row whose description is unchanged:
@@ -193,8 +195,42 @@ UI.tab({
           d.it = n.it;
           if (age) setTime(d);
         } else {
+          const action = focusedAction(list.children[i]);
           list.replaceChild(rowOf(n), list.children[i]);
           rows[i] = n;
+          // Only the same item and the same action get focus back: never another row, never another
+          // control of this one, and never another peer's item that shares the id. The origin must
+          // be unchanged, and the id must be unique within that origin: a second phone posting the
+          // same id keeps its own row and must not block this one's focus.
+          if (action && d && d.it.id === n.it.id && d.origin === n.origin && uniqueId(next, n.it.id, n.origin)) {
+            focusAction(list.children[i], action);
+          }
+        }
+      }
+    }
+    // Counted rather than filtered so a replacement allocates no array. A row counts only when
+    // both its id and its origin match: two phones' rows for one id are told apart by origin.
+    function uniqueId(next, id, origin) {
+      let seen = 0;
+      for (const row of next) {
+        if (row.it.id !== id || row.origin !== origin) continue;
+        if (++seen > 1) return false;
+      }
+      return seen === 1;
+    }
+    // The action of the focused control when it belongs to `row`, else ''. Buttons carry their
+    // action so a rebuilt row can find that same action again.
+    function focusedAction(row) {
+      const active = list.ownerDocument && list.ownerDocument.activeElement;
+      if (!active || !row || typeof row.contains !== 'function' || !row.contains(active)) return '';
+      return (active.getAttribute && active.getAttribute('data-action')) || '';
+    }
+    function focusAction(row, action) {
+      if (!action) return;
+      for (const child of row.children) {
+        if (child.getAttribute && child.getAttribute('data-action') === action) {
+          if (typeof child.focus === 'function') child.focus({ preventScroll: true });
+          return;
         }
       }
     }
@@ -203,6 +239,11 @@ UI.tab({
       const when = whenOf(d.it.at);
       const text = when ? ' · ' + when : '';
       if (d.timeEl.textContent !== text) d.timeEl.textContent = text;
+    }
+    function actionButton(action, label, onClick) {
+      const b = UI.button(label, onClick, 'small');
+      b.setAttribute('data-action', action);
+      return b;
     }
     function rowOf(d) {
       const titleEl = el('div', { class: 'hist-preview selectable', text: d.title });
@@ -218,8 +259,8 @@ UI.tab({
       return el('div', { class: 'hist-item' }, [
         el('span', { class: `tl-kind ${d.kind}`, attrs: { 'aria-hidden': 'true' } }, [UI.icon(d.kind === 'notif' ? 'bell' : d.kind === 'call' ? 'call' : d.kind === 'file' ? 'files' : 'clipboard')]),
         el('div', { class: 'hist-text' }, [titleEl, el('div', { class: 'hint' }, bits)]),
-        d.canCopy ? UI.button(t('Copy'), () => copyItem(d.it), 'small') : null,
-        d.canReveal ? UI.button(t(revealLabel()), () => TL.revealItem(d.it, UI.state, api), 'small') : null,
+        d.canCopy ? actionButton('copy', t('Copy'), () => copyItem(d.it)) : null,
+        d.canReveal ? actionButton('reveal', t(revealLabel()), () => TL.revealItem(d.it, UI.state, api)) : null,
       ]);
     }
 
