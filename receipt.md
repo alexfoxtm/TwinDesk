@@ -12811,3 +12811,40 @@ for (const k of ["Saving","Sending…","That didn’t work"]) {
 - The drawing still illustrates the retired holding shelf (kept file, share corner). The brief's option 1 corrects the steps and the buttons only; redrawing it is option 3, with the holding-shelf port, for the owner.
 - The eight translations are new text reviewed only by the placeholder/key test, not by native speakers.
 - Only the checks above ran, not the full hosted gate. No device or screen input, real data, signing, stash, push, delegation or heavy build was used.
+
+# Receipt R5: File Shelf tab draws the shelf it opens (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-6f1f415f-ac55e1e18167f8d5`, fast-forwarded from `94eb6cd1` to `f1fff393` (clean tree, `git merge --ff-only`). Local commit only; no push.
+- Scope: `shared/ui-shelf.js`, `shared/ui-shelf.css`, `shared/ui-away.css`, `shared/test/ui-shelf-tab.js`, `shared/test/ui-away.js`, new `mac/dev/shelf-rendered.html` and `mac/dev/shelf-layout-check.js`, `docs/tests.md`, this receipt. No transport, IPC, window or shelf behaviour changed.
+
+## What changed
+
+- The drawing in `shared/ui-shelf.js` is one static SVG of the read-only Mac shelf (`mac/file-shelf.js`): the window at the top-right with two received rows and the open slot of the row that left, a file with the pointer dragged out to another app, and the slim mark on the right edge. The retired holding-shelf shapes are gone: the share corner opening into devices, the kept file, and the shake-onto-shelf loop.
+- `shared/ui-shelf.css`: the new shapes styled from the control window's own tokens (`--card`, `--content`, `--line`, `--control-line`, `--text`, `--muted`, `--accent`). Every `sh-` keyframe, animation rule and the Reduce-motion override are removed; nothing moves, so there is no reduced-motion variant to keep.
+- `shared/ui-away.css`: its five shelf pause selectors removed with the animations. `shared/test/ui-away.js` drops the retired `sh-dev` note and lowers its endless-animation floor from 15 to 14.
+- `shared/test/ui-shelf-tab.js`: three new regressions. The drawing is static (no SVG animation element, no `sh-` keyframes, no shelf selector in `ui-away.css`); it shows received rows, a drag out, the pointer and the edge mark, and none of the retired shapes; and every rect, line and translate stays in the 320x170 frame, with each row and the open slot inside the panel and the rows not overlapping.
+- `mac/dev/shelf-layout-check.js` + `mac/dev/shelf-rendered.html`: the rendered check. The real `shared/ui-shelf.js` tab is built with the real `shared/ui-shelf.css` in headless Chrome at 380 px (the drawing's maximum), 300 and 240 px. It fails if the drawing is not the container's width up to 380 with its 320:170 height, a painted box (stroke included) leaves the frame, a received row or the open slot leaves the panel, the dragged file is not left of the panel, or the edge mark does not touch the desk's right edge.
+- `docs/tests.md`: the File Shelf tab row now covers the drawing, and a paragraph runs the rendered check.
+
+## The right-edge mark and the four steps, against the Mac
+
+- `mac/file-shelf.js` `_updateEdge()` makes a 16x72 tab at `area.x + area.width - 16`, vertically centred in the work area, shown while `_holds()` (an item is received), also while the window is closed; closing the window does not take it away. The drawing puts that tab on the desk's right edge.
+- `show()` opens the window at the top-right: `x = area.x + area.width - width - min(16, ...)`, `y = area.y + 16`. The list is `drop.recent` filtered to items that still exist, and Recent is newest first (`mac/drop.js`: `unshift`, "newest first"); `file-shelf:drag` starts a native drag, `file-shelf:reveal` is Show in Finder. Each of the four steps states one of those and nothing the window cannot do.
+
+## Exits (Node v26.15.0; Chrome /Applications/Google Chrome.app/Contents/MacOS/Google Chrome)
+
+| Check | Command | Exit |
+|---|---|---|
+| File Shelf tab | `node shared/test/ui-shelf-tab.js` | `0` (6 pass, 0 fail) |
+| File Shelf drawing, rendered | `node mac/dev/shelf-layout-check.js` | `0` (380, 300 and 240 px: 34 painted boxes each, 2 received rows, no overflow) |
+| Mac shelf receipts | `node mac/test/file-shelf-receipts.js` | `0` (6 pass, 0 fail) |
+| Away animations | `node shared/test/ui-away.js` | `0` (`ui-away: ok`) |
+| Syntax | `node --check shared/ui-shelf.js`, `shared/test/ui-shelf-tab.js`, `shared/test/ui-away.js`, `mac/dev/shelf-layout-check.js` | `0` (each) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The rendered check uses synthetic state and the real drawing: no shelf window, control window, received file or device is opened, and Chrome is local, not part of hosted CI.
+- The drawing shows two received rows, not the window's eight-item list: it shows the shape of the list, not a count.
+- The rendered check measures the drawing alone. The steps list's wrapping in the real control window and the dark theme were not rendered.
+- No device or screen input, real data, signing, stash, push, delegation or heavy build was used. The only Git action is a local commit on top of `f1fff393`.
