@@ -5271,3 +5271,64 @@ false, so it is unchanged.
   delegated.
 - The proof covers that the first move came on the lane rather than the WSS;
   the rest of the suite still covers loss, ordering and the WSS fallback.
+
+---
+
+# Receipt: Home tiles keyboard fixture in a real browser (Round 1)
+
+- Branch: `t3/home-tiles-keyboard-fixture`, base `e82d2d18` (fork main).
+- Files: `shared/test/device-tiles-keyboard.html` (new), `docs/tests.md`, this receipt.
+  No production file changed; `shared/ui-device-parts.js` is untouched.
+- No device input, real account, contact, stash, push, signing, delegation or heavy build.
+
+## What
+
+A standalone, optional browser fixture next to the node one. The page loads the real tiles
+editor from `shared/ui-device-parts.js` against a minimal UI shim built on the real document,
+so `document.activeElement`, `focus()`, `hidden`, and keydown are the browser's own, with
+synthetic tile definitions. It runs eight checks on load, paints PASS/FAIL for each, and
+exposes `window.__tilesFixture` (`{pass, fail, skipped, results}`). It is not in the hosted
+gate: `test.yml` runs `shared/test/*.js`, not this HTML.
+
+The eight checks:
+
+1. Arrow reorder moves the tile and keeps real focus on the redrawn node (a second arrow
+   proves the focused node is not the detached one).
+2. Delete and Backspace remove the focused tile, focus the next drawn tile, then Rows.
+3. A saved tile the page no longer offers is not drawn: an arrow steps over it, its saved
+   slot is kept over a round trip, Delete's focus skips it, and it stays saved after both
+   drawn tiles are removed.
+4. Delete with `repeat: true` removes no further tile.
+5. Backspace with `repeat: true` removes no further tile.
+6. A repeat after the last-drawn focus fallback removes nothing, and a separate press does.
+7. A key on the − control or the rows picker changes nothing.
+8. Outside Customize the keys change nothing.
+
+## Commands and exits
+
+Run from the repository root.
+
+| Step | Command | Exit / result |
+|---|---|---|
+| Serve the root | `python3 -m http.server 8765 --bind 127.0.0.1` | server, background |
+| Fixture, run 1 | `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --no-first-run --no-default-browser-check --user-data-dir="$HOME/orca/tmp/tiles-fixture/profile" --virtual-time-budget=4000 --dump-dom http://127.0.0.1:8765/shared/test/device-tiles-keyboard.html` | 0; `PASS — 8 passed, 0 failed, 0 skipped` |
+| Fixture, run 2 (same profile) | same command | 0; `PASS — 8 passed, 0 failed, 0 skipped` |
+| Genuine repeat probe | Chrome with `--remote-debugging-port=9333`, then a Node CDP script: navigate, focus the first hold-panel tile, `Input.dispatchKeyEvent` rawKeyDown Delete once and twice with `autoRepeat: true`, then keyUp | page log `repeat=false trusted=true`, then `repeat=true trusted=true` twice; order stayed `bc`; verdict `PASS: the browser repeated the key, and only the first tile was removed.` |
+| Syntax | `node --check` on each inline script and on `shared/ui-device-parts.js` | 0 each |
+
+## Findings
+
+No defect was reproduced. The real-browser focus behavior matches the existing node fixture's
+synthetic-DOM result, including hidden saved tiles, and the browser's own repeated keydown did
+not remove a second tile.
+
+## Limits
+
+- The fixture is optional and manual; it is not part of CI, so nothing fails a merge if it breaks.
+- The automated repeat checks dispatch a `KeyboardEvent` with `repeat: true`; a script cannot make
+  the browser repeat a key. The page's hold panel records genuine auto-repeat when a person holds
+  Delete, and the CDP `autoRepeat` probe (an ad hoc script outside the tree, not committed) verified
+  it once. A repeat from a real held key on a device is still manual.
+- Headless Chrome was the browser: the in-app browser tools were not attached in this T3 Code
+  session (`browser.not_attached`), so the page was not run in the user's in-app browser.
+- No pointer drag, Electron window, device, or visual review beyond the page's own styles.
