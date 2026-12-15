@@ -6000,7 +6000,7 @@ Interpreter: Node v26.15.0 on this Mac (`.node-version` pins 22.24.0). Exits rea
 |---|---|---|
 | Test | `node shared/test/notifpop-escape.js` | 0 (`notifpop escape ok`) |
 | Syntax | `node --check shared/test/notifpop-escape.js` | 0 |
-| Adjacent shared notification tests | every `shared/test/notif*.js` | 0 each (14 files) |
+| Adjacent shared notification tests | every tracked `shared/test/notif*.js` (13 files, including `notifpop-escape.js`) | 0 each (13 run, 13 passed, 0 failed; re-run on pinned Node v22.24.0) |
 | Mutant: `if (w.typing) this._arm(w);` in the typing handler | `node shared/test/notifpop-escape.js` | 1 (`AssertionError: every cancelled Reply holds a live timer`) |
 | Mutant reverted | `node shared/test/notifpop-escape.js` | 0 |
 
