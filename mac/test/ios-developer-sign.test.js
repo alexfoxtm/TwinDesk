@@ -1574,6 +1574,66 @@ test('profileExpiry: a forget before registration keeps the next lookup from joi
   assert.equal(cms, 6, 'one failed set for the old lookup and one full set for the fresh one');
 });
 
+test('profileExpiry: a lookup that registers after forget cannot replace the fresh decode, and a stale failure is never remembered', async (t) => {
+  const f = await fixture(t);
+  let decodes = 0;
+  const realMkdtemp = fs.mkdtemp;
+  t.mock.method(fs, 'mkdtemp', (...args) => { decodes++; return realMkdtemp(...args); });
+  let cms = 0;
+  let releaseFresh;
+  let freshReached;
+  const freshHeld = new Promise((resolve) => { releaseFresh = resolve; });
+  const atFresh = new Promise((resolve) => { freshReached = resolve; });
+  let fresh = false;
+  const exec = async (file, args, options) => {
+    if (file === '/usr/bin/security' && args[0] === 'cms') {
+      cms++;
+      if (cms === 1) { freshReached(); await freshHeld; }
+      else if (!fresh) throw Object.assign(new Error('transient cms failure'), { code: 1 });
+    }
+    return f.exec(file, args, options);
+  };
+  // A's first listing is held, so a forget can land before A registers its in-flight entry.
+  const realReaddir = fs.readdir;
+  let listings = 0;
+  let releaseA;
+  let aReached;
+  const aHeld = new Promise((resolve) => { releaseA = resolve; });
+  const atA = new Promise((resolve) => { aReached = resolve; });
+  t.mock.method(fs, 'readdir', async (...args) => {
+    if (++listings === 1) { aReached(); await aHeld; }
+    return realReaddir(...args);
+  });
+  // The ninth stat is C's last, after B's three and A's three.
+  const realStat = fs.stat;
+  let stats = 0;
+  let ninth;
+  const atNinth = new Promise((resolve) => { ninth = resolve; });
+  t.mock.method(fs, 'stat', async (...args) => {
+    const value = await realStat(...args);
+    if (++stats === 9) ninth();
+    return value;
+  });
+  const developer = create({ exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+  const a = developer.profileExpiry(IPAD);
+  await atA;
+  developer.forget(IPAD); // while A is suspended in readdir, before it registers
+  const b = developer.profileExpiry(IPAD); // the fresh generation's decode
+  await atFresh; // B has registered and is held
+  releaseA(); // A now registers under the retired generation
+  assert.equal(await a, 0, 'the retired lookup keeps its own transient failure');
+  const c = developer.profileExpiry(IPAD);
+  await atNinth; // C has read the listing and is about to choose a decode
+  await next();
+  const started = decodes;
+  fresh = true;
+  releaseFresh();
+  assert.equal(started, 2, 'C joined the fresh decode instead of starting a third');
+  assert.equal(await b, f.ends);
+  assert.equal(await c, f.ends, 'the fresh decode’s result is not poisoned by a stale failure');
+  assert.equal(await developer.profileExpiry(IPAD), f.ends, 'the fresh result is remembered');
+});
+
 test('profileExpiry: a shared decode that crosses the profile expiry returns zero, never a past date', async (t) => {
   const f = await fixture(t);
   let clock = Date.now();

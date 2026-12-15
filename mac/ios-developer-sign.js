@@ -468,8 +468,10 @@ function create({
   // Identical concurrent lookups share one decode. Each caller keeps its own cancellation, and the
   // shared decode stops only when its last caller has left. Shared work belongs to the device
   // generation its caller captured: a forget retires it, so no later lookup joins or remembers it.
+  // In-flight work is kept per generation, so a lookup that registers late (after a forget) can
+  // never replace, join or settle the fresh generation's decode.
   const expiryKnown = new Map();
-  const expiryPending = new Map();
+  const expiryPending = new Map(); // generation token -> Map(device and listing -> entry)
 
   // Await shared work, but let each caller cancel only its own wait.
   async function cancellable(promise, signal) {
@@ -512,10 +514,12 @@ function create({
     signal.throwIfAborted();
 
     const pendingKey = `${exact}\0${key}`;
-    let pending = expiryPending.get(pendingKey);
-    // A lookup registered before a forget belongs to the retired generation. This caller captured
-    // the current one, so it starts its own decode instead of joining that one's failure or result.
-    if (pending && pending.token !== token) pending = null;
+    // Work is filed under the generation this caller captured. A lookup that registers late, after
+    // a forget, lands in the retired generation's own map: it cannot replace, join or settle the
+    // fresh generation's decode, and its failure is never remembered as the fresh result.
+    let waiting = expiryPending.get(token);
+    if (!waiting) { waiting = new Map(); expiryPending.set(token, waiting); }
+    let pending = waiting.get(pendingKey);
     if (!pending) {
       const controller = new AbortController();
       const entry = { token, controller, waiters: 0, settled: false };
@@ -532,11 +536,12 @@ function create({
       })();
       const settle = () => {
         entry.settled = true;
-        if (expiryPending.get(pendingKey) === entry) expiryPending.delete(pendingKey);
+        if (waiting.get(pendingKey) === entry) waiting.delete(pendingKey);
+        if (!waiting.size) expiryPending.delete(token);
       };
       entry.promise.then(settle, settle);
       entry.promise.catch(() => {}); // a decode nobody waits on any more must not go unhandled
-      expiryPending.set(pendingKey, entry);
+      waiting.set(pendingKey, entry);
       pending = entry;
     }
     pending.waiters++;
@@ -549,7 +554,8 @@ function create({
     } finally {
       pending.waiters--;
       if (!pending.waiters && !pending.settled) {
-        if (expiryPending.get(pendingKey) === pending) expiryPending.delete(pendingKey);
+        if (waiting.get(pendingKey) === pending) waiting.delete(pendingKey);
+        if (!waiting.size) expiryPending.delete(token);
         pending.controller.abort();
       }
     }
@@ -696,8 +702,11 @@ function create({
       expiryKnown.delete(exact);
       // An in-flight lookup is retired for new callers. Callers already waiting keep their result,
       // no part of it is remembered, and their decode is not cancelled under them.
-      for (const pendingKey of expiryPending.keys()) {
-        if (pendingKey.startsWith(`${exact}\0`)) expiryPending.delete(pendingKey);
+      for (const [token, waiting] of expiryPending) {
+        for (const pendingKey of waiting.keys()) {
+          if (pendingKey.startsWith(`${exact}\0`)) waiting.delete(pendingKey);
+        }
+        if (!waiting.size) expiryPending.delete(token);
       }
     },
     accountStatus: renewer?.accountStatus, accountPrefsKey: renewer?.accountPrefsKey, watchAccount: renewer?.watchAccount, install };
