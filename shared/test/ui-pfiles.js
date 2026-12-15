@@ -365,12 +365,19 @@ test('Shift-click selects inclusive sorted ranges across files/directories and p
   // Native checkbox activation also supports Shift clicks.
   f.clickNode(f.checkOf(f.rowByName('Zebra')));
   assert.deepEqual(f.chosenNames(), ['Zebra']);
-  const shiftCheck = f.clickNode(f.checkOf(f.rowByName('file2.txt')), { shiftKey: true });
-  assert.equal(shiftCheck.defaultPrevented, true);
+  const endpoint = f.checkOf(f.rowByName('file2.txt'));
+  endpoint.focus();
+  f.clickNode(endpoint, { shiftKey: true });
   assert.deepEqual(f.chosenNames(), ['Zebra', 'file1.txt', 'file2.txt']);
+  // The Shift-click's own toggle is not prevented: a prevented checkbox click is reverted
+  // by the browser after the handler, which would leave the range's endpoint unchecked.
+  assert.deepEqual(f.checkedNames(), ['Zebra', 'file1.txt', 'file2.txt']);
+  assert.equal(f.document.activeElement, endpoint, 'the Shift-clicked checkbox keeps focus');
+  assert.equal(f.checkOf(f.rowByName('file2.txt')), endpoint, 'the row was not rebuilt');
   // Shift-clicking an already-checked checkbox keeps it selected.
   f.clickNode(f.checkOf(f.rowByName('file2.txt')), { shiftKey: true });
   assert.deepEqual(f.chosenNames(), ['Zebra', 'file1.txt', 'file2.txt']);
+  assert.deepEqual(f.checkedNames(), ['Zebra', 'file1.txt', 'file2.txt']);
 
   // Save emits fs.save for the range and retires its selection and Delete confirmation.
   f.clickNode(f.deleteBtn);
@@ -485,6 +492,33 @@ test('navigation, refresh and device changes retire stale selection and pending 
   ]);
   f.clickNode(f.rowByName('e.txt').label, { shiftKey: true });
   assert.deepEqual(f.chosenNames(), ['e.txt'], 'device change invalidated anchor before Shift-click');
+});
+
+test('a selection change keeps each row and its checkbox, so focus stays where the person is', () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  const a = f.checkOf(f.rowByName('a.txt'));
+  const b = f.checkOf(f.rowByName('b.txt'));
+  a.focus();
+  f.clickNode(a);
+  assert.deepEqual(f.chosenNames(), ['a.txt']);
+  assert.equal(a.parentNode, f.rowByName('a.txt'), 'the chosen row stays in the list');
+  assert.equal(f.checkOf(f.rowByName('a.txt')), a, 'the same checkbox node is still there');
+  assert.equal(f.document.activeElement, a, 'focus never leaves the checkbox');
+
+  b.focus();
+  f.clickNode(b);
+  assert.deepEqual(f.chosenNames(), ['a.txt', 'b.txt']);
+  assert.equal(f.document.activeElement, b, 'a second selection keeps its own focus');
+  assert.equal(f.checkOf(f.rowByName('a.txt')), a, 'the first selection was not rebuilt either');
+  assert.equal(f.checkOf(f.rowByName('b.txt')), b);
+
+  a.focus();
+  f.clickNode(a); // deselect
+  assert.deepEqual(f.chosenNames(), ['b.txt']);
+  assert.equal(a.checked, false);
+  assert.equal(f.checkOf(f.rowByName('a.txt')), a, 'deselecting updates the same node');
+  assert.equal(f.document.activeElement, a);
 });
 
 test('Phone Files settings stay reachable offline and over Bluetooth, and an import returns to files', () => {

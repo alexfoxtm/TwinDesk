@@ -12636,3 +12636,77 @@ Regression first: the new focus tests failed on the unfixed tree (rename and fol
 - The bench directory was read only; nothing in it was written or recreated.
 - No device, screen input, contact, real data, signing, push, stash, delegation or heavy build was used.
 - The reported behavior is at this tree only.
+
+---
+
+# Receipt: Phone Files selection keeps its rows and focus (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-079f7f55-74442f3e78fed1dd`, branch `t3/phone-files-checkbox-focus`.
+- Base: fast-forward `94eb6cd1..043fe040` on a clean checkout. No push.
+- Scope: only F2 from `~/orca/tmp/mac-files-report-766c7c53.md`: a Phone Files selection rebuilt the whole list, detaching the focused checkbox. F1 (keyboard-operable folder rows), F3-F12, folder navigation, the inline editors' own focus and the File Shelf are not touched.
+- Change: `shared/ui-pfiles.js` now has `paintChosen()`, used by every selection-only path (checkbox toggle, Shift range, All, Save, confirmed Delete, Done). It toggles each painted row's `chosen` class and checkbox in place, and refreshes the selection bar and Rename/Move visibility, instead of `list.replaceChildren(...)`. Rows remember their name in `_fsName`. A full `paint()` still runs when an inline Rename/Move editor opens or closes (guarded by `paintedEditing`), and on navigation, listing, device change and import, so no editor is left behind. Every action and the selection state are unchanged.
+- Regression first: a new case in `shared/test/ui-pfiles.js` focuses a checkbox, selects it, selects a second row and deselects; it asserts `document.activeElement`, node identity and attachment after each step. It fails on `043fe040` and passes with the fix.
+- `docs/tests.md`: new `Phone file selection focus` row.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0, `.node-version`; host node 26.15.0; logs in `~/orca/tmp/t3-pfiles-focus/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, base `043fe040` | `node shared/test/ui-pfiles.js` in a scratch tree with `043fe040`'s `shared/ui-pfiles.js` | `1` (`the chosen row stays in the list`) |
+| Green, fixed | `node shared/test/ui-pfiles.js` | `0` (5 pass, 0 fail) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Host Node 26.15.0 | `node shared/test/ui-pfiles.js` | `0` (5 pass, 0 fail) |
+
+## Limits
+
+- The DOM is synthetic: the harness models focus, node attachment and click dispatch, but there is no real browser layout, paint, accessibility tree or screen reader, and no device or screen input.
+- The red tree holds only `043fe040`'s `shared/ui-pfiles.js` plus this worktree's `shared/ui-share-lists.js` and test, so it is not a full merge.
+- Only `shared/test/ui-pfiles.js` ran (no other suite consumes `shared/ui-pfiles.js`); not the full hosted gate or any Android/iOS/Mac build.
+- No real data, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.
+
+---
+
+# Receipt: Phone Files Shift-click keeps its endpoint checked (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-079f7f55-74442f3e78fed1dd`, branch `t3/phone-files-checkbox-focus`.
+- Base: `6fbbbf56` on a clean checkout. No push.
+
+## R2 finding and what was wrong
+
+A Shift-click on a Phone Files checkbox called `preventDefault()` and then `shiftSelect()` in place. Chrome toggles a checkbox before the click handler and, because the click was canceled, restores its pre-click checked state after the handler returns. `shiftSelect()` had already checked the range's endpoint through `paintChosen()`, so the browser then unchecked that endpoint: the row stayed `chosen` while its checkbox read unchecked.
+
+## Chrome evidence (real DOM, trusted input)
+
+A scratch page (`~/orca/tmp/pfiles-r2/pfiles.html`) loads the real `shared/ui-share-lists.js` and `shared/ui-pfiles.js` with a stand-in UI kit on the real document, delivers five synthetic `fs.list` entries, anchors on `file1.txt` with an ordinary click, marks every row node and focuses `file10.txt`. A CDP driver (`~/orca/tmp/pfiles-r2/cdp.js`) sends a trusted Shift mouse click (`Input.dispatchMouseEvent`, modifiers 8):
+
+| Tree | After Shift-click `file10.txt` | Rows rebuilt | Focus |
+|---|---|---|---|
+| `6fbbbf56` | chosen `file1, file2, file10`; checked `file1, file2` (endpoint unchecked) | no | on the endpoint checkbox |
+| fixed | chosen and checked `file1, file2, file10` | no | on the endpoint checkbox |
+
+On the fixed tree the same run then Shift-clicks `file2` (range kept), plain-clicks `file2` twice (deselect, then select as the new anchor) and Shift-clicks `Zebra`; each step's chosen rows and checked boxes agree and no row node is replaced. Chrome 159.0.8154.108, headless.
+
+## Change
+
+`shared/ui-pfiles.js`: a checkbox Shift-click no longer prevents the click. The row's click records the Shift key, and the change that follows runs `shiftSelect()` instead of the single toggle. A normal click still toggles and sets the anchor; the range, focus and in-place update are unchanged. `docs/tests.md`: the `Phone file selection keeps rows, focus and checked state` row now states the Shift-click endpoint and focus.
+
+## Regression
+
+`shared/test/ui-pfiles.js` now asserts that after a Shift-click the checked rows equal the chosen rows, that focus is still on the endpoint checkbox and that its row was not rebuilt; it also keeps the already-checked second Shift-click.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0, `.node-version`; host node 26.15.0; logs in `~/orca/tmp/pfiles-r2/logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, base `6fbbbf56` | `node shared/test/ui-pfiles.js` in `~/orca/tmp/pfiles-r2/red` with `6fbbbf56`'s `shared/ui-pfiles.js` | `1` (`AssertionError`: expected `['Zebra','file1.txt','file2.txt']`, actual `['Zebra','file1.txt']`) |
+| Green, fixed | `node shared/test/ui-pfiles.js` | `0` (5 pass, 0 fail) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Host Node 26.15.0 | `node shared/test/ui-pfiles.js` | `0` (5 pass, 0 fail) |
+
+## Limits
+
+- The Chrome page and CDP driver are scratch (`~/orca/tmp/pfiles-r2`), not committed; the committed regression is the Node harness, which models the browser's canceled-click revert.
+- The Chrome page uses a stand-in UI kit and synthetic list entries: no real phone, file, device or screen input.
+- The red tree holds only `6fbbbf56`'s `shared/ui-pfiles.js` plus this worktree's `shared/ui-share-lists.js` and test, so it is not a full merge.
+- Only `shared/test/ui-pfiles.js` ran (no other suite consumes `shared/ui-pfiles.js`); not the full hosted gate or any Android/iOS/Mac build.
+- No real data, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.
