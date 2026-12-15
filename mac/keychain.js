@@ -129,6 +129,19 @@ function createStore({ dp = null, safeStorage = null, fallback = null } = {}) {
     throw new Error('not a TwinDesk sealed value');
   }
 
+  // A login-keychain copy of text, base64 without the enc: prefix, or null. This is the copy a
+  // build that cannot open the data protection item still reads. It never seals with that item,
+  // and it is kept only when this same build can read the identical text back. Never throws.
+  function loginFallback(text) {
+    if (!legacyAvailable()) return null;
+    try {
+      const sealed = 'enc:' + safeStorage.encryptString(String(text)).toString('base64');
+      return unseal(sealed) === String(text) ? sealed.slice(4) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   // The value re-sealed under the data protection item, or null when that cannot be done and
   // read back. Never throws and never logs: a failure just leaves the legacy value in place.
   function reseal(value) {
@@ -146,6 +159,7 @@ function createStore({ dp = null, safeStorage = null, fallback = null } = {}) {
     seal,
     unseal,
     reseal,
+    loginFallback,
     // A read-only question: the login keychain is checked first, so a build without the data
     // protection entitlement does not attempt a keychain write just to answer it.
     available: () => legacyAvailable() || dataProtectionReady() || !!fallback,

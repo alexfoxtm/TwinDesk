@@ -1,8 +1,9 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The Mac's identity: macId/macName in settings.json, a self-signed TLS cert and its fingerprint.
 // The private key is kept by mac/keychain.js (the app's data protection keychain item when the
-// signature grants one, else Electron's safeStorage), never in a plain file: a key left in
-// identity/key.pem is migrated on the next start.
+// signature grants one, else Electron's safeStorage). A profiled data protection seal also keeps
+// a verified login-keychain encryptedKey, which a regular build can still open. identity/key.pem
+// is removed once that copy is stored, and kept only when the login keychain cannot make one.
 'use strict';
 
 const crypto = require('crypto');
@@ -60,9 +61,58 @@ function secrets() {
   return Keychain.createStore({ dp: dataProtection(), safeStorage: require('electron').safeStorage });
 }
 
+function readSavedIdentity() {
+  const text = readOptional(store.filePath(IDENTITY));
+  if (text === null) return null;
+  const saved = JSON.parse(text);
+  return saved && typeof saved === 'object' ? saved : null;
+}
+
+function savedLoginFallback(saved) {
+  return saved && typeof saved.encryptedKey === 'string' && saved.encryptedKey ? saved.encryptedKey : '';
+}
+
+// encryptedKey is the login-keychain copy. A regular build cannot open a data protection seal, so
+// this is the copy it reads. An existing value is kept byte for byte: sealing another one would
+// write the login item again, and a differently signed build is prompted on every write.
+function loginCopy(vault, keyPem, saved) {
+  const existing = savedLoginFallback(saved);
+  if (existing) return existing;
+  if (!vault || typeof vault.loginFallback !== 'function') return '';
+  return vault.loginFallback(keyPem) || '';
+}
+
+// With a verified login copy, key.pem is removed: that copy is what a regular build reads, so the
+// profile does not also keep a plaintext key. Without one, a data protection seal is unreadable
+// on a regular build, and key.pem is the last recoverable key. An imported file stays; a fresh
+// key is written.
+function settleLegacyKey(keyPem) {
+  const legacyKeyPath = store.filePath('identity/key.pem');
+  const saved = readSavedIdentity();
+  const dpOnly = !!(saved && typeof saved.key === 'string' && saved.key.startsWith(Keychain.PREFIX)
+    && !savedLoginFallback(saved));
+  if (dpOnly) {
+    if (!fs.existsSync(legacyKeyPath)) {
+      fs.mkdirSync(path.dirname(legacyKeyPath), { recursive: true });
+      fs.writeFileSync(legacyKeyPath, keyPem, { mode: 0o600 });
+    }
+    return;
+  }
+  fs.rmSync(legacyKeyPath, { force: true });
+}
+
+function rememberLoginFallback(vault, keyPem) {
+  const saved = readSavedIdentity();
+  if (!saved || savedLoginFallback(saved)) return;
+  if (typeof saved.key !== 'string' || !saved.key.startsWith(Keychain.PREFIX)) return;
+  const encryptedKey = loginCopy(vault, keyPem, saved);
+  if (!encryptedKey) return;
+  store.write(IDENTITY, { ...saved, encryptedKey });
+}
+
 // Move the saved key to the data protection item once, and only after the file written for it
-// reads back. The old value stays in encryptedKey: a build that cannot open the new item starts
-// from the login keychain instead of losing the identity. The marker is what makes it once.
+// reads back. The old login copy stays in encryptedKey: a build that cannot open the new item
+// starts from the login keychain instead of losing the identity. The marker is what makes it once.
 // Migration is an upgrade, never a requirement: a failed re-seal or write leaves the legacy value
 // in the file, writes no marker and returns normally, so the identity that already loaded is used
 // and the next launch tries again. A failed read-back happens after the write: the migrated value
@@ -74,8 +124,15 @@ function keepUnderDataProtection(secrets, sealed, keyPem, certPem) {
   try {
     const resealed = secrets.reseal(sealed);
     if (!resealed) return;
-    const legacy = sealed.startsWith('enc:') ? { encryptedKey: sealed.slice(4) } : {};
-    store.write(IDENTITY, { key: resealed, ...legacy, certPem });
+    const saved = readSavedIdentity() || {};
+    const next = { key: resealed, certPem };
+    // A primary that is not the login seal can still have an encryptedKey beside it. The rewrite
+    // keeps those bytes. Only a missing copy is sealed, and only when it reads back.
+    const encryptedKey = savedLoginFallback(saved)
+      || (sealed.startsWith('enc:') ? sealed.slice(4) : '')
+      || loginCopy(secrets, keyPem, saved);
+    if (encryptedKey) next.encryptedKey = encryptedKey;
+    store.write(IDENTITY, next);
     const written = JSON.parse(fs.readFileSync(store.filePath(IDENTITY), 'utf8'));
     if (secrets.unseal(written.key) === keyPem) fs.writeFileSync(marker, 'v2\n', { mode: 0o600 });
   } catch (_) {
@@ -112,8 +169,12 @@ function loadTlsIdentity() {
     }
     const identity = checkedIdentity(keyPem, certPem);
     // A launch interrupted after the write can finish migration without reimporting the key.
-    fs.rmSync(legacyKeyPath, { force: true });
+    // The login copy is stored before the legacy file is settled, including when a marker
+    // already stopped the one-time re-seal below.
+    rememberLoginFallback(vault, keyPem);
+    settleLegacyKey(keyPem);
     keepUnderDataProtection(vault, sealed, keyPem, certPem);
+    settleLegacyKey(keyPem);
     return identity;
   }
 
@@ -137,11 +198,19 @@ function loadTlsIdentity() {
     if (legacyCert === null) throw err;
     return identity;
   }
-  // An old build only understands encryptedKey, so a legacy seal keeps that shape; a data
-  // protection seal has a prefix only this store reads.
-  const savedShape = sealed.startsWith(Keychain.PREFIX) ? { key: sealed } : { encryptedKey: sealed.slice(4) };
-  store.write(IDENTITY, { ...savedShape, certPem });
-  fs.rmSync(legacyKeyPath, { force: true });
+  // An old build only understands encryptedKey, so a legacy seal keeps that shape. A data
+  // protection seal has a prefix only this store reads, and also keeps a verified login copy
+  // when this build can read that copy back. The legacy file is removed only in that case.
+  const next = { certPem };
+  if (sealed.startsWith(Keychain.PREFIX)) {
+    next.key = sealed;
+    const encryptedKey = loginCopy(vault, keyPem, null);
+    if (encryptedKey) next.encryptedKey = encryptedKey;
+  } else {
+    next.encryptedKey = sealed.slice(4);
+  }
+  store.write(IDENTITY, next);
+  settleLegacyKey(keyPem);
   return identity;
 }
 

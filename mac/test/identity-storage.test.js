@@ -20,10 +20,14 @@ function fixture(t, encryptionAvailable = true, options = {}) {
   store.init(dir);
   let decryptFailure = false;
   let decrypts = 0;
+  let encrypts = 0;
   const safeStorage = {
     isEncryptionAvailable: () => encryptionAvailable,
     // Reversible byte transform stands in for Electron without using the login Keychain.
-    encryptString: (value) => Buffer.from(value).reverse(),
+    encryptString: (value) => {
+      encrypts += 1;
+      return Buffer.from(value).reverse();
+    },
     decryptString(data) {
       decrypts += 1;
       if (decryptFailure) throw new Error('test Keychain denied access');
@@ -57,6 +61,7 @@ function fixture(t, encryptionAvailable = true, options = {}) {
     safeStorage,
     startupEvents,
     decrypts: () => decrypts,
+    encrypts: () => encrypts,
     load() {
       return identityModule().load(store.loadSettings());
     },
@@ -320,4 +325,126 @@ test('a readable legacy identity starts when the helper is unsigned', (t) => {
       seal() { throw new Error('the helper is unsigned'); },
     }),
   }));
+});
+
+// A profiled helper can seal with the data protection item. A regular build's helper cannot
+// open that item. The in-memory item stands in for both; nothing touches the login keychain.
+function profiledDp() {
+  const items = new Map();
+  return {
+    enabled: true,
+    get(name) {
+      if (!this.enabled) throw new Error('errSecMissingEntitlement');
+      return items.has(name) ? Buffer.from(items.get(name)) : null;
+    },
+    set(name, data) {
+      if (!this.enabled) throw new Error('errSecMissingEntitlement');
+      items.set(name, Buffer.from(data));
+    },
+    remove(name) { items.delete(name); },
+  };
+}
+
+function profiledKeychain(dp) {
+  const real = require('../keychain.js');
+  return {
+    PREFIX: real.PREFIX,
+    createStore: ({ safeStorage }) => real.createStore({ dp, safeStorage }),
+  };
+}
+
+function assertExactIdentity(actual, expected) {
+  assert.equal(actual.keyPem, expected.keyPem);
+  assert.equal(actual.certPem, expected.certPem);
+  assert.equal(actual.fp, expected.fp);
+}
+
+test('a profiled data protection seal keeps a login fallback a regular build can read', async (t) => {
+  async function sealedThenRestarted(imported) {
+    const dp = profiledDp();
+    const fx = fixture(t, true, { keychain: profiledKeychain(dp) });
+    const previous = imported ? fx.generateLegacy() : null;
+    const first = fx.load();
+    if (previous) {
+      assert.equal(first.keyPem, previous.keyPem);
+      assert.equal(first.certPem, previous.certPem);
+    }
+    const identityFile = store.filePath('identity/tls.json');
+    const saved = JSON.parse(fs.readFileSync(identityFile, 'utf8'));
+    assert.ok(saved.key.startsWith('tdk2:'), 'the profiled helper sealed the data protection item');
+    assert.equal(typeof saved.encryptedKey, 'string');
+    assert.ok(saved.encryptedKey, 'the login fallback was stored');
+    assert.equal(fx.safeStorage.decryptString(Buffer.from(saved.encryptedKey, 'base64')), first.keyPem);
+    assert.equal(fs.existsSync(store.filePath('identity/key.pem')), false, 'plaintext key remains beside a verified fallback');
+    assertNoPlaintextKey(fx.dir);
+    const encrypts = fx.encrypts();
+    const again = fx.load();
+    assertExactIdentity(again, first);
+    assert.equal(fx.encrypts(), encrypts, 'a profiled reload sealed the login item again');
+    assert.equal(JSON.parse(fs.readFileSync(identityFile, 'utf8')).encryptedKey, saved.encryptedKey);
+
+    dp.enabled = false;
+    const decrypts = fx.decrypts();
+    const restarted = fx.load();
+    assertExactIdentity(restarted, first);
+    assert.equal(fx.decrypts() - decrypts, 1, 'the regular build decrypted the login fallback once');
+    assert.equal(fx.encrypts(), encrypts, 'the regular build sealed the login item again');
+    assert.equal(JSON.parse(fs.readFileSync(identityFile, 'utf8')).encryptedKey, saved.encryptedKey);
+  }
+
+  await t.test('fresh identity', () => sealedThenRestarted(false));
+  await t.test('imported PEM', () => sealedThenRestarted(true));
+});
+
+test('a profiled seal with no login fallback keeps the legacy key for a regular build', async (t) => {
+  async function keepsLegacy(imported) {
+    const dp = profiledDp();
+    const fx = fixture(t, false, { keychain: profiledKeychain(dp) });
+    const previous = imported ? fx.generateLegacy() : null;
+    const first = fx.load();
+    const legacyKey = store.filePath('identity/key.pem');
+    const saved = JSON.parse(fs.readFileSync(store.filePath('identity/tls.json'), 'utf8'));
+    assert.ok(saved.key.startsWith('tdk2:'));
+    assert.equal(saved.encryptedKey, undefined, 'a login fallback was stored without the login keychain');
+    assert.equal(fs.readFileSync(legacyKey, 'utf8'), first.keyPem);
+    if (previous) assert.equal(fs.readFileSync(legacyKey, 'utf8'), previous.keyPem);
+    dp.enabled = false;
+    const restarted = fx.load();
+    assertExactIdentity(restarted, first);
+    assert.equal(fs.readFileSync(legacyKey, 'utf8'), first.keyPem);
+    assert.equal(JSON.parse(fs.readFileSync(store.filePath('identity/tls.json'), 'utf8')).key, saved.key);
+  }
+
+  await t.test('fresh identity', () => keepsLegacy(false));
+  await t.test('imported PEM', () => keepsLegacy(true));
+});
+
+test('re-seal keeps an existing login fallback', (t) => {
+  const options = { keychain: null };
+  const fx = fixture(t, true, options);
+  const real = require('../keychain.js');
+  fx.generateLegacy();
+  const first = fx.load();
+  const identityFile = store.filePath('identity/tls.json');
+  const saved = JSON.parse(fs.readFileSync(identityFile, 'utf8'));
+  assert.ok(saved.encryptedKey);
+  saved.key = 'not-yet-dp';
+  fs.writeFileSync(identityFile, JSON.stringify(saved, null, 2));
+  options.keychain = {
+    PREFIX: real.PREFIX,
+    createStore: () => ({
+      available: () => true,
+      unseal: (value) => {
+        if (value === 'not-yet-dp' || value.startsWith('tdk2:')) return first.keyPem;
+        return fx.safeStorage.decryptString(Buffer.from(value.slice(4), 'base64'));
+      },
+      reseal: (value) => (value.startsWith('tdk2:') ? null : 'tdk2:resealed'),
+      seal: () => 'tdk2:resealed',
+    }),
+  };
+  const second = fx.load();
+  assertExactIdentity(second, first);
+  const rewritten = JSON.parse(fs.readFileSync(identityFile, 'utf8'));
+  assert.equal(rewritten.key, 'tdk2:resealed');
+  assert.equal(rewritten.encryptedKey, saved.encryptedKey, 're-seal dropped the login fallback');
 });
