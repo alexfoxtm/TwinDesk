@@ -246,10 +246,16 @@
         return;
       }
       if (e.key !== 'Tab') return;
-      // Keep Tab and Shift+Tab inside the dialog by wrapping at its ends. Only the
-      // controls a person can reach count: a hidden or disabled button is not an end.
-      const items = Array.from(overlay.querySelectorAll('button'))
-        .filter((btn) => !btn.disabled && !btn.hidden);
+      // Keep Tab and Shift+Tab inside the dialog by wrapping at its ends. The notes
+      // box is capped by CSS and is a native focus stop once its body overflows, and
+      // it sits before the buttons, so an overflowing one is the dialog's first stop.
+      // Only what a person can reach counts: a hidden or disabled button is not an
+      // end, and a notes body that fits is not a stop.
+      const notes = overlay._refs && overlay._refs.notesBox;
+      const items = [];
+      if (notes && notes.scrollHeight > notes.clientHeight) items.push(notes);
+      items.push(...Array.from(overlay.querySelectorAll('button'))
+        .filter((btn) => !btn.disabled && !btn.hidden));
       if (!items.length) return;
       const index = items.indexOf(document.activeElement);
       if (e.shiftKey) {

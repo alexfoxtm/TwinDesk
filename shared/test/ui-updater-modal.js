@@ -16,7 +16,7 @@ let activeElement = null;
 function el(tag) {
   return {
     tag, className: '', hidden: false, disabled: false, title: '', textContent: '', innerHTML: '',
-    attrs: {}, children: [],
+    attrs: {}, children: [], scrollHeight: 0, clientHeight: 0,
     setAttribute(k, v) { this.attrs[k] = v; },
     append(...items) { this.children.push(...items); },
     insertBefore(node, before) {
@@ -137,5 +137,38 @@ assert.equal(event.prevented, false, 'Tab is free while the dialog is closed');
 assert.equal(document.activeElement, items[0], 'Tab does not move focus while closed');
 event = press('Escape');
 assert.equal(event.prevented, false, 'Escape is not consumed while closed');
+
+// The notes body is capped by CSS, so an overflowing one is a native focus stop before the
+// buttons: Tab from the last control lands on it, and Shift+Tab from it goes back. A short
+// body that fits is not a stop, so the buttons keep wrapping between themselves.
+modal.show({ latest: '3.3.5-1', current: '3.3.4-168', releaseNotes: long });
+const notes = refs().notesBox;
+notes.scrollHeight = 900;
+notes.clientHeight = 220;
+const longItems = controls();
+assert.equal(document.activeElement, longItems[longItems.length - 1], 'the primary action is focused again');
+
+event = press('Tab');
+assert.equal(event.prevented, true, 'Tab at the last control is contained with overflowing notes');
+assert.equal(document.activeElement, notes, 'Tab wraps to the overflowing notes before the first control');
+
+event = press('Tab');
+assert.equal(event.prevented, false, 'Tab from the notes is left to the browser');
+
+notes.focus();
+event = press('Tab', true);
+assert.equal(event.prevented, true, 'Shift+Tab at the overflowing notes is contained');
+assert.equal(document.activeElement, longItems[longItems.length - 1], 'Shift+Tab wraps from the notes to the last control');
+
+longItems[0].focus();
+event = press('Tab', true);
+assert.equal(event.prevented, false, 'Shift+Tab from the first control is left to the browser, to reach the notes');
+
+notes.scrollHeight = 120;
+notes.clientHeight = 120;
+longItems[longItems.length - 1].focus();
+event = press('Tab');
+assert.equal(event.prevented, true, 'Tab at the last control is still contained with short notes');
+assert.equal(document.activeElement, longItems[0], 'a short notes body is skipped: Tab wraps to the first control');
 
 console.log('ui-updater-modal: synthetic releases render their own versions and notes');
