@@ -4262,3 +4262,57 @@ Cherry-picked onto Round 2 as `ff448c23`; only `receipt.md` conflicted, and both
 ### Limits
 
 Synthetic stubs only: Electron and the pop-up/notification objects are faked. No real notification, device, contacts, input, signing, stash, push, delegation or heavy build was used. The pinned-draft window is driven through the real `NotifPop` IPC handlers in the Direct fixture; the Mesh exact check is called on the `Notifs` object, not through a live window. `mac/mesh/test/*` has 22 suites that fail for a missing `ws` module in this environment, unrelated to this change.
+
+---
+
+# Receipt: late notifications from a retired delivery context (final pass, SubQ writer FIX)
+
+- Worktree `~/.t3/worktrees/twindesk/t3-d7da5174-472af12a2df834e5`, branch `t3/scope-popup-transfer-identity`, base `35e60b40`.
+- Files: `mac/notifs.js`, `shared/test/notif-delivery.js`, `docs/tests.md`, this receipt. No push, no device, no signing, no heavy build.
+- Verdict source: the Fable review of round 3, pick A.
+
+## Finding
+
+Round 3 bound a native toast's Read and Reply to its exact item and to the socket it was shown from, and made `send` refuse a stale `originSocket`. Two holes remained in Direct:
+
+1. `_show` and `notif.gone` did their side effects before any delivery-context check. A delayed post or gone arriving from a session the phone had already replaced (the reconnect keeps the device and its pairing) could replace the new session's history row, show or close its toast, auto-copy a stale one-time code, and give its buttons an origin socket computed from the *new* live session, so they routed there.
+2. `send` checked `originSocket` only when it was present (`if (item.originSocket && ...)`). An item shown while no live outbound socket existed had none, and its action was sent anyway.
+
+## What changed
+
+`mac/notifs.js`:
+
+- `_retired(ctx, socket)`: true for a released context, and for a context that is not the live one unless the delivering socket is still one of the live session's paths. A missing context is not judged.
+- `_show` and the `t:notif.gone` handler return on `_retired` before any side effect (sound, history, icons, OTP, pop-up or native toast, clear, close). The check is on the context, never the socket alone, so an injected message (no socket), the session's fallback socket and a guest link stay.
+- `_liveSocket(from, ws)`: the session's outbound path, its kept fallback (`ctx.alt`), or `replySocket`.
+- `_show` records `originSocket` as the delivering socket only while it is live, else the live outbound one.
+- `send` fails closed: no `originSocket`, or one that is not a live path, sends nothing.
+
+## Tests first (`shared/test/notif-delivery.js`, on the pre-fix tree)
+
+| Case | Pre-fix exit |
+|---|---|
+| Reconnect same phone and pairing, then a delayed post and gone: the new row and toast stay, no code is copied, the new toast routes | 1 (`a late post does not replace the live row`) |
+| Fallback socket, injected message, guest link: still shown and routed | 0 each |
+| No live outbound socket: the toast shows and sends nothing | 1 (it sent) |
+| Native Reply: live, retired by reconnect, none on a fallback post | 0 |
+
+## After the change
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Command | Exit |
+|---|---|
+| `node shared/test/notif-delivery.js` | 0 (`notif-delivery ok`) |
+| `node shared/test/notif-quiet-wiring.js`, `notifpop.js`, `notif-guard.js`, `notif-copy.js`, `notif-origin.js`, `notif-look.js`, `notif-from-apps.js`, `notificon.js`, `notif-quiet.js` | 0 each |
+| `node mac/test/notif-gear-settings.js`, `notification-permission.js` | 0 each |
+| `node --test mac/test/notif-reply.test.js` | 0 (2 pass) |
+| `node --test mac/test/notif-open-app.test.js` | 0 (23 pass) |
+| `node --test mac/test/notif-launch.test.js` | 0 (36 pass) |
+| `node --test mac/test/phoneview-profile.test.js` | 0 (10 pass) |
+| `node --test mac/mesh/test/notif-actions.test.js` | 0 (1 pass) |
+| `node --check mac/notifs.js shared/test/notif-delivery.js` | 0 each |
+
+## Limits
+
+Synthetic fixture with Electron stubbed. No phone, device input, contacts, heavy build, signing, stash, push or delegation ran. The "same session" cases (fallback, injected, guest) use the same `Peer`-shaped fixture, not a real socket stack; the guest case models `Peer.current` returning the link context. No transport, Mesh or pop-up-cap code was changed.
