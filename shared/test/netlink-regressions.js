@@ -130,6 +130,82 @@ test('the session moving to IP completes all waiting features', async (t) => {
   assert.equal(net.waiters.length, 0);
 });
 
+// Direct hands the hook a session getter: the held queue, its needs and its waiters belong to the
+// exact context that made them, and a replacement retires them without sending anything of the old
+// one through the new session. Same object (a socket promotion) keeps everything.
+function ownedFixture(t, overrides = {}) {
+  const sent = [];
+  const raw = [];
+  let session = { id: 'A' };
+  const current = { deviceId: 'peer', transport: 'ble', os: P.OS.MAC, role: 'guest' };
+  const net = new NetLink({
+    os: P.OS.WIN, current: () => current, send: (m) => sent.push(m), session: () => session,
+    host: { can: () => true, start: async () => {}, stop: async () => {} },
+    join: { can: () => true, start: async () => {}, stop: async () => {} },
+    ...overrides,
+  });
+  net.peerCaps = { host: true, join: true };
+  t.after(() => net.ended(session));
+  return {
+    net, sent, raw,
+    get session() { return session; },
+    set session(s) { session = s; },
+    start(s = session) { net.started(s); net.peerCaps = { host: true, join: true }; }, // its net.caps arrives next
+    hold(id) { net.holdOut({ t: P.T.FILE_OFFER, id }, (m) => raw.push(m)); },
+  };
+}
+
+test('a replacement retires the held queue, its needs and its waiters', async (t) => {
+  const f = ownedFixture(t);
+  const A = f.session;
+  f.start(A);
+  f.hold('old');
+  assert.equal(f.net.held.length, 1, 'held for A');
+  const B = { id: 'B' };
+  f.session = B;
+  f.start(B); // the new welcome comes before A's close
+  assert.equal(f.net.held.length, 0, 'A’s queue is retired');
+  assert.equal(f.net.needs.size, 0, 'A’s need is retired');
+  assert.equal(f.net.waiters.length, 0, 'A’s waiter is settled');
+  f.net._flush();
+  assert.deepEqual(f.raw, [], 'nothing of A goes to B');
+});
+
+test('a stale close after the new session started leaves its queue', async (t) => {
+  const f = ownedFixture(t);
+  const A = f.session;
+  f.start(A);
+  f.hold('old');
+  const B = { id: 'B' };
+  f.session = B;
+  f.start(B);
+  f.hold('new');
+  f.net.ended(A); // A's socket closes after B's welcome
+  assert.equal(f.net.held.length, 1, 'B’s queue is untouched');
+  f.net._flush();
+  assert.deepEqual(f.raw.map((m) => m.id), ['new'], 'only B’s message goes');
+});
+
+test('the same session keeps its queue across a promotion', (t) => {
+  const f = ownedFixture(t);
+  const A = f.session;
+  f.start(A);
+  f.hold('one');
+  f.start(A); // the same context object, moved to another socket
+  assert.equal(f.net.held.length, 1, 'the promotion retires nothing');
+  f.net._flush();
+  assert.deepEqual(f.raw.map((m) => m.id), ['one']);
+});
+
+test('without a session getter the queue is flushed as before', (t) => {
+  const f = fixture(t);
+  const raw = [];
+  f.net.holdOut({ t: P.T.FILE_OFFER, id: 'legacy' }, (m) => raw.push(m));
+  f.net.started(); // Mesh: one session, nothing to compare
+  f.net._flush();
+  assert.deepEqual(raw.map((m) => m.id), ['legacy']);
+});
+
 test('an old session callback cannot flush a new session queue', async (t) => {
   const f = fixture(t);
   const raw = [];
