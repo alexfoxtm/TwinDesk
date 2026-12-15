@@ -6,7 +6,9 @@
   <title>Search focus fixture</title>
   <!--
     Optional browser fixture for the focus fallback in shared/ui-search.js close().
-    It is not required by the hosted gate: shared/test/search-dismiss.js is the node fixture.
+    It is local, not in the hosted gate (test.yml runs shared/test/*.js): shared/test/search-dismiss.js
+    is the node fixture. Uncaught event-handler errors are trapped and fail a check, so the
+    "no exception" case is verified rather than swallowed by dispatchEvent.
 
     What it proves that the node fixture cannot: the close path runs in a real DOM, so
     isConnected, Element.closest('[hidden], [inert]'), disabled and document.activeElement
@@ -14,7 +16,7 @@
     null from closest(), so a hidden control is never exercised there).
 
     Run it:
-      node shared/test/search-focus-browser.js      # headless Chrome, prints the report
+      node mac/dev/search-focus-browser.js      # headless Chrome, prints the report
     or open this file in a browser and read the Results list.
 
     Cases, in Direct and Mesh: Escape, ⌘K and an overlay click each return focus to the
@@ -84,21 +86,34 @@
     window.TDSearch = { forApp: () => [], match: () => [] };
   })();
   </script>
-  <script src="../ui-search.js"></script>
+  <script src="../../shared/ui-search.js"></script>
   <script>
   'use strict';
   (function () {
     const MODES = { direct: ['connection', 'general'], mesh: ['overview', 'general', 'multi'] };
+    const CHECKS_PER_MODE = 10;
     const nav = document.getElementById('nav');
     const pages = document.getElementById('pages');
     const context = document.getElementById('context');
     const command = document.getElementById('command');
     const results = [];
 
+    // dispatchEvent does not rethrow a listener's exception, so an error thrown inside a
+    // keydown/mousedown handler would go unnoticed. Record it, and fail the check that caused it.
+    const uncaught = [];
+    window.addEventListener('error', (e) => uncaught.push(e.message || String(e.error)));
+    window.addEventListener('unhandledrejection', (e) => uncaught.push(String(e.reason)));
+
     function assert(ok, why) { if (!ok) throw new Error(why); }
     function check(name, fn) {
-      try { fn(); results.push({ name, ok: true }); }
-      catch (e) { results.push({ name, ok: false, error: e && e.message ? e.message : String(e) }); }
+      const before = uncaught.length;
+      try {
+        fn();
+        if (uncaught.length > before) throw new Error(`uncaught: ${uncaught.slice(before).join('; ')}`);
+        results.push({ name, ok: true });
+      } catch (e) {
+        results.push({ name, ok: false, error: e && e.message ? e.message : String(e) });
+      }
     }
     const input = () => document.querySelector('.search-pop .search-input');
     const overlay = () => document.querySelector('.search-overlay');
@@ -140,6 +155,16 @@
     const escape = () => input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     const cmdK = () => input().dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }));
     const clickAway = () => overlay().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+
+    // Prove the trap works before relying on it: a listener that throws must be recorded.
+    check('the error trap records an uncaught event-handler error', () => {
+      const at = uncaught.length;
+      const probe = document.createElement('button');
+      probe.addEventListener('click', () => { throw new Error('probe: expected uncaught error'); });
+      probe.dispatchEvent(new MouseEvent('click'));
+      assert(uncaught.length === at + 1, 'the thrown error was not recorded');
+      uncaught.length = at; // the probe's error is expected, not a fixture failure
+    });
 
     for (const mode of Object.keys(MODES)) {
       setupMode(mode);
@@ -241,6 +266,12 @@
       });
     }
 
+    // A check that silently stopped running must not still read as PASS.
+    const expected = Object.keys(MODES).length * CHECKS_PER_MODE + 1;
+    if (results.length !== expected) {
+      results.push({ name: 'the fixture ran every check', ok: false, error: `ran ${results.length} of ${expected}` });
+    }
+
     // ---- paint the results ----
     const list = document.getElementById('results');
     for (const r of results) {
@@ -255,6 +286,7 @@
     report.dataset.verdict = fail ? 'FAIL' : 'PASS';
     report.dataset.pass = String(pass);
     report.dataset.fail = String(fail);
+    report.dataset.expected = String(expected);
     report.textContent = `${fail ? 'FAIL' : 'PASS'} ${pass}/${results.length}`
       + (fail ? '\n' + results.filter((r) => !r.ok).map((r) => `${r.name} — ${r.error}`).join('\n') : '');
     window.__searchFocusFixture = { pass, fail, results };

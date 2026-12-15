@@ -6969,3 +6969,72 @@ Chrome 158.0.8127.108 (headless, throwaway `--user-data-dir`). The baseline copy
 - The skip branch was not exercised on this Mac (Chrome is installed); it is read by inspection.
 - The hosted gate is Ubuntu and has no Chrome, so there the runner skips and exits 0; the fixture is optional by design.
 - No app build; nothing is pushed.
+
+## 2026-12-15 · Search focus Chrome runner moved out of the hosted glob (R2)
+
+Worktree this one, branch `t3/verify-ui-search-focus`, base `7b1aab2b` (R1). Scope:
+`mac/dev/search-focus-browser.html` (moved from `shared/test/`), `mac/dev/search-focus-browser.js`
+(moved), `docs/tests.md`, this receipt. No product edit: `shared/ui-search.js` is unchanged
+(`git diff --quiet shared/ui-search.js` passes). No device or input, contacts, signing, stash,
+push, delegation or heavy build.
+
+**Why (reviewer R2).**
+
+- `shared/test/search-focus-browser.js` sat inside the `shared/test/*.js` glob that
+  `.github/workflows/test.yml` runs with `node` on Ubuntu, so the "optional" Chrome fixture was
+  in the hosted gate after all.
+- The R1 receipt said "The hosted gate is Ubuntu and has no Chrome, so there the runner skips and
+  exits 0." That is wrong: the `ubuntu-latest` image has Google Chrome installed, so on the gate
+  the runner would have found a browser and run, not skipped. Corrected here; no machine without
+  Chrome was involved.
+- `dispatchEvent` does not rethrow a listener's exception, so the "no exception" limit case could
+  pass while `close()` threw.
+- The runner trusted the page's verdict: a report saying FAIL with 0 failures, or a page that ran
+  fewer checks, still exited 0.
+
+**What changed.**
+
+- Both the runner and its page moved to `mac/dev/` (`git mv`), beside
+  `mac/dev/ios-sign-layout-check.js`, the other local Chrome check. The HTML now loads
+  `../../shared/ui-search.js` (from `mac/dev`, `../ui-search.js` was `mac/ui-search.js`). The move
+  first surfaced that as `UI.search is not a function` in 20 checks; the runner reported it and
+  exited 1 instead of passing.
+- The page records `error` and `unhandledrejection` events; a check fails if it caused one. A
+  probe check throws inside a dispatched listener and requires the trap to record it, so the trap
+  itself is verified. The page declares `data-expected` (21: 10 per mode plus the probe) and adds
+  a failing entry if fewer checks ran.
+- The runner now exits 1 when the browser run fails, the report is missing or malformed, the
+  verdict contradicts the failure count (PASS with failures, FAIL with none), or passed + failed
+  is short of `data-expected`. The no-browser skip (exit 0) stays.
+
+**Runs** (Chrome 158.0.8127.108 headless, Node v26.15.0, throwaway `--user-data-dir`; exits read
+from the log).
+
+| Tree | Command | Exit | Report |
+|---|---|---|---|
+| Baseline (this tree) | `node mac/dev/search-focus-browser.js` | 0 | PASS 21/21 |
+| Pre-fix mutant, `c67474e2^:shared/ui-search.js` in `~/orca/tmp/search-focus-r2/prefix` | runner copied beside it | 1 | FAIL 10/21: the 10 replaced/hidden/ancestor/inert/disabled cases focus `body` |
+| Throwing mutant, `close()` throws after its normal work | runner copied beside it | 1 | every close check fails with `uncaught: Script error.` |
+| Inconsistent report, verdict forced FAIL with 0 failed | disposable page copy | 1 | `the report says FAIL but counts no failure` |
+| Short count, page declares 22 while 21 ran | disposable page copy | 1 | `the page ran 21 checks, expected 22` |
+| Missing report, `#report` renamed | disposable page copy | 1 | `the page produced no report` |
+
+**Other exits** (read from the log).
+
+| Check | Command | Exit |
+|---|---|---|
+| Syntax, runner | `node --check mac/dev/search-focus-browser.js` | 0 |
+| Node focus fixture | `node shared/test/search-dismiss.js` | 0 |
+| Search index | `node shared/test/search.js` | 0 (`search: ok`) |
+| Gear open | `node shared/test/search-opens-gear.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 (`page-scripts: ok (the tour offers only the Mac)`) |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+**Limits.**
+
+- A `file://` page and script have opaque origins, so Chrome masks the trapped message as
+  `Script error.` The trap proves an uncaught error happened, not where.
+- Headless Chrome only: no rendered window, screenshot, VoiceOver or Electron run.
+- The skip branch is still not exercised on this Mac (Chrome is installed); it is read by
+  inspection.
+- No app build; nothing is pushed.
