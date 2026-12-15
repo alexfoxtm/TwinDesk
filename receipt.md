@@ -7986,3 +7986,47 @@ packer may move a tile vertically or keep its position while its logical order c
 - The browser fixture is headless Chrome on macOS, optional and outside the hosted gate; it proves
   the shipping CSS's computed direction and one-row geometry, not Hebrew text shaping or Electron.
 - The geometry checks cover a one-row layout only; multirow packing is not asserted.
+
+---
+
+# Receipt: RTL rightmost assertion checks every tile, not just the next (SubQ writer, R3)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-f0577298-693bcfdbc1357715`, base `851140fb`.
+- Scope: `shared/test/device-tiles-keyboard.html`, this receipt. Optional browser fixture only; no
+  runtime change; no device/input, contact, signing, stash, push, delegation or heavy build.
+
+## Finding (reviewer R3)
+
+The RTL case `the arrow follows the drawn direction, and the first tile is rightmost` asserted
+`left('a') > left('b')` only. With three tiles in the row, "a is rightmost" also requires it to be
+past `c`, so a layout that put `c` rightmost (a still right of b) passed the claim it did not meet.
+
+## Correction
+
+The assertion is now `left('a') > left('b') && left('a') > left('c')`, with a comment stating that
+rightmost means past every other tile in the row. The rest of the record is unchanged.
+
+## Exits (read from the log)
+
+Headless Chrome (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`), `--dump-dom` over
+`python3 -m http.server` from the repository root; the exit is the summary line in the dumped DOM.
+
+| Run | Fixture | Exit | Summary |
+|---|---|---|---|
+| Green, this branch | in place | 0 | `PASS — 12 passed, 0 failed, 0 skipped` |
+| Node suite | `node shared/test/device-tiles-keyboard.js` | 0 | `keyboard reorder, removal, focus retention and RTL direction passed` |
+| Negative control A: `c` rightmost, strengthened check | scratch mirror, layout `c,a,b` | 1 (record) | `RTL: ... the first tile is rightmost — the first tile is not the rightmost in RTL`; summary `FAIL — 11 passed, 1 failed` |
+| Negative control B: `c` rightmost, old `a > b` check | same mirror, check reverted to `a > b`, the two later order expectations set to `c,b,a` / `c,a,b` | 0 | `PASS — 12 passed, 0 failed, 0 skipped` |
+
+The two controls use one scratch mirror (`$HOME/orca/tmp/tiles-r3-mirror`, `shared` mirrored by
+symlink, the fixture a real copy). With `c` placed rightmost the old assertion still passes the whole
+record, while the strengthened one fails exactly on the rightmost line: the extra comparison is what
+catches it, and it is not vacuous.
+
+## Limits
+
+- Headless Chrome on macOS, optional and outside the hosted gate; it proves the shipping CSS's
+  computed direction and one-row geometry, not Hebrew text shaping or Electron.
+- The geometry checks cover a one-row layout only; with several rows the packer may move a tile
+  vertically or keep its position while the logical order changes, so rightmost is only asserted in
+  the one-row fixture.
