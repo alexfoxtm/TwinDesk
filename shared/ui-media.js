@@ -190,6 +190,7 @@ UI.tab({
     let lastDayKey = ''; // the day of the last heading in the grid, so a next page adds no duplicate
     let selectionLimitNote = false;
     const chosen = new Set();
+    let paintedChosen = new Set(); // what the tiles show as chosen, so a repaint touches only what changed
     let anchor = ''; // the id last chosen or let go: Shift-click does the same to every tile from it (#319)
     const thumbs = new Map(); // id -> data: URL ('' asked)
     let thumbsPhone = null;
@@ -476,6 +477,17 @@ UI.tab({
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
 
+    const dayLabels = new Map(); // day key -> label: every timestamp of one local day formats alike, so a repaint reuses it
+
+    function dayLabelFor(key, at) {
+      let label = dayLabels.get(key);
+      if (label === undefined) {
+        label = dayLabelOf(at);
+        dayLabels.set(key, label);
+      }
+      return label;
+    }
+
     function dayLabelOf(at) {
       const d = new Date(Number(at));
       try {
@@ -490,7 +502,7 @@ UI.tab({
     function dayHeading(it, key) {
       const h = el('div', {
         class: 'hub-day',
-        text: dayLabelOf(it.at),
+        text: dayLabelFor(key, it.at),
         attrs: { role: 'heading', 'aria-level': '2', 'data-literal': '' },
       });
       h.dataset.day = key;
@@ -545,7 +557,7 @@ UI.tab({
         const key = dayKeyOf(it);
         if (!key) continue;
         let g = byDay.get(key);
-        if (!g) { g = { key, label: dayLabelOf(it.at), ids: [] }; byDay.set(key, g); }
+        if (!g) { g = { key, label: dayLabelFor(key, it.at), ids: [] }; byDay.set(key, g); }
         g.ids.push(it.id);
       }
       return [...byDay.values()].sort((a, b) => b.key.localeCompare(a.key));
@@ -684,7 +696,9 @@ UI.tab({
       saveBtn.hidden = !selecting;
       saveBtn.disabled = !chosen.size;
       saveBtn.textContent = chosen.size ? tr('Save {count} to {me}', { count: chosen.size, me: UI.fill('{me}') }) : tr('Save');
-      for (const [id, t] of tiles) t.classList.toggle('chosen', chosen.has(id));
+      for (const id of paintedChosen) if (!chosen.has(id)) tiles.get(id)?.classList.remove('chosen');
+      for (const id of chosen) if (!paintedChosen.has(id)) tiles.get(id)?.classList.add('chosen');
+      paintedChosen = new Set(chosen);
       status.textContent = items.length ? tr(kind === 'videos' ? '{count} videos' : kind === 'photos' ? '{count} photos' : kind === 'screenshots' ? '{count} screenshots' : '{count} items', { count: `${items.length}${more ? '+' : ''}` }) : '';
     }
 
@@ -740,6 +754,7 @@ UI.tab({
       chosen.clear();
       for (const t of tiles.values()) seen.unobserve(t);
       tiles.clear();
+      paintedChosen.clear();
       visible.clear();
       grid.replaceChildren();
       paint();

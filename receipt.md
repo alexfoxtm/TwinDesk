@@ -4533,3 +4533,44 @@ Rendered check (headless Chrome, a static synthetic page with the real CSS): out
 Coordinator checks for 42d53ec5 on f7f1ebbf
 
 The Photos fixture passed 15 of 15 checks. Of 511 parallel sweep commands, two unrelated timing tests failed at inputlane-kvm.js line 118 and inputlane.js line 210. Both passed twice in isolation. No physical appearance verification has run.
+
+## 2026-12-15 · Phone Photos paging cost (performance follow-up on bc2a7e66)
+
+- Worktree `~/.t3/worktrees/twindesk/t3-90c46086-649d57b1597e20f8`, branch `t3/photos-pagination-performance`, base `bc2a7e66`.
+- Scope: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No push, device, input, build, signing, contacts, real photos, stash or delegation.
+
+**Why.** The phone Photos page was profiled with synthetic libraries in the suite's fake DOM (node 22.24.0, `TZ=America/Los_Angeles`). Two costs grew with the whole loaded library on every page instead of with the page: `paint()` walked every tile to set its chosen class, and `loadedDays()` re-formatted the date label of every loaded day while Select mode was on. Neither shows with a small library.
+
+**Measurements** (80 pages of 120 = 9,600 items unless said otherwise; wall times are noisy under GC, the operation counts are exact):
+
+| Scenario | Before | After |
+|---|---|---|
+| Not selecting, class toggles over the whole load | 388,960 | 160 |
+| Not selecting, total wall / last page wall | 4,175 ms / 145.8 ms | 1,201 ms / 2.1 ms |
+| Selecting (4,800 days), one repaint after the load | 859.8 ms | 19.8 ms |
+| Selecting, total wall | 43,737 ms | 8,324 ms |
+| Selecting, 40 pages, total wall | 13,362 ms | 4,252 ms |
+| Removing 500 items from 9,600: `classList.contains` in the prune | 50,550 | 50,550 (unchanged, linear) |
+| Removing 500 items: class toggles | 9,102 | 2 |
+
+Removal was already linear per reply: `drop()` filters the list once, `pruneDayHeadings()` makes three passes over the grid, and each batch removes its own tiles and headings. No removal change was needed.
+
+**What changed.**
+
+1. `paint()` keeps `paintedChosen`, the set the tiles show, and adds or removes only the ids that differ. `chosen` is still capped at 300, so a repaint is bounded by the selection, not by the loaded library. Every mutation of `chosen` is still followed by `paint()`, and `reset()` clears the set with the tiles.
+2. `dayLabelFor(key, at)` caches one label per local day key; `dayHeading()` and `loadedDays()` use it. A day key formats identically for every timestamp in it, so a repaint reuses the label instead of asking `toLocaleDateString` again (4,800 formats measured 849.7 ms in this node).
+
+**Pins.** The new test `Paging a large library repaints only what changed and formats each day once` counts real operations through the fake DOM: `ops.toggles` counts `classList.toggle` and `ops.dayLabels` counts `toLocaleDateString` on a counting `Date` passed into the vm. Ten pages of 120 items must stay at or under 20 toggles (measured 20; the old code did 6620) and, in Select mode, at or under 600 day labels for 600 distinct days (measured 600; the old code did 3900). Both assertions fail on `bc2a7e66` and pass after the change.
+
+**Verification (exits read from the log).**
+
+| Check | Command | Exit / result |
+|---|---|---|
+| Photos suite | `node --test shared/test/ui-media.js` | 0, 16 of 16 pass |
+| The same pin on `bc2a7e66` | old `shared/ui-media.js` with the new suite | 1 (`10 pages toggled 6620 classes`; label phase `formatted 3900 day labels` in a copy with the first pin skipped) |
+| Syntax | `node --check shared/ui-media.js shared/test/ui-media.js` | 0 each |
+| Adjacent | `node --test shared/test/{photo-move,photo-alerts,photo-backup-lazy,ui-messages,phonehub-link.test}.js` | 0 each |
+
+**What remains.** While Select mode is on, each page still rebuilds the day picker's option elements and `loadedDays()` still scans the loaded items; one page at 9,600 items measured about 80 ms in the fake DOM after the fix. That is selection bookkeeping with its own behaviour to preserve, so this round leaves it measured rather than changed.
+
+**Limits.** The node tests run on the suite's fake DOM, with no layout engine and no real phone. The wall times above are from that harness and are not a device measurement; the counts are deterministic. No real photos, phone, device input or heavy build ran. Nothing is pushed.

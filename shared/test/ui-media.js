@@ -26,6 +26,12 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const stateListeners = [];
   const docListeners = new Map();
   const winListeners = new Map();
+  // Deterministic operation counts for the cost tests: a repaint's class toggles and a
+  // day label's date formatting, whatever the size of the loaded library.
+  const ops = { toggles: 0, dayLabels: 0 };
+  class CountingDate extends Date {
+    toLocaleDateString(...args) { ops.dayLabels++; return super.toLocaleDateString(...args); }
+  }
 
   function makeEmitter(map) {
     return {
@@ -61,6 +67,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
       add(...cls) { for (const c of cls) if (c) set.add(c); node._className = [...set].join(' '); },
       remove(...cls) { for (const c of cls) set.delete(c); node._className = [...set].join(' '); },
       toggle(c, force) {
+        ops.toggles++;
         const on = force === undefined ? !set.has(c) : !!force;
         if (on) set.add(c); else set.delete(c);
         node._className = [...set].join(' ');
@@ -250,6 +257,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
     document: doc,
     navigator: { platform: 'MacIntel' },
     IntersectionObserver: FakeObserver,
+    Date: CountingDate,
     setTimeout,
     clearTimeout,
     console,
@@ -298,7 +306,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const changeDevice = () => { page.hidden = true; for (const fn of deviceListeners) fn(); };
 
   return {
-    state, asked, acted, startMove, moveBar, moveNote, moveTrash, moveKeep, moveRetry,
+    state, asked, acted, startMove, moveBar, moveNote, moveTrash, moveKeep, moveRetry, ops,
     deliverMove: (m) => deliver('media.move', { key: state.hub.photoMoveKey, ...m }), wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, grid, contentEl, doc, win, page, pushState,
     albumList, status, selectionLimit, dayWrap, daySelect, dayBtn, removeBtn, saveBtn, selectBtn, dragBox,
     tiles, tileIds, chosenIds, tileById, dayHeadings, deliverList, deliverAlbums, deliverDelete, deliverView, deliverThumb, pickDay, clickFilter, changeDevice, render,
@@ -460,6 +468,37 @@ test('Day headings group loaded photos by local day, keep order and unknown date
   u.deliverList([{ id: 'n1', name: 'One.jpg' }, { id: 'n2', at: 0, name: 'Two.jpg' }]);
   assert.deepEqual(u.dayHeadings(), []);
   assert.deepEqual(u.tileIds(), ['n1', 'n2']);
+});
+
+test('Paging a large library repaints only what changed and formats each day once', () => {
+  const dayTs = (n) => { const d = new Date(2026, 10, 27, 12); d.setDate(d.getDate() - n); return d.getTime(); };
+  const page = (p) => Array.from({ length: 120 }, (_, i) => {
+    const n = p * 120 + i;
+    return { id: `p${n}`, video: false, at: dayTs(Math.floor(n / 2)), name: `P_${n}.jpg`, size: 1 };
+  });
+
+  // Not selecting: a page appends tiles and repaints, and the repaint must not walk the whole grid.
+  const f = mountMedia();
+  let next = '';
+  f.ops.toggles = 0;
+  for (let p = 0; p < 10; p++) {
+    f.deliverList(page(p), { before: next, more: p < 9, next: `n${p + 1}` });
+    next = `n${p + 1}`;
+  }
+  // Two toggles per page (the wrap and Remove's state). Walking every tile on each page was 6600.
+  assert.ok(f.ops.toggles <= 20, `10 pages toggled ${f.ops.toggles} classes`);
+
+  // Selecting: the day picker follows the loaded days, and each day's label is formatted once.
+  const s = mountMedia();
+  s.selectBtn.onclick();
+  s.ops.dayLabels = 0;
+  next = '';
+  for (let p = 0; p < 10; p++) {
+    s.deliverList(page(p), { before: next, more: p < 9, next: `n${p + 1}` });
+    next = `n${p + 1}`;
+  }
+  // 600 distinct days over 10 pages. Formatting every loaded day again on each page was 3300 more.
+  assert.ok(s.ops.dayLabels <= 600, `formatted ${s.ops.dayLabels} day labels`);
 });
 
 test('Day headings follow the app language', () => {
