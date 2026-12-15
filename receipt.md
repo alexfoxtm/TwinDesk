@@ -4981,13 +4981,17 @@ its `@media (max-width: 800px)`). At the Mac window's 760 px minimum (`mac/main.
 inside its 1 px borders. The "484 px page, 482 px card content" figures are withdrawn. All
 rendered geometry below is a synthetic CSS stress case, not a measurement of the shipping page.
 
-Finally, the Network labels are not literal strings. The rows are `{name}` templates
-(`Share a folder with {name}`, `Accept files from {name}`, `Open {name}’s shared folder`,
-`mac/ui-files.js`) and the direction heads use `[data-side]` chips; `UI.names` (`mac/control.js`)
-replaces both with device names, the other device's for `{name}`/`name`. An unbroken device name
-is therefore a synthetic stress case for a string the UI can really show. The Send progress
+Finally, the Network labels are not literal strings, and there are no direction heads or chips.
+`UI.dir` is called with no role, soon or route (`mac/ui-files.js`), so it returns `UI.dirSection`
+→ `UI.dirOne`: plain `.row`s in a `.card.dir-one`. The row labels are `{name}` templates
+(`Share a folder with {name}`, `Accept files from {name}`, `Open {name}’s shared folder`) that
+`UI.names` (`mac/control.js`) fills through its `[data-peer]` pass with `UI.sidePeer`'s words, the
+localized "the other device" ("other devices" in Multi-device); the per-drive rows are literal
+and keep the device's own name. The long unbroken strings these rows carry are a folder path or
+an error hint, not a device name. The Send progress
 lines are `UI.note('info', …)` (`mac/ui-files.js`), a `div.note.info` whose text is set with
-`textContent` (`mac/control.js`), not a `span`; the "1005.3 px span" claim is withdrawn. The wrap
+`textContent` (`mac/control.js`), not a `span`; a pausable batch is a `UI.row` with a Pause button
+instead. The "1005.3 px span" claim is withdrawn. The wrap
 rule is unchanged and is still the fix; only the account of what it fixes is corrected.
 
 ## Reproduced (synthetic CSS stress case, before the fix)
@@ -5002,7 +5006,7 @@ directional, and it follows from the source:
 
 | Surface | What the source establishes |
 |---|---|
-| Network folders (`.card.dir-one > .dir-sec`), narrow | each `.row` puts `text { flex: 1; min-width: 0 }` beside `controls { flex: none }`. A long unbroken label cannot widen the text column, so it overflows it and paints over the controls; the card's `overflow: hidden` clips at the card edge |
+| Network folders (`.card.dir-one > .dir-sec`), narrow, Direct only (Multi-device hides the card: `netFolders.hidden = inMesh`) | each `.row` puts `text { flex: 1; min-width: 0 }` beside `controls { flex: none }`. A long unbroken label or hint cannot widen the text column, so it overflows it and paints over the controls; the card's `overflow: hidden` clips at the card edge |
 | Shared folders row, narrow | the same row geometry: the label and hint share the shrinkable text column beside fixed buttons |
 | Recent row, narrow | `.hist-text { flex: 1; min-width: 0 }`; `.hist-preview` is one ellipsized line by design |
 | Send progress note, narrow | `div.note.info` (textContent) is a flex container with 14 px side padding, so long unbroken text can exceed its content box |
@@ -5061,8 +5065,10 @@ withdrawn; this round verified against source and did not re-render at 760 px.
 - The first receipt's pixel figures used a 220/28 width basis this window does not use, and its
   progress note was a `span` where the code makes a `div` with `textContent`. Both are withdrawn
   rather than re-numbered: this round verified against source and did not re-render at 760 px.
-- Network folder labels are device names filled by `UI.names`, so a long unbroken name is a
-  stress case for a string the UI can really show, not a literal string the page contains.
+- Network folder labels are the localized "the other device" filled by `UI.names`' post-build
+  pass, not device names. The long unbroken strings the page really shows are a shared folder's
+  path (its leaf is the label, the path and chosen phones the hint) or an error hint (the status
+  note), so those, not a device name, are the stress case.
 - The committed fixture is a source pin (the wrap rule and the layout facts it depends on), not
   a layout engine.
 - The Mac Files page at an enlarged app font, with a live transfer, and the File Shelf on a
