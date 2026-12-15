@@ -158,9 +158,18 @@ struct FilesView: View {
             // Several sends can run at once, so each Cancel names the transfer it stops.
             // Only the leaf: a folder send keeps relative paths in b.name.
             let leaf = (b.name as NSString).lastPathComponent
+            let name = leaf.isEmpty ? b.name : leaf
+            // Two sends can share a leaf name (or an item count), so number those that do.
+            let same = Array(core.files.batches.filter { other in
+                let otherLeaf = (other.name as NSString).lastPathComponent
+                return other.dir == "out" && !other.finished && (otherLeaf.isEmpty ? other.name : otherLeaf) == name
+            }.reversed())
+            let place = same.firstIndex { $0.rowID == b.rowID }
+            let plain = tr("Cancel sending {name}", ["name": name])
+            let numbered: String? = same.count > 1 ? place.map { tr("Cancel sending {name} ({index} of {count})", ["name": name, "index": $0 + 1, "count": same.count]) } : nil
             Button(tr("Cancel"), role: .destructive) { core.files.cancel(b.id) }
                 .secondaryButton().controlSize(.small)
-                .accessibilityLabel(tr("Cancel sending {name}", ["name": leaf.isEmpty ? b.name : leaf]))
+                .accessibilityLabel(numbered ?? plain)
         }
     }
 

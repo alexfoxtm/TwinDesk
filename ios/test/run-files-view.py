@@ -285,6 +285,7 @@ var first = Files.Batch(id: "out-6", dir: "out", name: "Photos/IMG_0001.HEIC", c
 first.got = 10
 var second = Files.Batch(id: "out-7", dir: "out", name: "report.pdf", count: 1, bytes: 200)
 second.got = 50
+core.files.batches = [second, first] // newest first, as the page keeps them
 events = []; buttonLabels = []
 _ = h.testTransfer(first)
 _ = h.testTransfer(second)
@@ -293,6 +294,33 @@ check(cancelNames.count == 4, "each row variant names its Cancel")
 check(Set(cancelNames) == ["a11y:Cancel sending IMG_0001.HEIC", "a11y:Cancel sending report.pdf"],
       "two simultaneous sends have different Cancel names")
 check(!cancelNames.contains { $0.contains("/") }, "a Cancel name never exposes a path")
+
+// ---- two sends of one leaf name at once: each Cancel is still told apart ----
+var photosSend = Files.Batch(id: "out-8", dir: "out", name: "Photos/IMG_0001.HEIC", count: 1, bytes: 100)
+var backupSend = Files.Batch(id: "out-9", dir: "out", name: "Backup/IMG_0001.HEIC", count: 1, bytes: 100)
+core.files.batches = [backupSend, photosSend]
+events = []
+_ = h.testTransfer(photosSend)
+let photosLabels = events.filter { $0.hasPrefix("a11y:") }
+events = []
+_ = h.testTransfer(backupSend)
+let backupLabels = events.filter { $0.hasPrefix("a11y:") }
+check(photosLabels.count == 2 && Set(photosLabels).count == 1, "one send's two row variants name it the same")
+check(Set(photosLabels) != Set(backupLabels), "two sends of the same leaf name have different Cancel names")
+check(!(photosLabels + backupLabels).contains { $0.contains("/") }, "a numbered Cancel name never exposes a path")
+
+// Two batches of several files share the count word, so they need numbering too.
+var twoA = Files.Batch(id: "out-10", dir: "out", name: "2 items", count: 2, bytes: 10)
+var twoB = Files.Batch(id: "out-11", dir: "out", name: "2 items", count: 2, bytes: 10)
+core.files.batches = [twoB, twoA]
+events = []
+_ = h.testTransfer(twoA)
+let twoALabels = Set(events.filter { $0.hasPrefix("a11y:") })
+events = []
+_ = h.testTransfer(twoB)
+let twoBLabels = Set(events.filter { $0.hasPrefix("a11y:") })
+check(twoALabels != twoBLabels, "two batches with equal item counts have different Cancel names")
+core.files.batches = []
 
 // A count over one keeps the items note beside the bytes.
 let many = Files.Batch(id: "out-2", dir: "out", name: "3 items", count: 3, bytes: 3000)

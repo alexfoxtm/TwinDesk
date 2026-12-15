@@ -86,6 +86,7 @@
   "Camera": "摄像头",
   "Cancel": "取消",
   "Cancel sending {name}": "取消发送 {name}",
+  "Cancel sending {name} ({index} of {count})": "取消发送 {name}（{index}/{count}）",
   "Cancelled": "已取消",
   "Can’t look for computers on this network": "无法在此网络上查找电脑",
   "Can’t reach {name}. Is the {device} on the same network?": "无法连接 {name}。{device} 是否在同一网络上？",
