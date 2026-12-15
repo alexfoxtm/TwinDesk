@@ -187,7 +187,9 @@ gives it an app display).
   button: the presets into View options (More without it), previous / next desktop into More (into the
   Displays & desktops menu when the Dock is not in use). On the Galaxy Z Fold unfolded (752 dp) all of
   them fit in English; on its cover (360 dp) the row holds the name and the five buttons. Buttons stay
-  48 dp. A desktop note under the bar is as wide as the bar. The Screen page's Viewer controls card has
+  48 dp, and the bar is a surface: a touch on its padding, the name or a divider stops at the bar
+  instead of reaching the picture under it, while its buttons still act. A desktop note under the
+  bar is as wide as the bar. The Screen page's Viewer controls card has
   one switch per group (`screen.bar.presets`, `screen.bar.desktops`, both on when nothing is saved): a
   group switched off goes to that same menu, exactly as one that did not fit, and the other group can
   take the room it frees. The switches only narrow the row; the viewer's own gates still decide what

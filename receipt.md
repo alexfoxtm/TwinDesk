@@ -4057,3 +4057,56 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 **ACCEPT** for `t3/refresh-identity-guard`. Independent Grok review of the full correction, including the Astra access-denied change, passed. Applied linearly on the signed-app port so main advances only by fast-forward.
 
 **Keychain remains held.** Local follow-up `c1595a6f` preserves an encrypted login fallback across signing changes and refuses to write a new plaintext key. All 22 identity and keychain fixture checks passed. The real helper profile is still missing.
+
+---
+
+# Receipt: Mac viewer bar is a touch surface (SubQ writer, round 1/3)
+
+- worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4e15b6b7-b42cc8b8cba070b9`
+- branch: `t3/fold-viewer-tools-layout`, base `0e4afed0`
+- files: `android/app/src/main/java/com/twindesk/android/MacViewerToolbar.kt`,
+  `android/app/src/test/java/com/twindesk/android/MacViewerToolbarTest.kt` (new),
+  `docs/screen-mesh.md`, `docs/tests.md`, this receipt. No push, no device, no install, no signing.
+
+## Finding
+
+On the Galaxy Z Fold cover (360 dp) the bar spans the pane with the name and five 48 dp buttons.
+The bar's chrome (its padding, the host's name, the space around a divider) had no pointer input,
+so a tap or drag there fell through to the Mac picture's WebView under it and clicked the Mac.
+The Dock already guards this with `DockPictureShield`; the bar did not.
+
+## Fix
+
+`MacViewerToolbar.kt`: the bar's `Row` gets `Modifier.barSurface()`, a `pointerInput` that consumes
+every unconsumed change in the Main pass. Buttons are children, so the Main pass reaches them
+first and this takes only what none of them did. No action, label or 48 dp hit target changed.
+
+## Affected views
+
+- Mac viewer toolbar (`MacViewerToolbar`): taps on the bar's surface no longer reach the picture.
+- Buttons on the bar (Displays & desktops, View options, Keyboard, More, Close, quick tools): unchanged.
+- Picture under the bar: still receives touches outside the bar's clipped pill.
+
+## Tests (exit read from the log)
+
+From `android/`:
+
+| Check | Command | Exit |
+|---|---|---|
+| New fixture | `./gradlew :app:testFullDebugUnitTest --tests '*MacViewerToolbarTest' --offline` | 0 (1 test, 0 failures) |
+| Mutant: `.barSurface()` removed | the same | 1 (`a touch on the bar's padding reached the picture expected:<0> but was:<1>`) |
+| Fix restored | the same | 0 |
+| Quick tools | `./gradlew :app:testFullDebugUnitTest --tests '*ViewerQuickToolsTest' --offline` | 0 (14 tests, 0 failures) |
+| Adjacent fold layout | `./gradlew :app:testFullDebugUnitTest --tests '*FoldLayoutTest' --offline` | 0 (4 tests, 0 failures) |
+
+The three suites together: `./gradlew :app:testFullDebugUnitTest --tests '*MacViewerToolbarTest'
+--tests '*ViewerQuickToolsTest' --tests '*FoldLayoutTest' --offline` exited 0 (19 tests).
+
+## Limits
+
+- The fixture asserts routing into a Compose clickable under the bar, not the WebView interop
+  path on a device; no device or emulator ran.
+- The bar's rounded corners are clipped: a touch outside the visible pill at a corner still
+  reaches the picture, which the fixture does not assert.
+- The bar's height in Robolectric (font metrics) is not the device's; the fixture uses points
+  well inside the pill on both.
