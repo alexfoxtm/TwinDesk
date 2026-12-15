@@ -5368,3 +5368,44 @@ unfinished outgoing batches (`Photos/IMG_0001.HEIC`, `report.pdf`). It requires 
   progress does.
 - The translations are drafted in the catalogs, not reviewed by a speaker.
 - Nothing is pushed.
+
+---
+
+# Receipt: AndroidView interop coverage for the Fold viewer bar (SubQ writer, round 1/3; corrected in round 2)
+
+- worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-0275afb4-5efd5e7211561a4f`
+- branch: `t3/fold-toolbar-touch-regression`, base `bc2a7e66`
+- files: `android/app/src/test/java/com/twindesk/android/MacViewerToolbarInteropTest.kt` (new),
+  `docs/tests.md`, this receipt. No product code, no push, no device, no signing.
+- covers the merged fix `392658ab` ("Shield the Fold viewer toolbar while preserving taps with slight movement").
+
+## Finding
+
+The existing `MacViewerToolbarTest` puts a Compose `Box` under the bar, so it proves the shield against Compose pointer input only. The real picture is the Mac WebView, a native view hosted by `AndroidView` interop (`ViewerActivity.ViewerFrame`). The lane receipt for `392658ab` named that gap: "not the WebView interop path on a device".
+
+## Test
+
+`MacViewerToolbarInteropTest`: the same Robolectric Fold cover setup (360 dp, `ComposeView`, frame clock), with a recording native `View` under the real `MacViewerToolbar` through `AndroidView(factory = ...)`. It records every `MotionEvent` action it receives.
+
+- A press at (3, 39) (the bar's padding) and (20, 28) (the host's name): the native view records nothing, because the bar's `barSurface` pointer input is the hit target and does not share with siblings.
+- A press at (180, 400) (the picture below the bar): the native view records exactly `ACTION_DOWN`, `ACTION_UP` at (180, 400).
+
+## Exits (read from the log)
+
+From `android/`:
+
+| Check | Command | Exit |
+|---|---|---|
+| New fixture | `./gradlew :app:testFullDebugUnitTest --tests '*MacViewerToolbarInteropTest' --offline` | 0 (1 test, 0 failures) |
+| Mutant: `.barSurface()` removed (the writer's last run) | the same | 1 (`a touch on the bar's padding reached the picture expected:<[]> but was:<[0, 1]>`) |
+| Mutant reverted, related suites (coordinator, after the mutant) | `./gradlew :app:testFullDebugUnitTest --tests '*MacViewerToolbar*' --tests '*ViewerQuickToolsTest' --tests '*FoldLayoutTest' --offline` | 0 (5 classes, 21 tests, 0 failures: MacViewerToolbarInteropTest 1, MacViewerToolbarTest 1, ViewerQuickToolsTest 14, FoldLayoutTest 4, LauncherFoldLayoutTest 1) |
+
+The mutant was applied to `MacViewerToolbar.kt` and the writer's log ends on its failure, so the
+writer did not log a restored green run. The coordinator reverted it and ran the related suites
+above, 21/21 green. Round 2 reran the same related suites in this worktree: exit 0, XML 21 tests,
+0 failures, 0 errors. The final tree has no change to `MacViewerToolbar.kt` (`git diff` empty).
+
+## Limits
+
+- Robolectric dispatches the events to the `ComposeView`; no device, emulator or real WebView content ran.
+- The native view is a recording `View`, not the WebView, so the assertion is about which actions interop delivers, not what a WebView would do with them.
