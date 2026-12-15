@@ -312,9 +312,16 @@ select { padding: 3px 24px 3px 8px; border-radius: 6px; border: 1px solid var(--
 .feature-art .hr1 { fill: #2b2626; } .feature-art .hr2 { fill: #6b4226; } .feature-art .hr3 { fill: #d29a49; }
 @keyframes fa-march { to { stroke-dashoffset: -20; } }
 @media (prefers-reduced-motion: reduce) { .feature-art .fa-dash { animation: none; } }
-/* With nothing connected, the switches of what needs a device are dimmed and can't be changed (shared/feature-art.js) */
-.no-peer .page:not(.free) .switch:not(.local-setting), .no-peer .page.free .dir-card .switch { opacity: 0.45; cursor: not-allowed; }
-.no-peer .page:not(.free) .switch:not(.local-setting):checked, .no-peer .page.free .dir-card .switch:checked { background: var(--faint); }
+/* With nothing connected, the switches of what needs a device are dimmed and can't be changed
+   (shared/feature-art.js). Dim the track and the knob, not the element: an element opacity would
+   fade the page's focus ring below 3:1 (shared/test/ui-files-focus.js). */
+.no-peer .page:not(.free) .switch:not(.local-setting), .no-peer .page.free .dir-card .switch { cursor: not-allowed; }
+.no-peer .page:not(.free) .switch:not(.local-setting)::after, .no-peer .page.free .dir-card .switch::after { opacity: 0.45; }
+.no-peer .page:not(.free) .switch:not(.local-setting):not(:checked), .no-peer .page.free .dir-card .switch:not(:checked) { background: color-mix(in srgb, var(--track-off) 45%, transparent); }
+.no-peer .page:not(.free) .switch:not(.local-setting):checked, .no-peer .page.free .dir-card .switch:checked { background: color-mix(in srgb, var(--faint) 45%, transparent); }
+/* Held and disabled: the track and knob above are already at .45, so .switch:disabled's element
+   opacity would paint 45% of 45% (20.25%). Drop it there; the held track and cursor stay. */
+.no-peer .page:not(.free) .switch:not(.local-setting):disabled, .no-peer .page.free .dir-card .switch:disabled { opacity: 1; }
 
 /* The dark icon on a dark appearance (the light one above). */
 @media (prefers-color-scheme: dark) {
