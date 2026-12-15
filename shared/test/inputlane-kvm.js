@@ -1,7 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The input lane end to end through two real kvm.js Mac KVM state machines: real lanes on 127.0.0.1 losing 30% of their packets, and a slow WSS (TCP, in
 // order). Every click and key lands where the moves before it took the pointer, once, in order;
-// moves get there on the lane well before the WSS; and an app without the lane still works.
+// moves get there on the lane, not the WSS; and an app without the lane still works.
 // Run with: node shared/test/inputlane-kvm.js
 'use strict';
 
@@ -111,11 +111,20 @@ const keepAlive = setInterval(() => {}, 1000);
     await until(() => a.link.il.up && b.link.il.up);
     a.kvm._take({ mouse: true, where: { side: 'left', offset: 0.5 } });
     await until(() => b.kvm.mode === 'driven');
-    a.link.il.loss = 0; // the timing without loss; then 30% for the rest
-    const t0 = Date.now();
-    ev(a, { t: P.T.K_MOVE, dx: 5, dy: 5 });
-    await until(() => story(b.injected).x === 5);
-    assert.ok(Date.now() - t0 < 30, `a move gets there on the lane, not the 40 ms WSS (${Date.now() - t0} ms)`);
+    a.link.il.loss = 0; // no loss for the probe; then 30% for the rest
+    // Deterministic proof that the first move came on the lane, not the WSS: the WSS is held (it is
+    // what would carry the move if the lane were down), and the move still lands. No wall clock.
+    const held = [];
+    const sendWss = a.link.sendToClient;
+    a.link.sendToClient = (m) => { held.push(m); return true; };
+    try {
+      ev(a, { t: P.T.K_MOVE, dx: 5, dy: 5 });
+      await until(() => story(b.injected).x === 5);
+    } finally {
+      a.link.sendToClient = sendWss;
+      for (const m of held) sendWss(m); // nothing should be held; anything that is still goes, as before
+    }
+    assert.deepStrictEqual(held.filter((m) => m.t === P.T.K_MOVE), [], 'the first move came on the lane, with the WSS held');
     a.link.il.loss = 0.3;
     b.injected.length = 0;
     await play(a);
