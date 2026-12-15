@@ -1,0 +1,150 @@
+#!/usr/bin/env node
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// Rendered regression for the Mac Files page: mac/dev/files-rendered.html builds the page with the
+// real mac/ui-files.js builder and the real UI kit, and this check loads the window's own stylesheet
+// list (mac/control.html for Direct, mac/mesh/control.html for Multi-device) in headless Chrome and
+// asserts that a long folder path and the transfer progress text stay inside their columns instead
+// of painting over the controls beside them, at 760 px (the window minimum) and a wide width.
+//
+// The wrap fix is not in this tree: the check runs red on the base CSS and green when the two Files
+// stylesheets are taken from the fixing commit in a disposable directory, e.g.
+//   mkdir -p "$HOME/orca/tmp/files-css/mac/mesh"
+//   git show 5d6d3a6d:mac/control-pages.css > "$HOME/orca/tmp/files-css/mac/control-pages.css"
+//   git show 5d6d3a6d:mac/mesh/control-pages.css > "$HOME/orca/tmp/files-css/mac/mesh/control-pages.css"
+//   FILES_CSS_DIRECT="$HOME/orca/tmp/files-css/mac/control-pages.css" \
+//   FILES_CSS_MESH="$HOME/orca/tmp/files-css/mac/mesh/control-pages.css" \
+//     node mac/dev/files-layout-check.js
+// Nothing is installed, signed or committed, and the page uses synthetic state only.
+//
+// CHROME overrides the browser path. Exit: 0 every required measurement passed; 1 an assertion
+// failed; 2 no Chrome, so nothing was checked.
+'use strict';
+
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '../..');
+const FIXTURE = path.join(__dirname, 'files-rendered.html');
+const SHELL = { direct: path.join(ROOT, 'mac/control.html'), mesh: path.join(ROOT, 'mac/mesh/control.html') };
+const TARGET = { direct: path.join(ROOT, 'mac/control-pages.css'), mesh: path.join(ROOT, 'mac/mesh/control-pages.css') };
+// The window minimum and a wide window above #pages' 980 px cap.
+const WIDTHS = [760, 1200];
+
+const CANDIDATES = [
+  process.env.CHROME,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  path.join(os.homedir(), 'Applications', 'Google Chrome.app', 'Contents', 'MacOS', 'Google Chrome'),
+].filter(Boolean);
+const chrome = process.env.CHROME || CANDIDATES.find((p) => fs.existsSync(p));
+if (!chrome || !fs.existsSync(chrome)) {
+  console.log(`skip: no Chrome at ${chrome || CANDIDATES.join(', ')}; set CHROME=<path>. Nothing was checked.`);
+  process.exit(2);
+}
+
+// The shell's own stylesheet list, resolved the way the page resolves it (its <base>, if any).
+function shippingCss(shell) {
+  const html = fs.readFileSync(shell, 'utf8');
+  const baseHref = (/<base\s+href="([^"]+)"/i.exec(html) || [])[1] || '';
+  const base = new URL(baseHref || '.', `file://${shell}`);
+  return [...html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/gi)].map(([tag]) => {
+    const href = (/\bhref="([^"]+)"/i.exec(tag) || [])[1];
+    return href ? new URL(href, base).pathname : null;
+  }).filter(Boolean);
+}
+
+// An explicit override replaces only that window's Files stylesheet; every other sheet stays the
+// shipping one. A wrong override path fails loudly instead of silently measuring the base.
+function cssList(mode) {
+  const override = mode === 'direct' ? process.env.FILES_CSS_DIRECT : process.env.FILES_CSS_MESH;
+  if (override && !fs.existsSync(override)) throw new Error(`${mode}: FILES_CSS override does not exist: ${override}`);
+  return shippingCss(SHELL[mode]).map((file) => (override && path.resolve(file) === TARGET[mode] ? path.resolve(override) : file));
+}
+
+const template = fs.readFileSync(FIXTURE, 'utf8');
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-files-rendered.'));
+const base = `file://${__dirname}/`;
+
+function read(mode, width) {
+  const links = cssList(mode).map((file) => `  <link rel="stylesheet" href="file://${file}">`).join('\n');
+  const html = template
+    .replace('<head>', `<head>\n  <base href="${base}">`)
+    .replace(/<!-- CSS:BEGIN[\s\S]*?CSS:END -->/, `<!-- CSS:BEGIN -->\n${links}\n  <!-- CSS:END -->`);
+  const file = path.join(profile, `${mode}-${width}.html`);
+  fs.writeFileSync(file, html);
+  const run = spawnSync(chrome, [
+    '--headless=new', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files',
+    '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+    `--user-data-dir=${profile}/chrome`, `--window-size=${width},1400`, '--dump-dom',
+    `file://${file}?mode=${mode}`,
+  ], { encoding: 'utf8', timeout: 120000 });
+  if (run.error) throw run.error;
+  if (run.status !== 0) throw new Error(`${mode} ${width}: Chrome exited ${run.status}\n${run.stderr}`);
+  const m = /<pre id="layout-check">([\s\S]*?)<\/pre>/.exec(run.stdout);
+  if (!m) throw new Error(`${mode} ${width}: the fixture wrote no #layout-check`);
+  const json = m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
+  const out = JSON.parse(json);
+  // The fixture reports its own harness error instead of leaving a missing <pre> to guess from.
+  if (out.error) throw new Error(`${mode} ${width}: the fixture failed: ${out.error}\n${out.stack || ''}`);
+  return out;
+}
+
+const failures = [];
+const fail = (msg) => failures.push(msg);
+let runs;
+try {
+  runs = ['direct', 'mesh'].flatMap((mode) => WIDTHS.map((width) => ({ mode, width, out: read(mode, width) })));
+} finally {
+  fs.rmSync(profile, { recursive: true, force: true });
+}
+
+for (const { mode, width, out } of runs) {
+  const where = `${mode} ${width} px`;
+  if (out.width !== width) fail(`${where}: the page is ${out.width} px wide`);
+  const st = out.states;
+  if (st.mesh !== (mode === 'mesh')) fail(`${where}: UI.inMesh() is ${st.mesh}`);
+  if (!st.sharedTab) fail(`${where}: the Shared folders tab is not in the built page`);
+  // The shipping page hides the direction card that belongs to the other window.
+  if (mode === 'direct' && st.networkFolders !== 'shown') fail(`${where}: Network folders is ${st.networkFolders} in Direct`);
+  if (mode === 'mesh' && st.networkFolders !== 'hidden') fail(`${where}: Network folders is ${st.networkFolders} in Multi-device`);
+  if (mode === 'direct' && st.acrossDevices !== 'hidden') fail(`${where}: Across devices is ${st.acrossDevices} in Direct`);
+  if (mode === 'mesh' && st.acrossDevices !== 'shown') fail(`${where}: Across devices is ${st.acrossDevices} in Multi-device`);
+  if (!/^builder returns before painting/.test(st.missingFilesState)) fail(`${where}: a missing files state is ${st.missingFilesState}`);
+
+  for (const entry of out.measured) {
+    const id = entry.id;
+    if (entry.unsupported) {
+      console.log(`${where} ${id}: unsupported — ${entry.unsupported}`);
+      continue;
+    }
+    const detail = JSON.stringify(entry);
+    if (id === 'progress-note') {
+      if (entry.textOverflow > 0) fail(`${where} ${id}: the text is cut by ${entry.textOverflow} px ${detail}`);
+      if (entry.paintedOutsideCard > 0) fail(`${where} ${id}: the text paints ${entry.paintedOutsideCard} px outside its card ${detail}`);
+      continue;
+    }
+    if (entry.textOverflow > 0) fail(`${where} ${id}: the text overflows its column by ${entry.textOverflow} px ${detail}`);
+    if (entry.hintExpected) {
+      if (entry.hintOverflow > 0) fail(`${where} ${id}: the hint is cut by ${entry.hintOverflow} px ${detail}`);
+      if (!(entry.hintLines > 0)) fail(`${where} ${id}: the hint renders no line ${detail}`);
+    }
+    if (!(entry.controls > 0)) fail(`${where} ${id}: there is no controls cell ${detail}`);
+    if (entry.paintOverControls > 0) fail(`${where} ${id}: the text paints ${entry.paintOverControls} px over its controls ${detail}`);
+    if (entry.controlsOutsideCard > 0) fail(`${where} ${id}: a control is ${entry.controlsOutsideCard} px outside its card ${detail}`);
+  }
+  const paths = out.measured.filter((m) => m.id === 'network-folder-path' || m.id === 'shared-folder-path');
+  for (const p of paths) if (!p.unsupported && p.hintLines < 2) fail(`${where} ${p.id}: the long path did not wrap (${p.hintLines} line)`);
+  console.log(`${where}: ${out.measured.map((m) => `${m.id} ${m.unsupported ? 'unsupported' : 'measured'}`).join(', ')}`);
+  if (mode === 'mesh' || mode === 'direct') {
+    const missing = Object.entries(st.optional).filter(([, v]) => !v).map(([k]) => k);
+    if (missing.length) console.log(`${where}: unsupported states (not loaded into the fixture): ${missing.join(', ')}`);
+  }
+}
+
+if (failures.length) {
+  console.error(`\n${failures.length} failure(s):`);
+  for (const f of failures) console.error(`  - ${f}`);
+  process.exit(1);
+}
+console.log(`\nok: the Files page keeps its long folder paths and progress text inside their columns, beside their controls, at ${WIDTHS.join(' and ')} px in Direct and Multi-device (Chrome ${chrome})`);

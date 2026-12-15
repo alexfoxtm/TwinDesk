@@ -6309,3 +6309,72 @@ a fork regression: upstream's Mac has the same shape.
 | Viewer bit parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
 | Mac text input | `node mac/test/input-text.js` | 0 |
 | Mod settle planner | `xcrun swiftc -o ~/orca/tmp/t3-input-mods/mod-settle Sources/macshare-helper/ModSettle.swift test/mod-settle.swift && ~/orca/tmp/t3-input-mods/mod-settle` (from `mac-helper/`) | 0 (`mod settle: ok`) |
+
+# Receipt: Mac Files rendered layout regression (SubQ writer)
+
+- Worktree: the T3 worktree on branch `t3/mac-files-rendered-regression`, base `d1327193`
+  (`Check Mac modifier forwarding against selected upstream sequences`).
+- Files: `mac/dev/files-rendered.html`, `mac/dev/files-layout-check.js`, `docs/tests.md`, this
+  receipt. No production file is edited and no CSS rule is added or duplicated.
+- Direction: independent new coverage from `d1327193`. The wrap fix lives only on another line
+  (`5d6d3a6d`), so its CSS is used from disposable scratch for the green run and this tree's CSS is
+  the red run. Nothing is installed, signed, stashed, pushed or delegated.
+
+## What the regression does
+
+`mac/dev/files-rendered.html` builds the real Files page: the shipping `mac/ui-files.js` builder on
+the real UI kit (`mac/control.js`, `shared/ui-look.js`, `shared/ui-feed.js`, `shared/ui-shelf.js`,
+`shared/ui-new.js`, `shared/ui-share-lists.js`, `shared/ui-localsend.js`, `shared/ui-drive.js`,
+`shared/ui-outbox.js`). `window.macshare` is a no-op surrogate and the state is synthetic: invented
+device names, file names and `/Users/example/...` paths, with no real data.
+
+`mac/dev/files-layout-check.js` reads the stylesheet list of `mac/control.html` (Direct) or
+`mac/mesh/control.html` (Multi-device), so the page is measured with that window's shipping CSS, in
+headless Chrome, at 760 px (the window minimum) and 1200 px (wide). Per run it asserts: the page is
+the requested width; `UI.inMesh()` follows the window; Network folders is shown in Direct and hidden
+in Multi-device; Across devices is the reverse; the Shared folders tab is in the build; each long
+folder path, Recent path, progress note and pausable progress row is either measured or explicitly
+unsupported. A measured target must have no text or hint scroll overflow, a wrapped hint, a controls
+cell, no painted text reaching its controls, and no control outside its card.
+
+`FILES_CSS_DIRECT` / `FILES_CSS_MESH` replace only that window's `control-pages.css`; every other
+stylesheet stays the shipping one. A wrong override path fails instead of silently measuring base.
+
+## Exits (read from the logs)
+
+| Run | Command | Exit |
+|---|---|---|
+| Red, base CSS | `node mac/dev/files-layout-check.js` | 1 (`46 failure(s)`) |
+| Green, `5d6d3a6d` CSS in scratch | extract both `control-pages.css` from `5d6d3a6d` under `$HOME/orca/tmp/files-css`, then `FILES_CSS_DIRECT=... FILES_CSS_MESH=... node mac/dev/files-layout-check.js` | 0 (`ok: ... at 760 and 1200 px in Direct and Multi-device`) |
+| Syntax | `node --check mac/dev/files-layout-check.js` | 0 |
+
+Both runs used the installed Google Chrome (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`).
+
+## Measurements (base CSS, 760 px, Direct; Multi-device is the same for these rows)
+
+| Target | Text cut by | Painted over controls |
+|---|---|---|
+| Network folder path (Choose + switch) | 1208 px | 1195.8 px |
+| Recent path (Show) | 1311 px | 1299 px |
+| Progress pause row (Pause) | 759 px | 747.3 px |
+| Shared folder path (Devices + Stop sharing) | 1267 px | 1255.2 px |
+| Progress note | 673 px | 673 px outside its card |
+
+At 1200 px the same targets still fail (Network 802/789.6, Recent 905/892.9, pause 353/341.2,
+shared 861/849, note 267/266.9). With the `5d6d3a6d` CSS every measured target reports 0 overflow
+and 0 overlap at both widths in both windows.
+
+## Unsupported states, not passes
+
+- Network folders is hidden in Multi-device (`mac/ui-files.js` sets `netFolders.hidden = inMesh`), so
+  that path is recorded unsupported there instead of passing or failing.
+- A state without `files` or `smb` returns before the page is painted; the probe records that the
+  built page is left as it was, which is unmeasurable.
+- The fixture loads the cards the shell loads; if an optional module is ever absent the check prints
+  it as an unsupported state rather than counting it green.
+
+## Limits
+
+English only; one synthetic state; Chrome's macOS rendering and the installed fonts decide the exact
+pixels. The check is not in hosted CI (it needs Chrome). No Android, iOS, Windows or Linux page is
+rendered, no real file, folder, device, contact or app is read, and no input is sent.
