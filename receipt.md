@@ -4230,3 +4230,37 @@ Mutants (each applied alone, run, then reverted):
 ## Honest limits
 
 The real-profile limits of rounds 3-4 stand: no provisioning profile that grants the group was available here (Apple TN3137), so no real data protection item, signed app launch, upgrade launch or prompt dialog was exercised. The parser is exercised on synthetic XML only; a real CMS-wrapped profile was not available. The person's existing keychain items were not modified and no secret value was read. No full app build and no device test; nothing is pushed.
+
+# Mac keychain, round 6: the platform gate (Approach 1)
+
+- worktree: `~/.t3/worktrees/twindesk/t3-47e7cb29-cbfc119aefa4c830`, branch `t3/keychain-platform-gate`, base `5f1fd783` (`t3/macos-keychain-prompt` left at its own tip)
+- reference: `~/orca/tmp/t3-keychain-prompt` (`1dab3c09`), read only, for `check-signatures.js` and its test
+- direction: no push, no force-push, no upstream, no tags
+
+## Change
+
+- `mac/scripts/check-keychain-profile.js`: the hand-rolled JS plist parser is gone. `/usr/bin/security cms -D -i <profile>` unwraps the CMS envelope (a non-zero exit is refused; its output is never logged), and `/usr/bin/python3` parses the plist strictly with `plistlib` and a `StrictDict` whose `__setitem__` raises on a duplicate key. The root and `root['Entitlements']` must be dictionaries. Only direct entries of the top-level Entitlements dictionary are read: `com.apple.application-identifier` (macOS, TN3125; the iOS-only unprefixed key grants nothing), `com.apple.developer.team-identifier` and `keychain-access-groups`; the JSON between the processes carries only those fields. `check(file, team)` refuses a team that is not ten uppercase alphanumerics, a wrong app id, group or team identifier, and a missing/corrupt envelope. It never prints a profile field.
+- `mac/build-app.sh`: `MAC_KEYCHAIN_PROFILE` is staged as `$WORK/keychain.provisionprofile`; the checker runs on that copy and the same copy is embedded in the helper bundle. `$WORK/keychain.entitlements` is cleaned up, and `node scripts/check-signatures.js "$APP"` runs after `codesign --verify` when a real identity signed the app (an ad-hoc signature has no authority to compare).
+- `mac/scripts/check-signatures.js` and `mac/test/check-signatures.test.js`: ported unchanged from the reference worktree.
+- Fixtures: every profile fixture is a real CMS envelope signed by an ephemeral self-signed certificate (`openssl cms -sign -nodetach -outform DER`) and decoded by `security cms -D`; no Apple key is involved. The packaging fixture's fake HOME gets a throwaway keychain because `security cms -D` imports the signer certificate, and `fetch-adb.sh` is stubbed so no real, differently signed adb enters the identity sweep.
+
+## Tests (exit read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Keychain store, bridge, profile gate | `node mac/test/keychain.test.js` | 0 (`keychain: ok`) |
+| Packaging fixture: fallback, authorized, refused, wildcard, misplaced grants, mixed identity | `node mac/test/build-app-stale.js` | 0 (`build-app-stale: ok`) |
+| Identity storage and legacy boot | `node --test mac/test/identity-storage.test.js` | 0 (14 pass, 0 fail) |
+| Signature sweep unit | `node --test mac/test/check-signatures.test.js` | 0 (2 pass, 0 fail) |
+| Syntax | `node --check` on the six changed/added JS files | 0 each |
+| Shell syntax | `sh -n mac/build-app.sh` | 0 |
+
+Refused profile fixtures (all CMS-wrapped unless named): comment-smuggled `<plist>`, raw un-enveloped XML, empty/missing/non-dict Entitlements, nested Entitlements, duplicate top-level and in-Entitlements keys, unprefixed-only app id, wrong team/bundle/group/team identifier, nonexistent and corrupt CMS, and no team. The valid profile carries real `<date>`, `<data>` and `ProvisionedDevices` values; a refused one that carries them prints neither.
+
+## Mutant
+
+The strict parse replaces a hand-rolled extraction that finds the first `<plist` in the text. `keychain.test.js` keeps that extraction as a mutant: on the comment-smuggled profile (the real root grants nothing, a comment holds a complete granting plist) it returns `true`, so it fails the fixture by accepting it, while `check()` returns `ok: false`. The fixture kills the hand-rolled approach.
+
+## Honest limits
+
+No real Apple-signed profile was available here: every CMS envelope is synthetic, signed by an ephemeral certificate. `security cms -D` imports that certificate into a throwaway keychain under the fixture's fake HOME, never the login keychain. No full app build, no notarization and no device launch; the identity sweep runs in the packaging fixture on real codesign output from copied binaries. Nothing is pushed.

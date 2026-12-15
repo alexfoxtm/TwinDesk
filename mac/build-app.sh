@@ -327,7 +327,11 @@ KEYCHAIN_HELPER="$KEYCHAIN_HELPER_BARE"
 KEYCHAIN_ENTITLEMENTS=""
 if [ -n "${MAC_KEYCHAIN_PROFILE:-}" ] && { [ -n "$MAC_IDENTITY" ] || [ -n "$LOCAL_IDENTITY" ]; }; then
   [ -n "$TEAM" ] || { echo 'error: MAC_KEYCHAIN_PROFILE needs MAC_TEAM_ID or APPLE_TEAM_ID' >&2; exit 1; }
-  node scripts/check-keychain-profile.js "$MAC_KEYCHAIN_PROFILE" "$TEAM"
+  # One copy is checked and embedded: the file the checker approved is the file the helper ships
+  # with, never a re-read of the path it came from.
+  KEYCHAIN_PROFILE="$WORK/keychain.provisionprofile"
+  cp "$MAC_KEYCHAIN_PROFILE" "$KEYCHAIN_PROFILE"
+  node scripts/check-keychain-profile.js "$KEYCHAIN_PROFILE" "$TEAM"
   KEYCHAIN_ENTITLEMENTS="$WORK/keychain.entitlements"
   cat > "$KEYCHAIN_ENTITLEMENTS" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -367,7 +371,7 @@ if [ -n "$MAC_IDENTITY" ] || [ -n "$LOCAL_IDENTITY" ]; then
     # never a bare file. The executable moves inside, and the profile travels with it.
     mkdir -p "$KEYCHAIN_BUNDLE/Contents/MacOS"
     mv "$KEYCHAIN_HELPER_BARE" "$KEYCHAIN_BUNDLE/Contents/MacOS/twindesk-keychain"
-    cp "$MAC_KEYCHAIN_PROFILE" "$KEYCHAIN_BUNDLE/Contents/embedded.provisionprofile"
+    cp "$KEYCHAIN_PROFILE" "$KEYCHAIN_BUNDLE/Contents/embedded.provisionprofile"
     cat > "$KEYCHAIN_BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -419,9 +423,14 @@ else
   codesign --force $SIGN "$ID" --entitlements "$WORK/share.entitlements" "$APPEX" # --deep dropped its sandbox
   codesign --force $SIGN "$ID" "$APP"
 fi
-rm -f "$WORK/share.entitlements" "$WORK/camera.entitlements" "$WORK/app.entitlements"
+rm -f "$WORK/share.entitlements" "$WORK/camera.entitlements" "$WORK/app.entitlements" "$WORK/keychain.entitlements"
 codesign -dr - "$APP" 2>&1 | grep designated
 codesign --verify --deep --strict "$APP"
+# One identity for every Mach-O: a nested helper signed by another certificate would get its own
+# Keychain item and its own prompt. An ad-hoc signature has no authority to compare.
+if [ -n "$MAC_IDENTITY" ] || [ -n "$LOCAL_IDENTITY" ]; then
+  node scripts/check-signatures.js "$APP"
+fi
 [ ! -e "$FORK_APP" ] || { echo "Another build already produced $FORK_APP" >&2; exit 1; }
 cp "$WORK/TwinDesk.icns" dist/TwinDesk.icns
 mv "$APP" "$FORK_APP"

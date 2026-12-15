@@ -41,6 +41,8 @@ function makeCheckout() {
     fs.readFileSync(path.join(__dirname, '..', 'scripts', 'stamp-main-uuid.js')), 0o755);
   write(path.join(mac, 'scripts/check-keychain-profile.js'),
     fs.readFileSync(path.join(__dirname, '..', 'scripts', 'check-keychain-profile.js')), 0o755);
+  write(path.join(mac, 'scripts/check-signatures.js'),
+    fs.readFileSync(path.join(__dirname, '..', 'scripts', 'check-signatures.js')), 0o755);
   write(path.join(root, 'ios/ForkBuild.xcconfig'), 'CURRENT_PROJECT_VERSION = 168\n');
   write(path.join(mac, 'package.json'), JSON.stringify({
     name: 'macshare-mac', productName: 'TwinDesk', version: '3.3.4',
@@ -61,8 +63,9 @@ function makeCheckout() {
   for (const name of ['zh-Hans', 'zh-Hant', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he']) {
     write(path.join(mac, `locales/${name}.lproj/Localizable.strings`), '"" = "";\n');
   }
-  // fetch-adb.sh exits early when the binary is already there.
-  write(path.join(mac, 'scripts/fetch-adb.sh'), fs.readFileSync(path.join(__dirname, '..', 'scripts', 'fetch-adb.sh')), 0o755);
+  // fetch-adb.sh is stubbed: the pinned binary would be a real, differently signed Mach-O, and
+  // this fixture is about packaging. A text adb stands in for it.
+  write(path.join(mac, 'scripts/fetch-adb.sh'), '#!/bin/sh\nexit 0\n', 0o755);
   write(path.join(mac, 'vendor/adb/adb'), '#!/bin/bash\nexit 0\n', 0o755);
 
   // Every native/mobile helper the staging step copies, as plain files, except twindesk-keychain:
@@ -77,6 +80,9 @@ for f in macshare-helper macshare-helper-multi macshare-dockstub macshare-calls 
   printf 'helper %s\\n' "$f" > ".build/release/$f"
 done
 cp /usr/bin/true .build/release/twindesk-keychain
+# CODESIGN_MIXED: a second, real identity on the helper, so the identity sweep has something
+# to refuse. Ad-hoc is a different identity from the Apple-signed main executable.
+if [ "\${CODESIGN_MIXED:-}" = 1 ]; then /usr/bin/codesign --force --sign - .build/release/twindesk-keychain; fi
 printf 'network\\n' > .build/embedded-network/twindesk-network
 printf 'notices\\n' > .build/embedded-network/TwinDeskNetworkNotices.txt
 `, 0o755);
@@ -171,11 +177,25 @@ done
   return { tmp, root, bin, mac };
 }
 
+// security cms -D imports the profile's signer certificate into the default keychain, so the
+// build's fake HOME gets a throwaway one: the real login keychain is never touched. A keychain
+// named login.keychain-db under $HOME/Library/Keychains is the one security finds by default.
+function fixtureHome(ctx) {
+  const home = path.join(ctx.tmp, 'home');
+  const db = path.join(home, 'Library', 'Keychains', 'login.keychain-db');
+  if (!fs.existsSync(db)) {
+    fs.mkdirSync(path.dirname(db), { recursive: true });
+    spawnSync('/usr/bin/security', ['create-keychain', '-p', '', db],
+      { env: { ...process.env, HOME: home } });
+  }
+  return home;
+}
+
 function run(ctx, env = {}) {
   return spawnSync(bash, [path.join(ctx.mac, 'build-app.sh'), arch], {
     env: {
       PATH: `${ctx.bin}${path.delimiter}${path.dirname(process.execPath)}${path.delimiter}/usr/bin${path.delimiter}/bin`,
-      HOME: path.join(ctx.tmp, 'home'),
+      HOME: fixtureHome(ctx),
       TMPDIR: os.tmpdir(),
       CODESIGN_LOG: path.join(ctx.tmp, 'codesign.log'),
       CODESIGN_ENT_DIR: path.join(ctx.tmp, 'entitlements'),
@@ -185,10 +205,9 @@ function run(ctx, env = {}) {
   });
 }
 
-// A synthetic provisioning profile: the Entitlements dict a real (CMS-wrapped) profile carries,
-// written as plain XML so the fixture needs no Apple signature. A macOS profile spells the
-// application identifier with the com.apple. prefix (TN3125), the same key the helper's
-// entitlements use.
+// A synthetic provisioning profile: the Entitlements dict a real profile carries. A macOS
+// profile spells the application identifier with the com.apple. prefix (TN3125), the same key
+// the helper's entitlements use. profileFile() wraps it in a real CMS envelope.
 function profilePlist(team, group = `${team}.io.github.alexfoxtm.twindesk`,
   appId = `${team}.io.github.alexfoxtm.twindesk.keychain`) {
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -230,6 +249,28 @@ function signLines(ctx) {
   return fs.readFileSync(path.join(ctx.tmp, 'codesign.log'), 'utf8').trim().split('\n');
 }
 
+// The plist as Apple ships it: a CMS envelope signed by an ephemeral self-signed certificate,
+// which security cms -D unwraps without any Apple key. One key and certificate per checkout.
+function profileFile(ctx, plist) {
+  const dir = path.join(ctx.mac, 'profiles');
+  fs.mkdirSync(dir, { recursive: true });
+  const key = path.join(dir, 'key.pem');
+  const cert = path.join(dir, 'cert.pem');
+  if (!fs.existsSync(key)) {
+    const made = spawnSync('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+      '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=TwinDesk build fixture'],
+    { stdio: 'ignore' });
+    assert.equal(made.status, 0, 'the fixture signing certificate was made');
+  }
+  const input = path.join(dir, 'profile.plist');
+  const out = path.join(dir, `profile-${Date.now()}-${Math.random().toString(16).slice(2)}.provisionprofile`);
+  fs.writeFileSync(input, plist);
+  const signed = spawnSync('/usr/bin/openssl', ['cms', '-sign', '-nodetach', '-outform', 'DER',
+    '-in', input, '-signer', cert, '-inkey', key, '-out', out], { stdio: 'ignore' });
+  assert.equal(signed.status, 0, 'the fixture profile was signed');
+  return out;
+}
+
 // No MAC_KEYCHAIN_PROFILE: the helper keeps the app's ordinary entitlements (no keychain group)
 // and stays a plain executable. A keychain group without a profile that authorizes it is what
 // gets the process killed at launch, so it must never be signed on the team alone.
@@ -267,8 +308,8 @@ function expectAuthorized(ctx, env) {
   assert.match(bundleSign, /--entitlements \S+keychain\.entitlements/);
   const helperEnt = fs.readFileSync(path.join(ctx.tmp, 'entitlements', 'twindesk-keychain.app'), 'utf8');
   assert.match(helperEnt, /<key>keychain-access-groups<\/key>/);
-  assert.match(helperEnt, /<string>FIXTURETEAM\.io\.github\.alexfoxtm\.twindesk<\/string>/);
-  assert.match(helperEnt, /<key>com\.apple\.application-identifier<\/key><string>FIXTURETEAM\.io\.github\.alexfoxtm\.twindesk\.keychain<\/string>/);
+  assert.match(helperEnt, /<string>FIXTURE123\.io\.github\.alexfoxtm\.twindesk<\/string>/);
+  assert.match(helperEnt, /<key>com\.apple\.application-identifier<\/key><string>FIXTURE123\.io\.github\.alexfoxtm\.twindesk\.keychain<\/string>/);
 }
 
 // MAC_KEYCHAIN_PROFILE that does not grant the group: the build refuses before signing, instead
@@ -293,56 +334,61 @@ function main() {
   // 1. Team set, no profile: fallback signing. This is the round-3 regression: the team alone
   // used to turn the restricted entitlement on, and macOS killed the helper at launch.
   withCheckout((ctx) => expectFallback(ctx, {
-    MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURETEAM',
+    MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURE123',
   }));
   // 2. Neither team nor profile: the same fallback, no new behavior.
   withCheckout((ctx) => expectFallback(ctx, { MAC_IDENTITY: 'Fixture Identity' }));
   // 3. Profile present: the group is authorized, embedded, and signed.
   withCheckout((ctx) => {
-    const profile = path.join(ctx.mac, 'fixture.provisionprofile');
-    write(profile, profilePlist('FIXTURETEAM'));
+    const profile = profileFile(ctx, profilePlist('FIXTURE123'));
     expectAuthorized(ctx, {
-      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURETEAM', MAC_KEYCHAIN_PROFILE: profile,
+      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURE123', MAC_KEYCHAIN_PROFILE: profile,
     });
   });
   // 4. A profile that does not grant the group: refused, never signed with it.
   withCheckout((ctx) => {
-    const profile = path.join(ctx.mac, 'fixture.provisionprofile');
-    write(profile, profilePlist('FIXTURETEAM', 'FIXTURETEAM.io.github.alexfoxtm.twindesk.other'));
+    const profile = profileFile(ctx, profilePlist('FIXTURE123', 'FIXTURE123.io.github.alexfoxtm.twindesk.other'));
     expectRefused(ctx, {
-      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURETEAM', MAC_KEYCHAIN_PROFILE: profile,
+      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURE123', MAC_KEYCHAIN_PROFILE: profile,
     });
   });
   // 5. A wildcard profile (<team>.*) covers the helper id and the group.
   withCheckout((ctx) => {
-    const profile = path.join(ctx.mac, 'fixture.provisionprofile');
-    write(profile, profilePlist('FIXTURETEAM', 'FIXTURETEAM.*', 'FIXTURETEAM.*'));
+    const profile = profileFile(ctx, profilePlist('FIXTURE123', 'FIXTURE123.*', 'FIXTURE123.*'));
     expectAuthorized(ctx, {
-      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURETEAM', MAC_KEYCHAIN_PROFILE: profile,
+      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURE123', MAC_KEYCHAIN_PROFILE: profile,
     });
   });
   // 6. An empty Entitlements dictionary followed by an unrelated one with the granting values:
   // refused, nothing signed. This is the fail-open shape a text search accepts.
   withCheckout((ctx) => {
-    const profile = path.join(ctx.mac, 'fixture.provisionprofile');
-    write(profile, misplacedGrantProfile('FIXTURETEAM', false));
+    const profile = profileFile(ctx, misplacedGrantProfile('FIXTURE123', false));
     expectRefused(ctx, {
-      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURETEAM', MAC_KEYCHAIN_PROFILE: profile,
+      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURE123', MAC_KEYCHAIN_PROFILE: profile,
     });
   });
   // 7. The granting values nested inside Entitlements: also refused, nothing signed.
   withCheckout((ctx) => {
-    const profile = path.join(ctx.mac, 'fixture.provisionprofile');
-    write(profile, misplacedGrantProfile('FIXTURETEAM', true));
+    const profile = profileFile(ctx, misplacedGrantProfile('FIXTURE123', true));
     expectRefused(ctx, {
-      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURETEAM', MAC_KEYCHAIN_PROFILE: profile,
+      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURE123', MAC_KEYCHAIN_PROFILE: profile,
     });
+  });
+  // 8. A nested helper signed by another team: the identity sweep refuses the app after it
+  // verifies, and nothing is shipped.
+  withCheckout((ctx) => {
+    const result = run(ctx, {
+      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURE123', CODESIGN_MIXED: '1',
+    });
+    assert.notEqual(result.status, 0, 'the build accepted mixed signing identities');
+    assert.match(result.stderr, /identities/);
+    assert.equal(fs.existsSync(path.join(ctx.mac, 'dist/TwinDesk Fork.app')), false);
   });
 
   // The packaging itself, on one ordinary build: exactly the helpers and locales this build
   // staged, no leftovers from an earlier one, and a cleaned work directory.
   withCheckout((ctx) => {
-    const result = run(ctx, { MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURETEAM' });
+    const result = run(ctx, { MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURE123' });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const app = path.join(ctx.mac, 'dist/TwinDesk Fork.app');
     assert.ok(fs.existsSync(path.join(app, 'Contents/MacOS/TwinDesk')), 'the app was built');

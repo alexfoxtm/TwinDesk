@@ -19,11 +19,13 @@ function fixture(t, encryptionAvailable = true, options = {}) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   store.init(dir);
   let decryptFailure = false;
+  let decrypts = 0;
   const safeStorage = {
     isEncryptionAvailable: () => encryptionAvailable,
     // Reversible byte transform stands in for Electron without using the login Keychain.
     encryptString: (value) => Buffer.from(value).reverse(),
     decryptString(data) {
+      decrypts += 1;
       if (decryptFailure) throw new Error('test Keychain denied access');
       return Buffer.from(data).reverse().toString('utf8');
     },
@@ -52,8 +54,14 @@ function fixture(t, encryptionAvailable = true, options = {}) {
   }
   return {
     dir,
+    safeStorage,
+    startupEvents,
+    decrypts: () => decrypts,
     load() {
       return identityModule().load(store.loadSettings());
+    },
+    loadForStartup() {
+      return identityModule().loadForStartup(store.loadSettings());
     },
     setEncryptionAvailable(value) { encryptionAvailable = value; },
     setDecryptFailure(value) { decryptFailure = value; },
@@ -268,4 +276,48 @@ test('a read-back failure after the write loses no identity, and the next health
   assert.equal(third.fp, first.fp);
   assert.equal(third.keyPem, first.keyPem);
   assert.equal(fs.existsSync(marker), false, 'the already-migrated value was re-sealed into a marker');
+});
+
+// A readable legacy value must still boot when the data protection helper cannot be used: the
+// login keychain opens it, the identity loads, startup is not stopped, the file keeps its
+// encryptedKey, and no keychain-v2 marker claims a migration that did not happen.
+function legacyBootFixture(t, keychain) {
+  const options = { keychain: null };
+  const fixtureParts = fixture(t, true, options);
+  fixtureParts.generateLegacy();
+  const first = fixtureParts.load(); // migrates key.pem into tls.json through the login keychain
+  const identityFile = store.filePath('identity/tls.json');
+  const { encryptedKey } = JSON.parse(fs.readFileSync(identityFile, 'utf8'));
+  assert.ok(encryptedKey, 'the legacy shape was written');
+  options.keychain = keychain(fixtureParts.safeStorage);
+  const before = fixtureParts.decrypts();
+  const second = fixtureParts.loadForStartup();
+  assert.equal(second.fp, first.fp);
+  assert.equal(fixtureParts.decrypts() - before, 1, 'the legacy value was decrypted once');
+  assert.equal(JSON.parse(fs.readFileSync(identityFile, 'utf8')).encryptedKey, encryptedKey,
+    'the legacy value was dropped');
+  assert.equal(fs.existsSync(store.filePath('identity/keychain-v2')), false, 'a marker was written');
+  assert.deepEqual(fixtureParts.startupEvents, [], 'startup was stopped or reported an error');
+}
+
+test('a readable legacy identity starts when the helper is missing', (t) => {
+  legacyBootFixture(t, (safeStorage) => {
+    const real = require('../keychain.js');
+    return { PREFIX: real.PREFIX, createStore: () => real.createStore({ safeStorage }) };
+  });
+});
+
+test('a readable legacy identity starts when the helper is unsigned', (t) => {
+  legacyBootFixture(t, (safeStorage) => ({
+    PREFIX: 'tdk2:',
+    createStore: () => ({
+      available: () => true,
+      unseal(value) {
+        if (value.startsWith('tdk2:')) throw new Error('the helper refused the item');
+        return safeStorage.decryptString(Buffer.from(value.slice(4), 'base64'));
+      },
+      reseal() { throw new Error('the helper is unsigned'); },
+      seal() { throw new Error('the helper is unsigned'); },
+    }),
+  }));
 });

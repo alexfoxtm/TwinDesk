@@ -202,66 +202,148 @@ for (const name of ['AlexfoxtmTwinDesk Safe Storage', 'io.github.alexfoxtm.twind
   const build = fs.readFileSync(path.join(__dirname, '..', 'build-app.sh'), 'utf8');
   assert.match(build, /KEYCHAIN_HELPER_BARE="\$APP\/Contents\/Resources\/app\/mac-helper\/\.build\/release\/twindesk-keychain"/);
   assert.match(build, /if \[ -n "\$\{MAC_KEYCHAIN_PROFILE:-\}" \]/);
-  assert.match(build, /node scripts\/check-keychain-profile\.js "\$MAC_KEYCHAIN_PROFILE" "\$TEAM"/);
+  // The profile is staged once, checked as that copy, and embedded as that same copy.
+  assert.match(build, /KEYCHAIN_PROFILE="\$WORK\/keychain\.provisionprofile"/);
+  assert.match(build, /cp "\$MAC_KEYCHAIN_PROFILE" "\$KEYCHAIN_PROFILE"/);
+  assert.match(build, /node scripts\/check-keychain-profile\.js "\$KEYCHAIN_PROFILE" "\$TEAM"/);
   assert.match(build, /<key>keychain-access-groups<\/key><array><string>\$TEAM\.io\.github\.alexfoxtm\.twindesk<\/string><\/array>/);
-  assert.match(build, /cp "\$MAC_KEYCHAIN_PROFILE" "\$KEYCHAIN_BUNDLE\/Contents\/embedded\.provisionprofile"/);
+  assert.match(build, /cp "\$KEYCHAIN_PROFILE" "\$KEYCHAIN_BUNDLE\/Contents\/embedded\.provisionprofile"/);
   assert.match(build, /codesign[^\n]*--entitlements "\$KEYCHAIN_ENTITLEMENTS" "\$KEYCHAIN_BUNDLE"/);
+  // One identity for every Mach-O, checked after the bundle's signature verifies.
+  const verified = build.indexOf('codesign --verify --deep --strict "$APP"');
+  const sweep = build.indexOf('node scripts/check-signatures.js "$APP"');
+  assert.ok(verified >= 0 && sweep > verified, 'the identity sweep runs after codesign verifies the bundle');
   const app = fs.readFileSync(path.join(__dirname, '..', 'entitlements.plist'), 'utf8');
   assert.doesNotMatch(app, /keychain-access-groups/);
 }
 
-// 12. The profile check reads only direct entries of the top-level Entitlements dictionary: a
-// grant anywhere else grants nothing. A macOS profile carries com.apple.application-identifier
-// (TN3125); the unprefixed iOS spelling is read only as a fallback, as check-provision-profile.js
-// does; a key Apple does not define grants nothing.
+// 12. The profile check reads the CMS-signed plist Apple ships with the platform's own tools:
+// security unpacks the envelope, python3 parses it strictly. Only direct entries of the
+// top-level Entitlements dictionary count, only the macOS application-identifier spelling
+// (TN3125) is read, and every malformed or ambiguous profile is refused.
 {
+  const { execFileSync, spawnSync } = require('child_process');
+  const os = require('os');
   const { check } = require('../scripts/check-keychain-profile.js');
-  const TEAM = 'FIXTURETEAM';
+  const TEAM = 'FIXTURE123'; // ten uppercase alphanumerics, as Apple writes a team id
+  const OTHER = 'OTHERTEAM1';
   const HELPER = `${TEAM}.io.github.alexfoxtm.twindesk.keychain`;
   const GROUP = `${TEAM}.io.github.alexfoxtm.twindesk`;
-  const profile = (key, appId, group = GROUP) => Buffer.from(
-    '<plist><dict><key>Entitlements</key><dict>' +
-    `<key>${key}</key><string>${appId}</string>` +
-    `<key>keychain-access-groups</key><array><string>${group}</string></array>` +
-    '</dict></dict></plist>');
-  assert.equal(check(profile('com.apple.application-identifier', HELPER), TEAM).ok, true);
-  assert.equal(check(profile('com.apple.application-identifier', `${TEAM}.*`, `${TEAM}.*`), TEAM).ok, true);
-  assert.equal(check(profile('application-identifier', HELPER), TEAM).ok, true, 'the iOS spelling is the fallback');
-  assert.equal(check(profile('apple-application-identifier', HELPER), TEAM).ok, false, 'a key Apple does not define');
-  assert.equal(check(profile('application-identifier', HELPER, `${GROUP}.other`), TEAM).ok, false);
-  const both = Buffer.from('<plist><dict><key>Entitlements</key><dict>' +
-    `<key>application-identifier</key><string>${HELPER}</string>` +
-    `<key>com.apple.application-identifier</key><string>${GROUP}.other</string>` +
-    `<key>keychain-access-groups</key><array><string>${GROUP}</string></array>` +
-    '</dict></dict></plist>');
-  assert.equal(check(both, TEAM).ok, false, 'the macOS key wins over the unprefixed one');
-  const outside = Buffer.from(`<plist><dict><key>application-identifier</key><string>${HELPER}</string>` +
-    `<key>Entitlements</key><dict><key>keychain-access-groups</key><array><string>${GROUP}</string></array></dict></dict></plist>`);
-  assert.equal(check(outside, TEAM).ok, false, 'an id outside Entitlements grants nothing');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-profile-'));
+  try {
+    const key = path.join(dir, 'key.pem');
+    const cert = path.join(dir, 'cert.pem');
+    execFileSync('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+      '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=TwinDesk profile fixture'], { stdio: 'ignore' });
+    let serial = 0;
+    // A real CMS envelope, like Apple's: openssl signs the plist and security cms -D unwraps it.
+    // The signer is an ephemeral self-signed certificate, so no Apple key is involved.
+    const envelope = (plist) => {
+      const input = path.join(dir, `in-${serial}.plist`);
+      const out = path.join(dir, `profile-${serial++}.provisionprofile`);
+      fs.writeFileSync(input, plist);
+      execFileSync('/usr/bin/openssl', ['cms', '-sign', '-nodetach', '-outform', 'DER',
+        '-in', input, '-signer', cert, '-inkey', key, '-out', out], { stdio: 'ignore' });
+      return out;
+    };
+    const file = (text) => {
+      const out = path.join(dir, `raw-${serial++}.plist`);
+      fs.writeFileSync(out, text);
+      return out;
+    };
+    const ent = (...entries) => `<key>Entitlements</key><dict>${entries.join('')}</dict>`;
+    const appId = (value = HELPER) => `<key>com.apple.application-identifier</key><string>${value}</string>`;
+    const teamId = (value = TEAM) => `<key>com.apple.developer.team-identifier</key><string>${value}</string>`;
+    const groups = (value = GROUP) => `<key>keychain-access-groups</key><array><string>${value}</string></array>`;
+    const profile = (body, extra = '') => `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+${extra}${body}
+</dict></plist>`;
+    // The rest of a real profile: values the check must never print.
+    const realFields = `<key>UUID</key><string>fixture-uuid</string>
+<key>CreationDate</key><date>2026-12-14T00:00:00Z</date>
+<key>DeveloperCertificates</key><array><data>MIIBAA==</data></array>
+<key>ProvisionedDevices</key><array><string>00008110-SECRET-DEVICE</string></array>`;
 
-  // A grant counts only as a direct entry of the top-level Entitlements dict. These are the
-  // fail-open shapes a text search accepts: matching values in a dictionary after an empty
-  // Entitlements, or nested inside it. Each grants nothing.
-  const grants = `<key>com.apple.application-identifier</key><string>${HELPER}</string>` +
-    `<key>keychain-access-groups</key><array><string>${GROUP}</string></array>`;
-  const emptyThenUnrelated = (empty) => Buffer.from(
-    `<plist><dict><key>Entitlements</key>${empty}<key>Unrelated</key><dict>${grants}</dict></dict></plist>`);
-  assert.equal(check(emptyThenUnrelated('<dict/>'), TEAM).ok, false,
-    'an empty Entitlements followed by a matching unrelated dict grants nothing');
-  assert.equal(check(emptyThenUnrelated('<dict></dict>'), TEAM).ok, false,
-    'the same with an explicit empty pair');
-  const nested = Buffer.from(
-    `<plist><dict><key>Entitlements</key><dict><key>Unrelated</key><dict>${grants}</dict></dict></dict></plist>`);
-  assert.equal(check(nested, TEAM).ok, false, 'a grant nested inside Entitlements is not a direct entry');
-  const nestedArray = Buffer.from(
-    `<plist><dict><key>Entitlements</key><dict><key>Unrelated</key><array><dict>${grants}</dict></array></dict></dict></plist>`);
-  assert.equal(check(nestedArray, TEAM).ok, false, 'a grant inside an array is not a direct entry');
-  const duplicate = Buffer.from(
-    `<plist><dict><key>Entitlements</key><dict/><key>Entitlements</key><dict>${grants}</dict></dict></plist>`);
-  assert.equal(check(duplicate, TEAM).ok, false, 'a duplicate Entitlements key is refused, not last-wins');
-  const after = Buffer.from(
-    `<plist><dict><key>Unrelated</key><dict>${grants}</dict><key>Entitlements</key><dict>${grants}</dict></dict></plist>`);
-  assert.equal(check(after, TEAM).ok, true, 'only the Entitlements entry counts, wherever it is');
+    // A granting profile passes, a wildcard too; a team that is not Apple's shape never does.
+    const valid = envelope(profile(ent(appId(), teamId(), groups()), realFields));
+    assert.equal(check(valid, TEAM).ok, true);
+    assert.equal(check(envelope(profile(ent(appId(`${TEAM}.*`), groups(`${TEAM}.*`)))), TEAM).ok, true);
+    assert.equal(check(valid, 'FIXTURETEAM').ok, false, 'eleven characters is not a team id');
+    assert.equal(check(valid, '').ok, false, 'no team, no check');
+
+    // Every adversarial shape grants nothing: each one is a whole profile, refused as a whole.
+    const refused = (label, profilePath) => assert.equal(check(profilePath, TEAM).ok, false, label);
+    // The real root grants nothing; a comment holds a complete granting plist.
+    const smuggledText = profile('<key>Entitlements</key><dict/>',
+      `<!-- <plist version="1.0"><dict>${ent(appId(), groups())}</dict></plist> -->`);
+    refused('a <plist> inside a comment', envelope(smuggledText));
+    refused('raw un-enveloped XML', file(profile(ent(appId(), groups()))));
+    refused('an empty Entitlements', envelope(profile(ent())));
+    refused('no Entitlements', envelope(profile('<key>Unrelated</key><dict/>')));
+    refused('a non-dictionary Entitlements', envelope(profile('<key>Entitlements</key><string>yes</string>')));
+    refused('a grant nested in Entitlements',
+      envelope(profile(`<key>Entitlements</key><dict><key>Unrelated</key><dict>${appId()}${groups()}</dict></dict>`)));
+    refused('a duplicate top-level Entitlements',
+      envelope(profile(`<key>Entitlements</key><dict/><key>Entitlements</key><dict>${appId()}${groups()}</dict>`)));
+    refused('a duplicate key inside Entitlements',
+      envelope(profile(ent(groups(GROUP), appId(), groups(`${TEAM}.other`)))));
+    refused('only the iOS unprefixed identifier',
+      envelope(profile(ent(`<key>application-identifier</key><string>${HELPER}</string>`, groups()))));
+    refused('another team',
+      envelope(profile(ent(appId(`${OTHER}.io.github.alexfoxtm.twindesk.keychain`), groups(`${OTHER}.io.github.alexfoxtm.twindesk`)))));
+    refused('another bundle id', envelope(profile(ent(appId(`${TEAM}.io.github.alexfoxtm.twindesk.other`), groups()))));
+    refused('another group', envelope(profile(ent(appId(), groups(`${TEAM}.io.github.alexfoxtm.twindesk.other`)))));
+    refused('the group without the bundle id', envelope(profile(ent(appId(), groups(TEAM)))));
+    refused('another team identifier', envelope(profile(ent(appId(), teamId(OTHER), groups()))));
+    refused('a missing profile', path.join(dir, 'absent.provisionprofile'));
+    refused('a corrupt profile', file('not a profile at all'));
+
+    // A refused profile that carries the rest of a real one prints none of it, in the library
+    // or on the command line.
+    const denied = envelope(profile(ent(appId(`${OTHER}.io.github.alexfoxtm.twindesk.keychain`)), realFields));
+    assert.doesNotMatch(check(denied, TEAM).why, /SECRET-DEVICE|00008110/);
+    const cli = spawnSync(process.execPath,
+      [path.join(__dirname, '..', 'scripts', 'check-keychain-profile.js'), denied, TEAM], { encoding: 'utf8' });
+    assert.equal(cli.status, 1);
+    assert.doesNotMatch(`${cli.stdout}${cli.stderr}`, /SECRET-DEVICE|00008110/);
+
+    // Mutant check: the hand-rolled extraction the strict parse replaced finds the first
+    // "<plist" anywhere and reads the granting keys from the text around it. The
+    // comment-smuggled fixture is built to make exactly that fail (it accepts a grant in a
+    // comment), which is why the strict parse is the one that ships.
+    const granted = (app, group) => (app === HELPER || app === `${TEAM}.*`)
+      && (group === GROUP || group === `${TEAM}.*`);
+    const handRolled = (text) => {
+      const at = text.indexOf('<plist');
+      const body = at < 0 ? text : text.slice(at);
+      const app = (body.match(/<key>(?:com\.apple\.)?application-identifier<\/key>\s*<string>([^<]+)<\/string>/) || [])[1] || '';
+      const group = (body.match(/<key>keychain-access-groups<\/key>\s*<array>[\s\S]*?<string>([^<]+)<\/string>/) || [])[1] || '';
+      return granted(app, group);
+    };
+    assert.equal(handRolled(smuggledText), true, 'the hand-rolled extraction fails this fixture: it accepts it');
+    assert.equal(check(envelope(smuggledText), TEAM).ok, false, 'the strict parse refuses it');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// 13. A transient helper failure on a read is not a reason to rotate the master key: nothing is
+// written, the saved item stays, and a new value goes to the login keychain instead.
+{
+  const dp = fakeDp({ fail: 'get' });
+  const saved = Buffer.alloc(K.MASTER_BYTES, 9);
+  dp.items.set('secrets', saved);
+  const ss = fakeSafeStorage();
+  const helper = DP.create({ helper: '/x', run: () => ({ status: 2, stdout: Buffer.alloc(0) }) });
+  assert.throws(() => helper.get('secrets'), /failed/);
+  const store = K.createStore({ dp, safeStorage: ss });
+  assert.equal(store.usesDataProtection(), false);
+  assert.equal(dp.calls.set, 0, 'a failed read did not rotate the key');
+  assert.deepEqual(dp.items.get('secrets'), saved, 'the existing item is intact');
+  assert.ok(store.seal('a secret').startsWith('enc:'), 'seal falls back to the login keychain');
+  assert.equal(dp.calls.set, 0, 'the fallback did not touch the data protection item');
 }
 
 console.log('keychain: ok');
