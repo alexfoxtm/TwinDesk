@@ -176,24 +176,25 @@ UI.tab({
         timeEl: null,
       };
     }
-    const describeKey = (d) => [d.it.id, d.kind, d.title, d.literal, d.extra, d.detail, d.canCopy, d.canReveal];
-    const sameKey = (a, b) => {
-      const x = describeKey(a), y = describeKey(b);
-      return x.length === y.length && x.every((v, i) => v === y[i]);
-    };
+    // Compare the fields a row shows without building two key arrays per row: equal means the
+    // node, its buttons and their state stay, and only the item behind them is refreshed.
+    const sameKey = (a, b) => a.it.id === b.it.id && a.kind === b.kind && a.title === b.title
+      && a.literal === b.literal && a.extra === b.extra && a.detail === b.detail
+      && a.canCopy === b.canCopy && a.canReveal === b.canReveal;
     // Bring the shown rows to `next` without rebuilding a row whose description is unchanged:
-    // its node, its buttons, their state and focus stay. An unchanged row's descriptor is
-    // refreshed in place, so a suffix past the preview stays current for Copy, and its time is
-    // aged when the clock moved. A row whose visible fields or actions changed is replaced.
+    // its node, its buttons, their state and focus stay. On an equal key every described field
+    // is already equal, so only `it` is refreshed: the Copy button closes over the descriptor
+    // and reads `it`, so a suffix past the preview stays current. The time is aged when the clock
+    // moved. A row whose visible fields or actions changed is replaced.
     function sync(next, age) {
       for (let i = 0; i < next.length; i++) {
-        const d = rows[i];
-        if (sameKey(d, next[i])) {
-          Object.assign(d, next[i], { timeEl: d.timeEl });
+        const d = rows[i], n = next[i];
+        if (sameKey(d, n)) {
+          d.it = n.it;
           if (age) setTime(d);
         } else {
-          list.replaceChild(rowOf(next[i]), list.children[i]);
-          rows[i] = next[i];
+          list.replaceChild(rowOf(n), list.children[i]);
+          rows[i] = n;
         }
       }
     }
