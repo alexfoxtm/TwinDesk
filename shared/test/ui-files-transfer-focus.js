@@ -1,8 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Files transfers on the Mac: a progress redraw keeps the keyboard focus on the Pause button of
-// the same batch, and the outbox redraw keeps it on the Resume button of the same entry, without
-// scrolling it back into view. When that batch or entry is gone the focus is not moved to another
-// transfer. Direct and
+// the same batch, and the outbox redraw keeps it on the same action (Resume or Remove) of the same
+// entry, without scrolling it back into view. When that batch or entry is gone the focus is not
+// moved to another transfer. Direct and
 // Multi-device load the same mac/ui-files.js (mac/mesh/control.html has <base href="../">), so
 // the page is rendered once for each mode.
 // Run: node shared/test/ui-files-transfer-focus.js
@@ -380,7 +380,8 @@ for (const mesh of [false, true]) {
 function mountOutbox(translate = I18n.t) {
   const document = makeDom();
   const resumed = [];
-  const api = { setFiles() {}, resumeSend(id) { resumed.push(id); }, forgetSend() {} };
+  const forgotten = [];
+  const api = { setFiles() {}, resumeSend(id) { resumed.push(id); }, forgetSend(id) { forgotten.push(id); } };
   const UI = {
     el: (tag, props = {}, children = []) => {
       const e = document.createElement(tag);
@@ -401,11 +402,11 @@ function mountOutbox(translate = I18n.t) {
   };
   vm.runInNewContext(read('shared/ui-outbox.js'), { UI, I18n: { t: translate }, document }, { filename: 'shared/ui-outbox.js' });
   const box = UI.outboxCard(api);
-  return { document, box, UI, resumed };
+  return { document, box, UI, resumed, forgotten };
 }
 
 {
-  const { document, box, resumed } = mountOutbox();
+  const { document, box, resumed, forgotten } = mountOutbox();
   const entry = (id, extra = {}) => ({ id, state: 'paused', name: `${id}.txt`, files: 1, peerName: 'Desk', at: 1, ...extra });
   // The entries keep their order, so the nth Resume is the nth paused entry's.
   const resumeAt = (i) => buttons(box.card, 'Resume')[i];
@@ -554,6 +555,75 @@ function mountOutbox(translate = I18n.t) {
     assert.deepEqual(resumed.slice(-3), ['z1', 'z2', 'z3'], 'each numbered Resume still resumes its own entry');
   }
 
+  // ---- Remove, on every row (waiting and paused), in shared/ui-outbox.js ----
+  const removeAt = (i) => buttons(box.card, 'Remove')[i];
+  const focusedRemove = (document) => (document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.forgetSend || null : null);
+
+  // Mixed waiting and paused rows that read the same: Remove is on all of them, so its
+  // ordinals count every row, in display order, not only the paused ones.
+  box.update({ outboxHours: 24, outbox: [
+    entry('r1', { name: 'dup.txt' }),
+    entry('r2', { name: 'dup.txt', state: 'waiting' }),
+    entry('r3', { name: 'dup.txt' }),
+  ] });
+  {
+    const removes = buttons(box.card, 'Remove');
+    assert.equal(removes.length, 3, 'every row has Remove');
+    assert.equal(removes[0].textContent, 'Remove', 'the visible Remove text is kept');
+    assert.equal(new Set(removes.map(nameOf)).size, 3, 'mixed waiting and paused duplicate names still get three different Remove names');
+    assert.match(nameOf(removes[0]), /1 of 3/, 'the first row’s Remove is 1 of 3');
+    assert.match(nameOf(removes[1]), /2 of 3/, 'the waiting row’s Remove is 2 of 3');
+    assert.match(nameOf(removes[2]), /3 of 3/, 'the third row’s Remove is 3 of 3');
+    assert.ok(removes.every((b) => !nameOf(b).includes('r1') && !nameOf(b).includes('r2') && !nameOf(b).includes('r3')), 'the Remove ordinal is not an entry id');
+    removes.forEach((b) => b.onclick());
+    assert.deepEqual(forgotten.slice(-3), ['r1', 'r2', 'r3'], 'each Remove still forgets its own entry');
+  }
+
+  // A screen reader collapses runs of whitespace, so Remove names are matched on the same
+  // trimmed, run-collapsed key, and each still emits its raw label.
+  box.update({ outboxHours: 24, outbox: [entry('n1', { name: 'Q1 notes.txt' }), entry('n2', { name: 'Q1  notes.txt', state: 'waiting' })] });
+  {
+    const removes = buttons(box.card, 'Remove');
+    assert.equal(new Set(removes.map((b) => nameOf(b).replace(/\s+/g, ' ').trim())).size, 2, 'whitespace-only twins still get two different Remove names');
+    assert.match(nameOf(removes[0]), /Q1 notes\.txt/, 'the first Remove keeps its single space');
+    assert.match(nameOf(removes[1]), /Q1  notes\.txt/, 'the second Remove keeps its double space');
+    assert.match(nameOf(removes[0]), /1 of 2/, 'the first whitespace twin Remove is 1 of 2');
+    assert.match(nameOf(removes[1]), /2 of 2/, 'the second whitespace twin Remove is 2 of 2');
+  }
+
+  // A redraw keeps the focus on the same entry's Remove, not on that entry's Resume.
+  box.update({ outboxHours: 24, outbox: [entry('f1'), entry('f2')] });
+  removeAt(1).focus();
+  box.update({ outboxHours: 24, outbox: [entry('f1', { at: 2 }), entry('f2', { at: 2 })] });
+  assert.equal(focusedRemove(document), 'f2', 'a redraw keeps the focus on the same entry’s Remove');
+  assert.ok(document.activeElement === removeAt(1), 'and on the same action: the new Remove, not the Resume');
+
+  // Reordered: the focused entry moves to the first row; exact identity, not the index, decides.
+  removeAt(1).focus();
+  box.update({ outboxHours: 24, outbox: [entry('f2', { at: 3 }), entry('f1', { at: 2 })] });
+  assert.equal(focusedRemove(document), 'f2', 'after a reorder the focus is on the same entry’s Remove');
+  assert.ok(document.activeElement === removeAt(0), 'the same entry’s Remove, now first');
+
+  // The focused entry disappears: no other entry takes the focus.
+  removeAt(0).focus();
+  box.update({ outboxHours: 24, outbox: [entry('f1')] });
+  assert.ok(document.activeElement === document.body, 'a removed entry leaves the focus on the body');
+  assert.equal(focusedRemove(document), null, 'a removed entry leaves no Remove focused');
+
+  // A redraw must not pull the scroll back to a focused Remove out of view.
+  const manyRemoves = Array.from({ length: 10 }, (_, i) => entry(`k${i}`));
+  box.update({ outboxHours: 24, outbox: manyRemoves });
+  const removeList = removeAt(0).parentNode.parentNode;
+  removeList.clientHeight = 60; // three 20-tall rows in view
+  removeAt(7).focus();
+  assert.equal(removeList.scrollTop, 100, 'focusing a Remove below the fold scrolls to it');
+  removeList.scrollTop = 0;
+  box.update({ outboxHours: 24, outbox: manyRemoves.map((e, i) => (i === 7 ? entry('k7', { at: 9 }) : e)) });
+  assert.equal(removeList.scrollTop, 0, 'an outbox redraw does not pull the scroll back to the focused Remove');
+  assert.equal(focusedRemove(document), 'k7', 'and the focus is still on that entry’s Remove');
+  document.activeElement.onclick();
+  assert.deepEqual(forgotten.slice(-1), ['k7'], 'the focused Remove still forgets its own entry');
+
   // The ordinal suffix of every catalog, beside a whitespace-only collision: the raw label is
   // kept and the ordinal is that catalog's own, so the flattened names still differ.
   for (const locale of ['de', 'en', 'es', 'he', 'pt-BR', 'ru', 'tr', 'zh-CN', 'zh-TW']) {
@@ -568,7 +638,11 @@ function mountOutbox(translate = I18n.t) {
     assert.equal(one.getAttribute('aria-label'), `${t('Resume')}: Q1 notes.txt${suffix(1)}`, `${locale}: the first keeps its raw label and gets the catalog's 1 of 2`);
     assert.equal(two.getAttribute('aria-label'), `${t('Resume')}: Q1  notes.txt${suffix(2)}`, `${locale}: the second keeps its raw label and gets the catalog's 2 of 2`);
     assert.notEqual(flatten(one.getAttribute('aria-label')), flatten(two.getAttribute('aria-label')), `${locale}: the two flattened names differ`);
+    // Remove uses the existing translated "Remove {name}" entry, over every row.
+    const [rmOne, rmTwo] = b.card.querySelectorAll('button').filter((btn) => btn.dataset && btn.dataset.forgetSend);
+    assert.equal(rmOne.getAttribute('aria-label'), t('Remove {name}', { name: `Q1 notes.txt${suffix(1)}` }), `${locale}: the first Remove keeps its raw label and gets the catalog's 1 of 2`);
+    assert.equal(rmTwo.getAttribute('aria-label'), t('Remove {name}', { name: `Q1  notes.txt${suffix(2)}` }), `${locale}: the second Remove keeps its raw label and gets the catalog's 2 of 2`);
   }
 }
 
-console.log('ui-files-transfer-focus: Pause and Resume keep their own transfer across a redraw');
+console.log('ui-files-transfer-focus: Pause, Resume and Remove keep their own transfer across a redraw');

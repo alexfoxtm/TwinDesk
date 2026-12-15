@@ -7,13 +7,14 @@
 'use strict';
 
 (function () {
-  // Two entries that read the same (one file name twice, two "2 items") would give their
-  // Resume the same accessible name. A duplicate gets its place among the paused entries, in
-  // list order. A real name can already end like an ordinal (a file named "same (1 of 2)"), so
-  // if two final labels still match, every paused entry is numbered by its place among all of
-  // them instead. A screen reader collapses runs of whitespace, so "a  b" and "a b" read the
-  // same: matching uses a trimmed, run-collapsed key, while each label is still emitted as it
-  // came. Either way it is stable across redraws, and only a number, never a path or an id.
+  // Two rows that read the same (one file name twice, two "2 items") would give their Resume
+  // or Remove the same accessible name. A duplicate gets its place among the rows it is counted
+  // over, in list order: the paused entries for Resume, every row for Remove. A real name can
+  // already end like an ordinal (a file named "same (1 of 2)"), so if two final labels still
+  // match, every row in that set is numbered by its place among all of them instead. A screen
+  // reader collapses runs of whitespace, so "a  b" and "a b" read the same: matching uses a
+  // trimmed, run-collapsed key, while each label is still emitted as it came. Either way it is
+  // stable across redraws, and only a number, never a path or an id.
   const spokenKey = (label) => String(label).replace(/\s+/g, ' ').trim();
   const ordinalLabels = (labels, t) => {
     const keys = labels.map(spokenKey);
@@ -49,15 +50,20 @@
       if (k === key) return;
       key = k;
       list.hidden = !box.length;
-      // A redraw rebuilds the rows: keep the keyboard focus on the Resume button of the same
-      // entry, and never move it to another transfer when that entry is gone.
-      const wasOn = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.resumeSend : '';
+      // A redraw rebuilds the rows: keep the keyboard focus on the same action of the same entry,
+      // and never move it to another transfer when that entry is gone.
+      const active = document.activeElement && document.activeElement.dataset;
+      const wasOn = active && active.resumeSend ? ['resume', active.resumeSend] : active && active.forgetSend ? ['remove', active.forgetSend] : null;
       const resumes = new Map();
+      const removes = new Map();
       const fileOf = (e) => e.name || t(e.files === 1 ? '{count} file' : '{count} files', { count: e.files });
       // Two rows can read the same, so each Resume's accessible name adds its place when it does.
       const paused = box.filter((e) => e.state === 'paused');
       const pausedLabels = ordinalLabels(paused.map(fileOf), t);
       const labelOf = new Map(paused.map((e, i) => [e.id, pausedLabels[i]]));
+      // Remove is on every row, waiting or paused, so its ordinals count every row.
+      const rowLabels = ordinalLabels(box.map(fileOf), t);
+      const rowLabelOf = new Map(box.map((e, i) => [e.id, rowLabels[i]]));
       list.replaceChildren(...box.map((e) => {
         const resume = e.state === 'paused' ? UI.button(t('Resume'), () => api.resumeSend(e.id), 'small') : null;
         if (resume) {
@@ -66,6 +72,11 @@
           resume.dataset.resumeSend = e.id;
           resumes.set(e.id, resume);
         }
+        const remove = UI.button(t('Remove'), () => api.forgetSend(e.id), 'small');
+        // Every Remove reads the same; the row's file (or its place among equal ones) names it.
+        remove.setAttribute('aria-label', t('Remove {name}', { name: rowLabelOf.get(e.id) || fileOf(e) }));
+        remove.dataset.forgetSend = e.id;
+        removes.set(e.id, remove);
         return el('div', { class: 'hist-item' }, [
           el('span', { class: 'hist-dir out' }, [UI.icon('up')]),
           el('div', { class: 'hist-text' }, [
@@ -73,10 +84,13 @@
             el('div', { class: 'hint', text: `${e.state === 'paused' ? t('Paused') : t('Waiting for {device}', { device: e.peerName || t('the other device') })}, ${UI.ago(e.at)}` }),
           ]),
           resume,
-          UI.button(t('Remove'), () => api.forgetSend(e.id), 'small'),
+          remove,
         ]);
       }));
-      if (wasOn && resumes.has(wasOn)) resumes.get(wasOn).focus({ preventScroll: true });
+      if (wasOn) {
+        const target = (wasOn[0] === 'resume' ? resumes : removes).get(wasOn[1]);
+        if (target) target.focus({ preventScroll: true });
+      }
     };
     return { card, update };
   };
