@@ -393,6 +393,14 @@ const until = async (what, fn) => {
   assert.deepStrictEqual(r.sign.view.saved, { email: 'a@b.c', other: false });
   r.sign.setCfg({ keptFacts: { [SAVED_OTHER]: { email: 'x@y.z', signedIn: true, until: Date.now() - 1000 } } });
   assert.strictEqual(r.sign.view.saved, null);
+  // Under a day left: the helper would insist on a password, so it isn't offered as a saved session.
+  r.sign.setCfg({ keptFacts: { [SAVED_OTHER]: { email: 'x@y.z', signedIn: true, until: Date.now() + 3600 * 1000 } } });
+  assert.strictEqual(r.sign.view.saved, null, 'a session with under a day left is not offered');
+  r.sign.setCfg({ keptFacts: { [SAVED_OTHER]: { email: 'x@y.z', signedIn: true, until: Date.now() + 25 * 3600 * 1000 } } });
+  assert.deepStrictEqual(r.sign.view.saved, { email: 'x@y.z', other: true }, 'more than a day left: offered');
+  // No expiry known (a copy kept before the facts were): still offered, the helper decides from the state.
+  r.sign.setCfg({ keptFacts: { [SAVED_OTHER]: { email: 'x@y.z', signedIn: true, until: 0 } } });
+  assert.deepStrictEqual(r.sign.view.saved, { email: 'x@y.z', other: true }, 'no expiry known: still offered');
   // Keep a copy off: never offered
   r.sign.setCfg({ keep: false, keptFacts: { [UDID]: stateFacts(r.sign.kept[UDID]) } });
   assert.strictEqual(r.sign.view.saved, null);
@@ -723,6 +731,11 @@ const until = async (what, fn) => {
   r.sign.act({ a: 'revive', udid: UDID });
   assert.strictEqual(reqs8.length, 2);
   assert.deepStrictEqual([reqs8[1].req.state.email, reqs8[1].req.password, reqs8[1].run.from], ['a@b.c', undefined, 'kept']);
+  // Under a day left: the card does not start a run the helper would refuse for a password.
+  r.sign.setCfg({ keptFacts: { [UDID]: { email: 'a@b.c', signedIn: true, until: Date.now() + 3600 * 1000 } } });
+  r.sign.act({ a: 'revive', udid: UDID });
+  assert.strictEqual(reqs8.length, 2, 'under a day left: not started');
+  assert.match(r.sign.last.error.message, /No saved session/);
   // A run already going: the notification waits
   r.sign.setCfg({ told: '' });
   r.sign.run = { from: 'kept' };

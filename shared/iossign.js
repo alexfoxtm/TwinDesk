@@ -65,6 +65,7 @@ const TWINDESK_IPA = 'TwinDesk.ipa'; // TwinDesk's own IPA in the kept IPAs (cac
 const DEVELOPER_APP = 'io.github.alexfoxtm.twindesk.ios'; // developer mode's TwinDesk, as CoreDevice lists it
 const LOOK_MS = 30 * 60 * 1000; // how often the devices and their apps are looked at
 const RETRY_HOURS = [1, 3, 6, 12, 24]; // an automatic refresh isn't tried again sooner (cfg.retry)
+const SESSION_MARGIN_MS = 24 * 60 * 60 * 1000; // a kept session this close to its end needs the password (the helper's rule)
 const INVITE_MS = 60 * 1000; // an iPhone near over Bluetooth is invited at most this often for a refresh
 const DEVICE_WAIT_MS = 30 * 1000; // a refresh the iPhone asked for waits this long for the system to see it
 const MAX_LINE = 256 * 1024;
@@ -1299,9 +1300,12 @@ class IosSign extends EventEmitter {
 
   // A saved session to install with instead of the password: this device's kept copy, else one this
   // computer keeps for another device (the same Apple ID registers this one too). {udid, email} or null.
+  // Only one the helper will take without a password: ios-signer/src/main.rs uses a kept session
+  // only with more than a day left, so one nearer its end is not offered (a typed password still is).
+  // No expiry known: offered, and the helper decides from the state.
   _saved(udid) {
     if (!udid || !this._keep()) return null;
-    const ok = (f) => !!(f && f.signedIn && (!f.until || f.until > Date.now()));
+    const ok = (f) => !!(f && f.signedIn && (!f.until || f.until > Date.now() + SESSION_MARGIN_MS));
     const own = this._factsOf(udid);
     if (ok(own)) return { udid, email: own.email || '' };
     const all = this.cfg().keptFacts;

@@ -4057,3 +4057,21 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 **ACCEPT** for `t3/refresh-identity-guard`. Independent Grok review of the full correction, including the Astra access-denied change, passed. Applied linearly on the signed-app port so main advances only by fast-forward.
 
 **Keychain remains held.** Local follow-up `c1595a6f` preserves an encrypted login fallback across signing changes and refuses to write a new plaintext key. All 22 identity and keychain fixture checks passed. The real helper profile is still missing.
+
+## 2026-12-15 · Saved session eligibility
+
+Base `0e4afed0` (`ios: specify the UIKit mask type for the orientation request`). Writer 1/8, round 1/3.
+
+`shared/iossign.js` offered any saved session whose expiry was merely in the future, but `ios-signer/src/main.rs` uses a kept session only when it has more than 24 hours left (`expiry > now_ms + 86_400_000`) and no password is given. The Expired card's Refresh all with the saved session could therefore start a run the helper refused with `Sign in with the Apple ID and its password`. `_saved` now applies the same 24-hour margin (`SESSION_MARGIN_MS`). A session with no known expiry is still offered, as before, and the helper makes the final call from the state; the saved session's own device still supplies the state while the selected device stays the signing target; the automatic path is unchanged.
+
+Files: `shared/iossign.js`, `shared/test/iossign.js`, `docs/tests.md`, this receipt.
+
+| Check | Command | Exit |
+|---|---|---|
+| New assertions before the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/iossign.js` | 1 (`a session with under a day left is not offered`) |
+| After the fix | the same | 0 (`iossign: ok`) |
+| Mutant: missing expiry no longer accepted | the same | 1 (`no expiry known: still offered`) |
+| Restored | the same | 0 (`iossign: ok`) |
+| Adjacent | `iossign-headless.js`, `iossign-keyring.js`, `ui-ios-sign.js` | 0 each |
+
+Limitations: the 24-hour rule is mirrored, not shared; the helper remains its authority, and a saved session with no expiry known is still offered and can still be refused there. No helper build, device or real signing ran.
