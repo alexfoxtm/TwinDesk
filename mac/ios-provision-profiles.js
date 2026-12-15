@@ -14,8 +14,9 @@
 //   - Xcode reuses a valid profile, so the selected device's current TwinDesk profiles (exactly
 //     these three IDs and team, in Xcode's UserData folder) are moved aside to a backup first. On
 //     failure or abort they are moved back; on success the new profiles must list the device and
-//     the pinned certificate, or the old ones are moved back. A backup that can't be restored is
-//     kept, and recovered by the next run.
+//     the pinned certificate and not expire sooner than the ones they replace (nor below the
+//     receipt floor of the install that asked), or the old ones are moved back. A backup that
+//     can't be restored is kept, and recovered by the next run.
 'use strict';
 
 const { execFile } = require('node:child_process');
@@ -203,7 +204,9 @@ function create({
     return ok;
   }
 
-  async function renew(signal = new AbortController().signal, { udid } = {}) {
+  // minExpiry: the receipt floor of the install that asked (seconds). A replacement below it, or
+  // below the profile it would replace, is refused and the existing usable profiles are restored.
+  async function renew(signal = new AbortController().signal, { udid, minExpiry = 0 } = {}) {
     signal.throwIfAborted();
     if (!UDID.test(udid || '')) return { state: 'failed', message: FAILED };
     udid = udid.toUpperCase();
@@ -252,6 +255,12 @@ function create({
       // A private copy: the app's own Resources stay untouched (and signed).
       await fs.cp(project, path.join(work, 'project'), { recursive: true, filter: (src) => !/(?:^|\/)(?:build|xcuserdata)(?:\/|$)/.test(path.relative(project, src)) });
       const current = await scan(null, work, signal);
+      // The best profile already covering this device, per ID: a renewal may not shorten it.
+      const existing = new Map();
+      for (const p of current) {
+        if (p.devices.includes(udid)) existing.set(p.id, Math.max(existing.get(p.id) || 0, p.expires));
+      }
+      const floor = Number.isFinite(Number(minExpiry)) && Number(minExpiry) > 0 ? Number(minExpiry) : 0;
       backup = await fs.mkdtemp(path.join(path.dirname(profileDir), BACKUP_PREFIX));
       restoreNeeded = true;
       for (const p of current) {
@@ -306,10 +315,12 @@ function create({
       const fresh = await scan(udid, work, signal);
       const good = IDS.every((id) => {
         const newest = fresh.filter((p) => p.id === id).sort((a, b) => b.expires - a.expires)[0];
-        return newest && newest.certs.includes(IDENTITY) && newest.expires * 1000 > Date.now();
+        if (!newest || !newest.certs.includes(IDENTITY) || !(newest.expires * 1000 > Date.now())) return false;
+        // Never accept a shorter replacement: keep the profile already in use, and the receipt floor.
+        return newest.expires >= (existing.get(id) || 0) && (!floor || newest.expires >= floor);
       });
       if (!good) {
-        log('the new profiles don’t list the device and the pinned certificate');
+        log('the new profiles don’t list the device and the pinned certificate, or expire sooner than the current ones');
         return reported({ state: 'failed', message: FAILED });
       }
       // A successful target renewal says nothing about another device’s coverage.

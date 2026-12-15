@@ -505,7 +505,8 @@ function create({
   }
 
   // renewWithin (seconds): profiles running out sooner are renewed through Xcode first (guarded,
-  // mac/ios-provision-profiles.js); force: Refresh now always asks. onRenewal({state, message,
+  // mac/ios-provision-profiles.js; it also gets minExpiry, so a renewal never replaces a usable
+  // profile with a shorter one); force: Refresh now always asks. onRenewal({state, message,
   // before, after}) hears the outcome; a blocked renewal still installs with valid cached profiles.
   async function install(selected, signal, { minExpiry = 0, requireNewer = false, keepNewerInstalled = false,
     renewWithin = 3 * 86400, force = false, recheckAccount = false, onRenewal } = {}) {
@@ -555,7 +556,7 @@ function create({
             return true;
           } });
           try {
-            outcome = await renewer.renew(signal, { udid: target.udid });
+            outcome = await renewer.renew(signal, { udid: target.udid, minExpiry });
           } catch {
             signal.throwIfAborted();
             outcome = { state: 'failed', message: RENEW_FAILED };
@@ -563,7 +564,7 @@ function create({
             renewer.clearCheck?.(signal);
           }
         } else {
-          try { outcome = await renewer.renew(signal, { udid: target.udid }); } catch {
+          try { outcome = await renewer.renew(signal, { udid: target.udid, minExpiry }); } catch {
             signal.throwIfAborted();
             outcome = { state: 'failed', message: RENEW_FAILED };
           }

@@ -412,7 +412,7 @@ test('profile-only renewal runs within cfg.days or on Refresh now and never bloc
   let { renewer, developer } = make({ state: 'managed', message: 'renew in Xcode' });
   const heard = [];
   let receipt = await developer.install(target, signal, { renewWithin: 3 * 86400, onRenewal: (r) => heard.push(r) });
-  assert.deepEqual(renewer.calls, [{ udid: IPAD }], 'exactly the selected paired device');
+  assert.deepEqual(renewer.calls, [{ udid: IPAD, minExpiry: 0 }], 'exactly the selected paired device and the receipt floor');
   assert.equal(receipt.expires, f.ends, 'blocked renewal keeps the valid cached profiles');
   assert.deepEqual(receipt.renewal, { state: 'managed', before: f.ends, after: f.ends });
   assert.equal(heard[0].message, 'renew in Xcode');
@@ -1168,6 +1168,22 @@ test('guarded automatic renewal restores the moved profiles on failure, abort, b
   await assert.rejects(r.renewer.renew(controller.signal, { udid: IPAD }), { name: 'AbortError' });
   assert.deepEqual(await r.names(), r.original);
   assert.deepEqual(await r.leftovers(), []);
+});
+
+test('a renewal that would replace usable profiles with earlier ones keeps the existing set', async (t) => {
+  const earlier = await renewRig(t, async (rig) => {
+    await rig.fresh({ ExpirationDate: new Date((rig.f.ends - 600) * 1000).toISOString() });
+    return { stdout: 'ok' };
+  });
+  const same = await create({ exec: earlier.f.exec, ipa: earlier.f.ipa, tmp: earlier.f.temp, profileDirs: [earlier.f.profileDir], renewer: earlier.renewer })
+    .install(target, new AbortController().signal, { minExpiry: earlier.f.ends, force: true });
+  // The replacement expires before the profiles already in use: it is refused, not installed.
+  assert.equal(same.expires, earlier.f.ends);
+  assert.equal(same.renewal.state, 'failed');
+  // The refused set did not cost the usable profiles: each original is still in its folder.
+  const names = await earlier.names();
+  for (const old of earlier.original) assert.ok(names.includes(old), old);
+  assert.deepEqual(await earlier.leftovers(), []);
 });
 
 test('a backup that cannot be restored is kept and recovered by the next run; one renewal at a time', async (t) => {
