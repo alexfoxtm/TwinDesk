@@ -11722,3 +11722,72 @@ passes or fails; the verdict is the `#summary` line of the dumped DOM.
   not re-run here.
 - No real file transfer, data, contact, device or screen input, signing, stash, push, delegation or
   heavy build was used. The only Git action is a local commit.
+
+---
+
+# Receipt: an optional single-edit focus check in the Activity repaint benchmark (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f6d9dfbd-c3d45bcf5e04f36d`, branch `t3/activity-edit-bench`.
+- Base: fast-forward `94eb6cd1..766c7c53` on a clean checkout (no divergence). No push.
+- Files: `mac/bench/activity-repaint.html`, `mac/bench/activity-repaint-bench.js`, `docs/tests.md`, this receipt. `AGENTS.md` needed no edit: no line in it became false.
+- Folded one optional edit phase into the existing bench instead of taking the scratch fixture: after the 900 time-only pushes and the live Copy reading, the clock is held still, the edited notification row's Copy is focused and left with `Copied`, its title changes, and a fresh clone is rendered. The same MutationObserver is attached for that one render and drained after it. Asserts: exactly one list rebuild, one row rebuilt, one element added and one removed; the edited row is the one replaced; the unchanged sibling row and its button are the same nodes; focus is on the rebuilt row's Copy action; and that Copy reads the edited item while the row shows the edited title. All the default time-only counters and assertions are unchanged, and there is still no timing threshold.
+- Reference `~/orca/tmp/twindesk-activity-edit-bench` was read only: no file in it was written. The `7469fe08` renderer there is the committed blob `81ca3833a208` (`git show 7469fe08:shared/ui-timeline.js` hashes the same).
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; `.node-version` is 22.24.0, the host node is 26.15.0). Exits read from the logs in `~/orca/tmp/twindesk-activity-edit-verify/logs`.
+
+| Check | Command (pinned node) | Exit | First failure / key output |
+|---|---|---|---|
+| Shipping, run 1 | `node mac/bench/activity-repaint-bench.js` | 0 | `ok`; 0 rebuilds, 0/0 elements, 0 UI.el, 6 buckets; row/button/focus/label kept; edit: 1 rebuild, 1 row, 1/1 elements, sibling and its button kept, focus restored, edited Copy matches |
+| Shipping, run 2 | same | 0 | byte-identical to run 1 |
+| Old renderer `7469fe08` | `TIMELINE=~/orca/tmp/twindesk-activity-edit-bench/renderer/ui-timeline-7469fe08.js node mac/bench/activity-repaint-bench.js` | 1 | 2 failures: `the visible edit did not restore focus to the rebuilt row's Copy action`, `the visible edit lost focus to the body`; every time-only and edit counter, the sibling and the edited Copy passed |
+| Pre-optimization `f428c5a3^` (scratch `ui-timeline-preopt.js`, blob `3b1c0c97d2c8`) | `TIMELINE=~/orca/tmp/twindesk-activity-edit-verify/ui-timeline-preopt.js node mac/bench/activity-repaint-bench.js` | 1 | 15 failures: 6 rebuilds, 2100 rows, 2100/2100 elements, row, button, focus, label; edit: 0 rebuilds/rows/elements, edited row not replaced, old title and old Copy |
+| Push-count override | `PUSHES=300 node mac/bench/activity-repaint-bench.js` | 0 | `ok` (2 buckets crossed) |
+| No Chrome | `CHROME=/nonexistent/chrome node mac/bench/activity-repaint-bench.js` | 2 | `skip: no Chrome at /nonexistent/chrome; ... Nothing ran.` |
+| `TIMELINE` missing | `TIMELINE=/nonexistent/timeline.js node mac/bench/activity-repaint-bench.js` | 1 | `TIMELINE points at nothing: /nonexistent/timeline.js` |
+| Syntax | `node --check mac/bench/activity-repaint-bench.js` | 0 | — |
+
+## Limits
+
+- The state is synthetic, the UI kit is a stand-in and the DOM is headless Chrome; no notification, device, clipboard, contact or network is touched, and no real clipboard is written (the Copy payload is captured by the stand-in `copyLiteral`).
+- The counts are the evidence: there is no timing threshold, and elapsed time is not compared.
+- Only the benchmark and `node --check` ran, not the full hosted gate or every `shared/test` file.
+- The pre-optimization and `7469fe08` runs use scratch copies of those revisions, so they prove this fixture against those blobs, not a full checkout of either.
+- No runtime change, live data, device or screen input, contacts, signing, stash, push, delegation or heavy build; the commit is local.
+---
+
+# Receipt: integrate the Activity edit focus check onto 8e7c2a1e (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-132d870f-13462653ae7e9d25`, branch `t3/activity-browser-benchmark`.
+- Base: fast-forward `94eb6cd1..8e7c2a1e` on a clean checkout (no divergence). No push.
+- Integrated only `766c7c53..7a448b05`'s Activity browser benchmark: `mac/bench/activity-repaint-bench.js`
+  is `294f7422` and `mac/bench/activity-repaint.html` is `00cc15a9`, the exact `7a448b05` blobs.
+- `docs/tests.md` was not taken: the newer checkout text is preserved. `receipt.md`: the prefix is
+  unchanged; the source delta is appended once above, then this receipt.
+- No runtime file changed (two benchmark files and this receipt).
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; `.node-version` is 22.24.0, the host
+node is 26.15.0). Exits read from the logs in `~/orca/tmp/twindesk-activity-integration/logs`.
+
+| Check | Command | Exit | Key output |
+|---|---|---|---|
+| Shipping renderer, disposable profile and timeline | `TMPDIR=~/orca/tmp/twindesk-activity-integration/tmp TIMELINE=~/orca/tmp/twindesk-activity-integration/timeline/ui-timeline.js node mac/bench/activity-repaint-bench.js` | 0 | `ok`; 0 rebuilds, 0/0 elements, 0 UI.el, 6 buckets; row/button/focus/label kept; edit: 1 rebuild, 1 row, 1/1 elements, sibling and its button kept, focus restored, edited Copy matches |
+| No Chrome | `CHROME=/nonexistent/chrome node mac/bench/activity-repaint-bench.js` | 2 | `skip: no Chrome at /nonexistent/chrome; ... Nothing ran.` |
+| `TIMELINE` missing | `TIMELINE=/nonexistent/timeline.js node mac/bench/activity-repaint-bench.js` | 1 | `TIMELINE points at nothing: /nonexistent/timeline.js` |
+| Syntax | `node --check mac/bench/activity-repaint-bench.js` | 0 | — |
+
+## Limits
+
+- Chrome 159 on this Mac exits 2 at teardown (`Teardown watchdog expired`) when TMPDIR is the inherited
+  `/var/folders` path, even for a trivial `--dump-dom`, though it writes the DOM. With TMPDIR under
+  `~/orca/tmp` it exits 0. The bench's own `mkdtemp` profile lives under that TMPDIR and is removed.
+- The state is synthetic, the UI kit is a stand-in and the DOM is headless Chrome; no notification,
+  device, clipboard, contact or network is touched.
+- The counts are the evidence: there is no timing threshold, and elapsed time is not compared.
+- Only the benchmark and `node --check` ran, not the full hosted gate or every `shared/test` file.
+- `docs/tests.md`'s benchmark row was deliberately not updated, since the task preserves the newer
+  checkout text; the source's row text stays in the appended source receipt above.
+- No device or screen input, contacts, signing, push, stash, delegation or heavy build; the commit is local.
