@@ -868,7 +868,9 @@ UI.tab({
         chosen.delete(id);
       }
       pruneDayHeadings();
-      if (focusedAt >= 0 && gone.has(focusedId) && !tiles.has(focusedId)) {
+      // While the viewer is open it owns the keyboard: a removal must not move the focus to
+      // another tile behind it. Closing the viewer then returns the focus itself.
+      if (!viewing && focusedAt >= 0 && gone.has(focusedId) && !tiles.has(focusedId)) {
         const next = focusAfter || focusBefore;
         const target = (next && tiles.get(next.id)) || selectBtn; // a heading is never a target
         target.focus();
@@ -887,14 +889,12 @@ UI.tab({
     }
 
     // Closing hides the viewer's controls, and a removal may have taken the tile it was opened
-    // from: the keyboard goes back to the grid (the opener, else the picture last shown, else
-    // Select), never to the page body. A live tile that kept the focus is already the answer.
+    // from: the keyboard goes back to the grid in one order, the opener, else the picture last
+    // shown, else Select, never to the page body or a neighbouring tile.
     function returnViewerFocus(last) {
       const opener = viewerOpener;
       viewerOpener = '';
       if (page.hidden) return;
-      const active = document.activeElement;
-      if (active && active.classList && active.classList.contains('hub-tile')) return;
       (tiles.get(opener) || tiles.get(last && last.id) || selectBtn).focus();
     }
 

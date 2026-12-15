@@ -669,6 +669,42 @@ test('Photos viewer keyboard: closing returns focus to the grid after navigation
   assert.equal(f.doc.activeElement, f.selectBtn, 'with no tile left the focus falls back to Select');
 });
 
+test('Photos viewer keyboard: removing the opener while another picture shows keeps the picture shown', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList(['a', 'b', 'c'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
+
+  // Open from A and step to C with the arrow keys, so no viewer control takes the focus: it
+  // stays on the tile that opened the viewer.
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  f.doc.dispatch('keydown', { key: 'ArrowRight' });
+  f.doc.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(f.asked.at(-1).id, 'c', 'the viewer shows C');
+  assert.equal(f.doc.activeElement, f.tileById('a'), 'the opener tile still holds the focus');
+
+  // A leaves while the viewer is open. Nothing in the grid may take the keyboard: on close it
+  // goes to the opener (gone), then the picture last shown (C), never to a neighbour like B.
+  f.deliverDelete({ ids: ['a'], failed: 0, confirm: 0 });
+  const afterRemove = f.doc.activeElement;
+  assert.equal(!!(afterRemove && afterRemove.classList && afterRemove.classList.contains('hub-tile')), false, 'the grid takes no keyboard while the viewer is open');
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.viewer.hidden, true);
+  assert.equal(f.doc.activeElement, f.tileById('c'), 'Escape returns to the picture last shown, C, not B');
+});
+
+test('Photos viewer keyboard: a tile focused behind the viewer does not take the close focus', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList(['a', 'b', 'c'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
+
+  f.tileById('b').focus();
+  f.tileById('b').onclick();
+  f.tileById('c').focus(); // a stray focus behind the open viewer
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.doc.activeElement, f.tileById('b'), 'closing goes to the opener, not the tile focused behind it');
+});
+
 test('Day headings follow the app language', () => {
   const ts = localTs(2026, 11, 27, 12);
   const f = mountMedia({ locale: 'de' });

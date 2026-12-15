@@ -54,6 +54,60 @@ take the pointer and the Mac was told the mirror's scaled size.
 
 ---
 
+# Receipt: Photos viewer focus after a removal (review HOLD fix, SubQ writer round 2/3)
+
+- Worktree: `t3-bb5f2800-59ac34f97ef4fc55`, branch base `0203cdd8` (the round-1 viewer-focus commit); this receipt is committed with the change.
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No time-zone or picker code changed. No device or input, contacts, signing, stash, push, delegation or heavy build.
+
+## HOLD
+
+Open A, press ArrowRight twice to C, remove A while the viewer is active, then Escape: the focus
+landed on B instead of C. Two causes:
+
+1. `drop()` moved the grid focus to the next survivor (B) when the focused opener tile A left,
+   even though the viewer was open and owns the keyboard.
+2. `returnViewerFocus()` returned early whenever any `hub-tile` held the focus, so the tile that
+   `drop()` had just focused was kept instead of the opener → last shown → Select order.
+
+## What changed
+
+`shared/ui-media.js`:
+
+- `drop()`: the grid focus restore runs only when no viewer is open (`!viewing`). A removal
+  behind the viewer moves no focus; closing the viewer returns it.
+- `returnViewerFocus()`: the `hub-tile` early return is gone. Closing always applies the one
+  order, the opener, else the picture last shown, else Select (the `page.hidden` guard stays).
+
+`shared/test/ui-media.js` (+36): two synthetic regressions. The first opens A, steps to C with
+ArrowRight (the focus stays on the opener, no viewer control is focused), removes A, asserts no
+tile took the keyboard, and asserts Escape lands on C. The second opens from B, focuses C behind
+the open viewer, and asserts Escape lands on B (the opener), not C.
+
+`docs/tests.md`: the Photos grid keyboard row now states both rules.
+
+## Exits (read from the log; pinned Node 22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node --test --test-name-pattern 'removing the opener\|focused behind' shared/test/ui-media.js` | 1 (both fail; Escape actual B, expected C; stray focus actual C, expected B) |
+| Suite after the fix | `node --test shared/test/ui-media.js` | 0 (22/22 pass, 0 fail) |
+| Mutant: both fixes reverted (HEAD `0203cdd8` code) | the same two tests | 1 (both fail) |
+| Mutant: only the `drop()` guard reverted | the same two tests | 1 (`the grid takes no keyboard while the viewer is open`) |
+| Mutant: only the `returnViewerFocus()` early return restored | the same two tests | 1 (the stray-focus test; expected B, actual C) |
+| Syntax | `node --check shared/ui-media.js` · `node --check shared/test/ui-media.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+Each mutant was reverted and the suite re-run green (22/22).
+
+## Limits
+
+- The test runs in the synthetic DOM of `shared/test/ui-media.js`: it models focus, focusability
+  and the blur on hiding or removal, not real browser focus or a rendered viewer.
+- No real photos, device, screen input, contacts, signing, push or heavy build were used.
+- No time-zone or day-picker behaviour was touched; the `TZ` pin of the suite is unchanged.
+
+---
+
 # Integration receipt: t3-integrated-final2 (SubQ writer, round 1/3)
 
 - worktree: `~/orca/tmp/t3-integrated-final2`
