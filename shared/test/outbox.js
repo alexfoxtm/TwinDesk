@@ -146,6 +146,29 @@ fs.writeFileSync(b, 'bb');
   assert.strictEqual(o2.view.length, 0);
 }
 
+// Keep files to send off off: a pause still waits a week at most, and Resume at that deadline
+// drops it instead of sending it, even to its own connected device (no view needed first).
+{
+  let t = 1e12;
+  const late = [];
+  const o3 = new Outbox({ hours: () => 0, peer: () => ({ id: 'pc1', name: 'Studio' }), now: () => t, send: (e) => { late.push(e); return true; } });
+  const id3 = o3.keep([{ path: a, rel: 'late.txt', size: 1 }], { why: 'paused', cont: 'batch6' });
+  t += 7 * 86400000; // exactly the week
+  assert.strictEqual(o3.resume(id3), false);
+  assert.strictEqual(late.length, 0);
+  assert.strictEqual(o3.entries.length, 0);
+}
+// A millisecond before it, Resume still delivers it once.
+{
+  let t = 1e12;
+  const edge = [];
+  const o4 = new Outbox({ hours: () => 0, peer: () => ({ id: 'pc1', name: 'Studio' }), now: () => t, send: (e) => { edge.push(e); return true; } });
+  const id4 = o4.keep([{ path: a, rel: 'edge.txt', size: 1 }], { why: 'paused', cont: 'batch7' });
+  t += 7 * 86400000 - 1;
+  assert.strictEqual(o4.resume(id4), true);
+  assert.strictEqual(edge.length, 1);
+}
+
 // A paused entry with Keep files to send off still waits a week, then is dropped.
 assert.ok(o.keep([{ path: a, rel: 'week.txt', size: 1 }], { why: 'paused', cont: 'batch5' }));
 now += 8 * 86400000; // … for a week

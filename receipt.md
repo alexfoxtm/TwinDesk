@@ -11277,3 +11277,79 @@ Assigned checkout fast-forwarded from `94eb6cd1` to local `7dade3e6` (Activity p
 - No real file transfer, device, screen input, contact, signing, stash, push, delegation or heavy build was used.
 - The Chrome browser fixture (`shared/test/files-transfer-focus.html`) is manual and local-Chrome only; it was not run here. Its row keeps the source's own result (PASS 20/0), and the Node checks above are what this integration verified.
 - The focus checks use the tests' synthetic DOM, not real browser focus or an accessibility tree.
+
+---
+
+# Receipt: Resume at its expiry and to the row's own device (SubQ writer, round 3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-03bd238e-70ad693680d128e0`
+- Branch: `t3/preserve-paused-zero-retention-files`, base `0b1164f5`
+- Files: `shared/outbox.js`, `shared/filedrop-mesh.js`, `shared/test/outbox.js`, `shared/test/filedrop-mesh.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+Two holes the HOLD named in the round-2 fix:
+
+1. At zero retention `_resumeNow` sent a paused entry past its week when nothing had read `view` first: the prune lives in `view`, `flush` and `_load`, not in `resume`, so an explicit Resume delivered an expired entry.
+2. `MeshOutbox.resume` ran `outbox.resume` with `for = null`, so `peer()` was the selected device. With A owning the paused row, A and B connected and B selected, `_resumeNow` refused A (`e.peer !== B`) although A was connected. Nonzero retention's flush loop happened to cover A, but the explicit zero-retention send never reached it.
+
+## What changed
+
+- `shared/test/outbox.js` (regression first): with synthetic time and a stub sender, at `hours = 0` a pause resumed exactly at the week's deadline returns false, sends nothing, and the entry is gone (no view read first); one millisecond before the deadline it still returns true and sends once.
+- `shared/outbox.js`: `resume` prunes before it looks the entry up (`if (this._prune()) this._changed();`), so the deadline drops the entry first and it can never be sent. The zero-retention path, the original `at` on refusal, the reentrancy guard and the nonzero-retention waiting+flush path are unchanged.
+- `shared/test/filedrop-mesh.js` (regression first): with `outboxHours` 0, A owns the paused row, A and B are connected and B is selected, Resume returns true, A's FileDrop gets the send and B's gets nothing; with A disconnected it returns false, B still gets nothing, and the row stays paused.
+- `shared/filedrop-mesh.js`: `MeshOutbox.resume` finds the entry and runs `with(e.peer, () => this.outbox.resume(id))`, then flushes each connected device under its own scope; an entry with no owner is refused. `mac/mesh/sendset.js` delegates to it, so the Mac path is fixed too.
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/outbox.js`, this tree | 0 (`outbox: ok`) |
+| `node shared/test/filedrop-mesh.js`, this tree | 0 (`filedrop-mesh: ok`) |
+| `node shared/test/outbox.js` at `0b1164f5` (before the fix) | 1 (`AssertionError: true !== false`, the expired resume was sent) |
+| `node shared/test/filedrop-mesh.js` at `0b1164f5` (before the fix) | 1 (`AssertionError: false !== true`, the selected device refused the owner's resume) |
+| `node mac/mesh/test/sendset.test.js` with `NODE_PATH` at the coordinator worktree's `node_modules` | 0 (2 passed) |
+| `node shared/test/ui-files-transfer-focus.js` | 0 (`Pause, Resume and Remove keep their own transfer across a redraw`) |
+| `node --check` on the four changed `.js` | 0 each |
+
+The two red runs were this tree before the code edit (it was clean at `0b1164f5`); the suite stops at its first failing assertion. Nothing was stashed or copied for them.
+
+## Limits
+
+- Synthetic time, temp files and stub senders; no real file transfer, device, screen input, contact, signing, push, delegation or heavy build was used. Nothing is pushed.
+- `mac/mesh/test/sendset.test.js` needed `ws` from another checkout's `node_modules` (`NODE_PATH`); this worktree has no install of its own.
+
+---
+
+# Integration: Resume at its expiry and to the row's own device
+
+- Worktree: `.t3/worktrees/twindesk/t3-616e83eb-8c49f110024d6d1e`, branch `t3/integrate-approved-commits`
+- Base: fast-forwarded from `94eb6cd1` to local `caa7b162` (the worktree was clean)
+- Source: only `0b1164f5..1eb130ae` (`1eb130ae`)
+- Files: `shared/outbox.js`, `shared/filedrop-mesh.js`, `shared/test/outbox.js`, `shared/test/filedrop-mesh.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## What was integrated
+
+- Exact source/test blobs from `1eb130ae`: `shared/outbox.js` `0be8f8a2`, `shared/filedrop-mesh.js` `b7b5862c`, `shared/test/outbox.js` `21a59d59`, `shared/test/filedrop-mesh.js` `6223ac11`.
+- `docs/tests.md`: only the "Files resume at its expiry and in Multi-device" row delta is added after the tiles-browser row; every other row keeps this tree's text from `caa7b162`.
+- `receipt.md`: this tree's prefix is kept, the source receipt above is appended once, and this section follows it.
+- The Direct recipient and refusal pending holds are separate and were not touched.
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/outbox.js` with only the source test blob (red: `actual: true`, `expected: false`) | 1 |
+| `node shared/test/filedrop-mesh.js` with only the source test blob (red: `actual: false`, `expected: true`) | 1 |
+| `node shared/test/outbox.js`, this tree | 0 (`outbox: ok`) |
+| `node shared/test/filedrop-mesh.js`, this tree | 0 (`filedrop-mesh: ok`) |
+| `node --check` on the four changed `.js` | 0 each |
+
+The red runs were this tree at `caa7b162` with the source test blobs applied and the source fix not yet; the suite stops at its first failing assertion. Nothing was stashed or copied for them.
+
+## Limits
+
+- Synthetic files, time and stub senders; no real file transfer, device, screen input, contact, signing, stash, push, delegation or heavy build was used.
+- `mac/mesh/test/sendset.test.js` exercises the mesh outbox too, but this worktree has no `ws` install, so it was not run; `shared/test/outbox.js` and `shared/test/filedrop-mesh.js` cover the shared and Multi-device paths.

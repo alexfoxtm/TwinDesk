@@ -61,6 +61,33 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.deepStrictEqual(B.sent, [['send', __filename, 'b1']], 'B gets the rest, with cont');
   assert.strictEqual(A.sent.length, 1);
 
+  // Keep files to send off is Off: an explicit Resume goes to the paused entry's own connected
+  // device, never the selected one, and is refused when that device is not connected.
+  {
+    const hub2 = fakeHub(['A', 'B']);
+    hub2.selectedId = 'B';
+    const set2 = new FileDropSet({ hub: hub2, FileDrop: FakeDrop, settings: { files: { outboxHours: 0 } }, make: (link, id, outbox) => new FakeDrop({ link, outbox }) });
+    await tick();
+    const A2 = set2.byId.get('A');
+    const B2 = set2.byId.get('B');
+
+    // A owns the paused row, both are connected, B is selected: it still goes to A.
+    const own = A2.outbox.keep([{ path: __filename, rel: 'own.js', size: 1 }], { why: 'paused', cont: 'a1', name: 'own.js' });
+    assert.ok(own);
+    assert.strictEqual(set2.resume(own), true);
+    assert.deepStrictEqual(A2.sent, [['send', __filename, 'a1']], 'its own device gets it');
+    assert.deepStrictEqual(B2.sent, [], 'the selected device never does');
+    assert.deepStrictEqual(set2.outbox.view, []);
+
+    // Its device gone: refused, kept paused, and still nothing to B.
+    hub2.leave('A');
+    const gone = A2.outbox.keep([{ path: __filename, rel: 'gone.js', size: 1 }], { why: 'paused', cont: 'a2', name: 'gone.js' });
+    assert.ok(gone);
+    assert.strictEqual(set2.resume(gone), false);
+    assert.deepStrictEqual(B2.sent, []);
+    assert.deepStrictEqual(set2.outbox.view.map((e) => [e.state, e.peerName]), [['paused', 'PC-A']]);
+  }
+
   // Cut off while C was away: kept for C, sent when C comes, through C's own FileDrop.
   set.outbox.keep([{ path: __filename, rel: 'f.js', size: 1 }], { why: 'cut', cont: 'c1', name: 'f.js', peer: { id: 'C', name: 'PC-C' } });
   hub.connect('C');
