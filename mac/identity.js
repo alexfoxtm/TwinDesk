@@ -82,23 +82,12 @@ function loginCopy(vault, keyPem, saved) {
   return vault.loginFallback(keyPem) || '';
 }
 
-// With a verified login copy, key.pem is removed: that copy is what a regular build reads, so the
-// profile does not also keep a plaintext key. Without one, a data protection seal is unreadable
-// on a regular build, and key.pem is the last recoverable key. An imported file stays; a fresh
-// key is written.
-function settleLegacyKey(keyPem) {
-  const legacyKeyPath = store.filePath('identity/key.pem');
-  const saved = readSavedIdentity();
-  const dpOnly = !!(saved && typeof saved.key === 'string' && saved.key.startsWith(Keychain.PREFIX)
-    && !savedLoginFallback(saved));
-  if (dpOnly) {
-    if (!fs.existsSync(legacyKeyPath)) {
-      fs.mkdirSync(path.dirname(legacyKeyPath), { recursive: true });
-      fs.writeFileSync(legacyKeyPath, keyPem, { mode: 0o600 });
-    }
-    return;
+// Only an encrypted login copy can replace an existing legacy file across signing changes.
+// Never export a data protection key to a new plaintext file.
+function settleLegacyKey() {
+  if (savedLoginFallback(readSavedIdentity())) {
+    fs.rmSync(store.filePath('identity/key.pem'), { force: true });
   }
-  fs.rmSync(legacyKeyPath, { force: true });
 }
 
 function rememberLoginFallback(vault, keyPem) {
@@ -172,9 +161,8 @@ function loadTlsIdentity() {
     // The login copy is stored before the legacy file is settled, including when a marker
     // already stopped the one-time re-seal below.
     rememberLoginFallback(vault, keyPem);
-    settleLegacyKey(keyPem);
     keepUnderDataProtection(vault, sealed, keyPem, certPem);
-    settleLegacyKey(keyPem);
+    settleLegacyKey();
     return identity;
   }
 
@@ -205,12 +193,15 @@ function loadTlsIdentity() {
   if (sealed.startsWith(Keychain.PREFIX)) {
     next.key = sealed;
     const encryptedKey = loginCopy(vault, keyPem, null);
+    // A fresh identity has no legacy recovery path. Refuse before publishing an
+    // identity that an ordinary build cannot recover after a signing change.
+    if (!encryptedKey && legacyKey === null) throw new Error('Mac identity encryption is unavailable');
     if (encryptedKey) next.encryptedKey = encryptedKey;
   } else {
     next.encryptedKey = sealed.slice(4);
   }
   store.write(IDENTITY, next);
-  settleLegacyKey(keyPem);
+  settleLegacyKey();
   return identity;
 }
 

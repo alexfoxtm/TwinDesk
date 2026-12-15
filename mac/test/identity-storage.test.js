@@ -401,6 +401,12 @@ test('a profiled seal with no login fallback keeps the legacy key for a regular 
     const dp = profiledDp();
     const fx = fixture(t, false, { keychain: profiledKeychain(dp) });
     const previous = imported ? fx.generateLegacy() : null;
+    if (!imported) {
+      assert.throws(() => fx.load(), /Mac identity encryption is unavailable/);
+      assert.equal(fs.existsSync(store.filePath('identity/key.pem')), false);
+      assert.equal(fs.existsSync(store.filePath('identity/tls.json')), false);
+      return;
+    }
     const first = fx.load();
     const legacyKey = store.filePath('identity/key.pem');
     const saved = JSON.parse(fs.readFileSync(store.filePath('identity/tls.json'), 'utf8'));
