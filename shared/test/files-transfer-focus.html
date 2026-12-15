@@ -196,6 +196,20 @@
     const removeNames = (root) => outboxRows(root).map((_, i) => removeAt(root, i).getAttribute('aria-label') || collapse(removeAt(root, i).textContent));
     const uniqueNames = (names) => new Set(names.map(collapse)).size;
     const focusedRemove = () => (document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.forgetSend || null : null);
+    // The ordinal must be the row's own place in display order, not merely one of the numbers.
+    const removeOrdinals = (root) => removeNames(root).map((n) => {
+      const m = collapse(n).match(/\((\d+) of (\d+)\)$/);
+      return m ? `${m[1]} of ${m[2]}` : null;
+    });
+    const eqList = (actual, expected, what) => eq(JSON.stringify(actual), JSON.stringify(expected), what);
+    // Click one Remove and return the id it forgot, so a name check cannot pass on the wrong row.
+    const forgetByClick = (root, calls, i) => {
+      const before = calls.length;
+      removeAt(root, i).click();
+      const sent = calls.slice(before).filter((c) => c[0] === 'forgetSend');
+      eq(sent.length, 1, `Remove ${i} sends exactly one forgetSend`);
+      return sent[0][1];
+    };
 
     function mount(mode) {
       mesh = mode === 'mesh';
@@ -302,11 +316,9 @@
         eq(removeAt(body, 0).textContent, 'Remove', 'the visible Remove text is kept');
         const names = removeNames(body);
         eq(uniqueNames(names), 3, `three names for ${JSON.stringify(names)}`);
-        ok(names.every((n) => /[123] of 3/.test(n)), `every Remove is numbered by its place among all rows: ${JSON.stringify(names)}`);
+        eqList(removeOrdinals(body), ['1 of 3', '2 of 3', '3 of 3'], `every Remove is numbered by its display position: ${JSON.stringify(names)}`);
         ok(names.every((n) => !n.includes('r1') && !n.includes('r2') && !n.includes('r3')), 'the Remove ordinal is not an entry id');
-        const before = calls.length;
-        for (let i = 0; i < 3; i++) removeAt(body, i).click();
-        eq(calls.slice(before).filter((c) => c[0] === 'forgetSend').map((c) => c[1]).join(','), 'r1,r2,r3', 'each Remove forgets its own entry');
+        ['r1', 'r2', 'r3'].forEach((id, i) => eq(forgetByClick(body, calls, i), id, `Remove at row ${i} forgets ${id}`));
       });
 
       record(`${name}: whitespace twins get different Remove names`, () => {
@@ -318,7 +330,8 @@
         eq(uniqueNames(names), 2, `two names for ${JSON.stringify(names)}`);
         ok(names[0].includes('Q1 notes.txt'), 'the first Remove keeps its single space');
         ok(names[1].includes('Q1  notes.txt'), 'the second Remove keeps its double space');
-        ok(/1 of 2/.test(names[0]) && /2 of 2/.test(names[1]), `each whitespace twin is numbered: ${JSON.stringify(names)}`);
+        eqList(removeOrdinals(body), ['1 of 2', '2 of 2'], `each whitespace twin is numbered by its display position: ${JSON.stringify(names)}`);
+        ['n1', 'n2'].forEach((id, i) => eq(forgetByClick(body, calls, i), id, `Remove at row ${i} forgets ${id}`));
       });
 
       record(`${name}: a name that already ends like an ordinal still gets different Remove names`, () => {
@@ -329,10 +342,8 @@
         ] } }));
         const names = removeNames(body);
         eq(uniqueNames(names), 3, `three names for ${JSON.stringify(names)}`);
-        ok(names.every((n) => /[123] of 3/.test(n)), `every row is numbered by its place among all three: ${JSON.stringify(names)}`);
-        const before = calls.length;
-        removeAt(body, 2).click();
-        eq(calls.slice(before).filter((c) => c[0] === 'forgetSend').pop()[1], 'od2', 'the third Remove still forgets its own entry');
+        eqList(removeOrdinals(body), ['1 of 3', '2 of 3', '3 of 3'], `every row is numbered by its display position: ${JSON.stringify(names)}`);
+        ['od0', 'od1', 'od2'].forEach((id, i) => eq(forgetByClick(body, calls, i), id, `Remove at row ${i} forgets ${id}`));
       });
 
       record(`${name}: the exact new Remove has focus after a redraw`, () => {

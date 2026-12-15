@@ -10467,3 +10467,38 @@ Headless Chrome exits 0 whether the page passes or fails; the verdict is the `#s
 - Row heights are the page's own CSS, so the exact `scrollTop` numbers are that layout's; the check asserts 0 versus non-zero, not a shipping-window number.
 - The UI kit is a stand-in, and the outbox sits inside the Files page, so the records run in both Direct and Multi-device even though the outbox is mode-independent.
 - No real file transfer, device or screen input, contact, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
+
+# Receipt: exact Remove ordinals and per-row Remove clicks in the browser fixture
+
+- Worktree: this one (`t3-1dd53fe9-9b2a81d5e109ce48`)
+- Branch: `t3/tighten-file-transfer-remove-tests`, fast-forwarded from `94eb6cd1` to `00789297` (the worktree was clean)
+- Files: `shared/test/files-transfer-focus.html`, the Files transfer focus in a real browser row in `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+The Remove cases accepted any ordinal from 1 to 3 for every row (`/[123] of 3/`), so a page that rotated the numbers between rows still passed, and only the mixed and ordinal-collision examples clicked anything. The whitespace twins were never clicked.
+
+## What changed
+
+- `shared/test/files-transfer-focus.html`:
+  - `removeOrdinals` reads the trailing `(n of m)` from each Remove's collapsed name, and `eqList` compares the whole list, so each row must carry its own display position: `1 of 3`, `2 of 3`, `3 of 3` (and `1 of 2`, `2 of 2` for the twins).
+  - `forgetByClick` clicks one row's Remove, requires exactly one `forgetSend`, and returns its id. Every example loops its rows and asserts the exact id: `r1`, `r2`, `r3`; `n1`, `n2`; `od0`, `od1`, `od2`.
+  - The records and the other assertions are unchanged. No runtime file is edited.
+
+## Exits (read from the logs, local Chrome headless on macOS)
+
+| Check | Exit |
+|---|---|
+| headless Chrome `--dump-dom` on `file://$PWD/shared/test/files-transfer-focus.html`, this tree | Chrome 0; `#summary` `PASS - 20 passed, 0 failed` |
+| the same page in a disposable tree with `shared/ui-outbox.js` ordinals rotated (`index: n` → `(n % total) + 1`, `index: i + 1` → `((i + 1) % labels.length) + 1`) | Chrome 0; `#summary` `FAIL - 14 passed, 6 failed`, one per mode per example, each on the exact-position ordinal (`expected ["1 of 3","2 of 3","3 of 3"], got ["2 of 3","3 of 3","1 of 3"]`; twins `expected ["1 of 2","2 of 2"], got ["2 of 2","1 of 2"]`) |
+| `node shared/test/ui-files-transfer-focus.js` | 0 (`ui-files-transfer-focus: Pause, Resume and Remove keep their own transfer across a redraw`) |
+
+Headless Chrome exits 0 whether the page passes or fails; the verdict is the `#summary` line of the dumped DOM. The rotated run used a disposable tree under `~/orca/tmp` (the page plus copies of `mac/ui-files.js` and the rotated `shared/ui-outbox.js`); it was deleted and is not committed.
+
+## Limits
+
+- The browser is headless Chrome over `file://`; no accessibility tree is read, so names come from `aria-label` and the fallback text.
+- The UI kit, the batches and the outbox entries are stand-ins, and row heights are the page's CSS: the exact `scrollTop` numbers are that layout's, not the shipping window's.
+- The records run in both Direct and Multi-device even though the outbox is mode-independent.
+- No device or screen input, real data, contact, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
