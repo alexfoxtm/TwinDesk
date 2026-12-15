@@ -4057,3 +4057,19 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 **ACCEPT** for `t3/refresh-identity-guard`. Independent Grok review of the full correction, including the Astra access-denied change, passed. Applied linearly on the signed-app port so main advances only by fast-forward.
 
 **Keychain remains held.** Local follow-up `c1595a6f` preserves an encrypted login fallback across signing changes and refuses to write a new plaintext key. All 22 identity and keychain fixture checks passed. The real helper profile is still missing.
+
+## 2026-12-15 · Input lane tail test
+
+`shared/test/inputlane.js` counted the two tail resends from the first `mn 50` MOVE, so a loaded machine failed it nondeterministically. Under load the 50 `sendMove` calls span more than one 2 ms throttle window (`sendMove` flushes at once once `wait <= 0`), and an active ping also resends the latest move every 250 ms; both add MOVE packets after that first one, and the resend timers themselves can fire later than the fixed 40 ms wait.
+
+The fix stops the active ping, waits for the throttled stream and its tails to drain (two 40 ms quiet polls), then sends once on the idle lane and asserts the exact tail: `tail + 3` packets (the send and two resends), final position `[50, -50]`, and no more after 80 ms. The active ping is restored for the down test below. The throttle bound (`< 20` packets for 50 moves) and the final position are unchanged. No runtime code changed.
+
+| Check | Command | Result |
+|---|---|---|
+| Isolated | `node shared/test/inputlane.js` ×10 | 0 failed |
+| Under load | ×120 (3 rounds of 40 concurrent) | 0 tail failures; 1 unrelated `rtt` assertion (`rtt 102.341`) |
+| Control copy | unmutated `inputlane.js` in a scratch dir | exit 0 |
+| Missing resend | `TAIL_MS = [8]` | 3/3 exit 1 (`timed out`) |
+| Excess resend | `TAIL_MS = [8, 24, 40]` | 3/3 exit 1 (`two tail resends, and no more`) |
+
+`docs/tests.md` has no row for `shared/inputlane.js`, so nothing there became false and it is unchanged. The separate `rtt < 50` assertion (line 196) is still load-flaky; it is outside this task and left for the owner.

@@ -205,10 +205,26 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
     for (let i = 0; i < 50; i++) g.sendMove(mt2.add(1, -1));
     await until(() => moves.length && moves[moves.length - 1].mn === 50);
     assert.ok(moves.length < 20, `throttled (${moves.length} packets for 50 moves)`);
+
+    // The tail alone. A loaded machine spreads the 50 sends over more than one throttle window and
+    // lets an active ping send the latest move again, so counting from the first mn 50 packet is a
+    // race. Stop the active ping, let the stream and its tails drain, then a send on the idle lane
+    // is the only move in flight: it goes out at once, twice more after TAIL_MS, and stops.
+    g.active(false);
+    let settled = moves.length;
+    for (let quiet = 0; quiet < 2; ) {
+      await wait(40);
+      if (moves.length === settled) quiet++;
+      else { quiet = 0; settled = moves.length; }
+    }
     const tail = moves.length;
-    await wait(40);
-    assert.strictEqual(moves.length, tail + 2, 'two tail resends');
+    g.sendMove(mt2.add(0, 0));
+    await until(() => moves.length >= tail + 3, 4000);
+    assert.strictEqual(moves.length, tail + 3, 'two tail resends');
     assert.deepStrictEqual([moves[moves.length - 1].cx, moves[moves.length - 1].cy], [50, -50]);
+    await wait(80);
+    assert.strictEqual(moves.length, tail + 3, 'two tail resends, and no more');
+    g.active(true); // the down test below counts on the active (250 ms) ping
 
     g.sendEvent({ t: 'k.kd', code: 'KeyA', es: g.nextEs(), route: 1, mn: 50, mc: [50, -50] });
     await until(() => evs.length);
