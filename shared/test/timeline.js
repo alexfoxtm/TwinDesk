@@ -195,6 +195,18 @@ const tied = TL.build({
 });
 assert.deepStrictEqual(tied.map((it) => it.kind), ['clip', 'notif'], 'equal times keep source order');
 
+// One id in two lists: the newer row wins wherever it is, and an equal time keeps the first seen.
+const sameId = (state) => TL.build(state).map((it) => [it.id, it.at, it.title]);
+assert.deepStrictEqual(
+  sameId({ notifs: { history: [{ id: 'same', at: 100, title: 'history older' }], active: [{ id: 'same', at: 200, title: 'active newer' }] } }),
+  [['notif:same', 200, 'active newer']], 'a newer active row replaces an older history row');
+assert.deepStrictEqual(
+  sameId({ notifs: { history: [{ id: 'same', at: 200, title: 'history newer' }], active: [{ id: 'same', at: 100, title: 'active older' }] } }),
+  [['notif:same', 200, 'history newer']], 'an older active row never replaces a newer history row');
+assert.deepStrictEqual(
+  sameId({ notifs: { history: [{ id: 'same', at: 200, title: 'first' }], active: [{ id: 'same', at: 200, title: 'second' }] } }),
+  [['notif:same', 200, 'first']], 'equal times keep the first seen');
+
 assert.deepStrictEqual(byKind('clip').map((it) => it.kind).every((k) => k === 'clip'), true);
 const clips = TL.filter(items, { category: 'clip' });
 assert.ok(clips.length && clips.every((it) => it.kind === 'clip'));

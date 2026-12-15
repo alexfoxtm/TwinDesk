@@ -229,7 +229,7 @@
     (list || []).forEach((it, seq) => {
       if (!it || typeof it !== 'object') return;
       const prev = best.get(it.id);
-      if (!prev || it.at > prev.at || (it.at === prev.at && seq < prev.seq)) best.set(it.id, { it, seq });
+      if (!prev || it.at > prev.it.at) best.set(it.id, { it, seq });
     });
     return [...best.values()].sort((a, b) => b.it.at - a.it.at || a.seq - b.seq).map((x) => x.it);
   }
