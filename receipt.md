@@ -6214,3 +6214,55 @@ The red run failed in both modes on all three folded rows; the green run has hin
 - The unguarded-`.glass` row is a scratch demonstration that the SDK check catches what the stubs miss; it is not a test in the tree and no production file was changed for it.
 - The SDK is the one Xcode installed here (iPhoneOS 27.2); an older SDK could reject or accept differently.
 - No product edits. No device, input, contacts, signing, heavy build, stash, push or delegation.
+
+## 2026-12-15 · Photos grid keyboard focus across day headings and tile removal
+
+Worktree `~/.t3/worktrees/twindesk/t3-9c8fad00-b252f7796b232f86`, branch `t3/mac-photos-grid-keyboard-focus`, base `043bbfb2`. Head: this commit (the receipt is committed with it). Keyboard behavior only; the pagination and performance path is untouched. No push, device, input, signing, stash or delegation.
+
+**Checked first, with no change needed.** In the synthetic DOM a day heading is a plain `div` with `role="heading"` and no `tabindex`, so `tabIndex` is -1 and `focus()` on it leaves the active element alone; every `hub-tile` is a `button` and a tab stop in list order. Day headings are already outside the tab order, so that part is evidence only.
+
+**Two reproduced focus losses, both after a deletion.**
+
+1. When a tile was removed by a `media.delete` reply while it held the focus, `drop()` removed the node and the focus fell to the page body. The heading merge in the same path never took it (headings are not focusable).
+2. Confirming Remove in Select mode hid the Remove button that had the focus (Select mode ends), so a keyboard user pressing Remove twice lost the focus to the body.
+
+**Fix** (`shared/ui-media.js` only):
+
+- `drop()` remembers the focused tile and its list index, and after the removal and heading prune focuses the next surviving tile, else the tile before it, else `selectBtn`. A heading is never a target.
+- `confirmDeletion()` notes whether Remove had the focus before `paint()` and, after it, focuses `selectBtn` (the control that stays).
+
+**Tests** (`shared/test/ui-media.js`). The synthetic DOM now models focus: `document.activeElement`, `focus()`/`blur()`, `tabIndex` (a button or a control with tabindex is focusable, a plain div is not), and clearing the focus when the active node is removed, replaced or hidden. Two tests: the heading/tab-stop check plus focus after removing the focused tile (next tile, merged heading, previous tile at the end, Select when empty), and the Remove confirmation.
+
+Commands and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; exit read from the log):
+
+| Check | Exit |
+|---|---|
+| `node --test shared/test/ui-media.js`, before the fix | 1 (2 fail: focus on the body after each removal) |
+| the same, after the fix | 0 (17/17 pass) |
+| Mutant: the `drop()` focus block removed | 1 (only the tile-removal test fails) |
+| Mutant: the `confirmDeletion()` focus move removed | 1 (only the Remove test fails) |
+| `node --check shared/ui-media.js` and `node --check shared/test/ui-media.js` | 0 each |
+| Adjacent: `photo-move`, `photo-alerts`, `photo-backup-lazy`, `ui-messages`, `phonehub-link.test` | 0 each |
+
+**Limits.** The fixture is a synthetic DOM in a `vm`: it models focus and the blur on removal or hiding, not real browser focus or tab navigation. No rendered browser check ran, and no visual change was made, so there is nothing to appearance-check. No Android, iOS, Mac or Electron build ran.
+
+## 2026-12-15 · Photos grid keyboard: next survivor chosen before the filter (round 2, SubQ writer FIX)
+
+Worktree `~/.t3/worktrees/twindesk/t3-9c8fad00-b252f7796b232f86`, branch `t3/mac-photos-grid-keyboard-focus`, base `07ce08d7`. Scope: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No push, device, input, contacts, signing, stash, delegation or heavy build.
+
+**Review HOLD.** After deleting A and B from `[A, B, C, D]` while B held the focus, `drop()` filtered the list first and then indexed it at B's old index (1), so the focus landed on D. It must land on C, the next survivor.
+
+**Fix** (`drop()` in `shared/ui-media.js`): the next survivor is chosen in the list as it was before the filter, as the viewer does for its own next item: the first survivor after the focused tile, else the first before it. The tile lookup and the Select fallback are unchanged, so the previous and empty cases keep their behavior.
+
+**Red-first test** (`shared/test/ui-media.js`): `[a, b, c, d]` focused on `b`, then `a` and `b` deleted, asserts the focus is on `c`; a further single delete at the end keeps the previous-tile fallback, and the last delete keeps the Select fallback.
+
+Commands and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; exit read from the log):
+
+| Check | Exit |
+|---|---|
+| `node --test shared/test/ui-media.js`, before the fix | 1 (1 of 18 fails: `focus moves to the next survivor, C`, actual D) |
+| the same, after the fix | 0 (18/18 pass) |
+| `node --check shared/ui-media.js` and `node --check shared/test/ui-media.js` | 0 each |
+| Adjacent: `photo-move`, `photo-alerts`, `photo-backup-lazy`, `ui-messages`, `phonehub-link.test` | 0 each |
+
+**Limits.** The fixture is a synthetic DOM in a `vm`, not real browser focus. No rendered browser check ran and no visual change was made. No Android, iOS, Mac or Electron build ran.

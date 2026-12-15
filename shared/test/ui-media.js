@@ -77,6 +77,19 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
     };
   }
 
+  // Focus, as much as the photos grid needs it: a button or a control with tabindex can take
+  // focus, a plain div (a day heading) cannot, and removing or hiding the focused node hands
+  // the focus back to the body, as a browser does.
+  const focusState = { active: null };
+  const inside = (node, root) => {
+    for (let cur = node; cur; cur = cur.parentNode) if (cur === root) return true;
+    return false;
+  };
+  const detach = (n) => {
+    if (focusState.active && inside(focusState.active, n)) focusState.active = null;
+    n.parentNode = null;
+  };
+
   const el = (tag, props = {}, children = []) => {
     const listeners = new Map();
     const em = makeEmitter(listeners);
@@ -87,7 +100,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
       attrs: { ...(props.attrs || {}) },
       dataset: {},
       style: {},
-      hidden: false,
+      _hidden: false,
       disabled: false,
       value: '',
       title: '',
@@ -97,6 +110,13 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
       capturedPointers: new Set(),
       setPointerCapture(id) { this.capturedPointers.add(id); },
       releasePointerCapture(id) { this.capturedPointers.delete(id); },
+      get tabIndex() {
+        if (this.attrs.tabindex !== undefined) return Number(this.attrs.tabindex);
+        if (this.disabled) return -1;
+        return ['button', 'select', 'input', 'textarea', 'a'].includes(this.tag) ? 0 : -1;
+      },
+      focus() { if (this.tabIndex >= 0) focusState.active = this; },
+      blur() { if (focusState.active === this) focusState.active = null; },
       getBoundingClientRect() { return typeof this._rect === 'function' ? this._rect() : (this._rect || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }); },
       closest(sel) {
         let cur = this;
@@ -116,7 +136,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
         if (!this.parentNode) return;
         const i = this.parentNode.children.indexOf(this);
         if (i >= 0) this.parentNode.children.splice(i, 1);
-        this.parentNode = null;
+        detach(this);
       },
       matches(selector) {
         return selector.split(',').map((s) => s.trim()).some((s) => {
@@ -154,7 +174,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
         }
       },
       replaceChildren(...nodes) {
-        for (const c of this.children) if (c && typeof c === 'object') c.parentNode = null;
+        for (const c of this.children) if (c && typeof c === 'object') detach(c);
         this.children = [];
         this.append(...nodes);
       },
@@ -163,6 +183,13 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
     Object.defineProperty(node, 'className', {
       get() { return node._className; },
       set(v) { node._className = String(v || ''); node.classList.sync(node._className); },
+    });
+    Object.defineProperty(node, 'hidden', {
+      get() { return node._hidden; },
+      set(v) {
+        node._hidden = !!v;
+        if (node._hidden && focusState.active && inside(focusState.active, node)) focusState.active = null;
+      },
     });
     if (tag === 'img') Object.defineProperty(node, 'src', {
       get() { return node.getAttribute('src'); },
@@ -177,6 +204,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
     node.append(...[].concat(children));
     return node;
   };
+  const bodyEl = el('body');
 
   let tab;
   const state = {
@@ -246,6 +274,8 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const docEm = makeEmitter(docListeners);
   const win = { I18n: I18n.create(locale), addEventListener: winEm.addEventListener, removeEventListener: winEm.removeEventListener, dispatch: winEm.dispatch };
   const doc = {
+    get activeElement() { return focusState.active || bodyEl; },
+    set activeElement(v) { focusState.active = v === bodyEl ? null : v; },
     getElementById: (id) => (id === 'content' ? contentEl : null),
     addEventListener: docEm.addEventListener,
     removeEventListener: docEm.removeEventListener,
@@ -503,6 +533,86 @@ test('Paging a large library repaints only what changed and formats each day onc
   }
   // 600 distinct days over 10 pages. Formatting every loaded day again on each page was 3300 more.
   assert.ok(s.ops.dayLabels <= 600, `formatted ${s.ops.dayLabels} day labels`);
+});
+
+test('Photos grid keyboard: day headings are not tab stops and a removed focused tile hands focus to a tile', () => {
+  const f = mountMedia({ canRemove: true });
+  const d27 = localTs(2026, 11, 27, 12);
+  const d26 = localTs(2026, 11, 26, 12);
+  f.deliverList([
+    { id: 'a1', video: false, at: d26, name: 'A1.jpg', size: 10 },
+    { id: 'a2', video: false, at: d26, name: 'A2.jpg', size: 10 },
+    { id: 'b1', video: false, at: d27, name: 'B1.jpg', size: 10 },
+    { id: 'a3', video: false, at: d26, name: 'A3.jpg', size: 10 },
+    { id: 'u1', video: false, name: 'U1.jpg', size: 10 },
+  ]);
+
+  // The tab order is the tiles only: a day heading is a plain div with the heading role.
+  const stops = () => f.grid.children.filter((n) => n.tabIndex >= 0);
+  assert.deepEqual(f.dayHeadings().map((h) => h.getAttribute('role')), ['heading', 'heading', 'heading']);
+  assert.deepEqual(f.dayHeadings().map((h) => h.tabIndex), [-1, -1, -1], 'a day heading is not a tab stop');
+  assert.deepEqual(stops().map((n) => n.dataset.id), ['a1', 'a2', 'b1', 'a3', 'u1'], 'every tile is, in list order');
+
+  f.tileById('a1').focus();
+  f.dayHeadings()[0].focus();
+  assert.equal(f.doc.activeElement, f.tileById('a1'), 'a heading cannot take the focus');
+
+  // The focused tile leaves: the next tile gets the focus, never the heading, and the two
+  // A headings that become adjacent merge under one.
+  f.tileById('b1').focus();
+  f.deliverDelete({ ids: ['b1'], failed: 0, confirm: 0 });
+  assert.equal(f.doc.activeElement, f.tileById('a3'), 'focus moves to the next tile');
+  assert.equal(f.dayHeadings().length, 1, 'the merged heading is the only one left');
+
+  // At the end of the list the focus goes back to the tile before it.
+  f.tileById('u1').focus();
+  f.deliverDelete({ ids: ['u1'], failed: 0, confirm: 0 });
+  assert.equal(f.doc.activeElement, f.tileById('a3'), 'focus moves to the previous tile at the end');
+
+  // No tile is left: the toolbar, never the page body.
+  f.tileById('a1').focus();
+  f.deliverDelete({ ids: ['a1', 'a2', 'a3'], failed: 0, confirm: 0 });
+  assert.deepEqual(f.tileIds(), []);
+  assert.deepEqual(f.dayHeadings(), []);
+  assert.equal(f.doc.activeElement, f.selectBtn, 'with no tiles left the focus falls back to Select');
+});
+
+test('Photos grid keyboard: deleting several tiles picks the next survivor from the old list, not the old index', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList(['a', 'b', 'c', 'd'].map((id) => ({ id, video: false, at: day, name: `${id.toUpperCase()}.jpg`, size: 10 })));
+
+  // A and B leave while B holds the focus. The survivor after B is C; indexing the filtered
+  // [C, D] at B's old index (1) would reach D instead.
+  f.tileById('b').focus();
+  f.deliverDelete({ ids: ['a', 'b'], failed: 0, confirm: 0 });
+  assert.deepEqual(f.tileIds(), ['c', 'd']);
+  assert.equal(f.doc.activeElement, f.tileById('c'), 'focus moves to the next survivor, C');
+
+  // With nothing after it, the focus still goes back to the nearest survivor before it.
+  f.tileById('d').focus();
+  f.deliverDelete({ ids: ['d'], failed: 0, confirm: 0 });
+  assert.equal(f.doc.activeElement, f.tileById('c'), 'focus moves to the previous tile at the end');
+
+  // With no tile left, the toolbar, never the page body.
+  f.tileById('c').focus();
+  f.deliverDelete({ ids: ['c'], failed: 0, confirm: 0 });
+  assert.deepEqual(f.tileIds(), []);
+  assert.equal(f.doc.activeElement, f.selectBtn, 'with no tiles left the focus falls back to Select');
+});
+
+test('Photos grid keyboard: confirming Remove keeps the focus on a visible control', () => {
+  const f = mountMedia({ canRemove: true });
+  f.deliverList([{ id: 'i1', video: false, at: localTs(2026, 11, 27, 12), name: 'IMG_1.jpg', size: 10 }]);
+  f.selectBtn.onclick();
+  f.tileById('i1').onclick();
+  f.removeBtn.focus();
+  assert.equal(f.doc.activeElement, f.removeBtn);
+  f.removeBtn.onclick(); // arms the question
+  f.removeBtn.onclick(); // confirms and sends media.delete
+  assert.equal(f.asked.at(-1).t, 'media.delete');
+  assert.equal(f.removeBtn.hidden, true, 'the Remove button leaves with Select mode');
+  assert.equal(f.doc.activeElement, f.selectBtn, 'the focus moves to the control that stays');
 });
 
 test('Day headings follow the app language', () => {
