@@ -71,6 +71,12 @@ kbd.key { font: 12px -apple-system, sans-serif; padding: 2px 7px; border-radius:
 .hist-text { flex: 1; min-width: 0; }
 .hist-preview { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hist-text .hint { color: var(--muted); font-size: 12px; }
+/* Files: a long file or folder name wraps in place of pushing a control out of a narrow card.
+   anywhere (not break-word) also lowers the min-content width, so a grid track or a flex row
+   shrinks to the card instead of growing past it. */
+#page-files .row .text,
+#page-files .hist-text,
+#page-files .note { overflow-wrap: anywhere; }
 
 /* Activity timeline */
 .tl-bar { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 4px; }
