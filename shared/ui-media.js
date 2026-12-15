@@ -197,6 +197,7 @@ UI.tab({
     let thumbsPhone = null;
     const tiles = new Map(); // id -> tile element
     let viewing = null;
+    let viewerOpener = ''; // the id of the tile the viewer was opened from, to return the keyboard there
     let galleryPhone = null; // the phone and session that populated the current results
     let zoom = MIN_ZOOM;
     let panX = 0;
@@ -848,10 +849,13 @@ UI.tab({
       const focusAfter = focusedAt >= 0 ? items.slice(focusedAt + 1).find((x) => !gone.has(x.id)) : null;
       const focusBefore = focusedAt >= 0 ? items.slice(0, focusedAt).reverse().find((x) => !gone.has(x.id)) : null;
       let switchedViewing = false;
+      let closeViewing = false;
       if (viewing && gone.has(viewing.id)) {
         const i = items.indexOf(viewing);
         const nextIt = items.slice(i + 1).find((x) => !gone.has(x.id)) || items.slice(0, i).reverse().find((x) => !gone.has(x.id));
-        view(nextIt || null);
+        // With no survivor the viewer closes after the removal, so returning its focus never
+        // targets a tile that is leaving.
+        if (nextIt) view(nextIt); else closeViewing = true;
         switchedViewing = true;
       }
       items = items.filter((x) => !gone.has(x.id));
@@ -873,6 +877,7 @@ UI.tab({
         grid.replaceChildren(el('div', { class: 'hub-empty', text: tr(kind === 'all' ? 'No photos or videos' : kind === 'videos' ? 'No videos' : kind === 'screenshots' ? 'No screenshots' : 'No photos') }));
         lastDayKey = '';
       }
+      if (closeViewing) view(null);
       if (viewing) {
         const i = items.indexOf(viewing);
         prev.disabled = i <= 0;
@@ -881,14 +886,37 @@ UI.tab({
       }
     }
 
+    // Closing hides the viewer's controls, and a removal may have taken the tile it was opened
+    // from: the keyboard goes back to the grid (the opener, else the picture last shown, else
+    // Select), never to the page body. A live tile that kept the focus is already the answer.
+    function returnViewerFocus(last) {
+      const opener = viewerOpener;
+      viewerOpener = '';
+      if (page.hidden) return;
+      const active = document.activeElement;
+      if (active && active.classList && active.classList.contains('hub-tile')) return;
+      (tiles.get(opener) || tiles.get(last && last.id) || selectBtn).focus();
+    }
+
     function view(it) {
+      const wasOpen = !viewer.hidden;
+      const last = viewing;
       resetZoom();
       viewing = it;
       viewer.hidden = !it;
       confirmBig = null;
       bigData = '';
       paintBig();
-      if (!it) { bigImg.removeAttribute('src'); return; }
+      if (!it) {
+        bigImg.removeAttribute('src');
+        if (wasOpen) returnViewerFocus(last);
+        return;
+      }
+      // Only opening from the grid sets the opener: stepping or a later picture keeps it.
+      if (!wasOpen) {
+        const active = document.activeElement;
+        viewerOpener = active && active.classList && active.classList.contains('hub-tile') ? active.dataset.id : '';
+      }
       if (thumbs.get(it.id)) bigImg.src = thumbs.get(it.id); else bigImg.removeAttribute('src');
       bigName.textContent = it.name;
       bigSub.textContent = [new Date(it.at).toLocaleString(), it.w && it.h ? `${it.w} × ${it.h}` : '', UI.bytes(it.size || 0), it.album].filter(Boolean).join(', ');

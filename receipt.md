@@ -6615,3 +6615,62 @@ test file matches its committed form.
 - Test-only: no product code changed, no build ran, nothing installed.
 - The fake DOM is a stand-in page; no real browser, device or input was involved.
 - No contacts, signing, stash, push or delegation.
+
+---
+
+# Receipt: Photos viewer closing keeps the keyboard in the grid
+
+- Branch: `t3/photos-viewer-escape-focus`, base `63ac94ab` (fork main).
+- Scope: Mac Photos viewer focus only. No picker, zone or heading change.
+
+## Why
+
+Closing the viewer (`Escape`, or the Close button, or a removal that empties the
+viewer) hid the focused viewer control, so the browser dropped focus to the page
+body. That is an accessibility regression for keyboard users: the same test file
+already asserts that a tile removal never lands on the body, but the viewer had
+no such rule. It reproduced in the synthetic DOM, which models the blur on
+hiding and removal the way a browser does.
+
+## What changed
+
+`shared/ui-media.js` (+32/−2):
+
+- `view()` records the tile that had focus when the viewer opens (never on a
+  step or a later picture), and on close calls `returnViewerFocus(last)`.
+- `returnViewerFocus()` focuses the opener tile, else the picture last shown,
+  else the Select control; it does nothing when the page is hidden or a live
+  tile already kept the focus.
+- `drop()` closes the viewer after the removal when no survivor is left, so the
+  closing focus can never target a tile that is leaving.
+
+`shared/test/ui-media.js` (+36): one synthetic regression test covering Escape
+after navigation (opener), a removed opener (last shown tile), and the last
+tiles leaving (Select).
+
+`docs/tests.md`: the Photos grid keyboard row now states the viewer-closing
+focus rule and its three cases.
+
+## Tests
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression test before the fix | `node --test shared/test/ui-media.js` | 1 (failed at `Escape returns focus to the opener after navigation`) |
+| Suite after the fix | `node --test shared/test/ui-media.js` | 0 (20/20 pass, 0 fail) |
+| Syntax, source | `node --check shared/ui-media.js` | 0 |
+| Syntax, test | `node --check shared/test/ui-media.js` | 0 |
+
+Mutation checks (each reverted afterwards, file restored from a copy):
+
+- Without the close restore: fails at `Escape returns focus to the opener after navigation`.
+- With the opener only, no last-shown fallback: fails at `with the opener gone focus lands on the last viewed tile`.
+- With the old close-before-removal order: fails at `with no tile left the focus falls back to Select`.
+
+## Limits
+
+- The test runs in the synthetic DOM of `shared/test/ui-media.js`; it models
+  focus, focusability and the blur on hiding or removal, not real browser focus.
+- No real photos, device, screen input, contacts, signing, push or heavy build
+  were used.
+- `receipt.md` keeps the `docs/tests.md` row's status `new`: the rule is asserted
+  by the test above, but only in the synthetic DOM.
