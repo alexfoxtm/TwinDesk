@@ -13,6 +13,8 @@
 //               hidden here (the cell of that device's row in this computer's column); every other app
 //               from it shows as above
 // Quiet = still in Recent and Messages, only the pop-up is left out.
+// A session pause (Notifications › Showing here › Pause pop-ups) is in memory only: it is never in
+// settings, so clean() and saved() never carry it, and restarting TwinDesk resumes.
 'use strict';
 
 const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -74,6 +76,12 @@ function inQuiet(q, date = new Date()) {
   return a < b ? n >= a && n < b : n >= a || n < b;
 }
 
+// The session-only pause: one flag per process, held in memory. It behaves like a quiet rule for
+// pop-ups and leaves Hide, the per-app choices and the saved schedule exactly as they are.
+let paused = false;
+function setPaused(on) { paused = on === true; }
+function isPaused() { return paused; }
+
 // What a phone's notification gets here: 'show' (a pop-up and the list), 'quiet' (the list only) or
 // 'hide' (nothing). m: the notif as it came.
 // origin: the device it started on (Multi-device), for fromApps.
@@ -86,6 +94,7 @@ function modeOf(cfg, m, date, origin) {
   if (own && own.mode === 'quiet') return 'quiet';
   if (c.style === 'none') return 'quiet'; // Pop-ups › None: every app's go in Recent only
   if (inQuiet(c.quiet, date)) return 'quiet';
+  if (paused) return 'quiet'; // paused for this session: the list and Messages still get it
   return 'show';
 }
 
@@ -108,4 +117,4 @@ function saved(nf) {
   return { style: c.style || '', look: c.look || 'card', otpCopy: !!c.otpCopy, takeAll: !!(nf && nf.takeAll === true), quiet: c.quiet || { on: false, from: '22:00', to: '07:00' }, phoneApps: apps, fromApps };
 }
 
-module.exports = { clean, saved, inQuiet, modeOf, HHMM };
+module.exports = { clean, saved, inQuiet, modeOf, setPaused, isPaused, HHMM };
