@@ -1446,6 +1446,89 @@ test('profileExpiry: the earliest valid TwinDesk profile for the exact device, r
   assert.equal(decodes(), reads + 3, 'forgetting this device invalidates just its cached facts');
 });
 
+// A decode gate: cms calls after `after` completed ones wait until release(), so a test can act
+// while a lookup is in flight. `reached` resolves when the first call is held.
+function decodeGate(f, after = 0) {
+  let seen = 0;
+  let release;
+  let reached;
+  const blocked = new Promise((resolve) => { release = resolve; });
+  const held = new Promise((resolve) => { reached = resolve; });
+  const base = f.exec;
+  return {
+    reached: held,
+    release: () => release(),
+    exec: async (file, args, options) => {
+      if (file === '/usr/bin/security' && args[0] === 'cms') {
+        seen++;
+        if (seen > after) { reached(); await blocked; }
+      }
+      options?.signal?.throwIfAborted();
+      return base(file, args, options);
+    },
+  };
+}
+
+test('profileExpiry: concurrent lookups for the same device decode each profile once', async (t) => {
+  const f = await fixture(t);
+  const decodes = () => f.calls.filter((c) => c[0] === '/usr/bin/security' && c[1] === 'cms').length;
+  const [ipad, spelled] = await Promise.all([
+    f.developer.profileExpiry(IPAD),
+    f.developer.profileExpiry(IPAD.toLowerCase()),
+  ]);
+  assert.equal(ipad, f.ends);
+  assert.equal(spelled, f.ends, 'the same exact device in another spelling shares the lookup');
+  assert.equal(decodes(), 3, 'one decode per profile, not one set per caller');
+  assert.equal(await f.developer.profileExpiry(IPAD), f.ends);
+  assert.equal(decodes(), 3, 'the shared result is remembered');
+});
+
+test('profileExpiry: concurrent lookups for different devices do not share work', async (t) => {
+  const f = await fixture(t);
+  const decodes = () => f.calls.filter((c) => c[0] === '/usr/bin/security' && c[1] === 'cms').length;
+  const [ipad, iphone] = await Promise.all([
+    f.developer.profileExpiry(IPAD),
+    f.developer.profileExpiry(IPHONE),
+  ]);
+  assert.equal(ipad, f.ends);
+  assert.equal(iphone, 0, 'the iPhone has no profiles of its own');
+  assert.equal(decodes(), 6, 'each exact device keeps its own lookup');
+});
+
+test('profileExpiry: aborting one caller cancels only that wait, not the shared decode', async (t) => {
+  const f = await fixture(t);
+  const gate = decodeGate(f, 1);
+  const developer = create({ exec: gate.exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+  const decodes = () => f.calls.filter((c) => c[0] === '/usr/bin/security' && c[1] === 'cms').length;
+  const first = new AbortController();
+  const second = new AbortController();
+  const aborted = developer.profileExpiry(IPAD, first.signal);
+  const kept = developer.profileExpiry(IPAD, second.signal);
+  await gate.reached;
+  first.abort();
+  gate.release();
+  await assert.rejects(aborted, { name: 'AbortError' });
+  assert.equal(await kept, f.ends, 'the other caller still gets the exact device result');
+  assert.equal(decodes(), 3, 'the shared decode finished once, not restarted');
+});
+
+test('profileExpiry: forgetting a device during a lookup starts a fresh one and remembers only that', async (t) => {
+  const f = await fixture(t);
+  const gate = decodeGate(f);
+  const developer = create({ exec: gate.exec, ipa: f.ipa, tmp: f.temp, profileDirs: [f.profileDir] });
+  const decodes = () => f.calls.filter((c) => c[0] === '/usr/bin/security' && c[1] === 'cms').length;
+  const first = developer.profileExpiry(IPAD);
+  await gate.reached;
+  developer.forget(IPAD);
+  const second = developer.profileExpiry(IPAD);
+  gate.release();
+  assert.equal(await first, f.ends);
+  assert.equal(await second, f.ends);
+  assert.equal(decodes(), 6, 'the invalidated lookup did not serve the fresh one');
+  assert.equal(await developer.profileExpiry(IPAD), f.ends);
+  assert.equal(decodes(), 6, 'the fresh result is the remembered one');
+});
+
 test('no receipt: the selected paired iPad with TwinDesk installed arms automatic refresh from its cached profiles', async (t) => {
   const expiry = Date.parse('2026-12-03T11:43:35Z') / 1000; // 06:43:35 EST, the earliest cached profile
   const due = (expiry - 3 * 86400) * 1000; // 2026-11-30 06:43:35 EST

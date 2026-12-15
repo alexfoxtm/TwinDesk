@@ -4057,3 +4057,33 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 **ACCEPT** for `t3/refresh-identity-guard`. Independent Grok review of the full correction, including the Astra access-denied change, passed. Applied linearly on the signed-app port so main advances only by fast-forward.
 
 **Keychain remains held.** Local follow-up `c1595a6f` preserves an encrypted login fallback across signing changes and refuses to write a new plaintext key. All 22 identity and keychain fixture checks passed. The real helper profile is still missing.
+
+## 2026-12-15 · Concurrent profile expiry lookups
+
+Worktree `~/.t3/worktrees/twindesk/t3-f182575f-d1c88d2a05ef792a` (writer 6/8, round 1/3), base `0e4afed0`. Head: this commit (the receipt is committed with it). No push, no device, no signing.
+
+`mac/ios-developer-sign.js` `profileExpiry` started one full profile decode per caller, so two identical concurrent lookups ran six `security cms` decodes for three profiles. The change keeps the settled facts per exact device and listing, and adds one map of in-flight decodes keyed by exact device and listing. A second identical lookup joins that decode. Each caller races the shared promise against its own signal, so an abort rejects only that caller. The shared decode runs on an internal controller and is aborted only when its last waiting caller leaves. `forget` retires the settled and in-flight entries for that device without cancelling a decode under callers already waiting; their result is not remembered. The decode still uses the same `profiles()` rules as `install()`, and no signing path changed.
+
+Measurements (`security cms` calls; synthetic fixture, three profiles, via `decodeGate`):
+
+| Scenario | Before | After |
+|---|---|---|
+| Two concurrent lookups of the same device (either spelling) | 6 | 3 |
+| Abort one of two concurrent callers, then finish | 4 | 3 |
+| Two concurrent lookups of different devices | 6 | 6 |
+| Forget during a lookup, then a fresh lookup | 6 | 6 |
+
+Commands and exits (pinned Node v22.24.0, `~/orca/tmp/node-22.24.0/bin/node`; exit read from the log):
+
+| Check | Exit |
+|---|---|
+| `node --test --test-name-pattern profileExpiry mac/test/ios-developer-sign.test.js`, before the change | 1 (2 of 5 failed: `6 !== 3` and `4 !== 3`) |
+| same, after the change | 0 (5/5) |
+| same, 20 consecutive runs | 0 each (0 failed runs) |
+| `node --test mac/test/ios-developer-sign.test.js` | 0 (43/43) |
+| `node --test mac/test/stage-ios-ipa.test.js` | 0 |
+| `node shared/test/iossign.js` | 0 |
+| `node shared/test/ui-ios-sign.js` | 0 |
+| `node --check mac/ios-developer-sign.js` and `node --check mac/test/ios-developer-sign.test.js` | 0 each |
+
+Coverage row added: `docs/tests.md` · Mac iOS profile expiry lookup.

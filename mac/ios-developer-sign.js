@@ -465,7 +465,27 @@ function create({
   // install for this exact device would choose (the same rules as install()); 0 when any of them is
   // missing, expired or invalid. Read only: no signing, Xcode, keychain or device. Remembered per
   // device and profile listing (names, sizes, times), so it decodes again only after a change.
+  // Identical concurrent lookups share one decode. Each caller keeps its own cancellation, and the
+  // shared decode stops only when its last caller has left.
   const expiryKnown = new Map();
+  const expiryPending = new Map();
+
+  // Await shared work, but let each caller cancel only its own wait.
+  async function cancellable(promise, signal) {
+    signal.throwIfAborted();
+    if (typeof signal.addEventListener !== 'function') return promise;
+    let onAbort;
+    const aborted = new Promise((_, reject) => {
+      onAbort = () => reject(signal.reason ?? Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }));
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([promise, aborted]);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+
   async function profileExpiry(udid, signal = new AbortController().signal) {
     if (typeof udid !== 'string' || !UDID.test(udid)) return 0;
     const exact = udid.toUpperCase();
@@ -488,12 +508,44 @@ function create({
     const key = stamps.sort().join('\n');
     const prior = expiryKnown.get(exact);
     if (prior?.key === key && (!prior.expires || prior.expires * 1000 > Date.now())) return prior.expires;
-    const work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-expiry-'));
+    signal.throwIfAborted();
+
+    const pendingKey = `${exact}\0${key}`;
+    let pending = expiryPending.get(pendingKey);
+    if (!pending) {
+      const controller = new AbortController();
+      const entry = { controller, waiters: 0, settled: false };
+      // A decode failure is 0 for every caller, as before. A setup or cleanup failure still
+      // rejects, so the caller's own signal decides whether it is an abort or an error.
+      entry.promise = (async () => {
+        const work = await fs.mkdtemp(path.join(tmp, 'twindesk-ios-expiry-'));
+        try {
+          try { return { expires: minimum(await profiles(work, exact, controller.signal)) }; }
+          catch { return { failed: true }; }
+        } finally {
+          await fs.rm(work, { recursive: true, force: true });
+        }
+      })();
+      const settle = () => {
+        entry.settled = true;
+        if (expiryPending.get(pendingKey) === entry) expiryPending.delete(pendingKey);
+      };
+      entry.promise.then(settle, settle);
+      entry.promise.catch(() => {}); // a decode nobody waits on any more must not go unhandled
+      expiryPending.set(pendingKey, entry);
+      pending = entry;
+    }
+    pending.waiters++;
     let expires = 0;
-    try { expires = minimum(await profiles(work, exact, signal)); } catch {
-      signal.throwIfAborted();
+    try {
+      const outcome = await cancellable(pending.promise, signal);
+      if (!outcome.failed) expires = outcome.expires;
     } finally {
-      await fs.rm(work, { recursive: true, force: true });
+      pending.waiters--;
+      if (!pending.waiters && !pending.settled) {
+        if (expiryPending.get(pendingKey) === pending) expiryPending.delete(pendingKey);
+        pending.controller.abort();
+      }
     }
     signal.throwIfAborted();
     if (expiryKnown.get(exact) === token) Object.assign(token, { key, expires });
@@ -632,7 +684,16 @@ function create({
   }
 
   // bundled(): an IPA is there to install (stored, or the legacy copy in the app).
-  return { bundled: () => !!source(), source, stored, storedInfo: () => known?.info || null, list, apps, profileExpiry, forget: (udid) => expiryKnown.delete(udid.toUpperCase()),
+  return { bundled: () => !!source(), source, stored, storedInfo: () => known?.info || null, list, apps, profileExpiry,
+    forget: (udid) => {
+      const exact = udid.toUpperCase();
+      expiryKnown.delete(exact);
+      // An in-flight lookup is retired for new callers. Callers already waiting keep their result,
+      // no part of it is remembered, and their decode is not cancelled under them.
+      for (const pendingKey of expiryPending.keys()) {
+        if (pendingKey.startsWith(`${exact}\0`)) expiryPending.delete(pendingKey);
+      }
+    },
     accountStatus: renewer?.accountStatus, accountPrefsKey: renewer?.accountPrefsKey, watchAccount: renewer?.watchAccount, install };
 }
 
