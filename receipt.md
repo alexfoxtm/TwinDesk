@@ -7148,3 +7148,85 @@ counts, not a vacuous assertion.
   read the repository's own `shared/ui-media.js` in place, read-only.
 - The probe totals are for this synthetic library (10 pages, 120 items a page, 2 a day); another
   page size gives different totals.
+
+---
+
+# Receipt R2: empty probe rejected, append comment corrected, day row matches cb8ba73e (SubQ writer, review round 2)
+
+- Worktree: `.t3/worktrees/twindesk/t3-29fde6be-671bd6126e551103`
+- Branch: `t3/probe-photos-day-picker`, base `98368f53`; HEAD before this commit `ed289169` (R1).
+- Files: `shared/test/photos-day-picker.html`, the matching `docs/tests.md` row, this receipt.
+  No product code (`shared/ui-media.js` untouched). No device or input, real photos, contacts,
+  real profile, signing, stash, push, delegation or heavy build. `AGENTS.md` needed no change:
+  the fixture is indexed from `docs/tests.md`.
+
+## Why (the R2 findings)
+
+1. `?probe=` (present but empty) was read as "no probe", because the check was `if (probe)`, so an
+   explicit empty value silently ran the ordinary checks instead of being rejected as unknown.
+   Only an absent parameter should do that.
+2. The comment above `metrics.pagingReattach` still said `replaceChildren` removes and reinserts
+   the kept nodes. That is true only of the rebuilding picker; the appending picker attaches each
+   new option and moves none.
+3. The Photos day headings row had drifted from the accepted `cb8ba73e` row and lost the
+   `98368f53` baseline label.
+
+## What changed
+
+- The probe check is `probe !== null`: absent (`null`) runs the ordinary checks, while a present
+  value, including an empty `?probe=`, goes through `PROBES` and fails as unknown. The result
+  line names an empty value `(empty)`.
+- The `pagingReattach` comment now says the records are the browser's own and distinguishes the
+  appending from the rebuilding counts; the header comment says an empty or unknown value fails.
+- `docs/tests.md`: the row is `cb8ba73e`'s exactly (keeping "two class toggles per page" and
+  "appending the pages attaches each option once and removes none") plus the R1 probe sentence,
+  and it labels `98368f53` as the baseline where `replaceChildren` reattached.
+
+## Verification
+
+Headless Chrome 158.0.8127.108, in a disposable tree (`~/orca/tmp/photos-probe-r2.*`, script
+`~/orca/tmp/photos-probe-r2-run.sh`): `shared/test/photos-day-picker.html` beside either this
+branch's `shared/ui-media.js` or `cb8ba73e`'s from `git show`. The exit is the grep for a PASS
+summary, read from the dumped DOM:
+
+```
+CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+"$CHROME" --headless=new --disable-gpu --virtual-time-budget=5000 \
+  --user-data-dir=<scratch>/profile --dump-dom "file://<page><query>" | grep -q '<p id="summary">PASS'
+```
+
+| Picker (page) | Query | Exit | Summary |
+|---|---|---|---|
+| `cb8ba73e` (scratch copy) | none | 0 | PASS — 7 passed, 0 failed |
+| `cb8ba73e` | `?probe=append` | 0 | PASS — 8 passed, 0 failed |
+| `cb8ba73e` | `?probe=rebuild` | 1 | FAIL — 7 passed, 1 failed |
+| `cb8ba73e` | `?probe=` | 1 | FAIL — 7 passed, 1 failed |
+| `cb8ba73e` | `?probe=bogus` | 1 | FAIL — 7 passed, 1 failed |
+| base `98368f53` (this branch) | none | 0 | PASS — 7 passed, 0 failed |
+| base | `?probe=append` | 1 | FAIL — 7 passed, 1 failed |
+| base | `?probe=rebuild` | 0 | PASS — 8 passed, 0 failed |
+| base | `?probe=` | 1 | FAIL — 7 passed, 1 failed |
+| base | `?probe=bogus` | 1 | FAIL — 7 passed, 1 failed |
+
+The empty case before the fix, same page and base picker: `?probe=` exited 0 with
+`PASS — 7 passed, 0 failed`; now it exits 1 with `unknown probe ""; use append or rebuild`.
+Each picker still passes its own pin and fails the other's.
+
+| Check | Command | Exit |
+|---|---|---|
+| Inline scripts parse | `node --check` on each `<script>` body of the fixture | 0 each |
+| Product untouched and parses | `node --check shared/ui-media.js` | 0 |
+| Node suite | `node --test shared/test/ui-media.js` | 0 (19 tests, 19 pass, 0 fail) |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+The interpreter is `~/orca/tmp/node-22.24.0/bin/node` (22.24.0, the `.node-version` pin).
+
+## Limits
+
+- Headless Chrome on macOS, not the Electron app and not CI: this page is still an optional
+  fixture, outside the hosted gate.
+- The `cb8ba73e` product change is not an ancestor of this branch. The row now describes it, as
+  instructed, while this branch's `shared/test/ui-media.js` is the `98368f53` version; the
+  append assertions in the row come from `cb8ba73e`'s node test, not this branch's.
+- Synthetic items only, one time zone, English fallback; the native select popup and screen
+  readers are not exercised.
