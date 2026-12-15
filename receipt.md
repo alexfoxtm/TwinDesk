@@ -4949,3 +4949,230 @@ nothing before a separate press empties the grid and focuses Rows.
 
 `docs/tests.md`: the Mac Home tiles keyboard row now states the one-tile-per-hold rule and the
 fallback repeat case.
+
+## 2026-12-15 · Expired signing card
+
+Writer 2/8, round 1/3, on `0e4afed0`, branch `t3/polish-mac-signing-panel`. Some claims below are corrected in the round-2 receipt at the end of this file. Head: this commit, on top of `0e4afed0`.
+
+### What changed
+
+- `shared/ui-ios-sign.js`: the Expired card is marked `ios-expired`. Labels, consent, the Apple ID and password fields, their clearing, and every signing action are unchanged.
+- `mac/control.css`: rules scoped to `.ios-expired`. A row wraps, its text column may shrink, and its fields and buttons wrap instead of pushing past the card edge. Buttons keep the native `.btn` look; only their text may wrap.
+- `mac/dev/ios-sign-expired.html`: a dev fixture that renders the real card through the real page code, with a stand-in UI kit and forced German copy, at 320, 484 and 760 px, plus the not-seen and saved-session states at 484 px.
+- `shared/test/ui-ios-sign.js`: asserts the Expired card carries the `ios-expired` hook.
+- `docs/tests.md`: the Mac iOS signing identity row records the hook.
+
+### Evidence
+
+- `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-ios-sign.js` (the `.node-version` pin): exit 0, `ui-ios-sign: ok`.
+- Fixture rendered in Chrome through `agent-browser` at a 1500×1400 viewport. At 320 px on the base, the Apple ID and password fields and the second button were cut off at the card edge. After the change, both fields and both long German buttons wrap inside the card. 484 px (the minimum Mac window's content width: 760 − 220 sidebar − 56 page padding) and 760 px keep the native label-left/control-right row. Screenshots kept in `~/orca/tmp/ios-sign-fixture/`.
+
+### Limitations
+
+- The wrapping is verified by rendering the fixture, not by the Node test; the test pins only the class hook the styling selects.
+- German copy stands in for long translations; no other language was rendered, and only the light appearance was.
+- No live Mac window was resized, and no device, input, account, signing, network or heavy build was used.
+
+## 2026-12-15 · Expired signing card, round 2
+
+Writer 2/8, round 2/3, on `2785c9ab`, branch `t3/polish-mac-signing-panel`. Head: this commit, on top of `2785c9ab`.
+
+### Why
+
+Round 1 scoped the `.ios-expired` rules to `mac/control.css`, which only the Direct window loads. The Mesh window loads `mac/mesh/control.css` and `mac/mesh/control-pages.css`, so Mesh never got the wrapping.
+
+### What changed
+
+- `mac/control-layout.css`: the `.ios-expired` rules, moved here from `mac/control.css`. Both `mac/control.html` (Direct) and `mac/mesh/control.html` (Mesh) link this sheet after their own, so one rule set serves both windows. New rule `.ios-expired .row .controls:empty { display: none; }`: an empty controls cell was growing and taking width from the hint.
+- `mac/control.css`: the block removed.
+- `shared/ui-ios-sign.js`: the comment names `mac/control-layout.css`.
+- `mac/dev/ios-sign-expired.html`: the fixture takes `?mode=direct` (default) or `?mode=mesh`, loads both windows' real stylesheet sets and applies the chosen one with `media`, always with `mac/control-layout.css`. It renders the real card with a long device name (`Annas iPhone 15 Pro Max von der Arbeit`), German copy and a long Apple ID address in the fields and in the saved-session hint, at 320, 484 and 760 px plus the not-seen and saved-session states.
+- `shared/test/ui-ios-sign.js`: asserts `.ios-expired .row` and the `:empty` rule are in the layout sheet, that `mac/control.css` has no `.ios-expired`, and that both windows link the layout sheet.
+- `docs/tests.md`: the Mac iOS signing identity row says the wrapping lives in the layout sheet both windows load.
+
+### Corrections to the round-1 receipt
+
+| Round 1 said | What was observed |
+|---|---|
+| "its text column may shrink" | Understated. In Mesh, with no rules, the 320 px action row squeezed the hint to 47 px and the row grew to 303 px tall. In Direct, the empty controls cell grew and left the hint 219 px of a 294 px row. Both are fixed; the hint now gets 294 px in both modes at 320 px. |
+| "both fields and both long German buttons wrap inside the card" | There is one button, not two. The card shows `Refresh all` (or `Sign in and refresh all` when typing) when the device is seen, and `Search again` when it is not; they are mutually exclusive. Both fields show together only in the typed Apple ID form, and are hidden with a saved session or when the device is not seen. |
+| "only the light appearance was" rendered | True of round 1. This round renders light and dark for both modes and confirms the dark tokens apply (body `#1e1e1f`, muted text `#98989d`). |
+| "484 px (the minimum Mac window's content width: 760 − 220 sidebar − 56 page padding)" | Not asserted as a minimum. The sidebar is 200 px in `mac/control-layout.css`, so that arithmetic is stale, and the window's minimum width is 760 px (`mac/main.js`). 484 is a stress width, as the fixture now labels it. |
+
+### Evidence
+
+`~/orca/tmp/node-22.24.0/bin/node` is the `.node-version` pin.
+
+| Check | Command | Exit |
+|---|---|---|
+| UI fixture, green | `node shared/test/ui-ios-sign.js` | 0 (`ui-ios-sign: ok`) |
+| Mutant: rules put back in `mac/control.css` | the same, rules moved back | 1 (`did not match /\.ios-expired \.row \{/` on the layout sheet) |
+| Mutant: `:empty` rule removed | the same | 1 (`did not match /\.ios-expired \.row \.controls:empty \{ display: none; \}/`) |
+| Syntax of both changed JS files | `node --check` | 0 each |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`26 reachable, 0 not`) |
+
+Rendered in Chrome through `agent-browser` at a 1500×1400 viewport. After the change Direct and Mesh measure identically: at 320 px the header row is 131 px tall with the hint at 294 px and the controls cell at 0, the two field rows are 95 px with a 260 px input, and the action row is 98 px with one 231 px button; at 484 px the action row is 95 px with the hint at 189 px and one 259 px button; at 760 px the field rows are one line. No row has horizontal overflow (`scrollWidth === clientWidth`) at any width. Screenshots: `~/orca/tmp/ios-sign-fixture-r2/{direct,mesh}-{light,dark}.png`.
+
+Corrected in the round-3 receipt at the end of this file: at 484 px the 259 px is the controls cell; its visible button is 231 px.
+
+### Limitations
+
+- The wrapping is verified by DOM measurement and screenshots in Chrome, not by the Node test; the Node test pins the class hook and the sheet placement.
+- No live Mac window or Electron app ran, so the widths are fixture stage widths. 484 is a stress width, not the asserted minimum.
+- German stands in for long translations; no other language was rendered.
+- Dark appearance was forced through `prefers-color-scheme` in Chrome; the app follows the OS.
+- No device, input, contact, account, signing, network or heavy build was used, and nothing was pushed.
+
+## 2026-12-15 · Expired signing card, round 3
+
+Writer 2/8, round 3/3, on `94d5b937`, branch `t3/polish-mac-signing-panel`. Head: this commit, on top of `94d5b937`. No production change.
+
+### Why
+
+Round 2's measured sentence named the 484 px controls cell's width as the button's. It also left the layout evidence as a screenshot judgement; this round makes it a repeatable check over the existing fixture.
+
+### Correction to the round-2 measurement
+
+| Round 2 said | What was measured (Chrome, fixture stage) |
+|---|---|
+| "at 484 px the action row is 95 px with the hint at 189 px and one 259 px button" | At 484 px the action row's hint is 189 px (188.7), its controls cell is 259 px (259.3) and its visible button is 231 px (230.6). The 259 was the controls cell, not the button. The button is the same 231 px at 320 and 760. |
+
+The hint figure and the 259 px cell were right; only the button's width was misattributed. Direct and Mesh still measure identically.
+
+### What changed
+
+- `mac/dev/ios-sign-expired.html`: `?check` measures each rendered stage (stage, card, card overflow, and per row its scrollWidth against clientWidth, hint, text, controls and every button width) and writes JSON to `#layout-check`. It renders and sends nothing.
+- `mac/dev/ios-sign-layout-check.js` (new): runs that page in headless Chrome for `?mode=direct` and `?mode=mesh` with no npm dependency, and fails when a row overflows its box, the card overflows its stage, the action row loses its hint, controls cell or visible button, a button is wider than its controls cell, or Direct and Mesh differ at 320, 484 or 760 px. `CHROME` overrides the browser path.
+- `docs/tests.md`: the Mac iOS signing identity row records the layout check, and the command list says how to run it and that it needs Chrome.
+
+### Measurements at the required widths (Direct = Mesh)
+
+All rows at every width have `scrollWidth === clientWidth` (overflow 0), and the card never overflows its stage. The action row, the last row of the card:
+
+| Width | Hint | Controls cell | Visible button |
+|---|---|---|---|
+| 320 | 294 | 294 | 231 (230.6) |
+| 484 | 189 (188.7) | 259 (259.3) | 231 (230.6) |
+| 760 | 327 (326.7) | 397 (397.3) | 231 (230.6) |
+
+### Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Layout check, green | `node mac/dev/ios-sign-layout-check.js` | 0 (`ok: no row of the Expired card overflows at 320, 484 or 760 px, in Direct and Mesh`) |
+| Mutant: the hint cannot wrap | the same, `.ios-expired .row .hint { white-space: nowrap; }` added to `mac/control-layout.css` | 1 (16 failures, first `direct f1 row 1: overflows its box by 938 px`) |
+| Mutant: the `.ios-expired` rules removed | the same | 0, see Limits |
+| No Chrome | `CHROME=/nonexistent/chrome node mac/dev/ios-sign-layout-check.js` | 2 (`skip: no Chrome at /nonexistent/chrome; set CHROME=<path>. Nothing was checked.`) |
+| Syntax | `node --check mac/dev/ios-sign-layout-check.js` | 0 |
+| UI fixture | `node shared/test/ui-ios-sign.js` | 0 (`ui-ios-sign: ok`) |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+The mutant edit was reverted; `git diff --exit-code -- mac/control-layout.css` was clean afterwards.
+
+### Limits
+
+- The check measures overflow and structure; it does not assert the exact pixel values above. They depend on Chrome, its font, and the platform, and are recorded here as the reviewed measurement.
+- With the `.ios-expired` wrapping rules removed the check still exits 0: the base flex row squeezes the hint (53 px at 320 in Mesh) instead of overflowing. It is a guard against real overflow, not a regression test of the wrapping itself; `shared/test/ui-ios-sign.js` pins the rules' presence and sheet.
+- Chrome must be installed. Without it the check skips with exit 2, so a green run is the only run that proves anything. It is not in hosted CI.
+- Only the light appearance and the fixture's German copy were measured, at fixture stage widths, not in a live Mac window or Electron app.
+- No device, input, contact, account, signing, network or heavy build was used, and nothing was pushed.
+
+---
+
+# Receipt: an expired phone's notice while a healthy one is selected, round 2 (verification)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-25e86d0f-892b1d7c3cbf53f4`
+- Branch: `t3/fix-expiry-notice-delivery`, round-1 code head `62a780d5`
+- Head: this commit (the receipt is committed with it)
+- Files: `shared/test/iossign.js`, `docs/tests.md`, this receipt. No product code changed in this round.
+- Direction: complete the missing receipt with evidence, and verify the round-1 claims. No real notification, device, signing, contact message, stash, push, delegation or heavy build.
+
+## Why
+
+`62a780d5` changed `shared/iossign.js::_sayExpired` so a healthy selected phone no longer hides another known phone's expired TwinDesk. It carried no `receipt.md`, and its claim rested on one other expired phone.
+
+## Verified (synthetic fixtures, `shared/test/iossign.js`)
+
+- Several non-selected expiries at once: healthy selected phone, two known phones expired (one listed by this computer, one only remembered). Each is said once, in a stable order, with `seen: true` for the listed one and `seen: false` for the absent one, one `cfg.told` entry per device; a second pass says none, and the selection and the page's expired card do not move.
+- Legacy per-device dedup: a saved `told` string (`"udid expires"`) is read as that device's entry only, so it silences its own phone while another expired phone is still said; the legacy entry is kept beside the new ones and a newer expiry on the legacy phone is a new notice.
+- Consent and run gates: with the feature switched off, a changed expiry says nothing.
+- Selection, revive, signing and refresh behavior: untouched by this round; the round-1 file is unchanged.
+
+## UI check (`shared/iossign-host.js::showExpired`)
+
+- The notice names the device from the event (`TwinDesk has expired on {device}`), and a nameless one falls back to "your iPhone or iPad"; two events keep two titles.
+- `seen` chooses the body: click-to-refresh when this computer lists it, connect-by-cable when it does not.
+- Showing the notice opens nothing. A click calls `open()` once, with no device argument, so the notice cannot switch the selected target; the Mac renderers' `open` is `goTab('iossign')`.
+- Safe refusal: an unsupported `Notification`, a throwing constructor or a throwing `open` is swallowed (`null` / no throw), and nothing opens.
+- A revive for a named device that has left is still refused by the signer (existing fixture): the page cannot sign another device instead.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Signer fixture | `node shared/test/iossign.js` | 0 (`iossign: ok`) |
+| Signing page | `node shared/test/ui-ios-sign.js` | 0 (`ui-ios-sign: ok`) |
+| Headless install contract | `node shared/test/iossign-headless.js` | 0 (`iossign-headless: ok`) |
+| Keyring | `node shared/test/iossign-keyring.js` | 0 (`iossign-keyring: ok`) |
+| Syntax | `node --check shared/test/iossign.js` | 0 |
+| Reachability (docs row edited) | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+## Mutants (each applied alone, run, then reverted; all exit 1)
+
+| Mutant | Caught by |
+|---|---|
+| `_sayExpired` back to one device (`[this._expired('')]`) | `each other phone’s expiry is said, offline as not seen` |
+| the legacy string no longer read | `the legacy shape still remembers A` (the older fixture) |
+| `showExpired` body always the seen one | `not seen now: connect first` |
+
+## Docs corrected
+
+`docs/tests.md`, Mac iOS signing identity row: it now also says that while the selected phone's own TwinDesk is expired, only its notice is said in that pass. The round-1 code considers other phones only when the selection has no expired TwinDesk; the row's earlier "each device's expiry is notified once" did not state that limit.
+
+## Limits
+
+- The selected phone's own expiry still wins that pass: another phone's expiry waits until the selection is healthy, changes, or a later pass. This round records it; it does not change it.
+- The round-1 commit message says the selected device is kept "first"; the code keeps it as the only one in that pass.
+- `seen` is picker eligibility (round 3): in Apple ID mode a device is seen only when it has a usbmuxd id, the same test the picker uses; a remembered but absent phone, or a cached CoreDevice record without one, is `seen: false`. In developer mode `_sayExpired` returns early, so the roster's offline rows are not involved.
+- The UI check is a synthetic `Notification` class, not the Electron one: no real notification was shown. The click opens the signing page and names no device; whether that page shows the notified phone is the page's selection, not the notice's.
+- No device, signing, contact message or push ran. The fixture did start the release lookup's request to GitHub (`api.github.com`) on each rig; whether that egress succeeded is unknown, since its result is swallowed. Round 3 stubs the lookup on the class, so later runs make no request.
+
+---
+
+# Receipt: expiry notice seen state mirrors the picker, round 3 (SubQ writer FIX)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-25e86d0f-892b1d7c3cbf53f4`
+- Branch: `t3/fix-expiry-notice-delivery`, base `874801c0` (round 2)
+- Head: this commit (the receipt is committed with it)
+- Files: `shared/iossign.js`, `shared/test/iossign.js`, `docs/tests.md`, this receipt. No push, no device, no signing, no build, no real notification.
+
+## Finding
+
+In Apple ID mode (`this.developer` present, not local), the picker offers a device only when it has a usbmuxd id: `_udid` builds `have` from `this.devices.filter((d) => !this.developer || d.muxUdid)`. A cached CoreDevice record with no `muxUdid` is listed but cannot be selected. The expiry notice's `seen` was computed from the raw device list (`this.devices.some(...)`), so that phone's notice said "click to refresh" while the page could not select it.
+
+## Change
+
+`_offered()` is now the one definition of picker eligibility (`!this.developer || d.muxUdid`). `_udid` builds `have` from it, and both `_expired`'s fallback and `_sayExpired`'s per-device `seen` use it. No other behavior changed.
+
+## Tests (exit read from the log)
+
+`shared/test/iossign.js` gained a synthetic Apple ID rig (a stub developer, healthy A with `muxUdid`, expired cached B without one): B is not offered, its notice is `seen: false`; after B gains a `muxUdid` the new expiry is `seen: true`. The rig also stubs `_release` on the class, so no rig calls GitHub.
+
+| Check | Command | Exit |
+|---|---|---|
+| Signer fixture, after the fix | `node shared/test/iossign.js` | 0 (`iossign: ok`) |
+| Mutant: `seen` back to `this.devices.some(...)` | same | 1 (`not selectable: not seen, so no click-to-refresh`, actual `true`) |
+| Restored | same | 0 |
+| Signing page | `node shared/test/ui-ios-sign.js` | 0 (`ui-ios-sign: ok`) |
+| Headless install contract | `node shared/test/iossign-headless.js` | 0 (`iossign-headless: ok`) |
+| Keyring | `node shared/test/iossign-keyring.js` | 0 (`iossign-keyring: ok`) |
+| Syntax | `node --check shared/iossign.js`, `node --check shared/test/iossign.js` | 0 each |
+
+## Limits
+
+- Synthetic rig with a stub developer; no real device, notification, signing, account or contact was touched.
+- `_offered()` mirrors `_udid`'s `have`; the two can no longer disagree, but a future picker rule must be put in `_offered()` to stay mirrored.
+- The page still lists the cached CoreDevice row; only its selectability and the notice's `seen` are aligned. A phone the picker cannot offer gets the cable hint, not the refresh form.
+- The release lookup is stubbed on the class for the whole fixture; no GitHub request is made. Nothing is pushed.

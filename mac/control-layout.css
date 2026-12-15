@@ -44,6 +44,17 @@
 .hero { padding: 14px 16px 12px; }
 .hero-status { margin-top: 12px; padding-top: 8px; }
 
+/* Expired apps (the Expired card in shared/ui-ios-sign.js). At a narrow window, or with a long
+   translation, a row's fields and buttons wrap under its text instead of being clipped by the card.
+   This file is loaded by both the Direct and the Mesh window, so both get the same wrapping. */
+.ios-expired .row { flex-wrap: wrap; row-gap: 8px; }
+.ios-expired .row .text { flex: 1 1 160px; }
+.ios-expired .row .label, .ios-expired .row .hint { overflow-wrap: anywhere; }
+.ios-expired .row .controls { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.ios-expired .row .controls:empty { display: none; }
+.ios-expired .row input { flex: 1 1 140px; width: auto; min-width: 0; max-width: 260px; }
+.ios-expired .row .btn { flex: 0 1 auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
 @media (max-width: 900px) {
   #page-general .row { flex-wrap: wrap; }
   #page-general .row > .text { flex-basis: 145px; }

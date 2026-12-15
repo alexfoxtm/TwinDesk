@@ -688,6 +688,13 @@ class IosSign extends EventEmitter {
     return { tag: str(m.updateTag, 60) }; // the exact tag, its v included when the phone named one
   }
 
+  // The devices the picker may offer: in Apple ID mode a CoreDevice record with no usbmuxd id is
+  // listed but cannot be selected. The expiry notice's seen state is this same set, so it never
+  // says "click to refresh" for a device the page cannot select.
+  _offered() {
+    return this.devices.filter((d) => !this.developer || d.muxUdid);
+  }
+
   // The picker may suggest the sole eligible device. Apple ID sessions always use their exact binding.
   _udid({ session = false } = {}) {
     const c = this.cfg();
@@ -698,7 +705,7 @@ class IosSign extends EventEmitter {
       const focus = str(c.localDevice).toUpperCase();
       return roster[focus] ? focus : Object.keys(roster)[0] || '';
     }
-    const have = new Set(this.devices.filter((d) => !this.developer || d.muxUdid).map((d) => d.udid));
+    const have = new Set(this._offered().map((d) => d.udid));
     const bound = this._boundUdid();
     // An explicit pick is the only target: when that enrolled device is absent, no other device
     // is selected silently (not a wired one, not the single remaining one) and the page asks
@@ -1598,25 +1605,39 @@ class IosSign extends EventEmitter {
       return list.length ? { udid, name: name(udid), seen: true, apps: list } : null;
     }
     const u = Object.keys(this.apps).reverse().find((k) => out(k).some((a) => a.twindesk));
-    return u ? { udid: u, name: name(u), seen: this.devices.some((d) => d.udid === u), apps: out(u) } : null;
+    return u ? { udid: u, name: name(u), seen: this._offered().some((d) => d.udid === u), apps: out(u) } : null;
   }
 
   // TwinDesk has expired on a device and nothing here started its refresh: 'expired' {udid, name,
   // seen}, once for each device's expiry (cfg.told, a map per device), for a desktop notification.
   _sayExpired() {
     if (this._local() || this.run || this.cfg().on !== true) return;
-    const x = this._expired(this._udid());
-    const td = x && x.apps.find((a) => a.twindesk);
-    if (!td) return;
+    // The selected device's card is the page's: while its TwinDesk has expired, that expiry is the
+    // notice, and its own entry decides whether it was said. A healthy selection hides nothing:
+    // every known device with an expired TwinDesk is then considered, so one device's expiry never
+    // keeps another's from being said.
+    const sel = this._udid();
+    const own = sel ? this._expired(sel) : null;
+    const xs = own && own.apps.some((a) => a.twindesk) ? [own]
+      : Object.keys(this.apps).reverse().map((u) => this._expired(u))
+        .filter((x) => x && x.apps.some((a) => a.twindesk))
+        .map((x) => ({ ...x, seen: this._offered().some((d) => d.udid === x.udid) }));
     // Per device, so one device expiring doesn't hide another's. An older saved string (one
     // device's last, "udid expires") is read as that device's entry.
     const saved = this.cfg().told;
     const told = saved && typeof saved === 'object' ? saved
       : typeof saved === 'string' && saved ? { [saved.split(' ')[0]]: saved } : {};
-    const key = `${x.udid} ${td.expires}`;
-    if (told[x.udid] === key) return;
-    this.setCfg({ told: { ...told, [x.udid]: key } });
-    this.emit('expired', { udid: x.udid, name: x.name, seen: x.seen });
+    const next = { ...told };
+    let said = false;
+    for (const x of xs) {
+      const td = x.apps.find((a) => a.twindesk);
+      const key = `${x.udid} ${td.expires}`;
+      if (told[x.udid] === key) continue;
+      next[x.udid] = key;
+      said = true;
+      this.emit('expired', { udid: x.udid, name: x.name, seen: x.seen });
+    }
+    if (said) this.setCfg({ told: next });
   }
 
   // Update TwinDesk on the device to the latest release: this computer's copy, or the iPhone's app.

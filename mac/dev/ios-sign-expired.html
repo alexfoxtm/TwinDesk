@@ -1,0 +1,240 @@
+<!doctype html>
+<!-- TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. -->
+<!--
+  Dev fixture for the Expired signing card (shared/ui-ios-sign.js) with the real Mac window
+  stylesheets. `?mode=direct` (the default) applies mac/control.css and mac/control-pages.css;
+  `?mode=mesh` applies mac/mesh/control.css and mac/mesh/control-pages.css. Both modes load
+  mac/control-layout.css, the sheet the card's wrapping lives in. It renders the real card through
+  the real page code with a stand-in UI kit, forcing German copy and a long Apple ID address so long
+  translations are on screen, at a stressed width (320), another stress width (484) and the
+  window's own width (760). Open it in a browser; it has no app or backend behind it and sends nothing.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>iOS signing · Expired card fixture</title>
+  <link rel="stylesheet" href="../control.css" data-mode="direct">
+  <link rel="stylesheet" href="../control-pages.css" data-mode="direct">
+  <link rel="stylesheet" href="../mesh/control.css" data-mode="mesh" media="not all">
+  <link rel="stylesheet" href="../mesh/control-pages.css" data-mode="mesh" media="not all">
+  <link rel="stylesheet" href="../control-layout.css">
+  <script>
+    // Both real stylesheet sets are loaded; media picks the one window's. Direct is the default.
+    const MODE = new URLSearchParams(location.search).get('mode') === 'mesh' ? 'mesh' : 'direct';
+    for (const link of document.querySelectorAll('link[data-mode]')) link.media = link.dataset.mode === MODE ? 'all' : 'not all';
+  </script>
+  <style>
+    /* Fixture chrome only; the panel itself is styled by the window stylesheets. */
+    html, body { height: auto; }
+    body { display: block; overflow: auto; background: var(--content); padding: 24px; user-select: text; }
+    h1 { font-size: 16px; margin: 0 0 4px; }
+    .lead { color: var(--muted); margin: 0 0 20px; }
+    .lead a { color: inherit; margin-right: 12px; }
+    .lead a.on { color: var(--accent); font-weight: 600; }
+    .fixture { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+    .frame { flex: none; }
+    .frame > h2 { font: 600 12px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; color: var(--muted); margin: 0 0 8px 2px; }
+    .stage { width: var(--w); }
+  </style>
+</head>
+<body>
+  <h1>Expired signing card</h1>
+  <p class="lead">German copy, a long address, the real card, at three widths. <a id="m-direct" href="?mode=direct">Direct</a><a id="m-mesh" href="?mode=mesh">Mesh</a></p>
+  <div class="fixture">
+    <div class="frame"><h2>320 px · Apple ID form (stress)</h2><div class="stage" id="f1" style="--w: 320px"></div></div>
+    <div class="frame"><h2>484 px · Apple ID form (stress)</h2><div class="stage" id="f2" style="--w: 484px"></div></div>
+    <div class="frame"><h2>760 px · Apple ID form (window width)</h2><div class="stage" id="f3" style="--w: 760px"></div></div>
+    <div class="frame"><h2>484 px · device not seen now</h2><div class="stage" id="f4" style="--w: 484px"></div></div>
+    <div class="frame"><h2>484 px · saved session</h2><div class="stage" id="f5" style="--w: 484px"></div></div>
+  </div>
+
+  <script>
+    document.getElementById(`m-${MODE}`).classList.add('on');
+    // Long German copy for the expired card. Every other string falls back to English and is
+    // hidden with its card.
+    const DE = {
+      'Expired': 'Abgelaufen',
+      'TwinDesk has expired on {device}': 'TwinDesk ist auf {device} abgelaufen',
+      '{name} has expired on {device}': '{name} ist auf {device} abgelaufen',
+      '{count} apps have expired on {device}': '{count} Apps sind auf {device} abgelaufen',
+      'It won’t open until it’s signed again, so it can’t refresh itself.':
+        'Es lässt sich erst wieder öffnen, wenn es erneut signiert wurde, und kann sich daher nicht selbst erneuern.',
+      'They won’t open until they’re signed again.': 'Sie lassen sich erst wieder öffnen, wenn sie erneut signiert wurden.',
+      'Expired: {apps}.': 'Abgelaufen: {apps}.',
+      'Refresh all signs every app on the device again from {computer}. The apps and their data stay.':
+        'Alle erneuern signiert jede App auf dem Gerät erneut von {computer} aus. Die Apps und ihre Daten bleiben erhalten.',
+      'Sent only to Apple. Not stored on {computer}.': 'Wird nur an Apple gesendet. Nicht auf {computer} gespeichert.',
+      'Password': 'Passwort',
+      'Used once to sign in and never stored.': 'Wird einmal zur Anmeldung verwendet und nie gespeichert.',
+      'Search again': 'Erneut nach Geräten suchen',
+      'Refresh all': 'Alle Apps erneuern',
+      'Sign in and refresh all': 'Anmelden und alle Apps erneuern',
+      'No Apple session is saved on {computer}. Sign in once; with Keep a copy on, later refreshes need no password.':
+        'Auf {computer} ist keine Apple-Sitzung gespeichert. Melde dich einmal an; mit „Kopie behalten“ brauchen spätere Aktualisierungen kein Passwort.',
+      'With the saved session ({account}). No password is needed.': 'Mit der gespeicherten Sitzung ({account}). Es ist kein Passwort nötig.',
+      'Through TwinDesk on the iPhone.': 'Über TwinDesk auf dem iPhone.',
+      '{computer} doesn’t see {device} right now. Connect it by cable, unlock it and tap Trust; with Wi-Fi sync on it also works without the cable.':
+        '{computer} sieht {device} gerade nicht. Verbinde es per Kabel, entsperre es und tippe auf „Vertrauen“; mit aktivierter WLAN-Synchronisierung geht es auch ohne Kabel.',
+      'your iPhone or iPad': 'dein iPhone oder iPad',
+    };
+    window.I18n = {
+      t(text, vars) {
+        const out = DE[text] || text;
+        return vars ? out.replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? String(vars[k]) : m)) : out;
+      },
+    };
+  </script>
+  <script>
+    // A stand-in for the window's UI kit: the same public shapes ui-ios-sign.js uses, built
+    // from real DOM so the real stylesheets apply.
+    const el = (tag, props = {}, children = []) => {
+      const e = document.createElement(tag);
+      for (const [k, v] of Object.entries(props)) {
+        if (k === 'class') e.className = v;
+        else if (k === 'text') e.textContent = v;
+        else if (k === 'attrs') for (const [a, av] of Object.entries(v)) e.setAttribute(a, av);
+        else e[k] = v;
+      }
+      for (const c of [].concat(children)) if (c != null && c !== false) e.append(c);
+      return e;
+    };
+    const t = (text, vars) => window.I18n.t(text, vars);
+    let tabDef;
+    window.UI = {
+      el,
+      tab: (d) => { tabDef = d; },
+      go() {},
+      api: { iosSign() {}, iosSignIpa() {}, openLink() {} },
+      note: (kind, text) => {
+        const n = el('div', { class: `note ${kind}`, text });
+        n.set = (v) => { n.textContent = v || ''; n.hidden = !v; };
+        return n;
+      },
+      button: (label, onClick, cls = '') => {
+        const b = el('button', { class: `btn ${cls}`.trim(), text: label });
+        b.onclick = onClick;
+        return b;
+      },
+      row(label, hint, controls = [], { onClick, literal = false, literalHint = literal } = {}) {
+        const lab = el('span', { class: 'label', text: label || '' });
+        const hintEl = el('span', { class: 'hint', text: hint || '' });
+        if (!hint) hintEl.hidden = true;
+        const row = el('div', { class: 'row' }, [
+          el('div', { class: 'text' }, [lab, hintEl]),
+          el('div', { class: 'controls' }, [].concat(controls).map((c) => (c && c.el) || c)),
+        ]);
+        if (literal) row.dataset.literal = '';
+        if (literalHint) hintEl.dataset.literal = '';
+        row.label = lab;
+        row.hint = hintEl;
+        row.setHint = (v) => { hintEl.textContent = v || ''; hintEl.hidden = !v; };
+        if (onClick) {
+          row.classList.add('clickable');
+          row.onclick = (e) => { if (!e.target.closest('input,button,select')) onClick(e); };
+        }
+        return row;
+      },
+      card(title, rows, { actions, cls = '' } = {}) {
+        const wrap = el('div', { class: 'card-wrap' });
+        if (title) wrap.append(el('div', { class: 'card-title' }, [
+          el('span', { text: t(title) }),
+          actions ? el('span', { class: 'actions' }, actions) : null,
+        ]));
+        wrap.append(el('div', { class: `card ${cls}`.trim() }, rows));
+        return wrap;
+      },
+      switch(onChange) {
+        const input = el('input', { type: 'checkbox', class: 'switch' });
+        input.onchange = () => onChange(input.checked);
+        return { el: input, set: (v) => { input.checked = !!v; } };
+      },
+      select(options, onChange) {
+        const input = el('select');
+        input.onchange = () => onChange(input.value);
+        return {
+          el: input,
+          options: (opts) => input.replaceChildren(...opts.map((o) => el('option', { value: String(o.value), text: o.label }))),
+          set: (v) => { input.value = String(v); },
+        };
+      },
+      segmented(options, onChange) {
+        const input = el('div', { class: 'seg' });
+        return { el: input, set() {}, on: onChange };
+      },
+    };
+  </script>
+  <script src="../../shared/ui-ios-sign.js"></script>
+  <script>
+    const past = Math.floor(Date.now() / 1000) - 3600;
+    const expiredApp = { name: 'TwinDesk', bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', twindesk: true, expires: past };
+    const LONG_ADDRESS = 'anna.maria.huber-kaiser@example-very-long-domain.de';
+    const LONG_DEVICE = 'Annas iPhone 15 Pro Max von der Arbeit';
+    const base = {
+      mode: 'apple', on: true, available: true, ready: true, anyIpa: true, auto: true, days: 3, how: 'self',
+      which: 'all', retry: 6, retries: [1, 3, 6, 12, 24], keep: false, canKeep: true,
+      devices: [{ udid: 'U1', name: LONG_DEVICE, usb: false, wifi: true }], udid: 'U1', near: [],
+      session: null, apps: [], phone: null, kept: null, saved: null, ipa: '', run: null, last: null,
+    };
+    const expired = (extra = {}) => ({
+      udid: 'U1', name: LONG_DEVICE, seen: true, apps: [{ ...expiredApp }], ...extra,
+    });
+
+    const render = (id, state) => {
+      const stage = document.getElementById(id);
+      const body = el('div');
+      stage.append(body);
+      tabDef.build(body)({ iosSign: state });
+      // The fixture is the Expired card alone.
+      for (const child of [...body.children]) {
+        const title = child.querySelector ? child.querySelector('.card-title span') : null;
+        if (!title || title.textContent !== 'Abgelaufen') child.hidden = true;
+      }
+      // Long values in the fields and the session hint, as a real account and device can be.
+      const card = body.querySelector('.ios-expired');
+      const email = card && card.querySelector('input[type="email"]');
+      if (email) email.value = LONG_ADDRESS;
+      const pass = card && card.querySelector('input[type="password"]');
+      if (pass) pass.value = 'ein-sehr-langes-passwort';
+    };
+
+    render('f1', { ...base, expired: expired() });
+    render('f2', { ...base, expired: expired() });
+    render('f3', { ...base, expired: expired() });
+    render('f4', { ...base, expired: expired({ seen: false }) });
+    render('f5', { ...base, keep: true, saved: { email: LONG_ADDRESS, other: false }, expired: expired() });
+  </script>
+  <script>
+    // ?check: measure the rendered card for mac/dev/ios-sign-layout-check.js, which reads this page
+    // in headless Chrome. Each stage reports its own width, the card's width and every row's
+    // scrollWidth against clientWidth, so a row (or a card) that really overflows is data, not a
+    // judgement from a screenshot. Read the numbers for the widths that matter; nothing is sent.
+    if (new URLSearchParams(location.search).has('check')) {
+      const px = (n) => (n ? Math.round(n.getBoundingClientRect().width * 10) / 10 : 0);
+      const stages = [...document.querySelectorAll('.stage')].map((stage) => {
+        const card = stage.querySelector('.ios-expired');
+        const rows = [...(card ? card.querySelectorAll('.row') : [])].map((row) => ({
+          overflow: row.scrollWidth - row.clientWidth,
+          row: px(row),
+          hint: px(row.querySelector('.hint')),
+          text: px(row.querySelector('.text')),
+          controls: px(row.querySelector('.controls')),
+          // Every button, hidden ones included: a hidden one measures 0 and must not stand in for
+          // the visible action beside it.
+          buttons: [...row.querySelectorAll('.btn')].map(px),
+        }));
+        return {
+          id: stage.id,
+          stage: px(stage),
+          card: px(card),
+          cardOverflow: card ? card.scrollWidth - card.clientWidth : 0,
+          rows,
+        };
+      });
+      const out = document.createElement('pre');
+      out.id = 'layout-check';
+      out.textContent = JSON.stringify(stages);
+      document.body.append(out);
+    }
+  </script>
+</body>
+</html>
