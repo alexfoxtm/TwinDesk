@@ -91,12 +91,16 @@
     if (st.reply) btns.push(button(t('Reply'), () => openReply(), st.code ? '' : 'primary'));
     row.replaceChildren(...btns);
     row.hidden = !btns.length || replying;
-    $('replyRow').hidden = !replying;
     // Refused or expired: the typed words stay in the box; an expired offer cannot be sent again.
-    $('notice').textContent = st.notice === 'expired' ? t('Reply here once the phone shows this chat’s notification again.')
+    // Once expired, a draft Escape hid comes back by itself, so its words stay reachable to read
+    // or copy. It is not focused, and Send stays refused until the phone shows that offer again.
+    const draft = $('replyBox').value.trim();
+    const expired = st.notice === 'expired';
+    $('replyRow').hidden = !replying && !(draft && expired);
+    $('notice').textContent = expired ? t('Reply here once the phone shows this chat’s notification again.')
       : st.notice === 'refused' ? t('Not sent') : '';
     $('notice').hidden = !$('notice').textContent;
-    $('send').disabled = st.notice === 'expired';
+    $('send').disabled = expired;
     size();
   }
 
@@ -113,7 +117,9 @@
   $('replyRow').onsubmit = (e) => {
     e.preventDefault();
     const text = $('replyBox').value.trim();
-    if (text) api.reply(text);
+    // Enter submits even when the Send button is disabled; an expired offer is refused here too.
+    if (!text || !st || st.notice === 'expired') return;
+    api.reply(text);
   };
   $('replyBox').addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;

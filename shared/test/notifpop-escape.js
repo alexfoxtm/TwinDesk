@@ -13,6 +13,7 @@ const Module = require('module');
 const ROOT = path.join(__dirname, '..');
 const handlers = {};
 const windows = [];
+const replies = [];
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -33,7 +34,7 @@ function makeElement(tag) {
     appendChild(kid) { el.children.push(kid); return kid; },
     addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
     dispatch(type, ev) { for (const fn of listeners[type] || []) fn(ev); },
-    focus() {},
+    focus() { el.focused = (el.focused || 0) + 1; },
     getBoundingClientRect() { return { height: 120 }; },
   };
   return el;
@@ -111,7 +112,8 @@ const pageOf = (pop, id) => windows.find((x) => x.page && pop.wins.some((w) => w
 
 function fresh() {
   windows.length = 0;
-  return new NotifPop({ reply: () => true });
+  replies.length = 0;
+  return new NotifPop({ reply: (item, text) => { replies.push({ item, text }); return true; } });
 }
 function clickReply(pop, id) {
   const page = pageOf(pop, id);
@@ -172,6 +174,72 @@ function escape(page) {
     escape(page);
     assert.strictEqual(winOf(pop, 'A').typing, false, 'the expired draft stops typing');
     assert.ok(winOf(pop, 'A').timer, 'the expired window is armed to close');
+    pop.closeAll();
+  }
+
+  // A non-empty draft Escape hid is still reachable after its offer expires: the Reply row comes
+  // back with its words, Send is refused, and Enter sends nothing. It does not take focus.
+  {
+    const pop = fresh();
+    pop.show(item('A'));
+    await tick();
+    const page = clickReply(pop, 'A');
+    const box = page.document.els.replyBox;
+    const asked = [];
+    const realReply = page.window.notifpop.reply;
+    page.window.notifpop.reply = (text) => { asked.push(text); return realReply(text); };
+    box.value = 'half a thought';
+    escape(page);
+    assert.strictEqual(page.document.els.replyRow.hidden, true, 'Escape hides the draft row');
+    const focused = box.focused;
+    pop.gone('A');
+    assert.strictEqual(winOf(pop, 'A').expired, true, 'the offer expired');
+    assert.strictEqual(page.document.els.replyRow.hidden, false, 'the draft row comes back after expiry');
+    assert.strictEqual(box.value, 'half a thought', 'with the draft words');
+    assert.strictEqual(page.document.els.send.disabled, true, 'an expired offer cannot be sent');
+    page.document.els.replyRow.onsubmit({ preventDefault() {} });
+    assert.strictEqual(asked.length, 0, 'the page does not even ask to send an expired draft');
+    assert.strictEqual(replies.length, 0, 'submitting an expired draft sends nothing');
+    assert.strictEqual(box.focused, focused, 'coming back does not take focus');
+    assert.strictEqual(winOf(pop, 'A').typing, true, 'the draft is still protected');
+    pop.closeAll();
+  }
+
+  // A different offer reusing the ID gets its own window: the draft stays on the old, expired one,
+  // readable but unsendable, never retargeted to the replacement.
+  {
+    const pop = fresh();
+    pop.show({ ...item('A'), replySession: 'offer-a' });
+    await tick();
+    const page = clickReply(pop, 'A');
+    page.document.els.replyBox.value = 'half a thought';
+    escape(page);
+    pop.gone('A');
+    pop.show({ ...item('A'), replySession: 'offer-b', body: 'replacement' });
+    assert.strictEqual(pop.wins.filter((w) => w.id === 'A').length, 2, 'the replacement is its own window');
+    assert.strictEqual(page.document.els.replyRow.hidden, false, 'the old draft is still reachable');
+    assert.strictEqual(page.document.els.replyBox.value, 'half a thought', 'with its own words');
+    assert.strictEqual(page.document.els.send.disabled, true, 'a replaced offer cannot be sent');
+    page.document.els.replyRow.onsubmit({ preventDefault() {} });
+    assert.strictEqual(replies.length, 0, 'the draft never sends to the replacement');
+    pop.closeAll();
+  }
+
+  // The same offer shown again is no longer expired: its draft is still there and can be sent.
+  {
+    const pop = fresh();
+    pop.show(item('A'));
+    await tick();
+    const page = clickReply(pop, 'A');
+    page.document.els.replyBox.value = 'half a thought';
+    escape(page);
+    pop.gone('A');
+    pop.show(item('A'));
+    assert.strictEqual(page.document.els.replyRow.hidden, true, 'a live offer hides the Escape-hidden row again');
+    assert.strictEqual(page.document.els.send.disabled, false, 'a re-shown offer can be sent');
+    clickReply(pop, 'A');
+    page.document.els.replyRow.onsubmit({ preventDefault() {} });
+    assert.deepStrictEqual(replies.map((r) => r.text), ['half a thought'], 'the kept draft sends to the same offer');
     pop.closeAll();
   }
 
