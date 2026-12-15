@@ -4169,3 +4169,19 @@ Selecting a TV or phone from the sidebar while a web device's Overview (`wd-over
 
 - `mac/node_modules` is not installed in this worktree, so `load-all.js` ran read-only against an existing `mac/node_modules` from another TwinDesk worktree through `NODE_PATH`; the documented `$PWD/mac/node_modules` path is unavailable here.
 - No device input, device, install, signing, contact, heavy build, stash, push or delegation was used.
+
+## 2026-12-15 · Fork build counter 174 (SubQ writer)
+
+- Worktree `~/.t3/worktrees/twindesk/t3-da83893f-a73ba257bf4dc799`, branch `t3/stage-build-174`, base `de69cb56`.
+- Files: `ios/ForkBuild.xcconfig`, this receipt. No build, device, signing, contacts, push, stash or delegation.
+
+**Scope.** One line: `CURRENT_PROJECT_VERSION = 173` → `174` in `ios/ForkBuild.xcconfig`. macOS and iOS read it as `CFBundleVersion`; Android adds 100000 for `versionCode` (100174). Every other line and file is unchanged.
+
+**Evidence (exit read from the log).**
+
+| Check | Command | Result |
+|---|---|---|
+| Counter read | `sh mac/scripts/fork-build.sh .` | `174`, exit 0 |
+| Diff | `git diff --stat` | `ios/ForkBuild.xcconfig`, 1 insertion, 1 deletion |
+
+**Limits.** The counter was staged only. No app build, install, signing, device, contact or push ran, so the distributed 174 artifact is not produced or verified here.
