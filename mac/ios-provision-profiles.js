@@ -14,8 +14,9 @@
 //   - Xcode reuses a valid profile, so the selected device's current TwinDesk profiles (exactly
 //     these three IDs and team, in Xcode's UserData folder) are moved aside to a backup first. On
 //     failure or abort they are moved back; on success the new profiles must list the device and
-//     the pinned certificate, or the old ones are moved back. A backup that can't be restored is
-//     kept, and recovered by the next run.
+//     the pinned certificate and not expire sooner than the ones they replace (nor below the
+//     receipt floor of the install that asked), or the old ones are moved back. A backup that
+//     can't be restored is kept, and recovered by the next run.
 'use strict';
 
 const { execFile } = require('node:child_process');
@@ -26,6 +27,8 @@ const { statSync, watchFile, unwatchFile } = require('node:fs');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { pinnedIdentity, commandFailure, TEAM, IDENTITY, APP } = require('./ios-developer-sign.js');
+const { profileUsability, certificateSha1 } = require('./ios-profile-usability.js');
+const { decodeProfile } = require('./ios-profile-facts.js');
 
 const IDS = [APP, APP + '.share', APP + '.broadcast'];
 const UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;
@@ -122,26 +125,17 @@ function create({
     return () => unwatchFile(prefs, changed);
   }
 
-  // One profile's facts, or null when it isn't one of TwinDesk's for this team.
+  // One profile's facts, or null when it isn't one of TwinDesk's for this team. The installer
+  // reads the same facts through the same decoder (mac/ios-profile-facts.js): a malformed
+  // TwinDesk profile is a typed {kind:'profile'} error here too, never a silent skip.
   async function inspect(file, work, signal) {
-    try {
-      const plist = path.join(work, 'inspect.plist');
-      await fs.writeFile(plist, await run(signal, '/usr/bin/security', ['cms', '-D', '-i', file]));
-      const get = async (key, format = 'raw') => (await run(signal, '/usr/bin/plutil', ['-extract', key, format, '-o', '-', plist])).trim();
-      const ent = JSON.parse(await get('Entitlements', 'json'));
-      const id = IDS.find((bundle) => ent['application-identifier'] === `${TEAM}.${bundle}`);
-      const team = JSON.parse(await get('TeamIdentifier', 'json'));
-      if (!id || ent['com.apple.developer.team-identifier'] !== TEAM || !Array.isArray(team) || !team.includes(TEAM)) return null;
-      let devices = [];
-      try { devices = JSON.parse(await get('ProvisionedDevices', 'json')); } catch { signal.throwIfAborted(); }
-      const certs = [...(await get('DeveloperCertificates', 'xml1')).matchAll(/<data>([^<]+)<\/data>/g)]
-        .map((m) => crypto.createHash('sha1').update(Buffer.from(m[1].replace(/\s+/g, ''), 'base64')).digest('hex').toUpperCase());
-      return { id, devices: Array.isArray(devices) ? devices.map((d) => String(d).toUpperCase()) : [], certs,
-        expires: Math.floor(Date.parse(await get('ExpirationDate')) / 1000) || 0 };
-    } catch {
-      signal.throwIfAborted();
-      return null;
-    }
+    const facts = await decodeProfile(file, {
+      plist: path.join(work, 'inspect.plist'), signal, team: TEAM, appIds: IDS,
+      run: (executable, argv) => run(signal, executable, argv),
+      // The decoder's sentence only. The tool error and the path stay out of the log.
+      note: (message) => log(message),
+    });
+    return facts && { ...facts, certs: facts.leaves.map(certificateSha1) };
   }
 
   // TwinDesk's profiles for the device in Xcode's folder: [{name, file, id, devices, certs, expires}].
@@ -203,7 +197,9 @@ function create({
     return ok;
   }
 
-  async function renew(signal = new AbortController().signal, { udid } = {}) {
+  // minExpiry: the receipt floor of the install that asked (seconds). A replacement below it, or
+  // below the profile it would replace, is refused and the existing usable profiles are restored.
+  async function renew(signal = new AbortController().signal, { udid, minExpiry = 0 } = {}) {
     signal.throwIfAborted();
     if (!UDID.test(udid || '')) return { state: 'failed', message: FAILED };
     udid = udid.toUpperCase();
@@ -252,6 +248,17 @@ function create({
       // A private copy: the app's own Resources stay untouched (and signed).
       await fs.cp(project, path.join(work, 'project'), { recursive: true, filter: (src) => !/(?:^|\/)(?:build|xcuserdata)(?:\/|$)/.test(path.relative(project, src)) });
       const current = await scan(null, work, signal);
+      // The best profile already covering this device, per ID: a renewal may not shorten it. Only
+      // a profile the installer would use counts: the same predicate selects installer profiles
+      // (mac/ios-profile-usability.js), so an unrelated certificate, a non-iOS platform, a missing
+      // keychain group or an expired date cannot raise this floor.
+      const now = Date.now();
+      const existing = new Map();
+      for (const p of current) {
+        if (!profileUsability(p, { team: TEAM, identity: IDENTITY, udid, appIds: IDS, now }).usable) continue;
+        existing.set(p.id, Math.max(existing.get(p.id) || 0, p.expires));
+      }
+      const floor = Number.isFinite(Number(minExpiry)) && Number(minExpiry) > 0 ? Number(minExpiry) : 0;
       backup = await fs.mkdtemp(path.join(path.dirname(profileDir), BACKUP_PREFIX));
       restoreNeeded = true;
       for (const p of current) {
@@ -302,14 +309,24 @@ function create({
       }
       const outcome = classify(output, code);
       if (outcome.state !== 'current') return reported(outcome);
-      // The fresh profiles: each ID's newest lists the device and the pinned certificate.
+      // The fresh profiles: each bundle's newest profile the installer would use. The same
+      // predicate selects it (mac/ios-profile-usability.js), so an unusable profile that expires
+      // later cannot stand in for a shorter usable one and cause its longer backup to be deleted.
       const fresh = await scan(udid, work, signal);
+      const checkedAt = Date.now();
+      const newestUsable = (id) => fresh
+        .filter((p) => p.id === id && profileUsability(p, {
+          team: TEAM, identity: IDENTITY, udid, appIds: IDS, now: checkedAt,
+        }).usable)
+        .sort((a, b) => b.expires - a.expires)[0];
       const good = IDS.every((id) => {
-        const newest = fresh.filter((p) => p.id === id).sort((a, b) => b.expires - a.expires)[0];
-        return newest && newest.certs.includes(IDENTITY) && newest.expires * 1000 > Date.now();
+        const newest = newestUsable(id);
+        if (!newest) return false;
+        // Never accept a shorter replacement: keep the profile already in use, and the receipt floor.
+        return newest.expires >= (existing.get(id) || 0) && (!floor || newest.expires >= floor);
       });
       if (!good) {
-        log('the new profiles don’t list the device and the pinned certificate');
+        log('the new profiles are not ones the installer would use, or expire sooner than the current ones');
         return reported({ state: 'failed', message: FAILED });
       }
       // A successful target renewal says nothing about another device’s coverage.
@@ -321,7 +338,7 @@ function create({
       }
       if (!await restore(backup)) return reported({ state: 'failed', message: FAILED, restoreFailed: true });
       restoreNeeded = false;
-      log(`renewed ${IDS.map((id) => `${id} until ${new Date(Math.max(...fresh.filter((p) => p.id === id).map((p) => p.expires)) * 1000).toISOString()}`).join(', ')}`);
+      log(`renewed ${IDS.map((id) => `${id} until ${new Date(newestUsable(id).expires * 1000).toISOString()}`).join(', ')}`);
       return reported({ state: 'current', message: '' });
     }
 
@@ -331,6 +348,9 @@ function create({
     } catch (error) {
       signal.throwIfAborted();
       log(`renewal stopped: ${error.code || error.message}`);
+      // A malformed TwinDesk profile is never a reason to floor or replace on garbage: the same
+      // typed error the installer throws aborts the renewal, after the cleanup below.
+      if (error.kind === 'profile') throw error;
       outcome = { state: 'failed', message: FAILED };
     } finally {
       if (restoreNeeded && backup) restored = await restore(backup).catch(() => false);
