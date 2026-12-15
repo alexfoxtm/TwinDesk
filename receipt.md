@@ -7955,3 +7955,69 @@ Each mutant was reverted and the suite re-run green (24/24).
 - No real photos, device, screen input, contacts, signing, push or heavy build were used.
 - No picker or time-zone behavior was touched; the suite's `TZ` pin is unchanged.
 - `AGENTS.md` needed no edit: this change made none of its lines false.
+
+---
+
+# Receipt R2: Photos viewer keeps the keyboard on a control that is still there
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4cf4a1b6-a09f7dd28f1d30fc`
+- Branch: `t3/mac-photos-viewer-focus`, R2 base `ec11c08b` (R1), itself on `1eebaf69` (fork main).
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No picker or time-zone code changed. No browser fixture, device or input, contacts, real photos, signing, stash, push, delegation or heavy build.
+
+## Why (the R2 hold)
+
+Astra held R1: with a loaded photo open, Tab to Copy and ArrowRight to a video left the
+keyboard on the page body. Copy is hidden for a video, and a browser drops the focus of a
+hidden (or disabled) control to the body, outside the modal the R1 trap had just set up. The
+trap only ran on the next Tab, so the viewer was open with nothing focused. The same hole is
+there whenever a repaint takes the focused control: a new picture drops the copied data (Copy
+disabled), a move disables Save As, a permission change hides Remove.
+
+## What changed
+
+`shared/ui-media.js` (+21/−0):
+
+- `rehomeViewerFocus(focused)` runs after a repaint that can hide or disable controls. It does
+  nothing when the viewer is closed, when the focused node is not one of the viewer's buttons
+  (a tile behind the overlay, or the body), or when that control is still available: a valid
+  control keeps the focus. Otherwise it takes the nearest available control after the lost one
+  in reading order, then before it, then the first.
+- `paintBig()` reads the focused control before it changes any `hidden` or `disabled`, then
+  rehomes after. Reading first is what makes a hidden control recoverable: by the time the
+  repaint ends, the browser has already moved the focus to the body.
+- `view()` does the same around the previous/next `disabled` updates, which happen after
+  `paintBig()`. Opening and closing are unchanged: a fresh open still focuses Close, and
+  closing still restores through `returnViewerFocus`.
+
+`shared/test/ui-media.js` (+72/−2): `bigCopy` and `bigSave` are exposed from the mount, and one
+synthetic regression test covers the modal role, the hidden transition (photo to video), the
+reverse step (a control that stays available keeps the focus), the Escape restore, and the
+disabled transition (photo to photo with the copied data gone).
+
+`docs/tests.md`: the Photos grid keyboard row now states the rehome rule.
+
+## Exits (read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node --test --test-name-pattern 'hidden or disabled by the next picture' shared/test/ui-media.js` | 1 (`a hidden control hands the focus to one still there, not the body`, false !== true) |
+| Mutant: rehome only for hidden controls | same | 1 (`the new focus is an available control`, the disabled half) |
+| Suite after the fix | `node --test shared/test/ui-media.js` | 0 (25 tests, 25 pass, 0 fail) |
+| Syntax | `node --check shared/ui-media.js` · `node --check shared/test/ui-media.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+The mutant was reverted and the suite re-run green (25/25).
+
+## Limits
+
+- The test runs in the synthetic DOM of `shared/test/ui-media.js`, which models focus and the
+  blur on hiding but not the blur a browser applies to a disabled control. The disabled half
+  is still meaningful: the fix reads the focused node before the repaint, so it moves the
+  focus whether or not the harness blurs it; the mutant above shows the assertion fails if the
+  rehome is limited to hidden controls.
+- No real browser, rendered viewer, screen reader or real photo was used. Which control takes
+  the focus (nearest after, then before) is asserted through the test's availability check,
+  not as a visual reading.
+- No picker or time-zone behavior was touched; the suite's `TZ` pin is unchanged.
+- `AGENTS.md` needed no edit: this change made none of its lines false.

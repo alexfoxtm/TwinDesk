@@ -930,12 +930,15 @@ UI.tab({
       bigSub.textContent = [new Date(it.at).toLocaleString(), it.w && it.h ? `${it.w} × ${it.h}` : '', UI.bytes(it.size || 0), it.album].filter(Boolean).join(', ');
       if (!UI.onBle(UI.state)) UI.hubAsk({ t: 'media.view', id: it.id });
       const i = items.indexOf(it);
+      const focused = document.activeElement;
       prev.disabled = i <= 0;
       next.disabled = i < 0 || i >= items.length - 1;
+      rehomeViewerFocus(focused);
     }
 
     // Copy and Share: photos only (a video's is a still), Share where this computer has one.
     function paintBig() {
+      const focused = document.activeElement;
       const photo = !!viewing && !viewing.video;
       bigRemove.hidden = !viewing || !canRemove();
       bigRemove.textContent = tr(confirmBig
@@ -949,6 +952,24 @@ UI.tab({
       bigOpen.disabled = bigOpenWith.disabled = !bigData;
       bigShare.hidden = !photo || !(UI.state && UI.state.hub && UI.state.hub.shareSheet);
       bigCopy.disabled = bigShare.disabled = !bigData;
+      rehomeViewerFocus(focused);
+    }
+
+    // A repaint can hide or disable the control that holds the keyboard: a video has no Copy,
+    // a new picture drops the copied data, a move disables Save As. A browser then drops the
+    // focus to the page body, outside the modal. Put it on the nearest control still there,
+    // after the lost one in reading order and then before it; a control that is still
+    // available keeps the focus.
+    function rehomeViewerFocus(focused) {
+      if (viewer.hidden || !focused) return;
+      const all = Array.from(viewer.querySelectorAll('button'));
+      const at = all.indexOf(focused);
+      if (at < 0) return; // not a viewer control: a tile behind the overlay, or the body
+      const controls = viewerControls();
+      if (controls.includes(focused) || !controls.length) return;
+      const after = all.slice(at + 1).find((b) => controls.includes(b));
+      const before = all.slice(0, at).reverse().find((b) => controls.includes(b));
+      (after || before || controls[0]).focus();
     }
 
     function step(d) {

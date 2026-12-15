@@ -329,7 +329,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const viewer = body.children[4];
   const [viewerStage, viewerBar] = viewer.children;
   const [prevBtn, bigImg, nextBtn] = viewerStage.children;
-  const [, bigRemove, , , , , , , closeBtn] = viewerBar.children;
+  const [, bigRemove, bigCopy, , , , bigSave, , closeBtn] = viewerBar.children;
   const [albumList, main] = wrap.children;
   const [bar, moveBar, grid] = main.children;
   const [moveNote, moveTrash, moveKeep, moveRetry] = moveBar.children;
@@ -360,7 +360,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
 
   return {
     state, asked, acted, startMove, moveBar, moveNote, moveTrash, moveKeep, moveRetry, ops,
-    deliverMove: (m) => deliver('media.move', { key: state.hub.photoMoveKey, ...m }), wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, closeBtn, grid, contentEl, doc, win, page, pushState,
+    deliverMove: (m) => deliver('media.move', { key: state.hub.photoMoveKey, ...m }), wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, bigCopy, bigSave, closeBtn, grid, contentEl, doc, win, page, pushState,
     albumList, status, selectionLimit, dayWrap, daySelect, dayBtn, removeBtn, saveBtn, selectBtn, dragBox,
     tiles, tileIds, chosenIds, tileById, dayHeadings, deliverList, deliverAlbums, deliverDelete, deliverView, deliverThumb, pickDay, clickFilter, changeDevice, render,
   };
@@ -816,6 +816,74 @@ test('Photos viewer keyboard: opening moves the focus into the viewer and Tab cy
   f.doc.dispatch('keydown', { key: 'Escape' });
   assert.equal(f.viewer.hidden, true);
   assert.equal(f.doc.activeElement, f.tileById('a'), 'Escape returns focus to the opener');
+});
+
+test('Photos viewer keyboard: a control hidden or disabled by the next picture hands the focus to one still there, both ways', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList([
+    { id: 'p', video: false, at: day, name: 'P.jpg', size: 10 },
+    { id: 'v', video: true, at: day, name: 'V.mp4', size: 20, dur: 4000 },
+  ]);
+
+  // The overlay is a modal dialog, so the keyboard that stays inside it has a named place.
+  assert.equal(f.viewer.getAttribute('role'), 'dialog', 'the viewer is a dialog');
+  assert.equal(f.viewer.getAttribute('aria-modal'), 'true', 'the viewer is modal');
+
+  const inside = (n, root = f.viewer) => {
+    for (let cur = n; cur; cur = cur.parentNode) if (cur === root) return true;
+    return false;
+  };
+  const available = () => f.viewer.querySelectorAll('button').filter((b) => !b.hidden && !b.disabled);
+  const assertValidFocus = (why) => {
+    assert.equal(inside(f.doc.activeElement), true, why);
+    assert.equal(available().includes(f.doc.activeElement), true, why);
+  };
+  const tabTo = (target) => {
+    for (let i = 0; i < 12 && f.doc.activeElement !== target; i++) f.doc.dispatch('keydown', { key: 'Tab' });
+    assert.equal(f.doc.activeElement, target, 'Tab reaches the control');
+  };
+
+  // A loaded photo gives Copy its picture, so Copy is one of the controls the keyboard reaches.
+  f.tileById('p').focus();
+  f.tileById('p').onclick();
+  f.deliverView({ id: 'p', data: 'data:image/jpeg;base64,AAAA' });
+  tabTo(f.bigCopy);
+
+  // The next picture is a video: Copy leaves. The focus must not fall to the page body.
+  f.doc.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(f.asked.at(-1).id, 'v', 'the viewer shows the video');
+  assertValidFocus('a hidden control hands the focus to one still there, not the body');
+
+  // Back to the photo: the control that took it is still available and keeps it.
+  const held = f.doc.activeElement;
+  f.doc.dispatch('keydown', { key: 'ArrowLeft' });
+  assert.equal(f.asked.at(-1).id, 'p', 'the viewer shows the photo again');
+  assert.equal(f.doc.activeElement, held, 'a control that stays available keeps the focus');
+  assertValidFocus('the reverse step keeps a valid control focused');
+
+  // Escape still restores the reviewed target: the tile that opened the viewer.
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.viewer.hidden, true);
+  assert.equal(f.doc.activeElement, f.tileById('p'), 'Escape still returns to the opener');
+
+  // The same when the control is disabled rather than hidden: stepping to another photo
+  // drops the copied picture, so Copy stays visible but disabled.
+  const g = mountMedia({ canRemove: true });
+  g.deliverList([
+    { id: 'x', video: false, at: day, name: 'X.jpg', size: 10 },
+    { id: 'y', video: false, at: day, name: 'Y.jpg', size: 10 },
+  ]);
+  g.tileById('x').focus();
+  g.tileById('x').onclick();
+  g.deliverView({ id: 'x', data: 'data:image/jpeg;base64,BBBB' });
+  for (let i = 0; i < 12 && g.doc.activeElement !== g.bigCopy; i++) g.doc.dispatch('keydown', { key: 'Tab' });
+  assert.equal(g.doc.activeElement, g.bigCopy, 'Tab reaches Copy');
+  g.doc.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(g.asked.at(-1).id, 'y', 'the viewer shows the next photo');
+  assert.equal(g.bigCopy.disabled, true, 'Copy has no picture for the new one yet');
+  assert.equal(inside(g.doc.activeElement, g.viewer), true, 'a disabled control hands the focus to one still there, not the body');
+  assert.equal(g.viewer.querySelectorAll('button').filter((b) => !b.hidden && !b.disabled).includes(g.doc.activeElement), true, 'the new focus is an available control');
 });
 
 test('Day headings follow the app language', () => {
