@@ -634,3 +634,35 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   first.onclick();
   assert.deepStrictEqual(calls, ['Ping\n' + prefix + ' second'], 'Copy reads the current item, not the stale one');
 }
+
+// The same change +1 ms later, still inside one 15 s bucket: there is no time to age, so the
+// repaint returns early, and Copy must still read the current item rather than the one its
+// button was built with.
+{
+  let now = 1700000000000;
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(now); }
+    static now() { return now; }
+  }
+  const calls = [];
+  const h = harness({ copyLiteral: (t) => calls.push(t) }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: (ts) => `ago ${Math.round((now - ts) / 1000)}`,
+  });
+  const prefix = 'p'.repeat(400); // the visible body cap (TL.BODY)
+  const state = { notifs: { history: [{ id: 'n1', at: now, appName: 'Mail', title: 'Ping', body: prefix + ' first' }] } };
+  h.render(state);
+  const row = h.list.children[0];
+  const copy = () => row.children.find((c) => c.tag === 'button');
+  const first = copy();
+  assert.ok(first, 'the notification has a Copy button');
+  const bucketOf = (ms) => Math.floor(ms / 15000);
+  now += 1;
+  assert.strictEqual(bucketOf(now), bucketOf(now - 1), 'the fixture stays inside the bucket');
+  state.notifs.history[0] = { ...state.notifs.history[0], body: prefix + ' second' };
+  h.render(state);
+  assert.strictEqual(h.list.children[0], row, 'same bucket: the same row node, not a rebuild');
+  assert.strictEqual(copy(), first, 'same id, time and preview: the same button');
+  first.onclick();
+  assert.deepStrictEqual(calls, ['Ping\n' + prefix + ' second'], 'Copy reads the current item within the bucket too');
+}

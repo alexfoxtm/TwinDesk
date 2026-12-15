@@ -7447,3 +7447,47 @@ The fix runs only on the in-place branch and writes no DOM, so the deterministic
 - The fake DOM makes the ms not a real window's time; nothing was measured on a real window.
 - No real notification, device, input, contact, signing, stash, push, delegation or heavy build.
 - The per-push normalization (`TL.build`, the filters, the key stringify) is unchanged.
+
+---
+
+# Receipt: Activity Copy stays current inside one clock bucket
+
+- Worktree: this one, base `f428c5a3` (the Activity repaint and cross-tick Copy receipts above)
+- Files: `shared/ui-timeline.js`, `shared/test/timeline.js`, `docs/tests.md`, this receipt. No push, no device, no real notification, no signing, no build.
+
+## Finding
+
+The cross-tick fix above refreshed a row's descriptor only when the 15 s bucket moved. Inside one bucket `paint()` returned before that: `if (key === lastKey) { if (bucket === lastBucket) return; ... }`. The paint key is `[category, query, [id, at, meta.state, meta.copy, meta.historyId]]`, and a notification's `body` is capped at `TL.BODY` (400) in the title while `copyText` keeps up to `TL.COPY` (8000). A notification whose suffix changed past 400 characters therefore kept the same key and the same bucket, the row was not touched, and its Copy button still closed over the item it was built with.
+
+## Fix
+
+In the same-bucket early return, keep each row's item current in place: `for (let i = 0; i < rows.length; i++) rows[i].it = shownItems[i];`. The key is unchanged, so the rows and `shownItems` have the same length and order. No row is rebuilt, no time text is rewritten, and the bucket check still skips `describe`, `setTime` and `replaceChildren`. The bucket-change path and the rebuild path are unchanged.
+
+## Tests
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix (+1 ms, same bucket, same id/time/400-char preview, changed suffix) | `node shared/test/timeline.js` | 1 (`Copy reads the current item within the bucket too`: got `... first`, expected `... second`) |
+| After the fix | `node shared/test/timeline.js` | 0 |
+| Feed wiring | `node shared/test/ui-feed.js` | 0 (3 pass) |
+| Mac feature wiring | `node shared/test/i18n-mac-features.js` | 0 |
+| Syntax | `node --check shared/ui-timeline.js shared/test/timeline.js` | 0 each |
+
+## Benchmark (counts unchanged)
+
+`BENCH_REPS=3 node mac/bench/notif-history-bench.js 10 90` - 900 unchanged pushes, 600 synthetic multi-device items, 400 shown, median of 3, fake DOM.
+
+| | list rebuilds | rows rebuilt | nodes created |
+|---|---|---|---|
+| clock advancing (real bucket) | 0 | 0 | 0 |
+| clock frozen | 0 | 0 | 0 |
+
+The added work is one property assignment per shown row on a same-bucket push (at most 400), with no DOM write; the benchmark's ms is machine noise and is not used as evidence.
+
+## Limits
+
+- The regression is synthetic: a fake clock, a 400-character prefix plus a changed suffix, and a DOM stub. The ms is not a real window's time; nothing was measured on a real window.
+- Displayed title, extra and detail can still lag a same-bucket change until the next bucket rebuilds the row; only the item the buttons act on is refreshed here.
+- No real notification, clipboard, device, input, contact, signing, stash, push, delegation or heavy build. The commit is local.

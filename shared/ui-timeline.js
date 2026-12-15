@@ -228,7 +228,14 @@ UI.tab({
       if (none) empty.textContent = !q && category === 'all' && !items.length ? t('No activity yet') : t('No matching items');
       const bucket = Math.floor(Date.now() / 15000);
       if (key === lastKey) {
-        if (bucket === lastBucket) return;
+        if (bucket === lastBucket) {
+          // Same bucket: nothing a row shows has moved, so no row is rebuilt and no time text is
+          // rewritten. Each row's buttons must still act on the current item, not the one they
+          // were built with: a notification body past the row's 400-char preview changes Copy
+          // without changing the key or the preview. Keep the descriptor object and refresh it.
+          for (let i = 0; i < rows.length; i++) rows[i].it = shownItems[i];
+          return;
+        }
         lastBucket = bucket;
         // Only the clock moved: age each row's time in place. The rows stay, so their
         // origin-bound buttons, whatever has focus, and any state a click left on them do too.
