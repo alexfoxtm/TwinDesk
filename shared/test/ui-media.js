@@ -409,6 +409,8 @@ test('Day headings group loaded photos by local day, keep order and unknown date
   const f = mountMedia();
   const outline = () => f.grid.children.map((n) => (n.classList.contains('hub-day') ? `D:${n.textContent}`
     : n.classList.contains('hub-tile') ? n.dataset.id : '?'));
+  // Each date label is a level-2 heading under the page's h1, so a screen reader can jump by day.
+  const headingSemantics = () => f.dayHeadings().map((n) => `${n.getAttribute('role')}:${n.getAttribute('aria-level')}`);
   const day27Late = localTs(2026, 11, 27, 23, 55);
   const day27Early = localTs(2026, 11, 27, 0, 5);
   const day26Late = localTs(2026, 11, 26, 23, 50);
@@ -428,6 +430,7 @@ test('Day headings group loaded photos by local day, keep order and unknown date
     'D:Nov 26, 2026', 'i3', 'u1', 'i4',
     'D:Nov 27, 2026', 'i5',
   ], 'a heading starts each run of a day in list order; an unknown date keeps its tile and gets none');
+  assert.deepEqual(headingSemantics(), ['heading:2', 'heading:2', 'heading:2'], 'each date label is a level-2 heading');
 
   // The next page continues the last day: no repeated heading.
   f.deliverList([{ id: 'i6', video: false, at: localTs(2026, 11, 27, 9), name: 'IMG_6.jpg', size: 100 }],
@@ -454,6 +457,7 @@ test('Day headings group loaded photos by local day, keep order and unknown date
     { before: 'n1', more: false, next: '' });
   assert.deepEqual(outline().slice(-2), ['i6', 'i7']);
   assert.equal(f.dayHeadings().length, 1, 'the merged heading is still the last day for the next page');
+  assert.deepEqual(headingSemantics(), ['heading:2'], 'a merged heading keeps its level-2 heading semantics');
 
   // A list with no known timestamps has no headings at all.
   const u = mountMedia();

@@ -4646,3 +4646,36 @@ Commands and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; exit re
 | `node shared/test/iossign.js` | flaky and unrelated (see Unresolved) |
 
 Unresolved: `shared/test/iossign.js` alternated exit 1 (`TypeError: Cannot read properties of undefined (reading 'phone-1')` at line 621) and exit 0 across identical runs, the same pre-existing timing flake the previous receipt records. It requires only `shared/iossign.js`, not the changed module.
+
+---
+
+# Receipt: Photos day headings are accessible headings (round 1/3)
+
+- worktree: this checkout
+- branch: `t3/photos-date-heading-accessibility`, base `043bbfb2`
+- files: `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No product code, no push, no device.
+
+## Check
+
+`dayHeading()` in `shared/ui-media.js` already sets `role="heading"` and `aria-level="2"` on every
+date label (`shared/ui-media.js:490-497`), and the page title is an `h1` (`mac/ui-start.js:104`),
+so level 2 matches the page hierarchy. The day-heading test checked grouping only, not the ARIA,
+so a screen-reader regression could have passed.
+
+## Change
+
+`shared/test/ui-media.js`: the day-heading test's `headingSemantics()` asserts `heading:2` on the
+three headings, and `heading:2` again on the one heading left after the merge. `docs/tests.md`
+row "Photos day headings" now states the heading semantics.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node --test shared/test/ui-media.js` | 0 (15 tests, 15 pass, 0 fail) |
+| Mutant: `role`/`aria-level` removed from `dayHeading()` | the same | 1 (`AssertionError: each date label is a level-2 heading`) |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+## Unresolved
+
+The ARIA is checked in the synthetic DOM only; no screen reader, real photo, device or input ran.
