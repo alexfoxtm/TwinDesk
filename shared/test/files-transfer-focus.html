@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <title>Files transfer focus and scroll in a real browser DOM</title>
   <!--
-    Optional browser fixture for the Files Pause/Resume redraw focus and scroll that
+    Optional browser fixture for the Files Pause/Resume/Remove redraw focus and scroll that
     shared/test/ui-files-transfer-focus.js checks in a synthetic DOM. It is not part of the
     hosted gate (test.yml runs shared/test/*.js, not this file).
 
@@ -25,14 +25,17 @@
     input is involved. Row heights are pinned by this page's CSS, so the exact scrollTop
     numbers are this layout's; the 0 versus non-zero comparison is what is asserted.
 
-    To see it fail on the runtime before the fix, copy this page and that runtime into a
+    To see it fail on the runtime before a fix, copy this page and that runtime into a
     throwaway tree that keeps shared/test/ beside shared/ and mac/:
       TMP=$(mktemp -d) && mkdir -p "$TMP/mac" "$TMP/shared/test"
-      git show 302e4a92:mac/ui-files.js > "$TMP/mac/ui-files.js"
-      git show 302e4a92:shared/ui-outbox.js > "$TMP/shared/ui-outbox.js"
+      git show <commit>:mac/ui-files.js > "$TMP/mac/ui-files.js"
+      git show <commit>:shared/ui-outbox.js > "$TMP/shared/ui-outbox.js"
       cp shared/test/files-transfer-focus.html "$TMP/shared/test/"
       "...Chrome" ... --dump-dom "file://$TMP/shared/test/files-transfer-focus.html"
     Nothing in the repository is edited for that run.
+    The Remove checks below read FAIL against 704b4d95's shared/ui-outbox.js (every Remove
+    reads just "Remove" and a redraw does not restore its focus) and PASS against
+    b0c0f12d's, which names each Remove and restores the same action of the same entry.
   -->
   <style>
     body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 24px auto; max-width: 960px; padding: 0 18px; }
@@ -158,6 +161,7 @@
       if (n === document.body) return '<body>';
       if (n && n.dataset && n.dataset.pauseBatch) return `Pause(${n.dataset.pauseBatch})`;
       if (n && n.dataset && n.dataset.resumeSend) return `Resume(${n.dataset.resumeSend})`;
+      if (n && n.dataset && n.dataset.forgetSend) return `Remove(${n.dataset.forgetSend})`;
       if (n && n.tagName) return `<${n.tagName.toLowerCase()}> ${JSON.stringify((n.textContent || '').slice(0, 24))}`;
       return String(n);
     };
@@ -179,6 +183,33 @@
     const buttons = (root, text) => [...root.querySelectorAll('button')].filter((b) => b.textContent === text);
     const pauseAt = (root, i) => buttons(root, 'Pause')[i];
     const resumeAt = (root, i) => buttons(root, 'Resume')[i];
+    // A screen reader collapses runs of whitespace, so this is the name a person hears.
+    const collapse = (s) => String(s).replace(/\s+/g, ' ').trim();
+    // Remove sits on every outbox row, waiting or paused. Scope to the Waiting-to-send card
+    // so another Files card's Remove can never be counted.
+    const outboxList = (root) => {
+      const card = [...root.querySelectorAll('.card')].find((c) => c.querySelector('.card-title') && c.querySelector('.card-title').textContent === 'Waiting to send');
+      return card ? card.querySelector('.history') : null;
+    };
+    const outboxRows = (root) => [...(outboxList(root) || root).querySelectorAll('.hist-item')];
+    const removeAt = (root, i) => [...outboxRows(root)[i].querySelectorAll('button')].pop();
+    const removeNames = (root) => outboxRows(root).map((_, i) => removeAt(root, i).getAttribute('aria-label') || collapse(removeAt(root, i).textContent));
+    const uniqueNames = (names) => new Set(names.map(collapse)).size;
+    const focusedRemove = () => (document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.forgetSend || null : null);
+    // The ordinal must be the row's own place in display order, not merely one of the numbers.
+    const removeOrdinals = (root) => removeNames(root).map((n) => {
+      const m = collapse(n).match(/\((\d+) of (\d+)\)$/);
+      return m ? `${m[1]} of ${m[2]}` : null;
+    });
+    const eqList = (actual, expected, what) => eq(JSON.stringify(actual), JSON.stringify(expected), what);
+    // Click one Remove and return the id it forgot, so a name check cannot pass on the wrong row.
+    const forgetByClick = (root, calls, i) => {
+      const before = calls.length;
+      removeAt(root, i).click();
+      const sent = calls.slice(before).filter((c) => c[0] === 'forgetSend');
+      eq(sent.length, 1, `Remove ${i} sends exactly one forgetSend`);
+      return sent[0][1];
+    };
 
     function mount(mode) {
       mesh = mode === 'mesh';
@@ -271,6 +302,91 @@
         eq(document.activeElement, resumeAt(body, 7), 'the exact new Resume has the focus');
         eq(resumeAt(body, 7).dataset.resumeSend, 'p7', 'the focused entry is still p7');
         eq(resumeAt(body, 1).dataset.resumeSend, 'p1', 'the second entry stays second');
+      });
+
+      // ---- Remove is on every row, so it is named and refocused on its own ----
+
+      record(`${name}: mixed waiting and paused duplicate names still get three different Remove names`, () => {
+        render(state({ files: { outbox: [
+          entry('r1', { name: 'dup.txt' }),
+          entry('r2', { name: 'dup.txt', state: 'waiting' }),
+          entry('r3', { name: 'dup.txt' }),
+        ] } }));
+        eq(outboxRows(body).length, 3, 'three rows');
+        eq(removeAt(body, 0).textContent, 'Remove', 'the visible Remove text is kept');
+        const names = removeNames(body);
+        eq(uniqueNames(names), 3, `three names for ${JSON.stringify(names)}`);
+        eqList(removeOrdinals(body), ['1 of 3', '2 of 3', '3 of 3'], `every Remove is numbered by its display position: ${JSON.stringify(names)}`);
+        ok(names.every((n) => !n.includes('r1') && !n.includes('r2') && !n.includes('r3')), 'the Remove ordinal is not an entry id');
+        ['r1', 'r2', 'r3'].forEach((id, i) => eq(forgetByClick(body, calls, i), id, `Remove at row ${i} forgets ${id}`));
+      });
+
+      record(`${name}: whitespace twins get different Remove names`, () => {
+        render(state({ files: { outbox: [
+          entry('n1', { name: 'Q1 notes.txt' }),
+          entry('n2', { name: 'Q1  notes.txt', state: 'waiting' }),
+        ] } }));
+        const names = removeNames(body);
+        eq(uniqueNames(names), 2, `two names for ${JSON.stringify(names)}`);
+        ok(names[0].includes('Q1 notes.txt'), 'the first Remove keeps its single space');
+        ok(names[1].includes('Q1  notes.txt'), 'the second Remove keeps its double space');
+        eqList(removeOrdinals(body), ['1 of 2', '2 of 2'], `each whitespace twin is numbered by its display position: ${JSON.stringify(names)}`);
+        ['n1', 'n2'].forEach((id, i) => eq(forgetByClick(body, calls, i), id, `Remove at row ${i} forgets ${id}`));
+      });
+
+      record(`${name}: a name that already ends like an ordinal still gets different Remove names`, () => {
+        render(state({ files: { outbox: [
+          entry('od0', { name: 'dup.txt' }),
+          entry('od1', { name: 'dup.txt' }),
+          entry('od2', { name: 'dup.txt (1 of 2)' }),
+        ] } }));
+        const names = removeNames(body);
+        eq(uniqueNames(names), 3, `three names for ${JSON.stringify(names)}`);
+        eqList(removeOrdinals(body), ['1 of 3', '2 of 3', '3 of 3'], `every row is numbered by its display position: ${JSON.stringify(names)}`);
+        ['od0', 'od1', 'od2'].forEach((id, i) => eq(forgetByClick(body, calls, i), id, `Remove at row ${i} forgets ${id}`));
+      });
+
+      record(`${name}: the exact new Remove has focus after a redraw`, () => {
+        render(state({ files: { outbox: [entry('f0'), entry('f1'), entry('f2')] } }));
+        const first = removeAt(body, 1);
+        first.focus();
+        eq(document.activeElement, first, 'the second Remove really has focus');
+        render(state({ files: { outbox: [entry('f0'), entry('f1', { at: 2 }), entry('f2')] } }));
+        const again = removeAt(body, 1);
+        ok(again !== first && !first.isConnected, 'the redraw rebuilt and detached the second Remove');
+        eq(focusedRemove(), 'f1', 'the focus is on the same entry Remove');
+        eq(document.activeElement, again, 'the exact new second Remove has the focus');
+        const before = calls.length;
+        again.click();
+        eq(calls.slice(before).filter((c) => c[0] === 'forgetSend').pop()[1], 'f1', 'the focused Remove forgets f1');
+      });
+
+      record(`${name}: a redraw does not pull the scroll to the focused Remove`, () => {
+        const many = Array.from({ length: 10 }, (_, i) => entry(`k${i}`));
+        render(state({ files: { outbox: many } }));
+        const list = outboxList(body);
+        list.classList.add('scroll');
+        list.scrollTop = 0;
+        removeAt(body, 7).focus();
+        ok(list.scrollTop > 0, 'focusing a Remove below the fold scrolls the list');
+        list.scrollTop = 0; // the person scrolls back up; the Remove is now out of view
+        render(state({ files: { outbox: many.map((e, i) => (i === 7 ? entry('k7', { at: 9 }) : e)) } }));
+        eq(list.scrollTop, 0, 'the list stays where the person left it');
+        eq(focusedRemove(), 'k7', 'the focus is still on that entry Remove');
+        eq(document.activeElement, removeAt(body, 7), 'the exact new Remove has the focus');
+        const before = calls.length;
+        document.activeElement.click();
+        eq(calls.slice(before).filter((c) => c[0] === 'forgetSend').pop()[1], 'k7', 'the focused Remove forgets k7');
+      });
+
+      record(`${name}: when the focused entry is gone, focus is not moved to another transfer`, () => {
+        render(state({ files: { outbox: [entry('g0'), entry('g1'), entry('g2')] } }));
+        removeAt(body, 1).focus();
+        render(state({ files: { outbox: [entry('g0'), entry('g2')] } }));
+        const active = document.activeElement;
+        ok(!(active && active.closest && active.closest('.hist-item')), `focus stayed out of the rows, got ${describe(active)}`);
+        eq(outboxRows(body).length, 2, 'two rows remain');
+        eq(focusedRemove(), null, 'no Remove is focused');
       });
     }
 

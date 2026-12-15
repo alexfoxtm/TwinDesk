@@ -11354,3 +11354,374 @@ Logs: `~/orca/tmp/run-files-view-integrated.log`, `~/orca/tmp/run-files-transfer
 - `run-files-view.py` compiles against recording SwiftUI stubs and reads label strings only: no VoiceOver speech, layout, rendering, device or Split View resize.
 - The catalogs are read as files on macOS; no iPhone bundle lookup, language switch or saved preference is exercised.
 - No push, signing, stash, heavy build, device or screen input, contacts or delegation was used.
+
+---
+
+# Receipt: Direct Files Pause, Resume and Remove reach their IPC actions (SubQ)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-59dba25f-237e70465b9b92e5`
+- Branch: `t3/fix-direct-preload-file-actions`, base `f44639ed`.
+- Direction: fix only the Direct control preload's missing exports for three existing actions. No permission, IPC handler or transfer changes; no real transfers, devices or input, contacts, signing, stash, push, delegation or heavy build.
+
+## Why
+
+`mac/ui-files.js` calls `api.pauseSend(l.pause)`, and `shared/ui-outbox.js` (the Files page's waiting-to-send card, used in Direct too) calls `api.resumeSend(id)` and `api.forgetSend(id)`. `mac/ipc.js` already registers `pauseSend`, `resumeSend` and `forgetSend` from its `actions` object, and `mac/mesh/preload-control.js` already exposes all three. The Direct `mac/preload-control.js` ACTIONS list omitted them, so in Direct these controls called undefined functions.
+
+## What changed
+
+- `mac/test/preload-file-actions.test.js` first: for Direct and Multi-device it loads the real preload against a stubbed Electron (`contextBridge`, `ipcRenderer.send`, `webUtils`) and asserts the three functions exist; calling them must send exactly `['pauseSend', 'batch-7']`, `['resumeSend', 'entry-7']`, `['forgetSend', 'entry-7']`.
+- `mac/preload-control.js`: added `pauseSend`, `resumeSend` and `forgetSend` to ACTIONS beside `cancelSend`, matching the Multi-device preload. Nothing else changed.
+- `docs/tests.md`: new coverage row "Files transfer actions on the Mac".
+- `receipt.md`: this receipt.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix (HEAD preload in a scratch tree) | `node --test mac/test/preload-file-actions.test.js` | 1 (2 tests: 1 pass, 1 fail; `Direct exposes pauseSend`: undefined; Multi-device passed) |
+| After the fix | `node --test mac/test/preload-file-actions.test.js` | 0 (2 tests, 2 pass) |
+| Syntax | `node --check mac/preload-control.js` · `node --check mac/test/preload-file-actions.test.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Electron is stubbed: the test asserts the exposed functions and the exact channel and argument each sends, not a rendered Files page or a real IPC round trip.
+- No transfer runs, no file is sent, and no device or screen input is used.
+- The IPC handlers themselves were not changed or re-tested; the fix is the three preload exports only.
+
+---
+
+# Receipt: outbox Remove names and focus across a redraw (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f1517c5f-322c0e4244a973a8`
+- Branch: `t3/mac-outbox-remove-focus`, base `704b4d95`
+- Files: `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+`704b4d95` gave each Pause and Resume its own accessible name and kept focus on the same transfer across a redraw. The outbox's Remove buttons were left as every row reading just `Remove`, and a redraw only restored focus to a Resume: a Remove focused when the list redrew was dropped with its row.
+
+## What changed
+
+- `shared/ui-outbox.js`: each Remove keeps its visible `Remove` text and its `api.forgetSend(e.id)` click, and gets an `aria-label` from the existing translated `Remove {name}` entry. The name is the row's leaf file name or `{count} file(s)`, never a path or an id. Its ordinals use `ordinalLabels` over every row, waiting and paused, since Remove is on every row; Resume's own numbering (paused rows only) and behavior are unchanged.
+- The redraw remembers the focused action as well as the entry (`resumeSend` or `forgetSend`) and restores that same action of that same entry with `focus({ preventScroll: true })`. No other entry, and no other action of the same entry, is a fallback. `dataset.forgetSend` carries the id.
+- `shared/test/ui-files-transfer-focus.js`: regression checks first for mixed waiting/paused duplicate names, whitespace normalization, same-entry-and-action focus after a redraw and a reorder, disappearance, no scroll jump, and each catalog's translated Remove template.
+- `docs/tests.md`: the Files transfer focus row now covers Remove and its receipt.
+
+## Exits (read from the logs, Node v26.15.0)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/ui-files-transfer-focus.js`, this tree | 0 (`ui-files-transfer-focus: Pause, Resume and Remove keep their own transfer across a redraw`) |
+| the same test against `704b4d95`'s `shared/ui-outbox.js` | 1 (`mixed waiting and paused duplicate names still get three different Remove names`, 1 !== 3) |
+| the same test against a disposable copy with the Remove names fixed and the old Resume-only focus restore | 1 (`a redraw keeps the focus on the same entry’s Remove`) |
+| `node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| `node shared/test/i18n.js`, `i18n-mac.js`, `mac-i18n.js` | 0 each |
+| `node --check shared/ui-outbox.js`, `node --check shared/test/ui-files-transfer-focus.js` | 0 each |
+
+The red runs used disposable copies of the test and the outbox in the session temp directory; they were deleted and are not committed. The suite stops at its first failing assertion.
+
+## Limits
+
+- The DOM is synthetic (node `vm`), not a real browser: no VoiceOver or TalkBack, so the assertions read `aria-label` and the fallback text, not a platform accessibility tree.
+- The outbox is mounted once; it is mode-independent. Pause in `mac/ui-files.js` is not touched by this change.
+- The red focus run used a hybrid copy (new names, old focus restore), because the suite stops at the first failing assertion; it was deleted and is not committed.
+- No real file transfer, device or screen input, contact, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
+
+# Receipt: outbox Remove regression in the real browser fixture (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-63fb38b8-e851c8b6210847cb`
+- Branch: `t3/files-transfer-remove-regression`, fast-forwarded from `94eb6cd1` to `b0c0f12d` (the worktree was clean)
+- Files: `shared/test/files-transfer-focus.html`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+`b0c0f12d` names each outbox Remove and restores the same action of the same entry after a redraw, and `shared/test/ui-files-transfer-focus.js` checks it in a synthetic DOM. The optional page from `~/orca/tmp/outbox-remove-dom.7SHZLK/shared/test/files-transfer-remove-focus.html` proved the same in a real browser DOM but duplicated its whole UI kit and outbox mount. This task folds those Remove cases into the existing Files transfer browser fixture so the real `mac/ui-files.js` page and the one harness are reused.
+
+## What changed
+
+- `shared/test/files-transfer-focus.html`: kept the four existing records per mode (Pause, its scroll, Resume, its scroll) and added six Remove records per mode, using the existing `record`, `render`, `state`, `entry`, `mount` harness:
+  - mixed waiting and paused duplicate names get three different Remove names, numbered over every row, not an id, and each Remove forgets its own entry;
+  - whitespace twins (`Q1 notes.txt` beside `Q1  notes.txt`) get two names while each keeps its raw spacing;
+  - a name already ending like an ordinal (`dup.txt (1 of 2)`) beside two `dup.txt` rows still leaves three names, all renumbered `1 of 3`..`3 of 3`;
+  - after a redraw the exact new Remove of the same entry has focus and still forgets it;
+  - a Remove focused below the fold, then scrolled out of view, stays at `scrollTop` 0 across a redraw, keeps the focus, and still forgets its entry;
+  - when the focused entry is gone, no other transfer gets the focus.
+- `docs/tests.md`: the Files transfer focus in a real browser row now records the Remove coverage and the two runtime verdicts.
+- No runtime file is edited.
+
+## Exits (read from the logs, local Chrome headless on macOS, Node v26.15.0)
+
+| Check | Exit |
+|---|---|
+| `"Google Chrome" --headless=new ... --dump-dom "file://$PWD/shared/test/files-transfer-focus.html"`, `b0c0f12d` tree | Chrome 0; `#summary` `PASS - 20 passed, 0 failed` |
+| the same page against `704b4d95`'s `shared/ui-outbox.js` in a disposable tree | Chrome 0; `#summary` `FAIL - 10 passed, 10 failed` (both modes: duplicate Remove names collapse to `Remove`, whitespace twins to one, the ordinal collision to one, and the redraw loses the Remove focus) |
+| `node shared/test/ui-files-transfer-focus.js` | 0 |
+
+Headless Chrome exits 0 whether the page passes or fails; the verdict is the `#summary` line of the dumped DOM. The red run used a disposable tree under `~/orca/tmp` with the page and `704b4d95`'s `shared/ui-outbox.js` (`mac/ui-files.js` is identical between the two commits); it is not committed.
+
+## Limits
+
+- The browser is headless Chrome over `file://`; no accessibility tree is read, so names come from `aria-label` and the fallback text.
+- Row heights are the page's own CSS, so the exact `scrollTop` numbers are that layout's; the check asserts 0 versus non-zero, not a shipping-window number.
+- The UI kit is a stand-in, and the outbox sits inside the Files page, so the records run in both Direct and Multi-device even though the outbox is mode-independent.
+- No real file transfer, device or screen input, contact, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
+
+# Receipt: exact Remove ordinals and per-row Remove clicks in the browser fixture
+
+- Worktree: this one (`t3-1dd53fe9-9b2a81d5e109ce48`)
+- Branch: `t3/tighten-file-transfer-remove-tests`, fast-forwarded from `94eb6cd1` to `00789297` (the worktree was clean)
+- Files: `shared/test/files-transfer-focus.html`, the Files transfer focus in a real browser row in `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+The Remove cases accepted any ordinal from 1 to 3 for every row (`/[123] of 3/`), so a page that rotated the numbers between rows still passed, and only the mixed and ordinal-collision examples clicked anything. The whitespace twins were never clicked.
+
+## What changed
+
+- `shared/test/files-transfer-focus.html`:
+  - `removeOrdinals` reads the trailing `(n of m)` from each Remove's collapsed name, and `eqList` compares the whole list, so each row must carry its own display position: `1 of 3`, `2 of 3`, `3 of 3` (and `1 of 2`, `2 of 2` for the twins).
+  - `forgetByClick` clicks one row's Remove, requires exactly one `forgetSend`, and returns its id. Every example loops its rows and asserts the exact id: `r1`, `r2`, `r3`; `n1`, `n2`; `od0`, `od1`, `od2`.
+  - The records and the other assertions are unchanged. No runtime file is edited.
+
+## Exits (read from the logs, local Chrome headless on macOS)
+
+| Check | Exit |
+|---|---|
+| headless Chrome `--dump-dom` on `file://$PWD/shared/test/files-transfer-focus.html`, this tree | Chrome 0; `#summary` `PASS - 20 passed, 0 failed` |
+| the same page in a disposable tree with `shared/ui-outbox.js` ordinals rotated (`index: n` → `(n % total) + 1`, `index: i + 1` → `((i + 1) % labels.length) + 1`) | Chrome 0; `#summary` `FAIL - 14 passed, 6 failed`, one per mode per example, each on the exact-position ordinal (`expected ["1 of 3","2 of 3","3 of 3"], got ["2 of 3","3 of 3","1 of 3"]`; twins `expected ["1 of 2","2 of 2"], got ["2 of 2","1 of 2"]`) |
+| `node shared/test/ui-files-transfer-focus.js` | 0 (`ui-files-transfer-focus: Pause, Resume and Remove keep their own transfer across a redraw`) |
+
+Headless Chrome exits 0 whether the page passes or fails; the verdict is the `#summary` line of the dumped DOM. The rotated run used a disposable tree under `~/orca/tmp` (the page plus copies of `mac/ui-files.js` and the rotated `shared/ui-outbox.js`); it was deleted and is not committed.
+
+## Limits
+
+- The browser is headless Chrome over `file://`; no accessibility tree is read, so names come from `aria-label` and the fallback text.
+- The UI kit, the batches and the outbox entries are stand-ins, and row heights are the page's CSS: the exact `scrollTop` numbers are that layout's, not the shipping window's.
+- The records run in both Direct and Multi-device even though the outbox is mode-independent.
+- No device or screen input, real data, contact, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
+
+---
+
+# Receipt: staging baseline 7c9dc67d..6f1f1a34 on ece7f7d5 (SubQ)
+
+- Worktree: `.t3/worktrees/twindesk/t3-fe178185-57cefb7f3de61c46`
+- Branch: `t3/integrate-staging-baseline`, fast-forwarded from `94eb6cd1` to `ece7f7d5` (the worktree was clean)
+- Direction: local staging baseline only. Nothing is pushed, merged or released.
+
+## Why
+
+The three commits `1145ae5d`, `00789297` and `6f1f1a34` (Files Pause/Resume/Remove preload exports, outbox Remove names and focus, exact Remove ordinals in the browser fixture) were written on `t3/tighten-file-transfer-remove-tests`, whose merge base is `7c9dc67d`. `ece7f7d5` carries that base plus the history-keeper work. This integrates the range on top of `ece7f7d5` for local staging, without rewriting either side's history.
+
+## What changed
+
+- `mac/preload-control.js`, `mac/test/preload-file-actions.test.js`, `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, `shared/test/files-transfer-focus.html`: taken byte-for-byte from `6f1f1a34`. These paths were unchanged between `7c9dc67d` and `ece7f7d5`, so nothing was lost.
+- `docs/tests.md`: the range's row delta applied to the current file (the two Files transfer rows were unchanged since `7c9dc67d`): the new "Files transfer actions on the Mac" row and the updated focus and browser rows.
+- `receipt.md`: the current prefix is kept; the range's receipt delta (151 lines, the three receipts above) is appended once, and this receipt follows it.
+- No other file is touched.
+
+## Exits (read from the logs)
+
+| Check | Exit |
+|---|---|
+| `~/orca/tmp/node-22.24.0/bin/node --test mac/test/preload-file-actions.test.js` | 0 (2 tests, 2 pass) |
+| `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 0 (`Pause, Resume and Remove keep their own transfer across a redraw`) |
+| `~/orca/tmp/node-22.24.0/bin/node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| headless Chrome `--dump-dom` on `file://$PWD/shared/test/files-transfer-focus.html`, disposable `--user-data-dir` | Chrome 0; `#summary` `PASS - 20 passed, 0 failed` |
+| `git diff --cached --check` | 0 |
+
+Headless Chrome exits 0 whether the page passes or fails; the verdict is the `#summary` line of the dumped DOM.
+
+## Limits
+
+- Local staging baseline only: no push, merge or release, and this makes no end-to-end claim.
+- Known hold: the off-retention Resume case is being fixed separately, so it is not covered here.
+- The browser is headless Chrome over `file://` with a disposable profile; names come from `aria-label` and text, never an accessibility tree, and the UI kit, batches and outbox entries are stand-ins. Row heights are the page's CSS.
+- The synthetic-DOM run models focus and scroll; it is not real browser focus.
+- No real transfers, devices or screen input, contacts, signing, push, stash, delegation or heavy build was used.
+
+# Receipt: Resume with Keep files to send off (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-03bd238e-70ad693680d128e0`
+- Branch: `t3/preserve-paused-zero-retention-files`, fast-forwarded from `94eb6cd1` to `00789297` (the worktree was clean)
+- Files: `shared/outbox.js`, `shared/test/outbox.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+The HOLD on the Direct preload enabling Resume: with Files › Keep files to send off at Off (`outboxHours` 0, `keepMs` 0), `Outbox.resume` set the paused entry to `waiting`, stamped `at = now`, and then `flush`'s prune dropped it at once (`now - at < 0` is false) before the send loop saw it. The entry was gone even when its matching device was connected and the sender would have accepted it; a resume with no device lost it too. `shared/outbox.js` is what the review at `~/orca/tmp/direct-247-review.VxPExh/` flagged (`direct_resume.log`: `{outboxHours: 0, afterPause: 'paused', entriesAfterResume: 0, sent: []}`).
+
+## What changed
+
+- `shared/test/outbox.js`: regression first. At `hours = 0` it keeps a two-file paused entry, then asserts that Resume with no device, with another device connected, and with the matching device connected but the sender refusing, each returns false and leaves the same entry `paused` with its original `at` and sends nothing. With the sender accepting and one file deleted meanwhile, Resume sends exactly one entry, carrying the original `cont` and only the file that still exists, and the entry is gone only then. A sender that calls Resume again for the same id from inside its send still sends one copy. A paused entry is still kept a week, then dropped.
+- `shared/outbox.js`: `resume` branches when `keepMs <= 0` to `_resumeNow` instead of marking the entry waiting. `_resumeNow` sends one explicit copy only when the connected device is the entry's own (`e.peer === peer().id`), filters the files to those that still exist exactly as `flush` does, removes the entry only after `sendFn` accepted it, and touches neither `state` nor `at` otherwise; it never calls `flush`, so nothing is sent on reconnect. A `Set` of in-flight ids keeps a reentrant resume from sending a second copy. Nonzero retention keeps the old path (waiting, new `at`, flush), and `keep`/`add`/prune/persistence are untouched.
+- `docs/tests.md`: a new row, "Files resume with nothing kept", with the receipt and limits.
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/outbox.js`, this tree | 0 (`outbox: ok`) |
+| the same test against `00789297`'s `shared/outbox.js` in a disposable tree | 1 (`AssertionError: true !== false`, `shared/test/outbox.js:107`) |
+| probe: hours 0, paused entry, its device connected, sender accepts, `00789297` outbox | 0; `{hours:0, ret:true, entries:0, sent:0}` (the entry is lost, nothing sent) |
+| the same probe, this tree's outbox | 0; `{hours:0, ret:true, entries:0, sent:1}` |
+| `node --check shared/outbox.js`, `node --check shared/test/outbox.js` | 0 each |
+| `node --test mac/test/preload-file-actions.test.js` | 0 (2 tests, 2 pass, 0 fail) |
+| `node --test mac/test/photo-save-as.test.js` | 0 (24 tests, 24 pass, 0 fail) |
+| `node shared/test/timeline.js` | 0 |
+| `node shared/test/ui-files-transfer-focus.js` | 0 (`Pause, Resume and Remove keep their own transfer across a redraw`) |
+| `node mac/mesh/test/sendset.test.js` | not run: no `node_modules` in this worktree (`Cannot find module 'ws'`), unrelated to this change |
+
+The red run and the probe used disposable copies under `~/orca/tmp/outbox-regression.ZSMBsQ`; they are not committed. The suite stops at its first failing assertion.
+
+## Limits
+
+- Synthetic files in a temp folder and a stub sender; no real file transfer, device or screen input, contact, signing, stash, push, delegation or heavy build was used.
+- The regression only reads the outbox in memory (and a small JSON file the earlier cases already used); it does not run Electron or a receiver.
+- `mac/mesh/test/sendset.test.js` exercises the mesh outbox too, but it could not load in this worktree for the missing `ws` dependency; `shared/test/outbox.js` and `mac/test/photo-save-as.test.js` cover the shared and Direct paths.
+
+## Integration: Files bridge, outbox Remove and browser, Resume Off
+
+Assigned checkout fast-forwarded from `94eb6cd1` to local `7dade3e6` (Activity phone verification on `ece7f7d5`). On that base, `dfc602c1` (staging baseline for `7c9dc67d..6f1f1a34`: Files Pause/Resume/Remove preload exports, outbox Remove names and focus, exact Remove ordinals in the browser fixture) and `0b1164f5` (Resume with Keep files to send off Off) are integrated.
+
+- Exact source blobs: `mac/preload-control.js`, `mac/test/preload-file-actions.test.js`, `shared/test/files-transfer-focus.html`, `shared/test/ui-files-transfer-focus.js`, `shared/ui-outbox.js` from `dfc602c1`; `shared/outbox.js`, `shared/test/outbox.js` from `0b1164f5`.
+- `docs/tests.md`: only the Files rows change, to the source's: "Files transfer actions on the Mac", "Files resume with nothing kept", "Files transfer focus and labels on the Mac", "Files transfer focus in a real browser". The Activity repaint and Activity timeline order rows, and every other row, keep this tree's text from `7dade3e6`.
+- `receipt.md`: this tree's prefix is kept; the source receipt deltas above are appended once each, in that order, and this section follows them.
+
+## Exits (pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node --test mac/test/preload-file-actions.test.js` | 0 (2 tests, 2 pass, 0 fail) |
+| `node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| `node shared/test/ui-files-transfer-focus.js` | 0 (`Pause, Resume and Remove keep their own transfer across a redraw`) |
+| `node shared/test/file-resume.js` | 0 (`file-resume: ok`) |
+| `node shared/test/timeline.js` | 0 |
+
+## Limits
+
+- No real file transfer, device, screen input, contact, signing, stash, push, delegation or heavy build was used.
+- The Chrome browser fixture (`shared/test/files-transfer-focus.html`) is manual and local-Chrome only; it was not run here. Its row keeps the source's own result (PASS 20/0), and the Node checks above are what this integration verified.
+- The focus checks use the tests' synthetic DOM, not real browser focus or an accessibility tree.
+
+---
+
+# Receipt: Resume at its expiry and to the row's own device (SubQ writer, round 3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-03bd238e-70ad693680d128e0`
+- Branch: `t3/preserve-paused-zero-retention-files`, base `0b1164f5`
+- Files: `shared/outbox.js`, `shared/filedrop-mesh.js`, `shared/test/outbox.js`, `shared/test/filedrop-mesh.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+Two holes the HOLD named in the round-2 fix:
+
+1. At zero retention `_resumeNow` sent a paused entry past its week when nothing had read `view` first: the prune lives in `view`, `flush` and `_load`, not in `resume`, so an explicit Resume delivered an expired entry.
+2. `MeshOutbox.resume` ran `outbox.resume` with `for = null`, so `peer()` was the selected device. With A owning the paused row, A and B connected and B selected, `_resumeNow` refused A (`e.peer !== B`) although A was connected. Nonzero retention's flush loop happened to cover A, but the explicit zero-retention send never reached it.
+
+## What changed
+
+- `shared/test/outbox.js` (regression first): with synthetic time and a stub sender, at `hours = 0` a pause resumed exactly at the week's deadline returns false, sends nothing, and the entry is gone (no view read first); one millisecond before the deadline it still returns true and sends once.
+- `shared/outbox.js`: `resume` prunes before it looks the entry up (`if (this._prune()) this._changed();`), so the deadline drops the entry first and it can never be sent. The zero-retention path, the original `at` on refusal, the reentrancy guard and the nonzero-retention waiting+flush path are unchanged.
+- `shared/test/filedrop-mesh.js` (regression first): with `outboxHours` 0, A owns the paused row, A and B are connected and B is selected, Resume returns true, A's FileDrop gets the send and B's gets nothing; with A disconnected it returns false, B still gets nothing, and the row stays paused.
+- `shared/filedrop-mesh.js`: `MeshOutbox.resume` finds the entry and runs `with(e.peer, () => this.outbox.resume(id))`, then flushes each connected device under its own scope; an entry with no owner is refused. `mac/mesh/sendset.js` delegates to it, so the Mac path is fixed too.
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/outbox.js`, this tree | 0 (`outbox: ok`) |
+| `node shared/test/filedrop-mesh.js`, this tree | 0 (`filedrop-mesh: ok`) |
+| `node shared/test/outbox.js` at `0b1164f5` (before the fix) | 1 (`AssertionError: true !== false`, the expired resume was sent) |
+| `node shared/test/filedrop-mesh.js` at `0b1164f5` (before the fix) | 1 (`AssertionError: false !== true`, the selected device refused the owner's resume) |
+| `node mac/mesh/test/sendset.test.js` with `NODE_PATH` at the coordinator worktree's `node_modules` | 0 (2 passed) |
+| `node shared/test/ui-files-transfer-focus.js` | 0 (`Pause, Resume and Remove keep their own transfer across a redraw`) |
+| `node --check` on the four changed `.js` | 0 each |
+
+The two red runs were this tree before the code edit (it was clean at `0b1164f5`); the suite stops at its first failing assertion. Nothing was stashed or copied for them.
+
+## Limits
+
+- Synthetic time, temp files and stub senders; no real file transfer, device, screen input, contact, signing, push, delegation or heavy build was used. Nothing is pushed.
+- `mac/mesh/test/sendset.test.js` needed `ws` from another checkout's `node_modules` (`NODE_PATH`); this worktree has no install of its own.
+
+---
+
+# Integration: Resume at its expiry and to the row's own device
+
+- Worktree: `.t3/worktrees/twindesk/t3-616e83eb-8c49f110024d6d1e`, branch `t3/integrate-approved-commits`
+- Base: fast-forwarded from `94eb6cd1` to local `caa7b162` (the worktree was clean)
+- Source: only `0b1164f5..1eb130ae` (`1eb130ae`)
+- Files: `shared/outbox.js`, `shared/filedrop-mesh.js`, `shared/test/outbox.js`, `shared/test/filedrop-mesh.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## What was integrated
+
+- Exact source/test blobs from `1eb130ae`: `shared/outbox.js` `0be8f8a2`, `shared/filedrop-mesh.js` `b7b5862c`, `shared/test/outbox.js` `21a59d59`, `shared/test/filedrop-mesh.js` `6223ac11`.
+- `docs/tests.md`: only the "Files resume at its expiry and in Multi-device" row delta is added after the tiles-browser row; every other row keeps this tree's text from `caa7b162`.
+- `receipt.md`: this tree's prefix is kept, the source receipt above is appended once, and this section follows it.
+- The Direct recipient and refusal pending holds are separate and were not touched.
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/outbox.js` with only the source test blob (red: `actual: true`, `expected: false`) | 1 |
+| `node shared/test/filedrop-mesh.js` with only the source test blob (red: `actual: false`, `expected: true`) | 1 |
+| `node shared/test/outbox.js`, this tree | 0 (`outbox: ok`) |
+| `node shared/test/filedrop-mesh.js`, this tree | 0 (`filedrop-mesh: ok`) |
+| `node --check` on the four changed `.js` | 0 each |
+
+The red runs were this tree at `caa7b162` with the source test blobs applied and the source fix not yet; the suite stops at its first failing assertion. Nothing was stashed or copied for them.
+
+## Limits
+
+- Synthetic files, time and stub senders; no real file transfer, device, screen input, contact, signing, stash, push, delegation or heavy build was used.
+- `mac/mesh/test/sendset.test.js` exercises the mesh outbox too, but this worktree has no `ws` install, so it was not run; `shared/test/outbox.js` and `shared/test/filedrop-mesh.js` cover the shared and Multi-device paths.
+
+---
+
+# Integration: preload file actions, outbox and filedrop-mesh deltas onto efb32e1a
+
+- Worktree: `.t3/worktrees/twindesk/t3-87b4a48f-2c2b82033c237dd4`
+- Branch: `t3/integrate-preload-file-actions`, fast-forwarded `94eb6cd1` -> `efb32e1a` (clean worktree)
+- Source: net `7dade3e6..1198b068` (`caa7b162`, `1198b068`) plus only `1eb130ae..a1dcd8b1` (`a1dcd8b1`)
+- Files: `mac/preload-control.js`, `mac/test/preload-file-actions.test.js`, `shared/filedrop-mesh.js`, `shared/outbox.js`, `shared/test/filedrop-mesh.js`, `shared/test/files-transfer-focus.html`, `shared/test/outbox.js`, `shared/test/ui-files-transfer-focus.js`, `shared/ui-outbox.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## What was integrated
+
+- Exact source/test blobs from `1198b068`: `mac/preload-control.js` `cffc0a70`, `mac/test/preload-file-actions.test.js` `37d764fc`, `shared/filedrop-mesh.js` `b7b5862c`, `shared/outbox.js` `0be8f8a2`, `shared/test/files-transfer-focus.html` `7da0bf12`, `shared/test/outbox.js` `21a59d59`, `shared/test/ui-files-transfer-focus.js` `9c3be461`, `shared/ui-outbox.js` `aa08752b`.
+- `shared/test/filedrop-mesh.js`: `1198b068`'s blob `6223ac11` plus only `a1dcd8b1`'s hunk, giving `5f1a2ae4`; the refused Resume now asserts the entry's original `at` and name, not just its state and peer.
+- `docs/tests.md`: only the rows in the net diff are added or replaced (Files transfer actions, Files resume with nothing kept, the two focus rows, Files resume at its expiry), the last with `a1dcd8b1`'s row text; every other line keeps this tree's `efb32e1a` text.
+- `receipt.md`: this tree's `efb32e1a` prefix (11356 lines) is kept, the 330-line source receipt delta is appended once, and this section follows it.
+- The Direct recipient and refusal pending holds are separate and were not touched.
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node mac/test/preload-file-actions.test.js` | 0 (2 tests, 2 pass, 0 fail) |
+| `node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| `node shared/test/filedrop-mesh.js` | 0 (`filedrop-mesh: ok`) |
+| `node shared/test/ui-files-transfer-focus.js` | 0 (`Pause, Resume and Remove keep their own transfer across a redraw`) |
+
+Logs: `~/orca/tmp/mac-test-preload-file-actions.test-integrated.log`,
+`~/orca/tmp/shared-test-outbox-integrated.log`,
+`~/orca/tmp/shared-test-filedrop-mesh-integrated.log`,
+`~/orca/tmp/shared-test-ui-files-transfer-focus-integrated.log`.
+
+## Limits
+
+- The source range was integrated as a net diff onto a newer base; the three source commits were not replayed individually.
+- No mutant was re-run here: the source receipts' mutant evidence is inherited, not re-derived.
+- `shared/test/files-transfer-focus.html` is the optional manual browser fixture and was not opened: no browser automation or Chrome was used.
+- `mac/mesh/test/sendset.test.js` exercises the mesh outbox too, but this worktree has no `ws` install, so it was not run; `shared/test/outbox.js` and `shared/test/filedrop-mesh.js` cover the shared and Multi-device paths.
+- Synthetic DOM, files, time and stub senders; no real file transfer, Electron, device or screen input was used.
+- No push, signing, stash, heavy build, device input, contacts or delegation was used.
