@@ -3977,3 +3977,31 @@ No `NODE_PATH` re-run was needed for a flake, and no failure matched the base.
 - Cover-display: only round 3's boundary docs and test are in main; round 2's capture rewiring stays rejected, so its extra tests in `bf7b2d11` are not taken.
 - `PointerDisplayTest` was not rerun: this round changes no Android code.
 - No push, no device, no install.
+
+# Integration receipt: SubQ writer, round 1/3
+
+- worktree: `~/orca/tmp/t3-subq-writer-r1`
+- branch: `subq-writer-r1`, base `74c79590` (`alexfoxtm/main`, verified with `git ls-remote origin refs/heads/main`)
+- head: this commit (the receipt is committed with it)
+- direction: merge only the coordinator's cleared item. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | SHA | Result | Verdict basis |
+|---|---|---|---|---|
+| 1 | replacement-heartbeat `t3/fix-replacement-heartbeat-timer` | `f311f323` | skipped: already an ancestor of the base | `git merge-base --is-ancestor f311f323 74c79590` exit 0; merged into `t3-consol-final` by `6afeb818`, and `git cherry 74c79590 f311f323` lists no unapplied commit. Nothing to union in `receipt.md` (the commit touches `web/app.js`, `shared/test/web-socket-liveness.js`, `docs/tests.md`) |
+
+## Test results (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0, the `.node-version` pin); `NODE_PATH` pointed at the coordinator worktree's `node_modules` (ws 8.x; no install in this worktree).
+
+| Check | Command | Exit |
+|---|---|---|
+| Socket liveness suite | `node shared/test/web-socket-liveness.js` | 0 (`a silently dead socket is detected, surfaced and redialed`) |
+| Full Node sweep (test.yml Ubuntu gate) | every `shared/test/*.js` except `movebench.js`; `fork-identity`, `fork-links`, `fork-isolation`, `fork-ssh-isolation`, `input-pen`, `phoneview-minimized`, `phoneview-fold` (--test), `phones.test.js`, `autojoin.test.js`, `menu-bar-title` (--test), `direct-pairing` (--test); `tools/twindesk-mcp/test.js`; `release-guard.test.sh`; `local-build.test.sh`; `node --check` on tracked `*.js` outside `web/` and `node_modules` | 0 each (389 checks, `SWEEP_EXIT=0`) |
+
+No environment flake occurred, so no `NODE_PATH` re-run or base comparison was needed.
+
+## Unresolved
+
+- Nothing. The only requested commit was already in the base, and the base is green here. Nothing is pushed.
