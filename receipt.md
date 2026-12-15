@@ -6194,3 +6194,23 @@ The red run failed in both modes on all three folded rows; the green run has hin
 - The assertions are relational, not the exact widths. Chrome, its fonts and the platform still decide the numbers, which is why none are pinned.
 - German copy stands in for long translations, and only the light appearance was rendered, at fixture stage widths, not in a live Mac window or Electron app.
 - No runtime edit, device, input, account, contact, stash, signing, push, delegation or heavy build was used.
+
+## 2026-12-15 · Files transfer rows against the device SDK
+
+`ios/test/run-files-view.py` compiles the Files transfer rows against recording SwiftUI stubs, so it records construction and labels but never asks the real SDK to accept them. `ios/test/run-files-transfer-typecheck.py` extracts the same production rows (`transfer`, `transferIcon`, `transferName`, `transferState`, `transferCancel`), the real `Files.Batch`, the real `secondaryButton` and the real `tr`, stands in only for the `Core` they read (a `Files` with the batch list and `cancel`), and typechecks for `arm64-apple-ios16.0` with `-typecheck`. It is offline: no link or run, so no device, simulator, signing or app build. About 3 s, and the same output twice.
+
+| Check | Command | Exit |
+|---|---|---|
+| Transfer row typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | 0 |
+| Same, repeated | `python3 ios/test/run-files-transfer-typecheck.py` | 0 |
+| Recording-stub row fixture | `python3 ios/test/run-files-view.py` | 0 |
+| Availability the stubs cannot see | `xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios16.0` on a scratch view with an unguarded `.buttonStyle(.glass)` | 1 (`'glass' is only available in iOS 26.0 or newer`) |
+| Runner syntax | `python3 -m py_compile ios/test/run-files-transfer-typecheck.py` | 0 |
+
+## Limits
+
+- Compilation only: the typecheck proves the rows are well typed for the SDK, not that they lay out, render, or are spoken as VoiceOver reads them.
+- It compiles the extracted declarations, not the whole app target: another file's type or an app-wide setting is not in scope, and `Core` is a minimal stand-in, not the production object.
+- The unguarded-`.glass` row is a scratch demonstration that the SDK check catches what the stubs miss; it is not a test in the tree and no production file was changed for it.
+- The SDK is the one Xcode installed here (iPhoneOS 27.2); an older SDK could reject or accept differently.
+- No product edits. No device, input, contacts, signing, heavy build, stash, push or delegation.
