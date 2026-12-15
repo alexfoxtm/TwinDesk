@@ -12033,3 +12033,45 @@ Logs: `~/orca/tmp/td-124caebb-logs/`. The combined run's own logs are in its per
 - **The held Bluetooth path is unresolved.** A file held on a Bluetooth session until Wi-Fi arrives (`mac/peer.js` `hold`, `shared/netlink.js`, `sendNow`) is not exercised by these fixtures or by the combined sender check; the check says so in its own coverage limits. Nothing here proves it.
 - Offline and synthetic: fake/recording transports, a stub server, a fake hub, synthetic files in temp folders and outbox JSON; no real transfer, peer or live data.
 - No device or screen input, contacts, signing, stash, push, delegation or heavy build was used.
+
+# Receipt: Direct held-file ownership integrated onto cfed94e3
+
+- Worktree: `.t3/worktrees/twindesk/t3-8cef45da-9463c95622548716`
+- Local HOLD staging only; nothing is pushed
+- Base: fast-forwarded `94eb6cd1` to `cfed94e3` (clean checkout)
+- Source range: `deae08a6..8af64bec` (one commit, `8af64bec`, "Fence held files to their Direct session"). `deae08a6` itself is already in this tree, with its receipt above.
+- Files: `shared/netlink.js`, `shared/test/netlink-regressions.js`, `mac/peer.js`, `mac/main.js` and `mac/test/peer-held-owner.test.js` are `8af64bec`'s exact blobs; `docs/tests.md` gets only its one new row; this receipt.
+- Head: this commit (the receipt is committed with it)
+
+## Scope
+
+- The four code files at `cfed94e3` were byte-identical to `deae08a6`'s (`git diff --stat deae08a6 HEAD -- <file>` is empty for each), so `8af64bec`'s exact blobs apply with no reconciliation and no runtime adjustment.
+- `docs/tests.md` is not replaced: only the "Direct held file ownership" row is added after "Direct file send ownership". Every existing row is kept.
+- `receipt.md`: every existing section, including `deae08a6`'s receipt and the FileSend sender integration, is kept; this section is appended.
+- `AGENTS.md` and every other file are untouched.
+
+## Exits (read from the logs; pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/netlink-regressions.js` | 0 (14 tests, 14 pass, 0 fail) |
+| `node shared/test/netlink-fallback.js` | 0 (7 tests, 7 pass, 0 fail) |
+| `node --test mac/test/peer-held-owner.test.js` | 0 (1 test, 1 pass, 0 fail) |
+| `node --test mac/test/filesend-owner.test.js` | 0 (5 tests, 5 pass, 0 fail) |
+| `node mac/test/filesend-offer.js` | 0 (`filesend offer: ok`) |
+| `node ~/orca/tmp/twindesk-combined-sender-check/run.js --candidate-dir "$PWD"` | 0 (verdict: 4/4 harnesses exited 0) |
+
+Red checks, in a disposable `git archive` of `cfed94e3` under `~/orca/tmp/nl-red-28005` with this tree's test files copied in (not committed):
+
+| Check | Exit |
+|---|---|
+| `shared/test/netlink-regressions.js` | 1 (2 fail: "a replacement retires the held queue, its needs and its waiters", "a stale close after the new session started leaves its queue"; the same-context and legacy cases pass on the base by design) |
+| `mac/test/peer-held-owner.test.js` | 1 (1 test, 1 fail: "a held message is delivered only by the exact context that held it") |
+
+Logs are under `~/orca/tmp/` (`nl-regressions.log`, `nl-fallback.log`, `peer-held-owner.log`, `filesend-owner.log`, `filesend-offer.log`, `combined-sender.log`); the combined run's own per-harness logs are in `~/orca/tmp/twindesk-combined-sender-check.YUKhu4/`.
+
+## Limits
+
+- Synthetic contexts and inert messages only: no device, screen input, tap, real file transfer, contact, credential, signing, push, stash, delegation or heavy build was used.
+- The combined sender harness still does not exercise the held Bluetooth path; `shared/test/netlink-regressions.js` drives NetLink directly with synthetic sessions, and `mac/test/peer-held-owner.test.js` drives `Peer` with a stub server.
+- These checks report behavior at one tree; they do not decide which side should change.
