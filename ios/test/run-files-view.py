@@ -11,8 +11,10 @@ folder caption must keep wrapping with no line limit.
 
 What the stubs can see: which views are built, the whole name handed to Text, the two-line
 limit and middle truncation, every Cancel button and the batch it cancels, the state words and
-the progress value. What they cannot: layout, rendering, VoiceOver, a device or a Split View
-resize. Those stay in the receipt as visual limits.
+the progress value. The Cancel rows also run once per shipped catalog (Lang/<code>.json) with
+the production tr, so the localized templates are exercised, not only English. What they
+cannot: layout, rendering, VoiceOver, a device or a Split View resize. Those stay in the receipt
+as visual limits.
 
 Run from the repository root: python3 ios/test/run-files-view.py
 """
@@ -24,6 +26,8 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SOURCE = os.path.join(ROOT, "ios", "TwinDesk", "UI", "FilesView.swift")
+I18N = os.path.join(ROOT, "ios", "TwinDesk", "Core", "I18n.swift")
+LANG = os.path.join(ROOT, "ios", "TwinDesk", "Lang")
 
 # Each anchor is the exact first line; the declaration ends at the first following line that is
 # exactly four spaces and a brace.
@@ -51,6 +55,20 @@ def extract(lines, anchor):
         if lines[end] == "    }":
             return "\n".join(lines[start:end + 1])
     sys.exit(f"The declaration at {anchor!r} never closes at four-space indentation.")
+
+
+def extract_i18n(lines):
+    """The production tr/trVar/plain, from the regex declaration through plain()'s brace."""
+    start = next((i for i, line in enumerate(lines) if line.startswith("private let trVar")), None)
+    if start is None:
+        sys.exit("I18n.swift no longer declares trVar.")
+    plain = next((i for i in range(start, len(lines)) if lines[i].startswith("private func plain(")), None)
+    if plain is None:
+        sys.exit("I18n.swift no longer declares plain().")
+    end = next((i for i in range(plain, len(lines)) if lines[i] == "}"), None)
+    if end is None:
+        sys.exit("plain() in I18n.swift never closes.")
+    return "\n".join(lines[start:end + 1])
 
 
 def modifiers_after(lines, first_line):
@@ -81,11 +99,19 @@ var buttonActions: [() -> Void] = []
 // Counts every read of a batch's name, so a label that rescans the list per send shows up.
 var nameReads = 0
 
-func tr(_ key: String, _ args: [String: Any] = [:]) -> String {
-    var text = key
-    for (name, value) in args { text = text.replacingOccurrences(of: "{\(name)}", with: "\(value)") }
-    return text
+// The catalog surface tr() reads: the shipped Lang/<code>.json, loaded by the driver below.
+final class I18n {
+    static let shared = I18n()
+    var catalog: [String: String] = [:]
+    func text(_ key: String) -> String {
+        if let v = catalog[key] { return v }
+        guard let bar = key.firstIndex(of: "|") else { return key }
+        return String(key[key.index(after: bar)...])
+    }
 }
+
+// The production tr, trVar and plain, extracted from ios/TwinDesk/Core/I18n.swift.
+__TR__
 
 // The production shape of Files.Batch, with a recording cancel and a counted name.
 final class Files {
@@ -504,6 +530,94 @@ _ = h.testTransfer(incoming)
 check(buttonLabels.isEmpty, "an incoming batch offers no Cancel")
 check(events.filter { $0.hasPrefix("image:arrow.down") }.count == 2, "an incoming batch shows its direction")
 
+// ---- localized Cancel labels: the shipped catalogs and the production tr ----
+// The checks above run English through the production tr with an empty catalog. From here
+// tr() reads ios/TwinDesk/Lang/<code>.json through the catalog stub. Only the label map
+// cancelLabels() returns is exercised, not the Cancel Button or its fallback, and every send's
+// exact label is asserted by rowID: a template replaced by English fails even though it still
+// contains the file name.
+let langDir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : ""
+func loadCatalog(_ code: String) {
+    I18n.shared.catalog = [:]
+    guard code != "en", !langDir.isEmpty else { return }
+    let data = try! Data(contentsOf: URL(fileURLWithPath: langDir + "/\(code).json"))
+    let all = try! JSONSerialization.jsonObject(with: data) as! [String: String]
+    I18n.shared.catalog = all.filter { !$0.value.isEmpty }
+}
+let plainKey = "Cancel sending {name}"
+let numberedKey = "Cancel sending {name} ({index} of {count})"
+let leafOf: (String) -> String = { name in
+    let n = (name as NSString).lastPathComponent
+    return n.isEmpty ? name : n
+}
+// The exact label the shipped catalog gives a send, built from the catalog text here and not
+// from cancelLabels()'s own template choices.
+let plainLabel: (String) -> String = { name in tr(plainKey, ["name": name]) }
+let numberedLabel: (String, Int, Int) -> String = { name, index, count in
+    tr(numberedKey, ["name": name, "index": index, "count": count])
+}
+// Every send must have exactly one entry, none missing, and each entry must be the expected
+// label. The expected labels come from the catalog, so an English-only label fails.
+let exactLabels: (String, String, [String], [String]) -> Void = { code, what, names, expected in
+    let sends = names.enumerated().map {
+        Files.Batch(id: "exact-\(code)-\(what)-\($0.offset)", dir: "out", name: $0.element, count: 1, bytes: 10)
+    }
+    core.files.batches = Array(sends.reversed()) // newest first, as the page keeps them
+    let map = h.testCancelLabels()
+    core.files.batches = []
+    let missing = sends.enumerated().filter { map[$0.element.rowID] == nil }.map { $0.offset }
+    check(missing.isEmpty && map.count == sends.count,
+          "\(code): \(what) labels every rowID once, none missing")
+    for (i, batch) in sends.enumerated() {
+        check(map[batch.rowID] == expected[i], "\(code): \(what) row \(i) reads exactly \(expected[i])")
+    }
+}
+// The literal name whose plain Cancel label would equal `name`'s numbered one, ignoring the
+// leaf reduction: nil when the templates leave no such split (German, Turkish word order).
+let literalSuffix: (String) -> String? = { name in
+    let numbered = tr(numberedKey, ["name": name, "index": 1, "count": 2])
+    let emptyPlain = tr(plainKey, ["name": ""])
+    for cut in 0...emptyPlain.count {
+        let p = String(emptyPlain.prefix(cut))
+        let s = String(emptyPlain.dropFirst(cut))
+        guard numbered.hasPrefix(p), numbered.hasSuffix(s), numbered.count >= p.count + s.count else { continue }
+        let literal = String(numbered.dropFirst(p.count).dropLast(s.count))
+        if tr(plainKey, ["name": literal]) == numbered { return literal }
+    }
+    return nil
+}
+
+for code in ["de", "es", "he", "pt-BR", "ru", "tr", "zh-CN", "zh-TW"] {
+    loadCatalog(code)
+    print("===== \(code) =====")
+    check(I18n.shared.text(plainKey) != plainKey, "\(code): the catalog translates the plain Cancel template")
+    check(I18n.shared.text(numberedKey) != numberedKey, "\(code): the catalog translates the numbered Cancel template")
+    exactLabels(code, "plain", ["report.pdf"], [plainLabel("report.pdf")])
+    exactLabels(code, "path", ["Photos/IMG_0001.HEIC"], [plainLabel("IMG_0001.HEIC")])
+    let twins = ["Q1 notes.txt", "Q1  notes.txt", "Q1 notes.txt "]
+    exactLabels(code, "twins", twins,
+                [numberedLabel(twins[0], 1, 3), numberedLabel(twins[1], 2, 3), numberedLabel(twins[2], 3, 3)])
+    let shared = ["IMG_0001.HEIC", "IMG_0001.HEIC"]
+    exactLabels(code, "ordinal", shared, [numberedLabel(shared[0], 1, 2), numberedLabel(shared[1], 2, 2)])
+    if let literal = literalSuffix("2 items") {
+        let names = ["2 items", "2 items", literal]
+        let leaves = names.map(leafOf)
+        let bases = [numberedLabel(leaves[0], 1, 2), numberedLabel(leaves[1], 2, 2), plainLabel(leaves[2])]
+        let renumbered = Set(bases.map(flat)).count < bases.count
+        let expected = renumbered
+            ? names.indices.map { numberedLabel(leaves[$0], $0 + 1, names.count) }
+            : bases
+        exactLabels(code, "collision", names, expected)
+        if leaves[2] == literal {
+            check(renumbered, "\(code): a literal ordinal name renumbers every send")
+        } else {
+            check(!renumbered, "\(code): a slash-bearing literal stays distinct from the numbered sends")
+        }
+    } else {
+        check(code == "de" || code == "tr", "\(code): no literal ordinal suffix is reachable (word order)")
+    }
+}
+
 if failures > 0 { print("\(failures) files view check(s) failed"); exit(1) }
 print("files-view: send row and transfer rows passed")
 """
@@ -512,8 +626,11 @@ print("files-view: send row and transfer rows passed")
 def main():
     with open(SOURCE, encoding="utf-8") as f:
         lines = f.read().splitlines()
+    with open(I18N, encoding="utf-8") as f:
+        i18n_lines = f.read().splitlines()
     parts = {name: extract(lines, anchor) for name, anchor in DECLARATIONS.items()}
     page = extract(lines, PAGE)
+    tr_block = extract_i18n(i18n_lines)
 
     # What the recording stubs cannot observe stays pinned in the production text.
     pins = [
@@ -569,6 +686,7 @@ def main():
         print("ok: the Received folder caption wraps without a line limit")
 
     harness = HARNESS
+    harness = harness.replace("__TR__", tr_block)
     # Camel case to the placeholder spelling used above: sendButtons -> __SEND_BUTTONS__.
     for name, text in parts.items():
         key = "".join("_" + c if c.isupper() else c.upper() for c in name).lstrip("_")
@@ -582,7 +700,7 @@ def main():
     with open(source, "w", encoding="utf-8") as f:
         f.write(harness)
     subprocess.run(["xcrun", "swiftc", "-o", binary, source], check=True)
-    subprocess.run([binary], check=True)
+    subprocess.run([binary, LANG], check=True)
     if failed:
         sys.exit(1)
 
