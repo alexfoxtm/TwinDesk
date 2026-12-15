@@ -8989,9 +8989,12 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-vers
 ## Why
 
 `e1997edb` measured `a6d3dfde`'s in-place Activity sync at about +20% CPU per unchanged push
-over the same-bucket early return it replaced, with the key arrays, the `.every` closure and
-the full `Object.assign` copy accounting for roughly a third to a half of the added CPU. The
-current `shared/ui-timeline.js` is that sync code.
+over the same-bucket early return it replaced. That CPU figure is process CPU over the whole
+push loop, and the loop makes a fresh `structuredClone` of the state before every push; only
+wall time wraps the render call. Its per-round ranges are noisy and overlap, so it records no
+guaranteed saving, and it does not attribute CPU to the renderer alone: the key arrays, the
+`.every` closure and the full `Object.assign` copy are renderer work, but the number cannot be
+split between them and the clone. The current `shared/ui-timeline.js` is that sync code.
 
 ## What changed
 
@@ -9005,7 +9008,9 @@ current `shared/ui-timeline.js` is that sync code.
   Copy still reads the current item, including a suffix past the 400-char preview. `timeEl`
   is untouched and `setTime(d)` still runs only when the clock bucket moved.
 - A row whose visible fields or actions differ still takes `replaceChild(rowOf(n), ...)`,
-  exactly as before; focus, aged time and visible edits are unchanged.
+  exactly as before; aged time and visible edits are unchanged, and an equal-key row is never
+  rebuilt, so the sync itself removes no node that could hold focus. Whether focus actually
+  stays is not asserted by a test (see Limits).
 
 ## Measured
 
@@ -9031,12 +9036,19 @@ Reproducibility, `10 30`:
 | advancing | 382.4 ms | 373.1 ms | −2.4% |
 | frozen | 431.9 ms | 375.5 ms | −13.1% |
 
-All four comparisons are lower after the change; the direction is stable and the magnitude
-is not, as `e1997edb` recorded (loaded machine, process-wide CPU). Every variant reported 0
-list rebuilds, 0 rows rebuilt and 0 nodes created after the first paint in both modes. Wall
-time is context only: its per-round ranges overlap heavily.
+All four comparisons have a lower after median, but the per-round CPU ranges overlap in every
+one (primary advancing 396.3–460.4 vs 356.9–435.8; frozen 375.9–460.9 vs 354.5–422.1.
+Reproducibility advancing 355.2–410.3 vs 346.9–426.9; frozen 370.0–455.1 vs 339.0–404.1, from
+the saved logs below). That is lower medians on a loaded machine, not a guaranteed saving.
+CPU is process-wide and includes the per-push `structuredClone`; wall time is render-only
+(the bench times just `render(push)`) and is context only, with heavily overlapping ranges
+too. Every variant reported 0 list rebuilds, 0 rows rebuilt and 0 nodes created after the
+first paint in both modes.
 
-## Exits (read from the log)
+## Exits
+
+Observed in R2 on 2026-12-15, exit read from the command, log
+`~/orca/tmp/activity-push-opt/r2-exits.log`:
 
 | Check | Command | Exit |
 |---|---|---|
@@ -9044,10 +9056,19 @@ time is context only: its per-round ranges overlap heavily.
 | Activity renderer | `node shared/test/timeline.js` | 0 |
 | Mac feature wiring | `node shared/test/i18n-mac-features.js` | 0 |
 | Actual pages | `node shared/test/kinds-mac-window.js` | 0 (skips: no Electron) |
-| File shelf receipts | `node mac/test/file-shelf-receipts.js` | 0 |
+| File shelf receipts | `node mac/test/file-shelf-receipts.js` | 0 (6 pass) |
 | Repo bench default | `node mac/bench/notif-history-bench.js 2 1` | 0 |
-| Primary comparison | the scratch bench, `1 300`, `BENCH_REPS=15` | 0 |
-| Reproducibility | the scratch bench, `10 30`, `BENCH_REPS=15` | 0 |
+| Short comparison re-run | the scratch bench, `1 5`, `BENCH_REPS=1`, both variants | 0 |
+
+Saved markers, not observed exits: the two full comparison rows below come from the R1 logs
+`~/orca/tmp/activity-push-opt/bench-primary.log` and `bench-repro.log`, which hold the
+benchmark output only and no exit line. Their numbers above are read from those logs; the exit
+0 was reported by the run that wrote them, and is not verifiable from the logs now.
+
+| Check | Command | Exit |
+|---|---|---|
+| Primary comparison | the scratch bench, `1 300`, `BENCH_REPS=15` | marker only: output saved, no exit line in the log |
+| Reproducibility | the scratch bench, `10 30`, `BENCH_REPS=15` | marker only: output saved, no exit line in the log |
 
 `docs/tests.md` needed no change: the Activity repaint row's claims (row identity, Copy
 freshness, visible edits, search) still hold, and the edit changes neither what is tested nor
@@ -9057,5 +9078,8 @@ the benchmark's role.
 
 - Synthetic DOM in Node, not Electron or a device; CPU is process-wide and includes GC and
   background compilation.
-- Only unchanged pushes are timed. Visible edits, stale-Copy suffixes and focus are covered
-  behaviorally by `shared/test/timeline.js`, not measured.
+- Only unchanged pushes are timed. Visible edits and stale-Copy suffixes are covered
+  behaviorally by `shared/test/timeline.js`; actual focus is not. The fixture keeps the same
+  button node and its `Copied` text, which is button identity and action state, and its fake
+  DOM's `focus()` is a no-op with no active-element assertion. Focus is neither tested nor
+  measured here.
