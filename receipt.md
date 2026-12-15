@@ -12450,3 +12450,104 @@ The mutants ran in disposable `git archive HEAD` copies under `~/orca/tmp`, sinc
 - Synthetic DOM in Node, not a real browser: no accessibility tree, no device input. The age clock is a test closure over `mac/control.js`'s rounding, not real time.
 - No timer was added: with no push, a label can still age until the next update, as before.
 - The outbox is mounted once because it is mode-independent.
+
+---
+
+# Receipt: an optional single-edit focus check in the Activity repaint benchmark (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f6d9dfbd-c3d45bcf5e04f36d`, branch `t3/activity-edit-bench`.
+- Base: fast-forward `94eb6cd1..766c7c53` on a clean checkout (no divergence). No push.
+- Files: `mac/bench/activity-repaint.html`, `mac/bench/activity-repaint-bench.js`, `docs/tests.md`, this receipt. `AGENTS.md` needed no edit: no line in it became false.
+- Folded one optional edit phase into the existing bench instead of taking the scratch fixture: after the 900 time-only pushes and the live Copy reading, the clock is held still, the edited notification row's Copy is focused and left with `Copied`, its title changes, and a fresh clone is rendered. A fresh, equivalent MutationObserver is attached for that one render and drained after it. Asserts: exactly one list rebuild, one row rebuilt, one element added and one removed; the edited row is the one replaced; the unchanged sibling row and its button are the same nodes; focus is on the rebuilt row's new Copy action (the check requires the row and button to be replaced and the new Copy to be the focused one, so an ignored edit that leaves the old focused button reports no restore); and that Copy reads the edited item while the row shows the edited title. All the default time-only counters and assertions are unchanged, and there is still no timing threshold.
+- Reference `~/orca/tmp/twindesk-activity-edit-bench` was read only: no file in it was written. The `7469fe08` renderer there is the committed blob `81ca3833a208` (`git show 7469fe08:shared/ui-timeline.js` hashes the same).
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; `.node-version` is 22.24.0, the host node is 26.15.0). Exits read from the logs in `~/orca/tmp/twindesk-activity-edit-verify/logs`.
+
+| Check | Command (pinned node) | Exit | First failure / key output |
+|---|---|---|---|
+| Shipping, run 1 | `node mac/bench/activity-repaint-bench.js` | 0 | `ok`; 0 rebuilds, 0/0 elements, 0 UI.el, 6 buckets; row/button/focus/label kept; edit: 1 rebuild, 1 row, 1/1 elements, sibling and its button kept, focus restored, edited Copy matches |
+| Shipping, run 2 | same | 0 | byte-identical to run 1 |
+| Old renderer `7469fe08` | `TIMELINE=~/orca/tmp/twindesk-activity-edit-bench/renderer/ui-timeline-7469fe08.js node mac/bench/activity-repaint-bench.js` | 1 | 2 failures: `the visible edit did not restore focus to the rebuilt row's Copy action`, `the visible edit lost focus to the body`; every time-only and edit counter, the sibling and the edited Copy passed |
+| Pre-optimization `f428c5a3^` (scratch `ui-timeline-preopt.js`, blob `3b1c0c97d2c8`) | `TIMELINE=~/orca/tmp/twindesk-activity-edit-verify/ui-timeline-preopt.js node mac/bench/activity-repaint-bench.js` | 1 | 15 failures: 6 rebuilds, 2100 rows, 2100/2100 elements, row, button, focus, label; edit: 0 rebuilds/rows/elements, edited row not replaced, old title and old Copy |
+| Push-count override | `PUSHES=300 node mac/bench/activity-repaint-bench.js` | 0 | `ok` (2 buckets crossed) |
+| No Chrome | `CHROME=/nonexistent/chrome node mac/bench/activity-repaint-bench.js` | 2 | `skip: no Chrome at /nonexistent/chrome; ... Nothing ran.` |
+| `TIMELINE` missing | `TIMELINE=/nonexistent/timeline.js node mac/bench/activity-repaint-bench.js` | 1 | `TIMELINE points at nothing: /nonexistent/timeline.js` |
+| Syntax | `node --check mac/bench/activity-repaint-bench.js` | 0 | — |
+
+## Limits
+
+- The state is synthetic, the UI kit is a stand-in and the DOM is headless Chrome; no notification, device, clipboard, contact or network is touched, and no real clipboard is written (the Copy payload is captured by the stand-in `copyLiteral`).
+- The counts are the evidence: there is no timing threshold, and elapsed time is not compared.
+- Only the benchmark and `node --check` ran, not the full hosted gate or every `shared/test` file.
+- The pre-optimization and `7469fe08` runs use scratch copies of those revisions, so they prove this fixture against those blobs, not a full checkout of either.
+- No runtime change, live data, device or screen input, contacts, signing, stash, push, delegation or heavy build; the commit is local.
+
+---
+
+# Receipt: two low findings in the Activity repaint benchmark's edit check (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-5aca8d2d-7cf21a7914f8cdd9`, branch `t3/copy-focus-benchmark-fixes`.
+- Base: fast-forward `94eb6cd1..7a448b05` on a clean checkout (no divergence). No push.
+- Files: `mac/bench/activity-repaint.html`, `mac/bench/activity-repaint-bench.js`, `docs/tests.md`, `receipt.md`. `AGENTS.md` needed no edit: no line in it became false.
+- Finding 1, a false restore: `editFocusRestored` was `editLiveRow != null && editLiveRow.contains(editActive) && isCopy(editActive)`. When the edit is ignored the old row and its still-focused Copy survive, so the check reported yes with nothing rebuilt. It now requires the row to be the replaced one, the live Copy to be a different button from the one focused before the edit, and that new Copy to be the focused element: `editRowReplaced && editLiveBtn != null && editLiveBtn !== editBtn && editActive === editLiveBtn && isCopy(editActive)`.
+- Finding 2, wrong wording: the edit attaches a new MutationObserver, not the time-only one. The bench header, the fixture comment, the `docs/tests.md` row and the earlier receipt entry now say a fresh, equivalent observer.
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; `.node-version` is 22.24.0, the host node is 26.15.0). Headless Chrome at `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` with a disposable profile per run (the bench makes and removes it). Exits read from the logs in `~/orca/tmp/twindesk-activity-focus-verify/logs`.
+
+| Check | Command (pinned node) | Exit | First failure / key output |
+|---|---|---|---|
+| Shipping, run 1 | `node mac/bench/activity-repaint-bench.js` | 0 | `ok`; 0 rebuilds, 0/0 elements, 6 buckets; row/button/focus/label kept; edit: 1 rebuild, 1 row, 1/1 elements, edited row replaced, sibling and its button kept, `focus restored on the rebuilt Copy: yes`, edited Copy matches |
+| Shipping, run 2 | same | 0 | byte-identical to run 1 (`diff` empty) |
+| Pre-optimization `f428c5a3^` (scratch `ui-timeline-preopt.js`, blob `ba836824`, the same blob as `git show f428c5a3^:shared/ui-timeline.js`) | `TIMELINE=~/orca/tmp/twindesk-activity-focus-verify/ui-timeline-preopt.js node mac/bench/activity-repaint-bench.js` | 1 | 16 failures: 6 rebuilds, 2100 rows, 2100/2100 elements, row, button, focus, label; edit: 0 rebuilds/rows/elements, edited row not replaced, `focus restored on the rebuilt Copy: NO`, old title and old Copy, and `the visible edit did not restore focus to the rebuilt row's Copy action` |
+| Old renderer `7469fe08` (regression: still only the focus case) | `TIMELINE=~/orca/tmp/twindesk-activity-edit-bench/renderer/ui-timeline-7469fe08.js node mac/bench/activity-repaint-bench.js` | 1 | 2 failures: `the visible edit did not restore focus to the rebuilt row's Copy action`, `the visible edit lost focus to the body`; `focus restored on the rebuilt Copy: NO` |
+| Syntax | `node --check mac/bench/activity-repaint-bench.js` | 0 | — |
+
+- Before this fix the pre-optimization run reported `focus restored on the rebuilt Copy: yes · focus lost: NO · active after: BUTTON:"Copied"` with 15 failures (the previous receipt's log in `~/orca/tmp/twindesk-activity-edit-verify/logs/preopt.log`). After it the same ignored edit reports `NO` and gains the focus failure (16), so an ignored edit no longer reads as a successful restore. The shipping run is unchanged at `yes`.
+
+## Limits
+
+- The state is synthetic, the UI kit is a stand-in and the DOM is headless Chrome; no notification, device, clipboard, contact or network is touched, and no real clipboard is written (the Copy payload is captured by the stand-in `copyLiteral`).
+- The counts are the evidence: there is no timing threshold, and elapsed time is not compared.
+- Only the benchmark and `node --check` ran, not the full hosted gate or every `shared/test` file.
+- The pre-optimization and `7469fe08` runs use scratch copies of those revisions, so they prove this fixture against those blobs, not a full checkout of either.
+- No runtime change, live data, device or screen input, contacts, signing, stash, push, delegation or heavy build; the commit is local.
+
+---
+
+# Receipt: `766c7c53..29684977` integrated onto `043fe040` (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-6a2fef67-7d09477caf174fc8`, branch `t3/integrate-activity-benchmark`.
+- Base: fast-forward `94eb6cd1..043fe040` on a clean checkout (no divergence). No push.
+- Change: the net `766c7c53..29684977` only. `mac/bench/activity-repaint-bench.js` and `mac/bench/activity-repaint.html` are exactly the `29684977` blobs (`043fe040` still had the `766c7c53` ones, so the applied diff is byte-identical to the net diff). `docs/tests.md`: only the two corrected lines (the Activity repaint runner paragraph and the `Activity repaint on an unchanged list` row); every other row is kept. `receipt.md`: the net delta's 65 lines (both source receipts, verbatim) appended once; every earlier receipt is kept. No runtime file changed. `AGENTS.md` needed no edit: no line in it became false.
+- A second discrepancy, not fixed here: the second source receipt says the pre-optimization scratch blob is `ba836824`, but `git show f428c5a3^:shared/ui-timeline.js` hashes to `3b1c0c97d2c8` (what the first receipt says). The receipts are kept as written.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0; `TMPDIR=$HOME/orca/tmp`; logs in `~/orca/tmp/t3-integrate-activity-benchmark/logs/`)
+
+| Check | Command | Exit | First failure / key output |
+|---|---|---|---|
+| Shipping, run 1 | `PUSHES=900 node mac/bench/activity-repaint-bench.js` | 0 | `ok`; 0 rebuilds, 0/0 elements, 0 UI.el, 6 buckets; row/button/focus/label kept; edit: 1 rebuild, 1 row, 1/1 elements, sibling and its button kept, focus restored, edited Copy matches |
+| Shipping, run 2 | same | 0 | byte-identical to run 1 (`diff` empty) |
+| Old renderer `7469fe08` | `TIMELINE=.../ui-timeline-7469fe08.js node mac/bench/activity-repaint-bench.js` (blob `81ca3833a208`) | 1 | 2 failures: `the visible edit did not restore focus to the rebuilt row's Copy action`, `the visible edit lost focus to the body`; every time-only and edit counter, the sibling and the edited Copy passed |
+| Pre-optimization `f428c5a3^` | `TIMELINE=.../ui-timeline-preopt.js node mac/bench/activity-repaint-bench.js` (blob `3b1c0c97d2c8`) | 1 | 16 failures: 6 rebuilds, 2100 rows, 2100/2100 elements, row, button, focus, label; edit: 0 rebuilds/rows/elements, edited row not replaced, `focus restored on the rebuilt Copy: NO`, old title and old Copy |
+| Syntax | `node --check mac/bench/activity-repaint-bench.js` | 0 | — |
+| Whitespace | `git diff --check` | 0 | — |
+
+## Limits
+
+- The state is synthetic, the UI kit is a stand-in and the DOM is headless Chrome with a disposable profile per run; no notification, device, clipboard, contact or network is touched.
+- The counts are the evidence: there is no timing threshold, and elapsed time is not compared.
+- Only the benchmark, `node --check` and `git diff --check` ran, not the full hosted gate or every `shared/test` file.
+- The `TIMELINE` runs use scratch copies of those revisions, so they prove this fixture against those blobs, not a full checkout of either.
+- No production edit, real data, device or screen input, contacts, signing, stash, push, delegation or heavy build; the commit is local.
+
+### Activity benchmark reference checksums
+
+The two identifiers above describe the same renderer bytes. For `f428c5a3^`,
+the Git blob ID starts with `ba836824ec62` and the file SHA-1 starts with
+`3b1c0c97d2c8`. For `7469fe08`, the Git blob ID starts with `ffddc4e75b50`
+and the file SHA-1 starts with `81ca3833a208`. Verified with git rev-parse
+and git show piped to shasum. Git includes an object header in its hash.
