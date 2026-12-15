@@ -9561,3 +9561,22 @@ No run failed at the stranger check (`:214`).
 - The thread is blocked only in the disposable copies; the committed test has no block.
 - No device or input was touched, nothing was signed, and nothing is pushed.
 - `docs/tests.md` has no input-lane row and `docs/protocol.md` only lists the suite, so no doc line became false; no docs change.
+## Activity timeline dedupe newer-wins (2026-12-15)
+
+- Bug: `shared/timeline.js` `dedupeSort` stored `{ it, seq }` in `best` but read `prev.at` and `prev.seq`. `prev.at` was always `undefined`, so `it.at > prev.at` and `it.at === prev.at` were both false and the first row seen for an id always won, even when a newer row with the same id came later.
+- Producer shapes checked before the fix: `mac/notifs.js` keeps `history` newest first and replaces a re-post of the same id (`this.history = [item, ...(this.history || []).filter((x) => x.id !== item.id)]`), `shared/notifacts.js` `replyHistory` passes that list through, and the current Mac `notifs` view has no `active` list. `notifs.active` is a supported timeline input (also fed in `shared/test/ui-messages.js`), so the rule is exercised through `TL.build` state.
+- Fix: the comparison reads the stored item, `it.at > prev.it.at`. An equal time keeps the stored row, which is the first seen. The map value, the seq it carries and the sort (`at` descending, then `seq`) are unchanged, so identity, ordering and every other rule stay as they were.
+- Regression first: three cases in `shared/test/timeline.js` after the existing tie test. Older history 100 + newer active 200 keeps 200/`active newer`; newer history 200 + older active 100 keeps 200/`history newer`; equal 200 keeps the first, `history`. Before the fix the first case failed (`[ 'notif:same', 100, 'history older' ]` against the expected 200 row); the other two already passed, as the old code kept the first row.
+
+### Exits (read from the logs)
+
+| Run | Command | Exit |
+|---|---|---|
+| Regression, before the fix | `node shared/test/timeline.js` | 1 (`AssertionError: a newer active row replaces an older history row`) |
+| Timeline suite, after the fix | `node shared/test/timeline.js` | 0 |
+| Syntax, module | `node --check shared/timeline.js` | 0 |
+| Syntax, test | `node --check shared/test/timeline.js` | 0 |
+
+### Limits
+
+Only the timeline suite was run, not the full hosted gate or the other `shared/test` files. No renderer file was edited or rendered, so the Activity page was not opened. `notifs.active` has no current Mac producer, so the history/active pair is asserted through the build input rather than a live control window. The file lists in a real window are newest first, so the failing order (older row first, newer row later) is the one a future oldest-first or merged list would produce, not one observed from today's Mac history alone.
