@@ -367,6 +367,7 @@
   }
   function foldButton(hidden) {
     const b = el('button', { class: 'phones-more', text: foldOpen ? tr('Show fewer') : tr('Show {count} more', { count: hidden }) });
+    b.dataset.focusKey = 'more';
     b.setAttribute('aria-expanded', foldOpen ? 'true' : 'false');
     b.onclick = () => {
       foldOpen = !foldOpen;
@@ -374,6 +375,22 @@
       if (lastPhones) renderPhones(lastPhones);
     };
     return b;
+  }
+
+  // A rebuild replaces every tile: the keyboard goes back to the same device's same control, and
+  // nowhere else when that device (or that control) is gone. Each restorable control carries a
+  // data-focus-key; nothing here matches another device's key.
+  function focusKeyIn(root, active) {
+    for (let n = active; n && n !== root; n = n.parentElement) if (n.dataset && n.dataset.focusKey) return n.dataset.focusKey;
+    return null;
+  }
+  function findByFocusKey(root, key) {
+    if (root.dataset && root.dataset.focusKey === key) return root;
+    for (const child of root.children || []) {
+      const found = findByFocusKey(child, key);
+      if (found) return found;
+    }
+    return null;
   }
 
   function renderPhones(s) {
@@ -459,18 +476,29 @@
         t.connected ? el('span', { class: 'dot good' }) : t.state === 'connecting' ? el('span', { class: 'spin', attrs: { 'aria-hidden': 'true' } }) : t.state === 'via' ? el('span', { class: 'pill muted', text: tr('via {name}', { name: t.via[0] || '…' }) }) : null,
       ]);
       b.dataset.id = t.id;
+      b.dataset.focusKey = `tile:${t.id}`;
       b.dataset.connected = t.connected ? '1' : '';
       b.dataset.selected = t.selected ? '1' : '';
       if (t.action === 'none' && !t.cable) b.setAttribute('aria-disabled', 'true');
       b.onclick = () => pick(t);
       if (t.forget && t.forget.length) { // paired but offline: forget it (right-click, or the x on hover); a stale twin goes too
         const forget = () => { for (const id of t.forget) Promise.resolve(api.forgetPeer(id)).catch(() => {}); };
-        b.appendChild(el('span', { class: 'tile-x', role: 'button', title: tr('Forget {name}', { name: t.name }), text: '×', onclick: (e) => { e.stopPropagation(); forget(); } }));
+        const x = el('span', { class: 'tile-x', role: 'button', title: tr('Forget {name}', { name: t.name }), text: '×', onclick: (e) => { e.stopPropagation(); forget(); } });
+        x.dataset.focusKey = `forget:${t.id}`;
+        b.appendChild(x);
         b.oncontextmenu = (e) => { e.preventDefault(); forget(); };
       }
       return b;
     });
-    $('phones').replaceChildren(...nodes, ...(hidden ? [foldButton(hidden)] : []));
+    const list = $('phones');
+    const keep = focusKeyIn(list, document.activeElement);
+    list.replaceChildren(...nodes, ...(hidden ? [foldButton(hidden)] : []));
+    if (keep) {
+      const target = findByFocusKey(list, keep);
+      if (target) {
+        try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); }
+      }
+    }
     phonesKey = key;
     markTiles();
   }

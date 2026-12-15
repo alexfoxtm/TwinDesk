@@ -12586,3 +12586,53 @@ and git show piped to shasum. Git includes an object header in its hash.
 - The DOM is synthetic: no real browser layout, paint or screen reader was exercised. No device, contacts or screen input was used.
 - Only the suites above ran, not the full hosted gate.
 - No real data or file transfer, device or screen input, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.
+
+---
+
+# Receipt: Mac Mesh sidebar keeps the keyboard across a rebuild (SubQ writer, round 1/3)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-3fbb74dc-e6ede5984677e15f` (the completed lane's idle checkout, clean at `30a7844d`; verified with `git status --porcelain` before branching)
+- Branch: `t3/sidebar-rename-focus`, base `d5e53022`
+- Files: `mac/mesh/ui-start.js`, `mac/mesh/test/sidebar-rest.test.js`, `shared/test/i18n-mac-shell.js`, `docs/tests.md`, this receipt. No push, no device, no build, no archive.
+- Reference only: `~/orca/tmp/twindesk-home-bench` (README and its measured result at `8e7c2a1e`: one rename rebuilds every tile and a focused sibling loses both its node and its focus).
+
+## Finding
+
+`renderPhones` keeps a JSON key; an unchanged push and a ping-only change take the fast path (`paintSubs`, no DOM rebuild), but any structural change (a rename, connect state, selection) calls `replaceChildren` on `#phones`. Every tile is a new node, so the keyboard falls back to `BODY`. The ping fast path was right and is kept.
+
+## Fix (code `mac/mesh/ui-start.js`, +28/−4)
+
+- Each restorable control carries `data-focus-key`: a tile `tile:<id>`, its forget × `forget:<id>`, the fold button `more`.
+- Before `replaceChildren`, `focusKeyIn(list, document.activeElement)` reads the key by walking up to `#phones` (null when the focus is outside the list or on the list).
+- After it, `findByFocusKey` looks for that exact key and focuses it with `{ preventScroll: true }` (a plain `focus()` only if the option itself throws). A missing key means the device or control is gone, so nothing is focused: another device's key never matches.
+- The key guard and `paintSubs` are untouched.
+
+## Tests
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin` (Node v22.24.0, the `.node-version` pin). `NODE_PATH` for the two mesh suites pointed read-only at the coordinator worktree's `node_modules` (`ws`); nothing was installed.
+
+| Check | Command | Exit |
+|---|---|---|
+| Sidebar renderer | `node --test mac/mesh/test/sidebar-rest.test.js` | 0 (8 pass, 0 fail) |
+| Mesh ping push | `node mac/mesh/test/rtt-push.test.js` | 0 (`the Mesh ping path stays light`) |
+| Mesh phone route | `node mac/mesh/test/phones.test.js` | 0 (all passed) |
+| Shell i18n | `node shared/test/i18n-mac-shell.js` | 0 |
+| Shell first run | `node shared/test/ui-mac-shell-first-run.js` | 0 (8 pass) |
+| Mac features i18n | `node shared/test/i18n-mac-features.js` | 0 |
+| Phone select | `node shared/test/phone-want-select.js` | 0 (`ok`) |
+| Syntax | `node --check` on both changed `.js` | 0 each |
+
+Regression first: the new focus tests failed on the unfixed tree (rename and fold: `focused` undefined; the ping test was green). Mutants, each applied alone to the fixed file, run, then reverted:
+
+| Mutant | Caught by |
+|---|---|
+| no restore (`keep = null`) | rename and fold tests |
+| wrong fallback (`findByFocusKey(...) || list.children[0]`) | the device-leaves test (another device got the focus) |
+| plain `focus()` instead of `preventScroll` | rename and fold tests |
+
+## Limits
+
+- The focus is the vm stub's, not real browser focus: the test's `Element.focus` records the options and the active element; the browser fixture in the bench was not run (it needs an extracted archive, and disk is low).
+- The bench directory was read only; nothing in it was written or recreated.
+- No device, screen input, contact, real data, signing, push, stash, delegation or heavy build was used.
+- The reported behavior is at this tree only.
