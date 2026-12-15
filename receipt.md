@@ -6329,3 +6329,35 @@ Worktree this one, branch `t3/ipad-files-voiceover-cancel`, base `6440839a`. Sco
 - It counts unfinished outgoing batches even beyond the 30 rows drawn, which cannot be reached anyway.
 - The existing numbered translation is reused, not reviewed by a speaker.
 - No app build; nothing is pushed.
+
+## 2026-12-15 · Files Cancel labels do linear work per redraw (round 3, from cb727086)
+
+Worktree this one, branch `t3/ipad-files-voiceover-cancel`, base `cb727086`. Scope: `ios/TwinDesk/UI/FilesView.swift`, `ios/test/run-files-view.py`, `docs/tests.md`, this receipt. No catalog changed (the keys and text count stay as in round 2). No device or input, contacts, signing, stash, push, delegation or heavy build.
+
+**Why (reviewer R3).** Every Cancel label rebuilt its base by filtering all active sends and calling `leaf` on each candidate, and that base ran once per active send plus once for the row, in both row variants. With 30 active sends that is 30 × 30 = 900 pairwise leaf comparisons per base pass, 54,000 across 30 rows × 2 variants. Counted as name reads (one `lastPathComponent` each) it is 961 per Cancel and 57,660 per redraw. The page draws up to 30 rows, and each unfinished outgoing row draws Cancel twice through `ViewThatFits`, so this is the real per-redraw cost, not a micro-benchmark.
+
+**Fix** (`transferCancel` in `FilesView.swift`). The labels are unchanged: still leaf-only, still numbered among same-named sends oldest first, still renumbered across all active sends when any two base labels collide, and the button still cancels `b.id`. Only how they are found changed. One pass reads each active send's leaf; `counts` and `places` (and a `leaves` index by `rowID`) are built from that pass; `base` is now a dictionary lookup instead of a scan. The final collision branch and its `active.firstIndex` stay as they were.
+
+**Synthetic work first** (`ios/test/run-files-view.py`). The fixture's `Files.Batch.name` is now a counted getter, so a leaf read is observed rather than timed. A new scenario renders one Cancel with 30 and with 60 active sends and requires at most two name reads per send, plus 60 reads no more than twice 30 plus a constant. Against the round-2 code it printed `measured: 961 leaf reads for 30 active sends, 3721 for 60` and failed three checks; with the fix it prints `measured: 30 leaf reads for 30 active sends, 60 for 60` and passes.
+
+| Tree | Command | Exit | Name reads, one Cancel |
+|---|---|---|---|
+| Before the fix (`cb727086`) | `python3 ios/test/run-files-view.py` | 1 (3 FAIL) | 961 for 30 sends, 3721 for 60 |
+| After the fix | `python3 ios/test/run-files-view.py` | 0 (`files-view: send row and transfer rows passed`) | 30 for 30 sends, 60 for 60 |
+
+That is 1,800 name reads per 30-row redraw after, from 57,660 before (32× less), and the count grows with the sends instead of their pairs.
+
+**Other exits** (read from the log).
+
+| Check | Command | Exit |
+|---|---|---|
+| Device-SDK typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | 0 |
+| Parse | `xcrun swiftc -parse -swift-version 5 ios/TwinDesk/UI/FilesView.swift` | 0 |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`27 reachable, 0 not`) |
+
+**Limits.**
+
+- The fixture counts name reads, not wall time. `lastPathComponent` is assumed to be the dominant cost of a leaf; the count is the evidence, not a stopwatch.
+- It measures one Cancel call. The 30-row redraw figure is that count times the rows and variants the page draws, as the reviewer counted them.
+- The label strings are still not spoken by VoiceOver, and no iPad or iPhone was run.
+- No app build; nothing is pushed.

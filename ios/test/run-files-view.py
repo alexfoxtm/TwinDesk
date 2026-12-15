@@ -77,6 +77,8 @@ import Foundation
 var events: [String] = []
 var buttonLabels: [String] = []
 var buttonActions: [() -> Void] = []
+// Counts every read of a batch's name, so a label that rescans the list per send shows up.
+var nameReads = 0
 
 func tr(_ key: String, _ args: [String: Any] = [:]) -> String {
     var text = key
@@ -84,13 +86,17 @@ func tr(_ key: String, _ args: [String: Any] = [:]) -> String {
     return text
 }
 
-// The production shape of Files.Batch, with a recording cancel.
+// The production shape of Files.Batch, with a recording cancel and a counted name.
 final class Files {
     struct Batch {
         let rowID = UUID()
         let id: String
         let dir: String
-        var name: String
+        private var leafName: String
+        var name: String {
+            get { nameReads += 1; return leafName }
+            set { leafName = newValue }
+        }
         var count: Int
         var bytes: Int64
         var got: Int64 = 0
@@ -101,6 +107,14 @@ final class Files {
         var pasteWithdrawn = false
         var at = Date()
         var progress: Double { bytes > 0 ? min(1, Double(got) / Double(bytes)) : (finished ? 1 : 0) }
+
+        init(id: String, dir: String, name: String, count: Int, bytes: Int64) {
+            self.id = id
+            self.dir = dir
+            self.leafName = name
+            self.count = count
+            self.bytes = bytes
+        }
     }
     var batches: [Batch] = []
     var cancelled: [String] = []
@@ -242,6 +256,7 @@ __TRANSFER_CANCEL__
 extension Harness {
     func testSendButtons() -> some View { sendButtons }
     func testTransfer(_ b: Files.Batch) -> some View { transfer(b) }
+    func testCancel(_ b: Files.Batch) -> some View { transferCancel(b) }
 }
 
 var failures = 0
@@ -340,6 +355,27 @@ check(countBLabels != literalLabels, "the other numbered batch differs from the 
 check(countALabels != countBLabels, "the two numbered batches still differ from each other")
 check(!countALabels.union(countBLabels).union(literalLabels).contains { $0.contains("/") }, "a disambiguated Cancel name never exposes a path")
 core.files.batches = []
+
+// ---- 30 active sends: one Cancel reads each leaf a bounded number of times ----
+// The page draws up to 30 rows, and every unfinished row draws Cancel in both row variants.
+// A label that rescans all sends for each send reads a leaf once per pair; counts and
+// indexes read each leaf once per send, so this fails long before the pair count grows.
+let leafReads: (Int) -> Int = { n in
+    let sends = (0..<n).map { i in
+        Files.Batch(id: "out-crowd-\(i)", dir: "out", name: "folder\(i)/file\(i).bin", count: 1, bytes: 10)
+    }
+    core.files.batches = Array(sends.reversed()) // newest first, as the page keeps them
+    nameReads = 0
+    _ = h.testCancel(sends[0])
+    core.files.batches = []
+    return nameReads
+}
+let reads30 = leafReads(30)
+let reads60 = leafReads(60)
+print("measured: \(reads30) leaf reads for 30 active sends, \(reads60) for 60")
+check(reads30 <= 2 * 30, "30 active sends: Cancel reads at most two leaves per send, not a scan per label")
+check(reads60 <= 2 * 60, "60 active sends: Cancel reads at most two leaves per send")
+check(reads60 <= 2 * reads30 + 4, "leaf reads grow with the sends, not with their pairs")
 
 // A count over one keeps the items note beside the bytes.
 let many = Files.Batch(id: "out-2", dir: "out", name: "3 items", count: 3, bytes: 3000)

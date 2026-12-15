@@ -163,13 +163,23 @@ struct FilesView: View {
             }
             // Oldest first, so a number is the send's place in the order they started.
             let active = Array(core.files.batches.filter { $0.dir == "out" && !$0.finished }.reversed())
+            // One leaf read per send, then counts and places by name. A label is a lookup, never
+            // a rescan of every send, so drawing 30 rows stays linear instead of 30 scans each.
+            let leaves = Dictionary(active.map { ($0.rowID, leaf($0)) }, uniquingKeysWith: { first, _ in first })
+            let counts = leaves.values.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+            var seen: [String: Int] = [:]
+            let places = active.reduce(into: [UUID: Int]()) { places, batch in
+                let name = leaves[batch.rowID] ?? leaf(batch)
+                let place = (seen[name] ?? 0) + 1
+                seen[name] = place
+                places[batch.rowID] = place
+            }
             // Two sends can share a leaf name (or an item count), so number those that do.
             let base: (Files.Batch) -> String = { batch in
-                let name = leaf(batch)
-                let same = active.filter { leaf($0) == name }
+                let name = leaves[batch.rowID] ?? leaf(batch)
                 let plain = tr("Cancel sending {name}", ["name": name])
-                guard same.count > 1, let place = same.firstIndex(where: { $0.rowID == batch.rowID }) else { return plain }
-                return tr("Cancel sending {name} ({index} of {count})", ["name": name, "index": place + 1, "count": same.count])
+                guard let same = counts[name], same > 1, let place = places[batch.rowID] else { return plain }
+                return tr("Cancel sending {name} ({index} of {count})", ["name": name, "index": place, "count": same])
             }
             let bases = active.map(base)
             // A numbered name can equal another send's plain name ("2 items (1 of 2)"), so
