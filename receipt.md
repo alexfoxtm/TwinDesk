@@ -11725,3 +11725,72 @@ Logs: `~/orca/tmp/mac-test-preload-file-actions.test-integrated.log`,
 - `mac/mesh/test/sendset.test.js` exercises the mesh outbox too, but this worktree has no `ws` install, so it was not run; `shared/test/outbox.js` and `shared/test/filedrop-mesh.js` cover the shared and Multi-device paths.
 - Synthetic DOM, files, time and stub senders; no real file transfer, Electron, device or screen input was used.
 - No push, signing, stash, heavy build, device input, contacts or delegation was used.
+
+# Receipt: a1dcd8b1 and the Resume deadline wording (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-1bddb62a-1c50ceb545e216ce`
+- Base: fast-forwarded from `94eb6cd1` to local `a1dcd8b1` on a clean worktree (`git merge --ff-only`)
+- Files: `shared/test/filedrop-mesh.js`, `docs/tests.md`, this receipt
+
+## a1dcd8b1 (already local, fast-forwarded)
+
+`Resume row and the refused-A check say exactly what they cover` tightens the Resume row in `docs/tests.md` and the Multi-device refused-A check in `shared/test/filedrop-mesh.js`. Its parents' work is in the receipts above (`0b1164f5`, `1eb130ae`).
+
+## This correction (a test-only HOLD)
+
+The refused-A check read the paused row's `at` and compared it with that same read on the real clock. A refusal that reset `at` to `now()` would still pass whenever both reads fell in one millisecond, so the check could not catch it.
+
+- `shared/test/filedrop-mesh.js`: before the disconnected A keep, `set2.outbox.now` is a deterministic clock (`t = 1e12`), and it advances 1 ms before the refused Resume. The row's `at` is then compared against a value the clock has moved past.
+- `docs/tests.md`: the Resume row now says a paused entry's deadline is `max(168, outboxHours)` hours after `at`, seven days for every setting the Files page offers (0, 1, 24, 168 hours), that the exact deadline is tested only at `outboxHours` 0, and that nonzero retention is tested only while the entry is unexpired.
+- No runtime file changed in the result: the injection below was temporary and restored with `git checkout -- shared/outbox.js`, then checked byte-identical (`cmp`) to a copy taken first.
+
+## Proof the check catches a reset
+
+Temporarily, `shared/outbox.js` `_resumeNow`'s refusal read `{ e.at = this.now(); return false; }`. `node shared/test/filedrop-mesh.js` then exited 1 with `refused: still paused with its original at and name`, actual `1000000000001`, expected `1000000000000`. After the restore the same command exits 0.
+
+## Exits (pinned Node v22.24.0, `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/filedrop-mesh.js`, this tree | 0 (`filedrop-mesh: ok`) |
+| `node shared/test/outbox.js`, this tree | 0 (`outbox: ok`) |
+| `node --check shared/test/filedrop-mesh.js` | 0 |
+| `node shared/test/filedrop-mesh.js` with the injected `e.at = this.now()` refusal | 1 (`refused: still paused with its original at and name`, 1000000000001 !== 1000000000000) |
+
+## Limits
+
+Synthetic clock, synthetic files and stub senders; no real transfer, file, device, screen input, contact, signing, stash, delegation, push or heavy build. Nothing was pushed.
+
+---
+
+# Integration: the refused Resume check sees a moving clock
+
+- Worktree: `.t3/worktrees/twindesk/t3-7d33995d-7cbe5a0918159969`, branch `t3/integrate-filedrop-mesh`
+- Base: fast-forwarded from `94eb6cd1` to local `d7bdb188` (clean worktree, `git merge --ff-only`)
+- Source: only `a1dcd8b1..a3e07fc2` (`a3e07fc2`)
+- Files: `shared/test/filedrop-mesh.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## What was integrated
+
+- `shared/test/filedrop-mesh.js`: the exact `a3e07fc2` hunk. Before the disconnected-A keep the test installs a deterministic clock (`t = 1e12`) and advances it 1 ms before the refused Resume, so the paused row's `at` is compared against a value the clock has moved past; a refusal that reset it to `now()` would fail.
+- `docs/tests.md`: one corrected coverage row, "Files resume at its expiry and in Multi-device", with `a3e07fc2`'s text: a paused entry expires at `max(168, outboxHours)` hours after `at`, seven days for every setting the Files page offers (0, 1, 24, 168), the exact deadline is tested only at `outboxHours` 0, and nonzero retention is tested only while the entry is unexpired.
+- `receipt.md`: this tree's `d7bdb188` prefix is kept, the source receipt delta above is appended once, and this section follows it.
+- No runtime file changed.
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/filedrop-mesh.js` | 0 (`filedrop-mesh: ok`) |
+| `node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| `node ~/orca/tmp/twindesk-resume-regression/run.js --repo "$PWD" --candidate-dir "$PWD"` | 0 (candidate 4/4 passed; base `0b1164f5` exits 1, so the checks discriminate) |
+
+Logs: `~/orca/tmp/td-a3e07fc2-filedrop-mesh.log`, `~/orca/tmp/td-a3e07fc2-outbox.log`, `~/orca/tmp/td-a3e07fc2-resume-regression.log`.
+
+## Limits
+
+- The source range was integrated as a diff onto a newer base; the source commit was not replayed.
+- No mutant was re-run here: the source receipt's injected `e.at = this.now()` evidence is inherited, not re-derived.
+- The scratch runner uses a synthetic clock, a fake hub, a recording transport and disposable files; its base run is `0b1164f5` from `git archive`, and `--candidate-dir` points at this worktree.
+- Synthetic clock, files and stub senders; no real file transfer, Electron, device or screen input, contact, signing, stash, push, delegation or heavy build was used.
