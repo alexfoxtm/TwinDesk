@@ -1233,7 +1233,8 @@ test('a profile the installer would not use does not raise the renewal floor ove
 
 test('a malformed TwinDesk profile is one typed error for the installer and the renewal floor', async (t) => {
   // The documented shapes only (mac/ios-profile-facts.js): a nested device entry is never
-  // stringified, keychain-access-groups is a string array, and both team fields must exist.
+  // stringified, keychain-access-groups is a string array, and both team fields must exist
+  // and be non-blank.
   const malformed = {
     'a nested device entry': { reason: 'non-string-device-entry', patch: (p) => ({ ...p, ProvisionedDevices: [[IPAD]] }) },
     'a bare keychain group': { reason: 'keychain-access-groups',
@@ -1243,6 +1244,13 @@ test('a malformed TwinDesk profile is one typed error for the installer and the 
       const { 'com.apple.developer.team-identifier': _, ...entitlements } = p.Entitlements;
       return { ...p, Entitlements: entitlements };
     } },
+    'a blank TeamIdentifier entry': { reason: 'team-identifier', patch: (p) => ({ ...p, TeamIdentifier: [''] }) },
+    'a whitespace TeamIdentifier entry': { reason: 'team-identifier', patch: (p) => ({ ...p, TeamIdentifier: ['   '] }) },
+    'a blank TeamIdentifier entry beside the real team': { reason: 'team-identifier',
+      patch: (p) => ({ ...p, TeamIdentifier: ['', TEAM] }) },
+    'an empty TeamIdentifier': { reason: 'team-identifier', patch: (p) => ({ ...p, TeamIdentifier: [] }) },
+    'a blank entitlement team identifier': { reason: 'team-identifier', patch: (p) =>
+      ({ ...p, Entitlements: { ...p.Entitlements, 'com.apple.developer.team-identifier': '  ' } }) },
   };
   for (const [name, { reason, patch }] of Object.entries(malformed)) {
     // Installer selection: the typed error, never a silent skip, and nothing signed or installed.
@@ -1280,6 +1288,9 @@ test('a malformed TwinDesk profile is one typed error for the installer and the 
   const own = JSON.parse(await fs.readFile(path.join(f.profileDir, '0.mobileprovision'), 'utf8'));
   await fs.writeFile(path.join(f.profileDir, 'foreign.mobileprovision'), JSON.stringify({
     ...own, Entitlements: { ...own.Entitlements, 'application-identifier': 'OTHERTEAM1.com.example.other' },
+  }));
+  await fs.writeFile(path.join(f.profileDir, 'foreign-team.mobileprovision'), JSON.stringify({
+    ...own, Entitlements: { ...own.Entitlements, 'com.apple.developer.team-identifier': 'OTHERTEAM1' },
   }));
   assert.ok(await f.developer.install(target, new AbortController().signal));
 });

@@ -13,10 +13,10 @@
 //
 // For a TwinDesk profile the accepted shapes are:
 //   Entitlements                          a dictionary, with
-//     com.apple.developer.team-identifier    a non-empty string;
+//     com.apple.developer.team-identifier    a non-blank string;
 //     keychain-access-groups                an array of strings;
 //     get-task-allow                        read as is: the usability rule accepts only true.
-//   TeamIdentifier                        an array of strings.
+//   TeamIdentifier                        an array of non-blank strings.
 //   Platform                              absent, or an array of strings.
 //   ProvisionedDevices                    absent, or an array of flat UDID strings. Each entry is
 //                                         checked with typeof, never String(): a nested [UDID]
@@ -37,6 +37,7 @@ function profileError(reason, message) {
 
 const dictionary = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const strings = (value) => Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+const blank = (value) => value.trim() === '';
 
 async function decodeProfile(file, { plist, run, signal, team, appIds }) {
   const check = () => signal?.throwIfAborted();
@@ -58,13 +59,16 @@ async function decodeProfile(file, { plist, run, signal, team, appIds }) {
   if (!id) return null;
 
   const teamIdentifier = entitlements['com.apple.developer.team-identifier'];
-  if (typeof teamIdentifier !== 'string' || !teamIdentifier) {
+  if (typeof teamIdentifier !== 'string' || blank(teamIdentifier)) {
     throw profileError('team-identifier', 'The signing profile has no team identifier');
   }
   let teamIdentifiers;
   try { teamIdentifiers = JSON.parse(await get('TeamIdentifier', 'json')); } catch { check(); }
   if (!strings(teamIdentifiers) || !teamIdentifiers.length) {
     throw profileError('team-identifier', 'The signing profile’s TeamIdentifier is not a string array');
+  }
+  if (teamIdentifiers.some(blank)) {
+    throw profileError('team-identifier', 'The signing profile’s TeamIdentifier has a blank entry');
   }
   if (teamIdentifier !== team || !teamIdentifiers.includes(team)) return null;
 
