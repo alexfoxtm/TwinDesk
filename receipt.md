@@ -4646,3 +4646,34 @@ Commands and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; exit re
 | `node shared/test/iossign.js` | flaky and unrelated (see Unresolved) |
 
 Unresolved: `shared/test/iossign.js` alternated exit 1 (`TypeError: Cannot read properties of undefined (reading 'phone-1')` at line 621) and exit 0 across identical runs, the same pre-existing timing flake the previous receipt records. It requires only `shared/iossign.js`, not the changed module.
+
+---
+
+# Receipt: pin the lock-key same-press gap in kvm-lock.test.js (round 1)
+
+- Worktree: `.t3/worktrees/twindesk/t3-cf264b94-1a5e3a60ae73fb1e`
+- Files: `mac/mesh/test/kvm-lock.test.js`, this receipt. No runtime code, no device, no build.
+- Interpreter: `~/orca/tmp/node-22.24.0/bin/node` (22.24.0); `NODE_PATH` at an existing checkout's `node_modules` (`ws` 8.18.0), since this worktree has no install.
+
+## Why
+
+Line 159's second `toggleLock()` is the same press as the first only if less than `TOGGLE_GAP_MS` (300) has passed since `lockAt`. The test slept 150 ms and trusted the wall clock; under the parallel sweep the sleep or the scheduling after it took over 300 ms, so the press unlocked and the assertion read `false !== true`. Four isolated runs passed because the machine was not loaded.
+
+## Fix (test only)
+
+`atTime(ms, fn)` pins `Date.now` for one synchronous call and restores it in `finally`. The press runs at `kvm.lockAt + 150`, deterministically inside the 300 ms gap. The mesh still runs on real loopback sockets and real timers; only the debounce reading is pinned. The assertion is unchanged.
+
+## Red/green (exit read from the log)
+
+| Tree | Command | Exit |
+|---|---|---|
+| Red: unmodified test, the press delayed to `lockAt + 350` (simulated loaded machine) | `node mac/mesh/test/.kvm-lock-red.tmp.js` | 1 (`false !== true` at line 159) |
+| Mutant after the fix: pin moved to `lockAt + 350` | `node mac/mesh/test/.kvm-lock-late.tmp.js` | 1 (`false !== true`, the assertion still catches a late press) |
+| Green: fixed test, five isolated runs | `node mac/mesh/test/kvm-lock.test.js` | 0 each (4 passed, 0 failed) |
+| Syntax | `node --check mac/mesh/test/kvm-lock.test.js` | 0 |
+
+The red and mutant copies were temporary files in the test directory, deleted after the runs; `git status` shows only the test change.
+
+## Docs
+
+None applicable: no doc describes this test's timing, and no product behavior changed. `docs/tests.md` has no kvm-lock row.
