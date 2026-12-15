@@ -279,6 +279,42 @@ for (const mesh of [false, true]) {
   named[0].onclick();
   named[1].onclick();
   assert.deepEqual(calls.filter((c) => c[0] === 'pauseSend').slice(-2), [['pauseSend', 'n1'], ['pauseSend', 'n2']], `${mode}: each named Pause still pauses its own batch`);
+
+  // Same file name twice: the two rows read the same, so each Pause gets its own place.
+  // The ordinal is a number only: no folder path, no batch id.
+  render(state({ files: { outBatches: [batch('d1', 10, { name: 'report.txt' }), batch('d2', 40, { name: 'report.txt' })] } }));
+  const twins = buttons(body, 'Pause');
+  assert.equal(twins.length, 2, `${mode}: two same-named transfers have two Pause buttons`);
+  assert.notEqual(nameOf(twins[0]), nameOf(twins[1]), `${mode}: the same file name still gives two different names`);
+  assert.match(nameOf(twins[0]), /1 of 2/, `${mode}: the first same-named Pause is 1 of 2`);
+  assert.match(nameOf(twins[1]), /2 of 2/, `${mode}: the second same-named Pause is 2 of 2`);
+  assert.ok(!nameOf(twins[0]).includes('d1') && !nameOf(twins[0]).includes('d2'), `${mode}: the ordinal is not a batch id`);
+  twins[0].onclick();
+  twins[1].onclick();
+  assert.deepEqual(calls.filter((c) => c[0] === 'pauseSend').slice(-2), [['pauseSend', 'd1'], ['pauseSend', 'd2']], `${mode}: each same-named Pause still pauses its own batch`);
+
+  // Two sends of two items: mac/filesend.js names both "2 items", so the count alone collides.
+  render(state({ files: { outBatches: [batch('m1', 10, { name: '2 items', items: 2 }), batch('m2', 40, { name: '2 items', items: 2 })] } }));
+  const counted = buttons(body, 'Pause');
+  assert.equal(counted.length, 2, `${mode}: two equal-count transfers have two Pause buttons`);
+  assert.notEqual(nameOf(counted[0]), nameOf(counted[1]), `${mode}: an equal count still gives two different names`);
+  assert.match(nameOf(counted[0]), /2 items/, `${mode}: each keeps the count it shows`);
+  assert.match(nameOf(counted[0]), /1 of 2/, `${mode}: the first of two equal counts is 1 of 2`);
+  assert.match(nameOf(counted[1]), /2 of 2/, `${mode}: the second of two equal counts is 2 of 2`);
+  assert.ok(!nameOf(counted[0]).includes('m1') && !nameOf(counted[0]).includes('m2'), `${mode}: the ordinal is not a batch id`);
+  counted[0].onclick();
+  counted[1].onclick();
+  assert.deepEqual(calls.filter((c) => c[0] === 'pauseSend').slice(-2), [['pauseSend', 'm1'], ['pauseSend', 'm2']], `${mode}: each equal-count Pause still pauses its own batch`);
+
+  // A progress redraw keeps each duplicate's ordinal and the focus on its own batch.
+  render(state({ files: { outBatches: [batch('d1', 50, { name: 'report.txt' }), batch('d2', 40, { name: 'report.txt' })] } }));
+  const before = buttons(body, 'Pause').map(nameOf);
+  pauseAt(body, 1).focus();
+  render(state({ files: { outBatches: [batch('d1', 60, { name: 'report.txt' }), batch('d2', 40, { name: 'report.txt' })] } }));
+  assert.deepEqual(buttons(body, 'Pause').map(nameOf), before, `${mode}: a redraw keeps the ordinals`);
+  assert.equal(focusedPause(document), 'd2', `${mode}: a redraw keeps the focus on the same duplicate`);
+  document.activeElement.onclick();
+  assert.deepEqual(calls.filter((c) => c[0] === 'pauseSend').pop(), ['pauseSend', 'd2'], `${mode}: the focused duplicate still pauses its own batch`);
 }
 
 // ---- the outbox's Resume button (shared/ui-outbox.js) ----
@@ -380,9 +416,36 @@ function mountOutbox() {
   named[1].onclick();
   assert.deepEqual(resumed.slice(-2), ['u1', 'u2'], 'each named Resume still resumes its own entry');
 
-  // An entry of several files has no single name: its accessible name says how many.
+  // Same file name twice: each Resume gets its own place, a number only: no path, no entry id.
+  box.update({ outboxHours: 24, outbox: [entry('v1', { name: 'same.txt' }), entry('v2', { name: 'same.txt' })] });
+  {
+    const twins = buttons(box.card, 'Resume');
+    assert.notEqual(nameOf(twins[0]), nameOf(twins[1]), 'the same file name still gives two different names');
+    assert.match(nameOf(twins[0]), /1 of 2/, 'the first same-named Resume is 1 of 2');
+    assert.match(nameOf(twins[1]), /2 of 2/, 'the second same-named Resume is 2 of 2');
+    assert.ok(!nameOf(twins[0]).includes('v1') && !nameOf(twins[0]).includes('v2'), 'the ordinal is not an entry id');
+    twins[0].onclick();
+    twins[1].onclick();
+    assert.deepEqual(resumed.slice(-2), ['v1', 'v2'], 'each same-named Resume still resumes its own entry');
+  }
+
+  // Two paused multi-file entries: mac/filesend.js names both "2 items", so the count collides.
+  box.update({ outboxHours: 24, outbox: [entry('w1', { name: '2 items', files: 2 }), entry('w2', { name: '2 items', files: 2 })] });
+  {
+    const counted = buttons(box.card, 'Resume');
+    assert.notEqual(nameOf(counted[0]), nameOf(counted[1]), 'an equal count still gives two different names');
+    assert.match(nameOf(counted[0]), /2 items/, 'each keeps the count it shows');
+    assert.match(nameOf(counted[0]), /1 of 2/, 'the first of two equal counts is 1 of 2');
+    assert.match(nameOf(counted[1]), /2 of 2/, 'the second of two equal counts is 2 of 2');
+    assert.ok(!nameOf(counted[0]).includes('w1') && !nameOf(counted[0]).includes('w2'), 'the ordinal is not an entry id');
+    counted[0].onclick();
+    counted[1].onclick();
+    assert.deepEqual(resumed.slice(-2), ['w1', 'w2'], 'each equal-count Resume still resumes its own entry');
+  }
+
+  // An entry with no name (several paths added at once) still says how many files.
   box.update({ outboxHours: 24, outbox: [entry('u3', { name: '', files: 3 })] });
-  assert.match(buttons(box.card, 'Resume')[0].getAttribute('aria-label'), /3 files/, 'a multi-file Resume says how many files');
+  assert.match(nameOf(buttons(box.card, 'Resume')[0]), /3 files/, 'a multi-file Resume says how many files');
 }
 
 console.log('ui-files-transfer-focus: Pause and Resume keep their own transfer across a redraw');

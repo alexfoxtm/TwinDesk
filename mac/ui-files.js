@@ -2,6 +2,21 @@
 // Files tab: drag and drop and network drives, both directions in equal places.
 'use strict';
 
+// Two rows that read the same (one file sent twice, two sends of "2 items") would give their
+// Pause the same accessible name. A duplicate gets its place among the rows that have a Pause,
+// in display order: stable across redraws, and only a number, never a folder path or an id.
+const ordinalLabels = (labels, t) => {
+  const total = new Map();
+  for (const l of labels) total.set(l, (total.get(l) || 0) + 1);
+  const seen = new Map();
+  return labels.map((l) => {
+    if (total.get(l) < 2) return l;
+    const n = (seen.get(l) || 0) + 1;
+    seen.set(l, n);
+    return l + t(' ({index} of {count})', { index: n, count: total.get(l) });
+  });
+};
+
 UI.tab({
   id: 'files',
   group: 'Share',
@@ -276,6 +291,12 @@ UI.tab({
       sendBtn.disabled = !canSend;
       // A batch is one entry (mac/filesend.js): its files left and its bytes.
       const outB = f.outBatches || [];
+      // A batch of one shows its file; of several, its item count. Two rows can read the same,
+      // so each Pause's accessible name adds its place among the pausable rows when it does.
+      const outFile = (b) => (b.items > 1 ? I18n.t('{count} items', { count: b.items }) : b.name);
+      const pausable = outB.filter((b) => b.canPause);
+      const pausableLabels = ordinalLabels(pausable.map(outFile), I18n.t);
+      const pauseLabel = new Map(pausable.map((b, i) => [b.id, pausableLabels[i]]));
       const out = outB.reduce((a, b) => [a[0] + b.sent, a[1] + b.bytes], f.sending.reduce((a, r) => [a[0] + r.sent, a[1] + r.size], [0, 0]));
       const outCount = f.sending.length + (f.sendingMore || 0) + outB.reduce((n, b) => n + b.left, 0);
       sendBar.hidden = !outCount;
@@ -326,8 +347,8 @@ UI.tab({
         ...f.receiving.map((r) => I18n.t('Receiving {file}  {progress}%', { file: r.name, progress: pctOf(r.got, r.size) })),
         ...(f.receivingMore ? [I18n.t('{count} more files waiting', { count: f.receivingMore })] : []),
         ...outB.map((b) => {
-          const file = b.items > 1 ? I18n.t('{count} items', { count: b.items }) : b.name;
-          return { text: I18n.t('Sending {file} to {name} · {percent} %', { file, name: pc, percent: pctOf(b.sent, b.bytes) }), pause: b.canPause ? b.id : '', file };
+          const file = outFile(b);
+          return { text: I18n.t('Sending {file} to {name} · {percent} %', { file, name: pc, percent: pctOf(b.sent, b.bytes) }), pause: b.canPause ? b.id : '', file, label: pauseLabel.get(b.id) || file };
         }),
         ...f.sending.map((r) => I18n.t('Sending {file}  {progress}%', { file: r.name, progress: pctOf(r.sent, r.size) })),
         ...(f.sendingMore ? [I18n.t('{count} more files waiting', { count: f.sendingMore })] : []),
@@ -343,8 +364,8 @@ UI.tab({
         progress.replaceChildren(...lines.map((l) => {
           if (typeof l === 'string' || !l.pause) return UI.note('info', typeof l === 'string' ? l : l.text, { literal: true });
           const pause = UI.button(I18n.t('Pause'), () => api.pauseSend(l.pause), 'small');
-          // Every Pause reads the same; the row's file names which transfer this one pauses.
-          pause.setAttribute('aria-label', `${I18n.t('Pause')}: ${I18n.t('Sending {file}', { file: l.file })}`);
+          // Every Pause reads the same; the row's file (or its place among equal ones) names it.
+          pause.setAttribute('aria-label', `${I18n.t('Pause')}: ${I18n.t('Sending {file}', { file: l.label })}`);
           pause.dataset.pauseBatch = l.pause;
           pauses.set(l.pause, pause);
           return UI.row(l.text, '', [pause], { literal: true });

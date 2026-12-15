@@ -8228,3 +8228,45 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`.
 
 - The DOM is synthetic (node `vm`), not a real browser; no VoiceOver or TalkBack was run, so the accessible-name assertions read `aria-label` and the fallback text, not a platform accessibility tree.
 - No device or screen input, no real transfer, no signing, no contacts, no push, no stash and no delegation were used. No heavy build was run.
+
+---
+
+# Receipt: a stable ordinal when two transfers' accessible names collide (SubQ writer, R2 fix)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-01a880b9-750c80b9b6224e70`
+- Branch: `t3/accessible-transfer-controls`, base `8d2c22d1` (the previous commit is `2dc8be0b`)
+- Head: this commit (the receipt is committed with it)
+- Files: `mac/ui-files.js`, `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`, this receipt
+
+## Why
+
+The first fix named each Pause and Resume by its file or count, but two rows could still read exactly the same: the same file name sent twice, or two sends the producer names `2 items` (`mac/filesend.js` lines 187 and 250 pass `2 items` for a multi-item batch, not an empty name). Both buttons then announced `Pause: Sending 2 items` or `Resume: 2 items`, so a screen-reader user still could not tell them apart.
+
+## What changed
+
+- When two (or more) Pause rows would read the same, each gets its place in display order: `Pause: Sending 2 items (1 of 2)`, `(2 of 2)`. Resume does the same among paused outbox entries.
+- The ordinal is composed from the existing ` ({index} of {count})` string, which is already in every catalog, so no new English string and no catalog change.
+- The visible Pause and Resume text is unchanged, and the ordinal is a number only: no folder path, no batch or entry id. `dataset.pauseBatch` / `dataset.resumeSend` and the focus restore still use the id, so a button still acts on and follows its own row.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 1 (`Direct: the same file name still gives two different names`, actual `Pause: Sending report.txt`, expected `Pause: Sending report.txt`; the run stops at the first failing assertion) |
+| Regression after the fix | the same | 0 |
+| Outbox | `~/orca/tmp/node-22.24.0/bin/node shared/test/outbox.js` | 0 |
+| Files narrow | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-narrow.js` | 0 (3 pass, 0 fail) |
+| Literal file labels | `~/orca/tmp/node-22.24.0/bin/node shared/test/label-literal-files.js` | 0 (1 pass, 0 fail) |
+| Mac i18n | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-mac.js` | 0 |
+| Mac translation scan | `~/orca/tmp/node-22.24.0/bin/node shared/test/mac-i18n.js` | 0 |
+| Shared catalogs | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n.js` | 0 (3914 catalog entries) |
+
+The new checks cover both collisions, same file name and equal count, for Pause in Direct and Multi-device, and for Resume in the shared outbox; they also check a redraw keeps the ordinals and the focus, and that each button still pauses or resumes its own row.
+
+## Limits
+
+- The DOM is synthetic (node `vm`), not a real browser; no VoiceOver or TalkBack was run, so the assertions read `aria-label` and the fallback text, not a platform accessibility tree.
+- The outbox check is one mount of the shared component, not one per Direct/Multi-device mode: `shared/ui-outbox.js` is mode-independent. Pause is checked in both modes.
+- No device or screen input, no real transfer, no signing, no contacts, no push, no stash and no delegation were used. No heavy build was run.
