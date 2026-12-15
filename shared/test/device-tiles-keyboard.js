@@ -291,4 +291,46 @@ assert.deepEqual(order2(), [], 'the last drawn tile is gone');
 assert.equal(document.activeElement.tag, 'select', 'with nothing drawn the focus falls to Rows');
 assert.deepEqual(saved2().items.map((x) => x.id), ['b'], 'the undrawn tile is still saved');
 
+// ---- holding Delete or Backspace removes one tile, not the one the redraw focused ----
+// A key held down repeats its keydown; each repeat lands on whatever now has the focus, which
+// after a removal is the next tile. Only a fresh press (repeat false) may remove again.
+for (const key of ['Delete', 'Backspace']) {
+  const held = UI.deviceParts.tiles({ key: 'hold-' + key, standard });
+  held.render(defs);
+  held.toggle();
+  const order3 = () => held.grid.querySelectorAll('.dv-tile').map((n) => n.dataset.tile);
+  const tile3 = (id) => held.grid.querySelectorAll('.dv-tile').find((n) => n.dataset.tile === id);
+  tile3('a').focus();
+  press(tile3('a'), key);
+  assert.deepEqual(order3(), ['b', 'c'], `${key}: the press removes the focused tile`);
+  assert.equal(document.activeElement.dataset.tile, 'b', `${key}: the focus moves to the next tile`);
+  press(document.activeElement, key, { repeat: true });
+  assert.deepEqual(order3(), ['b', 'c'], `${key}: an auto-repeat removes no further tile`);
+  assert.equal(document.activeElement.dataset.tile, 'b', `${key}: an auto-repeat keeps the focus`);
+  press(document.activeElement, key);
+  assert.deepEqual(order3(), ['c'], `${key}: a separate press removes again`);
+  assert.equal(document.activeElement.dataset.tile, 'c', `${key}: a separate press moves the focus on`);
+}
+
+// ---- removing the last drawn tile falls back to the previous one still drawn ----
+// Saved [a, b, c] with b not offered draws [a, c]. Removing c has no next drawn tile, so the focus
+// goes to the previous drawn one, a, and the repeat that follows must not remove a too.
+const fall = UI.deviceParts.tiles({ key: 'fallback', standard });
+fall.render(standard.items.filter((it) => it.id !== 'b')
+  .map((it) => ({ id: it.id, label: it.id.toUpperCase(), icon: '', has: true, on: false, run() {} })));
+fall.toggle();
+const order4 = () => fall.grid.querySelectorAll('.dv-tile').map((n) => n.dataset.tile);
+const tile4 = (id) => fall.grid.querySelectorAll('.dv-tile').find((n) => n.dataset.tile === id);
+assert.deepEqual(order4(), ['a', 'c'], 'the last drawn tile is set up with an undrawn one saved between');
+tile4('c').focus();
+press(tile4('c'), 'Delete');
+assert.deepEqual(order4(), ['a'], 'removing the last drawn tile keeps the previous drawn one');
+assert.equal(document.activeElement.dataset.tile, 'a', 'the focus falls back to the previous drawn tile, not the undrawn one');
+press(document.activeElement, 'Delete', { repeat: true });
+assert.deepEqual(order4(), ['a'], 'an auto-repeat after that fallback removes nothing');
+assert.equal(document.activeElement.dataset.tile, 'a', 'the fallback focus stays put on a repeat');
+press(document.activeElement, 'Delete');
+assert.deepEqual(order4(), [], 'a separate press removes the last drawn tile');
+assert.equal(document.activeElement.tag, 'select', 'with nothing drawn the focus falls to Rows');
+
 console.log('device-tiles-keyboard: keyboard reorder, removal and focus retention passed');

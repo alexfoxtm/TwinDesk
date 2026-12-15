@@ -4912,3 +4912,40 @@ The three buttons moved to one `@ViewBuilder controlButtons` group. `ViewThatFit
 ### Visual limits
 
 No device, simulator, render, screenshot, Dynamic Type size or VoiceOver was exercised. The source check proves the structure, not the pixels, and the full Xcode build was not run (a heavy build). The Duo's folded and unfolded poses, and the iPad split view, were not seen; the foldable checks in `docs/tests.md` remain for a device run. No push, no device, no install.
+
+---
+
+# Receipt: a held Delete removes one Home tile (post-integration regression on f7f1ebbf)
+
+- Worktree: this one (`t3-a80ee469`), base `f7f1ebbf` (Keep keyboard focus on visible Home tiles during customization)
+- Files: `shared/ui-device-parts.js`, `shared/test/device-tiles-keyboard.js`, `docs/tests.md`, this receipt. No device, input, signing, push or delegation.
+
+## Why
+
+After `f7f1ebbf`, a removal redraws the tiles and focuses the next drawn tile. A held Delete or
+Backspace keeps repeating its keydown, and each repeat now targets that newly focused tile, so one
+hold could remove several tiles in a row. A repeat is the same physical press, not a new one.
+
+## Fix
+
+In the tile's keydown handler, Delete and Backspace still `preventDefault` (so Backspace never
+navigates), but a repeat (`e.repeat`) removes nothing. The first keydown of a press has
+`repeat: false`, so a separate press still removes the next tile. Arrow handling and every modifier
+guard are unchanged.
+
+## Tests
+
+`shared/test/device-tiles-keyboard.js` adds, for both Delete and Backspace: a press removes the
+focused tile and focuses the next; a repeat on that next tile removes nothing and keeps the focus;
+a separate press removes again. A second case removes the last drawn tile (an undrawn one saved
+between), checks the focus falls back to the previous drawn tile, and checks a repeat there removes
+nothing before a separate press empties the grid and focuses Rows.
+
+| Check | Command | Exit |
+|---|---|---|
+| Red (before the fix) | `node shared/test/device-tiles-keyboard.js` | 1 (`Delete: an auto-repeat removes no further tile`: actual `['c']`, expected `['b', 'c']`) |
+| Green (after the fix) | `node shared/test/device-tiles-keyboard.js` | 0 (`device-tiles-keyboard: keyboard reorder, removal and focus retention passed`) |
+| Related shared suites | `node shared/test/device-overview-top.js`, `profile-apps-visibility.js`, `phone-apps-ui.test.js`, `i18n-mac-features.js` | 0 each |
+
+`docs/tests.md`: the Mac Home tiles keyboard row now states the one-tile-per-hold rule and the
+fallback repeat case.
