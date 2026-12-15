@@ -44,6 +44,14 @@ store.init(fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-kvm-lock-')));
 const T = P.T;
 const NONE = { left: null, right: null, top: null, bottom: null };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Run fn with Date.now pinned to ms. The lock key's same-press gap is measured from Date.now, so
+// pinning it keeps the press below within the gap however long a loaded machine takes; timers and
+// the loopback sockets still run in real time.
+function atTime(ms, fn) {
+  const realNow = Date.now;
+  Date.now = () => ms;
+  try { return fn(); } finally { Date.now = realNow; }
+}
 const RECORDED = [T.KVM_TAKE, T.KVM_ACCEPT, T.KVM_RELEASE, T.KVM_HOME, T.KVM_LOCK, T.K_KEY_DOWN, T.K_KEY_UP];
 
 // The helper as Kvm sees it: send() and request() are recorded, the test emits its events.
@@ -155,7 +163,7 @@ test('at home: locked, no side is watched and an edge is refused; unlocked, they
     assert.strictEqual(kvm.mode, 'home');
     assert.strictEqual(s.of('B', T.KVM_TAKE).length, 0);
     assert.strictEqual(bridge.kvm, null, 'the phone got no take either');
-    kvm.toggleLock(); // within the gap: the same press
+    atTime(kvm.lockAt + 150, () => kvm.toggleLock()); // within the gap: the same press
     assert.strictEqual(kvm.locked, true);
     await sleep(350);
     kvm.toggleLock();
