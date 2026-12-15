@@ -361,6 +361,49 @@ check(countALabels != countBLabels, "the two numbered batches still differ from 
 check(!countALabels.union(countBLabels).union(literalLabels).contains { $0.contains("/") }, "a disambiguated Cancel name never exposes a path")
 core.files.batches = []
 
+// ---- whitespace-only twins: a screen reader collapses spacing, so they must be numbered ----
+// `Q1 notes.txt`, `Q1  notes.txt` (two spaces) and `Q1 notes.txt ` (trailing) read the same
+// once a screen reader trims and collapses runs, so each needs its own number.
+var q1a = Files.Batch(id: "out-ws-a", dir: "out", name: "Q1 notes.txt", count: 1, bytes: 10)
+var q1b = Files.Batch(id: "out-ws-b", dir: "out", name: "Q1  notes.txt", count: 1, bytes: 10)
+var q1c = Files.Batch(id: "out-ws-c", dir: "out", name: "Q1 notes.txt ", count: 1, bytes: 10)
+core.files.batches = [q1c, q1b, q1a] // newest first, as the page keeps them; q1a started first
+// The trim and collapse a screen reader applies, used only to compare this test's labels.
+let flat: (String) -> String = { text in
+    text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+}
+let a11y: (Files.Batch) -> [String] = { b in
+    events = []
+    _ = h.testTransfer(b)
+    return events.filter { $0.hasPrefix("a11y:") }.map { String($0.dropFirst("a11y:".count)) }
+}
+let q1aLabels = a11y(q1a)
+let q1bLabels = a11y(q1b)
+let q1cLabels = a11y(q1c)
+check(q1aLabels.count == 2 && Set(q1aLabels).count == 1, "one send's two row variants name it the same")
+check(Set(q1aLabels + q1bLabels + q1cLabels).count == 3, "three sends that differ only in spacing get three Cancel names")
+check(Set((q1aLabels + q1bLabels + q1cLabels).map(flat)).count == 3, "the three names stay distinct once whitespace is collapsed")
+check(q1aLabels.first?.hasSuffix("Q1 notes.txt (1 of 3)") == true, "the oldest whitespace twin is 1 of 3")
+check(q1bLabels.first?.hasSuffix("Q1  notes.txt (2 of 3)") == true, "the second twin keeps its raw double space, 2 of 3")
+check(q1cLabels.first?.hasSuffix("Q1 notes.txt  (3 of 3)") == true, "the trailing-space twin keeps it, 3 of 3")
+core.files.batches = []
+
+// ---- a spaced ordinal-looking name: numbering must still avoid a collapsed collision ----
+// `x`, `x` and `x  (1 of 2)` (two spaces). The first two number to `x (1 of 2)` and
+// `x (2 of 2)`; the third reads like the first once collapsed, so all three renumber.
+var xa = Files.Batch(id: "out-x-a", dir: "out", name: "x", count: 1, bytes: 10)
+var xb = Files.Batch(id: "out-x-b", dir: "out", name: "x", count: 1, bytes: 10)
+var xLiteral = Files.Batch(id: "out-x-literal", dir: "out", name: "x  (1 of 2)", count: 1, bytes: 10)
+core.files.batches = [xLiteral, xb, xa] // newest first; xa started first
+let xaLabels = a11y(xa)
+let xbLabels = a11y(xb)
+let xLiteralLabels = a11y(xLiteral)
+let xNames = [xaLabels.first ?? "", xbLabels.first ?? "", xLiteralLabels.first ?? ""]
+check(Set(xNames).count == 3, "a spaced ordinal-looking name still leaves three different Cancel names")
+check(Set(xNames.map(flat)).count == 3, "the three names stay distinct once whitespace is collapsed")
+check(xNames[0].hasSuffix("(1 of 3)") && xNames[1].hasSuffix("(2 of 3)") && xNames[2].hasSuffix("(3 of 3)"), "the renumber pass numbers all three by place")
+core.files.batches = []
+
 // ---- 30 active sends: one Cancel reads each leaf a bounded number of times ----
 // The page draws up to 30 rows, and every unfinished row draws Cancel in both row variants.
 // A label that rescans all sends for each send reads a leaf once per pair; counts and

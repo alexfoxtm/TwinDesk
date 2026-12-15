@@ -171,36 +171,44 @@ struct FilesView: View {
 
     // The accessibility label for every running send, in one pass per page render: the rows
     // then look theirs up instead of rebuilding the group for each Cancel. Leaf only, oldest
-    // first, and numbered when two sends would otherwise sound alike.
+    // first, and numbered when two sends' labels would otherwise read alike.
     private func cancelLabels() -> [UUID: String] {
         let leaf: (Files.Batch) -> String = { batch in
             let name = (batch.name as NSString).lastPathComponent
             return name.isEmpty ? batch.name : name
         }
+        // A screen reader trims and collapses runs of whitespace, so "a  b" and "a b" read the
+        // same. Counts, places and the final collision check compare this key; the label still
+        // shows the raw leaf.
+        let spoken: (String) -> String = { text in
+            text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        }
         // Oldest first, so a number is the send's place in the order they started.
         let active = Array(core.files.batches.filter { $0.dir == "out" && !$0.finished }.reversed())
-        // One leaf read per send, then counts and places by name. A label is a lookup, never
-        // a rescan of every send.
+        // One leaf read per send, then counts and places by spoken name. A label is a lookup,
+        // never a rescan of every send.
         let leaves = Dictionary(active.map { ($0.rowID, leaf($0)) }, uniquingKeysWith: { first, _ in first })
-        let counts = leaves.values.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+        let keys = leaves.mapValues(spoken)
+        let counts = keys.values.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
         var seen: [String: Int] = [:]
         let places = active.reduce(into: [UUID: Int]()) { places, batch in
-            let name = leaves[batch.rowID] ?? leaf(batch)
-            let place = (seen[name] ?? 0) + 1
-            seen[name] = place
+            let key = keys[batch.rowID] ?? spoken(leaf(batch))
+            let place = (seen[key] ?? 0) + 1
+            seen[key] = place
             places[batch.rowID] = place
         }
         // Two sends can share a leaf name (or an item count), so number those that do.
         let base: (Files.Batch) -> String = { batch in
             let name = leaves[batch.rowID] ?? leaf(batch)
             let plain = tr("Cancel sending {name}", ["name": name])
-            guard let same = counts[name], same > 1, let place = places[batch.rowID] else { return plain }
+            guard let same = counts[keys[batch.rowID] ?? spoken(name)], same > 1, let place = places[batch.rowID] else { return plain }
             return tr("Cancel sending {name} ({index} of {count})", ["name": name, "index": place, "count": same])
         }
         let bases = active.map(base)
         // A numbered name can equal another send's plain name ("2 items (1 of 2)"), so when
-        // any two labels collide, number every active send by its unique place.
-        let renumbered = Set(bases).count < bases.count
+        // any two labels collide once whitespace is collapsed, number every active send by
+        // its unique place.
+        let renumbered = Set(bases.map(spoken)).count < bases.count
         return active.enumerated().reduce(into: [UUID: String]()) { labels, pair in
             let (index, batch) = pair
             labels[batch.rowID] = renumbered
