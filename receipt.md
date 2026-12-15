@@ -5777,7 +5777,7 @@ a fork regression: upstream's Mac has the same shape.
 
 ## License and attribution
 
-- Only the new test file `mac/test/input-mods.js` carries the fork's GPL-3.0 header (TwinDesk, inukaasith, see LICENSE), as the upstream fixture does. `UPSTREAMS.md`, `docs/tests.md` and this receipt are prose and carry none.
+- `mac/test/input-mods.js` is not new: it existed at `9015a9a4` and already carried the fork's GPL-3.0 header (TwinDesk, inukaasith, see LICENSE); this change only adds replayed sequences to it. Of the upstream fixtures replayed, only the Linux one (`shared/test/linux-remote-input-mods.js`) carries a GPL header; the Windows one (`windows/test/remote-input.test.js`) starts with `'use strict'`. `UPSTREAMS.md`, `docs/tests.md` and this receipt are prose and carry none.
 - The upstream commit is GPL-3.0 and its UPSTREAMS row keeps the commit link and `@InukaAsith`'s
   credit. The replayed fixtures are rewritten for the Mac host, credit the upstream test files and
   author in their comment, and copy no code from DuoDesk.
