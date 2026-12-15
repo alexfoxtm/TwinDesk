@@ -8,94 +8,155 @@ import UniformTypeIdentifiers
 
 struct FilesView: View {
     @EnvironmentObject var core: Core
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var picking = false
     @State private var photos: [PhotosPickerItem] = []
 
     var body: some View {
-        ScrollView {
-                GlassGroup {
-                    Columns {
-                        HStack(spacing: 12) {
-                            Button { picking = true } label: { Label(tr("Files"), systemImage: "folder.badge.plus").frame(maxWidth: .infinity) }
-                                .primaryButton().controlSize(.large).keyboardShortcut("o", modifiers: .command)
-                            PhotosPicker(selection: $photos, maxSelectionCount: 50, matching: .any(of: [.images, .videos])) {
-                                Label(tr("Photos"), systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
-                            }
-                            .secondaryButton().controlSize(.large)
-                        }
-                        .disabled(!core.connected)
+        // PageScroll measures the page, so a resized Split View picks one column or two (and an
+        // accessibility text size keeps one) exactly as the other pages do.
+        PageScroll(title: tr("File Sharing")) {
+            Columns {
+                sendButtons
 
-                        if let o = core.fclip.offer {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Label(tr("Copied on {name}", ["name": core.host?.name ?? tr("the computer")]), systemImage: "doc.on.doc").font(.headline)
-                                Text(o.files == 1 ? (o.names.first ?? tr("1 file")) : tr("{files} items", ["files": o.files])).foregroundStyle(.secondary)
-                                Button(tr("Save to this {device}", ["device": Device.word])) { core.fclip.save() }.primaryButton()
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .glassCard(tint: .blue)
-                        }
-
-                        Button { openReceived() } label: {
-                            HStack {
-                                Image(systemName: "folder.fill").foregroundStyle(.blue).glassChip(42, tint: .blue)
-                                VStack(alignment: .leading) {
-                                    Text(tr("Received")).font(.body.weight(.semibold))
-                                    Text(tr("Files › On My {device} › TwinDesk", ["device": Device.word])).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: "arrow.up.forward.app").foregroundStyle(.secondary)
-                            }
-                        }
-                        .buttonStyle(.plain).glassCard().hoverLift()
-
-                        if core.connected {
-                            Label(Device.isPad ? tr("Or drag files here from Files, Photos or Safari") : tr("Or drag files onto TwinDesk from another app"),
-                                  systemImage: "hand.draw")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity).padding(.vertical, 22)
-                                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])).foregroundStyle(.secondary.opacity(0.5)))
-                        }
-                    } right: {
-                        if !core.files.batches.isEmpty {
-                            SectionTitle(text: tr("Transfers"))
-                            VStack(spacing: 14) {
-                                ForEach(core.files.batches.prefix(30), id: \.rowID) { b in transfer(b) }
-                            }
-                            .glassCard()
-                        }
+                if let o = core.fclip.offer {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label(tr("Copied on {name}", ["name": core.host?.name ?? tr("the computer")]), systemImage: "doc.on.doc").font(.headline)
+                        Text(o.files == 1 ? (o.names.first ?? tr("1 file")) : tr("{files} items", ["files": o.files]))
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(.secondary)
+                        Button(tr("Save to this {device}", ["device": Device.word])) { core.fclip.save() }.primaryButton()
                     }
-                    .pageWidth()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glassCard(tint: .blue)
+                }
+
+                Button { openReceived() } label: {
+                    HStack {
+                        Image(systemName: "folder.fill").foregroundStyle(.blue).glassChip(42, tint: .blue)
+                        VStack(alignment: .leading) {
+                            Text(tr("Received")).font(.body.weight(.semibold))
+                            // The destination is the last word, so no line limit: at a large
+                            // German size in a 320 pt column it wraps past two lines.
+                            Text(tr("Files › On My {device} › TwinDesk", ["device": Device.word]))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer()
+                        Image(systemName: "arrow.up.forward.app").foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain).glassCard().hoverLift()
+
+                if core.connected {
+                    Label(Device.isPad ? tr("Or drag files here from Files, Photos or Safari") : tr("Or drag files onto TwinDesk from another app"),
+                          systemImage: "hand.draw")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity).padding(.vertical, 22)
+                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])).foregroundStyle(.secondary.opacity(0.5)))
+                }
+            } right: {
+                if !core.files.batches.isEmpty {
+                    SectionTitle(text: tr("Transfers"))
+                    VStack(spacing: 14) {
+                        ForEach(core.files.batches.prefix(30), id: \.rowID) { b in transfer(b) }
+                    }
+                    .glassCard()
                 }
             }
-            .background(Backdrop())
-            .navigationTitle(tr("File Sharing"))
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
-                if case .success(let urls) = r { for u in urls { core.files.adopt(u) }; core.files.flushShares() }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
+            if case .success(let urls) = r { for u in urls { core.files.adopt(u) }; core.files.flushShares() }
+        }
+        .onChange(of: photos) { items in
+            guard !items.isEmpty else { return }
+            photos = []
+            Task {
+                for it in items { if let f = try? await it.loadTransferable(type: PickedFile.self) { await MainActor.run { core.files.adopt(f.url) } } }
+                await MainActor.run { core.files.flushShares() }
             }
-            .onChange(of: photos) { items in
-                guard !items.isEmpty else { return }
-                photos = []
-                Task {
-                    for it in items { if let f = try? await it.loadTransferable(type: PickedFile.self) { await MainActor.run { core.files.adopt(f.url) } } }
-                    await MainActor.run { core.files.flushShares() }
-                }
+        }
+    }
+
+    // Both send actions stay fully labelled: side by side while they fit, one above the other at
+    // an accessibility text size (which a narrow Split View can reach).
+    private var sendButtons: some View {
+        let buttons = Group {
+            Button { picking = true } label: {
+                Label(tr("Files"), systemImage: "folder.badge.plus").frame(maxWidth: .infinity)
             }
+            .primaryButton().controlSize(.large).keyboardShortcut("o", modifiers: .command)
+            PhotosPicker(selection: $photos, maxSelectionCount: 50, matching: .any(of: [.images, .videos])) {
+                Label(tr("Photos"), systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
+            }
+            .secondaryButton().controlSize(.large)
+        }
+        return Group {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 12) { buttons }
+            } else {
+                HStack(spacing: 12) { buttons }
+            }
+        }
+        .disabled(!core.connected)
     }
 
     private func transfer(_ b: Files.Batch) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Image(systemName: b.dir == "in" ? "arrow.down.circle.fill" : "arrow.up.circle.fill").foregroundStyle(b.dir == "in" ? .green : .blue)
-                Text(b.name).lineLimit(1)
-                Spacer()
-                Text(b.finished ? (b.ok ? tr("Done") : b.cancelled ? tr("Cancelled") : tr("Failed")) : "\(Int(b.progress * 100))%").font(.caption).foregroundStyle(b.ok || b.cancelled ? Color.secondary : Color.orange)
-                if b.dir == "out" && !b.finished {
-                    Button(tr("Cancel"), role: .destructive) { core.files.cancel(b.id) }.secondaryButton().controlSize(.mini)
+            // The name gives way first; the state and Cancel keep their size. When even those do
+            // not fit (an accessibility size in a narrow Split View), they move under the name.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    transferIcon(b)
+                    transferName(b)
+                    Spacer(minLength: 8)
+                    transferState(b).fixedSize()
+                    transferCancel(b).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        transferIcon(b)
+                        transferName(b)
+                    }
+                    HStack(spacing: 8) {
+                        transferState(b)
+                        Spacer(minLength: 8)
+                        transferCancel(b)
+                    }
                 }
             }
             if !b.finished { ProgressView(value: b.progress) }
             Text(ByteCountFormatter.string(fromByteCount: b.bytes, countStyle: .file) + (b.count > 1 ? tr(" · {count} items", ["count": b.count]) : ""))
                 .font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
+    private func transferIcon(_ b: Files.Batch) -> some View {
+        Image(systemName: b.dir == "in" ? "arrow.down.circle.fill" : "arrow.up.circle.fill").foregroundStyle(b.dir == "in" ? .green : .blue)
+    }
+
+    // A 200-unit file name keeps its ending (the extension) and gets two lines, not one ellipsis.
+    private func transferName(_ b: Files.Batch) -> some View {
+        Text(b.name)
+            .lineLimit(2)
+            .truncationMode(.middle)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func transferState(_ b: Files.Batch) -> some View {
+        Text(b.finished ? (b.ok ? tr("Done") : b.cancelled ? tr("Cancelled") : tr("Failed")) : "\(Int(b.progress * 100))%")
+            .font(.caption).foregroundStyle(b.ok || b.cancelled ? Color.secondary : Color.orange)
+    }
+
+    @ViewBuilder private func transferCancel(_ b: Files.Batch) -> some View {
+        if b.dir == "out" && !b.finished {
+            Button(tr("Cancel"), role: .destructive) { core.files.cancel(b.id) }
+                .secondaryButton().controlSize(.small)
         }
     }
 

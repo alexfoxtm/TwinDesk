@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+# TwinDesk — GPL-3.0, see LICENSE.
+"""Pins the Files page's body, send row and transfer rows.
+
+The runner reads ios/TwinDesk/UI/FilesView.swift and extracts the real sendButtons,
+transfer, transferIcon, transferName, transferState and transferCancel declarations. It
+compiles them in a harness whose SwiftUI views are recording stubs and whose Files.Batch is
+the production shape. A regression in those declarations fails a scenario below. The page
+body itself is pinned in the production text: it must keep PageScroll, and the Received
+folder caption must keep wrapping with no line limit.
+
+What the stubs can see: which views are built, the whole name handed to Text, the two-line
+limit and middle truncation, every Cancel button and the batch it cancels, the state words and
+the progress value. What they cannot: layout, rendering, VoiceOver, a device or a Split View
+resize. Those stay in the receipt as visual limits.
+
+Run from the repository root: python3 ios/test/run-files-view.py
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SOURCE = os.path.join(ROOT, "ios", "TwinDesk", "UI", "FilesView.swift")
+
+# Each anchor is the exact first line; the declaration ends at the first following line that is
+# exactly four spaces and a brace.
+DECLARATIONS = {
+    "sendButtons": "    private var sendButtons: some View {",
+    "transfer": "    private func transfer(_ b: Files.Batch) -> some View {",
+    "transferIcon": "    private func transferIcon(_ b: Files.Batch) -> some View {",
+    "transferName": "    private func transferName(_ b: Files.Batch) -> some View {",
+    "transferState": "    private func transferState(_ b: Files.Batch) -> some View {",
+    "transferCancel": "    @ViewBuilder private func transferCancel(_ b: Files.Batch) -> some View {",
+}
+
+# The page body is pinned in the production text, not compiled: the harness stubs only the
+# rows, and the body needs the whole page. It is the first body in the file (FilesView).
+PAGE = "    var body: some View {"
+
+
+def extract(lines, anchor):
+    try:
+        start = lines.index(anchor)
+    except ValueError:
+        sys.exit(f"FilesView.swift no longer has the line: {anchor!r}. Update this pin with the view.")
+    for end in range(start + 1, len(lines)):
+        if lines[end] == "    }":
+            return "\n".join(lines[start:end + 1])
+    sys.exit(f"The declaration at {anchor!r} never closes at four-space indentation.")
+
+
+def modifiers_after(lines, first_line):
+    """The chained modifiers on the first line that contains first_line and the lines under it.
+
+    A modifier appended directly to the pinned expression (Text(...).lineLimit(2)) is on the
+    same line, so the chain starts with whatever follows first_line there.
+    """
+    start = next((i for i, line in enumerate(lines) if first_line in line), None)
+    if start is None:
+        sys.exit(f"FilesView.swift no longer has the line: {first_line!r}. Update this pin with the view.")
+    tail = lines[start].split(first_line, 1)[1].strip()
+    chain = [tail] if tail else []
+    for line in lines[start + 1:]:
+        text = line.strip()
+        if not text.startswith("."):
+            break
+        chain.append(text)
+    return chain
+
+
+HARNESS = r"""import SwiftUI
+import Foundation
+
+var events: [String] = []
+var buttonLabels: [String] = []
+var buttonActions: [() -> Void] = []
+
+func tr(_ key: String, _ args: [String: Any] = [:]) -> String {
+    var text = key
+    for (name, value) in args { text = text.replacingOccurrences(of: "{\(name)}", with: "\(value)") }
+    return text
+}
+
+// The production shape of Files.Batch, with a recording cancel.
+final class Files {
+    struct Batch {
+        let rowID = UUID()
+        let id: String
+        let dir: String
+        var name: String
+        var count: Int
+        var bytes: Int64
+        var got: Int64 = 0
+        var done = 0
+        var ok = true
+        var finished = false
+        var cancelled = false
+        var pasteWithdrawn = false
+        var at = Date()
+        var progress: Double { bytes > 0 ? min(1, Double(got) / Double(bytes)) : (finished ? 1 : 0) }
+    }
+    var batches: [Batch] = []
+    var cancelled: [String] = []
+    func cancel(_ id: String) { cancelled.append(id) }
+}
+
+final class Core {
+    let files = Files()
+    var connected = true
+}
+
+enum DynamicTypeSize {
+    case large, accessibility5
+    var isAccessibilitySize: Bool { self == .accessibility5 }
+}
+
+// Recording UI boundaries. A construction is an event; a Button keeps its action.
+struct Text: View {
+    init(_ value: String) { events.append("text:\(value)") }
+    var body: some View { EmptyView() }
+    func font(_ font: Font) -> Text { self }
+    func foregroundStyle<S: ShapeStyle>(_ style: S) -> Text { self }
+    func lineLimit(_ limit: Int?) -> Text { events.append("lineLimit:\(String(describing: limit))"); return self }
+    func truncationMode(_ mode: SwiftUI.Text.TruncationMode) -> Text { events.append("truncate:\(mode)"); return self }
+    func fixedSize(horizontal: Bool, vertical: Bool) -> Text { events.append("fixedSize:name"); return self }
+}
+
+struct Image: View {
+    init(systemName: String) { events.append("image:\(systemName)") }
+    var body: some View { EmptyView() }
+    func foregroundStyle<S: ShapeStyle>(_ style: S) -> Image { self }
+}
+
+struct Label: View {
+    init(_ title: String, systemImage: String) { events.append("label:\(title)") }
+    var body: some View { EmptyView() }
+}
+
+struct Spacer: View {
+    init(minLength: CGFloat? = nil) { events.append("spacer") }
+    var body: some View { EmptyView() }
+}
+
+struct ProgressView: View {
+    init(value: Double) { events.append("progress:\(value)") }
+    var body: some View { EmptyView() }
+}
+
+struct HStack<Content: View>: View {
+    let content: Content
+    var body: some View { content }
+    init(alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
+        events.append("hstack")
+        self.content = content()
+    }
+}
+
+struct VStack<Content: View>: View {
+    let content: Content
+    var body: some View { content }
+    init(alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
+        events.append("vstack")
+        self.content = content()
+    }
+}
+
+struct Group<Content: View>: View {
+    let content: Content
+    var body: some View { content }
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+}
+
+struct ViewThatFits<Content: View>: View {
+    let content: Content
+    var body: some View { content }
+    init(in axes: Axis.Set = [.horizontal, .vertical], @ViewBuilder content: () -> Content) {
+        events.append("fits")
+        self.content = content()
+    }
+}
+
+struct Button<Label: View>: View {
+    let label: Label
+    var body: some View { label }
+    init(action: @escaping () -> Void, @ViewBuilder label: () -> Label) {
+        buttonActions.append(action)
+        self.label = label()
+    }
+    init(_ title: String, role: ButtonRole? = nil, action: @escaping () -> Void) where Label == EmptyView {
+        events.append("button:\(title)")
+        buttonLabels.append(title)
+        buttonActions.append(action)
+        self.label = EmptyView()
+    }
+}
+
+struct PhotosPickerItem {}
+
+struct PHPickerFilter {
+    static let images = PHPickerFilter()
+    static let videos = PHPickerFilter()
+    static func any(of filters: [PHPickerFilter]) -> PHPickerFilter { PHPickerFilter() }
+}
+
+struct PhotosPicker<Label: View>: View {
+    let label: Label
+    var body: some View { label }
+    init(selection: Binding<[PhotosPickerItem]>, maxSelectionCount: Int?, matching filter: PHPickerFilter?,
+         @ViewBuilder label: () -> Label) {
+        self.label = label()
+    }
+}
+
+extension View {
+    func primaryButton() -> some View { self }
+    func secondaryButton() -> some View { self }
+}
+
+struct Harness {
+    let core: Core
+    @State var picking = false
+    @State var photos: [PhotosPickerItem] = []
+    var typeSize: DynamicTypeSize = .large
+
+__SEND_BUTTONS__
+
+__TRANSFER__
+
+__TRANSFER_ICON__
+
+__TRANSFER_NAME__
+
+__TRANSFER_STATE__
+
+__TRANSFER_CANCEL__
+}
+
+extension Harness {
+    func testSendButtons() -> some View { sendButtons }
+    func testTransfer(_ b: Files.Batch) -> some View { transfer(b) }
+}
+
+var failures = 0
+func check(_ ok: Bool, _ what: String) {
+    if ok { print("ok: \(what)") } else { failures += 1; print("FAIL: \(what)") }
+}
+
+let core = Core()
+var h = Harness(core: core)
+
+// ---- send row ----
+events = []; buttonActions = []
+_ = h.testSendButtons()
+check(events.contains("hstack") && !events.contains("vstack"), "default type: the two send actions sit side by side")
+check(events.filter { $0.hasPrefix("label:") } == ["label:Files", "label:Photos"], "default type: both send actions are built")
+
+h.typeSize = .accessibility5
+events = []; buttonActions = []
+_ = h.testSendButtons()
+check(events.contains("vstack") && !events.contains("hstack"), "accessibility type: the send actions stack")
+check(events.filter { $0.hasPrefix("label:") } == ["label:Files", "label:Photos"], "accessibility type: stacking keeps both send actions")
+
+// ---- a long outgoing name ----
+h.typeSize = .large
+let longName = String(repeating: "a", count: 190) + ".pdf"
+var outgoing = Files.Batch(id: "out-1", dir: "out", name: longName, count: 1, bytes: 1000)
+outgoing.got = 250
+events = []; buttonLabels = []; buttonActions = []
+_ = h.testTransfer(outgoing)
+check(events.filter { $0 == "text:\(longName)" }.count == 2, "the whole 194-unit name reaches both row variants")
+check(events.filter { $0 == "lineLimit:Optional(2)" }.count == 2, "the name is limited to two lines in both variants")
+check(events.filter { $0 == "truncate:middle" }.count == 2, "the name truncates in the middle, keeping the extension")
+check(events.contains("progress:0.25"), "the progress bar follows the batch")
+check(events.contains("text:25%"), "the state shows the truncated percent")
+check(buttonLabels == ["Cancel", "Cancel"], "each row variant offers Cancel for an unfinished send")
+for action in buttonActions { action() }
+check(core.files.cancelled == ["out-1", "out-1"], "each Cancel cancels that batch")
+
+// A count over one keeps the items note beside the bytes.
+let many = Files.Batch(id: "out-2", dir: "out", name: "3 items", count: 3, bytes: 3000)
+events = []
+_ = h.testTransfer(many)
+check(events.contains { $0.hasPrefix("text:") && $0.hasSuffix(" · 3 items") }, "several files keep their count note")
+
+// ---- a finished batch, and an incoming one ----
+var done = Files.Batch(id: "out-3", dir: "out", name: "report.pdf", count: 1, bytes: 10)
+done.finished = true
+events = []; buttonLabels = []; buttonActions = []
+_ = h.testTransfer(done)
+check(buttonLabels.isEmpty, "a finished batch offers no Cancel")
+check(events.contains("text:Done"), "a finished batch says Done")
+check(!events.contains { $0.hasPrefix("progress:") }, "a finished batch draws no progress bar")
+
+var failed = Files.Batch(id: "out-4", dir: "out", name: "broken.pdf", count: 1, bytes: 10)
+failed.finished = true; failed.ok = false
+events = []
+_ = h.testTransfer(failed)
+check(events.contains("text:Failed"), "a failed batch says Failed")
+
+var cancelled = Files.Batch(id: "out-5", dir: "out", name: "stopped.pdf", count: 1, bytes: 10)
+cancelled.finished = true; cancelled.ok = false; cancelled.cancelled = true
+events = []
+_ = h.testTransfer(cancelled)
+check(events.contains("text:Cancelled"), "a cancelled batch says Cancelled")
+
+let incoming = Files.Batch(id: "in-1", dir: "in", name: "photo.heic", count: 1, bytes: 10)
+events = []; buttonLabels = []; buttonActions = []
+_ = h.testTransfer(incoming)
+check(buttonLabels.isEmpty, "an incoming batch offers no Cancel")
+check(events.filter { $0.hasPrefix("image:arrow.down") }.count == 2, "an incoming batch shows its direction")
+
+if failures > 0 { print("\(failures) files view check(s) failed"); exit(1) }
+print("files-view: send row and transfer rows passed")
+"""
+
+
+def main():
+    with open(SOURCE, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    parts = {name: extract(lines, anchor) for name, anchor in DECLARATIONS.items()}
+    page = extract(lines, PAGE)
+
+    # What the recording stubs cannot observe stays pinned in the production text.
+    pins = [
+        ("page", "PageScroll(title: tr(\"File Sharing\"))", "the files page is measured by PageScroll"),
+        ("sendButtons", "typeSize.isAccessibilitySize", "the send row asks the text size"),
+        ("sendButtons", "VStack(spacing: 12) { buttons }", "the send row stacks at an accessibility size"),
+        ("sendButtons", "HStack(spacing: 12) { buttons }", "the send row stays side by side otherwise"),
+        ("transfer", "transferState(b).fixedSize()", "the state keeps its size beside the name"),
+        ("transfer", "transferCancel(b).fixedSize()", "Cancel keeps its size beside the name"),
+        ("transferName", ".lineLimit(2)", "the name keeps two lines"),
+        ("transferName", ".truncationMode(.middle)", "the name truncates in the middle"),
+        ("transferCancel", ".controlSize(.small)", "Cancel is a small control"),
+    ]
+    failed = False
+    sources = dict(parts, page=page)
+    for part, text, what in pins:
+        if text in sources[part]:
+            print(f"ok: {what}")
+        else:
+            failed = True
+            print(f"FAIL: {what} ({part} lost {text!r})")
+
+    # The Received caption ends with the destination, so a line limit truncates it away at a
+    # large German size in a 320 pt column. Pin the real page body's caption chain.
+    caption = 'Text(tr("Files › On My {device} › TwinDesk", ["device": Device.word]))'
+    chain = " ".join(modifiers_after(page.splitlines(), caption))
+    if ".lineLimit" in chain:
+        failed = True
+        print("FAIL: the Received folder caption has a line limit")
+    elif ".multilineTextAlignment(.leading)" not in chain:
+        failed = True
+        print("FAIL: the Received folder caption lost its leading alignment")
+    else:
+        print("ok: the Received folder caption wraps without a line limit")
+
+    harness = HARNESS
+    # Camel case to the placeholder spelling used above: sendButtons -> __SEND_BUTTONS__.
+    for name, text in parts.items():
+        key = "".join("_" + c if c.isupper() else c.upper() for c in name).lstrip("_")
+        harness = harness.replace("__" + key + "__", text)
+
+    scratch = os.path.expanduser("~/orca/tmp")
+    os.makedirs(scratch, exist_ok=True)
+    work = tempfile.mkdtemp(prefix="twindesk-files-view.", dir=scratch)
+    source = os.path.join(work, "files-view.swift")
+    binary = os.path.join(work, "files-view")
+    with open(source, "w", encoding="utf-8") as f:
+        f.write(harness)
+    subprocess.run(["xcrun", "swiftc", "-o", binary, source], check=True)
+    subprocess.run([binary], check=True)
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
