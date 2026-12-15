@@ -159,6 +159,53 @@ function goneClosesPopupAfterHistoryCleared() {
   assert.deepStrictEqual(closed, ['n1', 'left'], 'a popup that does not expose origins is left alone');
 }
 
+// The control page's requests carry the row's origin (shared/ui-device-parts.js). The IPC
+// handlers pass it on, so an action or dismiss stays with the exact origin and ID.
+function ipcControl() {
+  const f = fixture();
+  setupIpc({ state: { connect: {}, permissions: {} }, server: new EventEmitter(), notifs: f.notifs });
+  const frame = { url: new URL('../control.html', pathToFileURL(__filename)).href };
+  const event = { sender: { mainFrame: frame }, senderFrame: frame };
+  return { f, call: (msg) => handlers.get('notifReply')(event, msg) };
+}
+
+function dismissStaysWithTheExactOrigin() {
+  const { f, call } = ipcControl();
+  f.notifs.history = [
+    { id: 'shared', from: 'other', title: 'B' },
+    { id: 'shared', from: 'phone', title: 'A' },
+  ];
+  assert.strictEqual(call({ id: 'shared', from: 'phone', dismiss: true }), true);
+  assert.ok(f.notifs.history.some((h) => h.id === 'shared' && h.from === 'other'),
+    'the other phone keeps its same-ID notification');
+  assert.ok(!f.notifs.history.some((h) => h.id === 'shared' && h.from === 'phone'),
+    'only the origin asked for is dismissed');
+}
+
+function aStaleActionNeverReachesAnotherOrigin() {
+  const { f, call } = ipcControl();
+  f.notifs.history = [{ id: 'shared', from: 'other', title: 'B', actions: ['Mark read'], actionPeer: f.mesh.get('other') }];
+  assert.strictEqual(call({ id: 'shared', from: 'phone', act: 0 }), false,
+    'an action for a departed origin is refused');
+  assert.deepStrictEqual(f.sent, [], 'and never sent to the device that shares its ID');
+}
+
+function anAmbiguousIdWithoutOriginIsRefused() {
+  const { f, call } = ipcControl();
+  f.notifs.history = [{ id: 'shared', from: 'other' }, { id: 'shared', from: 'phone' }];
+  assert.strictEqual(call({ id: 'shared', dismiss: true }), false, 'no origin and two matches: refused');
+  assert.strictEqual(f.notifs.history.length, 2, 'neither is removed');
+}
+
+function legacyIdOnlyStillWorksForAUniqueId() {
+  const { f, call } = ipcControl();
+  f.notifs.history = [{ id: 'solo', from: 'phone', title: 'Solo', actions: ['Mark read'], actionPeer: f.mesh.get('phone') }];
+  assert.strictEqual(call({ id: 'solo', act: 0 }), true, 'an older page sends no origin: one match still acts');
+  assert.deepStrictEqual(f.sent, [{ id: 'phone', msg: { t: 'notif.act', id: 'solo', i: 0 } }]);
+  assert.strictEqual(call({ id: 'solo', dismiss: true }), true, 'and still dismisses');
+  assert.ok(!f.notifs.history.some((h) => h.id === 'solo'));
+}
+
 function exactReplyAndPrivateRelay() {
   const f = fixture();
   const relay = [];
@@ -339,6 +386,10 @@ function clickBindingStaysWithThePostingPhone() {
 
 try {
   actionsStayWithOrigin();
+  dismissStaysWithTheExactOrigin();
+  aStaleActionNeverReachesAnotherOrigin();
+  anAmbiguousIdWithoutOriginIsRefused();
+  legacyIdOnlyStillWorksForAUniqueId();
   exactReplyAndPrivateRelay();
   privacyRelayBoundaries();
   refusesRelayAndDisconnectedActions();
