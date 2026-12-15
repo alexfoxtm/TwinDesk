@@ -1,0 +1,115 @@
+# Mac identity startup, without an entitlement
+
+TwinDesk on a Mac keeps one device identity: `macId` and `macName` in `settings.json`, and a self-signed TLS certificate with its private key and SHA-256 fingerprint. The key is sealed with Electron's `safeStorage` in `identity/tls.json` as `{ encryptedKey, certPem }`. A paired device remembers the fingerprint, so a silently changed identity is a lost pairing.
+
+This page is the design for starting that identity with **no Keychain entitlement**: no `keychain-access-groups`, no provisioning profile, no privileged helper, no direct Keychain API, and no `security` command. The only Keychain use is `safeStorage` under the app's own code signature.
+
+Round 1 is this design and its synthetic fixture, [mac/test/identity-startup.test.js](../mac/test/identity-startup.test.js). `mac/identity.js`, `mac/main.js` and `mac/mesh/main.js` are unchanged. Each rule below is marked **now** (in the code) or **design** (not yet in the runtime).
+
+## What the identity is
+
+- `identity/tls.json`: `encryptedKey` is `safeStorage` ciphertext, base64; `certPem` is the certificate that goes with it.
+- Legacy `identity/key.pem` and `identity/cert.pem`: a plaintext key from older installs. It is migrated once and removed.
+- `settings.json` `macId`: a random UUID, saved on first start.
+- `fp`: the certificate's normalized SHA-256 fingerprint (`P.normFingerprint` in `shared/protocol.js`). It is what a paired device checks.
+
+The private key never leaves the profile except as `safeStorage` ciphertext. No copy of this design writes a new plaintext key.
+
+## Startup order
+
+1. **No Keychain work first (now).** `store.init`, `store.loadSettings`, the language and the module filter run before any identity read. Nothing else may call `safeStorage` before step 3 settles.
+2. **One readiness (design).** The first consumer starts the single identity load; every other consumer gets the same promise. Direct and Mesh both await it, as do the UI and any later request.
+3. **Load (now, with the rules below).** The sealed key is decrypted at most once per process.
+4. **Success, then listeners (now by order; design to keep it).** Only after the identity resolves does `mac/main.js` construct its `Server` and `Discovery`, and `mac/mesh/main.js` its `Server`, `Mesh` and `Hub`. On failure, one dialog and `app.quit()`, and no listener is constructed.
+
+Both mains call `identity.loadForStartup(settings)` exactly once and return on a null identity before any listener. The fixture reads that order from the real sources and fails on a missing gate.
+
+## One in-flight readiness (design)
+
+```js
+let flight = null;
+function ready() {
+  return (flight ??= new Promise((resolve) => resolve(loadTlsIdentity())));
+}
+```
+
+- The first caller starts the load; later callers share it, before or after it settles.
+- A rejection is kept. A denial is never retried in the same process: no second decrypt, no "try again with plaintext", no regeneration.
+- A settled success is reused; a second caller never decrypts again.
+
+## Load rules (now)
+
+`safeStorage.isEncryptionAvailable()` is asked once per load.
+
+| Profile state | Encryption | Result |
+|---|---|---|
+| `tls.json` present, decrypt works | any | Verify the certificate matches the key, remove any leftover legacy key, return with the saved fingerprint. |
+| `tls.json` present, decrypt denied | any | If a legacy key exists, use it **with the saved certificate** so the fingerprint is unchanged. Otherwise throw; `tls.json` stays byte for byte. |
+| no `tls.json`, legacy key and cert | unavailable | Use the legacy pair as is; write nothing. |
+| no `tls.json`, legacy key | available | Seal the legacy key, publish, then remove it. |
+| no `tls.json`, legacy key, no cert | available | Make a certificate for that key, seal, publish, remove. |
+| no `tls.json`, no legacy key | available | Generate a key and certificate, seal, publish. |
+| no `tls.json`, no legacy key | unavailable | Throw. Never generate a plaintext key. |
+
+An existing `encryptedKey` is never re-sealed and an existing certificate is never replaced while its key reads. A corrupt `tls.json` is a refusal, not a reason to regenerate: regeneration would change the fingerprint.
+
+## Denial, unavailable, missing
+
+| What happened | What it means | What the design does |
+|---|---|---|
+| Keychain locked, or the person denies | The ciphertext cannot be read now | Keep `tls.json`, use a legacy key if there is one, else show one dialog and quit. No retry. |
+| `safeStorage` encryption unavailable | No Keychain-backed seal on this system | Start a legacy identity if one exists; otherwise quit without writing a key. |
+| The `safeStorage` item is missing | Electron would make a new key, and the old ciphertext would not open | The decrypt fails; treat it as a denial. Do not regenerate. |
+| `tls.json` unparsable | Unknown state | Refuse, keep the file, do not overwrite. |
+
+## Publish and rollback (design)
+
+Migration writes the sealed copy and the certificate together, then verifies before deleting the legacy key:
+
+```
+previous = read(tls.json)            // bytes, or absent
+write(tls.json, { encryptedKey, certPem })
+if not (read back, decrypt, key matches cert, fingerprint equal):
+    if previous was absent: remove tls.json
+    else: write(tls.json, previous)
+    throw                            // key.pem is untouched
+remove key.pem
+```
+
+- Verification is a real read-back and decrypt, not just a file-exists check.
+- `key.pem` is removed only after verification.
+- If rollback itself fails, the legacy key is still kept and the failure is reported. No path leaves the legacy key deleted with an unverified sealed copy.
+- A publish that throws before the rename leaves the legacy key in place (the fixture checks this against the real `identity.js`).
+
+## Invariants and where they are checked
+
+| Invariant | Check |
+|---|---|
+| One in-flight load; a denial is final | design model in `identity-startup.test.js` |
+| A denial writes nothing and leaves `tls.json` unchanged | real `identity.js`, synthetic `safeStorage` |
+| No new plaintext key when the provider is unavailable | real `identity.js` |
+| An existing `encryptedKey` and certificate are reused | real `identity.js` |
+| A failed publish keeps the legacy key | real `identity.js` |
+| Both mains gate every listener on the one load | source scan of both mains, with a mutant |
+| Verified publish, restore on failure | design model in `identity-startup.test.js` |
+
+## Limits
+
+- **No-prompt is not claimed, and is unverified.** macOS may ask for Keychain access when the app's signature differs from the one that created the item, when the item's ACL does not include this app, when the login Keychain is locked, or when another copy of the app owns the item. This round did not run a real signed app against the real Keychain, so nothing here proves whether a prompt appears, how often, or which macOS versions do it.
+- The fixture stubs `safeStorage` as a reversible byte transform. It proves control flow, byte preservation, gating and the design models, not OS behavior.
+- Without an entitlement or a helper there is no way to bypass a denial. The design's answer is to stop cleanly, not to find another way in.
+- A build whose signature changes between runs can prompt or be denied on each run. Ad-hoc signing changes the identity every build; fork builds use the pinned Apple Development identity instead (see `AGENTS.md`).
+- `safeStorage` is per login user. Another user or a copied profile cannot read it.
+- The readiness gate and verified publish are design only in this round. `identity-storage.test.js` covers the current code.
+
+## Verification still to do
+
+Needs the owner's go, a real signed build, and a real Keychain: launch twice with the same signature (expect no prompt), change the signature (expect one prompt), deny it (expect one dialog, a quit, an unchanged `tls.json`, no `key.pem`), unlock or lock the login Keychain, and try a second copy signed differently. Record the observed prompt before claiming anything about it.
+
+## Related documents
+
+- [architecture.md](architecture.md): where identity sits in a session.
+- [permissions.md](permissions.md): the resource matrix and what a paired device may do.
+- [tests.md](tests.md): the coverage row for the fixture.
+- [protocol.md](protocol.md): the TLS session and the fingerprint.
+- [SECURITY.md](../SECURITY.md): the pairing-token limit, stated the same way.

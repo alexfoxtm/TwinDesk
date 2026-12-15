@@ -4169,3 +4169,28 @@ Selecting a TV or phone from the sidebar while a web device's Overview (`wd-over
 
 - `mac/node_modules` is not installed in this worktree, so `load-all.js` ran read-only against an existing `mac/node_modules` from another TwinDesk worktree through `NODE_PATH`; the documented `$PWD/mac/node_modules` path is unavailable here.
 - No device input, device, install, signing, contact, heavy build, stash, push or delegation was used.
+
+## 2026-12-15 · Mac identity startup, entitlement-free (round 1: design and fixture)
+
+**DESIGN** on `t3/mac-identity-startup-design`, base `ae6bef0a` (fork main). Round 1 of a Mac identity startup that needs no Keychain entitlement.
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-987b42aa-6b1cf68e0d268ae2`
+- Files: `docs/mac-identity-startup.md`, `mac/test/identity-startup.test.js`, `docs/architecture.md` (Related Documents), `docs/tests.md` (coverage row), this receipt. No runtime file changed. No push, device, build, signing, contact, notification push, stash or delegation.
+
+**Design.** The Mac's identity stays sealed by Electron `safeStorage` in `identity/tls.json` (`encryptedKey`, `certPem`), with no `keychain-access-groups`, provisioning profile, privileged helper, direct Keychain API or `security` command. One readiness promise serves every consumer: the first starts the load, later ones share it, a settled success is reused, and a rejection is kept so a denial is never retried. Direct and Mesh construct no `Server`, `Discovery`, `Mesh` or `Hub` before that gate; on failure there is one dialog and one quit. A denial decrypts once, writes nothing and leaves `tls.json` byte for byte; a legacy key may still start with the saved certificate. Migration publishes the sealed copy, reads it back, decrypts and matches the certificate and fingerprint, and only then removes `key.pem`; a failed check restores the previous copy and keeps the legacy key.
+
+**Preserved.** The existing `safeStorage` `encryptedKey` and certificate (never re-sealed or replaced while the key reads), the stable fingerprint, the legacy migration, single in-flight readiness, no retry or new plaintext on denial, both listeners gated until success, and publish verification with rollback.
+
+**Held keychain-gate.** `t3/keychain-gate` stays held (`HOLD` for `ee1804d9`, follow-up `c1595a6f` in the entries above). Nothing here reads, merges, rebases or modifies it; the helper/profile design is not part of this entitlement-free path.
+
+**Exits (read from the log).**
+
+| Check | Exit |
+|---|---|
+| `node --check mac/test/identity-startup.test.js` | 0 |
+| `node --test mac/test/identity-startup.test.js` (9 tests) | 0 (9 pass) |
+| Adjacent: `node --test mac/test/identity-storage.test.js` | 0 (10 pass) |
+| Adjacent: `node --test mac/test/startup-order.js` | 0 |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (27 docs, 27 reachable, 0 not) |
+
+**Limits.** No-prompt is not claimed and is unverified: this round never touched the real Keychain, a signed app, the app's data or a real key. The fixture stubs Electron `safeStorage` as a reversible byte transform. It proves control flow, byte preservation, source order and the design models; it does not prove macOS prompt behavior. The readiness gate and the verified publish are design models in the fixture, not runtime code. A real-build verification plan is in the doc.

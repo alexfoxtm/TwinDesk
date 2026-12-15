@@ -97,6 +97,7 @@ Each line is what the code does now.
 |---|---|
 | [permissions.md](permissions.md) | Who may do what, URL schemes, where each check runs |
 | [tests.md](tests.md) | Coverage map: existing tests, proposed tests, gaps, the gate |
+| [mac-identity-startup.md](mac-identity-startup.md) | Mac identity startup without a Keychain entitlement: one in-flight load, denial rules, verified publish, limits |
 | [protocol.md](protocol.md) | tdv1, tdv2, fx, fx2, the TLS session |
 | [capabilities.md](capabilities.md) | hello/welcome fields and what a missing field means |
 | [multi-device.md](multi-device.md) | Direct versus Mesh, storage split, the switch |
