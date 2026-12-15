@@ -139,7 +139,7 @@ function goneClosesPopupAfterHistoryCleared() {
       { id: 'both', item: { from: 'phone' } },
       { id: 'both', item: { from: 'other' } },
     ],
-    gone(id) { closed.push(id); this.wins = this.wins.filter((w) => w.id !== id); },
+    gone(id, from) { closed.push(id); this.wins = this.wins.filter((w) => w.id !== id || (from !== undefined && w.item.from !== from)); },
   };
   f.bus.emit('notif.gone', { id: 'n1' }, 'phone');
   assert.deepStrictEqual(closed, ['n1'], 'a cleared history still closes the matching popup');
@@ -147,16 +147,41 @@ function goneClosesPopupAfterHistoryCleared() {
   f.bus.emit('notif.gone', { id: 'blank' }, 'phone');
   f.bus.emit('notif.gone', { id: 'other' }, 'phone');
   f.bus.emit('notif.gone', { id: 'both' }, 'phone');
+  assert.deepStrictEqual(closed, ['n1', 'both'], 'a same-ID window on another origin does not block closing this origin’s');
+  assert.ok(f.notifs.pop.wins.some((w) => w.id === 'both' && w.item.from === 'other'), 'and that other origin keeps its own');
   f.bus.emit('notif.gone', { id: 'n1' }, '');
-  assert.deepStrictEqual(closed, ['n1'], 'absent, blank, mismatched, and ambiguous origins stay up');
+  assert.deepStrictEqual(closed, ['n1', 'both'], 'absent and blank origins stay up');
   assert.strictEqual(f.notifs.dismiss('n1'), false, 'dismiss does not invent an origin');
   f.notifs.pop.wins = [{ id: 'left', item: { from: 'phone' } }];
   assert.strictEqual(f.notifs.dismiss('left'), true);
-  assert.deepStrictEqual(closed, ['n1', 'left'], 'dismiss uses the popup origin when history is gone');
+  assert.deepStrictEqual(closed, ['n1', 'both', 'left'], 'dismiss uses the popup origin when history is gone');
   assert.deepStrictEqual(f.sent, [], 'no device is notified from a cleared history');
   f.notifs.pop = { gone(id) { closed.push('untracked:' + id); } };
   f.bus.emit('notif.gone', { id: 'n1' }, 'phone');
-  assert.deepStrictEqual(closed, ['n1', 'left'], 'a popup that does not expose origins is left alone');
+  assert.deepStrictEqual(closed, ['n1', 'both', 'left'], 'a popup that does not expose origins is left alone');
+}
+
+// One ID can be two windows on one origin (a pinned draft and a new offer) or on two. Gone names
+// its origin, so it closes that origin's windows and leaves the others.
+function goneClosesOwnPopupWhileDraftPinned() {
+  const f = fixture();
+  const closed = [];
+  f.notifs.history = [];
+  f.notifs.live = new Set();
+  f.notifs.pop = {
+    wins: [
+      { id: 'n1', item: { from: 'phone' }, typing: true, pinned: true },
+      { id: 'n1', item: { from: 'phone' } },
+      { id: 'n1', item: { from: 'other' } },
+    ],
+    gone(id, from) {
+      closed.push([id, from]);
+      this.wins = this.wins.filter((w) => w.id !== id || w.item.from !== from);
+    },
+  };
+  f.bus.emit('notif.gone', { id: 'n1' }, 'phone');
+  assert.deepStrictEqual(closed, [['n1', 'phone']], 'gone names its origin even with a draft pinned');
+  assert.deepStrictEqual(f.notifs.pop.wins.map((w) => w.item.from), ['other'], 'only that origin’s windows go');
 }
 
 function exactReplyAndPrivateRelay() {
@@ -344,6 +369,7 @@ try {
   refusesRelayAndDisconnectedActions();
   goneClosesOnlyThatSessionsPopup();
   goneClosesPopupAfterHistoryCleared();
+  goneClosesOwnPopupWhileDraftPinned();
   consentFollowsNotificationOrigin();
   clickBindingStaysWithThePostingPhone();
   console.log('notif-actions: ok');

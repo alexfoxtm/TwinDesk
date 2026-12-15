@@ -221,6 +221,19 @@ async function main() {
     assert.strictEqual(got.length, before, 'direct silent pop-up never emits sound-shown');
     if (notifs.pop) notifs.pop.gone('pq');
     assert.strictEqual(got.length, before, 'direct silent pop-up close never emits sound-gone');
+
+    // Direct, the same window: a progress item the phone removed is not a user close, so the next
+    // transfer may reuse its ID; a user close keeps this one out until it is gone.
+    const progress = (v, done = false) => ({ id: 'lp1', app: 'files', title: 'Copying', live: { v, max: 10, done } });
+    server.emit(`t:${T.NOTIF}`, progress(1), server.current, {});
+    const lw = notifs.pop.wins.find((w) => w.id === 'lp1');
+    ipc.on.get('notifpop:close')({ sender: lw.win.webContents });
+    server.emit(`t:${T.NOTIF}`, progress(2), server.current, {});
+    assert.ok(!notifs.pop.wins.some((w) => w.id === 'lp1'), 'direct: a user-closed transfer stays closed');
+    server.emit('t:notif.gone', { id: 'lp1' }, server.current, {});
+    server.emit(`t:${T.NOTIF}`, progress(1), server.current, {});
+    assert.ok(notifs.pop.wins.some((w) => w.id === 'lp1'), 'direct: a removed transfer does not suppress the next one');
+    notifs.pop.gone('lp1');
   }
 
   // Mesh pop-up: same hold while the TwinDesk window is up.

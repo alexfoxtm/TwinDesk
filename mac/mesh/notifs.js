@@ -449,22 +449,29 @@ class Notifs extends EventEmitter {
     if (this.history.length !== before) this.changed();
   }
 
-  // The device id stored on the one popup for this id, or ''. Absent, empty, or ambiguous origins
-  // fail closed. History is not consulted.
+  // The device id stored on the popups for this id, when they all come from one origin, or ''.
+  // Absent, empty, or mixed origins fail closed. History is not consulted.
   _explicitPopupOrigin(id) {
     const pop = this.pop;
     if (!pop || !id || !Array.isArray(pop.wins)) return '';
-    const wins = pop.wins.filter((w) => w && w.id === id);
-    if (wins.length !== 1 || !wins[0].item) return '';
-    const origin = wins[0].item.from;
-    return typeof origin === 'string' && origin !== '' ? origin : '';
+    const origins = new Set();
+    for (const w of pop.wins) {
+      if (!w || w.id !== id) continue;
+      const origin = w.item && w.item.from;
+      if (typeof origin !== 'string' || origin === '') return '';
+      origins.add(origin);
+      if (origins.size > 1) return '';
+    }
+    return origins.size === 1 ? [...origins][0] : '';
   }
 
   _closeMatchingPopup(id, from) {
     const pop = this.pop;
-    if (!pop || typeof pop.gone !== 'function') return false;
-    if (!from || this._explicitPopupOrigin(id) !== from) return false;
-    pop.gone(id);
+    if (!pop || typeof pop.gone !== 'function' || !id || !from || !Array.isArray(pop.wins)) return false;
+    // Only that origin's window: another origin's same-ID window keeps its own, even while one
+    // of them has a Reply draft open.
+    if (!pop.wins.some((w) => w && w.id === id && w.item && w.item.from === from)) return false;
+    pop.gone(id, from);
     return true;
   }
 

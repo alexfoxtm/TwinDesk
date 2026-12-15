@@ -4057,3 +4057,44 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 **ACCEPT** for `t3/refresh-identity-guard`. Independent Grok review of the full correction, including the Astra access-denied change, passed. Applied linearly on the signed-app port so main advances only by fast-forward.
 
 **Keychain remains held.** Local follow-up `c1595a6f` preserves an encrypted login fallback across signing changes and refuses to write a new plaintext key. All 22 identity and keychain fixture checks passed. The real helper profile is still missing.
+
+## 2026-12-15 · Pop-up and transfer identity
+
+Branch `t3/scope-popup-transfer-identity`, base `0e4afed0`. Owns `shared/notifpop.js` and the pop-up gone forwarding in `mac/mesh/notifs.js` only; the action and dismiss routing was left as the other writer had it.
+
+Two reproduced defects. Same-ID pop-ups from two phones shared one window, because `show` matched on the ID alone; they are now matched and updated by `(from, id)`, so each phone keeps its own, and an open Reply draft still keeps its device, session and offer. An unfinished progress item removed by the phone was treated as a user close, so `closed` (keyed by ID only) suppressed the next transfer reusing that ID, on any phone. Only a user close marks a transfer now, keyed by `(from, id)`; the phone's gone and the transfer's end clear it. `_closeMatchingPopup` passes the origin to `pop.gone` instead of refusing every same-ID window as ambiguous, so one origin's window closes while a same-ID draft is pinned; `_explicitPopupOrigin` still fails closed for mixed origins, and returns an origin when every same-ID window shares one.
+
+### Tests first
+
+The new test files were copied into a `git archive 0e4afed0` tree at `~/orca/tmp/t3-base-0e4afed0`. On the base:
+
+| Command | Exit | First failure |
+|---|---|---|
+| `node shared/test/notifpop.js` | 1 | `another phone with the same ID gets its own window, not the first one` |
+| `node shared/test/notif-quiet-wiring.js` | 1 | `direct: a removed transfer does not suppress the next one` |
+| `NODE_PATH=<repo>/mac/node_modules node mac/mesh/test/notif-actions.test.js` | 1 | `a same-ID window on another origin does not block closing this origin’s` |
+
+### After the change
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Command | Exit |
+|---|---|
+| `node shared/test/notif-copy.js` | 0 |
+| `node shared/test/notif-from-apps.js` | 0 |
+| `node shared/test/notif-guard.js` | 0 |
+| `node shared/test/notif-look.js` | 0 |
+| `node shared/test/notif-origin.js` | 0 |
+| `node shared/test/notif-quiet-wiring.js` | 0 |
+| `node shared/test/notif-quiet.js` | 0 |
+| `node shared/test/notificon.js` | 0 |
+| `node shared/test/notifpop.js` | 0 |
+| `NODE_PATH=<repo>/mac/node_modules node mac/mesh/test/notif-actions.test.js` | 0 |
+| `NODE_PATH=<repo>/mac/node_modules node --test mac/test/notif-open-app.test.js` | 0 |
+| `NODE_PATH=<repo>/mac/node_modules node --test mac/test/notif-launch.test.js` | 0 |
+| `NODE_PATH=<repo>/mac/node_modules node --test mac/test/notif-reply.test.js` | 0 |
+| `NODE_PATH=<repo>/mac/node_modules node --test mac/test/notif-gear-settings.js` | 0 |
+| `NODE_PATH=<repo>/mac/node_modules node --test mac/test/notification-permission.js` | 0 |
+| `node --check` on `shared/notifpop.js`, `mac/mesh/notifs.js`, `shared/test/notifpop.js`, `shared/test/notif-quiet-wiring.js`, `mac/mesh/test/notif-actions.test.js` | 0 each |
+
+Direct uses the same `NotifPop`; its pop-up path is exercised in `shared/test/notif-quiet-wiring.js` (a user-closed transfer stays closed, then the phone's gone lets a reused ID show). No device, input, signing, push or heavy build was used. A real Electron window was not exercised; the suites stub Electron.
