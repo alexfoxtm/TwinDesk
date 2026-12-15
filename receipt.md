@@ -5748,3 +5748,46 @@ The round-1 receipt ended with an extra blank line; it is removed here, so
 
 - Receipt-only: no product or test file edited, no build ran.
 - No device, contact, signing, stash, push or delegation.
+
+---
+
+# Audit: deferred upstream `in.kd` mods on the Mac input paths
+
+- Branch: `t3/audit-deferred-input-mods`, base `9015a9a4` (`alexfoxtm/main` in this worktree).
+- Compared: TwinDesk `upstream/main` at `3f167159` (the December 15 head UPSTREAMS.md records),
+  DuoDesk `duodesk/main` at `50125ca0`, the upstream commit `9683e3cf` (in.kd mods), and the fork's
+  Mac implementation `04801e10`.
+- No production input file changed. No device, real input, contacts, signing, stash, push,
+  delegation or app build.
+
+## What the audit found
+
+| Path | `in.kd` `mods` | Evidence |
+|---|---|---|
+| Mac screen input, Direct (`mac/input.js`) | Supported: masked to the four bits, Ctrl/Cmd swapped like the code, handed to the helper on key-downs only | `mac/input.js` `modsHere`, `inject`; `mac/test/input-mods.js` |
+| Mac screen input, Mesh (`mac/mesh/streams.js`) | Supported: the grant/owner checks run, then the message goes to `input.inject` unchanged | `mac/mesh/streams.js` `_onInput` |
+| Mac helper (`Inject.key` + `ModSettle`) | Supported: a modifier the helper pressed that the viewer says is up is released before the next key; a physically held kind is never released | `ModSettle.swift`, `mac-helper/test/mod-settle.swift` |
+| App-window input (`mac/appsend.js`, a `wid`) | Not supported: the `ev` carries the swapped code but not `mods` | `mac/appsend.js` `_input`; upstream `mac/appsend.js` drops it too, while upstream Windows/Linux settle in their shared `RemoteInput` |
+| Viewer senders | Android, iOS and the Mac viewer window all send `mods`; the Android soft-key tap also carries the held bits | `android/.../viewer.js`, `ios/TwinDesk/Core/Screen.swift`, `mac/viewer-keys.js` |
+| DuoDesk | Nothing to port: its viewer sends no `mods` and its Mac helper does not read them | `duodesk/main` `android/.../viewer.js`, `mac-helper/.../Inject.swift` |
+
+The UPSTREAMS row for `9683e3cf` said the Mac host did not read `mods`; the fork has read them
+since `04801e10`, so that row is corrected. The app-window path stays a documented limitation, not
+a fork regression: upstream's Mac has the same shape.
+
+## License and attribution
+
+- Every touched file carries `TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.`
+- The upstream commit is GPL-3.0 and its UPSTREAMS row keeps the commit link and `@InukaAsith`'s
+  credit. The replayed fixtures are rewritten for the Mac host, credit the upstream test files and
+  author in their comment, and copy no code from DuoDesk.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Mac input mods, upstream fixtures included | `node mac/test/input-mods.js` | 0 (`mac mods input ok`) |
+| Same under the runner | `node --test mac/test/input-mods.js` | 0 (1 pass, 0 fail) |
+| Viewer bit parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
+| Mac text input | `node mac/test/input-text.js` | 0 |
+| Mod settle planner | `xcrun swiftc -o ~/orca/tmp/t3-input-mods/mod-settle Sources/macshare-helper/ModSettle.swift test/mod-settle.swift && ~/orca/tmp/t3-input-mods/mod-settle` (from `mac-helper/`) | 0 (`mod settle: ok`) |
