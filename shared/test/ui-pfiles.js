@@ -222,7 +222,7 @@ function mountPfiles({ offline = false } = {}) {
   const [selBar, , listCard, status, live] = browser.children;
   const list = listCard.card.children[0];
   const wrap = browser.parentNode;
-  const [selText, , , saveBtn, renameBtn, moveBtn, deleteBtn, , clearBtn] = selBar.children;
+  const [selText, , , saveBtn, renameBtn, moveBtn, deleteBtn, allBtn, clearBtn] = selBar.children;
 
   // Simulate browser click dispatch (including native checkbox toggle + bubbling to row.onclick).
   function clickNode(target, mods = {}) {
@@ -284,7 +284,7 @@ function mountPfiles({ offline = false } = {}) {
   };
 
   return {
-    asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, clearBtn, status, live,
+    asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, allBtn, clearBtn, status, live,
     state, render: () => render(state), body, document, browser, el,
     rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, done, drop, changeDevice, pressKey,
   };
@@ -674,4 +674,45 @@ test('Phone Files settings stay reachable offline and over Bluetooth, and an imp
   assert.equal(main.querySelector('.import-card').querySelector('.label').textContent, 'Importing into Imports');
   assert.equal(f.browser.hidden, false);
   assert.deepEqual(f.asked, [{ t: 'fs.list', path: '', hidden: false }]);
+});
+
+// The phone's folder cap is 5000 entries (FsBrowse), the size the in-place selection update is
+// for. Opt-in with PFILES_BENCH=1 so the ordinary gate run skips it; it asserts the counts and
+// the kept nodes, never a duration.
+const BENCH_ROWS = 5000;
+test('a 5000-entry synthetic folder keeps every row node, its focus and the selection counts', { skip: process.env.PFILES_BENCH !== '1' }, () => {
+  const f = mountPfiles();
+  f.deliverList('', Array.from({ length: BENCH_ROWS }, (_, i) => (i % 10 === 0
+    ? { name: `synthetic-folder-${String(i).padStart(4, '0')}`, dir: true, n: (i % 7) + 1, at: 1700000000000 - i * 60000 }
+    : { name: `synthetic-file-${String(i).padStart(4, '0')}.bin`, dir: false, size: 1024 * (i + 1), at: 1700000000000 - i * 60000 })));
+  const rows = () => f.list.children.filter((n) => n.classList.contains('hub-fs-row'));
+  const start = rows();
+  const checks = start.map((r) => f.checkOf(r));
+  assert.equal(start.length, BENCH_ROWS, 'every delivered entry is a row');
+  assert.equal(checks.filter(Boolean).length, BENCH_ROWS, 'every row has its checkbox');
+  assert.equal(f.selBar.hidden, true);
+
+  for (const index of [0, BENCH_ROWS / 2, 0]) {
+    const check = checks[index];
+    check.focus();
+    f.clickNode(check);
+    assert.equal(rows().length, BENCH_ROWS, `row ${index}: the row count is unchanged`);
+    assert.ok(f.checkOf(rows()[index]) === check, `row ${index}: the same checkbox node is still there`);
+    assert.ok(f.document.activeElement === check, `row ${index}: focus stays on the checkbox`);
+  }
+  assert.equal(f.chosenNames().length, 1, 'the third click deselected the first row');
+  assert.equal(f.selText.textContent, '1 chosen');
+
+  f.clickNode(f.allBtn);
+  assert.equal(f.chosenNames().length, BENCH_ROWS, 'All chooses every row');
+  assert.equal(f.selText.textContent, `${BENCH_ROWS} chosen`);
+  assert.ok(rows().every((r, i) => r === start[i]), 'All kept every row node');
+  assert.equal(rows().filter((r) => f.checkOf(r).checked).length, BENCH_ROWS, 'All checked every checkbox');
+
+  f.clickNode(f.clearBtn);
+  assert.equal(f.chosenNames().length, 0, 'Done clears the selection');
+  assert.equal(f.selText.textContent, '0 chosen');
+  assert.equal(f.selBar.hidden, true);
+  assert.ok(rows().every((r, i) => r === start[i]), 'Done kept every row node');
+  assert.ok(rows().every((r) => !f.checkOf(r).checked), 'Done unchecked every checkbox');
 });

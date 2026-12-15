@@ -12932,3 +12932,34 @@ The R3 commit message (`168dbed1`) reports the available Node as 22.22.3 and say
 - The red tree holds only `0aad4c25`'s `shared/ui-pfiles.js` and `shared/ui-share-lists.js` plus the integrated test, so it is not a full merge.
 - Only `shared/test/ui-pfiles.js` ran (no other suite consumes `shared/ui-pfiles.js`); not the full hosted gate or any Android/iOS/Mac build.
 - No device or screen input, contact, real data, signing, push, stash, delegation or heavy build was used. The Git actions are the fast-forward to `0aad4c25` and one local commit.
+
+---
+
+# Receipt: 5000-entry Phone Files selection benchmark (SubQ test sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-e2942141-0e06fe92121684f6`, branch `t3/compact-selection-benchmark`.
+- Base: a clean checkout fast-forwarded `94eb6cd1..a4f8ec92` (no push, no stash). Reference read only: `~/orca/tmp/mac-files-bench`.
+- Deliverable: one opt-in benchmark in the existing Phone Files fixture, `docs/tests.md`, this receipt. No runtime change (`shared/ui-pfiles.js` is untouched).
+
+## Change
+
+`shared/test/ui-pfiles.js`: the fixture now returns `allBtn` too, and one test delivers 5000 synthetic entries (the phone's folder cap, `FsBrowse`; every tenth a folder, with times and sizes) into the real `shared/ui-pfiles.js` builder. It asserts 5000 rows and 5000 checkboxes, then clicks row 0, row 2500 and row 0 again: after each click the row count is unchanged, the checkbox at that row is the same node, and `document.activeElement` is still that checkbox; the chosen count and text follow (1 chosen after the third click). All chooses every row with every row and checkbox node kept, and Done clears the count, keeps the nodes and unchecks every box. No duration is measured or compared. It is skipped unless `PFILES_BENCH=1`, so the ordinary gate run does not slow down.
+
+`docs/tests.md`: the `Phone file selection keeps rows, focus and checked state` row names the opt-in command.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; host node v26.15.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Ordinary gate run | `node shared/test/ui-pfiles.js` | `0` (8 pass, 0 fail, 1 skipped) |
+| Benchmark, fixed tree | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (9 pass, 0 fail) |
+| Mutant, `17f1fcfb`'s `shared/ui-pfiles.js` in a scratch tree | `PFILES_BENCH=1 node --test-name-pattern="5000-entry" shared/test/ui-pfiles.js` | `1` (`row 0: the same checkbox node is still there`) |
+| Syntax | `node --check shared/test/ui-pfiles.js` | `0` |
+
+## Limits
+
+- The existing fixture's DOM is synthetic: there is no real browser layout, paint, accessibility tree or screen reader, and focus is the stub's `document.activeElement`.
+- The benchmark is opt-in and asserts counts only: it measures, prints and compares no duration.
+- The mutant tree holds only `17f1fcfb`'s `shared/ui-pfiles.js` with this tree's `shared/ui-share-lists.js` and test, so it is not a full merge.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
+- No device or screen input, contact, real data, signing, push, stash, delegation or heavy build was used. The Git actions are the fast-forward to `a4f8ec92` and one local commit.
