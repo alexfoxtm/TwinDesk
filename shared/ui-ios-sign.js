@@ -329,6 +329,9 @@
       const expLook = UI.button(tr('Search again'), () => act({ a: 'look' }), 'small');
       const expRow = UI.row('', '', [expLook, expBtn], { literalHint: true });
       const expCard = UI.card(tr('Expired'), [expHead, expEmailRow, expPassRow, expRow]);
+      // At a narrow window, or with a long translation, this card's rows wrap instead of clipping
+      // their fields and buttons (mac/control.css, .ios-expired).
+      expCard.classList.add('ios-expired');
 
       // ---- the devices ----
       const devList = el('div');

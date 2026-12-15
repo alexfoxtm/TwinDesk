@@ -308,6 +308,8 @@ update({ iosSign: base });
 assert.strictEqual(card('Expired').hidden, true);
 update(exp({ saved: { email: 'a@b.c', other: false } }));
 assert.strictEqual(card('Expired').hidden, false);
+// Marked for the styling that wraps its rows instead of clipping them at a narrow width.
+assert.match(card('Expired').className, /(^|\s)ios-expired(\s|$)/);
 assert.ok(order().indexOf('Expired') < order().indexOf('Devices'), order().join());
 assert.match(card('Expired').children.find((c) => c.label).label.textContent, /TwinDesk has expired on An iPhone/);
 const expInputs = () => find(card('Expired'), (n) => n.tag === 'input');

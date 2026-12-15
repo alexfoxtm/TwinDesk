@@ -4057,3 +4057,26 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 **ACCEPT** for `t3/refresh-identity-guard`. Independent Grok review of the full correction, including the Astra access-denied change, passed. Applied linearly on the signed-app port so main advances only by fast-forward.
 
 **Keychain remains held.** Local follow-up `c1595a6f` preserves an encrypted login fallback across signing changes and refuses to write a new plaintext key. All 22 identity and keychain fixture checks passed. The real helper profile is still missing.
+
+## 2026-12-15 · Expired signing card
+
+Writer 2/8, round 1/3, on `0e4afed0`, branch `t3/polish-mac-signing-panel`. Head: this commit, on top of `0e4afed0`.
+
+### What changed
+
+- `shared/ui-ios-sign.js`: the Expired card is marked `ios-expired`. Labels, consent, the Apple ID and password fields, their clearing, and every signing action are unchanged.
+- `mac/control.css`: rules scoped to `.ios-expired`. A row wraps, its text column may shrink, and its fields and buttons wrap instead of pushing past the card edge. Buttons keep the native `.btn` look; only their text may wrap.
+- `mac/dev/ios-sign-expired.html`: a dev fixture that renders the real card through the real page code, with a stand-in UI kit and forced German copy, at 320, 484 and 760 px, plus the not-seen and saved-session states at 484 px.
+- `shared/test/ui-ios-sign.js`: asserts the Expired card carries the `ios-expired` hook.
+- `docs/tests.md`: the Mac iOS signing identity row records the hook.
+
+### Evidence
+
+- `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-ios-sign.js` (the `.node-version` pin): exit 0, `ui-ios-sign: ok`.
+- Fixture rendered in Chrome through `agent-browser` at a 1500×1400 viewport. At 320 px on the base, the Apple ID and password fields and the second button were cut off at the card edge. After the change, both fields and both long German buttons wrap inside the card. 484 px (the minimum Mac window's content width: 760 − 220 sidebar − 56 page padding) and 760 px keep the native label-left/control-right row. Screenshots kept in `~/orca/tmp/ios-sign-fixture/`.
+
+### Limitations
+
+- The wrapping is verified by rendering the fixture, not by the Node test; the test pins only the class hook the styling selects.
+- German copy stands in for long translations; no other language was rendered, and only the light appearance was.
+- No live Mac window was resized, and no device, input, account, signing, network or heavy build was used.
