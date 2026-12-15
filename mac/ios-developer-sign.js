@@ -342,10 +342,12 @@ function create({
         const raw = await fs.readFile(path.join(dir, file.name));
         await fs.writeFile(snapshot, raw);
         // The one decoder, shared with the renewal floor (mac/ios-profile-facts.js): another
-        // app's or team's profile is null and skipped; a malformed TwinDesk profile is a typed
-        // error here too, never a silent skip.
+        // app's or team's profile is null and skipped, and so is a profile security cannot decode
+        // (it is not attributable; the note is the fixed diagnostic, with no path or profile bytes).
+        // A malformed TwinDesk profile is a typed error here too, never a silent skip.
         const facts = await decodeProfile(snapshot, { plist, signal, team: TEAM, appIds: [APP, ...EXTENSIONS],
-          run: (executable, argv) => command(signal, executable, argv) });
+          run: (executable, argv) => command(signal, executable, argv),
+          note: (message) => console.error(message) });
         if (!facts) continue;
         // The one usability rule, shared with the renewal floor (mac/ios-profile-usability.js).
         const verdict = profileUsability(facts, { team: TEAM, identity: IDENTITY, udid, appIds: [APP, ...EXTENSIONS], now });

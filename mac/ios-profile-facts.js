@@ -1,8 +1,9 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // One decoder for a .mobileprovision, shared by the installer's profile selection
 // (mac/ios-developer-sign.js profiles()) and by the renewer's inspection and renewal floor
-// (mac/ios-provision-profiles.js inspect()). Both read the same facts through it, so a malformed
-// profile is the same typed error on both paths and neither can skip it silently.
+// (mac/ios-provision-profiles.js inspect()). Both read the same facts through it, so an identifiable
+// malformed TwinDesk profile is the same typed error on both paths and neither can skip it silently.
+// A profile security cannot decode is skipped on both, with the fixed diagnostic below.
 //
 // The decoded plist is written to `plist`. `run(file, argv)` returns stdout; the caller's runner
 // keeps its own signal and timeout handling.
@@ -24,9 +25,13 @@
 //   ExpirationDate                        a parseable date.
 //   DeveloperCertificates                 DER certificate <data> entries.
 //
-// Anything else throws a typed error, {kind: 'profile', reason}, whose message is the clear
-// reason: 'unreadable', 'entitlements', 'team-identifier', 'keychain-access-groups', 'platform',
-// 'non-string-device-entry', 'expiration' or 'certificates'.
+// A profile security cannot decode is not attributable: it may belong to another app. decodeProfile
+// returns null and calls `note` with SKIPPED_UNREADABLE. That sentence is fixed. It carries no
+// path, file name, tool error, or profile bytes, and the caller logs it unchanged.
+//
+// Once the application-identifier names a TwinDesk bundle, anything else throws a typed error,
+// {kind: 'profile', reason}, whose message is the clear reason: 'entitlements', 'team-identifier',
+// 'keychain-access-groups', 'platform', 'non-string-device-entry', 'expiration' or 'certificates'.
 'use strict';
 
 const fs = require('node:fs/promises');
@@ -39,14 +44,18 @@ const dictionary = (value) => !!value && typeof value === 'object' && !Array.isA
 const strings = (value) => Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 const blank = (value) => value.trim() === '';
 
-async function decodeProfile(file, { plist, run, signal, team, appIds }) {
+// No path, file name, or profile bytes: an unreadable profile is not yet known to be TwinDesk's.
+const SKIPPED_UNREADABLE = 'Skipped an unreadable provisioning profile';
+
+async function decodeProfile(file, { plist, run, signal, team, appIds, note }) {
   const check = () => signal?.throwIfAborted();
   let decoded;
   try {
     decoded = await run('/usr/bin/security', ['cms', '-D', '-i', file]);
   } catch {
     check();
-    throw profileError('unreadable', 'The signing profile could not be read');
+    note?.(SKIPPED_UNREADABLE);
+    return null;
   }
   await fs.writeFile(plist, decoded);
   const get = async (key, format = 'raw') => (await run('/usr/bin/plutil', ['-extract', key, format, '-o', '-', plist])).trim();
@@ -111,4 +120,4 @@ async function decodeProfile(file, { plist, run, signal, team, appIds }) {
   };
 }
 
-module.exports = { decodeProfile, profileError };
+module.exports = { decodeProfile, profileError, SKIPPED_UNREADABLE };

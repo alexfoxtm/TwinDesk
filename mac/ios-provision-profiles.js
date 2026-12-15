@@ -132,6 +132,8 @@ function create({
     const facts = await decodeProfile(file, {
       plist: path.join(work, 'inspect.plist'), signal, team: TEAM, appIds: IDS,
       run: (executable, argv) => run(signal, executable, argv),
+      // The decoder's sentence only. The tool error and the path stay out of the log.
+      note: (message) => log(message),
     });
     return facts && { ...facts, certs: facts.leaves.map(certificateSha1) };
   }
@@ -307,16 +309,24 @@ function create({
       }
       const outcome = classify(output, code);
       if (outcome.state !== 'current') return reported(outcome);
-      // The fresh profiles: each ID's newest lists the device and the pinned certificate.
+      // The fresh profiles: each bundle's newest profile the installer would use. The same
+      // predicate selects it (mac/ios-profile-usability.js), so an unusable profile that expires
+      // later cannot stand in for a shorter usable one and cause its longer backup to be deleted.
       const fresh = await scan(udid, work, signal);
+      const checkedAt = Date.now();
+      const newestUsable = (id) => fresh
+        .filter((p) => p.id === id && profileUsability(p, {
+          team: TEAM, identity: IDENTITY, udid, appIds: IDS, now: checkedAt,
+        }).usable)
+        .sort((a, b) => b.expires - a.expires)[0];
       const good = IDS.every((id) => {
-        const newest = fresh.filter((p) => p.id === id).sort((a, b) => b.expires - a.expires)[0];
-        if (!newest || !newest.certs.includes(IDENTITY) || !(newest.expires * 1000 > Date.now())) return false;
+        const newest = newestUsable(id);
+        if (!newest) return false;
         // Never accept a shorter replacement: keep the profile already in use, and the receipt floor.
         return newest.expires >= (existing.get(id) || 0) && (!floor || newest.expires >= floor);
       });
       if (!good) {
-        log('the new profiles don’t list the device and the pinned certificate, or expire sooner than the current ones');
+        log('the new profiles are not ones the installer would use, or expire sooner than the current ones');
         return reported({ state: 'failed', message: FAILED });
       }
       // A successful target renewal says nothing about another device’s coverage.
@@ -328,7 +338,7 @@ function create({
       }
       if (!await restore(backup)) return reported({ state: 'failed', message: FAILED, restoreFailed: true });
       restoreNeeded = false;
-      log(`renewed ${IDS.map((id) => `${id} until ${new Date(Math.max(...fresh.filter((p) => p.id === id).map((p) => p.expires)) * 1000).toISOString()}`).join(', ')}`);
+      log(`renewed ${IDS.map((id) => `${id} until ${new Date(newestUsable(id).expires * 1000).toISOString()}`).join(', ')}`);
       return reported({ state: 'current', message: '' });
     }
 

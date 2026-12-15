@@ -72,6 +72,10 @@ async function fixture(t) {
       if (!action.startsWith('list devices')) assert.equal(args[args.indexOf('--device') + 1], CORE);
       stdout = JSON.stringify({ result });
     } else if (file === '/usr/bin/security') {
+      // A profile the fixture marks unreadable fails cms the way a foreign file security cannot decode does.
+      if (args[0] === 'cms' && await f.unreadableCms?.(args.at(-1))) {
+        throw Object.assign(new Error('cms fixture'), { code: 1 });
+      }
       stdout = args[0] === 'find-identity' ? f.valid : await fs.readFile(args.at(-1), 'utf8');
     } else if (file === '/usr/bin/osascript') {
       assert.equal(args[2], path.resolve(__dirname, '../xcode-account.js'));
@@ -740,7 +744,7 @@ async function renewRig(t, xcodebuild) {
     'other-device.mobileprovision': { ...f.profiles[0], ProvisionedDevices: [IPHONE] },
   };
   for (const [name, p] of Object.entries(unrelated)) await fs.writeFile(path.join(f.profileDir, name), JSON.stringify(p));
-  const r = { f, renew, tmp, prefs, unrelated, xcode: [], logs: [] };
+  const r = { f, renew, tmp, prefs, unrelated, xcode: [], logs: [], kept: [] };
   r.fresh = (patch = {}) => Promise.all(f.profiles.map((p, i) => fs.writeFile(path.join(f.profileDir, `fresh-${i}.mobileprovision`),
     JSON.stringify({ ...p, ExpirationDate: new Date((f.ends + 6 * 86400) * 1000).toISOString(), ...patch }))));
   r.exec = async (file, args, options) => {
@@ -750,7 +754,8 @@ async function renewRig(t, xcodebuild) {
       options.signal?.throwIfAborted();
       // Xcode sees no TwinDesk profiles for the device: they were moved aside.
       const names = await fs.readdir(f.profileDir);
-      assert.deepEqual(names.sort(), Object.keys(unrelated).sort(), 'only the device’s three TwinDesk profiles are moved aside');
+      assert.deepEqual(names.sort(), [...Object.keys(unrelated), ...r.kept].sort(),
+        'the device’s TwinDesk profiles are moved aside and every other profile stays');
       return xcodebuild(r, args, options);
     }
     return f.exec(file, args, options);
@@ -1230,6 +1235,37 @@ test('a profile the installer would not use does not raise the renewal floor ove
   }
 });
 
+test('an unusable longer replacement cannot mask a shorter usable profile and drop its backup', async (t) => {
+  // After Xcode: each bundle has a usable profile that expires sooner than the one in use, and an
+  // unusable profile (get-task-allow off) that expires later. The floor must compare the newest
+  // profile the installer would use. Accepting the long unusable one would delete the single-device
+  // backup of the longer usable profile.
+  const r = await renewRig(t, async (rig) => {
+    for (const [i, p] of rig.f.profiles.entries()) {
+      await fs.writeFile(path.join(rig.f.profileDir, `fresh-${i}.mobileprovision`), JSON.stringify({
+        ...p, ExpirationDate: new Date((rig.f.ends - 600) * 1000).toISOString(),
+      }));
+      await fs.writeFile(path.join(rig.f.profileDir, `long-unusable-${i}.mobileprovision`), JSON.stringify({
+        ...p,
+        Entitlements: { ...p.Entitlements, 'get-task-allow': false },
+        ExpirationDate: new Date((rig.f.ends + 86400) * 1000).toISOString(),
+      }));
+    }
+    return { stdout: 'ok' };
+  });
+  const originals = {};
+  for (const name of ['0.mobileprovision', '1.mobileprovision', '2.mobileprovision']) {
+    originals[name] = await fs.readFile(path.join(r.f.profileDir, name), 'utf8');
+  }
+  const outcome = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(r.xcode.length, 1);
+  assert.equal(outcome.state, 'failed');
+  for (const [name, body] of Object.entries(originals)) {
+    assert.equal(await fs.readFile(path.join(r.f.profileDir, name), 'utf8'), body, name);
+  }
+  assert.deepEqual(await r.leftovers(), []);
+});
+
 
 test('a malformed TwinDesk profile is one typed error for the installer and the renewal floor', async (t) => {
   // The documented shapes only (mac/ios-profile-facts.js): a nested device entry is never
@@ -1293,6 +1329,46 @@ test('a malformed TwinDesk profile is one typed error for the installer and the 
     ...own, Entitlements: { ...own.Entitlements, 'com.apple.developer.team-identifier': 'OTHERTEAM1' },
   }));
   assert.ok(await f.developer.install(target, new AbortController().signal));
+});
+
+test('an unreadable unrelated profile in a mixed store is skipped before it can be attributed', async (t) => {
+  // ffdab699 skipped a profile security could not decode. It is not attributable, so it must not
+  // become a typed rejection of the TwinDesk profiles beside it. The diagnostic is a fixed sentence:
+  // no path, file name, or profile bytes.
+  const { SKIPPED_UNREADABLE } = require('../ios-profile-facts.js');
+  const token = 'PROFILETOKEN7c2e';
+  const diagnostics = [];
+  t.mock.method(console, 'error', (...args) => {
+    diagnostics.push(args.map((part) => String(part)).join(' '));
+  });
+  const privateLine = (line) => line.includes(token) || line.includes('/') || line !== SKIPPED_UNREADABLE;
+
+  const f = await fixture(t);
+  const unreadable = path.join(f.profileDir, `${token}.mobileprovision`);
+  await fs.writeFile(unreadable, `not-a-profile ${token}`);
+  f.unreadableCms = async (file) => (await fs.readFile(file, 'utf8')).includes(token);
+  const receipt = await f.developer.install(target, new AbortController().signal);
+  assert.equal(receipt.expires, f.ends);
+  assert.ok(f.calls.some((call) => call[0] === '/usr/bin/codesign'));
+  assert.ok(diagnostics.includes(SKIPPED_UNREADABLE));
+  assert.ok(diagnostics.filter((line) => line.includes('unreadable') || line.includes('Skipped') || line.includes(token)).every((line) => !privateLine(line)));
+
+  const r = await renewRig(t, async (rig) => {
+    await rig.fresh();
+    return { stdout: 'ok' };
+  });
+  const foreign = path.join(r.f.profileDir, `${token}.mobileprovision`);
+  const foreignBytes = `not-a-profile ${token}`;
+  await fs.writeFile(foreign, foreignBytes);
+  r.f.unreadableCms = async (file) => (await fs.readFile(file, 'utf8')).includes(token);
+  r.kept = [`${token}.mobileprovision`];
+  const outcome = await r.renewer.renew(new AbortController().signal, { udid: IPAD });
+  assert.equal(outcome.state, 'current');
+  assert.equal(r.xcode.length, 1);
+  assert.equal(await fs.readFile(foreign, 'utf8'), foreignBytes);
+  assert.ok(r.logs.includes(SKIPPED_UNREADABLE));
+  assert.ok(r.logs.every((line) => !line.includes(token) && !line.includes(foreign)));
+  assert.ok(r.logs.filter((line) => line === SKIPPED_UNREADABLE).every((line) => !line.includes('/')));
 });
 
 
