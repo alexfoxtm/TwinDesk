@@ -297,7 +297,7 @@ test('Save sends only {id, devices}, and focus survives the host\'s changed-devi
   assertFocusOn(document, 'Beta');
 });
 
-test('focus moved to another folder\'s Edit button is not pulled back by the next redraw', () => {
+test('focus moved to another folder\'s Edit button follows that folder across the next redraw', () => {
   const { document, push, view } = mount();
   const dialog = open(document, 0);
   buttonNamed(dialog, 'Cancel').onclick(); // focus goes back to Alpha's Edit
@@ -305,8 +305,38 @@ test('focus moved to another folder\'s Edit button is not pulled back by the nex
   document.focusAttempts.length = 0;
   document.activeElement = editButtonFor(document, 'Beta'); // the person tabs on to Beta
   push({ list: view().list.map((f) => (f.id === 'b' ? { ...f, connected: false } : f)) });
-  assert.equal(document.focusAttempts.length, 0, 'the next redraw takes no focus from Beta');
-  assert.equal(document.activeElement, document.body, 'the rebuilt list drops the old button to the body');
+  assert.equal(document.focusAttempts.length, 1, 'one focus, on Beta');
+  assertFocusOn(document, 'Beta');
+  // A later redraw still follows the person, now anchored on Beta.
+  document.focusAttempts.length = 0;
+  push({ list: view().list.map((f) => (f.id === 'b' ? { ...f, connected: true } : f)) });
+  assertFocusOn(document, 'Beta');
+  // If the host drops Beta, nothing else takes its place, and a later redraw stays quiet.
+  document.focusAttempts.length = 0;
+  push({ list: view().list.filter((f) => f.id !== 'b') });
+  assert.equal(document.activeElement, document.body, 'a folder that is gone leaves focus on the body');
+  assert.equal(document.focusAttempts.length, 0, 'never another folder\'s button');
+  document.focusAttempts.length = 0;
+  push({ list: view().list.map((f) => (f.id === 'a' ? { ...f, connected: false } : f)) });
+  assert.equal(document.focusAttempts.length, 0, 'the cleared anchor is not restored later');
+});
+
+test('a tick keeps its checkbox node, so Escape still returns focus to the folder\'s Edit button', () => {
+  const { document } = mount();
+  const dialog = open(document, 0); // Alpha has one device selected
+  const tick = collect(dialog).find((n) => n.tag === 'input' && n.attrs['aria-label'] === 'Mac');
+  assert.ok(tick, 'the Mac tick exists');
+  document.activeElement = tick; // the person ticks it
+  tick.checked = false;
+  tick.onchange();
+  assert.equal(collect(dialog).includes(tick), true, 'the same checkbox node is still in the dialog');
+  assert.equal(document.activeElement, tick, 'the tick keeps focus');
+  assert.equal(buttonNamed(dialog, 'Save').disabled, true, 'the last device off disables Save');
+  tick.checked = true;
+  tick.onchange();
+  assert.equal(buttonNamed(dialog, 'Save').disabled, false, 'a device on enables Save');
+  dialog.dispatch('cancel', { preventDefault() {} });
+  assertFocusOn(document, 'Alpha');
 });
 
 test('Stop sends the id; a folder the host dropped is not brought back, and focus goes nowhere', () => {

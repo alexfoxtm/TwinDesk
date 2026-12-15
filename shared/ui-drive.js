@@ -69,6 +69,7 @@
         UI.el('span', {}, [UI.el('b', { text: t('All devices') }), UI.el('small', { text: t('Includes devices added later') })]),
       ]);
       const saveBtn = UI.button(o.existing ? t('Save') : t('Share'), () => o.onSave(sel), 'primary');
+      const syncSave = () => { saveBtn.disabled = !devs.length || (Array.isArray(sel) && !sel.length); };
       function draw() {
         listBox.textContent = '';
         allRow.querySelector('input').checked = !Array.isArray(sel);
@@ -76,13 +77,15 @@
           for (const d of devs) {
             const side2 = d.connected === false ? t('Not connected, syncs later') : (OSNAME[d.os] || '');
             listBox.append(UI.el('label', { class: 'sf-dev' }, [
-              box2(sel.includes(d.id), (v) => { sel = v ? [...new Set([...sel, d.id])] : sel.filter((x) => x !== d.id); draw(); }, d.name),
+              // A tick changes only what Save needs: rebuilding the row would drop the focused
+              // checkbox, and Escape would then find focus on the body and return it nowhere.
+              box2(sel.includes(d.id), (v) => { sel = v ? [...new Set([...sel, d.id])] : sel.filter((x) => x !== d.id); syncSave(); }, d.name),
               UI.el('span', { class: 'sf-dev-name', text: d.name }),
               UI.el('span', { class: 'sf-dev-os', text: side2 }),
             ]));
           }
         }
-        saveBtn.disabled = !devs.length || (Array.isArray(sel) && !sel.length);
+        syncSave();
       }
       draw();
       wrap.append(UI.el('h2', { text: o.title, attrs: { id: titleId } }), UI.el('div', { class: 'sf-where', text: tilde(o.path) }));
@@ -102,12 +105,21 @@
     // {id, node, restored}: the Edit button that takes focus back after a redraw, and the one it
     // last went back to. `isConnected` is the native boolean property, read before a rebuild.
     let focusBack = null;
-    function restoreFocus(had, hadConnected) {
+    function restoreFocus(had, hadConnected, hadEditId) {
+      // The person is on a folder's Edit button, restored there or moved to it by keyboard. The
+      // rebuild detached that node, so put focus on that folder's new button and follow them
+      // there: a later redraw keeps it, and a folder the host dropped focuses nothing.
+      if (focusBack && hadEditId) {
+        const moved = editBtns.get(hadEditId);
+        focusBack = moved ? { id: hadEditId, node: moved, restored: true } : null;
+        if (moved) moved.focus();
+        return;
+      }
       if (!focusBack) return;
       const back = editBtns.get(focusBack.id);
       if (!back) { focusBack = null; return; } // the folder is gone: focus nothing, never another
-      // Once focus is back, the person may move to another control before the next host redraw
-      // (another folder's Edit, by keyboard): leave that focus alone, never pull it back here.
+      // Once focus is back, the person may move to another control before the next host redraw:
+      // leave that focus alone, never pull it back here.
       if (focusBack.restored && (had === document.body || (had !== focusBack.node && hadConnected))) {
         focusBack = null;
         return;
@@ -160,6 +172,7 @@
       foldersKey = key;
       const had = document.activeElement; // before the rebuild takes it away
       const hadConnected = !!(had && had.isConnected); // before the rebuild disconnects it
+      const hadEdit = had && [...editBtns].find(([, node]) => node === had); // the folder it was on
       box.textContent = '';
       editBtns.clear(); // only the buttons in this list can take focus back
       const list = fv.list || [];
@@ -196,7 +209,7 @@
       }
       addBtn.disabled = list.length >= (fv.max || 10);
       drawPopup(fv);
-      restoreFocus(had, hadConnected);
+      restoreFocus(had, hadConnected, hadEdit ? hadEdit[0] : null);
     }
 
     // ---- a sheet from the app (Share a folder's picker, or the file manager's Share folder) ----

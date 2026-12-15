@@ -27,7 +27,9 @@ A separate feature (File Sharing › Shared folders) on the same engine. Up to 1
 - The editor is the browser's own dialog, named by its heading, with no second dialog inside.
   Escape, Cancel, Save and Stop redraw the list, so they return focus to that same folder's rebuilt
   Edit button, and keep it there across the host's next redraw; that happens only when the editor
-  had focus. If the person moves to another control before that redraw, their focus is left alone.
+  had focus. If the person moves to another folder's Edit button before that redraw, focus follows
+  them to that folder's rebuilt button; any other control is left alone. Ticking a device keeps its
+  checkbox, so Escape still returns focus.
   If the folder is gone, focus goes to nothing else, never another folder's button.
   Cancelling also dismisses the file manager's sheet; Save and Stop send only their own action.
 

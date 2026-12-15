@@ -12536,3 +12536,53 @@ focus pulled back to the folder they had left.
 
 None. The DOM is still a stub (no browser, accessibility tree or screen reader), and no device was
 touched.
+
+---
+
+# Receipt: shared-folder editor focus, round 4 (R4 findings)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-b11fc8a8-b2699100702a5737`
+- Branch: `t3/drive-dialog-focus`, base `0df00ee8` (R3: keep focus the person moved)
+- Files: `shared/ui-drive.js`, `shared/test/ui-drive.js`, `docs/drive.md`, `docs/tests.md`, this
+  receipt. No push, no device, no screen input, no signing, no build, no real folder or data.
+
+## Findings
+
+- **F1.** After a close restored focus to Alpha's Edit, the person tabbed to Beta's Edit. The host's
+  next redraw rebuilt the list and detached Beta's button, and `restoreFocus` cleared the anchor and
+  focused nothing: focus fell to the body although Beta was still listed.
+- **F2.** Ticking a device ran `draw()`, which emptied and refilled the device list. The focused
+  checkbox was detached, so a later Escape found focus on the body and returned it nowhere.
+  `All devices` was unaffected because its own checkbox is never rebuilt.
+
+## Fix
+
+- `shared/ui-drive.js`:
+  - A device tick no longer redraws: `syncSave()` updates only Save's disabled state, since the
+    checkbox's checked state is already what the person set. `All devices` still redraws because it
+    adds or removes the per-device rows, and its own checkbox survives that.
+  - Before the rebuild, `drawFolders` resolves the focused node in `editBtns` to its folder id.
+    `restoreFocus` follows a move to that folder's rebuilt Edit button and re-anchors on it, so later
+    redraws keep following; a folder the host dropped focuses nothing and clears the anchor. Every
+    other control keeps the R3 behavior (anchor cleared, nothing focused).
+- `shared/test/ui-drive.js`: replaced the R3 "not pulled back" expectation with "follows that folder
+  across the next redraw" (one focus attempt on Beta, still Beta on a later push, then a dropped Beta
+  leaves the body and a later redraw stays quiet), and added the tick case (same checkbox node, still
+  focused, Save disabled on the last tick off and enabled when ticked back, Escape returns to
+  Alpha's Edit).
+
+## Exits (read from the log, pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, before the fix | `node shared/test/ui-drive.js` on `0df00ee8` | 1 (8 pass, 2 fail: `one focus, on Beta` `0 !== 1`; `the same checkbox node is still in the dialog` `false !== true`) |
+| Green | `node shared/test/ui-drive.js` | 0 (10 tests, 10 pass, 0 fail) |
+| Syntax | `node --check shared/ui-drive.js` and `node --check shared/test/ui-drive.js` | 0 each |
+
+## Limits
+
+- The DOM is a stub in Node: no real browser, accessibility tree or screen reader; host redraws are
+  pushed snapshot objects, not the Electron app.
+- The editor is still rebuilt when the host changes its device list while it is open (`drawPopup`
+  keys on `fv.devices`); that pre-existing focus loss is outside these findings.
+- No folder on disk was read or written, no device was touched, and nothing was pushed.
