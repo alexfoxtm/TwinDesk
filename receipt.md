@@ -6664,10 +6664,10 @@ Chrome 158.0.8127.108 on this Mac. The page can also be opened in a browser for 
 | Same, mutation records | 3300 additions and 2700 removals of option nodes: `replaceChildren` reattaches every kept option on each append, so identity is linear but DOM mutations are quadratic (page 2 reattaches 60 and adds 60, page 10 reattaches 540 and adds 60) |
 | Identity | every first-page option is the same node in the same place after 9 more pages |
 | Selection | after choosing a day and appending a page: `select.value` kept and `selectedOptions[0]` is the same option node (660 options) |
-| Focus | `select.focus()` puts real focus on it (`document.activeElement`); a page arriving while focused created 0 options and made 0 option mutations |
-| Blur | moving to the Select/Done button applied the pending page: 60 options created, the chosen day kept |
-| Removal | deleting one of a day's 2 items created 0 options and made 0 additions; all 660 option nodes kept their identity and order, the one label changed to `(1 loaded)`, the chosen day stayed |
-| Reset (Videos filter) | 1 option created, all 660 old options removed, 0 stale, the select holds only the new day and picks it |
+| Focus | `select.focus()` puts real focus on it (`document.activeElement`); a page arriving while focused created 0 options and made 0 option mutations, so the select stayed at 660 options |
+| Blur | moving to the Select/Done button applied the pending page: 60 options created, the select went from 660 to 720 options, the chosen day kept |
+| Removal | deleting one of a day's 2 items created 0 options and made 0 additions; all 720 option nodes kept their identity and order, the target label changed to `(1 loaded)` (only that label was asserted; the other labels were not compared), the chosen day stayed |
+| Reset (Videos filter) | 1 option created, all 720 old options removed, 0 stale, the select holds only the new day and picks it |
 
 Mutants (temporary edits to `shared/ui-media.js`, each reverted; `git status` clean for it after):
 
