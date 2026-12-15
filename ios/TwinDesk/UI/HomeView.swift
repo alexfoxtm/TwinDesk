@@ -25,7 +25,8 @@ struct OverviewView: View {
                 if core.connected { actions }
                 if core.connected && core.mesh.devices.count >= 2 { MeshCard() }
                 else { ComputersCard() }
-                if core.connected && (core.dev.can.contains(.volume) || core.dev.can.contains(.lock)) { controls }
+                // The card is shown for each control it draws: the volume slider, or Lock, Sleep or Focus.
+                if core.connected && (core.dev.can.contains(.volume) || core.dev.can.contains(.lock) || core.dev.can.contains(.sleep) || core.dev.can.contains(.dnd)) { controls }
             } right: {
                 if UIDevice.current.userInterfaceIdiom != .pad || width != .regular { SearchFieldButton() }
                 if core.connected { VideoHandoffCard() }
