@@ -1,0 +1,362 @@
+<!doctype html>
+<!-- TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Photos day picker fixture</title>
+  <!--
+    Optional browser fixture for the Photos day picker in shared/ui-media.js.
+    It is not part of the hosted gate (test.yml runs shared/test/*.js, not this file).
+
+    Run it:
+      open shared/test/photos-day-picker.html
+    or headless, reading the verdict from the #summary line of the dumped DOM:
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
+        --virtual-time-budget=5000 --dump-dom \
+        "file://$PWD/shared/test/photos-day-picker.html"
+    The #summary line reads PASS only when every check passed; the receipt has the exact
+    pipeline used for the exit code.
+
+    What it proves that the node fixture (shared/test/ui-media.js) cannot: the day <select>
+    is the browser's own, so focus and blur are real, an <option> is a real HTMLOptionElement,
+    select.value/selectedOptions follow the browser's rules when options are detached and
+    reattached, and option node identity is the DOM's, not a modelled one.
+  -->
+  <style>
+    body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 24px auto; max-width: 960px; padding: 0 18px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    .lead { color: #666; margin: 0 0 18px; }
+    #stage { border: 1px solid #d9d9de; border-radius: 10px; padding: 10px 12px; min-height: 60px; }
+    ol#results { padding-left: 0; list-style: none; }
+    ol#results li { padding: 3px 0 3px 48px; position: relative; }
+    ol#results li::before { position: absolute; left: 0; font-weight: 700; font-size: 11px; top: 5px; }
+    ol#results li.ok::before { content: 'PASS'; color: #1a7f37; }
+    ol#results li.fail::before { content: 'FAIL'; color: #c62828; }
+    ol#results li.fail { color: #c62828; }
+    #summary { font-weight: 600; }
+    #metrics { background: #f6f6f8; border-radius: 8px; padding: 8px 10px; max-height: 320px; overflow: auto; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Photos day picker fixture</h1>
+  <p class="lead">The real day picker from <code>shared/ui-media.js</code>, in a real browser DOM, with synthetic items.
+    Optional and manual: this page is not in the hosted test gate.</p>
+
+  <div id="content">
+    <div id="stage"></div>
+  </div>
+
+  <h2>Results</h2>
+  <ol id="results"></ol>
+  <p id="summary">Running…</p>
+  <h2>Measurements</h2>
+  <pre id="metrics"></pre>
+
+  <script>
+  'use strict';
+  // A minimal UI kit: only what the Photos page in shared/ui-media.js calls, built on the
+  // real document so focus, blur, <select> and <option> are the browser's own.
+  (function () {
+    const counts = { options: 0 };
+    const el = (tag, props = {}, children = []) => {
+      const e = document.createElement(tag);
+      if (String(tag).toLowerCase() === 'option') counts.options++;
+      for (const [k, v] of Object.entries(props)) {
+        if (k === 'class') e.className = v;
+        else if (k === 'text') e.textContent = v;
+        else if (k === 'attrs') for (const [a, av] of Object.entries(v)) e.setAttribute(a, av);
+        else if (k in e) e[k] = v;
+        else e.setAttribute(k, v);
+      }
+      for (const c of [].concat(children)) if (c != null && c !== false) e.append(c);
+      return e;
+    };
+
+    const state = {
+      hub: {
+        media: true, connected: true, deviceId: 'fixture-phone', session: 0,
+        perm: { media: { perm: 'ok', remove: true, trash: false, alerts: false } }, name: 'Galaxy',
+      },
+    };
+    const received = new Map();
+    const asked = [];
+    const acted = [];
+    const stateListeners = [];
+    const deviceListeners = [];
+
+    const UI = {
+      el,
+      state,
+      api: {
+        hub: (msg) => acted.push(JSON.parse(JSON.stringify(msg))),
+        photoBackup() {},
+        onState: (fn) => stateListeners.push(fn),
+      },
+      tab(def) { window.__photosTab = def; },
+      hubTop: () => ({ el: el('div'), render() {} }),
+      segmented(options, onChange) {
+        const box = el('div', { class: 'seg' });
+        const btns = options.map((o) => {
+          const b = el('button', { text: o.label });
+          b.onclick = () => onChange(o.value);
+          box.append(b);
+          return [o.value, b];
+        });
+        return {
+          el: box,
+          set(v) { for (const [val, b] of btns) b.classList.toggle('on', val === v); },
+        };
+      },
+      button(label, onClick, cls = '') {
+        const b = el('button', { class: `btn ${cls}`.trim(), text: label });
+        b.onclick = onClick;
+        return b;
+      },
+      switch: () => { const s = el('input', { type: 'checkbox' }); return { el: s, set(v) { s.checked = !!v; }, disable() {} }; },
+      saveFolderButton() {
+        const b = el('button', { class: 'btn small' });
+        b.update = () => {};
+        return b;
+      },
+      row(label, hint, controls = []) {
+        const r = el('div', { class: 'row' }, controls.map((c) => (c && c.el) || c));
+        r.setHint = () => {};
+        return r;
+      },
+      card(title, rows) { return el('div', { class: 'card-wrap' }, rows); },
+      fill: (s) => String(s || '').replace('{me}', 'Mac'),
+      receivedName: () => 'Downloads',
+      duration: (s) => `0:${String(Math.floor(s)).padStart(2, '0')}`,
+      bytes: (n) => `${n} B`,
+      hubOn: (type, fn) => received.set(type, fn),
+      hubAsk: (msg) => asked.push(JSON.parse(JSON.stringify(msg))),
+      hubReady: (s) => !!(s && s.hub && s.hub.media && s.hub.connected && ['ok', 'partial'].includes(s.hub.perm.media.perm)),
+      onBle: (s) => s && s.client && s.client.transport === 'ble',
+      onShown() {},
+      onDeviceChange: (fn) => deviceListeners.push(fn),
+    };
+    window.UI = UI;
+    window.__kit = { counts, state, received, asked, acted, stateListeners, deviceListeners, el };
+  })();
+  </script>
+  <script src="../ui-media.js"></script>
+  <script>
+  'use strict';
+  (function () {
+    const { counts, state, received, asked, el } = window.__kit;
+    const results = [];
+    const metrics = {};
+    function record(name, fn) {
+      try { fn(); results.push({ name, ok: true }); }
+      catch (e) { results.push({ name, ok: false, error: e && e.message ? e.message : String(e) }); }
+    }
+    function eq(actual, expected, what) {
+      if (actual !== expected) throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    }
+    function ok(cond, what) { if (!cond) throw new Error(what); }
+    function dayKey(ts) {
+      const d = new Date(ts);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    // Every option element the select ever received, by identity, so a reattached node counts once.
+    function watchOptions(select) {
+      const added = new Set();
+      const removed = new Set();
+      let addRecords = 0;
+      let removeRecords = 0;
+      const process = (records) => {
+        for (const r of records) {
+          for (const n of r.addedNodes) {
+            if (n.nodeType === 1 && n.tagName === 'OPTION') { addRecords++; added.add(n); }
+          }
+          for (const n of r.removedNodes) {
+            if (n.nodeType === 1 && n.tagName === 'OPTION') { removeRecords++; removed.add(n); }
+          }
+        }
+      };
+      const observer = new MutationObserver(process);
+      observer.observe(select, { childList: true });
+      const snapshot = () => ({
+        created: counts.options,
+        uniqueAdded: added.size,
+        addRecords,
+        removeRecords,
+        options: select.options.length,
+        value: select.value,
+        selected: select.selectedOptions[0] || null,
+      });
+      return {
+        flush: () => process(observer.takeRecords()),
+        reset() { added.clear(); removed.clear(); addRecords = 0; removeRecords = 0; counts.options = 0; },
+        snapshot,
+        added,
+        removed,
+        stop: () => observer.disconnect(),
+      };
+    }
+
+    // ---- mount the real Photos page on the real document ----
+    const body = el('section');
+    const page = el('div');
+    document.getElementById('stage').append(body, page);
+    const render = window.__photosTab.build(body, page);
+    render(state);
+
+    const wrap = body.children[3];
+    const [albumList, main] = wrap.children;
+    const [bar, , grid] = main.children;
+    const [, , , dayWrap, , , , selectBtn] = bar.children;
+    const daySelect = dayWrap.children[0];
+
+    let next = '';
+    let seq = 0;
+    const deliverList = (items, extra = {}) => {
+      const { deviceId, session } = state.hub;
+      received.get('media.list')({ kind: 'all', before: next, more: false, next: '', items, phone: { deviceId, session }, ...extra });
+    };
+    const deliverDelete = (m) => received.get('media.delete')({ phone: { deviceId: state.hub.deviceId, session: state.hub.session }, ...m });
+
+    const DAY = 24 * 60 * 60 * 1000;
+    const base = new Date(2026, 10, 27, 12).getTime(); // Nov 27 2026, local noon
+    const dayTs = (n) => base - n * DAY;
+    const pageOf = (p) => Array.from({ length: 120 }, (_, i) => {
+      const n = p * 120 + i;
+      return { id: `p${n}`, video: false, at: dayTs(Math.floor(n / 2)), name: `P_${n}.jpg`, size: 1 };
+    });
+    // 120 items a page, 2 items a day: 60 new days a page, 600 over 10 pages.
+
+    // ---- enter Select mode, then watch the real select ----
+    selectBtn.onclick();
+    eq(daySelect.tagName, 'SELECT', 'the day picker is a real select');
+    const watch = watchOptions(daySelect);
+    watch.reset();
+    const identity = [];
+    const perPage = [];
+    for (let p = 0; p < 10; p++) {
+      const before = watch.snapshot();
+      deliverList(pageOf(p), { before: next, more: p < 9, next: `n${p + 1}` });
+      next = `n${p + 1}`;
+      watch.flush();
+      const after = watch.snapshot();
+      perPage.push({ page: p + 1, created: after.created - before.created, uniqueAdded: after.uniqueAdded - before.uniqueAdded, addRecords: after.addRecords - before.addRecords, options: after.options });
+      if (p === 0) for (const o of daySelect.options) identity.push(o);
+    }
+    metrics.paging = { perPage, total: watch.snapshot() };
+    const pagingTotal = watch.snapshot();
+
+    record('page append: 600 days, 600 real option nodes created and kept', () => {
+      eq(pagingTotal.created, 600, 'option elements created over 10 pages');
+      eq(pagingTotal.uniqueAdded, 600, 'distinct option nodes the select received');
+      eq(daySelect.options.length, 600, 'options in the real select');
+      eq(new Set(daySelect.options).size, 600, 'all options distinct');
+      eq(identity.length, 60, 'first page options');
+      for (let i = 0; i < identity.length; i++) eq(daySelect.options[i], identity[i], `first-page option ${i} is the same node after 9 more pages`);
+      eq(perPage.every((r) => r.created === 60 && r.uniqueAdded === 60), true, 'each page creates its 60 new days only');
+      ok(perPage.every((r) => r.options === (r.page) * 60), 'the select grows by 60 a page');
+    });
+    // The reattach is the browser's: replaceChildren removes and reinserts the kept nodes.
+    metrics.pagingReattach = { addRecords: pagingTotal.addRecords, removeRecords: pagingTotal.removeRecords };
+
+    // ---- selection survives a later page ----
+    const kept = daySelect.options[1];
+    const keptDay = kept.value;
+    daySelect.value = kept.value;
+    daySelect.dispatchEvent(new Event('change'));
+    eq(daySelect.selectedOptions[0], kept, 'the chosen day is selected before the page');
+    watch.reset();
+    deliverList(pageOf(10), { before: next, more: false, next: 'n11' });
+    next = 'n11';
+    watch.flush();
+    metrics.selection = watch.snapshot();
+    record('selection: the chosen day and its option survive a page append', () => {
+      eq(daySelect.value, keptDay, 'select.value after the page');
+      eq(daySelect.selectedOptions[0], kept, 'the same option node is still selected');
+      eq(watch.snapshot().created, 60, 'the page created 60 options');
+      ok(daySelect.options.length === 660, 'the select has 660 options');
+    });
+
+    // ---- focus defers the update; blur applies it ----
+    daySelect.focus();
+    record('focus: the select takes real browser focus', () => {
+      eq(document.activeElement, daySelect, 'document.activeElement');
+    });
+    watch.reset();
+    const optionsWhileFocused = daySelect.options.length;
+    deliverList(pageOf(11), { before: next, more: false, next: 'n12' });
+    watch.flush();
+    metrics.focused = watch.snapshot();
+    record('focus: a page arriving while focused changes no option', () => {
+      eq(daySelect.options.length, optionsWhileFocused, 'option count while focused');
+      eq(watch.snapshot().created, 0, 'options created while focused');
+      eq(watch.snapshot().addRecords, 0, 'option mutations while focused');
+      eq(document.activeElement, daySelect, 'still focused');
+    });
+    selectBtn.focus(); // moving to another control is a real blur
+    watch.flush();
+    metrics.afterBlur = watch.snapshot();
+    record('blur: the pending page is applied, keeping the chosen day', () => {
+      eq(document.activeElement, selectBtn, 'focus moved off the select');
+      eq(daySelect.options.length, optionsWhileFocused + 60, 'the page applied on blur');
+      eq(watch.snapshot().created, 60, 'options created on blur');
+      eq(daySelect.value, keptDay, 'the chosen day is kept through the deferred paint');
+    });
+
+    // ---- removing one item updates one option in place ----
+    const twoLoaded = () => [...daySelect.options].find((o) => /\(2 loaded\)$/.test(o.textContent) && o.value === dayKey(dayTs(0)));
+    const two = twoLoaded();
+    ok(two, 'a day with two loaded items exists');
+    daySelect.value = two.value;
+    daySelect.dispatchEvent(new Event('change'));
+    const nodesBefore = [...daySelect.options];
+    watch.reset();
+    deliverDelete({ ids: ['p1'], failed: 0, confirm: 0 });
+    watch.flush();
+    metrics.removal = watch.snapshot();
+    record('removal: one label changes in place, no option is made or moved', () => {
+      eq(watch.snapshot().created, 0, 'options created by a removal');
+      eq(watch.snapshot().addRecords, 0, 'option additions by a removal');
+      eq(daySelect.options.length, nodesBefore.length, 'option count');
+      for (let i = 0; i < nodesBefore.length; i++) eq(daySelect.options[i], nodesBefore[i], `option ${i} kept its node and place`);
+      ok(/\(1 loaded\)$/.test(two.textContent), `the changed day reads one loaded item, got ${two.textContent}`);
+      eq(daySelect.value, two.value, 'the picker keeps its chosen day');
+    });
+
+    // ---- a filter reset leaves no stale option ----
+    const oldOptions = [...daySelect.options];
+    const videos = [...bar.children[0].children].find((b) => b.textContent === 'Videos');
+    ok(videos, 'the Videos filter exists');
+    videos.onclick();
+    next = '';
+    watch.reset();
+    deliverList([{ id: 'v1', video: true, at: dayTs(1000), name: 'V.mp4', size: 5 }], { kind: 'videos' });
+    watch.flush();
+    metrics.reset = { ...watch.snapshot(), stale: oldOptions.filter((o) => daySelect.contains(o)).length };
+    record('reset: a filter switch drops every old option and makes only the new day', () => {
+      eq(daySelect.options.length, 1, 'options after the reset');
+      eq(watch.snapshot().created, 1, 'options created after the reset');
+      eq(oldOptions.filter((o) => daySelect.contains(o)).length, 0, 'stale options still in the select');
+      eq(daySelect.value, dayKey(dayTs(1000)), 'the new day is picked');
+      eq(dayWrap.hidden, false, 'the picker is shown again with a new day');
+    });
+
+    watch.stop();
+
+    // ---- paint the results ----
+    const list = document.getElementById('results');
+    for (const r of results) {
+      const li = document.createElement('li');
+      li.className = r.ok ? 'ok' : 'fail';
+      li.textContent = r.ok ? r.name : `${r.name} — ${r.error}`;
+      list.append(li);
+    }
+    const pass = results.filter((r) => r.ok).length;
+    const fail = results.filter((r) => r.ok === false).length;
+    const summary = `${fail ? 'FAIL' : 'PASS'} — ${pass} passed, ${fail} failed`;
+    document.getElementById('summary').textContent = summary;
+    document.title = summary;
+    document.getElementById('metrics').textContent = JSON.stringify(metrics, (k, v) => (v instanceof HTMLElement ? `[${v.tagName}${v.value !== undefined ? ` value=${v.value}` : ''}]` : v), 2);
+    window.__photosFixture = { pass, fail, results, metrics, asked };
+  })();
+  </script>
+</body>
+</html>

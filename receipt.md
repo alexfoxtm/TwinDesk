@@ -6615,3 +6615,88 @@ test file matches its committed form.
 - Test-only: no product code changed, no build ran, nothing installed.
 - The fake DOM is a stand-in page; no real browser, device or input was involved.
 - No contacts, signing, stash, push or delegation.
+
+---
+
+# Receipt: the Photos day picker option reuse in a real browser DOM (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-340adc75-a9e9af1c03d1e6e1`, base `63ac94ab`.
+- Files: `shared/test/photos-day-picker.html` (new, optional browser fixture), the matching
+  `docs/tests.md` row, this receipt. No product code changed. No device or input, real photos,
+  contacts, signing, stash, push, delegation or heavy build. No day-grouping or time-zone change
+  (no zone regroup work). `AGENTS.md` needed no rule change: the fixture is indexed from
+  `docs/tests.md`, which is the doc a session working on this behavior has open.
+
+## Why
+
+The node fixture (`shared/test/ui-media.js`) proved the option reuse in a synthetic DOM in a
+`vm`, and its receipt stated the limit: it models the select's children and value, not a real
+browser's `<select>`, focus or option identity. This fixture closes the parts a real DOM can:
+focus and blur are the browser's, an option is a real `HTMLOptionElement`, `select.value` and
+`selectedOptions` follow the browser's rules when options are detached and reattached, and node
+identity is the DOM's.
+
+## The fixture
+
+`shared/test/photos-day-picker.html` loads the real `shared/ui-media.js` into the real document
+with a minimal UI kit (the same surface the node fixture stubs), mounts the Photos tab, and
+delivers synthetic pages through the real `media.list` handler: 120 items a page, 2 items a day,
+so 60 new local days a page and 600 over 10 pages. A `MutationObserver` on the day `<select>`
+records added and removed option nodes; unique node identities are counted separately from
+mutation records, so a reattached option counts once. Seven checks: page append, selection,
+real focus, focus defers, blur applies, removal in place, reset.
+
+Run (headless, verdict read from the dumped DOM, not from a notification):
+
+```
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
+  --virtual-time-budget=5000 --dump-dom \
+  "file://$PWD/shared/test/photos-day-picker.html" | grep -q '<p id="summary">PASS'
+```
+
+Chrome 158.0.8127.108 on this Mac. The page can also be opened in a browser for a person.
+
+## Measurements
+
+| Phase | What the real DOM showed |
+|---|---|
+| 10 page appends | 600 option elements created, 600 distinct nodes ever added, 600 present; each page created its 60 new days only and the select grew 60 a page |
+| Same, mutation records | 3300 additions and 2700 removals of option nodes: `replaceChildren` reattaches every kept option on each append, so identity is linear but DOM mutations are quadratic (page 2 reattaches 60 and adds 60, page 10 reattaches 540 and adds 60) |
+| Identity | every first-page option is the same node in the same place after 9 more pages |
+| Selection | after choosing a day and appending a page: `select.value` kept and `selectedOptions[0]` is the same option node (660 options) |
+| Focus | `select.focus()` puts real focus on it (`document.activeElement`); a page arriving while focused created 0 options and made 0 option mutations |
+| Blur | moving to the Select/Done button applied the pending page: 60 options created, the chosen day kept |
+| Removal | deleting one of a day's 2 items created 0 options and made 0 additions; all 660 option nodes kept their identity and order, the one label changed to `(1 loaded)`, the chosen day stayed |
+| Reset (Videos filter) | 1 option created, all 660 old options removed, 0 stale, the select holds only the new day and picks it |
+
+Mutants (temporary edits to `shared/ui-media.js`, each reverted; `git status` clean for it after):
+
+| Mutant | Fixture verdict |
+|---|---|
+| A: never reuse (`dayOptions.get` replaced by `undefined`) | FAIL 4: page append (`3300` created, expected 600), selection (selected node changed), blur (`720` created), removal (`720` created) |
+| B: no focus guard (`document.activeElement !== daySelect` dropped) | FAIL 1: focus (660 options, then 720 while focused) |
+| C: no `daySelect.value = pickedDay` restore | FAIL 2: selection (`2025-04-07`, expected `2026-11-26`), blur (same) |
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Browser fixture, green | the headless command above | 0 (`PASS — 7 passed, 0 failed`) |
+| Node Photos suite | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | 0 (19/19 pass) |
+| Mutants A, B, C | the headless command, each edit | 1 each (`FAIL`, see the table; the grep for `<p id="summary">PASS` finds nothing) |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 |
+
+## Limits
+
+- Headless Chrome on macOS, not the Electron app and not CI: the hosted gate runs
+  `shared/test/*.js`, not this page, so this is an optional fixture.
+- Synthetic items only: no real photo, phone, thumbnail or permission. The
+  `IntersectionObserver` callbacks were not awaited; they do not affect the day picker.
+- It measures option element identity, `select.value`/`selectedOptions` and mutation counts,
+  not the native select popup drawing (headless cannot open it) or screen-reader behavior.
+- The reuse keeps option identity, but each append reattaches the kept options; the fixture
+  records the quadratic mutation count rather than claiming "only new days" in DOM terms.
+- The filter switch is the reset path measured. The device change runs the same `reset()` and
+  `paint()` but also exits Select mode; the node suite covers it.
+- One time zone (this Mac's), no localization (`window.I18n` absent, English fallback), and no
+  day-grouping or time-zone code was touched.
