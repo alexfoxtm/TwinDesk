@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const TL = require('../timeline.js');
+const { withMeshPhoneActions } = require('../notifacts.js');
 const Modules = require('../modules.js');
 const Side = require('../sidebar-model.js');
 const Search = require('../search-index.js');
@@ -804,4 +805,73 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   h.search.oninput();
   assert.strictEqual(h.list.children.length, 1);
   assert.strictEqual(h.doc.activeElement, h.doc.body, 'a filtered-out item hands focus to no other');
+}
+
+// Two mesh peers can post the same notification id at the same time with the same preview. The
+// single Activity row then stands for the other peer's item, so its focus and Copy state must not
+// carry over. The items come from the real remember()/historyView() of a mesh notification list.
+{
+  const at = 1700000000000;
+  const prefix = 'p'.repeat(180); // the row shows only this much of title + body
+  class MeshNotifs { constructor() { this.history = []; } changed() {} }
+  withMeshPhoneActions(MeshNotifs);
+  const notices = new MeshNotifs();
+  const post = (from, tail, title = prefix) => notices.remember(
+    { id: 'same', at, app: 'mail', appName: 'Mail', title, body: 'body ' + tail },
+    { from, origin: from, on: from });
+  const view = () => notices.historyView().history;
+
+  const calls = [];
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(at + 60000); }
+    static now() { return at + 60000; }
+  }
+  const h = harness({ copyLiteral: (t) => calls.push(t) }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: () => 'ago',
+  });
+  const titleOfRow = (r) => r.children[1].children[0].textContent;
+  const copyOf = (r = h.list.children[0]) => r.children.find((c) => c.tag === 'button');
+
+  post('peer-a', 'same');
+  h.render({ notifs: { history: view() } });
+  assert.strictEqual(h.list.children.length, 1);
+  const firstRow = h.list.children[0];
+  const firstCopy = copyOf(firstRow);
+  assert.ok(firstCopy, 'the notification has a Copy button');
+  firstCopy.focus({ preventScroll: true });
+  firstCopy.textContent = 'Copied'; // the state a click leaves behind
+
+  post('peer-b', 'same');
+  h.render({ notifs: { history: view() } });
+  assert.strictEqual(h.list.children.length, 1, 'the list still keeps one row per id');
+  assert.strictEqual(titleOfRow(h.list.children[0]), prefix + ' — body same', 'the preview is identical');
+  assert.notStrictEqual(h.list.children[0], firstRow, 'another peer\'s item is not the same row');
+  assert.strictEqual(h.doc.activeElement, h.doc.body, 'focus is dropped, not inherited');
+  const secondCopy = copyOf();
+  assert.strictEqual(secondCopy.textContent, 'Copy', 'the Copy state is not inherited');
+  calls.length = 0;
+  secondCopy.onclick();
+  assert.deepStrictEqual(calls, [prefix + '\nbody same'], 'Copy reads the item now shown');
+
+  // The same peer's later edit is the same item: focus stays on its Copy, which copies the edited
+  // text rather than the one it was built with.
+  secondCopy.focus({ preventScroll: true });
+  post('peer-b', 'second edited');
+  h.render({ notifs: { history: view() } });
+  assert.strictEqual(h.doc.activeElement, copyOf(), 'the same item keeps focus on Copy');
+  calls.length = 0;
+  copyOf().onclick();
+  assert.deepStrictEqual(calls, [prefix + '\nbody second edited'], 'Copy follows the edit');
+
+  // A visible edit rebuilds the row but is still the same item: the same action gets focus back.
+  post('peer-b', 'second edited', 'q'.repeat(180));
+  h.render({ notifs: { history: view() } });
+  const editedCopy = copyOf();
+  assert.notStrictEqual(editedCopy, secondCopy, 'the visible edit rebuilt the row');
+  assert.strictEqual(h.doc.activeElement, editedCopy, 'the same item and action keep focus');
+  assert.strictEqual(editedCopy.focusedWith.preventScroll, true);
+  calls.length = 0;
+  editedCopy.onclick();
+  assert.deepStrictEqual(calls, ['q'.repeat(180) + '\nbody second edited'], 'Copy reads the edited item');
 }

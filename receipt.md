@@ -8583,3 +8583,31 @@ The fixture's DOM now models `document.activeElement`, `focus()`, `contains()` a
 - The DOM is synthetic, not real browser focus; no browser or device was run.
 - A revealable incoming file row's visible fields are fixed by its id and paint key, so the positive Show replacement is unreachable; Show is covered by the lost-action case.
 - `TL.dedupeSort` keeps one row per id, so a same-id duplicate cannot reach the list; the unique-id guard is defensive and has no reachable fixture.
+
+# 2026-12-15 · Activity drops focus when a shared notification id changes peer (R2)
+
+- Worktree: `.t3/worktrees/twindesk/t3-17cfac55-16982d268ef21192`, base `b5a87d6f`.
+- Finding (R2 HOLD): the earlier limit said a same-id duplicate cannot reach the Activity list. It can: in Multi-device two peers post the same notification id at the same time, `TL.dedupeSort` keeps one row for it, and when the kept item switches from one peer to the other with an identical preview the paint key did not change. The row, its focus and the state a click left on its Copy button were inherited by the other peer's item.
+- Fix: `fromNotif` keeps the device origin in the normalized metadata (`meta.origin`, from the history item's `from`), and the Activity paint key includes it. An origin change now rebuilds the list, so focus and Copy state are dropped, while the visible content and `TL.dedupeSort`'s one-row-per-id policy are unchanged. An edit from the same peer keeps the key and still restores that item's focused action.
+- Files: `shared/timeline.js`, `shared/ui-timeline.js`, `shared/test/timeline.js`, `docs/tests.md`, this receipt. No push, no device or input, no contacts, no signing, no stash, no delegation.
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0). Exit codes read from the log.
+
+The regression fixture builds its items through the real `withMeshPhoneActions` `remember()` and `historyView()` (a synthetic mesh list, no device): peer A's post, then peer B's with the same id, time and preview. It asserts the list still has one row, the row is rebuilt, focus is on the body, the new Copy says Copy rather than the inherited Copied, and it copies the item now shown. It then edits the same peer's item and asserts Copy keeps focus and reads the edit, and that a visible edit restores focus to the same action with `preventScroll`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Activity timeline fixture | `node shared/test/timeline.js` | 0 |
+| Mutant: origin removed from the paint key | `node shared/test/timeline.js` | 1 (`another peer's item is not the same row`) |
+| Mutant: origin removed from the normalized metadata | `node shared/test/timeline.js` | 1 (`another peer's item is not the same row`) |
+| Mutants reverted | `node shared/test/timeline.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 (`page-scripts: ok`) |
+| Syntax | `node --check shared/timeline.js`, `node --check shared/ui-timeline.js`, `node --check shared/test/timeline.js` | 0 each |
+
+## Limits
+
+- The DOM is synthetic, not real browser focus; no browser or device was run.
+- The two peers' posts in the focus case have identical text, so Copy content cannot tell them apart; the Copy assertion there is that the fresh button copies the item now shown, and the edited-item cases prove Copy follows its own row.
+- A revealable incoming file row's visible fields are fixed by its id and paint key, so the positive Show replacement is unreachable; Show is covered by the lost-action case.

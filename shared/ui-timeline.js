@@ -267,8 +267,11 @@ UI.tab({
       }
       const q = query.trim();
       const shownItems = TL.filter(items, { category, query: q }).slice(0, 400);
+      // Origin is part of the key even when every visible field is equal: the one row kept for a
+      // shared id then stands for another peer's item, and focus or a Copy state must not carry
+      // over to it. An edit from the same peer keeps the key, so its focused action stays.
       const key = JSON.stringify([category, q,
-        shownItems.map((it) => [it.id, it.at, it.meta.state, it.meta.copy, it.meta.historyId])]);
+        shownItems.map((it) => [it.id, it.at, it.meta.origin, it.meta.state, it.meta.copy, it.meta.historyId])]);
       const none = !shownItems.length;
       empty.hidden = !none;
       list.hidden = none;

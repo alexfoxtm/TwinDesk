@@ -126,11 +126,14 @@
     const subtitle = typeof n.subtitle === 'string' ? n.subtitle : '';
     const body = typeof n.body === 'string' ? n.body : '';
     const idRaw = typeof n.id === 'string' || typeof n.id === 'number' ? String(n.id) : '';
+    // The device it came from, kept apart from the id: two peers can post one id at one time.
+    const origin = str(n.from, 200);
     return item({
       id: idRaw ? `notif:${idRaw}` : `notif:${at}:${i}`,
       kind: 'notif', at, title, subtitle, body,
       peer: n.appName || n.app || n.peer || '',
       copyText: [title, subtitle, body].filter(Boolean).join('\n'),
+      meta: origin ? { origin } : {},
     });
   }
 
