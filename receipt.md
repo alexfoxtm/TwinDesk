@@ -10507,3 +10507,75 @@ The red run and the probe used disposable copies under `~/orca/tmp/outbox-regres
 - Synthetic files in a temp folder and a stub sender; no real file transfer, device or screen input, contact, signing, stash, push, delegation or heavy build was used.
 - The regression only reads the outbox in memory (and a small JSON file the earlier cases already used); it does not run Electron or a receiver.
 - `mac/mesh/test/sendset.test.js` exercises the mesh outbox too, but it could not load in this worktree for the missing `ws` dependency; `shared/test/outbox.js` and `mac/test/photo-save-as.test.js` cover the shared and Direct paths.
+
+# Receipt: Direct FileSend keeps a batch with its session
+
+- Worktree: `.t3/worktrees/twindesk/t3-f7653c82-2b192ecae53edf18`
+- Branch: `t3/fix-direct-filesend-owner`, fast-forwarded from `94eb6cd1` to `0b1164f5` (the worktree was clean)
+- Files: `mac/filesend.js`, `mac/test/filesend-owner.test.js`, `mac/test/photo-save-as.test.js` (one harness line), `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+In Direct, a new welcome replaces the authenticated session (`mac/server.js` `authenticate`), but a
+Send batch had no record of the session it was made for. Everything the batch did afterwards used
+`server.current`: the in-flight file's chunks, `file.end`, a Pause's `file.cancel`, and the outbox
+peer stamped by `_keepRest`. So an active Send to A could continue into B's socket, and Pause after
+the replacement stamped B, so Resume offered A's file to B, both with Keep files to send off (the
+explicit `_resumeNow` path) and at 24 h (the `flush` path). A `files.done`, `file.done`,
+`file.refuse` or `file.cancel` from B could also settle or cancel A's batch. The paste path already
+had this ownership fence (`pasteOwner`); Send did not.
+
+## What changed
+
+`mac/filesend.js`:
+
+- `_offerAll` captures the creating session as the batch's non-writable `owner` (Direct only; a Mesh
+  scoped peer already binds a batch to its device, and a relay view that returns a fresh object on
+  each read has no stable session, so it keeps its old behavior). It is the same authenticated
+  context across a socket promotion; a new welcome is a different one.
+- `client` still retires a paste owned by another session. A Send is not retired: it survives,
+  frozen for its own session, and any fast-file work for it is cancelled locally.
+- New `_batchOf`, `_owns` and `_from` helpers. `_owns` gates everything that writes for a batch
+  (offers' continuation, chunks, `file.resume`, `file.end`, pause and cancel messages, the outbox
+  hand-off); `_from` gates everything a batch hears (`file.accept`, `file.done`, `file.refuse`,
+  `file.cancel`, `files.done`).
+- `_keepRest` stamps `b.owner` rather than `server.current`, so Pause after a replacement (or with no
+  session at all) keeps the rest for A.
+- `_next`, `_pump` and `_fast` stop a file whose session was replaced before sending anything else;
+  they never turn that into a cancel on the new session.
+
+`mac/test/photo-save-as.test.js`: its sender stub now delivers the receiver's replies with the
+authenticated session as `ctx`, as the real server does.
+
+## Tests
+
+Regression first: `mac/test/filesend-owner.test.js` (synthetic contexts, a stub server that records
+whom each message went to, and one small temp file; no transport, device or real data).
+
+| Check | Exit |
+|---|---|
+| `node --test mac/test/filesend-owner.test.js`, this tree | 0 (5 tests, 5 pass) |
+| the same test against `0b1164f5`'s `mac/filesend.js` in a disposable tree | 1 (5 fail) |
+| `node --test mac/test/photo-save-as.test.js` | 0 (24 tests, 24 pass) |
+| `node --test mac/test/files-relay.test.js` | 0 (2 tests, 2 pass) |
+| `node --test mac/test/preload-file-actions.test.js` | 0 (2 tests, 2 pass) |
+| `node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| `node shared/test/file-resume.js` | 0 (`file-resume: ok`) |
+| `node shared/test/ui-files-transfer-focus.js` | 0 |
+| `node --check mac/filesend.js`, `node --check mac/test/filesend-owner.test.js` | 0 each |
+| `node --test mac/mesh/test/sendset.test.js` | not run: `Cannot find module 'ws'` (no `node_modules` in this worktree), unrelated to this change |
+
+Node was pinned to v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node` (`.node-version`). Logs are under
+`~/orca/tmp/filesend-owner-green/` and the red run at `~/orca/tmp/filesend-owner-red.log`; the
+disposable `0b1164f5` tree is `~/orca/tmp/twindesk-head-check.7964`.
+
+## Limits
+
+- No device, screen input, real file transfer, contact, credential, signing, push, stash,
+  delegation or heavy build was used.
+- The regression test drives FileSend directly with in-memory contexts and a stub sender; it does
+  not run Electron or a receiver.
+- Ownership is by authenticated context identity, captured only when the server hands out a stable
+  object for its current session; a wrapper with a per-read view keeps its previous behavior.
+- The separate `sendToClient` false-return case is another writer's, in an isolated checkout.
