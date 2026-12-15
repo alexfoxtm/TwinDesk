@@ -1,0 +1,253 @@
+<!doctype html>
+<!-- TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Photos viewer close focus fixture</title>
+  <!--
+    Optional browser fixture for the Photos viewer's close focus in shared/ui-media.js.
+    It is not part of the hosted gate (test.yml runs shared/test/*.js, not this file).
+
+    Run it:
+      open shared/test/photos-viewer-focus.html
+    or headless, reading the verdict from the #summary line of the dumped DOM:
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
+        --virtual-time-budget=5000 --dump-dom \
+        "file://$PWD/shared/test/photos-viewer-focus.html"
+    The #summary line reads PASS only when every check passed; the receipt has the exact
+    pipeline used for the exit code.
+
+    What it proves that the node fixture (shared/test/ui-media.js) cannot: the tiles,
+    viewer and controls are real DOM nodes, so focus(), blur on removal, and Escape
+    dispatched on the document are the browser's own. The open is a synthetic onclick(),
+    not a real click, so nothing focuses the tile for us: the check focuses the opener
+    explicitly and asserts that it keeps the focus while the arrow keys move the viewer.
+    It checks the close order after arrow navigation to another picture, after the opener
+    is removed while a third picture is shown, and when the last tiles leave.
+  -->
+  <style>
+    body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 24px auto; max-width: 960px; padding: 0 18px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    .lead { color: #666; margin: 0 0 18px; }
+    #stage { border: 1px solid #d9d9de; border-radius: 10px; padding: 10px 12px; min-height: 60px; }
+    ol#results { padding-left: 0; list-style: none; }
+    ol#results li { padding: 3px 0 3px 48px; position: relative; }
+    ol#results li::before { position: absolute; left: 0; font-weight: 700; font-size: 11px; top: 5px; }
+    ol#results li.ok::before { content: 'PASS'; color: #1a7f37; }
+    ol#results li.fail::before { content: 'FAIL'; color: #c62828; }
+    ol#results li.fail { color: #c62828; }
+    #summary { font-weight: 600; }
+    #metrics { background: #f6f6f8; border-radius: 8px; padding: 8px 10px; max-height: 320px; overflow: auto; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Photos viewer close focus fixture</h1>
+  <p class="lead">The real Photos page from <code>shared/ui-media.js</code>, in a real browser DOM, with synthetic items.
+    Optional and manual: this page is not in the hosted test gate.</p>
+
+  <div id="content">
+    <div id="stage"></div>
+  </div>
+
+  <h2>Results</h2>
+  <ol id="results"></ol>
+  <p id="summary">Running…</p>
+  <h2>Measurements</h2>
+  <pre id="metrics"></pre>
+
+  <script>
+  'use strict';
+  // A minimal UI kit: only what the Photos page in shared/ui-media.js calls, built on the
+  // real document so focus, blur, buttons and keydown are the browser's own.
+  (function () {
+    const el = (tag, props = {}, children = []) => {
+      const e = document.createElement(tag);
+      for (const [k, v] of Object.entries(props)) {
+        if (k === 'class') e.className = v;
+        else if (k === 'text') e.textContent = v;
+        else if (k === 'attrs') for (const [a, av] of Object.entries(v)) e.setAttribute(a, av);
+        else if (k in e) e[k] = v;
+        else e.setAttribute(k, v);
+      }
+      for (const c of [].concat(children)) if (c != null && c !== false) e.append(c);
+      return e;
+    };
+
+    const state = {
+      hub: {
+        media: true, connected: true, deviceId: 'fixture-phone', session: 0,
+        perm: { media: { perm: 'ok', remove: true, trash: false, alerts: false } }, name: 'Galaxy',
+      },
+    };
+    const received = new Map();
+    const asked = [];
+    const acted = [];
+    const stateListeners = [];
+    const deviceListeners = [];
+
+    const UI = {
+      el,
+      state,
+      api: {
+        hub: (msg) => acted.push(JSON.parse(JSON.stringify(msg))),
+        photoBackup() {},
+        onState: (fn) => stateListeners.push(fn),
+      },
+      tab(def) { window.__photosTab = def; },
+      hubTop: () => ({ el: el('div'), render() {} }),
+      segmented(options, onChange) {
+        const box = el('div', { class: 'seg' });
+        const btns = options.map((o) => {
+          const b = el('button', { text: o.label });
+          b.onclick = () => onChange(o.value);
+          box.append(b);
+          return [o.value, b];
+        });
+        return {
+          el: box,
+          set(v) { for (const [val, b] of btns) b.classList.toggle('on', val === v); },
+        };
+      },
+      button(label, onClick, cls = '') {
+        const b = el('button', { class: `btn ${cls}`.trim(), text: label });
+        b.onclick = onClick;
+        return b;
+      },
+      switch: () => { const s = el('input', { type: 'checkbox' }); return { el: s, set(v) { s.checked = !!v; }, disable() {} }; },
+      saveFolderButton() {
+        const b = el('button', { class: 'btn small' });
+        b.update = () => {};
+        return b;
+      },
+      row(label, hint, controls = []) {
+        const r = el('div', { class: 'row' }, controls.map((c) => (c && c.el) || c));
+        r.setHint = () => {};
+        return r;
+      },
+      card(title, rows) { return el('div', { class: 'card-wrap' }, rows); },
+      fill: (s) => String(s || '').replace('{me}', 'Mac'),
+      receivedName: () => 'Downloads',
+      duration: (s) => `0:${String(Math.floor(s)).padStart(2, '0')}`,
+      bytes: (n) => `${n} B`,
+      hubOn: (type, fn) => received.set(type, fn),
+      hubAsk: (msg) => asked.push(JSON.parse(JSON.stringify(msg))),
+      hubReady: (s) => !!(s && s.hub && s.hub.media && s.hub.connected && ['ok', 'partial'].includes(s.hub.perm.media.perm)),
+      onBle: (s) => !!(s && s.client && s.client.transport === 'ble'),
+      onShown() {},
+      onDeviceChange: (fn) => deviceListeners.push(fn),
+    };
+    window.UI = UI;
+    window.__kit = { state, received, asked, acted, el };
+  })();
+  </script>
+  <script src="../ui-media.js"></script>
+  <script>
+  'use strict';
+  (function () {
+    const { state, received, asked, el } = window.__kit;
+    const results = [];
+    const metrics = {};
+    function record(name, fn) {
+      try { const m = fn(); results.push({ name, ok: true }); if (m !== undefined) metrics[name] = m; }
+      catch (e) { results.push({ name, ok: false, error: e && e.message ? e.message : String(e) }); }
+    }
+    function eq(actual, expected, what) {
+      if (actual !== expected) throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    }
+    function ok(cond, what) { if (!cond) throw new Error(what); }
+    const who = (n) => (n === document.body ? 'body' : n && n.dataset && n.dataset.id ? `tile ${n.dataset.id}` : n && n.textContent ? `"${n.textContent}"` : String(n && n.tagName));
+    const key = (k) => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+
+    // ---- mount the real Photos page on the real document ----
+    const body = el('section');
+    const page = el('div');
+    document.getElementById('stage').append(body, page);
+    const render = window.__photosTab.build(body, page);
+    render(state);
+
+    const wrap = body.children[3];
+    const [, main] = wrap.children;
+    const [bar, , grid] = main.children;
+    const [, , , , , , , selectBtn] = bar.children;
+    const viewer = body.children[4];
+
+    const tileById = (id) => [...grid.querySelectorAll('.hub-tile')].find((t) => t.dataset.id === id);
+    const tileIds = () => [...grid.querySelectorAll('.hub-tile')].map((t) => t.dataset.id);
+    const deliverList = (items) => {
+      const { deviceId, session } = state.hub;
+      received.get('media.list')({ kind: 'all', before: '', more: false, next: '', items, phone: { deviceId, session } });
+    };
+    const deliverDelete = (m) => received.get('media.delete')({ phone: { deviceId: state.hub.deviceId, session: state.hub.session }, ...m });
+
+    const DAY = 24 * 60 * 60 * 1000;
+    const noon = new Date(2026, 11, 15, 12).getTime();
+    deliverList(['a', 'b', 'c'].map((id, i) => ({ id, video: false, at: noon - i * DAY, name: `${id}.jpg`, size: 10 })));
+    eq(tileIds().join(','), 'a,b,c', 'three tiles loaded');
+
+    // ---- 1. the opener keeps the close focus after arrow navigation ----
+    record('opener after arrow navigation: Escape returns to the tile that opened the viewer', () => {
+      const a = tileById('a');
+      // A real click would focus the tile; this is a synthetic onclick(), so focus it first
+      // and then check that moving the viewer with the arrow keys does not steal it.
+      a.focus();
+      a.onclick();
+      key('ArrowRight');
+      key('ArrowRight');
+      eq(asked.at(-1).id, 'c', 'the viewer shows C');
+      eq(document.activeElement, a, 'the opener tile still holds the focus');
+      key('Escape');
+      eq(viewer.hidden, true, 'the viewer closed');
+      eq(document.activeElement, a, 'the close focus is the opener');
+      return { active: who(document.activeElement) };
+    });
+
+    // ---- 2. removing the opener while a third picture shows ----
+    record('removing the opener while viewing the third tile: no grid tile takes the focus, and Escape returns to the picture shown', () => {
+      const a = tileById('a');
+      a.focus();
+      a.onclick();
+      key('ArrowRight');
+      key('ArrowRight');
+      eq(asked.at(-1).id, 'c', 'the viewer shows C');
+      deliverDelete({ ids: ['a'], failed: 0, confirm: 0 });
+      const afterRemove = document.activeElement;
+      const activeTile = !!(afterRemove && afterRemove.classList && afterRemove.classList.contains('hub-tile'));
+      ok(!activeTile, `a grid tile took the focus behind the open viewer: ${who(afterRemove)}`);
+      key('Escape');
+      eq(viewer.hidden, true, 'the viewer closed');
+      eq(document.activeElement, tileById('c'), 'Escape returns to the picture last shown, C, not a neighbour like B');
+      return { afterRemove: who(afterRemove), afterEscape: who(document.activeElement) };
+    });
+
+    // ---- 3. the last tiles leave while the viewer is open ----
+    record('empty fallback: with every tile removed the focus goes to Select, never the body', () => {
+      const c = tileById('c');
+      c.focus();
+      c.onclick();
+      deliverDelete({ ids: ['b', 'c'], failed: 0, confirm: 0 });
+      eq(tileIds().length, 0, 'no tiles left');
+      eq(document.activeElement, selectBtn, 'the Select control holds the focus');
+      key('Escape'); // the viewer already closed with the removal
+      eq(document.activeElement, selectBtn, 'Escape leaves it on Select');
+      return { active: who(document.activeElement) };
+    });
+
+    // ---- paint the results ----
+    const list = document.getElementById('results');
+    for (const r of results) {
+      const li = document.createElement('li');
+      li.className = r.ok ? 'ok' : 'fail';
+      li.textContent = r.ok ? r.name : `${r.name} — ${r.error}`;
+      list.append(li);
+    }
+    const pass = results.filter((r) => r.ok).length;
+    const fail = results.filter((r) => r.ok === false).length;
+    const summary = `${fail ? 'FAIL' : 'PASS'} — ${pass} passed, ${fail} failed`;
+    document.getElementById('summary').textContent = summary;
+    document.title = summary;
+    document.getElementById('metrics').textContent = JSON.stringify(metrics, null, 2);
+    window.__photosViewerFixture = { pass, fail, results, metrics, asked };
+  })();
+  </script>
+</body>
+</html>
