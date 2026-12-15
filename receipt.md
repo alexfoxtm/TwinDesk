@@ -4965,33 +4965,55 @@ fallback repeat case.
 
 The first receipt measured a `.pair` grid that the Files page never builds. `UI.pair`
 (`mac/control.js`) returns `UI.dirOne` as soon as a direction is a `.dir-sec`, and `UI.dirSection`
-(`shared/ui-look.js`) makes every `UI.dir` one; `mac/ui-files.js:182-185` passes two of them.
+(`shared/ui-look.js`) makes every `UI.dir` one; `mac/ui-files.js:182` passes two of them.
 Network folders is therefore `.card-wrap > .card-title + .card.dir-one > .dir-sec + .dir-sec`,
 each holding plain flex `.row`s. There is no `.pair` and no grid on this surface, so the
 "591.797 px track in a 426 px grid" and "Open and the switch were outside the card" claims are
-withdrawn: in the shipping structure the controls stay inside the card and the long name paints
-over them. The wrap rule is unchanged and is still the fix; only the account of what it fixes is
-corrected.
+withdrawn. With `.row .text { flex: 1; min-width: 0 }` and `.row .controls { flex: none }`
+(`mac/control.css`), the controls stay inside the card and an unbroken name paints over them.
 
-## Reproduced (rendered, before the fix)
+The first receipt's width basis was also wrong. Its 220 px sidebar and 28 px gutters are
+`mac/control.css`'s base values; this window uses `mac/control-layout.css`
+(`#sidebar { width: 200px }`, `--page-gutter: clamp(16px, 2.25vw, 24px)`) and
+`shared/aurora-shell.css` (`.au-shell #sidebar { width: var(--au-side-w) }`, lowered to 190 px by
+its `@media (max-width: 800px)`). At the Mac window's 760 px minimum (`mac/main.js`) that is a
+190 px sidebar and 17.1 px gutters (2.25vw), so the page is 535.8 px wide and a card is 533.8 px
+inside its 1 px borders. The "484 px page, 482 px card content" figures are withdrawn. All
+rendered geometry below is a synthetic CSS stress case, not a measurement of the shipping page.
 
-The shipping class structure above and the real `mac/control.css`, `mac/control-pages.css` and
-`shared/ui-look.css` were rendered in headless Chrome on macOS at the Mac window's 760 px
-minimum (220 px sidebar + 28 px page gutters each side = 484 px page, 482 px card content) and
-at a wide 924 px page. Synthetic names: an unbroken device name, an unbroken German file name
-and a received path. This is a local measurement, not CI.
+Finally, the Network labels are not literal strings. The rows are `{name}` templates
+(`Share a folder with {name}`, `Accept files from {name}`, `Open {name}’s shared folder`,
+`mac/ui-files.js`) and the direction heads use `[data-side]` chips; `UI.names` (`mac/control.js`)
+replaces both with device names, the other device's for `{name}`/`name`. An unbroken device name
+is therefore a synthetic stress case for a string the UI can really show. The Send progress
+lines are `UI.note('info', …)` (`mac/ui-files.js`), a `div.note.info` whose text is set with
+`textContent` (`mac/control.js`), not a `span`; the "1005.3 px span" claim is withdrawn. The wrap
+rule is unchanged and is still the fix; only the account of what it fixes is corrected.
 
-| Surface | Measured before |
+## Reproduced (synthetic CSS stress case, before the fix)
+
+This is a local headless-Chrome render on macOS, not CI and not the Electron app. It used the
+shipping class structure above and the real `mac/control.css`, `mac/control-layout.css`,
+`mac/control-pages.css`, `shared/ui-look.css` and `shared/aurora-shell.css`, with synthetic
+unbroken strings (a device name, a German file name, a received path) at a constructed width.
+The first receipt's exact pixel figures were taken with the wrong 220/28 width basis, so they
+are withdrawn and not restated as shipping-layout measurements. What the stress case shows is
+directional, and it follows from the source:
+
+| Surface | What the source establishes |
 |---|---|
-| Network folders (`.card.dir-one > .dir-sec`), narrow | no grid: each `.row` is 482 px wide and its controls end 16 px inside the card. The text column is 319.4 / 400 / 341.6 px wide, but its unbroken label paints 148 / 67 / 135 px past it (to the card edge, and 10 px past it on the third row, where `overflow: hidden` clips it). The Choose…/Open buttons and switches begin at 348 / 429 / 371 px from the card's left edge, so the labels paint over them |
-| Shared folders row, narrow | the label's text column is 268 px wide and its content paints 593 px past it, over the Devices…/Stop sharing buttons |
-| Recent row, narrow | the unbroken path hint paints 510 px past its column; the name preview stays ellipsized by design (148 px) |
-| Send progress note, narrow | the long name's span is 1005.3 px inside a 484 px note: 521 px past its content edge |
-| Network folders, wide 924 px | no overflow before the fix |
+| Network folders (`.card.dir-one > .dir-sec`), narrow | each `.row` puts `text { flex: 1; min-width: 0 }` beside `controls { flex: none }`. A long unbroken label cannot widen the text column, so it overflows it and paints over the controls; the card's `overflow: hidden` clips at the card edge |
+| Shared folders row, narrow | the same row geometry: the label and hint share the shrinkable text column beside fixed buttons |
+| Recent row, narrow | `.hist-text { flex: 1; min-width: 0 }`; `.hist-preview` is one ellipsized line by design |
+| Send progress note, narrow | `div.note.info` (textContent) is a flex container with 14 px side padding, so long unbroken text can exceed its content box |
 
-The File Shelf panel (fixed 420 px) was already sound: a long German, Russian or Japanese name
-wrapped to 2-4 lines, the name's horizontal overflow was 0, and Show in Finder ended inside the
-row. It got coverage only.
+The stress case was read from the rendered DOM's `getBoundingClientRect` and
+`scrollWidth`/`clientWidth` in a `--headless=new --dump-dom` run, not from reading pixels; no
+screenshot was taken.
+
+The File Shelf panel (a fixed-width panel) was already sound in the same synthetic render: a long
+German, Russian or Japanese name wrapped, the name's horizontal overflow was 0, and Show in Finder
+ended inside the row. It got coverage only.
 
 ## Fix
 
@@ -5006,17 +5028,17 @@ One scoped rule, in both the Direct and the Multi-device Files stylesheets:
 `anywhere` (not `break-word`) also lowers the min-content width, so a name wraps inside its own
 column instead of overflowing it.
 
-## Verified (rendered, after the fix)
+## Verified
 
-| Surface | Narrow 482 px card content |
-|---|---|
-| Network folders rows | text overflow 0; no label reaches its controls |
-| Shared folders row | 0 |
-| Recent hint | 0 (the preview is still one ellipsized line) |
-| Progress note | the span is 456 px inside the 484 px note |
+Source check: `#page-files .row .text`, `#page-files .hist-text` and `#page-files .note` set
+`overflow-wrap: anywhere` in both `mac/control-pages.css` and `mac/mesh/control-pages.css`, and
+the committed fixture (`shared/test/ui-files-narrow.js`) pins those selectors and the layout
+facts they depend on. `anywhere` (not `break-word`) also lowers the min-content width, so the
+text wraps inside its column.
 
-No screenshot: the verdict is from the rendered DOM's `getBoundingClientRect` and
-`scrollWidth`/`clientWidth` in a `--headless=new --dump-dom` run, not from reading pixels.
+The first receipt's rendered after-numbers (0 overflow, and the "456 px inside the 484 px note")
+were taken at the wrong width basis, and the progress note is a `div`, not a `span`. They are
+withdrawn; this round verified against source and did not re-render at 760 px.
 
 ## Exits (read from the log; pinned Node 22.24.0)
 
@@ -5032,10 +5054,16 @@ No screenshot: the verdict is from the rendered DOM's `getBoundingClientRect` an
 
 ## Limits
 
-- The rendered check used headless Chrome, not the Electron app; the app's window chrome,
-  zoom and user font were not exercised. No translation file was changed: the long names are
-  synthetic device, file and path strings.
+- All rendered geometry in this receipt is a synthetic CSS stress case: real stylesheets and the
+  shipping class structure, but synthetic unbroken strings at a constructed width. It is not the
+  shipping page, not the Electron app, and not CI. The app's window chrome, zoom and user font
+  were not exercised.
+- The first receipt's pixel figures used a 220/28 width basis this window does not use, and its
+  progress note was a `span` where the code makes a `div` with `textContent`. Both are withdrawn
+  rather than re-numbered: this round verified against source and did not re-render at 760 px.
+- Network folder labels are device names filled by `UI.names`, so a long unbroken name is a
+  stress case for a string the UI can really show, not a literal string the page contains.
 - The committed fixture is a source pin (the wrap rule and the layout facts it depends on), not
-  a layout engine. The rendered geometry above is a local verification and is not in CI.
+  a layout engine.
 - The Mac Files page at an enlarged app font, with a live transfer, and the File Shelf on a
-  received file were not exercised. No push.
+  received file were not exercised. No translation file was changed. No push.
