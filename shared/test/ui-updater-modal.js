@@ -11,6 +11,8 @@ const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
 const { join } = require('node:path');
 
+let activeElement = null;
+
 function el(tag) {
   return {
     tag, className: '', hidden: false, disabled: false, title: '', textContent: '', innerHTML: '',
@@ -21,19 +23,33 @@ function el(tag) {
       const i = this.children.indexOf(before);
       this.children.splice(i < 0 ? this.children.length : i, 0, node);
     },
-    focus() {},
+    focus() { activeElement = this; },
     get firstElementChild() { return this.children[0] || null; },
+    querySelectorAll(selector) {
+      const want = selector.toUpperCase();
+      const found = [];
+      const walk = (node) => {
+        for (const child of node.children) {
+          if (String(child.tag).toUpperCase() === want) found.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return found;
+    },
   };
 }
 
 const content = el('main');
 const body = el('body');
+const listeners = {};
 const document = {
   readyState: 'complete',
   body,
   createElement: (tag) => el(tag),
   getElementById: (id) => (id === 'content' ? content : null),
-  addEventListener() {},
+  get activeElement() { return activeElement; },
+  addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
 };
 const window = { addEventListener() {} };
 
@@ -81,5 +97,45 @@ assert.ok(!safe.includes('<img'), 'no element comes from the notes');
 assert.ok(!safe.includes('<script'), 'no script comes from the notes');
 assert.ok(safe.includes('&lt;img') && safe.includes('&lt;script&gt;'), 'the HTML is shown as text');
 assert.ok(safe.includes('<strong>bold</strong>'), 'markdown is still formatted');
+
+// Keyboard containment: Tab and Shift+Tab wrap at the open dialog's ends, Escape still closes it,
+// and none of them acts while it is closed.
+const overlay = document.body.children[0];
+const keydown = listeners.keydown[listeners.keydown.length - 1];
+assert.equal(typeof keydown, 'function', 'the dialog listens for keys');
+const press = (key, shiftKey) => {
+  const event = { key, shiftKey: !!shiftKey, prevented: false, preventDefault() { this.prevented = true; } };
+  keydown(event);
+  return event;
+};
+const controls = () => overlay.querySelectorAll('button').filter((b) => !b.disabled && !b.hidden);
+
+modal.show({ latest: '3.3.5-1', current: '3.3.4-168', releaseNotes: 'x' });
+const items = controls();
+assert.ok(items.length >= 2, 'the open dialog has controls');
+assert.equal(document.activeElement, items[items.length - 1], 'the primary action is focused');
+
+let event = press('Tab');
+assert.equal(event.prevented, true, 'Tab at the last control is contained');
+assert.equal(document.activeElement, items[0], 'Tab wraps to the first control');
+
+event = press('Tab', true);
+assert.equal(event.prevented, true, 'Shift+Tab at the first control is contained');
+assert.equal(document.activeElement, items[items.length - 1], 'Shift+Tab wraps to the last control');
+
+items[1].focus();
+event = press('Tab');
+assert.equal(event.prevented, false, 'Tab in the middle is left to the browser');
+
+event = press('Escape');
+assert.equal(event.prevented, true, 'Escape is still handled');
+assert.equal(overlay.hidden, true, 'Escape closes the dialog');
+
+items[0].focus();
+event = press('Tab');
+assert.equal(event.prevented, false, 'Tab is free while the dialog is closed');
+assert.equal(document.activeElement, items[0], 'Tab does not move focus while closed');
+event = press('Escape');
+assert.equal(event.prevented, false, 'Escape is not consumed while closed');
 
 console.log('ui-updater-modal: synthetic releases render their own versions and notes');

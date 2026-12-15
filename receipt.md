@@ -9066,3 +9066,50 @@ No change: no line became false. Its translation rule (English source is the key
 - No code changed. Verified at `52659050` by reading `mac/dev/files-layout-check.js` (the `out.labels` comparison and the `out.scan` cut loop) and `mac/dev/files-rendered.html` (the six-key `labels` object and the `scanPage()` selectors, which include `.btn` but no `select`).
 - Reachability after the docs edit: `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` exits 0.
 - Left as is, since this fix changes no code: the check's own header comment (`mac/dev/files-layout-check.js:12`) still says "every rendered control label must equal its catalog text".
+
+---
+
+# Receipt: updater modal Tab containment (SubQ writer, round 1/3)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-54397bde-6fd0888037e1a4d7`
+- Branch: `t3/mac-updater-tab-containment`, base `55528218` (`origin/main`, equal to the branch head before this change)
+- Files: `shared/ui-updater-modal.js`, `shared/test/ui-updater-modal.js`, `docs/tests.md`, this receipt. No push, no device or screen input, no contacts, no signing, no stash, no delegation, no build.
+
+## Finding
+
+The updater overlay is `role=dialog` with `aria-modal=true`, focuses its update button on show, and handled only Escape. A Tab from the last control (or Shift+Tab from the first) moved focus into the page behind it.
+
+## Change
+
+`shared/ui-updater-modal.js`: the existing document keydown handler now returns while the overlay is hidden; Escape still hides; on Tab it reads the overlay's buttons, keeps only `!disabled && !hidden`, and wraps: Shift+Tab from the first (or from outside) goes to the last, Tab from the last (or from outside) goes to the first. A Tab in the middle is not prevented. No other modal, callback or update call changed.
+
+`shared/test/ui-updater-modal.js`: the fake document records its listeners, elements gained `focus()` and `querySelectorAll()`, and the new cases assert the wrap at both ends, the middle Tab untouched, Escape closing, and closed: Tab not consumed and focus not moved, Escape not consumed.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Exit |
+|---|---|
+| Regression before the fix, `shared/test/ui-updater-modal.js` | 1 (`AssertionError: Tab at the last control is contained`) |
+| After the fix, the same | 0 |
+| Adjacent `shared/test/web-fork-links.js` (reads this source) | 0 |
+| Adjacent `shared/test/updater-precedence.js` | 0 |
+| Adjacent `shared/test/ui-glass-updater-banner.js` | 0 |
+| `node --check` on both changed `.js` | 0 each |
+| Reachability `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Mutants (each applied alone, run, reverted)
+
+| Mutant | Exit | Caught by |
+|---|---|---|
+| Tab wrap condition `index === -1 \|\| index === items.length - 1` → `false` | 1 | `Tab at the last control is contained` |
+| Closed guard `if (overlay.hidden) return;` removed | 1 | `Escape is not consumed while closed` |
+
+## Limits
+
+The fake document has no layout, so "visible" is the `hidden` property plus `disabled`; a control hidden only by CSS is not modelled. Focus wrapping is asserted in the fixture only, not in a real Electron window or on a device (none touched). The Tab default action itself is the browser's: the test asserts preventDefault and the focus the handler sets.
+
+## AGENTS.md
+
+No change: no line became false. This touches no permission, URL scheme, protocol or capability, and `docs/tests.md` carries the updated coverage row.

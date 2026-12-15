@@ -239,9 +239,27 @@
     };
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !overlay.hidden) {
+      if (overlay.hidden) return;
+      if (e.key === 'Escape') {
         e.preventDefault();
         hide();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      // Keep Tab and Shift+Tab inside the dialog by wrapping at its ends. Only the
+      // controls a person can reach count: a hidden or disabled button is not an end.
+      const items = Array.from(overlay.querySelectorAll('button'))
+        .filter((btn) => !btn.disabled && !btn.hidden);
+      if (!items.length) return;
+      const index = items.indexOf(document.activeElement);
+      if (e.shiftKey) {
+        if (index <= 0) {
+          e.preventDefault();
+          items[items.length - 1].focus();
+        }
+      } else if (index === -1 || index === items.length - 1) {
+        e.preventDefault();
+        items[0].focus();
       }
     });
 
