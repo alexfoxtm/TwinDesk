@@ -15,8 +15,8 @@ let activeElement = null;
 
 function el(tag) {
   return {
-    tag, className: '', hidden: false, disabled: false, title: '', textContent: '', innerHTML: '',
-    attrs: {}, children: [], parent: null, lastFocus: null,
+    tag, className: '', hidden: false, disabled: false, inert: false, title: '', textContent: '', innerHTML: '',
+    attrs: {}, children: [], parent: null, lastFocus: null, focusCount: 0,
     scrollHeight: 0, clientHeight: 0, scrollWidth: 0, clientWidth: 0,
     setAttribute(k, v) { this.attrs[k] = v; },
     getAttribute(k) { return this.attrs[k]; },
@@ -40,8 +40,16 @@ function el(tag) {
       return selector.split(',').map((s) => s.trim()).some((s) => {
         const m = s.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
         if (!m) return this.tag.toUpperCase() === s.toUpperCase();
-        const value = this.attrs[m[1]];
-        return m[2] === undefined ? value !== undefined : value === m[2];
+        const name = m[1];
+        const value = this.attrs[name];
+        if (m[2] !== undefined) return value === m[2];
+        if (value !== undefined) return true;
+        // As in a browser, the hidden and inert properties reflect their attributes,
+        // so closest('[hidden], [inert]') sees a property set by the page, not only one
+        // written with setAttribute.
+        if (name === 'hidden') return this.hidden === true;
+        if (name === 'inert') return this.inert === true;
+        return false;
       });
     },
     closest(selector) {
@@ -54,7 +62,7 @@ function el(tag) {
       return node === body;
     },
     getClientRects() { return this.hidden ? [] : [{}]; },
-    focus(options) { activeElement = this; this.lastFocus = options || null; },
+    focus(options) { this.focusCount += 1; activeElement = this; this.lastFocus = options || null; },
     blur() { if (activeElement === this) activeElement = null; },
     get firstElementChild() { return this.children[0] || null; },
     querySelectorAll(selector) {
@@ -270,6 +278,32 @@ refs().updateBtn.blur();
 modal.hide();
 assert.equal(document.activeElement, null, 'a removed opener leaves nothing focused');
 assert.equal(document.activeElement === sibling, false, 'no unrelated control is focused instead');
+
+// An opener that is still connected can be unreachable when the dialog closes: an ancestor
+// hidden meanwhile, the control itself disabled, or an inert subtree. A browser drops a
+// focus() there silently, so the page checks first. focusCount proves no focus was even
+// attempted, not merely that it did not take. The hidden ancestor keeps the opener
+// connected (isConnected ignores visibility), which is the case that matters.
+function unreachableCase(name, mutate) {
+  const wrap = el('div');
+  const btn = el('button');
+  wrap.append(btn);
+  body.append(wrap);
+  btn.focus();
+  modal.show({ latest: '3.3.5-1', releaseNotes: 'x' });
+  assert.equal(document.activeElement, refs().updateBtn, `the dialog takes the keyboard from the ${name} opener`);
+  mutate(wrap, btn);
+  assert.equal(btn.isConnected, true, `the ${name} opener is still connected`);
+  const attempts = btn.focusCount;
+  modal.hide();
+  assert.equal(btn.focusCount, attempts, `no focus is attempted on an opener with ${name}`);
+  assert.notEqual(document.activeElement, btn, `the keyboard does not go to an opener with ${name}`);
+  wrap.remove();
+}
+
+unreachableCase('a hidden ancestor', (wrap) => { wrap.hidden = true; });
+unreachableCase('a disabled control', (wrap, btn) => { btn.disabled = true; });
+unreachableCase('an inert subtree', (wrap) => { wrap.setAttribute('inert', ''); });
 
 // focus({ preventScroll }) is not everywhere: a control that rejects the option still gets
 // the plain focus rather than losing it.
