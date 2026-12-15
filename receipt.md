@@ -4677,3 +4677,83 @@ The red and mutant copies were temporary files in the test directory, deleted af
 ## Docs
 
 None applicable: no doc describes this test's timing, and no product behavior changed. `docs/tests.md` has no kvm-lock row.
+
+## 2026-12-15 · Mac identity startup, entitlement-free (round 1: design and fixture)
+
+**DESIGN** on `t3/mac-identity-startup-design`, base `ae6bef0a` (fork main). Round 1 of a Mac identity startup that needs no Keychain entitlement.
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-987b42aa-6b1cf68e0d268ae2`
+- Files: `docs/mac-identity-startup.md`, `mac/test/identity-startup.test.js`, `docs/architecture.md` (Related Documents), `docs/tests.md` (coverage row), this receipt. No runtime file changed. No push, device, build, signing, contact, notification push, stash or delegation.
+
+**Design.** The Mac's identity stays sealed by Electron `safeStorage` in `identity/tls.json` (`encryptedKey`, `certPem`), with no `keychain-access-groups`, provisioning profile, privileged helper, direct Keychain API or `security` command. One readiness promise serves every consumer: the first starts the load, later ones share it, a settled success is reused, and a rejection is kept so a denial is never retried. Direct and Mesh construct no `Server`, `Discovery`, `Mesh` or `Hub` before that gate; on failure there is one dialog and one quit. A denial decrypts once, writes nothing and leaves `tls.json` byte for byte; a legacy key may still start with the saved certificate. Migration publishes the sealed copy, reads it back, decrypts and matches the certificate and fingerprint, and only then removes `key.pem`; a failed check restores the previous copy and keeps the legacy key.
+
+**Preserved.** The existing `safeStorage` `encryptedKey` and certificate (never re-sealed or replaced while the key reads), the stable fingerprint, the legacy migration, single in-flight readiness, no retry or new plaintext on denial, both listeners gated until success, and publish verification with rollback.
+
+**Held keychain-gate.** `t3/keychain-gate` stays held (`HOLD` for `ee1804d9`, follow-up `c1595a6f` in the entries above). Nothing here reads, merges, rebases or modifies it; the helper/profile design is not part of this entitlement-free path.
+
+**Exits (read from the log).**
+
+| Check | Exit |
+|---|---|
+| `node --check mac/test/identity-startup.test.js` | 0 |
+| `node --test mac/test/identity-startup.test.js` (9 tests) | 0 (9 pass) |
+| Adjacent: `node --test mac/test/identity-storage.test.js` | 0 (10 pass) |
+| Adjacent: `node --test mac/test/startup-order.js` | 0 |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (27 docs, 27 reachable, 0 not) |
+
+**Limits.** No-prompt is not claimed and is unverified: this round never touched the real Keychain, a signed app, the app's data or a real key. The fixture stubs Electron `safeStorage` as a reversible byte transform. It proves control flow, byte preservation, source order and the design models; it does not prove macOS prompt behavior. The readiness gate and the verified publish are design models in the fixture, not runtime code. A real-build verification plan is in the doc.
+
+## 2026-12-15 · Mac identity startup, round 2/3 (design and synthetic model fixes)
+
+**DESIGN** on `t3/mac-identity-startup-design`, base `652df3e2` (round 1). Fixes to the design and its fixture only; no runtime file changed.
+
+- Files: `mac/test/identity-startup.test.js`, `docs/mac-identity-startup.md`, `docs/tests.md` (coverage row), this receipt. `mac/identity.js`, `mac/main.js` and `mac/mesh/main.js` are untouched. No push, device, build, signing, key, contact, stash or delegation.
+
+**In-flight promise.** The doc's `ready()` used `flight ??= new Promise((resolve) => resolve(loadTlsIdentity()))`, whose executor runs the loader before `flight` is assigned, so a synchronous reentry started a second load. The doc and the fixture now publish `flight` first and invoke the loader after. A new design test reenters from inside the loader and asserts one load and the same promise.
+
+**Mesh Discovery ordering.** The mains fixture now checks `discovery = new Discovery(` in `mac/mesh/main.js` too (it was in the `main.js` list only), and `gateProblems` pins the listeners' relative order, not just their position after the gate. The test moves Mesh `Discovery` before the identity load and asserts the check goes red, beside the existing gate-removed mutant; the doc's startup step now lists Mesh `Discovery`.
+
+**Recoverable fallback versus fatal failure.** `docs/tests.md` and the doc now say that a denial with a legacy key is a recoverable fallback on the saved certificate (same fingerprint), while without one it is fatal (one dialog, one quit). A new test against the real `identity.js`: the fallback returns the saved fingerprint and certificate and keeps both files; with no legacy key `loadForStartup` returns null with one dialog and one quit.
+
+**Exits (read from the log).** Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0).
+
+| Check | Exit |
+|---|---|
+| `node --check mac/test/identity-startup.test.js` | 0 |
+| `node --test mac/test/identity-startup.test.js` (11 tests) | 0 (11 pass) |
+| Mutant: `readinessGate` back to `flight ??= new Promise(...)` | 1 (1 fail: the reentry shares it) |
+| Mutant restored | 0 (11 pass) |
+| Adjacent: `node --test mac/test/identity-storage.test.js` | 0 (10 pass) |
+| Adjacent: `node --test mac/test/startup-order.js` | 0 (1 pass) |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (27 docs, 27 reachable, 0 not) |
+
+The Mesh `Discovery` reorder mutant is built inside the test from the real source and asserted to produce problems; a green run means the check caught it.
+
+**Limits.** No-prompt is still not claimed and is unverified. The fixture stubs `safeStorage` as a reversible byte transform; this proves control flow, byte preservation, source order and the design models, not macOS prompt behavior.
+
+## 2026-12-15 · Mac identity startup, round 3/3 (full identity, matching fallback)
+
+**DESIGN** on `t3/mac-identity-startup-design`, base `17e5aa98` (round 2). Design and fixture only; no runtime file changed.
+
+- Files: `mac/test/identity-startup.test.js`, `docs/mac-identity-startup.md`, `docs/tests.md` (coverage row), this receipt. `mac/identity.js`, `mac/main.js` and `mac/mesh/main.js` are untouched. No push, device, build, signing, key, contact, stash or delegation.
+
+**Full identity in the readiness example.** The doc's `ready()` now resolves `load(settings)`, not the TLS-only `loadTlsIdentity()`: the flight carries `{ macId, macName, keyPem, certPem, fp }`. Direct and Mesh share one Mac identity, Mesh's `selfId` is `id.macId`, and on a first run `settings.macId` is empty until this load saves it. The design test's identity is now the full object, and both consumers deep-equal it.
+
+**Both main consumers and Mesh selfId.** `gateProblems` takes a consumer list. Both mains must read `macName: id.macName` and `macId: id.macId` after the gate; Mesh also must construct `new Mesh({ selfId: id.macId })`. New mutants: `macId` read from `settings`, and Mesh `selfId` from `settings.macId`, each asserted to make the check red. The gate-removed and Discovery-reordered mutants are kept.
+
+**Matching legacy key only.** The doc now says a legacy fallback requires a key that matches the saved certificate. A mismatched key is refused by `checkedIdentity`, startup is fatal (one dialog, one quit), and the file is kept. New test against the real `identity.js` with the synthetic `safeStorage`: a different generated key on disk plus a denied decrypt -> `load` throws `does not match`; `loadForStartup` returns null with one dialog and one quit; `tls.json` is byte-identical; the key file is kept; and the saved identity still opens once access returns. The matching-key fallback test is unchanged.
+
+**Preserved.** The reentrancy test, the one-flight/denial test, the startup-quit model, the verified publish model and the Discovery ordering checks keep their intent; the mains test only gained the consumer assertions.
+
+**Exits (read from the log).** Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0).
+
+| Check | Exit |
+|---|---|
+| `node --check mac/test/identity-startup.test.js` | 0 |
+| `node --test mac/test/identity-startup.test.js` (13 tests) | 0 (13 pass) |
+| Adjacent: `node --test mac/test/identity-storage.test.js` | 0 (10 pass) |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (27 docs, 27 reachable, 0 not) |
+
+The four source-scan mutants and the design mutants are built in memory inside the test from the real source and asserted to be caught; a green run means each went red.
+
+**Limits.** No-prompt is still not claimed and is unverified. The fixture stubs `safeStorage`; the readiness gate and the verified publish remain design models, not runtime code.
