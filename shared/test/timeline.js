@@ -278,7 +278,7 @@ for (const locale of ['zh-CN', 'ru', 'pt-BR', 'tr']) {
 }
 
 // The page: literal text, search caret, copy and reveal, history unlock only while it is open.
-function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel') {
+function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel', opts = {}) {
   class El {
     constructor(tag, props = {}, children = []) {
       this.tag = tag; this.children = []; this.attrs = {}; this.hidden = false; this._text = '';
@@ -305,11 +305,13 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel') {
     el, icon: () => el('svg'),
     card(_t, rows) { return el('div', {}, rows); },
     button(label, onClick, cls) { const b = el('button', { class: cls || '', text: label }); b.onclick = onClick; return b; },
-    ago: (ts) => (ts ? 'ago' : 'never'),
+    ago: opts.ago || ((ts) => (ts ? 'ago' : 'never')),
   };
   const I18n = { t: (s, v) => (v && v.count != null ? String(s).replace('{count}', v.count) : s) };
   const window = {};
-  vm.runInNewContext(read('shared/timeline.js') + '\n' + read(src), { UI, I18n, window, navigator: { platform } }, { filename: src });
+  const sandbox = { UI, I18n, window, navigator: { platform } };
+  if (opts.Date) sandbox.Date = opts.Date;
+  vm.runInNewContext(read('shared/timeline.js') + '\n' + read(src), sandbox, { filename: src });
   const page = { isConnected: false, hidden: true, offsetParent: null };
   const body = el('div');
   const render = tab.build(body, page);
@@ -532,4 +534,103 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   h.tab.master.set(true);
   assert.strictEqual(h.list.children.length, 1);
   assert.deepStrictEqual(calls.map((m) => m.what).sort(), ['clip', 'notifs']);
+}
+
+// An unchanged list ages its times in place: the 15 s repaint (mac/ui-start.js's timer, or any
+// state push after a bucket) keeps every row, its focusable buttons, their state and their
+// origin-bound actions, and rebuilds the rows only when what they show really changed.
+{
+  let now = 1700000000000;
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(now); }
+    static now() { return now; }
+  }
+  const calls = [];
+  const h = harness({
+    copyLiteral: (t) => calls.push(['lit', t]),
+    copyText: (t) => calls.push(['short', t]),
+    history: (m) => calls.push(m),
+  }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: (ts) => `ago ${Math.round((now - ts) / 1000)}`,
+  });
+  const state = {
+    history: { save: true, open: { clip: true, notifs: true } },
+    notifs: {
+      history: [
+        { id: 'n1', at: now, appName: 'Mail', title: 'Ping', body: 'hello' },
+        { id: 'n2', at: now - 60000, appName: 'Chat', title: 'Second', body: 'there' },
+      ],
+    },
+  };
+  h.render(state);
+  const first = h.list.children[0];
+  const hintOf = (row) => row.children[1].children[1];
+  const timeOf = (row) => hintOf(row).children[hintOf(row).children.length - 1];
+  assert.strictEqual(h.list.children.length, 2);
+  assert.strictEqual(timeOf(first).textContent, ' · ago 0');
+  const copy = first.children[first.children.length - 1];
+  assert.strictEqual(copy.tag, 'button');
+  copy.textContent = 'Copied'; // the state a click leaves behind
+
+  now += 15000;
+  h.render(state);
+  assert.strictEqual(h.list.children[0], first, 'the same row node, not a rebuild');
+  assert.strictEqual(timeOf(first).textContent, ' · ago 15', 'its time text is the only thing updated');
+  assert.strictEqual(first.children[first.children.length - 1], copy, 'the same button');
+  assert.strictEqual(copy.textContent, 'Copied', 'its action state is kept');
+  calls.length = 0;
+  copy.onclick();
+  assert.deepStrictEqual(calls, [['lit', 'Ping\nhello']], 'the action still belongs to its own row');
+
+  // Filtering stays exact across the bucket: only the matching row is shown, and its time ages.
+  h.search.value = 'second';
+  h.search.oninput();
+  const only = h.list.children[0];
+  assert.strictEqual(h.list.children.length, 1);
+  now += 15000;
+  h.render(state);
+  assert.strictEqual(h.list.children[0], only);
+  assert.ok(timeOf(only).textContent.startsWith(' · ago '));
+
+  // A real change to a row (same id and time, new title) still reaches the list at the bucket.
+  h.search.value = '';
+  h.search.oninput();
+  const titleOfRow = (r) => r.children[1].children[0].textContent;
+  const before = h.list.children.find((r) => titleOfRow(r).startsWith('Ping'));
+  assert.ok(before, 'the row is there first');
+  state.notifs.history[0] = { ...state.notifs.history[0], title: 'Ping edited' };
+  now += 15000;
+  h.render(state);
+  const after = h.list.children.find((r) => titleOfRow(r).startsWith('Ping edited'));
+  assert.ok(after, 'the edited title is shown');
+  assert.notStrictEqual(after, before, 'a real change rebuilds the row');
+}
+
+// A change past the row's 400-char preview is still a changed operand: the in-place tick keeps
+// the row node and its buttons, so those buttons must read the current item, never the one they
+// were built with.
+{
+  let now = 1700000000000;
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(now); }
+    static now() { return now; }
+  }
+  const calls = [];
+  const h = harness({ copyLiteral: (t) => calls.push(t) }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: (ts) => `ago ${Math.round((now - ts) / 1000)}`,
+  });
+  const prefix = 'p'.repeat(400); // the visible body cap (TL.BODY)
+  const state = { notifs: { history: [{ id: 'n1', at: now, appName: 'Mail', title: 'Ping', body: prefix + ' first' }] } };
+  h.render(state);
+  const copy = () => h.list.children[0].children.find((c) => c.tag === 'button');
+  const first = copy();
+  assert.ok(first, 'the notification has a Copy button');
+  now += 15000;
+  state.notifs.history[0] = { ...state.notifs.history[0], body: prefix + ' second' };
+  h.render(state);
+  assert.strictEqual(copy(), first, 'same id, time and preview: the same button, not a rebuild');
+  first.onclick();
+  assert.deepStrictEqual(calls, ['Ping\n' + prefix + ' second'], 'Copy reads the current item, not the stale one');
 }

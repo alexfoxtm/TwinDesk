@@ -7341,3 +7341,109 @@ The fixture is a synthetic DOM in a `vm`, not a real browser: it counts option a
 removals, and models focus, focusability and the blur on removal, but no native `<select>`
 popup, rendering or screen reader ran. The 600/0 bound is for the append scenario in the
 test, not a measured wall-clock time. No Mac, iOS or Android build or device ran.
+
+---
+
+# Receipt: Activity repaint ages an unchanged list in place
+
+- Branch: `t3/mac-notification-history-performance` (from fork main `9015a9a4`)
+- Code head: `8859ee84` (this receipt commit is on top; code diff vs `9015a9a4` is four files: the renderer, its test, the docs row and the new benchmark)
+
+## Why
+
+The Mac lists notification history on the Activity page (`shared/ui-timeline.js`), rendered on every state push and again every 15 s by the timer that exists only to age relative times (`mac/ui-start.js`). Its paint key carried `Math.floor(Date.now() / 15000)`, so a list whose content had not changed was fully rebuilt every bucket: up to 400 rows replaced, each with its icon, title, hint spans and Copy/Show buttons. The rebuild also dropped whatever had focus and reset any state a click had left on a row's button.
+
+Scope: the renderer only. No popup, no notification rules, no IPC, no device, no real notification.
+
+## What changed (`8859ee84`)
+
+`shared/ui-timeline.js` (+57/−23):
+
+- A row is described first (`describe`): its kind, title, literal flag, extra label, detail, whether it can copy or reveal. `describeKey` is that description; the relative time is not in it.
+- The paint key no longer includes the clock bucket.
+- When the key is unchanged and the bucket moved, the descriptors are recomputed and compared. Equal: every row keeps its node, its origin-bound button closures, its focus and its click state, and only the time span's text is rewritten (`setTime`). Different: the list rebuilds exactly as before, so a real change is never lost.
+- Filtering (category, search query, the 400 cap) is recomputed on every paint exactly as before.
+
+`shared/test/timeline.js` (+77): with a fake clock and a controllable `ago`, crossing a bucket keeps the row node and its Copy button, keeps `Copied` on it, and the button still copies its own row. A search filter keeps exactly its matching row across a bucket. An edited title with the same id and time still rebuilds.
+
+`docs/tests.md`: one coverage row. `mac/bench/notif-history-bench.js`: the benchmark (not part of CI).
+
+## Measured
+
+`BENCH_REPS=7 node mac/bench/notif-history-bench.js 10 90` - 900 unchanged pushes (10/s for 90 s), 600 synthetic multi-device items, 400 shown, a fresh `structuredClone` per push, median of 7, fake DOM. `BENCH_REPS` defaults to 5, so a median of seven needs it in the command.
+
+The 300 notifications are a stress, not the real size: the Mac keeps 50 (`mac/notifs.js:340`) and the shared pop-up/history list keeps 50 (`shared/notifacts.js:176`). At the real cap the same benchmark (a scratch runner that reads the file, replaces the notification loop's 300 with 50 and corrects the printed item count; `mac/bench/notif-history-bench.js` is unchanged and the worktree stayed clean) has 350 items, all shown under the 400 cap.
+
+| State | Code | list rebuilds | rows rebuilt | nodes created |
+|---|---|---|---|---|
+| stress: 300 notifications, 600 items, 400 shown | before `9015a9a4` | 6 | 2,400 | 23,736 |
+| stress: 300 notifications, 600 items, 400 shown | after `8859ee84` | 0 | 0 | 0 |
+| real cap: 50 notifications, 350 items, 350 shown | before `9015a9a4` | 6 | 2,100 | 20,700 |
+| real cap: 50 notifications, 350 items, 350 shown | after `8859ee84` | 0 | 0 | 0 |
+
+The counts are deterministic and reproduce. The ms is not evidence and is not compared here: the same runs give advancing/frozen pairs of 2,186.7/5,058.6 (stress before), 4,682.7/1,765.3 (stress after), 1,747.2/1,855.2 (cap before) and 2,847.5/1,023.3 (cap after), while an earlier run recorded 9,342.3/4,433.6 and 8,316.0/9,313.9. The sign and size move with machine load, and advancing also pays the in-place ageing work, so the advancing-minus-frozen delta does not isolate the rebuilds; the earlier "about half the push time" cannot be concluded from it.
+
+## Tests
+
+| Check | Command | Result |
+|---|---|---|
+| Activity renderer | `node shared/timeline.js` (from the repo root: `node shared/test/timeline.js`) | pass; the new row-identity assertion fails on `9015a9a4` (verified before the fix) |
+| Syntax | `node --check shared/ui-timeline.js shared/test/timeline.js mac/bench/notif-history-bench.js` | pass |
+| Mac feature wiring | `node shared/test/i18n-mac-features.js` | pass |
+| Actual pages | `node shared/test/kinds-mac-window.js` | skipped, not passed: with no Electron it prints `kinds-window: run with Electron to check the actual pages` and exits 0; Electron is not installed in this worktree |
+
+## Limits
+
+- The per-push formatting is still there and still measured: `TL.build` over the whole state, the two filters and the key stringify (about 2.5 s of the 900 pushes for build alone in a split profile). The renderer receives a fresh structured clone on every push, so there is no object identity to memoize on, and an exact content signature would duplicate `timeline.js`'s field knowledge in the renderer. Left alone rather than made unsafe.
+- The benchmark's DOM is a stub, so its ms is not a real window's time; only the rebuild and node counts are used as evidence. Nothing was measured on a real window.
+- `shared/ui-history.js`'s notification list branch is only created with `{list: true}`, which no Mac page passes, so there was no work to measure there.
+- No real notification, device, input, contact, signing, stash, push, delegation or heavy build. The commits are local.
+
+---
+
+# Receipt: Activity Copy stays current across a clock tick
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-946867ed-f7dc12f478802edb`
+- Base: `ead95b4c` (the Activity repaint benchmark receipt)
+- Files: `shared/ui-timeline.js`, `shared/test/timeline.js`, `docs/tests.md`, this receipt. No push, no device, no real notification, no signing, no build.
+
+## Finding
+
+The reviewer reproduced a stale Copy across ticks: the notification had the same id and time and the same first 400 characters, only its suffix changed, and Copy still wrote the old suffix.
+
+The 15 s in-place path (`8859ee84`) kept the row nodes but replaced `rows` with fresh descriptor objects. A row's Copy and Show buttons close over the descriptor object they were built with, so after a tick they still held the previous `d.it`. `describeKey` compares what the row shows: for a notification its title is `title — subtitle — body`, and `body` is capped at `TL.BODY` (400) while `copyText` keeps up to `TL.COPY` (8000). A suffix changed past 400 characters therefore passed both the paint key (`id`, `at`, `meta.state`, `meta.copy`, `meta.historyId`) and the describe comparison, the row was aged in place, and its buttons kept acting on the old item.
+
+## Fix
+
+In the in-place branch, refresh the existing descriptor object instead of replacing it: `Object.assign(d, next[i], { timeEl: d.timeEl })`, then `setTime(d)`. The buttons' closure now sees the current `it` (and every other field) on the same object, so Copy and Show stay exact with no rebuild. The rebuild path is unchanged, so a change the preview key does cover still replaces the row.
+
+## Tests
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node shared/test/timeline.js` | 1 (`Copy reads the current item, not the stale one`: got `... first`, expected `... second`) |
+| After the fix | `node shared/test/timeline.js` | 0 |
+| Feed wiring | `node shared/test/ui-feed.js` | 0 (3 pass) |
+| Mac feature wiring | `node shared/test/i18n-mac-features.js` | 0 |
+| Syntax | `node --check shared/ui-timeline.js shared/test/timeline.js` | 0 each |
+
+The regression is synthetic: a 400-character prefix plus a changed suffix, a fake clock crossing one bucket, and the same row and button asserted before the click.
+
+## Benchmark (counts unchanged)
+
+`BENCH_REPS=3 node mac/bench/notif-history-bench.js 10 90` - 900 unchanged pushes, 600 synthetic multi-device items, 400 shown, median of 3. Its 300 notifications are a stress; the Mac keeps 50 (`mac/notifs.js:340`), and the cap-50 run is in the repaint receipt above.
+
+| | list rebuilds | rows rebuilt | nodes created |
+|---|---|---|---|
+| `ead95b4c` (receipt's recorded counts) | 0 | 0 | 0 |
+| this change | 0 | 0 | 0 |
+
+The fix runs only on the in-place branch and writes no DOM, so the deterministic counts are unchanged. The ms from these runs is machine noise and is not used as evidence.
+
+## Limits
+
+- The fake DOM makes the ms not a real window's time; nothing was measured on a real window.
+- No real notification, device, input, contact, signing, stash, push, delegation or heavy build.
+- The per-push normalization (`TL.build`, the filters, the key stringify) is unchanged.
