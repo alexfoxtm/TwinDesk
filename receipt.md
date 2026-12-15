@@ -4341,3 +4341,21 @@ Close press moves 1 px, still inside the button, before lifting.
 
 No doc line changed: `docs/screen-mesh.md` and the Mirror fills row in `docs/tests.md` already say
 the bar is a surface and its buttons still act, which is now true also when the tap moves.
+
+---
+
+# Receipt: stage signed local distribution, build 175
+
+- Branch: `t3/stage-local-distribution-175`, from `392658ab` (reviewed Fold toolbar fix)
+- Change: `ios/ForkBuild.xcconfig` `CURRENT_PROJECT_VERSION` 174 → 175, one line only.
+
+## Scope
+
+- Staging the next signed local distribution, so the once-per-distributed-build bump applies.
+- No other file changed; no build, signing, device, or push ran in this task.
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Build number reads 175 | `sh mac/scripts/fork-build.sh .` (prints `175`) | 0 |
