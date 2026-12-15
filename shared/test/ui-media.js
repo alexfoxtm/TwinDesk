@@ -633,6 +633,78 @@ test('Photos grid keyboard: confirming Remove keeps the focus on a visible contr
   assert.equal(f.doc.activeElement, f.selectBtn, 'the focus moves to the control that stays');
 });
 
+test('Photos viewer keyboard: closing returns focus to the grid after navigation and when the opener is gone', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList(['i1', 'i2', 'i3'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
+
+  // Open from a tile, step to another picture, then Escape: the keyboard comes back to the
+  // tile that opened the viewer, not to the page body.
+  f.tileById('i1').focus();
+  f.tileById('i1').onclick();
+  f.nextBtn.focus();
+  f.nextBtn.onclick();
+  assert.equal(f.asked.at(-1).id, 'i2', 'the viewer moved to the next picture');
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.viewer.hidden, true);
+  assert.equal(f.doc.activeElement, f.tileById('i1'), 'Escape returns focus to the opener after navigation');
+
+  // The opener leaves while the viewer is open: closing lands on the picture last shown.
+  f.tileById('i1').focus();
+  f.tileById('i1').onclick();
+  f.nextBtn.focus();
+  f.nextBtn.onclick();
+  f.deliverDelete({ ids: ['i1'], failed: 0, confirm: 0 });
+  assert.equal(f.tileById('i1'), undefined);
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.doc.activeElement, f.tileById('i2'), 'with the opener gone focus lands on the last viewed tile');
+
+  // The last pictures leave while the viewer is open: the toolbar takes the keyboard, never the body.
+  f.tileById('i2').focus();
+  f.tileById('i2').onclick();
+  f.nextBtn.focus();
+  f.deliverDelete({ ids: ['i2', 'i3'], failed: 0, confirm: 0 });
+  assert.deepEqual(f.tileIds(), []);
+  assert.equal(f.viewer.hidden, true);
+  assert.equal(f.doc.activeElement, f.selectBtn, 'with no tile left the focus falls back to Select');
+});
+
+test('Photos viewer keyboard: removing the opener while another picture shows keeps the picture shown', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList(['a', 'b', 'c'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
+
+  // Open from A and step to C with the arrow keys, so no viewer control takes the focus: it
+  // stays on the tile that opened the viewer.
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  f.doc.dispatch('keydown', { key: 'ArrowRight' });
+  f.doc.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(f.asked.at(-1).id, 'c', 'the viewer shows C');
+  assert.equal(f.doc.activeElement, f.tileById('a'), 'the opener tile still holds the focus');
+
+  // A leaves while the viewer is open. Nothing in the grid may take the keyboard: on close it
+  // goes to the opener (gone), then the picture last shown (C), never to a neighbour like B.
+  f.deliverDelete({ ids: ['a'], failed: 0, confirm: 0 });
+  const afterRemove = f.doc.activeElement;
+  assert.equal(!!(afterRemove && afterRemove.classList && afterRemove.classList.contains('hub-tile')), false, 'the grid takes no keyboard while the viewer is open');
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.viewer.hidden, true);
+  assert.equal(f.doc.activeElement, f.tileById('c'), 'Escape returns to the picture last shown, C, not B');
+});
+
+test('Photos viewer keyboard: a tile focused behind the viewer does not take the close focus', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList(['a', 'b', 'c'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
+
+  f.tileById('b').focus();
+  f.tileById('b').onclick();
+  f.tileById('c').focus(); // a stray focus behind the open viewer
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.doc.activeElement, f.tileById('b'), 'closing goes to the opener, not the tile focused behind it');
+});
+
 test('Day headings follow the app language', () => {
   const ts = localTs(2026, 11, 27, 12);
   const f = mountMedia({ locale: 'de' });

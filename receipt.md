@@ -7114,3 +7114,117 @@ Both implementations were checked on their own: the committed regression loops o
 - Node v26.15.0 on this Mac. The bind is stubbed in-process: no real relay socket, port 47802, ADB device or cable is involved, so a real `EADDRINUSE` and its recovery are not exercised.
 - The probe is a disposable scratch file in `$TMPDIR`; it is not committed.
 - No device, screen input, contacts, real relay, signing, stash, push, delegation or heavy build ran.
+
+
+---
+
+# Receipt: Photos viewer closing keeps the keyboard in the grid
+
+- Branch: `t3/photos-viewer-escape-focus`, base `63ac94ab` (fork main).
+- Scope: Mac Photos viewer focus only. No picker, zone or heading change.
+
+## Why
+
+Closing the viewer (`Escape`, or the Close button, or a removal that empties the
+viewer) hid the focused viewer control, so the browser dropped focus to the page
+body. That is an accessibility regression for keyboard users: the same test file
+already asserts that a tile removal never lands on the body, but the viewer had
+no such rule. It reproduced in the synthetic DOM, which models the blur on
+hiding and removal the way a browser does.
+
+## What changed
+
+`shared/ui-media.js` (+32/−2):
+
+- `view()` records the tile that had focus when the viewer opens (never on a
+  step or a later picture), and on close calls `returnViewerFocus(last)`.
+- `returnViewerFocus()` focuses the opener tile, else the picture last shown,
+  else the Select control; it does nothing when the page is hidden or a live
+  tile already kept the focus.
+- `drop()` closes the viewer after the removal when no survivor is left, so the
+  closing focus can never target a tile that is leaving.
+
+`shared/test/ui-media.js` (+36): one synthetic regression test covering Escape
+after navigation (opener), a removed opener (last shown tile), and the last
+tiles leaving (Select).
+
+`docs/tests.md`: the Photos grid keyboard row now states the viewer-closing
+focus rule and its three cases.
+
+## Tests
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression test before the fix | `node --test shared/test/ui-media.js` | 1 (failed at `Escape returns focus to the opener after navigation`) |
+| Suite after the fix | `node --test shared/test/ui-media.js` | 0 (20/20 pass, 0 fail) |
+| Syntax, source | `node --check shared/ui-media.js` | 0 |
+| Syntax, test | `node --check shared/test/ui-media.js` | 0 |
+
+Mutation checks (each reverted afterwards, file restored from a copy):
+
+- Without the close restore: fails at `Escape returns focus to the opener after navigation`.
+- With the opener only, no last-shown fallback: fails at `with the opener gone focus lands on the last viewed tile`.
+- With the old close-before-removal order: fails at `with no tile left the focus falls back to Select`.
+
+## Limits
+
+- The test runs in the synthetic DOM of `shared/test/ui-media.js`; it models
+  focus, focusability and the blur on hiding or removal, not real browser focus.
+- No real photos, device, screen input, contacts, signing, push or heavy build
+  were used.
+- `receipt.md` keeps the `docs/tests.md` row's status `new`: the rule is asserted
+  by the test above, but only in the synthetic DOM.
+
+# Receipt: Photos viewer focus after a removal (review HOLD fix, SubQ writer round 2/3)
+
+- Worktree: `t3-bb5f2800-59ac34f97ef4fc55`, branch base `0203cdd8` (the round-1 viewer-focus commit); this receipt is committed with the change.
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No time-zone or picker code changed. No device or input, contacts, signing, stash, push, delegation or heavy build.
+
+## HOLD
+
+Open A, press ArrowRight twice to C, remove A while the viewer is active, then Escape: the focus
+landed on B instead of C. Two causes:
+
+1. `drop()` moved the grid focus to the next survivor (B) when the focused opener tile A left,
+   even though the viewer was open and owns the keyboard.
+2. `returnViewerFocus()` returned early whenever any `hub-tile` held the focus, so the tile that
+   `drop()` had just focused was kept instead of the opener → last shown → Select order.
+
+## What changed
+
+`shared/ui-media.js`:
+
+- `drop()`: the grid focus restore runs only when no viewer is open (`!viewing`). A removal
+  behind the viewer moves no focus; closing the viewer returns it.
+- `returnViewerFocus()`: the `hub-tile` early return is gone. Closing always applies the one
+  order, the opener, else the picture last shown, else Select (the `page.hidden` guard stays).
+
+`shared/test/ui-media.js` (+36): two synthetic regressions. The first opens A, steps to C with
+ArrowRight (the focus stays on the opener, no viewer control is focused), removes A, asserts no
+tile took the keyboard, and asserts Escape lands on C. The second opens from B, focuses C behind
+the open viewer, and asserts Escape lands on B (the opener), not C.
+
+`docs/tests.md`: the Photos grid keyboard row now states both rules.
+
+## Exits (read from the log; pinned Node 22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node --test --test-name-pattern 'removing the opener\|focused behind' shared/test/ui-media.js` | 1 (both fail; Escape actual B, expected C; stray focus actual C, expected B) |
+| Suite after the fix | `node --test shared/test/ui-media.js` | 0 (22/22 pass, 0 fail) |
+| Mutant: both fixes reverted (HEAD `0203cdd8` code) | the same two tests | 1 (both fail) |
+| Mutant: only the `drop()` guard reverted | the same two tests | 1 (`the grid takes no keyboard while the viewer is open`) |
+| Mutant: only the `returnViewerFocus()` early return restored | the same two tests | 1 (the stray-focus test; expected B, actual C) |
+| Syntax | `node --check shared/ui-media.js` · `node --check shared/test/ui-media.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+Each mutant was reverted and the suite re-run green (22/22).
+
+## Limits
+
+- The test runs in the synthetic DOM of `shared/test/ui-media.js`: it models focus, focusability
+  and the blur on hiding or removal, not real browser focus or a rendered viewer.
+- No real photos, device, screen input, contacts, signing, push or heavy build were used.
+- No time-zone or day-picker behaviour was touched; the `TZ` pin of the suite is unchanged.
+
+---
