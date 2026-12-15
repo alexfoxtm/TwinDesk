@@ -11,6 +11,7 @@
 
   let overlay = null;
   let banner = null;
+  let opener = null; // the control the dialog was opened from, captured once on its first open
   let lastUpdates = null;
   let dismissedPromptFor = '';
   let bannerDismissedFor = '';
@@ -396,12 +397,57 @@
     // Release Notes
     notesBox.innerHTML = parseMarkdownNotes(u.releaseNotes);
 
+    // Only the first open captures the opener: a later show() (a state sync, the banner's
+    // Release notes) runs while the dialog is already up, when the focused control is one of
+    // its own, not the one the person came from.
+    if (overlay.hidden) {
+      const active = document.activeElement;
+      opener = active && active !== document.body && typeof active.focus === 'function' ? active : null;
+    }
     overlay.hidden = false;
     updateBtn.focus();
   }
 
+  // A modal dialog gives the keyboard back when it leaves. The opener may have been replaced
+  // or hidden while it was open: then nothing is focused rather than some unrelated control.
+  // A newer modal (the Photos viewer is underneath, but another prompt can be above) that
+  // holds the keyboard keeps it.
+  function restoreOpener() {
+    const target = opener;
+    opener = null;
+    if (!target) return;
+
+    const active = document.activeElement;
+    if (active && active !== document.body) {
+      if (typeof active.closest === 'function') {
+        const owner = active.closest('[aria-modal="true"]');
+        if (owner && owner !== overlay && shown(owner)) return;
+      } else if (typeof document.querySelectorAll === 'function') {
+        const modals = Array.from(document.querySelectorAll('[aria-modal="true"]'));
+        if (modals.some((m) => m !== overlay && shown(m) && typeof m.contains === 'function' && m.contains(active))) return;
+      }
+    }
+
+    let connected = true;
+    if (typeof target.isConnected === 'boolean') connected = target.isConnected;
+    else if (typeof document.contains === 'function') connected = document.contains(target);
+    if (!connected) return;
+    if (target.disabled || (typeof target.closest === 'function' && target.closest('[hidden], [inert]'))) return;
+
+    // Keep the page where it was: returning the keyboard must not scroll to the opener.
+    try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); }
+  }
+
+  function shown(node) {
+    if (!node || node.hidden) return false;
+    if (typeof node.getClientRects === 'function') return node.getClientRects().length > 0;
+    return true;
+  }
+
   function hide() {
-    if (overlay) overlay.hidden = true;
+    if (!overlay || overlay.hidden) return;
+    overlay.hidden = true;
+    restoreOpener();
   }
 
   function syncState(state) {

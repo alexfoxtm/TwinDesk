@@ -15,15 +15,55 @@ let activeElement = null;
 
 function el(tag) {
   return {
-    tag, className: '', hidden: false, disabled: false, title: '', textContent: '', innerHTML: '',
-    attrs: {}, children: [], scrollHeight: 0, clientHeight: 0, scrollWidth: 0, clientWidth: 0,
+    tag, className: '', hidden: false, disabled: false, inert: false, title: '', textContent: '', innerHTML: '',
+    attrs: {}, children: [], parent: null, lastFocus: null, focusCount: 0,
+    scrollHeight: 0, clientHeight: 0, scrollWidth: 0, clientWidth: 0,
     setAttribute(k, v) { this.attrs[k] = v; },
-    append(...items) { this.children.push(...items); },
+    getAttribute(k) { return this.attrs[k]; },
+    append(...items) { for (const item of items) { item.parent = this; this.children.push(item); } },
     insertBefore(node, before) {
       const i = this.children.indexOf(before);
       this.children.splice(i < 0 ? this.children.length : i, 0, node);
+      node.parent = this;
     },
-    focus() { activeElement = this; },
+    remove() {
+      if (!this.parent) return;
+      const i = this.parent.children.indexOf(this);
+      if (i >= 0) this.parent.children.splice(i, 1);
+      this.parent = null;
+    },
+    contains(other) {
+      for (let node = other; node; node = node.parent) if (node === this) return true;
+      return false;
+    },
+    matches(selector) {
+      return selector.split(',').map((s) => s.trim()).some((s) => {
+        const m = s.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+        if (!m) return this.tag.toUpperCase() === s.toUpperCase();
+        const name = m[1];
+        const value = this.attrs[name];
+        if (m[2] !== undefined) return value === m[2];
+        if (value !== undefined) return true;
+        // As in a browser, the hidden and inert properties reflect their attributes,
+        // so closest('[hidden], [inert]') sees a property set by the page, not only one
+        // written with setAttribute.
+        if (name === 'hidden') return this.hidden === true;
+        if (name === 'inert') return this.inert === true;
+        return false;
+      });
+    },
+    closest(selector) {
+      for (let node = this; node; node = node.parent) if (node.matches(selector)) return node;
+      return null;
+    },
+    get isConnected() {
+      let node = this;
+      while (node.parent) node = node.parent;
+      return node === body;
+    },
+    getClientRects() { return this.hidden ? [] : [{}]; },
+    focus(options) { this.focusCount += 1; activeElement = this; this.lastFocus = options || null; },
+    blur() { if (activeElement === this) activeElement = null; },
     get firstElementChild() { return this.children[0] || null; },
     querySelectorAll(selector) {
       const want = selector.toUpperCase();
@@ -49,6 +89,7 @@ const document = {
   createElement: (tag) => el(tag),
   getElementById: (id) => (id === 'content' ? content : null),
   get activeElement() { return activeElement; },
+  contains: (node) => body.contains(node),
   addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
 };
 const window = { addEventListener() {} };
@@ -193,5 +234,88 @@ longItems[longItems.length - 1].focus();
 event = press('Tab');
 assert.equal(event.prevented, true, 'Tab at the last control is contained when the notes fit both ways');
 assert.equal(document.activeElement, longItems[0], 'a body that fits both ways is skipped: Tab wraps to the first control');
+
+// Focus return: dismissing the dialog gives the keyboard back to the control that opened it,
+// even when that control sits in a modal underneath (the Photos viewer). A later show() while
+// the dialog is already open does not replace the opener, a newer modal that holds the
+// keyboard keeps it, and a removed opener is never replaced by an unrelated control.
+modal.hide();
+
+const viewer = el('div');
+viewer.setAttribute('role', 'dialog');
+viewer.setAttribute('aria-modal', 'true');
+const tile = el('button');
+const sibling = el('button');
+viewer.append(tile, sibling);
+body.append(viewer);
+
+tile.focus();
+modal.show({ latest: '3.3.5-1', releaseNotes: 'x' });
+assert.equal(document.activeElement, refs().updateBtn, 'the dialog takes the keyboard');
+refs().linkBtn.focus();
+modal.show({ latest: '3.3.5-1', releaseNotes: 'x' }); // already open: the opener is not recaptured
+event = press('Escape');
+assert.equal(overlay.hidden, true, 'Escape closes the dialog');
+assert.equal(document.activeElement, tile, 'the keyboard goes back to the opener, not a control of the dialog');
+assert.equal(tile.lastFocus && tile.lastFocus.preventScroll, true, 'the return does not scroll to the opener');
+assert.equal(viewer.hidden, false, 'the Photos viewer underneath stays open');
+
+tile.focus();
+modal.show({ latest: '3.3.5-1', releaseNotes: 'x' });
+const other = el('div');
+other.setAttribute('aria-modal', 'true');
+const otherBtn = el('button');
+other.append(otherBtn);
+body.append(other);
+otherBtn.focus();
+modal.hide();
+assert.equal(document.activeElement, otherBtn, 'a newer modal holding the keyboard keeps it');
+
+tile.focus();
+modal.show({ latest: '3.3.5-1', releaseNotes: 'x' });
+tile.remove();
+refs().updateBtn.blur();
+modal.hide();
+assert.equal(document.activeElement, null, 'a removed opener leaves nothing focused');
+assert.equal(document.activeElement === sibling, false, 'no unrelated control is focused instead');
+
+// An opener that is still connected can be unreachable when the dialog closes: an ancestor
+// hidden meanwhile, the control itself disabled, or an inert subtree. A browser drops a
+// focus() there silently, so the page checks first. focusCount proves no focus was even
+// attempted, not merely that it did not take. The hidden ancestor keeps the opener
+// connected (isConnected ignores visibility), which is the case that matters.
+function unreachableCase(name, mutate) {
+  const wrap = el('div');
+  const btn = el('button');
+  wrap.append(btn);
+  body.append(wrap);
+  btn.focus();
+  modal.show({ latest: '3.3.5-1', releaseNotes: 'x' });
+  assert.equal(document.activeElement, refs().updateBtn, `the dialog takes the keyboard from the ${name} opener`);
+  mutate(wrap, btn);
+  assert.equal(btn.isConnected, true, `the ${name} opener is still connected`);
+  const attempts = btn.focusCount;
+  modal.hide();
+  assert.equal(btn.focusCount, attempts, `no focus is attempted on an opener with ${name}`);
+  assert.notEqual(document.activeElement, btn, `the keyboard does not go to an opener with ${name}`);
+  wrap.remove();
+}
+
+unreachableCase('a hidden ancestor', (wrap) => { wrap.hidden = true; });
+unreachableCase('a disabled control', (wrap, btn) => { btn.disabled = true; });
+unreachableCase('an inert subtree', (wrap) => { wrap.setAttribute('inert', ''); });
+
+// focus({ preventScroll }) is not everywhere: a control that rejects the option still gets
+// the plain focus rather than losing it.
+const plain = el('button');
+plain.focus = function (options) {
+  if (options) throw new TypeError('focus options are not supported');
+  activeElement = this;
+};
+body.append(plain);
+plain.focus();
+modal.show({ latest: '3.3.5-1', releaseNotes: 'x' });
+modal.hide();
+assert.equal(document.activeElement, plain, 'without focus options the plain focus is used');
 
 console.log('ui-updater-modal: synthetic releases render their own versions and notes');
