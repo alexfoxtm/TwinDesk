@@ -236,6 +236,65 @@ async function main() {
     notifs.pop.gone('lp1');
   }
 
+  // Direct: a window's button or dismiss answers for the notification it displays and for the
+  // session still live, never for a newer same-ID notification from another device.
+  {
+    const { notifs, server } = directFixture();
+    notifs.getSettings().notifs.style = 'twindesk';
+    const sent = [];
+    server.sendToClient = (m) => { sent.push(m); return true; };
+    const T = require('../../shared/protocol.js').T;
+    const post = (id, actions) => server.emit(`t:${T.NOTIF}`, { id, app: 'mail', title: id, actions }, server.current, {});
+    const a = { deviceId: 'phone-a', pairId: 'pair-a' };
+    const b = { deviceId: 'phone-b', pairId: 'pair-b' };
+    const win = (id, from) => notifs.pop.wins.find((w) => w.id === id && w.item.from === from);
+    // A posts, then B connects and posts the same ID: two windows, B's row newest.
+    const twoWindows = (id) => {
+      server.current = a;
+      post(id, ['Read']);
+      const wa = win(id, 'phone-a');
+      assert.ok(wa, `direct: A has its ${id} window`);
+      const sa = wa.win.webContents;
+      server.current = b;
+      post(id, ['Archive', 'Read']);
+      const wb = win(id, 'phone-b');
+      assert.ok(wb && wb !== wa, `direct: B gets its own ${id} window beside A’s`);
+      return { wa, wb, sa, sb: wb.win.webContents };
+    };
+
+    const act = twoWindows('act1');
+    ipc.on.get('notifpop:act')({ sender: act.sa }, 0);
+    assert.deepStrictEqual(sent, [], 'direct: A’s Read never sends B’s Archive');
+    assert.ok(notifs.pop.wins.includes(act.wb), 'direct: B’s window is untouched');
+    ipc.on.get('notifpop:act')({ sender: act.sb }, 0);
+    assert.deepStrictEqual(sent, [{ t: 'notif.act', id: 'act1', i: 0 }], 'direct: B’s own button still sends');
+    sent.length = 0;
+    notifs.pop.closeAll();
+
+    const dis = twoWindows('dis1');
+    ipc.on.get('notifpop:dismiss')({ sender: dis.sa });
+    assert.deepStrictEqual(sent, [], 'direct: A’s dismiss never sends to B');
+    assert.ok(notifs.pop.wins.includes(dis.wb), 'direct: B’s window stays after A’s dismiss');
+    assert.ok(notifs.history.some((h) => h.id === 'dis1' && h.from === 'phone-b'), 'direct: and B’s history');
+    notifs.pop.closeAll();
+
+    twoWindows('gone1');
+    server.emit('t:notif.gone', { id: 'gone1' }, a, {});
+    assert.ok(win('gone1', 'phone-b'), 'direct: A’s gone leaves B’s window');
+    assert.ok(notifs.history.some((h) => h.id === 'gone1' && h.from === 'phone-b'), 'direct: and B’s history');
+    notifs.pop.closeAll();
+
+    // B connects but posts nothing: A’s row is still shown, yet its session is no longer live.
+    server.current = a;
+    post('live1', ['Read']);
+    const live = win('live1', 'phone-a');
+    server.current = b;
+    sent.length = 0;
+    ipc.on.get('notifpop:act')({ sender: live.win.webContents }, 0);
+    assert.deepStrictEqual(sent, [], 'direct: a window from a session that is no longer live sends nothing');
+    notifs.pop.closeAll();
+  }
+
   // Mesh pop-up: same hold while the TwinDesk window is up.
   {
     const { notifs, bus, P } = meshFixture();

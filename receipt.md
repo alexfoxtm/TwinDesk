@@ -4098,3 +4098,70 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-vers
 | `node --check` on `shared/notifpop.js`, `mac/mesh/notifs.js`, `shared/test/notifpop.js`, `shared/test/notif-quiet-wiring.js`, `mac/mesh/test/notif-actions.test.js` | 0 each |
 
 Direct uses the same `NotifPop`; its pop-up path is exercised in `shared/test/notif-quiet-wiring.js` (a user-closed transfer stays closed, then the phone's gone lets a reused ID show). No device, input, signing, push or heavy build was used. A real Electron window was not exercised; the suites stub Electron.
+
+## 2026-12-15 · Round 2: Direct action binding and exact gone
+
+- worktree: `~/.t3/worktrees/twindesk/t3-d7da5174-472af12a2df834e5`
+- branch: `t3/scope-popup-transfer-identity`, base `0e4afed0` (unchanged; fork main `de69cb56` was checked, not merged)
+
+### Why
+
+A reviewer reproduced an introduced Direct High: after phone A's pop-up was shown, phone B connected and posted the same notification ID. A's window survived, but clicking its Read ran the first history row with that ID, which was B's, so B's Archive was sent. `shared/notifacts.js` `act`/`dismiss` looked up by ID alone and `mac/notifs.js` `send` used whichever client was current. A second gap: a user close removes the pop-up window and sets the `(from, id)` progress mark, so a genuine Mesh gone found no matching window, never reached `NotifPop.gone`, and left the next transfer with that ID invisible.
+
+### What changed
+
+- `shared/notifacts.js` (`withPhoneActions`): `shownItem(id, from)` selects the exact origin when given, else only an ID one origin has. `act(id, i, from)` and `dismiss(id, from)` use it, so a window answers for what it displays. `gone(id, from)` scopes the history row, the pop-up and the live toast to that origin when one is given; no origin keeps the old all-ID behavior for older senders.
+- `mac/notifs.js`: `send(m, item)` sends only when `server.current` is that item's device (and pairing, when the item names one). The native toast keeps `tdOrigin`; the gone wrapper forwards the origin and scopes its sound release. `t:notif.gone` passes its session's device.
+- `mac/ipc.js`: the list's act/dismiss forwards the row's `from`, which the page already sends.
+- `mac/mesh/notifs.js` `_goneFrom`: when no matching window was closed, a genuine gone with an origin still calls `pop.gone(id, from)`, which clears that exact close mark. `_closeMatchingPopup` is unchanged for dismiss, so a dismiss with no popup still returns false and clears nothing. `NotifPop` keeps the exact key; `_explicitPopupOrigin` is untouched.
+- Multi-device metadata was not broadened. `remember` still drops `live`, so no Multi-device item can set the close mark today; the clearing is latent wiring, not a reproduced transfer.
+
+### Tests first
+
+New Direct A/B assertions in `shared/test/notif-quiet-wiring.js` and `genuineGoneClearsWithoutWindow` in `mac/mesh/test/notif-actions.test.js`, run before the code change:
+
+| Command | Exit | First failure |
+|---|---|---|
+| `node shared/test/notif-quiet-wiring.js` | 1 | `direct: A’s Read never sends B’s Archive` |
+| `NODE_PATH=<repo>/mac/node_modules node mac/mesh/test/notif-actions.test.js` | 1 | `gone clears the exact transfer even with no window` |
+
+### After the change
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Command | Exit |
+|---|---|
+| `node shared/test/notif-quiet-wiring.js` | 0 |
+| `NODE_PATH=<repo>/mac/node_modules node mac/mesh/test/notif-actions.test.js` | 0 |
+| `node shared/test/notifpop.js` | 0 |
+| `node shared/test/notif-quiet.js` | 0 |
+| `node shared/test/notif-copy.js` | 0 |
+| `node shared/test/notif-guard.js` | 0 |
+| `node shared/test/notif-origin.js` | 0 |
+| `node shared/test/notif-look.js` | 0 |
+| `node shared/test/notif-from-apps.js` | 0 |
+| `node shared/test/notificon.js` | 0 |
+| `node shared/test/device-overview-top.js` | 0 |
+| `node shared/test/i18n-mac-features.js` | 0 |
+| `node shared/test/otp-offer.js` | 0 |
+| `node shared/test/phone-apps-ui.test.js` | 0 |
+| `node shared/test/profile-apps-visibility.js` | 0 |
+| `NODE_PATH=<repo>/mac/node_modules node --test mac/test/notif-reply.test.js mac/test/notif-open-app.test.js mac/test/notif-launch.test.js` | 0 (61 tests, 61 pass) |
+| `NODE_PATH=<repo>/mac/node_modules node --test mac/test/ios-native-screen.test.js` | 0 |
+| `NODE_PATH=<repo>/mac/node_modules node mac/test/notif-gear-settings.js` | 0 |
+| `NODE_PATH=<repo>/mac/node_modules node mac/test/notification-permission.js` | 0 |
+| `NODE_PATH=<repo>/mac/node_modules node mac/test/otp-privacy.test.js` | 0 |
+| `NODE_PATH=<repo>/mac/node_modules node mac/test/otp-type-shortcut.test.js` | 0 |
+| `node --check` on `shared/notifacts.js`, `mac/notifs.js`, `mac/mesh/notifs.js`, `mac/ipc.js`, `shared/test/notif-quiet-wiring.js`, `mac/mesh/test/notif-actions.test.js` | 0 each |
+
+### Compatibility with fork main
+
+`git merge-tree --write-tree --merge-base=0e4afed0 <our tree> origin/main` (`de69cb56`) auto-merges `mac/mesh/notifs.js`, `mac/mesh/test/notif-actions.test.js` and `docs/tests.md`; the only conflict is `receipt.md`, which both sides append to. The branch base was not changed. Semantically, main rewrote `_closeMatchingPopup`, `_explicitPopupOrigin` and `dismiss`; after a merge both sides land, so the exact-origin suppression clearing still passes `from`, while the choice between this branch's origin-aware window close and main's single-window fail-closed rule stays a deliberate merge decision. It does not affect the Direct binding, which is in `shared/notifacts.js`, `mac/notifs.js` and `mac/ipc.js`, files identical on both branches.
+
+### Shared sweep
+
+`node shared/test/*.js` except `movebench.js` (374 runs): 12 failed (`ble-lan`, `cableonly`, `cam-multi.test`, `fx2-welcome`, `hub-audio-route.test`, `laptop-power-servers`, `locktunnel`, `photobackup-flow`, `proximity-lock`, `quiet-servers`, `reclaim`, `tailnet-5g`), each exit 1. The same 12 exit 1 from a `git archive 0e4afed0` tree with the same `NODE_PATH` (e.g. `Cannot find module 'ws'`), so none matches this change.
+
+### Limits
+
+No device, contacts, input, signing, stash, push, delegation or heavy build was used. No real Electron window was exercised; the suites stub Electron. The Multi-device suppression clearing is asserted with a stub pop-up because Multi-device items carry no live metadata.

@@ -95,7 +95,11 @@ function goneClosesOnlyThatSessionsPopup() {
   ];
   f.notifs.pop = {
     wins: [{ id: 'n1', item: { from: 'phone' } }],
-    gone(id) { closed.push(id); this.wins = this.wins.filter((w) => w.id !== id); },
+    gone(id, from) {
+      const before = this.wins.length;
+      this.wins = this.wins.filter((w) => w.id !== id || (from !== undefined && w.item.from !== from));
+      if (this.wins.length !== before) closed.push(id);
+    },
   };
   f.bus.emit('notif.gone', { id: 'n1' }, 'other');
   assert.deepStrictEqual(closed, [], 'a different session does not close this popup');
@@ -119,7 +123,11 @@ function goneClosesOnlyThatSessionsPopup() {
   f.notifs.history = [{ id: 'n3', from: 'phone', title: 'No origin' }];
   f.notifs.pop = {
     wins: [{ id: 'n3', item: {} }],
-    gone(id) { stayed.push(id); },
+    gone(id, from) {
+      const before = this.wins.length;
+      this.wins = this.wins.filter((w) => w.id !== id || (from !== undefined && w.item.from !== from));
+      if (this.wins.length !== before) stayed.push(id);
+    },
   };
   assert.strictEqual(f.notifs.dismiss('n3'), true, 'history can still be dismissed');
   assert.deepStrictEqual(stayed, [], 'a popup with no origin stays up');
@@ -139,7 +147,11 @@ function goneClosesPopupAfterHistoryCleared() {
       { id: 'both', item: { from: 'phone' } },
       { id: 'both', item: { from: 'other' } },
     ],
-    gone(id, from) { closed.push(id); this.wins = this.wins.filter((w) => w.id !== id || (from !== undefined && w.item.from !== from)); },
+    gone(id, from) {
+      const before = this.wins.length;
+      this.wins = this.wins.filter((w) => w.id !== id || (from !== undefined && w.item.from !== from));
+      if (this.wins.length !== before) closed.push(id);
+    },
   };
   f.bus.emit('notif.gone', { id: 'n1' }, 'phone');
   assert.deepStrictEqual(closed, ['n1'], 'a cleared history still closes the matching popup');
@@ -159,6 +171,33 @@ function goneClosesPopupAfterHistoryCleared() {
   f.notifs.pop = { gone(id) { closed.push('untracked:' + id); } };
   f.bus.emit('notif.gone', { id: 'n1' }, 'phone');
   assert.deepStrictEqual(closed, ['n1', 'both', 'left'], 'a popup that does not expose origins is left alone');
+}
+
+// A genuine phone gone clears that transfer's user-close mark even when its window is already
+// gone (the user closed it); a dismiss with no matching popup still reports false and clears
+// nothing. Multi-device items carry no live metadata, so this is the wiring, not a repro.
+function genuineGoneClearsWithoutWindow() {
+  const f = fixture();
+  f.notifs.history = [];
+  f.notifs.live = new Set();
+  const calls = [];
+  f.notifs.pop = { wins: [], gone(id, from) { calls.push([id, from]); } };
+  f.bus.emit('notif.gone', { id: 'n1' }, 'phone');
+  assert.deepStrictEqual(calls, [['n1', 'phone']], 'gone clears the exact transfer even with no window');
+  assert.strictEqual(f.notifs.dismiss('n2'), false, 'dismiss with no popup and no history stays false');
+  assert.deepStrictEqual(calls, [['n1', 'phone']], 'and clears nothing');
+  // Another origin's same-ID window stays up, and only this origin's mark is named.
+  f.notifs.pop = {
+    wins: [{ id: 'n3', item: { from: 'other' } }],
+    gone(id, from) { calls.push([id, from]); this.wins = this.wins.filter((w) => w.id !== id || w.item.from !== from); },
+  };
+  f.bus.emit('notif.gone', { id: 'n3' }, 'phone');
+  assert.deepStrictEqual(calls, [['n1', 'phone'], ['n3', 'phone']], 'the exact origin is named');
+  assert.strictEqual(f.notifs.pop.wins.length, 1, 'another origin’s window stays');
+  // A matching window takes one gone, not a second for the cleared mark.
+  f.notifs.pop = { wins: [{ id: 'n4', item: { from: 'phone' } }], gone(id, from) { calls.push([id, from]); this.wins = []; } };
+  f.bus.emit('notif.gone', { id: 'n4' }, 'phone');
+  assert.deepStrictEqual(calls.filter(([id]) => id === 'n4'), [['n4', 'phone']], 'one gone for a shown window');
 }
 
 // One ID can be two windows on one origin (a pinned draft and a new offer) or on two. Gone names
@@ -369,6 +408,7 @@ try {
   refusesRelayAndDisconnectedActions();
   goneClosesOnlyThatSessionsPopup();
   goneClosesPopupAfterHistoryCleared();
+  genuineGoneClearsWithoutWindow();
   goneClosesOwnPopupWhileDraftPinned();
   consentFollowsNotificationOrigin();
   clickBindingStaysWithThePostingPhone();

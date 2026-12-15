@@ -102,15 +102,24 @@ function withPhoneActions(Cls) {
       require('electron').clipboard.writeText(text);
       return true;
     },
-    // Gone here: from the list, and its notification closed.
-    gone(id) {
+    // The history item a shown notification stands for: its exact origin when the window names
+    // one, else only an ID one origin has. A newer post with the same ID never answers for it.
+    shownItem(id, from) {
+      const all = (this.history || []).filter((h) => h && h.id === id);
+      if (typeof from === 'string' && from) return all.find((h) => h.from === from) || null;
+      return all.length === 1 ? all[0] : null;
+    },
+    // Gone here: from the list, and its notification closed. An origin scopes it to that
+    // device's row and window; without one, every same-ID row goes (an older phone sends none).
+    gone(id, from) {
       id = str(id, 200);
       if (!id) return;
-      if (this.pop) this.pop.gone(id);
+      const scope = typeof from === 'string' && from ? from : undefined;
+      if (this.pop) this.pop.gone(id, scope);
       const had = (this.history || []).length;
-      this.history = (this.history || []).filter((h) => h.id !== id);
+      this.history = (this.history || []).filter((h) => h.id !== id || (scope !== undefined && h.from !== scope));
       for (const n of [...(this.live || [])]) {
-        if (n.tdId !== id) continue;
+        if (n.tdId !== id || (scope !== undefined && n.tdOrigin !== scope)) continue;
         try { n.close(); } catch {}
         if (this.live instanceof Set) this.live.delete(n);
         else this.live = this.live.filter((x) => x !== n);
@@ -127,17 +136,16 @@ function withPhoneActions(Cls) {
       this.changed();
       return true;
     },
-    act(id, i) {
-      const item = (this.history || []).find((h) => h.id === id);
+    act(id, i, from) {
+      const item = this.shownItem(id, from);
       if (!item || !Number.isInteger(i) || !(item.actions || [])[i]) return false;
-      this.send({ t: 'notif.act', id: item.id, i });
-      return true;
+      return this.send({ t: 'notif.act', id: item.id, i }, item) !== false;
     },
-    dismiss(id) {
-      const item = (this.history || []).find((h) => h.id === id);
+    dismiss(id, from) {
+      const item = this.shownItem(id, from);
       if (!item) return false;
-      this.send({ t: 'notif.dismiss', id: item.id });
-      this.gone(item.id);
+      this.send({ t: 'notif.dismiss', id: item.id }, item);
+      this.gone(item.id, item.from);
       return true;
     },
   });

@@ -78,10 +78,10 @@ class Notifs extends EventEmitter {
       this.emit('change');
     });
     server.on(`t:${T.NOTIF}`, (m, ctx, ws) => this._show(m, ctx, ws));
-    server.on('t:notif.gone', (m) => {
+    server.on('t:notif.gone', (m, ctx) => {
       const offer = m && typeof m.id === 'string' ? this.otp.findByNotif(m.id) : null;
       if (offer && offer.source === 'notif' && offer.sources.size === 1) this.otp.clearSource('notif', offer.phoneId);
-      this.gone(m.id);
+      this.gone(m.id, ctx && ctx.deviceId);
     }); // gone from the phone (shared/notifacts.js)
     helper.on('ready', () => this._watch());
     helper.on('event', (name, ev) => {
@@ -389,6 +389,7 @@ class Notifs extends EventEmitter {
       } catch (_) { /* no notification centre */ }
     });
     n.tdId = item.id;
+    if (from) n.tdOrigin = from;
     n.on('action', (_e, i) => {
       if (otpOffer && i === 0) return void this.useOtp(otpOffer.id);
       const copyIndex = otpOffer ? 1 : 0;
@@ -430,7 +431,15 @@ class Notifs extends EventEmitter {
 
   sendReply(_item, m) { return this.server.sendToClient(m); }
 
-  send(m) { if (this.server.current) this.server.sendToClient(m); }
+  // Only the live session the shown notification belongs to may receive its action or dismiss:
+  // another device (or a newer pairing of this one) never gets it.
+  send(m, item) {
+    const c = this.server.current;
+    if (!c || !item || c.deviceId !== item.from) return false;
+    if (item.pairId && c.pairId !== item.pairId) return false;
+    this.server.sendToClient(m);
+    return true;
+  }
   changed() { this.emit('change'); }
 
   // A sounding toast shown here: held until it clears, one count per show, so a re-post never
@@ -511,9 +520,9 @@ withPhoneActions(Notifs);
 // own hold once (its close already did when it fired). A later toast with the same id keeps
 // the hold until that later toast is gone.
 const prevGone = Notifs.prototype.gone;
-Notifs.prototype.gone = function (id) {
-  const doomed = [...(this.live || [])].filter((n) => n && n.tdId === id);
-  const ret = prevGone.call(this, id);
+Notifs.prototype.gone = function (id, from) {
+  const doomed = [...(this.live || [])].filter((n) => n && n.tdId === id && (!from || n.tdOrigin === from));
+  const ret = prevGone.call(this, id, from);
   try {
     for (const n of doomed) {
       if (!n.tdSoundHeld) continue;

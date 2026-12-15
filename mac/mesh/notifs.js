@@ -443,7 +443,12 @@ class Notifs extends EventEmitter {
     }
     // The popup is independent of history and of the system toast. A cleared list still closes
     // a window whose origin is this session. A missing or different origin stays up.
-    this._closeMatchingPopup(id, from);
+    const matched = this._closeMatchingPopup(id, from);
+    // A window the user already closed leaves no match, but a genuine gone still ends this exact
+    // transfer: clear its close mark, or the next transfer reusing the ID stays invisible.
+    if (!matched && this.pop && typeof this.pop.gone === 'function' && Array.isArray(this.pop.wins) && id && from) {
+      this.pop.gone(id, from);
+    }
     const offer = id ? this.otp.findByNotif(id, from) : null;
     if (offer && offer.source === 'notif' && offer.sources.size === 1) this.otp.clearSource('notif', from);
     if (this.history.length !== before) this.changed();

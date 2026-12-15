@@ -959,8 +959,8 @@ function setupIpc(ctx) {
       return typeof r.chat === 'string' && ctx.chats?.reply?.(r.chat, r.text, r.image, r.remove === true, r.from, r.replySession) === true;
     }
     if (typeof r.id !== 'string' || !r.id) return false;
-    if (r.dismiss) return ctx.notifs?.dismiss?.(r.id) === true;
-    if (Number.isInteger(r.act)) return ctx.notifs?.act?.(r.id, r.act) === true;
+    if (r.dismiss) return ctx.notifs?.dismiss?.(r.id, r.from) === true;
+    if (Number.isInteger(r.act)) return ctx.notifs?.act?.(r.id, r.act, r.from) === true;
     return ctx.notifs?.reply?.(r.id, r.text, r.from, r.replySession) === true;
   });
   ipcMain.handle('copyNotif', (event, arg) => {
