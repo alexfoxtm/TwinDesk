@@ -5748,3 +5748,46 @@ The round-1 receipt ended with an extra blank line; it is removed here, so
 
 - Receipt-only: no product or test file edited, no build ran.
 - No device, contact, signing, stash, push or delegation.
+
+---
+
+# Receipt: NectarLink comparison, round 1/3 (SubQ writer docs)
+
+- Worktree: this one, branch `t3/0c5c64f5`, base `9015a9a4` (fork main, 2026-12-15).
+- NectarLink side: public `main` `d52ee4fe9a606072ff611e216f82b130e456cae3` (2026-12-15),
+  read-only, with the full survey from `refs/twindesk-audits/1213/nectarlink/main`
+  `3b492209d37e79e8ecf13b7ae7888e26a353ca37` (2026-12-13). Each cited path was rechecked at the
+  public tip (`git ls-remote` and a read-only `git fetch` of that commit, no remote added).
+- Files: `docs/nectarlink.md` (new), `docs/architecture.md` (one Related documents row),
+  this receipt. No product or test file edited.
+- Direction: fresh comparison, no copying of NectarLink code or assets. No device or input,
+  no contacts, no signing, no stash, no push, no delegation, no heavy build.
+
+## Coverage
+
+NectarLink's guide families were checked one by one against fork code. Covered families and
+their fork evidence are in the doc's Already covered table. The earlier Home keyboard, Photos
+dates and pause findings are deliberately not repeated.
+
+## Findings recorded (prioritized)
+
+| # | Gap | NectarLink evidence | Fork evidence it is missing | Size |
+|---|---|---|---|---|
+| 1 | Global command palette | `desktop/app/src/command_palette.rs`, `palette.rs`, `qml/components/CommandPalette.qml`, guide `desktop-surfaces.md` §4 | no palette; actions only in per-feature global shortcuts (`mac/main.js`, `mac/fclip.js`, `mac/notifs.js`) and Settings search (`shared/search-index.js`) | medium |
+| 2 | Type on phone without mirroring | `home_layout.rs` (`typeOnPhone`), `command_palette.rs` (`action:type_on_phone:`), guide `input-and-control.md` §2 | `in.text` senders are only screen viewers (`android/.../web/viewer.js:1386`, `ios/TwinDesk/Core/Screen.swift:700`) | medium |
+| 3 | Trigger-action rules | `desktop/app/src/automations.rs`, guide `desktop-surfaces.md` §7 | no rule engine; only event handlers | medium |
+| 4 | Headless node and CLI | `core/nectarlink-cli/src/daemon/*`, guide `headless.md` | app-owned session; `docs/local-api.md` API only | larger |
+| 5 | Rich clipboard flavors | `desktop/app/src/mac/clipboard.rs` (`Clip::Text{html,rtf}`, `read_files`, `write_files`) | `mac/clipboard.js` is text and images; `shared/clipsync.js` has no file contents | medium |
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 28 files, 28 reachable, 0 not`) |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- No build or device; NectarLink's Mac app was read, not run.
+- NectarLink's main moves quickly; the paths were checked at `d52ee4fe` and line numbers may drift.
+- "Covered" means the family exists in the fork, not that every option matches.
