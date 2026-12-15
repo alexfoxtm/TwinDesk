@@ -80,6 +80,7 @@ UI.tab({
     const canTrash = () => canRemove() && !!(UI.state && UI.state.hub && UI.state.hub.perm && UI.state.hub.perm.media && UI.state.hub.perm.media.trash);
     const status = el('span', { class: 'hint hub-media-status', attrs: { 'data-literal': '', role: 'status', 'aria-live': 'polite' } });
     const daySelect = el('select', { class: 'hub-media-day-select', attrs: { 'aria-label': tr('Loaded day to select'), 'aria-describedby': 'hub-media-limit', 'data-literal': '' } });
+    const dayOptions = new Map(); // day key -> its option, so a page or one removal touches only what changed
     daySelect.onchange = () => { pickedDay = daySelect.value; selectionLimitNote = false; paint(); };
     daySelect.onblur = () => paint();
     const dayBtn = UI.button(tr('Select loaded day'), () => selectDay(), 'small');
@@ -678,10 +679,22 @@ UI.tab({
         const sig = days.map((d) => `${d.key}:${d.ids.length}:${d.label}`).join('|');
         if (sig !== daySig) {
           daySig = sig;
-          daySelect.replaceChildren(...days.map((d) => el('option', {
-            value: d.key,
-            text: tr('{day} ({count} loaded)', { day: d.label, count: d.ids.length }),
-          })));
+          // Keep the options whose day is still loaded and update their labels in place: a page
+          // adds only its new days and a removal changes one count, instead of rebuilding all.
+          const wanted = new Set(days.map((d) => d.key));
+          for (const [key, option] of dayOptions) if (!wanted.has(key)) { option.remove(); dayOptions.delete(key); }
+          const options = days.map((d) => {
+            const text = tr('{day} ({count} loaded)', { day: d.label, count: d.ids.length });
+            let option = dayOptions.get(d.key);
+            if (!option) {
+              option = el('option', { value: d.key, text });
+              dayOptions.set(d.key, option);
+            } else if (option.textContent !== text) option.textContent = text;
+            return option;
+          });
+          if (daySelect.children.length !== options.length || options.some((o, i) => daySelect.children[i] !== o)) {
+            daySelect.replaceChildren(...options);
+          }
         }
         daySelect.value = pickedDay;
       }
