@@ -4070,3 +4070,58 @@ Build 173 (`1561974d`) failed the arm64 Release build at `Pages.swift`: `Orienta
 | Runner syntax | `python3 -m py_compile ios/test/run-orientation-mask.py` | 0 |
 
 No production edits. No device, signing, app build, push or delegation.
+
+---
+
+# Receipt: Home tiles keyboard editor (SubQ writer, round 2/3)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-2f971f8a-8cb837f55975d9f0`
+- Branch: `t3/mac-home-keyboard-accessibility`, round-1 head `334d25ce`
+- Direction: verify the round-1 change, correct its docs row, and record this
+  receipt (round 1 shipped without one). No runtime change, no device input.
+
+## Baseline
+
+The round-1 change is `shared/ui-device-parts.js` (+ the new fixture
+`shared/test/device-tiles-keyboard.js`). To show the fixture actually measures
+the change, the same test was run in an isolated copy
+(`~/orca/tmp/t3-kbd-round2/base`) against the pre-change runtime
+(`git show 40e22365:shared/ui-device-parts.js`):
+
+| Check | Command (isolated copy) | Exit |
+|---|---|---|
+| Baseline, pre-change runtime | `node shared/test/device-tiles-keyboard.js` | 1 (`AssertionError: drawn in the standard order`; tiles carry no `dataset.tile`) |
+
+## What changed in round 2
+
+No production code (`shared/ui-device-parts.js` is untouched).
+
+- `shared/test/device-tiles-keyboard.js`: the negative cases now assert the
+  focus as well as the order. Outside Customize the focused tile keeps its
+  focus after an arrow and Delete, and a modified arrow (Alt, Meta, Ctrl) keeps
+  it too. The docs row already claimed this; the fixture did not check it.
+- `docs/tests.md`: the "Mac Home tiles keyboard" row was appended after the
+  Proposed tests table, though its test is in this tree. It moved to the end
+  of the Existing coverage table, wording and status `new` unchanged, so the
+  coverage map matches the doc's own rule ("A row is existing only when a test
+  in this tree asserts that rule").
+
+## Tests (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the
+`.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Keyboard fixture, green | `node shared/test/device-tiles-keyboard.js` | 0 (`keyboard reorder, removal and focus retention passed`) |
+| Syntax, fixture | `node --check shared/test/device-tiles-keyboard.js` | 0 |
+| Syntax, runtime | `node --check shared/ui-device-parts.js` | 0 |
+| Related suites that load `ui-device-parts.js` | `profile-apps-visibility`, `device-overview-top`, `phone-apps-ui.test`, `i18n-mac-features` | 0 each |
+
+## Limitations
+
+- The fixture is a synthetic DOM in a `vm`: it models focus, removal-blur and
+  key bubbling, but it is not real browser focus. No real rendered browser
+  check ran, and there was no pointer drag or device input.
+- No Android, iOS, Mac or Electron build ran; the change is shared JS only.
+- Nothing was pushed, stashed or signed.

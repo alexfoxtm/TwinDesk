@@ -185,9 +185,11 @@ const saved = () => JSON.parse(localStorage.getItem('twindesk.tiles.home') || 'n
 assert.deepEqual(order(), ['a', 'b', 'c'], 'drawn in the standard order');
 
 // Outside Customize the tiles are shortcuts: arrows and Delete change nothing.
+tile('a').focus();
 press(tile('a'), 'ArrowRight');
 press(tile('a'), 'Delete');
 assert.deepEqual(order(), ['a', 'b', 'c'], 'keys outside customization change nothing');
+assert.equal(document.activeElement.dataset.tile, 'a', 'focus stays outside customization');
 
 assert.equal(tiles.toggle(), true, 'Customize starts the editor');
 
@@ -221,7 +223,9 @@ assert.equal(document.activeElement.dataset.tile, 'a', 'focus stays after moving
 // A modifier keeps its own meaning.
 press(document.activeElement, 'ArrowRight', { altKey: true });
 press(document.activeElement, 'ArrowRight', { metaKey: true });
+press(document.activeElement, 'ArrowRight', { ctrlKey: true });
 assert.deepEqual(order(), ['a', 'b', 'c'], 'a modified arrow does not reorder');
+assert.equal(document.activeElement.dataset.tile, 'a', 'a modified arrow keeps the focus');
 
 // Delete removes it, and the focus lands on the tile that took its place.
 press(document.activeElement, 'Delete');
