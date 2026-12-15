@@ -12407,3 +12407,46 @@ Logs are under `~/orca/tmp/` (`nl-regressions.log`, `nl-fallback.log`, `peer-hel
 - Synthetic contexts and inert messages only: no device, screen input, tap, real file transfer, contact, credential, signing, push, stash, delegation or heavy build was used.
 - The combined sender harness still does not exercise the held Bluetooth path; `shared/test/netlink-regressions.js` drives NetLink directly with synthetic sessions, and `mac/test/peer-held-owner.test.js` drives `Peer` with a stub server.
 - These checks report behavior at one tree; they do not decide which side should change.
+
+---
+
+# Receipt: time-only outbox updates refresh only the age hints
+
+- Branch: `t3/refresh-outbox-age-hints`, fast-forwarded cleanly to `ada3cfb4` (`git merge --ff-only`, no stash, no push).
+- Files: `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, one row in `docs/tests.md`, this receipt. No device or screen input, real data, signing, stash, push, delegation or heavy build.
+
+## Why
+
+`shared/ui-outbox.js` keyed its redraw on `JSON.stringify(view) + Math.floor(Date.now() / 60000)`. `UI.ago` (`mac/control.js`) rounds: seconds under a minute, then minutes, then hours, then a date. So an age can cross a rounding boundary (59 s → 1 min, or an hour boundary) *inside* one clock minute and stay stale, while a minute tick rebuilds all rows even when a row older than an hour shows the same label. The `~/orca/tmp/outbox-bench` run (read only) measured both: a no-op 50-row rebuild on every tick, and the missed sub-minute change.
+
+## What changed
+
+`shared/ui-outbox.js`:
+
+- The content key is `JSON.stringify(box)` only. The minute suffix is gone.
+- `hintOf(e)` builds the hint once, for both the rebuild and the refresh.
+- On an unchanged key, each row's hint is recomputed and written **only** if its text differs. Rows, buttons and focus are untouched, and an identical high-rate push does no DOM write.
+- The rebuild path is unchanged: same ordinal naming, same `resumeSend`/`forgetSend` routing, same focus restore, same `outboxHours` select, and `shared/outbox.js` retention is not touched.
+
+`shared/test/ui-files-transfer-focus.js`: `mountOutbox` takes an optional `ago`, and a new block uses a movable clock with `mac/control.js`'s rounding:
+
+- 59.4 s shows `59 s ago`; half a second later, still the same clock minute, it must show `1 min ago`, with the same Resume node still focused.
+- A row older than an hour keeps `2 h ago` across a minute: the hint is not written and the row is not rebuilt.
+
+## Tests (pinned Node 22.24.0, `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Run | Exit |
+|---|---|
+| `shared/test/ui-files-transfer-focus.js` on this tree | 0 |
+| `shared/test/outbox.js` on this tree | 0 |
+| `ui-files-transfer-focus.js` against `ada3cfb4`'s `shared/ui-outbox.js` (regression first) | 1, `an age crossing a boundary inside one clock minute is refreshed`, `'Paused, 59 s ago' !== 'Paused, 1 min ago'` |
+| Mutant: write every hint, unchanged or not | 1, `an unchanged age label writes nothing`, 1 !== 0 |
+| Mutant: rebuild on every push | 1, `a time-only refresh keeps the row and its Resume` |
+
+The mutants ran in disposable `git archive HEAD` copies under `~/orca/tmp`, since removed.
+
+## Limits
+
+- Synthetic DOM in Node, not a real browser: no accessibility tree, no device input. The age clock is a test closure over `mac/control.js`'s rounding, not real time.
+- No timer was added: with no push, a label can still age until the next update, as before.
+- The outbox is mounted once because it is mode-independent.
