@@ -11023,3 +11023,37 @@ Each mutant was applied alone, run, and then the original `shared/ui-timeline.js
 - The scratch copy is the worktree without `.git`; the mutation was applied only there.
 - Only `shared/test/timeline.js` ran, not the full hosted gate or every `shared/test` file.
 - The commit is local; nothing is pushed.
+
+---
+
+# Receipt: Mesh remember/historyView → HistoryKeeper.unlock → TL.build (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-eff25edc-c96e72562b97fb42`, branch `t3/mesh-historykeeper-test`.
+- Base: fast-forward `94eb6cd1..7dade3e6` on a clean checkout (no divergence). No push.
+- Integrated from `~/orca/tmp/twindesk-mesh-histkeeper-handoff/handoff.js`: a compact version of its one test, in `shared/test/histkeeper.js`, reusing that file's fake AES `wrap`, temp store and `HistoryKeeper` fixture and the existing `MeshNotifs` + `withMeshPhoneActions` pattern from `shared/test/timeline.js`. No new file, no runner, no dependency.
+- The block posts one notification id live from two phones while a kept row with that id and a newer time is in the store, unlocks as Activity's page does, then builds Activity rows with `TL.build` over the real `historyView()`. It asserts: constructing the keeper opens no kept item and the unlock does; both live rows stay in the Mesh list as the same objects; `historyView` returns them; Activity shows one row per phone with each phone's Copy text; and the kept row replaces or duplicates none.
+- `docs/tests.md`: one new row, `Mesh kept-history unlock into Activity`, marked existing because it runs in the hosted gate as part of `shared/test/histkeeper.js`.
+- No runtime file changed (only `shared/test/histkeeper.js`, `docs/tests.md`, this receipt).
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; `.node-version` is 22.24.0, the host node is 26.15.0). Exits read from the logs in `~/orca/tmp/tw-integrate-verify/logs`. The baseline runs export the checkout with `git archive` into a scratch tree and swap only the named file; the checkout itself was never edited for them.
+
+| Check | Selected file | Exit | First failure |
+|---|---|---|---|
+| Combined, current tree | none | 0 | — (`histkeeper: ok`) |
+| Isolated baseline: old timeline | `ece7f7d5:shared/timeline.js` (`796e737826bf`) | 1 | `Activity shows one row per phone` (actual `[undefined]`, expected `['phoneA','phoneB']`) |
+| Isolated baseline: old keeper | `48d85ba7:shared/histkeeper.js` (`66d9986eeeca`) | 1 | `both same-id live rows stay in the Mesh list` (`1 !== 2`) |
+| Combined again, both restored | none | 0 | — (`histkeeper: ok`) |
+| Adjacent Activity fixture | `node shared/test/timeline.js` | 0 | — |
+| Adjacent Mesh notification wiring | `node shared/test/notif-quiet-wiring.js` | 0 | — |
+| Syntax | `node --check shared/test/histkeeper.js` | 0 | — |
+
+Current blobs for reference: `7dade3e6` timeline `02a845118d88`, keeper `080ddc1d80a7`; `ece7f7d5` timeline `796e737826bf`, keeper `080ddc1d80a7`; `48d85ba7` timeline `796e737826bf`, keeper `66d9986eeeca`.
+
+## Limits
+
+- The Mesh instances, page lists and kept provider are synthetic (AES with an in-memory key); no keychain, OS store, real notification, device or screen input was touched.
+- The baselines swap one file in a scratch export, so they prove this fixture's assertions against those two revisions, not a full merge of either branch.
+- Only the suites above ran, not the full hosted gate or every `shared/test` file.
+- No signing, stash, push, delegation, device or heavy build; the commit is local.

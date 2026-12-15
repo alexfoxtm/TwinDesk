@@ -8,6 +8,8 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { HistoryKeeper } = require('../histkeeper.js');
+const { withMeshPhoneActions } = require('../notifacts.js');
+const TL = require('../timeline.js');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'histkeeper-'));
 const secret = crypto.randomBytes(32);
@@ -165,6 +167,44 @@ rk = new HistoryKeeper({ dir: rdir, notifs: rnotifs, wrap });
 rk.act({ do: 'unlock', what: 'notifs' });
 assert.deepStrictEqual(rnotifs.history.map((n) => n.id).sort(), ['r1', 'r2', 'r3'], 'the next session gets the kept ones and the new one');
 fs.rmSync(rdir, { recursive: true, force: true });
+
+// The Mesh list itself, through the unlock, into Activity. Two phones post one notification id
+// live while a kept row with that id and a newer time is already in the store. The unlock must
+// leave both live rows, as the same objects, and Activity must still show one row per phone.
+// Synthetic page lists and a temp store; no real notifications, keychain or device.
+class MeshNotifs {
+  constructor() { this.history = []; this.historyIcons = new Map(); }
+  changed() {}
+}
+withMeshPhoneActions(MeshNotifs);
+const pdir = fs.mkdtempSync(path.join(os.tmpdir(), 'histkeeper-mesh-'));
+const at = Date.now();
+const post = (n, { id, from, when, title, body }) => n.remember(
+  { id, app: 'chat.test', appName: 'Chat', title, body, at: when },
+  { from, origin: from, on: from, direct: true });
+// Session 1 writes the store: a kept row with the id the live rows will reuse, and a newer time.
+let page = new MeshNotifs();
+let pk = new HistoryKeeper({ dir: pdir, notifs: page, wrap });
+pk.act({ do: 'set', save: true, days: 7 });
+post(page, { id: 'same', from: 'phoneC', when: at - 500, title: 'kept newer', body: 'kept C' });
+// Session 2: two phones post that id live.
+page = new MeshNotifs();
+post(page, { id: 'same', from: 'phoneA', when: at - 3000, title: 'A live', body: 'live A' });
+post(page, { id: 'same', from: 'phoneB', when: at - 1000, title: 'B live', body: 'live B' });
+const meshA = page.history.find((n) => n.from === 'phoneA');
+const meshB = page.history.find((n) => n.from === 'phoneB');
+const before = unwraps;
+pk = new HistoryKeeper({ dir: pdir, notifs: page, wrap });
+assert.strictEqual(unwraps, before, 'nothing reads the kept provider before the unlock');
+pk.act({ do: 'unlock', what: 'notifs' }); // what Activity's page does with Keep history on
+assert.ok(unwraps > before, 'the unlock is what opens the kept history');
+assert.strictEqual(page.history.filter((n) => n.id === 'same').length, 2, 'both same-id live rows stay in the Mesh list');
+assert.ok(page.history.includes(meshA) && page.history.includes(meshB), 'a live row keeps its identity');
+const rows = TL.build({ notifs: { history: page.historyView().history } }).filter((it) => it.kind === 'notif');
+assert.deepStrictEqual(rows.map((r) => r.meta.origin).sort(), ['phoneA', 'phoneB'], 'Activity shows one row per phone');
+assert.deepStrictEqual(rows.map((r) => r.copyText).sort(), ['A live\nlive A', 'B live\nlive B'], 'each row keeps its own Copy text');
+assert.ok(!rows.some((r) => r.copyText === 'kept newer\nkept C'), 'the kept same-id row replaces or duplicates no live row');
+fs.rmSync(pdir, { recursive: true, force: true });
 
 // Unlocking notifications keeps every row already on the page, as it is. Two phones can use the
 // same id, and a kept row with that id, even a newer one with no origin, must not replace either.
