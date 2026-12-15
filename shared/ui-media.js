@@ -156,7 +156,7 @@ UI.tab({
     const bigOpenWith = UI.button(tr('Open with…'), () => viewing && bigData && UI.api.hub({ do: 'openImage', data: bigData, name: viewing.name, with: true }));
     const closeBtn = UI.button(tr('Close'), () => view(null));
     const viewerStage = el('div', { class: 'hub-viewer-stage' }, [prev, bigImg, next]);
-    const viewer = el('div', { class: 'hub-viewer', hidden: true }, [
+    const viewer = el('div', { class: 'hub-viewer', hidden: true, attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': tr('Photos') } }, [
       viewerStage,
       el('div', { class: 'hub-viewer-bar' }, [el('div', { class: 'hub-grow' }, [bigName, bigSub]), bigRemove, bigCopy, bigOpen, bigOpenWith, bigShare, bigSave, bigSaveAs, closeBtn]),
     ]);
@@ -886,9 +886,7 @@ UI.tab({
       }
       if (closeViewing) view(null);
       if (viewing) {
-        const i = items.indexOf(viewing);
-        prev.disabled = i <= 0;
-        next.disabled = i < 0 || i >= items.length - 1;
+        paintSteps();
         if (switchedViewing) paintBig();
       }
     }
@@ -900,6 +898,9 @@ UI.tab({
       const opener = viewerOpener;
       viewerOpener = '';
       if (page.hidden) return;
+      // A newer modal may hold the keyboard (the update prompt over the viewer): a removal that
+      // closes the viewer must not pull the focus out of it.
+      if (otherModalOpen()) return;
       (tiles.get(opener) || tiles.get(last && last.id) || selectBtn).focus();
     }
 
@@ -921,18 +922,20 @@ UI.tab({
       if (!wasOpen) {
         const active = document.activeElement;
         viewerOpener = active && active.classList && active.classList.contains('hub-tile') ? active.dataset.id : '';
+        // The viewer is a modal overlay: it takes the keyboard itself, so the tile behind it
+        // does not keep the focus (Escape still returns there through returnViewerFocus).
+        closeBtn.focus();
       }
       if (thumbs.get(it.id)) bigImg.src = thumbs.get(it.id); else bigImg.removeAttribute('src');
       bigName.textContent = it.name;
       bigSub.textContent = [new Date(it.at).toLocaleString(), it.w && it.h ? `${it.w} × ${it.h}` : '', UI.bytes(it.size || 0), it.album].filter(Boolean).join(', ');
       if (!UI.onBle(UI.state)) UI.hubAsk({ t: 'media.view', id: it.id });
-      const i = items.indexOf(it);
-      prev.disabled = i <= 0;
-      next.disabled = i < 0 || i >= items.length - 1;
+      paintSteps();
     }
 
     // Copy and Share: photos only (a video's is a still), Share where this computer has one.
     function paintBig() {
+      const focused = document.activeElement;
       const photo = !!viewing && !viewing.video;
       bigRemove.hidden = !viewing || !canRemove();
       bigRemove.textContent = tr(confirmBig
@@ -946,6 +949,35 @@ UI.tab({
       bigOpen.disabled = bigOpenWith.disabled = !bigData;
       bigShare.hidden = !photo || !(UI.state && UI.state.hub && UI.state.hub.shareSheet);
       bigCopy.disabled = bigShare.disabled = !bigData;
+      rehomeViewerFocus(focused);
+    }
+
+    // A repaint can hide or disable the control that holds the keyboard: a video has no Copy,
+    // a new picture drops the copied data, a move disables Save As. A browser then drops the
+    // focus to the page body, outside the modal. Put it on the nearest control still there,
+    // after the lost one in reading order and then before it; a control that is still
+    // available keeps the focus.
+    function rehomeViewerFocus(focused) {
+      if (viewer.hidden || !focused) return;
+      const all = Array.from(viewer.querySelectorAll('button'));
+      const at = all.indexOf(focused);
+      if (at < 0) return; // not a viewer control: a tile behind the overlay, or the body
+      const controls = viewerControls();
+      if (controls.includes(focused) || !controls.length) return;
+      const after = all.slice(at + 1).find((b) => controls.includes(b));
+      const before = all.slice(0, at).reverse().find((b) => controls.includes(b));
+      (after || before || controls[0]).focus();
+    }
+
+    // The step buttons follow the shown picture's place in the list. A removal can disable the
+    // focused one (dropping the previous picture at the start, or the next at the end), so the
+    // focus is read before the update and handed on after it, the same way in view and drop.
+    function paintSteps() {
+      const focused = document.activeElement;
+      const i = viewing ? items.indexOf(viewing) : -1;
+      prev.disabled = i <= 0;
+      next.disabled = i < 0 || i >= items.length - 1;
+      rehomeViewerFocus(focused);
     }
 
     function step(d) {
@@ -986,14 +1018,45 @@ UI.tab({
     document.addEventListener('mousedown', (e) => { if (menu && !menu.contains(e.target)) closeMenu(); }, true);
     window.addEventListener('blur', closeMenu);
 
+    // A modal opened above the viewer (the update prompt) owns the keyboard while it is shown:
+    // its own controls take Tab and Escape, not the viewer's behind it. Visibility comes from
+    // the layout (getClientRects), as ui-search.js reads its dialogs, so a hidden modal does not
+    // count and the answer does not depend on where the focus is (the body included).
+    function otherModalOpen() {
+      return Array.from(document.querySelectorAll('[aria-modal="true"]')).some((m) => m !== viewer && m.getClientRects().length);
+    }
+
     document.addEventListener('keydown', (e) => {
       if (page.hidden) return;
+      // A handler that ran first (the update prompt is loaded before this page in some
+      // builds) may have hidden its own modal and handled the key already.
+      if (e.defaultPrevented) return;
+      if (otherModalOpen()) return;
       if (drag && e.key === 'Escape') { cancelDrag(); return; }
       if (viewer.hidden) return;
-      if (e.key === 'Escape') view(null);
+      if (e.key === 'Tab') { if (menu) closeMenu(); trapViewerTab(e); }
+      else if (e.key === 'Escape') view(null);
       else if (e.key === 'ArrowLeft') step(-1);
       else if (e.key === 'ArrowRight') step(1);
     });
+
+    // While the viewer is open it is the only thing the keyboard can reach: Tab and Shift+Tab
+    // cycle its own controls, so the page behind the overlay is never a tab stop. Controls are
+    // hidden or disabled as the picture changes, so the list is read on each press.
+    function viewerControls() {
+      return Array.from(viewer.querySelectorAll('button')).filter((b) => !b.hidden && !b.disabled);
+    }
+    function trapViewerTab(e) {
+      const controls = viewerControls();
+      e.preventDefault();
+      if (!controls.length) return;
+      const at = controls.indexOf(document.activeElement);
+      const step = e.shiftKey ? -1 : 1;
+      const next = at < 0
+        ? (e.shiftKey ? controls[controls.length - 1] : controls[0])
+        : controls[(at + step + controls.length) % controls.length];
+      next.focus();
+    }
 
     function clearThumbs() {
       thumbs.clear();

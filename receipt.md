@@ -8797,3 +8797,252 @@ copy (its `git diff` is empty after).
 - The fixture records label strings and counts name reads; it does not run VoiceOver, layout or a
   device.
 - No app build; nothing is pushed.
+
+---
+
+# Receipt: Photos viewer keeps the keyboard while it is open
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4cf4a1b6-a09f7dd28f1d30fc`
+- Branch: `t3/mac-photos-viewer-focus`, base `1eebaf69` (fork main).
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No picker or time-zone code changed. No device or input, contacts, real photos, signing, stash, push, delegation or heavy build.
+
+## Why
+
+The viewer is a full-screen overlay (`.hub-viewer`, `position: fixed; inset: 0`), but it was
+not a dialog and nothing moved or contained the keyboard. Opening it left the focus on the
+tile behind the overlay, and Tab walked into the page controls under it. Both symptoms
+reproduced in the synthetic DOM: the new test failed before the fix at
+`opening moves the focus into the viewer`, and with only that part fixed it failed at
+`the viewer handles Tab`.
+
+## What changed
+
+`shared/ui-media.js` (+26/−2):
+
+- `viewer` gets `role="dialog"`, `aria-modal="true"` and `aria-label` from the existing
+  `Photos` string (no new translation key).
+- `view()` focuses the viewer's Close control when it opens (`!wasOpen`), never on a step or a
+  later picture. The opener id is still recorded first, so the reviewed Escape restore is
+  unchanged.
+- `trapViewerTab()` handles Tab and Shift+Tab while the viewer is open and cycles the viewer's
+  visible, enabled buttons, wrapping both ways. It reads the list on each press, so a control
+  hidden or disabled by the current picture is skipped. An open context menu is closed first,
+  so it cannot hold the focus outside the trap.
+
+`shared/test/ui-media.js` (+50/−4): one synthetic regression test. The existing
+"removing the opener while another picture shows" test now expects the Close control instead
+of the tile behind at its intermediate step; its Escape-to-C outcome is unchanged.
+
+`docs/tests.md`: the Photos grid keyboard row now states the while-open rule.
+
+## Exits (read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node --test --test-name-pattern 'opening moves the focus' shared/test/ui-media.js` | 1 (`opening moves the focus into the viewer`, false !== true) |
+| Mutant: focus-on-open removed | same | 1 (same assertion) |
+| Mutant: Tab trap removed | same | 1 (`the viewer handles Tab`, false !== true) |
+| Suite after the fix | `node --test shared/test/ui-media.js` | 0 (24 tests, 24 pass, 0 fail) |
+| Syntax | `node --check shared/ui-media.js` · `node --check shared/test/ui-media.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+Each mutant was reverted and the suite re-run green (24/24).
+
+## Limits
+
+- The test runs in the synthetic DOM of `shared/test/ui-media.js`: it models focus,
+  focusability and the blur on hiding or removal, not real browser focus, a rendered viewer or
+  a screen reader. Tab is asserted as handled and cycling, not as a real browser tab walk.
+- Background controls are kept out by `aria-modal` plus the Tab trap; no `inert` is set on
+  the page, so a programmatic focus behind the overlay is still possible (the existing
+  stray-focus test keeps covering the close restore for that case).
+- No real photos, device, screen input, contacts, signing, push or heavy build were used.
+- No picker or time-zone behavior was touched; the suite's `TZ` pin is unchanged.
+- `AGENTS.md` needed no edit: this change made none of its lines false.
+
+---
+
+# Receipt R2: Photos viewer keeps the keyboard on a control that is still there
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4cf4a1b6-a09f7dd28f1d30fc`
+- Branch: `t3/mac-photos-viewer-focus`, R2 base `ec11c08b` (R1), itself on `1eebaf69` (fork main).
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No picker or time-zone code changed. No browser fixture, device or input, contacts, real photos, signing, stash, push, delegation or heavy build.
+
+## Why (the R2 hold)
+
+Astra held R1: with a loaded photo open, Tab to Copy and ArrowRight to a video left the
+keyboard on the page body. Copy is hidden for a video, and a browser drops the focus of a
+hidden (or disabled) control to the body, outside the modal the R1 trap had just set up. The
+trap only ran on the next Tab, so the viewer was open with nothing focused. The same hole is
+there whenever a repaint takes the focused control: a new picture drops the copied data (Copy
+disabled), a move disables Save As, a permission change hides Remove.
+
+## What changed
+
+`shared/ui-media.js` (+21/−0):
+
+- `rehomeViewerFocus(focused)` runs after a repaint that can hide or disable controls. It does
+  nothing when the viewer is closed, when the focused node is not one of the viewer's buttons
+  (a tile behind the overlay, or the body), or when that control is still available: a valid
+  control keeps the focus. Otherwise it takes the nearest available control after the lost one
+  in reading order, then before it, then the first.
+- `paintBig()` reads the focused control before it changes any `hidden` or `disabled`, then
+  rehomes after. Reading first is what makes a hidden control recoverable: by the time the
+  repaint ends, the browser has already moved the focus to the body.
+- `view()` does the same around the previous/next `disabled` updates, which happen after
+  `paintBig()`. Opening and closing are unchanged: a fresh open still focuses Close, and
+  closing still restores through `returnViewerFocus`.
+
+`shared/test/ui-media.js` (+72/−2): `bigCopy` and `bigSave` are exposed from the mount, and one
+synthetic regression test covers the modal role, the hidden transition (photo to video), the
+reverse step (a control that stays available keeps the focus), the Escape restore, and the
+disabled transition (photo to photo with the copied data gone).
+
+`docs/tests.md`: the Photos grid keyboard row now states the rehome rule.
+
+## Exits (read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node --test --test-name-pattern 'hidden or disabled by the next picture' shared/test/ui-media.js` | 1 (`a hidden control hands the focus to one still there, not the body`, false !== true) |
+| Mutant: rehome only for hidden controls | same | 1 (`the new focus is an available control`, the disabled half) |
+| Suite after the fix | `node --test shared/test/ui-media.js` | 0 (25 tests, 25 pass, 0 fail) |
+| Syntax | `node --check shared/ui-media.js` · `node --check shared/test/ui-media.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+The mutant was reverted and the suite re-run green (25/25).
+
+## Limits
+
+- The test runs in the synthetic DOM of `shared/test/ui-media.js`, which models focus and the
+  blur on hiding but not the blur a browser applies to a disabled control. The disabled half
+  is still meaningful: the fix reads the focused node before the repaint, so it moves the
+  focus whether or not the harness blurs it; the mutant above shows the assertion fails if the
+  rehome is limited to hidden controls.
+- No real browser, rendered viewer, screen reader or real photo was used. Which control takes
+  the focus (nearest after, then before) is asserted through the test's availability check,
+  not as a visual reading.
+- No picker or time-zone behavior was touched; the suite's `TZ` pin is unchanged.
+- `AGENTS.md` needed no edit: this change made none of its lines false.
+
+---
+
+# Receipt R3: Photos viewer yields the keyboard to a newer modal
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-4cf4a1b6-a09f7dd28f1d30fc`
+- Branch: `t3/mac-photos-viewer-focus`, base `15f332b7` (R2), itself on `1eebaf69` (fork main).
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No devices or screen input, contacts, real updates, signing, stash, push, delegation or heavy build.
+
+## Why (the R3 hold)
+
+Astra held R2 High: with the Photos viewer open, a newer update prompt opens above it and focuses
+Update Now. Shift+Tab then focused the Photos Close control behind the prompt, because the viewer's
+document keydown trap prevented the browser's own Tab and cycled only viewer controls. The prompt
+is a second modal (`role=dialog`, `aria-modal=true`), so the viewer behind it must not handle keys.
+
+## What changed
+
+`shared/ui-media.js` (+13/−0):
+
+- `higherModalOwnsFocus()` reads `document.activeElement`, finds its nearest
+  `[aria-modal="true"]` ancestor, and reports true when that dialog is open and is not the viewer.
+- The document keydown handler returns early in that case, so Tab, Shift+Tab, the arrow keys and
+  Escape belong to the newer prompt. It also returns when `e.defaultPrevented`, for a build where
+  the prompt's handler runs first, hides its own overlay and handles Escape before this handler.
+- With no newer modal the viewer's trap, arrow steps and Escape restore are unchanged.
+
+`shared/test/ui-media.js` (+70/−6): the mount can load the real `shared/ui-updater-modal.js` in the
+same vm context as the real Photos page (the fake document gained `body`, `createElement`, and
+attribute-value matching for `[aria-modal="true"]`). One regression opens the viewer, shows the
+prompt, and checks that Tab and Shift+Tab are not cancelled and do not pull focus into the viewer,
+that Escape hides the prompt and leaves the viewer open, and that the viewer traps again and its
+Escape returns to the opener afterwards.
+
+`docs/tests.md`: the Photos grid keyboard row now states the newer-modal rule and that the fixture
+loads the real update prompt.
+
+## Exits (read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node --test --test-name-pattern 'update prompt' shared/test/ui-media.js` | 1 (`the viewer does not handle Shift+Tab for the prompt`, true !== false) |
+| Regression after the fix | same | 0 (1 test, 1 pass) |
+| Suite | `node --test shared/test/ui-media.js` | 0 (26 tests, 26 pass, 0 fail) |
+| Syntax | `node --check shared/ui-media.js` · `node --check shared/test/ui-media.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+| Browser fixture, before reconciling (scratch) | headless Chrome `--dump-dom` on `692cdbbf:shared/test/photos-viewer-focus.html` with this `ui-media.js` | `FAIL — 2 passed, 1 failed` |
+| Browser fixture, reconciled (scratch) | same, with the focus assertion and an update-prompt case | `PASS — 4 passed, 0 failed` |
+
+## Optional browser fixture: needed changes
+
+`shared/test/photos-viewer-focus.html` from `692cdbbf` is not in this tree and is not in the gate.
+Run in disposable scratch against the current viewer, its first case failed: it asserted that the
+opener tile keeps the focus after opening and arrow navigation, which R2 changed (opening focuses
+Close). Reconciled in scratch and passing in headless Chrome, it needs:
+
+- Case 1: after `onclick()` and the arrow keys, assert the active element is inside the viewer
+  (the Close control), not the opener tile. Escape still returns to the opener.
+- A new case: load `../ui-updater-modal.js`, open the viewer, call `UpdaterModal.show(...)`, then
+  assert Shift+Tab is not cancelled and focus stays on Update Now, Escape hides the prompt and
+  leaves the viewer open, and the viewer's own Escape afterwards closes it to the opener.
+- Cases 2 and 3 (opener removed while a third picture shows; the last tiles leave) still pass
+  unchanged. The scratch copy is not committed.
+
+## Limits
+
+- The node fixture runs in the synthetic DOM of `shared/test/ui-media.js`: it models focus and
+  attributes, not a browser's native Tab movement. It proves the viewer does not cancel the key
+  or move focus itself; the scratch browser fixture proves the real ordering in Chrome.
+- The update prompt was never shown from a real update and no real update was checked or installed;
+  its synthetic release object only opens the modal.
+- No screen input, device, contact, signing, push or heavy build was used.
+
+---
+
+# Receipt: Photos viewer keyboard, integration and the Fable A pass
+
+- Worktree: this one (`t3-d24725b2-54287aec5705e216`), branch `t3/photos-viewer-focus-fable`, base `7745694d`.
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `shared/test/photos-viewer-focus.html`, `docs/tests.md`, this receipt. No updater file changed. No device or input, contacts, real photos, signing, stash, push, delegation or heavy build.
+
+## Integration of the Photos viewer keyboard lane
+
+`1eebaf69..809d7efd` (three commits: the viewer becomes a modal that keeps the keyboard, a lost control hands it to one still there, a newer modal owns it) was applied on `7745694d`. `shared/ui-media.js` and `shared/test/ui-media.js` were unchanged since `1eebaf69`, so they are the lane's files exactly. `docs/tests.md` keeps this tree's current grid and browser fixture text; only the viewer sentences were added. The lane's three receipts are appended above, each once, by taking the lines its tip adds to the end of `receipt.md`; no existing receipt was edited.
+
+## Fable A, and what changed on top
+
+- **A newer modal is read from the layout, not the focus.** `higherModalOwnsFocus()` (the focused element's nearest `[aria-modal="true"]` ancestor) became `otherModalOpen()`: every `[aria-modal="true"]` except the viewer counts when it has client rects, the visibility read `shared/ui-search.js` uses for its dialogs. So a hidden prompt does not count, and with the body focused (nothing focused in the prompt) an open prompt still owns the keyboard.
+- **The close restore does not steal a prompt's focus.** `returnViewerFocus()` clears the opener first, then returns when `otherModalOpen()`. Deleting the last picture closes the viewer; the prompt keeps the keyboard.
+- **One `paintSteps()` for both repaints.** It reads `document.activeElement` before `prev.disabled`/`next.disabled` change and calls `rehomeViewerFocus()` after. `view()` and `drop()` both use it, so dropping the previous picture at the start (or the next at the end) no longer leaves the focus on a disabled button or the body.
+- **`defaultPrevented` stays first.** A prompt handler that ran first, hid its overlay and handled the key still owns it; `otherModalOpen()` is checked after it.
+- **Escape after the prompt.** Once the prompt is gone the viewer traps again and its Escape still restores the opener.
+
+`docs/tests.md`: the Photos grid keyboard row states the layout-read prompt rule, the close-restore guard and the step-button rehome. `shared/test/photos-viewer-focus.html`: the header comment and case 1 (line 197) now assert that opening moves the focus inside the viewer and the arrows leave it there; the three Escape checks are unchanged.
+
+## Red first, then green
+
+The three new tests were run against the integrated lane code (`809d7efd`'s `shared/ui-media.js`) in a scratch copy, with the pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0).
+
+| Tree | Command | Exit | Result |
+|---|---|---|---|
+| Before the Fable fixes | `node --test shared/test/ui-media.js` | 1 | 29 tests, 26 pass, 3 fail: `the focus is on a control still there` (dropping the neighbour), `the closing viewer does not steal the prompt focus` (last deletion under the prompt), `the viewer does not handle Tab (the prompt listener first)` (body focused, visible prompt) |
+| After the fixes | the same | 0 | 29 tests, 29 pass, 0 fail |
+
+## Exits (read from the log; pinned Node v22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Photos suite | `node --test shared/test/ui-media.js` | 0 (29 tests, 29 pass, 0 fail) |
+| Browser fixture, real DOM | headless Chrome 158.0.8127.108, throwaway `--user-data-dir`, `--virtual-time-budget=5000 --dump-dom` on `file://$PWD/shared/test/photos-viewer-focus.html` | 0 (`PASS — 3 passed, 0 failed`) |
+| Syntax | `node --check shared/ui-media.js` · `node --check shared/test/ui-media.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+- The node suite runs in the synthetic DOM of `shared/test/ui-media.js`: it models focus, focusability, the blur on hiding or removal, and now `getClientRects` as "nothing hidden in the subtree". It is not a browser's layout or native Tab walk; the Chrome fixture covers the real focus for the three close-order cases only.
+- `otherModalOpen()` counts any visible `[aria-modal="true"]` other than the viewer, whatever opened it. That is the intended meaning (a newer modal owns the keyboard), but it also yields to a modal that is visible without being on top in this page's own z-order; none exists in the Photos page today.
+- The updater's own markup and handler were used as shipped; no updater file changed.
+- The harness gained `getClientRects`, `document.querySelectorAll`, and an `updaterAfterPage` mount option (to run the prompt's keydown listener before or after the viewer's). Both listener orders are asserted; the prompt's Escape is the shipped handler.
+- The Chrome fixture is optional and not in the hosted gate.
