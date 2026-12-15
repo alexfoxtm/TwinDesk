@@ -12586,3 +12586,32 @@ and git show piped to shasum. Git includes an object header in its hash.
 - The DOM is synthetic: no real browser layout, paint or screen reader was exercised. No device, contacts or screen input was used.
 - Only the suites above ran, not the full hosted gate.
 - No real data or file transfer, device or screen input, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit.
+
+# Receipt: Phone Files status is a polite live region (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-6a2fef67-7d09477caf174fc8`, verified clean at `ca982a04` before branching. Local branch `t3/phone-files-status-live` from `38d2c00a`. No push.
+- Task: the Mac Files evidence report `~/orca/tmp/mac-files-report-766c7c53.md`, finding F4 (P2): Phone Files async status and errors were not announced. Confirmed at `shared/ui-pfiles.js:86`, where the status line was a plain `div.hint`.
+
+## What changed
+
+- `shared/ui-pfiles.js` (+3/−1): the status line gains `role="status"` and `aria-live="polite"`, the same pair `shared/ui-media.js` and `mac/ui-files.js` already use. Its writers are unchanged: Save and Send progress, listing errors, `fs.done` errors and the listing's free-space line. Row names stay in the list and never enter this region.
+- `shared/test/ui-pfiles.js` (+17/−2): the regression, written first. It asserts both live attributes, that a listing error's text reaches the region, and that a successful listing with a file named `secret.txt` shows only `12.0 GB free of 64.0 GB`, never the name.
+- `docs/tests.md`: a new `Phone file status` row.
+- `receipt.md`: this receipt.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0; logs in `~/orca/tmp/t3-6a2fef67-7d09477caf174fc8/logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red at `38d2c00a` | `node shared/test/ui-pfiles.js` with the new test and the old source | `1` (5 pass, 1 fail: the live-region test's first assertion) |
+| Phone Files | `node shared/test/ui-pfiles.js` | `0` (6 pass, 0 fail) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` (each) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is synthetic: the attributes and text changes are asserted, but no screen reader, real browser layout or paint was exercised.
+- The free-space line shares the live region, since it is the folder's status and not a file name. A listing with unchanged free space may still mutate the text node, so a screen reader's repeat behavior is not measured here.
+- No Phone Files browser fixture exists in this tree and none was added; a rendered fixture would be a new full UI-kit page, beyond this narrow change.
+- Only the Phone Files suite and the syntax checks above ran, not the full hosted gate.
+- No new worktree, full archive, real data, device or screen input, contacts, signing, stash, push, delegation or heavy build was used. The only Git action is a local commit; the only scratch is the two logs above.

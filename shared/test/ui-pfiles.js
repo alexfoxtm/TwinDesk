@@ -210,7 +210,7 @@ function mountPfiles({ offline = false } = {}) {
   render(state);
 
   const browser = body.querySelector('.hub-fs-browser');
-  const [selBar, , listCard] = browser.children;
+  const [selBar, , listCard, status] = browser.children;
   const list = listCard.card.children[0];
   const [selText, , , saveBtn, renameBtn, moveBtn, deleteBtn, , clearBtn] = selBar.children;
 
@@ -258,7 +258,7 @@ function mountPfiles({ offline = false } = {}) {
   };
 
   return {
-    asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, clearBtn,
+    asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, clearBtn, status,
     state, render: () => render(state), body, document, browser,
     rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, changeDevice,
   };
@@ -420,6 +420,21 @@ test('a folder row opens from a native keyboard control while its checkbox and p
   f.clickNode(f.rowByName('Sub').label);
   assert.equal(f.asked.length, asks + 1);
   assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: 'Docs/Sub', hidden: false });
+});
+
+test('the status line is a polite live region, so progress and errors are announced and the listing is not', () => {
+  const f = mountPfiles();
+  assert.equal(f.status.getAttribute('role'), 'status');
+  assert.equal(f.status.getAttribute('aria-live'), 'polite');
+
+  // An error reaches the live region instead of staying silent.
+  f.deliverList('', [], { error: 'Permission denied' });
+  assert.equal(f.status.textContent, 'Permission denied');
+
+  // A listing announces its free space, never the names it contains.
+  f.deliverList('', [{ name: 'secret.txt', dir: false, size: 3 }], { total: 64e9, free: 12e9 });
+  assert.equal(f.status.textContent, '12.0 GB free of 64.0 GB');
+  assert.equal(f.status.textContent.includes('secret.txt'), false);
 });
 
 test('navigation, refresh and device changes retire stale selection and pending deletes', () => {

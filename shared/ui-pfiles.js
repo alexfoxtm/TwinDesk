@@ -83,7 +83,9 @@ UI.tab({
     newName.addEventListener('keydown', (e) => { if (e.key === 'Enter') mkdir(); else if (e.key === 'Escape') newRow.hidden = true; });
 
     const list = el('div', { class: 'hub-list hub-fs-list' });
-    const status = el('div', { class: 'hint hub-fs-status', attrs: { 'data-literal': '' } });
+    // A polite live region: saving, sending and error messages are announced as they change, and
+    // the listing's free-space line with them. Row names live in the list, not here.
+    const status = el('div', { class: 'hint hub-fs-status', attrs: { 'data-literal': '', role: 'status', 'aria-live': 'polite' } });
     const listCard = UI.card('', [list]);
     const browser = el('div', { class: 'hub-fs-browser', hidden: true }, [selBar, newRow, listCard, status]);
     const wrap = el('div', { class: 'hub-fs' }, [bar, browser]);
