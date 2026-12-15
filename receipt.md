@@ -10351,3 +10351,72 @@ The scratch copy was `git archive 704b4d95 | tar -x` in a temp dir with the head
 ## Correction: the iOS receipt at `b700c6ea` (another branch)
 
 The receipt at `b700c6ea` (`t3/ios-files-cancel-accessibility-collisions`) says in its Limits: "Whitespace is the only normalization: case and Unicode form still compare as different." Precisely: only whitespace is explicitly normalized. Swift string equality already treats canonically equivalent Unicode as equal - a precomposed "é" and "e" + U+0301 are one key in `==`, `Set` and `Dictionary`. What still compares as different is case, and compatibility forms that are not canonically equivalent (ligatures, full-width characters).
+
+---
+
+# Receipt: the Mac updater gives the keyboard back when dismissed (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-77a01db0-9f2dea85b7d51ad0`
+- Branch: `t3/mac-updater-focus-restore`, fast-forwarded to local `7c9dc67d` first
+- Files: `shared/ui-updater-modal.js`, `shared/test/ui-updater-modal.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+- Scratch evidence: `~/orca/tmp/tw-updater-focus-4369d374`
+
+## Why
+
+The update dialog is modal and moves the keyboard to Update Now, but dismissing it (Escape,
+Remind Me Later, Skip, the backdrop, or starting the update) only set `overlay.hidden = true`.
+The focus was left on a control inside the hidden dialog, so the browser dropped it to the
+page body: a keyboard user lost their place. The opener must come back, but not at the cost of
+a newer modal's focus, and not by guessing a replacement when the opener is gone.
+
+## What changed
+
+`shared/ui-updater-modal.js` (+42/−2):
+
+- `show()` captures `document.activeElement` as `opener` only when the overlay is hidden (the
+  first open of that presentation); a later `show()` while it is already up keeps the original.
+  A body or non-focusable active element captures nothing.
+- `hide()` hides the overlay and calls `restoreOpener()`.
+- `restoreOpener()` reads the opener once and clears it. It returns without focusing when the
+  element that holds the keyboard now belongs to another shown `[aria-modal="true"]` modal
+  (so the Photos viewer underneath does not block the return, but a newer prompt above does),
+  when the opener is no longer connected, or when it is disabled or inside `[hidden]`/`[inert]`.
+  Otherwise it calls `focus({ preventScroll: true })`, falling back to plain `focus()` only if
+  that call throws.
+- The update actions, notes rendering and the Tab/Escape containment are unchanged.
+
+`shared/test/ui-updater-modal.js`: the fake document now models parent links, `remove()`,
+`contains`, `matches`/`closest`, `isConnected`, layout rects, `blur()` and focus options. New
+checks: the opener inside a Photos viewer dialog comes back on Escape with `preventScroll`; a
+second `show()` while open does not replace it; a newer modal holding the keyboard keeps it; a
+removed opener leaves nothing focused (not its sibling); a control that rejects focus options
+still gets the plain focus.
+
+`docs/tests.md`: the Updater modal row states the return, its first-open capture, the
+`preventScroll` fallback, the removed/hidden opener behavior and the newer-modal rule.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, `.node-version`).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | baseline `7c9dc67d:shared/ui-updater-modal.js` + the new test, in the scratch copy | 1 (`AssertionError: the keyboard goes back to the opener, not a control of the dialog`) |
+| Head | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-updater-modal.js` | 0 (`ui-updater-modal: synthetic releases render their own versions and notes`) |
+| Photos viewer under the real prompt | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | 0 (29 pass, 0 fail) |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-updater-modal.js shared/test/ui-updater-modal.js` (each) | 0 |
+
+The baseline run is a scratch copy only (`git show` of the old updater plus the head test);
+no file in this worktree was stashed or reverted.
+
+## Limits
+
+- The updater test runs on a fake document, not real browser focus: `preventScroll` is asserted
+  as the option passed, not as an unchanged scroll position.
+- The Photos viewer test is a synthetic DOM too; `shared/test/photos-viewer-focus.html` was not
+  re-run (optional, not in the gate).
+- A control hidden only by CSS (no `hidden`/`inert` ancestor) is not detected; its `focus()`
+  would silently do nothing and the body keeps the keyboard, still not an unrelated control.
+- No real update, real data, device or screen input, signing, push, stash, delegation or heavy
+  build was used.
