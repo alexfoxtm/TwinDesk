@@ -1186,9 +1186,9 @@ test('a renewal that would replace usable profiles with earlier ones keeps the e
   assert.deepEqual(await earlier.leftovers(), []);
 });
 
-test('an unrelated-certificate profile does not raise the renewal floor over a usable one', async (t) => {
+test('a profile the installer would not use does not raise the renewal floor over a usable one', async (t) => {
   const write = (dir, name, p) => fs.writeFile(path.join(dir, name), JSON.stringify(p));
-  // A valid replacement that outlives the usable profiles but not the unrelated-certificate one.
+  // A valid replacement that outlives the usable profiles but not the unusable one.
   const replaceAt = async (rig) => {
     for (const [i, p] of rig.f.profiles.entries()) {
       await write(rig.f.profileDir, `fresh-${i}.mobileprovision`,
@@ -1196,28 +1196,38 @@ test('an unrelated-certificate profile does not raise the renewal floor over a u
     }
     return { stdout: 'ok' };
   };
-  // TwinDesk's profile for this device, but signed with a certificate the installer excludes.
-  const unusable = (p, expires) => ({
-    ...p,
+  // TwinDesk's profile for this device, one shape per rule the installer applies and the floor
+  // must apply too: an excluded certificate, a non-development profile, a foreign keychain group,
+  // or a profile for another platform.
+  const shapes = {
+    'an unrelated certificate': (p) => ({ ...p, DeveloperCertificates: '<array><data>YQ==</data></array>' }),
+    'get-task-allow false': (p) => ({ ...p, Entitlements: { ...p.Entitlements, 'get-task-allow': false } }),
+    'a missing keychain group': (p) => ({ ...p, Entitlements: { ...p.Entitlements, 'keychain-access-groups': ['OTHER.*'] } }),
+    'a non-iOS platform': (p) => ({ ...p, Platform: ['macOS'] }),
+  };
+  const unusable = (p, expires, shape) => ({
+    ...shapes[shape](p),
     ExpirationDate: new Date(expires * 1000).toISOString(),
-    DeveloperCertificates: '<array><data>YQ==</data></array>',
   });
 
-  // Usable profiles at T, an unusable same-device profile at T+1200, the replacement at T+600.
-  let r = await renewRig(t, replaceAt);
-  await write(r.f.profileDir, 'unusable.mobileprovision', unusable(r.f.profiles[0], r.f.ends + 1200));
-  assert.equal((await r.renewer.renew(new AbortController().signal, { udid: IPAD })).state, 'current',
-    'the replacement is longer than every usable profile, so it is accepted');
-  assert.deepEqual(await r.names(), [...Object.keys(r.unrelated), 'fresh-0.mobileprovision', 'fresh-1.mobileprovision', 'fresh-2.mobileprovision'].sort());
+  for (const shape of Object.keys(shapes)) {
+    // Usable profiles at T, an unusable same-device profile at T+1200, the replacement at T+600.
+    let r = await renewRig(t, replaceAt);
+    await write(r.f.profileDir, 'unusable.mobileprovision', unusable(r.f.profiles[0], r.f.ends + 1200, shape));
+    assert.equal((await r.renewer.renew(new AbortController().signal, { udid: IPAD })).state, 'current',
+      shape + ': the replacement is longer than every usable profile, so it is accepted');
+    assert.deepEqual(await r.names(), [...Object.keys(r.unrelated), 'fresh-0.mobileprovision', 'fresh-1.mobileprovision', 'fresh-2.mobileprovision'].sort(), shape);
+    assert.deepEqual(await r.leftovers(), [], shape);
 
-  // Only the unusable set exists: it raises no floor at all, so the valid replacement is accepted.
-  r = await renewRig(t, replaceAt);
-  for (const [i, p] of r.f.profiles.entries()) {
-    await fs.rm(path.join(r.f.profileDir, i + '.mobileprovision'));
-    await write(r.f.profileDir, `unusable-${i}.mobileprovision`, unusable(p, r.f.ends + 1200));
+    // Only the unusable set exists: it raises no floor at all, so the valid replacement is accepted.
+    r = await renewRig(t, replaceAt);
+    for (const [i, p] of r.f.profiles.entries()) {
+      await fs.rm(path.join(r.f.profileDir, i + '.mobileprovision'));
+      await write(r.f.profileDir, `unusable-${i}.mobileprovision`, unusable(p, r.f.ends + 1200, shape));
+    }
+    assert.equal((await r.renewer.renew(new AbortController().signal, { udid: IPAD })).state, 'current', shape + ': no usable profile raises no floor');
+    assert.deepEqual(await r.leftovers(), [], shape);
   }
-  assert.equal((await r.renewer.renew(new AbortController().signal, { udid: IPAD })).state, 'current');
-  assert.deepEqual(await r.leftovers(), []);
 });
 
 

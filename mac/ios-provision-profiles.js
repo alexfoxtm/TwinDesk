@@ -27,6 +27,7 @@ const { statSync, watchFile, unwatchFile } = require('node:fs');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { pinnedIdentity, commandFailure, TEAM, IDENTITY, APP } = require('./ios-developer-sign.js');
+const { profileUsability, certificateSha1 } = require('./ios-profile-usability.js');
 
 const IDS = [APP, APP + '.share', APP + '.broadcast'];
 const UDID = /^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i;
@@ -130,14 +131,20 @@ function create({
       await fs.writeFile(plist, await run(signal, '/usr/bin/security', ['cms', '-D', '-i', file]));
       const get = async (key, format = 'raw') => (await run(signal, '/usr/bin/plutil', ['-extract', key, format, '-o', '-', plist])).trim();
       const ent = JSON.parse(await get('Entitlements', 'json'));
-      const id = IDS.find((bundle) => ent['application-identifier'] === `${TEAM}.${bundle}`);
+      const appId = ent['application-identifier'];
+      const id = IDS.find((bundle) => appId === `${TEAM}.${bundle}`);
       const team = JSON.parse(await get('TeamIdentifier', 'json'));
       if (!id || ent['com.apple.developer.team-identifier'] !== TEAM || !Array.isArray(team) || !team.includes(TEAM)) return null;
       let devices = [];
       try { devices = JSON.parse(await get('ProvisionedDevices', 'json')); } catch { signal.throwIfAborted(); }
-      const certs = [...(await get('DeveloperCertificates', 'xml1')).matchAll(/<data>([^<]+)<\/data>/g)]
-        .map((m) => crypto.createHash('sha1').update(Buffer.from(m[1].replace(/\s+/g, ''), 'base64')).digest('hex').toUpperCase());
-      return { id, devices: Array.isArray(devices) ? devices.map((d) => String(d).toUpperCase()) : [], certs,
+      let platforms = [];
+      try { platforms = JSON.parse(await get('Platform', 'json')); } catch { signal.throwIfAborted(); }
+      const leaves = [...(await get('DeveloperCertificates', 'xml1')).matchAll(/<data>([^<]+)<\/data>/g)]
+        .map((m) => Buffer.from(m[1].replace(/\s+/g, ''), 'base64'));
+      return { id, appId, devices: Array.isArray(devices) ? devices.map((d) => String(d).toUpperCase()) : [],
+        platforms: Array.isArray(platforms) ? platforms : [], leaves, certs: leaves.map(certificateSha1),
+        getTaskAllow: ent['get-task-allow'], teamIdentifier: ent['com.apple.developer.team-identifier'],
+        teamIdentifiers: team, keychainAccessGroups: ent['keychain-access-groups'],
         expires: Math.floor(Date.parse(await get('ExpirationDate')) / 1000) || 0 };
     } catch {
       signal.throwIfAborted();
@@ -256,12 +263,13 @@ function create({
       await fs.cp(project, path.join(work, 'project'), { recursive: true, filter: (src) => !/(?:^|\/)(?:build|xcuserdata)(?:\/|$)/.test(path.relative(project, src)) });
       const current = await scan(null, work, signal);
       // The best profile already covering this device, per ID: a renewal may not shorten it. Only
-      // a profile the installer would use counts (mac/ios-developer-sign.js profiles()): one with
-      // an unrelated certificate or an expired date is excluded there, so it cannot raise this floor.
+      // a profile the installer would use counts: the same predicate selects installer profiles
+      // (mac/ios-profile-usability.js), so an unrelated certificate, a non-iOS platform, a missing
+      // keychain group or an expired date cannot raise this floor.
       const now = Date.now();
       const existing = new Map();
       for (const p of current) {
-        if (!p.devices.includes(udid) || !p.certs.includes(IDENTITY) || !(p.expires * 1000 > now)) continue;
+        if (!profileUsability(p, { team: TEAM, identity: IDENTITY, udid, appIds: IDS, now }).usable) continue;
         existing.set(p.id, Math.max(existing.get(p.id) || 0, p.expires));
       }
       const floor = Number.isFinite(Number(minExpiry)) && Number(minExpiry) > 0 ? Number(minExpiry) : 0;

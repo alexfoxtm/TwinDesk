@@ -2,7 +2,6 @@
 'use strict';
 
 const { execFile } = require('node:child_process');
-const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const { existsSync } = require('node:fs');
 const os = require('node:os');
@@ -10,6 +9,7 @@ const path = require('node:path');
 const { promisify } = require('node:util');
 const { DEVELOPER_APP: APP } = require('../shared/iossign.js');
 const { compare, parse } = require('../shared/updates.js');
+const { profileUsability } = require('./ios-profile-usability.js');
 
 const TEAM = '5H4D7574Z4';
 const IDENTITY = '80F731EE19E02914C4634D57E8F7B1ADDDD63FD2';
@@ -345,22 +345,23 @@ function create({
           const entitlements = JSON.parse(await extract(signal, plist, 'Entitlements', 'json'));
           const appId = entitlements['application-identifier'];
           const id = [APP, ...EXTENSIONS].find((bundle) => appId === `${TEAM}.${bundle}`);
-          if (!id || entitlements['get-task-allow'] !== true || entitlements['com.apple.developer.team-identifier'] !== TEAM) continue;
           const team = JSON.parse(await extract(signal, plist, 'TeamIdentifier', 'json'));
           const platform = JSON.parse(await extract(signal, plist, 'Platform', 'json'));
           const provisioned = JSON.parse(await extract(signal, plist, 'ProvisionedDevices', 'json'));
-          if (!Array.isArray(team) || !team.includes(TEAM) || !Array.isArray(platform) || !platform.includes('iOS')
-              || !Array.isArray(provisioned) || !provisioned.some((device) => typeof device === 'string' && device.toUpperCase() === udid)) continue;
           const expiration = await extract(signal, plist, 'ExpirationDate');
           const certs = await extract(signal, plist, 'DeveloperCertificates', 'xml1');
-          const leaf = [...certs.matchAll(/<data>([^<]+)<\/data>/g)]
-            .map((m) => Buffer.from(m[1], 'base64')).find((der) => crypto.createHash('sha1').update(der).digest('hex').toUpperCase() === IDENTITY);
-          if (!leaf) continue;
-          const cert = new crypto.X509Certificate(leaf);
-          if (!cert.subject.split('\n').includes(`OU=${TEAM}`) || !(Date.parse(cert.validFrom) <= now && now < Date.parse(cert.validTo))) continue;
           const expires = Math.floor(Date.parse(expiration) / 1000);
-          if (!entitlements['keychain-access-groups']?.some((group) => group === appId || group === `${TEAM}.*`)) continue;
-          if (!(expires * 1000 > now)) { expired = true; continue; }
+          // The one usability rule, shared with the renewal floor (mac/ios-profile-usability.js).
+          const verdict = profileUsability({
+            id, appId,
+            getTaskAllow: entitlements['get-task-allow'],
+            teamIdentifier: entitlements['com.apple.developer.team-identifier'],
+            teamIdentifiers: team, platforms: platform, devices: provisioned,
+            leaves: [...certs.matchAll(/<data>([^<]+)<\/data>/g)].map((m) => Buffer.from(m[1], 'base64')),
+            keychainAccessGroups: entitlements['keychain-access-groups'], expires,
+          }, { team: TEAM, identity: IDENTITY, udid, appIds: [APP, ...EXTENSIONS], now });
+          if (verdict.expired) { expired = true; continue; }
+          if (!verdict.usable) continue;
           if ((chosen.get(id)?.expires || 0) >= expires) continue;
           chosen.set(id, { raw, expires, entitlement: {
             'application-identifier': appId,
