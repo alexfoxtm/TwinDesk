@@ -7077,3 +7077,51 @@ Mutants (temporary edits to `shared/ui-media.js`, each reverted; `git status` cl
   `paint()` but also exits Select mode; the node suite covers it.
 - One time zone (this Mac's), no localization (`window.I18n` absent, English fallback), and no
   day-grouping or time-zone code was touched.
+
+---
+
+# Receipt: Photos viewer close focus in a real browser DOM (7622389d)
+
+- Branch: `t3/viewer-close-focus-regression` (HEAD `98368f53`); it does **not** contain `7622389d`.
+- Verified commit: `7622389d` ("Keep the viewer's focus off other tiles when it closes"), parent/base `0203cdd8`.
+- Files in this receipt commit: `shared/test/photos-viewer-focus.html` (new), `docs/tests.md`, this receipt. No production file changed; `shared/test/photos-day-picker.html` untouched.
+
+## What was verified
+
+The same fixture, with the real `shared/ui-media.js` and three synthetic items (`a`, `b`, `c`; no user profile, no phone, no real photo), was run against exact git blobs in a scratch tree:
+
+| Tree | `shared/ui-media.js` source | SHA-256 |
+|---|---|---|
+| base | `0203cdd8:shared/ui-media.js` | `5fd0ee3880c4c01b9d1074249590ac8c9dce71f98e7b16464a975a5a99bbeae2` |
+| fix | `7622389d:shared/ui-media.js` | `4d54d3d0727742311e708b1c04607d61dee09f2e8bd9dc6e469462ec48f97173` |
+
+Command (per tree, from `~/orca/tmp/verify-7622389d`, headless Chrome 158.0.8127.108, scratch `--user-data-dir`, no real browser profile):
+
+```sh
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
+  --user-data-dir="$PWD/<tree>/chrome" --virtual-time-budget=5000 --dump-dom \
+  "file://$PWD/<tree>/test/photos-viewer-focus.html"
+```
+
+The three checks: (1) open A, two ArrowRights to C, Escape returns to A; (2) open A, two ArrowRights to C, remove A while the viewer is open, no grid tile may take the focus, Escape returns to C; (3) remove the last tiles while the viewer is open, the focus goes to Select, never the body.
+
+## Actual results (three runs each, read from `#summary` in the dumped DOM)
+
+| Tree | Run 1 | Run 2 | Run 3 | Chrome exit |
+|---|---|---|---|---|
+| base `0203cdd8` | `FAIL — 2 passed, 1 failed` | `FAIL — 2 passed, 1 failed` | `FAIL — 2 passed, 1 failed` | 0 each |
+| fix `7622389d` | `PASS — 3 passed, 0 failed` | `PASS — 3 passed, 0 failed` | `PASS — 3 passed, 0 failed` | 0 each |
+| this branch HEAD `98368f53` | `FAIL — 2 passed, 1 failed` | — | — | 0 |
+
+The only failing check on base and on this branch is the removal case: after `a` leaves while C is shown, `document.activeElement` is tile `b` (the message reads `a grid tile took the focus behind the open viewer: tile b`). On `7622389d` the same point is `body` and Escape lands on tile `c`. The opener and empty-fallback checks pass on both trees, so the fixture isolates the removal regression.
+
+Node Photos suite on this branch, for comparison (the commit's node regressions are not on this branch): `node --test shared/test/ui-media.js` → exit 0, 19/19 pass.
+
+## Limits
+
+- Headless Chrome on macOS only, not Safari/WebKit, not the Electron app, and not the hosted gate (`test.yml` runs `shared/test/*.js`, not this page). The fixture is optional and manual.
+- Synthetic items and a synthetic UI kit: no real phone, photo, thumbnail, album or permission; `media.view` asks are recorded, not answered.
+- One mount, three scenarios in sequence: scenario 2 runs after scenario 1's Escape, and scenario 3 after scenario 2, so the tiles are `a,b,c` → `b,c` → none.
+- `window.I18n` is absent, so labels are the English fallback; one time zone (this Mac's).
+- Focus and blur are the browser's own, but headless has no user input and no screen reader; the checks use programmatic `focus()`, `onclick()` and dispatched `keydown`.
+- The in-repo fixture is red on this branch by design: the branch does not carry `7622389d`. It turns green when that commit is applied (shown above in scratch).
