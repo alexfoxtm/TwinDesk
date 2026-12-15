@@ -11419,3 +11419,167 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0; `.node-version`
 - The Mesh instances, page lists and kept provider are synthetic (AES with an in-memory key); no keychain, OS store, real notification, device or screen input was touched.
 - Only the suites above ran, not the full hosted gate or every `shared/test` file.
 - No signing, stash, push, delegation, device or heavy build; the commit is local.
+
+---
+
+# Receipt: outbox Remove names and focus across a redraw (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f1517c5f-322c0e4244a973a8`
+- Branch: `t3/mac-outbox-remove-focus`, base `704b4d95`
+- Files: `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+`704b4d95` gave each Pause and Resume its own accessible name and kept focus on the same transfer across a redraw. The outbox's Remove buttons were left as every row reading just `Remove`, and a redraw only restored focus to a Resume: a Remove focused when the list redrew was dropped with its row.
+
+## What changed
+
+- `shared/ui-outbox.js`: each Remove keeps its visible `Remove` text and its `api.forgetSend(e.id)` click, and gets an `aria-label` from the existing translated `Remove {name}` entry. The name is the row's leaf file name or `{count} file(s)`, never a path or an id. Its ordinals use `ordinalLabels` over every row, waiting and paused, since Remove is on every row; Resume's own numbering (paused rows only) and behavior are unchanged.
+- The redraw remembers the focused action as well as the entry (`resumeSend` or `forgetSend`) and restores that same action of that same entry with `focus({ preventScroll: true })`. No other entry, and no other action of the same entry, is a fallback. `dataset.forgetSend` carries the id.
+- `shared/test/ui-files-transfer-focus.js`: regression checks first for mixed waiting/paused duplicate names, whitespace normalization, same-entry-and-action focus after a redraw and a reorder, disappearance, no scroll jump, and each catalog's translated Remove template.
+- `docs/tests.md`: the Files transfer focus row now covers Remove and its receipt.
+
+## Exits (read from the logs, Node v26.15.0)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/ui-files-transfer-focus.js`, this tree | 0 (`ui-files-transfer-focus: Pause, Resume and Remove keep their own transfer across a redraw`) |
+| the same test against `704b4d95`'s `shared/ui-outbox.js` | 1 (`mixed waiting and paused duplicate names still get three different Remove names`, 1 !== 3) |
+| the same test against a disposable copy with the Remove names fixed and the old Resume-only focus restore | 1 (`a redraw keeps the focus on the same entry’s Remove`) |
+| `node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| `node shared/test/i18n.js`, `i18n-mac.js`, `mac-i18n.js` | 0 each |
+| `node --check shared/ui-outbox.js`, `node --check shared/test/ui-files-transfer-focus.js` | 0 each |
+
+The red runs used disposable copies of the test and the outbox in the session temp directory; they were deleted and are not committed. The suite stops at its first failing assertion.
+
+## Limits
+
+- The DOM is synthetic (node `vm`), not a real browser: no VoiceOver or TalkBack, so the assertions read `aria-label` and the fallback text, not a platform accessibility tree.
+- The outbox is mounted once; it is mode-independent. Pause in `mac/ui-files.js` is not touched by this change.
+- The red focus run used a hybrid copy (new names, old focus restore), because the suite stops at the first failing assertion; it was deleted and is not committed.
+- No real file transfer, device or screen input, contact, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
+
+# Receipt: outbox Remove regression in the real browser fixture (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-63fb38b8-e851c8b6210847cb`
+- Branch: `t3/files-transfer-remove-regression`, fast-forwarded from `94eb6cd1` to `b0c0f12d` (the worktree was clean)
+- Files: `shared/test/files-transfer-focus.html`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+`b0c0f12d` names each outbox Remove and restores the same action of the same entry after a redraw, and `shared/test/ui-files-transfer-focus.js` checks it in a synthetic DOM. The optional page from `~/orca/tmp/outbox-remove-dom.7SHZLK/shared/test/files-transfer-remove-focus.html` proved the same in a real browser DOM but duplicated its whole UI kit and outbox mount. This task folds those Remove cases into the existing Files transfer browser fixture so the real `mac/ui-files.js` page and the one harness are reused.
+
+## What changed
+
+- `shared/test/files-transfer-focus.html`: kept the four existing records per mode (Pause, its scroll, Resume, its scroll) and added six Remove records per mode, using the existing `record`, `render`, `state`, `entry`, `mount` harness:
+  - mixed waiting and paused duplicate names get three different Remove names, numbered over every row, not an id, and each Remove forgets its own entry;
+  - whitespace twins (`Q1 notes.txt` beside `Q1  notes.txt`) get two names while each keeps its raw spacing;
+  - a name already ending like an ordinal (`dup.txt (1 of 2)`) beside two `dup.txt` rows still leaves three names, all renumbered `1 of 3`..`3 of 3`;
+  - after a redraw the exact new Remove of the same entry has focus and still forgets it;
+  - a Remove focused below the fold, then scrolled out of view, stays at `scrollTop` 0 across a redraw, keeps the focus, and still forgets its entry;
+  - when the focused entry is gone, no other transfer gets the focus.
+- `docs/tests.md`: the Files transfer focus in a real browser row now records the Remove coverage and the two runtime verdicts.
+- No runtime file is edited.
+
+## Exits (read from the logs, local Chrome headless on macOS, Node v26.15.0)
+
+| Check | Exit |
+|---|---|
+| `"Google Chrome" --headless=new ... --dump-dom "file://$PWD/shared/test/files-transfer-focus.html"`, `b0c0f12d` tree | Chrome 0; `#summary` `PASS - 20 passed, 0 failed` |
+| the same page against `704b4d95`'s `shared/ui-outbox.js` in a disposable tree | Chrome 0; `#summary` `FAIL - 10 passed, 10 failed` (both modes: duplicate Remove names collapse to `Remove`, whitespace twins to one, the ordinal collision to one, and the redraw loses the Remove focus) |
+| `node shared/test/ui-files-transfer-focus.js` | 0 |
+
+Headless Chrome exits 0 whether the page passes or fails; the verdict is the `#summary` line of the dumped DOM. The red run used a disposable tree under `~/orca/tmp` with the page and `704b4d95`'s `shared/ui-outbox.js` (`mac/ui-files.js` is identical between the two commits); it is not committed.
+
+## Limits
+
+- The browser is headless Chrome over `file://`; no accessibility tree is read, so names come from `aria-label` and the fallback text.
+- Row heights are the page's own CSS, so the exact `scrollTop` numbers are that layout's; the check asserts 0 versus non-zero, not a shipping-window number.
+- The UI kit is a stand-in, and the outbox sits inside the Files page, so the records run in both Direct and Multi-device even though the outbox is mode-independent.
+- No real file transfer, device or screen input, contact, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
+
+# Receipt: exact Remove ordinals and per-row Remove clicks in the browser fixture
+
+- Worktree: this one (`t3-1dd53fe9-9b2a81d5e109ce48`)
+- Branch: `t3/tighten-file-transfer-remove-tests`, fast-forwarded from `94eb6cd1` to `00789297` (the worktree was clean)
+- Files: `shared/test/files-transfer-focus.html`, the Files transfer focus in a real browser row in `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+The Remove cases accepted any ordinal from 1 to 3 for every row (`/[123] of 3/`), so a page that rotated the numbers between rows still passed, and only the mixed and ordinal-collision examples clicked anything. The whitespace twins were never clicked.
+
+## What changed
+
+- `shared/test/files-transfer-focus.html`:
+  - `removeOrdinals` reads the trailing `(n of m)` from each Remove's collapsed name, and `eqList` compares the whole list, so each row must carry its own display position: `1 of 3`, `2 of 3`, `3 of 3` (and `1 of 2`, `2 of 2` for the twins).
+  - `forgetByClick` clicks one row's Remove, requires exactly one `forgetSend`, and returns its id. Every example loops its rows and asserts the exact id: `r1`, `r2`, `r3`; `n1`, `n2`; `od0`, `od1`, `od2`.
+  - The records and the other assertions are unchanged. No runtime file is edited.
+
+## Exits (read from the logs, local Chrome headless on macOS)
+
+| Check | Exit |
+|---|---|
+| headless Chrome `--dump-dom` on `file://$PWD/shared/test/files-transfer-focus.html`, this tree | Chrome 0; `#summary` `PASS - 20 passed, 0 failed` |
+| the same page in a disposable tree with `shared/ui-outbox.js` ordinals rotated (`index: n` → `(n % total) + 1`, `index: i + 1` → `((i + 1) % labels.length) + 1`) | Chrome 0; `#summary` `FAIL - 14 passed, 6 failed`, one per mode per example, each on the exact-position ordinal (`expected ["1 of 3","2 of 3","3 of 3"], got ["2 of 3","3 of 3","1 of 3"]`; twins `expected ["1 of 2","2 of 2"], got ["2 of 2","1 of 2"]`) |
+| `node shared/test/ui-files-transfer-focus.js` | 0 (`ui-files-transfer-focus: Pause, Resume and Remove keep their own transfer across a redraw`) |
+
+Headless Chrome exits 0 whether the page passes or fails; the verdict is the `#summary` line of the dumped DOM. The rotated run used a disposable tree under `~/orca/tmp` (the page plus copies of `mac/ui-files.js` and the rotated `shared/ui-outbox.js`); it was deleted and is not committed.
+
+## Limits
+
+- The browser is headless Chrome over `file://`; no accessibility tree is read, so names come from `aria-label` and the fallback text.
+- The UI kit, the batches and the outbox entries are stand-ins, and row heights are the page's CSS: the exact `scrollTop` numbers are that layout's, not the shipping window's.
+- The records run in both Direct and Multi-device even though the outbox is mode-independent.
+- No device or screen input, real data, contact, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
+
+---
+
+# Receipt: Remove accessibility/focus integrated onto 766c7c53 (SubQ)
+
+- Worktree: this one (`.t3/worktrees/twindesk/t3-b7a0d473-7b353bf6cf155d55`), branch `t3/remove-accessibility-focus-changes`
+- Base: fast-forwarded from `94eb6cd1` to `766c7c53` (the worktree was clean)
+- Source: `d31730f1..afc65d7c`, one commit, `afc65d7c` ("Isolate Remove accessibility/focus changes from the held Direct bridge")
+- Direction: local integration only. Nothing is pushed, merged or released.
+
+## Why
+
+The Remove naming and same-action focus restore were reviewed on their own, while the Direct bridge and the encryption switch stay held. This integration brings only the Remove work onto `766c7c53`, so Mesh gets it without either held change.
+
+## What changed
+
+- `shared/ui-outbox.js`: taken from `1198b068` and verified byte-for-byte (`git diff --quiet 1198b068 -- shared/ui-outbox.js` exits 0). Each Remove keeps its visible `Remove` text and its `api.forgetSend(e.id)` click, gets an `aria-label` from the translated `Remove {name}` entry numbered over every row (waiting and paused), and a redraw restores the same action of the same entry with `focus({ preventScroll: true })`.
+- `shared/test/ui-files-transfer-focus.js`: taken from `1198b068`, verified byte-for-byte. That copy leaves out the Encrypt file transfers block (12 lines), which belongs to the held encryption switch ancestor; `afc65d7c`'s copy still carried it.
+- `shared/test/files-transfer-focus.html`: taken from `1198b068`, verified byte-for-byte.
+- `docs/tests.md`: only the two Files transfer rows were updated ("Files transfer focus and labels on the Mac", "Files transfer focus in a real browser"). Exactly lines 397-398 differ from the fork's; every other line is unchanged.
+- `receipt.md`: the three Remove-only delta receipts carried above, and this receipt. The staging receipt in `afc65d7c` is not carried; it names another worktree and base, and this receipt replaces it.
+
+## Not changed (held)
+
+- **Encryption switch ancestor:** the Encrypt file transfers row and switch checks are not in this change.
+- **Direct bridge pending:** `mac/preload-control.js` still does not export `pauseSend`, `resumeSend` or `forgetSend`, so in Direct the Files Pause, Resume and Remove controls stay unbound. No Direct bridge is claimed working.
+- Sender and outbox logic: `shared/outbox.js` and `shared/test/outbox.js` are unchanged.
+- Mesh routing: `shared/filedrop-mesh.js` and `shared/test/filedrop-mesh.js` are unchanged.
+
+## Exits (read from the logs, pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/ui-files-transfer-focus.js` | 0 (`ui-files-transfer-focus: Pause, Resume and Remove keep their own transfer across a redraw`) |
+| headless Chrome `--headless=new --dump-dom` on `file://$PWD/shared/test/files-transfer-focus.html`, disposable `--user-data-dir` | Chrome 0; `#summary` `PASS - 20 passed, 0 failed` |
+| `node --check shared/ui-outbox.js` | 0 |
+| `node --check shared/test/ui-files-transfer-focus.js` | 0 |
+| `git diff --check` | 0 |
+
+Logs: `~/orca/tmp/remove-focus-integration/` (`node-focus.log`, `node-focus.exit`, `chrome-dom.html`, `chrome-err.log`, `chrome.exit`). Headless Chrome exits 0 whether the page passes or fails; the verdict is the `#summary` line of the dumped DOM.
+
+## Limits
+
+- The red-run evidence in the carried receipts and in the two coverage rows is inherited from those reviewed runs; it was not re-run here.
+- Direct bridge pending (see above); the fixtures stub the API, so they cannot prove it.
+- The Node fixture's DOM is synthetic (`vm`), not a real browser: no accessibility tree, no device input.
+- The browser run is headless Chrome over `file://` with a disposable profile: names come from `aria-label` and text, never an accessibility tree. The UI kit, batches and outbox entries are stand-ins, and row heights are the page's CSS, so the exact `scrollTop` numbers are that layout's, not the shipping window's.
+- The outbox is mounted once in the Node fixture; the browser records run in both Direct and Multi-device even though the outbox is mode-independent.
+- No real file transfer, data, contact, device or screen input, signing, stash, push, delegation or heavy build was used. The only Git action is a local commit.
