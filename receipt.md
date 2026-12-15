@@ -4256,3 +4256,63 @@ The new `numericRelative` case runs `diagnose` from inside a temp directory on `
 
 - Unchanged from round 1: mutual satisfaction is necessary, not sufficient, for every stored keychain ACL or TCC record; no entitlements, access group, profile or keychain item is read; no notarization, Gatekeeper, hardened runtime or launch is checked; codesign's exit status and display text are trusted.
 - `path.resolve` makes the path absolute but does not resolve symlinks or require existence; `checkApp` still refuses a missing app.
+
+---
+
+# Receipt: an expired phone's notice while a healthy one is selected, round 2 (verification)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-25e86d0f-892b1d7c3cbf53f4`
+- Branch: `t3/fix-expiry-notice-delivery`, round-1 code head `62a780d5`
+- Head: this commit (the receipt is committed with it)
+- Files: `shared/test/iossign.js`, `docs/tests.md`, this receipt. No product code changed in this round.
+- Direction: complete the missing receipt with evidence, and verify the round-1 claims. No real notification, device, signing, contact message, stash, push, delegation or heavy build.
+
+## Why
+
+`62a780d5` changed `shared/iossign.js::_sayExpired` so a healthy selected phone no longer hides another known phone's expired TwinDesk. It carried no `receipt.md`, and its claim rested on one other expired phone.
+
+## Verified (synthetic fixtures, `shared/test/iossign.js`)
+
+- Several non-selected expiries at once: healthy selected phone, two known phones expired (one listed by this computer, one only remembered). Each is said once, in a stable order, with `seen: true` for the listed one and `seen: false` for the absent one, one `cfg.told` entry per device; a second pass says none, and the selection and the page's expired card do not move.
+- Legacy per-device dedup: a saved `told` string (`"udid expires"`) is read as that device's entry only, so it silences its own phone while another expired phone is still said; the legacy entry is kept beside the new ones and a newer expiry on the legacy phone is a new notice.
+- Consent and run gates: with the feature switched off, a changed expiry says nothing.
+- Selection, revive, signing and refresh behavior: untouched by this round; the round-1 file is unchanged.
+
+## UI check (`shared/iossign-host.js::showExpired`)
+
+- The notice names the device from the event (`TwinDesk has expired on {device}`), and a nameless one falls back to "your iPhone or iPad"; two events keep two titles.
+- `seen` chooses the body: click-to-refresh when this computer lists it, connect-by-cable when it does not.
+- Showing the notice opens nothing. A click calls `open()` once, with no device argument, so the notice cannot switch the selected target; the Mac renderers' `open` is `goTab('iossign')`.
+- Safe refusal: an unsupported `Notification`, a throwing constructor or a throwing `open` is swallowed (`null` / no throw), and nothing opens.
+- A revive for a named device that has left is still refused by the signer (existing fixture): the page cannot sign another device instead.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Signer fixture | `node shared/test/iossign.js` | 0 (`iossign: ok`) |
+| Signing page | `node shared/test/ui-ios-sign.js` | 0 (`ui-ios-sign: ok`) |
+| Headless install contract | `node shared/test/iossign-headless.js` | 0 (`iossign-headless: ok`) |
+| Keyring | `node shared/test/iossign-keyring.js` | 0 (`iossign-keyring: ok`) |
+| Syntax | `node --check shared/test/iossign.js` | 0 |
+| Reachability (docs row edited) | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+## Mutants (each applied alone, run, then reverted; all exit 1)
+
+| Mutant | Caught by |
+|---|---|
+| `_sayExpired` back to one device (`[this._expired('')]`) | `each other phone’s expiry is said, offline as not seen` |
+| the legacy string no longer read | `the legacy shape still remembers A` (the older fixture) |
+| `showExpired` body always the seen one | `not seen now: connect first` |
+
+## Docs corrected
+
+`docs/tests.md`, Mac iOS signing identity row: it now also says that while the selected phone's own TwinDesk is expired, only its notice is said in that pass. The round-1 code considers other phones only when the selection has no expired TwinDesk; the row's earlier "each device's expiry is notified once" did not state that limit.
+
+## Limits
+
+- The selected phone's own expiry still wins that pass: another phone's expiry waits until the selection is healthy, changes, or a later pass. This round records it; it does not change it.
+- The round-1 commit message says the selected device is kept "first"; the code keeps it as the only one in that pass.
+- `seen` is membership in this session's device list. In Apple ID mode that is the connected devices; a remembered but absent phone is `seen: false`. In developer mode `_sayExpired` returns early, so the roster's offline rows are not involved.
+- The UI check is a synthetic `Notification` class, not the Electron one: no real notification was shown. The click opens the signing page and names no device; whether that page shows the notified phone is the page's selection, not the notice's.
+- No device, signing, contact or network operation ran; nothing is pushed.

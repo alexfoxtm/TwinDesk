@@ -18,6 +18,7 @@ const fake = path.join(dir, 'helper');
 const UDID = '00008110-0002285C02BA801E';
 const FUTURE = Date.now() + 300 * 86400000;
 const UDID2 = '00008110-0002285C02BA802F';
+const UDID3 = '00008110-0002285C02BA8040';
 const TWO_EXP = Math.floor(Date.now() / 1000) + 4 * 86400;
 fs.writeFileSync(fake, `#!/usr/bin/env node
 const rl = require('readline').createInterface({ input: process.stdin });
@@ -819,6 +820,50 @@ const until = async (what, fn) => {
   assert.strictEqual(told3.length, 1, 'switched off: nothing is said');
   r.sign.close();
 
+  // Several non-selected phones expired at once: each is said once, with its own seen state (the
+  // one this computer lists now, or as last looked at), its own cfg.told entry, and no selection
+  // change. Switched off, nothing more is said.
+  r = rig({ keep: false });
+  await until('the device', () => r.sign.view.udid === UDID && r.sign.view.available);
+  r.sign.devices = [{ udid: UDID, name: 'Healthy Phone' }, { udid: UDID2, name: 'Cable Phone' }];
+  const told4 = [];
+  r.sign.on('expired', (x) => told4.push([x.udid, x.name, x.seen]));
+  r.sign.apps[UDID] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: Math.floor(Date.now() / 1000) + 86400, twindesk: true }];
+  r.sign.apps[UDID2] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: goneAt, twindesk: true }];
+  r.sign.apps[UDID3] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: goneAt - 10, twindesk: true }];
+  r.sign.setCfg({ device: { 'phone-1': UDID } });
+  r.sign._sayExpired();
+  assert.deepStrictEqual(told4, [[UDID3, '', false], [UDID2, 'Cable Phone', true]], 'each other phone’s expiry is said, offline as not seen');
+  assert.deepStrictEqual(r.cfg().told, { [UDID3]: `${UDID3} ${goneAt - 10}`, [UDID2]: `${UDID2} ${goneAt}` }, 'each device keeps its own entry');
+  r.sign._sayExpired();
+  assert.strictEqual(told4.length, 2, 'once each');
+  assert.strictEqual(r.sign._udid(), UDID, 'saying them does not move the selected target');
+  assert.strictEqual(r.sign.view.expired, null, 'nor put another phone’s card on the page');
+  r.sign.setCfg({ on: false });
+  r.sign.apps[UDID2][0].expires = goneAt - 1;
+  r.sign._sayExpired();
+  assert.strictEqual(told4.length, 2, 'switched off: nothing is said');
+  r.sign.close();
+
+  // An older saved string is one device's entry: it silences that device only, and a new expiry
+  // on it is a new notice. The next save keeps the legacy entry beside the new ones.
+  r = rig({ keep: false });
+  await until('the device', () => r.sign.view.udid === UDID && r.sign.view.available);
+  r.sign.devices = [{ udid: UDID, name: 'Healthy Phone' }, { udid: UDID2, name: 'Cable Phone' }];
+  const told5 = [];
+  r.sign.on('expired', (x) => told5.push([x.udid, x.name, x.seen]));
+  r.sign.apps[UDID] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: Math.floor(Date.now() / 1000) + 86400, twindesk: true }];
+  r.sign.apps[UDID2] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: goneAt, twindesk: true }];
+  r.sign.apps[UDID3] = [{ bundleId: 'io.github.alexfoxtm.twindesk.ios.ABCDEF1234', name: 'TwinDesk', expires: goneAt - 10, twindesk: true }];
+  r.sign.setCfg({ device: { 'phone-1': UDID }, told: `${UDID2} ${goneAt}` });
+  r.sign._sayExpired();
+  assert.deepStrictEqual(told5, [[UDID3, '', false]], 'the legacy entry silences only its own device');
+  assert.deepStrictEqual(r.cfg().told, { [UDID2]: `${UDID2} ${goneAt}`, [UDID3]: `${UDID3} ${goneAt - 10}` }, 'the legacy entry is kept beside the new one');
+  r.sign.apps[UDID2][0].expires = goneAt - 1;
+  r.sign._sayExpired();
+  assert.deepStrictEqual(told5.map((x) => x[0]), [UDID3, UDID2], 'a newer expiry on the legacy device is a new notice');
+  r.sign.close();
+
   // USB keeps A selected after the live session moves to B. revive asks the iPhone only for that
   // same device, as refreshAll does, and does not queue B.
   r = rig({ keep: false, auto: false, mode: 'apple' });
@@ -845,6 +890,41 @@ const until = async (what, fn) => {
   assert.strictEqual(r.of(T.WANT).length, wants + 1, 'the same live device is still asked');
   assert.deepStrictEqual([r.of(T.WANT).at(-1).now, r.of(T.WANT).at(-1).all], [true, true]);
   r.sign.close();
+
+  // The expiry notice (shared/iossign-host.js): it names the device it is for and says whether that
+  // device is seen now. Only a click opens the page, with no device named, so it never switches the
+  // target; an unsupported notification, a failing constructor or a failing open is refused quietly.
+  const host = require('../iossign-host.js');
+  const notices = [];
+  class FakeNotification extends EventEmitter {
+    static isSupported() { return FakeNotification.supported; }
+    constructor(o) { super(); this.o = o; notices.push(this); }
+    show() { this.shown = true; }
+  }
+  FakeNotification.supported = true;
+  const opens = [];
+  const open = (...args) => opens.push(args);
+  let note = host.showExpired({ udid: UDID2, name: 'Expired Phone', seen: true }, { Notification: FakeNotification, open });
+  assert.ok(note && note.shown, 'the notification is shown');
+  assert.match(note.o.title, /Expired Phone/, 'it names its own device');
+  assert.match(note.o.body, /Click to refresh/, 'seen now: click to refresh');
+  assert.deepStrictEqual(opens, [], 'showing it opens nothing');
+  note.emit('click');
+  assert.deepStrictEqual(opens, [[]], 'a click opens the page, naming no device');
+  note = host.showExpired({ udid: UDID3, name: '', seen: false }, { Notification: FakeNotification, open });
+  assert.match(note.o.title, /your iPhone or iPad/, 'no name: the general one');
+  assert.match(note.o.body, /Connect it by cable/, 'not seen now: connect first');
+  assert.notStrictEqual(notices[0].o.title, notices[1].o.title, 'each notice keeps its own device');
+  note.emit('click');
+  assert.deepStrictEqual(opens, [[], []], 'the second click opens again');
+  note = host.showExpired({ udid: UDID2, name: 'Expired Phone', seen: true }, { Notification: FakeNotification, open: () => { throw new Error('no page'); } });
+  assert.doesNotThrow(() => note.emit('click'), 'a failing open is swallowed');
+  FakeNotification.supported = false;
+  assert.strictEqual(host.showExpired({ udid: UDID2, name: 'X', seen: true }, { Notification: FakeNotification, open }), null, 'unsupported: nothing');
+  FakeNotification.supported = true;
+  class Broken { static isSupported() { return true; } constructor() { throw new Error('no notification'); } }
+  assert.strictEqual(host.showExpired({ udid: UDID2, name: 'X', seen: true }, { Notification: Broken, open }), null, 'a failing notification is refused');
+  assert.strictEqual(opens.length, 2, 'a refused one opens nothing');
 
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('iossign: ok');
