@@ -12829,3 +12829,36 @@ Node v26.15.0 on the host.
 - `WAIT_MS` is 2000 ms, so a transition slower than that fails instead of hanging; the whole fixture keeps its 5 s guard.
 - The 250 ms delay is a synthetic proof knob, not a claim about real transport latency. The real take timeout is 1000 ms, so a longer proof delay times out by design.
 - No device, screen input, contacts, signing, heavy build, push, stash or delegation ran.
+
+# Receipt: positive Show focus restoration on a visible Activity edit
+
+- Branch: `t3/show-focus-restoration-test`, fast-forwarded to `17f1fcfb` before the change.
+- Test-only: `shared/test/timeline.js` gains 43 lines; no runtime file changes.
+
+## Why
+
+`docs/tests.md` recorded that the Activity focus restoration was asserted for Copy and
+only for Show *lost*, never for Show *restored*. A mutant that restores only Copy
+therefore passed the suite.
+
+## What the new case pins
+
+A file row with an empty name and the folder path `/tmp/inbox/` shows its file count as
+its title (`3 files`). Its id is `file:in:<at>::/tmp/inbox/`, so changing the count to 4
+is a visible edit that keeps the row identity. Show stays offered (`path` and `ok`
+unchanged). Show is focused, the count changes, and the test asserts the row was
+replaced, the title now reads `4 files`, the rebuilt row's Show is `document.activeElement`
+with `preventScroll`, and clicking it reveals `rid-1`.
+
+## Exits (read from the logs, pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Unchanged tree | `node shared/test/timeline.js` | 0 |
+| Mutant: `focusAction` returns unless the action is Copy | same | 1 (`focus follows the same item and the Show action`) |
+| Runtime restored | same | 0 |
+
+## Limits
+
+- The harness's DOM models focus and the drop on removal; it is not real browser focus.
+- No device, screen input, contacts, signing, heavy build, push, stash or delegation ran.
