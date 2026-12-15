@@ -79,13 +79,23 @@ class FileSend extends EventEmitter {
       file: outboxFile,
       hours: () => (getSettings().files || {}).outboxHours,
       peer: () => (server.current && server.current.authed !== false ? { id: server.current.deviceId || server.current.name || '', name: server.current.name || '' } : null),
-      send: (e) => !!server.current && !!(e.list ? this.sendList(e.list, 'send', crypto.randomUUID(), { cont: e.cont, name: e.name }) : this.sendBatch(e.paths, 'send')),
+      send: (e) => {
+        const c = server.current;
+        // Never hand a kept batch to another session: only the device it was kept for takes it
+        // (a new context of the same device included). Mesh's outbox binds each entry itself.
+        if (!c || (!server.route && e.peer && e.peer !== (c.deviceId || c.name || ''))) return false;
+        return !!(e.list ? this.sendList(e.list, 'send', crypto.randomUUID(), { cont: e.cont, name: e.name }) : this.sendBatch(e.paths, 'send'));
+      },
     });
     this.outbox.on('change', () => this._changed());
     this.peerDrag = true; // the PC takes drags across the edge (assumed until it says otherwise)
     server.on('client', () => {
       for (const [batch, b] of this.batches) {
-        if (b.pasteOwner && b.pasteOwner !== server.current) this._batchDone({ batch, ok: false });
+        if (!b.owner || b.owner === server.current) continue;
+        // A paste belongs to the session that asked for it: a new welcome retires it.
+        if (b.kind === 'paste') this._batchDone({ batch, ok: false });
+        // A send survives, frozen for its own session: nothing of it goes through the replacement.
+        else for (const f of this.outgoing.values()) if (f.batch === batch) this.server.fx?.cancel(f.id);
       }
       this.peerDrag = true;
       this.sendPolicy();
@@ -103,9 +113,9 @@ class FileSend extends EventEmitter {
     this.batches = new Map(); // Batch id -> { kind: 'send'|'paste', name, files, bytes }
     this.pumping = 0; // files being sent
     this.ready = []; // ids accepted and not sending yet, in the order they were accepted (= offered)
-    server.on(`t:${P.T.FILE_ACCEPT}`, (m) => {
+    server.on(`t:${P.T.FILE_ACCEPT}`, (m, ctx) => {
       const f = this.outgoing.get(m.id);
-      if (f && f.state === 'offered') {
+      if (f && f.state === 'offered' && this._from(this._batchOf(f), ctx)) {
         f.state = 'accepted';
         if (Array.isArray(m.resume)) f.resumeAsked = m.resume; // it kept some ranges: check them first
         const batch = f.batch && this.batches.get(f.batch);
@@ -116,11 +126,11 @@ class FileSend extends EventEmitter {
     });
     server.on(`t:${P.T.DRAG_END}`, (m) => this._dragEnd(m));
     server.on(`t:${P.T.FILES_DONE}`, (m, ctx) => {
-      const owner = this.batches.get(m.batch)?.pasteOwner;
-      if (!owner || ctx === owner) this._batchDone(m);
+      if (this._from(this.batches.get(m.batch), ctx)) this._batchDone(m);
     });
-    server.on(`t:${P.T.FILE_REFUSE}`, (m) => {
+    server.on(`t:${P.T.FILE_REFUSE}`, (m, ctx) => {
       const f = this.outgoing.get(m.id);
+      if (!this._from(this._batchOf(f), ctx)) return;
       const b = f?.state === 'offered' && f.batch && this.batches.get(f.batch);
       this._finish(m.id, false, `refused (${m.why || 'no reason'})`);
       // No receiver may have opened a batch. An admitted file still owes a final receipt.
@@ -128,13 +138,17 @@ class FileSend extends EventEmitter {
         this._batchDone({ batch: f.batch, ok: false });
       }
     });
-    server.on(`t:${P.T.FILE_DONE}`, (m) => {
+    server.on(`t:${P.T.FILE_DONE}`, (m, ctx) => {
       const f = this.outgoing.get(m.id);
       const b = f && f.batch && this.batches.get(f.batch);
+      if (!this._from(b, ctx)) return;
       if (b && m.ok) b.arrived.add(f.rel);
       this._finish(m.id, !!m.ok, m.ok ? m.path : m.error);
     });
-    server.on(`t:${P.T.FILE_CANCEL}`, (m) => this._finish(m.id, false, `cancelled on ${this.server.current ? this.server.current.name : 'the other computer'}`));
+    server.on(`t:${P.T.FILE_CANCEL}`, (m, ctx) => {
+      if (!this._from(this._batchOf(this.outgoing.get(m.id)), ctx)) return;
+      this._finish(m.id, false, `cancelled on ${this.server.current ? this.server.current.name : 'the other computer'}`);
+    });
     server.on('closed', () => {
       if (!server.current) {
         // Send files cut off: what hadn't arrived goes again when the device is back (shared/outbox.js).
@@ -202,16 +216,33 @@ class FileSend extends EventEmitter {
   _offerAll(list, kind, batch, { name, items, cont }) {
     const bytes = list.reduce((s, f) => s + f.size, 0);
     const b = { kind, name, items, files: list.length, bytes, at: Date.now(), list, arrived: new Set(), refused: 0, admitted: false, cont };
-    // Direct keeps its authenticated context across socket promotion. A new welcome replaces it.
-    if (kind === 'paste' && !this.server.route) Object.defineProperty(b, 'pasteOwner', { value: this.server.current });
+    // Direct keeps its authenticated context across socket promotion. A new welcome replaces it:
+    // the batch stays with the session that made it (Mesh's scoped peer already binds it). A view
+    // that hands out a new object on each read (a Mesh files relay's) has no session to keep it for.
+    const session = this.server.route ? null : this.server.current;
+    if (session && this.server.current === session) Object.defineProperty(b, 'owner', { value: session });
     this.batches.set(batch, b);
-    list.forEach((f, index) => {
+    const offered = [];
+    for (const [index, f] of list.entries()) {
       const id = crypto.randomUUID();
       b.cancelId ||= id;
       const fname = f.rel.slice(f.rel.lastIndexOf('/') + 1);
       this.outgoing.set(id, { id, name: fname, size: f.size, path: f.path, rel: f.rel, sent: 0, state: 'offered', batch });
-      this.server.sendToClient({ t: P.T.FILE_OFFER, id, name: fname, size: f.size, drop: kind, batch, rel: f.rel, index, count: list.length, bytes, ...(cont ? { cont } : {}) }); // bytes: batch total, for the receiver's progress
-    });
+      const sent = this.server.sendToClient({ t: P.T.FILE_OFFER, id, name: fname, size: f.size, drop: kind, batch, rel: f.rel, index, count: list.length, bytes, ...(cont ? { cont } : {}) }); // bytes: batch total, for the receiver's progress
+      if (sent === false) { // an old double returns nothing: only an explicit false means it did not go
+        // Not one offer of this batch may stay: a batch no file of which was offered would wait as a
+        // ghost, and offering the rest again later would deliver the ones that did go twice. So the
+        // batch and its files are dropped here, and what already went is withdrawn first.
+        const owned = this._owns(b); // a replacement mid-offer is never told to withdraw another session's offers
+        this.batches.delete(batch);
+        this.outgoing.delete(id);
+        for (const g of offered) this.outgoing.delete(g.id);
+        this._changed();
+        if (owned) for (const g of offered) this.server.sendToClient({ t: P.T.FILE_CANCEL, id: g.id, batch });
+        return null;
+      }
+      offered.push({ id });
+    }
     this._changed();
     return { batch, files: list.length, bytes, name };
   }
@@ -228,11 +259,12 @@ class FileSend extends EventEmitter {
     if (!b || b.kind !== 'send') return false;
     const files = [...this.outgoing.values()].filter(f => f.batch === batch);
     if (!files.length && (b.arrived.size === b.files || !b.cancelId)) return false;
+    const owned = this._owns(b); // the replacement is never told to cancel another session's files
     for (const f of files) {
       if (this.server.fx) this.server.fx.cancel(f.id);
-      this.server.sendToClient({ t: P.T.FILE_CANCEL, id: f.id, pause: true });
+      if (owned) this.server.sendToClient({ t: P.T.FILE_CANCEL, id: f.id, pause: true });
     }
-    if (!files.length) this.server.sendToClient({ t: P.T.FILE_CANCEL, id: b.cancelId, batch, pause: true });
+    if (!files.length && owned) this.server.sendToClient({ t: P.T.FILE_CANCEL, id: b.cancelId, batch, pause: true });
     this._keepRest(batch, 'paused');
     this._forgetBatch(batch);
     return true;
@@ -246,7 +278,9 @@ class FileSend extends EventEmitter {
     const b = this.batches.get(batch);
     if (!b || !b.list) return null;
     const rest = b.list.filter((f) => !b.arrived.has(f.rel));
-    const c = this.server.current;
+    // The batch's own session, not whoever is connected now: Pause after a replacement must keep
+    // A's file for A, also when no session is connected at all.
+    const c = b.owner || this.server.current;
     return this.outbox.keep(rest, { why, cont: b.cont || batch, name: b.name, peer: c ? { id: c.deviceId || c.name || '', name: c.name || '' } : null });
   }
 
@@ -264,11 +298,11 @@ class FileSend extends EventEmitter {
       if (f.drag) continue;
       if (this.server.fx) this.server.fx.cancel(f.id);
       if (f.batch) notified.add(f.batch);
-      this.server.sendToClient({ t: P.T.FILE_CANCEL, id: f.id, ...(f.batch ? { batch: f.batch } : {}) });
+      if (this._owns(this._batchOf(f))) this.server.sendToClient({ t: P.T.FILE_CANCEL, id: f.id, ...(f.batch ? { batch: f.batch } : {}) });
       this._finish(f.id, false, 'cancelled');
     }
     for (const [batch, b] of [...this.batches]) {
-      if (!notified.has(batch) && b.cancelId) this.server.sendToClient({ t: P.T.FILE_CANCEL, id: b.cancelId, batch });
+      if (this._owns(b) && !notified.has(batch) && b.cancelId) this.server.sendToClient({ t: P.T.FILE_CANCEL, id: b.cancelId, batch });
       this._batchDone({ batch, ok: false, cancelled: true });
     }
   }
@@ -331,8 +365,8 @@ class FileSend extends EventEmitter {
       let f = null;
       while (this.ready.length && !f) { // a queue, not a scan of every file (10,000 files took seconds)
         const x = this.outgoing.get(this.ready[0]);
-        if (x && x.state === 'accepted') f = x;
-        else this.ready.shift(); // gone (cancelled, finished): skipped
+        if (x && x.state === 'accepted' && this._owns(this._batchOf(x))) f = x;
+        else this.ready.shift(); // gone (cancelled, finished) or its session replaced: skipped
       }
       if (!f || this.pumping >= (fx ? fx.parallelFor(f.size) : 1)) return;
       this.ready.shift();
@@ -348,6 +382,7 @@ class FileSend extends EventEmitter {
   async _fast(f) {
     const fx = this.server.fx;
     if (!fx || !fx.usable()) return false;
+    if (!this._owns(this._batchOf(f))) return true; // its session was replaced: frozen, not sent to the new one
     const id = f.id;
     let shown = 0;
     try {
@@ -358,9 +393,10 @@ class FileSend extends EventEmitter {
           this._changed();
         }
       }, f.have);
-      if (this.outgoing.has(id)) this.server.sendToClient({ t: P.T.FILE_END, id, sha256, ...fx.endFields(id) }); // fx2: the ranges' hashes
+      if (this.outgoing.has(id) && this._owns(this._batchOf(f))) this.server.sendToClient({ t: P.T.FILE_END, id, sha256, ...fx.endFields(id) }); // fx2: the ranges' hashes
     } catch (e) {
       if (!this.outgoing.has(id)) return true; // cancelled
+      if (!this._owns(this._batchOf(f))) return true; // replaced meanwhile: never its cancel to the new session
       if (e.early) {
         console.log(`[files] fast files didn’t work (${e.message}): sending the usual way`);
         return false;
@@ -374,10 +410,11 @@ class FileSend extends EventEmitter {
   async _pump(id) {
     const f = this.outgoing.get(id);
     if (!f || f.state !== 'accepted') return;
+    if (!this._owns(this._batchOf(f))) return; // its session was replaced: frozen, not sent to the new one
     f.state = 'sending';
     if (f.resumeAsked) { // the receiver kept some ranges: only skip them once they check out
       const d = await verify(f.path, f.size, f.resumeAsked);
-      if (!this.outgoing.has(id)) return;
+      if (!this.outgoing.has(id) || !this._owns(this._batchOf(f))) return;
       if (d.off > 0) {
         f.off = d.off;
         f.have = d.have;
@@ -396,7 +433,7 @@ class FileSend extends EventEmitter {
         while (this.outgoing.has(id) && ws && ws.readyState === ws.OPEN && ws.bufferedAmount > HIGH_WATER) {
           await new Promise((r) => setTimeout(r, 10));
         }
-        if (!this.outgoing.has(id) || !ws || ws.readyState !== ws.OPEN) return stream.destroy();
+        if (!this.outgoing.has(id) || !ws || ws.readyState !== ws.OPEN || !this._owns(this._batchOf(f))) return stream.destroy();
         hash.update(chunk);
         this.server.sendToClient({ t: P.T.FILE_CHUNK, id, seq: seq++, data: chunk.toString('base64'), ...(first && f.off ? { off: f.off } : {}) });
         first = false;
@@ -404,13 +441,19 @@ class FileSend extends EventEmitter {
         f.sent += chunk.length;
         if (seq % 64 === 0) this._changed();
       }
-      if (this.outgoing.has(id)) this.server.sendToClient({ t: P.T.FILE_END, id, sha256: hash.digest('hex') });
+      if (this.outgoing.has(id) && this._owns(this._batchOf(f))) this.server.sendToClient({ t: P.T.FILE_END, id, sha256: hash.digest('hex') });
     } catch (e) {
-      if (!this.outgoing.has(id)) return;
+      if (!this.outgoing.has(id) || !this._owns(this._batchOf(f))) return;
       this.server.sendToClient({ t: P.T.FILE_CANCEL, id });
       this._finish(id, false, e.message);
     }
   }
+
+  // A batch belongs to the session that made it (Direct): the same authenticated context keeps it
+  // across a socket promotion, a new welcome replaces it. Mesh's scoped peer already binds it.
+  _batchOf(f) { return f && f.batch ? this.batches.get(f.batch) : null; }
+  _owns(b) { return !b || !b.owner || b.owner === this.server.current; }
+  _from(b, ctx) { return !b || !b.owner || b.owner === ctx; }
 
   _finish(id, ok, info) {
     const f = this.outgoing.get(id);

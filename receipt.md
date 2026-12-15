@@ -11794,3 +11794,242 @@ Logs: `~/orca/tmp/td-a3e07fc2-filedrop-mesh.log`, `~/orca/tmp/td-a3e07fc2-outbox
 - No mutant was re-run here: the source receipt's injected `e.at = this.now()` evidence is inherited, not re-derived.
 - The scratch runner uses a synthetic clock, a fake hub, a recording transport and disposable files; its base run is `0b1164f5` from `git archive`, and `--candidate-dir` points at this worktree.
 - Synthetic clock, files and stub senders; no real file transfer, Electron, device or screen input, contact, signing, stash, push, delegation or heavy build was used.
+
+# Receipt: FILE_OFFER refusals (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-5c562107-83bd5e36ca367ebc`
+- Branch: `t3/preserve-file-offer-refusal`, fast-forwarded from `94eb6cd1` to `0b1164f5` (the checkout was clean)
+- Files: `mac/filesend.js`, `mac/test/filesend-offer.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+`FileSend._offerAll` set up the batch and every outgoing file and then ignored what `sendToClient` returned. `sendToClient` is `Server.send`, which returns false when it has no open socket for the client (or the message is not allowed there), so an offer that never went still read as a queued batch. With Files › Keep files to send off at Off, `Outbox._resumeNow` hands a paused entry to `sendFn` once and removes it when `sendFn` is truthy: a refused sole FILE_OFFER returned a batch object, so the paused entry was dropped while nothing had been offered. The batch also stayed in `batches` and its files in `outgoing`, a ghost no receiver would ever answer.
+
+## What changed
+
+- `mac/test/filesend-offer.js`: regression first, the real `FileSend` over a fake transport. It records what the transport took apart from what was tried, so an offer refused by the transport is not counted as delivered. It asserts that a refused sole offer leaves the 0h paused entry paused with its original `at`, with no batch and no offered file; that the second of three offers failing makes `sendBatch` return null, clears the batch and files, tries nothing after the failure, and withdraws the one delivered offer with a single `file.cancel {id, batch}`; that a double returning undefined still counts as sent; that a delivered Direct paste batch keeps its `pasteOwner` while a failed one leaves nothing; and that a receiver's `file.refuse` of the only offer still retires the batch.
+- `mac/filesend.js`: `_offerAll` checks each offer's return and treats only an explicit `false` as a failure (`undefined` is the old double shape). On failure it deletes the batch and the outgoing files (including the one that did not go), redraws, then cancels the offers that did go with their batch id, and returns null. The local cleanup comes first so a synchronous receiver receipt for the cancelled batch finds no batch to finish.
+- `docs/tests.md`: a new row, "Files offers that don't go", with the receipt and limits.
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node mac/test/filesend-offer.js`, this tree | 0 (`filesend offer: ok`) |
+| the same test against `0b1164f5`'s `mac/filesend.js` in a disposable tree | 1 (`AssertionError: true !== false`, `mac/test/filesend-offer.js:51`, a refused sole offer counted as a delivery) |
+| `node --check mac/filesend.js` | 0 |
+| `node --check mac/test/filesend-offer.js` | 0 |
+| `node --test mac/test/photo-save-as.test.js` | 0 (24 tests, 24 pass, 0 fail) |
+| `node --test mac/test/files-relay.test.js` | 0 (2 tests, 2 pass, 0 fail) |
+| `node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| `node shared/test/files-relay.js` | 0 (`files-relay: ok`) |
+| `node shared/test/filedrop-mesh.js` | 0 (`filedrop-mesh: ok`) |
+| `node mac/mesh/test/sendset.test.js` | not run: no `node_modules` in this worktree (`Cannot find module 'ws'`), unrelated to this change |
+
+The red run used a disposable copy under `~/orca/tmp/filesend-red.gYGAhh`; it is not committed. The suite stops at its first failing assertion.
+
+## Limits
+
+- The transport is a fake EventEmitter: it takes or refuses a message by the test's rule and records it; no WebSocket, Electron, receiver or real file transfer is involved.
+- Synthetic files in a temp folder; the offers carry only their paths and sizes, and nothing reads their bytes.
+- No device or screen input, contact, credential, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
+
+# Receipt: FILE_OFFER refusals integrated (SubQ integration)
+
+- Worktree: `.t3/worktrees/twindesk/t3-b042b006-371d561d7a4acf25`
+- Branch: `t3/integrate-filesend-hold`, fast-forwarded from `94eb6cd1` to `1198b068` (the checkout was clean; nothing was pushed)
+- Applied: only `0b1164f5..d2ba9bd9` (the one commit `d2ba9bd9`), on top of `1198b068`
+- Files: `mac/filesend.js` and `mac/test/filesend-offer.js` are exactly `d2ba9bd9`'s blobs (`55efae2c`, `cb99153d`); `docs/tests.md` keeps this tree's text plus the source's "Files offers that don't go" row; `receipt.md` keeps this tree's prefix, the source receipt above is appended once, and this section follows it.
+- Head: this commit (the receipt is committed with it)
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node mac/test/filesend-offer.js`, this tree | 0 (`filesend offer: ok`) |
+| the same test against `0b1164f5`'s `mac/filesend.js` in a disposable tree | 1 (`AssertionError: true !== false`, `mac/test/filesend-offer.js:51`, a refused sole offer counted as a delivery) |
+| `node --check mac/filesend.js` | 0 |
+| `node --check mac/test/filesend-offer.js` | 0 |
+| `node mac/test/preload-file-actions.test.js` | 0 (2 tests, 2 pass, 0 fail) |
+| `node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| `node shared/test/filedrop-mesh.js` | 0 (`filedrop-mesh: ok`) |
+| `node shared/test/files-relay.js` | 0 (`files-relay: ok`) |
+| `node --test mac/test/photo-save-as.test.js` | 0 (24 tests, 24 pass, 0 fail) |
+| `node mac/mesh/test/sendset.test.js` | not run: no `ws` install in this worktree |
+
+The red run used a disposable tree under `~/orca/tmp/filesend-red.qOv1FH` (the old `mac/filesend.js`, the new test, `shared/` linked); it is not committed. The suite stops at its first failing assertion.
+
+## Limits
+
+- The transport is a fake EventEmitter: it takes or refuses a message by the test's rule and records it; no WebSocket, Electron, receiver or real file transfer is involved.
+- Synthetic files in a temp folder; the offers carry only their paths and sizes, and nothing reads their bytes.
+- A pending outbox entry whose recipient was replaced is not exercised: the fake transport has one device, and `Outbox._resumeNow` sends only while the device connected is the one the entry is for, so the other-device case stays untested here.
+- No real data or transfer, device or screen input, contact, credential, signing, stash, push, delegation or heavy build was used. Nothing is pushed.
+# Receipt: Direct FileSend keeps a batch with its session
+
+- Worktree: `.t3/worktrees/twindesk/t3-f7653c82-2b192ecae53edf18`
+- Branch: `t3/fix-direct-filesend-owner`, fast-forwarded from `94eb6cd1` to `0b1164f5` (the worktree was clean)
+- Files: `mac/filesend.js`, `mac/test/filesend-owner.test.js`, `mac/test/photo-save-as.test.js` (one harness line), `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+In Direct, a new welcome replaces the authenticated session (`mac/server.js` `authenticate`), but a
+Send batch had no record of the session it was made for. Everything the batch did afterwards used
+`server.current`: the in-flight file's chunks, `file.end`, a Pause's `file.cancel`, and the outbox
+peer stamped by `_keepRest`. So an active Send to A could continue into B's socket, and Pause after
+the replacement stamped B, so Resume offered A's file to B, both with Keep files to send off (the
+explicit `_resumeNow` path) and at 24 h (the `flush` path). A `files.done`, `file.done`,
+`file.refuse` or `file.cancel` from B could also settle or cancel A's batch. The paste path already
+had this ownership fence (`pasteOwner`); Send did not.
+
+## What changed
+
+`mac/filesend.js`:
+
+- `_offerAll` captures the creating session as the batch's non-writable `owner` (Direct only; a Mesh
+  scoped peer already binds a batch to its device, and a relay view that returns a fresh object on
+  each read has no stable session, so it keeps its old behavior). It is the same authenticated
+  context across a socket promotion; a new welcome is a different one.
+- `client` still retires a paste owned by another session. A Send is not retired: it survives,
+  frozen for its own session, and any fast-file work for it is cancelled locally.
+- New `_batchOf`, `_owns` and `_from` helpers. `_owns` gates everything that writes for a batch
+  (offers' continuation, chunks, `file.resume`, `file.end`, pause and cancel messages, the outbox
+  hand-off); `_from` gates everything a batch hears (`file.accept`, `file.done`, `file.refuse`,
+  `file.cancel`, `files.done`).
+- `_keepRest` stamps `b.owner` rather than `server.current`, so Pause after a replacement (or with no
+  session at all) keeps the rest for A.
+- `_next`, `_pump` and `_fast` stop a file whose session was replaced before sending anything else;
+  they never turn that into a cancel on the new session.
+
+`mac/test/photo-save-as.test.js`: its sender stub now delivers the receiver's replies with the
+authenticated session as `ctx`, as the real server does.
+
+## Tests
+
+Regression first: `mac/test/filesend-owner.test.js` (synthetic contexts, a stub server that records
+whom each message went to, and one small temp file; no transport, device or real data).
+
+| Check | Exit |
+|---|---|
+| `node --test mac/test/filesend-owner.test.js`, this tree | 0 (5 tests, 5 pass) |
+| the same test against `0b1164f5`'s `mac/filesend.js` in a disposable tree | 1 (5 fail) |
+| `node --test mac/test/photo-save-as.test.js` | 0 (24 tests, 24 pass) |
+| `node --test mac/test/files-relay.test.js` | 0 (2 tests, 2 pass) |
+| `node --test mac/test/preload-file-actions.test.js` | 0 (2 tests, 2 pass) |
+| `node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| `node shared/test/file-resume.js` | 0 (`file-resume: ok`) |
+| `node shared/test/ui-files-transfer-focus.js` | 0 |
+| `node --check mac/filesend.js`, `node --check mac/test/filesend-owner.test.js` | 0 each |
+| `node --test mac/mesh/test/sendset.test.js` | not run: `Cannot find module 'ws'` (no `node_modules` in this worktree), unrelated to this change |
+
+Node was pinned to v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node` (`.node-version`). Logs are under
+`~/orca/tmp/filesend-owner-green/` and the red run at `~/orca/tmp/filesend-owner-red.log`; the
+disposable `0b1164f5` tree is `~/orca/tmp/twindesk-head-check.7964`.
+
+## Limits
+
+- No device, screen input, real file transfer, contact, credential, signing, push, stash,
+  delegation or heavy build was used.
+- The regression test drives FileSend directly with in-memory contexts and a stub sender; it does
+  not run Electron or a receiver.
+- Ownership is by authenticated context identity, captured only when the server hands out a stable
+  object for its current session; a wrapper with a per-read view keeps its previous behavior.
+- The separate `sendToClient` false-return case is another writer's, in an isolated checkout.
+
+## Integration: Direct owner fencing onto the refused-offer delta
+
+- Worktree: `.t3/worktrees/twindesk/t3-c97fd2cc-7e5c457355ca464f`
+- Branch: `t3/integrate-direct-owner-fencing`, fast-forwarded from `94eb6cd1` to `6dab6a92` (the checkout was clean). That base already integrates `d2ba9bd9`'s FILE_OFFER refusal delta.
+- Integrated: `0b1164f5..deae08a6` (`deae08a6`, "Keep a Direct Send batch with the session that made it").
+- Files: `mac/filesend.js`, `mac/test/filesend-offer.js`, `mac/test/filesend-owner.test.js`, `mac/test/photo-save-as.test.js`, `docs/tests.md`, this receipt.
+
+### Conflicts and reconciliation
+
+- `receipt.md` was the only conflict: both branches appended a receipt after the same shared prefix. This tree's earlier integration section is kept, `deae08a6`'s receipt follows it, and this section follows that.
+- `mac/filesend.js` auto-merged and was checked hunk by hunk against both diffs. The refusal path (`sent === false` drops the batch and its files, withdraws what did go, returns null; `undefined` still counts as sent) and the owner fence (`owner` on a Direct batch, `_batchOf`/`_owns`/`_from`, a replacement frozen out of offers, chunks, ends and cancels, Pause stamping the batch's own outbox peer, and only the owner settling or cancelling it) are both present. One hand reconciliation: the withdrawal in `_offerAll` now runs only when `_owns(b)`, so a session replaced mid-offer is never told to withdraw offers it never received.
+- `mac/test/filesend-offer.js`: `pasteOwner` became `owner` (the fence now covers paste and send), the receiver's refusal is emitted with the session as `ctx` as the real server does, and a new case 6 replaces the session mid-offer and asserts no withdrawal goes through it. The matching `docs/tests.md` row says the same.
+- `mac/test/filesend-owner.test.js` and `mac/test/photo-save-as.test.js` are byte-identical to `deae08a6`'s; each docs row is kept from its own source.
+
+### Exits (pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` set to the coordinator worktree's `node_modules`)
+
+| Check | Exit |
+|---|---|
+| `node --test mac/test/filesend-owner.test.js` | 0 (5 tests, 5 pass, 0 fail) |
+| `node mac/test/filesend-offer.js` | 0 (`filesend offer: ok`) |
+| `node --test mac/test/photo-save-as.test.js` | 0 (24 tests, 24 pass, 0 fail) |
+| `node --test mac/test/files-relay.test.js` | 0 (2 tests, 2 pass, 0 fail) |
+| `node shared/test/files-relay.js` | 0 (`files-relay: ok`) |
+| `node --test mac/test/preload-file-actions.test.js` | 0 (2 tests, 2 pass, 0 fail) |
+| `node shared/test/filedrop-mesh.js` | 0 (`filedrop-mesh: ok`) |
+| `node shared/test/outbox.js` | 0 (`outbox: ok`) |
+| `node --test mac/mesh/test/sendset.test.js` | 0 (1 test, 1 pass, 0 fail) |
+| `node --check mac/filesend.js`, `node --check mac/test/filesend-offer.js` | 0 each |
+
+Red checks, in disposable trees under `~/orca/tmp` (not committed):
+
+| Check | Exit |
+|---|---|
+| `filesend-owner` against `6dab6a92`'s `mac/filesend.js` | 1 (5 tests, 5 fail) |
+| `filesend-offer` against `deae08a6`'s `mac/filesend.js` | 1 (`AssertionError: a refused offer is not a delivery`) |
+
+Logs are under `~/orca/tmp/direct-owner-integration/`.
+
+### Limits
+
+- Synthetic contexts, stub transports and small temp files; no real file transfer, device, screen input, contact, signing, push, stash, delegation or heavy build was used.
+- The mid-offer session replacement is synchronous in the stub; a real welcome arrives between tasks, which is why the guard matters only on the messages sent after it.
+- Ownership is by authenticated context identity for Direct only; Mesh and a relay view that hands out a fresh object per read keep their previous behavior.
+
+## Test precision: a replaced session's accept leaves A's file offered
+
+- Worktree: `.t3/worktrees/twindesk/t3-0fe859a8-ee72f61df11745d7` (clean), fast-forwarded from `94eb6cd1` to `35b43f95`.
+- Change: `mac/test/filesend-owner.test.js` only. After B (the replacement) accepts A's offer, the test now also asserts `outgoing.get(offer.id).state === 'offered'` and `batches.get(batch).admitted === false`. No runtime change.
+
+### Exits (pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node --check mac/test/filesend-owner.test.js` | 0 |
+| `node mac/test/filesend-owner.test.js` | 0 (5 tests, 5 pass, 0 fail; duration 19.18 ms) |
+
+### Limits
+
+- Synthetic contexts, a stub server and one small temp file; no real file transfer, device, screen input, contact, signing, push, stash, delegation or heavy build was used.
+- Test-only precision: the new assertions pin behavior the runtime already had, so they pass on the base and do not by themselves prove a runtime fix.
+
+# Receipt: FileSend sender deltas integrated onto e095387b (SubQ integration)
+
+- Worktree: `.t3/worktrees/twindesk/t3-00e03f22-300de469e23e07f6`
+- Local staging only, under HOLD; nothing is pushed
+- Base: fast-forwarded `94eb6cd1` to `e095387b` (clean checkout)
+- Source range: `1198b068..124caebb` (three commits: `6dab6a92`, `35b43f95`, `124caebb`), integrated as its net diff, not replayed
+- Files: `mac/filesend.js`, `mac/test/filesend-offer.js`, `mac/test/filesend-owner.test.js`, `mac/test/photo-save-as.test.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## What changed
+
+- `mac/filesend.js` (sender) and the test blobs `mac/test/filesend-offer.js`, `mac/test/filesend-owner.test.js` and `mac/test/photo-save-as.test.js` are `124caebb`'s exact blobs.
+- `docs/tests.md`: only the range's two added rows, "Direct file send ownership" and "Files offers that don't go". The fork's existing rows are kept, including the corrected expiry wording in "Files resume at its expiry and in Multi-device" and "Files resume with nothing kept".
+- `receipt.md`: the source receipt delta (lines 11356-11559 of `124caebb:receipt.md`) is appended once, then this section.
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node mac/test/filesend-owner.test.js` | 0 |
+| `node mac/test/filesend-offer.js` | 0 (`filesend offer: ok`) |
+| `node mac/test/preload-file-actions.test.js` | 0 |
+| `NODE_PATH=<t3-dec11-coordinator>/node_modules node mac/mesh/test/sendset.test.js` | 0 |
+| `node mac/test/photo-save-as.test.js` | 0 (24 tests, 24 pass, 0 fail) |
+| `node --check mac/filesend.js` | 0 |
+| `node ~/orca/tmp/twindesk-combined-sender-check/run.js --candidate-dir "$PWD"` | 0 (verdict: 4/4 harnesses exited 0) |
+
+Logs: `~/orca/tmp/td-124caebb-logs/`. The combined run's own logs are in its per-run directory under `~/orca/tmp/twindesk-combined-sender-check.QVOKhL/`.
+
+## Limits
+
+- **The held Bluetooth path is unresolved.** A file held on a Bluetooth session until Wi-Fi arrives (`mac/peer.js` `hold`, `shared/netlink.js`, `sendNow`) is not exercised by these fixtures or by the combined sender check; the check says so in its own coverage limits. Nothing here proves it.
+- Offline and synthetic: fake/recording transports, a stub server, a fake hub, synthetic files in temp folders and outbox JSON; no real transfer, peer or live data.
+- No device or screen input, contacts, signing, stash, push, delegation or heavy build was used.
