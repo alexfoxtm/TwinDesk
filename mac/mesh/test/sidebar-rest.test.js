@@ -159,7 +159,7 @@ async function boot(initial) {
   load('../ui-start.js');
   await flush();
   return {
-    nav, requests, opened, publish, errors,
+    nav, requests, opened, publish, errors, body,
     tab: (id) => nav.children.find((li) => li.firstChild?.attrs['aria-controls'] === `page-${id}`).firstChild,
     shortcut: (id) => nav.children.find((li) => !li.hidden && li.firstChild?.attrs['aria-describedby'] &&
       li.firstChild.querySelector('.label').text === UI.tabs.find((def) => def.id === id)?.title)?.firstChild,
@@ -315,6 +315,18 @@ test('a rename keeps the keyboard on the same device, without scrolling', async 
   assert.equal(after.focused, true, 'the same device keeps the keyboard');
   assert.equal(after.focusedWith && after.focusedWith.preventScroll, true, 'the restore does not scroll the list');
   for (const id of [via.id, tv.id, a.id]) assert.equal(shell.tile(id).focused, undefined, `no other tile is focused (${id})`);
+});
+
+test('a control outside the list keeps its focus even when it carries a matching key', async () => {
+  const shell = await boot(state(a));
+  const outside = new Element('button', { class: 'outside' });
+  shell.body.append(outside);
+  outside.dataset.focusKey = `tile:${b.id}`;
+  outside.focus({ preventScroll: true });
+  shell.publish(state(a, [via, tv, a, { ...b, name: 'PC renamed' }]));
+  assert.equal(shell.tile(b.id).focused, undefined, 'a matching key outside the list is not restored inside it');
+  assert.equal(outside.focusCount, 1, 'the outside control is not focused again');
+  for (const child of shell.list().children) assert.equal(child.focused, undefined, 'nothing in the list is focused');
 });
 
 test('a device that leaves the list takes its focus and gives it to no other', async () => {

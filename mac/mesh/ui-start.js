@@ -379,9 +379,14 @@
 
   // A rebuild replaces every tile: the keyboard goes back to the same device's same control, and
   // nowhere else when that device (or that control) is gone. Each restorable control carries a
-  // data-focus-key; nothing here matches another device's key.
+  // data-focus-key; nothing here matches another device's key. Only a control inside this list
+  // counts: a key on an element outside it is never read and restored into it.
   function focusKeyIn(root, active) {
-    for (let n = active; n && n !== root; n = n.parentElement) if (n.dataset && n.dataset.focusKey) return n.dataset.focusKey;
+    let key = null;
+    for (let n = active; n; n = n.parentElement) {
+      if (n === root) return key;
+      if (!key && n.dataset && n.dataset.focusKey) key = n.dataset.focusKey;
+    }
     return null;
   }
   function findByFocusKey(root, key) {

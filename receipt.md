@@ -12600,7 +12600,7 @@ and git show piped to shasum. Git includes an object header in its hash.
 
 `renderPhones` keeps a JSON key; an unchanged push and a ping-only change take the fast path (`paintSubs`, no DOM rebuild), but any structural change (a rename, connect state, selection) calls `replaceChildren` on `#phones`. Every tile is a new node, so the keyboard falls back to `BODY`. The ping fast path was right and is kept.
 
-## Fix (code `mac/mesh/ui-start.js`, +28/−4)
+## Fix (code `mac/mesh/ui-start.js`, +30/−2)
 
 - Each restorable control carries `data-focus-key`: a tile `tile:<id>`, its forget × `forget:<id>`, the fold button `more`.
 - Before `replaceChildren`, `focusKeyIn(list, document.activeElement)` reads the key by walking up to `#phones` (null when the focus is outside the list or on the list).
@@ -12635,4 +12635,43 @@ Regression first: the new focus tests failed on the unfixed tree (rename and fol
 - The focus is the vm stub's, not real browser focus: the test's `Element.focus` records the options and the active element; the browser fixture in the bench was not run (it needs an extracted archive, and disk is low).
 - The bench directory was read only; nothing in it was written or recreated.
 - No device, screen input, contact, real data, signing, push, stash, delegation or heavy build was used.
+- The reported behavior is at this tree only.
+
+---
+
+# Receipt: the sidebar focus restore stays inside the list (SubQ writer, membership follow-up)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-3fbb74dc-e6ede5984677e15f`
+- Branch: `t3/sidebar-focus-membership`, from `98473125` (`git status --porcelain` was empty before branching)
+- Files: `mac/mesh/ui-start.js` (+7/−2), `mac/mesh/test/sidebar-rest.test.js` (+13/−1), `docs/tests.md`, this receipt. No Forget behavior, signing, push, stash or delegation.
+
+## Finding
+
+`focusKeyIn(root, active)` walked up from `active` and returned the first `data-focus-key` it saw, stopping only if it happened to reach `#phones`. When the focused element was outside the list, the walk never reached `root`, so a matching key on an outside control was accepted, and `findByFocusKey` then moved the keyboard to the tile with that key inside the list.
+
+## Fix
+
+`focusKeyIn` now keeps the first key it sees on the way up but returns it only once the walk reaches `root`; an element outside `#phones` yields `null`, so nothing in the list is focused. The tile, forget × and fold keys and the `findByFocusKey` restore are unchanged.
+
+## Tests
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin). `NODE_PATH` for the two mesh suites pointed read-only at the coordinator worktree's `node_modules` (`ws`); nothing was installed. Logs: `~/orca/tmp/twindesk-sidebar-focus-membership`.
+
+Regression first: a new test puts an artificial control outside the list on `document.body` with `data-focus-key = tile:b`, focuses it, then renames `b`. On the unfixed tree the rebuilt tile `b` was focused (assertion `actual: true, expected: undefined`); after the fix it is not, the outside control keeps its single focus call, and no list child is focused.
+
+| Check | Command | Exit |
+|---|---|---|
+| Sidebar renderer | `node --test mac/mesh/test/sidebar-rest.test.js` | 0 (9 pass, 0 fail) |
+| Mesh ping push | `node mac/mesh/test/rtt-push.test.js` | 0 (`the Mesh ping path stays light`) |
+| Mesh phone route | `node mac/mesh/test/phones.test.js` | 0 (all passed) |
+| Shell i18n | `node shared/test/i18n-mac-shell.js` | 0 |
+| Shell first run | `node shared/test/ui-mac-shell-first-run.js` | 0 (8 pass) |
+| Mac features i18n | `node shared/test/i18n-mac-features.js` | 0 |
+| Phone select | `node shared/test/phone-want-select.js` | 0 (`ok`) |
+| Syntax | `node --check` on `mac/mesh/ui-start.js` and `mac/mesh/test/sidebar-rest.test.js` | 0 each |
+
+## Limits
+
+- The focus is the vm stub's (`Element.focus` records the options and sets `activeElement`), not real browser focus; the stub does not blur the previous element, so the assertions read the focused tile and the outside control's focus count rather than the active element.
+- No browser, device, screen input, contact, real data, signing, push, stash, delegation or heavy build was used.
 - The reported behavior is at this tree only.
