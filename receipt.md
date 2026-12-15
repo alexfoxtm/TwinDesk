@@ -7447,3 +7447,53 @@ The fix runs only on the in-place branch and writes no DOM, so the deterministic
 - The fake DOM makes the ms not a real window's time; nothing was measured on a real window.
 - No real notification, device, input, contact, signing, stash, push, delegation or heavy build.
 - The per-push normalization (`TL.build`, the filters, the key stringify) is unchanged.
+
+---
+
+# Receipt: Files transfer focus keeps its own batch (SubQ writer, round 1/3)
+
+- Worktree: this one (`t3-1c619832-8a5cbd26a9405df1`), branch `t3/mac-files-transfer-focus`,
+  base `d79411ea` (the parent of the focus fix `18974c35`; `alexfoxtm/main` is an ancestor).
+  Nothing was merged, rebased or stashed. The branch also carries `df500649` and `63ac94ab`,
+  whose receipts are already in this file.
+- Files: `shared/test/ui-files-transfer-focus.js`, one clause in its `docs/tests.md` row, this
+  receipt. No product code changed; no device, input, contacts, signing, stash, push,
+  delegation or heavy build.
+- Why: `18974c35` added the fixture and its `docs/tests.md` row, but no `receipt.md` section, so
+  the union in this file lacked one for the Files focus fix.
+
+## Regression (the test at `18974c35`, strengthened)
+
+The fixture renders the real `mac/ui-files.js` in Direct and Multi-device and
+`shared/ui-outbox.js` in a synthetic DOM that models the blur on detach. Its focus checks now
+name the transfer, not the row position: the page tags each Pause with `dataset.pauseBatch` and
+each Resume with `dataset.resumeSend`, and the test reads `document.activeElement`'s tag.
+
+Added after the existing redraw checks:
+
+| Case | Asserts |
+|---|---|
+| Reorder (Files) | `b2`'s Pause is focused in `[b1, b2]`; the redraw as `[b2, b1]` keeps the focus on `b2`, now the first row, not on the old index |
+| Absence (Files) | with `b2`'s Pause focused, a redraw as `[b1]` leaves the focus on the body and no Pause tagged |
+| Reorder (outbox) | `o2`'s Resume is focused in `[o1, o2]`; the redraw as `[o2, o1]` keeps it on `o2`, now first |
+| Absence (outbox) | a removed focused entry leaves the focus on the body and no Resume tagged |
+
+## Exits (read from the logs; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Green on head | `node shared/test/ui-files-transfer-focus.js` | 0 |
+| Synthetic red on a disposable baseline (`d79411ea` archived into a temp dir, the head test copied in) | the same | 1 (`Direct: focus stays on the same batch's Pause`) |
+| Mutant: the restore always focuses the last Pause/Resume (disposable head copy) | the same | 1 (`Direct: after a reorder the focus is on the same batch`, `'b1' !== 'b2'`) |
+| Mutant: when the focused transfer is gone, focus the first remaining Pause/Resume (disposable head copy) | the same | 1 (`Direct: a gone batch leaves the focus on the body`) |
+| Syntax | `node --check shared/test/ui-files-transfer-focus.js` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Synthetic DOM only: `focus()` sets `document.activeElement` and detach models the blur; no real browser focus/blur events, `:focus-visible`, pixels, Electron, device or input.
+- The disposable baseline is the archived parent tree with the head test; it has no identity tags, so it stops at the first focus assertion before the reorder and absence cases. Those two are shown by the mutants, not by the baseline.
+- The mutants ran in disposable copies of the head tree with both product files mutated together; the Files assertion fails first, so the outbox reorder/absence assertions are green at head but not mutation-isolated.
+- The host Node is 26.15.0; the pinned 22.24.0 (`.node-version`) produced the recorded exits.
+- Nothing is pushed.

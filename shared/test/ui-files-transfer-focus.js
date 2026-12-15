@@ -1,0 +1,308 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// Files transfers on the Mac: a progress redraw keeps the keyboard focus on the Pause button of
+// the same batch, and the outbox redraw keeps it on the Resume button of the same entry. When
+// that batch or entry is gone the focus is not moved to another transfer. Direct and
+// Multi-device load the same mac/ui-files.js (mac/mesh/control.html has <base href="../">), so
+// the page is rendered once for each mode.
+// Run: node shared/test/ui-files-transfer-focus.js
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+// ---- a small DOM: enough Element for these pages, with real focus loss on detach ----
+function makeDom() {
+  const document = { activeElement: null };
+  const inside = (node, root) => {
+    for (let cur = node; cur; cur = cur.parentNode) if (cur === root) return true;
+    return false;
+  };
+  const detach = (node) => {
+    // A browser blurs a focused node that leaves the document.
+    if (document.activeElement && inside(document.activeElement, node)) document.activeElement = document.body;
+    node.parentNode = null;
+  };
+  function node(tag) {
+    const classes = new Set();
+    const n = {
+      tag: String(tag).toLowerCase(),
+      children: [],
+      parentNode: null,
+      attrs: {},
+      dataset: {},
+      hidden: false,
+      disabled: false,
+      checked: false,
+      value: '',
+      textContent: '',
+      title: '',
+      style: {},
+      get firstChild() { return n.children[0] || null; },
+      get className() { return [...classes].join(' '); },
+      set className(v) { classes.clear(); for (const c of String(v || '').split(/\s+/).filter(Boolean)) classes.add(c); },
+      classList: {
+        add(...cs) { for (const c of cs) if (c) classes.add(c); },
+        remove(...cs) { for (const c of cs) classes.delete(c); },
+        toggle(c, force) { const on = force === undefined ? !classes.has(c) : !!force; if (on) classes.add(c); else classes.delete(c); return on; },
+        contains(c) { return classes.has(c); },
+      },
+      append(...items) {
+        for (const c of items) {
+          if (c == null || c === false) continue;
+          if (c && typeof c === 'object') c.parentNode = n;
+          n.children.push(c);
+        }
+      },
+      prepend(...items) {
+        for (const c of items.slice().reverse()) {
+          if (c == null || c === false) continue;
+          if (c && typeof c === 'object') c.parentNode = n;
+          n.children.unshift(c);
+        }
+      },
+      replaceChildren(...items) {
+        for (const c of n.children) if (c && typeof c === 'object') detach(c);
+        n.children = [];
+        n.append(...items);
+      },
+      remove() {
+        if (n.parentNode) n.parentNode.children.splice(n.parentNode.children.indexOf(n), 1);
+        detach(n);
+      },
+      setAttribute(k, v) { n.attrs[k] = String(v); },
+      getAttribute(k) { return n.attrs[k]; },
+      removeAttribute(k) { delete n.attrs[k]; },
+      addEventListener() {},
+      removeEventListener() {},
+      focus() { document.activeElement = n; },
+      blur() { if (document.activeElement === n) document.activeElement = document.body; },
+      contains(other) { return inside(other, n); },
+      matches(selector) {
+        return String(selector).split(',').map((s) => s.trim()).some((s) => {
+          if (s.startsWith('.')) return classes.has(s.slice(1));
+          if (s.startsWith('[') && s.endsWith(']')) return s.slice(1, -1) in n.attrs;
+          return n.tag === s.toLowerCase();
+        });
+      },
+      querySelectorAll(selector) {
+        const out = [];
+        const walk = (cur) => {
+          for (const c of cur.children || []) {
+            if (!c || typeof c !== 'object') continue;
+            if (c.matches && c.matches(selector)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(n);
+        return out;
+      },
+      querySelector(selector) { return n.querySelectorAll(selector)[0] || null; },
+    };
+    return n;
+  }
+  document.body = node('body');
+  document.activeElement = document.body;
+  document.createElement = (tag) => node(tag);
+  document.createElementNS = (_ns, tag) => node(tag);
+  return document;
+}
+
+const ROOT = path.join(__dirname, '../..');
+const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+const I18n = {
+  t: (key, vars) => String(key).replace(/\{(\w+)\}/g, (m, name) => (vars && Object.hasOwn(vars, name) ? String(vars[name]) : m)),
+};
+
+// The Mac Files page, as mac/control.js builds it, with only what this page reaches.
+function mountFiles({ mesh }) {
+  const document = makeDom();
+  const calls = [];
+  const api = new Proxy({}, { get: () => (...args) => { calls.push(args); } });
+  const UI = {
+    api,
+    el: (tag, props = {}, children = []) => {
+      const e = document.createElement(tag);
+      for (const [k, v] of Object.entries(props)) {
+        if (k === 'class') e.className = v;
+        else if (k === 'text') e.textContent = v;
+        else if (k === 'attrs') for (const [a, av] of Object.entries(v)) e.setAttribute(a, av);
+        else e[k] = v;
+      }
+      for (const c of [].concat(children)) if (c != null && c !== false) e.append(c);
+      return e;
+    },
+    tab(def) { UI.spec = def; },
+    button(text, onclick, cls = '') {
+      const b = UI.el('button', { class: `btn ${cls}`.trim(), text });
+      b.onclick = onclick;
+      return b;
+    },
+    switch(_change, { label = '' } = {}) {
+      const e = UI.el('input', { type: 'checkbox', attrs: { 'aria-label': label } });
+      return { el: e, set: (v) => { e.checked = !!v; }, disable: (d) => { e.disabled = !!d; } };
+    },
+    row(label, hint, controls = [], { literal = false, literalHint = literal } = {}) {
+      const hintEl = UI.el('span', { class: 'hint', text: literalHint ? hint || '' : hint || '' });
+      if (!hint) hintEl.hidden = true;
+      const row = UI.el('div', { class: 'row' }, [
+        UI.el('div', { class: 'text' }, [UI.el('span', { class: 'label', text: label }), hintEl]),
+        UI.el('div', { class: 'controls' }, [].concat(controls).map((c) => (c && c.el) || c).filter(Boolean)),
+      ]);
+      row.hint = hintEl;
+      row.setHint = (t) => { hintEl.textContent = t || ''; hintEl.hidden = !t; };
+      return row;
+    },
+    card(title, rows) { return UI.el('div', { class: 'card' }, [UI.el('div', { class: 'card-title', text: title || '' }), ...[].concat(rows).filter(Boolean)]); },
+    note(kind, text) { return UI.el('div', { class: `note ${kind}`, text }); },
+    titled(title, child) { return UI.el('div', {}, [UI.el('div', { text: title }), child]); },
+    pair(a, b) { return UI.el('div', { class: 'pair' }, [a, b]); },
+    dir(name, rows) { return UI.el('div', { class: `dir-sec ${name}` }, rows); },
+    tabbed(_id, tabs) { return Object.assign(UI.el('div', { class: 'tabbed' }, tabs.flatMap((tab) => tab.cards)), { spy() {} }); },
+    peer: () => ({ name: 'Desk' }),
+    inMesh: () => mesh,
+    meshDevices: () => [],
+    keyRecorder: () => ({ el: UI.el('button', { class: 'keyrec' }), set() {} }),
+    keysLabel: (v) => String(v || ''),
+    ago: () => 'now',
+    icon: (name) => UI.el('span', { class: `ico ${name}` }),
+    fill: (text) => text,
+  };
+  const localStorage = { getItem: () => null, setItem() {} };
+  const window = { addEventListener() {} };
+  vm.runInNewContext(read('mac/ui-files.js'), { UI, I18n, document, localStorage, window, console }, { filename: 'mac/ui-files.js' });
+  const body = UI.el('section');
+  const render = UI.spec.build(body);
+  return { document, body, render, UI };
+}
+
+function state(over = {}) {
+  const base = { sharedFolderShares: [], sharedFolderDevices: [], smb: {}, peers: [] };
+  return {
+    ...base, ...over,
+    files: { outBatches: [], sending: [], sendingMore: 0, inBatches: [], receiving: [], receivingMore: 0, recent: [], sent: [], clip: {}, ...(over.files || {}) },
+  };
+}
+
+const buttons = (root, text) => root.querySelectorAll('button').filter((b) => b.textContent === text);
+const findButton = (root, text) => buttons(root, text)[0];
+// The rows keep the batches' order, so the nth Pause is the nth batch's.
+const pauseAt = (root, i) => buttons(root, 'Pause')[i];
+// What has the focus, by the batch the page tags it with: the row's position may move.
+const focusedPause = (document) => (document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.pauseBatch || null : null);
+
+// One Pause scenario per mode: the same page code, with UI.inMesh on or off.
+for (const mesh of [false, true]) {
+  const mode = mesh ? 'Multi-device' : 'Direct';
+  const { document, body, render } = mountFiles({ mesh });
+  const batch = (id, sent, extra = {}) => ({ id, name: `${id}.txt`, items: 1, bytes: 100, sent, canPause: true, ...extra });
+
+  render(state({ files: { outBatches: [batch('b1', 10)] } }));
+  const first = pauseAt(body, 0);
+  assert.ok(first, `${mode}: the batch has a Pause button`);
+  first.focus();
+
+  // A progress update rebuilds the rows; the focus follows the same batch.
+  render(state({ files: { outBatches: [batch('b1', 20)] } }));
+  const again = pauseAt(body, 0);
+  assert.ok(again !== first, `${mode}: the progress update really rebuilt the button`);
+  assert.ok(document.activeElement === again, `${mode}: focus stays on the same batch's Pause`);
+
+  // Two batches: a change to the first keeps the focus on the second.
+  render(state({ files: { outBatches: [batch('b1', 20), batch('b2', 5)] } }));
+  pauseAt(body, 1).focus();
+  render(state({ files: { outBatches: [batch('b1', 30), batch('b2', 5)] } }));
+  assert.equal(focusedPause(document), 'b2', `${mode}: focus stays on its own batch`);
+
+  // Reordered: the focused batch moves to the first row; exact identity, not the index, decides.
+  pauseAt(body, 1).focus();
+  render(state({ files: { outBatches: [batch('b2', 6), batch('b1', 30)] } }));
+  assert.equal(focusedPause(document), 'b2', `${mode}: after a reorder the focus is on the same batch`);
+  assert.ok(document.activeElement === pauseAt(body, 0), `${mode}: the same batch, now the first row`);
+
+  // The focused batch disappears: no other transfer takes the focus.
+  pauseAt(body, 0).focus();
+  render(state({ files: { outBatches: [batch('b1', 40)] } }));
+  assert.ok(document.activeElement === document.body, `${mode}: a gone batch leaves the focus on the body`);
+  assert.equal(focusedPause(document), null, `${mode}: a gone batch leaves no Pause focused`);
+  assert.ok(document.activeElement !== pauseAt(body, 0), `${mode}: never another transfer's Pause`);
+
+  // Cancel is one element for the page's life, so a progress update cannot discard its focus.
+  const cancel = findButton(body, 'Cancel');
+  assert.ok(cancel, `${mode}: the Cancel button is there while sending`);
+  render(state({ files: { outBatches: [batch('b1', 50), batch('b3', 1)] } }));
+  assert.ok(findButton(body, 'Cancel') === cancel, `${mode}: Cancel is not rebuilt`);
+}
+
+// ---- the outbox's Resume button (shared/ui-outbox.js) ----
+function mountOutbox() {
+  const document = makeDom();
+  const api = { setFiles() {}, resumeSend() {}, forgetSend() {} };
+  const UI = {
+    el: (tag, props = {}, children = []) => {
+      const e = document.createElement(tag);
+      for (const [k, v] of Object.entries(props)) {
+        if (k === 'class') e.className = v;
+        else if (k === 'text') e.textContent = v;
+        else e[k] = v;
+      }
+      for (const c of [].concat(children)) if (c != null && c !== false) e.append(c);
+      return e;
+    },
+    icon: (name) => UI.el('span', { class: `ico ${name}` }),
+    select: (_options, _change) => ({ el: UI.el('select'), set() {} }),
+    row: (label, hint, controls = []) => UI.el('div', { class: 'row' }, [UI.el('span', { text: label }), UI.el('span', { text: hint }), ...controls.map((c) => (c && c.el) || c).filter(Boolean)]),
+    card: (title, rows) => UI.el('div', { class: 'card' }, [UI.el('div', { text: title }), ...rows]),
+    button: (text, onclick, cls = '') => Object.assign(UI.el('button', { class: cls, text }), { onclick }),
+    ago: () => 'now',
+  };
+  vm.runInNewContext(read('shared/ui-outbox.js'), { UI, I18n, document }, { filename: 'shared/ui-outbox.js' });
+  const box = UI.outboxCard(api);
+  return { document, box, UI };
+}
+
+{
+  const { document, box } = mountOutbox();
+  const entry = (id, extra = {}) => ({ id, state: 'paused', name: `${id}.txt`, files: 1, peerName: 'Desk', at: 1, ...extra });
+  // The entries keep their order, so the nth Resume is the nth paused entry's.
+  const resumeAt = (i) => buttons(box.card, 'Resume')[i];
+  // What has the focus, by the entry the outbox tags it with: the row's position may move.
+  const focusedResume = (document) => (document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.resumeSend || null : null);
+
+  box.update({ outboxHours: 24, outbox: [entry('o1')] });
+  const first = resumeAt(0);
+  assert.ok(first, 'the paused entry has Resume');
+  first.focus();
+
+  box.update({ outboxHours: 24, outbox: [entry('o1', { name: 'renamed.txt' })] });
+  const again = resumeAt(0);
+  assert.ok(again !== first, 'the outbox update really rebuilt Resume');
+  assert.ok(document.activeElement === again, 'focus stays on the same entry’s Resume');
+
+  box.update({ outboxHours: 24, outbox: [entry('o1'), entry('o2')] });
+  resumeAt(1).focus();
+  box.update({ outboxHours: 24, outbox: [entry('o1', { name: 'renamed again.txt' }), entry('o2')] });
+  assert.equal(focusedResume(document), 'o2', 'focus stays on its own entry');
+
+  // Reordered: the focused entry moves to the first row; exact identity, not the index, decides.
+  resumeAt(1).focus();
+  box.update({ outboxHours: 24, outbox: [entry('o2'), entry('o1', { name: 'renamed once more.txt' })] });
+  assert.equal(focusedResume(document), 'o2', 'after a reorder the focus is on the same entry');
+  assert.ok(document.activeElement === resumeAt(0), 'the same entry, now first');
+
+  // Back to a known order: o1 first.
+  box.update({ outboxHours: 24, outbox: [entry('o1'), entry('o2')] });
+  resumeAt(0).focus();
+  box.update({ outboxHours: 24, outbox: [entry('o1', { state: 'waiting' }), entry('o2')] });
+  assert.ok(document.activeElement === document.body, 'a resumed entry leaves the focus on the body');
+  assert.ok(document.activeElement !== resumeAt(0), 'never another entry’s Resume');
+
+  // The focused entry is removed: no other entry takes the focus.
+  resumeAt(0).focus();
+  box.update({ outboxHours: 24, outbox: [entry('o1')] });
+  assert.ok(document.activeElement === document.body, 'a removed entry leaves the focus on the body');
+  assert.equal(focusedResume(document), null, 'a removed entry leaves no Resume focused');
+}
+
+console.log('ui-files-transfer-focus: Pause and Resume keep their own transfer across a redraw');
