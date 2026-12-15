@@ -7932,3 +7932,33 @@ The fixture's synthetic `focus()` now models the browser rule: the nearest ances
 - Each mutant reverts one product file at a time; both are caught.
 - The host Node is 26.15.0; the pinned 22.24.0 (`.node-version`) produced the recorded exits.
 - Nothing is pushed.
+
+---
+
+# Receipt: a real-browser Files Pause/Resume focus and scroll fixture
+
+- Worktree: this one (`t3-97fbf09b-1a3768396f9517a1`), branch `t3/files-pause-resume-dom-fixture`, at `4a57358d`. Nothing was merged, rebased or stashed.
+- Files: `shared/test/files-transfer-focus.html` (new), one row in `docs/tests.md`, this receipt. No runtime file changed: `mac/ui-files.js` and `shared/ui-outbox.js` keep the shipping `focus({ preventScroll: true })` restores.
+
+## What it checks
+
+An optional standalone page loads the real `mac/ui-files.js` and `shared/ui-outbox.js` unchanged with script tags, with a stand-in UI kit and synthetic batches and outbox entries, in Direct and Multi-device. In the browser's own DOM it asserts, after a redraw: the exact new Pause/Resume node is `document.activeElement` (not the detached one), the second row stays second (`s0`/`s1`/`s2`, `o0`/`o1`/`o2`), the focused button still calls Pause/Resume for its own id, and a Pause or Resume focused below the fold and then scrolled out of view leaves `scrollTop` at 0. It reuses the scenario recorded in `~/orca/tmp/files-scroll-substantiate/RESULT.md` (read only) and the checks in `~/orca/tmp/files-transfer-focus.913KJu` (read only).
+
+## Exits (read from the logs)
+
+The headless command was Chrome 158 with a fresh `--user-data-dir`, `--headless=new --disable-gpu --allow-file-access-from-files --dump-dom`, piped to `grep -q 'id="summary">PASS'`; the exit is the pipeline's.
+
+| Check | Command | Exit |
+|---|---|---|
+| Shipping runtime, real DOM | the headless pipeline on `file://$PWD/shared/test/files-transfer-focus.html` | 0 (`PASS - 8 passed, 0 failed`) |
+| Old runtime `302e4a92`, real DOM | the same pipeline on a scratch tree holding `302e4a92`'s two runtime files and a copy of the page | 1 (`FAIL - 4 passed, 4 failed`: Pause scroll 0 -> 202, Resume 0 -> 121, Direct and Multi-device) |
+| Existing synthetic fixture | `node shared/test/ui-files-transfer-focus.js` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Real Chrome DOM, but the UI kit is a stand-in and the rows are synthetic. Row heights are pinned by the page's CSS, so the exact `scrollTop` numbers belong to that layout; the 0 versus non-zero comparison is the asserted evidence.
+- The old-runtime run copied `302e4a92`'s files from the git object into `~/orca/tmp/files-focus-old`; the repository was not edited for it, and no stash was used.
+- Direct and Multi-device load the same `mac/ui-files.js`; the page only toggles `UI.inMesh`, as `mac/mesh/control.html` does with `<base href="../">`.
+- No device, input, contact, signing, push, delegation or heavy build. Optional and manual: not in the hosted gate.
