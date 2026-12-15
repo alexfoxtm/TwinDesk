@@ -153,9 +153,16 @@ class NotifPop {
       return;
     }
     // A finished progress bar never seen start: nothing to show it filling, a plain one is enough.
+    // The cap closes the oldest window that is not a Reply being typed: a draft is never closed to
+    // make room for a new pop-up. When every slot holds one, this pop-up gives way instead: it is
+    // dropped before it opens, so the drafts and the cap both stay.
+    while (this.wins.length >= MAX) {
+      const victim = [...this.wins].reverse().find((x) => !x.typing);
+      if (!victim) return;
+      this._close(victim);
+    }
     const w = { id: item.id, item, extra, h: 120 };
     this.wins.unshift(w);
-    while (this.wins.length > MAX) this._close(this.wins[this.wins.length - 1]);
     if (extra && extra.otpId && this.opts.armTarget) void this.opts.armTarget(extra.otpId);
     this._open(w);
     this._arm(w);

@@ -4646,3 +4646,61 @@ Commands and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; exit re
 | `node shared/test/iossign.js` | flaky and unrelated (see Unresolved) |
 
 Unresolved: `shared/test/iossign.js` alternated exit 1 (`TypeError: Cannot read properties of undefined (reading 'phone-1')` at line 621) and exit 0 across identical runs, the same pre-existing timing flake the previous receipt records. It requires only `shared/iossign.js`, not the changed module.
+
+---
+
+# Receipt: the pop-up cap never closes a Reply draft (SubQ writer FIX, round 1/3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-4effc393-c54d0a866162c156`
+- Branch: `t3/preserve-notification-reply-drafts`, base `043bbfb2`
+- Files: `shared/notifpop.js`, `shared/test/notifpop-cap.js`, `docs/tests.md`, this receipt. No push, no device, no signing, no heavy build, no delegation.
+
+## Finding
+
+`NotifPop.show()` kept the three-window cap with
+`while (wins.length > MAX) this._close(wins[wins.length - 1])`, which closes the
+oldest window whatever it holds. A Reply being typed lives in its window
+(`notifpop:typing` sets `typing`; `_arm` returns while it is set), so with an
+older draft open and newer plain pop-ups beside it a new notification closed the
+draft and its typed text; with all three windows typing one draft was always
+discarded.
+
+## Fix
+
+`shared/notifpop.js` `show()`: before opening a new window, while the list is at
+the cap close the oldest window that is not typing
+(`[...wins].reverse().find((x) => !x.typing)`). When every window is a draft the
+new pop-up is dropped before it opens (`return`), so no draft is discarded and
+the list stays at the cap. Newest-first ordering, and the plain oldest-first
+eviction when no draft is present, are unchanged. No act, dismiss, reply or
+session path is touched.
+
+## Tests
+
+`shared/test/notifpop-cap.js` (new; a synthetic Electron `BrowserWindow` and
+`ipcMain` stub, no real message, contact or device): a draft that is the oldest
+window survives a fourth pop-up while the oldest non-draft closes; a newest
+draft is protected the same way with the order checked; with all three windows
+typing the fourth is dropped before it opens and the list stays at three; with
+no drafts the oldest still closes and the newest is first; under the cap
+nothing closes.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| New test | `node shared/test/notifpop-cap.js` | 0 (`notifpop cap ok`) |
+| Existing pop-up test | `node shared/test/notifpop.js` | 0 (`notifpop ok`) |
+| Adjacent shared notification tests | every `shared/test/notif*.js` | 0 each |
+| Syntax | `node --check shared/notifpop.js` and `node --check shared/test/notifpop-cap.js` | 0 each |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`26 reachable, 0 not`) |
+
+## Mutants
+
+| Mutant (applied alone, run, reverted) | Caught by |
+|---|---|
+| the old unconditional oldest close (`while (wins.length > MAX) this._close(wins[wins.length - 1])`) | `node shared/test/notifpop-cap.js` exit 1 (`AssertionError: the Reply draft stays`); reverted, exit 0 |
+
+## Unresolved
+
+None.
