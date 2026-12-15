@@ -4057,3 +4057,40 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 **ACCEPT** for `t3/refresh-identity-guard`. Independent Grok review of the full correction, including the Astra access-denied change, passed. Applied linearly on the signed-app port so main advances only by fast-forward.
 
 **Keychain remains held.** Local follow-up `c1595a6f` preserves an encrypted login fallback across signing changes and refuses to write a new plaintext key. All 22 identity and keychain fixture checks passed. The real helper profile is still missing.
+
+---
+
+# Receipt: Mac upgrade signing continuity diagnostic (SubQ writer, round 1/3)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-45eb1d1b-120492c8cef64a18`
+- Branch: `t3/mac-signing-continuity-diagnostic`, base `0e4afed0` (the round's starting commit)
+- Head: this commit (the receipt is committed with it)
+- Files: `tools/build/mac-upgrade-continuity.js`, `tools/build/mac-upgrade-continuity.test.js`, `docs/tests.md`, this receipt.
+- Direction: a read-only diagnostic only. No app runtime, installer behavior or held keychain-gate change; no signing, profile, key, certificate or device operation; no push.
+
+## What it checks
+
+`node tools/build/mac-upgrade-continuity.js <old.app> <new.app> [--team TEAMID]` opens two existing Mac apps and, for each, requires the fork bundle id `io.github.alexfoxtm.twindesk`, a matching signature `Identifier`, a non-ad-hoc signature with `TeamIdentifier` `5H4D7574Z4` (or `--team`), `codesign --verify --deep --strict` success, and one non-empty designated requirement. It then tests each app against the other's designated requirement (`codesign --verify --test-requirement <file> <app>`), both directions, per TN3127.
+
+Every `codesign` and `plutil` call is `spawnSync(file, argv)`; no shell is used. Missing tools, non-zero exits, missing or duplicate fields, and empty requirements refuse with exit 1.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Fixture | `node tools/build/mac-upgrade-continuity.test.js` | 0 (`mac upgrade continuity: ok`) |
+| Syntax | `node --check tools/build/mac-upgrade-continuity.js`, `node --check tools/build/mac-upgrade-continuity.test.js` | 0 each |
+| Mutant: team check removed | the fixture | 1 |
+| Mutant: reverse requirement check removed | the fixture | 1 |
+| Mutant: ad-hoc check removed | the fixture | 1 |
+| Restored | the fixture | 0 |
+
+The fixture's unit layer stubs codesign and plutil and records argv; its command layer runs the real CLI against synthetic app bundles with stub tools on PATH, including an app path containing a space and a semicolon, and asserts no file was created from it.
+
+## Limits
+
+- Mutual satisfaction of designated requirements is necessary, not sufficient, for every stored keychain ACL or TCC record. A stored requirement can be narrower than either app's current designated requirement, and an item can also be bound to an access group or a partition list.
+- It reads no entitlements, keychain-access-group, application identifier, provisioning profile or keychain item. A changed access group can break continuity even when both designated requirements are mutually satisfied.
+- It checks no notarization, Gatekeeper assessment, stapling, hardened-runtime flag, launch, helper, or nested code identity beyond what `--deep --strict` verifies.
+- It trusts codesign's exit status and display text. It fails closed on unreadable output, but it does not parse the code directory or the certificate independently.
+- Only synthetic bundles and stub tools ran. No real app was opened, no build ran, and no device was touched.
