@@ -1,0 +1,299 @@
+<!doctype html>
+<!-- TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Files transfer focus and scroll in a real browser DOM</title>
+  <!--
+    Optional browser fixture for the Files Pause/Resume redraw focus and scroll that
+    shared/test/ui-files-transfer-focus.js checks in a synthetic DOM. It is not part of the
+    hosted gate (test.yml runs shared/test/*.js, not this file).
+
+    Run it in a browser:
+      open shared/test/files-transfer-focus.html
+    or headless, reading the verdict from the #summary line of the dumped DOM:
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
+        --allow-file-access-from-files --no-first-run --no-default-browser-check \
+        --user-data-dir="$(mktemp -d)" --dump-dom \
+        "file://$PWD/shared/test/files-transfer-focus.html"
+    The #summary line reads PASS only when every check passed.
+
+    What it proves that the node fixture cannot: focus(), the scroll a focus brings, and
+    document.activeElement are the browser's own. The real mac/ui-files.js and
+    shared/ui-outbox.js are loaded unchanged with script tags; only the UI kit and the state
+    are stand-ins. Synthetic batches and outbox entries only: no device, file, contact or
+    input is involved. Row heights are pinned by this page's CSS, so the exact scrollTop
+    numbers are this layout's; the 0 versus non-zero comparison is what is asserted.
+
+    To see it fail on the runtime before the fix, copy this page and that runtime into a
+    throwaway tree that keeps shared/test/ beside shared/ and mac/:
+      TMP=$(mktemp -d) && mkdir -p "$TMP/mac" "$TMP/shared/test"
+      git show 302e4a92:mac/ui-files.js > "$TMP/mac/ui-files.js"
+      git show 302e4a92:shared/ui-outbox.js > "$TMP/shared/ui-outbox.js"
+      cp shared/test/files-transfer-focus.html "$TMP/shared/test/"
+      "...Chrome" ... --dump-dom "file://$TMP/shared/test/files-transfer-focus.html"
+    Nothing in the repository is edited for that run.
+  -->
+  <style>
+    body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 24px auto; max-width: 960px; padding: 0 18px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    h2 { font-size: 15px; margin: 22px 0 8px; }
+    .lead { color: #666; margin: 0 0 18px; }
+    #stage { border: 1px solid #d9d9de; border-radius: 10px; padding: 10px 12px; }
+    #stage .mount { margin: 6px 0 14px; }
+    /* The scroll container and the row heights are the only layout this page pins. */
+    .scroll { height: 60px; overflow-y: auto; border: 1px solid #999; box-sizing: border-box; }
+    .scroll .row, .scroll .hist-item { height: 20px; overflow: hidden; box-sizing: border-box; }
+    ol#results { padding-left: 0; list-style: none; }
+    ol#results li { padding: 3px 0 3px 48px; position: relative; }
+    ol#results li::before { position: absolute; left: 0; font-weight: 700; font-size: 11px; top: 5px; }
+    ol#results li.ok::before { content: 'PASS'; color: #1a7f37; }
+    ol#results li.fail::before { content: 'FAIL'; color: #c62828; }
+    ol#results li.fail { color: #c62828; }
+    #summary { font-weight: 600; }
+    #metrics { background: #f6f6f8; border-radius: 8px; padding: 8px 10px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Files transfer focus and scroll in a real browser DOM</h1>
+  <p class="lead">The real <code>mac/ui-files.js</code> and <code>shared/ui-outbox.js</code>, in a real browser DOM, with synthetic batches and outbox entries.
+    Optional and manual: this page is not in the hosted test gate.</p>
+
+  <div id="stage"></div>
+
+  <h2>Results</h2>
+  <ol id="results"></ol>
+  <p id="summary">Running…</p>
+  <h2>Measurements</h2>
+  <pre id="metrics"></pre>
+
+  <script>
+  'use strict';
+  // A minimal UI kit: only what the Files page and the outbox card call, built on the real
+  // document so focus, blur, scroll and document.activeElement are the browser's own.
+  const el = (tag, props = {}, children = []) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === 'class') e.className = v;
+      else if (k === 'text') e.textContent = v;
+      else if (k === 'attrs') for (const [a, av] of Object.entries(v)) e.setAttribute(a, av);
+      else if (k in e) e[k] = v;
+      else e.setAttribute(k, v);
+    }
+    for (const c of [].concat(children)) if (c != null && c !== false) e.append(c);
+    return e;
+  };
+  const I18n = {
+    t: (key, vars) => String(key).replace(/\{(\w+)\}/g, (m, name) => (vars && Object.hasOwn(vars, name) ? String(vars[name]) : m)),
+  };
+  let mesh = false;
+  const UI = {
+    el,
+    api: null,
+    tab(def) { UI.spec = def; },
+    button(text, onclick, cls = '') {
+      const b = el('button', { class: `btn ${cls}`.trim(), text });
+      b.onclick = onclick;
+      return b;
+    },
+    switch(_change, { label = '' } = {}) {
+      const e = el('input', { type: 'checkbox', attrs: { 'aria-label': label } });
+      return { el: e, set: (v) => { e.checked = !!v; }, disable: (d) => { e.disabled = !!d; } };
+    },
+    row(label, hint, controls = [], { literal = false, literalHint = literal } = {}) {
+      const hintEl = el('span', { class: 'hint', text: literalHint ? hint || '' : hint || '' });
+      if (!hint) hintEl.hidden = true;
+      const row = el('div', { class: 'row' }, [
+        el('div', { class: 'text' }, [el('span', { class: 'label', text: label }), hintEl]),
+        el('div', { class: 'controls' }, [].concat(controls).map((c) => (c && c.el) || c).filter(Boolean)),
+      ]);
+      row.hint = hintEl;
+      row.setHint = (t) => { hintEl.textContent = t || ''; hintEl.hidden = !t; };
+      return row;
+    },
+    card(title, rows, { actions = [], cls = '' } = {}) {
+      return el('div', { class: `card ${cls}`.trim() }, [
+        el('div', { class: 'card-title', text: title || '' }),
+        ...[].concat(rows).filter(Boolean),
+        ...(actions.length ? [el('div', { class: 'card-actions' }, actions)] : []),
+      ]);
+    },
+    note(kind, text) { return el('div', { class: `note ${kind}`, text }); },
+    titled(title, child) { return el('div', {}, [el('div', { text: title }), child]); },
+    pair(a, b) { return el('div', { class: 'pair' }, [a, b]); },
+    dir(name, rows) { return el('div', { class: `dir-sec ${name}` }, rows); },
+    tabbed(_id, tabs) {
+      return Object.assign(el('div', { class: 'tabbed' }, tabs.flatMap((tab) => tab.cards)), { spy() {} });
+    },
+    select(options, onChange) {
+      const s = el('select');
+      const fill = (opts) => s.replaceChildren(...opts.map((o) => el('option', { value: String(o.value), text: o.label })));
+      fill(options);
+      s.onchange = () => onChange(s.value);
+      return { el: s, options: fill, set(v) { s.value = String(v); } };
+    },
+    peer(s) { return (s.peers || []).find((p) => p.selected) || { name: 'Desk' }; },
+    inMesh: () => mesh,
+    meshDevices: () => [],
+    keyRecorder: () => ({ el: el('button', { class: 'keyrec' }), set() {} }),
+    keysLabel: (v) => String(v || ''),
+    ago: () => 'now',
+    icon: (name) => el('span', { class: `ico ${name}` }),
+    fill: (text) => text,
+  };
+  window.UI = UI;
+  </script>
+  <script src="../../mac/ui-files.js"></script>
+  <script src="../ui-outbox.js"></script>
+  <script>
+  'use strict';
+  (function () {
+    const stage = document.getElementById('stage');
+    const results = [];
+    const record = (name, fn) => {
+      try { fn(); results.push({ name, ok: true }); }
+      catch (e) { results.push({ name, ok: false, error: (e && e.message) || String(e) }); }
+    };
+    const describe = (n) => {
+      if (n === document.body) return '<body>';
+      if (n && n.dataset && n.dataset.pauseBatch) return `Pause(${n.dataset.pauseBatch})`;
+      if (n && n.dataset && n.dataset.resumeSend) return `Resume(${n.dataset.resumeSend})`;
+      if (n && n.tagName) return `<${n.tagName.toLowerCase()}> ${JSON.stringify((n.textContent || '').slice(0, 24))}`;
+      return String(n);
+    };
+    const eq = (actual, expected, what) => {
+      if (actual !== expected) throw new Error(`${what}: expected ${describe(expected)}, got ${describe(actual)}`);
+    };
+    const ok = (value, what) => { if (!value) throw new Error(what); };
+
+    const batch = (id, sent) => ({ id, name: `${id}.txt`, items: 1, bytes: 100, sent, canPause: true });
+    const entry = (id, extra = {}) => ({ id, state: 'paused', name: `${id}.txt`, files: 1, peerName: 'Desk', at: 1, ...extra });
+    const state = (over = {}) => ({
+      sharedFolderShares: [], sharedFolderDevices: [], smb: {}, peers: [{ id: 'peer', name: 'Desk', selected: true }],
+      ...over,
+      files: {
+        outBatches: [], sending: [], sendingMore: 0, inBatches: [], receiving: [], receivingMore: 0,
+        recent: [], sent: [], clip: {}, outbox: [], outboxHours: 24, ...(over.files || {}),
+      },
+    });
+    const buttons = (root, text) => [...root.querySelectorAll('button')].filter((b) => b.textContent === text);
+    const pauseAt = (root, i) => buttons(root, 'Pause')[i];
+    const resumeAt = (root, i) => buttons(root, 'Resume')[i];
+
+    function mount(mode) {
+      mesh = mode === 'mesh';
+      const calls = [];
+      UI.api = new Proxy({}, { get: (_t, name) => (...args) => { calls.push([name, ...args]); } });
+      const host = document.createElement('div');
+      host.className = 'mount';
+      stage.append(host);
+      const scroll = el('div', { class: 'scroll' });
+      host.append(scroll);
+      const body = el('section');
+      scroll.append(body);
+      const render = UI.spec.build(body);
+      return { body, render, calls, scroll };
+    }
+
+    for (const mode of ['direct', 'mesh']) {
+      const name = mode === 'mesh' ? 'Multi-device' : 'Direct';
+      const { body, render, calls, scroll } = mount(mode);
+
+      // ---- the second row stays second across a redraw, and the exact new Pause has focus ----
+      record(`${name}: the second row stays second and the exact new Pause has focus`, () => {
+        render(state({ files: { outBatches: [batch('s0', 10), batch('s1', 10), batch('s2', 10)] } }));
+        eq(pauseAt(body, 1).dataset.pauseBatch, 's1', 'the second row is s1');
+        const first = pauseAt(body, 1);
+        first.focus();
+        eq(document.activeElement, first, 'the second row Pause really has focus');
+        render(state({ files: { outBatches: [batch('s0', 10), batch('s1', 20), batch('s2', 10)] } }));
+        const again = pauseAt(body, 1);
+        ok(again !== first && !first.isConnected, 'the redraw rebuilt and detached the second row');
+        eq(document.activeElement, again, 'the exact new second-row Pause has the focus');
+        eq(pauseAt(body, 0).dataset.pauseBatch, 's0', 'the first row is still s0');
+        eq(again.dataset.pauseBatch, 's1', 'the second row is still s1');
+        eq(pauseAt(body, 2).dataset.pauseBatch, 's2', 'the third row is still s2');
+        again.click();
+        const paused = calls.filter((c) => c[0] === 'pauseSend').pop();
+        eq(paused && paused[1], 's1', 'the focused Pause still pauses s1');
+      });
+
+      // ---- a redraw does not pull the scroll back to an off-screen focused Pause ----
+      record(`${name}: a progress redraw does not pull the scroll to the focused Pause`, () => {
+        const many = Array.from({ length: 10 }, (_, i) => batch(`r${i}`, 10));
+        render(state({ files: { outBatches: many } }));
+        scroll.scrollTop = 0;
+        const target = pauseAt(body, 7);
+        target.focus();
+        ok(scroll.scrollTop > 0, 'focusing a row below the fold scrolls the container');
+        scroll.scrollTop = 0; // the person scrolls back up; the Pause is now out of view
+        render(state({ files: { outBatches: many.map((b, i) => (i === 7 ? batch('r7', 20) : b)) } }));
+        eq(scroll.scrollTop, 0, 'the scroll stays where the person left it');
+        eq(document.activeElement, pauseAt(body, 7), 'the exact new Pause has the focus');
+        eq(pauseAt(body, 7).dataset.pauseBatch, 'r7', 'the focused row is still r7');
+        eq(pauseAt(body, 1).dataset.pauseBatch, 'r1', 'the second row stays second');
+        document.activeElement.click();
+        const paused = calls.filter((c) => c[0] === 'pauseSend').pop();
+        eq(paused && paused[1], 'r7', 'the focused Pause still pauses r7');
+      });
+
+      // ---- the outbox's Resume keeps its row and the scroll ----
+      record(`${name}: the second Resume stays second and the exact new Resume has focus`, () => {
+        render(state({ files: { outbox: [entry('o0'), entry('o1'), entry('o2')] } }));
+        eq(resumeAt(body, 1).dataset.resumeSend, 'o1', 'the second Resume is o1');
+        const first = resumeAt(body, 1);
+        first.focus();
+        eq(document.activeElement, first, 'the second Resume really has focus');
+        render(state({ files: { outbox: [entry('o0'), entry('o1', { name: 'renamed.txt' }), entry('o2')] } }));
+        const again = resumeAt(body, 1);
+        ok(again !== first && !first.isConnected, 'the redraw rebuilt and detached the second Resume');
+        eq(document.activeElement, again, 'the exact new second-row Resume has the focus');
+        eq(resumeAt(body, 0).dataset.resumeSend, 'o0', 'the first Resume is still o0');
+        eq(again.dataset.resumeSend, 'o1', 'the second Resume is still o1');
+        eq(resumeAt(body, 2).dataset.resumeSend, 'o2', 'the third Resume is still o2');
+        again.click();
+        const resumed = calls.filter((c) => c[0] === 'resumeSend').pop();
+        eq(resumed && resumed[1], 'o1', 'the focused Resume still resumes o1');
+      });
+
+      record(`${name}: an outbox redraw does not pull the scroll to the focused Resume`, () => {
+        const many = Array.from({ length: 10 }, (_, i) => entry(`p${i}`));
+        render(state({ files: { outbox: many } }));
+        const list = resumeAt(body, 0).closest('.history');
+        list.classList.add('scroll');
+        list.scrollTop = 0;
+        const target = resumeAt(body, 7);
+        target.focus();
+        ok(list.scrollTop > 0, 'focusing a Resume below the fold scrolls its list');
+        list.scrollTop = 0;
+        render(state({ files: { outbox: many.map((e, i) => (i === 7 ? entry('p7', { name: 'renamed.txt' }) : e)) } }));
+        eq(list.scrollTop, 0, 'the list stays where the person left it');
+        eq(document.activeElement, resumeAt(body, 7), 'the exact new Resume has the focus');
+        eq(resumeAt(body, 7).dataset.resumeSend, 'p7', 'the focused entry is still p7');
+        eq(resumeAt(body, 1).dataset.resumeSend, 'p1', 'the second entry stays second');
+      });
+    }
+
+    const list = document.getElementById('results');
+    for (const r of results) {
+      const li = document.createElement('li');
+      li.className = r.ok ? 'ok' : 'fail';
+      li.textContent = r.ok ? r.name : `${r.name} - ${r.error}`;
+      list.append(li);
+    }
+    const failed = results.filter((r) => !r.ok);
+    const summary = failed.length
+      ? `FAIL - ${results.length - failed.length} passed, ${failed.length} failed`
+      : `PASS - ${results.length} passed, 0 failed`;
+    document.getElementById('summary').textContent = summary;
+    document.getElementById('metrics').textContent = [
+      `runtime: shipping (mac/ui-files.js + shared/ui-outbox.js from this tree)`,
+      `user agent: ${navigator.userAgent}`,
+      `modes: Direct and Multi-device`,
+      `checks: ${results.length}, failed: ${failed.length}`,
+    ].join('\n');
+    window.__filesTransferFocusFixture = { results, summary };
+  })();
+  </script>
+</body>
+</html>
