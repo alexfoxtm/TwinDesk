@@ -12646,3 +12646,47 @@ and git show piped to shasum. Git includes an object header in its hash.
 - Repeated identical announcements are not measured: a screen reader's repeat behavior for the same text is outside a synthetic DOM.
 - Only the Phone Files suite and the checks above ran, not the full hosted gate.
 - No new worktree, full archive, real data, device or screen input, contacts, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit; the only scratch is the red-run copy above.
+
+# Receipt R3: Localized `Saving` announcement in the shared catalogs (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-303eba79-1f953e41d9e5e9c7`, fast-forwarded from `94eb6cd1` to local `02fec6dd` (376 commits, clean tree, `git merge --ff-only`). No push.
+- Scope: `shared/lang/*.js` only. No Phone Files runtime or test file was edited.
+
+## What changed
+
+- `shared/lang/{zh-CN,zh-TW,ru,tr,pt-BR,de,es}.js`: the existing `"Saving"` entry, which still held the English fallback, now carries the language's wording, matching its own catalog conventions (`正在保存`, `正在儲存`, `Сохранение`, `Kaydediliyor`, `Salvando`, `Wird gespeichert`, `Guardando`).
+- `shared/lang/he.js` already had `"Saving": "שומר"`; it was left unchanged. `en.js` is the source and was left unchanged.
+- `Sending…` and `That didn’t work` were checked: every one of the eight non-English catalogs already translates both, so no catalog changed for them.
+- No key was added or removed, so the placeholder and extra-key rules are untouched.
+
+## Missing-localization evidence (same script before and after)
+
+```sh
+node -e 'const I18n=require("./shared/i18n.js");const en=require("./shared/lang/en.js");
+for (const k of ["Saving","Sending…","That didn’t work"]) {
+  const missing=I18n.LANGUAGES.filter(l=>l!=="en").filter(l=>require("./shared/lang/"+l+".js")[k]===en[k]);
+  console.log(JSON.stringify(k),"untranslated in:",missing.length?missing.join(", "):"none"); }'
+```
+
+| Key | Before | After |
+|---|---|---|
+| `Saving` | `zh-CN, zh-TW, ru, tr, pt-BR, de, es` | `none` |
+| `Sending…` | `none` | `none` |
+| `That didn’t work` | `none` | `none` |
+
+## Exits (Node from the environment)
+
+| Check | Command | Exit |
+|---|---|---|
+| Catalog | `node shared/test/i18n.js` | `0` (3915 entries passed) |
+| Mac source keys | `node shared/test/mac-i18n.js` | `0` |
+| Mac i18n | `node shared/test/i18n-mac.js` | `0` |
+| Android | `node shared/test/android-i18n.js` | `0` (1716 texts in 8 languages) |
+| iPhone | `node shared/test/ios-i18n.js` | `0` (1195 texts in 8 languages) |
+| Web | `node shared/test/web-i18n.js` | `0` (630 texts in 8 languages) |
+
+## Limits
+
+- `shared/test/i18n.js` checks that each key is present with matching placeholders, not that a translation reads well. The new values follow the same catalogs' existing wording, but native-speaker review remains for quality.
+- Only the six Node i18n checks above ran. The Electron i18n window tests, device installs and rendering were not run.
+- No Phone Files runtime/test edit, device or screen input, contacts, signing, stash, push, delegation or heavy build was used. The only Git action is a local commit on top of `02fec6dd`.
