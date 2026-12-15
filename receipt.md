@@ -7893,3 +7893,56 @@ The interpreter is `~/orca/tmp/node-22.24.0/bin/node` (22.24.0, the `.node-versi
   append assertions in the row come from `cb8ba73e`'s node test, not this branch's.
 - Synthetic items only, one time zone, English fallback; the native select popup and screen
   readers are not exercised.
+
+---
+
+# Receipt: Home Customize reorder follows the drawn direction in Hebrew RTL
+
+- Branch: `t3/verify-rtl-home-reorder`, from fork `main` (`1eebaf69`)
+- Scope: `shared/ui-device-parts.js` tiles editor, its two fixtures, `docs/tests.md`. No profile,
+  device/input, contact, signing or build change. No stash, push or delegation.
+
+## Why
+
+Hebrew is a supported language and `mac/i18n.js` / `web/app.js` set
+`documentElement.dir = 'rtl'`, so the shipping CSS grid puts the first tile at the right and the
+arrow row runs right to left. The editor still mapped ArrowLeft to earlier and ArrowRight to later,
+and the earlier control always showed `←`. In RTL a right arrow therefore moved the tile left, and
+the visible controls pointed away from where they moved the tile.
+
+## What changed
+
+- `shared/ui-device-parts.js`: a `rtl()` read of `document.documentElement.dir`; arrow-key steps are
+  multiplied by the direction (right is earlier in RTL); the earlier/later controls repaint their
+  glyph per direction (`→` / `←` in RTL). Logical order, hidden saved tiles, modifiers, Delete and
+  focus retention are unchanged.
+- `shared/test/device-tiles-keyboard.js`: regression cases for RTL arrow mapping, all four
+  modifiers, visible control glyphs and their moves, a hidden saved tile stepped over with its slot
+  kept over a round trip, and the LTR mapping restored afterwards.
+- `shared/test/device-tiles-keyboard.html`: RTL cases in a real browser DOM with the real
+  stylesheets: computed `direction` of the grid and arrow row, first tile rightmost, right arrow
+  moves the tile right, the controls' glyphs and their left/right placement, and the hidden tile.
+- `docs/tests.md`: the two Mac Home tiles rows now say what the RTL cases assert.
+
+## Tests (actual exits)
+
+| Check | Command | Exit | Result |
+|---|---|---|---|
+| Regression before the fix | `node shared/test/device-tiles-keyboard.js` | 1 | `RTL ArrowRight from the middle: the order right after the key` — expected `['b','a','c']`, got `['a','c','b']` |
+| Node suite after the fix | `node shared/test/device-tiles-keyboard.js` | 0 | `keyboard reorder, removal, focus retention and RTL direction passed` |
+| Syntax | `node --check shared/ui-device-parts.js` | 0 | |
+| Related suites | `node shared/test/device-overview-top.js` · `profile-apps-visibility.js` · `phone-apps-ui.test.js` · `i18n-mac-features.js` | 0 each | |
+| Real browser fixture | headless Chrome `--dump-dom` over `python3 -m http.server`, `shared/test/device-tiles-keyboard.html` | 0 | `PASS — 12 passed, 0 failed, 0 skipped` (the three RTL cases included; localStorage available, so the saved-slot checks ran) |
+
+The first browser run was 1 failed: my own geometry assertion compared the moved tile with the
+wrong neighbour (`b` against `c`). It was corrected to compare `b`'s left edge with its own earlier
+position; the product code was not changed for it.
+
+## Limits
+
+- The Node fixture models direction with `documentElement.dir` and a disposable DOM; it has no real
+  layout, font or focus.
+- The browser fixture is headless Chrome on macOS, optional and outside the hosted gate. It proves
+  the computed direction and geometry of the shipping CSS, not Hebrew text shaping or Electron.
+- Only the tiles editor is exercised; drag reordering, the `−` badge position and tile text alignment
+  were not in scope.

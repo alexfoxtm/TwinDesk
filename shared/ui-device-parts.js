@@ -258,6 +258,9 @@
       let drawn = '';
       let focusTile = null; // the tile to focus after the next redraw
       let focusEditor = false; // no tile left: focus the editor's rows control instead
+      // The page's direction (mac/i18n.js and web/app.js set documentElement.dir). In Hebrew the
+      // first tile is the rightmost, so a right arrow means earlier and the earlier control points right.
+      const rtl = () => !!(document.documentElement && document.documentElement.dir === 'rtl');
 
       const grid = el('div', { class: 'dv-tiles' });
       const editor = el('div', { class: 'dv-tiles-edit' });
@@ -382,7 +385,8 @@
               if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
                 e.preventDefault();
                 sel = d.id;
-                moveBy(e.key === 'ArrowLeft' ? -1 : 1);
+                // Follow the arrow as drawn: right is later in LTR, earlier in RTL.
+                moveBy((e.key === 'ArrowRight' ? 1 : -1) * (rtl() ? -1 : 1));
               } else if (e.key === 'Delete' || e.key === 'Backspace') {
                 e.preventDefault();
                 // Holding the key repeats the keydown, and the redraw has just moved the focus to
@@ -436,6 +440,9 @@
           const i = near.findIndex((x) => x.id === it.id);
           earlier.disabled = i <= 0;
           later.disabled = i >= near.length - 1;
+          // Each control points where it takes the tile: right is earlier in RTL.
+          earlier.textContent = rtl() ? '→' : '←';
+          later.textContent = rtl() ? '←' : '→';
           // Large is two by two: with one row, small or wide.
           sizeSeg.el.querySelectorAll('button')[2].hidden = layout.rows === 1;
           sizeSeg.set(it.s === 'b' && layout.rows === 1 ? 'w' : it.s);

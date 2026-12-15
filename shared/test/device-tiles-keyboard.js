@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Keyboard use of the Overview tiles' Customize editor (shared/ui-device-parts.js):
-// arrow keys reorder the focused tile, Delete/Backspace remove it, the focus stays on that tile
-// (or the next one) across the redraw, and keys from a text field or another control are left alone.
+// arrow keys reorder the focused tile, following the drawn direction (right is earlier in RTL),
+// Delete/Backspace remove it, the focus stays on that tile (or the next one) across the redraw,
+// and keys from a text field or another control are left alone.
 // Run: node shared/test/device-tiles-keyboard.js  (exit 0 passes, 1 on the first failed assertion)
 'use strict';
 
@@ -12,7 +13,7 @@ const vm = require('node:vm');
 
 // ---- a small DOM: enough of Element for the tiles editor ----
 function makeDom() {
-  const document = { activeElement: null };
+  const document = { activeElement: null, documentElement: { dir: 'ltr' } };
   const inside = (node, root) => {
     for (let cur = node; cur; cur = cur.parentNode) if (cur === root) return true;
     return false;
@@ -343,4 +344,70 @@ press(document.activeElement, 'Delete');
 assert.deepEqual(order4(), [], 'a separate press removes the last drawn tile');
 assert.equal(document.activeElement.tag, 'select', 'with nothing drawn the focus falls to Rows');
 
-console.log('device-tiles-keyboard: keyboard reorder, removal and focus retention passed');
+// ---- Hebrew reads right to left: the first drawn tile is the rightmost ----
+// mac/i18n.js and web/app.js set documentElement.dir, and the shipping grid and arrow row are plain
+// grid/flex with no direction override (shared/ui-device.css), so both run right to left. A key or
+// control then has to move the tile the way its arrow points, not the way an LTR page would.
+const mountTiles = (key) => {
+  const t = UI.deviceParts.tiles({ key, standard });
+  t.render(defs);
+  t.toggle();
+  const now = () => t.grid.querySelectorAll('.dv-tile');
+  return {
+    t,
+    order: () => now().map((n) => n.dataset.tile),
+    tile: (id) => now().find((n) => n.dataset.tile === id),
+    button: (title) => t.editor.querySelectorAll('button').find((b) => b.title === title),
+  };
+};
+
+document.documentElement.dir = 'rtl';
+
+const rtlArrow = (key, extra, want, label) => {
+  const m = mountTiles(`rtl-${label}`);
+  m.tile('b').focus();
+  press(m.tile('b'), key, extra);
+  assert.deepEqual(m.order(), want, `RTL ${label}: the order right after the key`);
+  assert.equal(document.activeElement.dataset.tile, 'b', `RTL ${label}: the focus right after the key`);
+};
+// Right is the start of the line, so ArrowRight goes earlier and ArrowLeft later.
+rtlArrow('ArrowRight', {}, ['b', 'a', 'c'], 'ArrowRight from the middle');
+rtlArrow('ArrowLeft', {}, ['a', 'c', 'b'], 'ArrowLeft from the middle');
+for (const [mod, name] of [[{ altKey: true }, 'Alt'], [{ metaKey: true }, 'Meta'], [{ ctrlKey: true }, 'Ctrl'], [{ shiftKey: true }, 'Shift']]) {
+  rtlArrow('ArrowRight', mod, ['a', 'b', 'c'], `${name}+ArrowRight`);
+  rtlArrow('ArrowLeft', mod, ['a', 'b', 'c'], `${name}+ArrowLeft`);
+}
+
+// The visible controls show where they take the tile: in RTL the earlier one points right.
+const arrows = mountTiles('rtl-arrows');
+arrows.tile('b').dispatch('click'); // choose b without moving it
+assert.equal(arrows.button('Earlier').textContent, '→', 'RTL: the earlier control points right');
+assert.equal(arrows.button('Later').textContent, '←', 'RTL: the later control points left');
+arrows.button('Earlier').onclick();
+assert.deepEqual(arrows.order(), ['b', 'a', 'c'], 'RTL: the right-pointing control moves the tile to the earlier place');
+arrows.button('Later').onclick();
+assert.deepEqual(arrows.order(), ['a', 'b', 'c'], 'RTL: the left-pointing control moves it back later');
+
+// A saved tile the page no longer offers is still stepped over, keeping its slot.
+const thinRtl = UI.deviceParts.tiles({ key: 'rtl-thin', standard });
+thinRtl.render(offered);
+thinRtl.toggle();
+const orderRtl = () => thinRtl.grid.querySelectorAll('.dv-tile').map((n) => n.dataset.tile);
+const savedRtl = () => JSON.parse(localStorage.getItem('twindesk.tiles.rtl-thin') || 'null');
+thinRtl.grid.querySelectorAll('.dv-tile').find((n) => n.dataset.tile === 'a').focus();
+press(document.activeElement, 'ArrowLeft'); // later in RTL
+assert.deepEqual(orderRtl(), ['c', 'a'], 'RTL: the arrow steps over the tile that is not drawn');
+assert.deepEqual(savedRtl().items.map((x) => x.id), ['c', 'b', 'a'], 'RTL: the undrawn tile keeps its saved place');
+press(document.activeElement, 'ArrowRight');
+assert.deepEqual(orderRtl(), ['a', 'c'], 'RTL: the arrow steps back');
+assert.deepEqual(savedRtl().items.map((x) => x.id), ['a', 'b', 'c'], 'RTL: a round trip restores the saved order');
+
+// Back in English the same keys keep their LTR meaning.
+document.documentElement.dir = 'ltr';
+const ltrAgain = mountTiles('ltr-again');
+ltrAgain.tile('b').focus();
+press(ltrAgain.tile('b'), 'ArrowRight');
+assert.deepEqual(ltrAgain.order(), ['a', 'c', 'b'], 'LTR after RTL: ArrowRight still moves later');
+assert.equal(ltrAgain.button('Earlier').textContent, '←', 'LTR after RTL: the earlier control points left again');
+
+console.log('device-tiles-keyboard: keyboard reorder, removal, focus retention and RTL direction passed');
