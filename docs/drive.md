@@ -24,6 +24,9 @@ A separate feature (File Sharing › Shared folders) on the same engine. Up to 1
 - The engine runs while Drive is on or any shared folder exists; Drive's own folder only while Drive
   is on. A folder for phones only doesn't load the engine.
 - Invitations from other computers can be declined (`settings.drive.declined`); the other side isn't told.
+- The editor is a dialog named by its heading. Escape, Cancel, Save and Stop all redraw the list, so
+  they return focus to that same folder's rebuilt Edit button; if the folder is gone, focus goes to
+  nothing else, never another folder's button.
 
 ## Off means off
 
@@ -206,6 +209,7 @@ is thrown away when it lands and asked for again later, which finds nothing to d
 | `shared/drive-link.js` | One session: messages, GET and PUT, the host's request handler |
 | `shared/drive-host.js` | The app's side: the switch, the folder, the adapter to the app's session (`create`), or to every computer in Multi-device (`createMesh`, `hubAdapter`) |
 | `shared/ui-drive.js` | The card on File Sharing |
+| `shared/test/ui-drive.js` | The shared-folder editor: its name, focus return, Stop, Save and Cancel |
 | `shared/test/drive.js` | 2 and 3 devices: edits, deletes, conflicts, relay, tampering, Windows names |
 | `shared/test/drive-link.js` | Over real HTTPS: GET, PUT, a 3 MB file, a bad token, a wrong certificate |
 | `shared/test/drive-mesh.js` | Multi-device: two computers and a phone, a change passed on, requests by token |

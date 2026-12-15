@@ -12,7 +12,9 @@
 'use strict';
 
 (function () {
+  let cards = 0;
   UI.driveCard = (api, { tilde = (p) => p, manager = '' } = {}) => {
+    const titleId = `sf-editor-title-${++cards}`; // the editor heading names its dialog
     const t = (k, v) => I18n.t(k, v);
     const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(0, Math.round(n / 1e3))} KB`);
     const showLabel = manager ? t('Show in {app}', { app: manager }) : t('Open');
@@ -83,7 +85,7 @@
         saveBtn.disabled = !devs.length || (Array.isArray(sel) && !sel.length);
       }
       draw();
-      wrap.append(UI.el('h2', { text: o.title }), UI.el('div', { class: 'sf-where', text: tilde(o.path) }));
+      wrap.append(UI.el('h2', { text: o.title, attrs: { id: titleId } }), UI.el('div', { class: 'sf-where', text: tilde(o.path) }));
       if (!devs.length) wrap.append(UI.note('info', t('No paired devices')));
       else wrap.append(allRow, listBox);
       wrap.append(UI.el('div', { class: 'sf-foot' }, [
@@ -96,6 +98,7 @@
     }
 
     let shade = null, shadeKey = '';
+    const editBtns = new Map(); // folder id -> its Edit button in the current list
     function drawPopup(fv) {
       const key = editing ? JSON.stringify([editing.path, editing.id || '', fv.devices]) : '';
       if (key === shadeKey) return;
@@ -103,17 +106,29 @@
       if (shade) { if (shade.open) shade.close(); shade.remove(); shade = null; }
       if (!editing) return;
       const e = editing;
-      const done = () => { editing = null; if (e.fromSheet) api.folderSheet(null); foldersKey = ''; drawFolders(fv); };
-      const panel = UI.el('div', { class: 'sf-sheet', attrs: { role: 'dialog', 'aria-modal': 'true' } }, [editor(fv, {
-        title: t('Share “{name}” with', { name: e.name }), path: e.path, sel: e.sel, existing: !!e.id,
-        onSave: (sel) => { if (e.id) api.folderDevices({ id: e.id, devices: sel }); else api.folderShare({ path: e.path, devices: sel }); editing = null; foldersKey = ''; drawFolders(fv); },
-        onCancel: done,
-        onStop: e.id ? () => { api.folderRemove(e.id); editing = null; foldersKey = ''; drawFolders(fv); } : null,
+      const title = t('Share “{name}” with', { name: e.name });
+      // Escape, Cancel, Save and Stop all leave through here. The list is redrawn, so the button
+      // that opened it is gone: focus its rebuilt Edit button for this folder, and nothing if the
+      // folder is gone (never another folder's button).
+      const closeEditor = () => {
+        const id = e.id;
+        editing = null;
+        if (e.fromSheet) api.folderSheet(null);
+        foldersKey = '';
+        drawFolders(fv);
+        const back = id && editBtns.get(id);
+        if (back) back.focus();
+      };
+      const panel = UI.el('div', { class: 'sf-sheet', attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId } }, [editor(fv, {
+        title, path: e.path, sel: e.sel, existing: !!e.id,
+        onSave: (sel) => { if (e.id) api.folderDevices({ id: e.id, devices: sel }); else api.folderShare({ path: e.path, devices: sel }); closeEditor(); },
+        onCancel: closeEditor,
+        onStop: e.id ? () => { api.folderRemove(e.id); closeEditor(); } : null,
       })]);
       // The browser's modal dialog: drawn above the whole page (top layer), Esc closes it.
       shade = UI.el('dialog', { class: 'sf-dialog' }, [panel]);
-      shade.addEventListener('cancel', (ev) => { ev.preventDefault(); done(); });
-      shade.addEventListener('click', (ev) => { if (ev.target === shade) done(); });
+      shade.addEventListener('cancel', (ev) => { ev.preventDefault(); closeEditor(); });
+      shade.addEventListener('click', (ev) => { if (ev.target === shade) closeEditor(); });
       document.body.append(shade);
       shade.showModal();
     }
@@ -123,12 +138,15 @@
       if (key === foldersKey) return;
       foldersKey = key;
       box.textContent = '';
+      editBtns.clear(); // only the buttons in this list can take focus back
       const list = fv.list || [];
       const offers = fv.offers || [];
       if (!list.length) box.append(UI.el('div', { class: 'sf-empty', text: t('No shared folders') }));
       for (const f of list) {
         const chips = Array.isArray(f.devices) ? (f.devices.length ? f.devices.map((id) => chip(devLabel(fv, id))) : [chip(t('No devices'), 'muted')]) : [chip(t('All devices'))];
         const st = folderState(f);
+        const editBtn = UI.button(t('Edit'), () => { editing = { id: f.id, path: f.path, name: f.name, sel: f.devices }; foldersKey = ''; drawFolders(fv); }, 'small');
+        editBtns.set(f.id, editBtn);
         const item = UI.el('div', { class: 'sf-item' + (editing && editing.id === f.id ? ' sel' : ''), attrs: { 'data-literal': '' } }, [
           UI.el('div', { class: 'sf-tile' }, [UI.icon('folder')]),
           UI.el('div', { class: 'sf-text' }, [
@@ -136,7 +154,7 @@
             UI.el('div', { class: 'sf-chips' }, [UI.el('span', { class: 'sf-label', text: t('Access') }), ...chips, ...(st ? [UI.el('span', { class: 'sf-state', text: st })] : [])]),
           ]),
           UI.button(showLabel, () => api.folderOpen(f.id), 'small'),
-          UI.button(t('Edit'), () => { editing = { id: f.id, path: f.path, name: f.name, sel: f.devices }; foldersKey = ''; drawFolders(fv); }, 'small'),
+          editBtn,
         ]);
         box.append(item);
       }
