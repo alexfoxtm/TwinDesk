@@ -745,14 +745,20 @@ Notifs.prototype.send = function (message) {
   const items = (this.history || []).filter((item) => item.id === message.id);
   return items.length === 1 && this._sendCurrent(items[0], message);
 };
-Notifs.prototype.dismiss = function (id) {
-  const items = (this.history || []).filter((item) => item.id === id);
-  // History can already be cleared while TwinDesk's window is still up. Close that window only
-  // from its own origin, and do not invent a device to notify.
-  if (!items.length) return this._closeMatchingPopup(id, this._explicitPopupOrigin(id));
-  // A stale or ambiguous item can still be dismissed locally; never send to the wrong peer.
-  if (items.length === 1) this._sendCurrent(items[0], { t: 'notif.dismiss', id });
-  this._goneFrom(id, items[0].from);
+// Dismiss one notification: the exact origin and ID when the page knows the origin; without
+// one, only an ID no other origin shares (an older page sends none). Another origin's same-ID
+// notification is never sent to, removed or closed. A window left after its history is cleared
+// is closed only when the request names its origin, or when history has no row with that ID at
+// all: an originless request must never borrow an ambiguous ID's window origin.
+Notifs.prototype.dismiss = function (id, from) {
+  const item = this.offerOf(id, from);
+  if (!item) {
+    if (typeof from === 'string' && from) return this._closeMatchingPopup(id, from);
+    if ((this.history || []).some((h) => h && h.id === str(id, 200))) return false;
+    return this._closeMatchingPopup(id, this._explicitPopupOrigin(id));
+  }
+  this._sendCurrent(item, { t: 'notif.dismiss', id: item.id });
+  this._goneFrom(item.id, item.from);
   return true;
 };
 
