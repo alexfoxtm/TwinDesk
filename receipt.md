@@ -12450,3 +12450,43 @@ The mutants ran in disposable `git archive HEAD` copies under `~/orca/tmp`, sinc
 - Synthetic DOM in Node, not a real browser: no accessibility tree, no device input. The age clock is a test closure over `mac/control.js`'s rounding, not real time.
 - No timer was added: with no push, a label can still age until the next update, as before.
 - The outbox is mounted once because it is mode-independent.
+
+# Receipt: Files focus ring on the Mac
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-b5c6e873-50f8e53d643b9ef8`
+- Branch: `t3/mac-files-focus-visibility`, code commit `c8dc65da` ("Files: keep the Mac focus ring visible on the Files page")
+- This commit adds this receipt section only: the code commit already carried its `docs/tests.md` coverage row, but no `receipt.md` entry.
+- Files in the code commit: `mac/control-pages.css`, `mac/mesh/control-pages.css`, `shared/test/ui-files-focus.js`, `docs/tests.md`. No code changed here.
+
+## What the code commit does
+
+The kit's focus indicator is a 3 px `box-shadow` in `--accent-soft` (12 % accent in light, 22 % in dark) with `outline: none` (`mac/control.css:141`, `mac/mesh/control.css:150`, `shared/ui-look.css:235` for tabs), about 1.2:1 on the Files surfaces. On `#page-files` only, the same 3 px extent is drawn in `color-mix(in srgb, var(--accent) 80%, var(--text))`, which darkens the ring in light mode and lightens it in dark mode.
+
+## Verification in the browser engine
+
+Scratch-only, under `~/orca/tmp/files-focus-ring-c8dc65da/` (nothing written to the repository):
+
+- `dev/fixture.html` is the existing reference fixture `~/orca/tmp/files-a11y-766c7c53/dev/fixture.html`, copied unchanged (read-only reference). It builds the real `mac/ui-files.js` Files page on the shipping UI kit with synthetic state only (`window.macshare` records calls and does nothing).
+- `dev/verify.js` injects the exact `<link>` list of `mac/control.html` (Direct) or `mac/mesh/control.html` (Multi-device) from this checkout, so production CSS applies; it launches headless Chrome 159.0.8154.108 over CDP, sets `prefers-color-scheme`, presses real Tab keys, and records for every focused stop: whether the browser's own `:focus-visible` matches, the computed `box-shadow`/`outline`, the colour the engine computes for the source `color-mix` from the live `:root` tokens, every `:focus`/`:focus-visible` rule in cascade order with a specificity estimate, and WCAG contrast of the ring over the composited ancestor backdrop.
+
+| Run | Exit |
+|---|---|
+| `REPO=<this checkout> node dev/verify.js` (Direct/Mesh × light/dark, 760×1000) | 0 (`EXIT=0`; every run: 0 `:focus-visible` misses, 0 ring mismatches, exactly one `#page-files :focus-visible` rule, spread 3 px) |
+| `node shared/test/ui-files-focus.js` on this tree (pinned Node v22.24.0) | 0 (2 tests, 2 pass) |
+| the same browser probe against the parent `d0cd996d` (`git archive d0cd996d mac shared` into a scratch tree, read-only) | 1 (0 `#page-files :focus-visible` rules; all 21 Direct and 19 Mesh stops mismatch; computed shadow is the kit halo `color(srgb 0.0392157 0.517647 1 / 0.22)` dark, `/ 0.12` light) |
+
+Measured in the engine on `c8dc65da`:
+
+- Computed ring, all four runs: `color(srgb 0.223529 0.606275 0.993725) 0px 0px 0px 3px` (dark) and `color(srgb 0.0541176 0.436863 0.824314) 0px 0px 0px 3px` (light), exactly equal to the engine's own `color-mix(in srgb, var(--accent) 80%, var(--text))`.
+- No later override: the one `#page-files :focus-visible` rule has specificity 100; every later focus rule that sets a ring has specificity 11 at most, including `.tab-btn:focus-visible` (`shared/ui-look.css`, loaded after the pages CSS) and `.switch/.btn/select:focus-visible` (`control.css`).
+- Contrast over the composited backdrop: minimum 4.07:1 dark, 3.49:1 light; over `--card` 5.43 / 4.97; over `--content` 6.15 / 4.45. The kit halo over the same backdrops is 1.29:1 dark and 1.12:1 light.
+
+## Source-level arithmetic distinction
+
+The unit test does arithmetic from tokens read out of `control.css` only: its weakest surface is 3.92:1 (dark, `--control` `#3a3a3c`) and 3.97:1 (light, tab bar as `--nav-hover` over `--content`). The live page resolves `--control` to `#2e2e32` (`shared/ui-device.css`'s dark block loads after `control.css`) and its active-tab backdrop carries layers the test approximates. So the source figures and the engine figures (3.92/3.97 vs 4.07/3.49) are not interchangeable, though every one stays above 3:1. The unit test checks the intended tokens; the browser probe checks what the shipping cascade computes.
+
+## Limits
+
+- Headless Chrome's desktop CSS engine, synthetic state, 760 px width only; no real device, transfer, folder, contact, credential or screen input, and no signing, stash, push, delegation or heavy build. Nothing is pushed.
+- Contrast is computed from the engine's computed ring colour over the composited ancestor backgrounds, not sampled from pixels; no accessibility tree or screen reader was run, and the native `<select>` popup cannot be opened headlessly.
+- The probe reads `:focus-visible` from real Tab presses; it does not judge how the ring looks to a person.
