@@ -308,7 +308,9 @@
         const s = mount('rtl-arrows', standard, defsFor(['a', 'b', 'c']));
         s.tiles.toggle();
         eq(getComputedStyle(s.grid).direction, 'rtl', 'the shipping grid style follows the page direction');
-        eq(getComputedStyle(s.editor.querySelector('.dv-tiles-row')).direction, 'rtl', 'the arrow row follows it too');
+        // The editor has two .dv-tiles-row rows (Rows/Reset is first); anchor on the arrow button's own row.
+        const arrowRow = [...s.editor.querySelectorAll('button')].find((b) => b.title === 'Earlier').closest('.dv-tiles-row');
+        eq(getComputedStyle(arrowRow).direction, 'rtl', 'the arrow row follows it too');
         const left = (id) => s.tile(id).getBoundingClientRect().left;
         if (!(left('a') > left('b'))) throw new Error('the first tile is not the rightmost in RTL');
         s.tile('b').focus();

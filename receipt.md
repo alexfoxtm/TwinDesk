@@ -7920,8 +7920,9 @@ the visible controls pointed away from where they moved the tile.
   modifiers, visible control glyphs and their moves, a hidden saved tile stepped over with its slot
   kept over a round trip, and the LTR mapping restored afterwards.
 - `shared/test/device-tiles-keyboard.html`: RTL cases in a real browser DOM with the real
-  stylesheets: computed `direction` of the grid and arrow row, first tile rightmost, right arrow
-  moves the tile right, the controls' glyphs and their left/right placement, and the hidden tile.
+  stylesheets: computed `direction` of the grid and of the arrow button's own row, first tile
+  rightmost, right arrow moves the tile right in the one-row fixture, the controls' glyphs and
+  their left/right placement, and the hidden tile.
 - `docs/tests.md`: the two Mac Home tiles rows now say what the RTL cases assert.
 
 ## Tests (actual exits)
@@ -7946,3 +7947,42 @@ position; the product code was not changed for it.
   the computed direction and geometry of the shipping CSS, not Hebrew text shaping or Electron.
 - Only the tiles editor is exercised; drag reordering, the `−` badge position and tile text alignment
   were not in scope.
+- The left/right geometry checks assume one row (`rows: 1`, three small tiles). RTL reverses the
+  logical earlier/later order, but with several rows the packer may put a moved tile in another
+  row, so a tile can move vertically or keep its position while the logical order changes.
+
+---
+
+# Receipt: Home tiles RTL browser evidence, reviewer round (SubQ writer)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-f0577298-693bcfdbc1357715`, head `4cf59973`
+- Scope: `shared/test/device-tiles-keyboard.html`, `docs/tests.md`, this receipt. No runtime change;
+  no device/input, contact, signing, stash, push or delegation.
+
+## Finding
+
+`shared/test/device-tiles-keyboard.html:311` asserted the computed `direction` of
+`editor.querySelector('.dv-tiles-row')`. The editor appends the Rows/Reset row first
+(`shared/ui-device-parts.js:314`) and the arrow row second (`:316`), so `querySelector` matched the
+Rows/Reset row, not the row holding the Earlier/Later arrows.
+
+## Correction
+
+The case now anchors on the Earlier button's own `.dv-tiles-row` ancestor. The RTL rules are stated
+as they are: RTL reverses the logical earlier/later order (ArrowRight is earlier, ArrowLeft later).
+The physical left/right assertions are shown for the one-row fixture only; with several rows the
+packer may move a tile vertically or keep its position while its logical order changes.
+`docs/tests.md` (both Mac Home tiles rows) and the receipt section above now say that.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Node suite | `node shared/test/device-tiles-keyboard.js` | 0 (`keyboard reorder, removal, focus retention and RTL direction passed`) |
+| Browser fixture | headless Chrome `--dump-dom` over `python3 -m http.server`, `shared/test/device-tiles-keyboard.html` | 0; `PASS — 12 passed, 0 failed, 0 skipped` (all three RTL cases ok, localStorage available) |
+
+## Limits
+
+- The browser fixture is headless Chrome on macOS, optional and outside the hosted gate; it proves
+  the shipping CSS's computed direction and one-row geometry, not Hebrew text shaping or Electron.
+- The geometry checks cover a one-row layout only; multirow packing is not asserted.
