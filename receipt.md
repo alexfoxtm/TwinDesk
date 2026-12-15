@@ -5960,3 +5960,53 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-vers
 ## Limits
 
 Synthetic fixture with Electron stubbed. No phone, device input, contacts, heavy build, signing, stash, push or delegation ran. The "same session" cases (fallback, injected, guest) use the same `Peer`-shaped fixture, not a real socket stack; the guest case models `Peer.current` returning the link context. No transport, Mesh or pop-up-cap code was changed.
+
+# Receipt: a cancelled Reply's re-armed timer really closes the window
+
+- Branch: `t3/notifpop-escape-rearm-test` (from `2798fd03`)
+- One commit: the test, its `docs/tests.md` row, this receipt.
+- Test-only: `shared/test/notifpop-escape.js`. No renderer or product source changed.
+
+## Why
+
+The test only asserted that a timer handle was truthy after an empty Reply was cancelled with
+Escape. A handle proves a timer was set once, not that it will close the window: a mutant that
+skips the re-arm could still leave the old handle and pass. The manager's own timers now run on a
+controlled clock, so the test advances time and checks the window is actually removed, and that a
+protected draft survives while the other windows close.
+
+## What changed
+
+`shared/test/notifpop-escape.js`:
+
+- `makeClock()` replaces `global.setTimeout`/`clearTimeout` around the real manager only;
+  `advance(ms)` fires due timers in time-then-id order. The page keeps its injected immediate
+  timeout, so nothing else changes.
+- Empty cancelled Replies (three windows): typing false, a live timer each, a fourth distinct
+  pop-up still opens under the cap, nothing closes at `SHOW_MS - 1`, all close at `SHOW_MS`.
+- A non-empty draft: typing stays true, the words stay, and the draft is still there after the
+  other windows' timers fire.
+- An offer that expired while typing: Escape on the empty box clears typing and the window closes
+  on its timer.
+
+`docs/tests.md`: the row now says the clock is controlled, that the windows really close, and that
+the skipping mutant turns the test red.
+
+## Tests
+
+Interpreter: Node v26.15.0 on this Mac (`.node-version` pins 22.24.0). Exits read from the log.
+
+| Check | Command | Exit |
+|---|---|---|
+| Test | `node shared/test/notifpop-escape.js` | 0 (`notifpop escape ok`) |
+| Syntax | `node --check shared/test/notifpop-escape.js` | 0 |
+| Adjacent shared notification tests | every `shared/test/notif*.js` | 0 each (14 files) |
+| Mutant: `if (w.typing) this._arm(w);` in the typing handler | `node shared/test/notifpop-escape.js` | 1 (`AssertionError: every cancelled Reply holds a live timer`) |
+| Mutant reverted | `node shared/test/notifpop-escape.js` | 0 |
+
+## Limitations
+
+- The DOM, Electron windows and IPC are stand-ins; this checks the manager's state, list and timer
+  behaviour, not real drawing, focus or window lifetime.
+- The clock is controlled: the 7 s delay is advanced, never waited out.
+- No real notification, device, input, contact, signing, build, push, stash or delegation ran.
