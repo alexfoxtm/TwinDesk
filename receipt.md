@@ -8611,3 +8611,35 @@ The regression fixture builds its items through the real `withMeshPhoneActions` 
 - The DOM is synthetic, not real browser focus; no browser or device was run.
 - The two peers' posts in the focus case have identical text, so Copy content cannot tell them apart; the Copy assertion there is that the fresh button copies the item now shown, and the edited-item cases prove Copy follows its own row.
 - A revealable incoming file row's visible fields are fixed by its id and paint key, so the positive Show replacement is unreachable; Show is covered by the lost-action case.
+
+# 2026-12-15 · Activity origin change rebuilds only its row (R3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-17cfac55-16982d268ef21192`, base `2c3e6b34`.
+- Finding (R3 HOLD): `2c3e6b34` put the device origin in the whole-list paint key. One peer replacing another's same-id post therefore invalidated the key for the entire list and rebuilt every row, so an unchanged sibling lost its node, its button and any focus or Copy state it held. Only the switched row needs to be dropped.
+- Fix: the origin stays in the normalized metadata but is compared in the per-row descriptor (`describe`/`describeKey`) instead of the whole-list key. `sync` then replaces only the row whose origin changed, and the focus guard additionally requires the same origin, so a switched row gets no focus back while a same-peer edit still does. The sibling row keeps its node, button and focus.
+- Files: `shared/ui-timeline.js`, `shared/test/timeline.js`, `docs/tests.md`, this receipt. `shared/timeline.js` is unchanged from `2c3e6b34`. No push, no device or input, no contacts, no signing, no stash, no delegation, no heavy build.
+
+## Verification
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0). Exit codes read from the log.
+
+The new two-row probe builds items through the real `withMeshPhoneActions` `remember()`/`historyView()`: peer A posts id `same` and id `other`; Copy on the `other` row is focused and left as `Copied`; peer B then posts `same` with the same id, time and preview. It asserts one row per id, the `same` row rebuilt with a fresh `Copy`, and the `other` row's node, button and focus unchanged, and that the sibling still copies its own text.
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node shared/test/timeline.js` | 1 (`the unchanged sibling keeps its node`) |
+| After the fix | `node shared/test/timeline.js` | 0 |
+| Mutant: origin back in the whole-list paint key | `node shared/test/timeline.js` | 1 (`the unchanged sibling keeps its node`) |
+| Mutant: origin out of the per-row descriptor | `node shared/test/timeline.js` | 1 (`another peer's item is not the same row`) |
+| Mutant: origin out of the focus guard | `node shared/test/timeline.js` | 1 (`focus is dropped, not inherited`) |
+| Mutants reverted | `node shared/test/timeline.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 (`page-scripts: ok`) |
+| Syntax | `node --check shared/ui-timeline.js`, `node --check shared/test/timeline.js`, `node --check shared/timeline.js` | 0 each |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The DOM is synthetic, not real browser focus; no browser or device was run.
+- The probe's two peers post identical text, so Copy content cannot tell the rows apart; it asserts the sibling's Copy still copies its own item, and the descriptor/focus-guard mutants above cover the switched-row drop.
+- The per-row compare costs `describe` over every shown row on every push; the paint key no longer changes for an origin-only change, so that push takes the sync path instead of the full rebuild.

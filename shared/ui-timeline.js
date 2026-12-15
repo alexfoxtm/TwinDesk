@@ -167,6 +167,8 @@ UI.tab({
       return {
         it,
         kind: it.kind,
+        // The device it came from: two peers can post one id at one time with equal visible fields.
+        origin: m.origin || '',
         title: titleOf(it),
         literal: literalTitle(it),
         extra: extraLabel(it),
@@ -176,7 +178,7 @@ UI.tab({
         timeEl: null,
       };
     }
-    const describeKey = (d) => [d.it.id, d.kind, d.title, d.literal, d.extra, d.detail, d.canCopy, d.canReveal];
+    const describeKey = (d) => [d.it.id, d.origin, d.kind, d.title, d.literal, d.extra, d.detail, d.canCopy, d.canReveal];
     const sameKey = (a, b) => {
       const x = describeKey(a), y = describeKey(b);
       return x.length === y.length && x.every((v, i) => v === y[i]);
@@ -195,9 +197,11 @@ UI.tab({
           const action = focusedAction(list.children[i]);
           list.replaceChild(rowOf(next[i]), list.children[i]);
           rows[i] = next[i];
-          // Only the same item (its id is unique in the list) and the same action get focus back:
-          // never another row, and never another control of this one.
-          if (action && d && d.it.id === next[i].it.id && next.filter((n) => n.it.id === next[i].it.id).length === 1) {
+          // Only the same item and the same action get focus back: never another row, never another
+          // control of this one, and never another peer's item that shares the id. The id must be
+          // unique in the list and the origin unchanged.
+          if (action && d && d.it.id === next[i].it.id && d.origin === next[i].origin &&
+              next.filter((n) => n.it.id === next[i].it.id).length === 1) {
             focusAction(list.children[i], action);
           }
         }
@@ -267,11 +271,8 @@ UI.tab({
       }
       const q = query.trim();
       const shownItems = TL.filter(items, { category, query: q }).slice(0, 400);
-      // Origin is part of the key even when every visible field is equal: the one row kept for a
-      // shared id then stands for another peer's item, and focus or a Copy state must not carry
-      // over to it. An edit from the same peer keeps the key, so its focused action stays.
       const key = JSON.stringify([category, q,
-        shownItems.map((it) => [it.id, it.at, it.meta.origin, it.meta.state, it.meta.copy, it.meta.historyId])]);
+        shownItems.map((it) => [it.id, it.at, it.meta.state, it.meta.copy, it.meta.historyId])]);
       const none = !shownItems.length;
       empty.hidden = !none;
       list.hidden = none;

@@ -875,3 +875,51 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   editedCopy.onclick();
   assert.deepStrictEqual(calls, ['q'.repeat(180) + '\nbody second edited'], 'Copy reads the edited item');
 }
+
+// R3: an origin change on one row must not rebuild an unchanged sibling. Two rows from peer A;
+// focus row 2's Copy; peer B replaces row 1 with the same id, time and preview. Row 1 is rebuilt
+// and must not inherit anything, while row 2 keeps its node, its button and its focus.
+{
+  const at = 1700000000000;
+  const prefix = 'p'.repeat(180); // the row shows only this much of title + body
+  class MeshNotifs { constructor() { this.history = []; } changed() {} }
+  withMeshPhoneActions(MeshNotifs);
+  const notices = new MeshNotifs();
+  const post = (from, id, tail, when) => notices.remember(
+    { id, at: when, app: 'mail', appName: 'Mail', title: prefix, body: 'body ' + tail },
+    { from, origin: from, on: from });
+  const view = () => notices.historyView().history;
+  const calls = [];
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(at + 60000); }
+    static now() { return at + 60000; }
+  }
+  const h = harness({ copyLiteral: (t) => calls.push(t) }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: () => 'ago',
+  });
+  const copyOf = (r) => r.children.find((c) => c.tag === 'button');
+
+  post('peer-a', 'same', 'one', at);
+  post('peer-a', 'other', 'two', at - 5000);
+  h.render({ notifs: { history: view() } });
+  assert.strictEqual(h.list.children.length, 2);
+  const row1 = h.list.children[0];
+  const row2 = h.list.children[1];
+  const row2Copy = copyOf(row2);
+  row2Copy.focus({ preventScroll: true });
+  row2Copy.textContent = 'Copied'; // the state a click leaves behind
+  assert.strictEqual(h.doc.activeElement, row2Copy);
+
+  post('peer-b', 'same', 'one', at);
+  h.render({ notifs: { history: view() } });
+  assert.strictEqual(h.list.children.length, 2, 'the list still keeps one row per id');
+  assert.ok(h.list.children[0] !== row1, 'the switched row is rebuilt');
+  assert.strictEqual(copyOf(h.list.children[0]).textContent, 'Copy', 'the switched row does not inherit Copy state');
+  assert.ok(h.list.children[1] === row2, 'the unchanged sibling keeps its node');
+  assert.ok(copyOf(h.list.children[1]) === row2Copy, 'and its button');
+  assert.ok(h.doc.activeElement === row2Copy, 'and its focus');
+  calls.length = 0;
+  copyOf(h.list.children[1]).onclick();
+  assert.deepStrictEqual(calls, [prefix + '\nbody two'], 'the sibling still copies its own item');
+}
