@@ -5176,3 +5176,36 @@ In Apple ID mode (`this.developer` present, not local), the picker offers a devi
 - `_offered()` mirrors `_udid`'s `have`; the two can no longer disagree, but a future picker rule must be put in `_offered()` to stay mirrored.
 - The page still lists the cached CoreDevice row; only its selectability and the notice's `seen` are aligned. A phone the picker cannot offer gets the cable hint, not the refresh form.
 - The release lookup is stubbed on the class for the whole fixture; no GitHub request is made. Nothing is pushed.
+
+---
+
+# Receipt: Photos day headings are accessible headings (round 1/3)
+
+- worktree: this checkout
+- branch: `t3/photos-date-heading-accessibility`, base `043bbfb2`
+- files: `shared/test/ui-media.js`, `docs/tests.md`, this receipt. No product code, no push, no device.
+
+## Check
+
+`dayHeading()` in `shared/ui-media.js` already sets `role="heading"` and `aria-level="2"` on every
+date label (`shared/ui-media.js:490-497`), and the page title is an `h1` (`mac/ui-start.js:104`),
+so level 2 matches the page hierarchy. The day-heading test checked grouping only, not the ARIA,
+so a screen-reader regression could have passed.
+
+## Change
+
+`shared/test/ui-media.js`: the day-heading test's `headingSemantics()` asserts `heading:2` on the
+three headings, and `heading:2` again on the one heading left after the merge. `docs/tests.md`
+row "Photos day headings" now states the heading semantics.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node --test shared/test/ui-media.js` | 0 (15 tests, 15 pass, 0 fail) |
+| Mutant: `role`/`aria-level` removed from `dayHeading()` | the same | 1 (`AssertionError: each date label is a level-2 heading`) |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 26 files, 26 reachable, 0 not`) |
+
+## Unresolved
+
+The ARIA is checked in the synthetic DOM only; no screen reader, real photo, device or input ran.
