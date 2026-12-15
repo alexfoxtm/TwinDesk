@@ -46,7 +46,7 @@
           UI.button(t('Remove'), () => api.forgetSend(e.id), 'small'),
         ]);
       }));
-      if (wasOn && resumes.has(wasOn)) resumes.get(wasOn).focus();
+      if (wasOn && resumes.has(wasOn)) resumes.get(wasOn).focus({ preventScroll: true });
     };
     return { card, update };
   };

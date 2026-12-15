@@ -344,7 +344,7 @@ UI.tab({
           pauses.set(l.pause, pause);
           return UI.row(l.text, '', [pause], { literal: true });
         }));
-        if (wasOn && pauses.has(wasOn)) pauses.get(wasOn).focus();
+        if (wasOn && pauses.has(wasOn)) pauses.get(wasOn).focus({ preventScroll: true });
       }
       const items = [...f.recent.map((r) => ({ ...r, dir: 'in' })), ...f.sent.map((r) => ({ ...r, dir: 'out' }))].sort((a, b) => b.at - a.at).slice(0, 30);
       const k = JSON.stringify(items.map((r) => r.at)) + Math.floor(Date.now() / 15000);
