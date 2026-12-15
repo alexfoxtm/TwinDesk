@@ -78,7 +78,10 @@ UI.notifShowCard = () => {
       hoursRow.hidden = !q.on;
       if (document.activeElement !== from) from.value = q.from || '22:00';
       if (document.activeElement !== to) to.value = q.to || '07:00';
-      paused = n.paused === true;
+      // A redraw can still carry a state from before the person pressed Pause or Resume (a push
+      // already in flight, the 15-second repaint): while the button has the focus it keeps the
+      // answer they just gave, and once it loses the focus the process is the truth again.
+      if (document.activeElement !== pauseBtn) paused = n.paused === true;
       paintPause();
 
       // The apps: those that sent something lately, and those set to No pop-ups or Hide.

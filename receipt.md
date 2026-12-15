@@ -5368,3 +5368,57 @@ unfinished outgoing batches (`Photos/IMG_0001.HEIC`, `report.pdf`). It requires 
   progress does.
 - The translations are drafted in the catalogs, not reviewed by a speaker.
 - Nothing is pushed.
+
+# Receipt: Mac Pause/Resume pop-ups keeps its answer while focused (round 1)
+
+- Worktree: this one. Branch `t3/pause-resume-focus-fixture`, base `90d89d92`.
+- Scope: `shared/ui-notifrules.js`, `shared/test/notif-pause.js`, `docs/tests.md`, this receipt.
+  No manager, rule or IPC file changed. Nothing pushed.
+
+## Verified issue (fixture, before the fix)
+
+The Pause/Resume button keeps the keyboard focus across its repaint and the state push that
+follows, so the focus itself is not lost. The state was: `update()` copied `n.paused` into the
+card's local answer on every redraw. A redraw that still carries the state from before the
+press - a state push already in flight, or the 15-second repaint (`mac/ui-start.js`), which
+paints `UI.state`, the last *received* state - flipped the focused button back to
+"Pause pop-ups" right after the person had paused (and the other way after Resume). The
+process was paused; the card said it was not.
+
+The synthetic DOM in `shared/test/notif-pause.js` now models focus, blur and removal-blur.
+Before the fix it failed:
+
+`AssertionError: a focused button keeps the answer the person gave` (+ `Pause pop-ups`,
+- `Resume pop-ups`).
+
+## Change
+
+`shared/ui-notifrules.js`: while `document.activeElement === pauseBtn`, `update()` no longer
+overwrites the local pause answer; it still repaints the hint. Once the focus leaves, the next
+redraw takes the process's value, so a failed or superseded request cannot stay wrong forever.
+This mirrors the file's existing guards for the from/to time inputs.
+
+## Exits (read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node shared/test/notif-pause.js` | 1 (focused button flipped) |
+| Fixture after the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/notif-pause.js` | 0 (`notif-pause ok`) |
+| Syntax | `node --check shared/ui-notifrules.js` | 0 |
+| Syntax | `node --check shared/test/notif-pause.js` | 0 |
+| Related | `node shared/test/i18n-mac-features.js` | 0 |
+
+The same click, stale redraw and check also ran against the real `mac/control.js` UI kit in a
+fake DOM: before, `Resume pop-ups` became `Pause pop-ups`; after, it stayed, with the focus on
+the button throughout.
+
+## Limits
+
+- The fixture is a synthetic DOM in a `vm`, not a real browser: it models focus and
+  removal-blur, but no real keyboard event, focus ring or screen reader ran.
+- While the button keeps the focus, a process value that really disagreed (only possible if
+  the IPC failed) is not shown until the focus leaves; the guard trades that for never
+  undoing the person's press.
+- No Mac app build, device, pop-up, notification, signing or push ran.

@@ -46,20 +46,46 @@ assert.equal(present(n, item, plain, {}), 'native', 'resumed: it shows again (th
 assert.equal(R.isPaused(), false, 'resume clears the flag');
 
 // The card itself: the pause button is an action, not a saved switch.
+// A small DOM with keyboard focus: focus()/blur() move document.activeElement, and a
+// replaceChildren that takes the focused node out drops it back to the body (as a browser does).
+const document = { activeElement: null };
+const inside = (node, root) => {
+  for (let cur = node; cur; cur = cur.parentNode) if (cur === root) return true;
+  return false;
+};
 function node(tag, props = {}, children = []) {
   const n = {
-    tag, children: [], hidden: false, textContent: '', value: '', listeners: {},
+    tag, children: [], parentNode: null, hidden: false, textContent: '', value: '', listeners: {},
     classList: { add() {}, remove() {}, toggle() {} },
     setAttribute() {},
     addEventListener(type, fn) { this.listeners[type] = fn; },
-    append(...xs) { this.children.push(...xs); },
-    prepend(...xs) { this.children.unshift(...xs); },
-    replaceChildren(...xs) { this.children = xs; },
+    append(...xs) {
+      for (const x of xs) {
+        if (x == null || x === false) continue;
+        if (x && typeof x === 'object') x.parentNode = n;
+        n.children.push(x);
+      }
+    },
+    prepend(...xs) {
+      const keep = xs.filter((x) => x != null && x !== false);
+      for (const x of keep) if (x && typeof x === 'object') x.parentNode = n;
+      n.children.unshift(...keep);
+    },
+    replaceChildren(...xs) {
+      for (const c of n.children) if (document.activeElement && inside(document.activeElement, c)) document.activeElement = document.body;
+      n.children = [];
+      n.append(...xs);
+    },
+    focus() { document.activeElement = n; },
+    blur() { if (document.activeElement === n) document.activeElement = document.body; },
+    contains(other) { return inside(other, n); },
   };
   Object.assign(n, props);
-  n.children = children.filter(Boolean);
+  for (const c of children.filter(Boolean)) n.append(c);
   return n;
 }
+document.body = node('body');
+document.activeElement = document.body;
 
 const calls = [];
 const rows = [];
@@ -78,7 +104,6 @@ const UI = {
   card(title, list) { const c = node('div', { title }); c.children = list; return c; },
   avatar: (name) => node('span', { textContent: name }),
 };
-const document = { activeElement: null };
 const navigator = { platform: 'MacIntel', userAgent: 'Macintosh' };
 const I18n = { t: (s) => s };
 
@@ -110,5 +135,22 @@ assert.equal(quietRow.controls[0].value, true, 'pausing leaves the schedule’s 
 assert.equal(rows.filter((r) => r.label === 'Other').length, 1, 'the app rows are not rebuilt');
 pauseBtn.onclick();
 assert.deepEqual(calls, [['setNotifPause', true], ['setNotifPause', false]], 'and resumes with the same button');
+
+// Keyboard: the button keeps the focus when it is activated, and a redraw that still carries
+// the state from before the click (a push already in flight, the 15-second repaint) does not
+// undo the answer the person just gave. Once the focus leaves, the process is the truth.
+card.update(state(false));
+pauseBtn.focus();
+assert.equal(document.activeElement, pauseBtn, 'the button takes the keyboard focus');
+pauseBtn.onclick();
+assert.equal(document.activeElement, pauseBtn, 'activating it keeps the focus');
+assert.equal(pauseBtn.textContent, 'Resume pop-ups');
+card.update(state(false)); // the older state, again
+assert.equal(pauseBtn.textContent, 'Resume pop-ups', 'a focused button keeps the answer the person gave');
+card.update(state(true)); // the process agrees
+assert.equal(pauseBtn.textContent, 'Resume pop-ups');
+pauseBtn.blur();
+card.update(state(false));
+assert.equal(pauseBtn.textContent, 'Pause pop-ups', 'with the focus gone, the process is the truth');
 
 console.log('notif-pause ok');
