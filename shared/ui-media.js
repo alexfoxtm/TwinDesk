@@ -812,6 +812,13 @@ UI.tab({
       const active = document.activeElement;
       const focusedId = active && active.classList && active.classList.contains('hub-tile') ? active.dataset.id : '';
       const focusedAt = focusedId ? items.findIndex((x) => x.id === focusedId) : -1;
+      // Choose the next survivor in the list as it is now, before the filter, the way the
+      // viewer chooses its next item: the first survivor after the focused tile, else the
+      // first before it. Indexing the filtered list instead would reach a later tile when
+      // tiles before the focused one also left ([A,B,C,D] focused on B, A and B gone:
+      // C survives, but B's old index 1 lands on D in [C,D]).
+      const focusAfter = focusedAt >= 0 ? items.slice(focusedAt + 1).find((x) => !gone.has(x.id)) : null;
+      const focusBefore = focusedAt >= 0 ? items.slice(0, focusedAt).reverse().find((x) => !gone.has(x.id)) : null;
       let switchedViewing = false;
       if (viewing && gone.has(viewing.id)) {
         const i = items.indexOf(viewing);
@@ -830,7 +837,7 @@ UI.tab({
       }
       pruneDayHeadings();
       if (focusedAt >= 0 && gone.has(focusedId) && !tiles.has(focusedId)) {
-        const next = items[Math.min(focusedAt, items.length - 1)];
+        const next = focusAfter || focusBefore;
         const target = (next && tiles.get(next.id)) || selectBtn; // a heading is never a target
         target.focus();
       }

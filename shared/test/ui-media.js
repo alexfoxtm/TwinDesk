@@ -534,6 +534,30 @@ test('Photos grid keyboard: day headings are not tab stops and a removed focused
   assert.equal(f.doc.activeElement, f.selectBtn, 'with no tiles left the focus falls back to Select');
 });
 
+test('Photos grid keyboard: deleting several tiles picks the next survivor from the old list, not the old index', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList(['a', 'b', 'c', 'd'].map((id) => ({ id, video: false, at: day, name: `${id.toUpperCase()}.jpg`, size: 10 })));
+
+  // A and B leave while B holds the focus. The survivor after B is C; indexing the filtered
+  // [C, D] at B's old index (1) would reach D instead.
+  f.tileById('b').focus();
+  f.deliverDelete({ ids: ['a', 'b'], failed: 0, confirm: 0 });
+  assert.deepEqual(f.tileIds(), ['c', 'd']);
+  assert.equal(f.doc.activeElement, f.tileById('c'), 'focus moves to the next survivor, C');
+
+  // With nothing after it, the focus still goes back to the nearest survivor before it.
+  f.tileById('d').focus();
+  f.deliverDelete({ ids: ['d'], failed: 0, confirm: 0 });
+  assert.equal(f.doc.activeElement, f.tileById('c'), 'focus moves to the previous tile at the end');
+
+  // With no tile left, the toolbar, never the page body.
+  f.tileById('c').focus();
+  f.deliverDelete({ ids: ['c'], failed: 0, confirm: 0 });
+  assert.deepEqual(f.tileIds(), []);
+  assert.equal(f.doc.activeElement, f.selectBtn, 'with no tiles left the focus falls back to Select');
+});
+
 test('Photos grid keyboard: confirming Remove keeps the focus on a visible control', () => {
   const f = mountMedia({ canRemove: true });
   f.deliverList([{ id: 'i1', video: false, at: localTs(2026, 11, 27, 12), name: 'IMG_1.jpg', size: 10 }]);
