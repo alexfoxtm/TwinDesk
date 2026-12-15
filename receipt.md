@@ -4169,3 +4169,38 @@ Selecting a TV or phone from the sidebar while a web device's Overview (`wd-over
 
 - `mac/node_modules` is not installed in this worktree, so `load-all.js` ran read-only against an existing `mac/node_modules` from another TwinDesk worktree through `NODE_PATH`; the documented `$PWD/mac/node_modules` path is unavailable here.
 - No device input, device, install, signing, contact, heavy build, stash, push or delegation was used.
+
+## 2026-12-15 · Phone Photos localized day headings (round 2 receipt)
+
+- Worktree `~/.t3/worktrees/twindesk/t3-8f66f1f8-b7a2bc92aa9e2a40`, branch `t3/mac-photos-day-headings`.
+- Code head `e84921f1` (round 1, "Add localized day headings to the phone Photos grid"). This round adds only this receipt: `git diff e84921f1 -- shared/ui-media.js shared/phonehub.css shared/test/ui-media.js docs/tests.md` is empty.
+- Scope: `receipt.md` only. No runtime change, no push, no device, no build, no signing, no stash, no delegation.
+
+**Why.** Round 1's commit carried the code, tests and `docs/tests.md` row but not the required receipt entry, so the evidence for the claim was not recorded anywhere.
+
+**What round 1 changed (for context).** `shared/ui-media.js` appends a full-row `hub-day` heading before the first loaded tile of each local day, keeps an unknown or invalid timestamp's tile in place with no heading, tracks `lastDayKey` so a next page continuing the last day adds no duplicate, and prunes a heading whose day has no tile left in its run. `shared/phonehub.css` gives `.hub-day` `grid-column: 1 / -1` with `pointer-events: none`. Drag, day selection, the 300-item cap and the viewer still iterate `items`/`tiles`, never grid children, so headings are not selectable.
+
+**Verification (exits read from the logs).**
+
+| Check | Command | Exit / result |
+|---|---|---|
+| Photos suite | `node --test shared/test/ui-media.js` | 0, 14 of 14 pass |
+| Syntax | `node --check shared/ui-media.js` | 0 |
+| Adjacent | `node --test shared/test/{photo-move,photo-alerts,photo-backup-lazy,ui-messages,phonehub-link.test}.js` | 0 each (3, 1, 1, 46 and 1 tests) |
+| Localized layout | headless Chrome on a synthetic page with the real `shared/phonehub.css` | measured, see below |
+| Pagination, new day | ad-hoc copy of the suite (not committed) | 0 |
+| Drag across a heading | ad-hoc copy of the suite (not committed) | 0 |
+
+**Localized synthetic layout.** A static page mounts the real `shared/phonehub.css` and the same heading/tile markup at 390 px with `de-DE` labels and at 1200 px with `ja-JP` labels, over synthetic items: two days plus an unknown-date tile between them. Chrome headless measured:
+
+- At 390 px the first heading is `27. Dez. 2026` and the second `26. Dez. 2026`; at 1200 px they are `2026年12月27日` and `2026年12月26日`.
+- Each heading's border-box width equals the grid's width exactly (390 = 390 and 1200 = 1200), so `grid-column: 1 / -1` holds one full row at both widths and in both scripts.
+- The heading's bottom is above its run's first tile top (46 < 54 at 390; 659 < 667 at 1200), so it occupies its own row.
+- Tiles keep list order visually: sorting the measured tile rects by top then left gives the DOM order at both widths. 390 px packs 3 columns of 128 px; 1200 px packs 9 columns of 130.66/130.67 px.
+- The unknown-date tile stays between the two days (row 2 at 390) and gets no heading.
+
+**Pagination across headings.** The committed day-heading test already covers a next page that continues the last day (no repeated heading). An ad-hoc copy of the suite (temporary file, then deleted) added the other side: a next page that starts a NEW day appends its heading (two headings after the second page), and a further page continuing that day adds none; it exited 0.
+
+**Drag selection across headings.** The committed drag tests run over a grid that mounts headings (their items are dated) and still exit 0. An ad-hoc copy added a heading-aware geometry: a 2-column grid with a 20 px heading row between two days. A box inside the first day hits only its tiles; a box started on the heading row and dragged past the second day chooses all four tiles; no heading ever gets `chosen` or `drag-hit`. It exited 0. The first draft of that check asserted a wrong expected rectangle and failed on my own fixture, not the product; the corrected check passes and no product regression reproduced.
+
+**Limits.** The node tests run on the suite's fake DOM, which has no layout engine, so the layout claim is checked separately in Chrome on a static page with the real CSS and synthetic tiles, not on a phone. The ad-hoc pagination and drag tests were temporary copies and are not committed; their evidence is this receipt. No phone, device input, contacts, real photos, heavy build, signing, stash, push or delegation ran.
