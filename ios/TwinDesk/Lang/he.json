@@ -102,6 +102,7 @@
   "Camera": "מצלמה",
   "Cancel": "ביטול",
   "Cancel sending {name}": "ביטול שליחת {name}",
+  "Cancel sending {name} ({index} of {count})": "ביטול שליחת {name} ({index} מתוך {count})",
   "Cancelled": "בוטל",
   "Can’t look for computers on this network": "לא ניתן לחפש מחשבים ברשת זו",
   "Can’t reach {name}. Is the {device} on the same network?": "לא ניתן להגיע אל {name}. האם ה-{device} נמצא באותה רשת?",

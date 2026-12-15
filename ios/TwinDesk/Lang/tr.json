@@ -86,6 +86,7 @@
   "Camera": "Kamera",
   "Cancel": "İptal",
   "Cancel sending {name}": "{name} gönderimini iptal et",
+  "Cancel sending {name} ({index} of {count})": "{name} gönderimini iptal et ({index}/{count})",
   "Cancelled": "İptal edildi",
   "Can’t look for computers on this network": "Bu ağda bilgisayar aranamıyor",
   "Can’t reach {name}. Is the {device} on the same network?": "{name} ile bağlantı kurulamıyor. {device} aynı ağda mı?",

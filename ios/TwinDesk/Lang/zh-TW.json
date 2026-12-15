@@ -86,6 +86,7 @@
   "Camera": "相機",
   "Cancel": "取消",
   "Cancel sending {name}": "取消傳送 {name}",
+  "Cancel sending {name} ({index} of {count})": "取消傳送 {name}（{index}/{count}）",
   "Cancelled": "已取消",
   "Can’t look for computers on this network": "無法在此網路上查詢電腦",
   "Can’t reach {name}. Is the {device} on the same network?": "無法連線 {name}。{device} 是否在同一網路上？",

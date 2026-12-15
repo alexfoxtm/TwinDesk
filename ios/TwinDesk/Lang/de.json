@@ -95,6 +95,7 @@
   "Camera": "Kamera",
   "Cancel": "Abbrechen",
   "Cancel sending {name}": "Senden von {name} abbrechen",
+  "Cancel sending {name} ({index} of {count})": "Senden von {name} abbrechen ({index} von {count})",
   "Cancelled": "Abgebrochen",
   "Can’t look for computers on this network": "In diesem Netzwerk kann nicht nach Computern gesucht werden",
   "Can’t reach {name}. Is the {device} on the same network?": "{name} ist nicht erreichbar. Ist das {device} im selben Netzwerk?",
