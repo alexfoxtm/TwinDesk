@@ -6573,3 +6573,45 @@ withdrawn; this round verified against source and did not re-render at 760 px.
   a layout engine.
 - The Mac Files page at an enlarged app font, with a live transfer, and the File Shelf on a
   received file were not exercised. No translation file was changed. No push.
+
+---
+
+# Receipt: the reordered SVG portal case asserts the exact rebuilt line
+
+- Worktree: `.t3/worktrees/twindesk/t3-1a9d4885-f54ac62e178909fb`
+- Branch: `t3/cursor-portal-svg-regression`, based on `d1327193`
+- Files: `shared/test/cursor-portals-ui.js`, this receipt. Test-only: no product code, no docs row
+  change (the existing Cursor portal direction row already says focus is kept across a redraw),
+  no push.
+
+## Why
+
+The reorder case focused `ord-b`'s saved hit line, redrew with the rules reordered, and then checked
+`document.activeElement` by class, rule id and geometry. A redraw that skipped focus restoration
+leaves `document.activeElement` on the detached old line, and that detached line still has
+`cp-saved-hit`, `data-rule-id: ord-b` and the same `x1, y1, x2, y2`. So all three checks passed while
+nothing had been restored. Only node identity tells the rebuilt line from the detached one.
+
+## What the test does
+
+After the reorder it finds the rebuilt `ord-b` line in the redrawn panel and asserts, in both
+`cp-mine` and `cp-theirs`, that `document.activeElement` is not the old line and is exactly that
+rebuilt node. The existing class, rule-id and geometry checks stay. List rows are untouched.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Portal editor suite | `~/orca/tmp/node-22.24.0/bin/node shared/test/cursor-portals-ui.js` | 0 |
+| Mutation: `restoreFocus(savedFocus)` removed from `redraw` (focus restoration skipped) | same command | 1 (`cp-mine: the old hit line was replaced`, caught by the earlier focus block first) |
+| Same mutation with the earlier focus block temporarily bypassed, to isolate this case | same command | 1 (`cp-mine: focus left the detached old line`; actual and expected both show `data-rule-id: ord-b` and the same geometry, so the old id+geometry checks would have passed) |
+| Same mutation with the earlier focus block bypassed and the two new identity assertions removed, stopped right after the ord-b checks | same command | 0 (the old class/id/geometry checks accept the detached line: the gap above) |
+
+Both temporary edits were reverted: `git diff --quiet shared/ui-cursor-portals.js` passes and the
+test file matches its committed form.
+
+## Limits
+
+- Test-only: no product code changed, no build ran, nothing installed.
+- The fake DOM is a stand-in page; no real browser, device or input was involved.
+- No contacts, signing, stash, push or delegation.

@@ -806,6 +806,12 @@ assert.ok(byClass('cp-rule').attributes['aria-label'].includes('This Mac'), 'ful
       editor.update(ordered([ordC, ordA, ordB])); // the focused rule is no longer first
       const after = savedHits(panelCls);
       assert.equal(after[0].attributes['data-rule-id'], 'ord-c', `${panelCls}: another rule now draws the first line`);
+      // The exact rebuilt node, not merely one matching the id and geometry: a detached old line
+      // still matches both, so only identity proves focus was really restored to the new line.
+      const rebuilt = after.find((n) => n.attributes['data-rule-id'] === 'ord-b');
+      assert.ok(rebuilt, `${panelCls}: the ord-b line is rebuilt`);
+      assert.notEqual(document.activeElement, focused, `${panelCls}: focus left the detached old line`);
+      assert.equal(document.activeElement, rebuilt, `${panelCls}: focus lands on the exact rebuilt ord-b line`);
       assert.ok(classOf(document.activeElement).split(' ').includes('cp-saved-hit'), `${panelCls}: focus returns to a saved line`);
       assert.equal(document.activeElement.attributes['data-rule-id'], 'ord-b', `${panelCls}: focus follows the rule id, not the first line`);
       assert.equal(geom(document.activeElement), before, `${panelCls}: focus returns to the same line of that rule`);
