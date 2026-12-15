@@ -3922,3 +3922,58 @@ available Node 22.22.3 still fails because the pin is exactly 22.24.0. No other 
 | `./gradlew :app:testFullDebugUnitTest --tests '*PointerDisplayTest' --offline` (from `android/`) | 0 (10 tests, 0 failures; `aFoldFollowsTheCoverMetadataButNotTheGrantsMirrorOrItsDisplay` present) |
 
 No push, no device, no install.
+
+---
+
+# Integration receipt: t3-consol-final (SubQ writer, round 1/3)
+
+- worktree: `~/orca/tmp/t3-consol-final`
+- branch: `t3-consol-final`, base `aec909eb` (`alexfoxtm/main`, verified with `git ls-remote alexfoxtm refs/heads/main`)
+- head: the receipt commit, on top of merge `6afeb818`
+- direction: merge only the coordinator's cleared items. Each tip was checked for existence and ancestry first, and a tip that would be merged was diffstatted. No push, no upstream, no install, no device.
+
+## Merge table
+
+| # | Lane | SHA-or-tip verified | Result | Verdict basis | Exit |
+|---|---|---|---|---|---|
+| 1 | longpress `t3-longpress-drag` | `2bdd7150b633` | already in main: ancestor, nothing merged | tip exists and `git merge-base --is-ancestor` says it is in `aec909eb` | 0 |
+| 2 | multifinger `t3-multifinger` | `086580261638` | already in main: ancestor | same check | 0 |
+| 3 | wfd-listener `t3-wfd-listener` | `9db66384e4dc` | already in main: ancestor | same check | 0 |
+| 4 | a11y-switches-2 `t3-a11y-switches-2` | `b3d02ed2b84e` | already in main: ancestor | same check | 0 |
+| 5 | a11y-transport `t3-a11y-transport` | `e34a0583067c` | already in main: ancestor | same check | 0 |
+| 6 | transport-tile `t3-transport-tile` | `83f987fb7b3a` | already in main: ancestor | same check | 0 |
+| 7 | view-reconnect `t3-viewer-reconnect` | `9c9719f86d61` | already in main: ancestor | same check | 0 |
+| 8 | mesh-wire `t3-mesh-wire-pin` | `d9cc0a7b5b1b` | already in main: ancestor | same check | 0 |
+| 9 | coldstart `t3-perf-coldstart` | `a16f29ec9bdd` | already in main: ancestor | same check | 0 |
+| 10 | pushopt-2 `t3-perf-push-2` | `4e614b47181b` | already in main: ancestor | same check | 0 |
+| 11 | kb-unicode `t3-kb-unicode` | `c8ca031078b7` | already in main: ancestor | same check | 0 |
+| 12 | android-unicode r3 `t3-android-unicode-3` | `20fa34b3bd99` | already in main: ancestor (r1/r2 not touched) | same check | 0 |
+| 13 | socket follow-up `t3/fix-replacement-heartbeat-timer` | `f311f3237b5d` | merged `--no-ff` in `6afeb818`. Conflict in `web/app.js`: main had since refactored onclose into `lostSocket()`, so the resolution keeps main's structure and adds the lane's `stopHeartbeat()` (after a failed `moveBack()` in `lostSocket`, on a moved-away socket's close, and on welcome in place of `clearInterval`), plus the nonce clock restart. `docs/tests.md` and `shared/test/web-socket-liveness.js` auto-merged | tip exists; diffstat is only `docs/tests.md`, `shared/test/web-socket-liveness.js`, `web/app.js`, matching the reviewed fix (heartbeat belongs to its socket) | liveness 0; the same test 1 with `stopHeartbeat()` removed |
+| 14 | cover-display round 3 `t3-cover-display-3` | `bf7b2d119f0b` | skipped, not cherry-picked again: its round-3 docs+test delta is already in main as `035ea127` | tip exists; diffstat also carries `Mirror.kt`, `PeerScreen.kt`, `PointerDisplay.kt` and the round-2 tests (`captureDisplayId`, `madeByApp`) from its base `4ea166b7`, which main deliberately rejected. Taking the whole test file would not compile against main's product code. No product `.kt`/`.swift`/`.js` was taken | n/a |
+
+## Skipped list (exact reasons)
+
+- Rows 1-12: already ancestors of `aec909eb`; merging would be a no-op.
+- `android-unicode` r1 (`46212531`) and r2 (`3e34056c`): superseded by r3 `20fa34b3`; not touched.
+- Cover-display `bf7b2d11`: round 3's own delta (aFold boundary test, docs sentence, comment-only product hunks, `ShareDisplay`/`following()`) is already in main via cherry-pick `035ea127`; the rest of the branch is round 2's rejected capture rewiring. Nothing else in the branch is a `*.md` or test file that main lacks.
+
+## Sweep (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin). `NODE_PATH` pointed at the coordinator worktree's `node_modules` for the shared sweep, and at the main checkout's `mac/node_modules` plus that one for the Mac/Mesh sweep. Logs in `~/orca/tmp/t3-consol-*-sweep.log`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Shared sweep | every `shared/test/*.js` except `movebench.js` (374 files) | 0 each (374 runs, 0 failed) |
+| Mac and Mesh sweep | every `mac/test/*.js` and `mac/mesh/test/*.js` except the two Electron ones (`mirror-toolbar-electron.js`, `wake-watch.js`) (128 files) | 0 each (128 runs, 0 failed) |
+| Local API Debug client | `node tools/twindesk-mcp/test.js` | 0 |
+| Socket liveness, fixed | `node shared/test/web-socket-liveness.js` | 0 |
+| Socket liveness, mutant | same, with `stopHeartbeat()` removed from `lostSocket()` | 1 (`the replacement is not closed for the old socket's missed heartbeats`) |
+| Syntax | `node --check web/app.js` | 0 |
+
+No `NODE_PATH` re-run was needed for a flake, and no failure matched the base.
+
+## Unresolved
+
+- Cover-display: only round 3's boundary docs and test are in main; round 2's capture rewiring stays rejected, so its extra tests in `bf7b2d11` are not taken.
+- `PointerDisplayTest` was not rerun: this round changes no Android code.
+- No push, no device, no install.
