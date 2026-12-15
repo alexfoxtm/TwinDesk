@@ -3,7 +3,8 @@
 // typing protection and re-arms the timer, so three cancelled Replies do not pin every window and
 // drop every new pop-up; a non-empty draft keeps its protection. The page, the preload and the
 // manager are the real scripts, with a synthetic DOM, window, IPC and a controlled clock (no real
-// message, timer, device or input), so a re-armed timer is proven by the window actually closing.
+// message, timer, device or input), so a re-armed timer is proven by the stub window's closed flag,
+// not only by the entry leaving pop.wins.
 'use strict';
 
 const assert = require('assert');
@@ -173,14 +174,19 @@ function escape(page) {
       assert.ok(winOf(pop, id).timer, `${id}: the close timer is re-armed`);
     }
     assert.ok(clock.pending() >= 3, 'every cancelled Reply holds a live timer');
+    const aWin = winOf(pop, 'A').win;
     const d = pop.show(item('D'));
     assert.ok(d, 'a new distinct pop-up opens after three cancelled empty Replies');
     assert.strictEqual(pop.wins.length, 3, 'the cap still holds');
     assert.ok(pop.wins.some((w) => w.id === 'D'), 'D is the newest window');
+    assert.strictEqual(aWin.closed, true, 'the cap closes A’s window, not just its entry');
+    const survivors = ['B', 'C', 'D'].map((id) => [id, winOf(pop, id).win]);
     clock.advance(SHOW_MS - 1);
     assert.strictEqual(pop.wins.length, 3, 'no cancelled Reply closes before its time');
+    for (const [id, win] of survivors) assert.strictEqual(win.closed, false, `${id}: its window is still open before its time`);
     clock.advance(1);
     assert.strictEqual(pop.wins.length, 0, 'each cancelled Reply closes on its re-armed timer');
+    for (const [id, win] of survivors) assert.strictEqual(win.closed, true, `${id}: its window really closed, not just its entry removed`);
     pop.closeAll();
   }
 
@@ -195,10 +201,12 @@ function escape(page) {
     escape(page);
     assert.strictEqual(winOf(pop, 'A').typing, true, 'a non-empty draft stays typing');
     assert.strictEqual(page.document.els.replyBox.value, 'half a thought', 'the draft words stay');
+    const aWin = winOf(pop, 'A').win;
     pop.show(item('D'));
     assert.ok(pop.wins.some((w) => w.id === 'A'), 'the draft is not closed to make room');
     clock.advance(SHOW_MS);
     assert.ok(pop.wins.some((w) => w.id === 'A'), 'the draft outlives the other windows’ timers');
+    assert.strictEqual(aWin.closed, false, 'the draft’s window is not closed by the others’ timers');
     pop.closeAll();
   }
 
@@ -209,14 +217,17 @@ function escape(page) {
     pop.show(item('A'));
     await tick();
     const page = clickReply(pop, 'A');
+    const aWin = winOf(pop, 'A').win;
     pop.gone('A');
     assert.strictEqual(winOf(pop, 'A').expired, true, 'the offer expired but the draft window stays');
+    assert.strictEqual(aWin.closed, false, 'the expired draft’s window stays while typing');
     page.document.els.replyBox.value = '';
     escape(page);
     assert.strictEqual(winOf(pop, 'A').typing, false, 'the expired draft stops typing');
     assert.ok(winOf(pop, 'A').timer, 'the expired window is armed to close');
     clock.advance(SHOW_MS);
     assert.strictEqual(winOf(pop, 'A'), undefined, 'the expired window closes on its timer');
+    assert.strictEqual(aWin.closed, true, 'the expired window really closed, not just its entry removed');
     pop.closeAll();
   }
 

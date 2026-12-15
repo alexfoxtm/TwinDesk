@@ -6010,3 +6010,52 @@ Interpreter: Node v26.15.0 on this Mac (`.node-version` pins 22.24.0). Exits rea
   behaviour, not real drawing, focus or window lifetime.
 - The clock is controlled: the 7 s delay is advanced, never waited out.
 - No real notification, device, input, contact, signing, build, push, stash or delegation ran.
+
+# Receipt: the pop-up test reads the window's closed flag, not only its entry (SubQ writer, round 3/3)
+
+- Worktree: `t3-a29cf792-f5eafb0565ef7bc9` at `622accd7`; this receipt is committed with the change.
+- Test-only: `shared/test/notifpop-escape.js`, its `docs/tests.md` row, this receipt. No product source changed.
+
+## Why
+
+HOLD: the test proved a re-armed timer by the entry leaving `pop.wins`. A mutant that removes the
+entry from `pop.wins` without closing the actual window passed. The stub `BrowserWindow` already
+records `closed` in `close()`, but no assertion read it.
+
+## What changed
+
+`shared/test/notifpop-escape.js` (the stub's `closed` flag is asserted in all three scenarios):
+
+- Three cancelled empty Replies and D: A's window is captured before D opens and is closed when the
+  cap evicts it; B, C and D's windows are open at `SHOW_MS - 1` and closed after `SHOW_MS`.
+- A protected draft: its window is still not closed after the other windows' timers fire.
+- An offer that expired while typing: its window is open while expired and typing, and closed after
+  the Escape re-armed timer fires.
+
+`docs/tests.md`: the row now says the stub windows are checked open and closed, and that the
+no-close mutant turns the test red alongside the skipped re-arm.
+
+## Exits (read from the log)
+
+Interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node shared/test/notifpop-escape.js` | 0 (`notifpop escape ok`) |
+| Adjacent | `node shared/test/notifpop-cap.js`, `node shared/test/notifpop.js` | 0 each |
+| Mutant before the change: `_close` removes the entry, no `w.win.close()` | the old test | 0 (HOLD reproduced: it passed) |
+| Mutant after: the same | the strengthened test | 1 (`AssertionError: the cap closes A’s window, not just its entry`) |
+| The same mutant, A's assertion muted | | 1 (`AssertionError: B: its window really closed, not just its entry removed`) |
+| The same mutant, scenarios 1-2 muted | | 1 (`AssertionError: the expired window really closed, not just its entry removed`) |
+| Mutant reverted | `node shared/test/notifpop-escape.js` | 0 |
+
+## Limits
+
+- The window is a stub: `closed` is a boolean set by `close()`; `isDestroyed()` always returns
+  false. This proves the manager calls close, not a real window's lifetime.
+- The draft's `closed === false` is a negative guard. The no-close mutant passes it by
+  construction (it is checked with the real code, exit 0); it guards the opposite direction, a
+  draft window closed while its entry stays.
+- A mutant run stops at the first failed assertion, so the two extra mutant rows mute the earlier
+  assertion or scenarios to show each later check is load-bearing.
+- No device or input, contacts, signing, stash, push, delegation or heavy build ran.
