@@ -9765,3 +9765,33 @@ The harness is the scratch `~/orca/tmp/files-a11y-labels`, adapted for whitespac
 
 - Local only: no push, no device or input, no contacts, no signing, no heavy build.
 - The harness's bridge is a recording stub and reads `aria-label`; no platform accessibility tree was run.
+
+---
+
+# Receipt: keep every live notification row on unlock (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-82f102c2-08c9732915e1e51d`
+- Branch: `t3/histkeeper-preserve-live-rows`, fast-forwarded `94eb6cd1` to `48d85ba7` (no divergence)
+- Files: `shared/histkeeper.js`, `shared/test/histkeeper.js`, `docs/tests.md`, this receipt
+- Scope: only the notification page merge in `unlock()`. `p.restoring` is kept; the clipboard path, the store merge (`shared/histkeep.js`), `pagePins`, the cap, the fields and the actions are unchanged.
+
+## What changed
+
+- `mergeNotifs(live, kept, max)` is the notification page's unlock merge. Every live row stays as it is, the same object with its actions: two phones can use the same id, and a kept row is never allowed to displace a live one, however new it is and even with no origin. The kept rows fill only the remaining cap, each saved id once and only when no live row has that id, and the result is sorted newest first. Saved rows stay inert plain objects.
+- The regression test first, in `shared/test/histkeeper.js`: two live rows with the same id from different phones, a kept row with that id and a newer time, a kept row with another id; then an empty store; then a page of 50 live rows with one kept row waiting. Synthetic page lists and a temp store, no real notifications or data.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0, the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/histkeeper.js` | 1 (`both live rows stay, same id or not`, line 188) |
+| Regression after the fix | the same command | 0 (`histkeeper: ok`) |
+| Syntax | `node --check shared/histkeeper.js` and `shared/test/histkeeper.js` | 0 each |
+
+## Limits
+
+- Local only: no device or screen input, no contacts, no signing, no push, no stash, no delegation and no heavy build.
+- The page and the store are synthetic; the test asserts the row objects and their actions, not a rendered notification list.
+- The cap check uses the notification cap (50) as the app sets it; the clipboard cap is not touched.

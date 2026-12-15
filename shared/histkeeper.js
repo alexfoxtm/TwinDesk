@@ -38,6 +38,23 @@ function pagePins(history, pick) {
   return live.map(pick);
 }
 
+// The notifications page on unlock. Every row already on the page stays as it is: the same object,
+// with its actions. Two phones can use the same id, so a row is never dropped for another row's id.
+// The kept rows only fill what is left of the cap, each saved id once and only when no page row has
+// that id. Then newest first.
+function mergeNotifs(live, kept, max) {
+  const ids = new Set(live.map((n) => n && n.id).filter(Boolean));
+  const out = [...live];
+  const saved = [...kept].sort((a, b) => Number(b.at) - Number(a.at));
+  for (const n of saved) {
+    if (out.length >= max) break;
+    if (!n || !n.id || ids.has(n.id)) continue;
+    ids.add(n.id);
+    out.push(n);
+  }
+  return out.sort((a, b) => Number(b.at) - Number(a.at));
+}
+
 class HistoryKeeper {
   constructor({ dir, clip, notifs, changed = () => {}, wrap = null }) {
     this.cfgFile = path.join(dir, 'history.json');
@@ -127,14 +144,15 @@ class HistoryKeeper {
       const cur = p.obj.history || [];
       if (what === 'clip' && typeof p.obj.restoreHistory === 'function') {
         p.obj.restoreHistory(merge(cur, kept, Infinity));
-      } else {
+      } else if (what === 'clip') {
         const all = merge(cur, kept, p.cap() || 1);
-        if (what === 'clip') { p.obj.history.length = 0; p.obj.history.push(...all); } else {
-          // The list's setter saves new items; the kept ones are already saved, so this assignment
-          // must not save them again. The flag is only for it: a later notification is still kept.
-          p.restoring = true;
-          try { p.obj.history = all; } finally { p.restoring = false; }
-        }
+        p.obj.history.length = 0;
+        p.obj.history.push(...all);
+      } else {
+        // The list's setter saves new items; the kept ones are already saved, so this assignment
+        // must not save them again. The flag is only for it: a later notification is still kept.
+        p.restoring = true;
+        try { p.obj.history = mergeNotifs(cur, kept, p.cap() || 1); } finally { p.restoring = false; }
       }
     } catch (e) {
       this.error = 'The saved history couldn’t be opened: ' + (e && e.message ? e.message : 'the key wasn’t given');
