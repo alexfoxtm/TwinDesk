@@ -78,10 +78,11 @@ class Notifs extends EventEmitter {
       this.emit('change');
     });
     server.on(`t:${T.NOTIF}`, (m, ctx, ws) => this._show(m, ctx, ws));
-    server.on('t:notif.gone', (m) => {
+    server.on('t:notif.gone', (m, ctx, ws) => {
+      if (this._retired(ctx, ws)) return; // a late gone from a session that is no longer live
       const offer = m && typeof m.id === 'string' ? this.otp.findByNotif(m.id) : null;
       if (offer && offer.source === 'notif' && offer.sources.size === 1) this.otp.clearSource('notif', offer.phoneId);
-      this.gone(m.id);
+      this.gone(m.id, ctx && ctx.deviceId);
     }); // gone from the phone (shared/notifacts.js)
     helper.on('ready', () => this._watch());
     helper.on('event', (name, ev) => {
@@ -316,6 +317,12 @@ class Notifs extends EventEmitter {
 
   _show(m, ctx, socket) {
     const from = ctx && ctx.deviceId;
+    // A late post from a session that is no longer the live one: the same phone and pairing
+    // may already have reconnected, so it must not replace that session's row, refresh or
+    // close its toast, copy its code or answer its buttons. An injected message (no socket),
+    // the session's own fallback path and a guest link are still the live context: only the
+    // context is checked here, never the socket.
+    if (this._retired(ctx, socket)) return;
     if (!this.cfg.receive || hidden(this, m)) return; // an app set to Hide: not kept either
     if (m.sounded === true) this.emit('sound'); // it sounded on the phone: pause what plays here a moment (shared/callpause.js)
     const peer = this.server.current ? this.server.current.name : '';
@@ -329,6 +336,14 @@ class Notifs extends EventEmitter {
       if (this.historyIcons.size > 60) this.historyIcons.delete(this.historyIcons.keys().next().value);
     }
     if (from) item.from = from;
+    // The exact session this toast or window was shown from. A reconnect keeps the device
+    // and its pairing but gets a new socket, so the old one must not act for the new one.
+    // The delivering socket is used only while it is one of the live session's paths; an
+    // injected message (no socket) or an older caller falls back to the live outbound one.
+    if (from) {
+      const originSocket = socket && this._liveSocket(from, socket) ? socket : this.replySocket(from);
+      if (originSocket) Object.defineProperty(item, 'originSocket', { value: originSocket });
+    }
     // The pairing and posting user this click was made under. The click handler compares the
     // pairing with the live one, so a toast from before Forget + a fresh pairing refuses.
     item.pairId = (ctx && ctx.pairId) || '';
@@ -382,18 +397,19 @@ class Notifs extends EventEmitter {
       ...(item.reply ? { hasReply: true, replyPlaceholder: 'Reply' } : {}),
     });
     n.on('reply', (_e, text) => {
-      if (this.reply(item.id, text, item.from, item.replySession) !== false || typeof text !== 'string' || !text.trim()) return;
+      if (this.reply(item.id, text, item.from, item.replySession, item) !== false || typeof text !== 'string' || !text.trim()) return;
       // Refused (its offer expired or moved): the typed words come back here, never silently lost.
       try {
         new Notification({ title: item.title, subtitle: 'Not sent', body: text.slice(0, 5000) }).show();
       } catch (_) { /* no notification centre */ }
     });
     n.tdId = item.id;
+    if (from) n.tdOrigin = from;
     n.on('action', (_e, i) => {
       if (otpOffer && i === 0) return void this.useOtp(otpOffer.id);
       const copyIndex = otpOffer ? 1 : 0;
       if (code && i === copyIndex) return void this.copyOtp(code);
-      this.act(item.id, i - otpActions.length);
+      this.act(item.id, i - otpActions.length, item.from, item);
     });
     this.live.push(n);
     // One hold per toast: close and its 60 s timer each clear at most once, so an old
@@ -428,9 +444,42 @@ class Notifs extends EventEmitter {
     return c?.deviceId === from ? this.server.outbound(c) : null;
   }
 
+  // A delivery is retired once it no longer belongs to the live session. A reconnect keeps
+  // the phone and its pairing but makes a new context (and a new socket), so the old one
+  // must not act for it. A released context is retired even before it is replaced. Some
+  // callers hand an equal context object rather than the live one, so a socket that is
+  // still one of the session's live paths counts as the same session; a message with no
+  // context (an older caller) is not judged here.
+  _retired(ctx, socket) {
+    if (!ctx) return false;
+    if (ctx.released) return true;
+    if (ctx === this.server.current) return false;
+    return !this._liveSocket(ctx.deviceId, socket);
+  }
+
+  // One of the live session's sockets: its outbound path, or the fallback it kept after a move.
+  _liveSocket(from, ws) {
+    const c = this.server.current;
+    if (!c || !ws || c.deviceId !== from) return false;
+    if (c.ws === ws || c.alt === ws) return true;
+    return typeof this.server.outbound === 'function' && this.replySocket(from) === ws;
+  }
+
   sendReply(_item, m) { return this.server.sendToClient(m); }
 
-  send(m) { if (this.server.current) this.server.sendToClient(m); }
+  // Only the live session the shown notification belongs to may receive its action or dismiss:
+  // another device (or a newer pairing of this one) never gets it.
+  send(m, item) {
+    const c = this.server.current;
+    if (!c || !item || c.deviceId !== item.from) return false;
+    if (item.pairId && c.pairId !== item.pairId) return false;
+    // A pairing survives a reconnect, so the socket the notification was shown from must still
+    // be one of this session's live paths. A missing origin (no live socket when it was shown)
+    // fails closed: nothing may be routed for it.
+    if (!item.originSocket || !this._liveSocket(item.from, item.originSocket)) return false;
+    this.server.sendToClient(m);
+    return true;
+  }
   changed() { this.emit('change'); }
 
   // A sounding toast shown here: held until it clears, one count per show, so a re-post never
@@ -512,9 +561,9 @@ withPhoneActions(Notifs);
 // own hold once (its close already did when it fired). A later toast with the same id keeps
 // the hold until that later toast is gone.
 const prevGone = Notifs.prototype.gone;
-Notifs.prototype.gone = function (id) {
-  const doomed = [...(this.live || [])].filter((n) => n && n.tdId === id);
-  const ret = prevGone.call(this, id);
+Notifs.prototype.gone = function (id, from) {
+  const doomed = [...(this.live || [])].filter((n) => n && n.tdId === id && (!from || n.tdOrigin === from));
+  const ret = prevGone.call(this, id, from);
   try {
     for (const n of doomed) {
       if (!n.tdSoundHeld) continue;

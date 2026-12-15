@@ -9,7 +9,7 @@
 // whole card while the pointer is on it; the same window, transparent around the pill.
 //
 //   const pop = new NotifPop({ corner, getLanguage, act(id, i), reply(item, text), dismiss(id), open(item), copy(code) })
-//   pop.show(item, { icon, from, code })   new, or the same id again: changed in place
+//   pop.show(item, { icon, from, code })   new, or the same (from, id) again: changed in place
 //   pop.gone(id, from?)                    gone from the phone (from: that origin only): its window
 //                                          goes; one with Reply open stays, Reply off, its text kept
 //   pop.closeAll()
@@ -49,7 +49,7 @@ class NotifPop {
   constructor(opts) {
     this.opts = opts || {};
     this.wins = []; // newest first: {id, win, item, extra, timer, hover, typing, h}
-    this.closed = new Set(); // live ones closed here: their next updates don't bring them back
+    this.closed = new Set(); // progress transfers closed here by the user, keyed by (from, id): their next updates don't bring them back
     this._wired = false;
   }
 
@@ -119,8 +119,28 @@ class NotifPop {
       return res || { ok: false, mode: 'refused' };
     });
     ipcMain.on('notifpop:open', (e) => { const w = of(e); if (w) { if (this.opts.open) this.opts.open(w.item); this._close(w); } });
-    ipcMain.on('notifpop:close', (e) => { const w = of(e); if (w) this._close(w); });
-    ipcMain.on('notifpop:dismiss', (e) => { const w = of(e); if (w) { if (this.opts.dismiss && !w.expired) this.opts.dismiss(w.id, w.item); this._close(w); } });
+    ipcMain.on('notifpop:close', (e) => { const w = of(e); if (w) { w.closedHere = true; this._close(w); } });
+    ipcMain.on('notifpop:dismiss', (e) => {
+      const w = of(e);
+      if (!w) return;
+      if (this.opts.dismiss && !w.expired) this.opts.dismiss(w.id, w.item);
+      // The phone's gone () ended it above: that is not a user close, so a reused ID shows.
+      if (this.wins.includes(w)) w.closedHere = true;
+      this._close(w);
+    });
+  }
+
+  // A notification's identity across devices and transfers: the same ID from another phone is
+  // another notification, and a transfer reusing an ID after the first ended is another transfer.
+  _key(item) {
+    return `${(item && item.from) || ''}\u0000${(item && item.id) || ''}`;
+  }
+
+  // The phone ended this transfer (or it finished): a later one may reuse the ID.
+  _forgetClosed(id, from) {
+    if (from !== undefined) { this.closed.delete(this._key({ id, from })); return; }
+    const tail = `\u0000${id}`;
+    for (const key of [...this.closed]) if (key.endsWith(tail)) this.closed.delete(key);
   }
 
   _view(w) {
@@ -143,10 +163,19 @@ class NotifPop {
   show(item, extra = {}) {
     if (!item || !item.id) return null;
     this._wire();
-    if (item.live && this.closed.has(item.id)) return null; // closed while it was filling
+    if (item.live) {
+      // Closed by the user while it was filling: its next updates stay out. Its end clears the
+      // close, so a transfer that reuses the ID afterwards is shown.
+      if (this.closed.has(this._key(item))) {
+        if (item.live.done) this.closed.delete(this._key(item));
+        return null;
+      }
+    }
+    // One window per (from, id): another phone's same-ID notification is another notification.
     // An open Reply draft stays bound to its own device, session and offer: a reused ID from
     // another phone or a new offer gets its own window instead of replacing the draft's target.
-    const had = this.wins.find((w) => w.id === item.id && !w.pinned);
+    const same = (w) => w.id === item.id && ((w.item && w.item.from) || '') === (item.from || '');
+    const had = this.wins.find((w) => same(w) && !w.pinned);
     const taken = !!(had && had.typing && (had.item.from !== item.from || had.item.replySession !== item.replySession));
     if (had && !taken) {
       had.item = item;
@@ -183,6 +212,8 @@ class NotifPop {
       w.expired = true;
       this._state(w);
     }
+    // Gone from the phone is not the user closing it: a new transfer may reuse the ID.
+    this._forgetClosed(id, from);
   }
 
   closeAll() {
@@ -227,8 +258,10 @@ class NotifPop {
 
   _close(w) {
     clearTimeout(w.timer);
-    if (w.item.live && !w.item.live.done) {
-      this.closed.add(w.id);
+    // Only a user close suppresses the rest of a filling progress bar, for its own transfer and
+    // phone. gone (the phone ended it) and its end clear the mark instead.
+    if (w.closedHere && !w.expired && w.item && w.item.live && !w.item.live.done) {
+      this.closed.add(this._key(w.item));
       if (this.closed.size > 50) this.closed.delete(this.closed.values().next().value);
     }
     this.wins = this.wins.filter((x) => x !== w);

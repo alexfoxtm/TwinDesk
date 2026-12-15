@@ -71,7 +71,8 @@ function directFixture() {
   timers.length = 0;
   const server = new EventEmitter();
   server.current = { deviceId: 'phone' };
-  server.outbound = () => ({});
+  const socket = {}; // one live session's outbound socket, until a reconnect replaces it
+  server.outbound = () => socket;
   server.sendToClient = () => true;
   const helper = new EventEmitter();
   helper.running = false;
@@ -79,7 +80,7 @@ function directFixture() {
   const settings = { notifs: { receive: true }, hub: {}, ui: { language: 'en' } };
   const { Notifs } = require('../../mac/notifs.js');
   const notifs = new Notifs({ server, helper, getSettings: () => settings, saveSettings: () => {} });
-  return { notifs, server };
+  return { notifs, server, socket };
 }
 
 function meshFixture() {
@@ -123,7 +124,7 @@ function popupFixture(kind) {
     const f = directFixture();
     const T = require('../../shared/protocol.js').T;
     notifs = f.notifs;
-    post = (m) => f.server.emit(`t:${T.NOTIF}`, m, f.server.current, {});
+    post = (m) => f.server.emit(`t:${T.NOTIF}`, m, f.server.current, f.socket);
   } else {
     const f = meshFixture();
     notifs = f.notifs;
@@ -221,6 +222,158 @@ async function main() {
     assert.strictEqual(got.length, before, 'direct silent pop-up never emits sound-shown');
     if (notifs.pop) notifs.pop.gone('pq');
     assert.strictEqual(got.length, before, 'direct silent pop-up close never emits sound-gone');
+
+    // Direct, the same window: a progress item the phone removed is not a user close, so the next
+    // transfer may reuse its ID; a user close keeps this one out until it is gone.
+    const progress = (v, done = false) => ({ id: 'lp1', app: 'files', title: 'Copying', live: { v, max: 10, done } });
+    server.emit(`t:${T.NOTIF}`, progress(1), server.current, {});
+    const lw = notifs.pop.wins.find((w) => w.id === 'lp1');
+    ipc.on.get('notifpop:close')({ sender: lw.win.webContents });
+    server.emit(`t:${T.NOTIF}`, progress(2), server.current, {});
+    assert.ok(!notifs.pop.wins.some((w) => w.id === 'lp1'), 'direct: a user-closed transfer stays closed');
+    server.emit('t:notif.gone', { id: 'lp1' }, server.current, {});
+    server.emit(`t:${T.NOTIF}`, progress(1), server.current, {});
+    assert.ok(notifs.pop.wins.some((w) => w.id === 'lp1'), 'direct: a removed transfer does not suppress the next one');
+    notifs.pop.gone('lp1');
+  }
+
+  // Direct: a window's button or dismiss answers for the notification it displays and for the
+  // session still live, never for a newer same-ID notification from another device.
+  {
+    const { notifs, server } = directFixture();
+    notifs.getSettings().notifs.style = 'twindesk';
+    const sent = [];
+    server.sendToClient = (m) => { sent.push(m); return true; };
+    const T = require('../../shared/protocol.js').T;
+    const post = (id, actions) => server.emit(`t:${T.NOTIF}`, { id, app: 'mail', title: id, actions }, server.current, {});
+    const a = { deviceId: 'phone-a', pairId: 'pair-a' };
+    const b = { deviceId: 'phone-b', pairId: 'pair-b' };
+    const win = (id, from) => notifs.pop.wins.find((w) => w.id === id && w.item.from === from);
+    // A posts, then B connects and posts the same ID: two windows, B's row newest.
+    const twoWindows = (id) => {
+      server.current = a;
+      post(id, ['Read']);
+      const wa = win(id, 'phone-a');
+      assert.ok(wa, `direct: A has its ${id} window`);
+      const sa = wa.win.webContents;
+      server.current = b;
+      post(id, ['Archive', 'Read']);
+      const wb = win(id, 'phone-b');
+      assert.ok(wb && wb !== wa, `direct: B gets its own ${id} window beside A’s`);
+      return { wa, wb, sa, sb: wb.win.webContents };
+    };
+
+    const act = twoWindows('act1');
+    ipc.on.get('notifpop:act')({ sender: act.sa }, 0);
+    assert.deepStrictEqual(sent, [], 'direct: A’s Read never sends B’s Archive');
+    assert.ok(notifs.pop.wins.includes(act.wb), 'direct: B’s window is untouched');
+    ipc.on.get('notifpop:act')({ sender: act.sb }, 0);
+    assert.deepStrictEqual(sent, [{ t: 'notif.act', id: 'act1', i: 0 }], 'direct: B’s own button still sends');
+    sent.length = 0;
+    notifs.pop.closeAll();
+
+    const dis = twoWindows('dis1');
+    ipc.on.get('notifpop:dismiss')({ sender: dis.sa });
+    assert.deepStrictEqual(sent, [], 'direct: A’s dismiss never sends to B');
+    assert.ok(notifs.pop.wins.includes(dis.wb), 'direct: B’s window stays after A’s dismiss');
+    assert.ok(notifs.history.some((h) => h.id === 'dis1' && h.from === 'phone-b'), 'direct: and B’s history');
+    notifs.pop.closeAll();
+
+    twoWindows('gone1');
+    server.emit('t:notif.gone', { id: 'gone1' }, a, {});
+    assert.ok(win('gone1', 'phone-b'), 'direct: A’s gone leaves B’s window');
+    assert.ok(notifs.history.some((h) => h.id === 'gone1' && h.from === 'phone-b'), 'direct: and B’s history');
+    notifs.pop.closeAll();
+
+    // B connects but posts nothing: A’s row is still shown, yet its session is no longer live.
+    server.current = a;
+    post('live1', ['Read']);
+    const live = win('live1', 'phone-a');
+    server.current = b;
+    sent.length = 0;
+    ipc.on.get('notifpop:act')({ sender: live.win.webContents }, 0);
+    assert.deepStrictEqual(sent, [], 'direct: a window from a session that is no longer live sends nothing');
+    notifs.pop.closeAll();
+  }
+
+  // Direct native toast: its button answers for the exact post it displays, on the session it
+  // arrived from. A same-ID post from another device, a newer post from the same device, and a
+  // reconnect (the pairing survives, the socket does not) all leave it stale.
+  {
+    const { notifs, server, socket } = directFixture();
+    const sent = [];
+    server.sendToClient = (m) => { sent.push(m); return true; };
+    const T = require('../../shared/protocol.js').T;
+    const post = (m) => server.emit(`t:${T.NOTIF}`, m, server.current, socket);
+    const a = { deviceId: 'phone-a', pairId: 'pair-a' };
+    const b = { deviceId: 'phone-b', pairId: 'pair-b' };
+    server.current = a;
+    post({ id: 'nat1', app: 'mail', title: 'A', actions: ['Read'] });
+    const nA = shownDirect[shownDirect.length - 1];
+    server.current = b;
+    post({ id: 'nat1', app: 'mail', title: 'B', actions: ['Archive'] });
+    const nB = shownDirect[shownDirect.length - 1];
+    nA.emit('action', {}, 0);
+    assert.deepStrictEqual(sent, [], 'direct native: A’s Read never sends B’s Archive');
+    nB.emit('action', {}, 0);
+    assert.deepStrictEqual(sent, [{ t: 'notif.act', id: 'nat1', i: 0 }], 'direct native: B’s own button still sends');
+    sent.length = 0;
+
+    server.current = a;
+    post({ id: 'nat2', app: 'mail', title: 'A1', actions: ['Read'] });
+    const nA1 = shownDirect[shownDirect.length - 1];
+    post({ id: 'nat2', app: 'mail', title: 'A2', actions: ['Read'] });
+    const nA2 = shownDirect[shownDirect.length - 1];
+    nA1.emit('action', {}, 0);
+    assert.deepStrictEqual(sent, [], 'direct native: a replaced same-origin toast sends nothing');
+    nA2.emit('action', {}, 0);
+    assert.deepStrictEqual(sent, [{ t: 'notif.act', id: 'nat2', i: 0 }], 'direct native: the displayed toast still sends');
+    sent.length = 0;
+
+    server.outbound = () => ({});
+    nA2.emit('action', {}, 0);
+    assert.deepStrictEqual(sent, [], 'direct native: a toast from a retired session sends nothing');
+  }
+
+  // Direct pinned draft: a new offer reusing the ID gets its own window, and the draft's old
+  // Read or dismiss answers for the draft only, never the replacement row.
+  {
+    const { notifs, server, socket } = directFixture();
+    notifs.getSettings().notifs.style = 'twindesk';
+    const sent = [];
+    server.sendToClient = (m) => { sent.push(m); return true; };
+    const T = require('../../shared/protocol.js').T;
+    const a = { deviceId: 'phone-a', pairId: 'pair-a' };
+    server.current = a;
+    const chat = (id, peer, version) => server.emit(`t:${T.NOTIF}`, {
+      id, app: 'com.google.android.apps.messaging', appName: 'Messages', title: 'Chat',
+      reply: true, messagePeer: peer, messageAt: 1, replyVersion: version, actions: ['Read'],
+    }, server.current, socket);
+    const pinned = (id) => {
+      chat(id, '+12025550100', 'v1');
+      const w1 = notifs.pop.wins.find((w) => w.id === id);
+      ipc.on.get('notifpop:typing')({ sender: w1.win.webContents });
+      chat(id, '+12025550199', 'v2'); // another peer's message: a new offer, not the draft's
+      const w2 = notifs.pop.wins.find((w) => w.id === id && w !== w1);
+      assert.ok(w1.pinned && w2, `direct draft: ${id} replacement gets its own window`);
+      return { w1, w2 };
+    };
+
+    const act = pinned('pin1');
+    ipc.on.get('notifpop:act')({ sender: act.w1.win.webContents }, 0);
+    assert.deepStrictEqual(sent, [], 'direct draft: old Read never sends the replacement’s action');
+    ipc.on.get('notifpop:act')({ sender: act.w2.win.webContents }, 0);
+    assert.deepStrictEqual(sent, [{ t: 'notif.act', id: 'pin1', i: 0 }], 'direct draft: the replacement’s own Read sends');
+    sent.length = 0;
+    notifs.pop.closeAll();
+
+    const dis = pinned('pin2');
+    ipc.on.get('notifpop:dismiss')({ sender: dis.w1.win.webContents });
+    assert.deepStrictEqual(sent, [], 'direct draft: old dismiss never sends');
+    assert.ok(notifs.history.includes(dis.w2.item), 'direct draft: the replacement row stays');
+    ipc.on.get('notifpop:dismiss')({ sender: dis.w2.win.webContents });
+    assert.deepStrictEqual(sent, [{ t: 'notif.dismiss', id: 'pin2' }], 'direct draft: the replacement’s own dismiss sends');
+    notifs.pop.closeAll();
   }
 
   // Mesh pop-up: same hold while the TwinDesk window is up.

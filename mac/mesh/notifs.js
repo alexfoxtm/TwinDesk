@@ -443,28 +443,40 @@ class Notifs extends EventEmitter {
     }
     // The popup is independent of history and of the system toast. A cleared list still closes
     // a window whose origin is this session. A missing or different origin stays up.
-    this._closeMatchingPopup(id, from);
+    const matched = this._closeMatchingPopup(id, from);
+    // A window the user already closed leaves no match, but a genuine gone still ends this exact
+    // transfer: clear its close mark, or the next transfer reusing the ID stays invisible.
+    if (!matched && this.pop && typeof this.pop.gone === 'function' && Array.isArray(this.pop.wins) && id && from) {
+      this.pop.gone(id, from);
+    }
     const offer = id ? this.otp.findByNotif(id, from) : null;
     if (offer && offer.source === 'notif' && offer.sources.size === 1) this.otp.clearSource('notif', from);
     if (this.history.length !== before) this.changed();
   }
 
-  // The device id stored on the one popup for this id, or ''. Absent, empty, or ambiguous origins
-  // fail closed. History is not consulted.
+  // The device id stored on the popups for this id, when they all come from one origin, or ''.
+  // Absent, empty, or mixed origins fail closed. History is not consulted.
   _explicitPopupOrigin(id) {
     const pop = this.pop;
     if (!pop || !id || !Array.isArray(pop.wins)) return '';
-    const wins = pop.wins.filter((w) => w && w.id === id);
-    if (wins.length !== 1 || !wins[0].item) return '';
-    const origin = wins[0].item.from;
-    return typeof origin === 'string' && origin !== '' ? origin : '';
+    const origins = new Set();
+    for (const w of pop.wins) {
+      if (!w || w.id !== id) continue;
+      const origin = w.item && w.item.from;
+      if (typeof origin !== 'string' || origin === '') return '';
+      origins.add(origin);
+      if (origins.size > 1) return '';
+    }
+    return origins.size === 1 ? [...origins][0] : '';
   }
 
   _closeMatchingPopup(id, from) {
     const pop = this.pop;
-    if (!pop || typeof pop.gone !== 'function') return false;
-    if (!from || this._explicitPopupOrigin(id) !== from) return false;
-    pop.gone(id);
+    if (!pop || typeof pop.gone !== 'function' || !id || !from || !Array.isArray(pop.wins)) return false;
+    // Only that origin's window: another origin's same-ID window keeps its own, even while one
+    // of them has a Reply draft open.
+    if (!pop.wins.some((w) => w && w.id === id && w.item && w.item.from === from)) return false;
+    pop.gone(id, from);
     return true;
   }
 
@@ -751,8 +763,11 @@ Notifs.prototype.send = function (message) {
 // notification is never sent to, removed or closed. A window left after its history is cleared
 // is closed only when the request names its origin, or when history has no row with that ID at
 // all: an originless request must never borrow an ambiguous ID's window origin.
-Notifs.prototype.dismiss = function (id, from) {
+Notifs.prototype.dismiss = function (id, from, exact) {
   const item = this.offerOf(id, from);
+  // A pinned draft's window carries the item it showed: a replacement row that reuses
+  // its origin and ID is never sent to, removed or closed by its late dismiss.
+  if (item && exact && item !== exact) return false;
   if (!item) {
     if (typeof from === 'string' && from) return this._closeMatchingPopup(id, from);
     if ((this.history || []).some((h) => h && h.id === str(id, 200))) return false;

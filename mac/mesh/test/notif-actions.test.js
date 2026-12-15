@@ -113,7 +113,11 @@ function goneClosesOnlyThatSessionsPopup() {
   ];
   f.notifs.pop = {
     wins: [{ id: 'n1', item: { from: 'phone' } }],
-    gone(id) { closed.push(id); this.wins = this.wins.filter((w) => w.id !== id); },
+    gone(id, from) {
+      const before = this.wins.length;
+      this.wins = this.wins.filter((w) => w.id !== id || (from !== undefined && w.item.from !== from));
+      if (this.wins.length !== before) closed.push(id);
+    },
   };
   f.bus.emit('notif.gone', { id: 'n1' }, 'other');
   assert.deepStrictEqual(closed, [], 'a different session does not close this popup');
@@ -137,7 +141,11 @@ function goneClosesOnlyThatSessionsPopup() {
   f.notifs.history = [{ id: 'n3', from: 'phone', title: 'No origin' }];
   f.notifs.pop = {
     wins: [{ id: 'n3', item: {} }],
-    gone(id) { stayed.push(id); },
+    gone(id, from) {
+      const before = this.wins.length;
+      this.wins = this.wins.filter((w) => w.id !== id || (from !== undefined && w.item.from !== from));
+      if (this.wins.length !== before) stayed.push(id);
+    },
   };
   assert.strictEqual(f.notifs.dismiss('n3'), true, 'history can still be dismissed');
   assert.deepStrictEqual(stayed, [], 'a popup with no origin stays up');
@@ -157,7 +165,11 @@ function goneClosesPopupAfterHistoryCleared() {
       { id: 'both', item: { from: 'phone' } },
       { id: 'both', item: { from: 'other' } },
     ],
-    gone(id) { closed.push(id); this.wins = this.wins.filter((w) => w.id !== id); },
+    gone(id, from) {
+      const before = this.wins.length;
+      this.wins = this.wins.filter((w) => w.id !== id || (from !== undefined && w.item.from !== from));
+      if (this.wins.length !== before) closed.push(id);
+    },
   };
   f.bus.emit('notif.gone', { id: 'n1' }, 'phone');
   assert.deepStrictEqual(closed, ['n1'], 'a cleared history still closes the matching popup');
@@ -165,16 +177,68 @@ function goneClosesPopupAfterHistoryCleared() {
   f.bus.emit('notif.gone', { id: 'blank' }, 'phone');
   f.bus.emit('notif.gone', { id: 'other' }, 'phone');
   f.bus.emit('notif.gone', { id: 'both' }, 'phone');
+  assert.deepStrictEqual(closed, ['n1', 'both'], 'a same-ID window on another origin does not block closing this origin’s');
+  assert.ok(f.notifs.pop.wins.some((w) => w.id === 'both' && w.item.from === 'other'), 'and that other origin keeps its own');
   f.bus.emit('notif.gone', { id: 'n1' }, '');
-  assert.deepStrictEqual(closed, ['n1'], 'absent, blank, mismatched, and ambiguous origins stay up');
+  assert.deepStrictEqual(closed, ['n1', 'both'], 'absent and blank origins stay up');
   assert.strictEqual(f.notifs.dismiss('n1'), false, 'dismiss does not invent an origin');
   f.notifs.pop.wins = [{ id: 'left', item: { from: 'phone' } }];
   assert.strictEqual(f.notifs.dismiss('left'), true);
-  assert.deepStrictEqual(closed, ['n1', 'left'], 'dismiss uses the popup origin when history is gone');
+  assert.deepStrictEqual(closed, ['n1', 'both', 'left'], 'dismiss uses the popup origin when history is gone');
   assert.deepStrictEqual(f.sent, [], 'no device is notified from a cleared history');
   f.notifs.pop = { gone(id) { closed.push('untracked:' + id); } };
   f.bus.emit('notif.gone', { id: 'n1' }, 'phone');
-  assert.deepStrictEqual(closed, ['n1', 'left'], 'a popup that does not expose origins is left alone');
+  assert.deepStrictEqual(closed, ['n1', 'both', 'left'], 'a popup that does not expose origins is left alone');
+}
+
+// A genuine phone gone clears that transfer's user-close mark even when its window is already
+// gone (the user closed it); a dismiss with no matching popup still reports false and clears
+// nothing. Multi-device items carry no live metadata, so this is the wiring, not a repro.
+function genuineGoneClearsWithoutWindow() {
+  const f = fixture();
+  f.notifs.history = [];
+  f.notifs.live = new Set();
+  const calls = [];
+  f.notifs.pop = { wins: [], gone(id, from) { calls.push([id, from]); } };
+  f.bus.emit('notif.gone', { id: 'n1' }, 'phone');
+  assert.deepStrictEqual(calls, [['n1', 'phone']], 'gone clears the exact transfer even with no window');
+  assert.strictEqual(f.notifs.dismiss('n2'), false, 'dismiss with no popup and no history stays false');
+  assert.deepStrictEqual(calls, [['n1', 'phone']], 'and clears nothing');
+  // Another origin's same-ID window stays up, and only this origin's mark is named.
+  f.notifs.pop = {
+    wins: [{ id: 'n3', item: { from: 'other' } }],
+    gone(id, from) { calls.push([id, from]); this.wins = this.wins.filter((w) => w.id !== id || w.item.from !== from); },
+  };
+  f.bus.emit('notif.gone', { id: 'n3' }, 'phone');
+  assert.deepStrictEqual(calls, [['n1', 'phone'], ['n3', 'phone']], 'the exact origin is named');
+  assert.strictEqual(f.notifs.pop.wins.length, 1, 'another origin’s window stays');
+  // A matching window takes one gone, not a second for the cleared mark.
+  f.notifs.pop = { wins: [{ id: 'n4', item: { from: 'phone' } }], gone(id, from) { calls.push([id, from]); this.wins = []; } };
+  f.bus.emit('notif.gone', { id: 'n4' }, 'phone');
+  assert.deepStrictEqual(calls.filter(([id]) => id === 'n4'), [['n4', 'phone']], 'one gone for a shown window');
+}
+
+// One ID can be two windows on one origin (a pinned draft and a new offer) or on two. Gone names
+// its origin, so it closes that origin's windows and leaves the others.
+function goneClosesOwnPopupWhileDraftPinned() {
+  const f = fixture();
+  const closed = [];
+  f.notifs.history = [];
+  f.notifs.live = new Set();
+  f.notifs.pop = {
+    wins: [
+      { id: 'n1', item: { from: 'phone' }, typing: true, pinned: true },
+      { id: 'n1', item: { from: 'phone' } },
+      { id: 'n1', item: { from: 'other' } },
+    ],
+    gone(id, from) {
+      closed.push([id, from]);
+      this.wins = this.wins.filter((w) => w.id !== id || w.item.from !== from);
+    },
+  };
+  f.bus.emit('notif.gone', { id: 'n1' }, 'phone');
+  assert.deepStrictEqual(closed, [['n1', 'phone']], 'gone names its origin even with a draft pinned');
+  assert.deepStrictEqual(f.notifs.pop.wins.map((w) => w.item.from), ['other'], 'only that origin’s windows go');
 }
 
 // The control page's requests carry the row's origin (shared/ui-device-parts.js). The IPC
@@ -245,7 +309,7 @@ function exactOriginAndClearedHistoryStillCloseTheRightPopup() {
   f.notifs.history = [];
   f.notifs.pop = popFixture([{ id: 'left', item: { from: 'phone' } }]);
   assert.strictEqual(call({ id: 'left', dismiss: true }), true, 'zero history rows: the popup origin is used');
-  assert.deepStrictEqual(f.notifs.pop.calls, [{ id: 'left', from: undefined }]);
+  assert.deepStrictEqual(f.notifs.pop.calls, [{ id: 'left', from: 'phone' }]);
   assert.strictEqual(f.notifs.pop.wins.length, 0, 'that window closes');
 
   // An explicit origin closes only its own window, never another origin's.
@@ -264,9 +328,24 @@ function dismissDefersToThePopupsOwnLifecycle() {
   f.notifs.history = [];
   f.notifs.pop = popFixture([{ id: 'draft', item: { from: 'phone' }, typing: true }]);
   assert.strictEqual(call({ id: 'draft', dismiss: true }), true);
-  assert.deepStrictEqual(f.notifs.pop.calls, [{ id: 'draft', from: undefined }]);
+  assert.deepStrictEqual(f.notifs.pop.calls, [{ id: 'draft', from: 'phone' }]);
   assert.strictEqual(f.notifs.pop.wins.length, 1, 'a Reply being typed is not force-closed');
   assert.strictEqual(f.notifs.pop.wins[0].expired, true, 'its offer is marked gone by the popup');
+}
+
+// A pinned draft's callbacks carry the exact item they showed. A same-origin replacement
+// row with the same ID is never the one a late Read or dismiss answers.
+function exactItemNeverAnswersForItsReplacement() {
+  const f = fixture();
+  const old = { id: 'draft', from: 'phone', actions: ['Read'], actionPeer: f.mesh.get('phone') };
+  const replacement = { id: 'draft', from: 'phone', actions: ['Read'], actionPeer: f.mesh.get('phone') };
+  f.notifs.history = [replacement];
+  assert.strictEqual(f.notifs.act('draft', 0, 'phone', old), false, 'a replaced draft’s action is refused');
+  assert.deepStrictEqual(f.sent, [], 'and is never sent to the device');
+  assert.strictEqual(f.notifs.dismiss('draft', 'phone', old), false, 'a replaced draft’s dismiss is refused');
+  assert.deepStrictEqual(f.notifs.history, [replacement], 'and removes nothing');
+  assert.strictEqual(f.notifs.act('draft', 0, 'phone', replacement), true, 'the displayed item still acts');
+  assert.deepStrictEqual(f.sent, [{ id: 'phone', msg: { t: 'notif.act', id: 'draft', i: 0 } }]);
 }
 
 function exactReplyAndPrivateRelay() {
@@ -456,11 +535,14 @@ try {
   ambiguousOriginlessDismissKeepsThePopup();
   exactOriginAndClearedHistoryStillCloseTheRightPopup();
   dismissDefersToThePopupsOwnLifecycle();
+  exactItemNeverAnswersForItsReplacement();
   exactReplyAndPrivateRelay();
   privacyRelayBoundaries();
   refusesRelayAndDisconnectedActions();
   goneClosesOnlyThatSessionsPopup();
   goneClosesPopupAfterHistoryCleared();
+  genuineGoneClearsWithoutWindow();
+  goneClosesOwnPopupWhileDraftPinned();
   consentFollowsNotificationOrigin();
   clickBindingStaysWithThePostingPhone();
   console.log('notif-actions: ok');
