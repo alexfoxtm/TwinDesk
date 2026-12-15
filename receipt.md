@@ -5791,3 +5791,44 @@ dates and pause findings are deliberately not repeated.
 - No build or device; NectarLink's Mac app was read, not run.
 - NectarLink's main moves quickly; the paths were checked at `d52ee4fe` and line numbers may drift.
 - "Covered" means the family exists in the fork, not that every option matches.
+
+---
+
+# Receipt: NectarLink comparison, round 2/3 (SubQ writer docs, corrections)
+
+- Worktree: this one, branch `t3/0c5c64f5`, base `9015a9a4`; round 1 is `b2acb93d`.
+- Files: `docs/nectarlink.md`, this receipt. No product or test file edited.
+- Direction: the reviewer's corrections only. No device or input, no contacts, no signing, no stash,
+  no push, no delegation, no heavy build.
+
+## Corrections
+
+| Round-1 claim | Corrected, with the evidence checked in this tree |
+|---|---|
+| `in.text` carries text into a phone | Reversed. `in.text` is a viewing client's text to the host it controls: applied by `mac/input.js` and routed by `mac/mesh/streams.js`, sent from `android/app/src/main/assets/web/viewer.js` (`flushText`) and `ios/TwinDesk/Core/Screen.swift` (`text`) |
+| Typing into the phone needs a mirror | Already possible without one: a control-only scrcpy session (`mac/phone-bridge.js` `_startControl`, `mac/mesh/phone-bridge.js` `{video: false, audio: false, control: true}`, typing in `mac/scrcpy.js` `text`/`key`) and Accessibility `phone.in` (`shared/phoneinput.js`, `shared/nativescreen.js`, `android/.../Input.kt`). The remaining gaps are a standalone typing window and the phone banner with Stop; finding 2 is now medium |
+| Disconnect alert is a smaller candidate | Covered: `shared/disconnect-alerts.js`, used in `mac/main.js` and `mac/mesh/main.js`; moved into the Already covered table |
+| Wallpaper as the device picture is a smaller candidate | Covered: `shared/ui-device-parts.js` `phonePic` (`UI.phoneWall`, `phone.info.wallpaper`); moved into the Already covered table |
+| "Settings search" only | `shared/ui-search.js` (⌘K) searches settings, shortcuts, features (`shared/search-index.js`) and pages; it still has no action, device or recent-file palette |
+| File copy/paste not mentioned by the clipboard finding | `mac/fclip.js` already copies and pastes files as an ordinary file offer, so finding 5 stays about text flavors |
+
+## Baseline recheck
+
+`9015a9a4` is this worktree's base. The fork's `main` ref in this checkout (`origin/main`) is
+`d1327193`; `git diff --stat 9015a9a4 origin/main` over every cited fork file is empty (exit 0, no
+output), so the evidence holds at the newer tip. The doc now says that instead of calling
+`9015a9a4` main.
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Baseline diff | `git diff --stat 9015a9a4 origin/main -- <cited fork files>` | 0 (empty) |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 28 files, 28 reachable, 0 not`) |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- No build or device; NectarLink's Mac app was read, not run.
+- The NectarLink side was not reread this round; the corrections are on the fork side and the baseline.
+- The control-only scrcpy and `phone.in` paths were read in the code, not driven on a phone.

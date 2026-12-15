@@ -8,7 +8,9 @@ original design directions only. No NectarLink code or asset is copied into this
   (2026-12-15). The survey used the local snapshot `3b492209d37e79e8ecf13b7ae7888e26a353ca37`
   (`refs/twindesk-audits/1213/nectarlink/main`, 2026-12-13), and every path cited below was
   rechecked at the public tip.
-- TwinDesk side: fork `main`, commit `9015a9a4027d2987c4442f974f4652be9f2bb6fb` (2026-12-15).
+- TwinDesk side: the fork tree at `9015a9a4027d2987c4442f974f4652be9f2bb6fb` (this worktree's
+  base, 2026-12-15). The fork's `main` ref in this checkout (`origin/main`) is `d1327193`; every
+  cited fork file is identical between the two (`git diff --stat` empty).
 - Method: NectarLink's user guide table of contents and source, then each family checked against the
   fork's own code and docs. A family counts as covered only with a fork file cited below.
 - Earlier findings on Home keyboard, Photos dates and pause are not repeated here.
@@ -46,6 +48,8 @@ evidence that it is not a gap.
 | Timeline, Shelf, Island-style popups, Handoff/ReZume, task alerts | guide `desktop-surfaces.md` | `shared/timeline.js`, `mac/file-shelf.js`, `mac/notifs.js`, `shared/rezume.js`, `shared/task-alerts.js` |
 | Local HTTP API, MCP client, pairing by QR, code and USB, Bluetooth companion wake | guide `desktop-surfaces.md`, `ai-agents.md`, `getting-started.md` | `shared/localapi.js`, `tools/twindesk-mcp`, `mac/pairing.js`, `mac/companion-advertise.js` |
 | Connection Doctor | guide `troubleshooting.md` | `shared/ui-connection-doctor.js`, `shared/connection-doctor-session.js` |
+| Disconnect alert when a phone drops and stays away | guide `notifications.md` | `shared/disconnect-alerts.js` (used in `mac/main.js`, `mac/mesh/main.js`) |
+| Phone wallpaper as the device card picture | guide `home.md` | `shared/ui-device-parts.js` (`phonePic`, `UI.phoneWall`) |
 
 Linux-only material (PAM phone unlock, Niri and Noctalia setup) is out of scope for the fork's
 platforms. Windows-only material (the file clipboard, PowerToys) is considered only where the Mac
@@ -63,9 +67,12 @@ file and setting, from any window; typing a URL or text sends it to the phone. S
 `core/nectarlink-core/src/palette.rs`, `desktop/app/qml/components/CommandPalette.qml`, and guide
 `desktop-surfaces.md` section 4.
 
-**This fork.** There is no palette. Actions are spread over global shortcuts (`mac/main.js`
-`lockKey`, `jumpKeys`, `rzKey`; `mac/fclip.js`; `mac/notifs.js` OTP), the tray menu, and each page.
-Settings search (`shared/search-index.js`) searches settings only, not actions or devices.
+**This fork.** There is no palette that runs actions or reaches devices. ⌘K opens the search in
+`shared/ui-search.js`: it finds settings, shortcuts and features by what they do
+(`shared/search-index.js`) and pages by name, then opens the page. It does not act on a device,
+open a recent file, or send typed text anywhere. Other actions are spread over global shortcuts
+(`mac/main.js` `lockKey`, `jumpKeys`, `rzKey`; `mac/fclip.js` file copy/paste; `mac/notifs.js` OTP),
+the tray menu, and each page.
 
 **Design.** Keep it a renderer surface in the control window, opened by one configurable global
 shortcut (`globalShortcut` in `mac/main.js`, one key, unregistered on quit as the lock key is).
@@ -79,7 +86,7 @@ adds no authority. UI: a combobox over a listbox, Up/Down, Enter, Escape, and th
 announced. Tests: registry filtering by capability and module off, a command with no permission
 doing nothing, fuzzy order, and the keyboard path in a UI fixture.
 
-### 2. Type on the phone from the computer without mirroring (high)
+### 2. A separate typing window with a phone-side Stop (medium)
 
 **NectarLink.** A Home card and a palette action open a small typing surface: the PC keyboard
 writes into the phone's focused field, with Enter, Backspace and a visible "Typing from <PC>" banner
@@ -87,21 +94,29 @@ with **Stop typing** on the phone. Sources: `desktop/app/src/home_layout.rs` (`t
 `desktop/app/src/command_palette.rs` (`action:type_on_phone:`),
 `desktop/app/qml/pages/HomePage.qml`, and guide `input-and-control.md` section 2.
 
-**This fork.** The wire already carries text into a phone: `shared/protocol.js` `in.text`,
-`mac/input.js` on a Mac host, `android/app/src/main/java/com/twindesk/android/Input.kt` (accessibility
-text), and `mac/mesh/streams.js`. The only senders are screen viewers
-(`android/app/src/main/assets/web/viewer.js:1386`, `ios/TwinDesk/Core/Screen.swift:700`). So the
-owner can type into the phone only while mirroring its screen, or inside Messages.
+**This fork.** Typing into the phone without mirroring already works, so what is missing is the
+surface. `in.text` goes the other way: a viewing client sends it to the host it controls, and the
+host applies it (`mac/input.js`; `mac/mesh/streams.js` routes it), from
+`android/app/src/main/assets/web/viewer.js` (`flushText`) and `ios/TwinDesk/Core/Screen.swift`
+(`text`). Into the phone, the Mac already has two paths that need no mirror: a control-only scrcpy
+session (`mac/phone-bridge.js` `_startControl`, `mac/mesh/phone-bridge.js` `{video: false, audio:
+false, control: true}`, typing in `mac/scrcpy.js` `text`/`key`), and `phone.in` applied by the
+Android Accessibility service (`shared/phoneinput.js`, `shared/nativescreen.js`,
+`android/app/src/main/java/com/twindesk/android/Input.kt`), which the pointer-across-the-edge
+control and the Native mirror both use. The Messages page types in a conversation. What is missing
+is a typing window that stands alone (no phone view, no pointer on the phone) and the phone's
+"Typing from <PC>" banner with Stop.
 
 **Design.** A small "Type on phone" window on the computer (a `BrowserWindow` like the phone view's
-toolbar-only mode) with a multiline field, Send-on-Enter, Backspace, and a Send button. It sends the
-existing `in.text` message to the paired phone through the current session, batched at 64 UTF-16
-units in order as the viewer does, and `in.kd`/`in.ku` for Enter and Backspace. Requirements: the
-same input permission and phone debugging authorization the mirror already needs; nothing is sent
+toolbar-only mode) with a multiline field, Send-on-Enter, Backspace, and a Send button. It reuses
+the phone view's input path (`mac/phoneview.js` `_input` `key`/`text`) with no video stream:
+scrcpy's `text()`/`key()` when adb is available (`mac/scrcpy.js`), else `phone.in` key events
+(`shared/phoneinput.js`, applied by the Android Accessibility service). Requirements: the same
+input permission and phone debugging authorization the mirror already needs; nothing is sent
 without it. The phone shows a foreground banner with Stop, and stops on session loss, screen lock,
-or a pairing change. Secure fields are the phone's own decision and get no special bypass. No
-video stream is opened. Tests: text order with keys, no message without consent, older phone that
-ignores `in.text`, and the banner/stop path in the Android fixture.
+or a pairing change. Secure fields are the phone's own decision and get no special bypass. Tests:
+text order with keys, no message without consent, a phone whose Accessibility service is off (no
+`phone.input`), and the banner/stop path in the Android fixture.
 
 ### 3. Trigger-action rules (medium)
 
@@ -153,8 +168,10 @@ and writes file URLs; the guide says HTML text, images and files cross devices. 
 
 **This fork.** `mac/clipboard.js` reads and writes plain text and images (`shared/clipimage.js`);
 `shared/clipsync.js` knows the kinds `text`, `image` and `files` for the newest-copy notice, but no
-file contents are bridged. `shared/clipact.js` already offers link, mail and call chips. Concealed
-items and skip-app rules are stronger here and stay.
+file contents are bridged. Files already have their own copy/paste shortcuts (`mac/fclip.js`), which
+send an ordinary file offer, so this finding is about text flavors, not file transfer.
+`shared/clipact.js` already offers link, mail and call chips. Concealed items and skip-app rules are
+stronger here and stay.
 
 **Design.** Keep plain text as the wire value and add optional flavors: `html` as an alternate
 rendering of the same text, and `fileUrls` as a manifest. A receiver pastes HTML where it can and
@@ -172,8 +189,6 @@ Recorded, not designed in full, because the value is lower or the surface is one
   fork's device tiles are customizable (`shared/ui-device-parts.js`) but the key is not per phone.
 - Clipboard history by age: the fork has a size and a pause (`mac/clipboard-history.js`), not a
   7-day expiry.
-- A disconnect alert on the computer when the phone stays away (NectarLink guide `notifications.md`).
-- The phone's wallpaper as the device card picture (NectarLink guide `home.md`); cosmetic.
 
 ## Limits
 
