@@ -12450,3 +12450,45 @@ The mutants ran in disposable `git archive HEAD` copies under `~/orca/tmp`, sinc
 - Synthetic DOM in Node, not a real browser: no accessibility tree, no device input. The age clock is a test closure over `mac/control.js`'s rounding, not real time.
 - No timer was added: with no push, a label can still age until the next update, as before.
 - The outbox is mounted once because it is mode-independent.
+
+---
+
+# Receipt: shared-folder editor dialog and focus, rounds 1 and 2 (SubQ writer)
+
+- Branch: `t3/drive-dialog-focus`.
+- Round 1: `b901a263` (`Shared-folder editor: name the dialog and return focus after redraw`), no receipt was added then; this section covers it.
+- Round 2 (R2 HOLD fixes): this commit, on top of `b901a263`.
+- Files: `shared/ui-drive.js`, `shared/test/ui-drive.js`, `docs/drive.md`, one row in `docs/tests.md`, this receipt. No product build, device, screen input, real folder or data, signing, push, stash or delegation.
+
+## Why
+
+The editor carried `role=dialog` with no accessible name on the panel and no name at all on the native `<dialog>`, and closing it lost focus because the redraw replaced the Edit button that opened it. R2 then found: closing redrew from the stale view captured when the pop-up opened, so a folder the host had already dropped came back and could take focus; focus was restored even when the editor never had it, and was lost again on the changed-device Save redraw; `folderSheet(null)` was sent on Save and Stop too, so a new Share sent both calls.
+
+## What changed
+
+Round 1 (`b901a263`): the heading gets an id per drive card, the panel points `aria-labelledby` at it, and a map of the current list's Edit buttons by folder id lets closing focus the same folder's rebuilt button (nothing when the folder is gone, never another folder's).
+
+Round 2 (this commit), in `shared/ui-drive.js`:
+
+- Closing redraws from the latest host view (`last`), not the snapshot captured when the pop-up opened: a removed folder is never resurrected, even when a new immutable snapshot keeps the same devices.
+- A pending Edit id is kept across the following host redraw (Save changes devices, the list is rebuilt again), and is cleared when the folder is gone or when the person has moved focus to another live control.
+- Focus is restored only if the editor had it when it closed (`document.activeElement` inside the dialog).
+- The native `<dialog>` is the one dialog and is named by the heading; the inner `.sf-sheet` panel no longer has `role=dialog` or `aria-modal`.
+- `folderSheet(null)` is sent only on cancellation (Escape, Cancel, backdrop). Save and Stop send only their action, so a new Share sends `folderShare` alone.
+
+`shared/test/ui-drive.js`: the fixture now sends immutable host snapshots (`push` builds new objects, nothing edited in place), models a modal dialog taking focus and a browser dropping focus when a node leaves the document, and compares exact call arrays. New checks cover the native dialog's name with no nested dialog role, focus surviving the changed-device redraw, no resurrection of a removed folder, no focus taken when it has left the dialog, and cancellation versus share calls.
+
+## Tests (pinned Node 22.24.0, `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `shared/test/ui-drive.js` against round 1's `shared/ui-drive.js` (`git show b901a263:shared/ui-drive.js` in a scratch copy) | 1 (5 of 8 fail: native dialog, changed-device Save focus, removed folder, focus left, share calls) |
+| `shared/test/ui-drive.js` on this tree | 0 (8 tests, 8 pass, 0 fail) |
+| `node --check shared/ui-drive.js` | 0 |
+| `node --check shared/test/ui-drive.js` | 0 |
+| `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+- The DOM is a stub in Node: no real browser, accessibility tree or screen reader, and the host redraw is simulated by pushing snapshot objects, not by running the Electron app.
+- No folder on disk was read or written, no device was touched, and nothing was pushed.

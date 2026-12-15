@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The shared-folder editor (shared/ui-drive.js): its accessible name comes from its heading, and
-// closing it (Escape, Cancel, Save, Stop) returns focus to the same folder's rebuilt Edit button,
-// never to another folder and never to a button that is no longer there.
+// The shared-folder editor (shared/ui-drive.js): the native dialog is named by its heading (and
+// nothing inside it is a second dialog), and closing it (Escape, Cancel, Save, Stop) returns focus
+// to the same folder's rebuilt Edit button, across the host's next redraw too, and only when the
+// editor had focus. Each host snapshot is a new object, as the app sends it.
 // Run: ~/orca/tmp/node-22.24.0/bin/node shared/test/ui-drive.js
 'use strict';
 
@@ -13,9 +14,13 @@ const vm = require('node:vm');
 const source = fs.readFileSync(require.resolve('../ui-drive.js'), 'utf8');
 
 // A small DOM: enough for the card. A dialog remembers what was focused when it opened, and close()
-// puts focus back there only while that node is still in the document, as a browser does.
+// puts focus back there only while that node is still in the document, as a browser does. Taking a
+// node out of the document drops focus to the body, as a browser does too.
 function makeDocument() {
   const document = { activeElement: null, body: null, focusAttempts: [] };
+  const dropFocus = (node) => {
+    if (document.activeElement && node.contains(document.activeElement)) document.activeElement = document.body;
+  };
   const el = (tag, props = {}, children = []) => {
     const node = {
       tag,
@@ -32,7 +37,7 @@ function makeDocument() {
       _text: '',
       get textContent() { return this._text; },
       set textContent(v) {
-        for (const child of this.children) child.parent = null;
+        for (const child of this.children) { dropFocus(child); child.parent = null; }
         this.children = [];
         this._text = String(v);
       },
@@ -45,9 +50,14 @@ function makeDocument() {
       },
       remove() {
         if (!this.parent) return;
+        dropFocus(this);
         const i = this.parent.children.indexOf(this);
         if (i >= 0) this.parent.children.splice(i, 1);
         this.parent = null;
+      },
+      contains(other) {
+        for (let n = other; n; n = n.parent) if (n === this) return true;
+        return false;
       },
       setAttribute(key, value) {
         this.attrs[key] = String(value);
@@ -77,7 +87,7 @@ function makeDocument() {
         document.focusAttempts.push(this);
         if (this.isConnected()) document.activeElement = this;
       },
-      showModal() { this.open = true; this.returnTo = document.activeElement; },
+      showModal() { this.open = true; this.returnTo = document.activeElement; this.focus(); },
       close() {
         this.open = false;
         document.activeElement = this.returnTo && this.returnTo.isConnected() ? this.returnTo : document.body;
@@ -172,7 +182,7 @@ function mount() {
   }, { filename: 'shared/ui-drive.js' });
   const drive = UI.driveCard(api, { tilde: (p) => p, manager: 'Finder' });
   document.body.append(drive.card, drive.folders, drive.invites);
-  const fv = {
+  let fv = {
     list: [
       { id: 'a', path: '/Users/me/Alpha', name: 'Alpha', devices: ['d1'], connected: true },
       { id: 'b', path: '/Users/me/Beta', name: 'Beta', devices: 'all', connected: true },
@@ -182,12 +192,23 @@ function mount() {
     max: 10,
     sheet: null,
   };
-  const state = {
+  let state = {
     drive: { on: true, folder: '/Users/me/Drive', custom: false, connected: true, files: 1, bytes: 1000, state: 'ready' },
     folders: fv,
   };
   drive.update(state);
-  return { document, drive, fv, calls, state };
+  return {
+    document,
+    drive,
+    calls,
+    view: () => fv,
+    // The app sends a whole new snapshot object each time; nothing here edits one in place.
+    push(patch = {}) {
+      fv = { ...fv, ...patch };
+      state = { ...state, folders: fv };
+      drive.update(state);
+    },
+  };
 }
 
 function collect(node, found = []) {
@@ -197,10 +218,27 @@ function collect(node, found = []) {
   return found;
 }
 
+// Values cross the vm boundary, so compare their content, not their realm's prototypes.
+const plain = (v) => JSON.parse(JSON.stringify(v));
+const classesOf = (node) => String(node.className || '').split(/\s+/).filter(Boolean);
 const editButtons = (document) => collect(document.body)
   .filter((n) => n.tag === 'button' && n.textContent === 'Edit');
 const currentDialog = (document) => document.body.children.find((n) => n.tag === 'dialog') || null;
 const buttonNamed = (root, name) => collect(root).find((n) => n.tag === 'button' && n.textContent === name) || null;
+const sheetPanel = (dialog) => collect(dialog).find((n) => classesOf(n).includes('sf-sheet')) || null;
+
+// The Edit button inside the list item that names this folder.
+function editButtonFor(document, name) {
+  const item = collect(document.body).find((n) => classesOf(n).includes('sf-item')
+    && collect(n).some((c) => c.textContent === name));
+  return item ? buttonNamed(item, 'Edit') : null;
+}
+
+function assertFocusOn(document, name) {
+  const edit = editButtonFor(document, name);
+  assert.ok(edit, `${name}'s Edit button exists`);
+  assert.equal(document.activeElement, edit, `focus is on ${name}'s Edit button`);
+}
 
 function open(document, index) {
   const btn = editButtons(document)[index];
@@ -209,89 +247,106 @@ function open(document, index) {
   btn.onclick();
   const dialog = currentDialog(document);
   assert.ok(dialog && dialog.open, 'the editor dialog is open');
+  document.focusAttempts.length = 0; // only what closing does is asserted
   return dialog;
 }
 
-function assertFocusBack(document, index) {
-  const edits = editButtons(document);
-  assert.ok(edits[index], `Edit button ${index} was rebuilt`);
-  assert.equal(document.activeElement, edits[index], 'focus returns to the same folder\'s Edit button');
-  assert.equal(document.activeElement.textContent, 'Edit');
-}
-
-test('the editor dialog is named by its heading', () => {
+test('the native dialog is named by its heading, and nothing inside it is a second dialog', () => {
   const { document } = mount();
   const dialog = open(document, 0);
-  const panel = collect(dialog).find((n) => n.attrs.role === 'dialog');
+  const panel = sheetPanel(dialog);
   const heading = collect(dialog).find((n) => n.tag === 'h2');
-  assert.ok(panel, 'the sheet carries the dialog role');
+  assert.equal(dialog.tag, 'dialog', 'the browser dialog is the dialog');
+  assert.ok(panel, 'the sheet panel exists');
   assert.ok(heading && heading.id, 'the heading has an id');
   assert.equal(heading.textContent, 'Share “Alpha” with');
-  assert.equal(panel.attrs['aria-labelledby'], heading.id);
+  assert.equal(dialog.attrs['aria-labelledby'], heading.id, 'the native dialog takes the heading as its name');
+  assert.equal(panel.attrs.role, undefined, 'the panel inside is not a second dialog');
+  assert.equal(collect(dialog).filter((n) => n.attrs.role === 'dialog').length, 0);
 });
 
 test('Escape returns focus to the same folder\'s Edit button after the list is redrawn', () => {
-  const { document } = mount();
+  const { document, calls } = mount();
   // The second folder, so a fallback to the first Edit button is caught.
   const dialog = open(document, 1);
   dialog.dispatch('cancel', { preventDefault() {} });
   assert.equal(currentDialog(document), null);
-  assertFocusBack(document, 1);
+  assertFocusOn(document, 'Beta');
+  assert.deepEqual(plain(calls), [], 'Escape sends nothing');
 });
 
-test('Cancel returns focus to the same folder\'s Edit button', () => {
+test('Cancel sends nothing and returns focus to the same folder\'s Edit button', () => {
   const { document, calls } = mount();
   const dialog = open(document, 0);
   buttonNamed(dialog, 'Cancel').onclick();
-  assert.equal(calls.length, 0, 'Cancel sends nothing');
+  assert.deepEqual(plain(calls), [], 'Cancel sends nothing');
   assert.equal(currentDialog(document), null);
-  assertFocusBack(document, 0);
+  assertFocusOn(document, 'Alpha');
 });
 
-test('Save keeps its action and returns focus to the same folder\'s Edit button', () => {
-  const { document, calls } = mount();
-  const dialog = open(document, 0);
+test('Save sends only {id, devices}, and focus survives the host\'s changed-device redraw', () => {
+  const { document, calls, push, view } = mount();
+  const dialog = open(document, 1);
   buttonNamed(dialog, 'Save').onclick();
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].act, 'devices');
-  assert.equal(calls[0].v.id, 'a');
-  assert.deepEqual([...calls[0].v.devices], ['d1']);
+  assert.deepEqual(plain(calls), [{ act: 'devices', v: { id: 'b', devices: 'all' } }]);
   assert.equal(currentDialog(document), null);
-  assertFocusBack(document, 0);
+  assertFocusOn(document, 'Beta');
+  // The host applies it and sends a new snapshot: same folder, different devices.
+  push({ list: view().list.map((f) => (f.id === 'b' ? { ...f, devices: ['d1'] } : f)) });
+  assertFocusOn(document, 'Beta');
 });
 
-test('Stop keeps its action, and a folder that is gone takes focus with it, never another folder', () => {
-  const { document, calls, fv } = mount();
+test('Stop sends the id; a folder the host dropped is not brought back, and focus goes nowhere', () => {
+  const { document, calls, push, view } = mount();
   const dialog = open(document, 0);
-  // The host has already dropped Alpha while its editor was open.
-  fv.list = fv.list.filter((f) => f.id !== 'a');
+  // The host has already dropped Alpha while its editor was open; same devices, new snapshot.
+  push({ list: view().list.filter((f) => f.id !== 'a') });
   buttonNamed(dialog, 'Stop sharing').onclick();
-  assert.deepEqual(calls, [{ act: 'remove', id: 'a' }]);
+  assert.deepEqual(plain(calls), [{ act: 'remove', id: 'a' }]);
   assert.equal(currentDialog(document), null);
+  assert.equal(collect(document.body).some((n) => n.textContent === 'Alpha'), false, 'Alpha is not drawn again');
+  assert.equal(editButtons(document).length, 1, 'only Beta has an Edit button');
   assert.equal(document.activeElement, document.body, 'focus falls to the body');
   assert.equal(document.focusAttempts.length, 0, 'nothing was focused, and no stale or other folder was tried');
 });
 
+test('closing an editor whose focus has left takes none', () => {
+  const { document } = mount();
+  const dialog = open(document, 0);
+  document.activeElement = document.body; // focus left the dialog before it closed
+  dialog.dispatch('click', { target: dialog }); // the backdrop
+  assert.equal(currentDialog(document), null);
+  assert.equal(document.focusAttempts.length, 0, 'no focus was taken from elsewhere');
+  assert.equal(document.activeElement, document.body);
+});
+
 test('the editor still refuses Save with no paired device and keeps the Stop button off a new share', () => {
-  const { document, drive, fv, calls, state } = mount();
-  fv.devices = [];
+  const { document, push, calls } = mount();
+  push({ devices: [] });
   const dialog = open(document, 0);
   assert.equal(buttonNamed(dialog, 'Save').disabled, true);
   assert.ok(buttonNamed(dialog, 'Stop sharing'), 'an existing folder can be stopped');
   assert.ok(collect(dialog).some((n) => n.tag === 'div' && n.textContent === 'No paired devices'));
   buttonNamed(dialog, 'Cancel').onclick();
-  assert.equal(calls.length, 0);
+  assert.deepEqual(plain(calls), []);
 
-  // A folder shared from the file manager has no id: Share, never Stop, and it sends folderShare.
+  // A folder shared from the file manager has no id: Share, never Stop, and it sends folderShare alone.
   document.focusAttempts.length = 0;
-  fv.devices = devices;
-  fv.sheet = { path: '/Users/me/New', name: 'New' };
-  drive.update(state);
+  push({ devices, sheet: { path: '/Users/me/New', name: 'New' } });
   const sheet = currentDialog(document);
   assert.ok(sheet && sheet.open, 'the share sheet is open');
   assert.equal(buttonNamed(sheet, 'Stop sharing'), null);
   buttonNamed(sheet, 'Share').onclick();
-  assert.equal(calls[0].act, 'share');
-  assert.equal(calls[0].v.path, '/Users/me/New');
-  assert.equal(document.focusAttempts.length, 0, 'a new share has no folder Edit button to focus');
+  assert.deepEqual(plain(calls), [{ act: 'share', v: { path: '/Users/me/New', devices: 'all' } }], 'folderShare alone, no folderSheet');
+  assert.equal(document.focusAttempts.filter((n) => n.textContent === 'Edit').length, 0, 'a new share has no folder Edit button to focus');
+});
+
+test('a sheet dismissed with Escape is cancelled; it does not send the share', () => {
+  const { document, push, calls } = mount();
+  push({ sheet: { path: '/Users/me/New', name: 'New' } });
+  const sheet = currentDialog(document);
+  assert.ok(sheet && sheet.open, 'the share sheet is open');
+  sheet.dispatch('cancel', { preventDefault() {} });
+  assert.deepEqual(plain(calls), [{ act: 'sheet', v: null }], 'cancellation only');
+  assert.equal(currentDialog(document), null);
 });

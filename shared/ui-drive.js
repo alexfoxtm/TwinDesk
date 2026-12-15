@@ -99,6 +99,18 @@
 
     let shade = null, shadeKey = '';
     const editBtns = new Map(); // folder id -> its Edit button in the current list
+    let focusBack = null; // {id, restored}: the Edit button that takes focus back after a redraw
+    function restoreFocus(had) {
+      if (!focusBack) return;
+      const back = editBtns.get(focusBack.id);
+      if (!back) { focusBack = null; return; } // the folder is gone: focus nothing, never another
+      // The person has moved on to another control that is still there: leave it alone.
+      if (had && had !== document.body && had !== back && had.isConnected()) { focusBack = null; return; }
+      if (had === document.body && focusBack.restored) { focusBack = null; return; }
+      back.focus();
+      focusBack.restored = true;
+    }
+
     function drawPopup(fv) {
       const key = editing ? JSON.stringify([editing.path, editing.id || '', fv.devices]) : '';
       if (key === shadeKey) return;
@@ -107,28 +119,31 @@
       if (!editing) return;
       const e = editing;
       const title = t('Share “{name}” with', { name: e.name });
-      // Escape, Cancel, Save and Stop all leave through here. The list is redrawn, so the button
-      // that opened it is gone: focus its rebuilt Edit button for this folder, and nothing if the
-      // folder is gone (never another folder's button).
-      const closeEditor = () => {
+      // Escape, Cancel, Save and Stop all leave through here. Cancellation also dismisses the file
+      // manager's sheet; Save and Stop send their own action and nothing else. Only if the editor
+      // had focus does its folder's rebuilt Edit button get it back, after the host's next redraw
+      // too; a folder that is gone focuses nothing (never another folder's button).
+      const closeEditor = (cancelled) => {
         const id = e.id;
+        const focused = !!document.activeElement && !!shade
+          && (document.activeElement === shade || shade.contains(document.activeElement));
         editing = null;
-        if (e.fromSheet) api.folderSheet(null);
+        if (cancelled && e.fromSheet) api.folderSheet(null);
+        if (id && focused) focusBack = { id, restored: false };
         foldersKey = '';
-        drawFolders(fv);
-        const back = id && editBtns.get(id);
-        if (back) back.focus();
+        drawFolders(last || fv);
       };
-      const panel = UI.el('div', { class: 'sf-sheet', attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId } }, [editor(fv, {
+      const panel = UI.el('div', { class: 'sf-sheet' }, [editor(fv, {
         title, path: e.path, sel: e.sel, existing: !!e.id,
-        onSave: (sel) => { if (e.id) api.folderDevices({ id: e.id, devices: sel }); else api.folderShare({ path: e.path, devices: sel }); closeEditor(); },
-        onCancel: closeEditor,
-        onStop: e.id ? () => { api.folderRemove(e.id); closeEditor(); } : null,
+        onSave: (sel) => { if (e.id) api.folderDevices({ id: e.id, devices: sel }); else api.folderShare({ path: e.path, devices: sel }); closeEditor(false); },
+        onCancel: () => closeEditor(true),
+        onStop: e.id ? () => { api.folderRemove(e.id); closeEditor(false); } : null,
       })]);
-      // The browser's modal dialog: drawn above the whole page (top layer), Esc closes it.
-      shade = UI.el('dialog', { class: 'sf-dialog' }, [panel]);
-      shade.addEventListener('cancel', (ev) => { ev.preventDefault(); closeEditor(); });
-      shade.addEventListener('click', (ev) => { if (ev.target === shade) closeEditor(); });
+      // The browser's modal dialog: drawn above the whole page (top layer), Esc closes it. It is
+      // the one dialog, named by the heading inside.
+      shade = UI.el('dialog', { class: 'sf-dialog', attrs: { 'aria-labelledby': titleId } }, [panel]);
+      shade.addEventListener('cancel', (ev) => { ev.preventDefault(); closeEditor(true); });
+      shade.addEventListener('click', (ev) => { if (ev.target === shade) closeEditor(true); });
       document.body.append(shade);
       shade.showModal();
     }
@@ -137,6 +152,7 @@
       const key = JSON.stringify([fv.list, fv.offers, fv.devices, editing && editing.path]);
       if (key === foldersKey) return;
       foldersKey = key;
+      const had = document.activeElement; // before the rebuild takes it away
       box.textContent = '';
       editBtns.clear(); // only the buttons in this list can take focus back
       const list = fv.list || [];
@@ -145,7 +161,7 @@
       for (const f of list) {
         const chips = Array.isArray(f.devices) ? (f.devices.length ? f.devices.map((id) => chip(devLabel(fv, id))) : [chip(t('No devices'), 'muted')]) : [chip(t('All devices'))];
         const st = folderState(f);
-        const editBtn = UI.button(t('Edit'), () => { editing = { id: f.id, path: f.path, name: f.name, sel: f.devices }; foldersKey = ''; drawFolders(fv); }, 'small');
+        const editBtn = UI.button(t('Edit'), () => { focusBack = null; editing = { id: f.id, path: f.path, name: f.name, sel: f.devices }; foldersKey = ''; drawFolders(fv); }, 'small');
         editBtns.set(f.id, editBtn);
         const item = UI.el('div', { class: 'sf-item' + (editing && editing.id === f.id ? ' sel' : ''), attrs: { 'data-literal': '' } }, [
           UI.el('div', { class: 'sf-tile' }, [UI.icon('folder')]),
@@ -173,6 +189,7 @@
       }
       addBtn.disabled = list.length >= (fv.max || 10);
       drawPopup(fv);
+      restoreFocus(had);
     }
 
     // ---- a sheet from the app (Share a folder's picker, or the file manager's Share folder) ----
@@ -183,6 +200,7 @@
       if (key === sheetKey) return;
       sheetKey = key;
       if (!sh) { if (editing && editing.fromSheet) { editing = null; foldersKey = ''; } return; }
+      focusBack = null;
       editing = { path: sh.path, name: sh.name, sel: sh.shared || ((fv.devices || []).length === 1 ? [fv.devices[0].id] : 'all'), fromSheet: true };
       foldersKey = '';
     }
