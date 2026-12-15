@@ -616,7 +616,7 @@ enum Orientation {
     static var mask: UIInterfaceOrientationMask { ask.mask }
     // How many turns a window has refused: a page waiting on one stops when this moves.
     static var refusals: Int { ask.refusals }
-    private static var ask = OrientationAsk(mask: Device.isPad ? .all : .allButUpsideDown)
+    private static var ask = OrientationAsk<UIInterfaceOrientationMask>(mask: Device.isPad ? .all : .allButUpsideDown)
     static func toggle() {
         let land = scene?.interfaceOrientation.isLandscape == true
         request(land ? .portrait : .landscape)
