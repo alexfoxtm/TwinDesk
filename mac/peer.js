@@ -153,8 +153,16 @@ class Peer extends EventEmitter {
 
   send(ctx, msg) {
     if (!ctx) return false;
-    // Through Bluetooth, files wait for Wi-Fi (netlink.js); they come back through sendNow.
-    if (this.hold && ctx === this.current && this.hold(msg)) return true;
+    // Through Bluetooth, files wait for Wi-Fi (netlink.js); they come back through sendHeld,
+    // bound to the exact context that held them.
+    if (this.hold && ctx === this.current && this.hold(msg, ctx)) return true;
+    return this._send(ctx, msg);
+  }
+
+  // A held message, at dispatch: only to the context that held it. A socket promotion keeps that
+  // object; a replacement is another one, and gets nothing of the old session's.
+  sendHeld(msg, ctx) {
+    if (!ctx || ctx !== this.current) return false;
     return this._send(ctx, msg);
   }
 

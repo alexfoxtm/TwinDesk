@@ -259,7 +259,7 @@ function senderFor(t, s) {
       return true;
     },
   });
-  s.host.on('sent', m => server.emit(`t:${m.t}`, m));
+  s.host.on('sent', m => server.emit(`t:${m.t}`, m, server.current)); // the reply comes from the authenticated session
   const source = fs.mkdtempSync(path.join(os.tmpdir(), 'td-send-source-'));
   t.after(() => fs.rmSync(source, { recursive: true, force: true }));
   return { sender: new FileSend(server, () => s.settings), sent, source };
