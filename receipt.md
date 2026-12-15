@@ -11722,3 +11722,17 @@ passes or fails; the verdict is the `#summary` line of the dumped DOM.
   not re-run here.
 - No real file transfer, data, contact, device or screen input, signing, stash, push, delegation or
   heavy build was used. The only Git action is a local commit.
+
+---
+
+# Owner coordination rule (Dec 15 2026 5:34 PM ET)
+
+- Writers: 6–8 SubQ writers run in parallel.
+- Reviewer: exactly one Astra reviewer, and only for major changes: a new feature;
+  protocol or transport; security or permissions; data storage or migration; build or
+  signing; or more than about 150 changed lines.
+- Queue: extra existing reviewers finish their current review, then retire without
+  replacement.
+- Small fixes (copy, a layout tweak, a one-file fix) merge on the suite plus `receipt.md`
+  gates, without Astra review.
+- Unchanged: the fork-only strict fast-forward rule and the keychain-gate hold.
