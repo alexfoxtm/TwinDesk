@@ -53,11 +53,16 @@ def extract(lines, anchor):
 
 
 def modifiers_after(lines, first_line):
-    """The chained modifier lines right under the first line that contains first_line."""
+    """The chained modifiers on the first line that contains first_line and the lines under it.
+
+    A modifier appended directly to the pinned expression (Text(...).lineLimit(2)) is on the
+    same line, so the chain starts with whatever follows first_line there.
+    """
     start = next((i for i, line in enumerate(lines) if first_line in line), None)
     if start is None:
         sys.exit(f"FilesView.swift no longer has the line: {first_line!r}. Update this pin with the view.")
-    chain = []
+    tail = lines[start].split(first_line, 1)[1].strip()
+    chain = [tail] if tail else []
     for line in lines[start + 1:]:
         text = line.strip()
         if not text.startswith("."):
@@ -342,8 +347,8 @@ def main():
     # The Received caption ends with the destination, so a line limit truncates it away at a
     # large German size in a 320 pt column. Pin the real page body's caption chain.
     caption = 'Text(tr("Files › On My {device} › TwinDesk", ["device": Device.word]))'
-    chain = modifiers_after(page.splitlines(), caption)
-    if any(m.startswith(".lineLimit") for m in chain):
+    chain = " ".join(modifiers_after(page.splitlines(), caption))
+    if ".lineLimit" in chain:
         failed = True
         print("FAIL: the Received folder caption has a line limit")
     elif ".multilineTextAlignment(.leading)" not in chain:

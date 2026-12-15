@@ -4121,3 +4121,30 @@ No Xcode build, simulator or device was used (no heavy build, no device input). 
 ## Visual limits
 
 No Xcode build, simulator or device was used (no heavy build, no device input). The fixture records construction and the production modifier chain, not layout: the 320 pt German render, Split View resize, VoiceOver and a live transfer remain unverified here.
+
+---
+
+# Files page iPad polish (round 3/3)
+
+- worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-b897324c-24b46bd4051ff6cc`
+- branch: `t3/ipad-files-polish`, base `5fca79e5` (round 2)
+- head: this receipt's commit
+- scope: `ios/test/run-files-view.py`, this receipt. No runtime file. No push, no device, no install, no signing.
+
+## Finding and change
+
+- **Fixture gap.** `modifiers_after` began its chain on the line *after* the pinned caption, so `.lineLimit(2)` appended directly to `Text(tr("Files › On My {device} › TwinDesk", ...))` on the same line still passed. Round 2's mutant put the limit on its own line, which the fixture did catch.
+- `modifiers_after` now starts the chain with whatever follows the pinned expression on its own line, then keeps the modifier lines under it. The caption check joins the chain and looks for `.lineLimit` anywhere, so a cap on the same line, on a following line, or with any argument fails; leading alignment is matched in the same joined text. The real source has neither a limit nor a same-line modifier.
+
+## Checks (exit read from the log)
+
+| Command | Exit | Result |
+|---|---|---|
+| `python3 ios/test/run-files-view.py` (real source) | 0 | 19 stub checks and 10 pins, including `the Received folder caption wraps without a line limit` |
+| Mutant: `...Device.word]))).lineLimit(2)` on the caption line | 1 | `FAIL: the Received folder caption has a line limit` |
+| Same mutant against the round-2 fixture (`git show HEAD:ios/test/run-files-view.py`) | 0 | the gap: it printed `ok: the Received folder caption wraps without a line limit` |
+| Mutant: `.lineLimit(2)` on the next line | 1 | `FAIL: the Received folder caption has a line limit` |
+
+## Visual limits
+
+No Xcode build, simulator or device was used (no heavy build, no device input). This round changes only the fixture: the 320 pt German render, Split View resize, VoiceOver and a live transfer remain unverified here.
