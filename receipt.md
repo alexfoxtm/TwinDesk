@@ -7077,3 +7077,74 @@ Mutants (temporary edits to `shared/ui-media.js`, each reverted; `git status` cl
   `paint()` but also exits Select mode; the node suite covers it.
 - One time zone (this Mac's), no localization (`window.I18n` absent, English fallback), and no
   day-grouping or time-zone code was touched.
+
+---
+
+# Receipt R1: the Photos day picker fixture pins the append counts (SubQ writer, review round 1)
+
+- Worktree: `.t3/worktrees/twindesk/t3-29fde6be-671bd6126e551103`
+- Branch: `t3/probe-photos-day-picker`, base `98368f53` (the fixture commit under review).
+- Reviewed against: production `shared/ui-media.js` from `6d03475b` (the appending picker), in a
+  throwaway copy only.
+- Files: `shared/test/photos-day-picker.html`, the matching `docs/tests.md` row, this receipt.
+  No product code (`shared/ui-media.js` untouched), no zone or day-grouping code. No device or
+  input, real photos, contacts, real profile, signing, stash, push, delegation or heavy build.
+  `AGENTS.md` needed no change: the fixture is indexed from `docs/tests.md`.
+
+## Why (the R1 finding)
+
+The fixture recorded the mutation counts (`metrics.pagingReattach`) but asserted none of them, so
+it stayed green whether the picker attached each option once or reattached the whole list per
+page. It could not tell the `6d03475b` picker (600 attachments, 0 removals) from the base picker
+(3300 attachments, 2700 removals).
+
+## What changed
+
+- Optional explicit probe: `?probe=append` pins the appending picker (10 pages: exactly 60
+  attachments per page, 600 total, 0 removals); `?probe=rebuild` pins the base picker's totals
+  (3300 attachments, 2700 removals). An unknown probe value fails. With no probe the seven
+  ordinary checks are exactly as they were, green on either picker.
+- The per-page metrics now carry `removeRecords`.
+- The fixture's header comment documents both probes and how to point the page at another
+  implementation's `ui-media.js` in a throwaway tree (copy `shared/ui-media.js` and
+  `shared/test/photos-day-picker.html` into one `shared/`), so `6d03475b` can be checked without
+  editing the production file in place.
+- `docs/tests.md`: the Photos day headings row says what the probe pins.
+
+## Verification
+
+Headless Chrome 158.0.8127.108. The exit is the grep for a PASS summary, read from the dumped
+DOM:
+
+```
+CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+"$CHROME" --headless=new --disable-gpu --virtual-time-budget=5000 --dump-dom \
+  "file://<page>?probe=append" | grep -q '<p id="summary">PASS'
+```
+
+| Implementation (page) | Query | Exit | Summary |
+|---|---|---|---|
+| base `98368f53` (in place) | none | 0 | PASS — 7 passed, 0 failed |
+| base `98368f53` | `?probe=append` | 1 | FAIL — 7 passed, 1 failed (`expected 600, got 3300`) |
+| base `98368f53` | `?probe=rebuild` | 0 | PASS — 8 passed, 0 failed |
+| `6d03475b` (disposable copy) | none | 0 | PASS — 7 passed, 0 failed |
+| `6d03475b` (disposable copy) | `?probe=append` | 0 | PASS — 8 passed, 0 failed |
+| `6d03475b` (disposable copy) | `?probe=rebuild` | 1 | FAIL — 7 passed, 1 failed (`expected 3300, got 600`) |
+
+| Check | Command | Exit |
+|---|---|---|
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+Each implementation passes its own pin and fails the other's, so the counts are real browser
+counts, not a vacuous assertion.
+
+## Limits
+
+- Headless Chrome on macOS, not the Electron app and not CI: the hosted gate runs
+  `shared/test/*.js`, not this page, so it is still an optional fixture.
+- Synthetic items only, one time zone, English fallback; the native select popup and screen
+  readers are not exercised (headless cannot open the popup).
+- The `6d03475b` runs read only the throwaway copy (`~/orca/tmp/photos-probe.*`); the base runs
+  read the repository's own `shared/ui-media.js` in place, read-only.
+- The probe totals are for this synthetic library (10 pages, 120 items a page, 2 a day); another
+  page size gives different totals.
