@@ -2,7 +2,9 @@
 // shared/notifpop-page.js + preload-notifpop.js + notifpop.js: Escape on an empty Reply ends the
 // typing protection and re-arms the timer, so three cancelled Replies do not pin every window and
 // drop every new pop-up; a non-empty draft keeps its protection. The page, the preload and the
-// manager are the real scripts, with a synthetic DOM, window and IPC (no real message or device).
+// manager are the real scripts, with a synthetic DOM, window, IPC and a controlled clock (no real
+// message, timer, device or input), so a re-armed timer is proven by the stub window's closed flag,
+// not only by the entry leaving pop.wins.
 'use strict';
 
 const assert = require('assert');
@@ -16,6 +18,34 @@ const windows = [];
 const replies = [];
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+// The manager's SHOW_MS (shared/notifpop.js): a pop-up closes this long after it last changed.
+const SHOW_MS = 7000;
+
+// The manager's own timers run on a controlled clock, so advancing time fires what is due in
+// order. A truthy handle only says a timer was once set; this proves the window actually closes,
+// and that a mutant which skips the re-arm leaves it open.
+function makeClock() {
+  let now = 0;
+  let seq = 0;
+  const timers = new Map();
+  return {
+    setTimeout(fn, ms) { const id = ++seq; timers.set(id, { id, fn, at: now + (Number(ms) || 0) }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    advance(ms) {
+      const target = now + ms;
+      for (;;) {
+        const due = [...timers.values()].filter((t) => t.at <= target).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+        if (!due) break;
+        timers.delete(due.id);
+        now = due.at;
+        due.fn();
+      }
+      now = target;
+    },
+    pending() { return timers.size; },
+  };
+}
 
 function makeElement(tag) {
   const listeners = {};
@@ -104,6 +134,11 @@ const electron = {
 };
 const load = Module._load;
 Module._load = function (request, ...rest) { return request === 'electron' ? electron : load.call(this, request, ...rest); };
+const clock = makeClock();
+const realSetTimeout = global.setTimeout;
+const realClearTimeout = global.clearTimeout;
+global.setTimeout = clock.setTimeout;
+global.clearTimeout = clock.clearTimeout;
 const { NotifPop } = require('../notifpop.js');
 
 const item = (id) => ({ id, app: 'com.fixture', title: id, reply: true });
@@ -126,7 +161,8 @@ function escape(page) {
   page.document.els.replyBox.dispatch('keydown', { key: 'Escape' });
 }
 
-// Three Replies opened and cancelled empty: each window stops being a draft, so a new pop-up opens.
+// Three Replies opened and cancelled empty: each window stops being a draft, so a new pop-up opens,
+// and each re-armed timer really closes its window when its time comes.
 (async () => {
   {
     const pop = fresh();
@@ -139,14 +175,25 @@ function escape(page) {
       assert.strictEqual(winOf(pop, id).typing, false, `${id}: an empty cancelled Reply ends typing`);
       assert.ok(winOf(pop, id).timer, `${id}: the close timer is re-armed`);
     }
+    assert.ok(clock.pending() >= 3, 'every cancelled Reply holds a live timer');
+    const aWin = winOf(pop, 'A').win;
     const d = pop.show(item('D'));
     assert.ok(d, 'a new distinct pop-up opens after three cancelled empty Replies');
     assert.strictEqual(pop.wins.length, 3, 'the cap still holds');
     assert.ok(pop.wins.some((w) => w.id === 'D'), 'D is the newest window');
+    assert.strictEqual(aWin.closed, true, 'the cap closes A’s window, not just its entry');
+    const survivors = ['B', 'C', 'D'].map((id) => [id, winOf(pop, id).win]);
+    clock.advance(SHOW_MS - 1);
+    assert.strictEqual(pop.wins.length, 3, 'no cancelled Reply closes before its time');
+    for (const [id, win] of survivors) assert.strictEqual(win.closed, false, `${id}: its window is still open before its time`);
+    clock.advance(1);
+    assert.strictEqual(pop.wins.length, 0, 'each cancelled Reply closes on its re-armed timer');
+    for (const [id, win] of survivors) assert.strictEqual(win.closed, true, `${id}: its window really closed, not just its entry removed`);
     pop.closeAll();
   }
 
-  // A non-empty draft keeps its protection and its words when Escape hides the Reply row.
+  // A non-empty draft keeps its protection and its words when Escape hides the Reply row, and
+  // time passing does not close it while the others do.
   {
     const pop = fresh();
     for (const id of ['A', 'B', 'C']) pop.show(item(id));
@@ -156,8 +203,12 @@ function escape(page) {
     escape(page);
     assert.strictEqual(winOf(pop, 'A').typing, true, 'a non-empty draft stays typing');
     assert.strictEqual(page.document.els.replyBox.value, 'half a thought', 'the draft words stay');
+    const aWin = winOf(pop, 'A').win;
     pop.show(item('D'));
     assert.ok(pop.wins.some((w) => w.id === 'A'), 'the draft is not closed to make room');
+    clock.advance(SHOW_MS);
+    assert.ok(pop.wins.some((w) => w.id === 'A'), 'the draft outlives the other windows’ timers');
+    assert.strictEqual(aWin.closed, false, 'the draft’s window is not closed by the others’ timers');
     pop.closeAll();
   }
 
@@ -168,12 +219,17 @@ function escape(page) {
     pop.show(item('A'));
     await tick();
     const page = clickReply(pop, 'A');
+    const aWin = winOf(pop, 'A').win;
     pop.gone('A');
     assert.strictEqual(winOf(pop, 'A').expired, true, 'the offer expired but the draft window stays');
+    assert.strictEqual(aWin.closed, false, 'the expired draft’s window stays while typing');
     page.document.els.replyBox.value = '';
     escape(page);
     assert.strictEqual(winOf(pop, 'A').typing, false, 'the expired draft stops typing');
     assert.ok(winOf(pop, 'A').timer, 'the expired window is armed to close');
+    clock.advance(SHOW_MS);
+    assert.strictEqual(winOf(pop, 'A'), undefined, 'the expired window closes on its timer');
+    assert.strictEqual(aWin.closed, true, 'the expired window really closed, not just its entry removed');
     pop.closeAll();
   }
 
@@ -243,6 +299,8 @@ function escape(page) {
     pop.closeAll();
   }
 
+  global.setTimeout = realSetTimeout;
+  global.clearTimeout = realClearTimeout;
   Module._load = load;
   console.log('notifpop escape ok');
 })();
