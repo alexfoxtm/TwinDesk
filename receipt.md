@@ -11736,3 +11736,15 @@ passes or fails; the verdict is the `#summary` line of the dumped DOM.
 - Small fixes (copy, a layout tweak, a one-file fix) merge on the suite plus `receipt.md`
   gates, without Astra review.
 - Unchanged: the fork-only strict fast-forward rule and the keychain-gate hold.
+
+### 2026-12-15, 5:35 PM ET — TwinDesk worker models
+
+The owner reserved a single Astra reviewer for major changes. All other workers,
+including writers, fixers, small-change checkers and auditors, use SubQ Savant
+(`opencode-go/subq-savant-1.4-free`) or Muse 1.3 on OpenCode. Start no new
+Astra, Claude or Gemini helpers. Let existing extra helpers finish their current
+work, then retire them. Assign any further non-review work to SubQ or Muse.
+
+Correction to the Files integration receipt for `8e7c2a1e`: the browser
+fixture is `shared/test/files-transfer-focus.html`. Its paired Node fixture
+is `shared/test/ui-files-transfer-focus.js`.
