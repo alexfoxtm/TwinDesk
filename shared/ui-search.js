@@ -91,16 +91,22 @@
       }, 60);
     };
     const own = (e) => e.isPage || e.isSetting; // already as shown, not a key to translate
+    // The row marked last. A move rewrites only the row it leaves and the one it enters, not
+    // every result: the list is read once per move, not once per result.
+    let marked = -1;
     const mark = () => {
-      for (const [i, li] of [...list.children].entries()) {
-        li.classList.toggle('on', i === at);
-        li.setAttribute('aria-selected', String(i === at));
+      const rows = list.children;
+      if (marked !== at) {
+        const before = rows[marked];
+        if (before) { before.classList.remove('on'); before.setAttribute('aria-selected', 'false'); }
       }
-      const active = list.children[at];
+      const active = rows[at];
       if (active) {
+        if (marked !== at) { active.classList.add('on'); active.setAttribute('aria-selected', 'true'); }
         input.setAttribute('aria-activedescendant', active.id);
         active.scrollIntoView({ block: 'nearest' });
       } else input.removeAttribute('aria-activedescendant');
+      marked = active ? at : -1;
     };
     const draw = () => {
       const q = input.value.trim();
@@ -118,6 +124,7 @@
       empty.hidden = !!found.length;
       input.setAttribute('aria-expanded', String(!!found.length));
       empty.textContent = q ? t('Nothing found') : t('Try “share pc audio to phone”, “dark mode” or “send a file”');
+      marked = -1; // the rows are new
       mark();
     };
     input.addEventListener('input', draw);

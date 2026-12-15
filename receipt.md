@@ -7114,3 +7114,63 @@ Both implementations were checked on their own: the committed regression loops o
 - Node v26.15.0 on this Mac. The bind is stubbed in-process: no real relay socket, port 47802, ADB device or cable is involved, so a real `EADDRINUSE` and its recovery are not exercised.
 - The probe is a disposable scratch file in `$TMPDIR`; it is not committed.
 - No device, screen input, contacts, real relay, signing, stash, push, delegation or heavy build ran.
+
+---
+
+# 2026-12-15 · Search keyboard navigation moves only the changed rows (round 1, from bed42130)
+
+- Branch: `t3/mac-search-keyboard-navigation`, base `bed42130`.
+- Files: `shared/ui-search.js` (the selection mark), `shared/test/search-keyboard.js` (new), `docs/tests.md`, this receipt.
+- No device or input, contacts, real profile, signing, stash, push, delegation or heavy build. Dismissal and the browser fixture are untouched.
+
+## Why
+
+`mark()` walked every rendered result on each ↑/↓ and, for each row, toggled `on` and wrote
+`aria-selected`. `classList.toggle` skips an unchanged row, but `setAttribute` does not: a move
+over 12 rows made 12 `aria-selected` writes where only the row left and the row entered change.
+The writes are per move and per row, so they grow with the list.
+
+**Measured first, in real Chrome (scratch, not committed).** The real `shared/ui-search.js`
+in a real document, a query whose `S.match` returns 2000 entries, 200 ↓ and 50 ↑:
+
+| | Result nodes added/removed | Same nodes kept | Focus events | Focus after | `aria-selected` writes | Class changes |
+|---|---|---|---|---|---|---|
+| Before | 0 / 0 | yes | 0 | the input | 3000 | 500 |
+| After | 0 / 0 | yes | 0 | the input | 500 | 500 |
+
+So there was no DOM replacement and no focus loss: those two were already correct and are now
+guarded by the test. The one unnecessary full rewrite was the selection pass.
+
+## What changed
+
+`mark()` remembers the row it marked last (`marked`, reset to -1 whenever `draw()` replaces the
+rows) and rewrites only the row it leaves and the row it enters. It still sets the input's
+`aria-activedescendant` and scrolls the active row into view on every move, and an empty list
+still clears the attribute. Nothing else about search changed.
+
+## Tests
+
+`shared/test/search-keyboard.js` runs the real `shared/ui-search.js` in a synthetic DOM in a
+`vm`: a 5000-entry catalog (the dialog renders its 12 capped results), then 100 ↓ and 100 ↑.
+It asserts no `replaceChildren` during the moves, the same 12 row nodes, focus still on the
+input, exactly one selected row pointed at by `aria-activedescendant`, at most two
+`aria-selected` writes and two class changes per move, and one scroll per move.
+
+| Check | Command | Exit |
+|---|---|---|
+| Red first | `node shared/test/search-keyboard.js` before the fix | 1 (`aria-selected writes: 2400, expected at most 400`) |
+| Fixed | `node shared/test/search-keyboard.js` | 0 (1 pass) |
+| Runner | `node --test shared/test/search-keyboard.js` | 0 (1 pass, 0 fail) |
+| Same on the gate's Node | `~/orca/tmp/node-22.24.0/bin/node shared/test/search-keyboard.js` | 0 |
+| Adjacent | `node shared/test/search-dismiss.js`, `search-opens-gear.js`, `search.js`, `page-scripts.js`, `mac/test/page-idle.js`, `label-literal-files.js` | 0 each |
+| Syntax | `node --check shared/ui-search.js` and `node --check shared/test/search-keyboard.js` | 0 each |
+
+## Limits
+
+- The committed test is a synthetic DOM in a `vm`, not real browser focus or rendering. The
+  Chrome run above is scratch evidence (`~/orca/tmp/td-search-kbd`), not committed, and is not
+  the Electron app.
+- The dialog caps results at 12, so the saving per move is small today; the 5000-entry catalog
+  only shows that a move's cost does not follow the catalog. No screen reader was run.
+- The cap means the committed test never renders a large list: it proves the per-move property,
+  not a large-list timing.
