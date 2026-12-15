@@ -1176,6 +1176,7 @@
   "Rename": "Renomear",
   "Reply": "Responder",
   "Reply here once the phone shows this chat’s notification again.": "Responda aqui quando o celular mostrar a notificação desta conversa novamente.",
+  "This notification expired. Reply from the next notification.": "Esta notificação expirou. Responda pela próxima notificação.",
   "Resolution": "Resolução",
   "Restart": "Reiniciar",
   "Restart TwinDesk": "Reiniciar o TwinDesk",

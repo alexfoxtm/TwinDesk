@@ -6934,3 +6934,61 @@ That is 1,800 name reads per 30-row redraw after, from 57,660 before (32× less)
 - It measures one Cancel call. The 30-row redraw figure is that count times the rows and variants the page draws, as the reviewer counted them.
 - The label strings are still not spoken by VoiceOver, and no iPad or iPhone was run.
 - No app build; nothing is pushed.
+
+---
+
+# Receipt: the expired Reply notice points at the next notification (integrated)
+
+- Worktree: `.t3/worktrees/twindesk/t3-e0742c54-b0019364e11ddea3`
+- Branch: `t3/integrate-notice-copy-catalogs`, based on `d79411ea`; integrated `f28308aa`
+  ("Clarify the expired Reply notice", reviewed, based on `63ac94ab`).
+- Head: this commit (the receipt is committed with it).
+- Files: `shared/notifpop-page.js`, the nine `shared/lang/*.js` catalogs,
+  `shared/test/notifpop-escape.js`, `docs/tests.md` (its existing pop-up Reply cancellation row),
+  this receipt. No push.
+
+## What was integrated
+
+Only `f28308aa`'s copy, catalogs and assertions; its commit was not replayed and none of its
+runtime replaced `d79411ea`'s:
+
+- The expired notice now reads "This notification expired. Reply from the next notification.",
+  with `f28308aa`'s reason: in Direct and Mesh a `gone` removes the history row, so the next post is
+  a new Reply session.
+- `d79411ea`'s draft visibility and send guard are kept: the Reply row still comes back for a draft
+  after expiry, Send stays disabled, and Enter still refuses an expired offer.
+- The old key stays in the catalogs for chat notes (`shared/ui-messages.js`); the new key is added
+  beside it in all nine catalogs (`en` source, `de`, `es`, `he`, `pt-BR`, `ru`, `tr`, `zh-CN`,
+  `zh-TW`).
+- `f28308aa`'s assertions were adapted into `d79411ea`'s existing "An offer that expired while
+  typing" case: the exact notice without a draft and with a kept draft, Send disabled both times,
+  and the draft words kept. Every earlier draft, replacement-offer, re-shown-offer, timer and
+  closed-flag assertion remains.
+- `docs/tests.md`'s pop-up Reply cancellation row says the notice points at the next notification
+  and Send stays disabled with or without a draft.
+- Receipt history is preserved: this section is appended and the earlier receipts are unchanged.
+
+## Tests (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Pop-up Reply fixture | `node shared/test/notifpop-escape.js` | 0 (`notifpop escape ok`) |
+| Catalog keys and placeholders | `node shared/test/i18n.js` | 0 (3914 catalog entries) |
+| Pop-up manager | `node shared/test/notifpop.js` | 0 (`notifpop ok`) |
+| Pop-up cap | `node shared/test/notifpop-cap.js` | 0 (`notifpop cap ok`) |
+| Catalog loading | `node shared/test/lang-pick.js` | 0 (9 pages load one language) |
+| Syntax | `node --check shared/notifpop-page.js` and `node --check shared/test/notifpop-escape.js` | 0 each |
+| Mutation: the old notice restored in the page | `node shared/test/notifpop-escape.js` | 1 (`without a draft: the notice points at the next notification`) |
+
+The mutation was reverted; the restored fixture exits 0.
+
+## Limits
+
+- No device, screen input or taps, contacts, real notifications, signing, stash, push, delegation
+  or heavy build.
+- Synthetic renderer only: a stand-in DOM and Electron, the real page/preload/manager scripts.
+- The assertions read the English source; the eight translations pass the catalog key/placeholder
+  check but were not rendered or reviewed by a native speaker.
+- Nothing is pushed.

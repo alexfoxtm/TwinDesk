@@ -1121,6 +1121,7 @@
   "Rename": "重新命名",
   "Reply": "回覆",
   "Reply here once the phone shows this chat’s notification again.": "手機再次顯示此聊天的通知後，即可在此回覆。",
+  "This notification expired. Reply from the next notification.": "此通知已過期。請從下一則通知回覆。",
   "Resolution": "解析度",
   "Restart": "重新啟動",
   "Restart TwinDesk": "重新啟動 TwinDesk",

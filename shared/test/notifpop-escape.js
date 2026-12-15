@@ -22,6 +22,10 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 // The manager's SHOW_MS (shared/notifpop.js): a pop-up closes this long after it last changed.
 const SHOW_MS = 7000;
 
+// The page has no i18n runtime here, so t() shows the English source: the expired notice must
+// point at the next notification, never suggest that the kept draft can send to the expired offer.
+const EXPIRED_NOTICE = 'This notification expired. Reply from the next notification.';
+
 // The manager's own timers run on a controlled clock, so advancing time fires what is due in
 // order. A truthy handle only says a timer was once set; this proves the window actually closes,
 // and that a mutant which skips the re-arm leaves it open.
@@ -223,6 +227,13 @@ function escape(page) {
     pop.gone('A');
     assert.strictEqual(winOf(pop, 'A').expired, true, 'the offer expired but the draft window stays');
     assert.strictEqual(aWin.closed, false, 'the expired draft’s window stays while typing');
+    assert.strictEqual(page.document.els.notice.textContent, EXPIRED_NOTICE, 'without a draft: the notice points at the next notification');
+    assert.strictEqual(page.document.els.send.disabled, true, 'an expired offer cannot send');
+    page.document.els.replyBox.value = 'half a thought';
+    escape(page);
+    assert.strictEqual(page.document.els.notice.textContent, EXPIRED_NOTICE, 'with a kept draft: the same notice, not a promise to resend it');
+    assert.strictEqual(page.document.els.send.disabled, true, 'the kept draft cannot send to the expired offer');
+    assert.strictEqual(page.document.els.replyBox.value, 'half a thought', 'the draft words stay');
     page.document.els.replyBox.value = '';
     escape(page);
     assert.strictEqual(winOf(pop, 'A').typing, false, 'the expired draft stops typing');

@@ -1184,6 +1184,7 @@
   "Rename": "Переименовать",
   "Reply": "Ответить",
   "Reply here once the phone shows this chat’s notification again.": "Ответьте здесь, когда телефон снова покажет уведомление этого чата.",
+  "This notification expired. Reply from the next notification.": "Это уведомление устарело. Ответьте из следующего уведомления.",
   "Resolution": "Разрешение",
   "Restart": "Перезапустить",
   "Restart TwinDesk": "Перезапустить TwinDesk",
