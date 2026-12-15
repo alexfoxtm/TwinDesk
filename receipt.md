@@ -5777,14 +5777,18 @@ Scope: the renderer only. No popup, no notification rules, no IPC, no device, no
 
 ## Measured
 
-`node mac/bench/notif-history-bench.js 10 90` - 900 unchanged pushes (10/s for 90 s), 600 synthetic multi-device items (300 notifications from five devices, plus clipboard, files and calls), 400 shown, a fresh `structuredClone` per push, median of 7, fake DOM:
+`BENCH_REPS=7 node mac/bench/notif-history-bench.js 10 90` - 900 unchanged pushes (10/s for 90 s), 600 synthetic multi-device items, 400 shown, a fresh `structuredClone` per push, median of 7, fake DOM. `BENCH_REPS` defaults to 5, so a median of seven needs it in the command.
 
-| | list rebuilds | rows rebuilt | nodes created | ms, clock advancing | ms, clock frozen |
-|---|---|---|---|---|---|
-| before `9015a9a4` | 6 | 2,400 | 23,736 | 9,342.3 | 4,433.6 |
-| after `8859ee84` | 0 | 0 | 0 | 8,316.0 | 9,313.9 |
+The 300 notifications are a stress, not the real size: the Mac keeps 50 (`mac/notifs.js:340`) and the shared pop-up/history list keeps 50 (`shared/notifacts.js:176`). At the real cap the same benchmark (a scratch runner that reads the file, replaces the notification loop's 300 with 50 and corrects the printed item count; `mac/bench/notif-history-bench.js` is unchanged and the worktree stayed clean) has 350 items, all shown under the 400 cap.
 
-The counts are deterministic. The ms swings with machine load between runs (the after row's advancing/frozen pair is within that noise), so the honest reading is the delta between advancing and frozen: before, the clock-only rebuilds cost about half the push time; after, none are built.
+| State | Code | list rebuilds | rows rebuilt | nodes created |
+|---|---|---|---|---|
+| stress: 300 notifications, 600 items, 400 shown | before `9015a9a4` | 6 | 2,400 | 23,736 |
+| stress: 300 notifications, 600 items, 400 shown | after `8859ee84` | 0 | 0 | 0 |
+| real cap: 50 notifications, 350 items, 350 shown | before `9015a9a4` | 6 | 2,100 | 20,700 |
+| real cap: 50 notifications, 350 items, 350 shown | after `8859ee84` | 0 | 0 | 0 |
+
+The counts are deterministic and reproduce. The ms is not evidence and is not compared here: the same runs give advancing/frozen pairs of 2,186.7/5,058.6 (stress before), 4,682.7/1,765.3 (stress after), 1,747.2/1,855.2 (cap before) and 2,847.5/1,023.3 (cap after), while an earlier run recorded 9,342.3/4,433.6 and 8,316.0/9,313.9. The sign and size move with machine load, and advancing also pays the in-place ageing work, so the advancing-minus-frozen delta does not isolate the rebuilds; the earlier "about half the push time" cannot be concluded from it.
 
 ## Tests
 
@@ -5792,12 +5796,13 @@ The counts are deterministic. The ms swings with machine load between runs (the 
 |---|---|---|
 | Activity renderer | `node shared/timeline.js` (from the repo root: `node shared/test/timeline.js`) | pass; the new row-identity assertion fails on `9015a9a4` (verified before the fix) |
 | Syntax | `node --check shared/ui-timeline.js shared/test/timeline.js mac/bench/notif-history-bench.js` | pass |
-| Mac feature wiring | `node shared/test/i18n-mac-features.js` · `node shared/test/kinds-mac-window.js` | pass |
+| Mac feature wiring | `node shared/test/i18n-mac-features.js` | pass |
+| Actual pages | `node shared/test/kinds-mac-window.js` | skipped, not passed: with no Electron it prints `kinds-window: run with Electron to check the actual pages` and exits 0; Electron is not installed in this worktree |
 
 ## Limits
 
 - The per-push formatting is still there and still measured: `TL.build` over the whole state, the two filters and the key stringify (about 2.5 s of the 900 pushes for build alone in a split profile). The renderer receives a fresh structured clone on every push, so there is no object identity to memoize on, and an exact content signature would duplicate `timeline.js`'s field knowledge in the renderer. Left alone rather than made unsafe.
-- The benchmark's DOM is fake, so node creation is cheaper than Chromium's: the ms is a lower bound and the node count is the honest part. Nothing was measured on a real window.
+- The benchmark's DOM is a stub, so its ms is not a real window's time; only the rebuild and node counts are used as evidence. Nothing was measured on a real window.
 - `shared/ui-history.js`'s notification list branch is only created with `{list: true}`, which no Mac page passes, so there was no work to measure there.
 - No real notification, device, input, contact, signing, stash, push, delegation or heavy build. The commits are local.
 
@@ -5835,17 +5840,17 @@ The regression is synthetic: a 400-character prefix plus a changed suffix, a fak
 
 ## Benchmark (counts unchanged)
 
-`BENCH_REPS=3 node mac/bench/notif-history-bench.js 10 90` - 900 unchanged pushes, 600 synthetic multi-device items, 400 shown, median of 3:
+`BENCH_REPS=3 node mac/bench/notif-history-bench.js 10 90` - 900 unchanged pushes, 600 synthetic multi-device items, 400 shown, median of 3. Its 300 notifications are a stress; the Mac keeps 50 (`mac/notifs.js:340`), and the cap-50 run is in the repaint receipt above.
 
-| | list rebuilds | rows rebuilt | nodes created | ms, clock advancing | ms, clock frozen |
-|---|---|---|---|---|---|
-| `ead95b4c` (receipt's recorded counts) | 0 | 0 | 0 | - | - |
-| this change | 0 | 0 | 0 | 4,002.4 | 3,594.3 |
+| | list rebuilds | rows rebuilt | nodes created |
+|---|---|---|---|
+| `ead95b4c` (receipt's recorded counts) | 0 | 0 | 0 |
+| this change | 0 | 0 | 0 |
 
-The fix runs only on the in-place branch and writes no DOM, so the deterministic counts are unchanged. The ms is machine noise and a fake-DOM lower bound.
+The fix runs only on the in-place branch and writes no DOM, so the deterministic counts are unchanged. The ms from these runs is machine noise and is not used as evidence.
 
 ## Limits
 
-- The fake DOM makes node creation cheaper than Chromium's: the ms is a lower bound, and nothing was measured on a real window.
+- The fake DOM makes the ms not a real window's time; nothing was measured on a real window.
 - No real notification, device, input, contact, signing, stash, push, delegation or heavy build.
 - The per-push normalization (`TL.build`, the filters, the key stringify) is unchanged.
