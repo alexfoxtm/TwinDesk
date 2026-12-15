@@ -7114,3 +7114,56 @@ Both implementations were checked on their own: the committed regression loops o
 - Node v26.15.0 on this Mac. The bind is stubbed in-process: no real relay socket, port 47802, ADB device or cable is involved, so a real `EADDRINUSE` and its recovery are not exercised.
 - The probe is a disposable scratch file in `$TMPDIR`; it is not committed.
 - No device, screen input, contacts, real relay, signing, stash, push, delegation or heavy build ran.
+
+---
+
+# Receipt: Mac proximity lock documentation (SubQ writer, round 1/3)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-2287154c-7a7526899d5a0d3f`
+- Branch: `t3/document-mac-proximity-lock`, base `bed42130` (this worktree's starting commit)
+- Head: this commit (the receipt is committed with it)
+- Files: `docs/permissions.md`, `docs/tests.md`, this receipt. No product code, no guide or other external copy, no push, no device.
+
+## Why
+
+The optional Mac proximity lock (General › Security › Lock Mac when the phone disconnects) existed in code and tests but in no doc. `docs/permissions.md` is where who-may-do-what lives, and `docs/tests.md` is the coverage map.
+
+## Verified from the sources
+
+Read: `shared/proximity-lock.js`, `shared/proximity-lock-prompt.js`, `shared/preload-proximity-lock.js`, `shared/proximity-lock.html`, `mac/proximity-lock.js`, `mac/main.js`, `mac/mesh/main.js`, `mac/ipc.js`, `mac/mesh/ipc.js`, `mac/store.js`, `mac/ui-general.js`, `shared/test/proximity-lock.js`, `shared/test/i18n-mac.js`, `shared/test/i18n-mac-general.js`.
+
+| Behavior | Where |
+|---|---|
+| Off by default; only an explicit boolean opts in | `mac/store.js` (`proximityLock: false`, sanitized with `=== true`), `mac/ipc.js` / `mac/mesh/ipc.js` `setProximityLock` (non-boolean ignored), `shared/test/i18n-mac.js` (a stored string cannot opt in) |
+| Arms only on an unexpected close of the exact tracked, authenticated, unreleased phone session, with no other paired phone | `shared/proximity-lock.js` `connected` / `disconnected` / `_eligible`, `shared/test/proximity-lock.js` |
+| 15 seconds from when Cancel is visible, not from the drop; ticks recheck the guards; one lock | `shared/proximity-lock.js` `COUNTDOWN_MS`, `_tick`, `shared/proximity-lock-prompt.js` `ready`, `shared/test/proximity-lock.js` |
+| Cancel, reconnect, Forget, manual disconnect, setting off, suspend/resume, screen lock/unlock, session change, leaving the Wi-Fi group, Bluetooth off, welcome, quit or mode switch | `mac/proximity-lock.js` power events and `reset`, `mac/main.js`, `mac/mesh/main.js`, `mac/ipc.js`, `mac/mesh/ipc.js`, `shared/test/proximity-lock.js` subtest "cancellation consumes the attempt" |
+| Lock guards: awake, unlocked, active session, helper running, not occupied or being replaced, still paired, system active or idle; the lock itself only while the console is this user's and unlocked | `mac/proximity-lock.js` `canLock` and `lock`, `consoleUnlocked` |
+| Close classification: only a genuine loss is unexpected; graceful, BYE, released, refused, forgotten, shutdown and Bluetooth-to-IP fallback are not | `shared/test/proximity-lock.js` against `mac/server.js` and `mac/mesh/server.js` classes |
+| Platform limit: the Mac app only; phones trigger it, are never locked, and no other platform installs it | `mac/proximity-lock.js` is the only installer; `shared/proximity-lock.js` accepts only `P.isPhoneOs` sessions; the prompt is an Electron `BrowserWindow` |
+
+## Docs added
+
+- `docs/permissions.md`, a row in "Pairing and the session": allowed and denied paths, the countdown, the cancel paths and the platform limit.
+- `docs/tests.md`, one Existing coverage row for the proximity lock test.
+
+No new doc file was created, so no router row was needed.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` is 22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Proximity lock, first run | `node shared/test/proximity-lock.js` | 1 (15 pass, 2 fail: both "Cannot find module 'ws'" from `mac/embedded-media.js`, reached through `mac/server.js` and `mac/mesh/server.js`) |
+| Proximity lock with `ws` | `NODE_PATH=<another worktree>/mac/node_modules node shared/test/proximity-lock.js` | 0 (17 pass, 0 fail) |
+| Mac settings default and IPC | `node shared/test/i18n-mac.js` | 0 |
+| General settings switch | `node shared/test/i18n-mac-general.js` | 0 |
+
+The first run's two failures are the host close-classification subtests, which load the real Mac server classes; the 13 pure proximity subtests passed. With `ws` on `NODE_PATH` (the hosted gate installs it) all 17 pass. The log is `~/orca/tmp/proximity-lock.log`.
+
+## Limits
+
+- The prompt window was never shown, no Mac was locked, and the helper was never run: this is the synthetic test plus source reading only.
+- The guide pages still do not mention this setting. They are user-facing copy and were left alone.
+- Nothing is pushed.
