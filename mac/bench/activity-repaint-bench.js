@@ -16,14 +16,23 @@
 // row that is on screen, not a detached one. A bucket that ages the times but leaves no record is
 // a failure, so a detached observer cannot pass as zero.
 //
+// After those ticks and that Copy, one visible edit is measured with the clock held still: the
+// edited notification row's Copy is focused, its title changes, and a fresh clone is rendered.
+// A fresh, equivalent observer is drained again and must see exactly that row replaced (one list
+// rebuild, one row, one element added and removed), the unchanged sibling row and its button
+// kept, focus back on the rebuilt row's new Copy action, and that Copy reading the edited item.
+// Focus counts only on that new button: an ignored edit keeps the old row and its focused button,
+// which is not a restore.
+//
 // The counts are the evidence, not the time: there is no timing threshold and the elapsed time is
 // not compared. Chrome is used as installed, with no npm dependency. `CHROME` overrides the
 // browser path; `TIMELINE` is a path to another renderer revision (a scratch copy of the
 // pre-optimization page), which is checked by the same assertions - a revision without the
-// in-place repaint is expected to exit 1. `PUSHES` sets the push count.
+// in-place repaint is expected to exit 1, and one with it but without the focus restore
+// (`7469fe08`) is expected to exit 1 on the edit's focus case alone. `PUSHES` sets the push count.
 //
-// Exit: 0 the renderer kept its rows, focus and Copy state across every bucket; 1 an assertion
-// failed or the page errored; 2 no Chrome, so nothing ran.
+// Exit: 0 the renderer kept its rows, focus and Copy state across every bucket and restored focus
+// after the edit; 1 an assertion failed or the page errored; 2 no Chrome, so nothing ran.
 'use strict';
 
 const { spawnSync } = require('child_process');
@@ -99,6 +108,9 @@ console.log(`list rebuilds: ${r.rebuilds} (${r.rowsRebuilt} rows rebuilt) · ele
 console.log(`row node kept: ${yes(r.sameRow)} · Copy button kept: ${yes(r.sameButton)} · focus kept: ${yes(r.focusKept)} · "Copied" label kept: ${yes(r.copyLabelKept)}`);
 console.log(`live row's time aged: ${r.timeAfter == null ? 'UNMEASURED' : yes(r.timeAdvanced)} (${JSON.stringify(r.timeBefore)} -> ${r.timeAfter == null ? 'no live time element' : JSON.stringify(r.timeAfter)}; seconds ${r.timeBeforeSeconds} -> ${r.timeAfterSeconds}, expected ${r.timeExpected})`);
 console.log(`live row's Copy after the ticks: ${r.copyText == null ? 'UNMEASURED (no live Copy button)' : JSON.stringify(r.copyText) + ' · matches its own item: ' + yes(r.copyText === r.expectedCopy)}`);
+console.log(`single edit (clock held): ${r.editRebuilds} list rebuild(s) · ${r.editRowsRebuilt} row rebuilt · elements added/removed: ${r.editElementsAdded}/${r.editElementsRemoved} · edited row replaced: ${yes(r.editRowReplaced)} · sibling kept: ${yes(r.editSiblingKept)} (its button: ${yes(r.editSiblingButtonKept)})`);
+console.log(`  focus restored on the rebuilt Copy: ${yes(r.editFocusRestored)} · focus lost: ${yes(r.editFocusLost)} · active after: ${r.editActiveAfter}`);
+console.log(`  edited row shows the new title: ${yes(r.editTitleCurrent)} (${JSON.stringify(r.editShownTitle)}) · edited Copy: ${r.editCopyText == null ? 'UNMEASURED (no live Copy button)' : JSON.stringify(r.editCopyText) + ' · expected ' + JSON.stringify(r.editExpectedCopy)}`);
 
 const failures = [];
 if (r.notifications !== 50) failures.push(`the state has ${r.notifications} notifications, not the Mac's 50`);
@@ -121,9 +133,24 @@ else if (r.timeAfterSeconds !== r.timeExpected) failures.push(`the live row's ti
 else if (r.timeAfterSeconds <= r.timeBeforeSeconds) failures.push("the live row's relative time did not advance");
 if (r.copyText == null) failures.push('the live row has no Copy button, so Copy was not measured');
 else if (r.copyText !== r.expectedCopy) failures.push(`the live row's Copy read ${JSON.stringify(r.copyText)}, not its item's current ${JSON.stringify(r.expectedCopy)}`);
+// The single edit: exactly the edited row is replaced, the sibling is untouched, focus comes
+// back to the rebuilt row's Copy, and that Copy reads the edited item.
+if (r.editPushes !== 1) failures.push(`${r.editPushes} edit pushes, expected 1`);
+if (r.editRebuilds !== 1) failures.push(`${r.editRebuilds} list rebuilds on the edit, expected 1 (only the edited row)`);
+if (r.editRowsRebuilt !== 1) failures.push(`${r.editRowsRebuilt} rows rebuilt on the edit, expected 1`);
+if (r.editElementsAdded !== 1) failures.push(`${r.editElementsAdded} elements added on the edit, expected 1`);
+if (r.editElementsRemoved !== 1) failures.push(`${r.editElementsRemoved} elements removed on the edit, expected 1`);
+if (!r.editRowReplaced) failures.push('the edited row was not the one replaced');
+if (!r.editSiblingKept) failures.push('the unchanged sibling row was replaced');
+if (!r.editSiblingButtonKept) failures.push("the unchanged sibling row's Copy button was replaced");
+if (!r.editFocusRestored) failures.push("the visible edit did not restore focus to the rebuilt row's Copy action");
+if (r.editFocusLost) failures.push('the visible edit lost focus to the body');
+if (!r.editTitleCurrent) failures.push(`the edited row shows ${JSON.stringify(r.editShownTitle)}, not the edited title`);
+if (r.editCopyText == null) failures.push('the edited row has no Copy button, so its Copy was not measured');
+else if (r.editCopyText !== r.editExpectedCopy) failures.push(`the edited row's Copy read ${JSON.stringify(r.editCopyText)}, not its item's current ${JSON.stringify(r.editExpectedCopy)}`);
 if (failures.length) {
   console.error(`\n${failures.length} failure(s):`);
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log('ok: time-only ticks rebuilt nothing and kept the row, its focus and its Copy state; the live row aged and its Copy is current');
+console.log('ok: time-only ticks rebuilt nothing and kept the row, its focus and its Copy state; the live row aged and its Copy is current; the single edit replaced only its row, kept the sibling, restored focus and its Copy is current');
