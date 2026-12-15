@@ -10270,3 +10270,40 @@ Fixture `~/orca/tmp/updater-wide/fixture.html` follows the scratch `review214.mp
 - The node suites run in a synthetic DOM (node `vm`), not real browser focus.
 - The docs merge is a row-prefix replacement, not a textual merge: it asserts exactly one row starts with each prefix. A future rename of either row would fail the script rather than silently skip it.
 - The receipt merge is append-only by construction and was checked by prefix and tail equality, not by semantic dedupe.
+
+---
+
+# Receipt: whitespace-flattened comparison keys for the iOS Files Cancel labels (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-4d73e37a-160f765e51fc2bf2`
+- Branch: `t3/ios-files-cancel-accessibility-collisions`, base `704b4d95`
+- Files: `ios/TwinDesk/UI/FilesView.swift`, `ios/test/run-files-view.py`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+`cancelLabels()` grouped sends and checked for collisions by raw string. A screen reader trims and collapses runs of whitespace, so `Q1 notes.txt` and `Q1  notes.txt` (two spaces) read the same, yet counted as different names: neither got an ordinal and both announced `Cancel sending Q1 notes.txt`. The final collision check had the same hole: after numbering, `x (1 of 2)` and `x  (1 of 2)` are distinct strings but the same read name, so the global renumber did not run either.
+
+## What changed
+
+- `spoken(_:)` in `cancelLabels()` trims and collapses every whitespace run to one space. It is only a comparison key: the emitted label still carries the raw leaf, with its raw spacing kept (`Q1  notes.txt` stays double-spaced).
+- Only three uses: the per-name `counts`, the `seen`/`places` grouping, and the final `Set(bases.map(spoken))` check that decides the global renumber. The leaf read per send, the order (oldest first), the `tr()` strings, the ordinal ` ({index} of {count})`, the `cancel(b.id)` action and the leaf-only path privacy are unchanged.
+- Reads stay bounded: `keys` is `leaves.mapValues(spoken)`, so no batch name is read again in the ordinary case. The renumber branch still rereads each leaf once, as before.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `python3 ios/test/run-files-view.py` | 1 (`6 files view check(s) failed`: both `the three names stay distinct once whitespace is collapsed`, `the oldest whitespace twin is 1 of 3`, `the second twin keeps its raw double space, 2 of 3`, `the trailing-space twin keeps it, 3 of 3`, `the renumber pass numbers all three by place`) |
+| Recording fixture after the fix | `python3 ios/test/run-files-view.py` | 0 (`files-view: send row and transfer rows passed`) |
+| Whole-view SDK typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | 0 (`files-view-typecheck: the whole FilesView, body and transfer rows, typechecks against the iPhoneOS SwiftUI SDK`) |
+| iOS translations | `node shared/test/ios-i18n.js` | 0 (`ios-i18n: 1195 texts in 8 languages, placeholders checked`) |
+
+The new checks cover three whitespace twins (`Q1 notes.txt`, `Q1  notes.txt`, `Q1 notes.txt `): three different labels, three different once collapsed, the raw spacing kept, and `1 of 3` to `3 of 3` in start order. The ordinal-looking case (`x`, `x`, `x  (1 of 2)`) asserts the global renumber runs and all three read distinct after collapse, `1 of 3` to `3 of 3`. The measured read counts are unchanged: 30 / 60 leaf reads for 30 / 60 sends, 90 / 180 for the whole list, 60 for 30 colliding sends.
+
+## Limits
+
+- The fixture compiles against recording SwiftUI stubs. No VoiceOver speech was checked; the assertions read the label strings, not a platform accessibility tree.
+- The SDK typecheck compiles the page only: no run, layout, rendering, device or Split View resize.
+- Whitespace is the only normalization: case and Unicode form still compare as different.
+- No device or screen input, no contacts, no signing, no stash, no push, no delegation and no heavy build were used.
