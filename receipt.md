@@ -4135,3 +4135,19 @@ No runtime file changed. No device, input, contact, credential, real signing, he
 Coordinator verification for 0f188149 on ae704d7d
 
 Astra passed the routing change. The first sweep passed 509 of 510 checks. The sole failure was the two-device signing fixture at line 621. After integrating ae704d7d the corrected fixture, Mesh actions and adjacent notification tests all exited 0. The unchanged network cache suite passed 36 of 36 on 40e22365. No real messages or device input.
+
+## 2026-12-15 · Fork build counter 174 (SubQ writer)
+
+- Worktree `~/.t3/worktrees/twindesk/t3-da83893f-a73ba257bf4dc799`, branch `t3/stage-build-174`, base `de69cb56`.
+- Files: `ios/ForkBuild.xcconfig`, this receipt. No build, device, signing, contacts, push, stash or delegation.
+
+**Scope.** One line: `CURRENT_PROJECT_VERSION = 173` → `174` in `ios/ForkBuild.xcconfig`. macOS and iOS read it as `CFBundleVersion`; Android adds 100000 for `versionCode` (100174). Every other line and file is unchanged.
+
+**Evidence (exit read from the log).**
+
+| Check | Command | Result |
+|---|---|---|
+| Counter read | `sh mac/scripts/fork-build.sh .` | `174`, exit 0 |
+| Diff | `git diff --stat` | `ios/ForkBuild.xcconfig`, 1 insertion, 1 deletion |
+
+**Limits.** The counter was staged only. No app build, install, signing, device, contact or push ran, so the distributed 174 artifact is not produced or verified here.
