@@ -7114,3 +7114,98 @@ Both implementations were checked on their own: the committed regression loops o
 - Node v26.15.0 on this Mac. The bind is stubbed in-process: no real relay socket, port 47802, ADB device or cable is involved, so a real `EADDRINUSE` and its recovery are not exercised.
 - The probe is a disposable scratch file in `$TMPDIR`; it is not committed.
 - No device, screen input, contacts, real relay, signing, stash, push, delegation or heavy build ran.
+
+---
+
+# Receipt: Files transfer focus checked in a real browser DOM (SubQ writer, round 1/3)
+
+- Worktree: this one, branch `t3/files-transfer-focus-check` at `bed42130`. That is an ancestor
+  of `origin/main` (`26745190`), which already carries the fix (`302e4a92`, integrated through
+  `72a3d9cf`): this branch's base predates it, which is why this tree's runtime is red below.
+  `mac/ui-files.js` and `shared/ui-outbox.js` are identical between `72a3d9cf` and `origin/main`.
+- Runtime under test: `72a3d9cf` (the fix `18974c35` plus its fixture), extracted with `git show`
+  into disposable scratch only. Nothing from it was written into the worktree.
+- Files: `receipt.md` only. No product code changed. `AGENTS.md` needed no rule change.
+  `docs/tests.md` gets no row: no test in this tree asserts the rule (see "The optional regression").
+- Why: the `72a3d9cf` fixture and its receipt checked focus in a hand-written synthetic DOM that
+  models focus and the blur on removal. This checks whether the browser agrees, since the model
+  could be wrong.
+
+## What ran
+
+Scratch (disposable, `mktemp`): `~/orca/tmp/files-transfer-focus.913KJu`.
+
+- The `72a3d9cf` runtime (`mac/ui-files.js`, `shared/ui-outbox.js`) and its fixture, and this
+  tree's two runtime files with the same fixture, each through
+  `node shared/test/ui-files-transfer-focus.js` (Node 22.24.0).
+- A standalone HTML fixture that renders the actual `mac/ui-files.js` and `shared/ui-outbox.js`
+  with synthetic state in the real document, so `focus()`, the blur on removal and
+  `document.activeElement` are the browser's own. Run headless with no user profile:
+
+```
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
+  --no-first-run --no-default-browser-check --user-data-dir="$(mktemp -d)" \
+  --virtual-time-budget=3000 --dump-dom "file://<fixture>.html" | grep -q '<p id="summary">PASS'
+```
+
+Chrome 158.0.8127.108. Each case asserts its precondition (the Pause/Resume really had focus
+before the redraw) so a check cannot pass vacuously.
+
+| Case (Direct and Multi-device; 3 storage profiles) | Fixed runtime `72a3d9cf` | This tree's runtime |
+|---|---|---|
+| Ordinary progress (b1 10% → 20%, same order) | keeps the focus on b1's new Pause | fails: focus is on `<body>` |
+| Reorder (`[b1, b2]` → `[b2, b1]`, b2 focused) | follows b2 to the first row | fails: focus is on `<body>` |
+| Disappearance (b2 focused, redrawn as `[b1]`) | `<body>`, never another Pause | passes (same) |
+| No user profile (empty stub, the browser's own `localStorage` in a fresh profile, and a denied storage that throws) | all pass | all pass |
+| Outbox ordinary update (rename) | keeps the focus on o1's new Resume | fails: focus is on `<body>` |
+| Outbox reorder (`[o1, o2]` → `[o2, o1]`) | follows o2 | fails: focus is on `<body>` |
+| Outbox removal | `<body>`, never another Resume | passes (same) |
+| Cancel identity | one element for the page's life | one element |
+| Browser fact: a detached button takes no focus | passes | passes |
+
+Verdicts: `72a3d9cf` 34/34 PASS; this tree 20 passed, 14 failed. The synthetic fixture on this
+tree's runtime stops at the first assertion (`Direct: focus stays on the same batch's Pause`), so
+the browser fixture is what enumerates all 14.
+
+## Mutants (scratch-only edits to the `72a3d9cf` runtime)
+
+| Mutant | Browser verdict |
+|---|---|
+| m1: always focus the last Pause after the redraw | FAIL 12: reorder and disappearance in every mode/profile (`expected <button> "Pause" in "Sending b2.txt …", got … "Sending b1.txt …"`) |
+| m2: when the focused batch is gone, focus the first | FAIL 6: disappearance only (`expected <body>, got <button> "Pause" in "Sending b1.txt …"`) |
+| m3: always focus the last Resume | FAIL 2: outbox reorder and removal |
+
+## Exits (read from the logs, not a notification)
+
+| Check | Command | Exit |
+|---|---|---|
+| Synthetic, fixed runtime | `node shared/test/ui-files-transfer-focus.js` (scratch) | 0 |
+| Synthetic, this tree | the same fixture with `HEAD`'s two runtime files | 1 (`AssertionError: Direct: focus stays on the same batch's Pause`) |
+| Browser, fixed runtime | the headless command above | 0 (`PASS - 34 passed, 0 failed`) |
+| Browser, this tree | same | 1 (`FAIL - 20 passed, 14 failed`) |
+| Browser, m1 | same | 1 (`FAIL - 22 passed, 12 failed`) |
+| Browser, m2 | same | 1 (`FAIL - 28 passed, 6 failed`) |
+| Browser, m3 | same | 1 (`FAIL - 32 passed, 2 failed`) |
+
+Chrome itself exits 0 in every run; the browser verdict's exit is the `grep -q` for the PASS
+summary, as the Photos browser fixture does.
+
+## The optional regression
+
+Not added on this branch, because it is not meaningful here. A committed browser fixture would
+load this tree's pre-fix `mac/ui-files.js`/`shared/ui-outbox.js` and fail ordinary progress and
+reorder (the table above), and the `72a3d9cf` runtime may not be copied into the tree ("from git
+show only in disposable scratch", and no product changes). Committing it with those checks
+skipped would assert nothing today. On a branch that includes `302e4a92` (`origin/main` already
+does), the fixture is green - 34/34 above is that same runtime - and can be committed with its
+`docs/tests.md` row; this branch is behind main.
+
+## Limits
+
+- Headless Chrome on macOS, not the Electron app, not a rendered visual, not CI. No screenshot or
+  pixel check; focus styling (`:focus-visible`), tab order, screen readers and window activation
+  were not checked (`document.hasFocus()` was true).
+- The page code is real, but the UI kit around it is a stand-in and the state is synthetic: no real
+  file transfer, peer, socket, device or input. No click or key: `focus()` is called directly.
+- The fixture and the mutant runtimes are scratch only and not committed. Nothing is pushed.
+- No device, input, contact, signing, stash, push, delegation or heavy build ran.
