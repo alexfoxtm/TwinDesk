@@ -10307,3 +10307,38 @@ The new checks cover three whitespace twins (`Q1 notes.txt`, `Q1  notes.txt`, `Q
 - The SDK typecheck compiles the page only: no run, layout, rendering, device or Split View resize.
 - Whitespace is the only normalization: case and Unicode form still compare as different.
 - No device or screen input, no contacts, no signing, no stash, no push, no delegation and no heavy build were used.
+
+---
+
+# Receipt: localized Cancel string coverage in the iOS Files fixture (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3e6c84f3-5d0a9ce09971195c`
+- Branch: `t3/localized-cancel-test-coverage`, base `f44639ed`
+- Files: `ios/test/run-files-view.py`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+`run-files-view.py` exercised the Cancel labels only through a stub `tr` that returned the English key, so a localized template, a word order that moves the name, or a `/` inside the ordinal was never run. The shipped catalogs already place the name differently in German and Turkish and put a `/` in the Turkish and Chinese ordinal, which is also the path separator the leaf reduction uses.
+
+## What changed
+
+- The harness now defines only the catalog surface (`I18n.shared.text`) and compiles the production `tr`, `trVar` and `plain` extracted from `ios/TwinDesk/Core/I18n.swift`, so substitution, one-pass placeholder filling and `plain()` are the real ones.
+- The binary loads each shipped catalog (`Lang/<code>.json`) through `JSONSerialization`, filtered the way production filters empty values, and runs the existing `cancelLabels()` against it for `de`, `es`, `he`, `pt-BR`, `ru`, `tr`, `zh-CN` and `zh-TW`. English stays the empty catalog, so every earlier check is unchanged.
+- Per language it checks: both Cancel templates are really translated; the name stays whole and two sends read apart; the placeholders are filled; the numbered template carries its place and count; German ends with the verb and Turkish starts with the name; a folder path is reduced to its leaf; three whitespace twins get three labels that stay distinct once collapsed; and a literal ordinal-looking name is handled by word order and by the `/` separator (German and Turkish leave no reachable suffix, Turkish and Chinese ordinals are split by the leaf reduction, the trailing-ordinal languages renumber every send).
+- `docs/tests.md` describes the added coverage in the Files page prose and its row. No product file changed.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Files page fixture | `python3 ios/test/run-files-view.py` | 0 (`files-view: send row and transfer rows passed`, 139 `ok:` lines, no `FAIL:`) |
+
+The log is `~/orca/tmp/run-files-view-localized.log`. The measured read counts are unchanged: 30 / 60 leaf reads for 30 / 60 sends, 90 / 180 for the whole list, 60 for 30 colliding sends.
+
+## Limits
+
+- The fixture compiles against recording SwiftUI stubs and reads label strings only: no VoiceOver speech, layout, rendering, device or Split View resize is checked.
+- The catalogs are read as files on macOS; no iPhone bundle lookup, language switch or saved preference is exercised.
+- Only the Cancel templates are localized here, not every string in the Files page.
+- No product edits, no device or screen input, no contacts, no signing, no push, no stash, no delegation and no heavy build were used.
