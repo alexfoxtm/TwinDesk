@@ -140,7 +140,7 @@ assert.match(sessSel().opts[0].label, /a@b\.c/);
 assert.strictEqual(sessSel().parent.hidden, false);
 assert.strictEqual(credHidden(), true, 'saved: no Apple ID or password fields');
 button('Install TwinDesk').click();
-assert.deepStrictEqual(sent.pop(), { a: 'installSaved', saved: { udid: 'U9', email: 'a@b.c' } });
+assert.deepStrictEqual(sent.pop(), { a: 'installSaved', saved: { for: 'U1', udid: 'U9', email: 'a@b.c' } });
 sessSel().change('typed');
 assert.strictEqual(credHidden(), false, 'another Apple ID: the fields');
 const pw = find(inst(), (n) => n.tag === 'input' && n.type === 'password')[0];
@@ -313,7 +313,12 @@ assert.match(card('Expired').children.find((c) => c.label).label.textContent, /T
 const expInputs = () => find(card('Expired'), (n) => n.tag === 'input');
 assert.ok(expInputs().every((i) => i.parent.hidden), 'saved: no fields');
 find(card('Expired'), (n) => n.tag === 'button' && n.textContent === 'Refresh all')[0].click();
-assert.deepStrictEqual(sent.pop(), { a: 'revive', udid: 'U1', saved: { udid: 'U9', email: 'a@b.c' } });
+assert.deepStrictEqual(sent.pop(), { a: 'revive', udid: 'U1', saved: { for: 'U1', udid: 'U9', email: 'a@b.c' } });
+// The phone path is what the page showed (no saved binding): the click says so with a null binding,
+// and a phone-path click never carries a saved one.
+update(exp({ saved: null, phone: { signedIn: true }, expired: { udid: 'U1', name: 'An iPhone', seen: true, apps: [{ ...tdGone, bundleId: 'x', name: 'Other', twindesk: false }] } }));
+find(card('Expired'), (n) => n.tag === 'button' && n.textContent === 'Refresh all')[0].click();
+assert.deepStrictEqual(sent.pop(), { a: 'revive', udid: 'U1', saved: null });
 update(exp({ saved: null }));
 const signBtn = find(card('Expired'), (n) => n.tag === 'button' && n.textContent === 'Sign in and refresh all')[0];
 assert.ok(signBtn && !signBtn.disabled);

@@ -1324,16 +1324,24 @@ class IosSign extends EventEmitter {
     return other ? { udid: other, email: str(all[other].email, 200) } : null;
   }
 
-  // The saved session for a click, resolved once against what the page showed ({udid, email}):
-  // {saved, stale}. A different account, or an unknown identity on either side, is stale and
-  // refused; the same Apple ID on another device is still the person's choice, so it is offered.
+  // The saved session for a click, resolved once against what the page showed
+  // ({for, udid, email}): {saved, stale, phone}. The page's binding is the only thing a click may
+  // act on: with none, no saved copy is chosen and only the phone path the page showed is left.
+  // A binding for another target, a missing or expired current copy, or a changed account is
+  // stale and refused. Two known identities must be equal (trimmed, case-insensitive) even on
+  // the same device; two unknown ones match only on the same device.
   _savedFor(udid, shown) {
     const now = this._saved(udid);
-    if (!now || !shown || typeof shown !== 'object') return { saved: now, stale: false };
-    if (now.udid === shown.udid) return { saved: now, stale: false };
+    if (!shown || typeof shown !== 'object') return { saved: null, stale: false, phone: true };
+    const same = (v) => str(v, 64).toUpperCase();
+    if (!udid || same(shown.for) !== same(udid)) return { saved: null, stale: true, phone: false };
+    if (!now) return { saved: null, stale: true, phone: false };
     const account = (v) => str(v, 200).trim().toLowerCase();
     const was = account(shown.email);
-    return was && account(now.email) === was ? { saved: now, stale: false } : { saved: null, stale: true };
+    const is = account(now.email);
+    if (was && is) return was === is ? { saved: now, stale: false, phone: false } : { saved: null, stale: true, phone: false };
+    if (!was && !is && now.udid === same(shown.udid)) return { saved: now, stale: false, phone: false };
+    return { saved: null, stale: true, phone: false };
   }
 
   // Install (Install, Reinstall, an IPA chosen here) with the saved session: no Apple ID or password
@@ -1598,7 +1606,7 @@ class IosSign extends EventEmitter {
       if (known) req.state = known; // the same certificate and identity as before
       return this._start({ from: 'here', udid: u, all: true }, req);
     }
-    const { saved: s, stale } = this._savedFor(u, shown);
+    const { saved: s, stale, phone } = this._savedFor(u, shown);
     const state = s && this.kept[s.udid];
     if (state) {
       req.state = state;
@@ -1610,8 +1618,9 @@ class IosSign extends EventEmitter {
     // The iPhone's app refreshes only the device this session is bound to. A USB selection that
     // stays on another device must not ask the live session, and must not queue it: a later state
     // from that session would refresh the wrong device. refreshAll uses the same check. With no
-    // developer split there is one device, so the session check is not required.
-    if (this._ios() && this.phone && this.phone.signedIn) {
+    // developer split there is one device, so the session check is not required. The phone path
+    // is taken only when the page showed it (no saved binding), never after a saved choice.
+    if (phone && this._ios() && this.phone && this.phone.signedIn) {
       if (!this.developer || u === this._udid({ session: true })) return this._want({ now: true, all: true });
       return;
     }

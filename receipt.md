@@ -4118,3 +4118,25 @@ Files: `shared/iossign.js`, `shared/ui-ios-sign.js`, `shared/test/iossign.js`, `
 The clock test fixes `Date.now` to a set value and advances it across the margin: B is shown, C (another Apple ID) becomes the only usable copy, the click with B's binding is refused, and C with the same Apple ID is used. The single-read test replaces `_saved` with a counter that returns a session once and null after.
 
 Limitations: the binding is what the page passes; a caller that omits it keeps the old behavior. The same-account test compares the email in the kept facts, so a changed Apple ID email is read as another account and refused. The helper remains the authority for the state it receives. No helper build, device, real account or signing ran, and nothing was pushed.
+
+## 2026-12-15 · Saved session binding, final post-review pass
+
+Base `ac6f2964` (`ios: bind the saved session a click uses to what the page showed`). This is the final pass after an independent review of round 3; the prior worker edited the tree and ended before recording exits.
+
+What the pass does: the click's binding is now the page's `{for, udid, email}`. `_savedFor` refuses a binding for another target, a current copy that is missing or expired, or a changed account; two known emails must match (trimmed, case-insensitive) even on the same device, and two unknown identities match only on the same device. With no binding shown, no saved copy is chosen (`phone: true`), and `revive` takes the iPhone's own path only when the page showed it (no saved binding), never after a saved choice. The page sends `for: v.udid` with the saved session, and a phone-path click sends `saved: null`.
+
+Files: `shared/iossign.js`, `shared/ui-ios-sign.js`, `shared/test/iossign.js`, `shared/test/ui-ios-sign.js`, `docs/tests.md`, this receipt.
+
+| Check | Command | Exit |
+|---|---|---|
+| Main fixture | `~/orca/tmp/node-22.24.0/bin/node shared/test/iossign.js` | 8/10 runs 0 (`iossign: ok`); 2/10 the pre-existing "Two devices seen" race (`TypeError: ... reading 'phone-1'` at the kept-device assert) |
+| Same race at base | `git archive HEAD` copy, same command, 10 runs | 6/10 failed with the same `TypeError` (4/10 ok): the race is at the base, untouched here |
+| UI fixture | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-ios-sign.js` | 0, 3/3 (`ui-ios-sign: ok`) |
+| Adjacent | `iossign-headless.js`, `iossign-keyring.js` | 0 each |
+| Syntax | `node --check` on the four changed `.js` | 0 each |
+
+Run 1 of the main fixture before the implementation hunk was restored failed at `no shown binding: no saved copy` (1 !== 0); after restoring the captured final diff it passes, apart from the base race above. The tests are offline: the fixture stubs the release look (`_look`/`_release`) and the helper is a local script, so no release fetch, network, account, device, build or signing was involved.
+
+Unknowns from the prior worker: no test log from that session was found on disk (the worktree held only the edited files), so its own exit codes are unknown and not claimed here. While this pass ran, `shared/iossign.js` was observed reverted to the base content in the worktree at 13:28:54 with no reader process of ours writing there; the exact captured diff was restored byte-for-byte (`git diff` index `e245b3db..fa3663b0`) and is what this commit contains.
+
+Limitations: the helper remains the authority for the state it receives; the binding is what the page passes, so a caller that omits it gets the no-binding path. The same-account test compares the email in the kept facts, so a changed Apple ID email is read as another account and refused. Nothing was pushed.

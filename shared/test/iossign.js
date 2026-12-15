@@ -381,7 +381,18 @@ const until = async (what, fn) => {
   r.sign.kept[SAVED_OTHER] = { email: 'x@y.z', xcode_token: 't', xcode_token_expiry: String(FUTURE) };
   r.sign.setCfg({ keptFacts: { [SAVED_OTHER]: stateFacts(r.sign.kept[SAVED_OTHER]) } });
   assert.deepStrictEqual(r.sign.view.saved, { udid: SAVED_OTHER, email: 'x@y.z', other: true });
+  // No shown binding: never choose a saved copy, even one that is offered.
   r.sign.act({ a: 'installSaved' });
+  assert.strictEqual(reqs7.length, 0, 'no shown binding: no saved copy');
+  assert.match(r.sign.last.error.message, /No saved session/);
+  // A binding for another target is refused before the install, and the chosen IPA stays.
+  r.sign.ipa = 'Chosen.ipa';
+  r.sign.act({ a: 'installSaved', saved: { for: UDID2, udid: SAVED_OTHER, email: 'x@y.z' } });
+  assert.strictEqual(reqs7.length, 0, 'another target: refused');
+  assert.strictEqual(r.sign.ipa, 'Chosen.ipa', 'the IPA is left for the device it was chosen on');
+  r.sign.ipa = '';
+  const shownOther = { for: UDID, udid: SAVED_OTHER, email: 'x@y.z' };
+  r.sign.act({ a: 'installSaved', saved: shownOther });
   assert.strictEqual(reqs7.length, 1);
   assert.strictEqual(reqs7[0].req.udid, UDID);
   assert.strictEqual(reqs7[0].req.state.email, 'x@y.z');
@@ -391,6 +402,12 @@ const until = async (what, fn) => {
   r.sign.kept[UDID] = { email: 'a@b.c', xcode_token: 't', xcode_token_expiry: String(FUTURE) };
   r.sign.setCfg({ keptFacts: { [SAVED_OTHER]: stateFacts(r.sign.kept[SAVED_OTHER]), [UDID]: stateFacts(r.sign.kept[UDID]) } });
   assert.deepStrictEqual(r.sign.view.saved, { udid: UDID, email: 'a@b.c', other: false });
+  const shownOwn = { for: UDID, udid: UDID, email: 'a@b.c' };
+  // The same device with a changed account is refused, not used because its UDID matches.
+  r.sign.setCfg({ keptFacts: { [UDID]: { email: 'z@y.x', signedIn: true, until: Date.now() + 25 * 3600 * 1000 } } });
+  r.sign.act({ a: 'installSaved', saved: shownOwn });
+  assert.strictEqual(reqs7.length, 1, 'same source, another email: refused');
+  assert.match(r.sign.last.error.message, /No saved session for the Apple ID shown/);
   r.sign.setCfg({ keptFacts: { [SAVED_OTHER]: { email: 'x@y.z', signedIn: true, until: Date.now() - 1000 } } });
   assert.strictEqual(r.sign.view.saved, null);
   // Under a day left: the helper would insist on a password, so it isn't offered as a saved session.
@@ -409,18 +426,19 @@ const until = async (what, fn) => {
   facts({ email: 'a@b.c', signedIn: true, until: Date.now() + 25 * 3600 * 1000 },
     { email: 'x@y.z', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
   assert.deepStrictEqual(r.sign.view.saved, { udid: UDID, email: 'a@b.c', other: false }, 'shown with its own session');
+  const shownOwnCut = { for: UDID, udid: UDID, email: 'a@b.c' };
   facts({ email: 'a@b.c', signedIn: true, until: Date.now() + 3600 * 1000 },
     { email: 'x@y.z', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
   assert.strictEqual(r.sign.view.saved, null, 'crossed the margin: another account is not offered');
   const nSaved = reqs7.length;
-  r.sign.act({ a: 'installSaved' });
+  r.sign.act({ a: 'installSaved', saved: shownOwnCut });
   assert.strictEqual(reqs7.length, nSaved, 'installSaved refuses instead of signing another account');
   assert.match(r.sign.last.error.message, /No saved session/);
   r.sign.kept[SAVED_OTHER] = { email: 'A@B.c', xcode_token: 't', xcode_token_expiry: String(FUTURE) };
   facts({ email: 'a@b.c', signedIn: true, until: Date.now() + 3600 * 1000 },
     { email: 'A@B.c', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
   assert.deepStrictEqual(r.sign.view.saved, { udid: SAVED_OTHER, email: 'A@B.c', other: true }, 'the same Apple ID is still offered');
-  r.sign.act({ a: 'installSaved' });
+  r.sign.act({ a: 'installSaved', saved: shownOwnCut });
   assert.strictEqual(reqs7.length, nSaved + 1);
   assert.strictEqual(reqs7.at(-1).req.state.email, 'A@B.c');
   facts({ email: '', signedIn: true, until: Date.now() + 3600 * 1000 },
@@ -441,8 +459,8 @@ const until = async (what, fn) => {
     r.sign.setCfg({ keptFacts: {
       [SAVED_OTHER]: { email: 'x@y.z', signedIn: true, until: clock + 25 * H },
       [SAVED_C]: { email: 'c@d.e', signedIn: true, until: clock + 48 * H } } });
-    const shown = r.sign.view.saved;
-    assert.deepStrictEqual(shown, { udid: SAVED_OTHER, email: 'x@y.z', other: true }, 'shown with B');
+    const shown = { for: UDID, udid: r.sign.view.saved.udid, email: r.sign.view.saved.email };
+    assert.deepStrictEqual(r.sign.view.saved, { udid: SAVED_OTHER, email: 'x@y.z', other: true }, 'shown with B');
     clock += 2 * H; // B crosses the margin; C is now the only usable copy
     assert.deepStrictEqual(r.sign.view.saved, { udid: SAVED_C, email: 'c@d.e', other: true }, 'now C, another account');
     const nShown = reqs7.length;
@@ -793,12 +811,26 @@ const until = async (what, fn) => {
   assert.deepStrictEqual(reqs8[0].req.refresh_all.map((a) => a.bundle), ['io.github.alexfoxtm.twindesk.ios.ABCDEF1234', 'com.example.Fine'], 'every app, not only the expired');
   r.sign.kept[UDID] = { email: 'a@b.c', xcode_token: 't', xcode_token_expiry: String(FUTURE) };
   r.sign.setCfg({ keptFacts: { [UDID]: stateFacts(r.sign.kept[UDID]) } });
-  r.sign.act({ a: 'revive', udid: UDID });
+  const shownReviveOwn = { for: UDID, udid: UDID, email: 'a@b.c' };
+  r.sign.act({ a: 'revive', udid: UDID, saved: shownReviveOwn });
   assert.strictEqual(reqs8.length, 2);
   assert.deepStrictEqual([reqs8[1].req.state.email, reqs8[1].req.password, reqs8[1].run.from], ['a@b.c', undefined, 'kept']);
+  // No shown binding: a saved copy is never chosen; with no phone shown either, it refuses.
+  const nNoShown = reqs8.length;
+  r.sign.act({ a: 'revive', udid: UDID });
+  assert.strictEqual(reqs8.length, nNoShown, 'no shown binding: no saved copy');
+  assert.match(r.sign.last.error.message, /No saved session/);
+  // Another target, and the same target with another account, are refused.
+  r.sign.act({ a: 'revive', udid: UDID, saved: { for: UDID2, udid: UDID, email: 'a@b.c' } });
+  assert.strictEqual(reqs8.length, nNoShown, 'another target: refused');
+  assert.match(r.sign.last.error.message, /No saved session for the Apple ID shown/);
+  r.sign.setCfg({ keptFacts: { [UDID]: { email: 'z@y.x', signedIn: true, until: Date.now() + 25 * 3600 * 1000 } } });
+  r.sign.act({ a: 'revive', udid: UDID, saved: shownReviveOwn });
+  assert.strictEqual(reqs8.length, nNoShown, 'same source, another email: refused');
+  assert.match(r.sign.last.error.message, /No saved session for the Apple ID shown/);
   // Under a day left: the card does not start a run the helper would refuse for a password.
   r.sign.setCfg({ keptFacts: { [UDID]: { email: 'a@b.c', signedIn: true, until: Date.now() + 3600 * 1000 } } });
-  r.sign.act({ a: 'revive', udid: UDID });
+  r.sign.act({ a: 'revive', udid: UDID, saved: shownReviveOwn });
   assert.strictEqual(reqs8.length, 2, 'under a day left: not started');
   assert.match(r.sign.last.error.message, /No saved session/);
   // Across the cutoff while the expired card is shown: revive uses another device's copy only
@@ -810,26 +842,38 @@ const until = async (what, fn) => {
   facts2({ email: 'a@b.c', signedIn: true, until: Date.now() + 25 * 3600 * 1000 },
     { email: 'x@y.z', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
   assert.deepStrictEqual(r.sign.view.saved, { udid: UDID, email: 'a@b.c', other: false }, 'the card shows its own session');
+  const shownReviveA = { for: UDID, udid: UDID, email: 'a@b.c' };
   facts2({ email: 'a@b.c', signedIn: true, until: Date.now() + 3600 * 1000 },
     { email: 'x@y.z', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
   assert.strictEqual(r.sign.view.saved, null, 'revive: crossed the margin, another account is not offered');
   const n2 = reqs8.length;
-  r.sign.act({ a: 'revive', udid: UDID });
+  r.sign.act({ a: 'revive', udid: UDID, saved: shownReviveA });
   assert.strictEqual(reqs8.length, n2, 'revive refuses after the cutoff instead of signing another account');
   assert.match(r.sign.last.error.message, /No saved session/);
   r.sign.kept[SAVED_B] = { email: 'a@b.c', xcode_token: 't', xcode_token_expiry: String(FUTURE) };
   facts2({ email: 'a@b.c', signedIn: true, until: Date.now() + 3600 * 1000 },
     { email: 'a@b.c', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
-  r.sign.act({ a: 'revive', udid: UDID });
+  r.sign.act({ a: 'revive', udid: UDID, saved: shownReviveA });
   assert.strictEqual(reqs8.length, n2 + 1, 'the same Apple ID is still used');
   assert.strictEqual(reqs8.at(-1).req.state.email, 'a@b.c');
+  // Phone fallback boundary: a saved choice that vanished is refused, never retried on the phone;
+  // with no saved binding shown, the phone path the page showed is still asked.
+  r.sign.phone = { signedIn: true, email: 'a@b.c', until: FUTURE, auto: true };
+  const wantsPhone = r.of(T.WANT).length;
+  facts2({ email: 'a@b.c', signedIn: true, until: Date.now() - 1000 },
+    { email: 'x@y.z', signedIn: true, until: Date.now() - 1000 });
+  r.sign.act({ a: 'revive', udid: UDID, saved: shownReviveA });
+  assert.strictEqual(r.of(T.WANT).length, wantsPhone, 'a vanished saved choice does not fall back to the phone');
+  assert.match(r.sign.last.error.message, /No saved session for the Apple ID shown/);
+  r.sign.act({ a: 'revive', udid: UDID });
+  assert.strictEqual(r.of(T.WANT).length, wantsPhone + 1, 'no shown binding: the phone path is asked');
   // The card's saved session changes between the page and the click: another account is refused,
   // and the same Apple ID from another device is still used.
   r.sign.kept[SAVED_C] = { email: 'c@d.e', xcode_token: 't', xcode_token_expiry: String(FUTURE) };
   facts2({ email: 'a@b.c', signedIn: true, until: Date.now() + 3600 * 1000 },
     { email: 'a@b.c', signedIn: true, until: Date.now() + 25 * 3600 * 1000 });
-  const shownRevive = r.sign.view.saved;
-  assert.deepStrictEqual(shownRevive, { udid: SAVED_B, email: 'a@b.c', other: true });
+  const shownRevive = { for: UDID, udid: r.sign.view.saved.udid, email: r.sign.view.saved.email };
+  assert.deepStrictEqual(r.sign.view.saved, { udid: SAVED_B, email: 'a@b.c', other: true });
   const reviveFacts = (b, c) => r.sign.setCfg({ keptFacts: {
     [SAVED_B]: { email: 'a@b.c', signedIn: true, until: b },
     [SAVED_C]: { email: c.email, signedIn: true, until: c.until } } });
