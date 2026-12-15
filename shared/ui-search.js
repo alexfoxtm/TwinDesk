@@ -145,7 +145,13 @@
     const { overlay, trigger } = open;
     open = null;
     overlay.remove();
-    trigger?.focus({ preventScroll: true });
+    // The control that opened search can be replaced or hidden while it is open (a state render).
+    // focus() on it then does nothing and a keyboard user is dropped on the page body, so fall
+    // back to the Search button, which the shell keeps.
+    const usable = (n) => n && n.isConnected && !n.disabled && !(n.closest && n.closest('[hidden], [inert]'));
+    const fallback = document.querySelector('.au-command');
+    const back = usable(trigger) ? trigger : usable(fallback) ? fallback : null;
+    if (back) back.focus({ preventScroll: true });
   }
   UI.search = show;
 

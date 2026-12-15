@@ -6309,3 +6309,50 @@ a fork regression: upstream's Mac has the same shape.
 | Viewer bit parity | `node shared/test/viewer-key-mods-parity.js` | 0 |
 | Mac text input | `node mac/test/input-text.js` | 0 |
 | Mod settle planner | `xcrun swiftc -o ~/orca/tmp/t3-input-mods/mod-settle Sources/macshare-helper/ModSettle.swift test/mod-settle.swift && ~/orca/tmp/t3-input-mods/mod-settle` (from `mac-helper/`) | 0 (`mod settle: ok`) |
+
+---
+
+# Fix: search keeps focus return when its control is replaced
+
+- Branch: `t3/mac-search-focus-return`, base `d1327193` (`alexfoxtm/main` in this worktree).
+- Files: `shared/ui-search.js` (the close), `shared/test/search-dismiss.js` (new), `shared/test/search-opens-gear.js` (stub), `docs/tests.md`, this receipt.
+- No device, real input, contacts, external copy, signing, stash, push, delegation or app build.
+
+## Why
+
+Search remembered `document.activeElement` when it opened and focused it again when it
+closed. A state render can replace that control while the dialog is open (the Aurora shell
+rebuilds device cards and pages). `focus()` on a detached node does nothing, so after Escape
+or ⌘K the removed input left focus on the page body: a keyboard user lost their place.
+Reproduced in Direct and Mesh before the fix.
+
+## What changed
+
+`close()` focuses the remembered control only while it can still take focus (connected, not
+disabled, not under `[hidden]`/`[inert]`), and otherwise the shell's `.au-command` Search
+button, which both Mac windows keep. Nothing else about search changed.
+
+The existing `search-opens-gear` stub had no `document.querySelector`; a real document has
+it, and the new fallback reads it, so the stub now returns null (no shell button there).
+
+## Tests
+
+`shared/test/search-dismiss.js` runs the search in a synthetic DOM for Direct and Mesh:
+Escape and ⌘K each close it and return focus to the initiating control, and a control
+removed while it is open hands focus to `.au-command`, never `body`. It also checks that both
+`mac/control.html` and `mac/mesh/control.html` load `ui-search.js` and `aurora-shell.js`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Red first | `node shared/test/search-dismiss.js` before the fix | 1 (2 of 8 fail: Direct and Mesh replaced control, actual `body`) |
+| Fixed | `node shared/test/search-dismiss.js` | 0 (8/8 pass) |
+| Runner | `node --test shared/test/search-dismiss.js` | 0 (8 pass, 0 fail) |
+| Same on the gate's Node | `~/orca/tmp/node-22.24.0/bin/node shared/test/search-dismiss.js` | 0 |
+| Adjacent | `node shared/test/search-opens-gear.js` (4 pass), `node shared/test/search.js`, `node shared/test/page-scripts.js`, `node mac/test/page-idle.js`, `node shared/test/label-literal-files.js` | 0 each |
+| Syntax | `node --check shared/ui-search.js` and `node --check shared/test/search-dismiss.js` | 0 each |
+
+**Limits.** The fixture is a synthetic DOM in a `vm`, not real browser focus or a rendered
+window: no Electron run, screenshot or VoiceOver check. The fallback target is the Search
+button only. No Android, iOS or Mac build ran. A full shared-suite run was started and
+stopped after 101 files; its only failures were `MODULE_NOT_FOUND` (`ws` and similar) in this
+worktree, unrelated to search.
