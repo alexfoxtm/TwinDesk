@@ -222,6 +222,24 @@ function welcome(h) {
   assert.ok(sock.closes > 0, 'one unanswered heartbeat after waking declares it dead');
 }
 
+// A replacement socket starts its own clock: the heartbeat that belonged to the dropped socket must
+// not declare the new one dead on its next tick, before that socket is welcomed.
+{
+  const h = harness(app);
+  const dead = welcome(h);
+  h.tick(15000);
+  assert.ok(dead.closes > 0, 'the silent socket is dropped');
+  h.tick(1000);
+  const fresh = Socket.all.at(-1);
+  assert.notEqual(fresh, dead, 'the close dials a replacement');
+  fresh.open();
+  h.tick(5000);
+  assert.equal(fresh.closes, 0, 'the replacement is not closed for the old socket’s missed heartbeats');
+  fresh.message({ t: 'welcome', token: 't3', pc: { id: 'pc', name: 'Mac' } });
+  h.tick(5000);
+  assert.equal(fresh.closes, 0, 'the welcomed replacement keeps its own heartbeat');
+}
+
 // The mutation: with the deadline gone, the same scenario keeps the dead socket and stays Online.
 // If the deadline is ever removed from the app, this replace stops matching and the test fails.
 const DEADLINE = /const DEAD_MS = \d+;/;
