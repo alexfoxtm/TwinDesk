@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Files transfers on the Mac: a progress redraw keeps the keyboard focus on the Pause button of
-// the same batch, and the outbox redraw keeps it on the Resume button of the same entry. When
-// that batch or entry is gone the focus is not moved to another transfer. Direct and
+// the same batch, and the outbox redraw keeps it on the Resume button of the same entry, without
+// scrolling it back into view. When that batch or entry is gone the focus is not moved to another
+// transfer. Direct and
 // Multi-device load the same mac/ui-files.js (mac/mesh/control.html has <base href="../">), so
 // the page is rendered once for each mode.
 // Run: node shared/test/ui-files-transfer-focus.js
@@ -39,6 +40,7 @@ function makeDom() {
       textContent: '',
       title: '',
       style: {},
+      scrollTop: 0,
       get firstChild() { return n.children[0] || null; },
       get className() { return [...classes].join(' '); },
       set className(v) { classes.clear(); for (const c of String(v || '').split(/\s+/).filter(Boolean)) classes.add(c); },
@@ -76,7 +78,20 @@ function makeDom() {
       removeAttribute(k) { delete n.attrs[k]; },
       addEventListener() {},
       removeEventListener() {},
-      focus() { document.activeElement = n; },
+      // A browser brings a focused element into view unless told not to. A node whose
+      // clientHeight the test set is the scroll container; rows are 20 tall.
+      focus(opts) {
+        document.activeElement = n;
+        if (opts && opts.preventScroll) return;
+        let list = n;
+        while (list && !(list.clientHeight > 0)) list = list.parentNode;
+        if (!list) return;
+        let row = n;
+        while (row.parentNode !== list) row = row.parentNode;
+        const top = list.children.indexOf(row) * 20;
+        if (top < list.scrollTop) list.scrollTop = top;
+        else if (top + 20 > list.scrollTop + list.clientHeight) list.scrollTop = top + 20 - list.clientHeight;
+      },
       blur() { if (document.activeElement === n) document.activeElement = document.body; },
       contains(other) { return inside(other, n); },
       matches(selector) {
@@ -119,7 +134,7 @@ const I18n = {
 function mountFiles({ mesh }) {
   const document = makeDom();
   const calls = [];
-  const api = new Proxy({}, { get: () => (...args) => { calls.push(args); } });
+  const api = new Proxy({}, { get: (_target, name) => (...args) => { calls.push([name, ...args]); } });
   const UI = {
     api,
     el: (tag, props = {}, children = []) => {
@@ -174,7 +189,7 @@ function mountFiles({ mesh }) {
   vm.runInNewContext(read('mac/ui-files.js'), { UI, I18n, document, localStorage, window, console }, { filename: 'mac/ui-files.js' });
   const body = UI.el('section');
   const render = UI.spec.build(body);
-  return { document, body, render, UI };
+  return { document, body, render, UI, calls };
 }
 
 function state(over = {}) {
@@ -195,7 +210,7 @@ const focusedPause = (document) => (document.activeElement && document.activeEle
 // One Pause scenario per mode: the same page code, with UI.inMesh on or off.
 for (const mesh of [false, true]) {
   const mode = mesh ? 'Multi-device' : 'Direct';
-  const { document, body, render } = mountFiles({ mesh });
+  const { document, body, render, calls } = mountFiles({ mesh });
   const batch = (id, sent, extra = {}) => ({ id, name: `${id}.txt`, items: 1, bytes: 100, sent, canPause: true, ...extra });
 
   render(state({ files: { outBatches: [batch('b1', 10)] } }));
@@ -233,12 +248,28 @@ for (const mesh of [false, true]) {
   assert.ok(cancel, `${mode}: the Cancel button is there while sending`);
   render(state({ files: { outBatches: [batch('b1', 50), batch('b3', 1)] } }));
   assert.ok(findButton(body, 'Cancel') === cancel, `${mode}: Cancel is not rebuilt`);
+
+  // A redraw that keeps the focus must not pull the page back to it: the Pause can be focused
+  // and then scrolled out of view, and a plain .focus() would scroll it back in.
+  const many = Array.from({ length: 10 }, (_, i) => batch(`s${i}`, 10));
+  render(state({ files: { outBatches: many } }));
+  const progress = pauseAt(body, 0).parentNode.parentNode.parentNode;
+  progress.clientHeight = 60; // three 20-tall rows in view
+  pauseAt(body, 7).focus(); // the browser brings the focused row into view
+  assert.equal(progress.scrollTop, 100, `${mode}: focusing a row below the fold scrolls to it`);
+  progress.scrollTop = 0; // the person scrolls back up; the Pause is now out of view
+  render(state({ files: { outBatches: many.map((b, i) => (i === 7 ? batch('s7', 20) : b)) } }));
+  assert.equal(progress.scrollTop, 0, `${mode}: a progress redraw does not pull the scroll back to the focused Pause`);
+  assert.equal(focusedPause(document), 's7', `${mode}: and the focus is still on that batch`);
+  document.activeElement.onclick();
+  assert.deepEqual(calls.filter((c) => c[0] === 'pauseSend').pop(), ['pauseSend', 's7'], `${mode}: the focused Pause still pauses its own batch`);
 }
 
 // ---- the outbox's Resume button (shared/ui-outbox.js) ----
 function mountOutbox() {
   const document = makeDom();
-  const api = { setFiles() {}, resumeSend() {}, forgetSend() {} };
+  const resumed = [];
+  const api = { setFiles() {}, resumeSend(id) { resumed.push(id); }, forgetSend() {} };
   const UI = {
     el: (tag, props = {}, children = []) => {
       const e = document.createElement(tag);
@@ -259,11 +290,11 @@ function mountOutbox() {
   };
   vm.runInNewContext(read('shared/ui-outbox.js'), { UI, I18n, document }, { filename: 'shared/ui-outbox.js' });
   const box = UI.outboxCard(api);
-  return { document, box, UI };
+  return { document, box, UI, resumed };
 }
 
 {
-  const { document, box } = mountOutbox();
+  const { document, box, resumed } = mountOutbox();
   const entry = (id, extra = {}) => ({ id, state: 'paused', name: `${id}.txt`, files: 1, peerName: 'Desk', at: 1, ...extra });
   // The entries keep their order, so the nth Resume is the nth paused entry's.
   const resumeAt = (i) => buttons(box.card, 'Resume')[i];
@@ -303,6 +334,20 @@ function mountOutbox() {
   box.update({ outboxHours: 24, outbox: [entry('o1')] });
   assert.ok(document.activeElement === document.body, 'a removed entry leaves the focus on the body');
   assert.equal(focusedResume(document), null, 'a removed entry leaves no Resume focused');
+
+  // Same for Resume: a redraw must not pull the scroll back to a focused button out of view.
+  const many = Array.from({ length: 10 }, (_, i) => entry(`s${i}`));
+  box.update({ outboxHours: 24, outbox: many });
+  const list = resumeAt(0).parentNode.parentNode;
+  list.clientHeight = 60; // three 20-tall rows in view
+  resumeAt(7).focus();
+  assert.equal(list.scrollTop, 100, 'focusing a Resume below the fold scrolls to it');
+  list.scrollTop = 0;
+  box.update({ outboxHours: 24, outbox: many.map((e, i) => (i === 7 ? entry('s7', { name: 'renamed.txt' }) : e)) });
+  assert.equal(list.scrollTop, 0, 'an outbox redraw does not pull the scroll back to the focused Resume');
+  assert.equal(focusedResume(document), 's7', 'and the focus is still on that entry');
+  document.activeElement.onclick();
+  assert.deepEqual(resumed, ['s7'], 'the focused Resume still resumes its own entry');
 }
 
 console.log('ui-files-transfer-focus: Pause and Resume keep their own transfer across a redraw');

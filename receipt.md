@@ -7497,3 +7497,42 @@ Added after the existing redraw checks:
 - The mutants ran in disposable copies of the head tree with both product files mutated together; the Files assertion fails first, so the outbox reorder/absence assertions are green at head but not mutation-isolated.
 - The host Node is 26.15.0; the pinned 22.24.0 (`.node-version`) produced the recorded exits.
 - Nothing is pushed.
+
+---
+
+# Receipt: a Files transfer redraw does not pull the scroll (SubQ writer, round 1/3)
+
+- Worktree: this one (`t3-9b51d156-4d478fca9b3b6a6c`), branch `t3/prevent-files-transfer-scroll`, base `302e4a92` (the reviewed focus fix). Nothing was merged, rebased or stashed.
+- Files: `mac/ui-files.js`, `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, one clause in its `docs/tests.md` row, this receipt. No device, input, contacts, signing, stash, push, delegation or heavy build.
+
+## Finding (reviewer concern at `302e4a92`)
+
+The redraw restores the keyboard focus with a plain `.focus()`. A browser brings a focused element into view, so if the person focused Pause (or Resume), scrolled it away, and a progress redraw then ran, the page was pulled back to that button. Reproduced in the synthetic DOM before changing product code: `scrollTop` 0 went back to 100.
+
+## Fix
+
+Both restores now call `.focus({ preventScroll: true })`. Nothing else changed: the button is still the one tagged with the same batch or entry id, and its click still pauses or resumes that same id; the test asserts both after a redraw.
+
+## Regression (added first, in the existing fixture)
+
+The fixture's synthetic `focus()` now models the browser rule: the nearest ancestor with a `clientHeight` is the scroll container, rows are 20 tall, and a focus without `preventScroll` moves it to the focused row. For Files in Direct and Multi-device and for the outbox: focus the 8th Pause/Resume (10 rows, 60 in view, so `scrollTop` 100), scroll back to 0, redraw the focused transfer's progress; `scrollTop` stays 0, the focus is on the same transfer, and its click calls `pauseSend`/`resumeSend` with that id.
+
+## Exits (read from the logs; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Base `302e4a92` with only the new test | `node shared/test/ui-files-transfer-focus.js` | 1 (`Direct: a progress redraw does not pull the scroll back to the focused Pause`, `100 !== 0`) |
+| Green on head | the same | 0 |
+| Mutant: `mac/ui-files.js` restore without `preventScroll` | the same | 1 (the same Files assertion) |
+| Mutant: `shared/ui-outbox.js` restore without `preventScroll` | the same | 1 (`an outbox redraw does not pull the scroll back to the focused Resume`) |
+| Adjacent Files fixture | `node shared/test/ui-files-narrow.js` | 0 (3 pass) |
+| Syntax | `node --check` on the three changed `.js` | 0 each |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Synthetic DOM only: the scroll is the fixture's model (row index × 20 against a container `clientHeight` the test sets), not a real browser layout, and no real focus/blur event, pixel, Electron, device or input is involved.
+- Each mutant reverts one product file at a time; both are caught.
+- The host Node is 26.15.0; the pinned 22.24.0 (`.node-version`) produced the recorded exits.
+- Nothing is pushed.
