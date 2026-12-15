@@ -5748,3 +5748,59 @@ The round-1 receipt ended with an extra blank line; it is removed here, so
 
 - Receipt-only: no product or test file edited, no build ran.
 - No device, contact, signing, stash, push or delegation.
+
+---
+
+# Receipt: Sleep/Focus without Volume or Lock, round 2 (SubQ verification)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-8a3b92b1-7d2eaa8494518a01` (existing), code head `6d02cfdc` (`Show the Overview controls card for Sleep and Focus too`), which had no receipt.
+- This commit adds this receipt only. No product edit, no test edit, no build, no device or input, no signing, no contact, no stash, no push, no delegation.
+- Question: can any SUPPORTED host path offer Sleep or Do not disturb/Focus without Volume and Lock, after permission filtering?
+
+## Host paths that advertise `dev.state.can`
+
+`shared/devctl.js:292` sends `can: this.local.can()`, and `DevLocal.can()` (`shared/devlocal.js:185`) returns `{...this.caps}` unchanged. The iPhone parses only `lock`, `sleep`, `volume`, `dnd`, `bluetooth` and `ring` (`ios/TwinDesk/Core/Media.swift:150-157`).
+
+| Host | Supported | Source | Advertised `can` | Sleep/Focus alone? |
+|---|---|---|---|---|
+| macOS | yes | `shared/devlocal.js:176` | `lock`, `sleep`, `volume` true; `dnd` false; `bluetooth` only with blueutil | **No.** Sleep always comes with Volume and Lock; Focus is never offered |
+| Android phone | yes | `android/app/src/main/java/com/twindesk/android/DevCtl.kt:437-438` | `ring`, `qs`, `ringer`, `volume`; `lock` only when its device-admin lock is held | **No.** No `sleep`, and `dnd` is a `qs` toggle, never a `can` control |
+| iPhone/iPad | yes | `ios/TwinDesk/Core/Media.swift:143` | `ring`, `ringStop` only | **No** |
+| TwinDesk Web | yes (viewer) | `web/app.js:808` | reads the computer's `can`; sends none | **No** |
+| Android TV | yes | no `dev.state`/DevCtl sender found | none | **No** |
+| Windows | retired | `shared/devlocal.js:175` | `ring`, `lock`, `sleep`, `bluetooth`, `dnd`, `volume` all true | **No.** All four are always offered together |
+| Linux | retired | `shared/devlocal.js:177-182` | `lock`=loginctl, `sleep`=systemctl, `dnd`=GNOME+gsettings, `volume`=wpctl or pactl | **Yes: the only such path** |
+
+## Permission filtering
+
+- **Mac:** the `darwin` branch is unconditional. blueutil affects only Bluetooth; no OS permission removes Volume or Lock while keeping Sleep.
+- **Android:** a permission can remove `lock` (device admin) and can hide the Do not disturb quick-settings toggle without notification-policy access (`Tiles.kt:172`), but it never adds `sleep` or `dnd` to `can`.
+- **iOS:** it advertises only `ring`/`ringStop`.
+- So permission filtering can only take controls away. It never turns a host that lacks Sleep or Focus into one that has them.
+
+## Runtime evidence
+
+Pinned `~/orca/tmp/node-22.24.0/bin/node`:
+
+`node -e "const {DevLocal}=require('./shared/devlocal.js'); console.log(process.platform, JSON.stringify(new DevLocal().can()))"`
+
+Exit 0: `darwin {"ring":true,"lock":true,"sleep":true,"bluetooth":false,"dnd":false,"volume":true}`. That is the live table for the only supported computer host; no environment or permission changes it.
+
+## Tests and exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Home controls visibility | `node shared/test/ios-home-controls-visible.js` | 0 (`the controls card is shown exactly for the controls it draws`) |
+| Home control row | `node shared/test/ios-home-control-row.js` | 0 |
+| Overview looking/asking | `node shared/test/devctl-looking.js` | 0 |
+| Mesh DevCtl | `node shared/test/devctl-mesh.test.js` | 0 |
+| Laptop battery sample | `node shared/test/devlocal-battery.js` | 0 |
+| Overview top apps | `node shared/test/device-overview-top.js` | 0 |
+
+`shared/test/ios-home-controls-visible.js` is a source check: it asserts the card condition names exactly the capabilities the card draws. It does not create a peer that offers Sleep or Focus alone, so it is not a reproducer.
+
+## Verdict
+
+- **No supported reproducer.** In the shipped fork no supported host advertises `dnd` in `can` at all, and the only supported host that advertises `sleep` (macOS) always advertises `volume` and `lock` beside it. The only path that can offer Sleep or Focus without Volume or Lock is the retired Linux host (for example `systemctl` and GNOME present, no `loginctl`, `wpctl` or `pactl`), and the fork no longer ships it (`UPSTREAMS.md:23`, rule 9).
+- The `6d02cfdc` change is therefore defensive and correct (the card is shown exactly for what it draws), but it changes no behaviour on a supported host today. I found no evidence against it and made no product change.
+- Unresolved: none.
