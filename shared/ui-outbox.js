@@ -9,17 +9,21 @@
 (function () {
   // Two entries that read the same (one file name twice, two "2 items") would give their
   // Resume the same accessible name. A duplicate gets its place among the paused entries, in
-  // list order: stable across redraws, and only a number, never a folder path or an id.
+  // list order. A real name can already end like an ordinal (a file named "same (1 of 2)"), so
+  // if two final labels still match, every paused entry is numbered by its place among all of
+  // them instead. Either way it is stable across redraws, and only a number, never a path or an id.
   const ordinalLabels = (labels, t) => {
     const total = new Map();
     for (const l of labels) total.set(l, (total.get(l) || 0) + 1);
     const seen = new Map();
-    return labels.map((l) => {
+    const named = labels.map((l) => {
       if (total.get(l) < 2) return l;
       const n = (seen.get(l) || 0) + 1;
       seen.set(l, n);
       return l + t(' ({index} of {count})', { index: n, count: total.get(l) });
     });
+    if (new Set(named).size === named.length) return named;
+    return labels.map((l, i) => l + t(' ({index} of {count})', { index: i + 1, count: labels.length }));
   };
   UI.outboxCard = (api) => {
     const t = (k, v) => I18n.t(k, v);

@@ -8270,3 +8270,50 @@ The new checks cover both collisions, same file name and equal count, for Pause 
 - The DOM is synthetic (node `vm`), not a real browser; no VoiceOver or TalkBack was run, so the assertions read `aria-label` and the fallback text, not a platform accessibility tree.
 - The outbox check is one mount of the shared component, not one per Direct/Multi-device mode: `shared/ui-outbox.js` is mode-independent. Pause is checked in both modes.
 - No device or screen input, no real transfer, no signing, no contacts, no push, no stash and no delegation were used. No heavy build was run.
+
+---
+
+# Receipt: global numbering when an ordinal-looking name still collides (SubQ writer, R3 fix)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-01a880b9-750c80b9b6224e70`
+- Branch: `t3/accessible-transfer-controls`, base `90825f9a` (R2)
+- Head: this commit (the receipt is committed with it)
+- Files: `mac/ui-files.js`, `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`, this receipt
+
+## Why
+
+R2 numbers a row only among rows whose base label is equal. The producer can really emit three such names (`mac/filesend.js`: a single item is named by its leaf, so a file may be called `report.txt (1 of 2)`; a multi-item batch is `{n} items`), and the labels `report.txt`, `report.txt`, `report.txt (1 of 2)` became `report.txt (1 of 2)`, `report.txt (2 of 2)`, `report.txt (1 of 2)`: the first and the third Pause still announced the same name. Resume in the outbox had the same hole.
+
+## What changed
+
+- `ordinalLabels` in both `mac/ui-files.js` and `shared/ui-outbox.js` is two passes now. The first is R2's per-name numbering. If any two final labels still match, every actionable row (each pausable batch, each paused outbox entry) is numbered by its place among all of them: `(1 of 3)` to `(3 of 3)`.
+- The global place is unique per row, so the final labels are distinct; it is still only a number, never a folder path or an id.
+- The visible Pause and Resume text, the click, `dataset.pauseBatch` / `dataset.resumeSend` and the focus restore are unchanged.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix, Pause | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 1 (`Direct: a name that looks like an ordinal still leaves three different names`, 2 !== 3; the run stops at the first failing assertion) |
+| Regression before the fix, Resume | the same file copied with only the new Pause block removed, run and deleted | 1 (`a name that looks like an ordinal still leaves three different names`, 2 !== 3) |
+| Regression after the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 0 |
+| Outbox | `~/orca/tmp/node-22.24.0/bin/node shared/test/outbox.js` | 0 |
+| Files narrow | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-narrow.js` | 0 |
+| Literal file labels | `~/orca/tmp/node-22.24.0/bin/node shared/test/label-literal-files.js` | 0 |
+| Mac i18n | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-mac.js` | 0 |
+| Mac translation scan | `~/orca/tmp/node-22.24.0/bin/node shared/test/mac-i18n.js` | 0 |
+| Shared catalogs | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n.js` | 0 |
+| Syntax | `node --check` on the two sources and the test | 0 each |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+The new checks use the exact shapes: `report.txt` twice beside `report.txt (1 of 2)` for Pause in Direct and Multi-device, and `same.txt` twice beside `same.txt (1 of 2)` for Resume; each asserts three distinct names, `1 of 3` to `3 of 3`, no id in the name, and that each button still pauses or resumes its own row. R2's two-row checks (`1 of 2`, `2 of 2`) still pass, since no collision remains there and the global pass does not run.
+
+## Limits
+
+- The DOM is synthetic (node `vm`), not a real browser; no VoiceOver or TalkBack was run, so the assertions read `aria-label` and the fallback text, not a platform accessibility tree.
+- The red Resume run needed a disposable copy with the Pause block removed, because the suite stops at the first failing assertion; the copy was deleted and is not committed.
+- Global numbering is asserted only for the three-row mixed case. A pathological name ending in another row's exact ordinal suffix is not covered.
+- The outbox check is one mount of the shared component, not one per Direct/Multi-device mode: `shared/ui-outbox.js` is mode-independent. Pause is checked in both modes.
+- No device or screen input, no real transfer, no signing, no contacts, no push, no stash and no delegation were used. No heavy build was run.

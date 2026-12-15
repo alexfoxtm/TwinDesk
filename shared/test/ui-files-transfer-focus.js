@@ -306,6 +306,24 @@ for (const mesh of [false, true]) {
   counted[1].onclick();
   assert.deepEqual(calls.filter((c) => c[0] === 'pauseSend').slice(-2), [['pauseSend', 'm1'], ['pauseSend', 'm2']], `${mode}: each equal-count Pause still pauses its own batch`);
 
+  // A file can really be named like an ordinal: "report.txt" twice and "report.txt (1 of 2)".
+  // Numbering equal rows alone would make the first and the third both read "1 of 2", so once
+  // that happens every pausable row is numbered by its place among all of them.
+  render(state({ files: { outBatches: [
+    batch('g1', 10, { name: 'report.txt' }),
+    batch('g2', 40, { name: 'report.txt' }),
+    batch('g3', 70, { name: 'report.txt (1 of 2)' }),
+  ] } }));
+  const mixed = buttons(body, 'Pause');
+  assert.equal(mixed.length, 3, `${mode}: three transfers have three Pause buttons`);
+  assert.equal(new Set(mixed.map(nameOf)).size, 3, `${mode}: a name that looks like an ordinal still leaves three different names`);
+  assert.match(nameOf(mixed[0]), /1 of 3/, `${mode}: the first colliding row is 1 of 3`);
+  assert.match(nameOf(mixed[1]), /2 of 3/, `${mode}: the second colliding row is 2 of 3`);
+  assert.match(nameOf(mixed[2]), /3 of 3/, `${mode}: the third colliding row is 3 of 3`);
+  assert.ok(mixed.every((b) => !nameOf(b).includes('g1') && !nameOf(b).includes('g2') && !nameOf(b).includes('g3')), `${mode}: the ordinal is not a batch id`);
+  mixed.forEach((b) => b.onclick());
+  assert.deepEqual(calls.filter((c) => c[0] === 'pauseSend').slice(-3), [['pauseSend', 'g1'], ['pauseSend', 'g2'], ['pauseSend', 'g3']], `${mode}: each numbered Pause still pauses its own batch`);
+
   // A progress redraw keeps each duplicate's ordinal and the focus on its own batch.
   render(state({ files: { outBatches: [batch('d1', 50, { name: 'report.txt' }), batch('d2', 40, { name: 'report.txt' })] } }));
   const before = buttons(body, 'Pause').map(nameOf);
@@ -441,6 +459,22 @@ function mountOutbox() {
     counted[0].onclick();
     counted[1].onclick();
     assert.deepEqual(resumed.slice(-2), ['w1', 'w2'], 'each equal-count Resume still resumes its own entry');
+  }
+
+  // A name can really end like an ordinal: "same.txt" twice and "same.txt (1 of 2)". Numbering
+  // equal entries alone would make the first and the third both read "1 of 2", so once that
+  // happens every paused entry is numbered by its place among all of them.
+  box.update({ outboxHours: 24, outbox: [entry('x1', { name: 'same.txt' }), entry('x2', { name: 'same.txt' }), entry('x3', { name: 'same.txt (1 of 2)' })] });
+  {
+    const mixed = buttons(box.card, 'Resume');
+    assert.equal(mixed.length, 3, 'three paused entries have three Resume buttons');
+    assert.equal(new Set(mixed.map(nameOf)).size, 3, 'a name that looks like an ordinal still leaves three different names');
+    assert.match(nameOf(mixed[0]), /1 of 3/, 'the first colliding Resume is 1 of 3');
+    assert.match(nameOf(mixed[1]), /2 of 3/, 'the second colliding Resume is 2 of 3');
+    assert.match(nameOf(mixed[2]), /3 of 3/, 'the third colliding Resume is 3 of 3');
+    assert.ok(mixed.every((b) => !nameOf(b).includes('x1') && !nameOf(b).includes('x2') && !nameOf(b).includes('x3')), 'the ordinal is not an entry id');
+    mixed.forEach((b) => b.onclick());
+    assert.deepEqual(resumed.slice(-3), ['x1', 'x2', 'x3'], 'each numbered Resume still resumes its own entry');
   }
 
   // An entry with no name (several paths added at once) still says how many files.
