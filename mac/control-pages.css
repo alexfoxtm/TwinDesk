@@ -65,6 +65,12 @@ kbd.key { font: 12px -apple-system, sans-serif; padding: 2px 7px; border-radius:
 #page-files .row .text,
 #page-files .hist-text,
 #page-files .note { overflow-wrap: anywhere; }
+/* Files: the keyboard focus ring stays visible. The kit's soft accent halo reads at about 1.2:1 on
+   the card, so this page draws the same 3 px box-shadow in a stronger blue: the accent mixed toward
+   the text colour, which darkens it in light mode and lightens it in dark mode (at least 3:1 on the
+   card, the page, the tab bar and a control's fill, both schemes). It is a shadow only, so nothing
+   moves or newly clips, and it covers every focusable control in the page. */
+#page-files :focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 80%, var(--text)); }
 
 /* Activity timeline */
 .tl-bar { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 4px; }
