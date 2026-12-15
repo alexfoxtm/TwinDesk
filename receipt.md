@@ -7497,3 +7497,46 @@ Added after the existing redraw checks:
 - The mutants ran in disposable copies of the head tree with both product files mutated together; the Files assertion fails first, so the outbox reorder/absence assertions are green at head but not mutation-isolated.
 - The host Node is 26.15.0; the pinned 22.24.0 (`.node-version`) produced the recorded exits.
 - Nothing is pushed.
+
+## 2026-12-15 · Mac discovery across interfaces when one send fails (R1, from 41ad0dfd)
+
+Worktree this one, branch `t3/fix-mac-discovery-recovery`, base `41ad0dfd`. Scope: `mac/test/permission-reset-entrypoints.js`, `docs/tests.md`, this receipt. No production file changed. No device or input, contacts, signing, stash, push, delegation or heavy build; no network traffic and no real logs.
+
+**Why (R1).** Startup logged `discovery send ... EHOSTDOWN / EHOSTUNREACH` to an IPv4 link-local broadcast. The question is whether that failure loses discovery on the other interfaces or leaves the Local Network status stuck.
+
+**Reproduced? No loss of discovery.** `_send` gives every target its own send callback, `_targets()` is recomputed from `os.networkInterfaces()` on every beacon and probe, and a link-local interface is already excluded from the Local Network block inference (`1ce5f643`). With a synthetic stub that answers `EHOSTUNREACH` or `EHOSTDOWN` for `169.254.255.255` only, the other targets are still sent, the next round retries the failed one, beacons from both a LAN and a link-local peer are still found, and a LAN success after a LAN error restores access while the link-local link keeps failing. No production change was needed.
+
+**Regression** (`discoveryInterfaceIndependence()` in `mac/test/permission-reset-entrypoints.js`). Stubs `os.networkInterfaces` with an en0 LAN, an en1 link-local and a /32 utun0, and a socket whose `send` records the address and answers per address. It asserts the full target list on each round, that status stays unblocked with no block history for both link-local codes, that `list()` still finds peers from both interfaces, that a LAN error sets the block, and that a later LAN success clears it while the link-local failure continues.
+
+| Tree | Command | Exit |
+|---|---|---|
+| Before and after (the new checks pass against the unchanged discovery) | `node mac/test/permission-reset-entrypoints.js` | 0 (`permission entrypoints: app-owned grants, Location completion and Settings recovery, no automatic resets`) |
+| Parse | `node --check mac/test/permission-reset-entrypoints.js` | 0 |
+
+**Limits.**
+
+- The interfaces and the send errno are synthetic stubs. The real macOS route table, libuv/dgram delivery and the actual `EHOSTDOWN`/`EHOSTUNREACH` values from a live link are not exercised; no packet is sent.
+- It does not assert what a LAN broadcast `EHOSTDOWN` should mean. The code treats only `EHOSTUNREACH`, `EPERM` and `EACCES` as a Local Network block, and this change leaves that alone.
+- Link-local classification keys on the interface's own address prefix (`i.address.startsWith('169.254.')` in `mac/discovery.js`), not on the broadcast string or the netmask. A 169.254 interface on a wider-than-/16 netmask is still excluded; a non-169.254 interface whose computed broadcast happened to fall in 169.254.0.0/16 would not be. No normal macOS interface has the latter shape, and this change does not alter it.
+- No app build; nothing is pushed.
+
+## 2026-12-15 · Mac discovery regression rounds 3–4 and its bite proof (R2, from 14ee9e6b)
+
+Worktree this one, branch `t3/fix-mac-discovery-recovery`, base `14ee9e6b`. Scope: `mac/test/permission-reset-entrypoints.js`, `docs/tests.md`, this receipt. No production file changed. No device or input, contacts, signing, stash, push, delegation or heavy build; no network traffic and no real logs.
+
+**Why (R2).** Astra held R1 on three points: rounds 3–4 of the regression did not clear `sent` and assert the full target list, nothing proved a mutant would fail, and receipt.md:6957 said link-local classification keys on the broadcast string while `mac/discovery.js` checks the interface address.
+
+**What changed.** `discoveryInterfaceIndependence()` clears `sent` before each of the LAN-error and LAN-success probes and asserts the full target list after each. The docs row now says every target is still sent on each round, including the failed link. The limit line was corrected: classification keys on `i.address.startsWith('169.254.')`, not on the broadcast string or the netmask.
+
+**Bite proof.** An in-memory mutant of `_targets()` drops `169.254.255.255` once `169.254.255.255:EHOSTDOWN` is recorded. A runner monkey-patches the prototype before requiring the test, so no file is mutated. It fails at the R2-added round-3 assertion; rounds 1–2 still pass under it, which is why the pre-R2 test missed it.
+
+| Tree | Command | Exit |
+|---|---|---|
+| After R2 | `node mac/test/permission-reset-entrypoints.js` | 0 (`permission entrypoints: app-owned grants, Location completion and Settings recovery, no automatic resets`) |
+| Parse | `node --check mac/test/permission-reset-entrypoints.js` | 0 |
+| Mutant (skip link-local after `EHOSTDOWN`) | `node <tmp>/discovery-mutant-run.js` | 1 (`AssertionError: a LAN error does not stop the other sends either`; actual is missing `169.254.255.255`) |
+
+**Limits.**
+
+- The same synthetic stub as R1: no real socket, route table, or live `EHOSTDOWN`/`EHOSTUNREACH`; the mutant lives in memory and is not a production change.
+- The mutant models one failure shape, dropping the target once the `EHOSTDOWN` key is recorded. It does not enumerate every way link-local could be skipped.
