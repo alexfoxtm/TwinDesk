@@ -4469,3 +4469,65 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the
 - Pointer drag onto a tile still moves by the saved indices; only the keyboard
   and the editor's ← → buttons use the drawn neighbors.
 - Nothing was pushed, stashed or signed.
+
+---
+
+# Receipt: the input lane's first-move check is deterministic
+
+- Branch: `t3/deterministic-kvm-lane-test` (from fork main `f7f1ebbf`)
+- One commit: the test and this receipt.
+- Test-only: `shared/test/inputlane-kvm.js`; `shared/test/inputlane.js` untouched.
+
+## Why
+
+`shared/test/inputlane-kvm.js:118` asserted that the first MOVE reached B in
+under 30 ms, on the premise that the WSS copy takes 40 ms. Under load the lane
+delivery alone can take longer than 30 ms while still being the lane, so the
+check failed for a machine that was merely busy.
+
+## What changed
+
+The wall-clock assertion is gone. For the probe the test holds every WSS
+delivery (`a.link.sendToClient` queues instead of delivering), sends one MOVE,
+and waits for it to land. The WSS is what would carry the move if the lane
+were down, so landing with the WSS held proves the lane carried it. Held
+messages are delivered again afterwards, and the assertion also checks that no
+MOVE was ever queued on the WSS. Loss (30%), the real loopback lanes and the
+WSS-fallback scenarios stay in the test as they were.
+
+## Baseline (the old check under a controlled stall)
+
+A temporary copy restored the old assertion and added a 50 ms synchronous
+stall after the move (the load the 30 ms budget assumed away):
+
+| Check | Command | Exit |
+|---|---|---|
+| Old under-30 ms assertion + 50 ms stall | `node shared/test/inputlane-kvm.old.tmp.js` | 1 (`AssertionError: a move gets there on the lane, not the 40 ms WSS (53 ms)`) |
+| New proof + the same 50 ms stall | `node shared/test/inputlane-kvm.new.tmp.js` | 0 (`inputlane-kvm: ok`) |
+
+A second negative control stubbed `b.kvm.laneIn.move` (the lane delivers but
+the move is never applied), with the WSS held: exit 1, `Error: timed out`. Its
+temporary copy also completed the `drop` mock with `cancelDrag`, which the 3 s
+driven timeout touches; that is not in the committed file.
+
+## Tests (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the
+`.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Syntax | `node --check shared/test/inputlane-kvm.js` | 0 |
+| The suite, five runs | `node shared/test/inputlane-kvm.js` | 0 each (`inputlane-kvm: ok`) |
+| The suite under 8 busy loops | `node shared/test/inputlane-kvm.js` | 0 (`inputlane-kvm: ok`) |
+| The lane's own suite | `node shared/test/inputlane.js` | 0 (`inputlane: ok`) |
+
+`docs/protocol.md` lists the test by name and makes no claim the change makes
+false, so it is unchanged.
+
+## Limitations
+
+- No device, no input, no contacts, no signing; nothing pushed, stashed or
+  delegated.
+- The proof covers that the first move came on the lane rather than the WSS;
+  the rest of the suite still covers loss, ordering and the WSS fallback.
