@@ -606,3 +606,31 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   assert.ok(after, 'the edited title is shown');
   assert.notStrictEqual(after, before, 'a real change rebuilds the row');
 }
+
+// A change past the row's 400-char preview is still a changed operand: the in-place tick keeps
+// the row node and its buttons, so those buttons must read the current item, never the one they
+// were built with.
+{
+  let now = 1700000000000;
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(now); }
+    static now() { return now; }
+  }
+  const calls = [];
+  const h = harness({ copyLiteral: (t) => calls.push(t) }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: (ts) => `ago ${Math.round((now - ts) / 1000)}`,
+  });
+  const prefix = 'p'.repeat(400); // the visible body cap (TL.BODY)
+  const state = { notifs: { history: [{ id: 'n1', at: now, appName: 'Mail', title: 'Ping', body: prefix + ' first' }] } };
+  h.render(state);
+  const copy = () => h.list.children[0].children.find((c) => c.tag === 'button');
+  const first = copy();
+  assert.ok(first, 'the notification has a Copy button');
+  now += 15000;
+  state.notifs.history[0] = { ...state.notifs.history[0], body: prefix + ' second' };
+  h.render(state);
+  assert.strictEqual(copy(), first, 'same id, time and preview: the same button, not a rebuild');
+  first.onclick();
+  assert.deepStrictEqual(calls, ['Ping\n' + prefix + ' second'], 'Copy reads the current item, not the stale one');
+}

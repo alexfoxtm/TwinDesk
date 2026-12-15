@@ -234,11 +234,15 @@ UI.tab({
         // origin-bound buttons, whatever has focus, and any state a click left on them do too.
         const next = shownItems.map(describe);
         if (JSON.stringify(next.map(describeKey)) === JSON.stringify(rows.map(describeKey))) {
+          // Refresh each row's description in the same object its buttons close over: a new
+          // object would leave them acting on the item they were built with, and a field the
+          // preview key does not cover (a notification body past its 400-char preview) would go
+          // stale even though the row looks unchanged.
           for (let i = 0; i < next.length; i++) {
-            next[i].timeEl = rows[i].timeEl;
-            setTime(next[i]);
+            const d = rows[i];
+            Object.assign(d, next[i], { timeEl: d.timeEl });
+            setTime(d);
           }
-          rows = next;
           return;
         }
       }

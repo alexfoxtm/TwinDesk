@@ -5800,3 +5800,52 @@ The counts are deterministic. The ms swings with machine load between runs (the 
 - The benchmark's DOM is fake, so node creation is cheaper than Chromium's: the ms is a lower bound and the node count is the honest part. Nothing was measured on a real window.
 - `shared/ui-history.js`'s notification list branch is only created with `{list: true}`, which no Mac page passes, so there was no work to measure there.
 - No real notification, device, input, contact, signing, stash, push, delegation or heavy build. The commits are local.
+
+---
+
+# Receipt: Activity Copy stays current across a clock tick
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-946867ed-f7dc12f478802edb`
+- Base: `ead95b4c` (the Activity repaint benchmark receipt)
+- Files: `shared/ui-timeline.js`, `shared/test/timeline.js`, `docs/tests.md`, this receipt. No push, no device, no real notification, no signing, no build.
+
+## Finding
+
+The reviewer reproduced a stale Copy across ticks: the notification had the same id and time and the same first 400 characters, only its suffix changed, and Copy still wrote the old suffix.
+
+The 15 s in-place path (`8859ee84`) kept the row nodes but replaced `rows` with fresh descriptor objects. A row's Copy and Show buttons close over the descriptor object they were built with, so after a tick they still held the previous `d.it`. `describeKey` compares what the row shows: for a notification its title is `title — subtitle — body`, and `body` is capped at `TL.BODY` (400) while `copyText` keeps up to `TL.COPY` (8000). A suffix changed past 400 characters therefore passed both the paint key (`id`, `at`, `meta.state`, `meta.copy`, `meta.historyId`) and the describe comparison, the row was aged in place, and its buttons kept acting on the old item.
+
+## Fix
+
+In the in-place branch, refresh the existing descriptor object instead of replacing it: `Object.assign(d, next[i], { timeEl: d.timeEl })`, then `setTime(d)`. The buttons' closure now sees the current `it` (and every other field) on the same object, so Copy and Show stay exact with no rebuild. The rebuild path is unchanged, so a change the preview key does cover still replaces the row.
+
+## Tests
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node shared/test/timeline.js` | 1 (`Copy reads the current item, not the stale one`: got `... first`, expected `... second`) |
+| After the fix | `node shared/test/timeline.js` | 0 |
+| Feed wiring | `node shared/test/ui-feed.js` | 0 (3 pass) |
+| Mac feature wiring | `node shared/test/i18n-mac-features.js` | 0 |
+| Syntax | `node --check shared/ui-timeline.js shared/test/timeline.js` | 0 each |
+
+The regression is synthetic: a 400-character prefix plus a changed suffix, a fake clock crossing one bucket, and the same row and button asserted before the click.
+
+## Benchmark (counts unchanged)
+
+`BENCH_REPS=3 node mac/bench/notif-history-bench.js 10 90` - 900 unchanged pushes, 600 synthetic multi-device items, 400 shown, median of 3:
+
+| | list rebuilds | rows rebuilt | nodes created | ms, clock advancing | ms, clock frozen |
+|---|---|---|---|---|---|
+| `ead95b4c` (receipt's recorded counts) | 0 | 0 | 0 | - | - |
+| this change | 0 | 0 | 0 | 4,002.4 | 3,594.3 |
+
+The fix runs only on the in-place branch and writes no DOM, so the deterministic counts are unchanged. The ms is machine noise and a fake-DOM lower bound.
+
+## Limits
+
+- The fake DOM makes node creation cheaper than Chromium's: the ms is a lower bound, and nothing was measured on a real window.
+- No real notification, device, input, contact, signing, stash, push, delegation or heavy build.
+- The per-push normalization (`TL.build`, the filters, the key stringify) is unchanged.
