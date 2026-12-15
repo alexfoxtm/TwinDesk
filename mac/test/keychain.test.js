@@ -206,4 +206,33 @@ for (const name of ['AlexfoxtmTwinDesk Safe Storage', 'io.github.alexfoxtm.twind
   assert.doesNotMatch(app, /keychain-access-groups/);
 }
 
+// 12. The profile check reads the Entitlements dictionary the way Apple spells it. A macOS
+// profile carries com.apple.application-identifier (TN3125); the unprefixed iOS spelling is read
+// only as a fallback, as check-provision-profile.js does; a key Apple does not define grants nothing.
+{
+  const { check } = require('../scripts/check-keychain-profile.js');
+  const TEAM = 'FIXTURETEAM';
+  const HELPER = `${TEAM}.io.github.alexfoxtm.twindesk.keychain`;
+  const GROUP = `${TEAM}.io.github.alexfoxtm.twindesk`;
+  const profile = (key, appId, group = GROUP) => Buffer.from(
+    '<plist><dict><key>Entitlements</key><dict>' +
+    `<key>${key}</key><string>${appId}</string>` +
+    `<key>keychain-access-groups</key><array><string>${group}</string></array>` +
+    '</dict></dict></plist>');
+  assert.equal(check(profile('com.apple.application-identifier', HELPER), TEAM).ok, true);
+  assert.equal(check(profile('com.apple.application-identifier', `${TEAM}.*`, `${TEAM}.*`), TEAM).ok, true);
+  assert.equal(check(profile('application-identifier', HELPER), TEAM).ok, true, 'the iOS spelling is the fallback');
+  assert.equal(check(profile('apple-application-identifier', HELPER), TEAM).ok, false, 'a key Apple does not define');
+  assert.equal(check(profile('application-identifier', HELPER, `${GROUP}.other`), TEAM).ok, false);
+  const both = Buffer.from('<plist><dict><key>Entitlements</key><dict>' +
+    `<key>application-identifier</key><string>${HELPER}</string>` +
+    `<key>com.apple.application-identifier</key><string>${GROUP}.other</string>` +
+    `<key>keychain-access-groups</key><array><string>${GROUP}</string></array>` +
+    '</dict></dict></plist>');
+  assert.equal(check(both, TEAM).ok, false, 'the macOS key wins over the unprefixed one');
+  const outside = Buffer.from(`<plist><dict><key>application-identifier</key><string>${HELPER}</string>` +
+    `<key>Entitlements</key><dict><key>keychain-access-groups</key><array><string>${GROUP}</string></array></dict></dict></plist>`);
+  assert.equal(check(outside, TEAM).ok, false, 'an id outside Entitlements grants nothing');
+}
+
 console.log('keychain: ok');

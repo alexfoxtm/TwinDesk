@@ -186,13 +186,16 @@ function run(ctx, env = {}) {
 }
 
 // A synthetic provisioning profile: the Entitlements dict a real (CMS-wrapped) profile carries,
-// written as plain XML so the fixture needs no Apple signature.
-function profilePlist(team, group = `${team}.io.github.alexfoxtm.twindesk`) {
+// written as plain XML so the fixture needs no Apple signature. A macOS profile spells the
+// application identifier with the com.apple. prefix (TN3125), the same key the helper's
+// entitlements use.
+function profilePlist(team, group = `${team}.io.github.alexfoxtm.twindesk`,
+  appId = `${team}.io.github.alexfoxtm.twindesk.keychain`) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Entitlements</key><dict>
-    <key>application-identifier</key><string>${team}.io.github.alexfoxtm.twindesk.keychain</string>
+    <key>com.apple.application-identifier</key><string>${appId}</string>
     <key>keychain-access-groups</key><array><string>${group}</string></array>
   </dict>
 </dict></plist>
@@ -283,6 +286,14 @@ function main() {
     const profile = path.join(ctx.mac, 'fixture.provisionprofile');
     write(profile, profilePlist('FIXTURETEAM', 'FIXTURETEAM.io.github.alexfoxtm.twindesk.other'));
     expectRefused(ctx, {
+      MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURETEAM', MAC_KEYCHAIN_PROFILE: profile,
+    });
+  });
+  // 5. A wildcard profile (<team>.*) covers the helper id and the group.
+  withCheckout((ctx) => {
+    const profile = path.join(ctx.mac, 'fixture.provisionprofile');
+    write(profile, profilePlist('FIXTURETEAM', 'FIXTURETEAM.*', 'FIXTURETEAM.*'));
+    expectAuthorized(ctx, {
       MAC_IDENTITY: 'Fixture Identity', MAC_TEAM_ID: 'FIXTURETEAM', MAC_KEYCHAIN_PROFILE: profile,
     });
   });

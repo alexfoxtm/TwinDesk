@@ -4132,3 +4132,48 @@ Mutant (applied alone, run, then reverted):
 ## Honest limits
 
 Real no-prompt behavior remains **unverified**: no provisioning profile that grants the group was available here (Apple TN3137), so no real data protection item, signed app launch, upgrade launch or prompt dialog was exercised. The person's existing keychain items were not modified and no secret value was read. No full app build and no device test; nothing is pushed.
+
+---
+
+# Receipt: macOS keychain prompt, round 4/4 (SubQ writer FIX)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-47e7cb29-cbfc119aefa4c830`, the same one as rounds 1-3.
+- Branch: `t3/macos-keychain-prompt`, base `0a190059` (round 3).
+- Head: this commit (the receipt is committed with it).
+- Files: `mac/scripts/check-keychain-profile.js`, `mac/test/keychain.test.js`, `mac/test/build-app-stale.js`, this receipt.
+- No push, no install, no device, no screen input.
+
+## Finding applied (Astra re-review of `74c79590..0a190059`, HOLD: one blocking finding)
+
+**The profile check read the iOS spelling only.** `check-keychain-profile.js` looked for `application-identifier`, but a macOS profile carries `com.apple.application-identifier` (Apple TN3125). A granting macOS-shaped profile was rejected; the round-3 fixture passed only because it used the unprefixed key.
+
+## Fix
+
+- The checker reads the Entitlements dictionary only (the balanced `<dict>` after `<key>Entitlements</key>`), prefers `com.apple.application-identifier`, and falls back to the unprefixed `application-identifier` only because `check-provision-profile.js` also treats it as a valid Apple spelling (the iOS one). A key Apple does not define is never read, and key names are regex-escaped.
+- `keychain-access-groups` is read from the same Entitlements dictionary.
+- The granting fixture in `build-app-stale.js` now uses the macOS profile shape (`com.apple.application-identifier` plus the group), a wildcard (`<team>.*`) profile scenario was added, and `keychain.test.js` unit-checks the macOS key, the fallback, the precedence when both keys exist, an undefined key, and an id outside Entitlements.
+- Fail-closed behavior is unchanged: a mismatching id or group is refused, and with no `MAC_KEYCHAIN_PROFILE` the helper keeps the fallback signing.
+
+## Round-3 wording corrected
+
+- Round 3 said "its `application-identifier` must cover...". A macOS profile's key is `com.apple.application-identifier`; the unprefixed spelling is only the fallback.
+
+## Tests (exit read from the log; pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Keychain store, bridge, signing pin, profile checker unit | `node mac/test/keychain.test.js` | 0 (`keychain: ok`) |
+| Packaging fixture: fallback, authorized, refused, wildcard | `node mac/test/build-app-stale.js` | 0 (`build-app-stale: ok`) |
+| Identity storage and the migration regressions | `node --test mac/test/identity-storage.test.js` | 0 (12 pass, 0 fail) |
+| Syntax | `node --check` on the three changed JS files | 0 each |
+| Shell syntax | `sh -n mac/build-app.sh` | 0 |
+| Adjacent | `node mac/test/fork-isolation.js` | 0 (`fork-isolation: ok`) |
+| macOS-shaped granting profile through the checker CLI | `node mac/scripts/check-keychain-profile.js <profile> FIXTURETEAM` | 0 (accepted) |
+| Unprefixed-only granting profile | same | 0 (accepted as the fallback) |
+| macOS-shaped profile with another keychain group | same | 1 (refused) |
+| Profile with a key Apple does not define | same | 1 (refused) |
+| Regression: the round-3 checker on the macOS-shaped granting profile | `git show 0a190059:mac/scripts/check-keychain-profile.js` | 1 (it would have caught this) |
+
+## Honest limits
+
+The real-profile limits of round 3 stand: no provisioning profile that grants the group was available here, so no real data protection item, signed app launch, upgrade launch or prompt dialog was exercised. No full app build and no device test; nothing is pushed.
