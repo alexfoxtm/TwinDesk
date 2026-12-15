@@ -32,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -119,7 +121,7 @@ internal fun MacViewerToolbar(
             val presetsInMore = row.scaleInMenu && !viewOptions
             val spacesInMore = row.spacesInMenu && dockReady
             Row(Modifier.clip(chromeShape).background(chrome).border(1.dp, border, chromeShape)
-                .padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                .barSurface().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // It gives up width first (ellipsis), so the buttons at the end are never cut off.
                 ViewerTitle(title, detail, Modifier.weight(1f, fill = false)
                     .padding(start = 10.dp, end = 8.dp).widthIn(max = TITLE_MAX_DP.dp))
@@ -206,6 +208,21 @@ internal fun MacViewerToolbar(
                     }
                 }
                 ViewerTool(tr("Close"), Ico.close, false, onClose)
+            }
+        }
+    }
+}
+
+// The bar is a surface, not a hole: a touch on its padding, the host's name or a divider must not
+// reach the Mac's picture under it. Its buttons still get their own taps first (the Main pass runs
+// from the innermost node out), so this takes only a down none of them did. It leaves moves alone:
+// a consumed move makes Compose cancel the tap of the control it was over, so a finger that shifts
+// a pixel before lifting would lose its tap.
+private fun Modifier.barSurface(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            for (change in awaitPointerEvent(PointerEventPass.Main).changes) {
+                if (!change.isConsumed && change.pressed && !change.previousPressed) change.consume()
             }
         }
     }
