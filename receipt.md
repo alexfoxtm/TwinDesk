@@ -7206,3 +7206,42 @@ The test's cancellation list covers Cancel/Escape, a paired phone reconnect, For
 
 - Docs only. No Mac was locked, the prompt was never shown, and no device or input was touched.
 - The existing `docs/tests.md` proximity row is left as is: it lists only the cancel paths the test asserts and makes no welcome claim.
+
+---
+
+# Receipt: proximity lock Wi-Fi leave claim qualified (SubQ writer, R3)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-2287154c-7a7526899d5a0d3f`
+- Branch: `t3/document-mac-proximity-lock`, base `0d8354c7` (R2)
+- Head: this commit (the receipt is committed with it)
+- Files: `docs/permissions.md`, this receipt. Docs only: no product code, no test change, no push, no device.
+
+## Why
+
+R2's row listed "leaving the Wi-Fi group" beside cancels that always run. The reset is conditional: `join.stop` calls `proximityLock.reset()` only when `svc.net.onGroup`, which means a live session still sits on the group. In Direct a phone loss clears the session before the Wi-Fi teardown, so the countdown that loss started keeps running.
+
+## Verified from the sources
+
+| Claim | Actual |
+|---|---|
+| The cancel is conditional | `shared/netlink.js:81-84`: `onGroup` requires `current()` non-null, not Bluetooth, and an address in `GROUP_NETS`. `mac/main.js:1865` and `mac/mesh/main.js:1705`: `if (svc.net.onGroup) proximityLock.reset();` in `join.stop` |
+| The teardown that calls it | `mac/main.js:1904` `peer.on('closed', () => svc.net.ended())`; `shared/netlink.js:475-481` `_down()` calls `join.stop()` when the state was joining or joined |
+| Direct clears first | `mac/server.js:128-131`: `this.current = null` before `this.emit('closed', ...)`. The outbound link clears its own ctx before its `closed` (`mac/link.js:387-389`). So at the leave no live session is on the group and no reset runs |
+| Welcome distinction from R2 kept | Direct `link.on('welcome')` cancels (`mac/main.js:892`); Mesh has no welcome cancel, so a computer's welcome leaves a countdown running |
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (`.node-version` 22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Proximity lock | `NODE_PATH=<coordinator worktree>/node_modules ~/orca/tmp/node-22.24.0/bin/node shared/test/proximity-lock.js` | 0 (17 pass, 0 fail) |
+| Same without `ws` on `NODE_PATH` | the same | 1 (15 pass, 2 fail: both real-server subtests, `Cannot find module 'ws'`) |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+The test covers the R2 cancel list (Cancel/Escape, a paired phone reconnecting, Forget, manual disconnect, setting off, suspend, screen lock and unlock, quit or mode switch) and not welcome, Wi-Fi join or leave, Bluetooth off, resume or session change; those rows rest on source reading.
+
+## Limits
+
+- Docs only. No Mac was locked, the prompt was never shown, and no device, screen or input was touched. Nothing was signed and nothing is pushed.
+- The Wi-Fi leave path itself has no automated test; the qualification comes from reading the wiring.
