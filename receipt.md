@@ -10507,3 +10507,45 @@ The red run and the probe used disposable copies under `~/orca/tmp/outbox-regres
 - Synthetic files in a temp folder and a stub sender; no real file transfer, device or screen input, contact, signing, stash, push, delegation or heavy build was used.
 - The regression only reads the outbox in memory (and a small JSON file the earlier cases already used); it does not run Electron or a receiver.
 - `mac/mesh/test/sendset.test.js` exercises the mesh outbox too, but it could not load in this worktree for the missing `ws` dependency; `shared/test/outbox.js` and `mac/test/photo-save-as.test.js` cover the shared and Direct paths.
+
+---
+
+# Receipt: Resume at its expiry and to the row's own device (SubQ writer, round 3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-03bd238e-70ad693680d128e0`
+- Branch: `t3/preserve-paused-zero-retention-files`, base `0b1164f5`
+- Files: `shared/outbox.js`, `shared/filedrop-mesh.js`, `shared/test/outbox.js`, `shared/test/filedrop-mesh.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+Two holes the HOLD named in the round-2 fix:
+
+1. At zero retention `_resumeNow` sent a paused entry past its week when nothing had read `view` first: the prune lives in `view`, `flush` and `_load`, not in `resume`, so an explicit Resume delivered an expired entry.
+2. `MeshOutbox.resume` ran `outbox.resume` with `for = null`, so `peer()` was the selected device. With A owning the paused row, A and B connected and B selected, `_resumeNow` refused A (`e.peer !== B`) although A was connected. Nonzero retention's flush loop happened to cover A, but the explicit zero-retention send never reached it.
+
+## What changed
+
+- `shared/test/outbox.js` (regression first): with synthetic time and a stub sender, at `hours = 0` a pause resumed exactly at the week's deadline returns false, sends nothing, and the entry is gone (no view read first); one millisecond before the deadline it still returns true and sends once.
+- `shared/outbox.js`: `resume` prunes before it looks the entry up (`if (this._prune()) this._changed();`), so the deadline drops the entry first and it can never be sent. The zero-retention path, the original `at` on refusal, the reentrancy guard and the nonzero-retention waiting+flush path are unchanged.
+- `shared/test/filedrop-mesh.js` (regression first): with `outboxHours` 0, A owns the paused row, A and B are connected and B is selected, Resume returns true, A's FileDrop gets the send and B's gets nothing; with A disconnected it returns false, B still gets nothing, and the row stays paused.
+- `shared/filedrop-mesh.js`: `MeshOutbox.resume` finds the entry and runs `with(e.peer, () => this.outbox.resume(id))`, then flushes each connected device under its own scope; an entry with no owner is refused. `mac/mesh/sendset.js` delegates to it, so the Mac path is fixed too.
+
+## Exits (read from the logs, pinned Node v22.24.0 at `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/outbox.js`, this tree | 0 (`outbox: ok`) |
+| `node shared/test/filedrop-mesh.js`, this tree | 0 (`filedrop-mesh: ok`) |
+| `node shared/test/outbox.js` at `0b1164f5` (before the fix) | 1 (`AssertionError: true !== false`, the expired resume was sent) |
+| `node shared/test/filedrop-mesh.js` at `0b1164f5` (before the fix) | 1 (`AssertionError: false !== true`, the selected device refused the owner's resume) |
+| `node mac/mesh/test/sendset.test.js` with `NODE_PATH` at the coordinator worktree's `node_modules` | 0 (2 passed) |
+| `node shared/test/ui-files-transfer-focus.js` | 0 (`Pause, Resume and Remove keep their own transfer across a redraw`) |
+| `node --check` on the four changed `.js` | 0 each |
+
+The two red runs were this tree before the code edit (it was clean at `0b1164f5`); the suite stops at its first failing assertion. Nothing was stashed or copied for them.
+
+## Limits
+
+- Synthetic time, temp files and stub senders; no real file transfer, device, screen input, contact, signing, push, delegation or heavy build was used. Nothing is pushed.
+- `mac/mesh/test/sendset.test.js` needed `ws` from another checkout's `node_modules` (`NODE_PATH`); this worktree has no install of its own.

@@ -123,6 +123,9 @@ class Outbox extends EventEmitter {
   }
 
   resume(id) {
+    // An entry past its expiry is dropped first, here too: a resume never sends what the view
+    // would have pruned (at the deadline it is already too old).
+    if (this._prune()) this._changed();
     const e = this.entries.find((x) => x.id === id);
     if (!e || e.state !== 'paused') return false;
     // Keep files to send off: nothing can be kept, so a resumed entry can only go now, explicitly.

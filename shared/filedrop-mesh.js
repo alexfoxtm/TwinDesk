@@ -59,10 +59,12 @@ class MeshOutbox {
     this.with(id, () => this.outbox.connected());
   }
 
-  // Paused files go on: to their device, if it's connected.
-  resume(x) {
-    if (!this.outbox.resume(x)) return false;
-    for (const id of this.hub._connectedIds()) this.with(id, () => this.outbox.flush());
+  // Paused files go on: to their own device, if it's connected (not to the selected one).
+  resume(id) {
+    const e = this.outbox.entries.find((x) => x.id === id);
+    if (!e || !e.peer) return false;
+    if (!this.with(e.peer, () => this.outbox.resume(id))) return false;
+    for (const c of this.hub._connectedIds()) this.with(c, () => this.outbox.flush());
     return true;
   }
 
