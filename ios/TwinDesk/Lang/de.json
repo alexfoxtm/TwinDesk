@@ -94,6 +94,7 @@
   "Calls and recordings on {name} hear this {device}. TwinDesk keeps it on in the background (the orange dot)": "Anrufe und Aufnahmen auf {name} hören dieses {device}. TwinDesk hält es im Hintergrund an (der orange Punkt)",
   "Camera": "Kamera",
   "Cancel": "Abbrechen",
+  "Cancel sending {name}": "Senden von {name} abbrechen",
   "Cancelled": "Abgebrochen",
   "Can’t look for computers on this network": "In diesem Netzwerk kann nicht nach Computern gesucht werden",
   "Can’t reach {name}. Is the {device} on the same network?": "{name} ist nicht erreichbar. Ist das {device} im selben Netzwerk?",

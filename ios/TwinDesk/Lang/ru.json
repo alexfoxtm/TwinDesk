@@ -85,6 +85,7 @@
   "Calls and recordings on {name} hear this {device}. TwinDesk keeps it on in the background (the orange dot)": "Звонки и записи на {name} слышат этот {device}. TwinDesk держит его включённым в фоне (оранжевая точка)",
   "Camera": "Камера",
   "Cancel": "Отмена",
+  "Cancel sending {name}": "Отменить отправку {name}",
   "Cancelled": "Отменено",
   "Can’t look for computers on this network": "Не удаётся искать компьютеры в этой сети",
   "Can’t reach {name}. Is the {device} on the same network?": "Не удаётся связаться с {name}. {device} в той же сети?",

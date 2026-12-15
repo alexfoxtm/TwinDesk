@@ -85,6 +85,7 @@
   "Calls and recordings on {name} hear this {device}. TwinDesk keeps it on in the background (the orange dot)": "Chamadas e gravações em {name} ouvem este {device}. O TwinDesk o mantém ligado em segundo plano (o ponto laranja)",
   "Camera": "Câmera",
   "Cancel": "Cancelar",
+  "Cancel sending {name}": "Cancelar o envio de {name}",
   "Cancelled": "Cancelado",
   "Can’t look for computers on this network": "Não é possível procurar computadores nesta rede",
   "Can’t reach {name}. Is the {device} on the same network?": "Não foi possível alcançar {name}. O {device} está na mesma rede?",

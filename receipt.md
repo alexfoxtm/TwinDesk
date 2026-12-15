@@ -5312,3 +5312,59 @@ Removal was already linear per reply: `drop()` filters the list once, `pruneDayH
 **What remains.** While Select mode is on, each page still rebuilds the day picker's option elements and `loadedDays()` still scans the loaded items; one page at 9,600 items measured about 80 ms in the fake DOM after the fix. That is selection bookkeeping with its own behaviour to preserve, so this round leaves it measured rather than changed.
 
 **Limits.** The node tests run on the suite's fake DOM, with no layout engine and no real phone. The wall times above are from that harness and are not a device measurement; the counts are deterministic. No real photos, phone, device input or heavy build ran. Nothing is pushed.
+
+---
+
+# Receipt: iOS transfer Cancel names its transfer for VoiceOver (round 1/3)
+
+- Worktree: this one; branch `t3/ios-transfer-cancel-voiceover`, base `e82d2d18` (fork main).
+- Files: `ios/TwinDesk/UI/FilesView.swift`, `ios/test/run-files-view.py`, `docs/tests.md`,
+  the eight `ios/TwinDesk/Lang/*.json` catalogs, this receipt.
+- No device, no input, no contacts, no signing, no stash, no push, no delegation, no app build.
+
+## Confirmed gap
+
+Up to 30 transfer rows show at once (`batches.prefix(30)`), and every unfinished outgoing
+row drew the same `Button("Cancel")`. VoiceOver therefore announced several identical
+"Cancel, button" elements, with no way to tell which send each one stops. `Files.Batch.name`
+can hold a relative folder path for a folder send (`Hub.swift` passes `rels` to
+`Files.send`), so it could not simply be pasted into the label.
+
+## Fix
+
+`transferCancel` now sets `.accessibilityLabel(tr("Cancel sending {name}", …))`, with
+`{name}` the batch name's last path component (`NSString.lastPathComponent`, falling back to
+the whole name only if that is empty). Two simultaneous sends announce different names, the
+label never carries a folder path, and the visible `Cancel` text, layout, action and the
+out/in permission rule are unchanged. The new key is translated in all eight catalogs.
+
+## Synthetic regression first
+
+`ios/test/run-files-view.py` now stubs `.accessibilityLabel` as a recorder and renders two
+unfinished outgoing batches (`Photos/IMG_0001.HEIC`, `report.pdf`). It requires four labels
+(two row variants each), two distinct names, and no `/` in any name.
+
+| Tree | Command | Exit |
+|---|---|---|
+| Before the fix | `python3 ios/test/run-files-view.py` | 1 (2 FAIL: no Cancel names; names not distinct) |
+| After the fix | `python3 ios/test/run-files-view.py` | 0 (`files-view: send row and transfer rows passed`) |
+
+## Other exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| iOS catalogs | `node shared/test/ios-i18n.js` | 0 (`1194 texts in 8 languages, placeholders checked`) |
+| Parse | `xcrun swiftc -parse ios/TwinDesk/UI/FilesView.swift` | 0 |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+- The fixture records the label string; it does not run VoiceOver, so how the label is spoken
+  (and in what order with the row's name and percent) is untested here.
+- No iOS app build or device run: the extracted declaration compiles in the stub harness and
+  the file parses.
+- Two active transfers whose leaf names are identical still announce the same label; nothing
+  else in the row is a stable, non-path identifier to add without making the label change as
+  progress does.
+- The translations are drafted in the catalogs, not reviewed by a speaker.
+- Nothing is pushed.

@@ -101,6 +101,7 @@
   "Calls and recordings on {name} hear this {device}. TwinDesk keeps it on in the background (the orange dot)": "שיחות והקלטות ב-{name} שומעות את {device} זה. TwinDesk משאיר זאת פעיל ברקע (הנקודה הכתומה)",
   "Camera": "מצלמה",
   "Cancel": "ביטול",
+  "Cancel sending {name}": "ביטול שליחת {name}",
   "Cancelled": "בוטל",
   "Can’t look for computers on this network": "לא ניתן לחפש מחשבים ברשת זו",
   "Can’t reach {name}. Is the {device} on the same network?": "לא ניתן להגיע אל {name}. האם ה-{device} נמצא באותה רשת?",

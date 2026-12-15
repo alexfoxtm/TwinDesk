@@ -85,6 +85,7 @@
   "Calls and recordings on {name} hear this {device}. TwinDesk keeps it on in the background (the orange dot)": "{name} 上的通話和錄音會聽到此 {device} 的聲音。TwinDesk 會在背景保持開啟（橙色圓點）",
   "Camera": "相機",
   "Cancel": "取消",
+  "Cancel sending {name}": "取消傳送 {name}",
   "Cancelled": "已取消",
   "Can’t look for computers on this network": "無法在此網路上查詢電腦",
   "Can’t reach {name}. Is the {device} on the same network?": "無法連線 {name}。{device} 是否在同一網路上？",

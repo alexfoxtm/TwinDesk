@@ -217,6 +217,7 @@ struct PhotosPicker<Label: View>: View {
 extension View {
     func primaryButton() -> some View { self }
     func secondaryButton() -> some View { self }
+    func accessibilityLabel(_ label: String) -> some View { events.append("a11y:\(label)"); return self }
 }
 
 struct Harness {
@@ -278,6 +279,20 @@ check(events.contains("text:25%"), "the state shows the truncated percent")
 check(buttonLabels == ["Cancel", "Cancel"], "each row variant offers Cancel for an unfinished send")
 for action in buttonActions { action() }
 check(core.files.cancelled == ["out-1", "out-1"], "each Cancel cancels that batch")
+
+// ---- simultaneous sends: each Cancel names its own transfer, and never a path ----
+var first = Files.Batch(id: "out-6", dir: "out", name: "Photos/IMG_0001.HEIC", count: 1, bytes: 100)
+first.got = 10
+var second = Files.Batch(id: "out-7", dir: "out", name: "report.pdf", count: 1, bytes: 200)
+second.got = 50
+events = []; buttonLabels = []
+_ = h.testTransfer(first)
+_ = h.testTransfer(second)
+let cancelNames = events.filter { $0.hasPrefix("a11y:") }
+check(cancelNames.count == 4, "each row variant names its Cancel")
+check(Set(cancelNames) == ["a11y:Cancel sending IMG_0001.HEIC", "a11y:Cancel sending report.pdf"],
+      "two simultaneous sends have different Cancel names")
+check(!cancelNames.contains { $0.contains("/") }, "a Cancel name never exposes a path")
 
 // A count over one keeps the items note beside the bytes.
 let many = Files.Batch(id: "out-2", dir: "out", name: "3 items", count: 3, bytes: 3000)

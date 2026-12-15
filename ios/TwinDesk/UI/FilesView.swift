@@ -155,8 +155,12 @@ struct FilesView: View {
 
     @ViewBuilder private func transferCancel(_ b: Files.Batch) -> some View {
         if b.dir == "out" && !b.finished {
+            // Several sends can run at once, so each Cancel names the transfer it stops.
+            // Only the leaf: a folder send keeps relative paths in b.name.
+            let leaf = (b.name as NSString).lastPathComponent
             Button(tr("Cancel"), role: .destructive) { core.files.cancel(b.id) }
                 .secondaryButton().controlSize(.small)
+                .accessibilityLabel(tr("Cancel sending {name}", ["name": leaf.isEmpty ? b.name : leaf]))
         }
     }
 

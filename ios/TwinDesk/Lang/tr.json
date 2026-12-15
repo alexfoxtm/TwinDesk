@@ -85,6 +85,7 @@
   "Calls and recordings on {name} hear this {device}. TwinDesk keeps it on in the background (the orange dot)": "{name} üzerindeki aramalar ve kayıtlar bu {device} cihazını duyar. TwinDesk onu arka planda açık tutar (turuncu nokta)",
   "Camera": "Kamera",
   "Cancel": "İptal",
+  "Cancel sending {name}": "{name} gönderimini iptal et",
   "Cancelled": "İptal edildi",
   "Can’t look for computers on this network": "Bu ağda bilgisayar aranamıyor",
   "Can’t reach {name}. Is the {device} on the same network?": "{name} ile bağlantı kurulamıyor. {device} aynı ağda mı?",
