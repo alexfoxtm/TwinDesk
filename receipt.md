@@ -8017,3 +8017,45 @@ The compile slot `~/orca/tmp/twindesk-compile-slot` was taken and released by ha
 - Two languages: English and Russian. German was estimated but not measured, and no other language is covered.
 - Only the PIN row's actions are laid out. The PIN field's own width (110 dp) is not asserted, and no other transfer row is covered.
 - Nothing is pushed, and no app build or signing ran.
+
+---
+
+# Fix: search dismissal focus when CSS hides the initiating control (R1)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-ca5440f4-28933c2cd80d5bac`
+- Branch: `t3/fix-search-dismiss-focus`, base `302e4a92`.
+- Files: `shared/ui-search.js` (the `close` focus), `shared/test/search-dismiss.js`, `docs/tests.md`, this receipt. No other product change, no browser-fixture edit, no arrow-navigation edit.
+- No device or input, real data, signing, stash, push, delegation or heavy build.
+
+## Why
+
+`close()` accepted the initiating control when it was connected, enabled and not under `[hidden]`/`[inert]`, then called `focus()` on it. A control, or an ancestor, hidden only by CSS (`display: none`, no hidden attribute) passes that test, but the browser silently refuses focus, so a keyboard user was dropped on `body`. The 7b1aab2b browser fixture recorded exactly this as a limit: its "hidden only by CSS" cases asserted that focus stays on the body.
+
+## What changed
+
+`close()` now checks the actual result: `focus()` the candidate and keep it only when `document.activeElement` is that node. If not, it tries the shell's `.au-command` Search button the same way. Disconnected, disabled and `[hidden]`/`[inert]` controls are still rejected before trying.
+
+## Tests
+
+`shared/test/search-dismiss.js`: the harness's `focus()` now refuses a node, or a node under an ancestor, whose `style.display` is `none`, as a browser does. Two cases per mode (Direct, Mesh) were added: a CSS-hidden control and a CSS-hidden ancestor hand focus to `.au-command`, never `body`. Existing cases are unchanged.
+
+| Check | Command | Exit |
+|---|---|---|
+| Red first | `node shared/test/search-dismiss.js` before the fix | 1 (4 of 12 fail: the 4 CSS-hidden cases, actual `body`) |
+| Fixed | `node shared/test/search-dismiss.js` | 0 (12 pass) |
+| Fixed, pinned Node | `~/orca/tmp/node-22.24.0/bin/node shared/test/search-dismiss.js` | 0 |
+| Browser fixture, pre-fix | `node shared/test/search-focus-browser.js` from a disposable copy of 7b1aab2b at `~/orca/tmp/search-focus-r1` | 0 (PASS 20/20: the CSS-only limit is asserted as body focus, so it passes while recording the defect) |
+| Browser fixture, post-fix | the same copy with this `ui-search.js`; only the copy's two CSS limit assertions were changed to expect `.au-command` | 0 (PASS 20/20) |
+| Browser fixture, pinned Node | `~/orca/tmp/node-22.24.0/bin/node shared/test/search-focus-browser.js` | 0 |
+| Adjacent | `node shared/test/search-opens-gear.js`, `node shared/test/search.js`, `node shared/test/page-scripts.js` | 0 each |
+| Syntax | `node --check shared/ui-search.js`, `node --check shared/test/search-dismiss.js` | 0 each |
+
+Chrome 158.0.8127.108 headless with a throwaway profile. The disposable copy is under `~/orca/tmp`; the worktree was never used for the baseline.
+
+## Limits
+
+- The node fixture is a synthetic DOM: focus refusal is modeled from `style.display`, not the browser's full focusability rules (visibility, `inert` interaction, shadow DOM). The browser fixture covers the real DOM, but only as a disposable-copy run.
+- The two CSS limit cases in the browser fixture on branch `t3/verify-ui-search-focus` (7b1aab2b) now describe fixed behavior; per the brief that fixture was not edited here, so run unchanged against this fix they would fail.
+- A hidden or missing `.au-command` still leaves focus on `body` with no exception, unchanged.
+- Headless Chrome only: no rendered window, screenshot, VoiceOver or Electron run. The host Node is 26.15.0; the pinned 22.24.0 produced the recorded exits too.
+- Nothing is pushed.
