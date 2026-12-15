@@ -4057,3 +4057,16 @@ The shared, Mac, mesh, MCP, build fixtures and syntax checks passed after rerunn
 **ACCEPT** for `t3/refresh-identity-guard`. Independent Grok review of the full correction, including the Astra access-denied change, passed. Applied linearly on the signed-app port so main advances only by fast-forward.
 
 **Keychain remains held.** Local follow-up `c1595a6f` preserves an encrypted login fallback across signing changes and refuses to write a new plaintext key. All 22 identity and keychain fixture checks passed. The real helper profile is still missing.
+
+## 2026-12-15 · Orientation mask inference
+
+Build 173 (`1561974d`) failed the arm64 Release build at `Pages.swift`: `OrientationAsk(mask: Device.isPad ? .all : .allButUpsideDown)` could not infer the generic `Mask: OptionSet` from the shorthand members, while the mask unit test passed because it names its own concrete mask type. `0e4afed0` adds the explicit `UIInterfaceOrientationMask`. The new `ios/test/run-orientation-mask.py` extracts the production `ask` and `mask` declarations and typechecks them for arm64 iPhoneOS against the real `OrientationAsk.swift` and UIKit, so the fixture compiles the production text instead of asserting its spelling.
+
+| Check | Command | Exit |
+|---|---|---|
+| Mask fixture, base `1561974d` | `python3 ios/test/run-orientation-mask.py <Pages.swift from 1561974d>` | 1 (`type 'OptionSet' has no member 'all'`; `... 'allButUpsideDown'`) |
+| Mask fixture, current `0e4afed0` | `python3 ios/test/run-orientation-mask.py` | 0 |
+| Mask unit test | `xcrun swiftc -o … ios/TwinDesk/UI/OrientationAsk.swift ios/test/orientation-ask.swift && …/orientation-ask` | 0 |
+| Runner syntax | `python3 -m py_compile ios/test/run-orientation-mask.py` | 0 |
+
+No production edits. No device, signing, app build, push or delegation.
