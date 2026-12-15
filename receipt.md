@@ -10196,3 +10196,45 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), for the suites
 - The benchmark smoke only checks that the bench runs; it is not a performance assertion, and the Chrome `activity-repaint-bench.js` was not run.
 - Superseded in the appended receipts above: `d60b8f4e`'s "not imported `efd95741`" and "one shared-id row ... on a peer switch" notes, and `20973001`'s "`shared/ui-timeline.js` ... not integrated here" note. This integration imports the dedupe and the origin-aware focus guard.
 - No push, no device or input, no real clipboard, contacts or signing, no stash, no delegation and no heavy build.
+
+---
+
+# Receipt R2: switched-row focus regression and the two-peer reorder (SubQ writer, review round 2)
+
+- Worktree: `.t3/worktrees/twindesk/t3-8aba84a3-a191ba87ece52965`, at `37ea1a52` (the Activity focus/origin integration reviewed).
+- Files: `shared/test/timeline.js`, `docs/tests.md` (the Activity repaint row), this receipt. No runtime file changed: `shared/ui-timeline.js` is untouched (`git status` shows only these two plus this receipt).
+- Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, `.node-version`; the host node is 26.15.0). Logs in `~/orca/tmp/activity-r2-logs`.
+- No device or screen input, contacts, signing, stash, push, delegation or heavy build.
+
+## R2 findings and what changed
+
+| Finding | What was wrong | Now |
+|---|---|---|
+| The switched-row regression focused the sibling | The single-row peer switch block focused the second row (`other`), which the switch never touches, so "the switched row drops focus" was never exercised: the sibling simply kept its focus | It focuses the row that switches (its Copy, left as `Copied`), then asserts the row is rebuilt, `document.activeElement` is the body (focus dropped, not handed on), its Copy is fresh (`Copy`), and its Copy reads the new peer's text, not the old row's. A second phase re-focuses the sibling and switches the other row back, so the stable-position sibling retention is still asserted |
+| Mutation isolation | Removing the origin check could go unnoticed if only the shared-id uniqueness check failed | In a disposable copy (`~/orca/tmp/activity-r2-scratch`) with only `d.origin === n.origin` removed from the focus guard, the suite exits 1: `AssertionError [ERR_ASSERTION]: the switched row drops focus instead of handing it on` (`shared/test/timeline.js:966`) |
+| No reorder case | The same-id tests edited one peer but never moved the two rows past each other | A new block posts two peers for one id at one time through the real `withMeshPhoneActions(MeshNotifs).remember`/`historyView`, with an identical 400-char preview and distinct suffixes, in the order B,A, focuses B's Copy, then re-posts A so the order is A,B. The paint key is unchanged, so it is the index-wise reconcile: both rows are rebuilt, focus lands on neither peer's Copy (the body), each Copy is fresh, and each reads its own current suffix (A and B respectively), never the other peer's |
+| Over-broad retention claims | `docs/tests.md` said an unchanged sibling keeps focus, and attributed the single-row switch to Direct | The row now says the sibling keeps focus only at a stable position, and that a reorder intentionally drops focus. The Direct producer claim is removed: the switch state is built in the test, so no producer is asserted. The old receipt text above is kept as written; this section is its correction |
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Timeline suite, green | `node shared/test/timeline.js` | 0 |
+| Mutant: only `d.origin === n.origin` removed, disposable scratch | the same in `~/orca/tmp/activity-r2-scratch` | 1 (`the switched row drops focus instead of handing it on`) |
+| Feed renderer | `node shared/test/ui-feed.js` | 0 |
+| Messages renderer | `node shared/test/ui-messages.js` | 0 |
+| Syntax | `node --check shared/test/timeline.js` | 0 |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+| Whitespace | `git diff --check` | 0 |
+
+## AGENTS.md
+
+No change: no rule became false. This is a test and docs correction; the existing "tests and docs are part of the change" and "read the exit code from the log" rules apply as written.
+
+## Limits
+
+- The DOM is the test's synthetic `vm` harness: it models focus, `contains` and the drop on removal, but it is not real browser focus. No Activity page was opened.
+- The two-peer order is asserted through the real Mesh `remember`/`historyView` and `TL.build`, not on a running Mesh session. Direct's own notifs history was not driven, which is why its producer claim was removed rather than restated.
+- The mutation was applied only in the disposable scratch copy; the repository's `shared/ui-timeline.js` was never edited, and the green run is the unmutated tree.
+- Only the suites above ran, not the full hosted gate or every `shared/test` file.
+- The commit is local; nothing is pushed.

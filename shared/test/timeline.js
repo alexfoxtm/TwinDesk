@@ -929,9 +929,10 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   assert.deepStrictEqual(calls, ['r'.repeat(180) + '\nbody from A edited'], 'Copy reads the edited title');
 }
 
-// A real single-row peer switch: Direct keeps one row per id, and that one row changes peer. The
-// switched row is rebuilt and inherits neither focus nor the Copy state a click left, while an
-// unchanged sibling keeps its node, its button and its focus.
+// A single-row peer switch: one row per id, and that one row changes origin. The switched row is
+// rebuilt and inherits neither focus nor the Copy state a click left; its Copy reads the new
+// peer's text. An unchanged sibling at a stable position keeps its node, button and focus. The
+// state is built here, so no producer is asserted to emit this shape.
 {
   const at = 1700000000000;
   const prefix = 'p'.repeat(180); // the row shows only this much of title + body
@@ -946,25 +947,92 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   });
   const copyOf = (r) => r.children.find((c) => c.tag === 'button');
   const item = (id, from, tail, when) => ({ id, from, at: when, app: 'mail', appName: 'Mail', title: prefix, body: 'body ' + tail });
-  const state = (from) => ({ notifs: { history: [item('same', from, 'one', at), item('other', 'peer-a', 'two', at - 5000)] } });
+  const state = (from) => ({ notifs: { history: [item('same', from, from, at), item('other', 'peer-a', 'two', at - 5000)] } });
 
   h.render(state('peer-a'));
   assert.strictEqual(h.list.children.length, 2);
   const row1 = h.list.children[0];
   const row2 = h.list.children[1];
   const row2Copy = copyOf(row2);
-  row2Copy.focus({ preventScroll: true });
-  row2Copy.textContent = 'Copied'; // the state a click leaves behind
-  assert.strictEqual(h.doc.activeElement, row2Copy);
+  const switchedCopy = copyOf(row1);
+  switchedCopy.focus({ preventScroll: true });
+  switchedCopy.textContent = 'Copied'; // the state a click leaves behind
+  assert.strictEqual(h.doc.activeElement, switchedCopy);
 
   h.render(state('peer-b'));
   assert.strictEqual(h.list.children.length, 2, 'the switch keeps one row for the id');
-  assert.notStrictEqual(h.list.children[0], row1, 'the switched row is rebuilt');
-  assert.strictEqual(copyOf(h.list.children[0]).textContent, 'Copy', 'the switched row does not inherit Copy state');
+  const switched = h.list.children[0];
+  assert.notStrictEqual(switched, row1, 'the switched row is rebuilt');
+  assert.strictEqual(h.doc.activeElement, h.doc.body, 'the switched row drops focus instead of handing it on');
+  assert.strictEqual(copyOf(switched).textContent, 'Copy', 'the switched row does not inherit Copy state');
+  calls.length = 0;
+  copyOf(switched).onclick();
+  assert.deepStrictEqual(calls, [prefix + '\nbody peer-b'], 'the switched row copies the new peer, not the old text');
   assert.strictEqual(h.list.children[1], row2, 'the unchanged sibling keeps its node');
   assert.strictEqual(copyOf(h.list.children[1]), row2Copy, 'and its button');
-  assert.strictEqual(h.doc.activeElement, row2Copy, 'and its focus');
+
+  // At a stable position (no row moves) the sibling keeps focus across the other row's switch.
+  row2Copy.focus({ preventScroll: true });
+  h.render(state('peer-a'));
+  assert.strictEqual(h.doc.activeElement, row2Copy, 'an unchanged sibling at a stable position keeps focus');
   calls.length = 0;
   copyOf(h.list.children[1]).onclick();
   assert.deepStrictEqual(calls, [prefix + '\nbody two'], 'the sibling still copies its own item');
+}
+
+// A reorder of two peers' rows for one id at one time. Both post through the real
+// remember()/historyView(), with an identical 400-char preview and a different suffix, and the
+// order goes from B,A to A,B. The paint key is unchanged (same ids and times), so the rows are
+// reconciled index-wise: each index now holds the other peer, so focus is not handed across
+// peers and each rebuilt Copy reads its own current suffix. A reorder intentionally drops focus;
+// it is not a stable-position repaint.
+{
+  const at = 1700000000000;
+  const preview = 'p'.repeat(180);
+  const filler = 'f'.repeat(217); // 180 + ' \u2014 ' + 217 = the 400-char preview
+  class MeshNotifs { constructor() { this.history = []; } changed() {} }
+  withMeshPhoneActions(MeshNotifs);
+  const notices = new MeshNotifs();
+  const post = (from, tail) => notices.remember(
+    { id: 'same', at, app: 'mail', appName: 'Mail', title: preview, body: filler + ' ' + tail },
+    { from, origin: from, on: from });
+  const view = () => notices.historyView().history;
+  const calls = [];
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(at + 60000); }
+    static now() { return at + 60000; }
+  }
+  const h = harness({ copyLiteral: (t) => calls.push(t) }, 'shared/ui-timeline.js', 'MacIntel', {
+    Date: FakeDate,
+    ago: () => 'ago',
+  });
+  const copyOf = (r) => r.children.find((c) => c.tag === 'button');
+  const text = (tail) => preview + '\n' + filler + ' ' + tail;
+
+  post('peer-a', 'tail A');
+  post('peer-b', 'tail B'); // remember() prepends, so the order is B,A
+  h.render({ notifs: { history: view() } });
+  assert.strictEqual(h.list.children.length, 2, 'both peers keep a row for one id');
+  const rowB = h.list.children[0];
+  const rowA = h.list.children[1];
+  const copyB = copyOf(rowB);
+  assert.ok(copyOf(rowA) && copyB, 'both rows have a Copy button');
+  copyB.focus({ preventScroll: true });
+  copyB.textContent = 'Copied'; // the state a click leaves behind
+  assert.strictEqual(h.doc.activeElement, copyB);
+
+  post('peer-a', 'tail A'); // a newer arrival from A moves its row to the front: A,B
+  h.render({ notifs: { history: view() } });
+  assert.strictEqual(h.list.children.length, 2, 'the reorder keeps both rows');
+  assert.notStrictEqual(h.list.children[0], rowB, 'the row that moved is rebuilt');
+  assert.notStrictEqual(h.list.children[1], rowA, 'and so is the row it moved past');
+  assert.strictEqual(h.doc.activeElement, h.doc.body, 'a reorder drops focus, never across peers');
+  assert.strictEqual(copyOf(h.list.children[0]).textContent, 'Copy', 'the moved row gets a fresh Copy');
+  assert.strictEqual(copyOf(h.list.children[1]).textContent, 'Copy', 'and so does the other');
+  calls.length = 0;
+  copyOf(h.list.children[0]).onclick();
+  assert.deepStrictEqual(calls, [text('tail A')], 'the first row copies its own current suffix');
+  calls.length = 0;
+  copyOf(h.list.children[1]).onclick();
+  assert.deepStrictEqual(calls, [text('tail B')], 'the second row copies its own current suffix');
 }
