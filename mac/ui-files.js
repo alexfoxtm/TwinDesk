@@ -2,6 +2,30 @@
 // Files tab: drag and drop and network drives, both directions in equal places.
 'use strict';
 
+// Two rows that read the same (one file sent twice, two sends of "2 items") would give their
+// Pause the same accessible name. A duplicate gets its place among the rows that have a Pause,
+// in display order. A real name can already end like an ordinal (a file named "report (1 of 2)"),
+// so if two final labels still match, every pausable row is numbered by its place among all of
+// them instead. A screen reader collapses runs of whitespace, so "a  b" and "a b" read the same:
+// matching uses a trimmed, run-collapsed key, while each label is still emitted as it came.
+// Either way it is stable across redraws, and only a number, never a path or an id.
+const spokenKey = (label) => String(label).replace(/\s+/g, ' ').trim();
+const ordinalLabels = (labels, t) => {
+  const keys = labels.map(spokenKey);
+  const total = new Map();
+  for (const k of keys) total.set(k, (total.get(k) || 0) + 1);
+  const seen = new Map();
+  const named = labels.map((l, i) => {
+    const k = keys[i];
+    if (total.get(k) < 2) return l;
+    const n = (seen.get(k) || 0) + 1;
+    seen.set(k, n);
+    return l + t(' ({index} of {count})', { index: n, count: total.get(k) });
+  });
+  if (new Set(named.map(spokenKey)).size === named.length) return named;
+  return labels.map((l, i) => l + t(' ({index} of {count})', { index: i + 1, count: labels.length }));
+};
+
 UI.tab({
   id: 'files',
   group: 'Share',
@@ -276,6 +300,12 @@ UI.tab({
       sendBtn.disabled = !canSend;
       // A batch is one entry (mac/filesend.js): its files left and its bytes.
       const outB = f.outBatches || [];
+      // A batch of one shows its file; of several, its item count. Two rows can read the same,
+      // so each Pause's accessible name adds its place among the pausable rows when it does.
+      const outFile = (b) => (b.items > 1 ? I18n.t('{count} items', { count: b.items }) : b.name);
+      const pausable = outB.filter((b) => b.canPause);
+      const pausableLabels = ordinalLabels(pausable.map(outFile), I18n.t);
+      const pauseLabel = new Map(pausable.map((b, i) => [b.id, pausableLabels[i]]));
       const out = outB.reduce((a, b) => [a[0] + b.sent, a[1] + b.bytes], f.sending.reduce((a, r) => [a[0] + r.sent, a[1] + r.size], [0, 0]));
       const outCount = f.sending.length + (f.sendingMore || 0) + outB.reduce((n, b) => n + b.left, 0);
       sendBar.hidden = !outCount;
@@ -325,7 +355,10 @@ UI.tab({
         { count: b.count, name: pc, percent: b.bytes ? pctOf(b.got, b.bytes) : pctOf(b.done, b.count) })),
         ...f.receiving.map((r) => I18n.t('Receiving {file}  {progress}%', { file: r.name, progress: pctOf(r.got, r.size) })),
         ...(f.receivingMore ? [I18n.t('{count} more files waiting', { count: f.receivingMore })] : []),
-        ...outB.map((b) => ({ text: I18n.t('Sending {file} to {name} · {percent} %', { file: b.items > 1 ? I18n.t('{count} items', { count: b.items }) : b.name, name: pc, percent: pctOf(b.sent, b.bytes) }), pause: b.canPause ? b.id : '' })),
+        ...outB.map((b) => {
+          const file = outFile(b);
+          return { text: I18n.t('Sending {file} to {name} · {percent} %', { file, name: pc, percent: pctOf(b.sent, b.bytes) }), pause: b.canPause ? b.id : '', file, label: pauseLabel.get(b.id) || file };
+        }),
         ...f.sending.map((r) => I18n.t('Sending {file}  {progress}%', { file: r.name, progress: pctOf(r.sent, r.size) })),
         ...(f.sendingMore ? [I18n.t('{count} more files waiting', { count: f.sendingMore })] : []),
       ];
@@ -340,6 +373,8 @@ UI.tab({
         progress.replaceChildren(...lines.map((l) => {
           if (typeof l === 'string' || !l.pause) return UI.note('info', typeof l === 'string' ? l : l.text, { literal: true });
           const pause = UI.button(I18n.t('Pause'), () => api.pauseSend(l.pause), 'small');
+          // Every Pause reads the same; the row's file (or its place among equal ones) names it.
+          pause.setAttribute('aria-label', `${I18n.t('Pause')}: ${I18n.t('Sending {file}', { file: l.label })}`);
           pause.dataset.pauseBatch = l.pause;
           pauses.set(l.pause, pause);
           return UI.row(l.text, '', [pause], { literal: true });

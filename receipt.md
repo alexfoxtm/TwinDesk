@@ -9561,3 +9561,207 @@ No run failed at the stranger check (`:214`).
 - The thread is blocked only in the disposable copies; the committed test has no block.
 - No device or input was touched, nothing was signed, and nothing is pushed.
 - `docs/tests.md` has no input-lane row and `docs/protocol.md` only lists the suite, so no doc line became false; no docs change.
+
+---
+
+# Receipt: accessible names for Pause and Resume across simultaneous transfers (SubQ writer)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-01a880b9-750c80b9b6224e70`
+- Branch: `t3/accessible-transfer-controls`, base `8d2c22d1`
+- Head: this commit (the receipt is committed with it)
+- Files: `mac/ui-files.js`, `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`, this receipt
+
+## Why
+
+With two transfers at once, every Pause button's accessible name was just `Pause`, and every outbox Resume was just `Resume`: identical, and saying nothing about the transfer each acts on. A screen-reader user could not tell which one they were on.
+
+## What changed
+
+- Pause keeps its visible text and click. Its `aria-label` is `Pause: Sending {file}`, composed from the existing `Pause` and `Sending {file}` strings, where the file is the same short label the row shows (`{count} items` for a batch of several, otherwise the file name).
+- Resume keeps its visible text and click. Its `aria-label` is `Resume: {file}`, or `Resume: {count} file(s)` when an entry has several files, using the existing `Resume`, `{count} file` and `{count} files` strings.
+- No full folder path is used, and no new English string was added.
+- `AGENTS.md` needed no change: it describes how to build, and no line in it became false.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 1 (`Direct: two transfers never share one accessible name`, actual `Pause`, expected `Pause`) |
+| Regression after the fix | the same | 0 |
+| Outbox | `~/orca/tmp/node-22.24.0/bin/node shared/test/outbox.js` | 0 |
+| Files narrow | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-narrow.js` | 0 (3 pass, 0 fail) |
+| Literal file labels | `~/orca/tmp/node-22.24.0/bin/node shared/test/label-literal-files.js` | 0 (1 pass, 0 fail) |
+| Mac i18n | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-mac.js` | 0 |
+
+## Limits
+
+- The DOM is synthetic (node `vm`), not a real browser; no VoiceOver or TalkBack was run, so the accessible-name assertions read `aria-label` and the fallback text, not a platform accessibility tree.
+- No device or screen input, no real transfer, no signing, no contacts, no push, no stash and no delegation were used. No heavy build was run.
+
+---
+
+# Receipt: a stable ordinal when two transfers' accessible names collide (SubQ writer, R2 fix)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-01a880b9-750c80b9b6224e70`
+- Branch: `t3/accessible-transfer-controls`, base `8d2c22d1` (the previous commit is `2dc8be0b`)
+- Head: this commit (the receipt is committed with it)
+- Files: `mac/ui-files.js`, `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`, this receipt
+
+## Why
+
+The first fix named each Pause and Resume by its file or count, but two rows could still read exactly the same: the same file name sent twice, or two sends the producer names `2 items` (`mac/filesend.js` lines 187 and 250 pass `2 items` for a multi-item batch, not an empty name). Both buttons then announced `Pause: Sending 2 items` or `Resume: 2 items`, so a screen-reader user still could not tell them apart.
+
+## What changed
+
+- When two (or more) Pause rows would read the same, each gets its place in display order: `Pause: Sending 2 items (1 of 2)`, `(2 of 2)`. Resume does the same among paused outbox entries.
+- The ordinal is composed from the existing ` ({index} of {count})` string, which is already in every catalog, so no new English string and no catalog change.
+- The visible Pause and Resume text is unchanged, and the ordinal is a number only: no folder path, no batch or entry id. `dataset.pauseBatch` / `dataset.resumeSend` and the focus restore still use the id, so a button still acts on and follows its own row.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 1 (`Direct: the same file name still gives two different names`, actual `Pause: Sending report.txt`, expected `Pause: Sending report.txt`; the run stops at the first failing assertion) |
+| Regression after the fix | the same | 0 |
+| Outbox | `~/orca/tmp/node-22.24.0/bin/node shared/test/outbox.js` | 0 |
+| Files narrow | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-narrow.js` | 0 (3 pass, 0 fail) |
+| Literal file labels | `~/orca/tmp/node-22.24.0/bin/node shared/test/label-literal-files.js` | 0 (1 pass, 0 fail) |
+| Mac i18n | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-mac.js` | 0 |
+| Mac translation scan | `~/orca/tmp/node-22.24.0/bin/node shared/test/mac-i18n.js` | 0 |
+| Shared catalogs | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n.js` | 0 (3914 catalog entries) |
+
+The new checks cover both collisions, same file name and equal count, for Pause in Direct and Multi-device, and for Resume in the shared outbox; they also check a redraw keeps the ordinals and the focus, and that each button still pauses or resumes its own row.
+
+## Limits
+
+- The DOM is synthetic (node `vm`), not a real browser; no VoiceOver or TalkBack was run, so the assertions read `aria-label` and the fallback text, not a platform accessibility tree.
+- The outbox check is one mount of the shared component, not one per Direct/Multi-device mode: `shared/ui-outbox.js` is mode-independent. Pause is checked in both modes.
+- No device or screen input, no real transfer, no signing, no contacts, no push, no stash and no delegation were used. No heavy build was run.
+
+---
+
+# Receipt: global numbering when an ordinal-looking name still collides (SubQ writer, R3 fix)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-01a880b9-750c80b9b6224e70`
+- Branch: `t3/accessible-transfer-controls`, base `90825f9a` (R2)
+- Head: this commit (the receipt is committed with it)
+- Files: `mac/ui-files.js`, `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`, this receipt
+
+## Why
+
+R2 numbers a row only among rows whose base label is equal. The producer can really emit three such names (`mac/filesend.js`: a single item is named by its leaf, so a file may be called `report.txt (1 of 2)`; a multi-item batch is `{n} items`), and the labels `report.txt`, `report.txt`, `report.txt (1 of 2)` became `report.txt (1 of 2)`, `report.txt (2 of 2)`, `report.txt (1 of 2)`: the first and the third Pause still announced the same name. Resume in the outbox had the same hole.
+
+## What changed
+
+- `ordinalLabels` in both `mac/ui-files.js` and `shared/ui-outbox.js` is two passes now. The first is R2's per-name numbering. If any two final labels still match, every actionable row (each pausable batch, each paused outbox entry) is numbered by its place among all of them: `(1 of 3)` to `(3 of 3)`.
+- The global place is unique per row, so the final labels are distinct; it is still only a number, never a folder path or an id.
+- The visible Pause and Resume text, the click, `dataset.pauseBatch` / `dataset.resumeSend` and the focus restore are unchanged.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix, Pause | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 1 (`Direct: a name that looks like an ordinal still leaves three different names`, 2 !== 3; the run stops at the first failing assertion) |
+| Regression before the fix, Resume | the same file copied with only the new Pause block removed, run and deleted | 1 (`a name that looks like an ordinal still leaves three different names`, 2 !== 3) |
+| Regression after the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 0 |
+| Outbox | `~/orca/tmp/node-22.24.0/bin/node shared/test/outbox.js` | 0 |
+| Files narrow | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-narrow.js` | 0 |
+| Literal file labels | `~/orca/tmp/node-22.24.0/bin/node shared/test/label-literal-files.js` | 0 |
+| Mac i18n | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-mac.js` | 0 |
+| Mac translation scan | `~/orca/tmp/node-22.24.0/bin/node shared/test/mac-i18n.js` | 0 |
+| Shared catalogs | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n.js` | 0 |
+| Syntax | `node --check` on the two sources and the test | 0 each |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+The new checks use the exact shapes: `report.txt` twice beside `report.txt (1 of 2)` for Pause in Direct and Multi-device, and `same.txt` twice beside `same.txt (1 of 2)` for Resume; each asserts three distinct names, `1 of 3` to `3 of 3`, no id in the name, and that each button still pauses or resumes its own row. R2's two-row checks (`1 of 2`, `2 of 2`) still pass, since no collision remains there and the global pass does not run.
+
+## Limits
+
+- The DOM is synthetic (node `vm`), not a real browser; no VoiceOver or TalkBack was run, so the assertions read `aria-label` and the fallback text, not a platform accessibility tree.
+- The red Resume run needed a disposable copy with the Pause block removed, because the suite stops at the first failing assertion; the copy was deleted and is not committed.
+- Global numbering is asserted only for the three-row mixed case. A pathological name ending in another row's exact ordinal suffix is not covered.
+- The outbox check is one mount of the shared component, not one per Direct/Multi-device mode: `shared/ui-outbox.js` is mode-independent. Pause is checked in both modes.
+- No device or screen input, no real transfer, no signing, no contacts, no push, no stash and no delegation were used. No heavy build was run.
+
+---
+
+# Receipt: whitespace-flattened comparison keys for the Pause and Resume ordinals (SubQ writer, R4 fix)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-01a880b9-750c80b9b6224e70`
+- Branch: `t3/accessible-transfer-controls`, base `f9563a3a` (R3)
+- Head: this commit (the receipt is committed with it)
+- Files: `mac/ui-files.js`, `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`, this receipt
+
+## Why
+
+The ordinal passes compared the raw labels. A screen reader collapses runs of whitespace, so `Q1 notes.txt` and `Q1  notes.txt` (two spaces) sound the same, yet they counted as different names: neither got an ordinal and both announced `Pause: Sending Q1 notes.txt`. The final collision check had the same hole: after numbering, `x (1 of 2)` and `x  (1 of 2)` (two spaces) are distinct strings but the same spoken name, so the global fallback did not run. Resume in the outbox had both holes too.
+
+## What changed
+
+- `spokenKey(label)` trims and collapses every whitespace run to one space. It is only a comparison key: the emitted label is still the raw label, with the raw text kept (`Q1  notes.txt` stays double-spaced).
+- Both passes use it: the total per-name count, the seen grouping, and the final check that decides the global fallback. The fallback still numbers every actionable row by its place among all of them.
+- The ordinal is still the existing ` ({index} of {count})` catalog string, so no new English key and no catalog change. The visible Pause and Resume text, the click, `dataset.pauseBatch` / `dataset.resumeSend` and the focus restore are unchanged, and the ordinal is still only a number: no path, no id.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix, Pause | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 1 (`Direct: the first whitespace twin is 1 of 2`, actual `Pause: Sending Q1 notes.txt`; the run stops at the first failing assertion) |
+| Regression before the fix, Resume | the same file with the new Pause blocks removed, against the R3 sources, run and deleted | 1 (`the first whitespace twin Resume is 1 of 2`) |
+| Regression after the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-transfer-focus.js` | 0 |
+| Outbox | `~/orca/tmp/node-22.24.0/bin/node shared/test/outbox.js` | 0 |
+| Files narrow | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-files-narrow.js` | 0 |
+| Literal file labels | `~/orca/tmp/node-22.24.0/bin/node shared/test/label-literal-files.js` | 0 |
+| Mac i18n | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-mac.js` | 0 |
+| Mac translation scan | `~/orca/tmp/node-22.24.0/bin/node shared/test/mac-i18n.js` | 0 |
+| Shared catalogs | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n.js` | 0 |
+| Syntax | `node --check` on the two sources and the test | 0 each |
+
+The new checks cover the whitespace-only twins (`Q1 notes.txt` beside `Q1  notes.txt`) for Pause in Direct and Multi-device and for Resume, asserting two different names, the raw spacing kept, `1 of 2` / `2 of 2`, and that each button still acts on its own row. The ordinal-looking case (`x`, `x`, `x  (1 of 2)`) asserts three names that stay distinct once whitespace is flattened, `1 of 3` to `3 of 3`, and each click. The nine catalogs' ordinal suffixes are each exercised through the outbox: the raw label is kept, the ordinal is that catalog's own string, and the flattened names differ.
+
+## Limits
+
+- The DOM is synthetic (node `vm`), not a real browser; no VoiceOver or TalkBack was run, so the assertions read `aria-label` and the fallback text, not a platform accessibility tree.
+- The red Resume run needed a disposable copy with the Pause blocks removed, because the suite stops at the first failing assertion; the copy was deleted and is not committed.
+- Whitespace is the only normalization: case and Unicode form still compare as different, and a pathological name that only collides after the global numbering is not covered (R3's limit).
+- The outbox check is one mount of the shared component, not one per Direct/Multi-device mode: `shared/ui-outbox.js` is mode-independent. Pause is checked in both modes.
+- No device or screen input, no real transfer, no signing, no contacts, no push, no stash and no delegation were used. No heavy build was run.
+---
+
+# Receipt: integrate the Mac Files accessible-label change onto 7469fe08 (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-6804cb39-b83ae54ce34702bd`
+- Branch: `t3/integrate-mac-files-accessible-labels`, fast-forwarded `268c4456` to `7469fe08`
+- Integrated range: `8d2c22d1..d9d17ea6` (`2dc8be0b`, `90825f9a`, `f9563a3a`, `d9d17ea6`); merge base `8d2c22d1`
+- Files: `mac/ui-files.js`, `shared/ui-outbox.js`, `shared/test/ui-files-transfer-focus.js`, `docs/tests.md`, this receipt. No runtime scope beyond the reviewed range.
+- Head: this merge commit (the receipt is committed with it).
+
+## What the merge kept
+
+- The source runtime and test files are byte identical to `d9d17ea6` (sha256): `mac/ui-files.js` `66b1bacfdb608f8d244922a590af8ed7040774a981096fa1f0b69da2706c5f29`, `shared/ui-outbox.js` `d4aaf68b21005e6ee088cbd9cad1631506a6bbb9b96247af0962e311e048e0d2`, `shared/test/ui-files-transfer-focus.js` `e9bb42120eecebc5e842672a77115a38bda87b8b8b90f3414befc208acb85eb9`.
+- Later docs: the range's only `docs/tests.md` change is the Files transfer focus row. The main line's other rows, including its new "Files transfer focus in a real browser" row, are kept; the conflict was resolved as `7469fe08`'s file with that one row replaced by `d9d17ea6`'s.
+- Later receipts: `7469fe08`'s `receipt.md` is kept whole, then the four source receipts are appended, then this one.
+- Nothing else changed: `git diff 7469fe08 --stat` lists only those five files (452 insertions, 5 deletions).
+
+## Exits (read from the logs)
+
+| Check | Exit |
+|---|---|
+| `node shared/test/ui-files-transfer-focus.js`, integrated tree, Node v26.15.0 | 0 (`ui-files-transfer-focus: Pause and Resume keep their own transfer across a redraw`) |
+| real-DOM harness, `f9563a3a`, Direct / Mesh | 1 / 1 (collapsed names collide) |
+| real-DOM harness, integrated tree, Direct / Mesh | 0 / 0 |
+
+The harness is the scratch `~/orca/tmp/files-a11y-labels`, adapted for whitespace twins and comparing the screen reader's collapsed names; `RESULT-r4-integration.md` there records the names and commands.
+
+## Limits
+
+- Local only: no push, no device or input, no contacts, no signing, no heavy build.
+- The harness's bridge is a recording stub and reads `aria-label`; no platform accessibility tree was run.
