@@ -6934,3 +6934,25 @@ That is 1,800 name reads per 30-row redraw after, from 57,660 before (32× less)
 - It measures one Cancel call. The 30-row redraw figure is that count times the rows and variants the page draws, as the reviewer counted them.
 - The label strings are still not spoken by VoiceOver, and no iPad or iPhone was run.
 - No app build; nothing is pushed.
+
+## 2026-12-15 · Mac discovery across interfaces when one send fails (R1, from 41ad0dfd)
+
+Worktree this one, branch `t3/fix-mac-discovery-recovery`, base `41ad0dfd`. Scope: `mac/test/permission-reset-entrypoints.js`, `docs/tests.md`, this receipt. No production file changed. No device or input, contacts, signing, stash, push, delegation or heavy build; no network traffic and no real logs.
+
+**Why (R1).** Startup logged `discovery send ... EHOSTDOWN / EHOSTUNREACH` to an IPv4 link-local broadcast. The question is whether that failure loses discovery on the other interfaces or leaves the Local Network status stuck.
+
+**Reproduced? No loss of discovery.** `_send` gives every target its own send callback, `_targets()` is recomputed from `os.networkInterfaces()` on every beacon and probe, and a link-local interface is already excluded from the Local Network block inference (`1ce5f643`). With a synthetic stub that answers `EHOSTUNREACH` or `EHOSTDOWN` for `169.254.255.255` only, the other targets are still sent, the next round retries the failed one, beacons from both a LAN and a link-local peer are still found, and a LAN success after a LAN error restores access while the link-local link keeps failing. No production change was needed.
+
+**Regression** (`discoveryInterfaceIndependence()` in `mac/test/permission-reset-entrypoints.js`). Stubs `os.networkInterfaces` with an en0 LAN, an en1 link-local and a /32 utun0, and a socket whose `send` records the address and answers per address. It asserts the full target list on each round, that status stays unblocked with no block history for both link-local codes, that `list()` still finds peers from both interfaces, that a LAN error sets the block, and that a later LAN success clears it while the link-local failure continues.
+
+| Tree | Command | Exit |
+|---|---|---|
+| Before and after (the new checks pass against the unchanged discovery) | `node mac/test/permission-reset-entrypoints.js` | 0 (`permission entrypoints: app-owned grants, Location completion and Settings recovery, no automatic resets`) |
+| Parse | `node --check mac/test/permission-reset-entrypoints.js` | 0 |
+
+**Limits.**
+
+- The interfaces and the send errno are synthetic stubs. The real macOS route table, libuv/dgram delivery and the actual `EHOSTDOWN`/`EHOSTUNREACH` values from a live link are not exercised; no packet is sent.
+- It does not assert what a LAN broadcast `EHOSTDOWN` should mean. The code treats only `EHOSTUNREACH`, `EPERM` and `EACCES` as a Local Network block, and this change leaves that alone.
+- Link-local classification still keys on the broadcast string (`169.254.0.0/16`), as before. A 169.254 address on a wider-than-/16 netmask would not be recognized as link-local; no normal macOS link-local interface has that netmask, and this change does not alter it.
+- No app build; nothing is pushed.

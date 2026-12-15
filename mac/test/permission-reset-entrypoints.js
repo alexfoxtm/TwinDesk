@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const os = require('node:os');
+const P = require('../../shared/protocol.js');
 const { NotificationPermission } = require('../notification-permission');
 
 async function entrypoints(file, allowed) {
@@ -191,6 +192,58 @@ function localNetworkEvidence() {
   }
 }
 
+// A startup send to a self-assigned link can fail. That must not take the other interfaces' sends,
+// the next round's retry, or discovery on any interface with it.
+function discoveryInterfaceIndependence() {
+  const { Discovery } = require('../discovery');
+  const networkInterfaces = os.networkInterfaces;
+  os.networkInterfaces = () => ({
+    en0: [{ family: 'IPv4', address: '192.0.2.1', netmask: '255.255.255.0' }],
+    en1: [{ family: 'IPv4', address: '169.254.10.20', netmask: '255.255.0.0' }],
+    utun0: [{ family: 'IPv4', address: '100.64.0.1', netmask: '255.255.255.255' }],
+  });
+  try {
+    const targets = ['192.0.2.255', '169.254.255.255', '100.64.0.1', '255.255.255.255'];
+    const discovery = new Discovery({ macId: 'fixture' });
+    const sent = [];
+    const replies = new Map();
+    discovery.sock = { send(_payload, _port, address, cb) { sent.push(address); cb(replies.get(address) || null); } };
+
+    replies.set('169.254.255.255', { code: 'EHOSTUNREACH' });
+    discovery.probe();
+    assert.deepEqual(sent, targets, 'a failing link does not stop the other sends');
+    assert.equal(discovery.status.localNetwork, true, 'a link-local failure is not a LAN block');
+
+    sent.length = 0;
+    replies.set('169.254.255.255', { code: 'EHOSTDOWN' });
+    discovery.probe();
+    assert.deepEqual(sent, targets, 'the next round retries the failed link with the others');
+    assert.deepEqual([discovery.status.localNetwork, !!discovery.status.localNetworkWasBlocked],
+      [true, false], 'EHOSTDOWN on link-local is as inert as EHOSTUNREACH');
+
+    const beacon = (id, address) => discovery._onMessage(Buffer.from(JSON.stringify({
+      t: P.T.BEACON, v: P.PROTOCOL_VERSION, id, name: id, port: P.PORT, os: P.OS.MAC,
+    })), { address, port: P.DISCOVERY_PORT });
+    beacon('lan-peer', '192.0.2.50');
+    beacon('ll-peer', '169.254.10.30');
+    assert.deepEqual(discovery.list().map((d) => d.id).sort(), ['lan-peer', 'll-peer'],
+      'beacons are still found on the LAN and link-local interfaces while a send fails');
+
+    replies.set('192.0.2.255', { code: 'EHOSTUNREACH' });
+    discovery.probe();
+    assert.deepEqual([discovery.status.localNetwork, discovery.status.localNetworkWasBlocked],
+      [false, true], 'a LAN error marks the block');
+    replies.delete('192.0.2.255');
+    discovery.probe();
+    assert.deepEqual([discovery.status.localNetwork, discovery.status.localNetworkWasBlocked],
+      [true, true], 'another interface\'s success restores access while the link-local link still fails');
+    assert.deepEqual(discovery.list().map((d) => d.id).sort(), ['lan-peer', 'll-peer'],
+      'the found peers survive the failing round');
+  } finally {
+    os.networkInterfaces = networkInterfaces;
+  }
+}
+
 async function main() {
   for (const file of ['main.js', 'mesh/main.js']) await entrypoints(file, true);
   for (const file of ['ipc.js', 'mesh/ipc.js']) {
@@ -217,5 +270,6 @@ async function failure() {
   await main();
   await failure();
   localNetworkEvidence();
+  discoveryInterfaceIndependence();
   console.log('permission entrypoints: app-owned grants, Location completion and Settings recovery, no automatic resets');
 })().catch((err) => { console.error(err); process.exitCode = 1; });
