@@ -35,6 +35,8 @@ UI.tab({
     let category = 'all';
     let query = '';
     let lastKey = '';
+    let lastBucket = -1;
+    let rows = []; // the shown rows' descriptions, for ageing their times in place
 
     const search = el('input', {
       type: 'search', class: 'tl-search',
@@ -157,25 +159,46 @@ UI.tab({
       else if (typeof api.copyText === 'function' && text.length < 200) api.copyText(text);
     }
 
-    function row(it) {
+    // A row's content apart from its relative time: what must be equal for the 15 s repaint to
+    // age the time in place instead of rebuilding the row. A change to any of it rebuilds.
+    const whenOf = (at) => (typeof UI.ago === 'function' ? UI.ago(at) : '');
+    function describe(it) {
       const m = it.meta || {};
-      const title = titleOf(it);
-      const titleEl = el('div', { class: 'hist-preview selectable', text: title });
-      if (literalTitle(it)) titleEl.setAttribute('data-literal', '');
-      const bits = [el('span', { text: t(KIND[it.kind] || 'Activity') })];
-      const extra = extraLabel(it);
-      if (extra) bits.push(el('span', { text: ' · ' + extra }));
-      const detail = literalDetail(it);
-      if (detail) bits.push(el('span', { attrs: { 'data-literal': '' }, text: ' · ' + detail }));
-      const when = typeof UI.ago === 'function' ? UI.ago(it.at) : '';
-      if (when) bits.push(el('span', { text: ' · ' + when }));
-      const canCopy = it.kind !== 'file' && m.copy !== false && ((it.kind === 'clip' && m.image) || (typeof it.copyText === 'string' && it.copyText.length > 0));
-      const canReveal = it.kind === 'file' && !!it.path && m.dir === 'in' && m.ok !== false;
+      return {
+        it,
+        kind: it.kind,
+        title: titleOf(it),
+        literal: literalTitle(it),
+        extra: extraLabel(it),
+        detail: literalDetail(it),
+        canCopy: it.kind !== 'file' && m.copy !== false && ((it.kind === 'clip' && m.image) || (typeof it.copyText === 'string' && it.copyText.length > 0)),
+        canReveal: it.kind === 'file' && !!it.path && m.dir === 'in' && m.ok !== false,
+        timeEl: null,
+      };
+    }
+    const describeKey = (d) => [d.it.id, d.kind, d.title, d.literal, d.extra, d.detail, d.canCopy, d.canReveal];
+    function setTime(d) {
+      if (!d.timeEl) return;
+      const when = whenOf(d.it.at);
+      const text = when ? ' · ' + when : '';
+      if (d.timeEl.textContent !== text) d.timeEl.textContent = text;
+    }
+    function rowOf(d) {
+      const titleEl = el('div', { class: 'hist-preview selectable', text: d.title });
+      if (d.literal) titleEl.setAttribute('data-literal', '');
+      const bits = [el('span', { text: t(KIND[d.kind] || 'Activity') })];
+      if (d.extra) bits.push(el('span', { text: ' · ' + d.extra }));
+      if (d.detail) bits.push(el('span', { attrs: { 'data-literal': '' }, text: ' · ' + d.detail }));
+      const when = whenOf(d.it.at);
+      if (when) {
+        d.timeEl = el('span', { text: ' · ' + when });
+        bits.push(d.timeEl);
+      }
       return el('div', { class: 'hist-item' }, [
-        el('span', { class: `tl-kind ${it.kind}`, attrs: { 'aria-hidden': 'true' } }, [UI.icon(it.kind === 'notif' ? 'bell' : it.kind === 'call' ? 'call' : it.kind === 'file' ? 'files' : 'clipboard')]),
+        el('span', { class: `tl-kind ${d.kind}`, attrs: { 'aria-hidden': 'true' } }, [UI.icon(d.kind === 'notif' ? 'bell' : d.kind === 'call' ? 'call' : d.kind === 'file' ? 'files' : 'clipboard')]),
         el('div', { class: 'hist-text' }, [titleEl, el('div', { class: 'hint' }, bits)]),
-        canCopy ? UI.button(t('Copy'), () => copyItem(it), 'small') : null,
-        canReveal ? UI.button(t(revealLabel()), () => TL.revealItem(it, UI.state, api), 'small') : null,
+        d.canCopy ? UI.button(t('Copy'), () => copyItem(d.it), 'small') : null,
+        d.canReveal ? UI.button(t(revealLabel()), () => TL.revealItem(d.it, UI.state, api), 'small') : null,
       ]);
     }
 
@@ -186,7 +209,7 @@ UI.tab({
       offNote.hidden = on;
       card.hidden = !on;
       page?.classList?.toggle('off', !on);
-      if (!on) { list.replaceChildren(); lastKey = ''; return; }
+      if (!on) { list.replaceChildren(); lastKey = ''; lastBucket = -1; rows = []; return; }
       if (!TL) return;
       const items = TL.build(UI.state || {});
       const c = TL.counts(items, query.trim());
@@ -197,15 +220,32 @@ UI.tab({
       }
       const q = query.trim();
       const shownItems = TL.filter(items, { category, query: q }).slice(0, 400);
-      const key = JSON.stringify([category, q, Math.floor(Date.now() / 15000),
+      const key = JSON.stringify([category, q,
         shownItems.map((it) => [it.id, it.at, it.meta.state, it.meta.copy, it.meta.historyId])]);
       const none = !shownItems.length;
       empty.hidden = !none;
       list.hidden = none;
       if (none) empty.textContent = !q && category === 'all' && !items.length ? t('No activity yet') : t('No matching items');
-      if (key === lastKey) return;
+      const bucket = Math.floor(Date.now() / 15000);
+      if (key === lastKey) {
+        if (bucket === lastBucket) return;
+        lastBucket = bucket;
+        // Only the clock moved: age each row's time in place. The rows stay, so their
+        // origin-bound buttons, whatever has focus, and any state a click left on them do too.
+        const next = shownItems.map(describe);
+        if (JSON.stringify(next.map(describeKey)) === JSON.stringify(rows.map(describeKey))) {
+          for (let i = 0; i < next.length; i++) {
+            next[i].timeEl = rows[i].timeEl;
+            setTime(next[i]);
+          }
+          rows = next;
+          return;
+        }
+      }
       lastKey = key;
-      list.replaceChildren(...shownItems.map(row));
+      lastBucket = bucket;
+      rows = shownItems.map(describe);
+      list.replaceChildren(...rows.map(rowOf));
     }
 
     repaintActivity = () => { if (activityOn) maybeUnlock(UI.state); paint(); };
