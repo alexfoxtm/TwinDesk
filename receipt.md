@@ -4033,3 +4033,15 @@ No `NODE_PATH` re-run was needed for a flake, and no failure matched the base.
 - Cover-display: only round 3's boundary docs and test are in main; round 2's capture rewiring stays rejected, so its extra tests in `bf7b2d11` are not taken.
 - `PointerDisplayTest` was not rerun: this round changes no Android code.
 - No push, no device, no install.
+
+## 2026-12-15 · Expired iPhone apps
+
+**ACCEPT** for `t3/upstream-iossign-expired` at `99a83528` over fork main `ffdab699`. The submitted `dba0238a` could refresh a different signed-in phone while USB still selected the original device. The correction refuses that fallback and clears the expired form when its target or mode changes. Independent Astra review passed after the fix.
+
+The signing and UI fixtures passed. The full shared, Mac, mesh, MCP, shell fixture and JavaScript syntax sweep passed. The unchanged network cache fixture has 36 passing checks. The tagged Go suite passed, as did all four DiagnosticFiles and twelve PointerDisplay Android tests. The Mac signing page was rendered with fixture data. Live Apple ID refresh and native notification delivery were not exercised.
+
+## 2026-12-15 · Mac keychain decision
+
+**HOLD** for `t3/keychain-gate` at `ee1804d9` against fork main `ffdab699`. A newly created or imported identity sealed only by the profiled helper can become unreadable after a return to ordinary signing. Keep this branch off main pending a restart regression check and real helper authorization.
+
+The four focused suites (keychain, identity storage, signature checks and stale build) exited 0. The staged app passed deep strict verification. Both app and bare helper reported team 5H4D7574Z4 without a keychain group. The branch's profile checker accepted 0 of 37 installed profiles. All were for mobile platforms. The local Apple Development identity alone cannot verify the privileged helper or prompt-free operation.
