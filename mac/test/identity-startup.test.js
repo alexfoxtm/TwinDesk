@@ -4,8 +4,8 @@
 //
 // Synthetic only: the electron module is stubbed and safeStorage is a reversible byte
 // transform. This never reads the real Keychain, the app's data or a real key. The
-// "design:" tests at the end are the doc's algorithms in miniature because the runtime
-// does not have them yet; everything before them runs the real mac/identity.js.
+// "design:" test at the end is the readiness gate in miniature because the runtime does
+// not have it yet; everything before it runs the real mac/identity.js.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -24,16 +24,27 @@ function fixture(t, { encryptionAvailable = true } = {}) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   store.init(dir);
   const calls = { available: 0, encrypt: 0, decrypt: 0, quit: 0, dialog: 0 };
-  const state = { encryptionAvailable, decryptDenied: false };
+  // decryptPlan lets one test make a later decrypt throw or return other plaintext, so a
+  // migration's read-back can fail without touching the real identity code. onEncrypt runs
+  // before a seal is written, standing in for a second process publishing at that moment.
+  const state = { encryptionAvailable, decryptDenied: false, decryptPlan: [], onEncrypt: null };
   const safeStorage = {
     isEncryptionAvailable() { calls.available++; return state.encryptionAvailable; },
     // A reversible byte transform stands in for Electron's safeStorage wrap: same shape,
     // no login Keychain.
-    encryptString(value) { calls.encrypt++; return Buffer.from(value).reverse(); },
+    encryptString(value) {
+      calls.encrypt++;
+      if (state.onEncrypt) state.onEncrypt();
+      return Buffer.from(value).reverse();
+    },
     decryptString(data) {
       calls.decrypt++;
       if (state.decryptDenied) throw new Error('Keychain denied access');
-      return Buffer.from(data).reverse().toString('utf8');
+      const plain = Buffer.from(data).reverse().toString('utf8');
+      if (state.decryptPlan.length === 0) return plain;
+      const next = state.decryptPlan.shift();
+      if (next instanceof Error) throw next;
+      return next(plain);
     },
   };
   const electron = {
@@ -217,6 +228,41 @@ test('a failed publish keeps the legacy key and leaves no sealed identity', (t) 
   assert.equal(fs.existsSync(store.filePath('identity/key.pem')), false);
 });
 
+test('a sealed copy that does not read back is not retired: the legacy key is kept', (t) => {
+  const { load, generateLegacy, state } = fixture(t);
+  const legacy = generateLegacy();
+  const sealed = store.filePath('identity/tls.json');
+  const legacyKey = store.filePath('identity/key.pem');
+
+  state.decryptPlan = [new Error('read-back denied')];
+  assert.throws(load, /did not read back/);
+  assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
+  assert.equal(fs.existsSync(sealed), false, 'an unverified first publish is removed');
+
+  // A read-back that decrypts to something else is a refusal too, not a reason to retire.
+  state.decryptPlan = [() => 'not a private key'];
+  assert.throws(load, /did not read back/);
+  assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem);
+  assert.equal(fs.existsSync(sealed), false);
+
+  assert.equal(load().fp, fingerprint(legacy.certPem), 'a later clean publish still migrates');
+  assert.equal(fs.existsSync(legacyKey), false);
+});
+
+test('a failed migration restores the tls.json another writer published meanwhile', (t) => {
+  const { load, generateLegacy, state } = fixture(t);
+  generateLegacy();
+  const sealed = store.filePath('identity/tls.json');
+  const legacyKey = store.filePath('identity/key.pem');
+  const previous = Buffer.from('{"encryptedKey":"older","certPem":"older"}');
+  state.onEncrypt = () => fs.writeFileSync(sealed, previous);
+  state.decryptPlan = [new Error('read-back denied')];
+
+  assert.throws(load, /did not read back/);
+  assert.deepEqual(fs.readFileSync(sealed), previous, 'the previous copy is restored byte for byte');
+  assert.equal(fs.existsSync(legacyKey), true, 'the legacy key is kept');
+});
+
 // ---------------------------------------------------------------------------
 // The one identity load and the listener gate in both real mains.
 
@@ -380,47 +426,4 @@ test('design: neither listener starts when identity readiness fails, and there i
   assert.deepEqual(await startGated(() => Promise.reject(new Error('Keychain denied access')), start),
     { direct: null, mesh: null, quits: 1 });
   assert.deepEqual(starts, [], 'no listener on a denial');
-});
-
-// Publish and rollback: write the sealed identity, read it back and verify it, and only
-// then remove the legacy key. A failed check restores what was there and keeps the key.
-function publishVerified(files, candidate, verify) {
-  const had = files.has('identity/tls.json');
-  const previous = had ? files.get('identity/tls.json') : null;
-  files.set('identity/tls.json', candidate);
-  let ok = false;
-  try { ok = verify(files.get('identity/tls.json')); } catch { ok = false; }
-  if (!ok) {
-    if (had) files.set('identity/tls.json', previous);
-    else files.delete('identity/tls.json');
-    throw new Error('the published identity did not read back');
-  }
-  files.delete('identity/key.pem');
-}
-
-test('design: a verified publish removes the legacy key, a failed one restores and keeps it', () => {
-  const legacy = 'legacy private key';
-  const fresh = () => new Map([['identity/key.pem', legacy]]);
-  const verify = (value) => value === 'sealed';
-
-  let files = fresh();
-  publishVerified(files, 'sealed', verify);
-  assert.equal(files.get('identity/tls.json'), 'sealed');
-  assert.equal(files.has('identity/key.pem'), false, 'the legacy key goes only after verification');
-
-  files = fresh();
-  assert.throws(() => publishVerified(files, 'corrupt', verify), /did not read back/);
-  assert.equal(files.has('identity/tls.json'), false, 'an unverified first publish is removed');
-  assert.equal(files.get('identity/key.pem'), legacy, 'the legacy key is kept');
-
-  files = fresh();
-  files.set('identity/tls.json', 'older sealed');
-  assert.throws(() => publishVerified(files, 'corrupt', verify), /did not read back/);
-  assert.equal(files.get('identity/tls.json'), 'older sealed', 'the previous copy is restored');
-  assert.equal(files.get('identity/key.pem'), legacy);
-
-  files = fresh();
-  assert.throws(() => publishVerified(files, 'sealed', () => { throw new Error('decrypt failed'); }),
-    /did not read back/);
-  assert.equal(files.get('identity/key.pem'), legacy, 'a verification that throws still keeps it');
 });

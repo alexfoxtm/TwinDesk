@@ -4,7 +4,7 @@ TwinDesk on a Mac keeps one device identity: `macId` in `settings.json`, a deriv
 
 This page is the design for starting that identity with **no Keychain entitlement**: no `keychain-access-groups`, no provisioning profile, no privileged helper, no direct Keychain API, and no `security` command. The only Keychain use is `safeStorage` under the app's own code signature.
 
-This page and its synthetic fixture, [mac/test/identity-startup.test.js](../mac/test/identity-startup.test.js), are docs and tests only. `mac/identity.js`, `mac/main.js` and `mac/mesh/main.js` are unchanged. Each rule below is marked **now** (in the code) or **design** (not yet in the runtime).
+This page and its synthetic fixture, [mac/test/identity-startup.test.js](../mac/test/identity-startup.test.js), are docs and tests. `mac/identity.js` now carries the verified publish and rollback below; the one in-flight readiness gate, `mac/main.js` and `mac/mesh/main.js` are unchanged. Each rule below is marked **now** (in the code) or **design** (not yet in the runtime).
 
 ## What the identity is
 
@@ -70,7 +70,7 @@ An existing `encryptedKey` is never re-sealed and an existing certificate is nev
 | The `safeStorage` item is missing | Electron would make a new key, and the old ciphertext would not open | The decrypt fails; treat it as a denial. Do not regenerate. |
 | `tls.json` unparsable | Unknown state | Refuse, keep the file, do not overwrite. |
 
-## Publish and rollback (design)
+## Publish and rollback (now)
 
 Migration writes the sealed copy and the certificate together, then verifies before deleting the legacy key:
 
@@ -102,7 +102,7 @@ remove key.pem
 | An existing `encryptedKey` and certificate are reused | real `identity.js` |
 | A failed publish keeps the legacy key | real `identity.js` |
 | Both mains gate every listener on the one load, consume `macId`/`macName` from it, and Mesh's `selfId` is the loaded `macId` | source scan of both mains, with mutants |
-| Verified publish, restore on failure | design model in `identity-startup.test.js` |
+| Verified publish, restore on failure | real `identity.js`, synthetic `safeStorage` |
 
 ## Limits
 
@@ -111,7 +111,7 @@ remove key.pem
 - Without an entitlement or a helper there is no way to bypass a denial. The design's answer is to stop cleanly, not to find another way in.
 - A build whose signature changes between runs can prompt or be denied on each run. Ad-hoc signing changes the identity every build; fork builds use the pinned Apple Development identity instead (see `AGENTS.md`).
 - `safeStorage` is per login user. Another user or a copied profile cannot read it.
-- The readiness gate and verified publish are design only in this round. `identity-storage.test.js` covers the current code.
+- The one in-flight readiness gate is design only in this round. `identity-storage.test.js` and `identity-startup.test.js` cover the current code.
 
 ## Verification still to do
 

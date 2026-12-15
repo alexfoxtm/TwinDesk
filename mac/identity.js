@@ -33,6 +33,47 @@ function checkedIdentity(keyPem, certPem) {
   return { keyPem, certPem, fp: P.normFingerprint(cert.fingerprint256) };
 }
 
+// Write the sealed key and its certificate as one file, then prove they read back before
+// retiring the legacy key. A failed proof restores what was there (or removes a first copy)
+// and throws with the legacy key still in place: no path deletes it behind an unverified seal.
+function publishSealedIdentity(identityFile, value, legacyKeyPath, fingerprint) {
+  const target = store.filePath(identityFile);
+  let previous = null;
+  try {
+    previous = fs.readFileSync(target);
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  store.write(identityFile, value);
+  let published = null;
+  try {
+    const { encryptedKey, certPem } = JSON.parse(fs.readFileSync(target, 'utf8'));
+    published = checkedIdentity(safeStorage.decryptString(Buffer.from(encryptedKey, 'base64')), certPem);
+  } catch {
+    published = null;
+  }
+  if (published === null || published.fp !== fingerprint) {
+    let rollbackError = null;
+    try {
+      if (previous === null) {
+        fs.rmSync(target, { force: true });
+      } else {
+        // Put the previous copy back atomically, the way store.write publishes.
+        const tmp = `${target}.${process.pid}.rollback.tmp`;
+        fs.writeFileSync(tmp, previous);
+        fs.renameSync(tmp, target);
+      }
+    } catch (err) {
+      rollbackError = err;
+    }
+    const error = new Error('The saved Mac identity did not read back');
+    if (rollbackError) error.cause = rollbackError;
+    throw error;
+  }
+  fs.rmSync(legacyKeyPath, { force: true });
+  return published;
+}
+
 function loadTlsIdentity() {
   const encryptionAvailable = safeStorage.isEncryptionAvailable();
   const identityFile = 'identity/tls.json';
@@ -76,10 +117,9 @@ function loadTlsIdentity() {
     if (legacyCert === null) throw err;
     return identity;
   }
-  // Publish the encrypted key and its certificate together before removing the old key.
-  store.write(identityFile, { encryptedKey, certPem });
-  fs.rmSync(legacyKeyPath, { force: true });
-  return identity;
+  // Publish the encrypted key and its certificate together, and retire the old key only
+  // after that sealed copy reads back as the same identity.
+  return publishSealedIdentity(identityFile, { encryptedKey, certPem }, legacyKeyPath, identity.fp);
 }
 
 // Returns {macId, macName, keyPem, certPem, fp}. Persists a new macId in settings if needed.
