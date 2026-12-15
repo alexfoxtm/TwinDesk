@@ -5302,3 +5302,45 @@ The mutants were applied to a disposable tree under `~/orca/tmp/ios-home-mutants
 - Source text only: no device, render, Dynamic Type size or VoiceOver is exercised.
 - Brace matching is textual, and the whitespace rule assumes the control group holds no non-whitespace Swift statement between branches; a comment there would now fail the test. That is intended for this group, which has none.
 - The test still does not prove a control is not wired elsewhere in the same branch beyond the one-button/one-action/one-label counts.
+
+---
+
+# Receipt: iOS Home adaptive controls source test, final round (post-Fable pass, option B)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-cfd0b566-7a7de31a141f9132`
+- Branch: `t3/ios-home-adaptive-controls-test`, base `f6c538e8` (round 3)
+- Head: this commit (the receipt is committed with it)
+- Files: `shared/test/ios-home-control-row.js`, `docs/tests.md`, this receipt. No product code, no push, no device, no build.
+
+## Why
+
+The review of round 3 named the remaining weakness: the test was a scanner that accepted whatever its denylist did not name, so each new shape (`else if`, `else`, `else { if … }`, …) needed a new rule. Option B pins the reviewed text instead, so an unnamed shape fails by default.
+
+## Change
+
+- `normalize(text)` blanks `//` and `/* */` comments and collapses whitespace runs outside string literals.
+- The card property is anchored: it opens exactly on `private var controls: some View { VStack(alignment: .leading, spacing: 14) {` and ends exactly on the fitting wrapper through `.glassCard()` (`ViewThatFits … .controlSize(.small) } .glassCard() }`).
+- `ViewThatFits` must be at depth 2 counted from the card `VStack`'s opening brace, so it is a direct child of that `VStack`.
+- `controlButtons` must appear exactly three times: the row, the column and its one definition.
+- The whole `controlButtons` group must equal the reviewed text; the failure prints the first difference with its neighbourhood.
+- `docs/tests.md` row rewritten. The claims are narrowed to a text check only, and the card's outer condition (`HomeView.swift:28`: connected, and the computer offers volume or lock) is documented as outside coverage.
+
+## Exits (read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0; the host node is 26.15.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node shared/test/ios-home-control-row.js` | 0 (`the controls card and its reviewed button group are unchanged`) |
+| Syntax | `node --check shared/test/ios-home-control-row.js` | 0 |
+| Mutants (8, one at a time) | the same test on a disposable copy under `~/orca/tmp/ios-home-mutants.DZ9jrq` | 1 each |
+| Doc reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+The mutants, each applied alone to the copy and reverted after: a wrapped Lock around the wrapper (card ending), a nested Lock in Sleep, an `if false` action, a `.disabled(true)`, a `guard … else { return }`, a compound gate, a `.hidden()`, and a statement before the `VStack` (card opening). Each failed on the pinned text, not on a named shape.
+
+## Limits
+
+- Text check only: no device, render, Dynamic Type size or VoiceOver is exercised.
+- Exact text fails on any group or wrapper change until it is reviewed; comments and whitespace are free.
+- The card's middle (header, battery, volume slider) is not pinned: only its opening, its ending wrapper and the group are.
+- The mutants ran on a copy; the worktree's `HomeView.swift` was never edited (`git diff` on it is empty).
