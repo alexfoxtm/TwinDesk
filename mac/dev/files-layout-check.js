@@ -8,9 +8,13 @@
 // Overlap is the text's real line rectangles against each control's own box (not the .controls
 // wrapper), and a control counts as visible only when its whole ancestor chain is, opacity included.
 // English runs at both widths; German (the real shared/lang/de.js, loaded by the page's own
-// shared/lang/pick.js) runs at 760 px in both windows, with its control labels read from the
-// catalog. In each run the controls, card titles, notes, hints and row text of every tab are
-// scanned for a cut label, beside the target measurements above.
+// shared/lang/pick.js) runs at 760 px in both windows. The check loads the shipping catalogs
+// itself and every rendered control label must equal its catalog text, with at least one
+// translated label among the measured controls per German run: a page that asked for German but
+// never got de.js still reports locale "de" and paints English, and that must fail. In each run
+// the controls, card titles, notes, hints and row text of every tab are scanned for a cut label,
+// beside the target measurements above. The native <select> in the outbox is not measured: its
+// closed box carries no text label and its popup belongs to Chrome, not the page.
 //
 // The shipping styles include the wrap fix from df500649. To reproduce the old failures,
 // override the two Files stylesheets with copies from d1327193.
@@ -42,6 +46,19 @@ const WIDTHS = [760, 1200];
 // so it is measured at the window minimum in both windows, beside the English runs at both widths.
 // The catalog is the real shared/lang/de.js, loaded by the page's own shared/lang/pick.js.
 const RUNS = [{ language: 'en', widths: WIDTHS }, { language: 'de', widths: [760] }];
+
+// The shipping catalogs, read here and not through the page. The page's own I18n keeps its locale
+// ("de") even when shared/lang/de.js never loads, so only an independent copy can tell a real
+// German render from an English one that calls itself German.
+function catalog(lang) {
+  const file = path.join(ROOT, 'shared/lang', `${lang}.js`);
+  if (!fs.existsSync(file)) {
+    console.error(`fail: the shipping ${lang} catalog is missing (${file}); nothing was checked.`);
+    process.exit(1);
+  }
+  return require(file);
+}
+const CATALOGS = { en: catalog('en'), de: catalog('de') };
 
 const CANDIDATES = [
   process.env.CHROME,
@@ -83,9 +100,17 @@ const base = pathToFileURL(__dirname + path.sep).href;
 
 function read(mode, width, language) {
   const links = cssList(mode).map((file) => `  <link rel="stylesheet" href="${pathToFileURL(file).href}">`).join('\n');
-  const html = template
+  let html = template
     .replace('<head>', `<head>\n  <base href="${base}">`)
     .replace(/<!-- CSS:BEGIN[\s\S]*?CSS:END -->/, `<!-- CSS:BEGIN -->\n${links}\n  <!-- CSS:END -->`);
+  // Negative control: FILES_LANG_OMIT=de withholds the page's catalog script for that language,
+  // which is exactly what an absent shared/lang/de.js looks like (locale "de", English text).
+  // The check's own catalog comparison must then fail; the shipping page is not touched.
+  if (process.env.FILES_LANG_OMIT === language) {
+    const pick = /<script src="[^"]*lang\/pick\.js"><\/script>/;
+    if (!pick.test(html)) throw new Error(`FILES_LANG_OMIT=${language}: the fixture loads no pick.js`);
+    html = html.replace(pick, '<script>/* FILES_LANG_OMIT: the page never loads its catalog */</script>');
+  }
   const file = path.join(profile, `${mode}-${language}-${width}.html`);
   fs.writeFileSync(file, html);
   const run = spawnSync(chrome, [
@@ -133,6 +158,19 @@ for (const { mode, width, language, out } of runs) {
   const where = `${language} ${mode} ${width} px`;
   if (out.width !== width) fail(`${where}: the page is ${out.width} px wide`);
   if (out.language !== language) fail(`${where}: the page loaded the ${out.language} catalog`);
+  // The rendered labels are the shipping catalog's, compared with the copy loaded above. A page
+  // whose de.js never loaded still says locale "de", so this is what turns that into a failure.
+  const shipped = CATALOGS[language];
+  for (const [key, label] of Object.entries(out.labels || {})) {
+    if (label !== shipped[key]) fail(`${where}: "${key}" renders ${JSON.stringify(label)}, not the catalog's ${JSON.stringify(shipped[key])}`);
+  }
+  // A translated sentinel: at least one control that is really measured must read differently from
+  // English in each German run, so Direct and Multi-device both prove German is on the page.
+  if (language !== 'en') {
+    const measuredLabels = new Set((out.measured || []).flatMap((m) => (m.controls || []).map((c) => c.label)));
+    const translated = Object.keys(out.labels || {}).filter((k) => shipped[k] !== CATALOGS.en[k] && measuredLabels.has(shipped[k]));
+    if (!translated.length) fail(`${where}: no measured control shows a translated German label, so English could pass as German`);
+  }
   const st = out.states;
   if (st.mesh !== (mode === 'mesh')) fail(`${where}: UI.inMesh() is ${st.mesh}`);
   if (!st.sharedTab) fail(`${where}: the Shared folders tab is not in the built page`);

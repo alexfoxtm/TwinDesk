@@ -7782,3 +7782,44 @@ One synthetic state, one width for German (760 px), and only the German catalog 
 ## AGENTS.md
 
 No change: no line became false. Its translation rule (English source is the key, render with `textContent`) and its test rules already cover this fixture, and `docs/tests.md` carries the coverage row.
+
+---
+
+# Receipt: German Files layout check proves German, round 1/3 (R2 HOLD)
+
+- Worktree: this T3 worktree of the TwinDesk fork (`t3-9a602930-88343da847056c5f`).
+- Branch: `t3/german-files-layout-check`, base `169c5970` (the German Files layout round).
+- Files: `mac/dev/files-layout-check.js`, `docs/tests.md`, this receipt. No runtime file changed.
+- Direction: fixture-only evidence. No push, no device or screen input, no contacts, no signing, no stash, no delegation, no heavy build.
+
+## Finding (R2 HOLD)
+
+The German run only asserted `I18n.locale === 'de'`. The page's `I18n.create('de')` keeps locale `de` even when `shared/lang/de.js` never loads, and every `t()` then falls back to English. So the run passed while measuring English text, and a missing catalog was invisible.
+
+## What changed
+
+- The check loads the shipping catalogs itself (`require` of `shared/lang/en.js` and `de.js`; a missing file is a named failure, exit 1) and requires every rendered control label to equal that catalog's text. The page's labels are still produced by the fixture from `I18n.t(key)`, but they are now compared with an independent copy, not trusted.
+- A translated sentinel is required in every German run: at least one measured control must render the catalog's German label where German differs from English. `Pause` is the same in both and cannot serve; `Show`/`Anzeigen`, `Devices…`/`Geräte …` and `Stop sharing`/`Freigabe beenden` are measured in Direct and Multi-device, and the Network folder controls add `Choose…`/`Auswählen …` and `Share a folder`/`Ordner freigeben` in Direct.
+- Negative control: `FILES_LANG_OMIT=de` withholds the fixture's `pick.js` script for that language, which is what an absent `de.js` looks like (locale `de`, English text). The shipping page and fixture are untouched; only the check's generated copy for that run omits it.
+- `docs/tests.md` and this receipt now name the measured controls: buttons and switches, tab buttons, card titles, notes, hints, page head, labels and row text. The native `<select>` in the outbox is not measured (its closed box carries no text label and its popup belongs to Chrome), so no row claims "every control".
+
+## Exits (read from the logs)
+
+Chrome: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. Logs in `$HOME/orca/tmp/files-lang-*.log`.
+
+| Run | Command | Exit |
+|---|---|---|
+| Green, shipping CSS | `node mac/dev/files-layout-check.js` | 0 (`ok: ... English at 760 and 1200 px and German at 760 px, in Direct and Multi-device`) |
+| Negative control, catalog withheld | `FILES_LANG_OMIT=de node mac/dev/files-layout-check.js` | 1 (`12 failure(s)`) |
+| Syntax | `node --check mac/dev/files-layout-check.js` | 0 |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+The negative control's 12 failures: in both `de direct 760 px` and `de mesh 760 px`, the five labels `Choose…`, `Share a folder`, `Show`, `Devices…` and `Stop sharing` render English instead of the catalog's German, and each run reports `no measured control shows a translated German label, so English could pass as German`.
+
+## Limits
+
+One synthetic state, German only at 760 px, and only the German catalog among the eight non-English ones. Chrome's macOS rendering and installed fonts decide the pixels, so the numbers are not portable. The page-wide scan covers the selectors above, not every DOM node; the native outbox `<select>` is skipped. The old-CSS (`d1327193`, 99 failures) and `df500649` (0) numbers in `docs/tests.md` are inherited from the previous round and were not rerun here; this round ran the green check and the negative control. No real file, folder, app or device is read. The check needs Chrome and is not in hosted CI.
+
+## AGENTS.md
+
+No change: no line became false. Its translation rule (English source is the key, render with `textContent`), its "read the exit code from the log" rule and its test rules already cover this check, and `docs/tests.md` carries the coverage row.
