@@ -9,6 +9,8 @@
   the exact <link> list of mac/control.html (Direct) or mac/mesh/control.html (Multi-device), so the
   page is measured with the shipping styles of that window at 760 px (the window minimum) and a wide
   width. ?mode=mesh adds the shell's MESH pill, which is what makes UI.inMesh() true.
+  ?language=<code> is read by shared/lang/pick.js, which loads that real catalog beside English, so
+  the same page can be measured with German text at 760 px.
 
   Nothing here talks to the app: window.macshare is a no-op stub, the state is made up, and no file
   is read or sent. Open mac/dev/files-rendered.html in a browser for the unstyled harness; the
@@ -221,6 +223,8 @@
         opacity: eff.opacity,
         hiddenBy: eff.hiddenBy || undefined,
         width: width(c), height: round(r ? r.height : 0),
+        // A control's own label can be cut by its fixed width, which no row measurement sees.
+        textClipped: isSwitch ? 0 : c.scrollWidth - c.clientWidth,
         textOverlap: worstOverlap(rects, r),
         outsideCard: outside(r, cardBox(card)),
         outsideRow: outside(r, box(row)),
@@ -269,21 +273,44 @@
     const rowWith = (needle, extra) => rows().find((r) => r.textContent.includes(needle) && (!extra || extra(r)));
     const noteWith = (needle) => [...page.querySelectorAll('.note')].find((n) => n.textContent.includes(needle));
     const wrapTitled = (title) => [...page.querySelectorAll('.card-wrap')].find((w) => (w.querySelector('.card-title') || {}).textContent === title);
-    const netFolders = wrapTitled('Network folders');
-    const across = wrapTitled('Across devices');
+    const netFolders = wrapTitled(I18n.t('Network folders'));
+    const across = wrapTitled(I18n.t('Across devices'));
 
     const histWith = (needle) => [...page.querySelectorAll('.hist-item')].find((r) => r.textContent.includes(needle));
     settle();
+    // Every piece of the page's own text, not only the measured rows: a longer translation can be
+    // cut inside a tab, a card action or a note that no target below happens to cover.
+    function scanPage() {
+      const found = [];
+      for (const e of page.querySelectorAll('.btn, input.switch, .tab-btn, .card-title, .note, .hint, .page-head h1, .page-head p, .label, .text')) {
+        if (!shown(e)) continue;
+        const h = e.scrollWidth - e.clientWidth;
+        const v = e.scrollHeight - e.clientHeight;
+        if (h <= 0 && v <= 0) continue;
+        const s = getComputedStyle(e);
+        // Only a real cut: overflow: visible paints the text outside (the row checks catch that),
+        // it does not clip it.
+        const cutX = h > 0 && s.overflowX !== 'visible';
+        const cutY = v > 0 && s.overflowY !== 'visible';
+        if (!cutX && !cutY) continue;
+        found.push({
+          tag: e.tagName.toLowerCase(), cls: String(e.className || ''), text: (e.textContent || '').trim().slice(0, 100),
+          overflow: cutX ? h : 0, overflowY: cutY ? v : 0, overflowX: s.overflowX, overflowYS: s.overflowY, textOverflow: s.textOverflow,
+        });
+      }
+      return found;
+    }
+    const scan = scanPage();
     const measured = [
       measureRow('network-folder-path', rowWith(NET_MARK), { why: netFolders && netFolders.hidden ? 'Network folders is hidden in Multi-device (mac/ui-files.js sets netFolders.hidden = inMesh)' : '' }),
       measureRow('recent-path', histWith(RECENT_MARK), { text: '.hist-text', controls: '.btn' }),
-      measureRow('progress-pause', rowWith(LONG_FILE, (r) => !!r.querySelector('.btn') && r.querySelector('.btn').textContent === 'Pause'), { hint: null }),
+      measureRow('progress-pause', rowWith(LONG_FILE, (r) => !!r.querySelector('.btn[data-pause-batch]')), { hint: null }),
       measureNote('progress-note', noteWith(LONG_FILE)),
     ];
 
     // The Shared folders tab is a supported state, only hidden until opened. Open it the way a
     // person would (its tab button) and measure the long shared folder path there.
-    const tabBtn = [...page.querySelectorAll('.tab-btn')].find((b) => b.textContent === 'Shared folders');
+    const tabBtn = [...page.querySelectorAll('.tab-btn')].find((b) => b.textContent === I18n.t('Shared folders'));
     if (tabBtn) tabBtn.click();
     settle();
     measured.push(measureRow('shared-folder-path', rowWith(SHARED_MARK), { why: tabBtn ? '' : 'Shared folders tab is not in this build' }));
@@ -327,9 +354,23 @@
 
     const out = document.createElement('pre');
     out.id = 'layout-check';
+    // Each tab in turn, so a translation cut in a card the first scan did not have open is found.
+    const scanTabs = {};
+    for (const b of [...page.querySelectorAll('.tab-btn')]) {
+      b.click();
+      settle();
+      scanTabs[b.textContent] = scanPage();
+    }
+
+    // The check asserts controls by these rendered labels, so the same English source key is
+    // checked in every language instead of the check carrying a second copy of the catalogs.
+    const labels = {};
+    for (const key of ['Choose…', 'Share a folder', 'Show', 'Pause', 'Devices…', 'Stop sharing']) labels[key] = I18n.t(key);
     out.textContent = JSON.stringify({
       mode: MODE,
+      language: I18n.locale,
       width: window.innerWidth,
+      labels,
       states: {
         networkFolders: netFolders ? (netFolders.hidden ? 'hidden' : 'shown') : 'missing',
         acrossDevices: across ? (across.hidden ? 'hidden' : 'shown') : 'missing',
@@ -342,6 +383,8 @@
         missingState,
       },
       measured,
+      scan,
+      scanTabs,
     });
     document.body.append(out);
   </script>

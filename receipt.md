@@ -8975,3 +8975,94 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-vers
 - The browser fixture is headless Chrome on macOS, optional and outside the hosted gate; it proves
   the shipping CSS's computed direction and one-row geometry, not Hebrew text shaping or Electron.
 - Nothing is pushed; no device, screen input, contact, signature or heavy build was involved.
+
+---
+
+# Receipt: German Files layout at 760 px, Direct and Multi-device
+
+- Worktree: this T3 worktree of the TwinDesk fork.
+- Files: `mac/dev/files-layout-check.js`, `mac/dev/files-rendered.html`, `docs/tests.md`, this receipt. No runtime file changed.
+- Direction: fixture-only evidence. No push, no device or screen input, no contacts, no signing, no stash, no delegation, no heavy build.
+
+## What changed
+
+- The check now runs English at 760 and 1200 px as before, and German at 760 px in both Direct and Multi-device. The German page is the same fixture with `?language=de`; the page's own `shared/lang/pick.js` loads the real `shared/lang/de.js`, and `mac/i18n.js` applies it, so the measured text is the shipping catalog, not a copy.
+- Control expectations are keyed by the English source string (`Choose…`, `Share a folder`, `Show`, `Pause`, `Devices…`, `Stop sharing`). The fixture reports `I18n.t(key)` for each, and the check matches those rendered labels, so English and German assert the same controls without a second catalog in the check.
+- The fixture finds the Network folders and Across devices cards, the Shared folders tab and the pausable row through `I18n.t(...)` or the row's `data-pause-batch`, not English literals.
+- Each control's own label is measured (`scrollWidth - clientWidth`), and the page's controls, card titles, notes, hints, labels and row text are scanned in the open tab and then in every tab. An element counts only when its box really clips (`overflow` not `visible`), so text that merely paints outside is left to the geometric row checks.
+- Each Chrome run uses its own profile directory. The Files page remembers its open tab in `localStorage`; with one shared profile the next width or language started on the tab the previous run left open, and four of the six runs measured hidden rows.
+
+## Finding: no reproducible translation clipping
+
+With the shipping stylesheets, German at 760 px passes in Direct and Multi-device: no target text or hint overflows, no text paints over a control, every expected control is visible and inside its row and card, no control label is cut, and the page-wide scan of every tab finds no clipped element. German is longer than English and still fits: the shared-folder hint wraps to 7 lines instead of 6, `Auswählen …` is 95.6 px instead of 74.6, `Freigabe beenden` is 123.9 px instead of 93.5.
+
+## Exits (read from the logs)
+
+Chrome: installed `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. No Node pin was needed; the check uses only built-in modules.
+
+| Run | Command | Exit |
+|---|---|---|
+| Green, shipping CSS | `node mac/dev/files-layout-check.js` | 0 (`ok: ... English at 760 and 1200 px and German at 760 px ...`) |
+| Green, `df500649` CSS in `$HOME/orca/tmp/files-css-df` | `FILES_CSS_DIRECT=... FILES_CSS_MESH=... node mac/dev/files-layout-check.js` | 0 |
+| Red, `d1327193` CSS in `$HOME/orca/tmp/files-css` | `FILES_CSS_DIRECT=... FILES_CSS_MESH=... node mac/dev/files-layout-check.js` | 1 (`99 failure(s)`: 19 per Direct run, 14 per Multi-device run) |
+| Syntax | `node --check mac/dev/files-layout-check.js` | 0 |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+Under the old CSS, the German 760 px Direct run is the same failing rows as English with longer text: Network folder cut 1229 px and 141.6 over its controls (95.6 over `Auswählen …`, 38 over the switch); Recent 1333 and 74.4 over `Anzeigen`; Pause 759 and 56.2; shared folder 1294 and 205.1 (73.2 over `Geräte …`, 123.9 over `Freigabe beenden`); progress note 673 px outside its card. English at the same run: Network 1208 and 74.6 + 38; Recent 1311 and 52.9; Pause 759 and 56.2; shared 1267 and 76.4 + 93.5; note 673. Multi-device has 14 failures per run (Network folders is hidden there).
+
+## Limits
+
+One synthetic state, one width for German (760 px), and only the German catalog among the eight non-English ones. Chrome's macOS rendering and installed fonts decide the exact pixels, so the numbers are not portable. The page-wide scan covers controls, card titles, notes, hints, labels and row text, not every DOM node; the per-tab scan runs after the measured rows. No real file, folder, app or device is read. The check needs Chrome and is not in hosted CI.
+
+## AGENTS.md
+
+No change: no line became false. Its translation rule (English source is the key, render with `textContent`) and its test rules already cover this fixture, and `docs/tests.md` carries the coverage row.
+
+---
+
+# Receipt: German Files layout check proves German, round 1/3 (R2 HOLD)
+
+- Worktree: this T3 worktree of the TwinDesk fork (`t3-9a602930-88343da847056c5f`).
+- Branch: `t3/german-files-layout-check`, base `169c5970` (the German Files layout round).
+- Files: `mac/dev/files-layout-check.js`, `docs/tests.md`, this receipt. No runtime file changed.
+- Direction: fixture-only evidence. No push, no device or screen input, no contacts, no signing, no stash, no delegation, no heavy build.
+
+## Finding (R2 HOLD)
+
+The German run only asserted `I18n.locale === 'de'`. The page's `I18n.create('de')` keeps locale `de` even when `shared/lang/de.js` never loads, and every `t()` then falls back to English. So the run passed while measuring English text, and a missing catalog was invisible.
+
+## What changed
+
+- The check loads the shipping catalogs itself (`require` of `shared/lang/en.js` and `de.js`; a missing file is a named failure, exit 1) and requires each of the six control labels it asserts by name (`Choose…`, `Share a folder`, `Show`, `Pause`, `Devices…`, `Stop sharing`) to equal that catalog's text; every other string, such as `Clear`, is only scanned for a cut, not compared with the catalog. The page's labels are still produced by the fixture from `I18n.t(key)`, but they are now compared with an independent copy, not trusted.
+- A translated sentinel is required in every German run: at least one measured control must render the catalog's German label where German differs from English. `Pause` is the same in both and cannot serve; `Show`/`Anzeigen`, `Devices…`/`Geräte …` and `Stop sharing`/`Freigabe beenden` are measured in Direct and Multi-device, and the Network folder controls add `Choose…`/`Auswählen …` and `Share a folder`/`Ordner freigeben` in Direct.
+- Negative control: `FILES_LANG_OMIT=de` withholds the fixture's `pick.js` script for that language, which is what an absent `de.js` looks like (locale `de`, English text). The shipping page and fixture are untouched; only the check's generated copy for that run omits it.
+- `docs/tests.md` and this receipt now name what is measured: the six control labels are compared with the catalog, and buttons and switches, tab buttons, card titles, notes, hints, page head, labels and row text are scanned for a cut. The native `<select>` in the outbox is not measured, neither its closed box's selected option nor its popup (both are drawn by Chrome), so no row claims "every control".
+
+## Exits (read from the logs)
+
+Chrome: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. Logs in `$HOME/orca/tmp/files-lang-*.log`.
+
+| Run | Command | Exit |
+|---|---|---|
+| Green, shipping CSS | `node mac/dev/files-layout-check.js` | 0 (`ok: ... English at 760 and 1200 px and German at 760 px, in Direct and Multi-device`) |
+| Negative control, catalog withheld | `FILES_LANG_OMIT=de node mac/dev/files-layout-check.js` | 1 (`12 failure(s)`) |
+| Syntax | `node --check mac/dev/files-layout-check.js` | 0 |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+The negative control's 12 failures: in both `de direct 760 px` and `de mesh 760 px`, the five labels `Choose…`, `Share a folder`, `Show`, `Devices…` and `Stop sharing` render English instead of the catalog's German, and each run reports `no measured control shows a translated German label, so English could pass as German`.
+
+## Limits
+
+One synthetic state, German only at 760 px, and only the German catalog among the eight non-English ones. Chrome's macOS rendering and installed fonts decide the pixels, so the numbers are not portable. The page-wide scan covers the selectors above, not every DOM node; the native outbox `<select>` is skipped, its closed box's selected option as well as its popup. The old-CSS (`d1327193`, 99 failures) and `df500649` (0) numbers in `docs/tests.md` are inherited from the previous round and were not rerun here; this round ran the green check and the negative control. No real file, folder, app or device is read. The check needs Chrome and is not in hosted CI.
+
+## AGENTS.md
+
+No change: no line became false. Its translation rule (English source is the key, render with `textContent`), its "read the exit code from the log" rule and its test rules already cover this check, and `docs/tests.md` carries the coverage row.
+
+## R3 docs fix (2026-12-15)
+
+- Finding: this receipt and `docs/tests.md` said every rendered label is compared with the catalog. The check compares only the six labels the fixture reports (`Choose…`, `Share a folder`, `Show`, `Pause`, `Devices…`, `Stop sharing`); every other string, such as `Clear` (`mac/ui-files.js:210`), is only scanned for a cut.
+- The native `<select>` in the outbox stays unmeasured, now stated for its closed box's selected option as well as its popup: Chrome draws both.
+- No code changed. Verified at `52659050` by reading `mac/dev/files-layout-check.js` (the `out.labels` comparison and the `out.scan` cut loop) and `mac/dev/files-rendered.html` (the six-key `labels` object and the `scanPage()` selectors, which include `.btn` but no `select`).
+- Reachability after the docs edit: `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` exits 0.
+- Left as is, since this fix changes no code: the check's own header comment (`mac/dev/files-layout-check.js:12`) still says "every rendered control label must equal its catalog text".
