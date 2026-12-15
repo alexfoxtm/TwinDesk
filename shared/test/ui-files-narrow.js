@@ -43,8 +43,10 @@ test('the Files rows keep a shrinkable text column beside fixed controls', () =>
 });
 
 // A long unbroken name is what overflows: a path or a German compound file name has no space
-// to break at. anywhere (not break-word) also lowers the min-content width, so the grid track
-// of Network folders and the flex rows shrink to the card instead of growing past it.
+// to break at. Network folders is not a .pair grid: UI.pair puts two .dir-sec directions in
+// one .card.dir-one, and each row's text column can already shrink (min-width: 0), so its
+// name paints over the controls beside it instead of pushing them out. anywhere (not
+// break-word) also lowers the min-content width, so the name wraps inside its column.
 test('a long name wraps in the Files page, in Direct and Multi-device alike', () => {
   for (const file of ['mac/control-pages.css', 'mac/mesh/control-pages.css']) {
     const css = read(file);

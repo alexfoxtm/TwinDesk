@@ -4961,24 +4961,37 @@ fallback repeat case.
   `docs/tests.md`, this receipt. No product JS, no device, input, contact, signing, push or
   delegation, and no heavy build.
 
+## Correction (review HOLD)
+
+The first receipt measured a `.pair` grid that the Files page never builds. `UI.pair`
+(`mac/control.js`) returns `UI.dirOne` as soon as a direction is a `.dir-sec`, and `UI.dirSection`
+(`shared/ui-look.js`) makes every `UI.dir` one; `mac/ui-files.js:182-185` passes two of them.
+Network folders is therefore `.card-wrap > .card-title + .card.dir-one > .dir-sec + .dir-sec`,
+each holding plain flex `.row`s. There is no `.pair` and no grid on this surface, so the
+"591.797 px track in a 426 px grid" and "Open and the switch were outside the card" claims are
+withdrawn: in the shipping structure the controls stay inside the card and the long name paints
+over them. The wrap rule is unchanged and is still the fix; only the account of what it fixes is
+corrected.
+
 ## Reproduced (rendered, before the fix)
 
-The Files page's real class structure and the real `mac/control.css` / `mac/control-pages.css`
-were rendered in headless Chrome on macOS at the Mac window's 760 px minimum (220 px sidebar +
-28 px page gutters each side = 484 px page, 426 px card content) and at a wide 924 px page
-(866 px card). Synthetic names: long German spaced and compound names, Russian, Japanese and a
-long unbroken received path.
+The shipping class structure above and the real `mac/control.css`, `mac/control-pages.css` and
+`shared/ui-look.css` were rendered in headless Chrome on macOS at the Mac window's 760 px
+minimum (220 px sidebar + 28 px page gutters each side = 484 px page, 482 px card content) and
+at a wide 924 px page. Synthetic names: an unbroken device name, an unbroken German file name
+and a received path. This is a local measurement, not CI.
 
 | Surface | Measured before |
 |---|---|
-| Network folders (`.pair` grid), narrow | the `1fr` track grew to **591.797 px inside a 426 px grid**; each row was 591.8 px wide, and the Open button and switch started at x=708.2 while the card ends at 676. Both controls were **outside the card**, which is `overflow: hidden`: unreachable, not just clipped |
-| Shared folders row, narrow | the label's content was 59 px wider than its box and the hint 121 px wider; the hint painted under the Devices/Stop sharing buttons |
-| Recent row, narrow | the unbroken German path hint overflowed by **238 px** (the name preview was ellipsized on purpose, 127 px over) |
-| Send progress note, narrow | the compound German name overflowed by 14 px and the card clipped its tail |
+| Network folders (`.card.dir-one > .dir-sec`), narrow | no grid: each `.row` is 482 px wide and its controls end 16 px inside the card. The text column is 319.4 / 400 / 341.6 px wide, but its unbroken label paints 148 / 67 / 135 px past it (to the card edge, and 10 px past it on the third row, where `overflow: hidden` clips it). The Choose…/Open buttons and switches begin at 348 / 429 / 371 px from the card's left edge, so the labels paint over them |
+| Shared folders row, narrow | the label's text column is 268 px wide and its content paints 593 px past it, over the Devices…/Stop sharing buttons |
+| Recent row, narrow | the unbroken path hint paints 510 px past its column; the name preview stays ellipsized by design (148 px) |
+| Send progress note, narrow | the long name's span is 1005.3 px inside a 484 px note: 521 px past its content edge |
+| Network folders, wide 924 px | no overflow before the fix |
 
 The File Shelf panel (fixed 420 px) was already sound: a long German, Russian or Japanese name
-wrapped to 2-4 lines, the name's horizontal overflow was 0, and Show in Finder ended at x=398
-inside the row (408). It got coverage only.
+wrapped to 2-4 lines, the name's horizontal overflow was 0, and Show in Finder ended inside the
+row. It got coverage only.
 
 ## Fix
 
@@ -4990,20 +5003,20 @@ One scoped rule, in both the Direct and the Multi-device Files stylesheets:
 #page-files .note { overflow-wrap: anywhere; }
 ```
 
-`anywhere` (not `break-word`) also lowers the min-content width, which is what lets the Network
-folders grid track and the flex rows shrink to the card instead of growing past it.
+`anywhere` (not `break-word`) also lowers the min-content width, so a name wraps inside its own
+column instead of overflowing it.
 
 ## Verified (rendered, after the fix)
 
-| Surface | Narrow 426 px | Wide 866 px |
-|---|---|---|
-| Network folders track | 426 px, rows end at 675 inside the 676 px card, controls inside | 866 px, inside |
-| Shared folders label / hint overflow | 0 / 0 | 0 / 0 |
-| Recent hint overflow | 0 | 0 (previews no longer need to ellipsize) |
-| Progress note overflow | 0 | 0 |
+| Surface | Narrow 482 px card content |
+|---|---|
+| Network folders rows | text overflow 0; no label reaches its controls |
+| Shared folders row | 0 |
+| Recent hint | 0 (the preview is still one ellipsized line) |
+| Progress note | the span is 456 px inside the 484 px note |
 
-Screenshot: one `--headless=new` capture at 760 × 1400. The verdict is from the rendered DOM's
-`getBoundingClientRect` and `scrollWidth`/`clientWidth`, not from reading pixels.
+No screenshot: the verdict is from the rendered DOM's `getBoundingClientRect` and
+`scrollWidth`/`clientWidth` in a `--headless=new --dump-dom` run, not from reading pixels.
 
 ## Exits (read from the log; pinned Node 22.24.0)
 
@@ -5021,7 +5034,7 @@ Screenshot: one `--headless=new` capture at 760 × 1400. The verdict is from the
 
 - The rendered check used headless Chrome, not the Electron app; the app's window chrome,
   zoom and user font were not exercised. No translation file was changed: the long names are
-  synthetic German, Russian and Japanese strings.
+  synthetic device, file and path strings.
 - The committed fixture is a source pin (the wrap rule and the layout facts it depends on), not
   a layout engine. The rendered geometry above is a local verification and is not in CI.
 - The Mac Files page at an enlarged app font, with a live transfer, and the File Shelf on a
