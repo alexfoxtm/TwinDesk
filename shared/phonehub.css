@@ -169,6 +169,16 @@
 .hub-grid { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 3px; border-radius: 10px; overflow: hidden; }
 .hub-media.selecting .hub-grid { user-select: none; -webkit-user-select: none; touch-action: pan-y; }
 .hub-grid.dragging { cursor: crosshair; touch-action: none; }
+/* Day headings (ui-media.js): one full grid row, so tiles keep their order at any width.
+   Scoped to the photos grid: Messages, Feed, Drop and Web use .hub-day as a centered separator. */
+.hub-grid > .hub-day {
+  grid-column: 1 / -1; min-width: 0; min-height: 18px; margin: 12px 0 5px; padding: 0 2px;
+  box-sizing: border-box;
+  display: flex; align-items: center; color: var(--muted);
+  font-size: 13px; font-weight: 600; letter-spacing: 0.01em;
+  pointer-events: none;
+}
+.hub-grid > .hub-day:first-child { margin-top: 0; }
 .hub-drag-box {
   position: absolute; z-index: 3; pointer-events: none; box-sizing: border-box;
   border: 1.5px solid var(--accent); border-radius: 4px;

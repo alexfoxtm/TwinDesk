@@ -187,6 +187,7 @@ UI.tab({
     let selecting = false;
     let pickedDay = '';
     let daySig = '';
+    let lastDayKey = ''; // the day of the last heading in the grid, so a next page adds no duplicate
     let selectionLimitNote = false;
     const chosen = new Set();
     let anchor = ''; // the id last chosen or let go: Shift-click does the same to every tile from it (#319)
@@ -484,6 +485,59 @@ UI.tab({
       }
     }
 
+    // A full-row heading before the first loaded item of a local day. Items without a usable
+    // timestamp keep their place and get no heading; list order is never changed.
+    function dayHeading(it, key) {
+      const h = el('div', {
+        class: 'hub-day',
+        text: dayLabelOf(it.at),
+        attrs: { role: 'heading', 'aria-level': '2', 'data-literal': '' },
+      });
+      h.dataset.day = key;
+      return h;
+    }
+
+    function appendItems(fresh) {
+      for (const it of fresh) {
+        const key = dayKeyOf(it);
+        if (key && key !== lastDayKey) {
+          grid.append(dayHeading(it, key));
+          lastDayKey = key;
+        }
+        const t = tile(it);
+        t.dataset.day = key;
+        grid.append(t);
+      }
+    }
+
+    // After items leave, drop a heading with no item of its own day left in its run, so a
+    // removed day leaves no empty title behind. Then merge headings that became adjacent for
+    // one day (A/B/A minus B): the tiles between them are already that day or unknown, so one
+    // title covers the run and every tile keeps its place.
+    function pruneDayHeadings() {
+      const keep = new Set();
+      let heading = null;
+      let own = 0;
+      for (const node of grid.children) {
+        if (node.classList && node.classList.contains('hub-day')) {
+          if (heading && own) keep.add(heading);
+          heading = node;
+          own = 0;
+        } else if (heading && node.classList && node.classList.contains('hub-tile') && node.dataset.day === heading.dataset.day) {
+          own++;
+        }
+      }
+      if (heading && own) keep.add(heading);
+      let keptDay = null;
+      for (const node of [...grid.children]) {
+        if (!node.classList || !node.classList.contains('hub-day')) continue;
+        if (!keep.has(node) || node.dataset.day === keptDay) node.remove();
+        else keptDay = node.dataset.day;
+      }
+      const headings = [...grid.children].filter((node) => node.classList && node.classList.contains('hub-day'));
+      lastDayKey = headings.length ? headings[headings.length - 1].dataset.day || '' : '';
+    }
+
     // Group currently loaded items by local-calendar day without changing list order or fetching more pages.
     function loadedDays() {
       const byDay = new Map();
@@ -680,6 +734,7 @@ UI.tab({
       more = false;
       pickedDay = '';
       daySig = '';
+      lastDayKey = '';
       selectionLimitNote = false;
       confirmRemove = null;
       chosen.clear();
@@ -765,7 +820,11 @@ UI.tab({
         visible.delete(id);
         chosen.delete(id);
       }
-      if (!items.length && !more) grid.replaceChildren(el('div', { class: 'hub-empty', text: tr(kind === 'all' ? 'No photos or videos' : kind === 'videos' ? 'No videos' : kind === 'screenshots' ? 'No screenshots' : 'No photos') }));
+      pruneDayHeadings();
+      if (!items.length && !more) {
+        grid.replaceChildren(el('div', { class: 'hub-empty', text: tr(kind === 'all' ? 'No photos or videos' : kind === 'videos' ? 'No videos' : kind === 'screenshots' ? 'No screenshots' : 'No photos') }));
+        lastDayKey = '';
+      }
       if (viewing) {
         const i = items.indexOf(viewing);
         prev.disabled = i <= 0;
@@ -891,8 +950,11 @@ UI.tab({
       items = items.concat(fresh);
       more = !!m.more;
       nextKey = m.next || nextKey;
-      grid.append(...fresh.map(tile));
-      if (!items.length) grid.replaceChildren(el('div', { class: 'hub-empty', text: tr(kind === 'all' ? 'No photos or videos' : kind === 'videos' ? 'No videos' : kind === 'screenshots' ? 'No screenshots' : 'No photos') }));
+      appendItems(fresh);
+      if (!items.length) {
+        grid.replaceChildren(el('div', { class: 'hub-empty', text: tr(kind === 'all' ? 'No photos or videos' : kind === 'videos' ? 'No videos' : kind === 'screenshots' ? 'No screenshots' : 'No photos') }));
+        lastDayKey = '';
+      }
       paint();
     });
     UI.hubOn('media.thumb', (m) => {

@@ -1,6 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Photos (shared/ui-media.js): Select mode local-calendar day selection over loaded items,
-// preserved flows, Remove disarming, the 300-item selection cap, and thumbnail lifetime.
+// Photos (shared/ui-media.js): localized day headings over loaded items, Select mode
+// local-calendar day selection, preserved flows, Remove disarming, the 300-item selection
+// cap, and thumbnail lifetime.
 // Run: node --test shared/test/ui-media.js
 'use strict';
 
@@ -17,7 +18,7 @@ const I18n = require('../i18n.js');
 const P = require('../protocol.js');
 const { PhoneHub } = require('../phonehub.js');
 
-function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-phone', session = 0 } = {}) {
+function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-phone', session = 0, locale = 'en' } = {}) {
   const received = new Map();
   const asked = [];
   const acted = [];
@@ -236,7 +237,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const contentEl = el('div', { attrs: { id: 'content' } });
   const winEm = makeEmitter(winListeners);
   const docEm = makeEmitter(docListeners);
-  const win = { I18n: I18n.create('en'), addEventListener: winEm.addEventListener, removeEventListener: winEm.removeEventListener, dispatch: winEm.dispatch };
+  const win = { I18n: I18n.create(locale), addEventListener: winEm.addEventListener, removeEventListener: winEm.removeEventListener, dispatch: winEm.dispatch };
   const doc = {
     getElementById: (id) => (id === 'content' ? contentEl : null),
     addEventListener: docEm.addEventListener,
@@ -275,6 +276,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
   const [daySelect, dayBtn] = dayWrap.children;
 
   const tiles = () => grid.children.filter((n) => n.classList.contains('hub-tile'));
+  const dayHeadings = () => grid.children.filter((n) => n.classList.contains('hub-day'));
   const tileIds = () => tiles().map((t) => t.dataset.id);
   const chosenIds = () => tiles().filter((t) => t.classList.contains('chosen')).map((t) => t.dataset.id);
   const tileById = (id) => tiles().find((t) => t.dataset.id === id);
@@ -299,7 +301,7 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
     state, asked, acted, startMove, moveBar, moveNote, moveTrash, moveKeep, moveRetry,
     deliverMove: (m) => deliver('media.move', { key: state.hub.photoMoveKey, ...m }), wrap, viewer, viewerStage, prevBtn, bigImg, nextBtn, bigRemove, grid, contentEl, doc, win, page, pushState,
     albumList, status, selectionLimit, dayWrap, daySelect, dayBtn, removeBtn, saveBtn, selectBtn, dragBox,
-    tiles, tileIds, chosenIds, tileById, deliverList, deliverAlbums, deliverDelete, deliverView, deliverThumb, pickDay, clickFilter, changeDevice, render,
+    tiles, tileIds, chosenIds, tileById, dayHeadings, deliverList, deliverAlbums, deliverDelete, deliverView, deliverThumb, pickDay, clickFilter, changeDevice, render,
   };
 }
 
@@ -401,6 +403,88 @@ test('Select mode selects loaded items for one local-calendar day without fetchi
   assert.equal(f.dayWrap.hidden, true, 'device switch exits Select mode and clears days');
   assert.equal(f.selectBtn.textContent, 'Select');
   assert.deepEqual(f.tileIds(), [], 'old photos are retired even while the page is hidden');
+});
+
+test('Day headings group loaded photos by local day, keep order and unknown dates, page without repeats, and leave with removed days', () => {
+  const f = mountMedia();
+  const outline = () => f.grid.children.map((n) => (n.classList.contains('hub-day') ? `D:${n.textContent}`
+    : n.classList.contains('hub-tile') ? n.dataset.id : '?'));
+  const day27Late = localTs(2026, 11, 27, 23, 55);
+  const day27Early = localTs(2026, 11, 27, 0, 5);
+  const day26Late = localTs(2026, 11, 26, 23, 50);
+  const day26Noon = localTs(2026, 11, 26, 12, 0);
+
+  f.deliverList([
+    { id: 'i1', video: false, at: day27Late, name: 'IMG_1.jpg', size: 100 },
+    { id: 'i2', video: false, at: day27Early, name: 'IMG_2.jpg', size: 100 },
+    { id: 'i3', video: false, at: day26Late, name: 'IMG_3.jpg', size: 100 },
+    { id: 'u1', video: false, name: 'No date.jpg', size: 100 },
+    { id: 'i4', video: false, at: day26Noon, name: 'IMG_4.jpg', size: 100 },
+    { id: 'i5', video: false, at: localTs(2026, 11, 27, 10), name: 'IMG_5.jpg', size: 100 },
+  ], { more: true, next: 'n1' });
+
+  assert.deepEqual(outline(), [
+    'D:Nov 27, 2026', 'i1', 'i2',
+    'D:Nov 26, 2026', 'i3', 'u1', 'i4',
+    'D:Nov 27, 2026', 'i5',
+  ], 'a heading starts each run of a day in list order; an unknown date keeps its tile and gets none');
+
+  // The next page continues the last day: no repeated heading.
+  f.deliverList([{ id: 'i6', video: false, at: localTs(2026, 11, 27, 9), name: 'IMG_6.jpg', size: 100 }],
+    { before: 'n1', more: false, next: '' });
+  assert.deepEqual(outline().slice(-2), ['i5', 'i6']);
+  assert.equal(f.dayHeadings().length, 3);
+
+  // Select mode and its day controls keep every heading; they act on tiles only.
+  f.selectBtn.onclick();
+  f.tileById('i3').onclick();
+  assert.deepEqual(f.chosenIds(), ['i3']);
+  assert.equal(f.dayHeadings().length, 3);
+
+  // Removing both items of the middle day removes its heading, and the two Nov 27 runs that
+  // become adjacent merge under one heading; tiles keep their order and the unknown tile stays.
+  f.deliverDelete({ ids: ['i3', 'i4'], failed: 0, confirm: 0 });
+  assert.deepEqual(f.tileIds(), ['i1', 'i2', 'u1', 'i5', 'i6']);
+  assert.deepEqual(outline(), ['D:Nov 27, 2026', 'i1', 'i2', 'u1', 'i5', 'i6'],
+    'adjacent runs of the same day share one heading');
+  assert.deepEqual(f.chosenIds(), [], 'a removed selected tile leaves the selection');
+
+  // A page continuing the merged day adds no heading again.
+  f.deliverList([{ id: 'i7', video: false, at: localTs(2026, 11, 27, 8), name: 'IMG_7.jpg', size: 100 }],
+    { before: 'n1', more: false, next: '' });
+  assert.deepEqual(outline().slice(-2), ['i6', 'i7']);
+  assert.equal(f.dayHeadings().length, 1, 'the merged heading is still the last day for the next page');
+
+  // A list with no known timestamps has no headings at all.
+  const u = mountMedia();
+  u.deliverList([{ id: 'n1', name: 'One.jpg' }, { id: 'n2', at: 0, name: 'Two.jpg' }]);
+  assert.deepEqual(u.dayHeadings(), []);
+  assert.deepEqual(u.tileIds(), ['n1', 'n2']);
+});
+
+test('Day headings follow the app language', () => {
+  const ts = localTs(2026, 11, 27, 12);
+  const f = mountMedia({ locale: 'de' });
+  f.deliverList([{ id: 'i1', video: false, at: ts, name: 'IMG_1.jpg', size: 100 }]);
+  const label = (locale) => new Date(ts).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' });
+  assert.equal(f.dayHeadings()[0].textContent, label('de'));
+  assert.notEqual(label('de'), label('en'));
+});
+
+test('Photo day headings are styled inside the photos grid only, so the other hubs keep their separator', () => {
+  const css = fs.readFileSync(require.resolve('../phonehub.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = Array.from(css.matchAll(/([^{}]+)\{([^{}]*)\}/g), (m) => [m[1].trim().replace(/\s+/g, ' '), m[2].trim().replace(/\s+/g, ' ')]);
+  const body = (selector) => rules.filter(([sel]) => sel.split(',').map((part) => part.trim()).includes(selector)).map(([, text]) => text).join(' ');
+  // Messages, Feed, Drop and Web share .hub-day as a centered separator; only the photos grid
+  // turns it into a full-row heading.
+  const separator = body('.hub-day');
+  assert.match(separator, /font-size:\s*11px/);
+  assert.match(separator, /align-self:\s*center/);
+  assert.doesNotMatch(separator, /grid-column/, 'the shared separator is not laid out as a photos heading');
+  assert.doesNotMatch(separator, /(?:^|[; ])display:\s*flex/, 'the shared separator keeps its inline layout');
+  const heading = body('.hub-grid > .hub-day');
+  assert.match(heading, /grid-column:\s*1 \/ -1/);
+  assert.match(heading, /pointer-events:\s*none/);
 });
 
 test('300-item selection cap disables over-limit loaded days with clear feedback and never truncates silently', () => {
