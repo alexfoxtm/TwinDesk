@@ -693,8 +693,13 @@ UI.tab({
             } else if (option.textContent !== text) option.textContent = text;
             return option;
           });
-          if (daySelect.children.length !== options.length || options.some((o, i) => daySelect.children[i] !== o)) {
-            daySelect.replaceChildren(...options);
+          // Put the picker in day order by moving only an option that is out of place, so a
+          // page (whose days come after the loaded ones) attaches its new options and leaves
+          // every loaded option where it is. A day that changes count or order is handled the
+          // same way, and the selected option is never rebuilt.
+          for (let i = 0; i < options.length; i++) {
+            if (daySelect.children[i] === options[i]) continue;
+            daySelect.insertBefore(options[i], daySelect.children[i] || null);
           }
         }
         daySelect.value = pickedDay;

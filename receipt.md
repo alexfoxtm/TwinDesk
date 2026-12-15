@@ -7284,3 +7284,60 @@ clean and held only this receipt change.
   fails instead of hanging.
 - No existing run log from the original writer was inherited; all exits above were produced now.
 - No contacts, device input, signing, stash, push, delegation or heavy build. Nothing is pushed.
+
+---
+
+# Receipt: Photos day-picker append keeps its options (R1)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-b9d280e7-749b05cd4832da38`
+- Files: `shared/ui-media.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt.
+- No device or input, no contacts, no signing, no stash, no push, no delegation, no heavy build.
+- No time-zone regrouping was imported, and no browser fixture was edited.
+
+## Why
+
+`paint()` rebuilt the whole `<select>` with `daySelect.replaceChildren(...options)` whenever
+the option list changed shape. Appending a page only adds days after the loaded ones, so every
+page detached all earlier options and reattached them with the new ones: 10 pages of 120 items
+over 600 days reattached 3300 options and removed 2700.
+
+## What changed
+
+`shared/ui-media.js`: after the existing per-day update (reuse the option, update its label,
+drop options whose day left), the picker is reconciled in place:
+
+```js
+for (let i = 0; i < options.length; i++) {
+  if (daySelect.children[i] === options[i]) continue;
+  daySelect.insertBefore(options[i], daySelect.children[i] || null);
+}
+```
+
+An option already in its position is untouched; only an out-of-place one is moved. The
+focus/blur guard (`document.activeElement !== daySelect`), `daySelect.value = pickedDay`,
+the count label update, the day-signature reset and the `dayOptions` reuse are unchanged, so
+the selected option element, a count change, a reorder and a reset behave as before.
+
+`shared/test/ui-media.js`: the synthetic DOM counts option attachments and removals
+(`ops.optionMoves`, `ops.optionRemoves`) and gains
+`Paging a large library reattaches each day option once and removes none`: 10 pages, 600
+days, then a removal of one item (one count change, option reused, chosen day kept) and a
+later out-of-order day (one option moved, the rest keep identity).
+
+## Exits (read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Red first (before the fix) | `node --test shared/test/ui-media.js` | 1 (`reattached 3300 options, removed 2700`, expected `[600, 0]`) |
+| Fixed | `node --test shared/test/ui-media.js` | 0 (20 tests, 20 pass, 0 fail) |
+| Syntax | `node --check shared/ui-media.js` and `node --check shared/test/ui-media.js` | 0 each |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+The fixture is a synthetic DOM in a `vm`, not a real browser: it counts option attaches and
+removals, and models focus, focusability and the blur on removal, but no native `<select>`
+popup, rendering or screen reader ran. The 600/0 bound is for the append scenario in the
+test, not a measured wall-clock time. No Mac, iOS or Android build or device ran.
