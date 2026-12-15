@@ -224,3 +224,85 @@ for (const window of WINDOWS) {
     }
   });
 }
+
+// ---- a held switch is dimmed once ----
+// .switch:disabled dims the element at 45%, and the .no-peer rules dim the track and the knob at
+// 45% too. A switch that is both would paint 45% of 45% (20.25%), so it must be dimmed once, at
+// 45%, keeping the held track and cursor it had before (mac/control.css .no-peer).
+
+// Classes and pseudo-classes only (:not() counts its argument); these selectors have no ids or
+// elements, and a pseudo-element (::after) does not add to it.
+function specificity(selector) {
+  let n = 0;
+  for (const m of selector.replace(/::[a-z-]+/g, '').matchAll(/\.([\w-]+)|:([\w-]+)(?:\(([^)]*)\))?/g)) {
+    if (m[1]) n++;
+    else if (m[2] === 'not') n += specificity(m[3] || '');
+    else n++;
+  }
+  return n;
+}
+// Would this selector match a switch in body.no-peer, on a page that is not free, or in a free
+// page's dir-card, in that state? :not(...) is read before the plain form it contains.
+function matchesHeld(selector, { path, disabled, checked }) {
+  if (!/(?:^|[\s>])\.switch(?![\w-])/.test(selector)) return false;
+  if (selector.includes('.local-setting') && !selector.includes(':not(.local-setting)')) return false;
+  if (selector.includes('.dir-card') && path !== 'free') return false;
+  if (selector.includes('.page:not(.free)') && path !== 'direct') return false;
+  if (selector.includes('.page.free') && path !== 'free') return false;
+  const notDisabled = selector.includes(':not(:disabled)');
+  if (notDisabled ? disabled : selector.includes(':disabled') && !disabled) return false;
+  const notChecked = selector.includes(':not(:checked)');
+  if (notChecked ? checked : selector.includes(':checked') && !checked) return false;
+  return true;
+}
+// The declarations that win for that switch, by specificity then source order, per property:
+// element:*, and after:* for its ::after.
+function heldRules(css, state) {
+  const win = {};
+  for (const [, list, body] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const raw of list.split(',')) {
+      const selector = raw.trim();
+      if (!matchesHeld(selector, state)) continue;
+      const part = selector.includes('::after') ? 'after' : 'element';
+      for (const decl of body.split(';')) {
+        const at = decl.indexOf(':');
+        if (at < 0) continue;
+        const prop = decl.slice(0, at).trim();
+        const value = decl.slice(at + 1).trim();
+        if (!prop || !value) continue;
+        const key = `${part}:${prop}`;
+        const w = specificity(selector);
+        if (!win[key] || w >= win[key].w) win[key] = { w, value, selector };
+      }
+    }
+  }
+  return win;
+}
+const alpha = (value) => {
+  const pct = /(\d+(?:\.\d+)?)%/.exec(value || '');
+  if (pct) return parseFloat(pct[1]) / 100;
+  const n = parseFloat(value);
+  return Number.isFinite(n) ? n : 1;
+};
+
+for (const window of WINDOWS) {
+  test(`a held switch is dimmed once, at 45%, disabled or not (${window.name})`, () => {
+    const css = read(window.control);
+    for (const path of ['direct', 'free']) {
+      for (const disabled of [false, true]) {
+        for (const checked of [false, true]) {
+          const rules = heldRules(css, { path, disabled, checked });
+          const where = `${path} ${disabled ? 'disabled' : 'held'} ${checked ? 'on' : 'off'}`;
+          const element = alpha(rules['element:opacity']?.value);
+          const knob = alpha(rules['after:opacity']?.value);
+          const track = alpha(rules['element:background']?.value);
+          assert.ok(Math.abs(element * knob - 0.45) < 1e-9, `${where}: the knob paints at ${(element * knob * 100).toFixed(2)}%, not 45%`);
+          assert.ok(Math.abs(element * track - 0.45) < 1e-9, `${where}: the track paints at ${(element * track * 100).toFixed(2)}%, not 45%`);
+          // The held presentation is what the dim is for: its track and its cursor stay.
+          assert.match(rules['element:background']?.selector || '', /\.no-peer/, `${where}: the track is not the held one`);
+          assert.equal(rules['element:cursor']?.value, 'not-allowed', `${where}: the cursor is not not-allowed`);
+        }
+      }
+    }
+  });
+}

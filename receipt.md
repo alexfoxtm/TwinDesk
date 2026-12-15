@@ -12482,3 +12482,33 @@ With nothing connected, a switch that needs a device is held: still in the tab o
 
 - Source-level CSS and contrast arithmetic plus a synthetic-fixed rendered layout check; no real browser focus state for every accent, mode and style, no accessibility tree, no device input.
 - The dim is reproduced as track alpha plus knob opacity, not asserted pixel-for-pixel against the old element opacity; the contrast arithmetic treats the ring as composited over the surface behind the switch.
+
+---
+
+# Receipt: a held switch is dimmed once, not twice (SubQ writer)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-3fbb74dc-e6ede5984677e15f`
+- Branch: current, base `e1df597d` (Files: a held switch keeps its focus ring)
+- Files: `mac/control.css`, `mac/mesh/control.css`, `shared/test/ui-files-focus.js`, `docs/tests.md`, this receipt. No push, no device, no input, no build.
+
+## Finding
+
+`e1df597d` moved the held-switch dim off the element onto the track and knob (45% each), so the Files focus ring stays at full strength. But `.switch:disabled { opacity: 0.45 }` is still on the element, so a switch that is both held (nothing connected) and disabled (e.g. Share screen while Screen Recording is denied, ReZume or Remote before their state arrives) is dimmed twice: 45% of 45% = 20.25%, not 45%. Its track and cursor were the held ones (`--track-off`/`--faint` at 45%, `not-allowed`).
+
+## Fix
+
+- Both `control.css`, beside the `.no-peer` block: `... .switch:disabled { opacity: 1 }` on the same two selectors. The track/knob dim above is then the only dim for a held switch, at 45%, and the held track and `not-allowed` cursor stay. No size, no attribute, no other rule changes, so the focus ring (element opacity 1 for every held switch) and the layout are as in `e1df597d`.
+- `shared/test/ui-files-focus.js`: a second check resolves the switch cascade by specificity (element opacity, `::after` opacity, track `color-mix`) for the Direct and free-page paths, on and off, disabled or not, and asserts the knob and track each paint at 45%, with the `.no-peer` track and the `not-allowed` cursor still winning. Written and run before the CSS fix.
+
+## Tests (Node v26.15.0)
+
+| Run | Exit |
+|---|---|
+| `node shared/test/ui-files-focus.js`, this tree | 0 (4 of 4) |
+| the same with the no-peer disabled rule removed, before the fix (regression first) | 1, `direct disabled off: the knob paints at 20.25%, not 45%` (Direct and Multi-device) |
+| `node --check shared/test/ui-files-focus.js` | 0 |
+
+## Limits
+
+- Source-level CSS cascade modelled for these selectors (classes, pseudo-classes, `:not`), not a rendered switch: no browser paint, no accessibility tree, no device input.
+- The cascade model covers the two `.no-peer` paths and the switch states; it does not model inherited opacity or every property.

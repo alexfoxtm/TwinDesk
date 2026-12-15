@@ -294,6 +294,9 @@ select { padding: 3px 24px 3px 8px; border-radius: 6px; border: 1px solid var(--
 .no-peer .page:not(.free) .switch:not(.local-setting)::after, .no-peer .page.free .dir-card .switch::after { opacity: 0.45; }
 .no-peer .page:not(.free) .switch:not(.local-setting):not(:checked), .no-peer .page.free .dir-card .switch:not(:checked) { background: color-mix(in srgb, var(--track-off) 45%, transparent); }
 .no-peer .page:not(.free) .switch:not(.local-setting):checked, .no-peer .page.free .dir-card .switch:checked { background: color-mix(in srgb, var(--faint) 45%, transparent); }
+/* Held and disabled: the track and knob above are already at .45, so .switch:disabled's element
+   opacity would paint 45% of 45% (20.25%). Drop it there; the held track and cursor stay. */
+.no-peer .page:not(.free) .switch:not(.local-setting):disabled, .no-peer .page.free .dir-card .switch:disabled { opacity: 1; }
 
 /* A row's own progress (Nearby: Connecting…, Waiting for Allow…). */
 .spin { width: 12px; height: 12px; flex: none; border: 2px solid var(--control-line); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
