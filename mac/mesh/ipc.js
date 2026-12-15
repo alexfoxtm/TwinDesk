@@ -1052,8 +1052,11 @@ function setupIpc(ctx) {
       return typeof r.chat === 'string' && ctx.chats?.()?.reply?.(r.chat, r.text, r.image, r.remove === true, r.from, r.replySession) === true;
     }
     if (typeof r.id !== 'string' || !r.id) return false;
-    if (r.dismiss) return ctx.notifs?.dismiss?.(r.id) === true;
-    if (Number.isInteger(r.act)) return ctx.notifs?.act?.(r.id, r.act) === true;
+    // The row's origin, when the page sent one: a same-ID notification on another device is
+    // never the one acted on or dismissed.
+    const from = typeof r.from === 'string' ? r.from : undefined;
+    if (r.dismiss) return ctx.notifs?.dismiss?.(r.id, from) === true;
+    if (Number.isInteger(r.act)) return ctx.notifs?.act?.(r.id, r.act, from) === true;
     return ctx.notifs?.reply?.(r.id, r.text, r.from, r.replySession) === true;
   });
   ipcMain.handle('copyNotif', (event, arg) => {
