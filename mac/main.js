@@ -98,7 +98,7 @@ const { wifiQuiet } = require('../shared/blepolicy.js'); // module level below r
 // these load right after it instead of before it: same total work, but the renderer is already
 // loading while they evaluate. Every use below is in a function that runs after loadLater();
 // a use before it would throw (a `let` in its temporal dead zone), never silently read undefined.
-let wakePace, P, Pick, CL, trayMenu, menuBarTitle, Discovery, interfaces, Link, Peer, Server, Pairing,
+let wakePace, P, Pick, CL, trayMenu, menuBarTitle, nowPlayingTrack, Discovery, interfaces, Link, Peer, Server, Pairing,
   startServices, directSession, setupIpc, TABS, installProximityLock, login, Hud, PairSync, Phone,
   PhoneBridge, Wired, PhoneViews, PhoneDrive, Updates, installedVersion, BleHost, BleLook, NetLink;
 function loadLater() {
@@ -107,7 +107,7 @@ function loadLater() {
   Pick = require('../shared/screen-pick.js');
   CL = require('../shared/cursorlock.js');
   trayMenu = require('../shared/traymenu.js');
-  menuBarTitle = require('./menu-bar-title.js').menuBarTitle;
+  ({ menuBarTitle, nowPlayingTrack } = require('./menu-bar-title.js'));
   ({ Discovery, interfaces } = require('./discovery'));
   ({ Link } = require('./link'));
   ({ Peer } = require('./peer'));
@@ -749,7 +749,7 @@ function updateTrayTitle() {
   if (!tray) return;
   const title = menuBarTitle({
     call: settings.hub.calls ? phoneHub?.call : null,
-    track: svc?.nowPlaying?.view.now,
+    track: nowPlayingTrack(svc?.nowPlaying),
     transfer: trayPct,
   });
   if (title === lastTrayTitle) return;

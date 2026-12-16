@@ -3,7 +3,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { menuBarTitle } = require('../menu-bar-title.js');
+const { menuBarTitle, nowPlayingTrack } = require('../menu-bar-title.js');
 
 const track = { title: 'A song', artist: 'An artist' };
 const transfer = ' ↓37% ↑12%';
@@ -33,4 +33,30 @@ test('empty sources give an empty menu bar title', () => {
 test('a long caller name is capped at 40 characters', () => {
   const call = { state: 'ringing', name: 'a'.repeat(39) + '🎵z' };
   assert.equal(menuBarTitle({ call }), 'a'.repeat(39) + '🎵');
+});
+
+test('a Now Playing view that is null gives no track title and does not throw', () => {
+  assert.equal(nowPlayingTrack({ view: null }), undefined);
+  assert.equal(menuBarTitle({ track: nowPlayingTrack({ view: null }) }), '');
+});
+
+test('a missing Now Playing does not throw', () => {
+  assert.equal(nowPlayingTrack(undefined), undefined);
+  assert.equal(nowPlayingTrack(null), undefined);
+  assert.equal(menuBarTitle({ track: nowPlayingTrack(undefined) }), '');
+});
+
+test('a call still wins when the Now Playing view is null', () => {
+  const call = { state: 'ringing', name: 'Morgan' };
+  assert.equal(menuBarTitle({ call, track: nowPlayingTrack({ view: null }), transfer }), 'Morgan');
+});
+
+test('a transfer still shows when the Now Playing view is null', () => {
+  assert.equal(menuBarTitle({ track: nowPlayingTrack({ view: null }), transfer }), transfer);
+});
+
+test('a Now Playing view that shows a track still gives that track', () => {
+  const now = { title: 'A song' };
+  assert.equal(nowPlayingTrack({ view: { now } }), now);
+  assert.equal(menuBarTitle({ track: nowPlayingTrack({ view: { now } }) }), now.title);
 });

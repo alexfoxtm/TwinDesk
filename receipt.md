@@ -21312,3 +21312,9 @@ Commands and exits (Node v26.15.0 on this Mac; exit read from the log):
 | `node --check mac/main.js`, `mac/mesh/main.js`, `shared/ui-connection-doctor.js` | 0 each |
 
 Coverage row updated: `docs/tests.md` · Connection Doctor route.
+# Receipt: tray title reads a missing Now Playing view (t3/763-tray-view)
+
+- `mac/main.js` `updateTrayTitle` read `svc?.nowPlaying?.view.now`. The optional chain stopped at `nowPlaying`, so a present Now Playing with a null or missing `view` threw and stopped the tray title update.
+- `mac/menu-bar-title.js` now exports `nowPlayingTrack(nowPlaying)`, which returns `nowPlaying?.view?.now`; that one call site uses it. Call, transfer and track priority are unchanged: a missing view gives no track title and a call or transfer still shows.
+- `mac/test/menu-bar-title.test.js`: a null view and a missing Now Playing do not throw, a call still wins, a transfer still shows, and a shown track still gives its title. `node --test mac/test/menu-bar-title.test.js`: 11 passed, 0 failed. With the guard removed (`nowPlaying.view.now`) the file exits 1; restored, it passes.
+- `docs/tests.md` Mac menu bar title row updated. No device and no full suite were run.
