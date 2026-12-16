@@ -10,7 +10,10 @@
 // never refills its slider while it has the keyboard. A speaker added or removed rebuilds the rows, and the focused
 // control is found again by its device, speaker and action while it still exists; one whose
 // speaker went away is replaced by nothing, focus outside the mixer is left alone, and no
-// route is sent. The gates and routing are otherwise unchanged: a gear click and a rename
+// route is sent. A real link drop (no client and no speaker list, as routes.reset leaves it)
+// rebuilds the row: the device tick keeps the keyboard by identity, a mid-drag slider is
+// replaced and its pending edit dropped. A detached control's handler still names its own
+// row, but never moves the peer identity the next state is keyed to. The gates and routing are otherwise unchanged: a gear click and a rename
 // send no route. A synthetic DOM, so no device or playback is needed.
 // Run: node shared/test/ui-sound-mix-gear.js
 'use strict';
@@ -388,8 +391,11 @@ const sameB = control('Volume: Studio monitor');
 assert.notStrictEqual(sameB, sameA, 'the owner change rebuilds the row even when the speakers are the same');
 assert.strictEqual(document.activeElement, null, 'a same-id control of another peer never takes the focus');
 
-// ---- A link drop (no client for a moment) is not a different peer: the same peer's row, its
-// focus and a slider mid-drag survive the flap, and the row is still the same when it reconnects. ----
+// ---- A real link drop (no client, and no speaker list: the receiver's routes reset) is not a
+// different peer: the row is rebuilt with no speakers, a focused control that still exists (the
+// device tick) keeps the keyboard by identity, and a slider mid-drag is replaced. Reconnecting the
+// same peer rebuilds again and keeps the tick's focus, but the slider is a new node with the route's
+// value, not the drag's. ----
 state = peerState(true, 'Studio monitor', 'peer-a');
 mixer.update(state);
 const tickDrop = tickOf('Studio');
@@ -399,32 +405,60 @@ assert.strictEqual(document.activeElement, tickDrop, 'the stub browser focuses t
 const routesBeforeDrop = routes.length;
 state = peerState(true, 'Studio monitor', 'peer-a');
 state.client = null; // the link dropped
+state.audio.remote = null; // and routes.reset() cleared the speakers it listed
 mixer.update(state);
-assert.strictEqual(tickOf('Studio'), tickDrop, 'a link drop keeps the same peer’s tick');
-assert.strictEqual(control('Volume: Studio monitor'), volDrop, 'and does not rebuild a slider mid-drag');
-assert.strictEqual(document.activeElement, tickDrop, 'and keeps the focus');
+assert.notStrictEqual(tickOf('Studio'), tickDrop, 'the drop rebuilds the row');
+assert.strictEqual(document.activeElement, tickOf('Studio'), 'the tick that still exists keeps the keyboard by identity');
+assert.strictEqual(control('Volume: Studio monitor'), undefined, 'no speakers are listed, so the slider is gone');
 assert.strictEqual(routes.length, routesBeforeDrop, 'a link drop sends no route');
+const tickBack = tickOf('Studio');
 state = peerState(true, 'Studio monitor', 'peer-a'); // reconnected, same peer
 mixer.update(state);
-assert.strictEqual(tickOf('Studio'), tickDrop, 'the reconnected peer keeps the row');
-assert.strictEqual(document.activeElement, tickDrop, 'and the focus');
+assert.notStrictEqual(tickOf('Studio'), tickBack, 'the reconnect rebuilds the row again');
+assert.strictEqual(document.activeElement, tickOf('Studio'), 'and the tick keeps the keyboard by identity');
+assert.notStrictEqual(control('Volume: Studio monitor'), volDrop, 'the reconnected slider is a new node, not the dragged one');
 assert.strictEqual(routes.length, routesBeforeDrop, 'reconnecting sends no route');
 
-// ---- No client, then a DIFFERENT peer: still rebuilt, no focus carried over, no route. ----
+// ---- A real drop, then a DIFFERENT peer: the drop keeps the tick's identity, the peer change
+// rebuilds with no focus carried over, and no route. ----
 state = peerState(true, 'Studio monitor', 'peer-a');
 mixer.update(state);
 const tickOther = tickOf('Studio');
 tickOther.focus();
 state = peerState(true, 'Studio monitor', 'peer-a');
 state.client = null;
+state.audio.remote = null;
 mixer.update(state);
-assert.strictEqual(tickOf('Studio'), tickOther, 'the drop keeps the row');
+assert.strictEqual(document.activeElement, tickOf('Studio'), 'the drop keeps the focused tick by identity');
 const routesBeforeOther = routes.length;
 state = peerState(true, 'Studio monitor', 'peer-b');
 mixer.update(state);
 assert.notStrictEqual(tickOf('Studio'), tickOther, 'a different peer after the drop rebuilds the row');
 assert.strictEqual(document.activeElement, null, 'and its tick never takes the focus');
 assert.strictEqual(routes.length, routesBeforeOther, 'and nothing is routed');
+
+// ---- A detached control of a row a peer change rebuilt still names its own row, but never moves
+// the identity the next state is keyed to: the owner is read, never written, outside a render. ----
+state = peerState(true, 'Studio monitor', 'peer-a');
+mixer.update(state);
+const staleTick = control('Play on Studio monitor'); // the speaker tick of peer-a's row
+const staleVol = control('Volume: Studio monitor');
+staleVol.value = '0.19';
+staleVol.oninput(); // a pending edit bound to peer-a
+state = peerState(true, 'Studio monitor', 'peer-b');
+mixer.update(state); // rebuilt for peer-b: staleTick is detached
+const routesBeforeStale = routes.length;
+staleTick.checked = true;
+staleTick.onchange(); // a queued event from the detached control
+assert.strictEqual(routes.length, routesBeforeStale + 1, 'the stale control still sends once');
+assert.strictEqual(routes[routes.length - 1].owner, 'peer-a', 'and names the row it came from, never peer-b');
+tickOf('Studio').focus();
+state = peerState(true, 'Studio monitor', 'peer-b');
+state.client = null;
+state.audio.remote = null; // a drop right after
+mixer.update(state);
+assert.strictEqual(document.activeElement, tickOf('Studio'), 'the drop still belongs to peer-b, so its tick keeps the keyboard');
+assert.strictEqual(tickOf('Studio').getAttribute('aria-label'), 'Studio', 'the row is the same peer’s');
 
 // ---- A focused delay whose disclosure collapses on the rebuild: the keyboard goes to its
 // surviving gear, never to the hidden slider. ----
@@ -544,8 +578,8 @@ assert.strictEqual(routes.length, beforeLive + 1, 'a live row still commits once
 assert.deepStrictEqual(routes[routes.length - 1].outs,
   [{ id: 'spk1', vol: 0.2, delay: 0 }, { id: 'spk2', vol: 0.33, delay: 120 }], 'the commit applies to the live route');
 
-// A link drop keeps the row, so a pending edit is still attempted for the same device once, and it
-// still names the device that made it (the receiver drops it if another is behind the route then).
+// A real drop rebuilds the row, so a pending edit is dropped rather than attempted, whether the
+// same peer reconnects or a different one follows.
 fakeClock();
 state = peerState(true, 'Studio monitor', 'peer-a');
 mixer.update(state);
@@ -554,13 +588,13 @@ dropVol.value = '0.61';
 dropVol.oninput();
 state = peerState(true, 'Studio monitor', 'peer-a');
 state.client = null;
+state.audio.remote = null;
 mixer.update(state);
 state = peerState(true, 'Studio monitor', 'peer-a'); // the same peer reconnects
 mixer.update(state);
 const beforeDropCommit = routes.length;
 tick(150);
-assert.strictEqual(routes.length, beforeDropCommit + 1, 'a pending edit survives a same-peer drop once');
-assert.strictEqual(routes[routes.length - 1].owner, 'peer-a', 'and still names the device that made it');
+assert.strictEqual(routes.length, beforeDropCommit, 'a pending edit from the row a drop retired is dropped');
 
 // A different peer after the drop retires the row: its pending edit is dropped.
 state = peerState(true, 'Studio monitor', 'peer-a');
@@ -570,6 +604,7 @@ otherVol.value = '0.42';
 otherVol.oninput();
 state = peerState(true, 'Studio monitor', 'peer-a');
 state.client = null;
+state.audio.remote = null;
 mixer.update(state);
 state = peerState(true, 'Studio monitor', 'peer-b');
 mixer.update(state);

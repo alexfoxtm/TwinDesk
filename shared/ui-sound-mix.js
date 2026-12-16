@@ -12,13 +12,14 @@
 // the device behind a row changes, they are rebuilt, and the focused control is found again by its
 // device, speaker and action, so the keyboard stays where it was while that control still exists
 // (never moved to another one). A refresh that changes nothing writes no text or name again, so
-// nothing is re-announced. A delay row closes on Escape, and the gear takes the keyboard back. A moment with no
-// client (a link drop) keeps the last known device,
-// so the same peer's rows and focus survive the flap; a different peer still rebuilds. A slider's
-// delayed commit is bound to the row that made it: if that row is rebuilt, or its device or
-// direction changes, the edit is dropped, never written elsewhere. Across a link drop the row is
-// kept, so the edit is still attempted for that same device, and the receiver's owner check
-// (shared/sound-route.js) drops it if another device is behind the route by then.
+// nothing is re-announced. A delay row closes on Escape, and the gear takes the keyboard back. A link
+// drop empties the client and, because the receiver's routes reset, the speaker list too: the rows
+// are rebuilt, a focused control that still exists (the device tick) is found again by identity, a
+// slider mid-drag is replaced and its value comes back from the route on reconnect, and a different
+// peer still rebuilds with no focus carried over. A slider's delayed commit is bound to the row that
+// made it: if that row is rebuilt, or its device or direction changes, the edit is dropped, never
+// written elsewhere. A drop rebuilds the row, so its pending edit is dropped too; the receiver's
+// owner check (shared/sound-route.js) still refuses an edit named for another device.
 'use strict';
 
 (function () {
@@ -223,14 +224,13 @@
     // its old node. A control whose speaker went away matches nothing, and nothing takes its place;
     // focus outside the mixer is left alone. Focusing sends no route.
     // Direct lists its one computer as 'peer', but the row's identity is the real client id behind it.
-    // A link drop empties the client for a moment: the last known owner is kept, so the same peer's
-    // row (and a focused control, or a slider mid-drag) survives the flap, while a different peer
-    // still changes the key and rebuilds. 'peer' only before any client was ever seen.
+    // A link drop empties the client for a moment: the last known owner is kept, so a control that
+    // still exists (the device tick) keeps the keyboard by identity, while a different peer still
+    // changes the key and rebuilds. 'peer' only before any client was ever seen. This is a read:
+    // only render() records a new owner, so a timer or a stale control's check can never move it.
     let peerOwner = '';
-    const ownerOf = (d) => {
-      if (d.focusId) { if (d.id === 'peer') peerOwner = d.focusId; return d.focusId; }
-      return d.id === 'peer' && peerOwner ? peerOwner : d.id;
-    };
+    const ownerOf = (d) => d.focusId || (d.id === 'peer' && peerOwner ? peerOwner : d.id);
+    const noteOwner = (d) => { if (d.id === 'peer' && d.focusId) peerOwner = d.focusId; };
     const focusable = (el, id) => { el.__smxFocus = id; return el; };
     const activeFocus = () => (typeof document !== 'undefined' && document.activeElement && document.activeElement.__smxFocus) || '';
     // A control is focusable only while it and its ancestors are shown, as a browser refuses hidden ones.
@@ -526,6 +526,8 @@
       // Rebuilt only when what's listed changes (the device behind a row, its switch, its speakers).
       // The owner, not the routing id: Direct lists every peer as 'peer', so keying by that would keep
       // one peer's row (and a focused control in it) when another peer with the same speakers arrives.
+      // The only place a Direct owner is recorded: every read below (and in a timer) is pure.
+      for (const d of devs) noteOwner(d);
       const key = tab + '|' + devs.map((d) => {
         const side = sideOf(d);
         return ownerOf(d) + ':' + ((side && side.outs) || []).map((o) => o.id).join(',');

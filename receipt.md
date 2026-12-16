@@ -18601,3 +18601,53 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
 ### Integration note: the focused-volume guard was removed
 
 The coordinator dropped lane 594's rule that a focused system-volume slider skips the periodic read. A slider keeps the focus after a click, so the volume keys would have stopped moving it, and the next arrow key would have stepped from the stale value. The read now skips the slider only while it is being moved (`volume.set`'s existing rule), as on fork main. `shared/test/ui-sound-mix-gear.js` asserts both halves; with the guard put back it exits 1 (`a focused system volume follows the volume keys`).
+
+# Receipt: mixer link drop, owner hand-off tests and a pure owner read (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-1261164e-a8820a6c4cb42bee`, branch `t3/1261164e`, clean at `94eb6cd1`; `git merge --ff-only d4e67c40` exited 0 and HEAD is `d4e67c40`. No push, no stash, no force, no delegation, no device, audio or heavy build.
+- This section corrects the "mixer owner candidate HOLD" receipt above where it says a link drop keeps the row.
+
+## Choice: (b), keep the rendered behaviour and correct the claims
+
+A real Direct drop runs `routes.reset()` (`mac/audio.js`, the `server.on('closed')` handler), so the page receives `client: null` **and** `audio.remote: null`; `devicesOf` then lists the peer with no speakers, the rebuild key changes, and the row is rebuilt. Option (a) would keep last-known speakers on screen through the drop. That is not small: the mixer would have to remember a speaker list per owner across renders, disable every control while nothing is connected (or a tick, gear or System default click could act on nothing), keep the status from showing a stale speaker as live, and still gate every edit on the owner. It would also have to decide what a mid-drag slider does while disconnected. The existing design already keeps the guarantee that matters: the device tick survives by identity (`dev|<owner>|tick`), a different peer with the same speaker ids rebuilds with no focus carried over, and every attempted edit is named for the row that made it, which the receiver checks (`shared/sound-route.js` `owns`). So the row and drag claims were wrong, not the behaviour.
+
+Corrected: the `shared/ui-sound-mix.js` header, the `docs/tests.md` rows "Mixer focus across a rebuild" and "Mixer delayed edits", and the drop sections of `shared/test/ui-sound-mix-gear.js`, which now model the drop as `client = null; audio.remote = null` (the state `mac/audio.js` and the Multi-device `Audio` push) and assert what happens: the row rebuilds, the focused tick keeps the keyboard by identity, the mid-drag slider is replaced, its pending commit is dropped, and reconnecting keeps the tick's focus but not the drag.
+
+## Other findings
+
+- **Owner hand-off untested below IPC (LOW).** Four one-argument drops left every test green. Added `mac/test/audio-route-owner.js` (the real `mac/audio.js` `setRoute` on the prototype with a recording routes) and one block each in `mac/mesh/test/audioset.test.js` and `shared/test/sound-mesh.test.js` (a recording `setRoute` on the stand-in sound class). Each mutant exits 1:
+
+  | Mutant | Test | Exit |
+  |---|---|---|
+  | `mac/audio.js`: `clearRemote(owner)` → `clearRemote()` | `mac/test/audio-route-owner.js` | `1` |
+  | `mac/audio.js`: `setRemote(outs, owner)` → `setRemote(outs)` | `mac/test/audio-route-owner.js` | `1` |
+  | `mac/mesh/audioset.js`: `a.setRoute(dir, outs, owner)` → `a.setRoute(dir, outs)` | `mac/mesh/test/audioset.test.js` | `1` |
+  | `shared/sound-mesh.js`: `snd.setRoute(dir, outs, owner)` → `snd.setRoute(dir, outs)` | `shared/test/sound-mesh.test.js` | `1` |
+
+- **`'peer'` in `owns` (LOW).** It can matter: with no device id known yet, the sentinel is treated as an ownerless edit, so `setRemote` and `clearRemote` are attempted (the send has nowhere to go without a client); with a known id, the sentinel is refused. `shared/test/sound-route.test.js` now pins both (a mutant removing the special case fails the no-id clear).
+- **`still()` read (LOW).** `ownerOf` now only reads; `render()` is the one place that records `peerOwner` (`noteOwner`). The claimed "retired row's timer" cannot reach the old write, because `still` checks `life.on` first and a rebuild retires the row, so the write was reachable from a detached control's handler instead. The added test drives that: a detached peer-a speaker tick fires after a peer-b rebuild, still sends a route named `peer-a`, but a following drop stays keyed to peer-b and keeps its tick's focus. Against the old code it exits 1 (`the drop still belongs to peer-b, so its tick keeps the keyboard`); with the change it exits 0.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing `~/Projects/mj/bobo-audio/twindesk/mac/node_modules` (no install); each under `timeout 300`.
+
+| Check | Before this change | After |
+|---|---|---|
+| `shared/test/ui-sound-mix-gear.js` (new drop and stale-owner test against the old code) | `1` | `0` |
+| `shared/test/ui-sound-mix-a11y.js` | `0` | `0` |
+| `shared/test/ui-sound-mix-aria.js` | `0` | `0` |
+| `shared/test/ui-sound-via.js` | `0` | `0` |
+| `shared/test/sound-mesh.test.js` | `0` | `0` |
+| `shared/test/sound-route.test.js` | `0` | `0` |
+| `mac/test/sound-route-ipc.js` | `0` | `0` |
+| `mac/test/audio-route-owner.js` (new) | - | `0` |
+| `mac/mesh/test/audioset.test.js` | `0` | `0` |
+| `node --check` on each changed JS | - | `0` |
+| `git diff --check` | - | `0` |
+
+## Limits
+
+- Synthetic DOM and stub browser focus in Node: no real browser, focus ring, screen reader or accessibility tree.
+- The `still()` test proves the owner identity is not moved by a detached control; it does not reproduce the reviewer's timer sequence, which is not reachable through the mixer's public updates (see above).
+- The IPC and `setRoute` tests stub Electron and the sound classes: they prove the hand-off, not a live Electron main process or audio output.
+- Multi-device drop state was read from `mac/mesh/audioset.js` and `shared/sound-mesh.js` (`mixOf` → `v.remote || null`); no mesh device was run.
