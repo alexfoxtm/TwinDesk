@@ -17678,3 +17678,49 @@ Synthetic DOM in Node, not a real browser: it models focus, the detach blur and 
 - Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: the walk is modeled focus, not a real focus ring, and no device input was used.
 - No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed (`node_modules` was not used), and no build output or DerivedData was produced.
 - The commit is local and was not pushed (held for the coordinator).
+
+---
+
+# Receipt: stage the Deck gesture net delta e01ea615..7fd9bb7e onto b4fb412e (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3c9a122e-ae6c29616bd90177`, branch `t3/deck-gesture-net-delta`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only b4fb412e` to `b4fb412e650d7df02256c8c4b754fce17f5a58c2` (347 files, no conflict, no stash, no push).
+- Staged only the net delta of `e01ea615..7fd9bb7e` (3 commits: `dd750f7b`, `cd166764`, `7fd9bb7e`), not any older combined staging: `git diff e01ea615 7fd9bb7e` applied with `git apply --3way --index` to `shared/ui-deck.js` and `docs/tests.md`, and `shared/test/ui-deck-drag-refresh.js` taken from `7fd9bb7e`. Both applies reported `Applied ... cleanly` (exit `0`).
+
+## Verification
+
+| Check | Command | Result |
+|---|---|---|
+| Fast-forward | `git merge --ff-only b4fb412e` | `0` |
+| Source apply | `git apply --3way --index` (ui-deck.js) | `0` |
+| Docs apply | `git apply --3way --index` (docs/tests.md) | `0` |
+| Source patch | staged ui-deck.js diff vs `e01ea615..7fd9bb7e` diff, `index` line stripped | hunk bodies identical; only 3 hunk headers differ, by line number |
+| Test blob | `git rev-parse :shared/test/ui-deck-drag-refresh.js` vs `7fd9bb7e:...` | `9eadd3355bef6d4f86fff0fcbb71c918f8118906`, match |
+| Docs rows | `git diff --cached b4fb412e -- docs/tests.md` | `0` rows removed, `1` row added (Deck drag and resize refresh); the Deck add-space menu row is kept |
+| Menu preserved | `git diff --cached b4fb412e -- shared/ui-deck.js` | no removed line is menu code; the menu suite below passes |
+| Gesture suite | `node shared/test/ui-deck-drag-refresh.js` | `0` (30/30 pass) |
+| Gesture regression | `DECK_SRC=<cd166764:shared/ui-deck.js> node shared/test/ui-deck-drag-refresh.js` | `1` (26/30 pass, 4 fail: the second pointerdown, its resize/save, the pointercancel under a focused field, the blur during a drag) |
+| Menu suite | `node shared/test/ui-deck-menu.js` | `0` (5/5) |
+| Deck field | `node shared/test/ui-deck-field.js` | `0` |
+| Deck grid | `node shared/test/ui-deck-grid.js` | `0` |
+| Deck refresh | `node shared/test/ui-deck-refresh.js` | `0` |
+| Deck model | `node shared/test/deck.js` | `0` |
+| Deck Android | `node shared/test/deck-android.js` | `0` |
+| Deck iOS | `node shared/test/deck-ios.js` | `0` |
+| Deck apps | `node shared/test/deck-apps.js` | `0` |
+| Deck catalog | `node shared/test/deck-catalog.js` | `0` |
+| Deck look | `node shared/test/deck-look.js` | `0` |
+| Deck OBS IPC | `node shared/test/deck-obs-ipc.js` | `0` |
+| Mac Deck apps | `NODE_PATH=<main checkout>/mac/node_modules node mac/test/deck-apps.js` | `0` |
+| Mesh Deck apps | `NODE_PATH=<main checkout>/mac/node_modules node mac/mesh/test/deck-apps.test.js` | `0` |
+| Syntax | `node --check shared/ui-deck.js` · `node --check shared/test/ui-deck-drag-refresh.js` | `0` each |
+| Whitespace | `git diff --cached --check` | `0` |
+
+Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run; every exit is read from the log.
+
+## Limits
+
+- Synthetic DOM and a stand-in UI kit in Node, not a browser: node counts, modeled drag, pointer ids, blur and focus, not paint cost or a real focus ring; no real device or screen input.
+- No per-worktree install: the shared suites need no `node_modules`; the two Mac Deck suites read the main checkout's `mac/node_modules` through `NODE_PATH`.
+- No real data, contacts, device input, signing, stash, push, delegation or heavy build was used; no build output or DerivedData was produced.
+- Lane logs and the extracted patch/hold files in `~/orca/tmp` were deleted at finish; this receipt is the only kept evidence.
+- The commit is local and was not pushed (held for review).
