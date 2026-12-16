@@ -30,7 +30,7 @@ const { Wake } = require('./wake');
 const { AppSend } = require('./appsend');
 const store = require('./store');
 
-function startServices({ server, getSettings, pushState, onHelperReady, clipboardPair }) {
+function startServices({ server, getSettings, pushState, onHelperReady, clipboardPair, pairOf = null }) {
   const s = getSettings;
   server.setMaxListeners(50); // one 'client'/'closed' listener per feature
   const helper = new Helper();
@@ -99,7 +99,9 @@ function startServices({ server, getSettings, pushState, onHelperReady, clipboar
 
   const clipboard = new Clipboard(server, helper, s, clipboardPair);
   const drop = new Drop({ server, helper, displays, getSettings: s });
-  const fileSend = new FileSend(server, s, { outboxFile: require('path').join(require('electron').app.getPath('userData'), 'outbox.json') });
+  const fileSend = new FileSend(server, s, { outboxFile: require('path').join(require('electron').app.getPath('userData'), 'outbox.json'), pairOf });
+  // A guest's Forget of a saved host reaches the sender before the link closes (mac/link.js).
+  if (server.link) server.link.on('forget', (id) => fileSend.forgetDevice(id));
   kvm = new Kvm({ server, helper, getSettings: s, clipboard, input, drop, fileSend });
   require('../shared/applog.js').linkStats(() => kvm.linkSample()); // the link's line in the log every 30 s
   const terminal = new Terminal(server, s);
