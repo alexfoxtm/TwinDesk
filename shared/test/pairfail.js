@@ -64,6 +64,7 @@ const hosts = {
 
 // The server the pairing talks to: 'preauth' and 'closed' events, send/fail recorded.
 class FakeServer extends EventEmitter {
+  revokeDevice() {} // a new pairing ends the id's live session; nothing is live here
   constructor() {
     super();
     this.sent = [];
