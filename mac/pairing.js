@@ -302,6 +302,9 @@ class Pairing extends EventEmitter {
     ctx.pairId = typeof e.lifetime === 'string' ? e.lifetime : '';
     // A route update can arrive long after hello. Retained grants and replaced pairs cannot authorize one.
     const { tokenHash, os } = e;
+    // The token check ran in _hello, but the welcome can wait (fast files) and this pair can be
+    // forgotten or replaced by a re-pair meanwhile. server.authenticate asks this again at the commit.
+    ctx.credentialCheck = () => this.paired.includes(e) && e.tokenHash === tokenHash;
     ctx.canShareMacRoute = P.isPhoneOs(os) && msg.os === os
       ? () => this.paired.includes(e) && e.tokenHash === tokenHash && e.os === os && ctx.deviceId === e.id
       : null;
