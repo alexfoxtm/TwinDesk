@@ -15865,3 +15865,42 @@ On `34ad3b2c` the first test failed (`covered cell 0,0 is not a tab stop`, actua
 - The DOM and UI kit are synthetic: no real browser, accessibility tree or screen reader; not the full hosted gate.
 - Only the `ui-deck*` and `deck*` Node tests ran; no Mac, Android or iOS build.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. No `node_modules` was needed. The Git actions are one fast-forward, one cherry-pick and this receipt commit.
+
+# Receipt: resolve the Astra HOLD on the Deck refresh digest (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-224200a9-539159a8ecacfc9f`, branch `t3/fix-deck-refresh-digest`.
+- Base: clean checkout fast-forwarded `94eb6cd1..43b474d6` (`git merge --ff-only`). No push, no stash.
+- Changed: `shared/ui-deck.js` (the digest takes the drawn value), `shared/test/ui-deck-refresh.js` (a Mac-shaped case), `docs/tests.md` (one row), this receipt.
+
+## Why (the HOLD)
+
+`shared/deck-agents.js` recounts a session's `ago`, a quota's `left` and a build's `ago` on every poll, and `stateDigest` hashed the whole state. The 3 s refresh therefore rebuilt the page every time even when nothing drawn had changed: a session's age is not drawn at all, and a quota or build time is drawn by `dur()`'s minute bucket. `shown()` now digests what the page draws: a session keeps tool, project, branch, title and state but not its ago; a quota's left and a build's ago become their `dur()` text. Session state stays in the digest, so deck-agents' 10-minute working → idle transition still draws; a new minute changes the text, so it draws; and a partial draw still sets `devKey` to `''`, so the next refresh draws.
+
+## Regression first
+
+`shared/test/ui-deck-refresh.js` now mounts Mac-shaped `deckState`: two agent sessions, two usage windows and one build, with sessions' `ago`, usage `left` and build `ago` in ms as `shared/deck-agents.js` returns them. It checks: a 3 s poll that only recounts those times inside the same drawn minute creates and replaces nothing; the next usage minute and the next build minute each draw, and the usage text is the new one; a session state change draws; a session age alone (even an hour) draws nothing; a usage level change draws; and a partial draw (a page Name edit, `side: false`) leaves the digest unknown so the next refresh draws.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `.lane-scratch/logs/`, deleted at finish; each check under `timeout 300`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, Mac-shaped case against `43b474d6`'s source | `node shared/test/ui-deck-refresh.js` | `1` (AssertionError: an age or time left inside the drawn minute draws nothing; `{created: 195, replaced: 8}` against `{0, 0}`) |
+| Fixed, refresh | `node shared/test/ui-deck-refresh.js` | `0` (`ui-deck-refresh: ok`) |
+| Deck field | `node shared/test/ui-deck-field.js` | `0` |
+| Deck grid | `node shared/test/ui-deck-grid.js` | `0` |
+| Deck engine | `node shared/test/deck.js` | `0` (`deck: ok`) |
+| Deck Android | `node shared/test/deck-android.js` | `0` |
+| Deck apps | `node shared/test/deck-apps.js` | `0` |
+| Deck catalog | `node shared/test/deck-catalog.js` | `0` |
+| Deck iOS | `node shared/test/deck-ios.js` | `0` |
+| Deck look | `node shared/test/deck-look.js` | `0` |
+| Deck OBS IPC | `node shared/test/deck-obs-ipc.js` | `0` |
+| Syntax | `node --check shared/ui-deck.js`, `node --check shared/test/ui-deck-refresh.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM and UI kit are synthetic: no real browser, Electron window, phone, screen reader or Deck device. The counts are created nodes and replacements, not paint cost, and the focus is modeled.
+- That the Mac recounts a session's ago, a quota's left and a build's ago on every poll is read from `shared/deck-agents.js`'s source, not observed by the fixture; so is that its cached session path flips working → idle at 10 quiet minutes (the test sets the state directly).
+- Only the Deck Node tests ran; not the full hosted gate and no Mac, Android or iOS build.
+- No real data, device or screen input, contacts, signing, stash, push, delegation or heavy build. No `node_modules` was needed. The Git actions are one fast-forward and this local commit.

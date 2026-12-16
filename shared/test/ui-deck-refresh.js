@@ -272,6 +272,84 @@ const barWidth = (n) => { const bar = flat(n).find((x) => hasClass(x, 'deck-tile
     assert.equal(barWidth(h.tile('Mixer')), '40%', 'after the blur the older fetch is drawn, not skipped as unchanged');
   }
 
+  // The Mac's Agents, Usage and Build widgets, shaped as shared/deck-agents.js returns them:
+  // it recounts a session's ago, a quota's left and a build's ago on every poll. Only what the
+  // page draws may redraw it: a session's age is not drawn at all, and a time is drawn as
+  // dur()'s minute bucket, so a poll inside the same bucket changes nothing on the page.
+  {
+    const h = mount();
+    const macLayout = () => M.normalize({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 4, rows: 4, tiles: [
+      { id: 'agents', x: 0, y: 0, w: 2, h: 2, label: 'Agents', action: { k: 'widget', what: 'agents' } },
+      { id: 'quota', x: 2, y: 0, w: 2, h: 2, label: 'Usage', action: { k: 'widget', what: 'quota' } },
+      { id: 'build', x: 0, y: 2, w: 2, h: 2, label: 'Build', action: { k: 'widget', what: 'build', repo: 'alexfoxtm/TwinDesk', branch: 'main' } },
+    ] }] }] });
+    h.dev().agents = {
+      sessions: [
+        { tool: 'claude', project: 'TwinDesk', branch: 'main', title: 'Fix the Deck digest', state: 'working', ago: 42000 },
+        { tool: 'codex', project: 'Other', branch: '', title: '', state: 'waiting', ago: 300000 },
+      ],
+      usage: [
+        { tool: 'claude', label: '5-hour', used: 0.31, left: 720000, limited: false },
+        { tool: 'codex', label: 'Weekly', used: 0.5, left: 3600000, limited: false },
+      ],
+    };
+    h.dev().builds = [{ repo: 'alexfoxtm/TwinDesk', branch: 'main', name: 'CI', title: 'Build the app', status: 'completed', conclusion: 'success', ago: 130000, url: 'https://github.com/alexfoxtm/TwinDesk/actions/runs/1', runs: ['success'] }];
+    h.render(state(macLayout()));
+    await h.settle();
+
+    // The next poll, 3 s later: every age and time left is recounted, all in the same bucket.
+    h.dev().agents.sessions.forEach((x) => { x.ago += 3000; });
+    h.dev().agents.usage.forEach((x) => { x.left -= 3000; });
+    h.dev().builds[0].ago += 3000;
+    h.stats.created = 0; h.stats.replaced = 0;
+    h.tick();
+    await h.settle();
+    assert.deepEqual(h.stats, { created: 0, replaced: 0 }, 'an age or time left inside the drawn minute draws nothing');
+
+    // The usage text is a different one: it must draw, and show it.
+    h.dev().agents.usage[0].left = 687000; // 11.45 min, drawn as 11 min; was 12
+    h.tick();
+    await h.settle();
+    assert.ok(h.stats.created > 0, 'the usage minute changing draws');
+    assert.ok(flat(h.body).some((n) => n.textContent === 'Resets in 11 min'), 'and the widget shows the new minute');
+
+    h.stats.created = 0; h.stats.replaced = 0;
+    h.dev().builds[0].ago = 163000; // 2.7 min, drawn as 3 min; was 2
+    h.tick();
+    await h.settle();
+    assert.ok(h.stats.created > 0, 'the build minute changing draws');
+
+    h.stats.created = 0; h.stats.replaced = 0;
+    h.dev().agents.sessions[0].state = 'idle'; // what deck-agents.js does after 10 quiet minutes
+    h.tick();
+    await h.settle();
+    assert.ok(h.stats.created > 0, 'a session state changing draws');
+
+    h.stats.created = 0; h.stats.replaced = 0;
+    h.dev().agents.sessions[1].ago += 3600e3;
+    h.tick();
+    await h.settle();
+    assert.deepEqual(h.stats, { created: 0, replaced: 0 }, 'a session age alone, which is not drawn, draws nothing');
+
+    h.stats.created = 0; h.stats.replaced = 0;
+    h.dev().agents.usage[0].used = 0.44;
+    h.tick();
+    await h.settle();
+    assert.ok(h.stats.created > 0, 'the usage bar changing draws');
+
+    // A partial draw (the side left alone to keep a field's focus) leaves the digest unknown,
+    // so the next refresh draws even when the state is the same.
+    const name = flat(h.body).find((n) => n.tag === 'input' && n.getAttribute('aria-label') === 'Name');
+    name.focus();
+    name.value = 'Renamed';
+    name.oninput();
+    h.document.activeElement = h.document.body;
+    h.stats.created = 0; h.stats.replaced = 0;
+    h.tick();
+    await h.settle();
+    assert.ok(h.stats.created > 0, 'a partial draw makes the next refresh draw');
+  }
+
   // perf (cpu, ram, temp) changes on every fetch and nothing on this page draws it: it alone
   // never rebuilds the page, while a change the page does show still does.
   {

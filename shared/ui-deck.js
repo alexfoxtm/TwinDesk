@@ -1127,12 +1127,25 @@
       let asking = false;
       // A short digest of the widget state, so an unchanged 3 s fetch draws nothing. It is a
       // digest, never the state: deckState can carry app, session, build and device names.
-      // perf (cpu, ram, temp) is left out: it moves on every fetch and nothing on this page
-      // draws it (the CPU, Memory and Temperature tiles show it on the phone), so counting it
-      // would rebuild the page every 3 s while nothing visible changed.
+      // The Mac recounts a session's ago, a quota's left and a build's ago on every poll
+      // (shared/deck-agents.js), so only what this page draws is digested: a session's age is
+      // not drawn at all, and a quota/build time is drawn by dur(), its minute bucket. perf
+      // (cpu, ram, temp) is left out too: it moves on every fetch and nothing on this page
+      // draws it (the CPU, Memory and Temperature tiles show it on the phone), so counting
+      // it would rebuild the page every 3 s while nothing visible changed.
+      function shown(v) {
+        const { perf, agents, builds, ...rest } = v || {};
+        if (agents) rest.agents = {
+          ...agents,
+          sessions: (agents.sessions || []).map(({ ago, ...x }) => x),
+          usage: (agents.usage || []).map((x) => ({ ...x, left: x.left == null ? x.left : dur(x.left) })),
+        };
+        if (builds) rest.builds = builds.map((x) => ({ ...x, ago: x.ago == null ? x.ago : dur(x.ago) }));
+        return rest;
+      }
       function stateDigest(v) {
         let s = '';
-        try { const { perf, ...rest } = v || {}; s = JSON.stringify(rest); } catch { return ''; }
+        try { s = JSON.stringify(shown(v)); } catch { return ''; }
         let a = 0x811c9dc5;
         let b = 5381;
         for (let i = 0; i < s.length; i++) {
