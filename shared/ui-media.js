@@ -1006,36 +1006,74 @@ UI.tab({
       if (i + d >= items.length - 6 && more && !asking) page1();
     }
 
-    // Right click: what the bar does, and zoom.
+    // Right click or the keyboard's context menu key: what the bar does, and zoom. The menu
+    // is anchored at the pointer, or at the picture's center when the keyboard opened it
+    // (a keyboard event has no pointer position), and dismissing it gives the keyboard back
+    // to the control it took it from, never to the viewer when that is closing or covered.
     let menu = null;
-    const closeMenu = () => { if (menu) { menu.remove(); menu = null; } };
-    viewerStage.addEventListener('contextmenu', (e) => {
+    let menuBack = null; // the control that had the keyboard when the menu opened
+
+    function menuPoint(clientX, clientY) {
+      if (Number.isFinite(clientX) && Number.isFinite(clientY) && (clientX || clientY)) return [clientX, clientY];
+      const ir = typeof bigImg.getBoundingClientRect === 'function' ? bigImg.getBoundingClientRect() : null;
+      if (ir && ir.width > 0 && ir.height > 0) return [ir.left + ir.width / 2, ir.top + ir.height / 2];
+      const sr = typeof viewerStage.getBoundingClientRect === 'function' ? viewerStage.getBoundingClientRect() : null;
+      if (sr && sr.width > 0 && sr.height > 0) return [sr.left + sr.width / 2, sr.top + sr.height / 2];
+      return [0, 0];
+    }
+
+    function closeMenu(giveBack) {
+      if (!menu) return;
+      const back = menuBack;
+      menuBack = null;
+      menu.remove();
+      menu = null;
+      if (!giveBack) return;
+      // Escape or an item: back to the control the menu took the keyboard from. A menu that
+      // closes with the viewer, a window blur or a newer modal leaves the keyboard where it
+      // is: the close order (returnViewerFocus) or that modal owns it.
+      if (viewer.hidden || otherModalOpen()) return;
+      const controls = viewerControls();
+      if (back && controls.includes(back)) back.focus();
+      else if (controls.length) (controls.includes(closeBtn) ? closeBtn : controls[0]).focus();
+    }
+
+    function openMenu(clientX, clientY) {
       if (viewer.hidden || !viewing) return;
-      e.preventDefault();
+      const back = menu ? menuBack : document.activeElement;
       closeMenu();
+      const [x, y] = menuPoint(clientX, clientY);
       const items = [
-        [zoom > MIN_ZOOM ? tr('Actual size') : tr('Zoom in'), () => (zoom > MIN_ZOOM ? resetZoom() : zoomAt(2, e.clientX, e.clientY))],
+        [zoom > MIN_ZOOM ? tr('Actual size') : tr('Zoom in'), () => (zoom > MIN_ZOOM ? resetZoom() : zoomAt(2, x, y))],
         null,
         ...[[bigCopy, tr('Copy')], [bigOpen, tr('Open')], [bigOpenWith, tr('Open with…')], [bigShare, tr('Share')], [bigSave, bigSave.getAttribute('aria-label') || tr('Save')]]
           .filter(([b]) => !b.hidden).map(([b, label]) => [label, () => b.click(), b.disabled]),
         ...(bigRemove.hidden ? [] : [null, [tr('Remove from the phone'), () => { confirmBig = true; bigRemove.click(); }]]),
       ];
-      menu = el('div', { class: 'hub-menu', attrs: { role: 'menu' } }, items.map((x) => {
-        if (!x) return el('div', { class: 'hub-menu-sep' });
-        const b = el('button', { class: 'hub-menu-item', text: x[0], attrs: { role: 'menuitem' } });
-        b.disabled = !!x[2];
-        b.onclick = () => { closeMenu(); x[1](); };
+      menuBack = back;
+      menu = el('div', { class: 'hub-menu', attrs: { role: 'menu' } }, items.map((item) => {
+        if (!item) return el('div', { class: 'hub-menu-sep' });
+        const b = el('button', { class: 'hub-menu-item', text: item[0], attrs: { role: 'menuitem' } });
+        b.disabled = !!item[2];
+        b.onclick = () => { closeMenu(true); item[1](); };
         return b;
       }));
       document.body.append(menu);
       const r = menu.getBoundingClientRect();
-      menu.style.left = Math.min(e.clientX, window.innerWidth - r.width - 8) + 'px';
-      menu.style.top = Math.min(e.clientY, window.innerHeight - r.height - 8) + 'px';
-      const first = menu.querySelector('button:not([disabled])');
+      menu.style.left = Math.min(x, window.innerWidth - r.width - 8) + 'px';
+      menu.style.top = Math.min(y, window.innerHeight - r.height - 8) + 'px';
+      const first = Array.from(menu.querySelectorAll('button')).find((b) => !b.disabled);
       if (first) first.focus();
+    }
+
+    viewerStage.addEventListener('contextmenu', (e) => {
+      if (viewer.hidden || !viewing) return;
+      e.preventDefault();
+      openMenu(e.clientX, e.clientY);
     });
     document.addEventListener('mousedown', (e) => { if (menu && !menu.contains(e.target)) closeMenu(); }, true);
-    window.addEventListener('blur', closeMenu);
+    // A blur takes the window away: the menu goes, but the keyboard is not pulled back.
+    window.addEventListener('blur', () => closeMenu());
 
     // A modal opened above the viewer (the update prompt) owns the keyboard while it is shown:
     // its own controls take Tab and Escape, not the viewer's behind it. Visibility comes from
@@ -1056,9 +1094,12 @@ UI.tab({
       if (e.key === 'Tab') { if (menu) closeMenu(); trapViewerTab(e); }
       // The menu owns Escape and the step arrows while it is open: the first Escape dismisses
       // it, the next one closes the viewer. Nothing steps the picture behind the menu.
-      else if (e.key === 'Escape') { if (menu) closeMenu(); else view(null); }
+      else if (e.key === 'Escape') { if (menu) closeMenu(true); else view(null); }
       else if (e.key === 'ArrowLeft') { if (!menu) step(-1); }
       else if (e.key === 'ArrowRight') { if (!menu) step(1); }
+      // Shift+F10 and the Menu key are the keyboard's context menu: the same menu as a right
+      // click, anchored at the picture because there is no pointer.
+      else if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') { e.preventDefault(); openMenu(); }
     });
 
     // While the viewer is open it is the only thing the keyboard can reach: Tab and Shift+Tab
