@@ -51,19 +51,23 @@
   }
 
   // A speaker's sync: a gear that opens a delay slider under the row (0–500 ms).
+  let syncSeq = 0; // each gear's row gets its own id, so aria-controls names exactly one
   function syncer(onCommit, label) {
-    const gear = UI.el('button', { class: 'smx-gear', attrs: { type: 'button', 'aria-label': t('Sync'), title: t('Sync') } });
+    const rowId = 'smx-sync-' + (++syncSeq);
+    const gear = UI.el('button', { class: 'smx-gear', attrs: { type: 'button', 'aria-label': t('Sync'), title: t('Sync'), 'aria-expanded': 'false', 'aria-controls': rowId } });
     gear.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h9 M15 6h2 M3 14h2 M8 14h9"/><circle cx="13.5" cy="6" r="1.8"/><circle cx="6.5" cy="14" r="1.8"/></svg>';
     const input = UI.el('input', { class: 'smx-range', attrs: { type: 'range', min: '0', max: '500', step: '5', 'aria-label': label || t('Delay') } });
     const out = UI.el('span', { class: 'smx-pct' });
-    const row = UI.el('div', { class: 'smx-sync' }, [UI.el('span', { class: 'smx-sync-label', text: t('Delay') }), input, out]);
-    row.hidden = true;
+    const row = UI.el('div', { class: 'smx-sync', attrs: { id: rowId } }, [UI.el('span', { class: 'smx-sync-label', text: t('Delay') }), input, out]);
     let timer = null;
     let dragging = false;
+    // The row's visibility and the gear's aria-expanded change together, from a click or a render.
+    const show = (on) => { row.hidden = !on; gear.classList.toggle('on', on); gear.setAttribute('aria-expanded', on ? 'true' : 'false'); };
+    show(false);
     const paint = () => { out.textContent = t('{ms} ms', { ms: input.value }); input.style.setProperty('--fill', (Number(input.value) / 5) + '%'); };
-    gear.onclick = () => { row.hidden = !row.hidden; gear.classList.toggle('on', !row.hidden); };
+    gear.onclick = () => show(row.hidden);
     input.oninput = () => { dragging = true; paint(); clearTimeout(timer); timer = setTimeout(() => { dragging = false; onCommit(Number(input.value)); }, 200); };
-    return { gear, row, set(v) { if (dragging) return; input.value = String(Math.max(0, Math.min(500, Number(v) || 0))); paint(); } };
+    return { gear, row, hide: () => show(false), set(v) { if (dragging) return; input.value = String(Math.max(0, Math.min(500, Number(v) || 0))); paint(); } };
   }
 
   // This computer's speakers (the windows' device ids), as the settings window sees them; also told to the
@@ -217,7 +221,7 @@
         x.c.checked = !!on;
         x.c.disabled = !own || !api.soundOwn;
         x.volEl.hidden = !on;
-        if (!on) x.sync.row.hidden = true;
+        if (!on) x.sync.hide();
         x.r.classList.toggle('off', !on);
         if (on) { x.vol.set(on.vol); x.sync.set(on.delay); }
       }
@@ -311,7 +315,7 @@
             const hit = devOn ? rt.find((x) => x.id === o.id) : null;
             c.checked = !!hit;
             volEl.hidden = !hit;
-            if (!hit) sync.row.hidden = true;
+            if (!hit) sync.hide();
             r.classList.toggle('off', !hit);
             if (hit) { vol.set(hit.vol); sync.set(hit.delay); }
           },
