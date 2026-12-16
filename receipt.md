@@ -18449,3 +18449,60 @@ With the fix it is 13/14 and both pass; the remaining failure is finding 1.
 - No in-tree test was added: the harness is too large for `shared/test` and needs Chrome, so it
   stays outside the repository. `docs/tests.md` is unchanged: its coverage rows are only for tests
   in this tree, and none asserts these checks.
+
+# Receipt: lane 599 wrap-up - the browser keyboard harness moved into the tree
+
+The Deck code this harness checked (`52ff6bd4`) was replaced after the run, and an independent
+browser review already covered it. No Deck check was started against the new code: the harness is
+committed as it stands, and the results in the section above (on `52ff6bd4`) stay as its recorded
+baseline.
+
+## What is committed
+
+- `shared/test/deck-browser-focus.js`: the runner. It runs the five cases as child processes,
+  reads their PASS/FAIL lines, expects the two known faults, fails on any other, and prints a skip
+  and exits 0 when Chrome is missing or Node has no WebSocket.
+- `shared/test/deck-browser/`: `cdp.js` (Chrome launch and DevTools input), `pages.js` (the real
+  shared builders and stylesheets, a fake bridge, fixture state), `util.js`,
+  and `deck-picker.js`, `deck-drag-resize.js`, `deck-menu-updater.js`, `messages-actions.js`,
+  `mixer.js`.
+- `docs/tests.md`: the `Deck, Messages and Mixer keyboard focus in a browser` row and its run
+  paragraph.
+
+## How to run
+
+`node shared/test/deck-browser-focus.js` from the repository root. `CHROME` overrides the browser
+path; `TWINDESK` points the pages at another checkout (default: this repository root). Without
+Chrome it prints `deck-browser-focus: skipped …` and exits 0.
+
+## What it proved (on 52ff6bd4)
+
+55 of 57 checks passed. The two failures are the known faults kept as expected: choosing an action
+in the Deck picker leaves focus on the body, and a collapsing Mixer Sync row leaves it there
+instead of its gear. The passing checks cover picker containment and opener return after a redraw
+or a disabled opener, a held drag and resize across a layout push, the 3 s refresh and a
+`deckGitHub` answer, a drag source removed mid-drag (no `dragend`), the Add space menu with the
+update prompt, the Messages Actions menu (thread and phone switch, updater over it), and Mixer
+focus across a speaker refresh, a peer drop and a peer switch. Removing the picker's opener
+re-lookup failed two checks that pass with it.
+
+## Not rerun after the move
+
+Only the skip path and `node --check` were run after moving the harness, because the brief said to
+start no new Deck checks against the replaced code. The case scripts are unchanged apart from
+their location and the default checkout path, so the first full run in the new location is still
+to be done.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Skip path | `CHROME=/nonexistent node shared/test/deck-browser-focus.js` | 0 (`deck-browser-focus: skipped …`) |
+| Syntax | `node --check` on the runner and each file under `shared/test/deck-browser/` | 0 each |
+
+## Limits
+
+- The browser run recorded above was on `52ff6bd4`; the replaced Deck code has not been measured
+  with this harness here.
+- The bridge is fake and every state is fixture data; focus means `document.activeElement`, not
+  the accessibility tree or the painted ring.
