@@ -13291,3 +13291,52 @@ touched.
 - The mutant tree holds only `17f1fcfb`'s `shared/ui-pfiles.js` with this tree's `shared/ui-share-lists.js` and test, so it is not a full merge.
 - Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
 - No device or screen input, contact, real data, signing, push, stash, delegation or heavy build was used. The Git actions are the fast-forward to `4f0b2141` and one local commit.
+
+---
+
+# Receipt: an unchanged sibling keeps the Home sidebar keyboard across a rename (SubQ test sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3e503fda-097ec8e60f7ea6a2`, branch `t3/home-sidebar-rename-test`.
+- Base: fast-forward `94eb6cd1..5cbbdbad` on a clean checkout (`git merge --ff-only 5cbbdbad`). No push, no stash.
+- Files: `mac/mesh/test/sidebar-rest.test.js` (+12), `docs/tests.md` (the `Mac Mesh sidebar focus across a rebuild` row), this receipt. No production edit.
+
+## Task and what was already there
+
+The Home sidebar is the `#phones` device list `renderPhones` draws in `mac/mesh/ui-start.js`. `mac/mesh/test/sidebar-rest.test.js` already pins two of the three behaviours asked for:
+
+- a rename rebuilds the list and the **focused device** keeps the keyboard on its new node, with `preventScroll`, and no other tile is focused;
+- a **ping-only** change keeps the same tile node, patches the subtitle text in place (`42 ms`) and makes no focus call (the focus options are untouched).
+
+It did not pin an **unchanged sibling**: a tile that is not the renamed device, focused before another device is renamed. That is the case an index-based or changed-device-based restore would pass the existing test with and fail here, so it is new, not a duplicate. No ping case was added, because the existing one already asserts the same-node paint.
+
+## Reference, read only
+
+`~/orca/tmp/twindesk-home-bench` was read only: no file in it was written (its files still carry their 17:34-17:45 mtimes). Its README documents the browser benchmark. I ran that benchmark, unmodified, against a fresh `git archive 5cbbdbad` extraction at `~/orca/tmp/home-bench-5cbbdbad` (SRC override; the bench's own snapshot `src-8e7c2a1e` is untouched):
+
+| Push | Measured at `5cbbdbad` |
+|---|---|
+| 20 unchanged | 0/0 elements, 0 text changes, 380/380 tiles kept, 0 `el()` calls |
+| one ping change | 0/0 elements, 2 text changes, focused sibling focus yes, same node yes |
+| one rename | 128/128 elements, 19/19 tiles replaced, 118 `el()` calls, focused sibling `focus NO, same node NO`, activeElement after `BUTTON` |
+
+The rename line is why this was not "report instead": the benchmark's focus flag is `document.activeElement === <the pre-rename node>`, and a rebuild always replaces that node, so the flag is NO whichever node is focused afterwards. It exercises the scenario but does not assert the invariant (the same device's new node has the focus). The new vm case does. The bench exited 0; it treats the structural rebuild as reported, not failed.
+
+## The new case
+
+`renaming another device keeps an unchanged sibling's keyboard on its new node`: boot the renderer, focus the TV tile (not the renamed device), rename `b`, then assert the list was rebuilt (`after !== keep`), the TV's new tile is focused with `preventScroll`, and the renamed device's tile is not focused.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; `NODE_PATH` read-only at this checkout's `mac/node_modules`; logs in `~/orca/tmp/t3-home-sidebar-rename-test/logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Sidebar renderer | `node --test mac/mesh/test/sidebar-rest.test.js` | `0` (10 pass, 0 fail) |
+| Mutant: restore disabled (`if (false && keep)`) | same | `1` (`not ok 6`, `the unchanged sibling keeps the keyboard`; the existing rename and fold cases also fail) |
+| Restored tree | same | `0` (10 pass) |
+| Syntax | `node --check mac/mesh/test/sidebar-rest.test.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The focus is the vm stub's, not real browser focus: `Element.focus` records the options and the active element. The read-only benchmark is the browser DOM, but its focus flag compares node identity and so cannot confirm the restore; no browser assertion of the sibling restore was added.
+- Only `sidebar-rest.test.js` ran, not the full hosted gate or the other `shared/test` files.
+- No production edit, real data, device or screen input, contacts, signing, push, stash, delegation or heavy build; the only Git actions are the fast-forward and one local commit.
