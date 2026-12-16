@@ -1,16 +1,15 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The waiting shares' decisions, apart from the app: which computer a share belongs to, which
-// copies may be sent now, the one prompt, Forget, and the deletion of our own copies. Files.swift
-// supplies the live host store, the transport and the folders; ios/test runs this same code with
-// a recording transport, a fake host store and a real temporary folder.
+// The waiting shares, decided in plain Swift: the record on disk is the only truth. A file is
+// `waiting` (for one exact computer), `choice` (a person must pick) or `sending` (a target was
+// written; the transport may have it). Every read, write and delete can fail on its own, and a
+// restart can happen after any step: a restart never sends, and a `sending` record becomes
+// `choice` because it may already have gone.
 import Foundation
 
 final class WaitingShares {
-    // What the app knows about pairings now. saved nil: the store could not be read (locked or an
-    // error), which is not the same as no computer paired.
     struct Hosts: Equatable {
         let connected: ShareOwner?
-        let saved: [ShareOwner]?
+        let saved: [ShareOwner]? // nil: the store could not be read, which is not "none paired"
         let lastUsed: String?
     }
 
@@ -24,34 +23,50 @@ final class WaitingShares {
         let owner: ShareOwner
     }
 
+    // One file, as the Files page can show it.
+    struct Row: Identifiable, Equatable {
+        let id: URL
+        let name: String
+        let computerId: String
+        let state: String // waiting | choice | sending
+        let saved: Bool
+    }
+
+    enum State: String, Equatable {
+        case waiting, choice, sending
+    }
+
+    // What the transport did: accepted (it has the file), refused (nothing went), or no answer
+    // (it may have gone: `sending` stays).
+    enum Answer: Equatable {
+        case accepted, refused, noAnswer
+    }
+
     private struct Entry: Equatable {
         let url: URL
+        var record: ShareRecord? // nil: not saved (a failed write); a person may still send it
+        var state: State
         var owner: ShareOwner?
-        var key: String? // its record file, once written
-        var record: ShareRecord?
-        var ask = false // needs an explicit choice: never auto-send; kept across close and restart
-        var needsOwner = false // the store could not be read when it was taken or restored
+        var target: String?
     }
 
     private enum Binding {
         case owner(ShareOwner?)
-        case ask // no usable identity now: ask, never take a computer that connects later
+        case ask
     }
 
     let outbox: URL
     let inbox: URL
     let temporary: URL
     let records: ShareRecordSink
-    var transport: ([URL]) -> Bool
+    var transport: ([URL], String) -> Answer
 
     private var entries: [Entry] = []
     private var prompted: [Entry] = []
-    private var retryRestore = false
-    // A send was refused (or a record could not go): try again while still connected.
     private(set) var needsRetry = false
 
     init(outbox: URL, inbox: URL, temporary: URL, records: ShareRecordSink,
-         transport: @escaping ([URL]) -> Bool = { _ in false }) {
+         transport: @escaping ([URL], String) -> Answer = { _, _ in .refused }) {
         self.outbox = outbox
         self.inbox = inbox
         self.temporary = temporary
@@ -61,15 +76,19 @@ final class WaitingShares {
 
     var waitingCount: Int { entries.count }
 
+    var rows: [Row] {
+        entries.map { e in
+            Row(id: e.url, name: e.url.lastPathComponent, computerId: e.owner?.id ?? e.record?.id ?? "",
+                state: e.state.rawValue, saved: e.record != nil)
+        }
+    }
+
     var prompt: Prompt? {
         guard let owner = prompted.first?.owner else { return nil }
         return Prompt(files: prompted.map(\.url), owner: owner)
     }
 
-    // The pairing a share taken now belongs to: the connected computer only while it is still a
-    // saved pairing, else the last one used, else the first saved. Unknown when unreadable.
     static func choice(_ hosts: Hosts) -> Choice {
-        // Unreadable: the computer seen now is the only identity; it is verified at restore.
         guard let saved = hosts.saved else { return hosts.connected.map { .known($0) } ?? .unknown }
         if let c = hosts.connected, saved.contains(where: { $0 == c }) { return .known(c) }
         if let l = hosts.lastUsed, let h = saved.first(where: { $0.id == l }) { return .known(h) }
@@ -87,16 +106,11 @@ final class WaitingShares {
 
     @discardableResult
     func adopt(_ url: URL, hosts: Hosts) -> URL? { adopt(url, Self.binding(hosts)) }
-
     @discardableResult
     func adopt(_ url: URL, owner: ShareOwner?) -> URL? { adopt(url, .owner(owner)) }
-
-    // Taken with no usable identity: ask, never resolve it again later.
     @discardableResult
     func adoptAsking(_ url: URL) -> URL? { adopt(url, .ask) }
 
-    // Move only what is certainly disposable (Documents/Inbox, our own temporary folder); copy
-    // anything else, so the person's own file is never the one a later cancel or Forget deletes.
     private func adopt(_ url: URL, _ binding: Binding) -> URL? {
         let fm = FileManager.default
         try? fm.createDirectory(at: outbox, withIntermediateDirectories: true)
@@ -122,43 +136,35 @@ final class WaitingShares {
             || p.hasPrefix(temporary.standardizedFileURL.path + "/")
     }
 
-    func queue(_ urls: [URL], hosts: Hosts) {
-        for url in urls { add(url, Self.binding(hosts)) }
-    }
-
-    func queue(_ urls: [URL], owner: ShareOwner?) {
-        for url in urls { add(url, .owner(owner)) }
-    }
-
-    func queueAsking(_ urls: [URL]) {
-        for url in urls { add(url, .ask) }
-    }
+    func queue(_ urls: [URL], hosts: Hosts) { for url in urls { add(url, Self.binding(hosts)) } }
+    func queue(_ urls: [URL], owner: ShareOwner?) { for url in urls { add(url, .owner(owner)) } }
+    func queueAsking(_ urls: [URL]) { for url in urls { add(url, .ask) } }
 
     private func add(_ url: URL, _ binding: Binding) {
-        guard !entries.contains(where: { $0.url == url }), !prompted.contains(where: { $0.url == url }) else { return }
+        guard !contains(url) else { return }
+        var e: Entry
         switch binding {
-        case .owner(let owner):
-            var e = Entry(url: url, owner: owner)
-            _ = write(&e) // a failed write leaves today's in-memory behaviour
-            entries.append(e)
-        case .ask:
-            // No identity to claim, but the need to choose is written down so a restart asks
-            // instead of sending it to whoever connects.
-            var e = Entry(url: url, owner: nil, ask: true)
-            _ = write(&e)
-            entries.append(e)
+        case .owner(let owner): e = Entry(url: url, state: .waiting, owner: owner)
+        case .ask: e = Entry(url: url, state: .choice, owner: nil)
         }
+        if !write(&e, state: e.state, owner: e.owner, target: nil) {
+            // Not saved: shown, never sent by itself; only a person's tap may send it.
+            e.record = nil
+            e.state = .choice
+        }
+        entries.append(e)
     }
 
     // ---- at the next start ----
 
-    // Reads the records back. `alsoLive` is every copy already owned elsewhere in the app (a
-    // transfer offered), so nothing is restored twice. Unreadable pairings delete nothing.
-    func restore(alsoLive: Set<URL> = [], hosts: Hosts) {
-        let choice = Self.choice(hosts)
-        var unreadable = false
-        let live = alsoLive.union(entries.map(\.url)).union(prompted.map(\.url))
-        for found in records.load() {
+    // Old records become choice (never released, so nothing is trusted to send by itself); a
+    // `sending` record may already have gone, so it becomes choice too. Outbox copies with no
+    // record (the released app's) become choice so the person can send or remove them.
+    func restore(hosts: Hosts) {
+        var seen = Set<String>()
+        guard let founds = records.load() else { return } // unreadable: delete nothing, upgrade nothing
+        for found in founds {
+            seen.insert(found.key)
             let dir = outbox.appendingPathComponent(found.key, isDirectory: true)
             guard let record = found.record else {
                 removeFolder(dir)
@@ -166,190 +172,180 @@ final class WaitingShares {
                 continue
             }
             let url = dir.appendingPathComponent(record.file)
-            if live.contains(url) { continue }
             guard FileManager.default.fileExists(atPath: url.path) else { _ = records.remove(found.key); continue }
-            guard hosts.saved != nil else {
-                // Cannot verify any pairing now: delete nothing, send nothing, keep the record.
-                insert(Entry(url: url, owner: nil, key: found.key, record: record,
-                             ask: record.ask == true, needsOwner: true))
-                unreadable = true
-                continue
+            if contains(url) { continue }
+            var state = State(rawValue: record.state ?? "") ?? .choice
+            if state == .sending { state = .choice }
+            var owner = ownerOf(record, hosts: hosts)
+            if state == .waiting, record.id.isEmpty { state = .choice }
+            if state == .waiting, hosts.saved != nil, owner == nil, !record.id.isEmpty {
+                // The computer is no longer paired: keep it for the person, but only to remove.
+                state = .choice
+                owner = nil
             }
-            if let c = hosts.connected, c.owns(record), hosts.saved?.contains(where: { $0 == c }) ?? false {
-                insert(Entry(url: url, owner: c, key: found.key, record: record, ask: record.ask == true))
-                continue
+            var e = Entry(url: url, record: record, state: state, owner: owner, target: record.target)
+            if state != State(rawValue: record.state ?? "") || (state == .choice && record.state == "sending") {
+                _ = write(&e, state: state, owner: owner, target: nil)
             }
-            switch choice {
-            case .unknown:
-                insert(Entry(url: url, owner: nil, key: found.key, record: record, needsOwner: true))
-                unreadable = true
-            case .known:
-                let saved = hosts.saved ?? []
-                if record.id.isEmpty {
-                    insert(Entry(url: url, owner: nil, key: found.key, record: record, ask: record.ask == true))
-                } else if let h = saved.first(where: { $0.owns(record) }) {
-                    insert(Entry(url: url, owner: h, key: found.key, record: record, ask: record.ask == true))
-                } else {
-                    discard(url)
-                    _ = records.remove(found.key)
-                }
-            }
-        }
-        retryRestore = unreadable
-    }
-
-    private func insert(_ e: Entry) {
-        if !entries.contains(where: { $0.url == e.url }) && !prompted.contains(where: { $0.url == e.url }) {
             entries.append(e)
         }
+        // The released app's Outbox copies: no record. A folder with one regular file becomes a
+        // choice the person can see; anything else is left alone.
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: outbox.path)) ?? [] where !seen.contains(name) {
+            let dir = outbox.appendingPathComponent(name, isDirectory: true)
+            guard let items = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil),
+                  items.count == 1, let file = items.first,
+                  (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            var e = Entry(url: file, state: .choice, owner: nil)
+            if write(&e, state: .choice, owner: nil, target: nil) { entries.append(e) }
+        }
+    }
+
+    private func ownerOf(_ record: ShareRecord, hosts: Hosts) -> ShareOwner? {
+        guard !record.id.isEmpty else { return nil }
+        if let c = hosts.connected, c.owns(record) { return c }
+        return hosts.saved?.first { $0.owns(record) }
+    }
+
+    private func contains(_ url: URL) -> Bool {
+        entries.contains { $0.url == url } || prompted.contains { $0.url == url }
     }
 
     // ---- now ----
 
-    // Decides what goes now: one prompt when the computer offers targets, else a send.
-    func flush(hosts: Hosts, targets: Bool, alsoLive: Set<URL> = []) {
-        if retryRestore { restore(alsoLive: alsoLive, hosts: hosts) }
+    func flush(hosts: Hosts, targets: Bool) {
         guard let connected = hosts.connected else { return }
-        // A forgotten computer may still hold the session for a moment: send nothing to it.
+        // A forgotten computer may still hold the session for a moment.
         if let saved = hosts.saved, !saved.contains(where: { $0 == connected }) { return }
-        let choice = Self.choice(hosts)
-        if case .known(_) = choice, hosts.saved != nil { bindNeedingOwner(hosts) }
-        let eligible = entries.filter { !$0.needsOwner && ShareOwner.goes($0.owner, to: connected) }
-        guard !eligible.isEmpty, prompted.isEmpty else { return }
-        if targets {
-            var ready: [Entry] = []
-            for var e in eligible {
-                if e.owner == nil {
-                    e.owner = connected // acquired: write it, so a restart cannot give it to another
-                    if e.record != nil {
-                        if !write(&e) && !removeRecord(e) { continue }
-                    }
-                }
-                ready.append(e)
+
+        // One file at a time, each with its own record: no file's failure changes another's.
+        for e in entries where e.state == .waiting && e.owner == connected && hosts.saved != nil {
+            guard !prompted.contains(where: { $0.url == e.url }) else { continue }
+            send(e.url, target: "", former: .waiting)
+        }
+
+        if targets, prompted.isEmpty {
+            let ready = entries.filter { e in
+                guard e.state == .choice else { return false }
+                let c = choiceFor(e, hosts: hosts)
+                return c.ok && (c.owner == connected || c.owner == nil)
             }
-            guard !ready.isEmpty else { return }
-            entries.removeAll { e in ready.contains(where: { $0.url == e.url }) }
-            prompted = ready
-            needsRetry = false
-        } else {
-            // An entry that needs a choice waits for one; it does not hold back the others.
-            let sendable = eligible.filter { !$0.ask }
-            guard !sendable.isEmpty else { return }
-            var ready: [Entry] = []
-            var removed: [Entry] = []
-            for e in sendable {
-                if e.record != nil {
-                    guard removeRecord(e) else {
-                        // Put back what this batch already removed: one failure loses no record.
-                        for r in removed { var x = r; _ = write(&x) }
-                        needsRetry = true
-                        return
-                    }
-                    removed.append(e)
+            if !ready.isEmpty {
+                prompted = ready.map { e in
+                    var e = e
+                    e.owner = choiceFor(e, hosts: hosts).owner ?? connected
+                    return e
                 }
-                ready.append(e)
+                entries.removeAll { e in prompted.contains(where: { $0.url == e.url }) }
             }
-            guard transport(ready.map(\.url)) else {
-                // Refused before acceptance: the durable record goes back, same owner and need.
-                for e in ready { var x = e; _ = write(&x) }
-                needsRetry = true
+        }
+    }
+
+    // Who a choice entry may go to: its saved owner, or the connected one when it had none.
+    private func choiceFor(_ e: Entry, hosts: Hosts) -> (owner: ShareOwner?, ok: Bool) {
+        guard hosts.saved != nil else { return (nil, false) }
+        if e.record?.id.isEmpty ?? true { return (hosts.connected, true) }
+        guard let h = hosts.saved?.first(where: { $0.id == e.record?.id }) else { return (nil, false) }
+        return (h, true)
+    }
+
+    // The person chose a target for the prompt: `sending` is written first, and only then may the
+    // transport start. A refused send goes back to its former state; if that write fails,
+    // `sending` stays and a restart turns it into `choice`.
+    @discardableResult
+    func sendPrompt(target: String, _ send: ([URL], String) -> Answer) -> Bool {
+        guard !prompted.isEmpty else { return false }
+        var any = false
+        var left: [Entry] = []
+        for var e in prompted {
+            let former = e.state
+            guard write(&e, state: .sending, owner: e.owner, target: target) else {
+                left.append(e) // still the former state on disk
+                continue
+            }
+            switch send([e.url], target) {
+            case .accepted:
+                _ = records.remove(key(e.url))
+                any = true
+            case .refused:
+                _ = write(&e, state: former, owner: e.owner, target: nil)
+                left.append(e) // sending if that write failed: a restart makes it a choice
+            case .noAnswer:
+                left.append(e) // sending stays: a restart makes it a choice, never a resend
+            }
+        }
+        entries.insert(contentsOf: left, at: 0)
+        prompted = []
+        return any
+    }
+
+    private func send(_ url: URL, target: String, former: State) {
+        guard var e = entries.first(where: { $0.url == url }) else { return }
+        guard write(&e, state: .sending, owner: e.owner, target: target) else { return }
+        replace(e)
+        switch transport([url], target) {
+        case .accepted:
+            _ = records.remove(key(url))
+            entries.removeAll { $0.url == url }
+        case .refused:
+            guard write(&e, state: former, owner: e.owner, target: nil) else {
+                needsRetry = true // leaving `sending` is a choice after a restart, never a send
                 return
             }
-            needsRetry = false
-            entries.removeAll { e in ready.contains(where: { $0.url == e.url }) }
+            replace(e)
+            needsRetry = true
+        case .noAnswer:
+            replace(e) // sending stays
         }
     }
 
-    private func bindNeedingOwner(_ hosts: Hosts) {
-        let saved = hosts.saved ?? []
-        var keep: [Entry] = []
-        for var e in entries {
-            guard e.needsOwner else { keep.append(e); continue }
-            if let r = e.record {
-                if r.id.isEmpty {
-                    e.owner = nil
-                    e.needsOwner = false
-                    keep.append(e)
-                } else if let h = saved.first(where: { $0.owns(r) }) {
-                    e.owner = h
-                    e.needsOwner = false
-                    keep.append(e)
-                } else {
-                    discard(e.url)
-                    _ = records.remove(e.key ?? "")
-                }
-            } else {
-                // No record to check against: never take a computer that merely connected.
-                e.needsOwner = false
-                e.ask = true
-                keep.append(e)
-            }
-        }
-        entries = keep
+    private func replace(_ e: Entry) {
+        if let i = entries.firstIndex(where: { $0.url == e.url }) { entries[i] = e }
     }
 
-    // The prompt's files go through `send`: the record first, so a restart cannot send them a
-    // second time. False keeps them for an explicit new choice (or the prompt, if a record stayed).
-    @discardableResult
-    func sendPrompt(_ send: ([URL]) -> Bool) -> Bool {
-        guard !prompted.isEmpty else { return false }
-        var removed: [Entry] = []
-        for e in prompted where e.record != nil {
-            guard removeRecord(e) else {
-                for r in removed { var x = r; _ = write(&x) }
-                needsRetry = true
-                return false
-            }
-            removed.append(e)
-        }
-        if send(prompted.map(\.url)) {
-            prompted = []
-            return true
-        }
-        // Refused before acceptance: back to waiting, with the need for an explicit choice
-        // written down, so a restart cannot send it on its own.
-        entries.insert(contentsOf: prompted.map { e in
-            var e = e
-            e.ask = true
-            _ = write(&e)
-            return e
-        }, at: 0)
-        prompted = []
-        needsRetry = true
-        return false
+    // The person asked to send this one: it opens the prompt, or goes now when there is no target.
+    func choose(_ url: URL) {
+        guard prompted.isEmpty, let e = entries.first(where: { $0.url == url }) else { return }
+        entries.removeAll { $0.url == url }
+        prompted = [e]
+    }
+
+    func sendNow(_ url: URL) {
+        send(url, target: "", former: .choice)
     }
 
     func dismissPrompt() {
         for e in prompted {
             discard(e.url)
-            if e.key != nil { _ = records.remove(e.key!) }
+            _ = records.remove(key(e.url))
         }
         prompted = []
     }
 
-    // Closing or reopening never clears a choice need; only a successful choice does.
-    func closePrompt(ask: Bool = false) {
-        entries.insert(contentsOf: prompted.map { e in
-            var e = e
-            e.ask = e.ask || ask
-            return e
-        }, at: 0)
+    func closePrompt() {
+        // A choice entry stays a choice; a waiting one stays waiting.
+        entries.insert(contentsOf: prompted, at: 0)
         prompted = []
+    }
+
+    // A person may remove any entry, saved or not.
+    func remove(_ url: URL) {
+        entries.removeAll { $0.url == url }
+        prompted.removeAll { $0.url == url }
+        discard(url)
+        _ = records.remove(key(url))
     }
 
     // ---- the end of an entry ----
 
     func forget(_ id: String) {
-        var gone = entries.filter { $0.owner?.belongs(to: id) == true }
-        entries.removeAll { $0.owner?.belongs(to: id) == true }
-        gone += prompted.filter { $0.owner?.belongs(to: id) == true }
-        prompted.removeAll { $0.owner?.belongs(to: id) == true }
-        for e in gone {
+        for e in entries + prompted where e.owner?.belongs(to: id) == true || (e.record?.id == id) {
             discard(e.url)
-            if let key = e.key { _ = records.remove(key) }
+            _ = records.remove(key(e.url))
         }
-        // A record for that computer still on disk (its copy not held here): drop it too.
-        for found in records.load() where found.record?.id == id {
+        entries.removeAll { $0.owner?.belongs(to: id) == true || $0.record?.id == id }
+        prompted.removeAll { $0.owner?.belongs(to: id) == true || $0.record?.id == id }
+        for found in records.load() ?? [] where found.record?.id == id {
             if let r = found.record {
                 discard(outbox.appendingPathComponent(found.key, isDirectory: true).appendingPathComponent(r.file))
             }
@@ -357,7 +353,6 @@ final class WaitingShares {
         }
     }
 
-    // Deletes only our own copy: never anything outside Caches/Outbox, never a person's file.
     func discard(_ url: URL) {
         let fm = FileManager.default
         let out = outbox.standardizedFileURL
@@ -377,17 +372,16 @@ final class WaitingShares {
 
     // ---- records ----
 
-    private func write(_ e: inout Entry) -> Bool {
-        let key = e.url.deletingLastPathComponent().lastPathComponent
-        let record = ShareOwner.record(file: e.url.lastPathComponent, owner: e.owner, ask: e.ask)
-        guard records.put(record, for: key) else { return false }
-        e.key = key
-        e.record = record
-        return true
-    }
+    private func key(_ url: URL) -> String { url.deletingLastPathComponent().lastPathComponent }
 
-    private func removeRecord(_ e: Entry) -> Bool {
-        guard let key = e.key else { return true }
-        return records.remove(key)
+    // Writes the record, then makes it the entry's state: a failed write changes nothing.
+    private func write(_ e: inout Entry, state: State, owner: ShareOwner?, target: String?) -> Bool {
+        let record = ShareOwner.record(file: e.url.lastPathComponent, owner: owner, state: state.rawValue, target: target)
+        guard records.put(record, for: key(e.url)) else { return false }
+        e.record = record
+        e.state = state
+        e.owner = owner
+        e.target = target
+        return true
     }
 }
