@@ -130,7 +130,7 @@ struct FilesView: View {
                 .accessibilityLabel(tr("Send {name}", ["name": row.name]))
             Button(tr("Remove"), role: .destructive) { core.files.removeWaiting(row.id) }
                 .frame(minWidth: 44, minHeight: 44)
-                .accessibilityLabel(tr("Remove {name}", ["name": row.name]))
+                .accessibilityLabel(tr("Remove {label}", ["label": row.name]))
         }
         .frame(minHeight: 44)
     }

@@ -20179,3 +20179,7 @@ Each removal was applied alone in a scratch copy under `~/orca/tmp`, compiled an
 - The before result is the new fixture failing to compile at `f01e2de9` (the states, `Answer` and the rows do not exist there), not a behavioural run of the old model.
 - A record that cannot be written leaves the entry in memory as not saved; a restart loses it. A record that cannot be deleted after acceptance stays `sending`, and a restart shows it as `choice`, so the person removes it rather than it being sent again.
 - The commit is local and not pushed.
+
+# iPhone stack: the three new waiting-files texts in eight languages (coordinator)
+
+`Not saved`, `Send {name}` and `Send…` had no translation, and the Remove button's spoken name used a new text where `Remove {label}` already exists. Added the three to the eight `ios/TwinDesk/Lang/*.json`, and the button now uses the existing text. `docs/tests.md` keeps the newest version of the iPhone welcome, refused token and unlock rows. `node shared/test/ios-i18n.js` exits 0 (it failed before); the whole-app typecheck exits 0. Translations were not read by a native speaker.
