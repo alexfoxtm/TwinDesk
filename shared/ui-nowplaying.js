@@ -67,6 +67,7 @@ UI.phoneAudioCard = () => {
   // Play phone sound here (Audio's switch): Auto, Full (ADB) or Limited (Native, shared/phonemodes.js).
   const soundVia = UI.segmented([{ value: 'auto', label: t('Auto') }, { value: 'adb', label: t('Full (ADB)') }, { value: 'native', label: t('Limited') }], (v) => api.setPhone({ soundVia: v }));
   const viaRow = UI.row(t('Phone sound goes through'), '', [soundVia.el]);
+  soundVia.el.setAttribute('aria-label', viaRow.label.textContent); // the row's label, as the group's name
   const card = UI.card('{name}', [viaRow, btRow, pickRow, mediaRow, one.el]);
   return {
     el: card,

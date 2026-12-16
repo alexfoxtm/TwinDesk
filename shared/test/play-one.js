@@ -103,7 +103,7 @@ for (const f of ['mac/ipc.js', 'mac/mesh/ipc.js']) {
 // hidden while those controls are off, shown off unless playOne is true.
 {
   const made = [];
-  const node = (kind, label, hint, kids) => ({ kind, label, hint, kids: kids || [], hidden: false, setHint(h) { this.hint = h; } });
+  const node = (kind, label, hint, kids) => ({ kind, label, hint, kids: kids || [], hidden: false, attrs: {}, setHint(h) { this.hint = h; }, setAttribute(k, v) { this.attrs[k] = String(v); } });
   global.localStorage = { getItem: () => null, setItem: () => {} };
   global.window = { dispatchEvent: () => {} };
   global.Event = class { constructor(n) { this.type = n; } };
