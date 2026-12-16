@@ -329,6 +329,23 @@ test('renaming another device keeps an unchanged sibling\'s keyboard on its new 
   assert.equal(shell.tile(b.id).focused, undefined, 'the renamed device is not focused');
 });
 
+test('renaming another offline device keeps an unchanged Forget sibling\'s keyboard', async () => {
+  const off1 = { id: 'off-1', name: 'Office Mac', os: 'mac', state: 'offline', connected: false };
+  const off2 = { id: 'off-2', name: 'Studio Mac', os: 'mac', state: 'offline', connected: false };
+  const shell = await boot(state(a, [via, tv, a, b, off1, off2]));
+  shell.list().children.find((child) => child.class === 'phones-more').onclick(); // show the folded offline devices
+  const forgetOf = (id) => shell.list().children.find((node) => node.dataset.id === id)?.querySelector('.tile-forget');
+  const keep = forgetOf(off1.id);
+  assert.ok(keep, 'the offline device has a Forget control');
+  keep.focus({ preventScroll: true });
+  shell.publish(state(a, [via, tv, a, b, off1, { ...off2, name: 'Studio Mac renamed' }]));
+  const after = forgetOf(off1.id);
+  assert.notEqual(after, keep, 'a renamed list is rebuilt');
+  assert.equal(after.focused, true, 'the unchanged Forget sibling keeps the keyboard');
+  assert.equal(after.focusedWith && after.focusedWith.preventScroll, true, 'the restore does not scroll the list');
+  assert.equal(forgetOf(off2.id).focused, undefined, 'the renamed device\'s Forget is not focused');
+});
+
 test('a control outside the list keeps its focus even when it carries a matching key', async () => {
   const shell = await boot(state(a));
   const outside = new Element('button', { class: 'outside' });
