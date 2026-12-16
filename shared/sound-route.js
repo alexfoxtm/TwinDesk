@@ -130,7 +130,9 @@ class Routes {
   }
 
   // System default: no route of ours for its sound, the default speaker at the Volume (as before the mixer).
-  clear() {
+  // A mixer edit names the device it was made on (owns), so a stale click never clears another device's.
+  clear(owner) {
+    if (!this.owns(owner)) return false;
     const id = this.peerId();
     if (!id) return false;
     const c = this.cfg();
@@ -204,8 +206,10 @@ class Routes {
   }
 
   // From the sender's mixer: the receiver back on its system default. An older receiver ignores clear and
-  // takes its default speaker as the route (the same sound, only pinned to that speaker).
-  clearRemote() {
+  // takes its default speaker as the route (the same sound, only pinned to that speaker). As with
+  // setRemote, an edit named for another device is refused.
+  clearRemote(owner) {
+    if (!this.owns(owner)) return false;
     const def = this.remote && (this.remote.outs.find((o) => o.def) || this.remote.outs[0]);
     if (this.remote) this.remote = { ...this.remote, custom: false, route: def ? [{ id: def.id, vol: 1 }] : [] };
     this.send({ t: T.AUDIO_ROUTE, clear: true, ...(def ? { outs: [{ id: def.id, vol: 1 }] } : {}) });

@@ -76,6 +76,20 @@ assert.ok(F.r.setRemote([{ id: 'hdmi', vol: 0.5 }], 'A'), 'its own device’s ed
 assert.ok(F.r.setLocal([{ id: 'hdmi', vol: 0.5 }], 'A'), 'and the local one');
 assert.ok(F.r.setRemote([{ id: 'hdmi', vol: 0.5 }]), 'an ownerless edit, as from an older app, applies as before');
 
+// A System default click names its device too: a stale one never clears another device's route,
+// in either direction, while its own device's still clears.
+const G = end('G', 'A');
+G.r.onOuts({ t: T.AUDIO_OUTS, outs: [{ id: 'hdmi', name: 'TV (HDMI)', def: true }], route: [{ id: 'hdmi', vol: 1 }], custom: true });
+assert.strictEqual(G.r.clearRemote('B'), false, 'another device’s System default (out) is refused');
+assert.strictEqual(G.r.clear('B'), false, 'and (in)');
+assert.strictEqual(G.sent.length, 0, 'and nothing is sent');
+assert.strictEqual(G.r.view().remote.custom, true, 'and the shown route is untouched');
+assert.strictEqual(G.r.clearRemote('peer'), false, 'the routing sentinel is no identity');
+assert.ok(G.r.clearRemote('A'), 'its own device’s System default (out) applies');
+G.r.onOuts({ t: T.AUDIO_OUTS, outs: [{ id: 'hdmi', name: 'TV (HDMI)', def: true }], route: [{ id: 'hdmi', vol: 1 }], custom: true });
+assert.ok(G.r.clear('A'), 'and its own (in)');
+assert.strictEqual(G.r.clearRemote(), true, 'an ownerless System default, as from an older app, applies as before');
+
 // A garbled route changes nothing.
 B.r.onRoute({ t: T.AUDIO_ROUTE, outs: 'all' });
 assert.deepStrictEqual(B.cfg.routes.A, [{ id: 'usb', vol: 0.5 }]);
