@@ -116,6 +116,7 @@ seek.dispatch('input');
 assert.strictEqual(seek.attrs['aria-valuetext'], '0:10 / 0:20', 'seek reads the dragged time and total');
 card.update(state({ ...track, position: 15000 }));
 assert.strictEqual(seek.value, '500', 'a state push does not move the bar under a drag');
+seek.dispatch('pointerup');
 seek.dispatch('change');
 assert.deepStrictEqual(sent, [{ a: 'seek', pos: 10000 }], 'change still asks the phone to seek');
 assert.strictEqual(seek.attrs['aria-valuetext'], '0:10 / 0:20', 'seek keeps the readout after change');
@@ -128,6 +129,7 @@ assert.strictEqual(vol.attrs['aria-valuetext'], '70%', 'volume reads the dragged
 assert.strictEqual(device.length, 0, 'the volume command waits for the debounce');
 timeouts[timeouts.length - 1]();
 assert.deepStrictEqual(device, [{ do: 'volume', stream: 'media', level: 0.7 }], 'volume still asks the phone');
+vol.dispatch('pointerup');
 vol.dispatch('change');
 
 // A track replaced under a pointer drag keeps the drag's owner: the bar shows the replacement at
@@ -148,6 +150,7 @@ seek.value = '800';
 seek.dispatch('input');
 assert.strictEqual(seek.value, '167', 'continued pointer input puts the bar back to the replacement');
 assert.strictEqual(seek.attrs['aria-valuetext'], bReadout, 'continued pointer input does not adopt the replacement');
+seek.dispatch('pointerup');
 seek.dispatch('change');
 assert.deepStrictEqual(sent, [], 'releasing the old drag does not seek the replacement');
 
@@ -206,6 +209,7 @@ assert.strictEqual(timeouts.length, timeoutsAfterReplace, 'continued pointer inp
 assert.strictEqual(vol.attrs['aria-valuetext'], '20%', 'continued pointer input does not read out a level for the new phone');
 staleVol();
 assert.deepStrictEqual(device, [], 'the replaced phone gets no stale level');
+vol.dispatch('pointerup');
 vol.dispatch('change');
 vol.dispatch('keydown');
 vol.value = '30';
@@ -297,6 +301,7 @@ vol.value = '90';
 vol.dispatch('input');
 assert.strictEqual(vol.value, '20', 'a stale pointer input puts the thumb back');
 assert.strictEqual(vol.attrs['aria-valuetext'], '20%', 'and its readout');
+vol.dispatch('pointerup');
 vol.dispatch('change');
 assert.strictEqual(vol.value, '20', 'the stale release keeps it');
 vol.dispatch('keydown', { key: 'ArrowUp' });
@@ -336,6 +341,90 @@ vol.dispatch('input');
 assert.strictEqual(timeouts.length, beforeCancel + 1, 'after a volume cancel the next key schedules');
 timeouts[beforeCancel]();
 assert.deepStrictEqual(device, [{ do: 'volume', stream: 'media', level: 0.21 }], 'after a volume cancel the next key starts from the shown level');
+
+// A moving key pressed while the pointer still holds the thumb must not move the native thumb
+// (so the browser sends no input or change from it), and a change that arrives anyway must not
+// hand the held drag to the replacement.
+card.update(state(A, { volume: 0.8 }, 'phone-a'));
+sent.length = 0;
+seek.dispatch('pointerdown');
+seek.value = '500';
+seek.dispatch('input');
+card.update(state(B, { volume: 0.8 }, 'phone-a'));
+let prevented = 0;
+seek.dispatch('keydown', { key: 'ArrowRight', preventDefault: () => { prevented++; } });
+assert.strictEqual(prevented, 1, 'a moving key during a pointer drag is kept from moving the thumb');
+seek.value = '700';
+seek.dispatch('input');
+seek.dispatch('change'); // the change that key would have sent
+seek.value = '800';
+seek.dispatch('input'); // the pointer keeps moving
+seek.dispatch('pointerup');
+seek.dispatch('change');
+assert.deepStrictEqual(sent, [], 'a key and change during a held drag do not hand it to the replacement');
+
+// The same on the volume slider.
+card.update(state(A, { volume: 0.5 }, 'phone-a'));
+device.length = 0;
+vol.dispatch('pointerdown');
+vol.value = '80';
+vol.dispatch('input');
+card.update(state(B, { volume: 0.2 }, 'phone-a'));
+prevented = 0;
+vol.dispatch('keydown', { key: 'ArrowUp', preventDefault: () => { prevented++; } });
+assert.strictEqual(prevented, 1, 'a moving key during a volume drag is kept from moving the thumb');
+vol.value = '90';
+vol.dispatch('input');
+vol.dispatch('change');
+const afterHeldChange = timeouts.length;
+vol.value = '95';
+vol.dispatch('input');
+vol.dispatch('pointerup');
+vol.dispatch('change');
+assert.strictEqual(timeouts.length, afterHeldChange, 'continued input in a held volume drag schedules nothing');
+assert.deepStrictEqual(device, [], 'a key and change during a held volume drag do not send the replacement a level');
+
+// A pointer that comes back to where it started and lifts sends no change: the bar must not stay
+// frozen holding the old thumb.
+card.update(state(A, { volume: 0.8 }, 'phone-a'));
+seek.dispatch('pointerdown');
+seek.value = '400';
+seek.dispatch('input');
+seek.value = '500'; // back to the track's own position
+seek.dispatch('input');
+seek.dispatch('pointerup'); // no change follows
+timeouts[timeouts.length - 1](); // the deferred check
+card.update(state({ ...A, position: 15000 }, { volume: 0.8 }, 'phone-a'));
+assert.strictEqual(seek.value, '750', 'a pointerup with no change lets the bar follow the track again');
+
+// The deferred check must not put the bar back under a change that is still coming.
+card.update(state(A, { volume: 0.8 }, 'phone-a'));
+sent.length = 0;
+seek.dispatch('pointerdown');
+seek.value = '250';
+seek.dispatch('input');
+seek.dispatch('pointerup');
+const upTimer = timeouts[timeouts.length - 1];
+seek.dispatch('change');
+upTimer(); // it runs after the change: it must do nothing
+assert.deepStrictEqual(sent, [{ a: 'seek', pos: 5000 }], 'the deferred pointerup check does not overwrite a pending change');
+
+// A newline inside a title or an artist is not a field separator: these are two tracks, so the
+// sliders and the pending volume command belong to the second one.
+const NL1 = { ...track, app: 'n.app', title: 'Part 1\nLive', artist: 'Artist', album: 'Same', duration: 20000, position: 1000 };
+const NL2 = { ...track, app: 'n.app', title: 'Part 1', artist: 'Live\nArtist', album: 'Same', duration: 20000, position: 9000 };
+card.update(state(NL1, { volume: 0.4 }, 'phone-a'));
+device.length = 0;
+vol.dispatch('pointerdown');
+vol.value = '80';
+vol.dispatch('input');
+const nlPending = timeouts[timeouts.length - 1];
+card.update(state(NL2, { volume: 0.2 }, 'phone-a'));
+assert.strictEqual(vol.value, '20', 'a newline in another field still shows as a new track');
+nlPending();
+assert.deepStrictEqual(device, [], 'a newline in a title does not make a different track look the same');
+vol.dispatch('pointerup');
+vol.dispatch('change');
 
 // No new controls and no automatic announcements: two sliders, and nothing live.
 assert.strictEqual(nodes.filter((n) => n.tag === 'input').length, 2, 'no new input controls');
