@@ -19265,3 +19265,9 @@ No Xcode build, simulator or device run.
 - No Xcode build, simulator, device, signing or push was used. The whole app was typechecked, and the waiting decisions were run as pure code; `Files`, `ShareIn` and `DropIn` were typechecked, not driven on iOS.
 - Before the change the fixture cannot run at `bb94a31e`: the decisions were inside `Files.swift` (UIKit and the app objects), which `ios/test` cannot compile. Only item 4 has a separate before probe; the other items' before results are the review's reproductions, each now encoded in the after test.
 - The waiting copy is still in `Caches`: if iOS purges it, the record is dropped and nothing is sent. The person's original is never moved or deleted.
+
+# iPhone: ending one phone no longer cancels another phone's resume (2026-12-16, coordinator)
+
+`Peer.end` cleared `resumeUntil` for any id, so a Forget or a refused token of phone B stopped the reconnect to phone A after a dropped session. The window now has an owner (`resumeFor`), and `PairEnd.ends` decides by id. The same fault was found on Android in review 639.
+
+Tests: `ios/test/pair-commit.swift` (the decision) and `shared/test/ios-pair-lifecycle.js` (the wiring in `Peer.swift`). Not driven on a phone.

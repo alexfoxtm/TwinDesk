@@ -38,8 +38,14 @@ assert.ok(!/\.forget\(/.test(refused),
   'a refused token is not a person\'s Forget: the guest token of the other direction stays');
 
 const end = declaration(PEER, '    private func end(_ id: String, _ what: PairEnd) {');
-assert.match(end, /resumeUntil = \.distantPast/,
-  'ending a pairing ends a session that could be resumed');
+assert.match(end, /if what\.ends\(resumeFor, id\) \{ resumeFor = ""; resumeUntil = \.distantPast \}/,
+  'ending a pairing ends only a resume of that phone');
+assert.equal((end.match(/resumeUntil =/g) || []).length, 1,
+  'no other line of it ends a resume, whoever it belongs to');
+assert.match(end, /if what\.ends\(waitingFor, id\) \{ waitingFor = "" \}/,
+  'and only a wait for that phone');
+assert.match(declaration(PEER, '    func linkClosed(_ host: Computer, _ code: String?) {'), /self\.resumeFor = host\.id\n\s*if self\.resumeUntil == \.distantPast/,
+  'a dropped session says which phone its resume window belongs to');
 assert.match(end, /link\.forget\(id\)/,
   'ending a pairing drops the saved record and an unfinished hello through Link.forget');
 assert.match(end, /guests = what\.guests\(guests, id\)/,

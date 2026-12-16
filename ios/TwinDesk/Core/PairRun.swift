@@ -59,6 +59,9 @@ struct PairEnd: Equatable {
     static let refused = PairEnd()
     static let forgotten = PairEnd(hostRecord: true, guestRecord: true, resume: true)
 
+    // Whether this ends the resume or the wait that belongs to `owner`. Another phone's goes on.
+    func ends(_ owner: String, _ id: String) -> Bool { resume && !owner.isEmpty && owner == id }
+
     // The guest entries kept: only a person's Forget removes this id's token.
     func guests<V>(_ all: [String: V], _ id: String) -> [String: V] {
         guard guestRecord else { return all }
