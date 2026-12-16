@@ -18318,3 +18318,48 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH` t
 - The pre-fix run used a scratch copy outside the worktree.
 - No real data, transfer, device or screen input, install, signing, push, stash, delegation or heavy
   build was used. The only Git action is a local commit.
+
+---
+
+# Receipt: cache-retention cleanup under bash 3.2 (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d6fb4781-0d2f47c9bf5dcddc`, branch `t3/d6fb4781`, clean checkout fast-forwarded to `a672d054` (`git merge --ff-only a672d05480b7d0f6f918b4c9f654bc2e2d995b14`; HEAD equals it). Files: `tools/build/cache-retention.test.sh`, this receipt. Head: this commit (the receipt is committed with it). No device, no build, no compile slot, no signing.
+
+## Finding
+
+`bash tools/build/cache-retention.test.sh` exits 1 on fork main after every fixture prints `ok` and `cache retention fixtures passed`. The EXIT trap at line 26 expands `"${bg_pids[@]}"`; on the success path `bg_pids` is emptied (`bg_pids=()`) after each held run, and macOS bash 3.2 treats an empty array expansion as an unbound variable under `set -u`. The fixture output is complete, so the failure is only in cleanup.
+
+## Why it passed before
+
+- The same tree exits 0 under bash 5.3.20 and 1 under /bin/bash 3.2.57. Bash 4.4 stopped raising `unbound variable` for an empty `"${arr[@]}"` under `set -u`; 3.2 still does.
+- The trap and `bg_pids=()` arrived with `5a8d76e0`; every version since resets `bg_pids` to empty before the success exit, so this trap has failed under 3.2 on success since then. The script is not what changed.
+- `receipt.md` line 1418 records `bash tools/build/cache-retention.test.sh` exit 0 without the interpreter. On this Mac `bash` on PATH resolves to `/opt/homebrew/bin/bash` (5.3.20), so that pass is consistent with a newer bash. The failing log (`~/orca/tmp/td-coord-backlog.0l8rGw/cacheret-main.log`) records no version, but its `bg_pids[@]: unbound variable` text is bash 3.2's. Conclusion: explained by the interpreter, not the script.
+
+## Fix
+
+- `tools/build/cache-retention.test.sh`: `${bg_pids[@]+"${bg_pids[@]}"}`. With elements it expands exactly as before (each element one word); empty, it expands to nothing in both bash 3.2 and 5.x.
+- Scanned every other `[@]` use in `tools/build/*.sh` and `*.test.sh`: `local-build.sh:22` (`required` is assigned non-empty in every platform branch), `release-matrix.sh:141` (guarded by a `${#FIELDS[@]} -eq 0` check), and the `${#b[@]}`/`${#t[@]}` uses in `relpath` (absolute paths always split into at least one element; `${#a[@]}` is safe under 3.2). `bg_pids` was the only array that can really be empty.
+
+## Exits (read from the logs)
+
+Before: all seven `tools/build/*.test.sh` under both bashes; only cache-retention differed: bash 3.2 `1` (`bg_pids[@]: unbound variable`), bash 5.3.20 `0`. The other six were `0` under both. After: all seven `0` under both (`cache retention fixtures passed`).
+
+| Check | Command | Exit |
+|---|---|---|
+| Before, bash 3.2 | `/bin/bash tools/build/cache-retention.test.sh` | `1` (fixtures printed ok) |
+| Before, bash 5 | `/opt/homebrew/bin/bash tools/build/cache-retention.test.sh` | `0` |
+| Broken assertion, early (empty `bg_pids`), both bashes | temp copy with `fail 'deliberate…'` after run A | `1` each |
+| Broken assertion, late (after held runs), both bashes | temp copy with `fail 'deliberate…'` after the reverse borrower | `1` each |
+| After, bash 3.2 | `/bin/bash tools/build/cache-retention.test.sh` | `0` |
+| After, bash 5 | `/opt/homebrew/bin/bash tools/build/cache-retention.test.sh` | `0` |
+| After, every other test, both bashes | each `tools/build/*.test.sh` under `timeout 600` | `0` each |
+| Syntax | `bash -n tools/build/cache-retention.test.sh` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+`docs/tests.md`'s Network cache retention row still describes what the test asserts, so it was not changed.
+
+## Limits
+
+- Stub fixtures only: no real build, compile slot, cache, or worktree was touched, and no package was installed.
+- The broken-assertion copies were run from `~/orca/tmp/cacheret-proof` with `ROOT` pointed at this checkout; they prove the trap keeps a fixture failure nonzero, not every possible cleanup failure (a failing `rm -rf` in the trap can replace the status, but not turn it into 0).
+- The commit is local and was not pushed (held for the coordinator).
