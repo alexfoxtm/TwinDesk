@@ -19107,3 +19107,96 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
 - The input case drives the real `Input` with a fake helper and display; no key or button reaches a Mac.
 - `shared/test/movebench.js` could not run here (its own `ws` lookup), and no app was built or signed.
   The commit was not pushed.
+
+# Receipt: Forget revokes both directions, and a forgotten pair's switches (SubQ implementation sub-agent, lane 616)
+
+- Worktree `.t3/worktrees/twindesk/t3-9bee91f3-de531d999c9b29fb`, branch `t3/9bee91f3`. `git status --short` was clean at `94eb6cd1`; `git fetch alexfoxtm main` and `git merge --ff-only 8a98f6a9c21b7f61e1a1f4e50254b4631a77956a` exited 0 and HEAD is `8a98f6a9`. No push, stash, force, delegation, app build or device.
+- Two fixes, each with its failing test first. A device id can be paired again, so anything kept by id alone can pass from one pairing to the next.
+
+## Fix 1 (High): one Forget, every saved direction
+
+The Paired list shows inbound pairings and saved hosts in one list (`mac/mesh/ui-overview.js:292`, `mac/ui-overview.js:298`). The Direct handler returned after `link.forget` when the same id was also a host (`mac/ipc.js:919` before this change), and Multi-device's `forget` action had the same early return (`mac/mesh/ipc.js:979`), so the other direction stayed valid.
+
+- Direct now forgets the host, and the pairing too when that id is paired; Multi-device's `forget` delegates to `hub.forgetPeer` (which removes both) and keeps its terminal, battery and proximity cleanup.
+- `forgetHost` stays one direction: it is the Hosts entry's own Forget. A `BAD_TOKEN` answer drops only the outbound host credential, because it answers that one outbound connection and says nothing about the separate inbound pairing, which has its own token.
+- Tests: `mac/test/forget-directions.test.js`, `mac/mesh/test/forget-directions.test.js`, through the real `setupIpc` handlers with real `Pairing`, `LinkManager` and `Hub`.
+- Before (read from the logs): both exit `1`, `the inbound pairing is gone` (`['peer','keep']` instead of `['keep']`). After: both `0`.
+
+## Fix 2: the two-way switches kept for a forgotten pair
+
+`settings.pairSync[id]` (and Mesh's `pairAsk[id]`) held feature grants per device id: terminal out (a shell here), files, clipboard, audio, remote, apps. A reconnect adopted them into the settings (`mac/pairsync.js` `server.on('client')`), and a closed session or a late `pair.sync` could write them back after Forget.
+
+- Forget now deletes that id's saved pair and pending ask in both apps (`mac/pairsync.js` `forget`, `shared/pairsync-mesh.js` `forget`; Mesh listens to the hub's `forgotten`). A small tombstone blocks a late close or message from writing them back until the next pairing of that id.
+- Tests: `shared/test/pairsync.js`, `shared/test/pairsync-mesh.test.js`. A reconnect without Forget still restores the pair.
+- Before: `1` (`sync.forget is not a function`; `the kept pair is gone`). After: `0`.
+- Mutants in scratch copies: removing the Direct `_applySync` guard exits `1` (`a late pair.sync applies nothing`, `[false,true]` vs `[false,false]`); removing the Mesh `_keep` guard exits `1` (`the kept pair is gone`).
+
+## Per-device state inventory (Mac, Direct and Multi-device)
+
+| State | file:line | Kept | Forget clears it? | A new pairing with the same id inherits it? |
+|---|---|---|---|---|
+| Inbound pairing (tokenHash, tailNode) | `mac/pairing.js:26,95`; `mac/mesh/pairing.js:26,70` | paired.json / paired-mesh.json | Yes | No |
+| Outbound host (token, fp, address) | `mac/link.js:106`; `mac/mesh/links.js:158` | hosts.json / hosts-mesh.json | Yes, on every Forget route | No |
+| Automatic return | `mac/pairing.js:33,67,90`; `mac/mesh/pairing.js:16,27,118` | phone-return.json | Yes | No |
+| Two-way switches (feature grants, values) | `mac/pairsync.js:59,154,229`; `shared/pairsync-mesh.js:79,176`; read `shared/consent.js:45` | settings.pairSync | No before; yes now | Yes before (adopted on connect); no now |
+| Pending asks | `shared/pairsync-mesh.js:44,103` | settings.pairAsk | No before; yes now | Yes as a shown request before; no now |
+| Debug allow list | `shared/debug-start.js:172`; `mac/mesh/store.js:72` | multi.json mesh.debug.allow | Not for a device with no phoneAllow grant | Yes: status, logs, screenshot, diagnostics; run while Allow any command |
+| Phone debug grant | `shared/debug-start.js:166,260` | mesh.debug.phoneAllow (id, pair, epoch) | Yes: pair mismatch or forgotten | No (pair differs) |
+| Phone hotspot secret | `mac/store.js:133`; write `mac/ipc.js:680`, `mac/mesh/ipc.js:706`; read `mac/main.js:302`, `mac/mesh/main.js:344` | settings.net.hotspots (sealed pass, ssid) | No | Yes: old ssid, saved password |
+| Wake record | `mac/store.js:138`; read `mac/ui-overview.js:293`, `mac/mesh/ui-overview.js:287` | settings.wake.peers | No | Yes: shows Wake, can wake the old hardware |
+| Cursor link and portals | `mac/store.js:74`; `mac/kvm.js:123,334`; `mac/mesh/kvm.js:470,594,620` | kvm.linkedBy, kvm.portalsByPeer | No | Yes (behaviour; `linked` defaults on) |
+| Sound routes | `shared/sound-route.js:6,124` | settings.audio.routes[sender] | No | Yes (speaker choice; no grant) |
+| Hidden notification apps | `shared/notifrules.js:12,52,91,110` | settings.notifs.fromApps | No | Yes (hides; grants nothing) |
+| Photo backup consent | `mac/store.js:148`; `mac/photobackup.js:430`; `mac/ipc.js:1076` | photoBackup.peers (pair-bound) | Yes (Direct) | No (pair differs) |
+| Folder sync consent | `mac/store.js:151`; read `mac/drop.js` | folderSync.peers (pair-bound) | No | No (pair differs); old folder path and selection stay |
+| Silence together | `mac/store.js:122`; `mac/ipc.js:1077` | silence.peers | Yes (Direct) | No |
+| Shared layout | `mac/mesh/store.js:65`; `mac/mesh/kvm.js:245` | multi.json layout | Sidebar route yes; Paired-list `forget` no | Yes on that route (position only) |
+| Incoming resume records | `mac/drop.js:1061,1124,1632` | kept partials: from, dir, range hashes | No | Yes: old resume hashes and destination for the same `cont` |
+| Away clipboard queue | `mac/clipboard.js:79,437`; `mac/mesh/clipboard.js:143` | queued copies | Yes (pair change; Mesh `forgotten`) | No |
+| Notification click/actions | `mac/notifs.js:475`; `mac/mesh/notifs.js:409,573`; `mac/main.js:1918`; `mac/phoneview.js:754` | history item, pairId | Actions expire on `forgotten`; the click checks its pair | No |
+| File-send outbox | `shared/outbox.js:47,91,166`; `mac/filesend.js:274` | waiting files, keyed by peer id | Not on Forget (lane 611) | Yes: `flush` sends to the connected id |
+| Imported token hashes | `mac/mesh/store.js:23` | multi.json imported | No | No (hashes only) |
+| iOS signing device map | `shared/iossign.js:46,750,1205,1883` | iossign.device[id]=udid, app lists | No | Yes: treated as the old iPhone |
+
+## Remaining faults (not fixed: the two-fix budget)
+
+- **Debug allow (High-ish).** `shared/debug-start.js:172` retires an allow entry only when it also has a `phoneAllow` grant. A forgotten desktop stays allowed, and a new pairing with its id can read this Mac's logs and take screenshots without asking again. Reproduction: in `mac/mesh/test/debug.test.js` call `allow(C, A)` for a desktop A, `C.hub.forgetPeer(A.id)`, then a new `A` pairing with A's id and ask `status`: it answers instead of `not allowed`.
+- **Phone hotspot (Medium).** The sealed password and SSID stay under the id (`mac/ipc.js:680`). Reproduction: with the hotspot saved for phone P, Forget P, pair again with P's id: the Network page shows P's SSID and `hotspotSaved` true.
+- **Incoming resume (Medium).** `mac/drop.js:1062` matches the kept record by device id and `:1124` proposes its hashes. Reproduction: interrupt a Send files batch from P, Forget P, pair again with P's id, send a batch with the same `cont`: the Mac answers `file.accept` with the old resume hashes and writes into P's old destination.
+- **File-send outbox (Medium, lane 611).** Files waiting for P are keyed by P's id and flushed to whoever connects as P (`shared/outbox.js:166`). Direct Forget does not remove them.
+- **Layout on the Paired-list route (Low).** `mac/mesh/ipc.js:294`'s sibling `forget` reaches `hub.forgetPeer` but not `kvm.forgetDevice`, so the cell stays.
+- **iOS signing map (Low).** `shared/iossign.js:750` keeps phoneId→UDID; a new pairing with the id is bound to the old iPhone.
+- **Left on purpose: preferences with no access effect.** Wake address, cursor link/portals, sound routes, hidden app list, and folder-sync leftovers (already pair-bound). They can be cleared by the person, but they grant nothing.
+
+## Exits (read from the logs)
+
+Pinned `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the existing `~/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Exit |
+|---|---|
+| `mac/test/forget-directions.test.js` (new) | 0 |
+| `mac/mesh/test/forget-directions.test.js` (new) | 0 |
+| `shared/test/pairsync.js` | 0 |
+| `shared/test/pairsync-mesh.test.js` | 0 |
+| `shared/test/consent.test.js` | 0 |
+| `shared/test/terminal-ask.test.js` | 0 |
+| `shared/test/folder-sync.js` | 0 |
+| `shared/test/mesh-control-api.js` | 0 |
+| `shared/test/sound-mesh.test.js` | 0 |
+| `shared/test/mesh-graph.test.js` | 0 |
+| `mac/test/notif-reply.test.js` | 0 |
+| `mac/test/startup-order.js` | 0 |
+| `mac/test/pushstate-headless.js` | 0 |
+| `mac/test/win-visible.js` | 0 |
+| `mac/mesh/test/notif-actions.test.js` | 0 |
+| `mac/mesh/test/layout-sync.test.js` | 0 |
+| `mac/mesh/test/kvm-selection.test.js` | 0 |
+| `mac/mesh/test/phones.test.js` | 0 |
+| `node --check` on every changed JS | 0 |
+| `git diff --check` | 0 |
+
+## Limits
+
+- Electron is stubbed and the sessions are objects, not a running app: no app was built or signed, no window opened, no device or real pairing was used.
+- The pairSync fix is scoped to Forget. A pairing that replaces the credential without Forget (`_maybeFinish`, `grantFor`) still keeps per-id state, and the `BAD_TOKEN` path drops only the host credential; both are outside this lane.
+- The debug, hotspot, resume, layout and iossign faults above are read from the code paths and reproduced by reasoning, not by a new failing test.
