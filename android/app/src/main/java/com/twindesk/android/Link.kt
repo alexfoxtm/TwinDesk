@@ -2242,7 +2242,7 @@ class Link(
             }
             // The saved pair is gone now: the laptop watch must stop renewing before teardown,
             // and files waiting for that pairing go with it.
-            removed?.let { laptopPower?.pairRemoved(it.id); pairForgotten?.invoke(it.id) }
+            removed?.let { laptopPower?.pairRemoved(it); pairForgotten?.invoke(it.id) }
         }
     }
 

@@ -21398,3 +21398,57 @@ Gradle ran from `android/` under the compile slot `~/orca/tmp/twindesk-compile-s
 - No renewal message reaches Android today: `Link` handles no grant or mesh introduction, so the lifetime rule is exercised through `Store.putHost` and `Files`, not a real grant. If a grant handler is added, it must call `putHost` with the saved record's lifetime.
 - The Mac rows in `docs/tests.md` and the Mac grant code still describe the token-hash lifetime and moving entries; the Mac lane changes them.
 - The phone-to-phone path (`Peer.kt`, `peer.rev`) writes a fresh `Host` each session; its waiting files would not follow that token. Left to lane 617.
+
+# Receipt: Android upgrade from the released app (lane 617, round 5)
+
+- Worktree: `.t3/worktrees/twindesk/t3-dc9f2aa2-e2569a80c54bc518`, branch `t3/617-round5`.
+- Base: `td/android666` = `cb22fc961eaae4f70b7729483b60dd2f1340f520`. No push, stash, reset, device or emulator.
+
+## 1. Legacy unlock key
+
+The released app saved `host.<id>` in the `unlock` preferences and no `hostProof`. The new `keyFor` adopts it once: `Store.hostFor(id)` reads the saved record and, unlike `hosts()`, throws when the list cannot be read, so an unreadable store is not mistaken for "not paired". Only a readable store with that id adopts; the proof is committed before the key is returned. A second call sees the proof and changes nothing. With a proof already present, a match sends the key, an unreadable store decides and deletes nothing, and a mismatch (or no saved host) removes the pointer with `commit()` and then the Keystore key.
+
+## 2. Crash between writes
+
+- Adoption: proof write then use. A crash before it adopts again next time; after it, the key is used for that same pairing only.
+- Mismatch: pointer then key. A crash leaves an unused Keystore entry, never a key used for another pairing.
+- `forget` now also removes the pointer before deleting the key.
+- Saving (`unlock.saved`) writes the key and its proof in one preferences edit.
+
+## 3. What an existing install sees
+
+| Value | Released app wrote | New app does | Verdict |
+|---|---|---|---|
+| `hosts` / `peerHosts` record | JSON without `pairLifetime` | `hosts()` backfills a lifetime and commits it before use | right |
+| `widget.pair.<id>` | kept while the id and fingerprint matched | kept while the fingerprint and lifetime match; the backfill keeps it | right |
+| `taskAlerts.<id>` | the fingerprint | read only when it equals the host's fingerprint; dropped on a new lifetime | right |
+| `laptopPower.<id>` / `.fired.<id>` | the fingerprint | same; dropped on a new lifetime | right |
+| `sync.<id>` | the shared switches | restored on welcome; dropped by Forget or a new lifetime | right |
+| PairSync with no saved JSON | the global switches stayed in effect | reset off on welcome, as a first meeting; the Mac's `pair.sync {all}` follows its welcome | right, transient |
+| `pb.pair.<id>` | hash of fingerprint and token | the same formula | right |
+| `files.waiting` entry | host id, no `pair` field | kept with an empty pair and never flushed | **wrong**, fixed: adopted once by the saved pairing's lifetime |
+| Unlock `host.<id>` | key id, no proof | sent only with a matching proof | **wrong**, fixed by the adoption above |
+
+`Files.waitingPair` is the production decision: a released entry (no pair field) is adopted, an entry the new app wrote with an empty pair still waits for a Remove, and a token-derived value converts only for the record that proves it.
+
+## 4. Laptop watch removal
+
+`pairRemoved(id)` cleared the watch by id, after the store lock, so a replacement saved under the same id in between lost its watch. It is now `pairRemoved(host)` and clears only when both the id and the fingerprint match (`pairRemovedClears`).
+
+## Exits
+
+| Check | Before | After |
+|---|---|---|
+| Five-class run with the rules mutated out (no adoption, no mismatch cleanup, released entry not converted, fingerprint check removed, fresh-off removed) | `1` (5 of 31 failed: `UnlockUpgradeTest.aReleasedKeyIsAdoptedOnceForTheSavedPairing`, `aDifferentPairingsProofIsNeverAdopted`; `WaitingPairTest.aReleasedEntryIsAdoptedByTheSavedPairing`; `LaptopPowerTest.aRemovalClearsOnlyTheExactPairing`; `PairSyncTest.aDeviceMetForTheFirstTimeStartsWithEverySwitchOff`) | - |
+| The same five classes, fixed | - | `0` |
+| Full `./gradlew :app:testFullDebugUnitTest --offline` | - | `0` (624 tests, 0 failed, 1 skipped) |
+| `git diff --check` | - | `0` |
+
+Runs took the compile slot at `~/orca/tmp/twindesk-compile-slot` with their own token and released only it; `GRADLE_USER_HOME` stayed isolated at `~/orca/tmp/twindesk-gradle-home`.
+
+## Limits
+
+- Robolectric only: the released preferences are seeded from the shapes read in `v3.3.4-168` (`Unlock.kt`, `Store.kt`, `Files.kt`, `PhotoBackup.kt`, `TaskAlerts.kt`, `LaptopPower.kt`), not from a device that upgraded. The Keystore is Robolectric's, so key deletion is observed through the saved pointer, not a real key.
+- A crash between writes is reasoned from the write order, not injected.
+- The `files.waiting` adoption trusts the saved record for that host id; a re-pair before the update cannot be told apart, because the released entry carried no pairing proof.
+- No real peers, sockets or device input.
