@@ -20468,3 +20468,37 @@ Each mutation was restored and the file compared by md5 with its copy (one hash)
 - No device, screen, tap, drag or install ran; no real contacts were messaged.
 - The geometry placement is exercised on node fixtures only; a page whose every cell is taken falls back to a page of its own, which no test drives (it needs a merge that fills a page).
 - Nothing was pushed: the branch is local, as the task asked.
+
+---
+
+# Receipt: a tile moved by both sides is kept once (SubQ writer, lane 749)
+
+- worktree: this checkout; branch `t3/749-deck-merge`, tip `04774f2cf57a00149641aa31f13ac8e636e14ffe` at the start
+- files: `shared/deck-model.js`, `shared/test/deck-merge.js`, this receipt. No push, no merge, no rebase, no new branch, no device.
+- round 1/3, review hold fixed.
+
+## Finding (review hold)
+
+`where(l, id)` returned only the first page holding an id. `merge()` used it to remove the tile before settling it on the merged page, so when both sides moved the same tile onto different pages the layout held two copies after the merge: the one on the other page was never removed, and the winner's page could also get the tile pushed a second time. `where()` itself stays first-page (its callers `move`, `resize` and `ui-deck` want one place), and a same id on two pages is still a legitimate layout (the existing duplicate-id test).
+
+## Fix (`shared/deck-model.js`)
+
+- New `whereAll(l, id)`: every `{space, page}` holding the id. `where(l, id)` is now `whereAll(l, id)[0] || null`, same result as before for its callers.
+- In `merge()`'s cross-page match, every copy of the id is removed (`for (const had of whereAll(out, id)) ...`) before the merged tile is settled once. The guard above it is unchanged: only ids unique in every side are matched this way.
+
+## Regression (`shared/test/deck-merge.js`)
+
+`A tile both sides move onto different pages is kept once`: base has tile `t` on `p1`; mine moves it to `p2`, theirs to `p3`. For each `prefer` (`mine`, `theirs`) it asserts the merged layout holds exactly one copy of `t`, on the winner's page (`p2` / `p3`). A first-page-only lookup fails it: before the fix, mine gave copies on `['p2','p3']` (exit 1, AssertionError); after, `['p2']`. No test was weakened or deleted.
+
+## Exits (read from the log, pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`, `NODE_PATH` at a Mac checkout's `node_modules`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Deck merge (with the regression) | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node shared/test/deck-merge.js` | 0 (`deck-merge: model ok`, `deck-merge: save base ok`) |
+| Deck | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node shared/test/deck.js` | 0 (`deck: ok`) |
+| Mutant: the regression against the old first-page removal | the same `deck-merge.js` command before the fix | 1 (`AssertionError: one copy, on the winner's page (mine)`, actual `['p2','p3']`) |
+| Every other Deck suite (`deck-android`, `deck-apps`, `deck-browser-focus`, `deck-catalog`, `deck-ios`, `deck-look`, `deck-obs-ipc`) | the same interpreter | 0 each |
+
+## Unresolved
+
+None. The change is committed on `t3/749-deck-merge`; nothing is pushed.

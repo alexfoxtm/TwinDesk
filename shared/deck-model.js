@@ -690,8 +690,9 @@
       if (tile === undefined) continue; // deleted on a side: stays deleted
       const to = pageIn(out, one(at[0].page.id, at[1].page.id, at[2].page.id)) || pageIn(out, at[0].page.id) || out.spaces.flatMap((s) => s.pages || [])[0];
       if (!to) continue;
-      const had = where(out, id);
-      if (had) had.page.tiles = had.page.tiles.filter((x) => x.id !== id);
+      // Every copy goes, not just the first page's: the tile can be on two pages (both sides
+      // moved it), and one is left to settle.
+      for (const had of whereAll(out, id)) had.page.tiles = had.page.tiles.filter((x) => x.id !== id);
       if (settle(to, tile, at.map((x) => x.page.tiles.find((v) => v.id === id)))) to.tiles.push(tile);
       else spare(out.spaces.find((s) => (s.pages || []).includes(to)) || out.spaces[0], to, tile);
     }
@@ -718,10 +719,14 @@
     }
     return false;
   }
-  function where(l, id) {
-    for (const s of l.spaces || []) for (const p of s.pages || []) if (p.tiles.some((x) => x.id === id)) return { space: s, page: p };
-    return null;
+  // Every page holding a tile id (two tiles can share an id on two pages).
+  function whereAll(l, id) {
+    const at = [];
+    for (const s of l.spaces || []) for (const p of s.pages || []) if (p.tiles.some((x) => x.id === id)) at.push({ space: s, page: p });
+    return at;
   }
+  // The first page holding a tile id, wherever it is.
+  function where(l, id) { return whereAll(l, id)[0] || null; }
 
   const covers = (t, x, y) => x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h;
   const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;

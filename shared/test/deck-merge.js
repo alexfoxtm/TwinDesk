@@ -207,6 +207,24 @@ const page = (l, id) => l.spaces[0].pages.find((p) => p.id === id);
   assert.equal(M.where(out2, 't').page.id, 'p1', 'back where it was');
 }
 
+// A tile both sides move onto different pages is kept once: a lookup that stops at the first
+// page holding an id leaves the other copy behind (and adds the winner's again).
+{
+  const b = M.normalize({ spaces: [{ id: 's', kind: 'tiles', pages: [
+    { id: 'p1', name: 'One', cols: 4, rows: 4, tiles: [{ id: 't', x: 0, y: 0, w: 1, h: 1, label: 'T', action: { k: 'none' } }] },
+    { id: 'p2', name: 'Two', cols: 4, rows: 4, tiles: [] },
+    { id: 'p3', name: 'Three', cols: 4, rows: 4, tiles: [] },
+  ] }] });
+  const moveTo = (l, id) => { page(l, 'p1').tiles.pop(); page(l, id).tiles.push({ id: 't', x: 0, y: 0, w: 1, h: 1, label: 'T', action: { k: 'none' } }); };
+  const mine = clone(b); moveTo(mine, 'p2');
+  const theirs = clone(b); moveTo(theirs, 'p3');
+  const copies = (l) => l.spaces.flatMap((s) => s.pages.flatMap((p) => p.tiles.filter((t) => t.id === 't').map(() => p.id)));
+  for (const prefer of ['mine', 'theirs']) {
+    const out = M.merge(b, mine, theirs, prefer);
+    assert.deepEqual(copies(out), [prefer === 'mine' ? 'p2' : 'p3'], `one copy, on the winner's page (${prefer})`);
+  }
+}
+
 console.log('deck-merge: model ok');
 
 // ---- the shared wire fixture, and the computer's phone save ----
