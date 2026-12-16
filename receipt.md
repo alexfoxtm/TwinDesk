@@ -20802,3 +20802,33 @@ Runs took the compile slot at `~/orca/tmp/twindesk-compile-slot` with their own 
 - The screen-consent test is the pure decision (`CaptureGrantTest`), not an Activity, MediaProjection prompt, service or live capture. The wiring in `PeerScreen` was compiled and read, not exercised on a device.
 - The host-hello and Unlock faults are reported with their code paths, not fixed or tested here: more than three faults were found, and the two worst were fixed. Their reproduction is the sequence in the table (a Forget between the read and the write, or after the saved key id).
 - No device, emulator, APK, signing or live peer was used.
+
+# Receipt: capture reuse decided before the grant is replaced (lane 617, round 2a)
+
+- Worktree: `.t3/worktrees/twindesk/t3-dc9f2aa2-e2569a80c54bc518`, branch `t3/dc9f2aa2`.
+- Base: `e23ae99a` (the previous lane commit). No push, device, signing or stash.
+
+## Fault
+
+In `PeerScreen.asked`, a capture from another pairing was stopped, then `rememberGrant(peer)` replaced the grant, and only then `c != null && currentGrant(peer)` was tested. That test was always true after the replacement, so the old capture received the new peer's UDP target and `update()`, and streamed to it until `onDestroy`. `startStandaloneSound` had the same order (`rememberGrant`, then `c.update()`), and a capture service carried no grant of its own, so a service from an older pairing could pass with a newer grant while shutting down. Its `onDestroy` also cleared the new pairing's `standaloneSoundActive` and told the new peer the screen stopped.
+
+## Fix
+
+- `asked` and `startStandaloneSound` compute `reuse = c != null && captureReusable(grantNow(), ...)` **before** any `rememberGrant`; only a non-reused capture is stopped, and only then is the grant replaced.
+- `PeerGrantActivity` remembers the grant it opened for (`askedFor`) and checks `captureOwnedBy(askedFor, grantNow(), ...)` in `continueGrant` and `onActivityResult`; the service Intent carries that grant.
+- `PeerCaptureService` keeps `startedFor` from its Intent. `owned()` is `captureOwnedBy(startedFor, grantNow(), ...)`, used at start, in `update()`, for `capturing`, for the sound-state tell, and in `onDestroy`. A service from an older pairing fails even while the new grant is current, and its `onDestroy` changes no global state and sends nothing.
+- `captureReusable` and `captureOwnedBy` are the production decisions, tested directly.
+
+## Exits
+
+| Check | Before | After |
+|---|---|---|
+| `./gradlew :app:testFullDebugUnitTest --tests '*CaptureGrantTest' --offline` with `captureReusable`/`captureOwnedBy` mutated to the old effective rules | `1` (2 failed: `anOldCaptureIsNotReusedForANewPairingUnderTheSameId`, `anOldCaptureServiceCannotPassWithANewGrant`) | - |
+| The same task, fixed | - | `0` |
+
+The compile slot at `~/orca/tmp/twindesk-compile-slot` was taken with this run's own token and released only it; `GRADLE_USER_HOME` stayed isolated at `~/orca/tmp/twindesk-gradle-home`.
+
+## Limits
+
+- The decision functions are tested, not an Activity, MediaProjection prompt, service lifecycle or live stream. The service wiring was compiled and read.
+- No device, emulator, APK or signing was used.
