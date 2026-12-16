@@ -11,7 +11,7 @@ const os = require('os');
 const path = require('path');
 const Module = require('module');
 const P = require('../../../shared/protocol.js');
-const { node, close, waitFor, pair, pairPhone, helloPhone } = require('./lib/mesh.js');
+const { node, close, waitFor, pair, pairPhone, helloPhone, rawConnect } = require('./lib/mesh.js');
 const { runTests } = require('./lib/run.js');
 
 const load = Module._load;
@@ -135,6 +135,65 @@ test('the outbox pairing identity is one value for the same pairing, whichever s
     // The host derives it from the stored token hash, the guest from the token it dials with:
     // the outbox must see the same value on both sides or a queued file would never follow.
     assert.strictEqual(setA._pairOf(B.id), setB._pairOf(A.id), 'the guest and the host agree');
+  } finally {
+    close(A, B);
+  }
+});
+
+test('a grant on the host moves its waiting files to the new token, and they are delivered', async () => {
+  const A = await node('A');
+  const clients = [];
+  try {
+    const settings = { files: { dragEdge: true, outboxHours: 24 } };
+    const set = new SendSet({ hub: A.hub, server: A.server, FileSend, getSettings: () => settings });
+    const p1 = await pairPhone(A, { name: 'One' });
+    clients.push(p1.client);
+    await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
+    await waitFor(() => set.byId.has(p1.id), 'a FileSend for One');
+    const oldPair = set._pairOf(p1.id);
+    set.box.viewFor(p1.id).keep([{ path: __filename, rel: 'g.js', size: 1 }], { why: 'cut', cont: 'g1' });
+    const entryId = set.outbox.view[0].id;
+    const pairOfEntry = () => set.outbox.entries.find((e) => e.id === entryId).pair;
+    assert.strictEqual(pairOfEntry(), oldPair, 'queued under the pairing it has now');
+
+    const granted = A.pairing.grantFor({ id: p1.id, name: 'One', os: P.OS.ANDROID });
+    assert.ok(granted && granted.token);
+    const newPair = P.pairIdOfToken(granted.token);
+    assert.notStrictEqual(newPair, oldPair);
+    assert.strictEqual(pairOfEntry(), newPair, 'the grant moves it, not strands it');
+
+    // The new token connects: what waited is offered, once.
+    p1.client.close();
+    const c2 = await rawConnect(A.port);
+    clients.push(c2);
+    await helloPhone(c2, { id: p1.id, name: 'One', token: granted.token });
+    await waitFor(() => c2.inbox.some((m) => m.t === T.FILE_OFFER), 'the waiting file is offered');
+    assert.deepStrictEqual(set.outbox.view, [], 'and the entry is settled');
+  } finally {
+    for (const c of clients) c.close();
+    close(A);
+  }
+});
+
+test('a grant on the guest moves its waiting files too', async () => {
+  const A = await node('A');
+  const B = await node('B');
+  try {
+    const settings = { files: { dragEdge: true, outboxHours: 24 } };
+    const setA = new SendSet({ hub: A.hub, server: A.server, FileSend, getSettings: () => settings });
+    await pair(A, B); // A dials B: A is the guest, B the host
+    const oldPair = setA._pairOf(B.id);
+    setA.box.viewFor(B.id).keep([{ path: __filename, rel: 'h.js', size: 1 }], { why: 'cut', cont: 'h1' });
+    const entryId = setA.outbox.view[0].id;
+    const pairOfEntry = () => setA.outbox.entries.find((e) => e.id === entryId).pair;
+    assert.strictEqual(pairOfEntry(), oldPair);
+
+    const granted = B.pairing.grantFor({ id: A.id, name: 'A', os: P.OS.MAC });
+    assert.ok(granted && granted.token);
+    assert.strictEqual(pairOfEntry(), oldPair, 'the guest has not heard the grant yet');
+
+    assert.strictEqual(A.links.addGrant({ macId: B.id, macName: B.name, os: P.OS.MAC, address: '127.0.0.1', port: B.port, fp: B.fp, token: granted.token }), false, 'already a link');
+    assert.strictEqual(pairOfEntry(), P.pairIdOfToken(granted.token), 'the guest link’s grant moves it');
   } finally {
     close(A, B);
   }

@@ -135,8 +135,12 @@ class LinkManager extends EventEmitter {
       // Already a link: the host made this token for us and may no longer take the one we have. Kept
       // for the next connect (else 'not paired' then, and the host forgotten here for good).
       if (have.pairing && have.pairing.token !== entry.token) {
+        const old = have.pairing.token;
         have.pairing.token = entry.token;
         have.pairing.diagnosticOs = null;
+        // The same pair, a new token: waiting files follow it (mac/mesh/sendset.js) before the save,
+        // so a quit in between leaves them on the token the host already made current.
+        this.emit('grant', { id: entry.macId, oldPairs: [P.pairIdOfToken(old)], pair: P.pairIdOfToken(entry.token) });
         this._save(have, have.pairing);
         this.emit('change', have);
         console.log(`[autojoin] kept the new token of ${entry.macName || entry.macId}`);
