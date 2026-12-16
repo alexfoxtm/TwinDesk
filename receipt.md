@@ -15739,3 +15739,51 @@ translated row label. The options and soundVia callback are unchanged.
 Pinned Node 22.24.0 ran shared/test/ui-sound-via.js, shared/test/play-one.js
 and shared/test/ui-nowplaying-a11y.js on both source and integration trees.
 Each exited 0. Synthetic DOM only. No device, audio or screen reader check.
+
+# Receipt: bound Save all's item-name reads at 5000 entries
+
+- Branch: `t3/bound-save-item-read-count`, fast-forwarded to `34ad3b2c`.
+- Code head: `34ad3b2c`. No runtime change: the test, its docs row and this receipt only.
+
+## Why
+
+`shared/ui-pfiles.js`'s `save()` matches the chosen names against one Set of the open names
+(`new Set(items.map((x) => x.name))` then `filter((n) => openNames.has(n))`). A per-name row scan
+(`items.some((x) => x.name === n)` or a `find`) is still correct, so every existing assertion
+passed while Save all went quadratic: 5000 chosen names x up to 5000 rows. The 5000-entry
+benchmark asserted counts, focus and kept nodes, but never how often it read an entry's name, so
+it could not tell the two apart.
+
+## What changed
+
+- `shared/test/ui-pfiles.js` (+16/-2): in the opt-in 5000-entry benchmark every delivered
+  entry's `name` becomes a counting getter. The counter is reset immediately before the Save
+  click, so only the Save phase is bounded (the listing, its paint and the All click are not),
+  and `SAVE_NAME_READS_MAX = BENCH_ROWS * 2` is asserted right after it. A failure prints the
+  read count.
+- `docs/tests.md`: the Phone file selection row now names that bound next to the benchmark.
+- `shared/ui-pfiles.js`: unchanged.
+
+## Tests
+
+| Check | Command | Exit |
+|---|---|---|
+| Default (benchmark skipped) | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-pfiles.js` | `0` (25 tests: 24 pass, 0 fail, 1 skipped) |
+| Benchmark | `PFILES_BENCH=1 ~/orca/tmp/node-22.24.0/bin/node shared/test/ui-pfiles.js` | `0` (25 pass, 0 fail) |
+| Syntax, test | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/ui-pfiles.js` | `0` |
+| Syntax, runtime | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-pfiles.js` | `0` |
+| Scratch: linear runtime, test bound set to 0 | `PFILES_BENCH=1 ... node shared/test/ui-pfiles.js` in `~/orca/tmp/t3-8d62d340-save-name-reads` | `1` (`Save read 5000 item names; a linear match reads at most 0`) |
+| Scratch: quadratic `items.some` per chosen name, real bound | same command, twice | `1` both runs (`Save read 12502500 item names; a linear match reads at most 10000`) |
+
+The scratch tree copied the test, `shared/ui-share-lists.js` and `shared/ui-pfiles.js`, and changed
+only the copy's `save()` to `names.filter((n) => items.some((x) => x.name === n))`. The real
+runtime reads exactly 5000 names in the Save phase (one per entry); the row scan reads 12,502,500
+in both runs, so the 10,000 bound catches it while leaving room for a second linear pass. The
+scratch tree is not part of the commit and is deleted at the end of the lane.
+
+## Limits
+
+- Synthetic DOM only: no phone, browser, screen reader, device or screen input, real data,
+  signing, push, stash or heavy build. `mac/node_modules` was not needed.
+- The bound counts `name` property reads on the delivered entry objects; it does not time Save.
+- The quadratic version existed only in the scratch tree; the repository runtime was never edited.
