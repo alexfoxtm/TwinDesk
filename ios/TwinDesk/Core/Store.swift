@@ -126,24 +126,26 @@ final class Store {
 
     func putHost(_ h: Computer, _ list: String = "hosts", newPairing: Bool = false) {
         lock.lock(); defer { lock.unlock() }
-        putHostLocked(h, list, newPairing: newPairing)
+        guard let hosts = readHostsOrNil(list) else { return }
+        putHostLocked(h, list, newPairing: newPairing, hosts: hosts)
     }
 
     // Writes a welcomed host only while the pairing this connection started from is still the
     // saved one (or nothing was saved then and nothing is now). A Forget or a re-pairing that
     // lands while its welcome is on the way replaces the record under this same lock, so the
-    // old welcome writes nothing back.
+    // old welcome writes nothing back. One successful read; the write's real result is returned,
+    // and a failed read writes nothing.
     @discardableResult
     func commitWelcome(_ h: Computer, _ list: String = "hosts", from started: PairRecord?) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        let saved = readHosts(list).first { $0.id == h.id }
+        guard let hosts = readHostsOrNil(list) else { return false }
+        let saved = hosts.first { $0.id == h.id }
         guard PairRecord.allows(started, saved: saved.map { PairRecord(id: $0.id, fp: $0.fp, token: $0.token) }) else { return false }
-        putHostLocked(h, list)
-        return true
+        return putHostLocked(h, list, hosts: hosts)
     }
 
-    private func putHostLocked(_ h: Computer, _ list: String, newPairing: Bool = false) {
-        let hosts = readHosts(list)
+    @discardableResult
+    private func putHostLocked(_ h: Computer, _ list: String, newPairing: Bool = false, hosts: [Computer]) -> Bool {
         if list == "hosts", newPairing || !hosts.contains(where: { $0.id == h.id && $0.fp == h.fp && $0.os == h.os && $0.token == h.token }) {
             d.removeObject(forKey: TaskAlerts.preferenceKey(h.id))
             d.removeObject(forKey: LaptopPower.preferenceKey(h.id))
@@ -157,7 +159,7 @@ final class Store {
                 saved.port = old.port
             }
         }
-        writeHosts([saved] + hosts.filter { $0.id != h.id }, list)
+        return writeHosts([saved] + hosts.filter { $0.id != h.id }, list)
     }
 
     // Discovery updates only the endpoint. Pairing owns the certificate, token and tailnet binding.
@@ -204,7 +206,37 @@ final class Store {
 
     func forgetHost(_ id: String, _ list: String = "hosts") {
         lock.lock(); defer { lock.unlock() }
-        writeHosts(readHosts(list).filter { $0.id != id }, list)
+        // A failed read is not "nothing saved": write nothing rather than drop the other computers.
+        if let hosts = readHostsOrNil(list) { _ = writeHosts(hosts.filter { $0.id != id }, list) }
+        forgetDefaults(id, list)
+    }
+
+    // Removes id only while the saved record is exactly this pairing (id, certificate and token,
+    // compared under this lock), and says whether it did. A refused token must not touch a
+    // replacement that took the id meanwhile.
+    @discardableResult
+    func forgetHost(_ record: PairRecord, _ list: String = "hosts") -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let hosts = readHostsOrNil(list),
+              hosts.first(where: { $0.id == record.id }).map({ PairRecord(id: $0.id, fp: $0.fp, token: $0.token) }) == record,
+              writeHosts(hosts.filter { $0.id != record.id }, list) else { return false }
+        forgetDefaults(record.id, list)
+        return true
+    }
+
+    // Runs `write` under the Keychain lock only while the exact pairing is still saved. The
+    // reverse credential (a phone's guest token) is issued from that record, so a Forget or a
+    // re-pairing in between must not let it be written.
+    @discardableResult
+    func whileSaved(_ record: PairRecord, _ list: String = "hosts", _ write: () -> Void) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let hosts = readHostsOrNil(list),
+              hosts.first(where: { $0.id == record.id }).map({ PairRecord(id: $0.id, fp: $0.fp, token: $0.token) }) == record else { return false }
+        write()
+        return true
+    }
+
+    private func forgetDefaults(_ id: String, _ list: String) {
         d.removeObject(forKey: "sync.\(id)")
         if list == "hosts" {
             d.removeObject(forKey: TaskAlerts.preferenceKey(id))

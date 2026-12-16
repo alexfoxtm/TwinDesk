@@ -379,18 +379,25 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
-    func forget(_ id: String) {
+    // matching: a refused token. Only a link still on that exact record is closed, and only that
+    // record is removed; a replacement pairing keeps its socket and its last computer.
+    func forget(_ id: String, matching refused: PairRecord? = nil) {
         q.async {
             // A forgotten pair cannot keep showing its old close, nor hand it to a new pairing.
             if self.lastDoctorEvent?.hostId == id { self.lastDoctorEvent = nil }
-            if self.host?.id == id || self.embeddedTarget?.appID == id {
+            let onIt = refused == nil || (self.host.flatMap { PairRecord($0) }) == refused
+            if onIt, self.host?.id == id || self.embeddedTarget?.appID == id {
                 if self.connected { self.raw(msg(Proto.T.bye)) }
                 self.pair = nil
                 self.closeSocket()
                 self.setState("idle", "")
             }
-            self.store.forgetHost(id, self.list)
-            if self.store.lastHostId == id { self.store.lastHostId = nil }
+            if let refused {
+                _ = self.store.forgetHost(refused, self.list)
+            } else {
+                self.store.forgetHost(id, self.list)
+                if self.store.lastHostId == id { self.store.lastHostId = nil }
+            }
             self.changed()
         }
     }

@@ -91,8 +91,11 @@ final class Unlock: Feature {
     }
 
     // Forget: the saved key, the Secure Enclave keys it names, and anything waiting for this
-    // computer go. A later pairing with the same id starts empty.
-    func forget(_ id: String) {
+    // computer go. A later pairing with the same id starts empty. `key`: the saved key read before
+    // a Store retirement already cleared its pointer; a replacement's own key is left alone.
+    func forget(_ id: String, key: String? = nil) {
+        let saved = keyFor(id)
+        if let key, !saved.isEmpty, saved != key { return }
         run.forget(id)
         if pending?.host == id { pending = nil }
         discard(id)
@@ -100,11 +103,10 @@ final class Unlock: Feature {
         quiet[id] = nil
         states[id] = nil
         if hostId == id { hostId = ""; hostName = "" }
-        let key = keyFor(id)
-        if !key.isEmpty {
+        if let key {
             remove(key)
-            setKey(id, nil)
-        }
+            if saved == key { setKey(id, nil) }
+        } else if !saved.isEmpty { remove(saved); setKey(id, nil) }
         core.changed()
     }
 
@@ -332,11 +334,17 @@ final class Unlock: Feature {
             // The person may have forgotten this computer, or paired it again, while the
             // prompt or the key work was running: then nothing is sent and only this attempt's
             // key is removed, never one another attempt staged.
-            guard self.pending?.id == p.id, self.run.owns(p.host, p.gen) else {
+            guard self.pending?.id == p.id, self.run.owns(p.host, p.gen),
+                  let h = self.core.link.host, h.id == p.host, h.fp == p.fp, h.token == p.token else {
                 if !made.isEmpty, made != self.keyFor(p.host) { self.remove(made) }
                 return
             }
-            if !made.isEmpty { self.staged[p.host] = Staged(key: made, fp: p.fp, token: p.token) }
+            if !made.isEmpty {
+                // A key still staged from an earlier completed enrolment is not the computer's
+                // saved one: its files go before this attempt's replace it.
+                self.discard(p.host)
+                self.staged[p.host] = Staged(key: made, fp: p.fp, token: p.token)
+            }
             self.send(p.host, out)
             if self.pending?.id == p.id { self.pending = nil }
             self.core.changed()

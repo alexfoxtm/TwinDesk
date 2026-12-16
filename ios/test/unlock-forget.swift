@@ -17,16 +17,22 @@ struct UnlockForgetTest {
         rePairingDropsTheStagedKey()
         queuedAnswerForAnotherPairingIsRefused()
         reconnectKeepsTheStagedKey()
+        completedEnrolmentsKeepOneStagedKey()
+        completionForAChangedLinkSendsNothing()
+        refusalForgetUsesTheKeyItRead()
+        refusalLeavesAReplacementKey()
         print("unlock forget: ok")
     }
 
-    // 1. Forget deletes both files, and a queued unlock.saved restores nothing.
+    // 1. Forget deletes both files of an already saved key, and a queued unlock.saved restores nothing.
     static func forgetDeletesTheKeys() {
         let h = Harness(macA)
         h.enroll(rid: "r1", key: "k1")
         h.answer(0)
         h.wait("the key was sent") { h.sentKey("k1") }
         precondition(h.files("k1") == (true, true), "both key files were written")
+        h.saved("k1")
+        precondition(h.pointer() == "k1", "the key is saved")
         h.forget()
         precondition(h.files("k1") == (false, false), "Forget deletes both files")
         h.saved("k1")
@@ -123,6 +129,60 @@ struct UnlockForgetTest {
         precondition(h.files("k1") == (true, true), "a reconnect keeps the staged key")
         h.saved("k1")
         precondition(h.pointer() == "k1", "the answer that was waiting still applies")
+    }
+
+    // 9. A second completed enrolment replaces the first staged key, whose files go.
+    static func completedEnrolmentsKeepOneStagedKey() {
+        let h = Harness(macA)
+        h.enroll(rid: "r1", key: "k1")
+        h.answer(0)
+        h.wait("the first key was sent") { h.sentKey("k1") }
+        precondition(h.files("k1") == (true, true), "the first key is staged")
+        h.enroll(rid: "r2", key: "k2")
+        h.answer(1)
+        h.wait("the second key was sent") { h.sentKey("k2") }
+        precondition(h.files("k2") == (true, true), "the second key is staged")
+        precondition(h.files("k1") == (false, false), "the replaced staged key's files go")
+    }
+
+    // 10. A completion never reaches a link that moved to another host, even under the same id.
+    static func completionForAChangedLinkSendsNothing() {
+        let h = Harness(macA)
+        let gate = DispatchSemaphore(value: 0), started = DispatchSemaphore(value: 0)
+        h.enroll(rid: "r1", key: "k1", gate: gate, started: started)
+        h.answer(0)
+        h.waitSignal(started)
+        h.core.link.host = macB // another certificate and token: no welcome block ran
+        gate.signal()
+        h.drain()
+        precondition(!h.sentKey("k1"), "a completion sends nothing to a changed host")
+        precondition(h.files("k1") == (false, false), "its own key is removed")
+    }
+
+    // 11. A refusal's Forget is handed the key read before the pointer was cleared.
+    static func refusalForgetUsesTheKeyItRead() {
+        let h = Harness(macA)
+        h.enroll(rid: "r1", key: "k1")
+        h.answer(0)
+        h.wait("the key was sent") { h.sentKey("k1") }
+        h.saved("k1")
+        h.core.store.setString(Unlock.preferenceKey("mac-1"), "") // the store retirement ran first
+        h.u.forget("mac-1", key: "k1")
+        h.drain()
+        precondition(h.files("k1") == (false, false), "the key it was handed is removed")
+    }
+
+    // 12. A refusal leaves a replacement's own saved key alone.
+    static func refusalLeavesAReplacementKey() {
+        let h = Harness(macA)
+        h.enroll(rid: "r1", key: "k1")
+        h.answer(0)
+        h.wait("the key was sent") { h.sentKey("k1") }
+        h.saved("k1")
+        h.core.store.setString(Unlock.preferenceKey("mac-1"), "k2") // a replacement saved its own
+        h.u.forget("mac-1", key: "k1")
+        h.drain()
+        precondition(h.pointer() == "k2", "a replacement's key is kept")
     }
 
     static let macA = Computer(id: "mac-1", name: "Mac", os: "mac", fp: String(repeating: "a", count: 64), token: "token-a")
