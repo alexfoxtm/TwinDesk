@@ -104,23 +104,32 @@ const UI = {
       return [o.value, b];
     });
     // Roving focus: one tab stop. Arrows move focus and the tab stop only; the
-    // checked state follows the host's set(), never an optimistic guess.
-    const enabled = (i) => i >= 0 && i < btns.length && !btns[i][1].disabled;
+    // checked state follows the host's set(), never an optimistic guess. A hidden
+    // option (Large in a one-row editor, shared/ui-device-parts.js) is skipped like
+    // a disabled one, by arrows, wrap and Home/End.
+    const usable = (i) => i >= 0 && i < btns.length && !btns[i][1].disabled && !btns[i][1].hidden;
     const checkedIndex = () => btns.findIndex(([, b]) => b.getAttribute('aria-checked') === 'true');
     const focusedIndex = () => btns.findIndex(([, b]) => b === document.activeElement);
-    const firstEnabled = () => btns.findIndex((_, i) => enabled(i));
-    const lastEnabled = () => { for (let i = btns.length - 1; i >= 0; i--) if (enabled(i)) return i; return -1; };
-    function refresh() {
-      let i = focusedIndex();
-      if (!enabled(i)) i = checkedIndex();
-      if (!enabled(i)) i = firstEnabled();
+    const firstEnabled = () => btns.findIndex((_, i) => usable(i));
+    const lastEnabled = () => { for (let i = btns.length - 1; i >= 0; i--) if (usable(i)) return i; return -1; };
+    function setStop(i) {
       for (let j = 0; j < btns.length; j++) btns[j][1].tabIndex = j === i ? 0 : -1;
     }
-    function goTo(i) { if (enabled(i)) { btns[i][1].focus(); refresh(); } }
+    // Focus outside: the checked radio, else the first usable one.
+    function stopOutside() {
+      let i = checkedIndex();
+      if (!usable(i)) i = firstEnabled();
+      setStop(i);
+    }
+    function refresh() {
+      const i = focusedIndex();
+      if (usable(i)) setStop(i); else stopOutside();
+    }
+    function goTo(i) { if (usable(i)) btns[i][1].focus(); }
     function move(from, step) {
       for (let n = 0; n < btns.length; n++) {
         const i = (from + step * (n + 1) + btns.length * (n + 1)) % btns.length;
-        if (enabled(i)) return goTo(i);
+        if (usable(i)) return goTo(i);
       }
     }
     for (const [, b] of btns) {
@@ -137,7 +146,15 @@ const UI = {
         else return; // Enter, Space and Tab keep their native behaviour
         e.preventDefault();
       };
-      b.onblur = refresh; // focus left: the tab stop goes back to the checked radio
+      b.onfocus = refresh; // direct focus (a click, Tab) makes its radio the tab stop
+      // On blur, relatedTarget says where focus went; document.activeElement may still be
+      // this radio in Chrome. Moving inside follows the receiving radio; leaving restores
+      // the checked (or first usable) radio.
+      b.onblur = (e) => {
+        const to = e && e.relatedTarget;
+        const i = to ? btns.findIndex(([, x]) => x === to) : -1;
+        if (usable(i)) setStop(i); else stopOutside();
+      };
     }
     const api = {
       el,

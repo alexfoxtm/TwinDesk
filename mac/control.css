@@ -138,7 +138,7 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
 .switch:checked { background: var(--accent); }
 .switch:checked::after { transform: translateX(16px); }
 .switch:disabled { opacity: 0.45; }
-.switch:focus-visible, .btn:focus-visible, select:focus-visible, .seg button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+.switch:focus-visible, .btn:focus-visible, select:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
 .btn { padding: 4px 12px; border-radius: 6px; border: 1px solid var(--control-line); background: var(--control); box-shadow: var(--shadow); cursor: default; white-space: nowrap; }
 .btn:active { filter: brightness(0.94); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -150,6 +150,9 @@ select { padding: 3px 24px 3px 8px; border-radius: 6px; border: 1px solid var(--
 .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--track-off); gap: 2px; }
 .seg button { border: 0; background: none; padding: 3px 12px; border-radius: 6px; cursor: default; }
 .seg button.on { background: var(--control); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18); font-weight: 500; }
+/* The checked segment's fill and shadow (Glass's too, shared/ui-glass.css) would hide a
+   box-shadow ring, so the segment's focus indicator is an outline: it draws over both. */
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .slider { display: flex; align-items: center; gap: 10px; }
 .slider input { width: 180px; accent-color: var(--accent); }
 .slider output { min-width: 52px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }

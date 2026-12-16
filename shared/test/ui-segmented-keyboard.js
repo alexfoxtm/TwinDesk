@@ -2,8 +2,9 @@
 // UI.segmented keyboard behaviour, against the real mac/control.js kit in a synthetic DOM
 // (both shells load that one file: mac/mesh/control.html has <base href="../">).
 // One main case: a roving tab stop, arrows that move focus only, RTL, wrap, disabled skip,
-// and Enter/Space activating once. One failure case: a refused or throwing host changes
-// nothing, and a disabled group has no tab stop and cannot be activated.
+// and Enter/Space activating once. One focus-and-hidden case: direct focus, the blur timing
+// Chrome has, and a hidden radio skipped everywhere. One failure case: a refused or throwing host
+// changes nothing, and a disabled group has no tab stop and cannot be activated.
 // Run with: node shared/test/ui-segmented-keyboard.js
 'use strict';
 
@@ -32,9 +33,11 @@ function makeDom() {
       textContent: '',
       title: '',
       disabled: false,
+      hidden: false,
       style: {},
       onclick: null,
       onkeydown: null,
+      onfocus: null,
       onblur: null,
       get className() { return [...classes].join(' '); },
       set className(v) { classes.clear(); for (const c of String(v || '').split(/\s+/).filter(Boolean)) classes.add(c); },
@@ -64,13 +67,17 @@ function makeDom() {
       getAttribute(k) { return attrs.has(String(k)) ? attrs.get(String(k)) : null; },
       focus() {
         if (n.disabled) return;
-        if (document.activeElement && document.activeElement !== n) document.activeElement.blur();
+        const from = document.activeElement;
+        // Chrome fires blur while document.activeElement is still the leaving element, and
+        // names the receiving element as relatedTarget; a handler must not rely on the timing.
+        if (from && from !== n && typeof from.onblur === 'function') from.onblur.call(from, { type: 'blur', target: from, relatedTarget: n });
         document.activeElement = n;
+        if (typeof n.onfocus === 'function') n.onfocus.call(n, { type: 'focus', target: n, relatedTarget: from });
       },
       blur() {
         if (document.activeElement !== n) return;
         document.activeElement = null;
-        if (typeof n.onblur === 'function') n.onblur.call(n, { type: 'blur', target: n });
+        if (typeof n.onblur === 'function') n.onblur.call(n, { type: 'blur', target: n, relatedTarget: null });
       },
       click() { if (!n.disabled && typeof n.onclick === 'function') n.onclick(); },
       dispatch(type, extra = {}) {
@@ -133,7 +140,7 @@ function setup(host = () => {}) {
   document.body.append(seg.el);
   const radios = () => seg.el.children.filter((c) => c.tagName === 'BUTTON');
   const byText = (text) => radios().find((b) => b.textContent === text);
-  const tabStops = () => radios().filter((b) => !b.disabled && b.tabIndex === 0);
+  const tabStops = () => radios().filter((b) => !b.disabled && !b.hidden && b.tabIndex === 0);
   const checked = () => radios().filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.textContent);
   const keyOnActive = (key) => {
     const ev = document.activeElement.dispatch('keydown', { key });
@@ -195,6 +202,50 @@ function setup(host = () => {}) {
   assert.deepStrictEqual(t.tabStops().map((b) => b.textContent), ['Fastest'], 'leaving the group returns the tab stop to the checked radio');
 }
 
+// Focus and hidden: a direct focus makes its radio the tab stop, a blur restored from
+// relatedTarget (not from activeElement, which Chrome has not moved yet), and a hidden radio
+// (Large in a one-row editor, shared/ui-device-parts.js) is skipped by every key.
+{
+  const t = setup();
+  t.seg.set('fast');
+  t.byText('Steady').focus();
+  assert.deepStrictEqual(t.tabStops().map((b) => b.textContent), ['Steady'], 'a direct focus sets the roving stop');
+
+  // Real Chrome, checked 0: ArrowRight to 1, then outside.focus(), used to leave [-1,0,-1].
+  t.seg.set('fast');
+  t.byText('Fastest').focus();
+  t.keyOnActive('ArrowRight');
+  assert.deepStrictEqual(t.tabStops().map((b) => b.textContent), ['Smooth'], 'the arrow moved the stop');
+  const outside = t.document.createElement('button');
+  t.document.body.append(outside);
+  outside.focus();
+  assert.strictEqual(t.document.activeElement, outside, 'focus left the group');
+  assert.deepStrictEqual(t.tabStops().map((b) => b.textContent), ['Fastest'], 'leaving restores the checked radio even when blur runs before activeElement moves');
+
+  // Moving inside the group: follow where focus went, not the checked radio.
+  t.byText('Fastest').focus();
+  t.byText('Steady').focus();
+  assert.deepStrictEqual(t.tabStops().map((b) => b.textContent), ['Steady'], 'moving inside follows the receiving radio');
+
+  // Hidden: skipped by arrows, wrap, Home/End, and never a tab stop.
+  t.seg.set('fast');
+  t.byText('Steady').hidden = true;
+  t.byText('Fastest').focus();
+  t.keyOnActive('ArrowLeft');
+  assert.strictEqual(t.document.activeElement.textContent, 'Smooth', 'a hidden radio is skipped when wrapping');
+  t.keyOnActive('End');
+  assert.strictEqual(t.document.activeElement.textContent, 'Smooth', 'End stops at the last shown radio');
+  t.keyOnActive('Home');
+  assert.strictEqual(t.document.activeElement.textContent, 'Fastest', 'Home is the first shown radio');
+  t.keyOnActive('ArrowDown');
+  assert.strictEqual(t.document.activeElement.textContent, 'Smooth', 'ArrowDown skips the hidden radio');
+  t.byText('Fastest').focus();
+  t.document.activeElement.blur();
+  t.seg.set('steady');
+  assert.deepStrictEqual(t.tabStops().map((b) => b.textContent), ['Fastest'], 'a hidden checked radio is not a tab stop');
+  t.byText('Steady').hidden = false;
+}
+
 // Failure case: a host that refuses or throws changes nothing shown, and a disabled group
 // is unreachable by Tab and by every activation.
 {
@@ -227,4 +278,4 @@ function setup(host = () => {}) {
   assert.deepStrictEqual(disabled.calls, [], 'a disabled group cannot be activated');
 }
 
-console.log('ui-segmented-keyboard: main and failure cases passed');
+console.log('ui-segmented-keyboard: main, focus-and-hidden and failure cases passed');

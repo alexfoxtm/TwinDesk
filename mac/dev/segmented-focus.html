@@ -1,0 +1,82 @@
+<!doctype html>
+<!-- TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. -->
+<!-- The real mac/control.js UI.segmented and mac/control.css in Chrome, for the roving tab stop,
+     the blur timing Chrome has, a hidden option, and the checked focus indicator with Glass on.
+     Run through mac/dev/segmented-focus-check.js. Synthetic state only: no window, no device. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Segmented focus fixture</title>
+  <link rel="stylesheet" href="../control.css">
+  <link rel="stylesheet" href="../../shared/ui-glass.css">
+</head>
+<body>
+  <div id="host"></div>
+  <pre id="seg-check"></pre>
+  <script>
+    // The minimal environment mac/control.js reads at load time.
+    window.macshare = {};
+    window.MacShareProtocol = { HOTKEYS: [], hotkeyName: (c) => c };
+    window.I18n = { t: (s) => s, locale: 'en' };
+  </script>
+  <script src="../control.js"></script>
+  <script>
+  (() => {
+    const checks = [];
+    const ok = (name, cond, detail = '') => checks.push({ name, ok: !!cond, detail: String(detail) });
+    const host = document.getElementById('host');
+    const seg = window.UI.segmented([
+      { value: 'fast', label: 'Fastest' },
+      { value: 'smooth', label: 'Smooth' },
+      { value: 'steady', label: 'Steady' },
+    ], () => {});
+    host.append(seg.el);
+    const btns = [...seg.el.querySelectorAll('button')];
+    const stops = () => btns.map((b) => (b.disabled || b.hidden ? 'x' : b.tabIndex)).join(',');
+    const key = (el, k) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+    const outside = document.createElement('button');
+    outside.textContent = 'outside';
+    document.body.append(outside);
+
+    // Checked 0, ArrowRight to 1, then outside.focus(): real Chrome used to leave [-1,0,-1].
+    seg.set('fast');
+    btns[0].focus();
+    key(btns[0], 'ArrowRight');
+    ok('ArrowRight focuses the next radio', document.activeElement === btns[1], stops());
+    ok('the stop follows focus inside', stops() === '-1,0,-1', stops());
+    outside.focus();
+    ok('leaving restores the checked radio', stops() === '0,-1,-1', stops());
+
+    // A direct focus (a click) on a radio that is not the stop makes it one.
+    btns[2].focus();
+    ok('a direct focus sets the stop', stops() === '-1,-1,0', stops());
+    outside.focus();
+
+    // Hidden (Large in a one-row editor): skipped by wrap and End.
+    btns[2].hidden = true;
+    btns[0].focus();
+    key(btns[0], 'ArrowLeft');
+    ok('wrap skips a hidden radio', document.activeElement === btns[1], stops());
+    key(btns[1], 'End');
+    ok('End stops at the last shown radio', document.activeElement === btns[1], stops());
+    btns[2].hidden = false;
+
+    // The checked radio's focus indicator survives .seg button.on, plain and Glass.
+    outside.focus();
+    seg.set('fast');
+    btns[0].focus();
+    const read = () => { const s = getComputedStyle(btns[0]); return { fv: btns[0].matches(':focus-visible'), style: s.outlineStyle, width: s.outlineWidth, shadow: s.boxShadow }; };
+    const plain = read();
+    ok('a checked radio shows a focus outline', plain.fv && plain.style === 'solid' && parseFloat(plain.width) >= 2, `${plain.style} ${plain.width}`);
+    ok('the checked radio still has its own shadow', plain.shadow && plain.shadow !== 'none', plain.shadow);
+    document.documentElement.classList.add('glass');
+    const glass = read();
+    ok('Glass keeps the checked radio\'s focus outline', glass.fv && glass.style === 'solid' && parseFloat(glass.width) >= 2, `${glass.style} ${glass.width}`);
+    document.documentElement.classList.remove('glass');
+
+    const report = { pass: checks.filter((c) => c.ok).length, fail: checks.filter((c) => !c.ok).length, checks };
+    document.getElementById('seg-check').textContent = JSON.stringify(report);
+  })();
+  </script>
+</body>
+</html>
