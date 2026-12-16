@@ -1,0 +1,264 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// The Deck page's add-space menu (shared/ui-deck.js addMenu) in a synthetic DOM: the trigger
+// says whether the menu is open, the arrow keys, Home and End walk only its enabled items,
+// Escape still closes it and gives the keyboard back to the trigger, and an item still does
+// what it did (adds its space) and closes the menu.
+// Run: node shared/test/ui-deck-menu.js
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { test } = require('node:test');
+
+const M = require('../deck-model.js');
+const C = require('../deck-catalog.js');
+
+// DECK_SRC points it at another ui-deck.js (a receipt against an older one: the checkout one otherwise).
+const filename = process.env.DECK_SRC ? path.resolve(process.env.DECK_SRC) : require.resolve('../ui-deck.js');
+
+// ---- a synthetic DOM, only as much as the Deck page reaches ----
+function descendants(n, out = []) {
+  for (const c of n.children || []) {
+    if (!c || typeof c !== 'object') continue;
+    out.push(c);
+    descendants(c, out);
+  }
+  return out;
+}
+
+// The selectors ui-deck.js asks a menu for: '.deck-menu-item' and its ':not(:disabled)' form.
+function matchSel(n, sel) {
+  let s = String(sel).trim();
+  let enabledOnly = false;
+  const notDisabled = ':not(:disabled)';
+  if (s.endsWith(notDisabled)) { enabledOnly = true; s = s.slice(0, -notDisabled.length); }
+  if (!s.startsWith('.')) return false;
+  const has = String(n.className || '').split(/\s+/).includes(s.slice(1));
+  return has && (!enabledOnly || !n.disabled);
+}
+
+function makeNode(tag, doc) {
+  const attrs = new Map();
+  const classes = new Set();
+  const children = [];
+  const style = { setProperty() {}, removeProperty() {} };
+  const n = {
+    ownerDocument: doc || null,
+    tagName: String(tag).toUpperCase(),
+    children,
+    parentNode: null,
+    style,
+    dataset: {},
+    textContent: '',
+    value: '',
+    checked: false,
+    disabled: false,
+    draggable: false,
+    hidden: false,
+    classList: {
+      add(...cs) { for (const c of cs) if (c) classes.add(c); },
+      remove(...cs) { for (const c of cs) classes.delete(c); },
+      contains: (c) => classes.has(c),
+      toggle(c, force) { const on = force === undefined ? !classes.has(c) : !!force; if (on) classes.add(c); else classes.delete(c); return on; },
+    },
+    get className() { return [...classes].join(' '); },
+    set className(v) { classes.clear(); for (const c of String(v || '').split(/\s+/).filter(Boolean)) classes.add(c); },
+    setAttribute(k, v) { attrs.set(String(k), String(v)); },
+    getAttribute(k) { return attrs.has(String(k)) ? attrs.get(String(k)) : null; },
+    removeAttribute(k) { attrs.delete(String(k)); },
+    append(...items) {
+      for (const c of items) {
+        if (c == null || c === false) continue;
+        if (c && typeof c === 'object') { c.parentNode = n; children.push(c); } else children.push(String(c));
+      }
+    },
+    replaceChildren(...items) { children.length = 0; n.append(...items); },
+    querySelector(sel) { return n.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) { return descendants(n).filter((x) => matchSel(x, sel)); },
+    contains(x) { return x === n || children.some((c) => c && typeof c.contains === 'function' && c.contains(x)); },
+    matches(sel) { return matchSel(n, sel); },
+    getClientRects() { return []; },
+    getBoundingClientRect() { return { left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 }; },
+    addEventListener() {},
+    removeEventListener() {},
+    focus() { if (n.ownerDocument) n.ownerDocument.activeElement = n; },
+    blur() { if (n.ownerDocument && n.ownerDocument.activeElement === n) n.ownerDocument.activeElement = null; },
+    remove() {
+      if (!n.parentNode) return;
+      const i = n.parentNode.children.indexOf(n);
+      if (i >= 0) n.parentNode.children.splice(i, 1);
+      n.parentNode = null;
+    },
+    scrollIntoView() {},
+    click() { if (typeof n.onclick === 'function') n.onclick({ target: n, stopPropagation() {} }); },
+  };
+  return n;
+}
+
+function makeDocument() {
+  const document = {
+    activeElement: null,
+    hidden: false,
+    head: null,
+    body: null,
+    createElement: (tag) => makeNode(tag, document),
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+  };
+  document.head = makeNode('head', document);
+  document.body = makeNode('body', document);
+  return document;
+}
+
+function makeUI(document, saved) {
+  const el = (tag, props = {}, kids = []) => {
+    const n = makeNode(tag, document);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === 'class') n.className = v;
+      else if (k === 'text') n.textContent = v;
+      else if (k === 'attrs') for (const [a, av] of Object.entries(v)) n.setAttribute(a, av);
+      else n[k] = v;
+    }
+    n.append(...[].concat(kids));
+    return n;
+  };
+  return {
+    el,
+    api: {
+      deckSave: (layout) => saved.push(layout),
+      deckState: () => new Promise(() => {}), // never settles: no refresh draw
+      deckApps: async () => [],
+    },
+    button(label, onClick) { const b = el('button', { text: label }); b.onclick = onClick; return b; },
+    select() { return { el: el('select'), set() {}, options() {} }; },
+    switch(onChange) { const s = el('input'); s.onchange = () => onChange(s.checked); return { el: s, set(v) { s.checked = !!v; } }; },
+    segmented() { return { el: el('div'), set() {} }; },
+    slider() { return { el: el('div'), set() {} }; },
+    card(title, rows) { return el('section', {}, [el('h3', { text: title }), ...rows]); },
+    row(label, hint, controls) { return el('div', {}, controls); },
+  };
+}
+
+// The Deck page mounted on a layout, drawn once.
+function mount(rawLayout, caps = {}) {
+  const document = makeDocument();
+  const saved = [];
+  const UI = makeUI(document, saved);
+  let def = null;
+  UI.tab = (d) => { def = d; };
+  const window = {
+    DeckModel: M, DeckCatalog: C, DeckIcons: { svg: () => makeNode('svg', document) },
+    innerWidth: 1200, addEventListener() {}, removeEventListener() {}, confirm: () => true,
+  };
+  const layout = M.normalize(rawLayout);
+  const context = vm.createContext({
+    window,
+    document,
+    navigator: { platform: 'MacIntel' },
+    localStorage: { getItem: () => null, setItem() {} },
+    UI,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 0,
+    clearInterval() {},
+    console,
+  });
+  vm.runInContext(fs.readFileSync(filename, 'utf8'), context);
+  const body = makeNode('div', document);
+  def.build(body)({ deck: { layout, can: [], caps, platform: 'mac', surface: ['Pixel'] } });
+  const byClass = (root, c) => descendants(root).find((n) => n.classList.contains(c)) || null;
+  // The menu lives on <body>; a redraw replaces both it and the trigger inside the spaces bar.
+  const trigger = () => byClass(body, 'deck-chip-add');
+  const menu = () => document.body.children.find((n) => n && n.classList && n.classList.contains('deck-menu')) || null;
+  const items = () => menu().querySelectorAll('.deck-menu-item');
+  return { document, saved, layout, body, trigger, menu, items };
+}
+
+const deckLayout = () => ({
+  orient: 'landscape',
+  spaces: [{
+    id: 's', name: 'Main', kind: 'tiles',
+    pages: [{ id: 'p', name: 'Page 1', cols: 4, rows: 3, tiles: [{ id: 'big', x: 0, y: 0, w: 2, h: 2, label: 'Big', action: { k: 'none' } }] }],
+  }],
+});
+
+const open = (d) => { d.trigger().onclick({ stopPropagation() {} }); };
+
+test('the add-space trigger says whether its menu is open', () => {
+  const d = mount(deckLayout());
+  const b = d.trigger();
+  assert.ok(b, 'the Add space trigger is drawn');
+  assert.equal(b.getAttribute('aria-haspopup'), 'menu');
+  assert.equal(b.getAttribute('aria-expanded'), 'false', 'it starts collapsed');
+  open(d);
+  assert.equal(d.menu().classList.contains('open'), true, 'a click opens the menu');
+  assert.equal(b.getAttribute('aria-expanded'), 'true', 'an open menu says expanded');
+  b.onclick({ stopPropagation() {} });
+  assert.equal(d.menu().classList.contains('open'), false, 'a second click closes it');
+  assert.equal(b.getAttribute('aria-expanded'), 'false', 'a closed menu says collapsed');
+});
+
+test('Escape closes the menu and gives the keyboard back to the trigger', () => {
+  const d = mount(deckLayout());
+  const b = d.trigger();
+  open(d);
+  const first = d.items().find((i) => !i.disabled);
+  assert.equal(d.document.activeElement, first, 'opening focuses the first enabled item');
+  d.menu().onkeydown({ key: 'Escape' });
+  assert.equal(d.menu().classList.contains('open'), false, 'Escape closes it');
+  assert.equal(b.getAttribute('aria-expanded'), 'false', 'and the trigger says so');
+  assert.equal(d.document.activeElement, b, 'and the keyboard goes back to the trigger');
+});
+
+test('arrows, Home and End walk the enabled items', () => {
+  const d = mount(deckLayout());
+  open(d);
+  const items = d.items();
+  assert.equal(items.length, 2, 'both add-space items are drawn');
+  assert.deepEqual(items.map((i) => i.disabled), [false, false], 'both are enabled');
+  const key = (k) => {
+    let prevented = false;
+    d.menu().onkeydown({ key: k, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  assert.equal(d.document.activeElement, items[0]);
+  assert.equal(key('ArrowDown'), true, 'the arrow is handled');
+  assert.equal(d.document.activeElement, items[1], 'down moves to the next item');
+  key('ArrowDown');
+  assert.equal(d.document.activeElement, items[0], 'down wraps to the first');
+  key('ArrowUp');
+  assert.equal(d.document.activeElement, items[1], 'up wraps to the last');
+  key('Home');
+  assert.equal(d.document.activeElement, items[0], 'Home is the first item');
+  key('End');
+  assert.equal(d.document.activeElement, items[1], 'End is the last item');
+});
+
+test('a disabled item is skipped by the walk', () => {
+  const d = mount(deckLayout(), { windows: false });
+  open(d);
+  const items = d.items();
+  assert.equal(items[0].disabled, false);
+  assert.equal(items[1].disabled, true, 'Window space is disabled here');
+  assert.equal(d.document.activeElement, items[0]);
+  d.menu().onkeydown({ key: 'ArrowDown', preventDefault() {} });
+  assert.equal(d.document.activeElement, items[0], 'down stays on the one enabled item');
+  d.menu().onkeydown({ key: 'End', preventDefault() {} });
+  assert.equal(d.document.activeElement, items[0], 'End is the last enabled item, not the disabled one');
+});
+
+test('an item still adds its space and closes the menu', async () => {
+  const d = mount(deckLayout());
+  const before = d.layout.spaces.length;
+  open(d);
+  d.items()[0].onclick();
+  assert.equal(d.menu().classList.contains('open'), false, 'the menu closes after the action');
+  assert.equal(d.trigger().getAttribute('aria-expanded'), 'false', 'the redrawn trigger is collapsed');
+  await new Promise((r) => setTimeout(r, 350)); // the page saves a moment after the edit
+  assert.equal(d.saved.length, 1, 'the new space was saved');
+  assert.equal(d.saved[0].spaces.length, before + 1, 'Tile space added one space');
+});
