@@ -6,6 +6,8 @@
 // Run with: node mac/mesh/test/pending-forget.test.js
 'use strict';
 
+process.env.TWINDESK_NO_FX2 = '1'; // the fast-file session, not the files engine
+
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { once } = require('node:events');
@@ -13,6 +15,8 @@ const { test } = require('node:test');
 const WebSocket = require('ws');
 const { Server } = require('../server.js');
 const { Pairing } = require('../pairing.js');
+const { Sessions } = require('../session.js');
+const MeshFx = require('../../../shared/meshfx.js');
 const P = require('../../../shared/protocol.js');
 const { loadTestCert, memoryStorage, waitFor } = require('./lib/mesh.js');
 
@@ -114,7 +118,7 @@ async function newSocket(h) {
   await waitFor(() => [...h.server.sockets].some((ctx) => !before.has(ctx) && !ctx.authed), 'the moving socket');
   return { ...c, ctx: [...h.server.sockets].find((ctx) => !before.has(ctx) && !ctx.authed) };
 }
-const resume = (h, session, move) => h.server._resume(move.ctx, { t: P.T.HELLO, id: h.deviceId, resume: session.ctx.resumeKey });
+const resume = (h, move, key) => h.server._resume(move.ctx, { t: P.T.HELLO, id: h.deviceId, resume: key });
 async function settle(h, sockets) {
   for (const ws of sockets) { if (ws.readyState === 1) ws.close(); await closed(ws); }
   await waitFor(() => h.server.sockets.size === 0, 'the sockets to go');
@@ -124,9 +128,11 @@ test('a Mesh session that lost its pairing is not resumed', async (t) => {
   const h = await hub(t);
   const session = await openSession(h);
   const move = await newSocket(h);
+  const resumeKey = session.ctx.resumeKey;
   try {
     h.pairing.forget(h.deviceId);
-    resume(h, session, move);
+    assert.strictEqual(h.server.clients.has(h.deviceId), false, 'out of the registry synchronously');
+    resume(h, move, resumeKey);
     await waitFor(() => move.seen.some((m) => m.t === P.T.ERROR), 'the refusal on the moving socket');
     assert.strictEqual(resumed(move.seen), false, 'no resumed welcome');
     await waitFor(() => badToken(session.seen), 'BAD_TOKEN to the forgotten device');
@@ -140,10 +146,11 @@ test('a Mesh re-pair with a new token cannot resume the old session', async (t) 
   const h = await hub(t);
   const session = await openSession(h);
   const move = await newSocket(h);
+  const resumeKey = session.ctx.resumeKey;
   try {
     h.setToken(P.randomHex(32));
     h.save();
-    resume(h, session, move);
+    resume(h, move, resumeKey);
     await waitFor(() => move.seen.some((m) => m.t === P.T.ERROR), 'the refusal on the moving socket');
     assert.strictEqual(resumed(move.seen), false, 'no resumed welcome');
     assert.strictEqual(badToken(move.seen), true, 'the same refusal an unknown token gets');
@@ -156,13 +163,14 @@ test('a Mesh token rotation with a retained hash still resumes', async (t) => {
   const h = await hub(t);
   const session = await openSession(h);
   const move = await newSocket(h);
+  const resumeKey = session.ctx.resumeKey;
   try {
     const oldHash = h.pairing.paired.find((x) => x.id === h.deviceId).tokenHash;
     h.setToken(P.randomHex(32));
     h.save();
     h.pairing.paired = h.pairing.paired.map((x) => (x.id === h.deviceId ? { ...x, oldHashes: [oldHash] } : x));
     h.pairing._save();
-    resume(h, session, move);
+    resume(h, move, resumeKey);
     await waitFor(() => move.seen.some((m) => m.t === P.T.WELCOME && m.resumed === true), 'the resumed welcome');
   } finally {
     await settle(h, [move.ws, session.ws]);
@@ -190,6 +198,9 @@ test('a Mesh rotation during the wait sets pairId at the commit', async (t) => {
 test('a Mesh re-pair retires the session that was already live', async (t) => {
   const h = await hub(t);
   const session = await openSession(h);
+  const sessions = new Sessions({ server: h.server });
+  const view = sessions.get(h.deviceId);
+  const fxToken = view.ctx.fx;
   const pair = await dial(h.server.port);
   try {
     const nonce = P.randomHex(16);
@@ -202,7 +213,64 @@ test('a Mesh re-pair retires the session that was already live', async (t) => {
     await waitFor(() => pair.seen.some((m) => m.t === P.T.PAIR_OK), 'the pairing to finish');
     await waitFor(() => badToken(session.seen), 'the old session revoked');
     assert.strictEqual(h.server.clients.size, 0, 'no live session survives the new credential');
+    assert.strictEqual(view.ctx, null, 'the fast-file session is retired');
+    assert.strictEqual(MeshFx.route([view], { headers: { 'x-twindesk-fx': fxToken } }, {}), false, 'its token is refused');
   } finally {
     await settle(h, [pair.ws, session.ws]);
+  }
+});
+
+test('Forget retires a Mesh fast-file session at once', async (t) => {
+  const h = await hub(t);
+  const sessions = new Sessions({ server: h.server });
+  const session = await openSession(h);
+  const view = sessions.get(h.deviceId);
+  const fxToken = view.ctx.fx;
+  try {
+    h.pairing.forget(h.deviceId);
+    assert.strictEqual(h.server.clients.has(h.deviceId), false, 'out of the registry synchronously');
+    assert.strictEqual(view.ctx, null, 'the fast-file session is retired');
+    assert.strictEqual(MeshFx.route([view], { headers: { 'x-twindesk-fx': fxToken } }, {}), false, 'its token is refused');
+  } finally {
+    await settle(h, [session.ws]);
+  }
+});
+
+test('a released Mesh session cannot resume', async (t) => {
+  const h = await hub(t);
+  const session = await openSession(h);
+  const move = await newSocket(h);
+  const resumeKey = session.ctx.resumeKey;
+  try {
+    h.server.release(session.ctx);
+    assert.strictEqual(h.server.clients.has(h.deviceId), true, 'release keeps the entry until its close');
+    resume(h, move, resumeKey);
+    await waitFor(() => move.seen.some((m) => m.t === P.T.ERROR), 'the refusal on the moving socket');
+    assert.strictEqual(resumed(move.seen), false, 'no resumed welcome');
+  } finally {
+    await settle(h, [move.ws, session.ws]);
+  }
+});
+
+test('a Mesh reconnect under the same id finishes the old session once', async (t) => {
+  const h = await hub(t);
+  const a = await openSession(h);
+  a.ctx.ws.close = () => {}; // the old close stays pending
+  let closedEvents = 0;
+  h.server.on('closed', (ctx) => { if (ctx === a.ctx) closedEvents += 1; });
+  const b = await dial(h.server.port);
+  try {
+    b.ws.send(JSON.stringify({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: h.deviceId, name: 'Phone', os: P.OS.MAC, token: h.token(), fx: 1, fx2: 1 }));
+    await waitFor(() => [...h.server.sockets].some((ctx) => ctx !== a.ctx && !ctx.authed && ctx.pendingId === h.deviceId && ctx.fx2Waited), 'the new hello waiting');
+    h.release();
+    await waitFor(() => h.server.clients.get(h.deviceId) && h.server.clients.get(h.deviceId) !== a.ctx, 'the replacement session');
+    assert.strictEqual(h.server.sockets.has(a.ctx), false, 'the old session is finished synchronously');
+    h.server._onSocketClose(a.ctx.ws); // the real close, arriving late
+    assert.strictEqual(closedEvents, 1, 'one close event for the old session');
+  } finally {
+    b.ws.close();
+    await closed(b.ws);
+    a.ws.terminate();
+    await waitFor(() => h.server.sockets.size === 0, 'the sockets to go');
   }
 });

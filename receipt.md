@@ -19408,3 +19408,75 @@ Node: `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH=$HOME/Projects/mj/bobo-audi
 - `android/` was not edited (Lane 632 owns it).
 
 
+
+# Receipt: the one session end, before the socket's (SubQ implementation sub-agent, lane 612 round 3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d2160a0f-57a6a3fbd4b8805c`, branch `t3/d2160a0f`.
+- On top of `60d61a85`. One local commit holds the fix, the tests, the docs and this receipt. No push,
+  no stash, no force.
+
+## The gap and the fix
+
+Round 2 cleared `current` / `clients` at revocation but left the logical close to the real socket
+callback. Meanwhile B could connect, so that callback saw B as current and skipped the cleanup that
+asks for the current session (input release, KVM home, Mesh session retirement). A message already
+queued on the socket and a fast-file token could also outlive the revocation.
+
+- `mac/server.js`, `mac/mesh/server.js`: `_finishClose(ctx)` runs the one `_onSocketClose` now, then
+  detaches the socket (and its alt) so the real close is ignored. `_revokeCtx` calls it, and the
+  replacement branch of `authenticate` calls it for the old ctx too.
+- `_onMessage` ignores a released or closing ctx, so a queued message reaches no feature.
+- The synchronous `closed` event lets `mac/mesh/session.js` retire the fast-file view (`setCtx(null)`)
+  at once; `MeshFx.route` then refuses its token. No edit was needed there.
+- `mac/peer.js` was not edited.
+
+## Close-event listeners and why each runs once
+
+One emission per session: `_onSocketClose` is called once by `_finishClose`, and the later real close
+returns on `ws.detached`. The same ctx is passed.
+
+- Take the ctx: `mac/pairing.js`, `mac/mesh/pairing.js`, `mac/peer.js` (forwards only an authed
+  ctx), `mac/mesh/session.js`, `mac/mesh/links.js`, `mac/ssh-client.js`, `mac/companion-advertise.js`,
+  `mac/embedded-tailnet.js`, `mac/drop.js`.
+- Read `server.current` (or the feature's own state) to decide: `mac/input.js` (two), `mac/kvm.js`,
+  `mac/clipboard.js`, `mac/notifs.js`, `mac/audio.js`, `mac/stream.js`, `mac/mesh/stream.js`,
+  `mac/apps.js`, `mac/appsend.js`, `mac/pcview.js`, `mac/pcapps.js`, `mac/pairsync.js`, `mac/phone.js`,
+  `mac/phone-bridge.js`, `mac/mesh/phone-bridge.js`, `mac/phoneview.js`, `mac/filesend.js`,
+  `mac/dragin.js`, `mac/lockview.js`, `mac/main.js`, `mac/mesh/main.js`, `mac/services.js`.
+  At emission `_onSocketClose` has already removed this ctx, so "no current session" means this one;
+  they see the right session, once.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
+`~/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Item | Check | Before (`60d61a85`) | After |
+|---|---|---|---|
+| 1 | `node --test mac/test/direct-pairing.test.js` | `1`: held key/button and queued message failed | `0` |
+| 1 | `node --test mac/mesh/test/pending-forget.test.js` | `1`: fast-file retirement and same-id reconnect failed | `0` |
+| 2 | queued message after Forget / Disconnect reaches no feature | `1` | `0` |
+| 2 | fast-file token refused right after Forget, and after a re-pair | `1` | `0` |
+| 3 | synchronous registry, original resume key, separate `released` case | `1` (registry/view assertions) | `0` |
+| — | Every test naming server.js, the hub, resume, input or kvm (135 files) | not changed | `0` each, except `shared/test/movebench.js` (`1`: needs `ws`; the gate excludes it) |
+| — | `node --check` on changed JS | | `0` |
+| — | `git diff --check` | | `0` |
+
+## Mutations (one scratch copy, restored between runs, no symlink into a checkout)
+
+| Removed protection | Exit | Failing test |
+|---|---|---|
+| `_finishClose` at Direct revocation | `1` | Direct: authority at once, held key/button |
+| `_finishClose` at Mesh revocation | `1` | Mesh: resume after Forget, fast-file retirement |
+| `_finishClose` at a Mesh same-id reconnect | `1` | Mesh: the old session finishes once |
+| Queued-message drop in Direct | `1` | Direct: a message after Disconnect |
+| Mesh resume closing guard | `1` | Mesh: a released session cannot resume |
+| Re-pair `revokeDevice` | `1` | Direct re-pair retirement; Mesh re-pair retirement and token |
+
+## Limits
+
+- Loopback sockets, a held readiness promise and the real server/pairing/session classes. The delayed
+  close is the test's no-op `close` plus a later `_onSocketClose`, not a slow TCP handshake.
+- The input case drives the real `Input` with a fake helper and display; no key or button reaches a Mac.
+- `shared/test/movebench.js` could not run here (its own `ws` lookup), and no app was built or signed.
+  The commit was not pushed.
