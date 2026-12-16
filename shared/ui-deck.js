@@ -58,6 +58,7 @@
       let caps = {};
       let saveTimer = null;
       let tryNote = '';
+      let sizeFocus = ''; // the size radio that takes the keyboard back after the next side draw
 
       const where = el('p', { class: 'deck-where' });
       const spacesBar = el('div', { class: 'deck-spaces', attrs: { role: 'tablist', 'aria-label': t('Spaces') } });
@@ -436,6 +437,8 @@
         // This paints only the side. draw() records what the whole page shows once it is done;
         // called alone, it leaves the record unknown so the next refresh draws fully.
         devKey = '';
+        const focusSize = sizeFocus; // consumed by this draw, even when there is no tile left
+        sizeFocus = '';
         const tl = sel();
         const p = page();
         if (!p) return;
@@ -476,7 +479,11 @@
           if (ne && ne.wide && x.w === 1 && M.fits(page(), x.x, x.y, 2, 1, x.id)) x.w = 2;
           tryNote = '';
         }));
-        const sizes = el('div', { class: 'deck-sizes', attrs: { role: 'radiogroup', 'aria-label': t('Size') } }, SIZES.map(([w, h]) => {
+        // The sizes as one radio group: one tab stop (the checked size, else the first one that
+        // can be picked), arrows stepping through the pickable ones only, and the focus put back
+        // on the checked radio after the redraw a pick causes.
+        const sizes = el('div', { class: 'deck-sizes', attrs: { role: 'radiogroup', 'aria-label': t('Size') } });
+        const sizeBtns = SIZES.map(([w, h]) => {
           const on = tl.w === w && tl.h === h;
           const fits = M.fits(page(), tl.x, tl.y, w, h, tl.id);
           const b = el('button', { class: `deck-size${on ? ' on' : ''}`, disabled: !fits && !on, attrs: { role: 'radio', 'aria-checked': String(on), title: fits || on ? '' : t('No room for this size here') } });
@@ -484,9 +491,26 @@
           shape.style.width = `${w * 7 + (w - 1) * 2}px`;
           shape.style.height = `${h * 7 + (h - 1) * 2}px`;
           b.append(shape, el('span', { text: `${w}×${h}` }));
-          b.onclick = () => change(() => { L = M.resize(L, tl.id, w, h); });
-          return b;
-        }));
+          b.onclick = () => { sizeFocus = `${w}x${h}`; change(() => { L = M.resize(L, tl.id, w, h); }); };
+          return { w, h, b, on };
+        });
+        const stop = sizeBtns.find((x) => x.on) || sizeBtns.find((x) => !x.b.disabled);
+        for (const x of sizeBtns) {
+          x.b.setAttribute('tabindex', x === stop ? '0' : '-1');
+          x.b.onkeydown = (e) => {
+            const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[e.key];
+            if (!step || e.altKey || e.ctrlKey || e.metaKey) return;
+            e.preventDefault();
+            // A left or right arrow follows the reading direction, as the segmented control does.
+            const across = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+            const rtl = across && typeof getComputedStyle === 'function' && getComputedStyle(sizes).direction === 'rtl';
+            const list = sizeBtns.filter((z) => !z.b.disabled);
+            const i = list.indexOf(x);
+            if (i < 0) return;
+            list[(i + (rtl ? -step : step) + list.length) % list.length].b.onclick();
+          };
+          sizes.append(x.b);
+        }
         const rows = [
           actionRow,
           ...options(tl, set),
@@ -526,6 +550,11 @@
           UI.button(t('Delete'), () => remove(tl.id), 'small destructive'),
         ]));
         side.replaceChildren(panel(t('Tile'), rows));
+        // The radios were rebuilt with the side: the size just picked takes the keyboard back.
+        if (focusSize) {
+          const x = sizeBtns.find((z) => `${z.w}x${z.h}` === focusSize);
+          if (x && !x.b.disabled) x.b.focus();
+        }
       }
       function spacePanel(s) {
         return panel(t('Space'), [
