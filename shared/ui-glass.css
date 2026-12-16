@@ -99,6 +99,8 @@
 .glass .btn.primary, .glass .dv-qs-tile.on, .glass .msg-pill.on {
   background: var(--accent-fill); border-color: var(--accent-rim); box-shadow: var(--accent-lift);
 }
+/* A danger answer stays red: the accent fill above is for the ordinary primary button. */
+.glass .btn.primary.danger { background: var(--bad); border-color: var(--bad); box-shadow: var(--shadow); }
 .glass .switch:checked { background: var(--accent-fill); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18); }
 /* The sidebar's selection: a brighter pane of glass, tinted by the accent; the text stays the text. */
 .glass .nav-item.active, .glass .phone-tile.active {
