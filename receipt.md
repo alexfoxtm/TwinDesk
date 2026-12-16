@@ -13265,3 +13265,40 @@ The baseline run used the pre-change `shared/ui-nowplaying.js` with the new test
 - The now-playing check drives a synthetic DOM stub in Node; no browser, accessibility tree or screen reader is involved, and nothing here is evidence about how a screen reader actually speaks the values. It asserts the `aria-valuetext` attributes only.
 - `phones.test.js` is a two-process loopback simulation with fake phones; no device was touched.
 - No real phone, media or user data was used; no build, signing, install or push ran.
+
+---
+
+# Receipt: Now Playing stale seek and volume interactions (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-f0c7a831-3c805cb437674283`
+- Base: `b586ac6c` (R2 HOLD: a replaced phone or track kept the old slider interaction)
+- Files: `shared/ui-nowplaying.js`, `shared/test/ui-nowplaying-a11y.js`, `docs/tests.md` and this receipt.
+- Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0).
+- `NODE_PATH=/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-dec11-coordinator-ba-4c6183476d125dfa/node_modules` for the Mesh phones suite (`ws`); no install here.
+- No real data, phone, device input, contacts, signing, stash, push, delegation or heavy build.
+
+The phone identity is `s.phone.connected.id` (`mac/phone.js` `get view`, the same field `shared/ui-kinds.js` uses). A changed phone id or track metadata (app, title, artist, album, duration) starts a new generation: an in-flight drag ends, a pending volume timeout is cleared, and the volume quiet period is reset so the new phone's level paints at once. A seek release whose drag began in an older generation sends nothing, and a volume callback whose captured generation is no longer current sends nothing. Same-track drags and the existing input/change routing are unchanged.
+
+## Red on baseline, green at head
+
+| Tree | Command | Exit |
+|---|---|---|
+| Baseline `b586ac6c` source, new test | `node shared/test/ui-nowplaying-a11y.js` | 1 (`AssertionError: the replacement repaints over the stale drag`: actual `'500'`, expected `'167'`) |
+| Fixed | `node shared/test/ui-nowplaying-a11y.js` | 0 (`ui-nowplaying-a11y: ok`) |
+
+The baseline run used the unmodified worktree source with the new test; nothing was checked out, stashed or reverted.
+
+## Other suites
+
+| Check | Command | Exit |
+|---|---|---|
+| Syntax | `node --check shared/ui-nowplaying.js` and `node --check shared/test/ui-nowplaying-a11y.js` | 0 each |
+| Play one | `node shared/test/play-one.js` | 0 (`play-one: passed`) |
+| Mac features render | `node shared/test/i18n-mac-features.js` | 0 (`audio, notifications, mount, phone and clipboard rendering with literal data passed`) |
+| Mesh phones | `NODE_PATH=… node mac/mesh/test/phones.test.js` | 0 (every case `passed: …`; only Mesh server/pairing log lines) |
+
+## Limits
+
+- The synthetic DOM is a Node stub: no browser, accessibility tree, screen reader or real range-drag gesture is exercised. Events are dispatched by hand and timeouts are fired by hand.
+- Track identity uses the metadata the phone sends (there is no track id), so a metadata change within one track also ends a drag; that is the safe direction.
+- No phone, media or user data was used, and nothing was installed, signed, pushed or delegated.

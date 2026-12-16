@@ -137,6 +137,9 @@ UI.nowPlaying = () => {
   let now = null;
   let lastArt = null;
   let dragging = false;
+  let dragGen = null; // the drag in flight, by the generation it started in
+  let trackGen = 0; // bumped when the phone or track changes: a release from an older one is not it
+  let trackKey = null; // the phone and track the sliders belong to: a change resets them
   const pos = () => (now.playing ? now.position + (Date.now() - now.at) * (now.speed || 1) : now.position);
   const jump = (ms) => {
     if (!now || !now.seek || !(now.duration > 0)) return;
@@ -160,6 +163,7 @@ UI.nowPlaying = () => {
   const paint = (r, k) => r.style.setProperty('--np-k', (k * 100).toFixed(1) + '%');
   seek.addEventListener('input', () => {
     dragging = true;
+    dragGen = trackGen;
     paint(seek, seek.value / 1000);
     if (now && now.duration > 0) {
       const at = clock(now.duration * seek.value / 1000);
@@ -169,7 +173,11 @@ UI.nowPlaying = () => {
   });
   seek.addEventListener('change', () => {
     dragging = false;
-    if (!now || !now.seek || !(now.duration > 0)) return tick();
+    // A release from a drag that began on another track or phone (no input since the replacement):
+    // its thumb was never the new one's, so it seeks nothing. A change with no drag at all routes.
+    const stale = dragGen != null && dragGen !== trackGen;
+    dragGen = null;
+    if (stale || !now || !now.seek || !(now.duration > 0)) return tick();
     const p = Math.round(now.duration * seek.value / 1000);
     api.phoneMedia({ a: 'seek', pos: p });
     now = { ...now, position: p, at: Date.now() };
@@ -184,7 +192,15 @@ UI.nowPlaying = () => {
     paint(vol, vol.value / 100);
     vol.setAttribute('aria-valuetext', vol.value + '%'); // the level, not 0–100
     clearTimeout(vol.timer);
-    vol.timer = setTimeout(() => api.deviceDo && api.deviceDo({ do: 'volume', stream: 'media', level: vol.value / 100 }), 80);
+    // The level and the phone it was dragged on: a callback that fires after a replacement does
+    // nothing, instead of setting the old level on the new phone.
+    const key = trackKey;
+    const level = vol.value / 100;
+    vol.timer = setTimeout(() => {
+      vol.timer = null;
+      if (key !== trackKey) return;
+      if (api.deviceDo) api.deviceDo({ do: 'volume', stream: 'media', level });
+    }, 80);
   });
   const volBox = el('div', { class: 'np-volbox', title: t('Media volume') }, [el('span', { class: 'np-ico', attrs: { 'aria-hidden': 'true' } }, [svg(VOL)]), vol]);
   let here = false;
@@ -270,6 +286,19 @@ UI.nowPlaying = () => {
       const m = s.phoneMedia;
       now = UI.isPhone(s) && m && m.now ? m.now : null;
       box.hidden = !now;
+      // The phone and the track these sliders belong to. A new one (or none) ends a drag that was
+      // in flight, drops a pending volume command, and shows the new phone's level at once
+      // instead of holding the old one for the debounce's quiet period.
+      const phoneId = (s.phone && s.phone.connected && s.phone.connected.id) || '';
+      const key = now ? [phoneId, now.app, now.title, now.artist, now.album, now.duration].join('\n') : null;
+      if (key !== trackKey) {
+        trackKey = key;
+        trackGen++;
+        dragging = false;
+        clearTimeout(vol.timer);
+        vol.timer = null;
+        volAt = 0;
+      }
       if (!now) return;
       if (now.art !== lastArt) {
         lastArt = now.art;
