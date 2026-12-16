@@ -16820,3 +16820,51 @@ On `34ad3b2c` the first test failed (`covered cell 0,0 is not a tab stop`, actua
 - That the Mac recounts a session's ago, a quota's left and a build's ago on every poll is read from `shared/deck-agents.js`'s source, not observed by the fixture; so is that its cached session path flips working → idle at 10 quiet minutes (the test sets the state directly).
 - Only the Deck Node tests ran; not the full hosted gate and no Mac, Android or iOS build.
 - No real data, device or screen input, contacts, signing, stash, push, delegation or heavy build. No `node_modules` was needed. The Git actions are one fast-forward and this local commit.
+
+---
+
+# Receipt: integrate the held Deck drag delta onto the staged Deck chain
+
+- Worktree: `.t3/worktrees/twindesk/t3-f9788877-9cf79b8e4c74f56d`, branch `t3/integrate-drag-delta`.
+- Base: clean checkout fast-forwarded `94eb6cd1..b363d159` (`git merge --ff-only`, exit `0`). No push, no stash.
+- Integrated: only `e01ea615..dd750f7b`, one commit `dd750f7b` ("Keep a held Deck drag or resize across the 3 s refresh"), by `git cherry-pick` (exit `0`, no conflict; `docs/tests.md` auto-merged). Its code head is `9eab4f30` in this tree, with this receipt appended.
+
+## Why
+
+`e01ea615` and `b363d159` hold the same `shared/ui-deck.js` blob (`5e25cf05`) and `dd750f7b`'s parent is `e01ea615`, so the drag delta applies on the staged chain with no reconciliation. The delta marks a drag or resize as held, defers a changed fetch instead of rebuilding the grid under the gesture, ends a resize on `pointercancel`, and draws the remembered fetch once the gesture ends. The digest compare and the 300 ms save are unchanged, so the prior digest behaviour is kept.
+
+## Exact source blobs
+
+| File | This tree | Equal to |
+|---|---|---|
+| `shared/ui-deck.js` | `6b70617dc09ea728756ea3b951b3015fd70ccac0` | `dd750f7b`'s blob |
+| `shared/test/ui-deck-drag-refresh.js` | `778fbf486f701d6b911acacbb0b09a574adc062d` | `dd750f7b`'s blob |
+| `docs/tests.md` | `3c454cde` | `b363d159`'s `4eb109dc` plus exactly the one `Deck drag and resize refresh` row |
+
+`git diff b363d159 HEAD --stat` is those three files only (381 insertions, 4 deletions), and `git diff --check b363d159 HEAD` exits `0`. `receipt.md` keeps its prefix and this section is appended once.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; no log kept past this receipt)
+
+| Check | Command | Exit |
+|---|---|---|
+| Drag and resize refresh | `node shared/test/ui-deck-drag-refresh.js` | `0` (`ui-deck-drag-refresh: 14/14 pass`) |
+| Red, drag test against `e01ea615`'s source | `DECK_SRC=…/ui-deck-e01ea615.js node shared/test/ui-deck-drag-refresh.js` | `1` (`10/14 pass, 4 fail`) |
+| Deck field | `node shared/test/ui-deck-field.js` | `0` |
+| Deck grid | `node shared/test/ui-deck-grid.js` | `0` |
+| Deck refresh | `node shared/test/ui-deck-refresh.js` | `0` (`ui-deck-refresh: ok`) |
+| Deck engine | `node shared/test/deck.js` | `0` (`deck: ok`) |
+| Deck Android | `node shared/test/deck-android.js` | `0` (`deck-android: ok`) |
+| Deck apps | `node shared/test/deck-apps.js` | `0` (`deck-apps: ok`) |
+| Deck catalog | `node shared/test/deck-catalog.js` | `0` (`deck-catalog: ok`) |
+| Deck iOS | `node shared/test/deck-ios.js` | `0` (`deck-ios: ok`) |
+| Deck look | `node shared/test/deck-look.js` | `0` |
+| Deck OBS IPC | `node shared/test/deck-obs-ipc.js` | `0` |
+| Mac Deck apps | `node mac/test/deck-apps.js` | `0` (`mac deck-apps: ok`) |
+| Mesh Deck apps | `node --test mac/mesh/test/deck-apps.test.js` | `0` with `NODE_PATH` at an existing worktree's `node_modules` (`ws`); without it `1` (`Cannot find module 'ws'`) |
+| Syntax | `node --check shared/ui-deck.js`, `node --check shared/test/ui-deck-drag-refresh.js` | `0` both |
+
+## Limits
+
+- The DOM and UI kit are synthetic: no real browser, Electron window, phone, screen reader or Deck device; a native drag is modelled as "the source must stay attached".
+- Only the Deck Node tests ran; not the full hosted gate and no Mac, Android or iOS build.
+- No real data, device or screen input, contacts, signing, stash, push, delegation or heavy build. No per-worktree install: no `node_modules` exists in this checkout or the main one, so the mesh suite read `ws` through `NODE_PATH` from an existing worktree. The red file was lane scratch and is deleted. The Git actions are one fast-forward, one cherry-pick and this local commit.
