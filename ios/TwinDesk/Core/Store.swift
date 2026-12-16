@@ -113,6 +113,23 @@ final class Store {
 
     func putHost(_ h: Computer, _ list: String = "hosts", newPairing: Bool = false) {
         lock.lock(); defer { lock.unlock() }
+        putHostLocked(h, list, newPairing: newPairing)
+    }
+
+    // Writes a welcomed host only while the pairing this connection started from is still the
+    // saved one (or nothing was saved then and nothing is now). A Forget or a re-pairing that
+    // lands while its welcome is on the way replaces the record under this same lock, so the
+    // old welcome writes nothing back.
+    @discardableResult
+    func commitWelcome(_ h: Computer, _ list: String = "hosts", from started: PairRecord?) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let saved = readHosts(list).first { $0.id == h.id }
+        guard PairRecord.allows(started, saved: saved.map { PairRecord(id: $0.id, fp: $0.fp, token: $0.token) }) else { return false }
+        putHostLocked(h, list)
+        return true
+    }
+
+    private func putHostLocked(_ h: Computer, _ list: String, newPairing: Bool = false) {
         let hosts = readHosts(list)
         if list == "hosts", newPairing || !hosts.contains(where: { $0.id == h.id && $0.fp == h.fp && $0.os == h.os && $0.token == h.token }) {
             d.removeObject(forKey: TaskAlerts.preferenceKey(h.id))
@@ -220,5 +237,14 @@ final class Store {
     var lastHostId: String? {
         get { d.string(forKey: "lastHost") }
         set { d.set(newValue, forKey: "lastHost") }
+    }
+}
+
+extension PairRecord {
+    // The saved record a connection starts from. Nil: nothing saved yet (a first pairing), or an
+    // incomplete record.
+    init?(_ h: Computer?) {
+        guard let h, !h.id.isEmpty, !h.fp.isEmpty, !h.token.isEmpty else { return nil }
+        self.init(id: h.id, fp: h.fp, token: h.token)
     }
 }
