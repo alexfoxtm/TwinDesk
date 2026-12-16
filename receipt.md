@@ -15963,3 +15963,28 @@ Each exited 0. Synthetic DOM only. No device, audio or screen reader check.
 - No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
 - No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
 - Only these two Node checks ran, not the full hosted gate. This receipt is the only kept evidence.
+
+---
+
+# Receipt: Overview recent clips focus on 994e0ccb (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-197d44c0-0aade08bc8216c7d`, branch `t3/overview-clipboard-focus`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 994e0ccb` (424 commits, no conflicts, no stash, no push).
+- Delta: only `435ddc36..3d118d13`, the one commit `3d118d13` ("Keep focus on a surviving Copy/Open across the Overview's 15 s rebuild"), applied with `git cherry-pick -n`. `shared/ui-device-parts.js`'s staged change is identical to the delta's, and `shared/test/device-overview-focus.js` is the same blob (`036dc3c3`).
+- `docs/tests.md`: one conflict, between the `435ddc36` Clipboard page repaint row (outside the delta, and its `mac/test/clipboard-page-feed.js` does not exist in this tree) and the delta's Overview row. Resolved to every existing row plus the Overview recent clips focus row, once.
+- Activity is preserved: the delta changes only the device Overview's recent clips list in `shared/ui-device-parts.js`; Activity (`shared/ui-timeline.js`) is untouched and `shared/test/timeline.js` passes.
+- `receipt.md`: this receipt appended once; the base's receipts are unchanged.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin)
+
+| Check | Command | Exit |
+|---|---|---|
+| Overview focus | `node shared/test/device-overview-focus.js` | `0` (`the 15 s rebuild keeps a surviving Copy/Open focus and leaves other focus alone`) |
+| Timeline / Activity | `node shared/test/timeline.js` | `0` |
+| Mac features i18n | `node shared/test/i18n-mac-features.js` | `0` (`audio, notifications, mount, phone and clipboard rendering with literal data passed`) |
+
+## Limits
+
+- The DOM is synthetic in Node (vm): the suite reads the focus calls the page makes, not a rendered Mac window, an accessibility tree or real Electron focus and CSS.
+- No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
+- No real clipboard, data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
+- Only the three named Node suites ran, not the full hosted gate. This receipt is the only kept evidence.
