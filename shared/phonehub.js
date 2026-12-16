@@ -36,6 +36,11 @@ const isPhone = (ctx) => !!ctx && P.isPhoneOs(ctx.os); // an iPhone answers Phot
 const sameConnection = (a, b) => a?.conn === b?.conn && a?.deviceId === b?.deviceId;
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 const picture = (v, max) => (typeof v === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= max ? v : '');
+// Android's message-store row ids are signed 64-bit Longs. Compare them as BigInt: a 19-digit
+// value is exact there, where a JS number would round it past the maximum or onto a neighbour.
+const LONG_MAX = 9223372036854775807n;
+const positiveLong = (v) => typeof v === 'string' && /^\d{1,19}$/.test(v) && BigInt(v) > 0n && BigInt(v) <= LONG_MAX;
+const rowId = (v) => typeof v === 'string' && /^[sm]\d{1,19}$/.test(v) && positiveLong(v.slice(1));
 
 // What the pages may ask the phone for, and which switch it needs.
 const ASKS = {
@@ -121,6 +126,9 @@ class PhoneHub extends EventEmitter {
     }
     const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws) => isPhone(ctx) && fn(m, ctx, ws));
     on(T.HUB_STATE, (m, ctx, ws) => {
+      // The role below may only come from the phone and session connected now, on the
+      // connection it is on now: a late state from a replaced socket grants nothing.
+      const live = this.livePhone(ctx, ws);
       const perm = (x) => (x && ['ok', 'partial', 'ask', 'none'].includes(x.perm) ? x.perm : 'ask');
       const missing = (x) => (x && Array.isArray(x.missing) ? x.missing.filter((s) => typeof s === 'string').slice(0, 8) : []);
       const bt = m.bt && typeof m.bt === 'object' ? m.bt : {};
@@ -154,7 +162,11 @@ class PhoneHub extends EventEmitter {
           perm: perm(m.messages), missing: missing(m.messages),
           sims: m.messages && Array.isArray(m.messages.sims) ? m.messages.sims.filter((x) => x && Number.isInteger(x.id)).slice(0, 4).map((x) => ({ id: x.id, label: str(x.label, 40) })) : [], // texts' SIMs (two or more)
           mms: !!(m.messages && m.messages.mms), // sends pictures and group texts
-          readState: !!(m.messages && m.messages.readState === true), // holds Android's texting-app role: may write the message store (sms.readstate)
+          // Holds Android's texting-app role (may write the message store, sms.readstate), from
+          // the live Android connection with the read permission: ask, none or a missing read
+          // grants nothing even when the phone says it holds the role.
+          readState: !!live && live.os === P.OS.ANDROID && !!(m.messages && m.messages.readState === true) &&
+            ['ok', 'partial'].includes(perm(m.messages)) && !missing(m.messages).includes('read'),
         },
         media: {
           perm: perm(m.media),
@@ -238,10 +250,19 @@ class PhoneHub extends EventEmitter {
   // names its socket (server.outbound) has none while that socket is released or closing, so a
   // late file listing or completion, or a read-state receipt, is dropped even when ctx is the
   // phone's own session object. A link with no outbound() at all (truly socketless) keeps the
-  // session check alone.
+  // session check alone, but a released session is not live even as the same object.
   livePhone(ctx, ws) {
     const phone = this.currentPhone(ctx, ws);
-    if (!phone) return null;
+    if (!phone || phone.released === true) return null;
+    if (typeof this.server.outbound === 'function' && !this.server.outbound(phone)) return null;
+    return phone;
+  }
+
+  // The phone connected now, while it is a live Android route: what a message-store write
+  // (sms.readstate) needs, with its session.
+  livePhoneNow() {
+    const phone = this.phone;
+    if (!phone || phone.released === true || phone.authed === false || phone.os !== P.OS.ANDROID) return null;
     if (typeof this.server.outbound === 'function' && !this.server.outbound(phone)) return null;
     return phone;
   }
@@ -570,17 +591,19 @@ class PhoneHub extends EventEmitter {
         // so the phone says it holds that role (hub.state messages.readState), and the request is
         // from the phone and session connected now, with one action and the field it needs.
         const allowed = this.state?.messages;
-        if (!allowed || allowed.readState !== true || !this.samePhone(m.phone)) return false;
+        if (!allowed || allowed.readState !== true) return false;
+        if (!['ok', 'partial'].includes(allowed.perm) || (allowed.missing || []).includes('read')) return false;
+        if (!this.samePhone(m.phone) || !this.livePhoneNow()) return false;
         const op = ['archive', 'read', 'unread', 'allRead'].includes(m.op) ? m.op : '';
         if (!op) return false;
         out.op = op;
         const ref = str(m.ref, 60);
         if (ref) out.ref = ref;
         if (op === 'archive') {
-          if (typeof m.thread !== 'string' || !/^\d{1,18}$/.test(m.thread) || !(Number(m.thread) > 0)) return false;
+          if (!positiveLong(m.thread)) return false;
           out.thread = m.thread;
         } else if (op !== 'allRead') {
-          if (typeof m.id !== 'string' || !/^[sm]\d{1,18}$/.test(m.id) || !(Number(m.id.slice(1)) > 0)) return false;
+          if (!rowId(m.id)) return false;
           out.id = m.id;
         }
         break;

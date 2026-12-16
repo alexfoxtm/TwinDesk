@@ -31,7 +31,7 @@ function setup({ messages = true, outbound = false } = {}) {
   const data = [];
   hub.on('data', (m) => data.push(m));
   hub.started();
-  const state = (msgs) => server.emit(`t:${T.HUB_STATE}`, { t: T.HUB_STATE, messages: msgs }, phone, ws);
+  const state = (msgs, ctx = phone, socket = ws) => server.emit(`t:${T.HUB_STATE}`, { t: T.HUB_STATE, messages: msgs }, ctx, socket);
   const from = (m, ctx = phone, socket = ws) => server.emit(`t:${m.t}`, m, ctx, socket);
   const asks = () => sent.filter((m) => m.t === T.SMS_READ_STATE);
   const send = (msg) => hub.act({ do: 'send', msg: { ...msg, phone: { deviceId: phone.deviceId, session: hub.view.session } } });
@@ -61,6 +61,12 @@ function accepted() {
     [{ t: T.SMS_READ_STATE, op: 'archive', thread: '7' }, { t: T.SMS_READ_STATE, op: 'archive', thread: '7' }],
     [{ t: T.SMS_READ_STATE, op: 'read', id: 's12' }, { t: T.SMS_READ_STATE, op: 'read', id: 's12' }],
     [{ t: T.SMS_READ_STATE, op: 'unread', id: 'm12' }, { t: T.SMS_READ_STATE, op: 'unread', id: 'm12' }],
+    // Android's row ids are Longs: the exact positive maximum (19 digits) is passed unchanged,
+    // and no 19-digit value is rounded through a JS number.
+    [{ t: T.SMS_READ_STATE, op: 'archive', thread: '9223372036854775807' }, { t: T.SMS_READ_STATE, op: 'archive', thread: '9223372036854775807' }],
+    [{ t: T.SMS_READ_STATE, op: 'archive', thread: '1'.repeat(19) }, { t: T.SMS_READ_STATE, op: 'archive', thread: '1'.repeat(19) }],
+    [{ t: T.SMS_READ_STATE, op: 'read', id: 's9223372036854775807' }, { t: T.SMS_READ_STATE, op: 'read', id: 's9223372036854775807' }],
+    [{ t: T.SMS_READ_STATE, op: 'unread', id: 'm' + '1'.repeat(19) }, { t: T.SMS_READ_STATE, op: 'unread', id: 'm' + '1'.repeat(19) }],
   ]) {
     const before = f.asks().length;
     assert.equal(f.send(msg), true, `${msg.op} is accepted with the role`);
@@ -105,10 +111,10 @@ function refused() {
   for (const op of ['delete', '', undefined, 'read ']) {
     assert.equal(f.send({ t: T.SMS_READ_STATE, op }), false, `op ${JSON.stringify(op)} refuses`);
   }
-  for (const thread of [undefined, '', '0', '-1', 'x7', '7.5', 7, '1'.repeat(19)]) {
+  for (const thread of [undefined, '', '0', '-1', 'x7', '7.5', 7, '9223372036854775808', '9'.repeat(19), '1'.repeat(20)]) {
     assert.equal(f.send({ t: T.SMS_READ_STATE, op: 'archive', thread }), false, `archive thread ${JSON.stringify(thread)} refuses`);
   }
-  for (const id of [undefined, '', 'x12', 's', 's0', 's-1', 'm12x', 12, 's' + '1'.repeat(19)]) {
+  for (const id of [undefined, '', 'x12', 's', 's0', 's-1', 'm12x', 12, 's9223372036854775808', 'm' + '9'.repeat(19), 's' + '1'.repeat(20)]) {
     assert.equal(f.send({ t: T.SMS_READ_STATE, op: 'read', id }), false, `read id ${JSON.stringify(id)} refuses`);
     assert.equal(f.send({ t: T.SMS_READ_STATE, op: 'unread', id }), false, `unread id ${JSON.stringify(id)} refuses`);
   }
@@ -159,8 +165,62 @@ function answers() {
   assert.equal(released.data.length, 0, 'a released session drops the reply');
 }
 
+// ---- the role and the action belong to the live Android connection and session ----
+function guards() {
+  const f = setup();
+  f.state({ perm: 'ok', readState: true });
+  assert.equal(f.hub.view.perm.messages.readState, true, 'the live connection sets the role');
+
+  // A socket the phone has replaced: its late state never sets the role.
+  const old = f.phone, oldWs = f.ws;
+  const replacement = phoneOf(sock());
+  f.server.current = replacement;
+  f.server.emit('client', replacement);
+  f.state({ perm: 'ok', readState: true }, old, oldWs);
+  assert.equal(f.hub.view.perm?.messages?.readState, false, 'a state from the replaced socket sets no role');
+  f.state({ perm: 'ok', readState: true }, replacement, replacement.ws);
+  assert.equal(f.hub.view.perm.messages.readState, true, 'the replacement sets it');
+
+  // The role needs the read permission: ask and none never grant it, and a missing read does not.
+  for (const perm of ['ask', 'none']) {
+    f.state({ perm, readState: true }, replacement, replacement.ws);
+    assert.equal(f.hub.view.perm.messages.readState, false, `perm ${perm} sets no role`);
+  }
+  f.state({ perm: 'partial', missing: ['read'], readState: true }, replacement, replacement.ws);
+  assert.equal(f.hub.view.perm.messages.readState, false, 'a missing read permission sets no role');
+  f.state({ perm: 'partial', missing: ['send'], readState: true }, replacement, replacement.ws);
+  assert.equal(f.hub.view.perm.messages.readState, true, 'a missing send permission keeps the role');
+
+  // Only an Android phone holds it.
+  const iphone = { ...replacement, os: P.OS.IOS };
+  f.server.current = iphone;
+  f.server.emit('client', iphone);
+  f.state({ perm: 'ok', readState: true }, iphone, iphone.ws);
+  assert.equal(f.hub.view.perm.messages.readState, false, 'an iPhone sets no role');
+
+  // A socket-backed route with no live outbound has none, and sends nothing.
+  const n = setup({ outbound: true });
+  n.state({ perm: 'ok', readState: true });
+  assert.equal(n.hub.view.perm.messages.readState, true, 'a live outbound sets the role');
+  n.server.outbound = () => null;
+  n.state({ perm: 'ok', readState: true });
+  assert.equal(n.hub.view.perm.messages.readState, false, 'a null outbound sets no role');
+  assert.equal(n.send({ t: T.SMS_READ_STATE, op: 'allRead' }), false, 'a null outbound refuses the action');
+
+  // A released session refuses the action and its own socketless receipt.
+  const r = setup();
+  r.state({ perm: 'ok', readState: true });
+  assert.equal(r.send({ t: T.SMS_READ_STATE, op: 'allRead' }), true, 'a live session sends it');
+  r.phone.released = true;
+  assert.equal(r.send({ t: T.SMS_READ_STATE, op: 'allRead' }), false, 'a released session refuses the action');
+  const before = r.data.length;
+  r.from({ t: T.SMS_READ_STATE_DONE, op: 'read', id: 's12', ok: true });
+  assert.equal(r.data.length, before, 'a released same-object socketless receipt reaches nothing');
+}
+
 role();
 accepted();
 refused();
 answers();
-console.log('phonehub read state: the role is shown, only a held role with Messages on and the current phone and session sends a valid action, and only that phone on its live connection gets the reply');
+guards();
+console.log('phonehub read state: the role is shown only from the live Android connection with the read permission, only a held role with Messages on and the current phone and session sends a valid 19-digit-safe action, and only that phone on its live connection gets the reply');
