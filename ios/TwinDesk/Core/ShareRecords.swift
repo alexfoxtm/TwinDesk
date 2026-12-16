@@ -11,20 +11,24 @@ struct ShareRecord: Codable, Equatable {
     let id: String // the computer it belongs to ("" for a share made with none paired)
     let salt: String // random per entry: equal pairings still give different proofs
     let proof: String
-    let ask: Bool? // needs an explicit choice: an old record (nil) does not
+    // waiting | choice | sending. nil: a record from before the states existed (read as choice).
+    let state: String?
+    let target: String? // the share target picked for sending ("" = the connected computer)
 
-    init(file: String, id: String, salt: String, proof: String, ask: Bool? = nil) {
+    init(file: String, id: String, salt: String, proof: String, state: String? = nil, target: String? = nil) {
         self.file = file
         self.id = id
         self.salt = salt
         self.proof = proof
-        self.ask = ask
+        self.state = state
+        self.target = target
     }
 }
 
 // What the waiting list needs of its records, so ios/test can run it with a store that fails.
 protocol ShareRecordSink {
-    func load() -> [ShareRecordStore.Found]
+    // nil: the records could not be read now (not the same as none).
+    func load() -> [ShareRecordStore.Found]?
     @discardableResult func put(_ record: ShareRecord, for key: String) -> Bool
     @discardableResult func remove(_ key: String) -> Bool
 }
@@ -50,10 +54,10 @@ extension ShareOwner {
         return (0..<16).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &rng)) }.joined()
     }
 
-    static func record(file: String, owner: ShareOwner?, ask: Bool = false) -> ShareRecord {
+    static func record(file: String, owner: ShareOwner?, state: String? = nil, target: String? = nil) -> ShareRecord {
         let salt = newSalt()
         let proof = owner?.proof(salt: salt) ?? ""
-        return ShareRecord(file: file, id: owner?.id ?? "", salt: salt, proof: proof, ask: ask ? true : nil)
+        return ShareRecord(file: file, id: owner?.id ?? "", salt: salt, proof: proof, state: state, target: target)
     }
 }
 
@@ -71,8 +75,9 @@ struct ShareRecordStore: ShareRecordSink {
 
     init(dir: URL) { self.dir = dir }
 
-    func load() -> [Found] {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
+    func load() -> [Found]? {
+        guard FileManager.default.fileExists(atPath: dir.path) else { return [] }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return nil }
         return names.filter { $0.hasSuffix(".json") && Self.safe(String($0.dropLast(".json".count))) }.sorted().compactMap { name in
             let key = String(name.dropLast(".json".count))
             // Not readable now (file protection, a read error) is not damage: left for the next

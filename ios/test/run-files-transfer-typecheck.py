@@ -94,6 +94,20 @@ __BATCH__
     func adopt(_ url: URL) {}
     func flushShares() {}
     func cancel(_ id: String) {}
+    var waitingRows: [WaitingShares.Row] = []
+    func waitingComputer(_ id: String) -> String? { nil }
+    func sendWaiting(_ url: URL) {}
+    func removeWaiting(_ url: URL) {}
+}
+
+enum WaitingShares {
+    struct Row: Identifiable, Equatable {
+        let id: URL
+        let name: String
+        let computerId: String
+        let state: String
+        let saved: Bool
+    }
 }
 """
 
