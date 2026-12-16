@@ -82,6 +82,7 @@ UI.tab({
     // With a phone: its own card on top, with the way to its wireless debugging (Connection).
     const adbBtn = UI.button(I18n.t('Wireless Debugging'), () => (UI.goSection ? UI.goSection('connection', 'adb') : UI.go('connection')), 'small');
     const viaRow = UI.row(I18n.t('Control the phone with'), '', [via.el, adbBtn]);
+    via.el.setAttribute('aria-label', I18n.t('Control the phone with')); // the row's label, as the group's name
     const viaCard = UI.card(I18n.t('Phone'), [viaRow]);
     // A row whose label follows the other computer's name (UI.names fills it on render).
     const peerRow = (label, hint, controls) => {
