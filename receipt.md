@@ -20316,3 +20316,80 @@ The repeating work is listed in full in the lane's answer. The three loops that 
 - The clipboard watch used to run on between two sessions and marked a copy made there as seen, so it was not sent at the next connection. With the watch stopped, it would have been. The watch's start after an earlier session now marks what is on the clipboard as seen.
 - Peer's timer also retried a phone host that could not start (no identity while locked, no port) every 5 s. That is now a reason for the timer.
 - The rules are in `ios/test/idle-work.swift` (exit 0); their use in `Clip.swift` and `Peer.swift` is typechecked and read, not run.
+
+---
+
+# Receipt: ReZume bug hunt, lane 699 (off, right thing, right device, opening, ends)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-05987fc1-a97a8de2b285631c`
+- Branch: `t3/699-rezume`, from `c0d4734b` (`alexfoxtm/main` today).
+- Code head: `771cf7c4`; this receipt commit is on top.
+- Scope: ReZume under `mac/` and `shared/`; the phones' half read only. No wire change, no new
+  setting, no new screen.
+
+## Found and fixed
+
+Each case is one line of `node shared/test/rezume-guards.js` (a new suite, in the CI gate's
+`shared/test/*.js`). On `c0d4734b` the suite is 1/11 (exit 1); after, 11/11 (exit 0).
+
+| # | Group and case | Verdict | Fix | Test case | Before | After |
+|---|---|---|---|---|---|---|
+| 1 | 1 · the front app was read while the other side had ReZume off (the menu bar setting alone kept the poll going) | broken | `_timers`: looking needs the other side's policy on | off there: the front app is not read… | FAIL | ok |
+| 2 | 1, 4 · Send to a phone whose ReZume is off opened the tab through wireless debugging anyway; Send from this computer off was ignored | broken | `push`: both are checked before the adb path | Send to: nothing to a phone whose ReZume is off… | FAIL | ok |
+| 3 | 1, 3 · a take for an offer of the session before (after Forget, a re-pair or a reconnect) sent the file | broken | `_reset(ended)`: the session's offers are cleared | a take for the session before's offer… | FAIL | ok |
+| 4 | 3 · one offer taken twice sent the document (or streamed the window) twice | broken | `_taken`: the offer is dropped once handled | one offer taken twice… | FAIL | ok |
+| 5 | 4 · an iPhone's `rz.offer` window was shown and accepted (the Mac started taking its windows); only Android was excluded | broken | `_windowsOn`: a phone is not a computer (`P.isPhoneOs`) | an iPhone's window offer… | FAIL | ok |
+| 6 | 1 · a document taken, then ReZume switched off: the late file still opened | broken | `apply`: off ends a waiting document; `received` then takes nothing | a document that arrives after ReZume was switched off… | FAIL | ok |
+| 7 | 5 · shutdown left the pending look timer and the front watch on | broken | `shutdown`: clears the poke timer, stops the watch | shutdown clears the pending look… | FAIL | ok |
+| 8 | 4 · a failed open (no browser) rejected out of `take()` with nothing shown | broken | `take`: caught, shown as the message, returns false | a failed open is shown… | FAIL | ok |
+| 9 | 2, 3 · an app read through wireless debugging, dismissed, was never offered again (its id is the package), even after leaving and returning | broken | `_askPhone`: the dismissal is let go once another app came in front | a dismissed app… is offered again after it was left | FAIL | ok |
+| 10 | 1 · nothing about what is open (address, title, path) in a log line | right, unpinned | none | no address, title or path in the log | ok | ok |
+| 11 | 1 · the apps never offered (Finder, Dock, System Settings, TwinDesk, Electron; Safari, Chrome, Word, Spotify are) | right, unpinned; `SKIP` was not exported | `mac/activity.js` exports `SKIP` | the apps mac/activity.js never offers | FAIL (no export) | ok |
+
+The existing `shared/test/rezume.js` used one offer id for two takes (live, then copy), which case 4
+now refuses; that block re-offers the document before the copy take, and asserts a second take of
+one offer sends once and is answered as gone.
+
+## Removed-rule proof
+
+In a scratch worktree of `c0d4734b` (`~/orca/tmp/rz-base`, a real checkout, removed after), the fixed
+`shared/rezume.js` was put back and one rule removed at a time; each removal failed exactly its own
+case:
+
+| Removed | Case that failed |
+|---|---|
+| the session's offers cleared | a take for the session before's offer… |
+| one answer per offer | one offer taken twice… |
+| windows only to a computer | an iPhone's window offer… |
+| looking only while the pair is on | off there: the front app is not read… |
+| a waiting document ends with the switch | a document that arrives after… |
+| shutdown clears the look and the watch | shutdown clears the pending look… |
+| a failed open is shown | a failed open is shown… |
+| Send to keeps the Send switch and the other side's state | Send to: nothing to a phone… |
+| a dismissed app comes back | a dismissed app… offered again |
+
+## Left
+
+- **Private windows are offered today.** `mac/activity.js:35` (Safari's `windows[0].currentTab`) and
+  `mac/activity.js:38` (a Chromium's `windows[0].activeTab`) have no private/incognito check, so a tab
+  in a private window is read like any other. Not fixed here: a JXA change can only be proven by
+  running it against the Mac's front app, which this lane may not read, and a test of a helper
+  alone would not run the code under test. It needs a Mac run.
+- `settings.rezume.with` survives Forget, and a re-pair with the same id is with it again: the pick
+  is a saved setting (kept while a device is away, by design and by `shared/test/rezume-solo.js`).
+  Whether Forget should clear it belongs to the pairing files, another lane.
+- The expected file batch registered with `mac/drop.js` is not withdrawn when the switch goes off
+  (that file is another lane); the file would land in the cache, which is emptied at quit.
+- A stale detect answer can offer the previous app for up to one poll. The next look corrects it.
+- A tab's URL is sent whole, a token in its query included. No rule says to strip it, and nothing
+  logs it.
+
+## Not checked
+
+- The JXA scripts' real behavior (osascript), the Dock stub, the Electron notification and taskbar
+  window, and anything that opens a real app or URL: this lane must not read the Mac's front app.
+- The phones' half: `android/.../Rezume.kt`, `RezumeWatchTest.kt`, `ios/TwinDesk/Core/Files.swift`.
+- A live pairing or Forget, a real WebDAV mount of a live document (`shared/test/rzlive.js` covers
+  its decisions only), and a real phone.
+- Every `shared/test/*.js` except `movebench.js` was run: all pass. `mac/mesh/test/phones.test.js`
+  and `streams.test.js` pass with `NODE_PATH` set to the Mac checkout's `node_modules`.
