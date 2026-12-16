@@ -35,6 +35,9 @@ function attachReceipts(shelf, receipts, latestPhoto = () => null, recheckPhoto 
     ranked.sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
     photoPath = typeof photo?.path === 'string' ? photo.path : null;
     photoReceived = ranked.some(item => item.path === photoPath);
+    // The photo is pinned first, outside that order: the sort is the received files' (Recent and
+    // LocalSend receipts), newest first. The tab's shared step says only that received order: only
+    // Direct supplies a photo (mac/main.js; mac/mesh/main.js does not).
     return photoPath ? [{ path: photoPath, identity: photo.identity, photo }, ...ranked] : ranked;
   };
   const sources = shelf._sources.bind(shelf);

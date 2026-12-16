@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. -->
+<!-- Rendered fixture for mac/dev/shelf-layout-check.js: the real shared/ui-shelf.js drawing in the
+     real shared/ui-shelf.css, with a minimal UI kit so the tab can be built. Synthetic state only:
+     no window, shelf, file or device. The check sets ?width= and reads #layout-check. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="../../shared/ui-shelf.css">
+  <style>
+    html, body { margin: 0; background: #f2f2f5; }
+    body { width: 380px; }
+    #host { padding: 0; }
+    .shelf-demo-wrap { padding: 0; }
+    #layout-check { display: none; }
+  </style>
+</head>
+<body>
+<div id="host"></div>
+<pre id="layout-check"></pre>
+<script>
+  'use strict';
+  document.body.style.width = `${Number(new URLSearchParams(location.search).get('width') || 380)}px`;
+
+  // The real shared/ui-shelf.js builds the tab; only its drawing is measured here.
+  window.I18n = { t: (key) => key };
+  const el = (tag, props = {}, kids = []) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === 'class') n.className = v;
+      else if (k === 'text') n.textContent = v;
+      else n[k] = v;
+    }
+    n.append(...[].concat(kids));
+    return n;
+  };
+  window.UI = {
+    el,
+    switch() { const input = document.createElement('input'); input.type = 'checkbox'; return { el: input, set(v) { input.checked = !!v; } }; },
+    button(label) { const b = document.createElement('button'); b.textContent = label; return b; },
+    row(label, hint, controls = []) {
+      return el('div', { class: 'row' }, [
+        el('div', {}, [el('span', { text: label }), el('span', { text: hint })]),
+        el('div', {}, controls.map((c) => c.el || c)),
+      ]);
+    },
+    card(title, rows) { return el('div', { class: 'card' }, [el('div', { class: 'card-title', text: title }), ...rows]); },
+  };
+</script>
+<script src="../../shared/ui-shelf.js"></script>
+<script>
+  'use strict';
+  const tab = UI.shelfTab({ setFiles() {}, showFileShelf() {} });
+  document.getElementById('host').append(tab.card);
+
+  const svg = document.querySelector('.shelf-demo');
+  const frame = svg.getBoundingClientRect();
+  const scale = frame.width / 320;
+  const shapes = [];
+  const overflow = [];
+  for (const n of svg.querySelectorAll('*')) {
+    const r = n.getBoundingClientRect();
+    if (!r.width && !r.height) continue;
+    const box = { tag: n.tagName, cls: n.getAttribute('class') || '',
+      x: (r.left - frame.left) / scale, y: (r.top - frame.top) / scale,
+      w: r.width / scale, h: r.height / scale };
+    shapes.push(box);
+    if (box.x < -0.5 || box.y < -0.5 || box.x + box.w > 320.5 || box.y + box.h > 170.5) overflow.push(box);
+  }
+  document.getElementById('layout-check').textContent = JSON.stringify({
+    width: document.body.getBoundingClientRect().width,
+    svg: { width: frame.width, height: frame.height, scale }, shapes, overflow,
+  });
+</script>
+</body>
+</html>

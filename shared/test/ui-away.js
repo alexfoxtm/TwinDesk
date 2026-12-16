@@ -51,7 +51,7 @@ for (const href of sheets) {
     }
   }
 }
-assert.ok(endless >= 15, `found only ${endless} endless animations: the stylesheet reading broke`);
+assert.ok(endless >= 14, `found only ${endless} endless animations: the stylesheet reading broke`);
 
 // Steady cues that used to repaint or reflow every frame, now transform and opacity only.
 // The upstream rules stay (a later sheet replaces them) so a sync does not have to merge them.
@@ -113,7 +113,6 @@ const LEFT = {
   'mg-pulse': 'box-shadow on one step of the mirroring guide',
   'mg-swipe': 'top on one step of the mirroring guide',
   'npop-ind': 'indeterminate progress',
-  'sh-dev': 'the shelf demo flashes a device outline',
 };
 for (const href of sheets) {
   if (href.endsWith('ui-away.css')) continue;
