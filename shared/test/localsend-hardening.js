@@ -427,7 +427,158 @@ async function group4() {
   console.log('group 4 (limits): ok');
 }
 
-const groups = [group1, group2, group3, group4];
+// A receiver written from the protocol text: a real TLS server on loopback, with the modes a
+// stranger can be in (refuse, redirect, take nothing, vanish on the upload). Nothing of ours.
+function fakeReceiver() {
+  const id = ls.makeIdentity();
+  const r = { id, mode: 'ok', prepares: [], uploads: [], cancels: [], redirected: 0, requests: 0, location: '' };
+  const info = { alias: 'Fake Phone', version: '2.1', deviceModel: 'Pixel', deviceType: 'mobile', fingerprint: id.fingerprint, download: true };
+  r.server = https.createServer({ key: id.keyPem, cert: id.certPem }, (req, res) => {
+    r.requests++;
+    const url = new URL(req.url, 'https://x');
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks);
+      const send = (status, obj, headers = {}) => { res.writeHead(status, obj ? { 'Content-Type': 'application/json', ...headers } : headers); res.end(obj ? JSON.stringify(obj) : undefined); };
+      if (req.method === 'GET' && url.pathname === `${API}/info`) return send(200, info);
+      if (url.pathname === `${API}/register`) return send(200, info);
+      if (url.pathname === `${API}/prepare-upload`) {
+        r.prepares.push({ pin: url.searchParams.get('pin'), dto: JSON.parse(body.toString()) });
+        if (r.mode === 'redirect') return send(302, null, { Location: r.location });
+        if (r.mode === 'no') return send(403, { message: 'Rejected' });
+        if (r.mode === 'empty') return send(200, { sessionId: 'empty', files: {} });
+        const ids = Object.keys(JSON.parse(body.toString()).files);
+        return send(200, { sessionId: 'S 1', files: Object.fromEntries(ids.map((k) => [k, `tok-${k}`])) });
+      }
+      if (url.pathname === `${API}/upload`) {
+        const fileId = url.searchParams.get('fileId');
+        if (r.mode === 'vanish') { req.socket.destroy(); return undefined; }
+        r.uploads.push({ fileId, body, length: req.headers['content-length'] });
+        return send(200);
+      }
+      if (url.pathname === `${API}/cancel`) { r.cancels.push(url.searchParams.get('sessionId')); return send(200); }
+      return send(404);
+    });
+  });
+  closers.push(() => { r.server.close(); r.server.closeAllConnections(); });
+  return new Promise((resolve) => r.server.listen(0, '127.0.0.1', () => { r.port = r.server.address().port; resolve(r); }));
+}
+
+// ---- 5. Sending: a receiver that refuses, redirects, takes nothing or vanishes; the person is
+// told, and the file being sent is only ever read. ----
+async function group5() {
+  const a = node('Sender');
+  a.seen = new Map();
+  a.on('transfer', (t) => a.seen.set(t.id, t));
+  await a.start();
+  const src = path.join(tmp, 'send-src');
+  fs.mkdirSync(src, { recursive: true });
+  const file = path.join(src, 'note.txt');
+  fs.writeFileSync(file, 'the bytes to send');
+  const before = { body: fs.readFileSync(file, 'utf8'), mtime: fs.statSync(file).mtimeMs };
+
+  const r = await fakeReceiver();
+  const peer = await a.probe('127.0.0.1', r.port);
+  assert.ok(peer.verified);
+  const sendOne = async () => {
+    const id = a.send(peer.id, [file]);
+    const end = await until(() => { const t = a.seen.get(id); return t && t.state !== 'waiting' && t.state !== 'running' ? t : null; }, 'the transfer ends');
+    return end;
+  };
+
+  // A receiver that says no.
+  r.mode = 'no';
+  assert.deepStrictEqual((( { state, error }) => [state, error])(await sendOne()), ['declined', 'declined']);
+  assert.strictEqual(r.uploads.length, 0);
+
+  // One that redirects elsewhere: not followed, and the other address is never asked.
+  const elsewhere = https.createServer({ key: r.id.keyPem, cert: r.id.certPem }, (_req, res) => { r.redirected++; res.end(); });
+  await new Promise((resolve) => elsewhere.listen(0, '127.0.0.1', resolve));
+  closers.push(() => { elsewhere.close(); elsewhere.closeAllConnections(); });
+  r.mode = 'redirect';
+  r.location = `https://127.0.0.1:${elsewhere.address().port}${API}/prepare-upload`;
+  assert.deepStrictEqual((( { state, error }) => [state, error])(await sendOne()), ['failed', 'answer']);
+  assert.strictEqual(r.redirected, 0, 'the redirect is not followed');
+
+  // One that takes none of the files, though it answered the session.
+  r.mode = 'empty';
+  const none = await sendOne();
+  assert.strictEqual(none.state, 'done');
+  assert.strictEqual(r.uploads.length, 0);
+
+  // One that vanishes in the middle of the upload: the other side is told it is off, and the
+  // transfer fails.
+  r.mode = 'vanish';
+  const gone = await sendOne();
+  assert.deepStrictEqual([gone.state, gone.error], ['failed', 'unreachable']);
+  await until(() => r.cancels.includes('S 1'), 'the cancel arrives after the upload died');
+
+  // The file that was sent is the same file: same bytes, same time.
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), before.body);
+  assert.strictEqual(fs.statSync(file).mtimeMs, before.mtime);
+  a.stop();
+  console.log('group 5 (sending): ok');
+}
+
+// ---- 6. Discovery: a datagram is anyone's. Malformed, spoofed and echoed ones change nothing;
+// a device moves only when its own certificate is seen at the new address; old ones expire. ----
+async function group6() {
+  const a = node('Discover');
+  await a.start();
+  const heard = (dto, address = '127.0.0.1') => a._onDatagram(Buffer.from(typeof dto === 'string' ? dto : JSON.stringify(dto)), { address });
+  const b = node('Peer');
+  await b.start();
+  const at = { address: '127.0.0.1' };
+
+  // Malformed and unusable datagrams: nothing is listed.
+  for (const bad of ['{nope', '[]', 'null', '"x"', '{"alias":""}', { alias: 'no fingerprint', fingerprint: 'short', protocol: 'https' }, { alias: 5, fingerprint: 'aa'.repeat(32) }]) heard(bad);
+  assert.strictEqual(a.peers().length, 0);
+  // A port that is not one falls back to the protocol's, as a device that gave none.
+  heard({ alias: 'huge port', fingerprint: 'aa'.repeat(32), port: 999999 });
+  assert.strictEqual(a.peers()[0].port, PORT);
+  a._peers.clear();
+  // A datagram as long as it likes is not read.
+  heard({ ...b.info(true), alias: 'x'.repeat(9000) });
+  assert.strictEqual(a.peers().length, 0);
+  // Our own echo, even said back at us, is not a device.
+  heard(a.info(true));
+  assert.strictEqual(a.peers().length, 0);
+
+  // A device is listed as it says, then checked; a datagram can't rename one that was proven.
+  heard(b.info(true));
+  const peer = await until(() => a.peers().find((p) => p.fingerprint === b.fingerprint && p.verified), 'it is verified');
+  heard({ ...b.info(true), alias: 'Printer (do not use)' });
+  await sleep(100);
+  assert.strictEqual(a.peers().find((p) => p.fingerprint === b.fingerprint).alias, 'Peer');
+
+  // It moves only when its certificate is seen at the new address: a datagram alone does not.
+  const moved = node('Peer moved', { dir: b.o.dir }); // the same identity, another port
+  await moved.start();
+  assert.strictEqual(moved.fingerprint, b.fingerprint);
+  heard({ ...b.info(true), port: moved.port + 1 }); // nothing there
+  await sleep(150);
+  assert.strictEqual(a.peers().find((p) => p.fingerprint === b.fingerprint).port, b.port, 'not moved by a datagram alone');
+  heard({ ...b.info(true), port: moved.port });
+  await until(() => a.peers().find((p) => p.fingerprint === b.fingerprint).port === moved.port, 'moved after its certificate was seen');
+  assert.strictEqual(a.peers().filter((p) => p.fingerprint === b.fingerprint).length, 1);
+  // The address it left is not a second entry of it.
+  assert.ok(!a.peers().some((p) => p.fingerprint === b.fingerprint && p.port === b.port));
+
+  // A peer that is not heard from again expires; one that is, stays.
+  const old = a.peers().find((p) => p.fingerprint === b.fingerprint);
+  old.seen = Date.now() - 200_000;
+  a._expire();
+  assert.strictEqual(a.peers().length, 0, 'a silent peer expires');
+  heard(b.info(true));
+  await until(() => a.peers().length === 1, 'heard again');
+  a._expire();
+  assert.strictEqual(a.peers().length, 1, 'a fresh one stays');
+  a.stop();
+  console.log('group 6 (discovery): ok');
+}
+
+const groups = [group1, group2, group3, group4, group5, group6];
 
 (async () => {
   for (const group of groups) await group();
