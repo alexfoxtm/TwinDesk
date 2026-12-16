@@ -15731,3 +15731,46 @@ The red tree held copies of `shared/phonehub.js` (from `8d7663a9`), `shared/prot
 
 - The DOM and sockets are synthetic: no real browser, phone, Electron, UI or screen reader; no Android/iOS/Mac build and not the full hosted gate.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. `mac/node_modules` is shared from the main checkout; these tests need no install. The Git actions are the fast-forward and one local commit.
+
+---
+
+# Receipt: inputlane `:236` handshake timeout investigated (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-e729d912-5e0b64d9342fd378`, branch `t3/inputlane-fixture-race`.
+- Base: clean checkout fast-forwarded `94eb6cd1..51509747` (`git merge --ff-only 51509747`, exit 0). No push, no stash.
+- Files: this receipt only. No test change, no timeout change, no runtime change.
+- Head: this commit (the receipt is committed with it).
+
+## Finding
+
+The gate log (`phone476-gate/shared_test_inputlane.js.log`) is the whole failure:
+
+```
+Error: timed out
+    at until (.../shared/test/inputlane.js:16:33)
+    at async .../shared/test/inputlane.js:236:5
+```
+
+Line 236 is `await until(() => g.up && h.up);` in the two-lanes-on-127.0.0.1 block: `until`'s 2 s wall-clock poll for both UDP handshakes. `up` is set synchronously in the PONG handler (`_onPacket` → `_setUp(true)`) and the poll reads it every 5 ms, so there is no lost wakeup to race. Nothing in the file leaks into this block: the fake-`setTimeout` block restores `global.setTimeout` in `finally` (and its lane has no socket and no timer), `TWINDESK_NO_IL` is deleted after the kill-switch block, and every lane that has a socket is closed before the next block.
+
+## Evidence (scratch copy in `~/orca/tmp/td-inputlane-fixture-race`, not committed, deleted at finish)
+
+| Check | Result |
+|---|---|
+| `node shared/test/inputlane.js` x10, pinned `~/orca/tmp/node-22.24.0/bin/node` | `0` x10; 1.40-1.70 s each |
+| same x10, the PATH `node` (v26.15.0, what `gate.py` runs) | `0` x10; 1.43-1.78 s each |
+| handshake to both up, 20 pairs in one process | min 5 ms, median 6 ms, max 33 ms (the poll's limit is 2000 ms) |
+| 2100 ms blocked event loop inside the same poll | `timed out` at 2113 ms, the `:236` failure reproduced |
+| 50 ms after the loop resumes | `g.up true, h.up true`: the packets were queued, never lost |
+
+History: `receipt.md` already records this class at `:210` (`two tail resends`), `:225` (`a stranger's packet`), `:196` (`rtt`), and `:255` (`until(() => g.up, 4000)`, 1 in 40), and a parallel sweep where 2 of 511 checks failed and both passed isolated. The machine's load average during this investigation was 49.54/85.09/77.49 on 18 CPUs, the condition that starves a process for seconds.
+
+## Decision
+
+Not a proven fixture race: the timeout is a wall-clock deadline missed by a starved event loop, and the handshake itself is sound and fast. Per the brief, no fix: `shared/test/inputlane.js` is unchanged, no timeout was inflated, and no runtime file was touched.
+
+## Limits
+
+- The blocked-loop run proves the failure mode, not that this is what stalled the gate process; the gate log has no timing beyond the stack.
+- Sockets are loopback only, in one process; no device, helper or native lane.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
