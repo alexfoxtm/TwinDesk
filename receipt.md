@@ -13421,3 +13421,48 @@ The source commit tested on the host Node 26.15.0 because the 22.24.0 pin was no
 - Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
 - The red and mutant trees hold only a copy of `shared/ui-pfiles.js` with this tree's `shared/ui-share-lists.js` and test, so they are not full merges.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+
+---
+
+# Receipt: Phone Files inline draft and kind-change selection across a refresh (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-8aeb2d44-8cf022e7f71f2629`, branch `t3/pfiles-receipt-abort`.
+- Base: `8edfb7b7`, clean.
+- Files: `shared/ui-pfiles.js`, `shared/test/ui-pfiles.js`, `docs/tests.md`, this receipt. No other runtime file.
+
+## Change
+
+- `shared/ui-pfiles.js`: an open inline field now keeps what was typed and its exact selection across a rebuild. `paint()` captures `value`, `selectionStart`, `selectionEnd` and `selectionDirection` from the field it is about to replace, and the rebuilt field restores them after insertion, focused or not. Only a field that just opened still gets the default selection.
+- The kept draft carries an identity, `{ device, folder, epoch, name, dir, a }`, where `device` is the existing device-and-session key. A mismatch retires it, so another folder, a name that changed kind, another editor on the same row, or a new hub session of the same phone (even without a device-change event) cannot inherit it.
+- A listing whose chosen name returns as another kind drops that name from the selection, clears its anchor and disarms a pending Delete, instead of leaving a file's choice (and `Delete {file}?`) on a folder.
+
+## Regression first
+
+`shared/test/ui-pfiles.js` (red on the base, three failures):
+
+- `two quick refreshes keep a Rename draft or a Move destination...`: after two listings the Rename field held `a.txt` instead of the typed `b.txt`. The Move half is the reported case: a field temporarily unfocused came back empty, so Enter sent `to: ''` (the storage root).
+- `a kept draft applies only to the same editor, device, session, folder, name and kind`: the same-name folder left `a.txt` chosen, so the next row click deselected it and the Rename field never opened.
+- `a chosen file that returns as a same-name folder...`: `chosenNames()` was still `['a.txt']` and Delete stayed armed.
+
+The fixture's inputs now model a browser's text field: assigning `value` puts the caret at its end, and `setSelectionRange` stores the range and direction, so the tests pin the caret, not only the text.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `~/orca/tmp/t3-pfiles-draft-logs/` and the mutant logs in `~/orca/tmp/t3-pfiles-draft-mutants/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Base red (pinned), `8edfb7b7` source | `node shared/test/ui-pfiles.js` | `1` (3 fail: Rename draft, kind-change draft, folder left chosen) |
+| Mutant A: rebuild always uses the default value | `node shared/test/ui-pfiles.js` | `1` (`two refreshes keep the Rename draft`) |
+| Mutant B: identity ignores the device/session | `node shared/test/ui-pfiles.js` | `1` (`a session change retires the draft`) |
+| Mutant C: kind-change pruning removed | `node shared/test/ui-pfiles.js` | `1` (2 fail: draft test and folder-left-chosen test) |
+| Default, fixed (pinned) | `node shared/test/ui-pfiles.js` | `0` (16 tests: 15 pass, 0 fail, 1 skipped) |
+| Benchmark, fixed (pinned) | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (16 pass, 0 fail) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader. Focus and the text selection are the fixture's fields, not a real `HTMLInputElement`.
+- The Move case is one `fs.do` assertion (`to: 'Downloads/Reports'`); it does not exercise the phone's `FsBrowse` on the other end.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
+- The mutant trees hold only copies of `shared/ui-pfiles.js`, `shared/ui-share-lists.js` and the test, so they are not full merges.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.

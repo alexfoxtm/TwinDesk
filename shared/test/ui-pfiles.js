@@ -55,7 +55,9 @@ function mountPfiles({ offline = false } = {}) {
       hidden: false,
       disabled: false,
       checked: false,
-      value: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+      selectionDirection: 'none',
       textContent: '',
       _className: '',
       setAttribute(k, v) { this.attrs[k] = String(v); },
@@ -70,7 +72,14 @@ function mountPfiles({ offline = false } = {}) {
         for (let n = this; n; n = n.parentNode) if (n === document.body) { document.activeElement = this; return; }
       },
       select() {},
-      setSelectionRange() {},
+      setSelectionRange(start, end = start, direction = 'none') {
+        const len = String(this.value).length;
+        const s = Math.min(Math.max(0, start), len);
+        const e = Math.min(Math.max(s, end), len);
+        this.selectionStart = s;
+        this.selectionEnd = e;
+        this.selectionDirection = direction;
+      },
       contains(target) {
         for (let cur = target; cur; cur = cur.parentNode) if (cur === this) return true;
         return false;
@@ -123,6 +132,18 @@ function mountPfiles({ offline = false } = {}) {
     Object.defineProperty(node, 'className', {
       get() { return node._className; },
       set(v) { node._className = String(v || ''); node.classList.sync(node._className); },
+    });
+    // Like a text field: a value assignment leaves the caret at its end, and the
+    // selection is only what setSelectionRange (or the person) put there.
+    let value = '';
+    Object.defineProperty(node, 'value', {
+      configurable: true,
+      get: () => value,
+      set(v) {
+        value = String(v);
+        node.selectionStart = node.selectionEnd = value.length;
+        node.selectionDirection = 'none';
+      },
     });
     for (const [k, v] of Object.entries(props)) {
       if (k === 'class') node.className = v;
@@ -300,6 +321,11 @@ function mountPfiles({ offline = false } = {}) {
     .flatMap((row) => row.querySelector('.controls')?.children || [])
     .find((node) => node.tag === 'button' && node.textContent === text);
   const key = (input, k) => input._listeners.keydown.forEach((fn) => fn({ key: k }));
+  // What typing leaves behind: the text and an exact (possibly non-collapsed) selection.
+  const type = (input, text, start = text.length, end = start, direction = 'none') => {
+    input.value = text;
+    input.setSelectionRange(start, end, direction);
+  };
   const tick = () => new Promise((r) => setTimeout(r, 0));
   const changeDevice = () => {
     // Check the reset itself before showing the page can request another listing.
@@ -322,7 +348,7 @@ function mountPfiles({ offline = false } = {}) {
     asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, allBtn, clearBtn, status, live,
     state, render: () => render(state), body, document, browser, el,
     rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, done, drop, changeDevice, pressKey,
-    inputByLabel, buttonInList, key, tick, asBrowserCollection,
+    inputByLabel, buttonInList, key, type, tick, asBrowserCollection,
   };
 }
 
@@ -843,6 +869,103 @@ test('a same-folder refresh never pulls the keyboard into an inline field from o
   f.deliverList('', [{ name: 'b.txt', dir: true, n: 1 }]);
   await f.tick();
   assert.equal(f.inputByLabel('New name'), undefined, 'a same-name folder closes the stale editor');
+});
+
+test('two quick refreshes keep a Rename draft or a Move destination and its caret, and Enter acts on exactly that', async () => {
+  // Rename: the field keeps the typed name and the exact selection through two rebuilds.
+  const rename = mountPfiles();
+  rename.deliverList('', [{ name: 'a.txt', dir: false }]);
+  rename.clickNode(rename.rowByName('a.txt').label);
+  rename.clickNode(rename.renameBtn);
+  await rename.tick();
+  let field = rename.inputByLabel('New name');
+  field.focus();
+  rename.type(field, 'b.txt', 1, 4, 'backward');
+  rename.deliverList('', [{ name: 'a.txt', dir: false }]);
+  rename.deliverList('', [{ name: 'a.txt', dir: false }]);
+  field = rename.inputByLabel('New name');
+  assert.equal(field.value, 'b.txt', 'two refreshes keep the Rename draft');
+  assert.deepEqual([field.selectionStart, field.selectionEnd, field.selectionDirection], [1, 4, 'backward'], 'and its caret');
+  assert.equal(rename.document.activeElement, field, 'the focused field keeps the keyboard');
+  rename.key(field, 'Enter');
+  assert.deepEqual(rename.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'rename', path: 'a.txt', name: 'b.txt' });
+
+  // Move: a refresh while the field is temporarily unfocused must not empty the
+  // destination, which would move the file to the storage root on Enter.
+  const move = mountPfiles();
+  move.deliverList('', [{ name: 'a.txt', dir: false }]);
+  move.clickNode(move.rowByName('a.txt').label);
+  move.clickNode(move.moveBtn);
+  await move.tick();
+  field = move.inputByLabel('Move to');
+  field.focus();
+  move.type(field, 'Downloads/Reports', 4, 9, 'forward');
+  move.saveBtn.focus(); // the person looks at the bar, not the field
+  move.deliverList('', [{ name: 'a.txt', dir: false }]);
+  move.deliverList('', [{ name: 'a.txt', dir: false }]);
+  field = move.inputByLabel('Move to');
+  assert.equal(field.value, 'Downloads/Reports', 'two refreshes keep the Move destination');
+  assert.deepEqual([field.selectionStart, field.selectionEnd, field.selectionDirection], [4, 9, 'forward'], 'and its caret');
+  assert.equal(move.document.activeElement, move.saveBtn, 'a rebuild does not take the keyboard back');
+  field.focus();
+  move.key(field, 'Enter');
+  assert.deepEqual(move.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'a.txt', to: 'Downloads/Reports' });
+});
+
+test('a kept draft applies only to the same editor, device, session, folder, name and kind', async () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.renameBtn);
+  await f.tick();
+  let field = f.inputByLabel('New name');
+  field.focus();
+  f.type(field, 'draft.txt', 2, 5, 'forward');
+
+  // The same name as another kind closes the editor and retires its draft.
+  f.deliverList('', [{ name: 'a.txt', dir: true, n: 1 }]);
+  assert.equal(f.inputByLabel('New name'), undefined, 'a same-name folder closes the editor');
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.renameBtn);
+  await f.tick();
+  field = f.inputByLabel('New name');
+  assert.equal(field.value, 'a.txt', 'reopening starts from the name, not the old draft');
+
+  // Another session without a device-change event is another device for the draft.
+  field.focus();
+  f.type(field, 'other.txt', 1, 3, 'backward');
+  f.state.hub.session = 2;
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  field = f.inputByLabel('New name');
+  assert.equal(field.value, 'a.txt', 'a session change retires the draft');
+  assert.deepEqual([field.selectionStart, field.selectionEnd, field.selectionDirection], [5, 5, 'none'], 'and its caret');
+
+  // Another editor on the same row does not inherit it either.
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.key(f.inputByLabel('New name'), 'Escape');
+  f.clickNode(f.moveBtn);
+  await f.tick();
+  assert.equal(f.inputByLabel('Move to').value, '', 'Move starts empty');
+});
+
+test('a chosen file that returns as a same-name folder leaves the selection, the anchor and an armed Delete', () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.deleteBtn);
+  assert.equal(f.deleteBtn.textContent, 'Delete a.txt?');
+  assert.equal(f.deleteBtn.classList.contains('danger'), true);
+
+  f.deliverList('', [{ name: 'a.txt', dir: true, n: 1 }, { name: 'b.txt', dir: false }]);
+  assert.deepEqual(f.chosenNames(), [], 'the folder is not left chosen');
+  assert.equal(f.selBar.hidden, true);
+  assert.equal(f.deleteBtn.textContent, 'Delete', 'Delete is disarmed');
+  assert.equal(f.deleteBtn.classList.contains('danger'), false);
+
+  // The old anchor went with it: a Shift-click starts over instead of ranging from the folder.
+  f.clickNode(f.rowByName('b.txt').label, { shiftKey: true });
+  assert.deepEqual(f.chosenNames(), ['b.txt']);
 });
 
 test('an invalid Rename stays open and focused, an unchanged name returns to Rename, and a pruned choice does not reopen', async () => {

@@ -38,6 +38,7 @@ UI.tab({
     let confirmDelete = false;
     let editing = null; // { a, name, dir } for the inline rename or move field
     let paintedEditing = null; // the editing state the list was last drawn with
+    let editorDraft = null; // { edit, id, value, start, end, direction }: what was typed, for the same field's rebuild
     let listEpoch = 0; // bumped when the device or folder changes: a name cannot carry focus across
     let refs = 0;
 
@@ -161,6 +162,12 @@ UI.tab({
       const h = UI.state && UI.state.hub;
       return h ? `${h.deviceId || ''}\u0000${h.session == null ? '' : h.session}` : '';
     };
+    // What an inline field belongs to. A rebuild keeps what was typed only when every
+    // part matches, so a name that changes kind, another folder, or a new session of
+    // the same phone (even without a device-change event) cannot carry it over.
+    const editorId = (edit) => ({ device: deviceKey(), folder: cwd, epoch: listEpoch, name: edit.name, dir: edit.dir, a: edit.a });
+    const sameEditorId = (x, y) => !!x && !!y && x.device === y.device && x.folder === y.folder && x.epoch === y.epoch
+      && x.name === y.name && x.dir === y.dir && x.a === y.a;
 
     function open(path) {
       if (path !== cwd) { items = []; listEpoch++; } // the old rows belong to a different folder
@@ -235,7 +242,7 @@ UI.tab({
       chooseAll();
     });
 
-    function row(it) {
+    function row(it, draft) {
       const check = el('input', { type: 'checkbox', class: 'hub-fs-check', attrs: { 'data-literal': '', 'aria-label': tr('Choose {file}', { file: it.name }) } });
       check.checked = chosen.has(it.name);
       // A Shift-click ranges from the anchor. Its own toggle is left to happen: a prevented
@@ -255,7 +262,8 @@ UI.tab({
       const edit = editing;
       if (edit?.name === it.name) {
         const moving = edit.a === 'move';
-        const input = el('input', { class: 'hub-input hub-grow', type: 'text', value: moving ? '' : it.name, attrs: moving
+        const kept = draft && draft.edit === edit ? draft : null;
+        const input = el('input', { class: 'hub-input hub-grow', type: 'text', value: kept ? kept.value : (moving ? '' : it.name), attrs: moving
           ? { 'aria-label': tr('Move to'), placeholder: tr('Storage'), maxlength: '1000' }
           : { 'aria-label': tr('New name'), maxlength: '255' } });
         const done = (ok) => {
@@ -281,6 +289,8 @@ UI.tab({
           if (back && !back.hidden) back.focus();
         };
         input._editor = edit; // this state's field, for a rebuild that must decide whether to keep focus
+        input._editorId = editorId(edit); // and what it belongs to, for keeping what was typed
+        input._keptDraft = kept;
         input.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(true); else if (e.key === 'Escape') done(false); });
         r = UI.row('', '', [UI.button(tr(moving ? 'Move to' : 'Rename'), () => done(true), 'small primary'), UI.button(tr('Cancel'), () => done(false), 'small')]);
         r.querySelector('.text').replaceChildren(input);
@@ -332,6 +342,22 @@ UI.tab({
         if ((editing.a === 'move' ? moveBtn : renameBtn).hidden || !chosen.has(editing.name)
             || !it || !!it.dir !== editing.dir) editing = null;
       }
+      // What was typed and where the caret was survives the rebuild of the same field,
+      // even while it is temporarily unfocused; any identity mismatch retires it.
+      if (editing) {
+        for (const r of list.children) {
+          if (!r._editorInput) continue;
+          const input = r._editorInput;
+          if (input._editor === editing) {
+            editorDraft = { edit: editing, id: input._editorId, value: input.value,
+              start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection };
+          }
+          break;
+        }
+      } else editorDraft = null;
+      const draft = editing && editorDraft && editorDraft.edit === editing && sameEditorId(editorDraft.id, editorId(editing))
+        ? editorDraft : null;
+      if (editorDraft && !draft) editorDraft = null;
       // A rebuild is not a reason to move the keyboard. A focused row checkbox comes back
       // only on the same device, folder, row and kind, even while another row is edited; a
       // field takes it back only if it had it, and a newly opened one takes it once.
@@ -341,7 +367,7 @@ UI.tab({
         ? focusedRow._fsId : null;
       const editorIsNew = !!editing && paintedEditing !== editing;
       const takeEditorFocus = !!editing && (editorIsNew || !!(focused && focused._editor === editing));
-      list.replaceChildren(...items.map(row));
+      list.replaceChildren(...items.map((it) => row(it, draft)));
       if (!items.length) list.append(el('div', { class: 'hub-empty', text: asking === cwd ? tr('Loading…') : tr('This folder is empty') }));
       if (keepCheck && keepCheck.epoch === listEpoch
           && keepCheck.device === deviceKey() && keepCheck.folder === cwd) {
@@ -353,18 +379,20 @@ UI.tab({
         const check = again && again.querySelector('input');
         if (check) check.focus();
       }
-      if (takeEditorFocus) {
-        for (const r of list.children) {
-          if (!r._editorInput) continue;
-          r._editorInput.focus();
-          // Only a field that just opened gets the default selection; a rebuild must not
-          // move the caret of the one the person is already editing.
-          if (editorIsNew && editing.a !== 'move') {
-            const it = items.find((x) => x.name === editing.name);
-            if (it) r._editorInput.setSelectionRange(0, it.dir ? it.name.length : it.name.replace(/\.[^.]*$/, '').length || it.name.length);
-          }
-          break;
-        }
+      let editorInput = null;
+      for (const r of list.children) {
+        if (r._editorInput) { editorInput = r._editorInput; break; }
+      }
+      if (editorInput && takeEditorFocus) editorInput.focus();
+      if (editorInput && editorInput._keptDraft) {
+        // Put back exactly what was typed and where the caret was, focused or not.
+        const d = editorInput._keptDraft;
+        editorInput.setSelectionRange(d.start, d.end, d.direction);
+      } else if (editorInput && takeEditorFocus && editorIsNew && editing.a !== 'move') {
+        // Only a field that just opened gets the default selection; a rebuild must not
+        // move the caret of the one the person is already editing.
+        const it = items.find((x) => x.name === editing.name);
+        if (it) editorInput.setSelectionRange(0, it.dir ? it.name.length : it.name.replace(/\.[^.]*$/, '').length || it.name.length);
       }
       selBar.hidden = !chosen.size;
       selText.textContent = tr('{count} chosen', { count: chosen.size });
@@ -407,10 +435,15 @@ UI.tab({
         status.textContent = tr(m.error);
         announce(tr('That didn’t work'));
       } else {
+        // A name that came back as another kind is another object: a chosen file that is now
+        // a folder leaves the selection (and its anchor), and an armed Delete must be asked
+        // again rather than apply to it.
+        const wasDir = new Map(items.map((it) => [it.name, !!it.dir]));
         items = (m.items || []).filter((x) => x && typeof x.name === 'string' && x.name)
           .sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
         for (const name of chosen) {
-          if (items.some((it) => it.name === name)) continue;
+          const it = items.find((x) => x.name === name);
+          if (it && wasDir.get(name) === !!it.dir) continue;
           chosen.delete(name);
           if (name === anchor) anchor = null;
           confirmDelete = false;
