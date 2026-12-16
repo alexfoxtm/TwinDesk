@@ -53,6 +53,7 @@
       let layoutId = ''; // the window space's layout being edited
       let apps = null; // the app picker's list, asked for once
       let dev = null; // sound devices, Bluetooth devices, displays, levels (deckState)
+      let devKey = ''; // a digest of dev as the page now shows it; '' makes the next refresh draw
       let can = [];
       let caps = {};
       let saveTimer = null;
@@ -87,6 +88,10 @@
         if (space().kind === 'windows') drawWindowSpace(withSide);
         else { drawPages(); drawGrid(); if (withSide) drawSide(); }
         drawGestures();
+        // What this draw shows, for refresh's compare. Only a draw that painted the side too may
+        // claim the whole state (it reads dev's levels and states); a partial one leaves it
+        // unknown, so the next refresh draws instead of trusting a mix of two states.
+        devKey = withSide ? stateDigest(dev) : '';
       }
 
       // ---- spaces and pages ----
@@ -180,9 +185,14 @@
         grid.style.setProperty('--rows', p.rows);
         grid.style.aspectRatio = L.orient === 'portrait' ? '9 / 16' : '16 / 9'; // the phone's screen, held as the Deck is
         if (L.orient === 'portrait') { grid.style.width = 'min(100%, calc(70vh * 9 / 16))'; grid.style.margin = '0 auto'; }
+        // A cell under a tile is empty on screen but still a button: out of the tab order and the
+        // accessibility tree, so the tile is the only control there. It keeps its drop target.
+        const covered = new Set();
+        for (const tl of p.tiles) for (let dy = 0; dy < tl.h; dy++) for (let dx = 0; dx < tl.w; dx++) covered.add(`${tl.x + dx},${tl.y + dy}`);
         for (let y = 0; y < p.rows; y++) {
           for (let x = 0; x < p.cols; x++) {
-            const cell = el('button', { class: 'deck-cell', attrs: { 'aria-label': t('Add a tile here') } });
+            const under = covered.has(`${x},${y}`);
+            const cell = el('button', { class: 'deck-cell', attrs: under ? { tabindex: '-1', 'aria-hidden': 'true' } : { 'aria-label': t('Add a tile here') } });
             cell.style.gridArea = `${y + 1} / ${x + 1}`;
             cell.onclick = () => picker(null, (a, entry) => change(() => {
               const id = M.newId();
@@ -285,9 +295,12 @@
         n.replaceChildren(...parts);
       }
       function tileEl(tl, grid) {
+        // The selected class and aria-pressed come from the one answer. Every selection change
+        // redraws the grid, so a tile is never drawn with a stale pressed state.
+        const selected = tl.id === selId;
         const n = el('div', {
-          class: `deck-tile${tl.id === selId ? ' selected' : ''}${tl.w > 1 || tl.h > 1 ? ' big' : ''}${tl.w >= tl.h * 2 ? ' wide' : ''}`,
-          attrs: { tabindex: '0', role: 'button', 'aria-label': tl.label || t(C.name(tl.action, platform)) },
+          class: `deck-tile${selected ? ' selected' : ''}${tl.w > 1 || tl.h > 1 ? ' big' : ''}${tl.w >= tl.h * 2 ? ' wide' : ''}`,
+          attrs: { tabindex: '0', role: 'button', 'aria-label': tl.label || t(C.name(tl.action, platform)), 'aria-pressed': String(selected), 'data-tile': tl.id },
         });
         n.style.gridArea = `${tl.y + 1} / ${tl.x + 1} / span ${tl.h} / span ${tl.w}`;
         n.style.setProperty('--tile', tl.color);
@@ -380,7 +393,16 @@
         i.oninput = () => onInput(i.value);
         return i;
       };
-      const field = (label, control, hint) => el('div', { class: 'deck-field' }, [el('span', { class: 'deck-field-label', text: label }), control, hint ? el('span', { class: 'deck-field-hint', text: hint }) : null]);
+      // A field's control that is itself a form control takes the visible label as its name, unless
+      // it already has one. A compound control (a slider row, colours, buttons beside a path) has
+      // several parts, so naming it would name only the wrapper: it is left as its parts are.
+      const namedControl = (control, label) => {
+        if (!control || typeof control.matches !== 'function' || !control.matches('input, select, textarea')) return control;
+        if (control.getAttribute('aria-label') || control.getAttribute('aria-labelledby') || control.getAttribute('title') || (control.labels && control.labels.length)) return control;
+        control.setAttribute('aria-label', label);
+        return control;
+      };
+      const field = (label, control, hint) => el('div', { class: 'deck-field' }, [el('span', { class: 'deck-field-label', text: label }), namedControl(control, label), hint ? el('span', { class: 'deck-field-hint', text: hint }) : null]);
       const pick = (opts, value, onPick) => {
         const s = UI.select(opts, onPick);
         s.set(value);
@@ -390,6 +412,9 @@
       function remove(id) { change(() => { const p = page(); p.tiles = p.tiles.filter((x) => x.id !== id); selId = ''; }); }
 
       function drawSide() {
+        // This paints only the side. draw() records what the whole page shows once it is done;
+        // called alone, it leaves the record unknown so the next refresh draws fully.
+        devKey = '';
         const tl = sel();
         const p = page();
         if (!p) return;
@@ -1100,6 +1125,36 @@
             M.widgets(L).some((w) => ['agents', 'quota', 'build', 'mixer'].includes(w.what))) refresh();
       }, 3000);
       let asking = false;
+      // A short digest of the widget state, so an unchanged 3 s fetch draws nothing. It is a
+      // digest, never the state: deckState can carry app, session, build and device names.
+      // The Mac recounts a session's ago, a quota's left and a build's ago on every poll
+      // (shared/deck-agents.js), so only what this page draws is digested: a session's age is
+      // not drawn at all, and a quota/build time is drawn by dur(), its minute bucket. perf
+      // (cpu, ram, temp) is left out too: it moves on every fetch and nothing on this page
+      // draws it (the CPU, Memory and Temperature tiles show it on the phone), so counting
+      // it would rebuild the page every 3 s while nothing visible changed.
+      function shown(v) {
+        const { perf, agents, builds, ...rest } = v || {};
+        if (agents) rest.agents = {
+          ...agents,
+          sessions: (agents.sessions || []).map(({ ago, ...x }) => x),
+          usage: (agents.usage || []).map((x) => ({ ...x, left: x.left == null ? x.left : dur(x.left) })),
+        };
+        if (builds) rest.builds = builds.map((x) => ({ ...x, ago: x.ago == null ? x.ago : dur(x.ago) }));
+        return rest;
+      }
+      function stateDigest(v) {
+        let s = '';
+        try { s = JSON.stringify(shown(v)); } catch { return ''; }
+        let a = 0x811c9dc5;
+        let b = 5381;
+        for (let i = 0; i < s.length; i++) {
+          const c = s.charCodeAt(i);
+          a = Math.imul(a ^ c, 0x01000193);
+          b = Math.imul(b, 33) ^ c;
+        }
+        return `${s.length}:${(a >>> 0).toString(36)}:${(b >>> 0).toString(36)}`;
+      }
       function refresh() {
         if (asking || !api.deckState) return;
         asking = true;
@@ -1107,7 +1162,17 @@
         Promise.resolve(api.deckState(tl && tl.action.k === 'obs' ? true : tl && (tl.action.k === 'mix' || (tl.action.k === 'slider' && tl.action.what === 'app')) ? 'mix' : false)).then((s) => { dev = s || {}; }).catch(() => {}).finally(() => {
           asking = false;
           const typing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
-          if (L && !typing) draw();
+          const key = stateDigest(dev);
+          if (!L || typing || (key && key === devKey)) return;
+          // The redraw replaces every node: give the tile that had the keyboard its focus back,
+          // and nothing else (a control that was not a tile is not followed).
+          const had = document.activeElement;
+          const tileId = had && had.getAttribute ? had.getAttribute('data-tile') : null;
+          draw();
+          devKey = key;
+          if (!tileId) return;
+          const again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === tileId);
+          if (again) again.focus({ preventScroll: true });
         });
       }
 
