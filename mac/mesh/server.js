@@ -181,7 +181,7 @@ class Server extends EventEmitter {
     this.sockets.delete(ctx);
     const wasCurrent = ctx.authed && this.clients.get(ctx.deviceId) === ctx;
     if (wasCurrent) this.clients.delete(ctx.deviceId);
-    this.ilPool.drop(ctx); // its input lane (shared/inputlane.js)
+    this.ilPool?.drop(ctx); // its input lane (shared/inputlane.js)
     this.emit('closed', ctx, wasCurrent && code === 1006 && !ctx.expectedClose && !ctx.released && !this.closed);
   }
 
@@ -217,6 +217,9 @@ class Server extends EventEmitter {
 
   _onMessage(ctx, data, isBinary, ws) {
     if (ws?.detached) return;
+    // A session that is revoked or closing takes no more messages: one already queued on its
+    // socket must not reach a feature listener after Forget.
+    if (ctx.released || ctx.expectedClose) return;
     const now = this._now();
     ctx.lastRx = now;
     if (ws) ws.lastRx = now;
@@ -414,6 +417,7 @@ class Server extends EventEmitter {
     if (old && old !== ctx) {
       this.clients.delete(deviceId);
       this.fail(old, P.E.REPLACED, 'Another connection from a paired device replaced this one');
+      this._finishClose(old);
     }
     ctx.authed = true;
     ctx.deviceId = deviceId;
@@ -501,10 +505,28 @@ class Server extends EventEmitter {
   // Take a live session's authority away now, before its close callback: Forget, or a re-pair that
   // replaced the stored credential. The socket still gets its one close event afterwards.
   _revokeCtx(ctx, code, message) {
+    if (ctx.revoked) return;
+    ctx.revoked = true;
     ctx.released = true;
     ctx.resumeKey = '';
-    if (ctx.deviceId && this.clients.get(ctx.deviceId) === ctx) this.clients.delete(ctx.deviceId);
     this.fail(ctx, code, message);
+    this._finishClose(ctx);
+  }
+
+  // End the session's logical life now (its one 'closed' event) and detach the socket, so the
+  // later real close cannot clean up a second time or skip the cleanup because a newer ctx of the
+  // same device is current by then. sleep() ends a session the same way.
+  _finishClose(ctx) {
+    const ws = ctx.ws;
+    if (ctx.alt) {
+      const alt = ctx.alt;
+      ctx.alt = null;
+      alt.detached = true;
+      alt.close();
+    }
+    if (this.sockets && this.sockets.has(ctx)) this._onSocketClose(ws);
+    ws.detached = true;
+    setTimeout(() => ws.terminate?.(), 1000).unref(); // an older app never answers the close
   }
 
   // Revoke every socket of a device id: an authenticated session, and a hello still waiting for its

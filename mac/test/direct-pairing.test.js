@@ -18,6 +18,7 @@ const WebSocket = require('ws');
 const { Server } = require('../server.js');
 const { Pairing } = require('../pairing.js');
 const { Link } = require('../link.js');
+const { Input } = require('../input.js');
 const store = require('../store.js');
 const P = require('../../shared/protocol.js');
 const { loadTestCert, waitFor } = require('../mesh/test/lib/mesh.js');
@@ -261,9 +262,9 @@ test('a session that lost its pairing is not resumed, and Forget leaves no grace
   await once(server.https, 'listening');
   const port = server.https.address().port;
 
-  const openSession = async (os = P.OS.MAC) => {
+  const openSession = async (os = P.OS.MAC, id = deviceId, tok = token) => {
     const c = await dial(port);
-    c.ws.send(JSON.stringify({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: deviceId, name: 'Phone', os, token }));
+    c.ws.send(JSON.stringify({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id, name: 'Phone', os, token: tok }));
     await waitFor(() => c.seen.some((m) => m.t === P.T.WELCOME), 'the welcome');
     assert.ok(server.current, 'a session is live');
     return { ...c, ctx: server.current };
@@ -274,7 +275,7 @@ test('a session that lost its pairing is not resumed, and Forget leaves no grace
     await waitFor(() => [...server.sockets].some((ctx) => !before.has(ctx) && !ctx.authed), 'the moving socket');
     return { ...c, ctx: [...server.sockets].find((ctx) => !before.has(ctx) && !ctx.authed) };
   };
-  const resume = (session, move) => server._resume(move.ctx, { t: P.T.HELLO, id: deviceId, resume: session.ctx.resumeKey });
+  const resume = (session, move, key = session.ctx.resumeKey) => server._resume(move.ctx, { t: P.T.HELLO, id: deviceId, resume: key });
   const resumed = (seen) => seen.some((m) => m.t === P.T.WELCOME && m.resumed === true);
   const badToken = (seen) => seen.some((m) => m.t === P.T.ERROR && m.code === P.E.BAD_TOKEN);
   const settle = async (sockets) => {
@@ -288,11 +289,12 @@ test('a session that lost its pairing is not resumed, and Forget leaves no grace
     const move = await newSocket();
     let closedEvents = 0;
     server.on('closed', (ctx) => { if (ctx === session.ctx) closedEvents += 1; });
+    const resumeKey = session.ctx.resumeKey;
     try {
       pairing.forget(deviceId);
       assert.strictEqual(server.current, null, 'the authority is gone before the close event');
       assert.strictEqual(session.ctx.resumeKey, '', 'the resume key is gone at once');
-      resume(session, move);
+      resume(session, move, resumeKey);
       await waitFor(() => move.seen.some((m) => m.t === P.T.ERROR), 'the refusal on the moving socket');
       assert.strictEqual(resumed(move.seen), false, 'no resumed welcome');
       await waitFor(() => badToken(session.seen), 'BAD_TOKEN to the forgotten device');
@@ -415,6 +417,69 @@ test('a session that lost its pairing is not resumed, and Forget leaves no grace
       pairing.busy = realBusy;
       pairing.yieldTo = realYield;
       server.endPhoneGrace();
+    }
+  });
+
+  await t.test('a message queued after Forget reaches no feature', async () => {
+    const session = await openSession();
+    const got = [];
+    const listener = (msg) => got.push(msg);
+    server.on('message', listener);
+    try {
+      session.ws.send(JSON.stringify({ t: P.T.CLIP, text: 'after forget' }));
+      pairing.forget(deviceId);
+      await waitFor(() => server.sockets.size === 0, 'the socket to close');
+      await new Promise((r) => setImmediate(r));
+      assert.strictEqual(got.some((m) => m.t === P.T.CLIP), false, 'no feature saw the queued message');
+    } finally {
+      server.off('message', listener);
+      seed();
+    }
+  });
+
+  await t.test('a held key and button are released once with a delayed close and B connected', async () => {
+    const helper = { sent: [], send(cmd) { this.sent.push(cmd); }, request: async () => ({}) };
+    const displays = { target: () => ({ id: 1, bounds: { x: 0, y: 0, width: 100, height: 100 } }), list: () => [] };
+    const input = new Input(server, helper, displays, { enabled: () => true, swapKeys: () => false });
+    const a = await openSession();
+    a.ctx.ws.close = () => {}; // the close handshake stays pending
+    try {
+      server.emit(`t:${P.T.IN_KEY_DOWN}`, { t: P.T.IN_KEY_DOWN, code: 'KeyA', mods: 0 }, a.ctx, a.ctx.ws);
+      server.emit(`t:${P.T.IN_DOWN}`, { t: P.T.IN_DOWN, x: 1, y: 1, b: 1 }, a.ctx, a.ctx.ws);
+      assert.strictEqual(input.dirty, true, 'a key and a button are held');
+      const otherId = crypto.randomUUID();
+      const otherToken = P.randomHex(32);
+      pairing.paired.push({ id: otherId, name: 'Other', os: P.OS.MAC, tokenHash: P.sha256Hex(otherToken), pairedAt: Date.now(), lastSeen: Date.now() });
+      pairing._save();
+      pairing.forget(deviceId);
+      const b = await openSession(P.OS.MAC, otherId, otherToken);
+      server._onSocketClose(a.ctx.ws); // the real close, arriving late
+      await new Promise((r) => setImmediate(r));
+      assert.strictEqual(helper.sent.filter((x) => x === 'releaseAll').length, 1, 'released exactly once');
+      b.ws.close();
+      await closed(b.ws);
+      a.ws.terminate();
+      await waitFor(() => server.sockets.size === 0, 'the sockets to go');
+    } finally {
+      server.endPhoneGrace();
+      seed();
+    }
+  });
+
+  await t.test('a message queued after Disconnect reaches no feature', async () => {
+    const session = await openSession();
+    const got = [];
+    const listener = (msg) => got.push(msg);
+    server.on('message', listener);
+    try {
+      session.ws.send(JSON.stringify({ t: P.T.BYE }));
+      session.ws.send(JSON.stringify({ t: P.T.CLIP, text: 'after bye' }));
+      await waitFor(() => server.sockets.size === 0, 'the socket to close');
+      await new Promise((r) => setImmediate(r));
+      assert.strictEqual(got.some((m) => m.t === P.T.CLIP), false, 'no feature saw the queued message');
+    } finally {
+      server.off('message', listener);
+      seed();
     }
   });
 
