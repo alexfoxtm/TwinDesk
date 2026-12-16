@@ -220,6 +220,30 @@ class PhoneHub extends EventEmitter {
     return isPhone(c) ? c : null;
   }
 
+  // The phone a reply must come from to reach the window: the one connected now, on the
+  // connection it is on now. A Mesh route makes a fresh view on each read, so its socket is
+  // what identifies it; Direct passes the session itself. Null when ctx is another phone,
+  // another session of the same one, or a socket it has since replaced.
+  currentPhone(ctx, ws) {
+    const phone = this.phone;
+    if (!phone || !ctx || ctx.deviceId !== phone.deviceId) return null;
+    const socket = typeof this.server.outbound === 'function' ? this.server.outbound(phone) : undefined;
+    const current = connectionOf(phone, socket);
+    if (current ? !sameConnection(current, connectionOf(ctx, ws)) : ctx !== phone) return null;
+    return phone;
+  }
+
+  // A file reply also needs a live connection: a route that names its socket
+  // (server.outbound) has none while that socket is released or closing, so a late listing
+  // or completion is dropped even when ctx is the phone's own session object. A link with
+  // no outbound() at all (truly socketless) keeps the session check alone.
+  liveFilePhone(ctx, ws) {
+    const phone = this.currentPhone(ctx, ws);
+    if (!phone) return null;
+    if (typeof this.server.outbound === 'function' && !this.server.outbound(phone)) return null;
+    return phone;
+  }
+
   // A phone's session started (or this was loaded while one is connected).
   started() {
     this.revokePhotoMove();
@@ -712,12 +736,14 @@ class PhoneHub extends EventEmitter {
   onAnswer(m, ctx, ws) {
     if (!this.settings[ANSWERS[m.t]]) return;
     if (ANSWERS[m.t] === 'media') {
-      const phone = this.phone;
-      if (!phone || !ctx || ctx.deviceId !== phone.deviceId) return;
-      const socket = typeof this.server.outbound === 'function' ? this.server.outbound(phone) : undefined;
-      const current = connectionOf(phone, socket);
-      if (current ? !sameConnection(current, connectionOf(ctx, ws)) : ctx !== phone) return;
+      const phone = this.currentPhone(ctx, ws);
+      if (!phone) return;
       m = { ...m, phone: { deviceId: phone.deviceId, session: this.phoneSession } };
+    } else if (ANSWERS[m.t] === 'files' && !this.liveFilePhone(ctx, ws)) {
+      // A late listing or completion from a session the phone has replaced, or from a
+      // connection that is released or closing, is dropped here; the page also checks the
+      // owner and folder its request was made for.
+      return;
     }
     if (m.t === T.MEDIA_LIST && this.savePhotoAs) {
       const peer = this.photoSaveRoute;

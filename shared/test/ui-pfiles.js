@@ -55,7 +55,9 @@ function mountPfiles({ offline = false } = {}) {
       hidden: false,
       disabled: false,
       checked: false,
-      value: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+      selectionDirection: 'none',
       textContent: '',
       _className: '',
       setAttribute(k, v) { this.attrs[k] = String(v); },
@@ -70,7 +72,14 @@ function mountPfiles({ offline = false } = {}) {
         for (let n = this; n; n = n.parentNode) if (n === document.body) { document.activeElement = this; return; }
       },
       select() {},
-      setSelectionRange() {},
+      setSelectionRange(start, end = start, direction = 'none') {
+        const len = String(this.value).length;
+        const s = Math.min(Math.max(0, start), len);
+        const e = Math.min(Math.max(s, end), len);
+        this.selectionStart = s;
+        this.selectionEnd = e;
+        this.selectionDirection = direction;
+      },
       contains(target) {
         for (let cur = target; cur; cur = cur.parentNode) if (cur === this) return true;
         return false;
@@ -124,6 +133,18 @@ function mountPfiles({ offline = false } = {}) {
       get() { return node._className; },
       set(v) { node._className = String(v || ''); node.classList.sync(node._className); },
     });
+    // Like a text field: a value assignment leaves the caret at its end, and the
+    // selection is only what setSelectionRange (or the person) put there.
+    let value = '';
+    Object.defineProperty(node, 'value', {
+      configurable: true,
+      get: () => value,
+      set(v) {
+        value = String(v);
+        node.selectionStart = node.selectionEnd = value.length;
+        node.selectionDirection = 'none';
+      },
+    });
     for (const [k, v] of Object.entries(props)) {
       if (k === 'class') node.className = v;
       else if (k === 'text') node.textContent = v;
@@ -133,6 +154,21 @@ function mountPfiles({ offline = false } = {}) {
     node.append(...[].concat(children));
     return node;
   };
+
+  // A browser's `.children` is an HTMLCollection: indexable and iterable, but without
+  // Array#find. Re-wrap one element's children so every rebuild hands back that shape.
+  function asBrowserCollection(node) {
+    const wrap = (v) => {
+      Object.defineProperty(v, 'find', { value: undefined, configurable: true });
+      return v;
+    };
+    let kids = wrap(node.children);
+    Object.defineProperty(node, 'children', {
+      configurable: true,
+      get: () => kids,
+      set: (v) => { kids = wrap(v); },
+    });
+  }
 
   let tab;
   const state = {
@@ -234,6 +270,8 @@ function mountPfiles({ offline = false } = {}) {
   const [selBar, , listCard, status, live] = browser.children;
   const list = listCard.card.children[0];
   const wrap = browser.parentNode;
+  const crumbs = wrap.children[0].children[1];
+  const crumb = (label) => crumbs.children.find((n) => n.tag === 'button' && n.textContent === label);
   const [selText, , , saveBtn, renameBtn, moveBtn, deleteBtn, allBtn, clearBtn] = selBar.children;
 
   // Simulate browser click dispatch (including native checkbox toggle + bubbling to row.onclick).
@@ -285,6 +323,11 @@ function mountPfiles({ offline = false } = {}) {
     .flatMap((row) => row.querySelector('.controls')?.children || [])
     .find((node) => node.tag === 'button' && node.textContent === text);
   const key = (input, k) => input._listeners.keydown.forEach((fn) => fn({ key: k }));
+  // What typing leaves behind: the text and an exact (possibly non-collapsed) selection.
+  const type = (input, text, start = text.length, end = start, direction = 'none') => {
+    input.value = text;
+    input.setSelectionRange(start, end, direction);
+  };
   const tick = () => new Promise((r) => setTimeout(r, 0));
   const changeDevice = () => {
     // Check the reset itself before showing the page can request another listing.
@@ -305,9 +348,9 @@ function mountPfiles({ offline = false } = {}) {
 
   return {
     asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, allBtn, clearBtn, status, live,
-    state, render: () => render(state), body, document, browser, el,
+    state, render: () => render(state), body, page, document, browser, el,
     rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, done, drop, changeDevice, pressKey,
-    inputByLabel, buttonInList, key, tick,
+    inputByLabel, buttonInList, key, type, tick, asBrowserCollection, crumb,
   };
 }
 
@@ -576,6 +619,9 @@ test('navigation, refresh and device changes retire stale selection and pending 
   assert.equal(f.rows().length, 0);
   assert.equal(f.selBar.hidden, true);
   assert.equal(f.deleteBtn.textContent, 'Delete');
+  // Shown again, the new owner asks for its own root; only that answer is its listing.
+  f.page.hidden = false;
+  f.render();
   f.deliverList('', [
     { name: 'b.txt', dir: false, size: 2 },
     { name: 'd.txt', dir: false, size: 4 },
@@ -717,6 +763,490 @@ test('Escape or Cancel closes an inline Rename or Move, sends nothing, keeps the
   }
 });
 
+test('a same-folder refresh returns a row checkbox to the same device, folder, row and kind', async () => {
+  const f = mountPfiles();
+  // The browser's list.children is an HTMLCollection, which has no Array#find: a rebuild
+  // must iterate it.
+  f.asBrowserCollection(f.list);
+  assert.equal(typeof f.list.children.find, 'undefined', 'the list models a browser collection');
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  const a = f.checkOf(f.rowByName('a.txt'));
+  a.focus();
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  const again = f.checkOf(f.rowByName('a.txt'));
+  assert.notEqual(again, a, 'the rebuild replaced the node');
+  assert.equal(f.document.activeElement, again, 'focus follows the same row into its new node');
+  assert.notEqual(f.document.activeElement, f.checkOf(f.rowByName('b.txt')), 'not a different row');
+
+  // A focused checkbox is restored even while another row's inline editor is open.
+  f.clickNode(f.rowByName('b.txt').label);
+  f.clickNode(f.renameBtn);
+  await f.tick();
+  assert.ok(f.inputByLabel('New name'), 'b.txt has an open editor');
+  f.checkOf(f.rowByName('a.txt')).focus();
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  assert.equal(f.document.activeElement, f.checkOf(f.rowByName('a.txt')), 'the checkbox keeps focus while another row is edited');
+  f.key(f.inputByLabel('New name'), 'Escape');
+
+  // A control outside the list keeps its keyboard.
+  f.saveBtn.focus();
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  assert.equal(f.document.activeElement, f.saveBtn, 'a control outside the list is never moved');
+
+  // The same name as another kind is not the same row.
+  f.checkOf(f.rowByName('a.txt')).focus();
+  f.deliverList('', [{ name: 'a.txt', dir: true }, { name: 'b.txt', dir: false }]);
+  assert.equal(f.document.activeElement, f.document.body, 'a name that changes kind is not followed');
+
+  // The same name in another folder is not the same row.
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'Sub', dir: true }]);
+  f.checkOf(f.rowByName('a.txt')).focus();
+  f.clickNode(f.rowByName('Sub').label);
+  f.deliverList('Sub', [{ name: 'a.txt', dir: false }]);
+  assert.equal(f.document.activeElement, f.document.body, 'a name in another folder is not followed');
+
+  // The same name after a device change is not the same row either.
+  f.deliverList('Sub', [{ name: 'a.txt', dir: false }]);
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.checkOf(f.rowByName('a.txt')).focus();
+  f.state.hub.deviceId = 'another-phone';
+  f.changeDevice();
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  assert.equal(f.document.activeElement, f.document.body, 'a name on another device is not followed');
+});
+
+test('a same-folder refresh never pulls the keyboard into an inline field from outside', async () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.renameBtn);
+  // A listing can arrive before the field's first focus callback would have run.
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  await f.tick();
+  const input = f.inputByLabel('New name');
+  assert.equal(f.document.activeElement, input, 'a listing before the first timer still focuses the field');
+
+  // The field had the keyboard, so a rebuild keeps it there.
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  await f.tick();
+  const again = f.inputByLabel('New name');
+  assert.notEqual(again, input, 'the rebuild replaced the field');
+  assert.equal(f.document.activeElement, again, 'the keyboard follows the field that had it');
+
+  // Two successive listings keep it too, not only the first.
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  await f.tick();
+  assert.equal(f.document.activeElement, f.inputByLabel('New name'), 'two successive listings keep the field focused');
+
+  // The person moves away before the rebuild: the rebuilt field stays out of the way.
+  f.saveBtn.focus();
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  await f.tick();
+  assert.equal(f.document.activeElement, f.saveBtn, 'a rebuilt field does not take the keyboard back');
+
+  // Even when the person moves right after the rebuild.
+  const current = f.inputByLabel('New name');
+  current.focus();
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.saveBtn.focus();
+  await f.tick();
+  assert.equal(f.document.activeElement, f.saveBtn, 'a rebuild does not take the keyboard back');
+
+  // A valid submit still sends exactly one action and its refresh does not reopen the field.
+  const before = f.asked.filter((m) => m.t === 'fs.do').length;
+  const field = f.inputByLabel('New name');
+  field.focus();
+  field.value = 'b.txt';
+  f.key(field, 'Enter');
+  assert.equal(f.asked.filter((m) => m.t === 'fs.do').length, before + 1, 'a valid submit still sends one action');
+  assert.equal(f.inputByLabel('New name'), undefined, 'the field closes');
+  f.deliverList('', [{ name: 'b.txt', dir: false }]);
+  await f.tick();
+  assert.equal(f.inputByLabel('New name'), undefined, 'the refresh does not reopen it');
+  assert.equal(f.document.activeElement, f.document.body);
+
+  // A file that comes back as a same-name folder is not edited as a folder: its field closes.
+  f.clickNode(f.rowByName('b.txt').label);
+  f.clickNode(f.renameBtn);
+  await f.tick();
+  assert.ok(f.inputByLabel('New name'), 'the field is open on the file');
+  f.deliverList('', [{ name: 'b.txt', dir: true, n: 1 }]);
+  await f.tick();
+  assert.equal(f.inputByLabel('New name'), undefined, 'a same-name folder closes the stale editor');
+});
+
+test('two quick refreshes keep a Rename draft or a Move destination and its caret, and Enter acts on exactly that', async () => {
+  // Rename: the field keeps the typed name and the exact selection through two rebuilds.
+  const rename = mountPfiles();
+  rename.deliverList('', [{ name: 'a.txt', dir: false }]);
+  rename.clickNode(rename.rowByName('a.txt').label);
+  rename.clickNode(rename.renameBtn);
+  await rename.tick();
+  let field = rename.inputByLabel('New name');
+  field.focus();
+  rename.type(field, 'b.txt', 1, 4, 'backward');
+  rename.deliverList('', [{ name: 'a.txt', dir: false }]);
+  rename.deliverList('', [{ name: 'a.txt', dir: false }]);
+  field = rename.inputByLabel('New name');
+  assert.equal(field.value, 'b.txt', 'two refreshes keep the Rename draft');
+  assert.deepEqual([field.selectionStart, field.selectionEnd, field.selectionDirection], [1, 4, 'backward'], 'and its caret');
+  assert.equal(rename.document.activeElement, field, 'the focused field keeps the keyboard');
+  rename.key(field, 'Enter');
+  assert.deepEqual(rename.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'rename', path: 'a.txt', name: 'b.txt' });
+
+  // Move: a refresh while the field is temporarily unfocused must not empty the
+  // destination, which would move the file to the storage root on Enter.
+  const move = mountPfiles();
+  move.deliverList('', [{ name: 'a.txt', dir: false }]);
+  move.clickNode(move.rowByName('a.txt').label);
+  move.clickNode(move.moveBtn);
+  await move.tick();
+  field = move.inputByLabel('Move to');
+  field.focus();
+  move.type(field, 'Downloads/Reports', 4, 9, 'forward');
+  move.saveBtn.focus(); // the person looks at the bar, not the field
+  move.deliverList('', [{ name: 'a.txt', dir: false }]);
+  move.deliverList('', [{ name: 'a.txt', dir: false }]);
+  field = move.inputByLabel('Move to');
+  assert.equal(field.value, 'Downloads/Reports', 'two refreshes keep the Move destination');
+  assert.deepEqual([field.selectionStart, field.selectionEnd, field.selectionDirection], [4, 9, 'forward'], 'and its caret');
+  assert.equal(move.document.activeElement, move.saveBtn, 'a rebuild does not take the keyboard back');
+  field.focus();
+  move.key(field, 'Enter');
+  assert.deepEqual(move.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'move', path: 'a.txt', to: 'Downloads/Reports' });
+});
+
+test('a kept draft applies only to the same editor, device, session, folder, name and kind', async () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.renameBtn);
+  await f.tick();
+  let field = f.inputByLabel('New name');
+  field.focus();
+  f.type(field, 'draft.txt', 2, 5, 'forward');
+
+  // The same name as another kind closes the editor and retires its draft.
+  f.deliverList('', [{ name: 'a.txt', dir: true, n: 1 }]);
+  assert.equal(f.inputByLabel('New name'), undefined, 'a same-name folder closes the editor');
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.renameBtn);
+  await f.tick();
+  field = f.inputByLabel('New name');
+  assert.equal(field.value, 'a.txt', 'reopening starts from the name, not the old draft');
+
+  // Another session without a device-change event is another owner: the editor closes and
+  // its draft is not carried over. The state push (render) is what a reconnect sends.
+  field.focus();
+  f.type(field, 'other.txt', 1, 3, 'backward');
+  f.state.hub.session = 2;
+  f.render();
+  assert.equal(f.inputByLabel('New name'), undefined, 'a session change closes the editor');
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  assert.equal(f.inputByLabel('New name'), undefined, 'its listing does not reopen it');
+
+  // A new editor on the same row starts fresh.
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.moveBtn);
+  await f.tick();
+  assert.equal(f.inputByLabel('Move to').value, '', 'Move starts empty');
+});
+
+test('a session change retires the list, editor, selection, anchor and an armed Delete before the next listing, and rejects their old actions', async () => {
+  const f = mountPfiles();
+  const fsDo = () => f.asked.filter((m) => m.t === 'fs.do');
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.render();
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.deleteBtn);
+  assert.equal(f.deleteBtn.textContent, 'Delete a.txt?');
+  f.clickNode(f.moveBtn);
+  await f.tick();
+  const old = f.inputByLabel('Move to');
+  f.type(old, 'Docs', 4);
+
+  // The same device reconnects: a new session, and no twindesk-device event. An armed Delete
+  // clicked before the redraw belongs to the old owner and is refused.
+  f.state.hub.session = 8;
+  f.clickNode(f.deleteBtn);
+  assert.deepEqual(fsDo(), [], 'the armed Delete is refused across a session change');
+  assert.equal(f.deleteBtn.textContent, 'Delete', 'and it is disarmed');
+
+  // The state push (render) retires everything else before the listing arrives.
+  f.clickNode(f.deleteBtn); // arm it again for the new owner
+  f.render();
+  assert.equal(f.inputByLabel('Move to'), undefined, 'the editor is retired before the listing');
+  assert.equal(f.selBar.hidden, true, 'the selection is retired');
+  assert.equal(f.deleteBtn.textContent, 'Delete', 'Delete is disarmed');
+  assert.equal(f.deleteBtn.classList.contains('danger'), false);
+  f.key(old, 'Enter'); // the detached field's handler still runs
+  assert.deepEqual(fsDo(), [], 'the old Enter sends nothing');
+
+  // Its listing does not bring any of it back.
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  await f.tick();
+  assert.equal(f.inputByLabel('Move to'), undefined, 'the listing does not reopen the editor');
+  // The anchor went too: a Shift-click starts a new range instead of ranging from the old one.
+  f.clickNode(f.rowByName('b.txt').label, { shiftKey: true });
+  assert.deepEqual(f.chosenNames(), ['b.txt'], 'the old anchor is not ranged from');
+  // A new Move starts empty; the storage top is still a valid destination.
+  f.clickNode(f.moveBtn);
+  await f.tick();
+  const fresh = f.inputByLabel('Move to');
+  assert.equal(fresh.value, '', 'Move starts empty');
+  f.key(fresh, 'Enter');
+  const last = fsDo().at(-1);
+  assert.deepEqual([last.a, last.path, last.to], ['move', 'b.txt', ''], 'the fresh empty field still moves to the storage top');
+});
+
+test('a session change is rejected at submit even before its redraw', async () => {
+  const f = mountPfiles();
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.render();
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.moveBtn);
+  await f.tick();
+  const field = f.inputByLabel('Move to');
+  f.type(field, 'Docs', 4);
+  f.state.hub.session = 8; // the state is already new; no render has run yet
+  f.key(field, 'Enter');
+  assert.deepEqual(f.asked.filter((m) => m.t === 'fs.do'), [], 'the old owner’s Enter is rejected');
+  assert.equal(f.inputByLabel('Move to'), undefined, 'and the stale editor is retired');
+});
+
+test('a session change before its redraw retires an armed Delete and an open Move field instead of rebuilding it empty', async () => {
+  const f = mountPfiles();
+  const fsDo = () => f.asked.filter((m) => m.t === 'fs.do');
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.render();
+  f.deliverList('', [{ name: 'alpha', dir: false }, { name: 'beta', dir: false }]);
+
+  f.clickNode(f.rowByName('alpha').label);
+  f.clickNode(f.deleteBtn);
+  assert.equal(f.deleteBtn.textContent, 'Delete alpha?');
+  f.clickNode(f.moveBtn);
+  await f.tick();
+  f.type(f.inputByLabel('Move to'), 'Reports', 7);
+
+  // The same phone reconnects: a new session, and no device event or redraw yet.
+  f.state.hub.session = 8;
+  f.clickNode(f.deleteBtn);
+  assert.deepEqual(fsDo(), [], 'the armed Delete is refused across the session change');
+
+  // A rebuilt stale field would be empty, and Enter on it would move the file to the
+  // storage root. The field must be gone instead.
+  const rebuilt = f.inputByLabel('Move to');
+  if (rebuilt) f.key(rebuilt, 'Enter');
+  assert.deepEqual(fsDo(), [], 'a stale Move field never sends the file to the storage root');
+  assert.equal(f.inputByLabel('Move to'), undefined, 'the stale editor is retired, not rebuilt empty');
+});
+
+test('two Delete clicks cannot arm and apply a selection that belongs to a previous session', () => {
+  const f = mountPfiles();
+  const fsDo = () => f.asked.filter((m) => m.t === 'fs.do');
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.render();
+  f.deliverList('', [{ name: 'gamma', dir: false }]);
+  f.clickNode(f.rowByName('gamma').label);
+
+  f.state.hub.session = 8; // no device event, no redraw
+  f.clickNode(f.deleteBtn); // would arm it for the new owner
+  f.clickNode(f.deleteBtn); // and then apply it
+  assert.deepEqual(fsDo(), [], 'the stale selection was never armed or deleted');
+});
+
+test('a device change with no device event resets the folder to Storage, while a same-owner push keeps it', () => {
+  const f = mountPfiles();
+  f.state.hub.deviceId = 'phone-A';
+  f.state.hub.session = 1;
+  f.render();
+  f.deliverList('', [{ name: 'Sub', dir: true }]);
+  f.clickNode(f.rowByName('Sub').label);
+  f.deliverList('Sub', [{ name: 'Inner', dir: true }, { name: 'a.txt', dir: false }]);
+  assert.equal(f.asked.at(-1).path, 'Sub');
+
+  // Direct mode can replace the phone with only a state push: no twindesk-device event.
+  f.state.hub.deviceId = 'phone-B';
+  const asks = f.asked.length;
+  f.clickNode(f.rowByName('Inner').label); // A's row, clicked before the push
+  assert.equal(f.asked.length, asks, 'a row of the old phone sends no request');
+  assert.equal(f.rows().length, 0, 'and its click retires the old phone’s rows');
+  f.render();
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: '', hidden: false }, 'the new phone is asked for its own root');
+  assert.equal(f.rows().length, 0);
+
+  // A late answer for the old phone's folder is not shown on the new one either.
+  const late = f.asked.length;
+  f.deliverList('Sub', [{ name: 'a.txt', dir: false }]);
+  assert.equal(f.asked.length, late);
+  assert.equal(f.rows().length, 0);
+
+  // The same owner's next push keeps the folder the person opened.
+  f.deliverList('', [{ name: 'Docs', dir: true }]);
+  f.clickNode(f.rowByName('Docs').label);
+  assert.equal(f.asked.at(-1).path, 'Docs');
+  f.render();
+  assert.equal(f.asked.at(-1).path, 'Docs', 'a same-owner render does not reset the folder');
+
+  // A completion from the old phone is not replayed as a request on the new one.
+  const g = mountPfiles();
+  g.state.hub.deviceId = 'phone-A';
+  g.state.hub.session = 1;
+  g.render();
+  g.deliverList('', [{ name: 'Sub', dir: true }]);
+  g.clickNode(g.rowByName('Sub').label);
+  g.deliverList('Sub', [{ name: 'a.txt', dir: false }]);
+  g.state.hub.deviceId = 'phone-B';
+  const before = g.asked.length;
+  g.done({ ok: true, path: 'Sub' });
+  assert.equal(g.asked.length, before, 'no request for phone A’s folder on phone B');
+  assert.equal(g.rows().length, 0);
+});
+
+test('a row from before a reconnect cannot send its folder or file to the new owner', () => {
+  const f = mountPfiles();
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.render();
+  f.deliverList('', [{ name: 'Sub', dir: true }]);
+  f.clickNode(f.rowByName('Sub').label);
+  f.deliverList('Sub', [{ name: 'Inner', dir: true }, { name: 'alpha', dir: false }]);
+
+  const saveBtnRow = f.buttonInList('Save');
+  const alphaRow = f.rowByName('alpha');
+  const innerRow = f.rowByName('Inner');
+
+  // The phone reconnects: the state is already the new one, but no redraw has run, so the
+  // rows the old owner drew are still attached (and their callbacks still run if clicked).
+  f.state.hub.session = 8;
+  const asks = f.asked.length;
+  f.clickNode(saveBtnRow); // the row Save would send A's Sub/alpha
+  f.clickNode(alphaRow.label); // and its row choose A's alpha
+  f.clickNode(f.deleteBtn);
+  f.clickNode(f.deleteBtn); // a second click would delete it from B's folder
+  f.clickNode(innerRow.label); // and the folder row would open B/Inner
+
+  assert.equal(f.asked.length, asks, 'an old row sends no request and no action to the new owner');
+  assert.deepEqual(f.asked.filter((m) => m.t === 'fs.do' || m.t === 'fs.save'), []);
+});
+
+test('a late listing from a retired owner is not shown, and its rows cannot act for the new one', () => {
+  const f = mountPfiles();
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.render();
+  f.deliverList('', [{ name: 'Sub', dir: true }]);
+  f.clickNode(f.rowByName('Sub').label);
+  f.deliverList('Sub', [{ name: 'Inner', dir: true }, { name: 'alpha', dir: false }]);
+  const innerRow = f.rowByName('Inner');
+  const alphaCheck = f.checkOf(f.rowByName('alpha'));
+
+  // The same phone reconnects while the page is hidden: the state push retires the owner
+  // and asks for nothing, so the old owner's rows must not stay attached.
+  f.state.hub.session = 8;
+  f.page.hidden = true;
+  f.render();
+  assert.equal(f.rows().length, 0, 'the retired owner’s rows are gone before the next paint');
+
+  const asks = f.asked.length;
+  f.clickNode(innerRow.label); // would ask the new owner for B/Inner
+  f.clickNode(alphaCheck); // would choose A's alpha
+  f.clickNode(f.deleteBtn);
+  f.clickNode(f.deleteBtn); // would delete A's alpha from B's root
+  assert.equal(f.asked.length, asks, 'detached rows send nothing');
+  assert.deepEqual(f.asked.filter((m) => m.t === 'fs.do'), []);
+
+  // A late answer for the folder left with the old owner is not drawn on the new one...
+  f.deliverList('Sub', [{ name: 'ghost.txt', dir: false }]);
+  assert.equal(f.rows().length, 0);
+  // ...and neither is a late root answer, which no request of this owner could have asked for.
+  f.deliverList('', [{ name: 'alpha', dir: false }]);
+  assert.equal(f.rows().length, 0, 'a late root listing is not the new owner’s');
+  assert.equal(f.rowByName('alpha'), undefined);
+
+  // Shown again, the new owner asks for its own root and that answer is drawn.
+  f.page.hidden = false;
+  f.render();
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: '', hidden: false });
+  f.deliverList('', [{ name: 'Docs', dir: true }]);
+  assert.equal(f.rowByName('Docs')?.label.textContent, 'Docs');
+  f.deliverList('', []);
+  assert.equal(f.list.children[0].textContent, 'This folder is empty', 'an answered empty folder is not still loading');
+});
+
+test('an armed Delete prompt is cleared when the owner retires before any paint', () => {
+  const f = mountPfiles();
+  const fsDo = () => f.asked.filter((m) => m.t === 'fs.do');
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.render();
+  f.deliverList('', [{ name: 'beta', dir: false }]);
+  f.clickNode(f.rowByName('beta').label);
+  f.clickNode(f.deleteBtn);
+  assert.equal(f.deleteBtn.textContent, 'Delete beta?');
+
+  // A late answer from the old owner arrives after the session changed: it retires the
+  // owner without any paint, so the stale prompt must be gone already, not drawn over later.
+  f.state.hub.session = 8;
+  f.deliverList('', [{ name: 'beta', dir: false }]);
+  assert.equal(f.deleteBtn.textContent, 'Delete', 'the armed Delete prompt is cleared on retire');
+  assert.equal(f.deleteBtn.classList.contains('danger'), false);
+  assert.equal(f.selBar.hidden, true, 'the old selection bar is retired');
+  assert.deepEqual(fsDo(), [], 'the retired selection sends no delete');
+});
+
+test('a breadcrumb from before a reconnect cannot ask the new owner for its folder', () => {
+  const f = mountPfiles();
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.render();
+  f.deliverList('', [{ name: 'Sub', dir: true }]);
+  f.clickNode(f.rowByName('Sub').label);
+  f.deliverList('Sub', [{ name: 'Inner', dir: true }]);
+  f.clickNode(f.rowByName('Inner').label);
+  f.deliverList('Sub/Inner', [{ name: 'beta', dir: false }]);
+  const subCrumb = f.crumb('Sub');
+  assert.equal(subCrumb.disabled, false, 'Sub is an enabled breadcrumb above Inner');
+
+  // The phone reconnects, and the new owner's root answer is drawn.
+  f.state.hub.session = 8;
+  f.render();
+  f.deliverList('', [{ name: 'Docs', dir: true }]);
+
+  // A's still-enabled "Sub" is detached now, but invoking it must not ask B for Sub.
+  const asks = f.asked.length;
+  f.clickNode(subCrumb);
+  assert.equal(f.asked.length, asks, 'a detached breadcrumb asks nothing of the new owner');
+  assert.equal(f.asked.at(-1).path, '', 'the new owner is not asked for A’s Sub');
+});
+
+test('a chosen file that returns as a same-name folder leaves the selection, the anchor and an armed Delete', () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.deleteBtn);
+  assert.equal(f.deleteBtn.textContent, 'Delete a.txt?');
+  assert.equal(f.deleteBtn.classList.contains('danger'), true);
+
+  f.deliverList('', [{ name: 'a.txt', dir: true, n: 1 }, { name: 'b.txt', dir: false }]);
+  assert.deepEqual(f.chosenNames(), [], 'the folder is not left chosen');
+  assert.equal(f.selBar.hidden, true);
+  assert.equal(f.deleteBtn.textContent, 'Delete', 'Delete is disarmed');
+  assert.equal(f.deleteBtn.classList.contains('danger'), false);
+
+  // The old anchor went with it: a Shift-click starts over instead of ranging from the folder.
+  f.clickNode(f.rowByName('b.txt').label, { shiftKey: true });
+  assert.deepEqual(f.chosenNames(), ['b.txt']);
+});
+
 test('an invalid Rename stays open and focused, an unchanged name returns to Rename, and a pruned choice does not reopen', async () => {
   const f = mountPfiles();
   f.deliverList('', [{ name: 'a.txt', dir: false }]);
@@ -786,6 +1316,14 @@ test('a 5000-entry synthetic folder keeps every row node, its focus and the sele
   assert.equal(f.selText.textContent, `${BENCH_ROWS} chosen`);
   assert.ok(rows().every((r, i) => r === start[i]), 'All kept every row node');
   assert.equal(rows().filter((r) => f.checkOf(r).checked).length, BENCH_ROWS, 'All checked every checkbox');
+
+  // Save all matches the chosen names against one Set of the open names, not a row scan
+  // per name: one fs.save carrying every path, and the selection is retired.
+  f.clickNode(f.saveBtn);
+  const saves = f.asked.filter((m) => m.t === 'fs.save');
+  assert.equal(saves.length, 1, 'Save all sends one fs.save');
+  assert.equal(saves[0].paths.length, BENCH_ROWS, 'with every chosen path');
+  assert.equal(f.chosenNames().length, 0, 'Save clears the selection');
 
   f.clickNode(f.clearBtn);
   assert.equal(rows().length, BENCH_ROWS, 'Done keeps the row count');

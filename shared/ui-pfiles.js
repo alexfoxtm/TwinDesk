@@ -32,18 +32,23 @@ UI.tab({
     let cwd = '';
     let items = []; // {name, dir, size, at, n}
     let hidden = false;
-    let asking = '';
+    let asking = null; // the fs.list request: { path, owner, epoch, pending }
     const chosen = new Set(); // names in cwd
     let anchor = null; // last plain-selected name in cwd for Shift-click range
     let confirmDelete = false;
-    let editing = null; // { a, name } for the inline rename or move field
+    let editing = null; // { a, name, dir } for the inline rename or move field
     let paintedEditing = null; // the editing state the list was last drawn with
+    let editorDraft = null; // { edit, id, value, start, end, direction }: what was typed, for the same field's rebuild
+    let listEpoch = 0; // bumped when the device or folder changes: a name cannot carry focus across
     let refs = 0;
+    let ownerKey = null; // the device and session the rows, selection and editor belong to
+    let confirmOwner = null; // the owner an armed Delete was asked for
 
     function clearSelection() {
       chosen.clear();
       anchor = null;
       confirmDelete = false;
+      confirmOwner = null;
       editing = null;
     }
 
@@ -54,7 +59,10 @@ UI.tab({
     const hiddenBtn = UI.button(tr('Hidden'), () => { hidden = !hidden; hiddenBtn.classList.toggle('on', hidden); open(cwd); }, 'small');
     hiddenBtn.title = tr('Show files whose names start with a dot');
     const mkdirBtn = UI.button(tr('New Folder'), () => { newRow.hidden = false; newName.value = tr('New Folder'); newName.select(); newName.focus(); }, 'small');
-    const uploadBtn = UI.button(tr('Upload…'), () => api.hub({ do: 'upload', path: cwd }), 'small primary');
+    const uploadBtn = UI.button(tr('Upload…'), () => {
+      if (syncOwner()) return paint(); // the open folder may be the previous owner's
+      api.hub({ do: 'upload', path: cwd });
+    }, 'small primary');
     const fileControls = [upBtn, crumbs, el('span', { class: 'hub-grow' }), hiddenBtn, refreshBtn, mkdirBtn, uploadBtn];
     const gear = UI.gearButton(() => showSettings(true));
     const bar = el('div', { class: 'hub-media-bar' }, [...fileControls, gear]);
@@ -62,11 +70,24 @@ UI.tab({
     // What's chosen: Save, Rename and Move (one), Delete (asks once more).
     const selText = el('span', { class: 'hint' });
     const saveBtn = UI.button(tr('Save'), () => save([...chosen]), 'small primary');
-    const editChosen = (a) => { editing = { a, name: [...chosen][0] }; paint(); };
+    const editChosen = (a) => {
+      if (syncOwner()) return paint(); // the choice it would edit is not the new owner's
+      const name = [...chosen][0];
+      const it = items.find((x) => x.name === name);
+      editing = { a, name, dir: !!(it && it.dir) };
+      paint();
+    };
     const renameBtn = UI.button(tr('Rename'), () => editChosen('rename'), 'small');
     const moveBtn = UI.button(tr('Move to…'), () => editChosen('move'), 'small');
     const deleteBtn = UI.button(tr('Delete'), () => {
-      if (!confirmDelete) { confirmDelete = true; return paint(); }
+      // A reconnect can change the owner before its redraw: retire the old rows, selection
+      // and editor first, so neither this arming nor a second click can apply them.
+      if (syncOwner()) return paint();
+      if (!chosen.size) return paintChosen();
+      if (!confirmDelete) { confirmDelete = true; confirmOwner = deviceKey(); return paint(); }
+      // The rows it was armed for may belong to a phone or session that is gone, even before
+      // the next redraw: never delete from the one that replaced it.
+      if (confirmOwner !== deviceKey()) { confirmDelete = false; confirmOwner = null; return paintChosen(); }
       act({ a: 'delete', path: cwd, paths: [...chosen].map(join) });
       clearSelection();
       paintChosen();
@@ -149,15 +170,89 @@ UI.tab({
 
     const join = (name) => (cwd ? `${cwd}/${name}` : name);
     const ref = () => `fs${++refs}`;
-    const act = (m) => UI.hubAsk({ t: 'fs.do', ref: ref(), ...m });
+    const act = (m) => {
+      if (syncOwner()) return paint(); // an action from before the reconnect is not the new owner's
+      UI.hubAsk({ t: 'fs.do', ref: ref(), ...m });
+    };
+    // The phone and the session identify the device: a reconnect is a new one for focus.
+    const deviceKey = () => {
+      const h = UI.state && UI.state.hub;
+      return h ? `${h.deviceId || ''}\u0000${h.session == null ? '' : h.session}` : '';
+    };
+    // What an inline field belongs to. A rebuild keeps what was typed only when every
+    // part matches, so a name that changes kind, another folder, or a new session of
+    // the same phone (even without a device-change event) cannot carry it over.
+    const editorId = (edit) => ({ device: deviceKey(), folder: cwd, epoch: listEpoch, name: edit.name, dir: edit.dir, a: edit.a });
+    const sameEditorId = (x, y) => !!x && !!y && x.device === y.device && x.folder === y.folder && x.epoch === y.epoch
+      && x.name === y.name && x.dir === y.dir && x.a === y.a;
+    // Everything the page holds for a phone belongs to that phone and session. A reconnect is a
+    // new owner even when its device id is the same, and it sends no device-change event: the
+    // rows, the selection, the anchor, an armed Delete and the inline editor all go with it.
+    function retireOwner() {
+      ownerKey = deviceKey();
+      items = [];
+      listEpoch++;
+      clearSelection();
+      editorDraft = null;
+      paintedEditing = null;
+      // The old owner's folder is not a path on the new one: a request for it would
+      // ask phone B for phone A's directory. Start again at this one's storage top.
+      cwd = '';
+      asking = null;
+      newRow.hidden = true;
+      loaded = false;
+      // The rows, breadcrumbs and status line are the old owner's: take them out now, not at
+      // the next paint, so nothing still attached can be clicked or read for the new one.
+      list.replaceChildren();
+      crumbs.replaceChildren();
+      status.textContent = '';
+      // An armed Delete and its prompt are the old owner's too: clear them now, so no
+      // stale "Delete X?" is read or clicked while waiting for the next paint.
+      selBar.hidden = true;
+      paintDelete();
+    }
+    function syncOwner() {
+      const key = deviceKey();
+      if (ownerKey === null) { ownerKey = key; return false; }
+      if (ownerKey === key) return false;
+      retireOwner();
+      return true;
+    }
+
+    // A row may act only while it is still in the list and still belongs to the owner and
+    // folder drawn now: a reconnect can retire it before any redraw reaches the DOM.
+    const rowLive = (r) => !!r && !!r._fsId && list.contains(r) && r._fsId.device === deviceKey()
+      && r._fsId.folder === cwd && r._fsId.epoch === listEpoch;
+    // A click on a row that is no longer live never acts for the new owner; it retires the
+    // previous owner's rows and state first, as the redraw would have.
+    function rowAct(r, fn) {
+      if (rowLive(r)) return fn();
+      if (syncOwner()) paint();
+    }
+
+    // A breadcrumb acts only while it is still the chain drawn for this owner and folder
+    // generation: a reconnect or a repaint can retire it before it is clicked.
+    const crumbLive = (b) => !!b && !!b._fsCrumb && crumbs.contains(b)
+      && b._fsCrumb.device === deviceKey() && b._fsCrumb.epoch === listEpoch;
+    function crumbAct(b, path) {
+      if (crumbLive(b)) return open(path);
+      if (syncOwner()) paint();
+    }
+
+    // One fs.list in flight, with what it was asked for. An answer carries only its path, so
+    // the request's owner and folder generation are what tell it from the new owner's.
+    function askList() {
+      asking = { path: cwd, owner: deviceKey(), epoch: listEpoch, pending: true };
+      UI.hubAsk({ t: 'fs.list', path: cwd, hidden });
+    }
 
     function open(path) {
-      if (path !== cwd) items = []; // the old rows belong to a different folder
+      if (syncOwner()) path = cwd; // a stale row's folder is not this owner's: its root is
+      if (path !== cwd) { items = []; listEpoch++; } // the old rows belong to a different folder
       cwd = path;
-      asking = path;
       clearSelection();
       newRow.hidden = true;
-      UI.hubAsk({ t: 'fs.list', path, hidden });
+      askList();
       paint();
     }
 
@@ -169,6 +264,11 @@ UI.tab({
     }
 
     function save(names) {
+      if (syncOwner()) return paint(); // the rows it was chosen from may be gone
+      // A name from a listing that is no longer open is not saved from it. One Set of the
+      // open names keeps Save all linear in a 5000-entry folder.
+      const openNames = new Set(items.map((x) => x.name));
+      names = names.filter((n) => openNames.has(n));
       if (!names.length) return;
       UI.hubAsk({ t: 'fs.save', paths: names.map(join) });
       status.textContent = tr(names.length === 1 ? 'Saving {file} to {me}’s {folder}…' : 'Saving {count} items to {me}’s {folder}…', { file: names[0], count: names.length, me: UI.fill('{me}'), folder: UI.receivedName(UI.state) });
@@ -206,6 +306,7 @@ UI.tab({
     }
 
     function chooseAll() {
+      if (syncOwner()) return paint(); // never choose the previous owner's rows
       for (const x of items) chosen.add(x.name);
       confirmDelete = false;
       paintChosen();
@@ -224,7 +325,7 @@ UI.tab({
       chooseAll();
     });
 
-    function row(it) {
+    function row(it, draft) {
       const check = el('input', { type: 'checkbox', class: 'hub-fs-check', attrs: { 'data-literal': '', 'aria-label': tr('Choose {file}', { file: it.name }) } });
       check.checked = chosen.has(it.name);
       // A Shift-click ranges from the anchor. Its own toggle is left to happen: a prevented
@@ -232,23 +333,27 @@ UI.tab({
       // uncheck the range's endpoint. The change that follows does the range, not a toggle.
       let shiftClick = false;
       check.onclick = (e) => { shiftClick = e.shiftKey; };
-      check.onchange = () => {
+      check.onchange = () => rowAct(r, () => {
         const shift = shiftClick;
         shiftClick = false;
         if (shift) shiftSelect(it.name);
         else setChoice(it.name, check.checked);
-      };
+      });
       const when = it.at ? UI.clock(it.at) : '';
       const hint = it.dir ? [it.n != null ? tr(it.n === 1 ? '{count} item' : '{count} items', { count: it.n }) : tr('Folder'), when] : [UI.bytes(it.size || 0), when];
       let r;
       const edit = editing;
       if (edit?.name === it.name) {
         const moving = edit.a === 'move';
-        const input = el('input', { class: 'hub-input hub-grow', type: 'text', value: moving ? '' : it.name, attrs: moving
+        const kept = draft && draft.edit === edit ? draft : null;
+        const input = el('input', { class: 'hub-input hub-grow', type: 'text', value: kept ? kept.value : (moving ? '' : it.name), attrs: moving
           ? { 'aria-label': tr('Move to'), placeholder: tr('Storage'), maxlength: '1000' }
           : { 'aria-label': tr('New name'), maxlength: '255' } });
         const done = (ok) => {
-          if (editing !== edit) return;
+          // A rebuild detaches the field, and a reconnect can retire it before the redraw:
+          // only the field still in the list and still belonging to this owner may act.
+          if (editing !== edit || !list.contains(input)) return;
+          if (!sameEditorId(input._editorId, editorId(edit))) { retireOwner(); paint(); return; }
           let back = null;
           if (ok && moving) {
             const to = input.value;
@@ -269,26 +374,25 @@ UI.tab({
           paint();
           if (back && !back.hidden) back.focus();
         };
+        input._editor = edit; // this state's field, for a rebuild that must decide whether to keep focus
+        input._editorId = editorId(edit); // and what it belongs to, for keeping what was typed
+        input._keptDraft = kept;
         input.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(true); else if (e.key === 'Escape') done(false); });
         r = UI.row('', '', [UI.button(tr(moving ? 'Move to' : 'Rename'), () => done(true), 'small primary'), UI.button(tr('Cancel'), () => done(false), 'small')]);
         r.querySelector('.text').replaceChildren(input);
-        setTimeout(() => {
-          if (!list.contains(input)) return;
-          input.focus();
-          if (moving) return;
-          const end = it.dir ? it.name.length : it.name.replace(/\.[^.]*$/, '').length || it.name.length;
-          input.setSelectionRange(0, end);
-        });
+        r._editorInput = input; // paint focuses it after insertion, synchronously
       } else {
         // A folder opens from a real button, so a keyboard reaches it: the row itself stays a
         // plain row, and its checkbox and pointer click keep working as before.
         const openBtn = it.dir ? el('button', { class: 'chev hub-fs-open', text: '›', attrs: { 'aria-label': tr('Open {folder}', { folder: it.name }), 'data-literal': '' } }) : null;
-        if (openBtn) openBtn.onclick = () => open(join(it.name));
-        r = UI.row(it.name, hint.filter(Boolean).join(', '), it.dir ? [openBtn] : [UI.button(tr('Save'), () => save([it.name]), 'small')], {
+        if (openBtn) openBtn.onclick = () => rowAct(r, () => open(join(it.name)));
+        r = UI.row(it.name, hint.filter(Boolean).join(', '), it.dir ? [openBtn] : [UI.button(tr('Save'), () => rowAct(r, () => save([it.name])), 'small')], {
           literal: true,
         });
         r.classList.add('clickable');
         r.onclick = (e) => {
+          // The row may outlive the owner that drew it, before a redraw.
+          if (!rowLive(r)) { if (syncOwner()) paint(); return; }
           if (e.target.closest('input,button,select')) return;
           if (e.shiftKey) return shiftSelect(it.name);
           if (it.dir) return open(join(it.name));
@@ -300,34 +404,102 @@ UI.tab({
       r.classList.toggle('chosen', chosen.has(it.name));
       r.prepend(check, UI.icon(it.dir ? 'folder' : 'doc', `hub-fs-ico${it.dir ? ' dir' : ''}`));
       r._fsName = it.name; // identity for an in-place selection update, independent of the label
+      // What focus may follow across a rebuild: the same device, folder, row and kind.
+      r._fsId = { device: deviceKey(), folder: cwd, epoch: listEpoch, name: it.name, dir: !!it.dir };
       return r;
     }
 
+    // The Delete prompt is state, not layout: an owner change can clear it without a
+    // paint, so the two paint paths and the retire share this one update.
+    function paintDelete() {
+      deleteBtn.textContent = confirmDelete
+        ? tr(chosen.size === 1 ? 'Delete {file}?' : 'Delete {count} items?', { file: [...chosen][0], count: chosen.size })
+        : tr('Delete');
+      deleteBtn.classList.toggle('danger', confirmDelete);
+    }
+
     function paint() {
+      syncOwner(); // a repaint never draws the previous owner's rows or editor
       const parts = cwd ? cwd.split('/') : [];
       crumbs.replaceChildren(...[{ label: tr('Storage'), path: '' }].concat(parts.map((p, i) => ({ label: p, path: parts.slice(0, i + 1).join('/') })))
         .flatMap((c, i, all) => {
           const b = el('button', { class: 'hub-crumb', text: c.label });
           b.disabled = i === all.length - 1;
-          b.onclick = () => open(c.path);
+          b._fsCrumb = { device: deviceKey(), epoch: listEpoch, path: c.path };
+          b.onclick = () => crumbAct(b, c.path);
           return i ? [el('span', { class: 'hub-crumb-sep', text: '›' }), b] : [b];
         }));
       upBtn.disabled = !cwd;
       renameBtn.hidden = chosen.size !== 1;
       // iPhone and iPad only handle mkdir, rename and delete on this request.
       moveBtn.hidden = renameBtn.hidden || UI.deviceKind(UI.state) !== 'android';
-      // An editor closes when its own button or its choice goes away, so a later listing
-      // that brings the same name back cannot reopen a stale field.
-      if (editing && ((editing.a === 'move' ? moveBtn : renameBtn).hidden || !chosen.has(editing.name))) editing = null;
-      list.replaceChildren(...items.map(row));
-      if (!items.length) list.append(el('div', { class: 'hub-empty', text: asking === cwd ? tr('Loading…') : tr('This folder is empty') }));
+      // An editor closes when its own button, its choice or its row's kind goes away, so a
+      // later listing that brings the same name back cannot reopen a stale field, and a file
+      // that comes back as a folder is not edited as one.
+      if (editing) {
+        const it = items.find((x) => x.name === editing.name);
+        if ((editing.a === 'move' ? moveBtn : renameBtn).hidden || !chosen.has(editing.name)
+            || !it || !!it.dir !== editing.dir) editing = null;
+      }
+      // What was typed and where the caret was survives the rebuild of the same field,
+      // even while it is temporarily unfocused; any identity mismatch retires it.
+      if (editing) {
+        for (const r of list.children) {
+          if (!r._editorInput) continue;
+          const input = r._editorInput;
+          if (input._editor === editing) {
+            editorDraft = { edit: editing, id: input._editorId, value: input.value,
+              start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection };
+          }
+          break;
+        }
+      } else editorDraft = null;
+      const draft = editing && editorDraft && editorDraft.edit === editing && sameEditorId(editorDraft.id, editorId(editing))
+        ? editorDraft : null;
+      if (editorDraft && !draft) editorDraft = null;
+      // A rebuild is not a reason to move the keyboard. A focused row checkbox comes back
+      // only on the same device, folder, row and kind, even while another row is edited; a
+      // field takes it back only if it had it, and a newly opened one takes it once.
+      const focused = document.activeElement;
+      const focusedRow = focused && focused.closest ? focused.closest('.hub-fs-row') : null;
+      const keepCheck = focusedRow && list.contains(focused) && focused.matches && focused.matches('input') && focused.type === 'checkbox'
+        ? focusedRow._fsId : null;
+      const editorIsNew = !!editing && paintedEditing !== editing;
+      const takeEditorFocus = !!editing && (editorIsNew || !!(focused && focused._editor === editing));
+      list.replaceChildren(...items.map((it) => row(it, draft)));
+      const loading = !!asking && asking.pending && asking.path === cwd;
+      if (!items.length) list.append(el('div', { class: 'hub-empty', text: loading ? tr('Loading…') : tr('This folder is empty') }));
+      if (keepCheck && keepCheck.epoch === listEpoch
+          && keepCheck.device === deviceKey() && keepCheck.folder === cwd) {
+        // children is an HTMLCollection in the browser: iterate it, never call an Array method.
+        let again = null;
+        for (const c of list.children) {
+          if (c._fsId && c._fsId.name === keepCheck.name && c._fsId.dir === keepCheck.dir) { again = c; break; }
+        }
+        const check = again && again.querySelector('input');
+        if (check) check.focus();
+      }
+      let editorInput = null;
+      for (const r of list.children) {
+        if (r._editorInput) { editorInput = r._editorInput; break; }
+      }
+      if (editorInput && takeEditorFocus) editorInput.focus();
+      if (editorInput && editorInput._keptDraft) {
+        // Put back exactly what was typed and where the caret was, focused or not.
+        const d = editorInput._keptDraft;
+        editorInput.setSelectionRange(d.start, d.end, d.direction);
+      } else if (editorInput && takeEditorFocus && editorIsNew && editing.a !== 'move') {
+        // Only a field that just opened gets the default selection; a rebuild must not
+        // move the caret of the one the person is already editing.
+        const it = items.find((x) => x.name === editing.name);
+        if (it) editorInput.setSelectionRange(0, it.dir ? it.name.length : it.name.replace(/\.[^.]*$/, '').length || it.name.length);
+      }
       selBar.hidden = !chosen.size;
       selText.textContent = tr('{count} chosen', { count: chosen.size });
       saveBtn.setAttribute('data-literal', '');
       deleteBtn.setAttribute('data-literal', '');
       saveBtn.textContent = importTo ? tr('Import to {folder}', { folder: importTo.name }) : tr('Save to {me}', { me: UI.fill('{me}') });
-      deleteBtn.textContent = confirmDelete ? tr(chosen.size === 1 ? 'Delete {file}?' : 'Delete {count} items?', { file: [...chosen][0], count: chosen.size }) : tr('Delete');
-      deleteBtn.classList.toggle('danger', confirmDelete);
+      paintDelete();
       paintedEditing = editing;
     }
 
@@ -336,6 +508,7 @@ UI.tab({
     // A full paint still runs whenever a row's own shape changes, i.e. an inline Rename or Move
     // editor opens or closes.
     function paintChosen() {
+      if (syncOwner()) return paint(); // a selection from before the reconnect is not repainted
       if (editing || paintedEditing) return paint();
       renameBtn.hidden = chosen.size !== 1;
       moveBtn.hidden = renameBtn.hidden || UI.deviceKind(UI.state) !== 'android';
@@ -349,23 +522,37 @@ UI.tab({
       selBar.hidden = !chosen.size;
       selText.textContent = tr('{count} chosen', { count: chosen.size });
       saveBtn.textContent = importTo ? tr('Import to {folder}', { folder: importTo.name }) : tr('Save to {me}', { me: UI.fill('{me}') });
-      deleteBtn.textContent = confirmDelete ? tr(chosen.size === 1 ? 'Delete {file}?' : 'Delete {count} items?', { file: [...chosen][0], count: chosen.size }) : tr('Delete');
-      deleteBtn.classList.toggle('danger', confirmDelete);
+      paintDelete();
     }
 
     UI.hubOn('fs.list', (m) => {
-      if ((m.path || '') !== cwd) return; // an answer for a folder left since
-      asking = '';
+      const path = m.path || '';
+      // An answer can arrive before the state push that announces a reconnect: the owner is
+      // checked first, so its rows and folder are retired before its listing lands.
+      if (syncOwner()) return; // the old owner's answer: retireOwner cleared the list
+      const asked = asking;
+      // An answer for a folder left since, or one this owner never asked for: a listing
+      // from before a reconnect can arrive after it, at the same path.
+      if (!asked || asked.path !== path || asked.owner !== deviceKey()
+          || asked.epoch !== listEpoch || path !== cwd) return;
+      asked.pending = false;
+      loaded = true; // this answer is for the folder that's open
       if (m.error) {
         items = [];
         clearSelection();
         status.textContent = tr(m.error);
         announce(tr('That didn’t work'));
       } else {
+        // A name that came back as another kind is another object: a chosen file that is now
+        // a folder leaves the selection (and its anchor), and an armed Delete must be asked
+        // again rather than apply to it.
+        const wasDir = new Map(items.map((it) => [it.name, !!it.dir]));
         items = (m.items || []).filter((x) => x && typeof x.name === 'string' && x.name)
           .sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+        const byName = new Map(items.map((it) => [it.name, it])); // one pass, not a find per chosen name
         for (const name of chosen) {
-          if (items.some((it) => it.name === name)) continue;
+          const it = byName.get(name);
+          if (it && wasDir.get(name) === !!it.dir) continue;
           chosen.delete(name);
           if (name === anchor) anchor = null;
           confirmDelete = false;
@@ -377,11 +564,12 @@ UI.tab({
       paint();
     });
     UI.hubOn('fs.done', (m) => {
+      if (syncOwner()) return paint(); // a completion from the phone or session that is gone
       if (!m.ok) {
         status.textContent = tr(m.error || 'That didn’t work');
         announce(tr('That didn’t work'));
       }
-      if ((m.path || '') === cwd) UI.hubAsk({ t: 'fs.list', path: cwd, hidden });
+      if ((m.path || '') === cwd) askList();
     });
 
     // Files dropped on the page go into the folder that's open.
@@ -395,6 +583,7 @@ UI.tab({
       wrap.classList.remove('over');
       if (main.hidden || browser.hidden) return;
       e.preventDefault();
+      if (syncOwner()) return paint(); // the folder dropped on is the previous owner's
       // As an array: a FileList reaches the preload as a plain object, which can't be iterated.
       const paths = api.pathsOf ? api.pathsOf([...e.dataTransfer.files]) : [];
       if (paths.length) {
@@ -410,16 +599,13 @@ UI.tab({
     });
     paint();
     UI.onDeviceChange(() => { // another device: its folders, from the top
-      cwd = '';
-      items = [];
-      clearSelection();
-      newRow.hidden = true;
-      loaded = false;
+      retireOwner(); // the event and the state that sent it agree
       paint();
       if (!page.hidden && UI.hubReady(UI.state, 'files') && !UI.onBle(UI.state)) { loaded = true; open(cwd); }
     });
 
     function render(s) {
+      syncOwner(); // a reconnect is a new owner, even without a device-change event
       const ble = UI.onBle(s);
       wifi.render(s, ble);
       if (s.hub?.files) art.seen();

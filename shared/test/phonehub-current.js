@@ -1,0 +1,124 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// PhoneHub's replies to the window: fs.list and fs.done reach it only from the phone
+// connected now, on the connection it is on now, and only while a socket-backed route has
+// a live outbound socket. Media keeps its own rule and its own annotation. A fake event
+// emitter and stand-in sockets: no socket, phone, Electron or UI.
+// Run: node shared/test/phonehub-current.js
+'use strict';
+
+const assert = require('assert');
+const { EventEmitter } = require('events');
+const P = require('../protocol.js');
+const { PhoneHub } = require('../phonehub.js');
+
+const T = P.T;
+const sock = () => ({ readyState: 1 });
+const phoneOf = (ws, deviceId = 'phone-1') => ({ deviceId, name: 'Pixel', os: P.OS.ANDROID, authed: true, ws });
+
+function setup({ outbound = false } = {}) {
+  const server = new EventEmitter();
+  const sent = [];
+  server.sendToClient = (m) => sent.push(m);
+  const ws = sock();
+  const phone = phoneOf(ws);
+  server.current = phone;
+  // Mesh's Peer has outbound(ctx); a Direct link may not.
+  if (outbound) server.outbound = (ctx) => (ctx === server.current ? ctx.ws : null);
+  const settings = { hub: { files: true, media: true, calls: false, messages: false } };
+  const hub = new PhoneHub({ server, getSettings: () => settings, save() {} });
+  const data = [];
+  hub.on('data', (m) => data.push(m));
+  hub.started();
+  const from = (m, ctx, ws) => server.emit(`t:${m.t}`, m, ctx, ws);
+  return { server, hub, phone, ws, data, sent, from };
+}
+
+// ---- the main case: the phone connected now, on its live socket ----
+function main() {
+  for (const outbound of [false, true]) {
+    const f = setup({ outbound });
+    const list = { t: T.FS_LIST, path: '', items: [{ name: 'a.txt', dir: false }] };
+    f.from(list, f.phone, f.ws);
+    assert.deepEqual(f.data.at(-1), list, 'a current listing reaches the window unchanged');
+    const done = { t: T.FS_DONE, ok: true, path: '' };
+    f.from(done, f.phone, f.ws);
+    assert.deepEqual(f.data.at(-1), done, 'a current completion reaches the window unchanged');
+
+    // A Mesh route hands a fresh view of the same session carrying the same socket.
+    f.from({ t: T.FS_LIST, path: 'Docs', items: [] }, { ...f.phone }, f.ws);
+    assert.deepEqual(f.data.at(-1), { t: T.FS_LIST, path: 'Docs', items: [] }, 'a fresh view of the same socket is current');
+
+    // Media keeps its annotation on a current reply.
+    f.from({ t: T.MEDIA_LIST, kind: 'all', items: [] }, f.phone, f.ws);
+    assert.deepEqual(f.data.at(-1), { t: T.MEDIA_LIST, kind: 'all', items: [], phone: { deviceId: f.phone.deviceId, session: f.hub.view.session } },
+      'a current media reply is still annotated for the page');
+  }
+}
+
+// ---- the failure case: a socket the phone has replaced, another phone, or no phone ----
+function failure() {
+  for (const outbound of [false, true]) {
+    const f = setup({ outbound });
+    const old = f.phone;
+    const oldWs = f.ws;
+    const newWs = sock();
+    const replacement = phoneOf(newWs);
+    f.server.current = replacement;
+    f.server.emit('client', replacement);
+
+    const before = f.data.length;
+    f.from({ t: T.FS_LIST, path: '', items: [{ name: 'old.txt' }] }, old, oldWs);
+    f.from({ t: T.FS_DONE, ok: true, path: '' }, old, oldWs);
+    assert.equal(f.data.length, before, 'a listing and completion from the replaced socket reach nothing');
+    f.from({ t: T.MEDIA_LIST, items: [] }, old, oldWs);
+    assert.equal(f.data.length, before, 'media drops the retired socket the same way');
+
+    f.from({ t: T.FS_LIST, path: '', items: [] }, replacement, newWs);
+    assert.equal(f.data.length, before + 1, 'the replacement phone itself is heard');
+
+    const other = phoneOf(sock(), 'phone-2');
+    f.from({ t: T.FS_DONE, ok: true }, other, other.ws);
+    assert.equal(f.data.length, before + 1, 'another phone reaches nothing');
+
+    f.server.current = null;
+    f.from({ t: T.FS_LIST, path: '', items: [] }, replacement, newWs);
+    assert.equal(f.data.length, before + 1, 'with no phone nothing reaches the window');
+  }
+}
+
+// ---- a released or closing connection: a socket-backed route has no live outbound ----
+function closing() {
+  for (const why of ['a closing socket', 'a null outbound', 'a released session']) {
+    const f = setup({ outbound: true });
+    if (why === 'a closing socket') f.ws.readyState = 2; // CLOSING: close() has begun
+    if (why === 'a released session') f.phone.released = true;
+    // What the routes return: the socket while it is live, else null.
+    f.server.outbound = (ctx) => (ctx === f.server.current && ctx.released !== true && ctx.ws.readyState === 1 && ctx.ws.released !== true ? ctx.ws : null);
+    if (why === 'a null outbound') f.server.outbound = () => null;
+
+    const before = f.data.length;
+    f.from({ t: T.FS_LIST, path: '', items: [{ name: 'late.txt' }] }, f.phone, f.ws);
+    f.from({ t: T.FS_DONE, ok: true, path: '' }, f.phone, f.ws);
+    assert.equal(f.data.length, before, `a listing and completion with ${why} reach nothing`);
+
+    // Photos keeps the rule it had; only Files gained the live check.
+    f.from({ t: T.MEDIA_LIST, items: [] }, f.phone, f.ws);
+    assert.equal(f.data.length, before + 1, `Photos still hears the current phone with ${why}`);
+  }
+}
+
+// ---- a truly socketless link: no outbound() at all, the session itself is the address ----
+function socketless() {
+  const f = setup({ outbound: false });
+  const bare = { deviceId: 'phone-3', name: 'Pixel', os: P.OS.ANDROID, authed: true }; // no socket
+  f.server.current = bare;
+  const list = { t: T.FS_LIST, path: '', items: [] };
+  f.from(list, bare);
+  assert.deepEqual(f.data.at(-1), list, "a socketless link still delivers its session's own reply");
+}
+
+main();
+failure();
+closing();
+socketless();
+console.log('phonehub replies: the current phone and socket are delivered; a replaced socket, another phone, no phone and a released or closing connection are dropped; Photos and a socketless link keep their rules');
