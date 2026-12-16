@@ -192,6 +192,13 @@ class Server extends EventEmitter {
     if (!c || tmp.embeddedPeer || c.embeddedPeer) {
       return this.fail(tmp, P.E.BAD_MESSAGE, 'Nothing to resume');
     }
+    // A session that is closing (Forget, Disconnect, a takeover) or whose pairing is no longer the
+    // stored one is not live authority: the move must not revive it.
+    if (c.expectedClose || c.released) return this.fail(tmp, P.E.BAD_MESSAGE, 'Nothing to resume');
+    if (typeof c.credentialCheck === 'function' && !c.credentialCheck()) {
+      this._revokeCtx(c, P.E.BAD_TOKEN, 'Not paired with this Mac');
+      return this.fail(tmp, P.E.BAD_TOKEN, 'Not paired with this Mac');
+    }
     this.sockets.delete(tmp);
     this.laptopPower?.dropCtx(c); // the session moved: both old sockets lose their watch
     const ws = tmp.ws;
@@ -391,8 +398,14 @@ class Server extends EventEmitter {
     // or a re-pair under the same id. pairing.js asks again here, at the commit, before the welcome.
     if (typeof ctx.credentialCheck === 'function') {
       const ok = ctx.credentialCheck();
-      ctx.credentialCheck = null;
       if (!ok) return this.fail(ctx, P.E.BAD_TOKEN, 'Not paired with this Mac');
+    }
+    // Values derived from the stored pairing (the notification pairId) are set now, at the commit,
+    // so a token rotation during the wait is reflected.
+    if (typeof ctx.onCommit === 'function') {
+      const commit = ctx.onCommit;
+      ctx.onCommit = null;
+      commit();
     }
     const old = this.clients.get(deviceId);
     if (gate && (!gate() || (old && old !== ctx.returnBase))) {
@@ -485,16 +498,28 @@ class Server extends EventEmitter {
     return guests;
   }
 
-  // Close every socket that belongs to a device id (used by Forget). A hello still waiting for its
-  // welcome has no deviceId yet, only pendingId: mark it released so its deferred commit cannot run.
-  closeDevice(deviceId, code, message) {
-    this.emit('forget', deviceId);
+  // Take a live session's authority away now, before its close callback: Forget, or a re-pair that
+  // replaced the stored credential. The socket still gets its one close event afterwards.
+  _revokeCtx(ctx, code, message) {
+    ctx.released = true;
+    ctx.resumeKey = '';
+    if (ctx.deviceId && this.clients.get(ctx.deviceId) === ctx) this.clients.delete(ctx.deviceId);
+    this.fail(ctx, code, message);
+  }
+
+  // Revoke every socket of a device id: an authenticated session, and a hello still waiting for its
+  // welcome (pendingId only). No 'forget' event: a re-pair is not a Forget.
+  revokeDevice(deviceId, code, message) {
     for (const ctx of [...this.sockets]) {
       if (ctx.deviceId !== deviceId && ctx.pendingId !== deviceId) continue;
-      this.laptopPower?.dropCtx(ctx);
-      if (!ctx.authed) ctx.released = true;
-      this.fail(ctx, code, message);
+      this._revokeCtx(ctx, code, message);
     }
+  }
+
+  // Close every socket that belongs to a device id (used by Forget).
+  closeDevice(deviceId, code, message) {
+    this.emit('forget', deviceId);
+    this.revokeDevice(deviceId, code, message);
   }
 
   close() {

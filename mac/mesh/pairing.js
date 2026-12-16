@@ -244,6 +244,9 @@ class Pairing extends EventEmitter {
       ...(p.embeddedNonce ? { tailNode: p.ctx.embeddedPeer } : {}),
     });
     this._save();
+    // A re-pair replaces the credential: the session already live under this id loses its authority
+    // now, not when its socket closes. It is not a Forget, so no 'forget' event.
+    this.server.revokeDevice(p.id, P.E.BAD_TOKEN, 'This Mac paired again');
     this.fails.clear(p.ctx.address);
     this.server.send(p.ctx, { t: P.T.PAIR_OK, token, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC, mesh: 1 });
     console.log(`[pairing] paired with ${p.name} (${p.id})`);
@@ -279,8 +282,13 @@ class Pairing extends EventEmitter {
         (current && cur.tailNode == null && P.isPhoneOs(cur.os) && msg.os === cur.os);
     };
     // The pairing lifetime a notification click is bound to (shared/notif-origin.js users):
-    // the saved id, stable across a reconnect and a token grant, different after Forget and a fresh pairing.
-    ctx.pairId = typeof e.lifetime === 'string' ? e.lifetime : '';
+    // the saved id, stable across a reconnect and a token grant, different after Forget and a fresh
+    // pairing. Set at the commit (mac/mesh/server.js calls it after the final credential check),
+    // from the entry stored then, the same value pairIdOf() returns.
+    ctx.onCommit = () => {
+      const cur = this.paired.find((x) => x.id === e.id);
+      ctx.pairId = cur && typeof cur.lifetime === 'string' ? cur.lifetime : '';
+    };
     // A route update can arrive long after hello. Retained grants and replaced pairs cannot authorize one.
     const { tokenHash, os } = e;
     ctx.canShareMacRoute = currentToken && P.isPhoneOs(os) && msg.os === os
