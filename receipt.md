@@ -19220,3 +19220,48 @@ record for the next start, so nothing is sent and nothing is deleted.
 | `swiftc -typecheck` of every `ios/TwinDesk` source, iOS 16 simulator SDK | 0 |
 
 No Xcode build, simulator or device run.
+
+# Receipt: lane 627, iPhone waiting shares redone after the independent review
+
+- Base: `bb94a31e` (`git checkout -B t3/627-ios-waiting td/ios625-hold`), the held lane 610 change plus its record-read correction. The old branch `t3/422b8e15` is kept.
+- Finding: the waiting list's decisions lived inside `Files.swift`, so the review found real defects there and the tests could not run them. They now live in `ios/TwinDesk/Core/WaitingShares.swift`, compiled and run by `ios/test/waiting-shares.swift` with a recording transport, a fake host store and a real temporary folder.
+
+## The review's items
+
+1. **Failed or stale choice turned into another recipient.** Before: `sendShare` requeued the files under the prompt owner, and the next flush sent them to the connected computer. After: `WaitingShares.sendPrompt` removes the record first, and on a refused send puts the files back with `ask`, so `flush` prompts again and never auto-sends. Test: `stale`.
+2. **`adopt` moved the person's own file.** Before: every URL under the app container was moved into `Caches/Outbox`, so Cancel or Forget deleted the only copy. After: only `Documents/Inbox` and the app's temporary folder are moved; anything else is copied, and `discard` deletes only inside `Outbox`. Test: `adopt`.
+3. **A prompt or transfer restored twice.** Before: `importInbox` restored after a prompt could already be open, comparing only `pendingShares`. After: restore runs in `Files.init`, before the share listener accepts anything, and `WaitingShares.restore` compares its pending entries, its prompt and the live outgoing URLs. Test: `restore-live`.
+4. **An unreadable Keychain deleted every copy.** Before: `Store.readHosts` returned `[]` on any error, which restore read as "no computer paired". Probe at `bb94a31e`: `ShareOwner.restore(record, fileExists: true, hosts: [])` discarded (exit `133` on the new rule). After: `Store.hostsRead` returns nil for unreadable, restore then deletes nothing, binds no owner and is retried; adoption under it writes no ownerless record. Test: `unreadable`.
+5. **Ownerless prompt kept an ownerless record.** Before: the prompt owner was memory only. After: the acquired owner is written before the prompt (and the ownerless record is removed if it cannot be rewritten), and the prompt is skipped if neither is possible. Test: `acquire`.
+6. **A forgotten computer still named by the session was used as owner.** Before: `currentShareOwner` trusted `core.host`. After: `WaitingShares.choice` trusts the connected computer only while it is a saved pairing, else the last used, else the first; a stale session gets nothing sent. Test: `forgotten`.
+7. **Ordinary sends lost fast transfer and stranded on a transport move.** Before: `flush` passed a route, and the fast branches need `route == nil`. After: an ordinary send is the transport directly with no route; a prompt send to the connected computer checks the same session (`fileRouteSessionCurrent`), so a Bluetooth-to-Wi-Fi move keeps it. The pairing check stays. Source check in the test.
+8. **Silent record failures.** Before: `put`/`remove` returned nothing. After: both return Bool; a record that cannot be removed stops the send, a record that cannot be written leaves the in-memory behaviour. Tests: `records-fail`, `records-put`, `records-ownerless`.
+9. **Tests passed while production broke.** `WaitingShares` now holds the queue, prompt, restore, Forget and discard decisions, and `Files.swift` calls it. `ios/test/waiting-shares.swift` runs that same type; breaking a flush, Forget or discard fails it. Docs corrected in `docs/tests.md` and `docs/protocol.md`.
+10. **No retry after a refused send.** `WaitingShares.needsRetry` is set on a refused send or failed record removal; `Files` schedules one flush 2 s later while connected. Test: `retry`.
+
+## Older faults in the same path
+
+- Fixed: `ShareIn` now captures owner and route together at hello and queues the files under that owner at the end, not under whoever is connected then.
+- Fixed: `DropIn` captures the owner at the drop and adopts under it when the bytes are ready.
+- Fixed: `Link.fileSession()` reads the connected computer and its file route in one step; `Files` uses it instead of separate `core.host` / `fileRoute()` reads.
+- `Link.host` still keeps a forgotten computer until the session closes; the waiting list no longer trusts it, and no send goes to it.
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Before: unreadable store on `bb94a31e` | `swiftc ShareOwner.swift ShareRecords.swift probe.swift && ./probe` (files from `bb94a31e` in `~/orca/tmp/lane627-before`) | `133` (precondition: an unreadable store must not discard) |
+| Waiting shares (new) | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/TwinDesk/Core/ShareRecords.swift ios/TwinDesk/Core/WaitingShares.swift ios/test/waiting-shares.swift -o /tmp/waiting-shares && /tmp/waiting-shares` | `0` |
+| Share records | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/TwinDesk/Core/ShareRecords.swift ios/test/share-records.swift -o /tmp/share-records && /tmp/share-records` | `0` |
+| Share owner | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/test/share-owner.swift -o /tmp/share-owner && /tmp/share-owner` | `0` |
+| Share targets | `swiftc ios/TwinDesk/Core/FileShareTarget.swift ios/test/file-share-targets.swift -o /tmp/file-share-targets && /tmp/file-share-targets` | `0` |
+| Share session | `swiftc ios/Share/ShareSession.swift ios/test/share-session.swift -o /tmp/share-session && /tmp/share-session` | `0` |
+| Files transfer typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | `0` |
+| Whole app typecheck | `xcrun swiftc -typecheck -swift-version 5 -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios16.0-simulator -I network/bridge/include $(git ls-files 'ios/TwinDesk/*.swift')` (with the untracked `WaitingShares.swift` appended before the commit) | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- No Xcode build, simulator, device, signing or push was used. The whole app was typechecked, and the waiting decisions were run as pure code; `Files`, `ShareIn` and `DropIn` were typechecked, not driven on iOS.
+- Before the change the fixture cannot run at `bb94a31e`: the decisions were inside `Files.swift` (UIKit and the app objects), which `ios/test` cannot compile. Only item 4 has a separate before probe; the other items' before results are the review's reproductions, each now encoded in the after test.
+- The waiting copy is still in `Caches`: if iOS purges it, the record is dropped and nothing is sent. The person's original is never moved or deleted.
