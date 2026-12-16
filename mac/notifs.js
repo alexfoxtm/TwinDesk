@@ -394,13 +394,13 @@ class Notifs extends EventEmitter {
       // A one-time code's Use/Copy, then the phone's own buttons (Mark as read…), tapped there.
       actions: [...otpActions, ...item.actions].map((text) => ({ type: 'button', text })),
       // A chat's Reply, typed in the notification itself.
-      ...(item.reply ? { hasReply: true, replyPlaceholder: 'Reply' } : {}),
+      ...(item.reply ? { hasReply: true, replyPlaceholder: this._tr('Reply') } : {}),
     });
     n.on('reply', (_e, text) => {
       if (this.reply(item.id, text, item.from, item.replySession, item) !== false || typeof text !== 'string' || !text.trim()) return;
       // Refused (its offer expired or moved): the typed words come back here, never silently lost.
       try {
-        new Notification({ title: item.title, subtitle: 'Not sent', body: text.slice(0, 5000) }).show();
+        new Notification({ title: item.title, subtitle: this._tr('Not sent'), body: text.slice(0, 5000) }).show();
       } catch (_) { /* no notification centre */ }
     });
     n.tdId = item.id;

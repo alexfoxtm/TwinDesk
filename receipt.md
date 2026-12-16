@@ -14161,3 +14161,37 @@ checks, including the runner, harness, README and evidence directory.
 - Other cases in `shared/test/applog.js` still use real waits and were left alone per scope.
 - Scratch: `~/orca/tmp/t3-64f94cda-applog/applog-normal.log` and `applog-mutant.log` are kept (cited above); the repeat logs and the temporary applog backup were deleted.
 - No device or screen input, real data, contacts, signing, push, stash, delegation, CPU stress or heavy build was used; the only Git actions are the fast-forward and one local commit.
+
+# Receipt: native notification Reply labels follow the host language (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-32511a0b-ea9ec56e05c868b7`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 488cfc9e` to `488cfc9e`. Local branch `t3/localize-notification-replies`. No push.
+- Task: check `mac/notifs.js`'s native Reply placeholder and "Not sent" subtitle, use the existing host localization for both, keep the fallback, and leave data and routing unchanged. Regression first, stub notifications only.
+
+## What changed
+
+- `mac/notifs.js`: the native toast's `replyPlaceholder` is `this._tr('Reply')` (was the literal `'Reply'`), and the refused-reply toast's `subtitle` is `this._tr('Not sent')` (was `'Not sent'`). Both keys already exist in every catalog (`shared/lang/en.js` and the eight others), so no catalog changed. `_tr` is the same host translation the OTP buttons use, and its catch still returns `formatFallback(key, vars)`. `hasReply`, the reply callback, the `this.reply(...)` arguments and `sendReply` are untouched.
+- `mac/test/notif-native-labels.test.js` (new): a fake Electron `Notification` captures the options. English host: `hasReply: true` and placeholder `Reply`; Russian host: `Ответить`. A notification with no reply offer gets neither field. A refused reply (`sendToClient` false) sends the same `notif.reply` and shows a second toast with subtitle `Не отправлено` and the typed body; an accepted reply shows no second toast. With `require('../shared/i18n.js')` made to throw, `_tr` returns the English key and still fills `Copy {code}`.
+- `docs/tests.md`: a new row before "Phone notification click calls openApp".
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression first, before the fix | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/notif-native-labels.test.js` | `1`; 2 of 4 failed: placeholder `Reply` !== `Ответить`, subtitle `Not sent` !== `Не отправлено` |
+| After the fix | same | `0`; 5 of 5 passed |
+| Existing reply suite | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/notif-reply.test.js` | `0` |
+| Existing click suite | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/notif-open-app.test.js` | `0` |
+| Existing launch suite | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/notif-launch.test.js` | `0` |
+| OTP shortcut suite | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/otp-type-shortcut.test.js` | `0` |
+| Catalog keys, placeholders, fallback | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n.js` | `0` (`... 3919 catalog entries passed`) |
+| Every Mac `tr()` key | `~/orca/tmp/node-22.24.0/bin/node shared/test/mac-i18n.js` | `0` |
+| Syntax | `node --check mac/notifs.js` · `node --check mac/test/notif-native-labels.test.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Electron is stubbed: no real macOS notification centre and no real Reply field. The test reads the options TwinDesk passes, not what the OS renders.
+- Only English and Russian are exercised, one translated catalog as the witness. The other catalogs' keys are checked by `shared/test/i18n.js`, not by this fixture.
+- The fallback is asserted by making the i18n require throw. It is the existing `_tr`/`formatFallback` path, not a new one.
+- No real notifications, device or screen input, contacts, real data, signing, push, stash, delegation, network or heavy build. No dependency install was needed, so no per-worktree `node_modules`.
+- Scratch logs (`/tmp/td-test.log`, `/tmp/td-i18n.log`) were deleted; no evidence files are kept.
