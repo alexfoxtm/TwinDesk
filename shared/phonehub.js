@@ -127,8 +127,19 @@ class PhoneHub extends EventEmitter {
     const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws) => isPhone(ctx) && fn(m, ctx, ws));
     on(T.HUB_STATE, (m, ctx, ws) => {
       // The role below may only come from the phone and session connected now, on the
-      // connection it is on now: a late state from a replaced socket grants nothing.
+      // connection it is on now: a late state from a replaced socket grants nothing,
+      // and it must not replace the window's permissions, SIMs or Bluetooth either.
       const live = this.livePhone(ctx, ws);
+      if (!live) {
+        // Not this phone: a replaced socket or another phone writes nothing. This phone,
+        // on a connection that is no longer live, keeps the permissions already shown and
+        // loses only the read-state role, which a dead route must not keep.
+        if (this.currentPhone(ctx, ws) && this.state && this.state.messages && this.state.messages.readState) {
+          this.state.messages.readState = false;
+          this.emit('change');
+        }
+        return;
+      }
       const perm = (x) => (x && ['ok', 'partial', 'ask', 'none'].includes(x.perm) ? x.perm : 'ask');
       const missing = (x) => (x && Array.isArray(x.missing) ? x.missing.filter((s) => typeof s === 'string').slice(0, 8) : []);
       const bt = m.bt && typeof m.bt === 'object' ? m.bt : {};
@@ -186,8 +197,10 @@ class PhoneHub extends EventEmitter {
       if (this.backup) this.backup.kick(true); // the phone says what it can: a pass, if backup is on
       this.emit('change');
     });
-    // Switched on or off on the phone: this computer keeps the setting.
-    on(T.HUB_SET, (m) => {
+    // Switched on or off on the phone: this computer keeps the setting. A replaced socket
+    // must not: turning Calls off here would freeze the window on the last call it showed.
+    on(T.HUB_SET, (m, ctx, ws) => {
+      if (!this.livePhone(ctx, ws)) return;
       if (!WHAT.includes(m.what)) return;
       this.settings[m.what] = !!m.on;
       if (m.what === 'media' && !m.on) this.revokePhotoMove();
@@ -802,6 +815,10 @@ class PhoneHub extends EventEmitter {
       const phone = this.currentPhone(ctx, ws);
       if (!phone) return;
       m = { ...m, phone: { deviceId: phone.deviceId, session: this.phoneSession } };
+    } else if (ANSWERS[m.t] === 'calls' && !this.livePhone(ctx, ws)) {
+      // A call log, a finished call or the contacts from a replaced socket, or from another
+      // phone, are not this window's. Answer, End and Mute already go to the current phone.
+      return;
     } else if (ANSWERS[m.t] === 'files' && !this.livePhone(ctx, ws)) {
       // A late listing or completion from a session the phone has replaced, or from a
       // connection that is released or closing, is dropped here; the page also checks the

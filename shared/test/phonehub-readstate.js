@@ -179,7 +179,7 @@ function guards() {
   f.server.current = replacement;
   f.server.emit('client', replacement);
   f.state({ perm: 'ok', readState: true }, old, oldWs);
-  assert.equal(f.hub.view.perm?.messages?.readState, false, 'a state from the replaced socket sets no role');
+  assert.equal(f.hub.state, null, 'a state from the replaced socket writes nothing');
   f.state({ perm: 'ok', readState: true }, replacement, replacement.ws);
   assert.equal(f.hub.view.perm.messages.readState, true, 'the replacement sets it');
 

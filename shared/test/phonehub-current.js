@@ -135,7 +135,42 @@ function calls() {
     assert.equal(f.hub.call, null, "another phone's call state is not shown");
     f.from({ t: T.CALL_STATE, state: 'ringing', number: '555-0199' }, replacement, newWs);
     assert.equal(f.hub.call && f.hub.call.number, '555-0199', "the replacement phone's own call state is shown");
+
+    // The same socket can still change Calls, the window's phone state, and the call replies.
+    f.from({ t: T.HUB_SET, what: 'calls', on: false }, old, oldWs);
+    assert.equal(f.hub.settings.calls, true, 'a replaced socket does not turn Calls off');
+    f.from({ t: T.HUB_SET, what: 'calls', on: false }, other, other.ws);
+    assert.equal(f.hub.settings.calls, true, 'another phone does not turn Calls off');
+    let unpaired = 0;
+    f.hub.audio = { unpair() { unpaired++; }, phone() {}, stop() {} };
+    f.from({ t: T.HUB_STATE, calls: { perm: 'ok', sims: [{ id: 'sim-a', label: 'A' }] }, bt: {} }, replacement, newWs);
+    f.from({ t: T.HUB_STATE, calls: { perm: 'none', sims: [{ id: 'sim-stale', label: 'S' }] }, bt: { forget: true } }, old, oldWs);
+    assert.equal(f.hub.state && f.hub.state.calls.perm, 'ok', 'a replaced socket does not replace the window\'s call permission');
+    assert.deepEqual(f.hub.state.calls.sims.map((s) => s.id), ['sim-a'], 'a replaced socket does not replace the SIMs');
+    assert.equal(unpaired, 0, 'a replaced socket does not unpair call audio');
+    const beforeReplies = f.data.length;
+    f.from({ t: T.CALL_LOG, items: [{ number: '555-0100' }] }, old, oldWs);
+    f.from({ t: T.CALL_DONE, ok: true }, old, oldWs);
+    f.from({ t: T.CONTACTS, items: [{ name: 'Old' }] }, other, other.ws);
+    assert.equal(f.data.length, beforeReplies, 'a replaced socket\'s call log, finished call and contacts reach nothing');
+    f.from({ t: T.CALL_LOG, items: [{ number: '555-0199' }] }, replacement, newWs);
+    assert.equal(f.data.length, beforeReplies + 1, "the replacement phone's own call log is shown");
+    f.from({ t: T.HUB_SET, what: 'calls', on: false }, replacement, newWs);
+    assert.equal(f.hub.settings.calls, false, 'the replacement phone can still turn Calls off');
   }
+}
+
+// A link with no socket still accepts its own session's switch, and nobody else's.
+function socketlessSwitch() {
+  const f = setup({ outbound: false, calls: true });
+  const bare = { deviceId: 'phone-3', name: 'Pixel', os: P.OS.ANDROID, authed: true };
+  f.server.current = bare;
+  f.from({ t: T.HUB_SET, what: 'calls', on: false }, bare);
+  assert.equal(f.hub.settings.calls, false, "a socketless link's own switch still applies");
+  f.hub.settings.calls = true;
+  const stranger = { deviceId: 'phone-4', name: 'Other', os: P.OS.ANDROID, authed: true };
+  f.from({ t: T.HUB_SET, what: 'calls', on: false }, stranger);
+  assert.equal(f.hub.settings.calls, true, 'a socketless link ignores another phone\'s switch');
 }
 
 main();
@@ -143,4 +178,5 @@ failure();
 closing();
 socketless();
 calls();
-console.log('phonehub replies: the current phone and socket are delivered; a replaced socket, another phone, no phone and a released or closing connection are dropped; a call state follows the same rule; Photos and a socketless link keep their rules');
+socketlessSwitch();
+console.log('phonehub replies: the current phone and socket are delivered; a replaced socket, another phone, no phone and a released or closing connection are dropped; a call state follows the same rule; a replaced socket cannot turn Calls off, replace the window state, or deliver a call reply; Photos and a socketless link keep their rules');

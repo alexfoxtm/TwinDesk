@@ -21078,3 +21078,26 @@ Fix: the handler passes `ctx` and `ws`, and `onCall` returns unless `livePhone(c
 | `phonehub-calls-off`, `phonehub-link.test`, `phonehub-readstate`, `call-audio-hold`, `call-start-hold`, `callmedia`, `callpause`, `mac/test/call-pause-owner.js`, `mac/mesh/test/call-pause.test.js` | 0 each |
 
 Not checked: no real phone, socket or Electron; the call window's own actions are not exercised.
+
+# Receipt: a replaced socket cannot change Calls or the window (lane 753 follow-up, Muse HOLD)
+
+Muse held `2b670f7c`: `call.state` was guarded, and Answer, End and Mute already go to the current phone, but Direct still delivered other messages from a replaced socket. `mac/server.js` emits from any authed socket, `mac/peer.js` forwards them, and PhoneHub's `on` wrapper only checks `isPhone`.
+
+Three more guards, each `livePhone(ctx, ws)`:
+
+- `hub.set` from a replaced socket or another phone returns before it writes `settings` or calls `save()`. The replacement's own switch still applies. A socketless link's own session still applies; a stranger's does not.
+- `hub.state` from a replaced socket or another phone writes nothing, including permissions, SIMs and a Bluetooth forget. The same phone on a connection that is no longer live keeps the permissions already shown and clears only `messages.readState`.
+- A calls reply (`call.log`, `call.done`, `contacts`) from a replaced socket or another phone is not emitted. The replacement's own call log still is.
+
+`shared/test/phonehub-readstate.js` now expects `hub.state === null` for a state from the replaced socket (the session start clears state, and a late state must not write an object). A null outbound of the same phone still clears the role in place.
+
+| Check | Exit |
+|---|---|
+| `node shared/test/phonehub-current.js` | 0 |
+| `node shared/test/phonehub-readstate.js` | 0 |
+| `node shared/test/phonehub-calls-off.js` | 0 |
+| Mutant: `hub.set` guard removed | 1 (`a replaced socket does not turn Calls off`) |
+| Mutant: not-live `hub.state` block removed | 1 (`a replaced socket does not replace the window's call permission`; read-state `a state from the replaced socket writes nothing`) |
+| Mutant: calls-reply guard removed | 1 (`a replaced socket's call log, finished call and contacts reach nothing`) |
+
+Each mutant was restored. No re-review. Not pushed. The full suite was not run.
