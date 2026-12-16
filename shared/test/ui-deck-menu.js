@@ -43,8 +43,9 @@ function matchOne(n, sel) {
   const name = attr[1];
   const value = n.getAttribute(name);
   if (value !== null) return attr[2] === undefined || value === attr[2];
-  // A property a page sets without writing the attribute, as a browser reflects hidden.
+  // A property a page sets without writing the attribute, as a browser reflects hidden and inert.
   if (name === 'hidden') return n.hidden === true;
+  if (name === 'inert') return n.inert === true;
   return false;
 }
 function matchSel(n, sel) { return String(sel).split(',').some((s) => matchOne(n, s)); }
@@ -358,6 +359,57 @@ test('a dialog returns to the live trigger after a redraw replaced the one it ca
   assert.equal(live.isConnected, true, 'the live trigger is in the page');
   modal.hide();
   assert.equal(d.document.activeElement === live, true, 'the keyboard goes to the live trigger, not the detached one');
+});
+
+test('closing the menu takes its collapse hook out of the window set', () => {
+  const d = mount(deckLayout());
+  const set = d.window.__menuDismissers;
+  assert.ok(set, 'the Deck has the hook set');
+  assert.equal(set.size, 0, 'a closed menu registers nothing');
+  open(d);
+  assert.equal(set.size, 1, 'an open menu registers its hook');
+  d.menu().onkeydown({ key: 'Escape' });
+  assert.equal(set.size, 0, 'Escape closes it and removes the hook');
+  open(d);
+  assert.equal(set.size, 1, 'reopening registers it again');
+  d.trigger().onclick({ stopPropagation() {} });
+  assert.equal(set.size, 0, 'the second click closes it and removes the hook');
+});
+
+test('a collapse hook that throws does not stop the updater opening, or the hooks after it', () => {
+  const d = mount(deckLayout());
+  open(d);
+  const real = [...d.window.__menuDismissers];
+  d.window.__menuDismissers = new Set([() => { throw new Error('boom'); }, ...real]);
+  const modal = loadUpdater(d);
+  modal.show({ latest: '3.3.5-1', current: '3.3.4-168', releaseNotes: 'x' });
+  const overlay = d.document.body.children.find((n) => n.classList.contains('updater-overlay'));
+  assert.ok(overlay && !overlay.hidden, 'the updater opened');
+  assert.equal(d.document.activeElement, overlay._refs.updateBtn, 'and holds the keyboard');
+  assert.equal(d.menu().classList.contains('open'), false, 'the hook after the throwing one still ran');
+});
+
+test('a dialog falls back inside the Deck when the live trigger is hidden, inert or has no box', () => {
+  const cases = {
+    hidden: (trigger) => { trigger.hidden = true; },
+    'inside an inert ancestor': (trigger) => { trigger.parentNode.inert = true; },
+    'with no box': (trigger) => { trigger.getClientRects = () => []; },
+  };
+  for (const [name, mutate] of Object.entries(cases)) {
+    const d = mount(deckLayout());
+    open(d);
+    const modal = loadUpdater(d);
+    modal.show({ latest: '3.3.5-1', current: '3.3.4-168', releaseNotes: 'x' });
+    const next = deckLayout();
+    next.spaces[0].name = 'Renamed';
+    d.update(d.state(next));
+    mutate(d.trigger());
+    modal.hide();
+    const fallback = d.body.querySelector('[data-return-fallback]');
+    assert.ok(fallback, `${name}: the Deck marks a fallback`);
+    assert.equal(d.document.activeElement === fallback, true, `${name}: the fallback takes the keyboard`);
+    assert.equal(d.document.activeElement === d.document.body, false, `${name}: never the page body`);
+  }
 });
 
 test('a dialog with no usable trigger falls back inside the Deck, never the page body', () => {
