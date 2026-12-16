@@ -87,7 +87,17 @@ class PhoneBridge extends EventEmitter {
     this.control = null; // control-only session
     // Without wireless debugging: the phone applies the input itself (shared/phoneinput.js), when
     // it says it can (phone.input {on}).
-    this.input = new PhoneInput((m) => this.server.sendToClient(m));
+    // The phone this input belongs to (its device id, set when input turns on): a phone that took
+    // over must not receive the last one's touch, scroll or pinch.
+    this._inputId = null;
+    // The owner is read when an event is made, and a queued move, scroll or pinch carries the owner
+    // it was scheduled for (shared/phoneinput.js): clearing the owner, or another phone taking
+    // over, must not hand that event to whoever is current when its timer fires.
+    this.input = new PhoneInput((m, owner) => {
+      // No owner yet means no other phone ever turned this input on (the current one is the only
+      // candidate); once an event was made for an owner, only that phone receives it.
+      if (isPhone(this.server.current) && (!owner || this.server.current.deviceId === owner)) this.server.sendToClient(m);
+    }, () => this._inputId);
     this.phoneInput = false;
     this.kvm = null; // the pointer while the Mac drives the phone: {route, x, y, push}
     this._cross = null; // one summary for this crossing (take until goHome), not a line per move
@@ -104,12 +114,13 @@ class PhoneBridge extends EventEmitter {
     // across restarts.
     this.known = new Set(readJson(knownFile(), []));
     server.on(`t:${T.PHONE_INPUT}`, (m, ctx) => {
-      if (!isPhone(ctx)) return;
+      if (!isPhone(ctx) || !this.drives(ctx.deviceId)) return;
       if (m.on !== true) {
         if (this.pan) this.pan.end();
         if (this.views) { this.views.activeApp = ''; this.views.multipleApps = true; this.views.a11y = false; }
       }
       this.phoneInput = m.on === true;
+      this._inputId = this.phoneInput ? ctx.deviceId : null;
       // The phone's choice of input (changed there, or on connecting): the same setting here.
       const ph = this.getSettings().phone;
       if ((m.via === 'adb' || m.via === 'phone') && ph && (ph.input !== m.via || !ph.inputPicked)) { // 'auto' there: as it is here
@@ -120,7 +131,13 @@ class PhoneBridge extends EventEmitter {
       }
       this.emit('change');
     });
-    server.on('closed', () => { this.phoneInput = false; });
+    server.on('closed', () => {
+      // The old phone's socket closes after the new one is already current: clearing the input
+      // path here would turn it off for the phone that just took over.
+      if (isPhone(server.current)) return;
+      this.phoneInput = false;
+      this._inputId = null;
+    });
     this.canPair = false; // still looking, but the code field shows (its pairing may be gone)
     this.inputBlocked = false; // Xiaomi with “USB debugging (Security settings)” off: touches and keys are refused
     this.wired = null; // wired.js: the phone on the USB cable
@@ -130,7 +147,7 @@ class PhoneBridge extends EventEmitter {
     phone.on('adb', () => this._kick());
     // The pairing code typed on the phone (its guide's notification), with its pairing port.
     server.on(`t:${T.ADB_PAIR}`, (m, ctx) => {
-      if (!isPhone(ctx)) return;
+      if (!isPhone(ctx) || !this.drives(ctx.deviceId)) return;
       const port = Number(m.port) | 0;
       const address = this.adbAddress();
       this.pair(m.code, port > 0 && port < 65536 ? `${address}:${port}` : '');

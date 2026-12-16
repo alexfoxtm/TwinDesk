@@ -41,6 +41,7 @@ Module._load = function (request, parent, isMain) {
 const { PhoneBridge } = require('../phone-bridge.js');
 const { PhoneBridge: MeshBridge } = require('../mesh/phone-bridge.js');
 const { AppPanel } = require('../app-panel.js');
+const P = require('../../shared/protocol.js');
 process.on('exit', () => fs.rmSync(userData, { recursive: true, force: true }));
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -410,4 +411,95 @@ test('Mesh discards an in-flight controller when its scoped phone disconnects an
   assert.equal(h.bridge.control, active.session);
   assert.equal(h.bridge.state, 'ready');
   assert.equal(h.bridge.lastPhoneClip, undefined);
+});
+
+test('Mesh phone input stays with the phone that turned it on', () => {
+  const h = harness('phone', MeshBridge);
+  try {
+    const a = phone('phone-a', '10.0.0.2');
+    const b = phone('phone-b', '10.1.1.8');
+    h.server.current = a;
+    h.server.emit(`t:${P.T.PHONE_INPUT}`, { on: true }, a);
+    assert.equal(h.bridge.phoneInput, true);
+
+    // A's old socket closes after B is already current: the input path is A's, not the socket's.
+    h.server.emit('closed', a);
+    assert.equal(h.bridge.phoneInput, true, 'a late close of a replaced phone kept the input on');
+
+    // B is not current: its message changes nothing.
+    h.server.emit(`t:${P.T.PHONE_INPUT}`, { on: false }, b);
+    assert.equal(h.bridge.phoneInput, true, 'input from another phone was ignored');
+
+    // A's moves reach A...
+    let before = h.sent.length;
+    h.bridge.input.mouse(2, 10, 20, 1080, 2400, 0, 0); // ACTION.MOVE
+    assert.equal(h.sent.length, before + 1);
+    assert.equal(h.sent.at(-1).deviceId, 'phone-a');
+
+    // ...and never B, once B is current: the queued move is A's, not the new phone's.
+    h.server.current = b;
+    h.bridge.input.lastMove = 0;
+    before = h.sent.length;
+    h.bridge.input.mouse(2, 30, 40, 1080, 2400, 0, 0);
+    assert.equal(h.sent.length, before, 'the previous phone’s move reached the new phone');
+
+    // No phone current: the close clears it.
+    h.server.current = null;
+    h.server.emit('closed');
+    assert.equal(h.bridge.phoneInput, false);
+  } finally {
+    h.stop();
+  }
+});
+
+test('Mesh phone input and adb pairing accept a fresh view of the current phone', () => {
+  const h = harness('phone', MeshBridge);
+  try {
+    const current = phone('phone-a', '10.0.0.2');
+    h.server.current = current;
+    // The mesh route builds a new view object for every message: same deviceId, different object.
+    const view = () => ({ ...current });
+
+    h.server.emit(`t:${P.T.PHONE_INPUT}`, { on: true }, view());
+    assert.equal(h.bridge.phoneInput, true, 'a fresh view of the current phone turned input on');
+    assert.equal(h.bridge._inputId, 'phone-a');
+
+    const paired = [];
+    h.bridge.pair = (code, where) => paired.push({ code, where });
+    h.server.emit(`t:${P.T.ADB_PAIR}`, { code: '123456', port: 37001 }, view());
+    assert.deepEqual(paired, [{ code: '123456', where: '10.0.0.2:37001' }], 'a fresh view of the current phone paired');
+
+    h.bridge.phoneInput = false;
+    h.bridge._inputId = null;
+    const other = { ...current, deviceId: 'phone-b' };
+    h.server.emit(`t:${P.T.PHONE_INPUT}`, { on: true }, other);
+    assert.equal(h.bridge.phoneInput, false, 'a different device id did not turn input on');
+    h.server.emit(`t:${P.T.ADB_PAIR}`, { code: '654321', port: 37002 }, other);
+    assert.equal(paired.length, 1, 'a different device id did not pair');
+  } finally {
+    h.stop();
+  }
+});
+
+test('Mesh queued phone input keeps the owner it was scheduled for', async () => {
+  const h = harness('phone', MeshBridge);
+  try {
+    const a = phone('phone-a', '10.0.0.2');
+    const b = phone('phone-b', '10.1.1.8');
+    h.server.current = a;
+    h.server.emit(`t:${P.T.PHONE_INPUT}`, { on: true }, a);
+    assert.equal(h.bridge.phoneInput, true);
+
+    h.sent.length = 0;
+    h.bridge.input.scroll(10, 20, 1080, 2400, 0, 3); // queued on the scroll timer
+    h.server.current = b;
+    h.server.emit(`t:${P.T.PHONE_INPUT}`, { on: false }, b); // B's message clears the owner
+    assert.equal(h.bridge._inputId, null);
+
+    await wait(90); // past SCROLL_MS (60)
+    assert.equal(h.sent.filter(({ msg }) => msg.t === P.T.PHONE_IN && msg.a === 's').length, 0,
+      'A’s queued scroll reached B after the owner was cleared');
+  } finally {
+    h.stop();
+  }
 });
