@@ -105,6 +105,9 @@ class PeerLogs {
     if (!m || !p || !p.pending || m.req !== p.pending.req) return; // not ours, or late
     const file = p.pending.file;
     p.pending = null;
+    // The collector was switched off while this piece was on its way: it is not written and no
+    // next one is asked. The offset is unchanged, so turning it back on copies that piece again.
+    if (!this.collect()) return;
     p.answered = true;
     const folder = this._folder(id);
     if (m.error) {

@@ -21365,3 +21365,54 @@ Coverage row updated: `docs/tests.md` · Connection Doctor route.
 `mac/lockview.js` `deviceClosed` cancelled only when `server.current` or the open request belonged to the closing device. A tunnel still held for that device after the session was gone (a pending ticket, or an active viewer with no request) stayed up, so its viewer could keep the Screen Sharing connection. It now also cancels when `tunnel.pending.ctx.deviceId` or `tunnel.active.ctx.deviceId` is that device, and never for another device. `closed()` and `revoked()` are unchanged; `noreclaim` shares `deviceClosed`.
 
 `shared/test/locktunnel.js` (`deviceClosePath`) builds the real server route and lock adapter with disposable sockets: with `server.current` and the request null, the tunnel device's close clears a pending ticket and ends an active viewer; another device's close leaves the pending ticket. With the pending check removed it fails (`the tunnel device cancels its pending ticket with no current session`), and with the active check removed it fails too. The rest of the file still prints `locktunnel: ok`; `mac/test/pushstate-headless.js` and `mac/test/win-visible.js` stay 0.
+
+# Receipt: Mesh phone input stays with the phone that turned it on (lane 769)
+
+- Branch: `t3/769-mesh-phone-input` (from `61bcb525`)
+- Code files: `mac/mesh/phone-bridge.js`, `mac/test/phone-bridge-takeover.js`, `docs/tests.md`
+
+## What was wrong
+
+In Multi-device, `server.current` switches between phones, but the mesh phone bridge's input path was not tied to a phone:
+
+- `server.on('closed', () => { this.phoneInput = false; })` ran for the old phone's socket, which closes after the new phone is already current, and turned input off for the phone that had just taken over. Direct already returns while an Android phone is current.
+- `PHONE_INPUT` and `ADB_PAIR` accepted any Android context, not only the current phone.
+- The `PhoneInput` callback always called `sendToClient`, so a move, scroll or pinch from the previous phone could reach whichever phone became current.
+
+## What changed
+
+`mac/mesh/phone-bridge.js` only:
+
+- `_inputId` remembers the current phone's device id when `PHONE_INPUT {on: true}` arrives; it is cleared when input turns off or a close leaves no phone current.
+- The `PhoneInput` callback sends only while `isPhone(server.current)` and `drives(_inputId)` (the existing check that the id is the current phone).
+- `PHONE_INPUT` and `ADB_PAIR` return unless `ctx` is `server.current` and an Android phone.
+- The `closed` handler that clears `phoneInput` returns while `server.current` is still an Android phone.
+
+Not changed: `mac/phone-bridge.js`, `mac/main.js`, `mac/mesh/main.js`; no adb, kvm or sound port.
+
+## Tests
+
+`node --test mac/test/phone-bridge-takeover.js` (pinned Node not installed here; Node 26.15.0), 8 pass, 0 fail. The new case is `Mesh phone input stays with the phone that turned it on`:
+
+| Case | Without the fix |
+|---|---|
+| A close while an Android phone is still current leaves `phoneInput` true | fails (`a late close of a replaced phone kept the input on`) |
+| A close when no phone is current sets it false | passes |
+| `PHONE_INPUT` from a phone that is not current changes nothing | fails (`input from another phone was ignored`) |
+| A move after another phone becomes current calls no `sendToClient` | fails (`the previous phone’s move reached the new phone`) |
+
+Mutation checked: removing the close handler's `if (isPhone(server.current)) return;` makes the first case fail; restored after.
+
+## What was not checked
+
+- No Electron launch and no device: Electron, adb and the phone hub are stubbed.
+- `mac/mesh/test/phones.test.js` was not run here: this checkout has no `node_modules` (`ws` is missing).
+# Receipt: peer logs stop when the collector switch goes off (lane 756, `t3/756-one-gap`)
+
+`shared/peerlogs.js` copied the rest of a peer's log after the person turned "Copy the other devices' logs here" off: `tick()` checked the switch only at its start, and `_got()` wrote each arriving piece and immediately asked for the next while `more`. A piece already on its way was written too. docs/tests.md's Peer logs row says "nothing with the switches off".
+
+`_got()` now drops a reply that arrives while `collect()` is off, before it writes or asks again. The offset is unchanged, so turning the switch back on copies that piece again.
+
+`shared/test/peerlogs.test.js` gains the mid-copy case: with a three-piece log and the switch turned off as the second request goes out, only the first piece is in the copy and two requests were sent; on the old file it holds all three and sends three. It exits 1 on the old `shared/peerlogs.js` and 0 now, and the rest of the same file passes.
+
+Not checked: the real Multi-device switch and window (the test drives `collect()` directly), and a real peer on a network.
