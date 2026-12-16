@@ -309,6 +309,7 @@ function setupIpc(ctx) {
       ctx.link.cancelPair();
     },
     forgetHost(hostId) {
+      if (ctx.fileSend) ctx.fileSend.forgetDevice(String(hostId));
       ctx.link.forget(String(hostId));
     },
     refreshDiscovery() {
@@ -972,6 +973,7 @@ function setupIpc(ctx) {
       ctx.pairing.respond(!!allow);
     },
     forget(deviceId) {
+      if (deviceId != null && deviceId !== '' && ctx.fileSend) ctx.fileSend.forgetDevice(String(deviceId));
       if (ctx.notifs?.clearOtp && deviceId != null && deviceId !== '') ctx.notifs.clearOtp(String(deviceId));
       if (ctx.batteryAlerts && deviceId != null && deviceId !== '') ctx.batteryAlerts.forget(String(deviceId));
       // The device can be a saved host or a paired client.

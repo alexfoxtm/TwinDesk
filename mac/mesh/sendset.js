@@ -17,6 +17,7 @@
 'use strict';
 
 const { EventEmitter } = require('events');
+const P = require('../../shared/protocol.js');
 const { MeshOutbox } = require('../../shared/filedrop-mesh.js');
 const { ScopedPhonePeer: ScopedPeer } = require('./phones.js');
 
@@ -28,11 +29,28 @@ class SendSet extends EventEmitter {
     Object.assign(this, { hub, server, FileSend, getSettings, partner });
     this.byId = new Map(); // device id -> FileSend
     this.recent = []; // Recent (sent): every device's, newest first (each FileSend adds to this one list)
-    this.box = new MeshOutbox({ hub, file: outboxFile, hours: () => (getSettings().files || {}).outboxHours, senderOf: (id) => this.byId.get(id) || null });
+    this.box = new MeshOutbox({ hub, file: outboxFile, hours: () => (getSettings().files || {}).outboxHours, senderOf: (id) => this.byId.get(id) || null, pairOf: (id) => this._pairOf(id) });
     this.outbox = this.box.outbox;
     this.outbox.on('change', () => this.emit('change'));
     hub.bus.onPeer('welcome', (id) => this._ensure(id));
+    // A Forget takes the device's waiting files with it, from the saved list too (shared/outbox.js).
+    hub.bus.onPeer('forgotten', (id) => this.forgetDevice(id));
     for (const s of hub.sessions.list()) if (s.connected) this._ensure(s.id);
+  }
+
+  // One value per pairing, whichever side dialled: the stored pairing's lifetime when this Mac knows
+  // it (paired.json, or hosts.json for a host it dials), else the live session's.
+  _pairOf(id) {
+    const host = this.hub.pairing && this.hub.pairing.pairIdOf(id);
+    if (host) return host;
+    const link = this.hub.links && this.hub.links.get(id);
+    const token = link && link.pairing && link.pairing.token;
+    return token ? P.sha256Hex('notif pair:' + P.sha256Hex(token)) : '';
+  }
+
+  // The device was forgotten: drop what waited for it (also from the saved list).
+  forgetDevice(id) {
+    this.box.forgetDevice(id);
   }
 
   // Kept when the device goes: its peer is bound to its id and hears it again when it's back. Binding
