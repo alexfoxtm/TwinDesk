@@ -120,7 +120,7 @@ for (const mode of ['direct', 'mesh']) {
   const iosToken = P.randomHex(32);
   const oldToken = P.randomHex(32);
   const ios = { id: 'lan-ios', name: 'Tablet', os: P.OS.IOS, tokenHash: P.sha256Hex(iosToken),
-    oldHashes: [P.sha256Hex(oldToken)] };
+    lifetime: 'life-new', oldHashes: [P.sha256Hex(oldToken)], oldLifetimes: ['life-old'] };
   pairing.paired.push(ios);
   const iosHello = { ...hello, id: ios.id, os: ios.os, token: iosToken };
   const ingress = { ...ctx, embeddedPeer: 'witnessed-ios' };

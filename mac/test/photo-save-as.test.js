@@ -45,7 +45,7 @@ function setup(t, mesh, transport = 'ip', phoneOS = OS.ANDROID) {
   const sent = [];
   const policies = [];
   const routes = new Map();
-  const ctx = { authed: true, deviceId: 'phone', name: 'Phone', os: phoneOS, transport, ws: socket(), alt: socket() };
+  const ctx = { authed: true, deviceId: 'phone', pairId: 'pair-old', name: 'Phone', os: phoneOS, transport, ws: socket(), alt: socket() };
   const host = Object.assign(new EventEmitter(), {
     clients: new Map(),
     https: new EventEmitter(),
@@ -934,9 +934,8 @@ test('a superseded Mac paste leaves the newer source and app target intact', { t
 });
 
 test('a kept incoming batch resumes only for the pairing that sent it', { timeout: 5000 }, async (t) => {
-  const s = setup(t, true);
+  const s = setup(t, false); // Multi-device takes the lifetime once, when the session comes up
   s.settings.files.acceptDrops = true;
-  s.ctx.pairId = 'pair-old';
   // A kept batch as an interruption leaves it: one range received, its hashes, its destination.
   const size = 12 * 1024 * 1024; // several fx2 ranges: one range can be complete
   const off = 3 * 1024 * 1024;
