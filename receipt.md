@@ -1825,3 +1825,11 @@ Command: `node --test mac/test/embedded-tailnet.test.js` from the worktree root.
 
 The two cancelled tests were `:350` ("iOS screen relay requires the exact viewer…") and
 `:382` ("interactive iOS viewer binds Direct input…").
+
+# Receipt: SubQ writer audit, round 1/3 (risky calls)
+
+- worktree: `~/orca/tmp/t3-risky-calls`, branch `t3-risky-calls`, base `eef91d92` (pushed main)
+- deliverable: `subq-writer-audit-r1.md` (this receipt is the only other file)
+- method: grep product code (not tests, not vendored) for child_process/exec/spawn/execFile, eval/new Function, innerHTML/outerHTML, http:// (non-localhost), shell:true; each non-literal call read in context
+- findings: 0 eval/new Function, 0 shell:true; 7 dynamic-argument sites reviewed; 1 by design and gated (debug `run`), 6 accepted (quoted, validated or locally generated); 0 unmitigated
+- no code changed, no tests run (audit only), no push
