@@ -48,9 +48,9 @@ assert.equal(R.isPaused(), false, 'resume clears the flag');
 // The card itself: the pause button is an action, not a saved switch.
 function node(tag, props = {}, children = []) {
   const n = {
-    tag, children: [], hidden: false, textContent: '', value: '', listeners: {},
+    tag, children: [], hidden: false, textContent: '', value: '', listeners: {}, attrs: {},
     classList: { add() {}, remove() {}, toggle() {} },
-    setAttribute() {},
+    setAttribute(k, v) { this.attrs[k] = v; },
     addEventListener(type, fn) { this.listeners[type] = fn; },
     append(...xs) { this.children.push(...xs); },
     prepend(...xs) { this.children.unshift(...xs); },
@@ -99,6 +99,12 @@ const quietRow = rows.find((r) => r.label === 'Pause pop-ups on a schedule');
 assert.equal(pauseBtn.textContent, 'Pause pop-ups');
 assert.equal(quietRow.controls[0].value, true, 'the schedule’s switch is untouched');
 assert.equal(rows.find((r) => r.label === 'Paused').hidden, false, 'the hours stay shown');
+// Each app's Show / No pop-ups / Hide group is named by that app's own label, as the row shows
+// it: the name is an app name, so it is never translated.
+for (const name of ['Quiet', 'Other']) {
+  const appRow = rows.find((r) => r.label === name);
+  assert.equal(appRow.controls[0].attrs['aria-label'], name, `the group of ${name} is named by the app`);
+}
 
 pauseBtn.onclick();
 assert.deepEqual(calls, [['setNotifPause', true]], 'the button asks for a pause, never a settings write');
