@@ -94,6 +94,25 @@ class PairSyncTest {
         }
     }
 
+    @Test fun aDeviceMetForTheFirstTimeStartsWithEverySwitchOff() {
+        val core = core()
+        try {
+            val host = Host("mac-fresh", "Mac", "mac", "192.0.2.1", 47800, "fp", "token", 0)
+            core.store.putHost(host)
+            core.store.setFlag("clip.send", true)
+            core.store.setFlag("notifs.receive", true)
+
+            core.sync.onWelcome(host)
+
+            assertEquals("a new pairing does not inherit the previous clipboard grant", false, core.store.flag("clip.send", false))
+            assertEquals(false, core.store.flag("notifs.receive", false))
+        } finally {
+            (core.link.read("exec") as ExecutorService).shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
     @Test fun theSamePairingReconnectingStillGetsItsSwitchesBack() {
         val core = core()
         try {

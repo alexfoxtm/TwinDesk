@@ -45,8 +45,26 @@ class StagedKeyTest {
 
         assertFalse(staged.saved("mac", "k-a", "pair-a", ok = true))
 
-        assertEquals(listOf("k-a"), deleted)
+        assertEquals("a reply that matches no staged key deletes nothing", emptyList<String>(), deleted)
         assertTrue(staged.saved("mac", "k-b", "pair-b", ok = true))
+    }
+
+    @Test fun aDuplicateAnswerAfterASaveDeletesNothing() {
+        staged.stage("mac", "k-one", "pair-one")
+        assertTrue(staged.saved("mac", "k-one", "pair-one", ok = true))
+
+        assertFalse(staged.saved("mac", "k-one", "pair-one", ok = true))
+
+        assertEquals("the saved live key was not deleted again", emptyList<String>(), deleted)
+    }
+
+    @Test fun anUnmatchedAnswerDoesNotNameAnotherComputersKey() {
+        staged.stage("mac", "k-one", "pair-one")
+
+        assertFalse(staged.saved("other", "k-one", "pair-one", ok = true))
+
+        assertEquals(emptyList<String>(), deleted)
+        assertTrue("the owner's key still saves", staged.saved("mac", "k-one", "pair-one", ok = true))
     }
 
     @Test fun aForgetRetiresTheStagedKey() {
