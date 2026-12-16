@@ -208,6 +208,8 @@ class Files(core: Core) : Feature(core) {
     private fun loadWaiting() {
         val a = runCatching { org.json.JSONArray(core.store.prefsString("files.waiting", "[]")) }.getOrNull() ?: return
         val hosts = core.store.hosts() // read first: an older record gets its lifetime id before this
+        // Only a list that could be read says "not paired": an unreadable one settles nothing on disk.
+        val known = runCatching { core.store.hostFor("") }.isSuccess
         var converted = false
         synchronized(waitingLock) {
             for (i in 0 until a.length()) runCatching {
@@ -220,7 +222,9 @@ class Files(core: Core) : Feature(core) {
                 // value. It is converted once, and only for the pairing that record still proves.
                 val h = hosts.find { it.id == o.getString("host") }
                 val (pair, migrated) = waitingPair(o.optString("pair"), o.has("pair"), h, h?.let { legacyPairOf(it) } ?: "")
-                if (migrated) converted = true
+                // With no saved computer the entry has no pairing, and the saved copy says so now: left
+                // without the field it would be taken for a later pairing's at the next start.
+                if (migrated || (known && !o.has("pair"))) converted = true
                 if (items.isNotEmpty()) waiting.add(Waiting(o.getString("id"), items, o.optString("name"), o.optString("cont"), o.getString("host"), o.optString("hostName"), o.optBoolean("paused"), o.getLong("at"), pair))
             }
             if (converted) saveWaiting()
@@ -341,7 +345,7 @@ class Files(core: Core) : Feature(core) {
             }
             if (sending.isNotEmpty()) saveWaiting()
         }
-        for (w in sending) send(w.items, "send", UUID.randomUUID().toString(), w.cont)
+        for (w in sending) send(w.items, "send", UUID.randomUUID().toString(), w.cont, waited = w)
         core.changed()
     }
 
@@ -1044,14 +1048,28 @@ class Files(core: Core) : Feature(core) {
         items: List<Item>, kind: String, batch: String = UUID.randomUUID().toString(), cont: String = "",
         photoSocket: okhttp3.WebSocket? = null, photoGrant: Any? = null,
         destination: Destination? = null,
-        move: MoveOffer? = null, sync: SyncOffer? = null, onSyncId: ((String) -> Unit)? = null,
+        move: MoveOffer? = null, sync: SyncOffer? = null,
+        waited: Waiting? = null, // the waiting entry these files are from (flush): they go to its pairing only
+        onSyncId: ((String) -> Unit)? = null,
     ): Boolean {
         if (items.isEmpty() || (move != null && (kind != "photo-move" || photoSocket == null))) return false
         if (destination != null && (kind != "send" || photoSocket != null || cont.isNotEmpty() || !destinationCurrent(destination))) return false
         if (photoSocket != null && (!core.link.photoRoute(photoSocket) || items.size != 1)) return false
-        if (!core.link.connected) {
+        val owner = core.host // read once: the computer this batch is for, kept for however it ends
+        // A Forget or another computer may have come since flush took the entry: it goes back to
+        // waiting while its pairing is still saved, and nowhere otherwise.
+        if (waited != null && (!core.link.connected || owner == null || !waitingGoes(waited, owner))) {
+            synchronized(waitingLock) {
+                if (core.store.hosts().none { waitingGoes(waited, it) }) return false
+                waiting.add(waited)
+                saveWaiting()
+            }
+            core.changed()
+            return true
+        }
+        if (!core.link.connected || (kind == "send" && destination == null && owner == null)) {
             if (destination != null) return false
-            val h = lastHost()
+            val h = owner ?: lastHost()
             if (kind != "send" || h == null || keepHours <= 0) return false
             synchronized(waitingLock) {
                 waiting.add(Waiting(UUID.randomUUID().toString(), items, if (items.size == 1) items[0].name else trCount(items.size, "item"), "", h.id, h.name, false, System.currentTimeMillis(), pairOf(h)))
@@ -1064,7 +1082,6 @@ class Files(core: Core) : Feature(core) {
         val unique = items.map { if (it.rel.contains('/')) return@map it; var n = it.name; var i = 2; while (!seen.add(n)) { n = it.name.substringBeforeLast('.') + " ${i++}" + it.name.substringAfterLast('.', "").let { e -> if (e.isEmpty()) "" else ".$e" } }; it.copy(name = n) }
         val bytes = unique.sumOf { it.size }
         val tops = unique.map { it.rel.ifEmpty { it.name }.substringBefore('/') }.toSet()
-        val owner = core.host // the computer this batch is for, kept for however it ends
         val out = OutBatch(batch, kind, if (tops.size == 1) tops.first() else trCount(tops.size, "item"), unique.size, bytes, photoSocket, destination?.route, destination?.name,
             owner?.id.orEmpty(), owner?.name.orEmpty(), owner?.let { pairOf(it) }.orEmpty())
         out.move = move

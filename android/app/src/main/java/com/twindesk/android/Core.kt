@@ -1166,8 +1166,10 @@ class Core private constructor(val ctx: Context) : Link.Events {
     override fun onEmbeddedClosed(host: Host, code: String?) = onLinkClosed(host, code, embedded = true)
 
     private fun onLinkClosed(host: Host, code: String?, embedded: Boolean) {
-        // A refused token drops only the refused pair's unlock key, never a newer pairing's.
-        if (code == Proto.E.BAD_TOKEN) unlock.forgetRefused(host)
+        // A refused token drops only the refused pair's unlock key, never a newer pairing's. Over
+        // Tailscale the saved pairing stays (Link keeps it: the Mac refuses a good token from another
+        // node too), so its key stays with it.
+        if (code == Proto.E.BAD_TOKEN && !embedded) unlock.forgetRefused(host)
         debugLog.record(when (code) {
             Proto.E.BAD_TOKEN -> DebugLog.Event.PAIR_REVOKED
             Proto.E.REPLACED -> DebugLog.Event.SESSION_REPLACED

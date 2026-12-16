@@ -280,4 +280,11 @@ class Store(private val ctx: Context) {
     // Two-way switches remembered per pair (pair.sync), as JSON by host id.
     fun pairSync(hostId: String): JSONObject? = prefs.getString("sync.$hostId", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
     fun setPairSync(hostId: String, v: JSONObject) = prefs.edit().putString("sync.$hostId", v.toString()).apply()
+
+    // The same, only while that computer is still saved: a message already queued when it was
+    // forgotten must not write its switches back.
+    @Synchronized
+    internal fun keepPairSync(hostId: String, v: JSONObject) {
+        if (hosts().any { it.id == hostId }) setPairSync(hostId, v)
+    }
 }
