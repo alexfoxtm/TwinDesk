@@ -70,9 +70,9 @@ class AudioSet extends EventEmitter {
   }
 
   // The mixer: device id's speakers for our sound ('out'), or ours for its ('in').
-  setRoute(id, dir, outs) {
+  setRoute(id, dir, outs, owner) {
     const a = this.byId.get(id);
-    return !!a && a.setRoute(dir, outs);
+    return !!a && a.setRoute(dir, outs, owner);
   }
 
   // This Mac's speakers (the settings window's list): every device's mixer shows them.

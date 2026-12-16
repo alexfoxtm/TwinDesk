@@ -180,7 +180,7 @@ assert.strictEqual(sent.length, routesBeforeRename, 'a rename sends no route');
 // The route is unchanged: System default still sends the device's default speaker (no route).
 sent.length = 0;
 group.children[0].onclick();
-assert.deepStrictEqual(sent, [{ id: 'peer', dir: 'out', outs: null }], 'System default still routes to the device default');
+assert.deepStrictEqual(sent, [{ id: 'peer', dir: 'out', outs: null, owner: 'peer' }], 'System default still routes to the device default');
 
 // The From/To group at the top is named by the card's visible heading, and the two stay
 // in step when the tab changes; switching still sends nothing.
