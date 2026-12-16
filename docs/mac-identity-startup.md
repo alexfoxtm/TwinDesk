@@ -76,16 +76,17 @@ Migration writes the sealed copy and the certificate, reads that file back, decr
 
 ```
 write(tls.json, { encryptedKey, certPem })
-saved = read(tls.json); key = decrypt(saved.encryptedKey); check key matches saved.certPem
-    fails: remove the copy just written; keep key.pem
+saved = read(tls.json); key = decrypt(saved.encryptedKey)
+    check key matches saved.certPem and equals the sealed key, certificate and fingerprint
+    fails: remove the copy just written (best effort); keep key.pem
            matching legacy pair: start on it
            fresh identity: throw     // never keep a seal nothing can open
 remove key.pem
 ```
 
-- Verification is a real read-back and decrypt, not a file-exists check.
+- Verification is a real read-back and decrypt, not a file-exists check, and the result must be the identity that was sealed, not just a key and certificate that agree with each other.
 - `key.pem` is removed only after verification.
-- No path leaves the legacy key deleted with an unverified sealed copy. If removing the unverified `tls.json` itself fails, the legacy key is still kept.
+- No path leaves the legacy key deleted with an unverified sealed copy. Removing the unverified `tls.json` is best effort: if that removal fails, `key.pem` is kept but the next start is refused while the unreadable file is tried first. A denied decrypt of an existing `tls.json` keeps both files.
 - One copy migrates at a time. Both mains take `app.requestSingleInstanceLock()` before the identity load, and the lock is per data folder, so a second copy cannot publish into the same folder. A crash between the write and the removal is finished by the next load, which opens the sealed copy and then removes the key.
 
 The design model in `identity-startup.test.js` still covers restoring a previous `tls.json`. The runtime never overwrites one: it migrates only when the file is absent, with one copy running.
@@ -96,15 +97,15 @@ The design model in `identity-startup.test.js` still covers restoring a previous
 |---|---|
 | One in-flight load, published before the loader runs; a denial is never retried | design model in `identity-startup.test.js` |
 | A denial writes nothing and leaves `tls.json` unchanged | real `identity.js`, synthetic `safeStorage` |
-| A denial with a matching legacy key is a recoverable fallback on the saved certificate; without one, or with a mismatched key, it is fatal (one dialog, one quit) | real `identity.js` and `loadForStartup`, synthetic `safeStorage` |
+| A denial with a matching legacy key is a recoverable fallback on the saved certificate; without one, or with a mismatched key, it is fatal (one dialog, one quit); both files are kept in every denial | real `identity.js` and `loadForStartup`, synthetic `safeStorage` |
 | A mismatched legacy key is refused and kept, and `tls.json` is unchanged | real `identity.js`, synthetic `safeStorage` |
 | One load resolves the full identity: `macId`, `macName`, TLS material, `fp` | real `load(settings)`, synthetic `safeStorage` |
 | No new plaintext key when the provider is unavailable | real `identity.js` |
 | An existing `encryptedKey` and certificate are reused | real `identity.js` |
 | A failed publish keeps the legacy key | real `identity.js` |
 | Both mains gate every listener on the one load, consume `macId`/`macName` from it, and Mesh's `selfId` is the loaded `macId` | source scan of both mains, with mutants |
-| A sealed copy is read back and checked before the legacy key goes; an unverifiable one is removed and the legacy pair kept | real `identity.js`, synthetic `safeStorage` |
-| One copy migrates a data folder: the single-instance lock is taken before the identity load | source scan of both mains |
+| A sealed copy is read back, decrypted and compared with the original key, certificate and fingerprint before the legacy key goes; an unverifiable one is removed (best effort) and the legacy pair kept | real `identity.js`, synthetic `safeStorage` |
+| One copy migrates a data folder: the single-instance lock is taken before the identity load, and a refused lock quits | the guard run from both mains in a sandbox |
 | Restore of a previous `tls.json` on a failed publish | design model in `identity-startup.test.js` (the runtime never overwrites one) |
 
 ## Limits

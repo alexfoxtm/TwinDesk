@@ -18937,3 +18937,27 @@ The one failure before is `a sealed copy that cannot be read back is never trust
 - The read-back proves what the filesystem returns, not what survives a power loss: nothing is fsynced.
 - A legacy key with no `cert.pem` still gets a new certificate, and so a new fingerprint, because the old fingerprint is only remembered by paired devices. Unchanged.
 - The read-back's mismatch case is unreachable with one writer (the certificate read is the one written), so it shares the denial test.
+
+### Lane 630, round 2 (2026-12-16)
+
+Three review findings on `9eb83f62`. Same synthetic fixtures and temporary folders only.
+
+1. **The read-back proved the key and certificate agree, not that they were the originals.** A certificate with one signature byte changed still passed `checkedIdentity` (its public key is unchanged), `key.pem` was deleted, and the next start had another fingerprint; a substituted key with its own certificate passed too. `mac/identity.js` now compares the read-back key, certificate and fingerprint with the originals before removing `key.pem`. New tests: a certificate damaged on disk after the write, and a substituted valid pair. Both fail before (the legacy key is already gone) and pass after.
+2. **Mutations of the new tests.** Each was applied in a scratch copy of this tree:
+
+| Mutation | Before | After |
+|---|---|---|
+| disk read taken out (verify the in-memory value) | survived | fails tests 10 and 11 |
+| certificate and fingerprint comparison taken out | survived | fails test 10 |
+| fresh identity allowed to start after a failed check | survived | fails test 12 |
+| single-instance lock disabled by `false &&` | survived | fails test 16 |
+
+Removing only the `certPem` comparison survives, because the fingerprint is derived from that same certificate and the two are equivalent for one certificate; the certificate check is therefore mutated as both comparisons together. The lock test now takes the guard as written and runs it in a sandbox with a stubbed `app` (refused lock: `quit` then `exit 0`; taken: nothing), instead of matching source text.
+3. **Docs overpromised.** [mac-identity-startup.md](docs/mac-identity-startup.md) now says that removing an unverified `tls.json` is best effort: if it fails, `key.pem` is kept but the next start is refused while the unreadable file is tried first; and that a denied decrypt keeps both files. [tests.md:378](docs/tests.md) now states the comparison with the originals and the four mutations.
+
+| Check | Before | After |
+|---|---|---|
+| `node --test mac/test/identity-startup.test.js` | exit `1` (20 tests, 18 pass, 2 fail) | exit `0` (20 pass) |
+| `node --test mac/test/identity-storage.test.js` | exit `0` (10 pass) | exit `0` (10 pass) |
+| `node mac/test/fork-identity.js` | exit `0` | exit `0` |
+| `node --check` on both changed files, `git diff --check` | | exit `0` |

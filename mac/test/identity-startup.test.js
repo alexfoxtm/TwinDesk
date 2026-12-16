@@ -16,6 +16,7 @@ const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
 const P = require('../../shared/protocol.js');
 const store = require('../store');
 
@@ -85,6 +86,37 @@ function assertNoPlaintextKey(dir) {
     if (!fs.statSync(file).isFile()) continue;
     assert.equal(fs.readFileSync(file).includes('PRIVATE KEY'), false, `plaintext key in ${entry}`);
   }
+}
+
+// Read the sealed file through a changed shape, as a damaged or substituted write would:
+// the code must still be opening what is on disk, not the value it holds in memory.
+function readBackAs(t, change) {
+  const sealed = store.filePath('identity/tls.json');
+  const original = fs.readFileSync;
+  return t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+    if (file !== sealed) return original(file, ...rest);
+    return JSON.stringify(change(JSON.parse(original(file, 'utf8'))));
+  });
+}
+
+// The certificate still parses and still holds the same public key (checkPrivateKey passes);
+// only its signature bytes change, so only its fingerprint shows the damage.
+function flipCertSignature(certPem) {
+  const der = Buffer.from(certPem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''), 'base64');
+  der[der.length - 1] ^= 1; // the last DER bytes are the signature value
+  const lines = der.toString('base64').match(/.{1,64}/g);
+  return `-----BEGIN CERTIFICATE-----\n${lines.join('\n')}\n-----END CERTIFICATE-----\n`;
+}
+
+// A different key with its own matching certificate: it would pass a key-matches-cert check.
+function otherPair() {
+  const keyPem = generateKeyPairSync('rsa', {
+    modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  }).privateKey;
+  const certPem = execFileSync('/usr/bin/openssl', [
+    'req', '-x509', '-new', '-key', '/dev/stdin', '-days', '3650', '-subj', '/CN=Other',
+  ], { input: keyPem, encoding: 'utf8' });
+  return { keyPem, certPem };
 }
 
 // ---------------------------------------------------------------------------
@@ -240,6 +272,50 @@ test('a sealed copy that cannot be read back is never trusted, and the legacy ke
   assert.equal(fs.existsSync(legacyKey), false);
 });
 
+test('a certificate damaged on disk after the write is refused, and the legacy key is kept', (t) => {
+  const { load, generateLegacy } = fixture(t);
+  const legacy = generateLegacy();
+  const legacyKey = store.filePath('identity/key.pem');
+  const mock = readBackAs(t, (saved) => ({ ...saved, certPem: flipCertSignature(saved.certPem) }));
+  try {
+    // The damaged certificate still holds the right public key, so only the fingerprint differs.
+    assert.equal(load().fp, fingerprint(legacy.certPem), 'the legacy identity is still what starts');
+    assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
+  } finally {
+    mock.mock.restore();
+  }
+  assert.equal(load().fp, fingerprint(legacy.certPem));
+  assert.equal(fs.existsSync(legacyKey), false, 'a clean read-back then migrates');
+});
+
+test('a substituted key and certificate that match each other are refused', (t) => {
+  const { load, generateLegacy } = fixture(t);
+  const legacy = generateLegacy();
+  const legacyKey = store.filePath('identity/key.pem');
+  const other = otherPair();
+  const mock = readBackAs(t, () => ({
+    encryptedKey: Buffer.from(other.keyPem).reverse().toString('base64'),
+    certPem: other.certPem,
+  }));
+  try {
+    // checkedIdentity alone would accept this pair: the key matches its own certificate.
+    assert.equal(load().fp, fingerprint(legacy.certPem), 'the legacy identity is still what starts');
+    assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
+  } finally {
+    mock.mock.restore();
+  }
+});
+
+test('a fresh identity whose seal cannot be opened is fatal, never started', (t) => {
+  const { calls, dir, loadForStartup, state } = fixture(t);
+  state.failNextDecrypt = new Error('sealed copy denied');
+  assert.equal(loadForStartup(), null);
+  assert.equal(calls.dialog, 1, 'one dialog');
+  assert.equal(calls.quit, 1, 'one quit');
+  assert.equal(fs.existsSync(store.filePath('identity/tls.json')), false, 'no dead seal is left');
+  assertNoPlaintextKey(dir);
+});
+
 test('a crash between the publish and the key removal finishes on the next load', (t) => {
   const { load, generateLegacy } = fixture(t);
   const legacy = generateLegacy();
@@ -348,14 +424,23 @@ test('both mains start no listener before the one identity load succeeds, in ord
   }
 });
 
-test('both mains take the single-instance lock before the identity load, so one copy migrates', () => {
+test('both mains take the single-instance lock before the identity load, and a refused lock quits', () => {
   for (const main of ['main.js', path.join('mesh', 'main.js')]) {
     const source = fs.readFileSync(path.join(__dirname, '..', main), 'utf8');
-    const lock = source.indexOf('app.requestSingleInstanceLock()');
     const loadAt = source.indexOf('identity.loadForStartup(settings)');
-    assert.ok(lock >= 0, `${main}: no single-instance lock`);
-    assert.ok(loadAt >= 0, `${main}: no identity load`);
-    assert.ok(lock < loadAt, `${main}: the lock is taken before the identity load`);
+    const at = source.indexOf('requestSingleInstanceLock');
+    assert.ok(at >= 0 && loadAt >= 0, `${main}: lock or identity load missing`);
+    // Take the guard as written and run it, so disabling the lock (false && ...) is caught.
+    const guard = source.slice(source.lastIndexOf('if (', at)).match(/^if \(([^]*?)\) \{([^}]*)\}/);
+    assert.ok(guard, `${main}: no single-instance guard`);
+    assert.ok(source.lastIndexOf('if (', at) < loadAt, `${main}: the lock is taken before the load`);
+    for (const [locked, expected] of [[false, ['quit', 'exit 0']], [true, []]]) {
+      const events = [];
+      const app = { requestSingleInstanceLock: () => locked, quit: () => events.push('quit') };
+      const process = { exit: (code) => events.push(`exit ${code}`) };
+      vm.runInNewContext(`if (${guard[1]}) { ${guard[2]} }`, { app, process });
+      assert.deepEqual(events, expected, `${main}: a ${locked ? 'taken' : 'refused'} lock`);
+    }
   }
 });
 
