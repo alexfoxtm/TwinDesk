@@ -302,8 +302,18 @@ UI.tab({
     let readMenuBlur = 0;
     let readSeq = 0;
     // The read-state requests this page sent, by ref, with the phone and session each was sent
-    // for. The receipt names no phone, so a ref is the only thing that ties it to one.
+    // for. The receipt names no phone, so a ref is the only thing that ties it to one. It is
+    // bounded: a request is dropped when it is refused, when its receipt comes, after a short
+    // wait, or past the oldest entries, so a phone that never answers cannot grow it forever.
     const readAsks = new Map();
+    const READ_ASKS_MAX = 16;
+    const READ_ASK_TTL = 60000;
+    const dropReadAsk = (ref) => {
+      const ask = readAsks.get(ref);
+      if (!ask) return;
+      clearTimeout(ask.timer);
+      readAsks.delete(ref);
+    };
     const readMenuItems = () => readMenu ? [...readMenu.querySelectorAll('[role="menuitem"]:not([disabled])')] : [];
     // The menu belongs to one conversation on one phone session, and only while the phone still
     // lets this page change read state. An item runs only while all of that is still true.
@@ -314,16 +324,46 @@ UI.tab({
         openId === ctx.openId && (thread()?.id ?? null) === ctx.threadId &&
         pill === 'texts' && !layout.hidden;
     };
+    // Can this control take the keyboard as it is now: still in the page, shown and enabled.
+    const canTakeFocus = (node) => {
+      if (!node || typeof node.focus !== 'function' || node.disabled || node.hidden) return false;
+      if (node.isConnected === false) return false;
+      return typeof node.getClientRects !== 'function' || node.getClientRects().length > 0;
+    };
+    // A newer modal over this page owns the keyboard: closing what is under it moves nothing.
+    const modalOver = () => {
+      const seen = new Set();
+      const walk = (node) => {
+        for (const child of (node && node.children) || []) {
+          if (!child || typeof child !== 'object' || seen.has(child)) continue;
+          seen.add(child);
+          const modal = (child.getAttribute && child.getAttribute('aria-modal')) || (child.attrs && child.attrs['aria-modal']);
+          if (!child.hidden && modal === 'true') return true;
+          if (walk(child)) return true;
+        }
+        return false;
+      };
+      return walk(document.body);
+    };
     const closeReadMenu = ({ focus = false } = {}) => {
       clearTimeout(readMenuBlur);
       readMenuBlur = 0;
       if (!readMenu) return;
       const menu = readMenu;
+      const active = document.activeElement;
+      const wasInside = !!(active && menu.contains(active));
       readMenu = null;
       readMenuContext = null;
       readBtn.setAttribute('aria-expanded', 'false');
       menu.remove();
       if (focus) readBtn.focus();
+      // The menu is a snapshot, not the page: when it goes while the page stays shown and it
+      // held the keyboard, the keyboard goes to the Actions button, or to the message box
+      // when that button is gone. A hidden page or a newer modal keeps it where it is.
+      else if (wasInside && !page.hidden && !modalOver()) {
+        if (canTakeFocus(readBtn)) readBtn.focus();
+        else if (canTakeFocus(box)) box.focus();
+      }
     };
     // A menu is a snapshot: it is retired, never kept across, when its page hides, the read
     // permission goes (even if it comes back), or the phone, session or conversation changes.
@@ -334,6 +374,15 @@ UI.tab({
       if (!ctx || page.hidden || pill !== 'texts' || layout.hidden || !readStateOk(s) ||
           (hub.deviceId || '') !== ctx.deviceId || hub.session !== ctx.session ||
           openId !== ctx.openId || (thread()?.id ?? null) !== ctx.threadId) closeReadMenu();
+    };
+    // The Actions button is offered only while the phone holds the read-state role. When that
+    // gate changes it is hidden or shown in place: the conversation is not redrawn, so a draft
+    // and the scroll position stay.
+    const syncReadBtn = (s) => {
+      const ok = readStateOk(s) && !!thread();
+      const inHead = typeof head.contains === 'function' ? head.contains(readBtn) : (head.children || []).includes(readBtn);
+      if (ok && !inHead && typeof head.append === 'function') head.append(readBtn);
+      else if (!ok && inHead && typeof readBtn.remove === 'function') readBtn.remove();
     };
     const moveReadFocus = (step) => {
       const list = readMenuItems();
@@ -372,7 +421,11 @@ UI.tab({
         if (!live || live.deviceId !== ctx.deviceId || live.session !== ctx.session) { closeReadMenu(); return false; }
         const ref = `read-${++readSeq}-${Date.now()}`;
         const ok = carrierAsk({ t: 'sms.readstate', op, ref, ...extra }, { deviceId: ctx.deviceId, session: ctx.session });
-        if (ok) readAsks.set(ref, { deviceId: ctx.deviceId, session: ctx.session });
+        if (!ok) { dropReadAsk(ref); return ok; }
+        const timer = setTimeout(() => readAsks.delete(ref), READ_ASK_TTL);
+        if (timer && typeof timer.unref === 'function') timer.unref();
+        readAsks.set(ref, { deviceId: ctx.deviceId, session: ctx.session, timer });
+        while (readAsks.size > READ_ASKS_MAX) dropReadAsk(readAsks.keys().next().value);
         return ok;
       };
       const acts = [
@@ -1573,7 +1626,7 @@ UI.tab({
     UI.hubOn('sms.readstate.done', (m) => {
       const ref = m && typeof m.ref === 'string' ? m.ref : '';
       const sentFor = ref ? readAsks.get(ref) : null;
-      if (ref) readAsks.delete(ref);
+      if (ref) dropReadAsk(ref);
       if (!m || !m.ok) return;
       // The receipt carries no phone (shared/phonehub.js passes it on as it is). Only a ref this
       // page sent ties it to one: refresh that phone's lists only while that phone and session
@@ -1677,7 +1730,7 @@ UI.tab({
       loaded = false;
       loadedAt = 0;
       clearTimeout(threadsTimer);
-      readAsks.clear();
+      for (const ref of [...readAsks.keys()]) dropReadAsk(ref);
     }
     function resetCarrier() {
       dropPhoneData();
@@ -1712,6 +1765,7 @@ UI.tab({
       paintChats(s);
       const ready = UI.hubReady(s, 'messages');
       layout.hidden = !ready || pill !== 'texts';
+      syncReadBtn(s);
       retireReadMenu(s);
       if (!ready) { loaded = false; return; }
       if (!loaded && carrierReady(s)) load();

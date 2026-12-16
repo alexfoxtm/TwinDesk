@@ -111,6 +111,8 @@ function refused() {
   for (const op of ['delete', '', undefined, 'read ']) {
     assert.equal(f.send({ t: T.SMS_READ_STATE, op }), false, `op ${JSON.stringify(op)} refuses`);
   }
+  // An unknown action is refused even when the row it names is valid.
+  assert.equal(f.send({ t: T.SMS_READ_STATE, op: 'delete', id: 's12' }), false, 'an unknown action with a valid row refuses');
   for (const thread of [undefined, '', '0', '-1', 'x7', '7.5', 7, '9223372036854775808', '9'.repeat(19), '1'.repeat(20)]) {
     assert.equal(f.send({ t: T.SMS_READ_STATE, op: 'archive', thread }), false, `archive thread ${JSON.stringify(thread)} refuses`);
   }
@@ -211,6 +213,9 @@ function guards() {
   const r = setup();
   r.state({ perm: 'ok', readState: true });
   assert.equal(r.send({ t: T.SMS_READ_STATE, op: 'allRead' }), true, 'a live session sends it');
+  r.phone.authed = false;
+  assert.equal(r.send({ t: T.SMS_READ_STATE, op: 'allRead' }), false, 'an unauthenticated phone refuses the action');
+  r.phone.authed = true;
   r.phone.released = true;
   assert.equal(r.send({ t: T.SMS_READ_STATE, op: 'allRead' }), false, 'a released session refuses the action');
   const before = r.data.length;
