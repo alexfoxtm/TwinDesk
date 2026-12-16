@@ -903,6 +903,44 @@ test('Photos viewer keyboard: Shift+F10 and the Menu key open the context menu a
   assert.equal(f.doc.activeElement, f.closeBtn, 'the item gives the keyboard back before it acts');
 });
 
+test('Photos viewer menu: after a deep pan the keyboard anchor is clamped into the window on both axes', () => {
+  const f = mountMedia({ canRemove: true });
+  bindViewerRects(f);
+  f.win.innerWidth = 800;
+  f.win.innerHeight = 600;
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList([{ id: 'a', video: false, at: day, name: 'A.jpg', size: 10 }]);
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  const menu = () => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+  const openAfterPan = (dx, dy) => {
+    f.viewerStage.dispatch('pointerdown', { target: f.bigImg, button: 0, pointerId: 5, clientX: 300, clientY: 200 });
+    f.viewerStage.dispatch('pointermove', { pointerId: 5, clientX: 300 + dx, clientY: 200 + dy });
+    f.viewerStage.dispatch('pointerup', { pointerId: 5 });
+    f.doc.dispatch('keydown', { key: 'ContextMenu' });
+    assert.ok(menu(), 'the menu opens');
+    return { left: parseFloat(menu().style.left), top: parseFloat(menu().style.top) };
+  };
+
+  // Two wheel zooms (2.05 each) reach the 4x limit.
+  f.viewerStage.dispatch('wheel', { target: f.bigImg, deltaY: -240, deltaMode: 0, clientX: 300, clientY: 200 });
+  f.viewerStage.dispatch('wheel', { target: f.bigImg, deltaY: -240, deltaMode: 0, clientX: 300, clientY: 200 });
+  assert.equal(parseTransform(f.bigImg.style.transform).z, 4, 'zoomed to the 4x limit');
+
+  // Panned to the top-left corner the picture's center is outside the window (-300, -250):
+  // the menu is pinned to the margin instead of opening offscreen.
+  assert.deepEqual(openAfterPan(-5000, -5000), { left: 8, top: 8 }, 'the anchor is pinned to the top-left margin');
+  f.doc.dispatch('keydown', { key: 'Escape' });
+
+  // A small window keeps both axes inside it too.
+  f.win.innerWidth = 200;
+  f.win.innerHeight = 150;
+  const at = openAfterPan(0, 0);
+  assert.ok(at.left >= 8 && at.left <= 192, `left stays inside the small window: ${at.left}`);
+  assert.ok(at.top >= 8 && at.top <= 142, `top stays inside the small window: ${at.top}`);
+  f.doc.dispatch('keydown', { key: 'Escape' });
+});
+
 test('Photos viewer menu: Remove arms the toolbar confirmation and never removes on its own', () => {
   const f = mountMedia({ canRemove: true });
   const day = localTs(2026, 11, 27, 12);
