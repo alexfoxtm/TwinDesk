@@ -568,8 +568,8 @@ read, saved before it is used, and a waiting entry bound to the token-derived va
 once, only when the saved record still proves that value.
 On Android an entry (`Files.Waiting`) names the computer and one pairing lifetime id: a random value
 saved in that computer's record, kept through a token renewal of the same pairing. A new pairing that
-takes the same device id gets a new one and nothing of the old one's files; Forget drops the
-computer's entries. A record from an older version gets its id at the first read, saved before it is
+takes the same device id gets a new one and nothing of the old one's files; Forget, and a refused
+token, drop the computer's entries. A record from an older version gets its id at the first read, saved before it is
 used. An entry the released app wrote names the computer only and is given that computer's saved
 pairing once; one bound to the token-derived value of an unreleased version is moved to the id once,
 only when the saved record still proves that value. Any other entry without a pairing stays listed

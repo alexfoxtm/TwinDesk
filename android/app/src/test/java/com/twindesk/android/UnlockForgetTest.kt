@@ -110,6 +110,7 @@ class UnlockForgetTest {
     @Test fun aPromptAnswerFromTheOldPairingNeitherSignsNorSends() = use { core ->
         val h = paired(core)
         core.unlock.onWelcome(h)
+        core.store.setFlag("unlock", true)
         val waiting = Unlock.Pending(h.id, "rid", false, "", "nonce", "", "", "")
         val signature = RecordingSignature()
         val finish = Unlock::class.java.getDeclaredMethod(
@@ -163,6 +164,27 @@ class UnlockForgetTest {
 
         val hi = socket.frames.map { JSONObject(it) }.first { it.optString("t") == Unlock.HI }
         assertEquals("k-kept", hi.optString("key"))
+    }
+
+    @Test fun switchingUnlockOffWhileThePromptIsOpenSignsNothing() = use { core ->
+        val h = paired(core)
+        core.unlock.onWelcome(h)
+        val waiting = Unlock.Pending(h.id, "rid", false, "", "nonce", "", "", "")
+        val signature = RecordingSignature()
+        signature.initSign(object : java.security.PrivateKey {
+            override fun getAlgorithm() = "EC"
+            override fun getFormat() = "PKCS#8"
+            override fun getEncoded() = ByteArray(0)
+        })
+        val finish = Unlock::class.java.getDeclaredMethod(
+            "finish", Unlock.Pending::class.java, String::class.java, String::class.java,
+            java.security.Signature::class.java, Int::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        core.store.setFlag("unlock", false)
+
+        finish.invoke(core.unlock, waiting, "k", "", signature, (core.unlock.read("run") as PairRun).generation)
+
+        assertEquals("a prompt answered after Unlock was turned off signed nothing", 0, signature.signed)
     }
 
     private class RecordingSignature : java.security.Signature("SHA256withECDSA") {

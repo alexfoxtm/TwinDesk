@@ -360,7 +360,8 @@ exit(failures == 0 ? 0 : 1)
 kotlin = '''
 data class Host(val id:String="mac", val fp:String="pin", val token:String="saved", val os:String="mac",
                 val address:String="192.0.2.1", val relay:String?=null, var embeddedNode:String?="bound",
-                val port:Int=47800, val rc:Boolean=true, val diagnosticOs:String?=null) {
+                val port:Int=47800, val rc:Boolean=true, val diagnosticOs:String?=null,
+                val pairLifetime:String="") {
 ''' + section(android/'Store.kt', '    internal fun sameSavedPair', '    internal fun sameWidgetPair') + '''
 }
 object Tailnet {

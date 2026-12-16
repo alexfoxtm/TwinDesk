@@ -72,6 +72,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         store.setFlag("peer.on", v)
         core.discovery.peerOn = v
         if (!v) {
+            resumeUntil = 0
             if (connected) disconnect()
             if (link.pair != null) link.cancelPairing()
             asked = null
@@ -362,6 +363,8 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         if (resumeUntil == 0L) resumeUntil = System.currentTimeMillis() + Proto.PHONE_GRACE_MS
         core.bg.schedule({
             if (System.currentTimeMillis() > resumeUntil || connected || link.state == "connecting" || link.pair != null) return@schedule
+            // The switch may have been turned off while this dial waited.
+            if (!on) { resumeUntil = 0; return@schedule }
             val h = paired().find { it.id == host.id } ?: return@schedule
             core.discovery.phones[h.id]?.let { f -> if (f.port > 0) { h.address = f.address; h.port = f.port } }
             link.connect(h)
@@ -460,11 +463,16 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         core.changed()
         if (!p.confirmed || !p.allowed) return
         val token = Proto.randomHex(32)
-        val g = guests()
-        g.put(p.id, JSONObject().put("name", p.name).put("tokenHash", Proto.sha256(token.toByteArray()).hex()).put("at", System.currentTimeMillis()))
-        store.setPrefsString(GUESTS, g.toString())
-        p.ws.send(msg(Proto.T.PAIR_OK, "token" to token, "macId" to store.deviceId, "macName" to store.deviceName, "os" to Proto.OS).toString())
-        pairing = null
+        // The guest list is written under the store lock Forget takes: a Forget that landed
+        // before this commit is not undone by it, and a pairing cancelled meanwhile commits nothing.
+        synchronized(store) {
+            if (pairing !== p) return
+            val g = guests()
+            g.put(p.id, JSONObject().put("name", p.name).put("tokenHash", Proto.sha256(token.toByteArray()).hex()).put("at", System.currentTimeMillis()))
+            store.setPrefsString(GUESTS, g.toString())
+            p.ws.send(msg(Proto.T.PAIR_OK, "token" to token, "macId" to store.deviceId, "macName" to store.deviceName, "os" to Proto.OS).toString())
+            pairing = null
+        }
         synchronized(pairFails) { pairFails.remove(p.ws.address) }
         Log.i("TwinDesk", "peer: paired with ${p.name}")
         core.changed()
@@ -640,8 +648,14 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
                 val token = m.optString("token")
                 val fp = Proto.normFingerprint(m.optString("fp"))
                 if (Regex("^[0-9a-f]{64}$").matches(token) && Regex("^[0-9a-f]{64}$").matches(fp)) {
-                    val near = core.discovery.phones[peerId]
-                    store.putHost(Host(peerId, peerName, Proto.OS, near?.address ?: hostWs?.address ?: "", m.optInt("port", PeerServer.PEER_PORT), fp, token, System.currentTimeMillis()), HOSTS)
+                    // The credential that admitted this session must still be saved: a Forget
+                    // that landed before this message is not undone by it.
+                    synchronized(store) {
+                        if (guests().optJSONObject(peerId) != null) {
+                            val near = core.discovery.phones[peerId]
+                            store.putHost(Host(peerId, peerName, Proto.OS, near?.address ?: hostWs?.address ?: "", m.optInt("port", PeerServer.PEER_PORT), fp, token, System.currentTimeMillis()), HOSTS)
+                        }
+                    }
                 }
             }
             "peer.forget" -> { val id = peerId; main.post { forget(id) } }

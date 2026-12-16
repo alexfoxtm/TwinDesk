@@ -21096,3 +21096,54 @@ Runs took the compile slot at `~/orca/tmp/twindesk-compile-slot` with their own 
 # Android pairing, unlock and waiting files alone (coordinator)
 
 The Android commits of lanes 602, 617 and 632 on `c0d4734b`, without the Mac and Multi-device waiting-files work they were written next to. `docs/protocol.md`, `docs/tests.md` and this receipt keep only what this branch does.
+
+# Receipt: Android pairing, unlock and waiting files (lane 617, round 6)
+
+- Worktree: `.t3/worktrees/twindesk/t3-dc9f2aa2-e2569a80c54bc518`, branch `t3/617-android6`.
+- Base: `td/android683` = `e97223aec14f1829a62aef2d53ee01792cab0cb9`. No push, sign, device, stash, reset or `rm -rf`; no subagents.
+
+## 1. Blocking: the mobile-connect stub
+
+`network/test-mobile-connect.py` cut `Host` at `sameWidgetPair`, which now reaches `sameLifetime` and `pairLifetime`. The stub has `val pairLifetime:String=""`. The Swift half was not run; the Kotlin half was compiled with the cached Kotlin 2.3.21 compiler and run: exit `0` (`Android local refresh and stale event checks passed`, `Android bounded transition diagnostics passed`).
+
+## 2. Blocking: the Store lock order
+
+One rule is written in `Store.kt` beside `widgetPairLock`: the store monitor first, `widgetPairLock` second, and no path takes the store lock while holding the widget lock. Every user was checked: `saveHosts`, `bindWidgetPair` and `widgetPair` were the only ones. `saveHosts`, `bindWidgetPair` and `widgetPair` now read `hosts()` before taking the widget lock.
+
+Test: `StoreLockOrderTest`, 20,000 rounds of a widget read against a saved-pair write on a v3.3.4-168 list without lifetimes. With the old order it deadlocks: exit `1`. Fixed: exit `0`.
+
+## 3. Lows and older problems
+
+| Item | Fix | Test | Exit before | Exit after |
+|---|---|---|---|---|
+| Phones off during a resume | `setOn(false)` clears the window, and the delayed dial checks the switch again | `PeerForgetTest.turningPhonesOffEndsAPendingResume` | - (no test) | `0` |
+| `peer.rev` after Forget | saved only while the guest record is still there, under the store lock | `PeerForgetTest.aReverseTokenAfterForgetIsNotSavedAgain` | `1` (mutant) | `0` |
+| Reverse token for a live guest | unchanged behaviour pinned | `PeerForgetTest.aReverseTokenForALiveGuestIsSaved` | - | `0` |
+| `finishPair` guest write | written under the store lock, and a cancelled pairing commits nothing | none | - | - |
+| Unlock off while its prompt is open | `finish` checks `on` and abandons its own staged key | `UnlockForgetTest.switchingUnlockOffWhileThePromptIsOpenSignsNothing` | `1` (mutant) | `0` |
+| Forgetting an unrelated computer | resume window and pending connection clear only for that id | `PeerForgetTest.forgettingAnUnrelatedComputerKeepsAnotherPhonesResume` | `1` (mutant) | `0` |
+| Widget reference follows the lifetime | checked by `putHost` | `StoreWidgetPairTest.aNewLifetimeRetiresTheWidgetPair` | `1` (mutant) | `0` |
+| Refused token forgets waiting state | `Link.onError` calls both hooks | `LinkRefusedTokenTest` | `1` (mutant) | `0` |
+
+## Mutation table (each rule removed alone)
+
+| Removed rule | Test | Exit |
+|---|---|---|
+| Store widget cleanup | `StoreWidgetPairTest.aNewLifetimeRetiresTheWidgetPair` | `1` |
+| `pairForgotten` after a refused token | `LinkRefusedTokenTest.aRefusedTokenForgetsThatPairsWaitingState` | `1` |
+| Resume clear scoped by id | `PeerForgetTest.forgettingAnUnrelatedComputerKeepsAnotherPhonesResume` | `1` |
+| Guest record re-check at `peer.rev` | `PeerForgetTest.aReverseTokenAfterForgetIsNotSavedAgain` | `1` |
+| Unlock-off check at the prompt answer | `UnlockForgetTest.switchingUnlockOffWhileThePromptIsOpenSignsNothing` | `1` |
+| Store lock order (widget read outside the lock) | `StoreLockOrderTest` | `1` |
+
+## Full suite
+
+`./gradlew :app:testFullDebugUnitTest --offline`: exit `0`, 632 tests, 0 failed, 1 skipped. The compile slot at `~/orca/tmp/twindesk-compile-slot` was taken with this run's own token and released only it; `GRADLE_USER_HOME` stayed isolated at `~/orca/tmp/twindesk-gradle-home`.
+
+## Not done or not checked
+
+- The waiting-file "From an earlier pairing" label and Resume suppression would edit `MainActivity.kt`, which lane 656 owns on another branch; not changed.
+- The unlock proof does not yet name its key id: `hostProof` is the pair proof only.
+- No test drives the network re-pair lifetime (`Link.onPairOk` embedded branch): it needs the embedded dial, a store and a pairing handshake in one fixture.
+- Of the ten surviving mutations, these still have no rule-removal test: `asked()` refusing another pairing's capture, the capture service checking its owner at start, a refused guest welcome closing its socket, the stale `get(f)` guard, Forget clearing a pending unlock prompt, and `keepRest` re-checking after Forget.
+- Robolectric only: no device, live peer, TLS handshake, MediaProjection prompt or real Keystore.
