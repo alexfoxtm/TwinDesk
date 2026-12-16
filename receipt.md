@@ -15963,3 +15963,62 @@ Each exited 0. Synthetic DOM only. No device, audio or screen reader check.
 - No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
 - No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
 - Only these two Node checks ran, not the full hosted gate. This receipt is the only kept evidence.
+
+# Receipt: Recent keeps the keyboard on the same action across a repaint
+
+- Branch: `t3/feed-focus-restoration` (from fork main `a3080aac`)
+- Base: clean checkout fast-forwarded with `git merge --ff-only a3080aac` (no conflicts, no stash, no push).
+
+## Why
+
+`shared/ui-feed.js` repaints Clipboard › Recent by replacing every bubble
+(`bubbles.replaceChildren(...nodes)`) whenever the history changes, so a new clip arriving while the
+keyboard sat on a row's Copy or Open button dropped the focus to the body. Only the Pin button was put
+back, by a global `document.activeElement?.dataset.clipPin` lookup that did not check which feed the
+focus belonged to.
+
+## What changed
+
+`shared/ui-feed.js`:
+
+- Open and Copy carry `data-clip-item` (the row's local `historyId`) and `data-clip-act` (`open` or
+  `copy`); Pin keeps `data-clip-pin`, now a string as the DOM stores it. Identity is the local ID,
+  never the clip's text: two rows can read alike.
+- Before a repaint, the focused node is kept only when it is inside this feed's `bubbles`. After the
+  rebuild, the matching action of the same surviving row (or the same Pin) is focused with
+  `{ preventScroll: true }`. A row or action that no longer survives restores nothing; focus outside
+  the feed, or in another feed, is untouched.
+
+`shared/test/ui-feed-focus.js` (new) covers Copy, Open, Pin, identical text with different IDs, a row
+gone, an action gone (truncated), outside focus and a second feed.
+`docs/tests.md` records the row and the receipt.
+
+## Red before the fix
+
+Pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `node shared/test/ui-feed-focus.js`: exit `1`,
+3 fail of 8 (`a new clip keeps the keyboard on the same Copy button of the same item`,
+`... the same Open button ...`, `identical text is told apart by history ID, not by content`).
+
+## Green after the fix
+
+Same command: exit `0`, 8 pass, 0 fail.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Feed focus | `node shared/test/ui-feed-focus.js` | `0` (8 tests: 8 pass, 0 fail) |
+| Feed rows | `node shared/test/ui-feed.js` | `0` |
+| Feed double-click | `node shared/test/ui-feed-dblclick.js` | `0` |
+| Mac features i18n | `node shared/test/i18n-mac-features.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is a synthetic stub in Node (vm): the suite reads the nodes and focus calls the page makes,
+  not a rendered Mac window, a real focus ring, an accessibility tree or a screen reader.
+- No `node_modules` install: the shared main checkout's modules were not needed or used. The pinned
+  Node binary was reused from `~/orca/tmp/node-22.24.0`.
+- No real clipboard, data, devices or screen input, contacts, signing, stash, push, delegation or heavy
+  build was run, and no build output or DerivedData was produced.
+- Only these Node checks ran, not the full hosted gate. This receipt is the only kept evidence.
