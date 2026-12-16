@@ -21101,3 +21101,15 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, `.node-version`
 - The full suite was not run (the lane forbids it). Only this file ran, under the pinned Node 22.
 - The flake was not reproduced live: the recorded failures predate the earlier batch-settle fix and this hardening closes the remaining ordering windows by construction, not by an observed failure.
 - No real device, Electron window, signing, keychain, Deck, LocalSend, clipboard, waiting files, updater or installer was involved.
+
+# Receipt: the unpaired peer is checked after the send settles (lane 754, Muse HOLD)
+
+Muse held `e5c60db5`: `e.txt` existing is placement, which happens before `FILES_DONE` clears the batch. The intruder inbox was read in that window, so an empty inbox could pass while the send was still open.
+
+The unpaired-peer case now waits for `batches.size === 0`, the same settle the other cases already use, and only then reads the intruder inbox.
+
+| Check | Exit |
+|---|---|
+| `node --test mac/test/localapi-send-peer.test.js` | 0 |
+
+No re-review. Not pushed.
