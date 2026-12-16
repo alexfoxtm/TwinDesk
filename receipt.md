@@ -14980,3 +14980,200 @@ The assertion was written before the production change. On `3ba40f6f`'s code it 
 - English/Russian and German are the only catalogs witnessed; the rest are covered only by `shared/test/i18n.js`.
 - No real permissions, notifications, device or screen input, data, contacts, signing, stash, push, delegation, network or heavy build. `mac/node_modules` is shared from the main checkout, so no per-worktree install.
 - Scratch log `/tmp/td-lane-test.log` was deleted at finish; this receipt is the only kept evidence.
+
+# Receipt: wait for the iPad's stream info before counting (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-fe78fd6d-563a136bc41646a0`, branch `t3/streams-test-wait`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 067cb178` to `067cb17865de8dedc6ef6db08a0110ab19b0e965`. No push, no stash.
+- Applied only the one-line streams.test.js wait from `c77eb212..7e5b7f7c` (`git diff c77eb212 7e5b7f7c -- mac/mesh/test/streams.test.js | git apply`): `await next.until((m) => m.t === T.STREAM_INFO);` before `assert.strictEqual(next.count(T.STREAM_INFO), 1);` in "a non-selected iPad can receive its own screen again after reconnect". No other hunk from the range was applied; no behavioral assertion changed.
+
+## Prior failure (read before this run)
+
+`~/orca/tmp/td-coord-backlog.0l8rGw/input427-gate/mac_mesh_test_streams.test.js.log` (459 lines): line 78 `FAILED: a non-selected iPad can receive its own screen again after reconnect`, line 79-81 `AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:` / `0 !== 1`, at `.../main175/mac/mesh/test/streams.test.js:562:12`. The synchronous count read 0 while STREAM_INFO was still in flight.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Mesh streams suite | `NODE_PATH=<main mac/node_modules> mac/mesh/test/streams.test.js` | 0 (40 `passed:`, 0 `FAILED:`; the reconnect test passed at log line 80) |
+
+## Limits
+
+- NODE_PATH was the shared main checkout's `mac/node_modules` (`/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules`); no per-worktree install.
+- The run was capped at `timeout 900` s and finished within it; the log is 455 lines in the lane scratch folder.
+- No real data or devices/input, no contacts, no signing, no stash, no push, no delegation, no heavy build.
+
+# Receipt: the Pop-ups and Look segmented groups named by their row labels (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-1e6a90e7-d94cd5e106601f5a`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 067cb178` to `067cb178`. Local branch `t3/popup-appearance-segments`. No push.
+- Task: in Notifications › Showing here, name only the two top-level pop-up appearance segmented groups (Pop-ups, Look) with the translated label each row shows. The per-app Show / No pop-ups / Hide groups keep their literal app names, and routing, callbacks and the shared kit are unchanged.
+
+## What changed
+
+- `shared/ui-notifrules.js`: `style.el.setAttribute('aria-label', t('Pop-ups'))` and `look.el.setAttribute('aria-label', t('Look'))`, the same pattern `shared/ui-look.js` uses for its Style and Theme groups. The `UI.segmented` / `UI.row` kit, the `set({ style })` / `set({ look })` callbacks, `lookRow.hidden`, and the per-app `seg.el.setAttribute('aria-label', name)` (untranslated) are untouched.
+- `shared/test/notif-pause.js`: with the stubbed node recording attributes and `I18n.t` echoing its source, it asserts the Pop-ups and Look rows' groups carry exactly their row labels, beside the existing app-row naming checks. It fails before the source change (`actual undefined, expected 'Pop-ups'`).
+- `docs/tests.md`: the Notification pop-up pause row notes the top-level group naming.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Baseline before the test change | `node shared/test/notif-pause.js` | `0` (`notif-pause ok`) |
+| Regression first (test added, source unchanged) | same | `1` (`AssertionError`: the Pop-ups group is named by its row, `undefined` vs `'Pop-ups'`) |
+| After the fix | same | `0` (`notif-pause ok`) |
+| Related notification suites | `for f in shared/test/notif*.js; do node "$f"; done` | `0` each (13 files) |
+| Syntax | `node --check shared/ui-notifrules.js`, `--check shared/test/notif-pause.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The test stubs the DOM and the `UI` kit: it checks the attribute the card sets, not a rendered Mac window, an accessibility tree, or the browser's accessible-name computation.
+- Only synthetic state was used: no real notifications, apps, contacts or user data, and no device, screen input, signing, push, stash, delegation or heavy build was run.
+- Only these checks ran, not the full hosted gate, and no Android, iOS or Mac build.
+
+# Receipt: staging the streams reconnect wait and the pop-up group naming (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-57ceaf8b-4c84ed2e68e0be4a`, branch `t3/stage-test-deltas`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 0e571b28` to `0e571b28`. No push, no stash.
+- Applied only the two assigned deltas onto `0e571b28`, once each: `mac/mesh/test/streams.test.js` from `067cb178..3844559d`, and `shared/ui-notifrules.js`, `shared/test/notif-pause.js`, `docs/tests.md` from `067cb178..28d0c2b1`. No other hunk or file from either range was taken, and the receipt prefix above is unchanged apart from the two appended sections.
+- Blob check (`git hash-object` against the source commits' trees, all equal): `streams.test.js` `44d63f47`, `ui-notifrules.js` `2bd54be1`, `notif-pause.js` `05f51e20`, `tests.md` `295f73df`. Each of the four files is identical between `067cb178` and `0e571b28`, so no newer checkout change was overwritten.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Notification pop-up pause | `NODE_PATH=<main mac/node_modules> node shared/test/notif-pause.js` | `0` (`notif-pause ok`) |
+| Mesh streams suite | `NODE_PATH=<main mac/node_modules> node mac/mesh/test/streams.test.js` | `0` (40 `passed:`, 0 `FAILED:`; the reconnect test passed at log line 77) |
+
+## Limits
+
+- NODE_PATH was the shared main checkout's `mac/node_modules` (`/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules`); no per-worktree install.
+- The runs were capped at `timeout 300` s (notif-pause) and `timeout 900` s (streams) and finished within them; logs are `~/orca/tmp/t3-stage-test-deltas/notif-pause.log` (1 line) and `streams.log` (444 lines).
+- Only these two checks ran, not the full hosted gate, and no Android, iOS or Mac build.
+- No real data or devices/input, no contacts, no signing, no stash, no push, no delegation, no heavy build.
+
+---
+
+# Receipt: Clipboard Sync group name (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-5c6d4b59-3c8e4eb456098f87`, branch `t3/clipboard-group-label`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 0e571b28` (410 commits) to `0e571b28`.
+- Task: name only the Clipboard tab's Sync segmented group with its translated visible row label; keep clipboard behavior unchanged.
+
+## What changed
+
+- `mac/ui-clipboard.js`: after `UI.segmented` builds the mode group, `mode.el.setAttribute('aria-label', I18n.t('Sync'))`. The shared kit (`mac/control.js`) is unchanged; the name is set at this call site only.
+- `shared/test/i18n-mac-features.js`: the stub records `setAttribute` and the segmented options, the zh-CN fixture carries `Sync: 同步`, and the test asserts both the group's `aria-label` and the row's visible label read 同步.
+- `docs/tests.md`: a clipboard Sync group row.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Reproduce first (fix absent) | `node shared/test/i18n-mac-features.js` | `1` (`AssertionError: the Sync group is named by its row’s translated label`, `undefined !== '同步'`, `shared/test/i18n-mac-features.js:108`) |
+| After the fix | same | `0` (`i18n-mac-features: audio, notifications, mount, phone and clipboard rendering with literal data passed`) |
+| Clipboard history | `node --test mac/test/clipboard-history.test.js` | `0` |
+| Feed | `node shared/test/ui-feed.js` | `0` |
+| Timeline | `node shared/test/timeline.js` | `0` |
+| Syntax | `node --check mac/ui-clipboard.js` · `node --check shared/test/i18n-mac-features.js` | `0` · `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM in Node's `vm`; no real clipboard, accessibility tree, screen reader, device, screen input or contacts.
+- The runtime change is the accessible name only: the group's options, change handler and the rest of the clipboard wiring are untouched.
+- No real data, signing, stash, push, delegation or heavy build was run.
+- Only these checks ran, not the full hosted gate.
+
+# Receipt: the pop-up Reply field named by Reply and the displayed app (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-b0db00e8-664a3de2bde21dca`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 067cb178` to `067cb17865de8dedc6ef6db08a0110ab19b0e965`.
+- Branch: `t3/translated-app-reply-label`. No push, no stash.
+- Code head: `6a3c972146c9e664b5f1addd82b57158bc1372bb`. This receipt commit is on top; the code diff against `067cb178` is four files.
+- Task: check `shared/notifpop.html` and its renderer for the app name available at reply time; if available, name the reply field with the translated Reply and the displayed app only, never notification content; keep the fallback and the reply routing.
+
+## What changed
+
+- `shared/notifpop-page.js`: `render()` computes the app line once (`[st.app, st.from].filter(Boolean).join(' · ')`), shows it in the header as before, and sets the reply field's `aria-label` to `t('Reply') · <app line>`; with no app line it sets plain `t('Reply')`. The name is recomputed on every state update and on language change (the existing `i18n.onChange` calls `render`). The reply path (`api.reply` → `notifpop:reply` → `opts.reply(w.item, text)`), the expired/refused notices and Send's disabled state are untouched.
+- `shared/notifpop.html`: the input keeps `placeholder="Reply"`, `data-i18n-placeholder="Reply"` and the static `aria-label="Reply"` fallback; `data-i18n-label` is removed because `render()` now owns the accessible name.
+- `shared/test/notifpop-escape.js`: the synthetic element records attributes; through the real page, preload and manager it asserts the name is `Reply · WhatsApp · Pixel 9` for a synthetic WhatsApp notification from a synthetic Pixel 9, matching the displayed app line; an in-place update renames it to `Reply · WhatsApp Business · Pixel 9`; the title and body never appear; a no-app item keeps `Reply`.
+- `docs/tests.md`: a new TwinDesk pop-up Reply field name row.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression first (source unchanged) | `~/orca/tmp/node-22.24.0/bin/node shared/test/notifpop-escape.js` | `1` (`AssertionError`: the field is named by Reply and the displayed app line, actual `null`, expected `'Reply · WhatsApp · Pixel 9'`) |
+| After the fix | same | `0` (`notifpop escape ok`) |
+| Related notification suites, 13 files | `for f in shared/test/notif*.js; do ~/orca/tmp/node-22.24.0/bin/node "$f"; done` | `0` each |
+| i18n catalogs | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n.js` | `0` (3919 catalog entries) |
+| Player language forwarding | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-player-owners.js` | `0` |
+| Language picker pages | `~/orca/tmp/node-22.24.0/bin/node shared/test/lang-pick.js` | `0` (10 pages) |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check shared/notifpop-page.js`, then `--check shared/test/notifpop-escape.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+Node pinned to `~/orca/tmp/node-22.24.0/bin/node` (`v22.24.0`) for every check.
+
+## Limits
+
+- The test stubs the DOM, window, IPC and Electron; it checks the `aria-label` attribute the page sets, not the browser's accessible-name computation, a rendered window or a screen reader.
+- The app and device names are synthetic; no real notification, app, contact or device data was used, and no device, screen input, signing, push, stash, delegation or heavy build was run. No build output or DerivedData was produced.
+- "Displayed app" is taken to be the whole app line the window shows, app and device. If only the app name is meant, that is the single expression to narrow.
+- Only these checks ran; not the full hosted gate.
+
+# Receipt: the pop-up Reply field named by the app alone (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-67b3958e-d31dc6192286236a`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 1bc52b74` to `1bc52b742f4e6ec0aa01ab44a76df0e39b2430f4`.
+- Branch: `t3/popup-reply-aria-label`. No push, no stash.
+- Code head: `6f1fc4cc`. The receipt commit is on top; the code diff against `1bc52b74` is three files.
+- Task: correct the pop-up Reply field's accessible name to the translated Reply plus the app only. The device (`from`) is excluded even when no app is shown. The displayed app line is unchanged.
+
+## What changed
+
+- `shared/notifpop-page.js`: `render()` still shows the header line `[st.app, st.from].filter(Boolean).join(' · ')` as before, but the reply field's `aria-label` is now `st.app ? t('Reply') + ' · ' + st.app : t('Reply')`. It no longer reads the app line, so the device is never in the name, and with no app the plain translated `Reply` remains even when a device is shown.
+- `shared/test/notifpop-escape.js` (updated first): a WhatsApp notification on Pixel 9 must name the field `Reply · WhatsApp` while the app line still reads `WhatsApp · Pixel 9`; the name must not carry `Pixel 9`, the title or the body; an in-place update renames it `Reply · WhatsApp Business` while the line reads `WhatsApp Business · Pixel 9`; a device-only item (app line `Pixel 9`) keeps `Reply`; a no-app, no-device item keeps `Reply`. It failed before the source change at the first device assertion.
+- `docs/tests.md`: the TwinDesk pop-up Reply field name row now says app alone, device excluded, displayed line unchanged.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression first (source unchanged) | `~/orca/tmp/node-22.24.0/bin/node shared/test/notifpop-escape.js` | `1` (`AssertionError`: the field is named by Reply and the app, not the device; actual `'Reply · WhatsApp · Pixel 9'`, expected `'Reply · WhatsApp'`) |
+| After the fix | same | `0` (`notifpop escape ok`) |
+| Related notification suites, 13 files | `for f in shared/test/notif*.js; do ~/orca/tmp/node-22.24.0/bin/node "$f"; done` | `0` each |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check shared/notifpop-page.js`, `--check shared/test/notifpop-escape.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The test stubs the DOM, window, IPC and Electron; it checks the `aria-label` attribute the page sets, not the browser's accessible-name computation, a rendered window or a screen reader.
+- The app and device names are synthetic; no real notification, app, contact or device data was used.
+- No device, screen input, contact, signing, push, stash, delegation or heavy build was run; no build output or DerivedData was produced, and no `node_modules` install was needed.
+- Only these checks ran; not the full hosted gate.
+
+---
+
+# Receipt: integrate the three approved deltas onto b13b68a7 (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-0a9fec3e-0e0d24b2d8a3fd04`, branch `t3/integrate-approved-deltas`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only b13b68a7` to `b13b68a7`. No push, no stash.
+- Integrated only `0e571b28..97e07896`, `0e571b28..92eec81c` and `067cb178..d8ef8baf`, each file delta once. No other hunk or file from any range was taken, and every fork row in `docs/tests.md` was kept.
+- `docs/tests.md`: the Notification pop-up pause row gained the top-level group naming sentence, and the Clipboard Sync group name and TwinDesk pop-up Reply field name rows were appended once each. All other rows are byte-identical to `b13b68a7`.
+- `receipt.md`: the `b13b68a7` prefix (232 sections) is unchanged and the six receipt sections from `97e07896`, `92eec81c`, `1bc52b74` and `d8ef8baf` are appended once each (167 lines).
+- Blob check (`git hash-object` against each source commit's tree, all equal): `streams.test.js` `44d63f47`, `notif-pause.js` `05f51e20`, `ui-notifrules.js` `2bd54be1`, `ui-clipboard.js` `7b9c824b`, `i18n-mac-features.js` `bde69b71`, `notifpop-page.js` `09977199`, `notifpop.html` `b05e14d9`, `notifpop-escape.js` `12dffab7`.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Mesh streams suite | `NODE_PATH=<main mac/node_modules> mac/mesh/test/streams.test.js` | 0 (40 `passed:`, 0 `FAILED:`) |
+| Notification pop-up pause | `NODE_PATH=<main mac/node_modules> shared/test/notif-pause.js` | 0 (`notif-pause ok`) |
+| Mac feature translations | `NODE_PATH=<main mac/node_modules> shared/test/i18n-mac-features.js` | 0 |
+| Pop-up Reply escape | `NODE_PATH=<main mac/node_modules> shared/test/notifpop-escape.js` | 0 (`notifpop escape ok`) |
+| Related suites | `shared/test/notifpop.js`, `notifpop-cap.js`, `i18n.js`, `mac-i18n.js`, `i18n-mac-general.js`, `mac-clipboard-queue.js`, `mac-clipboard-repeat.js`, `mac-clipboard-tenure.js`, `mac-mesh-clipboard.js`, `mobile-clipboard-history.js`, `mac/test/clipboard-history.test.js`, `mac/test/notif-reply.test.js`, `mac/test/notif-native-labels.test.js` | 0 each (13 files) |
+| Syntax | `node --check` on the seven changed JS files | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- DOM and Electron are stubbed in these suites: they read the attributes, labels and options TwinDesk sets, not a rendered Mac window or an accessibility tree.
+- English, German and the zh-CN fixture are the only catalogs witnessed here; the rest are covered only by `shared/test/i18n.js`.
+- `NODE_PATH` was the shared main checkout's `mac/node_modules`; no per-worktree install. Runs were capped at `timeout 900` s and finished within it.
+- No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no runtime file changed.
+- Only these checks ran, not the full hosted gate. Scratch logs were in the lane scratch folder and were deleted at finish; this receipt is the only kept evidence.

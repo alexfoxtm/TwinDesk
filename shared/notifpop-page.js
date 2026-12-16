@@ -39,7 +39,8 @@
     if (!st) return;
     $('icon').style.backgroundImage = st.icon ? `url("${st.icon}")` : '';
     $('icon').classList.toggle('none', !st.icon);
-    $('app').textContent = [st.app, st.from].filter(Boolean).join(' · ');
+    const appLine = [st.app, st.from].filter(Boolean).join(' · ');
+    $('app').textContent = appLine;
     $('time').textContent = clock(st.at);
     const av = $('avatar');
     av.hidden = !st.avatar;
@@ -102,6 +103,10 @@
       : st.notice === 'refused' ? t('Not sent') : '';
     $('notice').hidden = !$('notice').textContent;
     $('send').disabled = expired;
+    // The field is named for what it answers: the translated Reply and the app alone, never the
+    // device, the notification's title or text. An app name is literal, never translated. With no
+    // app there is nothing to add, so the plain translated Reply stays even when a device is shown.
+    $('replyBox').setAttribute('aria-label', st.app ? `${t('Reply')} · ${st.app}` : t('Reply'));
     size();
   }
 

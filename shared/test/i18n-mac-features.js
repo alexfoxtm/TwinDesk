@@ -16,7 +16,7 @@ function load(file, language = I18n) {
       append(...items) { this.children.push(...items); }, replaceChildren(...items) { this.children = items; },
       prepend(...items) { this.children.unshift(...items); },
       querySelector() { return node('div'); }, set(v) { this.value = v; }, disable(v) { this.disabled = v; },
-      setHint(v) { this.hint.textContent = v; }, options() {}, setAttribute() {} };
+      setHint(v) { this.hint.textContent = v; }, options() {}, setAttribute(k, v) { (n.attrs ||= {})[k] = v; } };
     n.textContent = opts.text || '';
     nodes.push(n);
     return n;
@@ -27,7 +27,7 @@ function load(file, language = I18n) {
     note(kind, text, opts) { const n = node('note', { kind, text, literal: opts && opts.literal }); n.set = (v) => { n.textContent = v; }; return n; },
     button(text, click) { return node('button', { text, onclick: click }); },
     keyRecorder: () => ({ el: node('button'), set() {} }),
-    switch() { return node('switch'); }, select() { return node('select'); }, segmented() { const n = node('segment'); n.el = n; return n; },
+    switch() { return node('switch'); }, select() { return node('select'); }, segmented(options) { const n = node('segment', { options }); n.el = n; return n; },
     card(title, children) { return node('card', { title }, children); }, pair: (...children) => node('pair', {}, children), dir: (id, children) => node('dir', {}, children),
     slider: () => node('slider'), phoneAudioCard: () => ({ el: node('div'), update() {} }),
     historyCard: () => ({ el: node('div'), update() {} }), nowPlaying: () => ({ el: node('div'), update() {} }), adbBle: () => false, appIcon: () => node('img'),
@@ -72,6 +72,7 @@ const messageLanguage = runtime.create('zh-CN', { en: {}, 'zh-CN': {
   'skipped {size} KB (over {limit} KB)': '跳过 {size} KB（超过 {limit} KB）',
   'files aren’t sent by ⌘C: copy them with {copy}, paste with {paste}': '⌘C 不发送文件：请用 {copy} 复制，再用 {paste} 粘贴',
   '{device} doesn’t take the clipboard': '{device} 不接收剪贴板',
+  'Sync': '同步',
 } });
 const mount = load('mac/ui-mount.js', messageLanguage);
 mount.render({ mount: { on: true, message: `Couldn’t mount the phone: ${diagnostic}` } });
@@ -99,6 +100,12 @@ assert.ok(clipboard.nodes.some((n) => n.textContent === '上次复制未发送�
 copyState.clipboard.lastSkip = `${device} doesn’t take the clipboard`;
 clipboard.render(copyState);
 assert.ok(clipboard.nodes.some((n) => n.textContent === `上次复制未发送：${device} 不接收剪贴板。`));
+// The Sync segmented group is a radiogroup; name it with the translated row label it shows.
+const syncRow = clipboard.rows.find((r) => r.children.some((c) => c && c.tag === 'segment'));
+assert.ok(syncRow, 'Clipboard draws the Sync segmented group');
+const syncSeg = syncRow.children.find((c) => c && c.tag === 'segment');
+assert.strictEqual(syncRow.label.textContent, '同步', 'the row shows the translated label');
+assert.strictEqual((syncSeg.attrs || {})['aria-label'], '同步', 'the Sync group is named by its row’s translated label');
 // A replacement at the same timestamp must refresh both Copy buttons.
 const copies = [];
 clipboard.UI.api.copyHistory = (request) => copies.push(structuredClone(request));
