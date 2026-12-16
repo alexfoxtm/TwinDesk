@@ -75,6 +75,40 @@ final class Unlock: Feature {
     private func keyFor(_ host: String) -> String { core.store.string(Self.preferenceKey(host), "") }
     private func setKey(_ host: String, _ key: String?) { core.store.setString(Self.preferenceKey(host), key ?? "") }
 
+    // Which pairing made a key, as a one-way digest beside it: the fingerprint and token are
+    // never stored in clear. A reconnect of that pairing keeps the key; another pairing under
+    // the same id drops it.
+    static func owner(fp: String, token: String) -> String {
+        SHA256.hash(data: Data("\(fp)\n\(token)".utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    static func owner(_ h: Computer) -> String { owner(fp: h.fp, token: h.token) }
+    private func ownerFile(_ key: String) -> URL { file(key, "owner") }
+    private func ownerOf(_ key: String) -> String { (try? String(contentsOf: ownerFile(key), encoding: .utf8)) ?? "" }
+    private func setOwner(_ key: String, _ owner: String) -> Bool {
+        (try? Data(owner.utf8).write(to: ownerFile(key), options: [.atomic, .completeFileProtection])) != nil
+    }
+
+    // The saved key stays only for the pairing that made it. A key from before owners is adopted
+    // by the pairing saved now, once; if the store cannot be read or the owner cannot be written,
+    // nothing is deleted and the next welcome decides again.
+    private func keepOwnKey(_ host: Computer) {
+        let key = keyFor(host.id)
+        guard !key.isEmpty else { return }
+        let mine = Self.owner(host)
+        var owner = ownerOf(key)
+        if owner.isEmpty {
+            guard let hosts = core.store.hostsRead("hosts"),
+                  let saved = hosts.first(where: { $0.id == host.id }) else { return }
+            let adopted = Self.owner(saved)
+            guard setOwner(key, adopted) else { return }
+            owner = adopted
+        }
+        guard owner != mine else { return }
+        // Another pairing made it: the pointer goes first, so it is never used for this one.
+        setKey(host.id, nil)
+        remove(key)
+    }
+
     override func onWelcome(_ host: Computer, _ m: JSON) {
         DispatchQueue.main.async {
             self.run.begin(host.id)
@@ -83,6 +117,7 @@ final class Unlock: Feature {
             self.states = [:]
             self.said = []
             self.pending = nil
+            self.keepOwnKey(host)
             // A reconnect of the same pair keeps a staged key: the computer may have saved it
             // already and its answer can still arrive. A re-pairing under the same id does not.
             if let s = self.staged[host.id], s.fp != host.fp || s.token != host.token { self.discard(host.id) }
@@ -91,11 +126,13 @@ final class Unlock: Feature {
     }
 
     // Forget: the saved key, the Secure Enclave keys it names, and anything waiting for this
-    // computer go. A later pairing with the same id starts empty. `key`: the saved key read before
-    // a Store retirement already cleared its pointer; a replacement's own key is left alone.
-    func forget(_ id: String, key: String? = nil) {
+    // computer go. A later pairing with the same id starts empty. `key`/`owner`: the saved key and
+    // the pairing it was made by, read before a Store retirement cleared the pointer; a
+    // replacement's own key is left alone.
+    func forget(_ id: String, key: String? = nil, owner: String? = nil) {
         let saved = keyFor(id)
         if let key, !saved.isEmpty, saved != key { return }
+        if let owner, !saved.isEmpty, ownerOf(saved) != owner { return }
         run.forget(id)
         if pending?.host == id { pending = nil }
         discard(id)
@@ -181,6 +218,8 @@ final class Unlock: Feature {
             staged[host] = nil
             if m.bool("ok") {
                 let old = keyFor(host)
+                // The owner goes first: a key whose pairing is unknown is never pointed at.
+                guard setOwner(key, Self.owner(fp: s.fp, token: s.token)) else { remove(key); break }
                 if !old.isEmpty, old != key { remove(old) }
                 setKey(host, key)
                 note = tr("{name} can now be unlocked from this phone. Key {fp}", ["name": shown(host), "fp": m.str("fp", max: 24)])
@@ -221,8 +260,16 @@ final class Unlock: Feature {
         refusals[host] = list
     }
 
+    // The request still belongs to the pairing on the link: another host, or another pairing under
+    // the id, is not it.
+    private func current(_ p: Pending) -> Bool {
+        guard let h = core.link.host else { return false }
+        return h.id == p.host && h.fp == p.fp && h.token == p.token
+    }
+
     private func decline(_ p: Pending, _ why: String) {
         if pending?.id == p.id { pending = nil }
+        guard current(p) else { return core.changed() }
         if p.enroll { send(p.host, msg("unlock.no", ["rid": p.id, "why": why])) }
         else { refusedAnswer(p.host); no(p.host, p.nonce, "declined") }
         core.changed()
@@ -254,6 +301,7 @@ final class Unlock: Feature {
     private func remove(_ key: String) {
         try? FileManager.default.removeItem(at: file(key, "sign"))
         try? FileManager.default.removeItem(at: file(key, "open"))
+        try? FileManager.default.removeItem(at: ownerFile(key))
     }
 
     private func aes(_ shared: SharedSecret, _ key: String) -> SymmetricKey {
@@ -322,7 +370,7 @@ final class Unlock: Feature {
             DispatchQueue.main.async {
                 // What this attempt made goes even when its answer is stale: no half enrolment stays.
                 if !made.isEmpty, made != self.keyFor(p.host) { self.remove(made) }
-                guard self.pending?.id == p.id, self.run.owns(p.host, p.gen) else { return }
+                guard self.pending?.id == p.id, self.run.owns(p.host, p.gen), self.current(p) else { return }
                 if p.enroll { self.send(p.host, msg("unlock.no", ["rid": p.id, "why": tr("This phone couldn’t make a key")])) }
                 else { self.note = tr("Add this phone again on {name}: its key is gone (a new face or fingerprint?)", ["name": self.shown(p.host)]); self.no(p.host, p.nonce, "gone") }
                 if self.pending?.id == p.id { self.pending = nil }

@@ -610,21 +610,24 @@ final class Core: ObservableObject, LinkEvents {
     func forget(_ id: String) {
         forgetLocal(id)
         // The record goes before this returns: a welcome already in flight has nothing to commit.
-        store.forgetHost(id)
+        // A failed removal is retired in memory by Store, retried, and said here.
+        if !store.forgetHost(id) { message = tr("The operation failed") }
         link.forget(id)
     }
 
     // Everything this app keeps for one computer, without touching the link. Every Forget route
     // uses it, a person's Forget and a refused token alike, so no per-id state outlives the pairing.
-    // unlockKey: the saved key read before a Store retirement already cleared its pointer.
-    private func forgetLocal(_ id: String, unlockKey: String? = nil) {
-        routeRevision += 1
+    // unlockKey/unlockOwner: what a Store retirement read before it cleared the pointer, so Unlock
+    // still deletes its own files and never a replacement's. cancelRoute: only when the pending
+    // route work is this computer's; a refusal for A must not cancel a connect to B.
+    private func forgetLocal(_ id: String, unlockKey: String? = nil, unlockOwner: String? = nil, cancelRoute: Bool = true) {
+        if cancelRoute { routeRevision += 1 }
         if resumeHost?.id == id { resumeHost = nil }
         if resumeLater?.id == id { resumeLater = nil }
         candidateOffset[id] = nil
         taskAlerts.forget(id)
         laptopPower.forget(id)
-        unlock.forget(id, key: unlockKey)
+        unlock.forget(id, key: unlockKey, owner: unlockOwner)
     }
 
     func dismissInvite() {
@@ -654,15 +657,20 @@ final class Core: ObservableObject, LinkEvents {
     func linkChanged() { refresh() }
 
     // The computer refused our token (it forgot the pair). Only that exact pairing is retired:
-    // a replacement that took the id keeps its unlock state and waiting files. The key is read
-    // before the store entry goes, so Unlock can still delete the files it names.
+    // a replacement that took the id keeps its unlock state and waiting files, and a connection
+    // being made to another computer is not cancelled. The key is read before the store entry
+    // goes, so Unlock can still delete the files it names.
     func linkRefused(_ host: Computer) {
         DispatchQueue.main.async {
             guard let record = PairRecord(host) else { return }
             let key = self.store.string(Unlock.preferenceKey(host.id), "")
-            guard self.store.forgetHost(record) else { return }
-            self.forgetLocal(host.id, unlockKey: key)
-            if self.store.lastHostId == host.id { self.store.lastHostId = nil }
+            PairRefusal.run(record,
+                            retire: { self.store.forgetHost($0) },
+                            saved: { self.store.hostsRead()?.compactMap { PairRecord($0) } },
+                            cleanup: {
+                self.forgetLocal(host.id, unlockKey: key, unlockOwner: Unlock.owner(fp: record.fp, token: record.token), cancelRoute: false)
+                if self.store.lastHostId == host.id { self.store.lastHostId = nil }
+            })
         }
     }
 

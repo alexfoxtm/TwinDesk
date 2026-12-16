@@ -20026,3 +20026,101 @@ The earlier receipt said ending a pairing ends only that phone's resume. That wa
 - No device, simulator, Xcode build, real Keychain, real socket, real welcome or real biometric prompt. `Link` and `Peer` are pinned in their production text, not driven; the held-queue runs are `Unlock`'s.
 - The reverse-token lock is proven by the source check, not by a concurrent run against the real `Store`.
 - No real Drop room or notification was exercised (that report is the earlier receipt's).
+
+---
+
+# Receipt: iPhone pairing round 3, unlock key lifetime and the 667 Lane B findings (SubQ implementation sub-agent)
+
+- Branch `t3/631-ios-unlock-lifetime`, from `td/ios665` (`f01e2de9`). Code head: this commit.
+- Scope: `ios/TwinDesk/Core/{Unlock,Store,Peer,Link,Core,PairRun}.swift`, `ios/test/{unlock-forget,pair-commit,store-welcome}.swift`, `shared/test/ios-pair-lifecycle.js`, `docs/permissions.md`, `docs/tests.md`, this receipt. Lane A (`WaitingShares`, `Files`, `ShareIn`, `DropIn`, `ShareRecords` and their tests) was not edited. No Xcode build, simulator, device, real Keychain, signing, push, stash or reset. Scratch was `mktemp -d` under `~/orca/tmp`.
+
+## 1. A saved unlock key outlived a re-pairing under the same id
+
+`Unlock` keeps the saved key under the id alone. Beside the key (in its own key folder) it now writes `Unlock.owner`: a SHA-256 digest of the pairing's fingerprint and token, never the token in UserDefaults. On a welcome, `keepOwnKey` keeps the key only for the pairing that made it; another pairing drops the pointer first, then the files. A reconnect keeps it. A key from before owners is adopted once by the pairing saved then, and only from a readable store and a written digest; otherwise nothing is deleted and the next welcome decides. `unlock.saved` writes the owner before the pointer. `remove` takes the owner file with the key.
+
+| Check | Before | After |
+|---|---|---|
+| `ios/test/unlock-forget.swift` (reconnect keeps, re-pairing drops pointer and files, legacy adoption) | no owner existed: the re-pairing kept the key | `0` |
+| Mutant: no `keepOwnKey` on welcome | `133` (`another pairing drops the pointer`) | `0` |
+| Mutant: never drop a foreign owner | `133` (`a reconnect keeps it`) | `0` |
+| Mutant: no owner at `unlock.saved` | `133` (`the owner is the pairing that saved it`) | `0` |
+| Mutant: no migration write | `133` (`the current pairing adopts it when the store reads`) | `0` |
+| Mutant: decide on a failed read | `133` (`and guesses no owner`) | `0` |
+| Mutant: pointer after the files | `1` (source check) | `0` |
+| Mutant: owner after the pointer | `1` (source check) | `0` |
+| Mutant: `Unlock.forget` ignores the owner | `1` (source check) | `0` |
+
+## 2. The refusal cleanup could touch a replacement
+
+`PairRefusal.run` is the order: retire only the exact record, read the id again, and run the cleanup only while no replacement is saved (an unreadable store touches nothing). `Core.linkRefused` uses it and passes the saved key's owner to `Unlock.forget`, which keeps a replacement's key. It no longer bumps the global `routeRevision`: a refusal for A does not cancel a connection being made to B.
+
+| Check | Before | After |
+|---|---|---|
+| `ios/test/pair-commit.swift` (replacement saved in the retire window, unreadable, plain) | `PairRefusal` did not exist | `0` |
+| Mutant: no replacement guard | `1` (`a replacement saved in that window keeps its state`) | `0` |
+| Mutant: unreadable treated as none | `1` (`an unreadable store touches nothing`) | `0` |
+| Mutant: `cancelRoute: true` for a refusal | `1` (source check) | `0` |
+
+## 3. Forget with a failed Keychain read or write returned as if the record were gone
+
+`Store` now retires a forgotten pairing in memory first (`ended`, exact record identity, under the same lock every commit takes), keeps an id whose removal could not even be read (`ending`) for a retry, and returns whether the removal was saved. `commitWelcome`, `whileSaved`, `welcomeLocalMac` and `welcomeTailnet` check the ended set; a commit for an ended record retries the removal and never writes it back. `Core.forget` and `Peer.end` show "The operation failed" when the removal could not be saved. `Store.putHost` returns the record it wrote, so `Link.onPairOk` no longer rereads the store.
+
+| Check | Before | After |
+|---|---|---|
+| `ios/test/store-welcome.swift` (real `Store`, in-memory Keychain) | does not compile against `f01e2de9`: `forgetHost` returned nothing | `0` |
+| Mutant: no ended check in `commitWelcome` | `133` (`still refused`) | `0` |
+| Mutant: no in-memory end for the exact refusal | `133` (`and it never commits again`) | `0` |
+| Mutant: no retry marker after a failed read | `133` (`the queued welcome is refused after the retry`) | `0` |
+| Mutant: report the commit as saved | `133` (`a failed write is not saved`) | `0` |
+| Mutant: the commit lock removed | `1` (source check) | `0` |
+
+## 4. B inherited A's resume deadline
+
+`ResumeWindow` (`PairRun.swift`) is one value for the owner and the deadline. Opening it for another phone starts a new deadline; closing one phone leaves another's; the delayed callback checks `isOpen(host.id, at:)`, not only the time.
+
+| Check | Before | After |
+|---|---|---|
+| `ios/test/pair-commit.swift` (B replaces A, A's deadline is not extended, closing A leaves B) | deadline and owner were separate | `0` |
+| Mutant: B inherits A's deadline | `1` (`B replaces A's window`) | `0` |
+| Mutant: the callback checks only the deadline | `1` (source check) | `0` |
+
+## 5. The two older ones
+
+- An unlock decline or error reached a changed host (`Unlock.swift:274`): `decline` and the failed-key-work path now require `current(p)` (the link's exact id, certificate and token). Against `f01e2de9`'s `Unlock`, the decline test exits `133` (`a decline reaches no other host`); a mutant that drops the guard does too. After: `0`.
+- `onPairOk` reread the store instead of using the record it wrote (`Link.swift:981`): `putHost` now returns the written record and `startedPair` comes from it (the tailnet pairing still reads the record it replaces). A mutant that rereads exits `1` in the source check. After: `0`.
+
+## 6. The two mutations that still passed
+
+- `true ||` on the Store commit guard: the source check now matches `guard PairRecord.allows(...)` itself, so the mutant exits `1`.
+- The Store commit lock removed: the source check now requires `lock.lock(); defer { lock.unlock() }` before the read, so the mutant exits `1`.
+
+## Base evidence
+
+- The new source check against `f01e2de9`: exit `1`; its first mismatch is the resume text (the base kept `resumeFor` and `resumeUntil` as two variables, and its `disconnect()` cleared `resumeUntil` unconditionally, the round-2 finding).
+- The decline test against `f01e2de9`'s `Unlock`: exit `133`.
+- `store-welcome` against `f01e2de9`'s `Store`: compile `1` (no removal result to read).
+
+## Android, read only (not edited)
+
+- The same saved-key fault exists: `Unlock.kt:88` keys the saved key by id alone, `Unlock.kt:90-95` welcomes and calls `hi` without checking which pairing made it, and `Unlock.kt:153-157` writes the pointer. A Forget or refusal never clears it: `Link.kt:2224-2232` forgets the host record, `Core.kt:930-943` and `Store.kt:169-171` do not reach `Unlock`, and `Store.kt:204-207` clears only `LockVault`.
+- The cleanup-window fault is not there in the same form: `Link.kt:2224-2230` compares `savedPair` exactly and removes it inside `synchronized(store)`. The follow-up `laptopPower?.pairRemoved(it.id)` (`Link.kt:2231`) is by id after the lock, so a replacement saved in between could lose its laptop-power state; unlock and waiting files are not touched on that path at all.
+
+## Checks
+
+| Check | Exit |
+|---|---|
+| `ios/test/pair-run.swift` | 0 |
+| `ios/test/pair-commit.swift` | 0 |
+| `ios/test/unlock-forget.swift` | 0 |
+| `ios/test/store-welcome.swift` | 0 |
+| `ios/test/share-owner.swift` | 0 |
+| `ios/test/waiting-shares.swift` | 0 |
+| `shared/test/ios-pair-lifecycle.js` | 0 |
+| whole-app `swiftc -typecheck` (docs/tests.md command) | 0, no errors |
+
+## Not checked
+
+- No device, simulator, Xcode build, real Keychain, socket, welcome or biometric prompt. `Link` and `Peer` are pinned in their production text, not driven; the real methods that do run are `Store`'s (in-memory Keychain) and `Unlock`'s (held queue, synthetic store).
+- `store-welcome` uses the real `UserDefaults` for settings, with unique ids; it does not model a Keychain that succeeds at a write it did not save.
+- The `Core.linkRefused` cleanup still runs just after the exact removal on main; `PairRefusal` closes the named window (a replacement already saved during the retirement), not a replacement saved after its read.
+- Android was read, not run.

@@ -32,7 +32,7 @@ struct PairRun {
 // back only while this is still the saved record, so a Forget or a new pairing that lands while it
 // is on the way is not undone. A first pairing starts with nothing saved (nil) and commits only
 // while nothing has been saved since.
-struct PairRecord: Equatable {
+struct PairRecord: Hashable {
     let id: String
     let fp: String
     let token: String
@@ -69,4 +69,39 @@ struct PairEnd: Equatable {
         g.removeValue(forKey: id)
         return g
     }
+}
+
+// The order of a refused token's cleanup: retire only the exact record, then look at the id again,
+// and touch the per-id state only while no replacement took it in between (the link queue can save
+// one). An unreadable store touches nothing.
+enum PairRefusalResult: Equatable { case kept, unreadable, replaced, cleaned }
+
+enum PairRefusal {
+    @discardableResult
+    static func run(_ refused: PairRecord,
+                    retire: (PairRecord) -> Bool,
+                    saved: () -> [PairRecord]?,
+                    cleanup: () -> Void) -> PairRefusalResult {
+        guard retire(refused) else { return .kept }
+        guard let now = saved() else { return .unreadable }
+        guard !now.contains(where: { $0.id == refused.id }) else { return .replaced }
+        cleanup()
+        return .cleaned
+    }
+}
+
+// A resume window belongs to one phone: its deadline is that phone's. Opening it for another
+// phone starts a new deadline instead of inheriting the first one's, and a delayed callback
+// checks the owner too.
+struct ResumeWindow: Equatable {
+    private(set) var owner = ""
+    private(set) var until = Date.distantPast
+
+    mutating func open(_ id: String, _ deadline: Date) {
+        guard !id.isEmpty else { return }
+        if owner != id || until == .distantPast { owner = id; until = deadline }
+    }
+    mutating func close() { owner = ""; until = .distantPast }
+    mutating func close(_ id: String) { if !id.isEmpty && owner == id { close() } }
+    func isOpen(_ id: String, at now: Date) -> Bool { !id.isEmpty && owner == id && now < until }
 }
