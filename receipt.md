@@ -1,3 +1,27 @@
+# Audit receipt: SubQ writer (round 1/3, TODO sweep)
+
+- worktree: `~/orca/tmp/t3-todo-sweep-2`
+- branch: `t3-todo-sweep-2`, base and head `8bc38b07` (Merge t3-integrated-candidate-12e (M12e) into candidate 12f)
+- direction: audit only. One markdown (`TODO-SWEEP.md`) plus this receipt. Nothing fixed, no push, no install, no device, no screen.
+
+## What was swept
+
+- TODO / FIXME / XXX / HACK, case-insensitive too: 17 hits, all in the vendored noVNC copy under `android/app/src/main/assets/novnc/core/` (imported whole in `47ea3c13`, 59 files, 16744 insertions). Stale for fork triage; no first-party marker.
+- Disabled tests (`xit`, `it.skip`, `describe.skip`, `@Ignore`, `@Disabled`, `XCTSkip`, `t.Skip`, `SkipIf`): only `network/engine/integration_test.go:46` and `:481`, both env-gated by design (hosted CI sets `TWINDESK_NETWORK_TEST_ROOT`, `.github/workflows/test.yml:125`; the second is the subprocess child). The two `skip: process.platform !== 'darwin'` gates run on macOS. `movebench.js` is a benchmark, documented as excluded.
+- Crash-report handling paths: `shared/applog.js` (uncaughtException, unhandledRejection, render-process-gone, child-process-gone, crash.log 1 MB × 2, dedupe, EPIPE guard), `shared/watchdog.js` (stuck main thread, restart cap), `shared/peerlogs.js` (peer crash.log copy), `shared/debuglocal.js` (crash.log in the Debug tab), the per-window renderer-gone handlers (`mac/stream.js:239`, `mac/hud.js:61`, `mac/mesh/stream.js:530`, `mac/phoneview.js:952`, `shared/iossign-host.js:117`, `shared/proximity-lock-prompt.js:31`), `mac/services.js:143` (helper restart) and crash leftovers (`mac/drop.js:306`, `shared/received.js:121`). All current, each with a test where the behaviour is testable.
+
+## Counts
+
+- Real open issues: 0
+- Stale / by design: 19 (17 vendor markers + 2 env-gated Go skips)
+
+## Unresolved
+
+1. Android and iOS have no in-app crash handler; they rely on the OS crash reporter. A platform default, not a marker, but a gap if in-app crash capture is ever wanted there.
+2. noVNC's 17 markers can only be retired by updating the vendored library, not by a fork fix lane.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12f)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-12f`
