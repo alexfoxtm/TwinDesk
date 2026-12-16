@@ -15963,3 +15963,50 @@ Each exited 0. Synthetic DOM only. No device, audio or screen reader check.
 - No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
 - No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
 - Only these two Node checks ran, not the full hosted gate. This receipt is the only kept evidence.
+
+---
+
+# Receipt: the grace boundary in `shared/test/silence-fail.js` (test sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-993f0e0e-4f1f19ee8c2ed9f5`, branch `t3/fix-grace-test-timing`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only a3080aac` (423 commits, no conflicts, no stash, no push).
+- Change: the test only. `shared/silence.js` is untouched.
+
+## Why
+
+`pair()` gives `SilenceSync` `grace: 40`. After `drop()`, the assertion at old line 183 (`a drop keeps it for the grace`) ran after `await settle()` (six `setImmediate` turns) and assumed less than 40 ms of real time had passed. On a loaded machine `settle()` can outrun the real 40 ms timer, so the lease was released before the check. It passed standalone and failed under load.
+
+## Fixture timing proven
+
+A scratch copy (`~/orca/tmp`, deleted) of the test with one real `await wait(45)` inserted before the assertion, run on pinned Node: exit `1`, `AssertionError [ERR_ASSERTION]: a drop keeps it for the grace`, `false !== true`. The same file without that line exits `0`. So the assertion measured wall-clock time, not the grace logic.
+
+## What changed
+
+- A local `clock()` helper swaps `global.setTimeout`/`clearTimeout` for a map the test advances, and restores the real ones in a `finally`. It is installed only around the affected grace case.
+- Both boundary assertions are kept (`a drop keeps it for the grace`, `and no longer`) and the exact edge is now asserted: `advance(39)` keeps the lease (`one tick short of the grace is still kept`), `advance(1)` releases it. The real `wait(70)` is gone.
+- No timeout was inflated, no runtime file was edited, and the helper touches nothing but the timer functions while installed.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Grace test, five runs | `node shared/test/silence-fail.js` | `0` `0` `0` `0` `0` |
+| Syntax | `node --check shared/test/silence-fail.js` | `0` |
+| Silence sync | `node shared/test/silence.js` | `0` |
+| Silence Mac | `node shared/test/silence-mac.js` | `0` |
+| Silence Mac fail | `node shared/test/silence-mac-fail.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Mutants (each in a scratch copy of `shared/silence.js`, run against the new test, deleted after)
+
+| Mutant | Result |
+|---|---|
+| Grace removed (`return this._release('closed')` in `_graceStart`) | exit `1`, `a drop keeps it for the grace` |
+| Grace timer one tick early (`this.grace - 1`) | exit `1`, `one tick short of the grace is still kept` |
+| Grace timer one tick late (`this.grace + 1`) | exit `1`, `and no longer` |
+
+## Limits
+
+- Synthetic pairs and a synthetic clock in Node: no real device, notification, Focus, screen input, or accessibility tree is exercised. The Mac-side local is a stub `Dnd`.
+- Only the four silence suites above ran, not the full hosted gate (396 shared tests) or any Mac, Android or iOS build.
+- No per-worktree install: no `node_modules` was needed. The pinned Node binary was reused, and the linked `shared/silence.js` in the proof copies was read-only.
+- No real data, devices or input, contacts, signing, stash, push, delegation, stress or heavy build was run, and no build output or DerivedData was produced. All scratch copies and logs were deleted; this receipt is the only kept evidence.

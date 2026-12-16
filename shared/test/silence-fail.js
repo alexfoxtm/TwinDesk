@@ -13,6 +13,36 @@ const tick = () => new Promise((r) => setImmediate(r));
 const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// A clock the test moves itself: a boundary is checked at 39 and 40 ms, not raced against a loaded
+// machine's real time. Only setTimeout/clearTimeout are replaced, and only while it is installed.
+function clock() {
+  const real = { setTimeout: global.setTimeout, clearTimeout: global.clearTimeout };
+  let now = 0;
+  let seq = 0;
+  const timers = new Map();
+  global.setTimeout = (fn, ms = 0) => {
+    const id = { id: ++seq };
+    timers.set(id, { at: now + Math.max(0, ms), fn });
+    return id;
+  };
+  global.clearTimeout = (id) => { timers.delete(id); };
+  const run = () => {
+    for (;;) {
+      let next = null;
+      for (const [id, t] of timers) {
+        if (t.at <= now && (!next || t.at < next[1].at || (t.at === next[1].at && id.id < next[0].id))) next = [id, t];
+      }
+      if (!next) return;
+      timers.delete(next[0]);
+      next[1].fn();
+    }
+  };
+  return {
+    advance(ms) { now += ms; run(); },
+    restore() { global.setTimeout = real.setTimeout; global.clearTimeout = real.clearTimeout; },
+  };
+}
+
 class Dnd extends EventEmitter {
   constructor() { super(); this.on_ = false; this.calls = []; this.c = { read: true, set: true }; this.fail = ''; }
   caps() { return { ...this.c }; }
@@ -178,12 +208,21 @@ function pair() {
     connect();
     await settle();
     assert.strictEqual(phone.local.state(), true);
-    drop();
-    await settle();
-    assert.strictEqual(phone.local.state(), true, 'a drop keeps it for the grace');
-    await wait(70);
-    assert.strictEqual(phone.local.state(), false, 'and no longer');
-    assert.strictEqual(phone.sync.view.leased, false);
+    const c = clock();
+    try {
+      drop();
+      await settle();
+      assert.strictEqual(phone.local.state(), true, 'a drop keeps it for the grace');
+      c.advance(39);
+      await settle();
+      assert.strictEqual(phone.local.state(), true, 'one tick short of the grace is still kept');
+      c.advance(1);
+      await settle();
+      assert.strictEqual(phone.local.state(), false, 'and no longer');
+      assert.strictEqual(phone.sync.view.leased, false);
+    } finally {
+      c.restore();
+    }
   }
 
   // Another device in the grace: the lease isn't its to take over.
