@@ -2378,8 +2378,13 @@ private fun WaitingToSend(core: Core, v: Int) {
     MacCard(tr("Waiting to send")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision: Remove and Resume show at once
         core.files.waiting.forEachIndexed { i, w ->
-            MacRow(w.name, if (w.paused) tr("Paused") else tr("Waiting for {device}", "device" to w.hostName), first = i == 0) {
-                if (w.paused) Primary(tr("Resume")) { core.files.resume(w.id) }
+            val earlier = core.files.waitingEarlier(w)
+            MacRow(w.name, when {
+                earlier -> tr("From an earlier pairing")
+                w.paused -> tr("Paused")
+                else -> tr("Waiting for {device}", "device" to w.hostName)
+            }, first = i == 0) {
+                if (w.paused && !earlier) Primary(tr("Resume")) { core.files.resume(w.id) }
                 Secondary(tr("Remove")) { core.files.forget(w.id) }
             }
         }

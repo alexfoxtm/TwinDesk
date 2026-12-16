@@ -183,6 +183,17 @@ class Files(core: Core) : Feature(core) {
         return Proto.sha256(("notif pair:" + tokenHash).toByteArray()).hex()
     }
 
+    // The one comparison the sender and the page share: this entry goes to h only when both the
+    // device and its pairing lifetime match.
+    internal fun waitingGoes(w: Waiting, h: Host): Boolean = w.host == h.id && w.pair == pairOf(h)
+
+    // The row's own state: no saved pairing for its computer, or one the entry no longer belongs
+    // to. It then says "From an earlier pairing" and offers only Remove.
+    fun waitingEarlier(w: Waiting): Boolean {
+        val h = core.store.hosts().firstOrNull { it.id == w.host } ?: return true
+        return !waitingGoes(w, h)
+    }
+
     private fun saveWaiting() {
         val a = org.json.JSONArray()
         for (w in waiting) a.put(JSONObject().put("id", w.id).put("name", w.name).put("cont", w.cont).put("host", w.host).put("hostName", w.hostName)
@@ -322,11 +333,10 @@ class Files(core: Core) : Feature(core) {
     private fun flush() {
         prune()
         val h = core.host ?: return
-        val pair = pairOf(h)
         val sending = ArrayList<Waiting>()
         synchronized(waitingLock) {
             for (w in waiting.toList()) {
-                if (w.paused || w.host != h.id || w.pair != pair) continue
+                if (w.paused || !waitingGoes(w, h)) continue
                 if (waiting.remove(w)) sending.add(w)
             }
             if (sending.isNotEmpty()) saveWaiting()
