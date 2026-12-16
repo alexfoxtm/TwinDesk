@@ -464,7 +464,7 @@
         const set = (fn, o) => change(() => fn(sel()), o);
         const a = tl.action;
         const entry = C.entry(a);
-        const actionRow = el('button', { class: 'deck-action-row' }, [
+        const actionRow = el('button', { class: 'deck-action-row', attrs: { 'data-focus-key': `action:${p.id}:${tl.id}` } }, [
           el('span', { class: 'deck-action-icon' }, [Icons.svg(M.symbolOf(a) || 'none', 20)]),
           el('span', { class: 'deck-action-text' }, [
             el('strong', { text: entry ? t(C.text(entry.name, platform)) : t('Choose an action') }),
@@ -829,6 +829,7 @@
             el('label', { class: 'deck-wait-label' }, [t('Wait'), wait, 'ms']), up, rm]);
         }));
         const add = UI.button(t('Add a step…'), () => picker(null, (a) => set((x) => { x.action.steps.push({ action: a, wait: 0 }); }), { forMacro: true }), 'small');
+        add.setAttribute('data-focus-key', `step-add:${page().id}:${tl.id}`);
         add.disabled = steps.length >= 20;
         // Record steps: what's pressed while this button has the focus (in this window only, nothing
         // system-wide), each shortcut a step, typed letters one Type text step, the pauses kept.
@@ -899,19 +900,39 @@
       function picker(current, onPick, { forMacro = false } = {}) {
         const prev = document.activeElement;
         // The page can redraw while the sheet is open (the 3 s refresh, a device state), which
-        // replaces the control it was opened from. Its exact equivalent is looked up at close
-        // time: the same tile, or the same cell of the same page.
-        const from = prev && prev.getAttribute ? { tile: prev.getAttribute('data-tile'), cell: prev.getAttribute('data-cell') } : {};
+        // replaces the control it was opened from. At close time its exact equivalent is looked
+        // up again: the same tile, the same cell, or the same control of the side panel, and only
+        // on the page the sheet was opened on. A control that did not survive is not focused.
+        const pageAt = page() && page().id;
+        const from = prev && prev.getAttribute ? {
+          tile: prev.getAttribute('data-tile'),
+          cell: prev.getAttribute('data-cell'),
+          key: prev.getAttribute('data-focus-key'),
+        } : {};
+        // What a person can still reach: drawn, not hidden, not inside something hidden or
+        // inert, and not disabled. A found opener that fails this is not focused.
+        const reachable = (n) => !!n && n.isConnected !== false && !n.disabled && !n.hidden
+          && !(n.closest && n.closest('[hidden], [inert]'))
+          && (!n.getClientRects || n.getClientRects().length > 0);
+        const section = (n) => (n && n.closest ? n.closest('.deck-side') || n.closest('.deck-stage') : null);
         const opener = () => {
-          if (from.tile) {
-            const again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === from.tile);
-            if (again) return again;
+          const p = page();
+          if (!p || p.id !== pageAt) return null;
+          let again = null;
+          if (from.tile) again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === from.tile);
+          if (!again && from.cell) again = [...stage.querySelectorAll('.deck-cell')].find((n) => n.getAttribute('data-cell') === from.cell);
+          if (!again && from.key) again = [...side.querySelectorAll('[data-focus-key]')].find((n) => n.getAttribute('data-focus-key') === from.key);
+          if (reachable(again)) return again;
+          // The opener was redrawn away, disabled or hidden while the sheet was open: the first
+          // control a person can reach in the same part of the Deck takes the keyboard, never
+          // the page body. The page guard above stays first: another page's look-alike is not it.
+          const area = section(prev);
+          if (area) {
+            const fallback = [...area.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+              .find((n) => n.getAttribute('tabindex') !== '-1' && reachable(n));
+            if (fallback) return fallback;
           }
-          if (from.cell) {
-            const again = [...stage.querySelectorAll('.deck-cell')].find((n) => n.getAttribute('data-cell') === from.cell);
-            if (again) return again;
-          }
-          return prev;
+          return reachable(prev) && prev !== document.body ? prev : null;
         };
         let group = '';
         let q = '';
@@ -927,7 +948,16 @@
         const wasInert = behind.map((n) => n.inert);
         const inertOn = (on) => behind.forEach((n, i) => { n.inert = on ? true : wasInert[i]; });
         inertOn(true);
-        const close = () => { shade.remove(); document.removeEventListener('keydown', key, true); inertOn(false); const back = opener(); if (back && back.focus) back.focus(); };
+        const close = () => {
+          shade.remove();
+          document.removeEventListener('keydown', key, true);
+          inertOn(false);
+          // A newer modal above the sheet owns the keyboard: while it is open the focus stays
+          // where it is (inside it, or on the body) instead of being pulled back behind it.
+          if ([...document.body.querySelectorAll('[aria-modal="true"]')].some((n) => n !== sheet && !n.hidden && n.getClientRects().length)) return;
+          const back = opener();
+          if (back && back.focus) back.focus();
+        };
         const sheet = el('div', { class: 'deck-sheet', attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('Choose an action') } }, [
           el('header', {}, [el('h2', { text: forMacro ? t('Add a step') : current ? t('Change action') : t('New tile') }), search, UI.button(t('Cancel'), close, 'small')]),
           el('div', { class: 'deck-sheet-body' }, [groups, list]),

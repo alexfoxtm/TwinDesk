@@ -17794,3 +17794,37 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-ver
 - Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: the focus model is the harness's `activeElement`, the updater's Tab is only observed where it preventDefaults, and the z-index is read from the stylesheet text rather than a painted stack. No screen reader ran.
 - No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed (`node_modules` was not used), and no build output or DerivedData was produced.
 - The commit is local and was not pushed (held for the coordinator).
+
+## Deck picker opener: integrate 21350844 and close two focus gaps
+
+Base: lane 576, starting checkout `94eb6cd1`; `git merge --ff-only b1dbffa9` (fast-forward, exit `0`), and `git merge-base --is-ancestor b3a1e8ff HEAD` exits `0`. `21350844`'s net delta over `e17652b9` was applied by hand against the current `shared/ui-deck.js` (its parents are already in `b1dbffa9`), then two reviewer-confirmed gaps were closed.
+
+## What changed
+
+- `shared/ui-deck.js`: the `Change action` row and the macro `Add a step…` button carry a `data-focus-key`; the picker's opener is looked up at close time by tile, cell or key, only on the page it was opened on. New: a found opener must still be reachable (connected, drawn, not hidden or inert, not disabled), else the first reachable control of the same Deck section takes the keyboard; and a close under a still-open newer modal (the updater) no longer pulls the focus back behind it.
+- `shared/test/ui-deck-picker.js`: `21350844`'s tests (redrawn side-panel openers, another page's tile id) plus five new ones: a disabled opener, a hidden opener, a redrawn-away grid cell, and the two updater-focus cases.
+- `docs/tests.md`: the picker row rewritten for the 19-test suite and its receipts.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) with `NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules`; every suite under `timeout 300`.
+
+| Check | Command | Before | After | Tests after |
+|---|---|---|---|---|
+| Picker suite | `node shared/test/ui-deck-picker.js` | `0` (9/9 at `94eb6cd1`) | `0` | 19/19 |
+| Picker suite on the failing-first base | `DECK_SRC=<b1dbffa9 + 21350844 delta> node shared/test/ui-deck-picker.js` | `1` | | 14 pass, 5 fail (not ok 14-18) |
+| Picker suite against `e17652b9`'s `ui-deck.js` | `DECK_SRC=<e17652b9:shared/ui-deck.js> ...` | `1` | | 12 pass, 7 fail (not ok 11-12, 14-18) |
+| Deck menu | `node shared/test/ui-deck-menu.js` | `0` | `0` | 5/5 |
+| Deck refresh | `node shared/test/ui-deck-refresh.js` | `0` | `0` | `ui-deck-refresh: ok` |
+| Deck drag refresh | `node shared/test/ui-deck-drag-refresh.js` | n/a | n/a | the file is not in the tree |
+| Updater modal | `node shared/test/ui-updater-modal.js` | `0` | `0` | all pass |
+| Syntax | `node --check shared/ui-deck.js` · `node --check shared/test/ui-deck-picker.js` | | `0` each | |
+| Whitespace | `git diff --check` | | `0` | |
+
+## Limits
+
+- The failing-first base is not a commit: `DECK_SRC` pointed at a reconstructed file (HEAD's `shared/ui-deck.js` with only `21350844`'s net delta applied), so the before column for it is reproducible by hand, not by hash. The `e17652b9` source came straight from git.
+- `shared/test/ui-deck-drag-refresh.js` does not exist in this tree (`ls shared/test/ui-deck-*.js`), so that suite could not be run; `ui-updater-*.js` is only `ui-updater-modal.js`.
+- The before value for `ui-updater-modal.js` was measured from an extracted `94eb6cd1` `shared/` tree (`git archive`), not a checkout; the other before values were run in the starting checkout before the merge.
+- Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: the focus model is the harness's `activeElement`, the updater's Tab is only observed where it preventDefaults, and the z-index is read from the stylesheet text. No screen reader ran.
+- No push, stash, force, device, real data, package install, delegation or heavy build. No worktree was created. The commits are local.
