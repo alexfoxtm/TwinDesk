@@ -135,7 +135,7 @@ const stateFor = (peers) => ({ client: null, peers, phone: { nearby: [], connect
 
 async function boot(initial) {
   const elements = new Map();
-  const document = { activeElement: null, body: new El('body'), getElementById: (id) => {
+  const document = { activeElement: null, visibilityState: 'visible', addEventListener() {}, body: new El('body'), getElementById: (id) => {
     if (!elements.has(id)) { const e = new El('div', { id }); e.doc = document; document.body.append(e); elements.set(id, e); }
     return elements.get(id);
   } };
