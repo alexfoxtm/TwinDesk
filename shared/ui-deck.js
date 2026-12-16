@@ -54,6 +54,14 @@
       let apps = null; // the app picker's list, asked for once
       let dev = null; // sound devices, Bluetooth devices, displays, levels (deckState)
       let devKey = ''; // a digest of dev as the page now shows it; '' makes the next refresh draw
+      // A held gesture is never redrawn under the pointer: rebuilding the grid detaches the drag
+      // source (the browser then cancels the drag) and the resize handle. A changed fetch that
+      // lands meanwhile is remembered and drawn once the gesture ends.
+      let dragging = false;
+      let resizing = false;
+      let stale = false;
+      let dragBlur = null; // the window blur that ends a held drag if the window loses focus
+      let dragNode = null; // the tile being dragged, so a blur without a dragend can clear it
       let can = [];
       let caps = {};
       let saveTimer = null;
@@ -93,6 +101,7 @@
         // claim the whole state (it reads dev's levels and states); a partial one leaves it
         // unknown, so the next refresh draws instead of trusting a mix of two states.
         devKey = withSide ? stateDigest(dev) : '';
+        if (withSide) stale = false;
       }
 
       // ---- spaces and pages ----
@@ -340,8 +349,17 @@
         if (!runs(tl.action)) n.classList.add('cant');
         tileFace(tl, n);
         n.draggable = true;
-        n.ondragstart = (e) => { e.dataTransfer.setData('text/x-deck', tl.id); e.dataTransfer.effectAllowed = 'move'; n.classList.add('dragging'); };
-        n.ondragend = () => n.classList.remove('dragging');
+        n.ondragstart = (e) => {
+          e.dataTransfer.setData('text/x-deck', tl.id);
+          e.dataTransfer.effectAllowed = 'move';
+          n.classList.add('dragging');
+          dragging = true;
+          dragNode = n;
+          if (dragBlur) window.removeEventListener('blur', dragBlur);
+          dragBlur = () => endDrag();
+          window.addEventListener('blur', dragBlur);
+        };
+        n.ondragend = () => { n.classList.remove('dragging'); endDrag(); };
         n.onclick = () => { if (selId !== tl.id) tryNote = ''; selId = tl.id; draw(); focusSel(); };
         n.onkeydown = (e) => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); n.onclick(); }
@@ -362,25 +380,84 @@
       function resizeDrag(e, tl, grid) {
         e.preventDefault();
         e.stopPropagation();
+        // One gesture owns the pointer at a time. A second pointerdown (another finger, or a
+        // second press on the same handle) must not install a second set of handlers: its move
+        // would resize and save while the first pointer is still held, and its release would end
+        // the first pointer's session.
+        if (dragging || resizing) return;
         const p = page();
         const r = grid.getBoundingClientRect();
         const cw = r.width / p.cols, ch = r.height / p.rows;
         let last = `${tl.w}x${tl.h}`;
+        let moved = false;
+        // Only the pointer that started this session moves or ends it: another finger's
+        // pointermove, pointerup or pointercancel is ignored.
+        const pid = e.pointerId;
+        const mine = (ev) => pid == null || !ev || ev.pointerId == null || ev.pointerId === pid;
         const move = (ev) => {
+          if (!mine(ev)) return;
           const w = Math.max(1, Math.min(M.SPAN, Math.floor((ev.clientX - r.left) / cw) - tl.x + 1));
           const h = Math.max(1, Math.min(M.SPAN, Math.floor((ev.clientY - r.top) / ch) - tl.y + 1));
           if (`${w}x${h}` === last) return;
           last = `${w}x${h}`;
+          moved = true;
           change(() => { L = M.resize(L, tl.id, w, h); }, { side: false });
         };
-        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); drawSide(); };
+        function release() {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          window.removeEventListener('pointercancel', up);
+          window.removeEventListener('blur', blur);
+          resizing = false;
+        }
+        // A release, a cancel and the window losing focus end the session the same way: the
+        // deferred fetch goes through the normal guarded paint, and the side's Size controls are
+        // updated in place when it does not. Rebuilding the side would take the keyboard from a
+        // field focused while the pointer was held (the Label), so it is never done here.
+        function finish() {
+          release();
+          if (!flushStale() && moved) updateSizes();
+        }
+        function up(ev) {
+          if (!mine(ev)) return;
+          finish();
+        }
+        // The window losing focus can swallow the pointer's end: release the handlers so the
+        // refresh is not held forever, and show what was saved.
+        function blur() { finish(); }
+        resizing = true;
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', up);
+        window.addEventListener('blur', blur);
+      }
+      // End a held drag (dragend, a drop, or the window losing focus) and draw its deferred fetch.
+      function endDrag() {
+        dragging = false;
+        // A blur can end the drag with no dragend to take the class off the source.
+        if (dragNode) { dragNode.classList.remove('dragging'); dragNode = null; }
+        if (dragBlur) { window.removeEventListener('blur', dragBlur); dragBlur = null; }
+        flushStale();
+      }
+      // Draw a fetch that landed mid-gesture, once nothing is held any more. Returns whether it drew.
+      function flushStale() {
+        if (dragging || resizing || !stale) return false;
+        // The same guarded paint as the 3 s refresh: a field being typed in keeps the page, and
+        // the tile or size radio that had the keyboard gets it back. A refused draw keeps stale
+        // for the next tick.
+        return paint();
       }
       function dropTarget(node, onDrop) {
         node.ondragover = (e) => { if ([...e.dataTransfer.types].includes('text/x-deck')) { e.preventDefault(); node.classList.add('over'); } };
         node.ondragleave = () => node.classList.remove('over');
-        node.ondrop = (e) => { e.preventDefault(); node.classList.remove('over'); const id = e.dataTransfer.getData('text/x-deck'); if (id) onDrop(id); };
+        node.ondrop = (e) => {
+          e.preventDefault();
+          node.classList.remove('over');
+          const id = e.dataTransfer.getData('text/x-deck');
+          dragging = false;
+          if (id) onDrop(id);
+          endDrag();
+        };
       }
       function luminance(hex) {
         const n = parseInt(hex.slice(1), 16);
@@ -442,10 +519,37 @@
       const panel = (title, kids) => el('section', { class: 'deck-panel' }, [el('h3', { text: title }), ...kids]);
       function remove(id) { change(() => { const p = page(); p.tiles = p.tiles.filter((x) => x.id !== id); selId = ''; }); }
 
+      // The Size radios as the side last drew them, and the tile they describe. A resize changes
+      // only the selected tile's size, so its controls are updated in place rather than by
+      // rebuilding the side, which would take the keyboard from a field focused during the drag.
+      // Each entry keeps its live checked state: a stale `on` captured at draw time would make
+      // the size just set look unpicked (a second pick resizes and queues a save) and the size it
+      // left look picked (its pick returns as a no-op).
+      let sizeButtons = null;
+      let sizeFor = '';
+      function updateSizes() {
+        const tl = sel();
+        if (!sizeButtons || !tl || tl.id !== sizeFor) return false;
+        for (const x of sizeButtons) {
+          const on = tl.w === x.w && tl.h === x.h;
+          x.on = on;
+          const fits = M.fits(page(), tl.x, tl.y, x.w, x.h, tl.id);
+          x.b.classList.toggle('on', on);
+          x.b.setAttribute('aria-checked', String(on));
+          x.b.disabled = !fits && !on;
+          x.b.setAttribute('title', fits || on ? '' : t('No room for this size here'));
+        }
+        // The one tab stop follows: the checked size, else the first size that can be picked.
+        const stop = sizeButtons.find((x) => x.on) || sizeButtons.find((x) => !x.b.disabled);
+        for (const x of sizeButtons) x.b.setAttribute('tabindex', x === stop ? '0' : '-1');
+        return true;
+      }
       function drawSide() {
         // This paints only the side. draw() records what the whole page shows once it is done;
         // called alone, it leaves the record unknown so the next refresh draws fully.
         devKey = '';
+        sizeButtons = null;
+        sizeFor = '';
         const focusSize = sizeFocus; // consumed by this draw, even when there is no tile left
         sizeFocus = '';
         const tl = sel();
@@ -500,15 +604,17 @@
           shape.style.width = `${w * 7 + (w - 1) * 2}px`;
           shape.style.height = `${h * 7 + (h - 1) * 2}px`;
           b.append(shape, el('span', { text: `${w}×${h}` }));
+          const x = { w, h, b, on };
           b.onclick = () => {
             // A pick of the size already checked is a no-op: it must not redraw or queue a save,
             // or the pending save would drop and then overwrite an incoming layout (e.g. an
-            // arrow key on a tile whose only pickable size is the one it has).
-            if (on) return;
+            // arrow key on a tile whose only pickable size is the one it has). The checked size
+            // is read live: a resize updates the radios in place.
+            if (x.on) return;
             sizeFocus = `${w}x${h}`;
             change(() => { L = M.resize(L, tl.id, w, h); });
           };
-          return { w, h, b, on };
+          return x;
         });
         const stop = sizeBtns.find((x) => x.on) || sizeBtns.find((x) => !x.b.disabled);
         for (const x of sizeBtns) {
@@ -527,6 +633,9 @@
           };
           sizes.append(x.b);
         }
+        // What updateSizes() works on when a resize ends without a redraw.
+        sizeButtons = sizeBtns;
+        sizeFor = tl.id;
         const rows = [
           actionRow,
           ...options(tl, set),
@@ -1295,32 +1404,40 @@
         }
         return `${s.length}:${(a >>> 0).toString(36)}:${(b >>> 0).toString(36)}`;
       }
+      // Draw a fetch the page has not shown yet. Shared by the 3 s refresh and the draw a held
+      // gesture deferred: a field being typed in is never replaced, and the tile, or the exact
+      // size radio, that had the keyboard is focused again by its id on the new nodes (and
+      // nothing else is followed).
+      function paint() {
+        const typing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
+        if (!L || typing) return false;
+        const had = document.activeElement;
+        const tileId = had && had.getAttribute ? had.getAttribute('data-tile') : null;
+        const sizeKey = had && had.getAttribute ? had.getAttribute('data-size') : null;
+        draw();
+        if (tileId) {
+          const again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === tileId);
+          if (again) again.focus({ preventScroll: true });
+          return true;
+        }
+        if (!sizeKey) return true;
+        // The exact size, only while it is still offered: a size that no longer fits gets no
+        // focus, and the checked one is not chosen in its place.
+        const radio = [...side.querySelectorAll('.deck-size')].find((n) => n.getAttribute('data-size') === sizeKey && !n.disabled);
+        if (radio) radio.focus({ preventScroll: true });
+        return true;
+      }
       function refresh() {
         if (asking || !api.deckState) return;
         asking = true;
         const tl = sel();
         Promise.resolve(api.deckState(tl && tl.action.k === 'obs' ? true : tl && (tl.action.k === 'mix' || (tl.action.k === 'slider' && tl.action.what === 'app')) ? 'mix' : false)).then((s) => { dev = s || {}; }).catch(() => {}).finally(() => {
           asking = false;
-          const typing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
           const key = stateDigest(dev);
-          if (!L || typing || (key && key === devKey)) return;
-          // The redraw replaces every node: give the tile, or the size radio, that had the
-          // keyboard its focus back, and nothing else (another control is not followed).
-          const had = document.activeElement;
-          const tileId = had && had.getAttribute ? had.getAttribute('data-tile') : null;
-          const sizeKey = had && had.getAttribute ? had.getAttribute('data-size') : null;
-          draw();
-          devKey = key;
-          if (tileId) {
-            const again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === tileId);
-            if (again) again.focus({ preventScroll: true });
-            return;
-          }
-          if (!sizeKey) return;
-          // The exact size, only while it is still offered: a size that no longer fits gets no
-          // focus, and the checked one is not chosen in its place.
-          const radio = [...side.querySelectorAll('.deck-size')].find((n) => n.getAttribute('data-size') === sizeKey && !n.disabled);
-          if (radio) radio.focus({ preventScroll: true });
+          if (!L || (key && key === devKey)) return;
+          // A drag or resize in progress keeps its nodes; the fetch is drawn when it ends.
+          if (dragging || resizing) { stale = true; return; }
+          paint();
         });
       }
 

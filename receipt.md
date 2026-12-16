@@ -18139,3 +18139,91 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) with `NODE_PATH
 - The before value for `ui-updater-modal.js` was measured from an extracted `94eb6cd1` `shared/` tree (`git archive`), not a checkout; the other before values were run in the starting checkout before the merge.
 - Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: the focus model is the harness's `activeElement`, the updater's Tab is only observed where it preventDefaults, and the z-index is read from the stylesheet text. No screen reader ran.
 - No push, stash, force, device, real data, package install, delegation or heavy build. No worktree was created. The commits are local.
+
+# Receipt: Deck gesture hold across the 3 s refresh, and the Size radios kept live
+
+- Branch: `t3/deck-gesture-radio-state`, fast-forwarded from `94eb6cd1` to `5471a10b`.
+- Integrated: only the net Deck gesture delta `e01ea615..0ca75e0e` (`dd750f7b`, `cd166764`, `7fd9bb7e`, `0ca75e0e`).
+- Resolved against `30f170e6` (radio navigation) and `5471a10b` (exact focused radio refresh).
+
+## Why
+
+A 3 s widget refresh that landed during a tile drag or a corner resize rebuilt the grid under the
+pointer: the drag source was detached (a browser cancels such a drag) and the resize handle with
+it, and a canceled pointer left the session running. A deferred fetch was then drawn with a plain
+`draw()` that dropped the keyboard, and a resize release rebuilt the side, taking the keyboard from
+a Label field focused during the drag while leaving the Size radio on the old size when a blur
+ended the session on a page with no widget. The delta fixes those; on this base it had to keep the
+newer radio navigation (one tab stop, arrow walk) and the exact focused size radio across a
+refresh.
+
+## What changed
+
+`shared/ui-deck.js` (+144/−26):
+
+- Held gesture state (`dragging`, `resizing`, `stale`, `dragBlur`, `dragNode`): a changed fetch
+  during a gesture is remembered and drawn when it ends, and `draw()` clears `stale` only when it
+  paints the side.
+- A tile drag clears its class and blur handler on `dragend`, a drop or a window blur. One pointer
+  owns a resize session: a second pointerdown installs none, and another pointer's move, up or
+  cancel is ignored.
+- Release, cancel and blur share one finish: `flushStale()` draws the deferred fetch through
+  `paint()`, otherwise the size controls are updated in place.
+- `paint()` is the refresh's guarded draw, shared with the deferred one: a field being typed in
+  keeps the page, and the tile, or the exact enabled size radio, that had the keyboard is focused
+  again by id (the `5471a10b` radio rule kept).
+- `updateSizes()` updates the side's Size controls in place: live checked state (`x.on` replaces the
+  `on` captured at draw time), `aria-checked`, `disabled`, `title`, and the single tab stop (the
+  checked size, else the first enabled one). Picking the size just set is a no-op; the size it left
+  is still enabled and picks back.
+
+`shared/test/ui-deck-drag-refresh.js` (new, 709 lines, 38 checks): the delta's 33 gesture checks,
+plus 5 for the radio in-place update (the tab stop, the no-op pick, the left size still offered and
+picking, and an unlisted size leaving the first enabled one as the tab stop).
+
+`docs/tests.md`: one new row, `Deck drag and resize refresh`.
+
+## Regression first
+
+The 5 radio checks fail on `0ca75e0e`'s `shared/ui-deck.js` (the delta alone, with its older radio
+code): 34/38, the four named checks (the fifth, "the size the tile left is still offered", passes
+there). Against the base `5471a10b` the file is 25/38 (the gesture checks have nothing to hold yet),
+and against the HOLD `7fd9bb7e` it is 31/38.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 5471a10b` | 0 |
+| Regression first: new test against `0ca75e0e`'s page | `git show 0ca75e0e:shared/ui-deck.js > <tmp>/ui-deck.js`, then `DECK_SRC=<tmp>/ui-deck.js node shared/test/ui-deck-drag-refresh.js` | 1 (34/38) |
+| Base before integration | the same with `5471a10b` | 1 (25/38) |
+| HOLD | the same with `7fd9bb7e` | 1 (31/38) |
+| Integrated | `node shared/test/ui-deck-drag-refresh.js` | 0 (38/38) |
+| Deck suite | `node shared/test/ui-deck-field.js` | 0 (8/8) |
+| Deck suite | `node shared/test/ui-deck-refresh.js` | 0 (`ui-deck-refresh: ok`) |
+| Deck suite | `node shared/test/ui-deck-grid.js` | 0 (5/5) |
+| Deck suite | `node shared/test/ui-deck-menu.js` | 0 (5/5) |
+| Deck suite | `node shared/test/deck.js` | 0 (`deck: ok`) |
+| Deck suite | `node shared/test/deck-apps.js` | 0 |
+| Deck suite | `node shared/test/deck-catalog.js` | 0 |
+| Deck suite | `node shared/test/deck-android.js` | 0 |
+| Deck suite | `node shared/test/deck-ios.js` | 0 |
+| Deck suite | `node shared/test/deck-look.js` | 0 |
+| Deck suite | `node shared/test/deck-obs-ipc.js` | 0 |
+| Mac Deck suite | `node mac/test/deck-apps.js` | 0 |
+| Mac mesh Deck suite | `node mac/mesh/test/deck-apps.test.js` | 1: `Cannot find module 'ws'` (no `node_modules` in this worktree or the main checkout; environmental, unrelated to `shared/ui-deck.js`) |
+| Syntax | `node --check shared/ui-deck.js` · `node --check shared/test/ui-deck-drag-refresh.js` | 0 each |
+
+## Limits
+
+- Synthetic DOM and a stand-in UI kit in Node, not a browser: node counts, modeled drag, pointer
+  ids, blur and focus, not paint cost or a real focus ring; a real drag is browser behaviour that
+  the fixture models as "the source must stay attached".
+- The Android Kotlin Deck tests need Gradle and were not run; this is a shared JS change and no
+  heavy build was allowed.
+- No real data, devices, screen input, contacts, signing, stash, push, delegation or heavy build was
+  used. No per-worktree install was made and no build output or DerivedData was produced; the lane
+  scratch was deleted.
+- The commit is local and held (HOLD) for the coordinator; nothing was pushed.
