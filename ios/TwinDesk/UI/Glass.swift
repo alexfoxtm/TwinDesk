@@ -143,6 +143,8 @@ struct AccentPicker: View {
             .padding(3)
             .overlay(Circle().strokeBorder(on ? c : .clear, lineWidth: 2))
             .scaleEffect(on ? 1.06 : 1)
+            // The circle stays 36 pt; the tap area is a finger's 44.
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(PressScale())
         .accessibilityLabel(label)
@@ -255,6 +257,7 @@ struct LiveDot: View {
         Circle().fill(color).frame(width: size, height: size)
             .background(Circle().stroke(color.opacity(out ? 0 : 0.45), lineWidth: out ? 6 : 0).frame(width: size, height: size))
             .onAppear { if !still { withAnimation(.easeInOut(duration: 2.8).repeatForever(autoreverses: false)) { out = true } } }
+            .accessibilityHidden(true)
     }
 }
 
@@ -342,6 +345,7 @@ struct DenseRow<Trailing: View>: View {
         if let symbol {
             Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(TDColor.text.opacity(0.85))
                 .frame(width: 30)
+                .accessibilityHidden(true)
         }
     }
 
@@ -385,6 +389,8 @@ struct FeatureIcon: View {
             .background(LinearGradient(colors: [color.opacity(0.95), color.opacity(0.75)], startPoint: .top, endPoint: .bottom),
                         in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous).strokeBorder(.white.opacity(0.12)))
+            // The glyph repeats the title or button text beside it.
+            .accessibilityHidden(true)
     }
 }
 

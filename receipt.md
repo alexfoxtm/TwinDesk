@@ -19461,3 +19461,63 @@ Changed here:
 A second review showed that keeping a push while a field has the keyboard is not safe yet: the controls in the side panel still describe the old layout, so Rows, Delete page, Move right, Try and an action's own fields could change or run something on another page or tile. That part of lane 635's first commit is taken out, so a push during typing is ignored as on `alexfoxtm/main`, and the Name change above, which was only needed for it, is taken out too, with its checks. Both limits, typing and the 300 ms before a save, are for lane 649.
 
 What stays from that commit: no save when the layout did not change, the rechecked drops, and no key move during a gesture.
+
+## Lane 659: spoken names, roles and tap targets in the iPhone app (2026-12-16)
+
+Branch `t3/659-ios-a11y`, cut from `a0a0439a` (main). The commit SHA is in the hand-off report; this
+section is part of that commit, so the receipt names the branch instead of a SHA it would change.
+
+The new source check is `ios/test/control-labels.swift`. It parses `ios/TwinDesk/UI/*.swift`
+structurally (comments and the whole of every string literal masked, braces and parentheses
+matched) and judges each `Button` and each `.onTapGesture` view as a whole, not one line at a time:
+an icon-only `Button` (its label draws only an `Image`, with no `Text`, `Label` or other text) must
+chain `.accessibilityLabel`, and a view that handles taps itself must have both
+`.accessibilityLabel` and `.accessibilityAddTraits(.isButton)`. `DeckView.swift` is skipped with a
+reason in the test: lane 649 owns the Deck's files.
+
+### Measured, per kind of fault
+
+| Kind | In scope: found | Fixed | Left, and why |
+|---|---|---|---|
+| 1. No spoken name | 21 icon-only Buttons; 4 unnamed (`DropView.swift:79`, `PeerViews.swift:565`, `Tiles.swift:249`, `:251`); 1 unnamed tappable image (`PeerViews.swift:370`); `Dock.swift:47` already named | 5 (`DropView:79` Clear; `PeerViews:565` Send; `Tiles:249/:251` Previous/Next; `PeerViews:370` the photo grid, now one element per photo) | `DeckView.swift:732, :761` unnamed icon Buttons, and `:458, :522, :863, :1430, :1552, :1627, :1824, :1882` tappable views with no name or no button trait: lane 649 owns them. `DropView.swift:29`'s gear is named "Devices" (not a fault of kind 1; its name is broad, not a symbol name) |
+| 2. State or role not spoken | Hand-drawn tabs and tiles read one by one: `Dock.swift:117-127`, `Pages.swift:160-167`, `RootView.swift:548-552`, `:778-789`, `Glass.swift:130-149` already add `.isSelected`; the quick-action tile (`Tiles.swift:158-200`), the language row (`SettingsView.swift:325-338`) and the photo (`PeerViews.swift:370-378`) did not; the signing step (`SignerView.swift:155-164`) kept its state only in an icon | 4 (tile `Tiles:200`; language `SettingsView:337`; photo `PeerViews:377`; step value `SignerView:162`) | `SignerView.swift:352` "How this works" still does not say expanded/collapsed: the honest value needs new strings ("Expanded"/"Collapsed"), and none exists. `RootView.swift:757` keeps its 64 pt tab bar, like the system bar |
+| 3. Tap area under 44 pt | 9 controls: `Glass.swift:142` swatch (36), `Tiles.swift:207` remove badge (22), `Tiles.swift:249/:251` move chevrons, `DropView.swift:79` clear (13), `PeerViews.swift:135` refresh, `:565` send, `SignerView.swift:330` refresh, `HomeView.swift:396-401` and `Pages.swift:827-833` media buttons | 9 | Nothing else measured under 44 among controls; sizes that come from text or variables were not measured (no renderer here) |
+| 4. Text cut at large sizes | 4 `lineLimit(1)` labels with no fallback in the quick-action tiles (`Tiles.swift:173, :184, :241`); the rest of the UI's `lineLimit(1)` sites | 3 (`.minimumScaleFactor(0.8)` on the tile labels) | `RootView.swift:782` and `PeerViews.swift:252` already have a fallback; `ActivityView.swift:76`, `HistoryView.swift:29, :121` and `Glass.swift:211` truncate by design with no fixed height and stay usable; none was checked in a simulator |
+| 5. Decorative image read aloud | 32 image sites in 12 files, plus the Mirror guide drawing | 32 `.accessibilityHidden(true)` (`Glass.swift` FeatureIcon, DenseRow icon, LiveDot; `Tiles.swift` badge; `ClipboardView.swift` 2; `DropView.swift` 3; `FilesView.swift` 3; `HomeView.swift` 3; `Pages.swift` 3; `RootView.swift` 4; `SearchView.swift` 4; `SettingsView.swift` 2; `SignerView.swift` 4) and `MirrorGuide.swift` made one labelled element | Images that are a named Button's content stay readable as content (e.g. `HomeView.swift:471`, `Pages.swift:150`); `SignerView` progress views stay (they carry state); `ShareScreen.swift`, `DropIn.swift` and the Deck are other lanes |
+
+Two sliders were also unnamed (`HomeView.swift:120-126`, `Pages.swift:836-842`): the speaker icons
+around them were read and the slider itself had no name. Both are now `.accessibilityLabel(tr("Sound"))`
+(an existing key), with the icons hidden.
+
+No new English string was added, so no catalog changed. `node shared/test/ios-i18n.js` exits `0`.
+
+### Exit codes (read from the logs)
+
+| Check | Before | After |
+|---|---|---|
+| `xcrun swiftc -o "$d/control-labels" ios/test/control-labels.swift && "$d/control-labels" .` | exit `1`: 5 unnamed | exit `0`: 0 unnamed |
+| `xcrun swiftc -typecheck … $(git ls-files 'ios/TwinDesk/*.swift')` | | exit `0` after each batch |
+| `node shared/test/ios-i18n.js` | | exit `0` |
+
+### Mutations
+
+Each fix was removed alone in a scratch copy of `ios/TwinDesk/UI`, and the check re-run on it.
+
+| Removed | Result |
+|---|---|
+| `DropView.swift` `.accessibilityLabel(tr("Clear"))` | FAIL icon-only Button, exit `1` |
+| `PeerViews.swift` `.accessibilityLabel(tr("Photos"))` | FAIL onTapGesture with no accessibility label, exit `1` |
+| `PeerViews.swift` `.accessibilityAddTraits(.isButton)` | FAIL onTapGesture with no button trait, exit `1` |
+
+The kind-2, kind-3 and kind-4 fixes are not covered by this check (it checks names and roles only),
+so they are only read, not tested.
+
+### Limits
+
+- No simulator, device or renderer here: no VoiceOver, no touch hit test, no Dynamic Type render and
+  no visual check. Dynamic Type and touch sizes were reasoned from the source.
+- Only `ios/TwinDesk/UI` is checked by the source test. View code elsewhere under `ios/TwinDesk`
+  (WebIOS, the extensions) was not audited.
+- Menus and NavigationLinks were read by hand but are outside the check.
+- The Deck (`DeckView.swift`), `ShareScreen.swift`, `DropIn.swift`, `ShareIn.swift` and the listed
+  Core files were not changed; their faults go to their lanes.

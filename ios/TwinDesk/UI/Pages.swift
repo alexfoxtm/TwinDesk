@@ -824,20 +824,21 @@ struct MediaView: View {
                         Text(subtitle).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
                     HStack(spacing: 44) {
-                        Button { core.media.ctl("prev") } label: { Image(systemName: "backward.fill").font(.title) }
+                        Button { core.media.ctl("prev") } label: { Image(systemName: "backward.fill").font(.title).frame(minWidth: 44, minHeight: 44) }
                             .accessibilityLabel(tr("Previous"))
-                        Button { core.media.ctl("toggle") } label: { Image(systemName: core.media.now?.playing == true ? "pause.fill" : "play.fill").font(.system(size: 44)) }
+                        Button { core.media.ctl("toggle") } label: { Image(systemName: core.media.now?.playing == true ? "pause.fill" : "play.fill").font(.system(size: 44)).frame(minWidth: 44, minHeight: 44) }
                             .accessibilityLabel(tr(core.media.now?.playing == true ? "Pause" : "Play"))
-                        Button { core.media.ctl("next") } label: { Image(systemName: "forward.fill").font(.title) }
+                        Button { core.media.ctl("next") } label: { Image(systemName: "forward.fill").font(.title).frame(minWidth: 44, minHeight: 44) }
                             .accessibilityLabel(tr("Next track"))
                     }
                     .buttonStyle(.plain)
                     .disabled(!core.connected)
                     if core.dev.can.contains(.volume) {
                         HStack(spacing: 10) {
-                            Image(systemName: "speaker.fill").foregroundStyle(.secondary)
+                            Image(systemName: "speaker.fill").foregroundStyle(.secondary).accessibilityHidden(true)
                             Slider(value: Binding(get: { core.dev.volume ?? 0.5 }, set: { core.dev.setVolume($0) }), in: 0...1)
-                            Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
+                                .accessibilityLabel(tr("Sound"))
+                            Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary).accessibilityHidden(true)
                         }
                     }
                 }
@@ -937,7 +938,7 @@ struct ShortcutsView: View {
                     ForEach(Self.actions.indices, id: \.self) { i in
                         let a = Self.actions[i]
                         HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: a.2).frame(width: 24).foregroundStyle(Page.shortcuts.color)
+                            Image(systemName: a.2).frame(width: 24).foregroundStyle(Page.shortcuts.color).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(a.0).font(.subheadline.weight(.semibold))
                                 Text(a.1).font(.caption).foregroundStyle(.secondary)

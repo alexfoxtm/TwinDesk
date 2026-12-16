@@ -139,6 +139,8 @@ struct MirrorGuide: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
         }
+        // The steps are one picture: one stop, described, not each drawn tile and finger.
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(tr("Open Control Center, tap Screen Mirroring, select {target}", ["target": target]))
     }
 

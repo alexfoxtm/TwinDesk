@@ -76,7 +76,9 @@ struct DropView: View {
                 HStack {
                     Text(core.drop.note).font(.caption).foregroundStyle(.orange)
                     Spacer()
-                    Button { core.drop.setNote("") } label: { Image(systemName: "xmark") }.buttonStyle(.plain).foregroundStyle(.secondary)
+                    Button { core.drop.setNote("") } label: { Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .accessibilityLabel(tr("Clear"))
                 }
                 .padding(.horizontal, 16).padding(.vertical, 6)
             }
@@ -100,7 +102,7 @@ struct DropView: View {
                         Button { to = m.id } label: { Label(m.name, systemImage: m.os == "android" || m.os == "ios" ? "iphone" : osSymbol(m.os)) }
                     }
                 } label: {
-                    HStack(spacing: 4) { Text(toName); Image(systemName: "chevron.up.chevron.down").font(.caption2) }.font(.caption.weight(.semibold))
+                    HStack(spacing: 4) { Text(toName); Image(systemName: "chevron.up.chevron.down").font(.caption2).accessibilityHidden(true) }.font(.caption.weight(.semibold))
                 }
                 Spacer()
             }
@@ -178,7 +180,7 @@ private struct DropBubble: View {
                             Image(uiImage: img).resizable().scaledToFit().frame(maxWidth: 260, maxHeight: 260).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         } else {
                             HStack(spacing: 8) {
-                                Image(systemName: "doc.fill").font(.title3)
+                                Image(systemName: "doc.fill").font(.title3).accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(f.name).font(.subheadline.weight(.medium)).lineLimit(2)
                                     Text(ByteCountFormatter.string(fromByteCount: f.size, countStyle: .file)).font(.caption).opacity(0.75)
@@ -271,6 +273,7 @@ private struct DropSettings: View {
     private func row(_ id: String, _ name: String, _ os: String, online: Bool, blocked: Bool) -> some View {
         HStack(spacing: 12) {
             Image(systemName: os == "android" || os == "ios" ? "iphone" : osSymbol(os)).frame(width: 24).foregroundStyle(online ? TDColor.accent : .secondary)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
                 if blocked { Text(tr("Blocked: its messages aren’t shown here")).font(.caption).foregroundStyle(.secondary) }
