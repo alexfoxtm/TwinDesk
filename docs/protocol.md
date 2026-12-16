@@ -360,6 +360,8 @@ A computer with the Deck module on and a phone (or TwinDesk Web) exchange the `d
 
 With `base`, the computer merges the device's edit onto its current layout with `M.merge(base, current, layout, 'theirs')` (`shared/deck-model.js`): per space, page, tile (by id, within its page), step and field, a side that did not change a value takes the other side's, and both changed the same field: the later edit wins, here the device's save that just arrived. A tile deleted on either side stays deleted, one added on either side stays, and two tiles in one place are settled by `M.normalize()` as everywhere else. The merged layout is kept and sent back to every device as a new `deck.layout`, so the device's revision moves on.
 
+After a save is taken, the computer keeps what the phone sent as this session's layout for that `base`: the phone's next save may carry the same base before it sees the answer, so a change it then undoes ends undone, and an edit the computer made in between stays.
+
 - An older phone sends no `base`: the computer takes its whole layout as before.
 - An older computer ignores `base` and also takes the whole layout: `PROTOCOL_VERSION` does not change.
 - The computer keeps a small bounded history of revisions in memory, per phone session. A base it no longer knows (after a restart, or too old) falls back to taking the whole layout.

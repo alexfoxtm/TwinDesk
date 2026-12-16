@@ -128,7 +128,7 @@
       // rendered, so a save now would overwrite them unseen.
       const offscreen = () => {
         if (document.hidden) return true;
-        for (let n = body; n; n = n.parent) if (n.hidden) return true;
+        for (let n = body; n; n = n.parentElement) if (n.hidden) return true;
         return false;
       };
       // Merge the pushed layout kept aside into mine (mine wins a real conflict: it is the later

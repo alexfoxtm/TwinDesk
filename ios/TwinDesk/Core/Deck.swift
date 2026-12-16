@@ -99,7 +99,11 @@ final class Deck: Feature {
     func save(_ l: JSON) { layout = l; core.changed(); _ = core.send(DeckWire.save(l, base: rev)) }
     func edit(_ fn: (inout JSON) -> Void) {
         guard var l = layout else { return }
+        let before = l
         fn(&l)
+        // Nothing written (a tile, page or space the edit was for is gone): no save, so no
+        // unchanged layout replaces a newer push.
+        if NSDictionary(dictionary: l).isEqual(NSDictionary(dictionary: before)) { return }
         save(l)
     }
 

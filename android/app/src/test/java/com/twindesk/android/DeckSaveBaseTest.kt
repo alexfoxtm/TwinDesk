@@ -9,6 +9,7 @@ import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -59,6 +60,17 @@ class DeckSaveBaseTest {
         shadowOf(Looper.getMainLooper()).idle()
         core.deck.save(f.getJSONObject("edited"))
         assertFalse("with no revision, no base", saves(socket).single().has("base"))
+    }
+
+    @Test fun anEditThatWritesNothingSavesNothing() {
+        val f = fixture()
+        val core = core()
+        val socket = RecordingSocket()
+        connect(core, socket)
+        core.deck.onMessage(Proto.T.DECK_LAYOUT, JSONObject().put("t", Proto.T.DECK_LAYOUT).put("rev", f.getString("rev")).put("layout", f.getJSONObject("base")))
+        shadowOf(Looper.getMainLooper()).idle()
+        core.deck.edit { } // a tile that is gone writes nothing
+        assertTrue(saves(socket).isEmpty())
     }
 
     @Test fun theNewestRevisionIsTheBase() {
