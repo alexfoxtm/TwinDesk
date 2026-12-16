@@ -34,10 +34,14 @@
   UI.outboxCard = (api) => {
     const t = (k, v) => I18n.t(k, v);
     const { el } = UI;
+    const keepLabel = t('Keep files to send');
     const keep = UI.select([
       { value: 0, label: t('Off') }, { value: 1, label: t('1 hour') }, { value: 24, label: t('1 day') }, { value: 168, label: t('1 week') },
     ], (v) => api.setFiles({ outboxHours: Number(v) }));
-    const keepRow = UI.row(t('Keep files to send'), t('Sent while the other device isn’t connected, or cut off: they go when it’s back'), [keep.el || keep], { literalHint: true });
+    // UI.row's label is a plain span, not a <label> tied to this select, so nothing reached it
+    // as a name. Give it the same translated label the row shows.
+    (keep.el || keep).setAttribute('aria-label', keepLabel);
+    const keepRow = UI.row(keepLabel, t('Sent while the other device isn’t connected, or cut off: they go when it’s back'), [keep.el || keep], { literalHint: true });
     const list = el('div', { class: 'history' });
     const card = UI.card(t('Waiting to send'), [list, keepRow], { cls: 'keep-on' });
     const hintOf = (e) => `${e.state === 'paused' ? t('Paused') : t('Waiting for {device}', { device: e.peerName || t('the other device') })}, ${UI.ago(e.at)}`;

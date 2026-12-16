@@ -470,6 +470,21 @@ function mountOutbox(translate = I18n.t, ago = () => 'now') {
   return { document, box, UI, resumed, forgotten };
 }
 
+// The Keep files to send select: its row's label is a plain span, not a <label> for the
+// select, so the control had no accessible name. It is named with the same translated label
+// the row shows, never a fixed English string.
+{
+  const asked = [];
+  const { box } = mountOutbox((key, vars) => {
+    asked.push(key);
+    return key === 'Keep files to send' ? 'Zu sendende Dateien behalten' : I18n.t(key, vars);
+  });
+  const keep = box.card.querySelector('select');
+  assert.ok(keep, 'the Keep files to send select is rendered');
+  assert.equal(keep.getAttribute('aria-label'), 'Zu sendende Dateien behalten', 'the select is named by its row’s translated label');
+  assert.ok(asked.includes('Keep files to send'), 'the name goes through I18n.t, not a fixed English string');
+}
+
 {
   const { document, box, resumed, forgotten } = mountOutbox();
   const entry = (id, extra = {}) => ({ id, state: 'paused', name: `${id}.txt`, files: 1, peerName: 'Desk', at: 1, ...extra });
