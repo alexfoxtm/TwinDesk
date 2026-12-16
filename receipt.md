@@ -15731,3 +15731,112 @@ The red tree held copies of `shared/phonehub.js` (from `8d7663a9`), `shared/prot
 
 - The DOM and sockets are synthetic: no real browser, phone, Electron, UI or screen reader; no Android/iOS/Mac build and not the full hosted gate.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. `mac/node_modules` is shared from the main checkout; these tests need no install. The Git actions are the fast-forward and one local commit.
+
+---
+
+# Receipt: name the Extend/Mirror group (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-eb20b833-28b582926d6c3800`, branch `t3/display-mode-label`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 3b6865a9` to `3b6865a9`. No push, no stash.
+- `mac/ui-display.js`, `mac/mesh/ui-display.js`: the Extend/Mirror `UI.segmented` group is a `div role="radiogroup"` with no accessible name, and `UI.row`'s label is a plain span, not a `<label>` tied to it. Each call site now sets `mode.el.setAttribute('aria-label', I18n.t('Mode'))` - the same translated label the row shows - on the group element only. Nothing else changed: the row label stays visible, the options, the change handler and the permissions gate are untouched, and `mac/control.js` is unchanged.
+- `shared/test/ui-mac-screen-permission.js`: the page fixture takes an optional translation map, and a new test runs for both pages. It translates Mode to Modo and asserts the row shows Modo and the group's `aria-label` is Modo, so a fixed English name fails. Regression first: exit 1 before the fix, exit 0 after.
+- `docs/tests.md`: one new row, `Display Extend/Mirror group name`, beside the Clipboard Sync group name row.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Share screen regression, before the fix | `node shared/test/ui-mac-screen-permission.js` | 1 (5 tests: 3 pass, 2 fail - one per page) |
+| Share screen regression, after the fix | `node shared/test/ui-mac-screen-permission.js` | 0 (5 pass, 0 fail) |
+| Mac feature translations | `node shared/test/i18n-mac-features.js` | 0 |
+| Segmented keyboard | `node shared/test/ui-segmented-keyboard.js` | 0 |
+| Mac General translations | `node shared/test/i18n-mac-general.js` | 0 |
+| Mac i18n | `node shared/test/mac-i18n.js` | 0 |
+| Translations | `node shared/test/i18n.js` | 0 |
+| Syntax | `node --check` on the three changed JS files | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The DOM is a synthetic stub: the test reads the attribute the page sets, not a rendered Mac window or an accessibility tree. No screen reader, device, input or screen capture is exercised.
+- Only Modo (a stand-in catalog entry) witnesses translation; the real nine catalogs are covered by `shared/test/i18n.js`.
+- No per-worktree install: no `node_modules` was needed. Runs finished well under `timeout 120` s.
+- No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run.
+- Scratch logs were in `~/orca/tmp/t3-eb20b833-lane` and are deleted at finish; this receipt is the only kept evidence.
+- Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: the Mirroring mode segmented group is named (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-9f6ed294-321caf66aa80d44c`, branch `t3/label-segmented-control`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 3b6865a9` to `3b6865a9`. No push, no stash.
+- Files: `shared/ui-mirror.js`, `shared/test/i18n-mac-mirror.js`, `docs/tests.md`, this receipt.
+- Task: check the Auto / Full (ADB) / Limited segmented control. If unnamed, apply the existing translated visible row label to the group only, preserving behaviour.
+
+## Why
+
+`UI.segmented` (`mac/control.js:98`) draws a `div` with `role="radiogroup"` and no accessible name. The visible text beside it is `UI.row`'s sibling `<span class="label">`, and `UI.row` (`mac/control.js:225`) associates no label with its controls. So Mirroring's "Show the screen through" group was announced as an unnamed radiogroup.
+
+## What changed
+
+- `shared/ui-mirror.js:74`: after the segment is built, `mode.el.setAttribute('aria-label', tr('Show the screen through'))`. It reuses the translated row label the row already shows, so no new `tr()` literal is added. Only the group element is named; the three radio buttons keep their own option labels and get no name of their own.
+- `shared/test/i18n-mac-mirror.js`: a synthetic-DOM fixture runs the real `shared/ui-mirror.js`, builds the Mirroring tab, finds the row labelled "Show the screen through" and its segmented group, and asserts the group's `aria-label` equals the row's translated label in `en` and `zh-CN` (where the row reads 屏幕显示方式, so a fixed English name fails). It also asserts the three options keep their labels, no radio carries an `aria-label`, the group shows the bridge's mode, and choosing Limited still saves `{mirror: 'native'}`. Written and run first, before the source change.
+- `docs/tests.md`: a Mirroring mode group name row.
+
+## Actual API, verified
+
+- `UI.segmented(options, onChange)` returns `{ el, set, disable }`; `el` is the `role="radiogroup"` element and has `setAttribute`.
+- `UI.row` gives the group no `aria-labelledby`, so naming the group itself is the only in-call-site option.
+- `mac/control.js` is untouched: one attribute on one group, no kit or behaviour change. `shared/ui-mirror.js` is loaded by `mac/control.html` and `mac/mesh/control.html` only, both with that kit.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression fixture, before the fix (source restored from HEAD with `git checkout -- shared/ui-mirror.js`, no stash; the fixed copy was put back after) | `node shared/test/i18n-mac-mirror.js` | `1` (`AssertionError: en: the mode group is named by its row’s translated label`, `undefined !== 'Show the screen through'`, line 81) |
+| Regression fixture, after the fix | same | `0` (`i18n-mac-mirror: the mode group is named by its translated row label, group only`) |
+| Translations catalog | `node shared/test/i18n.js` | `0` |
+| Mac source-scan translations | `node shared/test/mac-i18n.js` | `0` |
+| Page script loads | `node shared/test/page-scripts.js` | `0` |
+| Profile apps grid | `node shared/test/profile-apps-grid.js` | `0` |
+| Profile apps visibility | `node shared/test/profile-apps-visibility.js` | `0` |
+| Phone apps UI | `node shared/test/phone-apps-ui.test.js` | `0` |
+| Syntax | `node --check shared/ui-mirror.js` · `node --check shared/test/i18n-mac-mirror.js` | `0` · `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The fixture's DOM is a stub; it proves the attribute value equals the translated row text and that the radios are untouched, not what VoiceOver speaks or the browser's accessible-name computation.
+- Only `en` and `zh-CN` run. The other `UI.segmented` gaps in the shared kit (a label argument, row association, initial `aria-checked`, roving focus) are out of scope and were left alone by instruction.
+- No real phone, device or screen input, contacts, real data, signing, push, stash, delegation or heavy build; no `node_modules` install was needed and no build output or DerivedData was produced.
+- Only these checks ran, not the full hosted gate. Scratch was in `~/orca/tmp/mirror-seg-lane` and was deleted at finish; this receipt is the only kept evidence.
+
+---
+
+# Receipt: restore the removed Share screen case and integrate the two deltas (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-362e162f-c690e25b7463a13a`, branch `t3/restore-permission-test-block`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 744ae44d` to `744ae44d`. No push, no stash.
+- Integrated only `3b6865a9..b6fe7f77` and `3b6865a9..cf1d0239`, each file delta once. No other hunk or file from either range was taken, and every fork row in `docs/tests.md` was kept.
+- `shared/test/ui-mac-screen-permission.js`: `b6fe7f77` had replaced the original "sharing can still be stopped, and everything comes back when it is allowed" case with its new Extend/Mirror group case. That original block (`744ae44d` lines 146-159) is restored verbatim beside the new case, so the loop runs three cases per page: 7 tests, 7 pass. The source delta's recorded 5/5 is incomplete because it counted the tree with that case deleted.
+- `docs/tests.md`: the two delta rows are appended once after the Clipboard Sync group name row; the Display row's count reads 7 pass.
+- `receipt.md`: the `744ae44d` prefix (15297 lines) is byte-identical, and the `b6fe7f77` (32 lines) and `cf1d0239` (46 lines) receipt sections are appended once after it.
+- Blob check (`git hash-object` against each source commit's tree, all equal): `mac/ui-display.js` `fe7fb3b0`, `mac/mesh/ui-display.js` `e893362c`, `shared/ui-mirror.js` `84f0597b`, `shared/test/i18n-mac-mirror.js` `a3ef8827`.
+- Old assertions: the diff from `744ae44d` to the tree in `shared/test/ui-mac-screen-permission.js` is only the fixture's optional translation map, its `I18n.t`, and the new group case; the restored block is byte-identical and no existing assertion changed.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Share screen suite | `node shared/test/ui-mac-screen-permission.js` | 0 (7 pass, 0 fail) |
+| Mirroring group | `node shared/test/i18n-mac-mirror.js` | 0 |
+| Translations catalog | `node shared/test/i18n.js` | 0 (3922 catalog entries) |
+| Mac source-scan translations | `node shared/test/mac-i18n.js` | 0 |
+| Syntax | `node --check` on the five changed JS files | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The DOM is a synthetic stub: the suites read the attributes and labels the pages set, not a rendered Mac window, an accessibility tree or a screen reader.
+- Only the Modo fixture, `en` and `zh-CN` witness translation; the real catalogs are covered by `shared/test/i18n.js`.
+- No `node_modules` was needed, so no per-worktree install was made and the shared main `node_modules` was not used. Runs were capped at `timeout 300` s for each suite and `timeout 600` s for each translation suite, and finished within them.
+- No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
+- Only these checks ran, not the full hosted gate. Scratch logs were in the lane scratch folder and are deleted at finish; this receipt is the only kept evidence.
