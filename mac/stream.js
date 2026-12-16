@@ -138,8 +138,21 @@ class Stream extends EventEmitter {
       const moved = this.active ? this.active.transport !== c.transport : this.view.status === 'waiting for Wi-Fi' && c.transport !== 'ble';
       if (moved) this.restart(`moved to ${c.transport === 'ble' ? 'Bluetooth' : 'Wi-Fi'}`);
     });
-    server.on(`t:${P.T.RTC_ANSWER}`, (msg) => this._toWindow('remote', msg));
-    server.on(`t:${P.T.RTC_ICE}`, (msg) => this._toWindow('remote', msg));
+    // The answer and the candidates reach the capture only from the session's own live socket.
+    // A replaced socket, or a fallback that is not the primary, has no claim on it. A message
+    // the app injects itself carries no ws; the live context still decides those. With no
+    // session (the stream tests' stub server) an unreleased context is accepted, as before.
+    const live = (ctx, ws) => {
+      const c = server.current;
+      if (!c) return !ctx?.released;
+      return !!ctx && !ctx.released && ctx.ws === c.ws && (ws == null || ws === c.ws);
+    };
+    server.on(`t:${P.T.RTC_ANSWER}`, (msg, ctx, ws) => {
+      if (live(ctx, ws)) this._toWindow('remote', msg);
+    });
+    server.on(`t:${P.T.RTC_ICE}`, (msg, ctx, ws) => {
+      if (live(ctx, ws)) this._toWindow('remote', msg);
+    });
     server.on(`t:${P.T.RTC_DETAIL}`, (msg, ctx, socket) => {
       const owner = this.active?.detailOwner;
       if (!owner || socket !== owner || server.outbound(ctx) !== owner ||
