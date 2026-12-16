@@ -951,6 +951,9 @@ class Core private constructor(val ctx: Context) : Link.Events {
         taskAlerts.forget(id)
         laptopPower.forget(id)
         unlock.forget(id)
+        // A person's Forget drops every direction: the reverse guest token and the peer session
+        // too, not only the computer's own saved pair.
+        peer.forget(id)
         synchronized(store) {
             if (returnHost()?.id == id || embeddedTargetId == id) stopReturn()
             link.disconnectEmbedded(id)
@@ -1161,8 +1164,8 @@ class Core private constructor(val ctx: Context) : Link.Events {
     override fun onEmbeddedClosed(host: Host, code: String?) = onLinkClosed(host, code, embedded = true)
 
     private fun onLinkClosed(host: Host, code: String?, embedded: Boolean) {
-        // A refused token is a Forget too: the saved unlock key pointer and its Keystore keys go.
-        if (code == Proto.E.BAD_TOKEN) unlock.forget(host.id)
+        // A refused token drops only the refused pair's unlock key, never a newer pairing's.
+        if (code == Proto.E.BAD_TOKEN) unlock.forgetRefused(host)
         debugLog.record(when (code) {
             Proto.E.BAD_TOKEN -> DebugLog.Event.PAIR_REVOKED
             Proto.E.REPLACED -> DebugLog.Event.SESSION_REPLACED
