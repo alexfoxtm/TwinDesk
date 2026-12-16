@@ -1669,3 +1669,45 @@ Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
 
+
+---
+
+# Receipt: upstream port intake (SubQ writer, round 1/3 rescan-9)
+
+- worktree: `~/orca/tmp/t3-upstream-diff-9`
+- branch: `t3-upstream-diff-9`, created from `local/release-168-integrated` (`8bc38b07`)
+- deliverable: `upstream-intake.md` (new) and this receipt section. No other file.
+- scope: read-only intake since diff-8 (`8bc38b07`). No fetch, pull or push; no
+  upstream remote was written; nothing was ported.
+
+## What was read
+
+`git ls-remote` only, against the existing `upstream`
+(InukaAsith/TwinDesk) and `duodesk` (0xCodez/DuoDesk) remotes:
+
+| Command | Result |
+| --- | --- |
+| `git ls-remote --heads upstream` | 18 branch heads (17 besides `main`); `main` `178adf41`, all unchanged from diff-8 |
+| `git ls-remote --tags upstream` | through `v3.3.4` (`d3843549`), no new tag |
+| `git ls-remote upstream 'refs/pull/*'` | 196 entries (same as baseline) |
+| `git ls-remote duodesk --heads --tags` | `main` `50125ca0` (only head); tags `v2.5.0` and the two betas, no new tag |
+| `git ls-remote duodesk 'refs/pull/*'` | 14 entries (same as baseline) |
+
+Recorded PR heads re-read individually: TwinDesk #497 `46863c3b`, #493
+`3c7b3350`, #498 `d5c5960b`, #504 `ef63bd5e`, #505 `619e40f7`, #503 `a1d655d0`,
+#500 `d3904ee5`, #468 `df9a5b42`, #105 `e7c8d257`; DuoDesk #17 `3f09a6f3`,
+#15 `a083de73`, #13 `72465eb6`. All identical to the baseline.
+
+Plugin chain (#497/#493/#498/#504): each recorded head is identical, both the
+head and merge refs are still present, and `git merge-base --is-ancestor <head>
+178adf41` exits 1 for all four, so none is merged into `main`. No movement.
+
+## Outcome
+
+New items: 0 (0 commits, 0 tags, 0 release notes, no PR change). Port candidate:
+NO. Nothing to port, and the plugin chain still waits on the owner's decision
+about the plugin system.
+
+## Unresolved
+
+None. Upstream `main` has not moved in six rounds (diff-4 through diff-9).
