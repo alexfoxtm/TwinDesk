@@ -41,16 +41,24 @@ UI.tab({
     const silFollowSw = UI.switch((v) => api.setSilence({ follow: v }), { label: I18n.t('Silence this Mac with the phone') });
     const silFollowRow = UI.row(I18n.t('Silence {me} when {name} is on Do not disturb'), '', [silFollowSw]);
     const none = [{ value: '', label: I18n.t('None') }];
+    const silProbeLabel = I18n.t('Shortcut that reads the Focus');
+    const silOnLabel = I18n.t('Shortcut that turns TwinDesk’s Focus on');
+    const silOffLabel = I18n.t('Shortcut that turns it off');
     const silProbeSel = UI.select(none, (v) => api.silenceDo({ do: 'pick', which: 'probe', id: v }));
     const silOnSel = UI.select(none, (v) => api.silenceDo({ do: 'pick', which: 'on', id: v }));
     const silOffSel = UI.select(none, (v) => api.silenceDo({ do: 'pick', which: 'off', id: v }));
+    // UI.row's label is a plain span, not a <label> tied to these selects, so nothing reached
+    // them as a name. Give each the same translated label its row shows.
+    for (const [sel, label] of [[silProbeSel, silProbeLabel], [silOnSel, silOnLabel], [silOffSel, silOffLabel]]) {
+      (sel.el || sel).setAttribute('aria-label', label);
+    }
     const silListRow = UI.row(I18n.t('Your shortcuts'), I18n.t('macOS lets no app read or set a Focus. TwinDesk runs only the shortcuts you pick here'), [
       UI.button(I18n.t('Refresh'), () => api.silenceDo({ do: 'shortcuts' }), 'small'),
       UI.button(I18n.t('Open Shortcuts'), () => api.silenceDo({ do: 'openShortcuts' }), 'small'),
     ]);
-    const silProbeRow = UI.row(I18n.t('Shortcut that reads the Focus'), '', [silProbeSel]);
-    const silOnRow = UI.row(I18n.t('Shortcut that turns TwinDesk’s Focus on'), '', [silOnSel]);
-    const silOffRow = UI.row(I18n.t('Shortcut that turns it off'), '', [silOffSel]);
+    const silProbeRow = UI.row(silProbeLabel, '', [silProbeSel]);
+    const silOnRow = UI.row(silOnLabel, '', [silOnSel]);
+    const silOffRow = UI.row(silOffLabel, '', [silOffSel]);
     const silOwnSw = UI.switch((v) => api.silenceDo({ do: 'dedicated', on: v }), { label: I18n.t('These two set a Focus made only for TwinDesk') });
     const silOwnRow = UI.row(I18n.t('These two set a Focus made only for TwinDesk'), I18n.t('Never pick shortcuts for a Focus you use yourself: TwinDesk would turn it off'), [silOwnSw]);
     const silCheckBtn = UI.button(I18n.t('Check'), () => api.silenceDo({ do: 'check' }), 'small primary');
