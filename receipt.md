@@ -18428,6 +18428,7 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH` t
 | Mesh switch | `node mac/mesh/test/switch.test.js` | 0 |
 | Overview recent clips focus | `node shared/test/device-overview-focus.js` | 0 |
 | Syntax | `node --check shared/test/ui-files-transfer-focus.js` | 0 |
+
 | Whitespace | `git diff --check` | 0 |
 
 ## Limits
@@ -18844,5 +18845,6 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
 - The `still()` test proves the owner identity is not moved by a detached control; it does not reproduce the reviewer's timer sequence, which is not reachable through the mixer's public updates (see above).
 - The IPC and `setRoute` tests stub Electron and the sound classes: they prove the hand-off, not a live Electron main process or audio output.
 - Multi-device drop state was read from `mac/mesh/audioset.js` and `shared/sound-mesh.js` (`mixOf` → `v.remote || null`); no mesh device was run.
+
 
 
