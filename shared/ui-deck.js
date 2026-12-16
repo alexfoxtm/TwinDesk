@@ -70,7 +70,9 @@
       let sizeFocus = ''; // the size radio that takes the keyboard back after the next side draw
 
       const where = el('p', { class: 'deck-where' });
-      const spacesBar = el('div', { class: 'deck-spaces', attrs: { role: 'tablist', 'aria-label': t('Spaces') } });
+      // The Add space trigger is rebuilt by every draw, so a dialog finds it (and, when it is
+      // gone, a control that is still here) by these stable keys, never by a node reference.
+      const spacesBar = el('div', { class: 'deck-spaces', attrs: { role: 'tablist', 'aria-label': t('Spaces'), 'data-return-fallback': 'deck-add-space', tabindex: '-1' } });
       const pagesBar = el('div', { class: 'deck-pages', attrs: { role: 'tablist', 'aria-label': t('Pages') } });
       const stage = el('div', { class: 'deck-stage' });
       const side = el('div', { class: 'deck-side' });
@@ -127,7 +129,7 @@
       let closeMenus = null;
       function addMenu() {
         const wrap = el('div', { class: 'deck-add' });
-        const b = el('button', { class: 'deck-chip deck-chip-add', attrs: { 'aria-haspopup': 'menu', 'aria-expanded': 'false' } }, [el('span', { class: 'deck-chip-in' }, [el('span', { text: '+' }), el('span', { text: t('Add space') })])]);
+        const b = el('button', { class: 'deck-chip deck-chip-add', attrs: { 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-return-key': 'deck-add-space' } }, [el('span', { class: 'deck-chip-in' }, [el('span', { text: '+' }), el('span', { text: t('Add space') })])]);
         const menu = el('div', { class: 'deck-menu', attrs: { role: 'menu' } });
         // Every open and close goes through here, so the trigger's answer never disagrees with
         // the menu's class.
@@ -194,12 +196,24 @@
           b.focus();
         };
         if (closeMenus) closeMenus();
+        // A newer modal collapses every open menu, wherever the keyboard is: a click on the
+        // menu's padding or a Tab away leaves it open with no item focused, and searching the
+        // page from the active element would miss it. The hook returns the trigger it
+        // collapsed, so the dialog knows what to give the keyboard back to.
+        const dismissers = window.__menuDismissers || (window.__menuDismissers = new Set());
+        const dismissForModal = () => {
+          if (!menu.classList.contains('open')) return null;
+          setOpen(false);
+          return { menu, trigger: b };
+        };
+        dismissers.add(dismissForModal);
         const shut = () => setOpen(false);
         const onScroll = () => { if (menu.classList.contains('open')) place(); };
         document.addEventListener('click', shut);
         window.addEventListener('resize', shut);
         document.addEventListener('scroll', onScroll, true);
         closeMenus = () => {
+          dismissers.delete(dismissForModal);
           document.removeEventListener('click', shut);
           window.removeEventListener('resize', shut);
           document.removeEventListener('scroll', onScroll, true);
