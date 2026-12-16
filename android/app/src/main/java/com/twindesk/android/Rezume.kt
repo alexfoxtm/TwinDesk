@@ -170,13 +170,17 @@ class Rezume(core: Core) : Feature(core) {
 
     private fun timers() {
         val p = peer
-        val want = on && opt("send") && core.link.connected && p != null && p.optBoolean("on")
+        val want = rezumeWantsWatch(on, opt("send"), core.link.connected, p?.optBoolean("on") == true, InputService.running != null)
         // onWelcome runs on the link thread. The window, the screen and the debounce run on main.
         synchronized(watch) {
             watch.setInteractive(screenInteractive())
             watch.setArmed(want)
         }
     }
+
+    // Accessibility came or went (InputService): the watch only runs with it, so nothing keeps ticking
+    // when it is gone.
+    fun accessibilityChanged() = timers()
 
     private fun screenInteractive(): Boolean =
         core.ctx.getSystemService(PowerManager::class.java)?.isInteractive != false
@@ -278,12 +282,23 @@ class Rezume(core: Core) : Feature(core) {
     private fun addressOf(svc: InputService, pkg: String, ids: List<String>): String? {
         val root = runCatching { svc.rootInActiveWindow }.getOrNull() ?: return null.also { say("no window content ($pkg)") }
         if (root.packageName?.toString() != pkg) return null.also { say("the window in front is ${root.packageName}, not $pkg") }
+        if (privateWindow(root, pkg)) return null.also { say("a private window") }
         for (id in ids) {
             val n: AccessibilityNodeInfo = root.findAccessibilityNodeInfosByViewId("$pkg:id/$id").orEmpty().firstOrNull { it.isVisibleToUser } ?: continue
             if (n.isFocused) { barFocused = true; return null.also { say("the address bar is being typed in") } } // being typed in
             return normalize(n.text?.toString() ?: "") ?: null.also { say("not an address in $id") }
         }
         return null.also { say("no address bar found in $pkg") }
+    }
+
+    // Chrome's own markers of a private window, never page text: the address bar's badge and the two
+    // of its private new-tab page. Current Chrome hides the badge on a loaded private page (its tab
+    // grid says so), so a loaded one cannot be told apart from here.
+    private fun privateWindow(root: AccessibilityNodeInfo, pkg: String): Boolean {
+        val found = REZUME_PRIVATE_IDS.flatMap { id ->
+            runCatching { root.findAccessibilityNodeInfosByViewId("$pkg:id/$id").orEmpty().mapNotNull { it.viewIdResourceName } }.getOrDefault(emptyList())
+        }
+        return rezumePrivate(pkg, found)
     }
 
     // Why nothing is offered, in the log once each time it changes.
@@ -339,7 +354,7 @@ class Rezume(core: Core) : Feature(core) {
 
     // The share sheet's "Open on computer": a link opened there now.
     fun pushUrl(text: String): String? {
-        val url = URL_IN.find(text)?.value ?: return tr("That has no link to open")
+        val url = linkIn(text) ?: return tr("That has no link to open")
         val p = peer
         val name = core.host?.name ?: tr("your computer")
         if (p == null) return tr("{name} has no ReZume yet: update TwinDesk there", "name" to name)
@@ -428,6 +443,7 @@ class Rezume(core: Core) : Feature(core) {
     }
 
     private fun opened(b: Files.Batch, name: String) {
+        if (!rezumeTakesFile(on, opt("receive"))) return // switched off meanwhile: the file is not opened
         message = if (b.ok) "" else tr("{name} didn’t arrive", "name" to name)
         val f = b.placed.firstOrNull()
         if (b.ok && f != null) {
@@ -464,6 +480,9 @@ class Rezume(core: Core) : Feature(core) {
             val p = runCatching { Uri.parse(u) }.getOrNull() ?: return null
             return if ((p.scheme == "http" || p.scheme == "https") && !p.host.isNullOrEmpty() && u.length <= 8192) u else null
         }
+
+        // The first http(s) link in shared text, checked as an offer's address would be.
+        fun linkIn(text: String): String? = URL_IN.find(text)?.value?.let { normalize(it) }
     }
 }
 
@@ -618,3 +637,17 @@ internal fun rezumeTreeFresh(pkg: String, treePkg: String, now: Long, treeAt: Lo
     if (age < 0L) return false
     return age < REZUME_SAFETY_MS
 }
+
+/** Chrome's resource ids that only a private window has: the address bar's badge, and its private new-tab page's icon and title. */
+internal val REZUME_PRIVATE_IDS = listOf("location_bar_incognito_badge", "new_tab_incognito_icon", "new_tab_incognito_title")
+
+/** Whether one of the view ids found in [pkg]'s tree is a private window's. Page text never counts: only Chrome's own resource ids do. */
+internal fun rezumePrivate(pkg: String, foundViewIds: List<String>): Boolean =
+    foundViewIds.any { it in REZUME_PRIVATE_IDS.map { id -> "$pkg:id/$id" } }
+
+/** The phone offers only with ReZume on, Send on, the computer connected and its ReZume on, and Accessibility to see what is in front. */
+internal fun rezumeWantsWatch(on: Boolean, send: Boolean, connected: Boolean, peerOn: Boolean, accessibility: Boolean): Boolean =
+    on && send && connected && peerOn && accessibility
+
+/** A document from an offer is opened only while ReZume is on and receiving. */
+internal fun rezumeTakesFile(on: Boolean, receive: Boolean): Boolean = on && receive
