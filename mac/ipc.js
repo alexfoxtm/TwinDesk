@@ -914,6 +914,8 @@ function setupIpc(ctx) {
     },
     forget(deviceId) {
       if (ctx.batteryAlerts && deviceId != null && deviceId !== '') ctx.batteryAlerts.forget(String(deviceId));
+      // Waiting files were for that device and that pairing: they go with it, whichever store it is in.
+      if (ctx.fileSend && deviceId != null && deviceId !== '') ctx.fileSend.forgetDevice(String(deviceId));
       // The device can be a saved host or a paired client.
       ctx.proximityLock?.forget(String(deviceId));
       if (ctx.link.hosts.some((h) => h.id === String(deviceId))) return ctx.link.forget(String(deviceId));
