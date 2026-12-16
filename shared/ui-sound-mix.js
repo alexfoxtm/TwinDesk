@@ -8,7 +8,9 @@
 // This device: the system's own output, and (Windows) more of its speakers at once (windows/own-sound.js).
 //
 // UI.soundMixer() → {el, update(state)}. Rows are kept while the devices and speakers stay the same,
-// so a slider being dragged isn't rebuilt under the pointer.
+// so a slider being dragged isn't rebuilt under the pointer. When a speaker is added or removed they
+// are rebuilt, and the focused control is found again by its device, speaker and action, so the
+// keyboard stays where it was while that control still exists (never moved to another one).
 'use strict';
 
 (function () {
@@ -77,6 +79,7 @@
     return {
       gear,
       row,
+      input,
       hide: () => show(false),
       setName(n) { who = n || ''; gear.setAttribute('aria-label', spoken(t('Sync'), who)); input.setAttribute('aria-label', spoken(t('Delay'), who)); },
       set(v) { if (dragging) return; input.value = String(Math.max(0, Math.min(500, Number(v) || 0))); paint(); },
@@ -183,6 +186,36 @@
       };
     };
 
+    // Keyboard focus across a rebuild: a row's controls are recreated when the device or speaker list
+    // changes, so the focused control is found again by what it is (device, speaker, action), never by
+    // its old node. A control whose speaker went away matches nothing, and nothing takes its place;
+    // focus outside the mixer is left alone. Focusing sends no route.
+    const focusable = (el, id) => { el.__smxFocus = id; return el; };
+    const activeFocus = () => (typeof document !== 'undefined' && document.activeElement && document.activeElement.__smxFocus) || '';
+    function focusBack(id) {
+      if (!id) return;
+      const find = (n) => {
+        if (!n) return null;
+        if (n.__smxFocus === id) return n;
+        for (const c of n.children || []) {
+          const hit = find(c);
+          if (hit) return hit;
+        }
+        return null;
+      };
+      const el = find(list);
+      if (!el || !el.focus) return;
+      // Focus it again without scrolling the page to it (the same pattern as the mesh sidebar).
+      try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+    }
+    // A speaker's tick, volume, gear and delay, each told apart by its device and action.
+    const markSpeaker = (prefix, o, c, vol, sync) => {
+      focusable(c, prefix + '|spk:' + o.id + '|check');
+      focusable(vol.els[0], prefix + '|spk:' + o.id + '|vol');
+      focusable(sync.gear, prefix + '|spk:' + o.id + '|gear');
+      focusable(sync.input, prefix + '|spk:' + o.id + '|delay');
+    };
+
     // This computer's own speakers (From): the system's output (it plays the sound itself: ticked, it isn't muted
     // while sending) at the system volume, then every other speaker of this computer, each a copy of its sound
     // with its own volume and delay (windows/own-sound.js; never from a capture that hears TwinDesk: no echo).
@@ -237,6 +270,7 @@
           const c = checkbox((on) => set(on ? {} : null), playOn(o.name));
           const vol = volume(null, (v) => set({ vol: v }), spoken(t('Volume'), o.name));
           const sync = syncer((ms) => set({ delay: ms }), o.name);
+          markSpeaker('self', o, c, vol, sync);
           const volEl = UI.el('span', { class: 'smx-vol' }, [...vol.els, sync.gear]);
           const oname = UI.el('span', { class: 'smx-oname', text: o.name });
           const r = UI.el('div', { class: 'smx-out' }, [UI.el('label', { class: 'smx-line' }, [c, oname]), volEl]);
@@ -319,6 +353,8 @@
         setRoute(d, route.length ? route : def ? [{ id: def.id, vol: 1 }] : []);
       });
       const modeRow = UI.el('div', { class: 'smx-mode' }, [modeSeg.el]);
+      focusable(check, 'dev|' + d0.id + '|tick');
+      [...modeSeg.el.children].forEach((b, i) => focusable(b, 'dev|' + d0.id + '|mode:' + (i ? 'custom' : 'system')));
       const row = UI.el('div', { class: 'smx-dev' }, [
         UI.el('div', { class: 'smx-top' }, [UI.el('label', { class: 'smx-line' }, [check, name, sub]), st]), modeRow, outsEl,
       ]);
@@ -345,6 +381,7 @@
         const oname = UI.el('span', { class: 'smx-oname', text: o.name });
         const r = UI.el('div', { class: 'smx-out' }, [UI.el('label', { class: 'smx-line' }, [c, oname]), volEl]);
         outsEl.append(r, sync.row);
+        markSpeaker('dev|' + d.id, o, c, vol, sync);
         return {
           update(rt, devOn, name) {
             // The row is kept while the speaker's id stays, so every name follows a rename here.
@@ -399,6 +436,7 @@
 
     function render() {
       if (!s) return;
+      const keepFocus = activeFocus();
       const a = s.audio || {};
       const devs = devicesOf(s, tab);
       const me = UI.fill('{me}');
@@ -445,6 +483,7 @@
       syncCard.hidden = tab !== 'out' || !devs.length;
       syncSw.set(!!a.sync);
       syncRow.setHint(a.sync && !a.muteLocal ? t('Every computer plays 0.2 s late, so speakers in one room play together. {me}’s own speakers play without the delay.') : t('Every computer plays 0.2 s late, so speakers in one room play together.'));
+      focusBack(keepFocus);
     }
 
     return {

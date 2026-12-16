@@ -16712,3 +16712,33 @@ Same command: exit `0`, 8 pass, 0 fail.
 - No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
 - No real data, devices or input, contacts, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
 - No scratch, log or shot files were kept; the test logs were temporary and removed.
+
+---
+
+# Receipt: integrate the mixer keyboard focus across a speaker rebuild (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-01088a26-55362e06e41f6634`, branch `t3/mixer-focus-routing`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only fa8ad44e` to `fa8ad44e` (`alexfoxtm/main`). No push, no stash; HOLD.
+- Staged only `8cc18cc4..14a2fe00` (1 commit, `14a2fe00`) with `git cherry-pick -n 14a2fe00`: `shared/ui-sound-mix.js`, `shared/test/ui-sound-mix-gear.js` and one `docs/tests.md` row. No other commit or hunk was taken.
+- Source blobs verified against `14a2fe00`: `shared/ui-sound-mix.js` `78390fd3`, `shared/test/ui-sound-mix-gear.js` `46ebf686`; both identical.
+- `docs/tests.md`: the range's Mixer focus row applied once; every fork row kept (diff vs `fa8ad44e` is +1 line, 0 removed).
+- `receipt.md`: the base kept byte-identical; this section is appended last.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Mixer gear, names, refresh and focus | `node shared/test/ui-sound-mix-gear.js` | `0` (`ok: Sync gear disclosure, speaker control names, this device speaker refresh and focus across a rebuild`) |
+| Audio mixer a11y | `node shared/test/ui-sound-mix-a11y.js` | `0` (`ui-sound-mix a11y: ok`) |
+| Audio mixer slider values | `node shared/test/ui-sound-mix-aria.js` | `0` (`ui-sound-mix-aria: ok`) |
+| Phone sound mode group | `node shared/test/ui-sound-via.js` | `0` (`ui-sound-via: ok`) |
+| Sound mesh routing | `node shared/test/sound-mesh.test.js` | `0` (`sound-mesh: all passed`) |
+| Sound route | `node shared/test/sound-route.test.js` | `0` (`sound-route: all passed`) |
+
+## Limits
+
+- Synthetic DOM and recording sockets only: no real speaker, playback, device, screen reader, screen input or contact is exercised.
+- Each run was capped at `timeout 120` s and finished well within it.
+- No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
+- No real data, devices or input, contacts, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
+- HOLD: nothing was pushed. No scratch, log or shot files were kept; the temporary test log was removed.
+- Only these checks ran, not the full hosted gate.
