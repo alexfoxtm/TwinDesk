@@ -2,8 +2,10 @@
 // The sound mixer's Sync gear (shared/ui-sound-mix.js): it is a disclosure, so its
 // aria-expanded says whether the delay row is actually shown, after a click and after a
 // render that hides the row (the speaker or device was unticked), and aria-controls names
-// that row with an id no other gear shares. The gates and routing are unchanged: a gear
-// click sends no route. A synthetic DOM, so no device or playback is needed.
+// that row with an id no other gear shares. Each speaker's tick, volume, delay and gear are
+// named by their translated action and that speaker, and a rename updates those names
+// without rebuilding the row. The gates and routing are unchanged: a gear click and a
+// rename send no route. A synthetic DOM, so no device or playback is needed.
 // Run: node shared/test/ui-sound-mix-gear.js
 'use strict';
 
@@ -89,7 +91,7 @@ require('../ui-sound-mix.js');
 const mixer = UI.soundMixer();
 
 const speaker = (id, name) => ({ id, name, def: id === 'spk1' });
-const peerState = (sendOn) => ({
+const peerState = (sendOn, secondName = 'Studio display') => ({
   link: { state: 'connected' },
   peer: { name: 'Studio', os: 'mac' },
   audio: {
@@ -98,7 +100,7 @@ const peerState = (sendOn) => ({
     remote: {
       choose: true,
       custom: true,
-      outs: [speaker('spk1', 'Desk speakers'), speaker('spk2', 'Studio display')],
+      outs: [speaker('spk1', 'Desk speakers'), speaker('spk2', secondName)],
       route: [{ id: 'spk1', vol: 0.5, delay: 0 }, { id: 'spk2', vol: 0.8, delay: 120 }],
     },
   },
@@ -107,7 +109,7 @@ state = peerState(true);
 mixer.update(state);
 
 const nodes = walk(mixer.el);
-const gears = nodes.filter((n) => n.tag === 'button' && n.attrs['aria-label'] === 'Sync');
+const gears = nodes.filter((n) => n.tag === 'button' && n.className && n.className.split(' ').includes('smx-gear'));
 const rows = nodes.filter((n) => n.className && n.className.split(' ').includes('smx-sync'));
 assert.strictEqual(gears.length, 2, 'one gear per listed speaker');
 assert.strictEqual(rows.length, 2, 'one delay row per listed speaker');
@@ -125,6 +127,52 @@ for (let i = 0; i < gears.length; i++) {
   assert.strictEqual(rows[i].hidden, true, `row ${i} starts hidden`);
   assert.strictEqual(gears[i].getAttribute('aria-expanded'), 'false', `gear ${i} starts collapsed`);
 }
+
+// ---- Names: one speaker's tick, volume, delay and gear are told apart, and a rename follows
+// without rebuilding the row (same speaker id: the mixer keeps its nodes). ----
+const speakerRows = () => walk(mixer.el)
+  .filter((n) => n.className && n.className.split(' ').includes('smx-out'))
+  .map((row) => {
+    const line = row.children.find((c) => c.className && c.className.split(' ').includes('smx-line'));
+    const oname = line && line.children.find((c) => c.className && c.className.split(' ').includes('smx-oname'));
+    if (!oname) return null; // the "This device" system row has no speaker name
+    const check = line.children.find((c) => c.className && c.className.split(' ').includes('smx-check'));
+    const volEl = row.children.find((c) => c.className && c.className.split(' ').includes('smx-vol'));
+    const range = volEl.children.find((c) => c.className && c.className.split(' ').includes('smx-range'));
+    const gear = volEl.children.find((c) => c.tag === 'button');
+    const delay = rows[gears.indexOf(gear)].children.find((c) => c.tag === 'input');
+    return { row, oname, check, range, gear, delay };
+  })
+  .filter(Boolean);
+
+const named = speakerRows();
+assert.strictEqual(named.length, 2, 'one named row per listed speaker');
+['Desk speakers', 'Studio display'].forEach((name, i) => {
+  const x = named[i];
+  assert.strictEqual(x.check.getAttribute('aria-label'), 'Play on ' + name, `tick ${i} names its action and speaker`);
+  assert.strictEqual(x.range.getAttribute('aria-label'), 'Volume: ' + name, `volume ${i} names its action and speaker`);
+  assert.strictEqual(x.delay.getAttribute('aria-label'), 'Delay: ' + name, `delay ${i} names its action and speaker`);
+  assert.strictEqual(x.gear.getAttribute('aria-label'), 'Sync: ' + name, `gear ${i} names its action and speaker`);
+  const labels = [x.check, x.range, x.delay, x.gear].map((n) => n.getAttribute('aria-label'));
+  assert.strictEqual(new Set(labels).size, 4, `speaker ${i}'s four controls have distinct names`);
+});
+
+// Rename the second speaker: same id, so no row is rebuilt, but every name follows.
+const before = named[1];
+const routesBeforeRename = routes.length;
+state = peerState(true, 'Studio monitor');
+mixer.update(state);
+const after = speakerRows()[1];
+assert.strictEqual(after.check, before.check, 'the rename keeps the tick');
+assert.strictEqual(after.range, before.range, 'the rename keeps the volume');
+assert.strictEqual(after.gear, before.gear, 'the rename keeps the gear');
+assert.strictEqual(after.delay, before.delay, 'the rename keeps the delay');
+assert.strictEqual(after.oname.textContent, 'Studio monitor', 'the visible name follows the rename');
+assert.strictEqual(after.check.getAttribute('aria-label'), 'Play on Studio monitor', 'the tick follows the rename');
+assert.strictEqual(after.range.getAttribute('aria-label'), 'Volume: Studio monitor', 'the volume follows the rename');
+assert.strictEqual(after.delay.getAttribute('aria-label'), 'Delay: Studio monitor', 'the delay follows the rename');
+assert.strictEqual(after.gear.getAttribute('aria-label'), 'Sync: Studio monitor', 'the gear follows the rename');
+assert.strictEqual(routes.length, routesBeforeRename, 'a rename sends no route');
 
 // Click opens, click closes: aria-expanded follows the row both ways, and no route is sent.
 const routesBefore = routes.length;
@@ -146,4 +194,4 @@ assert.strictEqual(gears[0].getAttribute('aria-expanded'), 'false', 'the render 
 assert.strictEqual(rows[1].hidden, true, 'the unticked device hides every delay row');
 assert.strictEqual(gears[1].getAttribute('aria-expanded'), 'false', 'every gear follows its row');
 
-console.log('ok: Sync gear disclosure');
+console.log('ok: Sync gear disclosure and speaker control names');
