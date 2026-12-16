@@ -31,6 +31,7 @@
     let dragging = false;
     const paint = () => {
       out.textContent = pct(input.value);
+      input.setAttribute('aria-valuetext', out.textContent);
       input.style.setProperty('--fill', (Number(input.value) * 100) + '%');
     };
     input.oninput = () => {
@@ -64,7 +65,7 @@
     // The row's visibility and the gear's aria-expanded change together, from a click or a render.
     const show = (on) => { row.hidden = !on; gear.classList.toggle('on', on); gear.setAttribute('aria-expanded', on ? 'true' : 'false'); };
     show(false);
-    const paint = () => { out.textContent = t('{ms} ms', { ms: input.value }); input.style.setProperty('--fill', (Number(input.value) / 5) + '%'); };
+    const paint = () => { out.textContent = t('{ms} ms', { ms: input.value }); input.setAttribute('aria-valuetext', out.textContent); input.style.setProperty('--fill', (Number(input.value) / 5) + '%'); };
     gear.onclick = () => show(row.hidden);
     input.oninput = () => { dragging = true; paint(); clearTimeout(timer); timer = setTimeout(() => { dragging = false; onCommit(Number(input.value)); }, 200); };
     return { gear, row, hide: () => show(false), set(v) { if (dragging) return; input.value = String(Math.max(0, Math.min(500, Number(v) || 0))); paint(); } };
