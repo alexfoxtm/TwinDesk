@@ -48,8 +48,10 @@ function setup() {
     connected: true, hostUp: true, ctx: { authed: true, ws: { readyState: 1 } },
     outbound() { return this.ctx.ws; },
   };
+  const handlers = new Map();
   const bus = {
-    on() {},
+    on(type, fn) { handlers.set(type, fn); },
+    deliver(type, ...args) { const fn = handlers.get(type); if (fn) fn(...args); },
     onPeer(event, fn) { (peers[event] ??= []).push(fn); },
     send() { return true; },
     connectedIds() { return ids.slice(); },
@@ -1059,4 +1061,29 @@ test('a mesh copy that is only TIFF or HEIC sends as a PNG picture', async () =>
   await clip.sendIfChanged('instant');
   assert.equal(frames.filter((m) => m.t === P.T.CLIP_IMAGE).length, 1, 'the picture header goes');
   assert.equal(frames.filter((m) => m.t === P.T.CLIP).length, 0, 'no text message');
+});
+
+test('a picture is taken only from the device’s live socket', () => {
+  const { clip, bus, session, settings } = setup();
+  settings.clipboard.images = true;
+  const got = [];
+  clip.images.header = (m, from) => got.push(`header ${m.id} ${from}`);
+  clip.images.part = (m, from) => got.push(`part ${m.id} ${from}`);
+  const live = session.ctx.ws;
+  bus.deliver(P.T.CLIP_IMAGE, { t: P.T.CLIP_IMAGE, id: 'a' }, 'peer', session.ctx, live);
+  bus.deliver(P.T.CLIP_IMAGE_PART, { t: P.T.CLIP_IMAGE_PART, id: 'a', i: 0 }, 'peer', session.ctx, live);
+  assert.deepEqual(got, ['header a peer', 'part a peer'], 'the live outbound socket reaches the picture');
+
+  got.length = 0;
+  bus.deliver(P.T.CLIP_IMAGE, { t: P.T.CLIP_IMAGE, id: 'b' }, 'peer', session.ctx, {});
+  bus.deliver(P.T.CLIP_IMAGE_PART, { t: P.T.CLIP_IMAGE_PART, id: 'b', i: 0 }, 'peer', session.ctx, {});
+  assert.deepEqual(got, [], 'a replaced socket carries no picture');
+
+  bus.deliver(P.T.CLIP_IMAGE, { t: P.T.CLIP_IMAGE, id: 'c' }, 'peer');
+  assert.deepEqual(got, ['header c peer'], 'a local injection with no arrival socket still works');
+
+  got.length = 0;
+  settings.clipboard.receive = false;
+  bus.deliver(P.T.CLIP_IMAGE, { t: P.T.CLIP_IMAGE, id: 'd' }, 'peer', session.ctx, live);
+  assert.deepEqual(got, [], 'a device whose clipboard Receive is off takes no picture');
 });

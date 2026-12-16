@@ -119,10 +119,12 @@ class Clip extends EventEmitter {
     bus.on(P.T.CLIP_QUEUE, (m, from, source, ws = source) => {
       if (ws && ws === sess(from)?.outbound()) return this.away.receive(m, from);
     });
-    bus.on(P.T.CLIP_IMAGE, (m, from) => {
+    bus.on(P.T.CLIP_IMAGE, (m, from, source, ws = source) => {
+      if (ws && ws !== sess(from)?.outbound()) return;
       if (this.images.on && this._takes(from)) this.images.header(m, from);
     });
-    bus.on(P.T.CLIP_IMAGE_PART, (m, from) => {
+    bus.on(P.T.CLIP_IMAGE_PART, (m, from, source, ws = source) => {
+      if (ws && ws !== sess(from)?.outbound()) return;
       if (this.images.on && this._takes(from)) this.images.part(m, from);
     });
     bus.on(P.T.CLIP_POLICY, (m, from, source, ws = source) => {
