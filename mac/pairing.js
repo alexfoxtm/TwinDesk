@@ -226,6 +226,7 @@ class Pairing extends EventEmitter {
       ...(p.embeddedNonce ? { tailNode: p.ctx.embeddedPeer } : {}),
     });
     this._save();
+    this.server.emit('paired', { id: p.id, lifetime: this.pairIdOf(p.id) }); // a new pairing: fresh switches
     // A re-pair replaces the credential: the session already live under this id loses its authority
     // now, not when its socket closes. It is not a Forget, so no 'forget' event.
     this.server.revokeDevice(p.id, P.E.BAD_TOKEN, 'This Mac paired again');
