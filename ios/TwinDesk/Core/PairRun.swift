@@ -27,3 +27,43 @@ struct PairRun {
         host == id && self.generation == generation
     }
 }
+
+// The saved pairing a connection started from: its id, certificate and token. A welcome writes
+// back only while this is still the saved record, so a Forget or a new pairing that lands while it
+// is on the way is not undone. A first pairing starts with nothing saved (nil) and commits only
+// while nothing has been saved since.
+struct PairRecord: Equatable {
+    let id: String
+    let fp: String
+    let token: String
+
+    func matches(_ other: PairRecord?) -> Bool {
+        guard let other else { return false }
+        return id == other.id && fp == other.fp && token == other.token
+    }
+
+    static func allows(_ started: PairRecord?, saved: PairRecord?) -> Bool {
+        guard let started else { return saved == nil }
+        return started.matches(saved)
+    }
+}
+
+// What ending one phone id may drop. The id can be saved in two directions: the record we connect
+// with (Peer's peerHosts) and the guest token we issued for it to connect to us (Peer.guests). A
+// refused token ends only the direction that was refused, plus any resume of it; a person's Forget
+// ends both.
+struct PairEnd: Equatable {
+    var hostRecord = true
+    var guestRecord = false
+    var resume = true
+    static let refused = PairEnd()
+    static let forgotten = PairEnd(hostRecord: true, guestRecord: true, resume: true)
+
+    // The guest entries kept: only a person's Forget removes this id's token.
+    func guests<V>(_ all: [String: V], _ id: String) -> [String: V] {
+        guard guestRecord else { return all }
+        var g = all
+        g.removeValue(forKey: id)
+        return g
+    }
+}

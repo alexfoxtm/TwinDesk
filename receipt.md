@@ -19581,3 +19581,54 @@ What stays from that commit: no save when the layout did not change, the recheck
 - `Link.swift`, `Core.linkRefused` and `Peer.linkRefused` are typechecked only: no fixture drives the link's bad-token callback.
 - A computer that never answers `unlock.key` leaves the staged key in memory until Forget, a re-pair or a refused token; it is not persisted across a launch.
 - The hosted gate and a release build were not run.
+
+---
+
+# Receipt: iPhone and iPad pairing lifetimes, a refused token, and per-id state (lane 631)
+
+- Branch `t3/631-ios-welcome2`, from `72f444d0` (`alexfoxtm/main`), with lane 619's `a8f98f78` and `be33285c` cherry-picked as `c7255388` and `b72f1214` (conflicts in `receipt.md` and `docs/tests.md` kept both sides). No WIP commit was needed: the tree was clean when the lane moved me.
+- Scope: `ios/TwinDesk/Core/{Link,PairRun,Peer,Store}.swift`, `ios/test/pair-commit.swift`, `shared/test/ios-pair-lifecycle.js`, `docs/permissions.md`, `docs/tests.md`, this receipt. No device, simulator, real Keychain, push, stash or subagent. `Unlock.swift`, `Files.swift`, `ShareRecords.swift`, `ShareIn.swift` and the Mac/Android code were not touched.
+
+## 1. A welcome after a Forget, or a re-pairing, wrote the old token back
+
+Proven in the code: `Link.onWelcome` compared the saved record again for a Mac (`Store.welcomeLocalMac`, `welcomeTailnet`), but its other branch called `store.putHost` with no comparison (reported at `Link.swift:1045`). A Forget or a new pairing that landed while the welcome was on the way was undone by the old token.
+
+Fix: `PairRecord` (`PairRun.swift`) is the saved identity (id, certificate, token); `PairRecord.allows` commits only the same record, or a first pairing with nothing saved and nothing saved since. `Link` captures `startedPair` from the record the person chose (`connect`, `connectTailnet`; before the dial, so a Forget queued ahead still refuses) or the one a pairing made or replaces (`onPairOk`), and the branch commits through `Store.commitWelcome` under the Keychain lock; a refusal is `refuseWelcome()` (local close, no write). A first pairing and a fresh Tailscale QR pairing still commit.
+
+| Check | Before | After |
+|---|---|---|
+| `ios/test/pair-commit.swift` against the production `PairRun.swift` | the guard did not exist; with `allows` returning true (the old behavior) it exits 1: `FAIL: a forgotten record refuses the welcome` | 0: `pair commit: ok` |
+| `shared/test/ios-pair-lifecycle.js` | with the branch back to `putHost` it exits 1 | 0: `ios pairing lifetime: ok` |
+
+## 2. A refused token was a full Forget
+
+`Link.onError` (`badToken`) reports `LinkEvents.linkRefused`. `Core.linkRefused` drops this phone's state for that computer (unlock key, task alerts, laptop power, resume) and its saved record: the refused direction. `Peer.linkRefused` used to call `Peer.forget`, which also removed the guest entry, the token we issued for the other direction with its own lifetime. It now ends with `PairEnd.refused`: the saved `peerHosts` record and any resume go, the guest entry stays. A person's Forget is `PairEnd.forgotten`: both directions, the guest entry too. No code reason was found against the Mac rule; once the other phone forgets, the kept guest token is dead but harmless, and the reverse direction is not part of the refusal.
+
+| Check | Before | After |
+|---|---|---|
+| `ios/test/pair-commit.swift` with `PairEnd.refused` equal to `.forgotten` (the old effect) | 1: `FAIL: a refused token keeps the guest token of the other direction` | 0 |
+| `shared/test/ios-pair-lifecycle.js` with `linkRefused` back to `end(host.id, .forgotten)` | 1 | 0 |
+
+## 3. Forget did not end an unfinished hello or a resumable session
+
+`Peer.forget` removed the store record and the guest entry, but not the `peerHosts` record its `Link` was dialing with, and left `resumeUntil` for a 2 s retry. It now goes through `Peer.end`, which calls `Link.forget(id)` (closes the in-flight socket, cancels the pair, drops the record and `lastHostId`) and clears `resumeUntil` and a matching `waitingFor`. A guest welcome queued before the Forget or re-pairing rechecks `PairRecord` before it writes the guest entry or sends `peer.rev`; if the pairing is gone or replaced it writes nothing, and ends a link still on that host. The host hello is synchronous on the main queue, so a Forget cannot split its token check from its guest write; a queued hello after a Forget finds no guest entry, and after a re-pairing the old token hash does not match.
+
+| Check | Before | After |
+|---|---|---|
+| `shared/test/ios-pair-lifecycle.js` with `link.forget(id)` removed from `end` | 1 | 0 |
+| same with the welcome recheck removed | 1: `the guest welcome rechecks the saved pairing` | 0 |
+
+## 4. Drop history and old notification actions, kept by id
+
+Reported, not fixed (no credential crosses, and the action surfaces are another lane's):
+- Drop's room is one conversation addressed by device id, not by pairing. A re-paired same id sees the old messages addressed to this phone or from it, can copy or share them locally, can delete its own for everyone (a tombstone over the current route), and can Retry its own undelivered message when that member is online. No token or key is inherited, the id is the same physical device identity, and the content is the person's own.
+- Delivered notifications keep fixed ids across a Forget. Their actions read `Core.shared` now: Copy writes old text locally; Send sends the current clipboard; Screen, Sign, Pair and Drop open current state; fclip Save sends the old paste id to the current session. That id is answered only by a device still holding that exact clipboard offer (same device, same clipboard), else `fclip.gone`; a new pairing gets no old files. `FileClip.save` is in `Files.swift`, lane 627, and was not changed.
+
+## Typecheck
+
+`xcrun swiftc -typecheck -swift-version 5 -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios16.0-simulator -I network/bridge/include $(git ls-files 'ios/TwinDesk/*.swift')`: exit 0, no errors (the existing warnings only).
+
+## Not checked
+
+- No device, simulator, real Keychain, real socket or real welcome: Link and Peer are reasoned from the code and pinned by a source check, not driven.
+- No real notification or Drop room was exercised; item 4 is a code reading.

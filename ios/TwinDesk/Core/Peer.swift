@@ -145,9 +145,23 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     private func text(_ m: JSON) -> String { encodeJSON(m) ?? "{}" }
 
     func forget(_ id: String) {
-        if peerId == id && connected { send(msg("peer.forget")); disconnect() }
-        core.store.forgetHost(id, Self.hostsList)
-        var g = guests; g.removeValue(forKey: id); guests = g
+        end(id, .forgotten)
+    }
+
+    // Ends what one phone id keeps. A person's Forget ends both directions and any resume; a
+    // refused token ends only the saved pairing we connect with, never the guest token we issued
+    // for the other direction (the Mac's rule, Peer.linkRefused).
+    private func end(_ id: String, _ what: PairEnd) {
+        if what.resume {
+            resumeUntil = .distantPast
+            if waitingFor == id { waitingFor = "" }
+        }
+        if peerId == id && connected {
+            if what.guestRecord { send(msg("peer.forget")) }
+            disconnect()
+        }
+        if what.hostRecord { link.forget(id) }
+        guests = what.guests(guests, id)
         changed()
     }
 
@@ -199,11 +213,20 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
 
     func linkChanged() { DispatchQueue.main.async { self.changed() } }
 
-    // A refused token means the other phone forgot this pair: the same as its Forget.
-    func linkRefused(_ host: Computer) { DispatchQueue.main.async { self.forget(host.id) } }
+    // A refused token means the other phone forgot this pair: drop only the saved pairing that
+    // was refused, not the guest token we issued for the other direction.
+    func linkRefused(_ host: Computer) {
+        DispatchQueue.main.async { self.end(host.id, .refused) }
+    }
 
     func linkWelcome(_ host: Computer, _ m: JSON) {
         DispatchQueue.main.async {
+            // The welcome can outlive the pairing it belongs to (a Forget or a re-pairing landed
+            // meanwhile): then nothing is written back, and a link still on that host ends.
+            guard PairRecord.allows(PairRecord(host), saved: self.core.store.host(host.id, Self.hostsList).flatMap { PairRecord($0) }) else {
+                if self.link.host?.id == host.id { self.link.disconnect() }
+                return
+            }
             self.resumeUntil = .distantPast
             self.role = "guest"
             self.peerId = host.id
