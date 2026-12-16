@@ -345,6 +345,7 @@ class PhoneHub extends EventEmitter {
         s[r.what] = !!r.on;
         if (r.what === 'media' && !r.on) this.revokePhotoMove();
         this.save();
+        if (r.what === 'calls' && !r.on) this.endCall(); // its window goes: the call is on the phone
         if (this.phone) this.policy();
         this.applyAudio();
         return this.emit('change');
@@ -706,6 +707,20 @@ class PhoneHub extends EventEmitter {
   }
 
   // ---- from the phone ----
+
+  // Calls turned off during a call: the call window goes (the call itself stays on the phone,
+  // where its sound went back to). A call-start timer set for it does nothing.
+  endCall() {
+    const had = this.call;
+    if (!had) return;
+    ++this.offhookRun;
+    this.call = null;
+    this.ended = { ...had, missed: false, at: Date.now() };
+    this.muted = false;
+    this.pulled = false;
+    this.hadHere = false;
+    this.emit('call', null, had);
+  }
 
   onCall(m) {
     if (!this.settings.calls) return;

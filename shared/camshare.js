@@ -93,12 +93,16 @@ class CamShare {
   }
 
   // The tab's switch. On the Mac, macOS asks for the camera the first time (askFirst → allowed).
+  // A later click wins over an earlier one still waiting for that question.
   async setShare(on, askFirst) {
+    const ask = (this.shareAsk = (this.shareAsk || 0) + 1);
     this.shareError = '';
     if (on && askFirst && !(await askFirst())) {
+      if (ask !== this.shareAsk) return;
       this.shareError = 'The camera isn’t allowed for TwinDesk: allow it in System Settings › Privacy & Security › Camera';
       return this.onChange();
     }
+    if (ask !== this.shareAsk) return; // switched again meanwhile: that click decides
     this.cfg().share = !!on;
     this.save();
     if (!on) this._stopSending(true);
