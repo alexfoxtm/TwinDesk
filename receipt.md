@@ -21851,3 +21851,46 @@ Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 a
 After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
 
 OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
+
+---
+
+# Receipt: lane 776, notification messages from a replaced socket (SubQ writer)
+
+- Worktree: this checkout, branch `t3/776-notif-live` from the coordinator commit `1f27c1ef`.
+- Files: `mac/notifs.js`, `mac/test/notif-replaced-socket.js`, `docs/tests.md` (a notification row already existed), this receipt. No push, no device, no build, no signing.
+- Not changed: `shared/notifacts.js`, `shared/notifpop.js`, and the existing `t:notif.gone` handler, which already returns on `_retired`.
+
+## Why
+
+`mac/notifs.js` took `notif.policy` from any Direct server listener without looking at who sent it, so
+a socket that a newer connection had replaced could still change what this Mac thinks the peer
+accepts. `notif` was already judged by `_show`'s `_retired` check; both rules are now pinned by one
+test.
+
+## What changed
+
+`mac/notifs.js`: the `notif.policy` listener now takes `(m, ctx, ws)` and returns when
+`_retired(ctx, ws)` says the delivery no longer belongs to the live session - the same guard the
+`notif.gone` handler and `_show` use. A released context, or a socket that is not one of the live
+session's paths (`ws`, `alt`, or its outbound), changes nothing. The live session's own messages,
+including ones on a promoted socket, still apply.
+
+## Test
+
+`mac/test/notif-replaced-socket.js`: A is live, then B replaces it under the same device id
+(`A.released = true`, `server.current = B`). A's `notif.policy`, sent twice, leaves the accept flag
+alone; A's `notif` is neither kept nor shown, does not replace the live row and does not close its
+toast. B's policy and notification apply, on `B.ws` and on `B.alt`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `NODE_PATH=.../mac/node_modules node mac/test/notif-replaced-socket.js` | 0 (`notif replaced socket: ok`) |
+| Mutant: `notif.policy` guard removed | the same | 1 (`a replaced socket does not change the peer’s policy`) |
+| Mutant: `_show`'s `_retired` guard removed | the same | 1 (`a replaced socket keeps no row`) |
+| Neighbours | `shared/test/notif-audit.js`, `notif-quiet-wiring.js`, `notif-delivery.js`, `mac/test/notif-gear-settings.js`, `notif-reply.test.js`, `notification-permission.js` | 0 each |
+| Syntax | `node --check mac/notifs.js`, `node --check mac/test/notif-replaced-socket.js` | 0 each |
+
+## Limits
+
+Synthetic contexts, a stub server and helper, Electron's `Notification` stubbed. No phone, real
+notification, device input, build or signing ran.
