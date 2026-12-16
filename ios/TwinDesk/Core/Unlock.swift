@@ -15,7 +15,12 @@ import UserNotifications
 
 final class Unlock: Feature {
     struct State { let on, set, locked: Bool; let name, key, off: String }
-    struct Pending { let host, id: String; let enroll: Bool; let user, nonce, wrapped, wrap: String; let gen: Int }
+    // The pairing that asked: its id and its exact certificate and token, and the lifetime it
+    // was asked in. A later answer for the same id but another pairing commits nothing.
+    struct Pending { let host, id: String; let enroll: Bool; let user, nonce, wrapped, wrap: String; let gen: Int; let fp, token: String }
+
+    // A key made for one pairing and not yet confirmed by unlock.saved.
+    private struct Staged { let key, fp, token: String }
 
     private static let prefix = "twindesk-unlock-v1"
     private static let salt = Data("twindesk-unlock-wrap-v1".utf8)
@@ -25,12 +30,20 @@ final class Unlock: Feature {
     private var said = Set<String>()
     private var hostId = ""
     private var hostName = ""
-    private var staged: [String: String] = [:]
+    private var staged: [String: Staged] = [:]
     private var refusals: [String: [Date]] = [:]
     private var quiet: [String: Date] = [:]
     // The pairing lifetime of the session here: a welcome or Forget moves it, so a prompt or a
     // write that was waiting for the earlier pairing cannot commit into one that reuses the id.
     private var run = PairRun()
+
+    // Seams for the offline fixture: the folder the key files live in, the key maker, the prompt
+    // and the biometric check. Production leaves them nil and uses Application Support/unlock,
+    // the Secure Enclave, and LAContext.
+    var keyFolder: URL?
+    var enrollKeys: ((_ ctx: LAContext, _ made: inout String) throws -> JSON)?
+    var ask: ((_ p: Pending, _ done: @escaping (Bool) -> Void) -> Void)?
+    var canBiometric: Bool?
 
     var on: Bool {
         get { core.store.flag("unlock", false) }
@@ -45,6 +58,7 @@ final class Unlock: Feature {
 
     // Face ID or Touch ID set up, and a Secure Enclave.
     var supported: Bool {
+        if let canBiometric { return canBiometric }
         var e: NSError?
         return SecureEnclave.isAvailable && LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &e)
     }
@@ -69,6 +83,9 @@ final class Unlock: Feature {
             self.states = [:]
             self.said = []
             self.pending = nil
+            // A reconnect of the same pair keeps a staged key: the computer may have saved it
+            // already and its answer can still arrive. A re-pairing under the same id does not.
+            if let s = self.staged[host.id], s.fp != host.fp || s.token != host.token { self.discard(host.id) }
             self.hi(host.id)
         }
     }
@@ -78,7 +95,7 @@ final class Unlock: Feature {
     func forget(_ id: String) {
         run.forget(id)
         if pending?.host == id { pending = nil }
-        staged[id] = nil
+        discard(id)
         refusals[id] = nil
         quiet[id] = nil
         states[id] = nil
@@ -89,6 +106,13 @@ final class Unlock: Feature {
             setKey(id, nil)
         }
         core.changed()
+    }
+
+    // The staged key goes, with its files, unless it is the key the computer already has saved.
+    private func discard(_ id: String) {
+        guard let s = staged[id] else { return }
+        staged[id] = nil
+        if s.key != keyFor(id) { remove(s.key) }
     }
 
     override func onClosed() {
@@ -135,18 +159,23 @@ final class Unlock: Feature {
             if !on || keyFor(host).isEmpty { return no(host, nonce, "off") }
             if let q = quiet[host], q > Date() { return no(host, nonce, "busy") }
             if pending != nil { return no(host, nonce, "busy") }
-            pending = Pending(host: host, id: nonce, enroll: false, user: m.str("user", max: 64), nonce: nonce, wrapped: m.str("wrapped", max: 1000), wrap: "", gen: run.generation)
+            let h = core.link.host
+            pending = Pending(host: host, id: nonce, enroll: false, user: m.str("user", max: 64), nonce: nonce, wrapped: m.str("wrapped", max: 1000), wrap: "", gen: run.generation, fp: h?.fp ?? "", token: h?.token ?? "")
             if core.inFront { prompt() } else { notify(tr("Unlock {name}?", ["name": shown(host)]), tr("Open TwinDesk to confirm with Face ID or Touch ID")) }
         case "unlock.enroll":
             let rid = m.str("rid", max: 40)
             if !on { return send(host, msg("unlock.no", ["rid": rid, "why": tr("Turn on Biometric unlock on this phone first")])) }
             if !supported { return send(host, msg("unlock.no", ["rid": rid, "why": tr("Face ID or Touch ID isn’t set up on this phone")])) }
             if pending != nil { return send(host, msg("unlock.no", ["rid": rid, "why": "Busy"])) }
-            pending = Pending(host: host, id: rid, enroll: true, user: m.str("user", max: 64), nonce: m.str("nonce", max: 80), wrapped: "", wrap: m.str("wrap", max: 80), gen: run.generation)
+            let h = core.link.host
+            pending = Pending(host: host, id: rid, enroll: true, user: m.str("user", max: 64), nonce: m.str("nonce", max: 80), wrapped: "", wrap: m.str("wrap", max: 80), gen: run.generation, fp: h?.fp ?? "", token: h?.token ?? "")
             if core.inFront { prompt() } else { notify(tr("Add this phone to {name}?", ["name": shown(host)]), tr("Open TwinDesk to confirm with Face ID or Touch ID")) }
         case "unlock.saved":
             let key = m.str("key", max: 64)
-            guard !key.isEmpty, staged[host] == key else { break }
+            // The answer belongs to the pairing that asked: a reconnect of the same pair still
+            // matches (the computer may have saved it), a re-pairing under the id does not.
+            guard !key.isEmpty, let s = staged[host], s.key == key,
+                  let h = core.link.host, h.id == host, h.fp == s.fp, h.token == s.token else { break }
             staged[host] = nil
             if m.bool("ok") {
                 let old = keyFor(host)
@@ -182,7 +211,7 @@ final class Unlock: Feature {
     // The app came to the front: a request that arrived meanwhile asks now.
     func resumed() { if pending != nil { prompt() } }
 
-    private func refused(_ host: String) {
+    private func refusedAnswer(_ host: String) {
         let now = Date()
         var list = (refusals[host] ?? []).filter { now.timeIntervalSince($0) < 600 }
         list.append(now)
@@ -193,20 +222,23 @@ final class Unlock: Feature {
     private func decline(_ p: Pending, _ why: String) {
         if pending?.id == p.id { pending = nil }
         if p.enroll { send(p.host, msg("unlock.no", ["rid": p.id, "why": why])) }
-        else { refused(p.host); no(p.host, p.nonce, "declined") }
+        else { refusedAnswer(p.host); no(p.host, p.nonce, "declined") }
         core.changed()
     }
 
     // ---- the Secure Enclave ----
 
     private func dir() throws -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let d = base.appendingPathComponent("unlock", isDirectory: true)
+        let d: URL
+        if let keyFolder { d = keyFolder } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            d = base.appendingPathComponent("unlock", isDirectory: true)
+        }
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }
 
-    private func file(_ key: String, _ ext: String) -> URL {
+    func file(_ key: String, _ ext: String) -> URL {
         ((try? dir()) ?? FileManager.default.temporaryDirectory).appendingPathComponent("\(key).\(ext)")
     }
 
@@ -230,37 +262,47 @@ final class Unlock: Feature {
 
     func prompt() {
         guard let p = pending else { return }
+        if let ask { return ask(p) { ok in self.answer(p, ok, LAContext()) } }
         let ctx = LAContext()
         ctx.localizedCancelTitle = tr("Cancel")
         let reason = p.enroll ? tr("Let {name} be unlocked from this phone?", ["name": shown(p.host)]) : tr("Unlock {name}", ["name": shown(p.host)])
         ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { ok, _ in
-            DispatchQueue.main.async {
-                guard self.pending?.id == p.id, self.run.owns(p.host, p.gen) else { return }
-                guard ok else { return self.decline(p, tr("Not confirmed on the phone")) }
-                DispatchQueue.global(qos: .userInitiated).async { self.finish(p, ctx) }
-            }
+            self.answer(p, ok, ctx)
+        }
+    }
+
+    // The prompt's answer commits only for the request and pairing that asked.
+    private func answer(_ p: Pending, _ ok: Bool, _ ctx: LAContext) {
+        DispatchQueue.main.async {
+            guard self.pending?.id == p.id, self.run.owns(p.host, p.gen) else { return }
+            guard ok else { return self.decline(p, tr("Not confirmed on the phone")) }
+            DispatchQueue.global(qos: .userInitiated).async { self.finish(p, ctx) }
         }
     }
 
     private func finish(_ p: Pending, _ ctx: LAContext) {
         let data = Data("\(Self.prefix)\n\(p.user)\n\(p.nonce)".utf8)
         var out: JSON
+        var made = "" // the key this attempt made, so a failure or a stale answer deletes only its own
         do {
             if p.enroll {
-                let key = "k" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(24).lowercased()
-                let sign = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access(), authenticationContext: ctx)
-                let open = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access(), authenticationContext: ctx)
-                try sign.dataRepresentation.write(to: file(key, "sign"), options: [.atomic, .completeFileProtection])
-                try open.dataRepresentation.write(to: file(key, "open"), options: [.atomic, .completeFileProtection])
-                out = msg("unlock.key", ["rid": p.id, "key": key, "pub": sign.publicKey.x963Representation.base64EncodedString(),
-                                         "sig": try sign.signature(for: data).derRepresentation.base64EncodedString(),
-                                         "kind": kind, "name": core.store.deviceName])
-                if let k = Data(base64Encoded: p.wrap), k.count == 32 {
-                    let eph = P256.KeyAgreement.PrivateKey()
-                    let box = try AES.GCM.seal(k, using: aes(try eph.sharedSecretFromKeyAgreement(with: open.publicKey), key))
-                    out["wrapped"] = (eph.publicKey.x963Representation + (box.combined ?? Data())).base64EncodedString()
+                if let enrollKeys {
+                    out = try enrollKeys(ctx, &made)
+                } else {
+                    made = "k" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(24).lowercased()
+                    let sign = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access(), authenticationContext: ctx)
+                    let open = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access(), authenticationContext: ctx)
+                    try sign.dataRepresentation.write(to: file(made, "sign"), options: [.atomic, .completeFileProtection])
+                    try open.dataRepresentation.write(to: file(made, "open"), options: [.atomic, .completeFileProtection])
+                    out = msg("unlock.key", ["rid": p.id, "key": made, "pub": sign.publicKey.x963Representation.base64EncodedString(),
+                                              "sig": try sign.signature(for: data).derRepresentation.base64EncodedString(),
+                                              "kind": kind, "name": core.store.deviceName])
+                    if let k = Data(base64Encoded: p.wrap), k.count == 32 {
+                        let eph = P256.KeyAgreement.PrivateKey()
+                        let box = try AES.GCM.seal(k, using: aes(try eph.sharedSecretFromKeyAgreement(with: open.publicKey), made))
+                        out["wrapped"] = (eph.publicKey.x963Representation + (box.combined ?? Data())).base64EncodedString()
+                    }
                 }
-                DispatchQueue.main.async { self.staged[p.host] = key }
             } else {
                 let key = keyFor(p.host)
                 guard let blob = try? Data(contentsOf: file(key, "sign")) else { throw NSError(domain: "unlock", code: 2) }
@@ -276,6 +318,8 @@ final class Unlock: Feature {
             }
         } catch {
             DispatchQueue.main.async {
+                // What this attempt made goes even when its answer is stale: no half enrolment stays.
+                if !made.isEmpty, made != self.keyFor(p.host) { self.remove(made) }
                 guard self.pending?.id == p.id, self.run.owns(p.host, p.gen) else { return }
                 if p.enroll { self.send(p.host, msg("unlock.no", ["rid": p.id, "why": tr("This phone couldn’t make a key")])) }
                 else { self.note = tr("Add this phone again on {name}: its key is gone (a new face or fingerprint?)", ["name": self.shown(p.host)]); self.no(p.host, p.nonce, "gone") }
@@ -286,12 +330,13 @@ final class Unlock: Feature {
         }
         DispatchQueue.main.async {
             // The person may have forgotten this computer, or paired it again, while the
-            // prompt or the key work was running: then nothing is sent and a key made now is
-            // removed instead of being staged for the next pairing.
+            // prompt or the key work was running: then nothing is sent and only this attempt's
+            // key is removed, never one another attempt staged.
             guard self.pending?.id == p.id, self.run.owns(p.host, p.gen) else {
-                if p.enroll, let key = self.staged[p.host] { self.remove(key); self.staged[p.host] = nil }
+                if !made.isEmpty, made != self.keyFor(p.host) { self.remove(made) }
                 return
             }
+            if !made.isEmpty { self.staged[p.host] = Staged(key: made, fp: p.fp, token: p.token) }
             self.send(p.host, out)
             if self.pending?.id == p.id { self.pending = nil }
             self.core.changed()

@@ -199,6 +199,9 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
 
     func linkChanged() { DispatchQueue.main.async { self.changed() } }
 
+    // A refused token means the other phone forgot this pair: the same as its Forget.
+    func linkRefused(_ host: Computer) { DispatchQueue.main.async { self.forget(host.id) } }
+
     func linkWelcome(_ host: Computer, _ m: JSON) {
         DispatchQueue.main.async {
             self.resumeUntil = .distantPast
