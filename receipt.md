@@ -18640,3 +18640,61 @@ The coordinator dropped lane 594's rule that a focused system-volume slider skip
 - Both peers are in-process loopback sockets, not two machines; the transport, pairing, token and receive code are real.
 - No product bug was found: every assertion passed on the first fixed harness run.
 - No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used; no npm install. The commit is local and was not pushed.
+
+# Receipt: Messages Actions menu, the Low findings (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-bcd6f627-83c09b6117c1751a`, branch `t3/bcd6f627`, clean at `94eb6cd1`.
+- Start: `git merge --ff-only 85377371` exited 0, HEAD is `85377371538c0eddb1780e88fdef825613180597` (the reviewed commit).
+- Code commit: `e8e260740dabae14c7e1a8809ac930636a900fa1`. Lane 597 checks the wire fields against Android; the request and reply format is untouched.
+- No push, stash, force, device, real message read or send, delegation or heavy build; no npm install.
+
+## The three fixes
+
+1. **Focus lost when the menu closes on a shown page: FIXED.** `closeReadMenu()` now remembers whether the menu held the keyboard before it removes it. Without `focus: true`, when the page is still shown and no newer `[aria-modal="true"]` is open, the keyboard goes to the Actions button, or to the message box when that button is gone. A hidden page, a newer modal, or a keyboard that was elsewhere moves nothing. The test DOM's `remove()` now drops `activeElement` to the body as a browser does.
+2. **Actions button left visible and dead after the read permission is lost: FIXED.** `syncReadBtn(s)` runs on each paint and adds or removes the button in the conversation head in place. It does not redraw the conversation, so a draft and the scroll position stay, and a restored permission brings the same button back.
+3. **Unbounded `readAsks`: FIXED.** A ref is dropped when the request is refused, when its receipt arrives, after 60 s (an unref'd timer), or as the oldest entry past 16. A late receipt for a dropped ref finds no entry and does nothing.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing `~/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Exit |
+|---|---|
+| Failing-first mutants for fixes 1, 2 (two ways) and 3, in a copy of this tree | `1` each |
+| Mutant r1 (Actions always shown) | `1` |
+| Mutant r39 (every request one ref) | `1` |
+| Mutant r12 (a receipt keeps its ref; equivalent edit, the line is now `dropReadAsk`) | `1` |
+| Mutant r13 (receipt ignores the phone id) | `1` |
+| Mutant r14 (receipt ignores the session) | `1` |
+| Mutant r15 (failed receipt refreshes anyway) | `1` |
+| Mutant r20 (pill change does not retire) | `1` |
+| Mutant r33 (window blur does not close) | `1` |
+| Mutant r34 (second click opens a second menu) | `1` |
+| Mutant r35 (disabled item still acts) | `1` |
+| Mutant h10 (unknown action forwarded) | `1` |
+| Mutant h20 (live route ignores authed) | `1` |
+| `shared/test/ui-messages.js` | `0` (65 tests) |
+| `shared/test/phonehub-readstate.js` | `0` |
+| `shared/test/phonehub-current.js` | `0` |
+| `shared/test/phonehub-link.test.js` | `0` |
+| `shared/test/ui-updater-modal.js` | `0` |
+| `shared/test/ui-deck-menu.js` | `0` |
+| `mac/test/google-messages.js` | `0` |
+| `mac/mesh/test/phones.test.js` | `0` |
+| `node --check shared/ui-messages.js` and `shared/test/ui-messages.js` | `0` each |
+| `git diff --check` | `0` |
+
+h7, h13 and h19 are redundant by construction and are left alone: the held role already implies the state permission (h7) and an Android live route (h19), and the carrier list only feeds a precheck the read-state case repeats (h13).
+
+## Docs
+
+- `docs/permissions.md`: archive `thread` is a positive Android Long; read/unread `id` is an `s`/`m`-prefixed row id, not a bare Long; an unauthenticated connection is refused.
+- `docs/capabilities.md`: the shown `messages.readState` also needs the read-messages permission.
+- `docs/tests.md`: rows 237 and 559 updated for the row id, the unknown action with a valid row, the unauthenticated phone, focus return, the in-place gate, the bounded refs and the real-prompt test.
+
+## Limits
+
+- A synthetic DOM with a stub `document.activeElement`, not a real browser: the focus ring, accessibility tree and real removal focus behaviour are modelled, not observed.
+- The ref timeout is not exercised by a clock test; the limit eviction is (17 unanswered requests, the oldest receipt does nothing).
+- The real-prompt test runs both page scripts in one VM with the stub DOM, not Electron.
+- `h7`, `h13` and `h19` were not given tests, by the brief's instruction.
