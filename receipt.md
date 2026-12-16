@@ -21061,3 +21061,47 @@ Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockFo
 - Load guard: after the restart no new helpers, builds or suites until the 1-minute load was below 60. Lifted at 1:49 PM ET (load about 31): helpers back to a pool of 8 (floor 6) in small steps, one Opus 5.5 reviewer, gated merges and fast-forward fork pushes resumed. The suite the restart cut off was run again on this branch.
 - Writers stay SubQ Savant (opencode); reviews stay Opus 5.5 high (`claudeAgent`).
 - The iPhone waiting-files branch (`td/ioswait726`) is left out of this push: Opus 739 held it (a waiting copy could be deleted before it arrived, and files shared with no computer paired no longer sent themselves).
+
+---
+
+# Receipt: lane 752, clipboard formats (SubQ writer)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-c0502673-2e977ce7934944ab`
+- Branch: `t3/752-clipboard-formats`, base `61bcb525`
+- Code head: `04378c5169f4c748da924fa9f932ca5cca69eb0b` (this receipt is a separate commit on top)
+- Owned: the Mac clipboard send path (`mac/clipboard.js`, `mac/mesh/clipboard.js`, `mac/clipboard-sample.js`), the helper's pasteboard text read, and `docs/tests.md`. No push, no app launch, no signing, no device, no real clipboard read or write.
+
+## The gap
+
+A local (non-Universal-Clipboard) copy skips the helper's `clipboardText` (`mac/clipboard-sample.js` returns the sample early when `info.remote` is false), so it is read through Electron: `clipboard.readText()` and `readClipImage`, which take plain text and `image/png` only. A copy that is only RTF or HTML, or only TIFF or HEIC, therefore looked empty and was never sent. The helper could already convert the picture formats (`TDClipboardImagePNG`); it could not read the rich text as text.
+
+## The fix
+
+- `mac-helper/Sources/macshare-helper/PasteboardText.swift`: `pasteboardPlainText` reads the string type, else RTF, else HTML as text. `main.swift`'s `clipboardText` uses it.
+- `mac/clipboard-sample.js`: `readFormats` asks the helper once for the same change count. Direct and Multi-device call it only when Electron's read found no text and no PNG; its text is sent as `clip {text}`, its PNG as `clip.image` (the existing picture path).
+- The wire did not change and `PROTOCOL_VERSION` was not bumped. An older app on the other side ignores nothing new; a helper reply without `text` or `png` keeps the old behaviour.
+
+## Tests, with exits
+
+Node v26.15.0 here (the repository's pinned version was not used for these runs). Swift 6.4.2.
+
+| Test | Before | After |
+|---|---|---|
+| `node shared/test/mac-clipboard-formats.js` | `1` (2 of 3 failed: rich-only text and TIFF/HEIC picture; the unknown-type case passed) | `0` (3 passed) |
+| `node shared/test/mac-mesh-clipboard.js` | `1` (the 2 new tests failed; the other 43 passed) | `0` (45 passed) |
+| `swiftc -I Sources/ClipboardImageBridge/include -o /tmp/pasteboard-formats Sources/macshare-helper/PasteboardText.swift test/pasteboard-formats.swift` then `/tmp/pasteboard-formats` (from `mac-helper/`) | `1` (compile: `cannot find 'pasteboardPlainText' in scope`) | build `0`, run `0` (`pasteboard formats: ok`) |
+
+After only, all `0`: `mac-clipboard-repeat`, `mac-clipboard-queue`, `mac-clipboard-tenure`, `clipimage`, `clip-skip-apps.test.js`, `node --check` on the changed JS files, the helper typecheck (`swiftc -typecheck ... Sources/macshare-helper/*.swift`), and `git diff --check`.
+
+The Swift test uses named pasteboards only. It proves RTF-only and HTML-only become text, TIFF-only and HEIC-only become a PNG, and an unknown type stays empty.
+
+## Not run
+
+- The full suite.
+- The app, Electron, or the person's real clipboard: the JS tests fake Electron and the helper reply; `nativeImage` is a stub. The helper conversion is proven on named pasteboards, not through a running helper.
+- Any device, signing or packaging.
+
+## Left, and why
+
+- Copies made while away go through the away queue and the away poll, which still read Electron's text only. A rich-only copy made then is not queued. That is a separate queue path; this lane fixes live sending.
+- `shared/clipimage.js` `readClipImage` still takes `image/png` only. On the Mac the helper now does the conversion; the non-Mac picture path is unchanged.
