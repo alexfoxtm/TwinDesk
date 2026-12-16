@@ -227,6 +227,10 @@ class FileSend extends EventEmitter {
     // none, and no Forget can attribute it.
     const device = session ? (session.deviceId || session.name || '') : (typeof this.server.id === 'string' ? this.server.id : '');
     if (device) b.device = device;
+    // The pairing lifetime id of the authenticated connection that made it, kept on the batch: a
+    // disconnect or a reconnect in the other direction must not restamp its remainder with another.
+    const pair = this.server.current && typeof this.server.current.pairId === 'string' ? this.server.current.pairId : '';
+    if (pair) b.pair = pair;
     this.batches.set(batch, b);
     const offered = [];
     for (const [index, f] of list.entries()) {
@@ -284,6 +288,12 @@ class FileSend extends EventEmitter {
   forgetDevice(id) {
     if (typeof id !== 'string' || !id) return;
     this.outbox.forgetDevice(id);
+    this.retireDevice(id);
+  }
+
+  // The device's active batches, dropped before its socket tears down (the outbox is another's).
+  retireDevice(id) {
+    if (typeof id !== 'string' || !id) return;
     for (const [batch, b] of [...this.batches]) {
       // The batch's own device first: a replacement in the slot is not who it was made for.
       const c = b.owner || this.server.current;
@@ -312,10 +322,12 @@ class FileSend extends EventEmitter {
     const b = this.batches.get(batch);
     if (!b || !b.list) return null;
     const rest = b.list.filter((f) => !b.arrived.has(f.rel));
-    // The batch's own session, not whoever is connected now: Pause after a replacement must keep
-    // A's file for A, also when no session is connected at all.
+    // The batch's own session and lifetime, not whoever is connected now: Pause after a replacement,
+    // or the closing socket after a reconnect in the other direction, must keep A's file for A.
     const c = b.owner || this.server.current;
-    return this.outbox.keep(rest, { why, cont: b.cont || batch, name: b.name, peer: c ? { id: c.deviceId || c.name || '', name: c.name || '', pair: c.pairId || '' } : null });
+    const id = b.device || (c ? (c.deviceId || c.name || '') : '');
+    const pair = b.pair || (c ? (c.pairId || '') : '');
+    return this.outbox.keep(rest, { why, cont: b.cont || batch, name: b.name, peer: id ? { id, name: c ? c.name || '' : '', pair } : null });
   }
 
   // A batch gone quietly (paused, or kept for later): not listed as failed.
@@ -486,7 +498,14 @@ class FileSend extends EventEmitter {
   // A batch belongs to the session that made it (Direct): the same authenticated context keeps it
   // across a socket promotion, a new welcome replaces it. Mesh's scoped peer already binds it.
   _batchOf(f) { return f && f.batch ? this.batches.get(f.batch) : null; }
-  _owns(b) { return !b || !b.owner || b.owner === this.server.current; }
+  _owns(b) {
+    // The batch's lifetime, not whoever holds the id later: another saved direction is not it.
+    if (b && b.pair) {
+      const c = this.server.current;
+      if (!c || c.pairId !== b.pair) return false;
+    }
+    return !b || !b.owner || b.owner === this.server.current;
+  }
   _from(b, ctx) { return !b || !b.owner || b.owner === ctx; }
 
   _finish(id, ok, info) {

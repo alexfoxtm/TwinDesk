@@ -20047,3 +20047,61 @@ Node: `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH=$HOME/Projects/mj/bobo-audi
 - A token rotated by a grant now moves the entries. A manual pairing again (not a grant) still leaves an old entry listed and unsent, and an entry from the other mode's pairing in the shared `outbox.json` waits for that mode.
 - If the app quits between the host's pairing save and the outbox move, the entries stay at the old lifetime until the next grant; if the grant is never sent again, they stay listed and unsent.
 - Android's `Files.Waiting` was not changed: this lane's rotation events are the Mac's.
+
+## Lane 626, round 2: one pairing lifetime id
+
+Base `td/waiting633` (a183c62e, the round-1 work on current main). Branch `t3/626-lifetime`. The token-hash lifetime and the `rebind`/`grant` machinery are gone.
+
+### Where the id is made, kept, shared and dropped
+
+- Made: `mac/pairing.js` and `mac/mesh/pairing.js` `_maybeFinish` (a manual/QR pairing on the host), `mac/link.js` and `mac/mesh/link.js` `_onPairOk` (the guest), `mac/mesh/links.js` `addGrant` (a new mesh host, or a changed certificate), and `mac/mesh/pairing.js` `grantFor` when there is no continuity proof. It is `P.randomHex(16)`.
+- Kept: in `paired.json` (host) and `hosts.json` (guest), through every token grant, and on the batch (`b.pair`), the saved entry (`pair`) and `last` (`pair`). `Session.pairId` and both `pairIdOf` read the saved record.
+- Shared: only inside one saved record and the sessions that use it. The two directions of one pair are two records; nothing saved proves they are one installation (the host record keeps no peer certificate fingerprint), so they keep two ids. One live session holding both would prove it, but its value cannot outlive the disconnect, so it is not merged.
+- Dropped: `pairing.forget`, `links.forget`, `link.forget` (Forget), and a manual or QR pairing replaces the record.
+
+### Upgrade
+
+| Saved record / entry | Converted to | When |
+|---|---|---|
+| `paired.json` entry, no `lifetime` | `P.pairIdOfHash(tokenHash)` | once at load, saved before use |
+| `hosts.json` / mesh `hosts.json` entry, no `lifetime` | `P.pairIdOfToken(token)` | once at load, saved before use |
+| outbox entry with `pair` (round 1) | unchanged | it matches the upgraded record's id |
+| outbox entry with no `pair` (main) | unchanged | never sent on a guess, stays listed for Remove |
+| outbox entry with any other `pair` | unchanged | stays waiting, visibly |
+
+The old pairing value becomes the id, so the round-1 entries keep working; nothing is moved after the record's first save.
+
+### Items
+
+1. High, two directions: `mac/filesend.js` records `b.pair` from the authenticated connection at batch creation, `_owns` refuses another lifetime and `_keepRest` stamps the remainder with `b.pair`. `Outbox.resume` returns false and leaves the row paused when another lifetime holds the id. `Session.pairId` reads the saved record. Before: `mac/mesh/test/sendset.test.js` exit 1 (4 passed, 7 failed, including the identity test); `shared/test/outbox.js` exit 1 (`another lifetime holds the id: no success`); `mac/test/direct-pairing.test.js` exit 1 (3 pass, 2 fail). After: 0, 0, 0 (5 pass).
+2. Medium, grant then Resume: before, `a grant while paused…` and `two grants then Pause and reconnect…` FAILED on a183c62e; after, passed.
+3. Medium, guest quit between move and save: `mac/mesh/test/autojoin.test.js` drives `addGrant` with a storage whose next write throws. Before: exit 1 (`the old pairing value becomes the id`). After: exit 0. The lifetime is not part of the token change, in memory or on disk, so there is no window.
+4. High, Multi-device guest: `SendSet.forgetDevice` retires the device's sender first (`FileSend.retireDevice`) and also runs on a link `remove` (remote Forget / BAD_TOKEN), clearing `last`. Before: Forget during send, refused token and manual re-pair FAILED on a183c62e. After: passed.
+5. High, `grantFor` reusing an id: the lifetime is kept only when a live authenticated session carries the old one, else a new one is made. `mac/mesh/test/regrant.test.js`: before exit 1 (`and it is saved before use`), after exit 0. `docs/protocol.md` and `docs/multi-device.md` no longer promise it without condition.
+6. Tests: the direction test now asserts both real roles (`Session.pairId` for the guest link and the host ctx) equal their saved records, and that a grant does not change either. Reverting `Session.pairId` to a token hash fails it. The Forget paths are driven through the real hub `forgetPeer` and the real link removal; the Electron `ipc.js` handler is a one-line call to them and is not itself instantiated.
+
+### Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Shared outbox | `node shared/test/outbox.js` | `0` |
+| Mesh outbox | `node shared/test/filedrop-mesh.js` | `0` |
+| Mesh sender set | `node mac/mesh/test/sendset.test.js` | `0` (11 passed) |
+| Guest Forget | `node mac/test/filesend-guest-forget.test.js` | `0` (4 passed) |
+| Direct outbox owner | `node --test mac/test/filesend-outbox-owner.test.js` | `0` (10 passed) |
+| Auto-join | `node mac/mesh/test/autojoin.test.js` | `0` |
+| Re-grant | `node mac/mesh/test/regrant.test.js` | `0` |
+| Notification launch | `node mac/test/notif-launch.test.js` | `0` (36 passed) |
+| Direct pairing | `node mac/test/direct-pairing.test.js` | `0` (5 passed) |
+| Syntax | `node --check` on every changed `.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+Node: `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules`. Base runs used a detached worktree of a183c62e in `~/orca/tmp/lane633-base` with only the changed test files copied in, then `git worktree remove --force`.
+
+### Limits
+
+- No device, radio or transfer: synthetic contexts and a stub peer for Direct; a real hub over loopback and a raw client for Multi-device. Nothing was signed, installed or sent.
+- The mutual pair (each computer paired with the other) is covered by the lifetime mismatch rule and the manual re-pair test, not by a separate two-way dial test.
+- The Electron `ipc.js`/services layer is not instantiated; the hub and link paths it calls are.
+- `notif-launch.test.js`'s fixture now names the saved lifetime; it passes on the base too, since the base derives the same value from the token hash.
+- `android/` was not edited (Lane 632 owns it).

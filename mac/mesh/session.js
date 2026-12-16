@@ -121,14 +121,12 @@ class Session extends EventEmitter {
     return this.linkUp ? 'host' : 'guest';
   }
 
-  // The pairing lifetime of the live connection, as the host's ctx or the guest link's token
-  // gives it. A notification click carries it, so a click from before Forget + a fresh pairing
-  // refuses while a reconnect of the same pairing stays valid.
+  // The pairing lifetime id of the live connection, from the saved record: the host's ctx or the
+  // guest link's entry. A notification click carries it, so a click from before Forget + a fresh
+  // pairing refuses, while a reconnect or a token grant of the same pairing stays valid.
   get pairId() {
-    if (this.linkUp && this.link && this.link.pairing && this.link.pairing.token) {
-      // Same value as the host's ctx.pairId for that credential: the stored side keeps the token
-      // hash, this side has the token, so hash it once more before the lifetime hash.
-      return P.sha256Hex('notif pair:' + P.sha256Hex(this.link.pairing.token));
+    if (this.linkUp && this.link && this.link.pairing) {
+      return typeof this.link.pairing.lifetime === 'string' ? this.link.pairing.lifetime : '';
     }
     return this.hostUp && this.ctx.pairId ? this.ctx.pairId : '';
   }
