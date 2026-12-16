@@ -13965,3 +13965,14 @@ The harness is `~/orca/tmp/switch-ring-transition/check.js` copied to `~/orca/tm
 - Source-level CSS and contrast arithmetic plus a synthetic rendered layout check: no real browser focus state for every accent, mode and style, and no accessibility tree.
 - Only these three checks ran; not the full hosted gate, and no Android, iOS or Mac build.
 - The receipt delta is copied verbatim from its source commits; their own Limits sections still apply.
+
+### 2026-12-15 — Deck completion fixture
+
+Integrated the exact shared/test/deck.js from 44336a6a. Each tile run waits
+for a fresh DECK_DONE matching its id and for the phone Deck to clear its busy
+flag. Both waits are bounded. The fixture checks a delayed reply against an old
+reply and checks timeout on a missing reply.
+
+Node 22.24.0 on the combined tree ran shared/test/deck.js and node --check
+shared/test/deck.js with exit 0 each. git diff --cached --check exited 0 for
+the fixture. Synthetic server and helper calls only. No live device or action.

@@ -202,14 +202,41 @@ const fakeSys = {
   assert.strictEqual(M.find(settings.deck, 'sc').action.path, '/Users/me/backup.command');
   assert.strictEqual(M.find(settings.deck, 'sc').label, 'Nightly');
 
+  // A fresh answer to this run, never one left over from an earlier one, and never waiting forever.
+  const waitForDone = (srv, id, ms = 5000) => new Promise((resolve, reject) => {
+    const real = srv.sendToClient;
+    const timer = setTimeout(() => { srv.sendToClient = real; reject(new Error(`no DECK_DONE for ${id} within ${ms}ms`)); }, ms);
+    srv.sendToClient = (m) => {
+      real.call(srv, m);
+      if (m.t !== T.DECK_DONE || m.id !== id) return;
+      clearTimeout(timer);
+      srv.sendToClient = real;
+      resolve(m);
+    };
+  });
+  const phoneDeck = d.unit();
   const tileRun = async (action, id = 'tt') => {
     settings.deck = M.normalize({ spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', tiles: [{ id, x: 0, y: 0, action }] }] }] });
     calls.length = 0;
     helperSent.length = 0;
+    const done = waitForDone(server, id);
     server.emit(`t:${T.DECK_RUN}`, { id });
-    await new Promise((r) => setTimeout(r, 70));
-    return server.last(T.DECK_DONE);
+    const answer = await done;
+    // One tile at a time: the next run waits out the gap after this one, as a person tapping would.
+    for (let end = Date.now() + 2000; phoneDeck.busy; await new Promise((r) => setTimeout(r, 5))) {
+      if (Date.now() > end) throw new Error(`the deck stayed busy after ${id}`);
+    }
+    return answer;
   };
+  // The wait itself: a late answer is taken over the one before it, and a missing one gives up.
+  {
+    const proof = new FakeServer();
+    proof.sendToClient({ t: T.DECK_DONE, id: 'tt', ok: true, why: 'earlier' });
+    const delayed = waitForDone(proof, 'tt', 500);
+    setTimeout(() => proof.sendToClient({ t: T.DECK_DONE, id: 'tt', ok: true, why: 'delayed' }), 30);
+    assert.strictEqual((await delayed).why, 'delayed', 'a delayed answer, not the earlier one');
+    await assert.rejects(waitForDone(proof, 'tt', 50), /no DECK_DONE/, 'a missing answer gives up');
+  }
   assert.strictEqual((await tileRun({ k: 'script', path: '/x.command' })).ok, true);
   assert.deepStrictEqual(calls[0], ['script', '/x.command']);
   assert.strictEqual((await tileRun({ k: 'script', path: '' })).why, 'No script set for this tile');
