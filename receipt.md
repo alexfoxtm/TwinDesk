@@ -21663,3 +21663,191 @@ Not re-measured, and the palette was not touched: round 1's measured list stands
 - The small windows run with fake preload globals except notifpop and proximity-lock, whose real preloads run with a stub ipc; the rest of their preload-filled content and any IPC state are not exercised.
 - A room path the 11 states do not reach is not measured; light mode, the owner's real window size and real Electron focus are not exercised.
 - The app was not launched, and nothing was signed, pushed or sent to a device.
+
+# Receipt: Deck layout merge both ways, and the phone's save base (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f254eb6c-0d6fde1833b20cd3`, branch `t3/649-deck-phone-merge`, from `td/deck661` (`d354e70b`, one commit on `td/deck657`), clean before the work. No push, no stash, no reset.
+- Commits: `c8343985` (the merge and the Deck page), then this section's commit (the phone's base revision and the computer's save).
+- Lane 635's `5c069757` was not built on. Its merge test file was taken as the expected results, and its replay-based merge was replaced by the design below.
+
+## Design
+
+One pure `M.merge(base, mine, theirs, prefer)` in `shared/deck-model.js`. `base` is the last layout both sides had; a side that did not change a value takes the other side's. Per space, page, tile (by id, within its page), step and field:
+
+- both changed the same field: the named winner, the later edit (`mine` for the Mac's save window, `theirs` for a phone save arriving at the computer);
+- deleted on either side stays deleted; added on either side stays with its own id and contents;
+- an action whose kind one side changed is taken whole, never mixed field by field (a step wait never lands in a media action);
+- a list with ids (spaces, pages, tiles, layouts, sets) merges by id; a list without (a macro's steps, a layout's zones) by place while the lengths agree;
+- the result goes through `M.normalize()`, so two pages both deleted still leaves one.
+
+On the Deck page (`shared/ui-deck.js`) a push that arrives while a field has the keyboard, a gesture is held or the 300 ms save waits is kept aside as `theirs`; the controls keep working on `mine`, the layout they were drawn for; `M.merge(base, mine, theirs, 'mine')` runs when the field is left, the gesture ends or the edit is saved. A save due while another tab is shown waits for the page and merges the push it never rendered. Side controls act by the page id, tile id and action kind they were drawn for: a drop or resize on a tile the waiting push deleted changes nothing, Rows/Columns/Move/Delete page recheck the page, Try and the action fields refuse a changed action kind, and a size the waiting push has no room for is refused.
+
+On the computer (`shared/deck.js`) each phone session numbers the layouts it sends (`rev: 'r12'`) and keeps the last 16 in memory. A `deck.save` may carry `base: rev`; the computer merges the phone's edit onto its current layout from that base and pushes the result. An older phone sends no base, an older computer ignores it (`PROTOCOL_VERSION` unchanged), and a base no longer known (restart, too old) falls back to taking the whole layout.
+
+## The wire field
+
+- `deck.layout {layout, rev, can, caps, mac, platform}`: the layout's revision, reused while the layout is unchanged.
+- `deck.save {layout, base}`: the revision the edit was made from; absent from an older phone.
+- Documented in `docs/protocol.md` (## Deck), `docs/capabilities.md`, and `shared/protocol.js` / `shared/deck.js` comments.
+- Android `Deck.kt`: `rev` read from `deck.layout`, cleared on welcome/close, put in `deck.save` as `base` when non-empty.
+- iOS `DeckWire.swift` (new, Foundation only) reads `rev` and builds `deck.save`; `Deck.swift` uses it.
+
+## Tests and exits (read from the logs)
+
+| Check | Before | After |
+|---|---|---|
+| `node shared/test/deck-merge.js` (model + fixture + computer save) | exit 1 on the base `shared/deck.js` (`'undefined' == 'string'`, no rev; 21 ui checks on the base `ui-deck.js`) | exit 0 |
+| `node shared/test/ui-deck-merge.js` (29 checks) | exit 1, 21 FAIL against the base `shared/ui-deck.js` | exit 0, 29 ok |
+| `node shared/test/deck.js` | exit 0 | exit 0 |
+| `node shared/test/ui-deck-refresh.js`, `-field.js`, `-grid.js`, `-menu.js`, `-picker.js`, `-drag-refresh.js` | exit 0 each on the base | exit 0 each |
+| `android/.../DeckSaveBaseTest` (3 tests) | exit 1 on the base `Deck.kt` (2 failed: `saveCarriesTheBaseRevision`, `theNewestRevisionIsTheBase`; the no-revision fallback passes there too) | exit 0 |
+| `ios/test/deck-save.swift` (`swiftc` Proto + DeckWire + test) | no `DeckWire` on the base, so it does not compile | exit 0 |
+| iOS whole-app build (`xcodegen` + `xcodebuild -sdk iphoneos`, after `network/build.sh ios`) | not run | exit 0, **BUILD SUCCEEDED** |
+| `node shared/test/deck-browser-focus.js` (Chrome) | not run before | exit 0, 63/63 checks, 46.3 s |
+
+The shared fixture is `shared/test/fixtures/deck-save.json`, read by all three: the JS merge and computer save, `DeckSaveBaseTest.kt`, and `deck-save.swift`.
+
+## Mutation table (one rule removed in a scratch copy or restored copy, then restored)
+
+| Rule removed | Test | Exit |
+|---|---|---|
+| `M.merge`: a value deleted on either side stays deleted | `deck-merge.js` | 1 |
+| `M.merge`: an action whose kind changed is taken whole | `deck-merge.js` | 1 |
+| `M.merge`: lists with ids merge by id | `deck-merge.js` | 1 |
+| `M.merge`: a side that did not change takes the other's value | `deck-merge.js` | 1 |
+| `ui-deck.js`: `base` is its own copy, not shared with `L` | `ui-deck-merge.js` | 1 (`a push during typing is kept and saved with the next edit`) |
+| `ui-deck.js`: a push during typing, a gesture or a save is kept aside | `ui-deck-merge.js` | 1 (`a push in the save window keeps the local edit and its own`) |
+| `deck.js`: the save merges from its base | `deck-merge.js` | 1 (`both edits are kept`) |
+| `deck.js`: the revision history is bounded | `deck-merge.js` | 1 (`a revision older than the history falls back`) |
+| Android `Deck.kt` at its base (no base in the save) | `DeckSaveBaseTest` | 1, 2 of 3 failed |
+| iOS `DeckWire`: base always set | `deck-save.swift` | 1 (`with no revision, no base`) |
+| iOS `DeckWire`: rev never read | `deck-save.swift` | 1 (`the layout's revision is read`) |
+
+Each mutation was restored and the file compared by md5 with its copy (one hash).
+
+## What was not checked or is left
+
+- The phone UI was not driven on a device: the Android test exercises the real `Deck` object and link frames under Robolectric, the iOS test the real `DeckWire`; no screen, tap or drag ran.
+- A push while the person is dragging or typing: checked by reading both editors (`Deck.kt` `remember(id)` and `DeckTileEditor`'s `@State` keep the draft across a layout push) and by the synthetic-DOM page tests; not on a device.
+- Multi-device: each computer keeps its own `settings.deck` and its own Deck per phone link; nothing changed there.
+- The whole-app iOS build used the local network cache and a scratch DerivedData; it is a build, not a run.
+
+# Receipt: lane 649 round 2, the three review faults (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f254eb6c-0d6fde1833b20cd3`, branch `t3/649-deck-merge2`, from `td/deck680` (`1adced33`, the two lane 649 commits on today's main). Clean before the work. No push, no stash, no reset.
+- Commits: this section's commit.
+
+## The three faults and their fixes
+
+1. **A change then undone before the answer came back.** Two saves from the phone carried the same base; the second equalled the base, so the merge took the computer's side and the undone change returned (`deck649-undo.js` printed `Changed`). After a save is taken, `shared/deck.js` now stores what the phone sent as this session's layout for that base (`history.set(base, M.normalize(m.layout))`). The phone's next save starts from it: a change then undone ends undone, and a computer edit between the saves survives. The bounded history is unchanged.
+2. **`offscreen()` read `n.parent`.** That property exists only in the stand-in DOM; a browser has `parentElement`, so a page hidden by its container was never seen as hidden. `shared/ui-deck.js` now walks `parentElement`, and `shared/test/ui-deck-merge.js`'s stand-in sets `parentElement` and no longer has `parent`. The stand-in-only property was the only one introduced by the change; the older stand-ins in other Deck tests still carry their own `parent`, which this change does not use.
+3. **A phone editor wrote every field it showed.** The tile editor on both phones saved label, icon, color, w, h and action with the newest layout as base, undoing a field the computer changed meanwhile. The rule is now plain model code on each platform: `DeckPatch.changed(base, now, fields)` (iOS `DeckPatch.swift`, Android `DeckPatch.kt`) returns only the fields that differ (key order ignored, an action one field). The tile editor keeps the tile as it was when it opened and writes that patch onto the live tile by id; a tile that is gone is not written. `Deck.edit` on both phones now saves only when the layout really changed, so an empty patch sends nothing. iOS has only the tile editor (`DeckTileEditor`); its other Deck edits (orientation, swipe, add/delete page, add/delete tile, sets) each write one field or a structural change by id, and the settings toggles one field. Android's only editor writing a whole existing object is `TileEditor`; the others create or remove by id.
+
+## Tests and exits (read from the logs)
+
+| Fault | Test | Before | After |
+|---|---|---|---|
+| 1 | `node shared/test/deck-merge.js` (change+undo, add+delete, and with a computer edit between) | exit 1, `the undo ends undone` (with `history.set` removed) | exit 0 |
+| 1 | `deck649-undo.js` against this tree | printed `Changed` on the base | prints `A` (the old label) |
+| 2 | `node shared/test/ui-deck-merge.js` (30 checks) | exit 1, `a save due while the Deck tab is hidden saves nothing` (with `.parent`) | exit 0 |
+| 2 | `node shared/test/deck-browser-focus.js` (Chrome, 67 checks, the new case 7) | exit 1, case 7 2/4 (with `.parent`) | exit 0, 67/67, 49.8 s |
+| 3 | `ios/test/deck-patch.swift` (`swiftc` Proto + DeckPatch + test) | exit 1, 5 fail (with `changed()` returning every field) | exit 0 |
+| 3 | `android/.../DeckPatchTest` (4 tests) and `DeckSaveBaseTest` (4 tests) | exit 1 (all 4 DeckPatchTest tests) with the base comparison removed | exit 0 |
+| all | `shared/test/deck*.js` and `shared/test/ui-deck*.js` | | exit 0 each (16 files) |
+| all | `ios/test/deck-save.swift` | | exit 0 |
+| all | whole-app iOS typecheck (all 89 sources, iPhoneOS SDK, the network module map from `ios/Vendor`) | | exit 0 (warnings only) |
+
+## Mutations (one rule removed, then restored and compared by md5)
+
+| Rule removed | Test | Exit |
+|---|---|---|
+| `deck.js`: the base keeps what the phone sent | `deck-merge.js` | 1 (`the undo ends undone`) |
+| `ui-deck.js`: `parentElement` in `offscreen()` | `ui-deck-merge.js` | 1 (`a save due while the Deck tab is hidden saves nothing`) |
+| `ui-deck.js`: `parentElement` in `offscreen()` | Chrome case 7 | 1 (2/4, `{"a":"Typed","b":"Beta"}`) |
+| iOS `DeckPatch.changed`: the base comparison | `deck-patch.swift` | 1 (5 fail) |
+| Android `DeckPatch.changed`: the base comparison | `DeckPatchTest` | 1 (4 failed) |
+
+## What was not checked
+
+- No device, screen, tap or drag ran. The tile editors' use of the patch is code-read and typechecked (all iOS sources) or compiled (Android), not driven through their Composables/SwiftUI views; the patch rule itself is tested on both platforms.
+- iOS `Deck.edit`'s no-op guard is code-read and typechecked; Android's is covered by `DeckSaveBaseTest.anEditThatWritesNothingSavesNothing`.
+- Multi-device is unchanged: each computer keeps its own Deck and `settings.deck`.
+
+# Receipt: lane 749, the Deck merge's six review findings (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-1e858f84-9753cac73a6ab4c5`, branch `t3/749-deck-merge`, switched from `974dc4eb` (`td/deck711`, the commit the review held). Clean before the work. No push, no fetch, no worktree, no stash, no reset.
+- Commits: this section's commit.
+
+## The six findings and their fixes
+
+1. **High, base and echo.** `shared/ui-deck.js`: every save now moves `base` to a copy of what was saved (`base = M.normalize(L)`, in the 300 ms timer, in the deferred save when the page shows again, and in the new flush), and every push moves it too: a push equal to the layout the page shows clears one kept aside (`theirs = null`) and sets `base` to it. Before, an equal echo left both stale, so the next save merged an older push: a tile deleted on the phone came back and an undone rename returned. A push that is not equal and is kept aside still replaces `theirs` only; `base` stays the common ancestor until `applyTheirs()` merges it, or the pushed edit would be hidden.
+2. **High, the Open tile's echo.** `shared/deck.js`: the phone's save is merged from normalized layouts on all three sides (`M.merge(M.normalize(known), M.normalize(current), fromPhone, 'theirs')`). A device gets a local tile's action without its path (`{k: open, set: true}`), which normalizes to `{k: open, path: ''}`; compared against the unnormalized base and current, the phone's echo of a tile it never touched looked like an edit and the computer's change of that tile's action was wiped. `fromDevice` still puts this computer's paths back after the merge.
+3. **High, place and size.** `shared/deck-model.js` `M.merge`: a tile's `x, y, w, h` and a page's `cols, rows, fit` are each merged as one value (a side that did not change it takes the other's, both changed it: the winner's), never field by field. A tile the merge displaces is put back by `settle()`: its own place and size, then any free cell, then the other sides' own place and size (the losing move or resize undone), then a row more, then a 1×1 cell, and a page of its own at worst. Both the tile dropped by `normalize()` after the merge and a tile moved onto a page are placed this way: a tile is never dropped silently.
+4. **Medium, hiding or closing.** `shared/ui-deck.js`: a save still waiting when the Deck window is hidden (`visibilitychange` with `document.hidden`) or closed (`pagehide`) is sent then, merging what arrived first, since the page may never be shown again to send it. A hidden tab still waits for the tab, as before.
+5. **Medium, order.** `M.merge`'s list merge keeps the order of the side that changed it relative to base, not the preferred side's: a page or tile reordered by the non-preferred side stays. Both changed it: the preferred side's.
+6. **Medium, tiles across pages.** `M.merge`: a tile id that is unique in every side and whose page changed is merged by id across the whole layout (its value from all three sides, its page from the three page ids), then placed on that page, or on the page it was on before the move when that page was deleted. A move plus a relabel keeps the relabel, and a move onto a page since deleted keeps the tile.
+
+## Tests and exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| The merge's model cases, the six new ones included | `node shared/test/deck-merge.js` | 0 (`model ok`, `save base ok`) |
+| The Deck page's merge cases, the three new ones included (34 checks) | `node shared/test/ui-deck-merge.js` | 0 |
+| The Chrome hidden-save case (4 checks) | `node shared/test/deck-browser/deck-hidden-save.js` | 0 (4/4) |
+| Every other Deck node test: `deck-android`, `deck-apps`, `deck-catalog`, `deck-ios`, `deck-look`, `deck-obs-ipc`, `deck`, `ui-deck-drag-refresh`, `ui-deck-field`, `ui-deck-grid`, `ui-deck-menu`, `ui-deck-picker`, `ui-deck-refresh` | `node <file>` | 0 each |
+
+## Mutations (one rule removed from a copy of the file, the test run, the file restored)
+
+| Rule removed | Test | Exit |
+|---|---|---|
+| `ui-deck.js`: `base = M.normalize(L)` after a save | `ui-deck-merge.js` | 1 (`a rename the phone undid is not restored by the next save`) |
+| `ui-deck.js`: the equal push clears `theirs` and moves `base` | `ui-deck-merge.js` | 1 (`an echo push replaces one kept aside: the tile it had deleted stays`) |
+| `ui-deck.js`: the flush on hide or close | `ui-deck-merge.js` | 1 (`a save due when the window is hidden is saved`) |
+| `deck-model.js`: `x, y, w, h` merged as one value | `deck-merge.js` | 1 (the tile's whole place and size) |
+| `deck-model.js`: `cols, rows, fit` merged as one value | `deck-merge.js` | 1 (the page's whole grid) |
+| `deck-model.js`: the order from the side that changed it | `deck-merge.js` | 1 (the reorder stands) |
+| `deck-model.js`: the rescue of a tile `normalize()` dropped | `deck-merge.js` | 1 (the displaced tile is kept) |
+| `deck-model.js`: the cross-page tile match | `deck-merge.js` | 1 (the relabel made on the page it left is kept) |
+| `deck.js`: the three sides normalized before the merge | `deck-merge.js` | 1 (the Mac's action change stays) |
+
+## What was not checked
+
+- The full suite was not run, as asked: only the Deck's own node tests and the one Chrome case above. The other Chrome cases, the Android and iOS suites, and the app builds were not run.
+- No device, screen, tap, drag or install ran; no real contacts were messaged.
+- The geometry placement is exercised on node fixtures only; a page whose every cell is taken falls back to a page of its own, which no test drives (it needs a merge that fills a page).
+- Nothing was pushed: the branch is local, as the task asked.
+## Lane 644, hold: iOS signing and Calls stay quiet
+
+Opus 5.5 held claim 1. The shared synthetic state never opened iOS signing or a call, so those pages could still rebuild on a repeated push. Claims 2 and 3 held. This commit is the key fix on `t3/644-room-redraws2`. No re-review. This tip is not an ancestor of published main `61bcb525`, so it cannot fast-forward. Not pushed.
+
+The earlier browser section measured one made-up state (a Mac peer). iOS signing and an active call were outside that state. The synthetic test now counts a second identical push for iOS signing idle, a refresh in progress, a finished refresh, a failed refresh, and Calls during a call.
+
+`shared/ui-ios-sign.js` rebuilds the steps, the item list, and the finished or failed result only when that block's key changes. Credential rows and the certificate list compare `hidden` before writing. The card title and the install head use `setText`. The progress card stays hidden while idle (`shown` is false when there is no run and no last result), so the steps and result keys are not on the idle path.
+
+`shared/ui-calls.js` rebuilds the avatar only when the name, number, or photo changes. The subtitle uses `setText`. While the tones button is hidden, `tones.hidden` is written only when it is still showing.
+
+`docs/tests.md` names those states on the Mac window room refresh row.
+
+Checks in this worktree. The `NO_COLOR`/`FORCE_COLOR` warning is ignored.
+
+- `node --check` on `shared/ui-ios-sign.js`, `shared/ui-calls.js`, and `shared/test/mac-window-refresh.js`: exit 0 each.
+- `node shared/test/mac-window-refresh.js`: exit 0. `mac-window-refresh: ok (46 rooms, 2 left to another lane)`.
+- `node shared/test/ui-ios-sign.js`: exit 0 (`ui-ios-sign: ok`).
+
+Always-write mutants, one at a time, each restored before the next. Forcing the guarded rebuild makes the identical second push exit 1:
+
+- steps `if (true || stepsNow !== stepsKey)`: exit 1, `iOS signing, refresh running`.
+- items `if (true || itemsNow !== itemsKey)`: exit 1, `iOS signing, refresh running`.
+- result `if (true || resultNow !== resultKey)`: exit 1, `iOS signing, refresh finished`. The test stops at the first held failure, so the failed-refresh label was not the line that threw. Both states use that `replaceChildren`.
+- avatar `if (true || nextAvatar !== avatarKey)`: exit 1, `Calls, on a call`.
+- `setText` in `ui-ios-sign.js` always assigns `textContent`: exit 1, `iOS signing, idle`.
+
+Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 assert still passes. Measured earlier in this session, then restored:
+
+- steps key off: exit 0.
+- result key off: exit 0.
+- avatar key off: exit 1 on `a different caller still rebuilds the avatar`. That is the change path. The held call stayed quiet because the avatar was not rebuilt.
+
+After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
+
+OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
