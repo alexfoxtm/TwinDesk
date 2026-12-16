@@ -23,7 +23,8 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/twindesk-cache-retention.XXXXXX")
 bg_pids=()
 cleanup() {
   local pid
-  for pid in "${bg_pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+  # The + guard: macOS bash 3.2 treats an empty array as unbound under set -u.
+  for pid in ${bg_pids[@]+"${bg_pids[@]}"}; do kill "$pid" 2>/dev/null || true; done
   chmod -R u+rwX "$WORK" 2>/dev/null || true
   rm -rf "$WORK"
 }
