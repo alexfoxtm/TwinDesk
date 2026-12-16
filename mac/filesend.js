@@ -102,7 +102,8 @@ class FileSend extends EventEmitter {
       this.emit('policy');
       setImmediate(() => this.outbox.connected()); // after the other 'client' handlers: the session is set up
     });
-    server.on(`t:${P.T.DRAG_POLICY}`, (m) => {
+    server.on(`t:${P.T.DRAG_POLICY}`, (m, ctx, ws) => {
+      if (!this._live(ctx, ws)) return;
       this.peerDrag = m.accept !== false;
       this.emit('policy');
       this._changed();
@@ -124,7 +125,7 @@ class FileSend extends EventEmitter {
       }
       this._next();
     });
-    server.on(`t:${P.T.DRAG_END}`, (m) => this._dragEnd(m));
+    server.on(`t:${P.T.DRAG_END}`, (m, ctx, ws) => { if (this._live(ctx, ws)) this._dragEnd(m); });
     server.on(`t:${P.T.FILES_DONE}`, (m, ctx) => {
       if (this._from(this.batches.get(m.batch), ctx)) this._batchDone(m);
     });
@@ -454,6 +455,18 @@ class FileSend extends EventEmitter {
   _batchOf(f) { return f && f.batch ? this.batches.get(f.batch) : null; }
   _owns(b) { return !b || !b.owner || b.owner === this.server.current; }
   _from(b, ctx) { return !b || !b.owner || b.owner === ctx; }
+
+  // drag.policy and drag.end change a shared state (peerDrag) or end one of our drags, so they count
+  // only from the live session: a replaced socket must not set the policy or end a drag. Multi-device:
+  // a route's view carries the ingress socket it arrived on (`conn`, null once that socket is
+  // replaced). Direct: the sender is the current session, on a socket it still holds. A message with
+  // no sender named (an injected one, an older caller) is as before.
+  _live(ctx, ws) {
+    if (!ctx) return true;
+    if (this.server.route) return !!ctx.conn;
+    if (ctx !== this.server.current) return false;
+    return !ws || ws === ctx.ws || ws === ctx.alt;
+  }
 
   _finish(id, ok, info) {
     const f = this.outgoing.get(id);
