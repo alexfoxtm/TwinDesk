@@ -231,3 +231,186 @@ test('a hello waiting for the files engine rechecks its pairing before the welco
     await closed(ws);
   });
 });
+
+test('a session that lost its pairing is not resumed, and Forget leaves no grace', async (t) => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), `twindesk-direct-revoke-${process.pid}-`));
+  store.init(profile);
+  const tls = loadTestCert();
+  const hostId = crypto.randomUUID();
+  const deviceId = crypto.randomUUID();
+  const server = new Server({ keyPem: tls.keyPem, certPem: tls.certPem }, { hold: true });
+  const pairing = new Pairing(server, { macId: hostId, macName: 'Host Mac', fp: tls.fp });
+  let token = P.randomHex(32);
+  const seed = () => {
+    pairing.paired = [{ id: deviceId, name: 'Phone', os: P.OS.MAC, tokenHash: P.sha256Hex(token), pairedAt: Date.now(), lastSeen: Date.now() }];
+    pairing._save();
+  };
+  seed();
+  t.after(async () => {
+    server.endPhoneGrace();
+    server.close();
+    await waitFor(() => server.sockets.size === 0, 'the host sockets to close', 5000);
+    fs.rmSync(profile, { recursive: true, force: true });
+  });
+  server.https.listen(0, '127.0.0.1');
+  await once(server.https, 'listening');
+  const port = server.https.address().port;
+
+  const openSession = async (os = P.OS.MAC) => {
+    const c = await dial(port);
+    c.ws.send(JSON.stringify({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: deviceId, name: 'Phone', os, token }));
+    await waitFor(() => c.seen.some((m) => m.t === P.T.WELCOME), 'the welcome');
+    assert.ok(server.current, 'a session is live');
+    return { ...c, ctx: server.current };
+  };
+  const newSocket = async () => {
+    const before = new Set(server.sockets);
+    const c = await dial(port);
+    await waitFor(() => [...server.sockets].some((ctx) => !before.has(ctx) && !ctx.authed), 'the moving socket');
+    return { ...c, ctx: [...server.sockets].find((ctx) => !before.has(ctx) && !ctx.authed) };
+  };
+  const resume = (session, move) => server._resume(move.ctx, { t: P.T.HELLO, id: deviceId, resume: session.ctx.resumeKey });
+  const resumed = (seen) => seen.some((m) => m.t === P.T.WELCOME && m.resumed === true);
+  const badToken = (seen) => seen.some((m) => m.t === P.T.ERROR && m.code === P.E.BAD_TOKEN);
+  const settle = async (sockets) => {
+    for (const ws of sockets) { if (ws.readyState === 1) ws.close(); await closed(ws); }
+    await waitFor(() => server.sockets.size === 0, 'the sockets to go');
+    server.endPhoneGrace();
+  };
+
+  await t.test('Forget: the live session is revoked at once and cannot resume', async () => {
+    const session = await openSession();
+    const move = await newSocket();
+    let closedEvents = 0;
+    server.on('closed', (ctx) => { if (ctx === session.ctx) closedEvents += 1; });
+    try {
+      pairing.forget(deviceId);
+      assert.strictEqual(server.current, null, 'the authority is gone before the close event');
+      assert.strictEqual(session.ctx.resumeKey, '', 'the resume key is gone at once');
+      resume(session, move);
+      await waitFor(() => move.seen.some((m) => m.t === P.T.ERROR), 'the refusal on the moving socket');
+      assert.strictEqual(resumed(move.seen), false, 'no resumed welcome');
+      await waitFor(() => badToken(session.seen), 'BAD_TOKEN to the forgotten device');
+      await waitFor(() => closedEvents === 1, 'one close event for the features');
+    } finally {
+      await settle([move.ws, session.ws]);
+      seed();
+    }
+  });
+
+  await t.test('a released session cannot resume', async () => {
+    const session = await openSession();
+    const move = await newSocket();
+    try {
+      server.release();
+      resume(session, move);
+      await waitFor(() => move.seen.some((m) => m.t === P.T.ERROR), 'the refusal on the moving socket');
+      assert.strictEqual(resumed(move.seen), false, 'no resumed welcome');
+    } finally {
+      await settle([move.ws, session.ws]);
+      seed();
+    }
+  });
+
+  await t.test('a replaced credential cannot resume the old session', async () => {
+    const session = await openSession();
+    const move = await newSocket();
+    try {
+      pairing.paired = pairing.paired.map((x) => (x.id === deviceId ? { ...x, tokenHash: P.sha256Hex(P.randomHex(32)) } : x));
+      pairing._save();
+      resume(session, move);
+      await waitFor(() => move.seen.some((m) => m.t === P.T.ERROR), 'the refusal on the moving socket');
+      assert.strictEqual(resumed(move.seen), false, 'no resumed welcome');
+      assert.strictEqual(badToken(move.seen), true, 'the same refusal an unknown token gets');
+    } finally {
+      await settle([move.ws, session.ws]);
+      seed();
+    }
+  });
+
+  await t.test('a re-pair retires the session that was already live', async () => {
+    const session = await openSession();
+    const pair = await dial(port);
+    try {
+      const nonce = P.randomHex(16);
+      pair.ws.send(JSON.stringify({ t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: deviceId, name: 'Phone', os: P.OS.MAC, commit: P.commitOf(nonce) }));
+      await waitFor(() => pairing.pending, 'the pairing request');
+      pair.ws.send(JSON.stringify({ t: P.T.PAIR_REVEAL, nonce }));
+      await waitFor(() => pairing.pending && pairing.pending.code, 'the pairing code');
+      pairing.respond(true);
+      pair.ws.send(JSON.stringify({ t: P.T.PAIR_CONFIRM }));
+      await waitFor(() => pair.seen.some((m) => m.t === P.T.PAIR_OK), 'the pairing to finish');
+      await waitFor(() => badToken(session.seen), 'the old session revoked');
+      assert.strictEqual(server.current, null, 'no live session survives the new credential');
+    } finally {
+      await settle([pair.ws, session.ws]);
+      seed();
+    }
+  });
+
+  await t.test('Forget starts no grace, and ends one already running', async () => {
+    const opened = [];
+    try {
+      const session = await openSession(P.OS.ANDROID);
+      opened.push(session.ws);
+      pairing.forget(deviceId);
+      await waitFor(() => server.sockets.size === 0, 'the phone socket to close');
+      assert.strictEqual(server.phoneGrace, null, 'no grace for a forgotten phone');
+      seed();
+      const second = await openSession(P.OS.ANDROID);
+      opened.push(second.ws);
+      second.ws.close();
+      await closed(second.ws);
+      await waitFor(() => server.phoneGrace && server.phoneGrace.id === deviceId, 'the grace');
+      pairing.forget(deviceId);
+      assert.strictEqual(server.phoneGrace, null, 'Forget ends it');
+    } finally {
+      await settle(opened);
+      seed();
+    }
+  });
+  await t.test('a refused phone hello yields the session only after the credential check', async () => {
+    seed();
+    const realBusy = pairing.busy;
+    const realYield = pairing.yieldTo;
+    let yielded = 0;
+    pairing.busy = () => true;
+    pairing.yieldTo = () => { yielded += 1; };
+    const holdEngine = () => {
+      let release;
+      const ready = new Promise((resolve) => { release = resolve; });
+      server.fxOn = true;
+      server.fx2Port = () => 4711;
+      server.fx2Wait = () => ready;
+      return release;
+    };
+    const waiting = () => [...server.sockets].some((ctx) => !ctx.authed && ctx.pendingId === deviceId && ctx.fx2Waited);
+    const phoneHello = () => ({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: deviceId, name: 'Phone', os: P.OS.ANDROID, token, fx: 1, fx2: 1 });
+    try {
+      const release = holdEngine();
+      const refused = await dial(port);
+      refused.ws.send(JSON.stringify(phoneHello()));
+      await waitFor(waiting, 'the hello to wait for the files engine');
+      pairing.paired = pairing.paired.map((x) => (x.id === deviceId ? { ...x, tokenHash: P.sha256Hex(P.randomHex(32)) } : x));
+      release();
+      await waitFor(() => badToken(refused.seen), 'the refusal');
+      assert.strictEqual(yielded, 0, 'the refused hello did not end the session');
+      await settle([refused.ws]);
+
+      seed();
+      const acceptedRelease = holdEngine();
+      const accepted = await dial(port);
+      accepted.ws.send(JSON.stringify(phoneHello()));
+      await waitFor(waiting, 'the second hello to wait');
+      acceptedRelease();
+      await waitFor(() => accepted.seen.some((m) => m.t === P.T.WELCOME), 'the welcome');
+      assert.strictEqual(yielded, 1, 'an accepted phone still yields at the commit');
+      await settle([accepted.ws]);
+    } finally {
+      pairing.busy = realBusy;
+      pairing.yieldTo = realYield;
+      server.endPhoneGrace();
+    }
+  });
+
+});

@@ -138,6 +138,13 @@ class Server extends EventEmitter {
     if (!c || tmp.embeddedPeer || c.embeddedPeer || !c.resumeKey || msg.resume !== c.resumeKey || msg.id !== c.deviceId) {
       return this.fail(tmp, P.E.BAD_MESSAGE, 'Nothing to resume');
     }
+    // A session that is closing (Forget, Disconnect, a takeover) or whose pairing is no longer the
+    // stored one is not live authority: the move must not revive it.
+    if (c.expectedClose || c.released) return this.fail(tmp, P.E.BAD_MESSAGE, 'Nothing to resume');
+    if (typeof c.credentialCheck === 'function' && !c.credentialCheck()) {
+      this._revokeCtx(c, P.E.BAD_TOKEN, 'Not paired with this Mac');
+      return this.fail(tmp, P.E.BAD_TOKEN, 'Not paired with this Mac');
+    }
     this.sockets.delete(tmp);
     this.laptopPower?.dropCtx(c); // the session moved: both old sockets lose their watch
     const ws = tmp.ws;
@@ -339,7 +346,6 @@ class Server extends EventEmitter {
     // before anyone is evicted or welcomed. A no is the same refusal an unknown token gets.
     if (typeof ctx.credentialCheck === 'function') {
       const ok = ctx.credentialCheck();
-      ctx.credentialCheck = null;
       if (!ok) return this.fail(ctx, P.E.BAD_TOKEN, 'Not paired with this Mac');
     }
     if (typeof ctx.reclaimGate === 'function') {
@@ -457,16 +463,29 @@ class Server extends EventEmitter {
     return guest?.deviceId || '';
   }
 
-  // Close every socket that belongs to a device id (used by Forget). A hello still waiting for its
-  // welcome has no deviceId yet, only pendingId: mark it released so its deferred commit cannot run.
-  closeDevice(deviceId, code, message) {
-    this.emit('forget', deviceId);
+  // Take a live session's authority away now, before its close callback: Forget, or a re-pair that
+  // replaced the stored credential. The socket still gets its one close event afterwards.
+  _revokeCtx(ctx, code, message) {
+    ctx.released = true;
+    ctx.resumeKey = '';
+    if (this.current === ctx) this.current = null;
+    this.fail(ctx, code, message);
+  }
+
+  // Revoke every socket of a device id: an authenticated session, a hello still waiting for its
+  // welcome (pendingId only), and a phone's grace. No 'forget' event: a re-pair is not a Forget.
+  revokeDevice(deviceId, code, message) {
+    if (this.phoneGrace && this.phoneGrace.id === deviceId) this.endPhoneGrace();
     for (const ctx of [...this.sockets]) {
       if (ctx.deviceId !== deviceId && ctx.pendingId !== deviceId) continue;
-      this.laptopPower?.dropCtx(ctx);
-      if (!ctx.authed) ctx.released = true;
-      this.fail(ctx, code, message);
+      this._revokeCtx(ctx, code, message);
     }
+  }
+
+  // Close every socket that belongs to a device id (used by Forget).
+  closeDevice(deviceId, code, message) {
+    this.emit('forget', deviceId);
+    this.revokeDevice(deviceId, code, message);
   }
 
   close() {
