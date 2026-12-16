@@ -21318,3 +21318,23 @@ Coverage row updated: `docs/tests.md` · Connection Doctor route.
 - `mac/menu-bar-title.js` now exports `nowPlayingTrack(nowPlaying)`, which returns `nowPlaying?.view?.now`; that one call site uses it. Call, transfer and track priority are unchanged: a missing view gives no track title and a call or transfer still shows.
 - `mac/test/menu-bar-title.test.js`: a null view and a missing Now Playing do not throw, a call still wins, a transfer still shows, and a shown track still gives its title. `node --test mac/test/menu-bar-title.test.js`: 11 passed, 0 failed. With the guard removed (`nowPlaying.view.now`) the file exits 1; restored, it passes.
 - `docs/tests.md` Mac menu bar title row updated. No device and no full suite were run.
+# Receipt: CI ws pin and Mac job Node version
+
+- Branch: `t3/765-ci-ws-pin`, from the coordinator parent `61bcb525`.
+- One product file changed: `.github/workflows/test.yml`. `.node-version` and `mac/package.json` are unchanged.
+
+## What changed
+
+- Both "Install test dependencies" steps install `ws@8.23.0`, the minimum of `mac/package.json`'s `"ws": "^8.23.0"`, instead of `ws@8.18.0`.
+- The `network` job's `actions/setup-node` reads `node-version-file: .node-version` (22.24.0), like the shared job, instead of the floating `node-version: 22`.
+
+## Test
+
+`shared/test/ci-ws-pin.js` reads the workflow, `mac/package.json` and `.node-version`. It fails unless both install lines are exactly `ws@<minimum>` and agree, every `actions/setup-node` step reads `node-version-file: .node-version`, and no step sets a floating `node-version`. It runs text checks only, so no `npm install` was run.
+
+| Run | Exit |
+|---|---|
+| `node shared/test/ci-ws-pin.js` on `61bcb525`, before the edit | 1: `ws install is ws@8.18.0, expected ws@8.23.0` twice, and `setup-node at line 130` floating `node-version: 22` |
+| `node shared/test/ci-ws-pin.js` after the workflow edit | 0: `both installs ws@8.23.0, 2 setup-node step(s) read .node-version (22.24.0)` |
+
+`node shared/test/toolchain-pins.js` also ran: it now lists both `test.yml` setup-node steps as `exact node-version = 22.24.0 [node-version-file .node-version]`, and it exits 1 only because this machine runs Node 26.15.0 against the 22.24.0 pin (no Node 22 is installed here), not because of a workflow disagreement.
