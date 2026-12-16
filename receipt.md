@@ -15848,3 +15848,37 @@ Each exited 0. Synthetic DOM only. No device, audio or screen reader check.
 - No `node_modules` was needed, so no per-worktree install was made and the shared main `node_modules` was not used. Runs were capped at `timeout 300` s for each suite and `timeout 600` s for each translation suite, and finished within them.
 - No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
 - Only these checks ran, not the full hosted gate. Scratch logs were in the lane scratch folder and are deleted at finish; this receipt is the only kept evidence.
+
+---
+
+# Receipt: name the Cursor tab phone input group (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-bf2820ae-6fd069e80e90af38`, branch `t3/phone-input-mode-label`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 3b6865a9`. No push, no stash.
+- No device, screen input, real data, contact, signing, delegation or heavy build; no `node_modules` install.
+
+## What changed
+
+- `mac/ui-cursor.js` (+1): the Auto / Full (ADB) / Limited (Accessibility) segmented group carries `aria-label` = `I18n.t('Control the phone with')`, the translated label its row already shows. Options, callback and every gate are untouched.
+- `mac/mesh/ui-cursor.js` (+1): the ADB / Accessibility group carries `aria-label` = `I18n.t('Through')`, its row label.
+- `shared/test/ui-cursor-phone-input-label.js` (new): a synthetic vm fixture loads both shells and asserts each group's name equals its row label, that the options and the `setPhone` calls stay as before, and that the row still shows only for a phone peer.
+- `docs/tests.md`: one coverage row.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `node shared/test/ui-cursor-phone-input-label.js` | 1 (`actual undefined`, `expected 'T:Control the phone with'`) |
+| Regression after the fix | `node shared/test/ui-cursor-phone-input-label.js` | 0 (`ui-cursor-phone-input-label: both shells name the phone input group by its row label`) |
+| Related suites | `i18n-mac-features.js`, `i18n-mac-general.js`, `mac-i18n.js`, `i18n.js`, `modules.js`, `cursor-portals-ui.js`, `hotkey-picker.js` with `NODE_PATH=<main mac/node_modules>` | 0 each (7 files) |
+| Syntax | `node --check` on `mac/ui-cursor.js`, `mac/mesh/ui-cursor.js`, `shared/test/ui-cursor-phone-input-label.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture stubs the DOM, window and translation runtime; it checks the `aria-label` attribute the pages set, not the browser's accessible-name computation, a rendered window or a screen reader.
+- The fixture I18n prefixes keys (`T:`); no real catalog is read. Both keys already exist as visible row labels, so no catalog changed.
+- The peer, phone and KVM state is synthetic; no real notification, app, contact or device data was used.
+- `NODE_PATH` was the main checkout's `mac/node_modules`; no per-worktree install. Runs were capped at `timeout 300` s and finished within it.
+- No device, screen input, contact, signing, push, stash, delegation or heavy build was run; no build output or DerivedData was produced.
+- Only these checks ran, not the full hosted gate.
+- Scratch logs were in `~/orca/tmp/t3-phone-input-label` and were deleted at finish; this receipt is the only kept evidence.
