@@ -50,6 +50,7 @@ class Kvm extends EventEmitter {
     });
     drop.dragIn.isDriven = () => this.mode === 'driven';
     this.mode = 'home';
+    this.ticker = null; // the 250 ms silence check, only while input is shared (as in mac/kvm.js)
     this.route = 0;
     this.peerRoute = 0;
     this.selBack = null; // the device selected before a crossing selected the partner, until it accepts (#245)
@@ -168,7 +169,6 @@ class Kvm extends EventEmitter {
     this.hub.bus.onPeer('transport', (id) => this._bleCheck(id));
     this.hub.on('selected', (id) => this._onSelected(id));
 
-    setInterval(() => this._tick(), 250);
     const checkPortals = () => this.helper.request('portalCapabilities', {}, 1000).then((r) => {
       this.helperPortalVersion = r && r.version === PORTAL_VERSION ? PORTAL_VERSION : 0;
       this.helperLocalPortals = !!this.helperPortalVersion && r.localDisplays === true;
@@ -666,6 +666,10 @@ class Kvm extends EventEmitter {
     const prev = this.mode;
     if (prev !== mode) console.log(`[kvm] ${prev} -> ${mode}${message ? ` (${message})` : ''}`);
     this.mode = mode;
+    // The 250 ms silence check runs only while input is shared: at home there is nothing to watch,
+    // and the timer would be a wakeup every 250 ms for the whole day.
+    if (mode === 'home') { clearInterval(this.ticker); this.ticker = null; }
+    else if (!this.ticker) this.ticker = setInterval(() => this._tick(), 250);
     if (prev === 'driving' && mode !== 'driving') this.lanes.drive.idle(); // the helper's lane: no more moves from the tap
     this.lanes.active(mode !== 'home'); // the partner's lane pinged more often
     // The partner link is busy while input is shared; idle at home.

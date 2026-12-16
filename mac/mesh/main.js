@@ -1594,10 +1594,16 @@ app.whenReady().then(() => {
   refreshPermissions();
   if (process.env.MACSHARE_DEV_TEST) require('../dev/m2m')({ role: process.env.MACSHARE_DEV_TEST, svc, actions, link: links, pairing, peer });
   readDefaultIf();
+  // Addresses change when the network does. The list is compared first (one getifaddrs, in this
+  // process): an unchanged network spawns no /sbin/route and rebuilds no state, as in Direct.
+  let addrKey = interfaces().map((i) => `${i.name}=${i.address}`).join(',');
   setInterval(() => {
+    const key = interfaces().map((i) => `${i.name}=${i.address}`).join(',');
+    if (key === addrKey) return;
+    addrKey = key;
     readDefaultIf();
     pushState();
-  }, 5000); // addresses change when the network does
+  }, 5000);
   // While Setup shows something missing, notice the grant without waiting for a window focus.
   setInterval(() => {
     const p = state.permissions;

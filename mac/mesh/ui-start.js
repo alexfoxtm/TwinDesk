@@ -744,8 +744,13 @@
     views.get(next).navBtn.focus();
   });
 
-  // Relative times ("2 min ago") age without a state push.
-  setInterval(() => UI.state && current && renderPage(current, UI.state), 15000);
+  // Relative times ("2 min ago") age without a state push. A hidden window keeps the latest
+  // state and paints it when shown, as Direct does: a closed window is not redrawn every 15 s.
+  setInterval(() => UI.state && current && document.visibilityState !== 'hidden' && renderPage(current, UI.state), 15000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' || !UI.state || !current) return;
+    renderPage(current, UI.state);
+  });
 
   api.onState(render);
   // The ping numbers alone (mac/rtt-send.js): no state build, no page render, just the texts.
