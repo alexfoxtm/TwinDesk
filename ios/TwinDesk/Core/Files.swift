@@ -45,8 +45,11 @@ final class Files: Feature {
     }
 
     func dismissShare(_ id: UUID) {
-        guard sharePrompt?.id == id else { return }
+        guard let prompt = sharePrompt, prompt.id == id else { return }
         sharePrompt = nil
+        // Cancelled: our copies go, and their records, so a restart cannot send them. The
+        // person's original file is not ours and stays where it is (discard checks the folder).
+        for url in prompt.files { discard(url); forgetRecord(url) }
         core.changed()
     }
 
@@ -64,6 +67,8 @@ final class Files: Feature {
             core.changed()
             return
         }
+        // Sent: their records go now, so a restart after this cannot send them a second time.
+        for url in prompt.files { forgetRecord(url) }
         core.changed()
     }
 
@@ -638,6 +643,18 @@ final class Files: Feature {
     }
     private var pendingShares: [PendingShare] = []
 
+    // Where the waiting copies live, and where their records do. Caches may be purged by iOS
+    // (then a record's file is missing and the entry is dropped, never sent); Application
+    // Support is not purged, so the record itself survives.
+    static var outboxDir: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Outbox", isDirectory: true)
+    }
+    private let records = ShareRecordStore(
+        dir: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("TwinDesk", isDirectory: true)
+            .appendingPathComponent("ShareOutbox", isDirectory: true))
+    private var restoredWaiting = false
+
     // The pairing a share taken now belongs to: the session's computer, else the one last used
     // or first paired. Nil only when no computer is paired.
     private var currentShareOwner: ShareOwner? {
@@ -651,6 +668,7 @@ final class Files: Feature {
     }
 
     func importInbox() {
+        restoreWaiting()
         let fm = FileManager.default
         let inbox = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Inbox", isDirectory: true)
         guard let items = try? fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil), !items.isEmpty else { return flushShares() }
@@ -658,10 +676,40 @@ final class Files: Feature {
         flushShares()
     }
 
+    // At the next start (the first time the app is active in this process): the waiting list is
+    // read back from its records. A record that is damaged, whose copy is gone, or whose computer
+    // is no longer paired is never sent: only our copy under Caches/Outbox is deleted. A copy with
+    // no record (shared before records existed) is left as it was, as today.
+    private func restoreWaiting() {
+        guard !restoredWaiting else { return }
+        restoredWaiting = true
+        let fm = FileManager.default
+        let hosts = core.store.hosts().map { ShareOwner(id: $0.id, fp: $0.fp, token: $0.token) }
+        for found in records.load() {
+            let dir = Self.outboxDir.appendingPathComponent(found.key, isDirectory: true)
+            guard let record = found.record else {
+                // Damaged: never sent. Its folder holds only copies we made.
+                try? fm.removeItem(at: dir)
+                records.remove(found.key)
+                continue
+            }
+            let url = dir.appendingPathComponent(record.file)
+            switch ShareOwner.restore(record, fileExists: fm.fileExists(atPath: url.path), hosts: hosts) {
+            case .wait(let owner):
+                if !pendingShares.contains(where: { $0.url == url }) {
+                    pendingShares.append(PendingShare(url: url, owner: owner))
+                }
+            case .discard:
+                discard(url)
+                records.remove(found.key)
+            }
+        }
+    }
+
     // A file handed to us (onOpenURL with a file, the Inbox): kept in Caches/Outbox until sent.
     func adopt(_ url: URL) {
         let fm = FileManager.default
-        let out = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Outbox", isDirectory: true)
+        let out = Self.outboxDir
         try? fm.createDirectory(at: out, withIntermediateDirectories: true)
         let dest = out.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try? fm.createDirectory(at: dest, withIntermediateDirectories: true)
@@ -673,14 +721,35 @@ final class Files: Feature {
         let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path
         let mine = url.resolvingSymlinksInPath().path.hasPrefix(home + "/") || url.path.hasPrefix(FileManager.default.temporaryDirectory.path)
         if !mine || (try? fm.moveItem(at: url, to: target)) == nil { try? fm.copyItem(at: url, to: target) }
-        if fm.fileExists(atPath: target.path) { pendingShares.append(PendingShare(url: target, owner: currentShareOwner)) }
+        if fm.fileExists(atPath: target.path) {
+            let owner = currentShareOwner
+            pendingShares.append(PendingShare(url: target, owner: owner))
+            remember(target, owner)
+        }
     }
 
     // Files already in Outbox (ShareIn): sent now, or once connected.
     func queue(_ urls: [URL]) {
         let owner = currentShareOwner
         pendingShares.append(contentsOf: urls.map { PendingShare(url: $0, owner: owner) })
+        for url in urls { remember(url, owner) }
         flushShares()
+    }
+
+    // The record that lets a waiting copy survive a restart: its Outbox folder is the key, the
+    // file's name is in it. Only copies under Outbox are recorded.
+    private func remember(_ url: URL, _ owner: ShareOwner?) {
+        guard isOurs(url) else { return }
+        records.put(ShareOwner.record(file: url.lastPathComponent, owner: owner), for: url.deletingLastPathComponent().lastPathComponent)
+    }
+
+    private func forgetRecord(_ url: URL) {
+        guard isOurs(url) else { return }
+        records.remove(url.deletingLastPathComponent().lastPathComponent)
+    }
+
+    private func isOurs(_ url: URL) -> Bool {
+        url.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL == Self.outboxDir.standardizedFileURL
     }
 
     func flushShares() {
@@ -697,7 +766,9 @@ final class Files: Feature {
         if !targets.isEmpty {
             sharePrompt = SharePrompt(files: list, route: route, hostName: core.host?.name ?? tr("the computer"), targets: targets, owner: now)
             core.changed()
-        } else if !send(list, route: route) {
+        } else if send(list, route: route) {
+            for url in list { forgetRecord(url) }
+        } else {
             pendingShares.insert(contentsOf: ready, at: 0) // the route changed under us: still waiting
         }
     }
@@ -714,13 +785,21 @@ final class Files: Feature {
             urls.append(contentsOf: prompt.files)
             sharePrompt = nil
         }
-        for url in urls { discard(url) }
+        // A record for that computer still on disk (its copy not held here): drop it too.
+        for found in records.load() where found.record?.id == id {
+            if let record = found.record {
+                urls.append(Self.outboxDir.appendingPathComponent(found.key, isDirectory: true)
+                    .appendingPathComponent(record.file))
+            }
+            records.remove(found.key)
+        }
+        for url in urls { discard(url); forgetRecord(url) }
         if !urls.isEmpty { core.changed() }
     }
 
     private func discard(_ url: URL) {
         let fm = FileManager.default
-        let out = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Outbox", isDirectory: true).standardizedFileURL
+        let out = Self.outboxDir.standardizedFileURL
         guard url.standardizedFileURL.path.hasPrefix(out.path + "/") else { return }
         try? fm.removeItem(at: url)
         let dir = url.deletingLastPathComponent()
