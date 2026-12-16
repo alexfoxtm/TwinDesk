@@ -1714,5 +1714,6 @@
   "1 day ago": "1 день назад",
   "{count} days ago": "{count} дн. назад",
   "Not seen yet": "Ещё не появлялся",
-  "Disconnected just now": "Только что отключено"
+  "Disconnected just now": "Только что отключено",
+  "From an earlier pairing": "Из прежнего сопряжения"
 }

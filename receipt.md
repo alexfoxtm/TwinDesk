@@ -21142,8 +21142,35 @@ Test: `StoreLockOrderTest`, 20,000 rounds of a widget read against a saved-pair 
 
 ## Not done or not checked
 
-- The waiting-file "From an earlier pairing" label and Resume suppression would edit `MainActivity.kt`, which lane 656 owns on another branch; not changed.
-- The unlock proof does not yet name its key id: `hostProof` is the pair proof only.
 - No test drives the network re-pair lifetime (`Link.onPairOk` embedded branch): it needs the embedded dial, a store and a pairing handshake in one fixture.
 - Of the ten surviving mutations, these still have no rule-removal test: `asked()` refusing another pairing's capture, the capture service checking its owner at start, a refused guest welcome closing its socket, the stale `get(f)` guard, Forget clearing a pending unlock prompt, and `keepRest` re-checking after Forget.
+- Robolectric only: no device, live peer, TLS handshake, MediaProjection prompt or real Keystore.
+
+# Receipt: waiting row and unlock key identity (lane 617, round 7)
+
+- Worktree: `.t3/worktrees/twindesk/t3-dc9f2aa2-e2569a80c54bc518`, branch `t3/617-android7`.
+- Base: `td/android710` = `e664321dc82757216c7786ae7aeb26f4f66fc530`. No push, sign, device, stash, reset or `rm -rf`; no subagents.
+
+## 1. The waiting row
+
+`Files.waitingGoes(w, h)` is the one comparison the sender and the page use (id and the saved pairing lifetime). `Files.waitingEarlier(w)` looks up the saved record for the entry's computer and returns true when there is none or the entry no longer goes to it. `MainActivity` shows `From an earlier pairing` first, then `Paused`, else `Waiting for {device}`, and offers Resume only when it is not earlier. The English key is in all eight Android catalogs (`assets/i18n/*.json`). Test: `WaitingEarlierTest` (saved pairing, another lifetime under the same id, missing computer, after Forget). `PageSemanticsTest` stays green.
+
+## 2. The unlock proof names its key
+
+`hostProof.<id>` now holds `<key>|<pair proof>`. `keyFor` uses it only when the key id is the saved key's and the proof is the saved pair's. A proof with no id, or one naming another key, counts as missing and is adopted once for the saved pairing, with the new id and proof written before use. A proof for this key and another pair deletes the pointer, then the Keystore key. The sequence upgrade (adopt), downgrade with a new key, upgrade again keeps the new key.
+
+## Tests
+
+| Item | Test | Exit before | Exit after |
+|---|---|---|---|
+| Waiting row uses the sender's comparison | `WaitingEarlierTest.anotherPairingUnderTheSameIdIsEarlier` with `waitingGoes` reduced to the id | `1` | `0` |
+| Unlock proof names its key | `UnlockUpgradeTest.aDowngradedNewKeyIsAdoptedNotDeleted` with the key-id check removed | `1` | `0` |
+
+Both mutations were run together: exit `1`, 2 of 9 failed. Restored: `0`.
+
+Full `./gradlew :app:testFullDebugUnitTest --offline`: exit `0`, 642 tests, 0 failed, 1 skipped. The compile slot at `~/orca/tmp/twindesk-compile-slot` was taken with this run's own token and released only it; `GRADLE_USER_HOME` stayed isolated at `~/orca/tmp/twindesk-gradle-home`.
+
+## Not done or not checked
+
+- Of the requested rule-removal tests, these were not made: the network re-pair lifetime (`Link.onPairOk` embedded branch), `asked()` refusing another pairing's capture, the capture service checking its owner at start, the refused guest welcome closing its socket (the socket state assertion did not distinguish it in the fixture), the stale `get(f)` guard, `keepRest` after Forget, and `finishPair` for a cancelled pairing. Each needs an interleaving or a live service the JVM fixture cannot drive without a production test hook. `Forget` clearing a pending unlock prompt is covered.
 - Robolectric only: no device, live peer, TLS handshake, MediaProjection prompt or real Keystore.
