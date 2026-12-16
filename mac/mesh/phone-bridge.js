@@ -24,6 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
+const Safe = require('../../shared/safefile.js');
 const { cable } = require('../../shared/cableonly.js');
 const { Adb } = require('../adb');
 const { EmbeddedAdb } = require('../embedded-adb');
@@ -51,12 +52,10 @@ const INPUT_BLOCKED = 'Xiaomi blocks touch and keys: on the phone, Developer opt
 const BUTTON = { 0: 1, 1: 2, 2: 4, 3: 8, 4: 16 }; // our button numbers -> MotionEvent.BUTTON_*
 const isPhone = (ctx) => !!ctx && ctx.os === P.OS.ANDROID;
 const knownFile = () => path.join(require('electron').app.getPath('userData'), 'phone-adb-known.json');
+// The remembered phones: a file that cannot be used is kept as .kept, one that cannot be read
+// is never replaced blind (shared/safefile.js).
 function readJson(file, fallback) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return fallback;
-  }
+  return Safe.readJson(file, fallback, { valid: Array.isArray(fallback) ? Array.isArray : undefined }).value;
 }
 
 // TwinDesk for Android with notification access (the "full" build). People download the standard
@@ -480,7 +479,7 @@ class PhoneBridge extends EventEmitter {
     if (on) this.known.add(id);
     else this.known.delete(id);
     try {
-      fs.writeFileSync(knownFile(), JSON.stringify([...this.known]));
+      Safe.writeJson(knownFile(), [...this.known]);
     } catch {}
   }
 

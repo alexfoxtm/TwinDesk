@@ -38,6 +38,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const Safe = require('./safefile.js');
 const { EventEmitter } = require('events');
 
 const T = { HI: 'drop.hi', MSGS: 'drop.msgs', MSG: 'drop.msg', DEL: 'drop.del', WHO: 'drop.who', ACK: 'drop.ack' };
@@ -120,8 +121,8 @@ class DropRoom extends EventEmitter {
   _load() {
     if (this.items) return;
     this.items = [];
-    try {
-      const j = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+    const { value: j } = Safe.readJson(this.file, null, { valid: (v) => !!v && typeof v === 'object' && !Array.isArray(v) });
+    if (j) {
       this.k = Number(j.k) || 0;
       this.readK = Number(j.read) || 0;
       for (const x of Array.isArray(j.items) ? j.items : []) {
@@ -130,7 +131,7 @@ class DropRoom extends EventEmitter {
         this.byId.set(x.id, x);
       }
       this.items.sort(byTime);
-    } catch (_) { /* a new room */ }
+    }
   }
 
   _save() {
@@ -145,9 +146,7 @@ class DropRoom extends EventEmitter {
     if (this.saveT) { clearTimeout(this.saveT); this.saveT = null; }
     try {
       fs.mkdirSync(this.root, { recursive: true, mode: 0o700 });
-      const tmp = this.file + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify({ v: 1, k: this.k, read: this.readK, items: this.items }), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      Safe.writeJson(this.file, { v: 1, k: this.k, read: this.readK, items: this.items }, { mode: 0o600 });
       return true;
     } catch (e) {
       console.warn('[drop] save: ' + e.message);

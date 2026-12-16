@@ -59,6 +59,8 @@ In Mesh, `share-folder` and `send-files` go through a second `open-url` listener
 
 Scope comes from the paired record on the host (`tokenHash` in `paired.json` or `paired-mesh.json`), not from a bearer token the client mints alone. The client presents the token; the host compares hashes.
 
+A file TwinDesk keeps a credential or a setting in is read through `shared/safefile.js`. A missing file is the default. A file that cannot be parsed, or holds the wrong type, is renamed to `<file>.kept` beside it before anything may replace it: the app starts on defaults and the old bytes stay. A file that cannot be read (permission, I/O) is left where it is: the app runs on what it has in memory and a save renames that file to `.kept` first, so a new pairing or setting is saved and the old bytes are not overwritten. There is one kept copy per file, with the original's mode, so a token file's copy is as private as the file. A kept copy never goes to a log, a Debug bundle or a synced folder. A device forgotten is dropped from the kept copy of the pairing list too (`mac/store.js` `scrubKept`), and turning saved history off removes its kept key and history copies (`shared/histkeep.js` `forget`).
+
 Direct keeps the [profile inventory](profile-windows.md) separate from personal apps. Its staged
 profile open requires the current authenticated pairing, consent revision, catalog and ADB route.
 Android policy can refuse the explicit-user launch. The desktop launch and Android capability

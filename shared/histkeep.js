@@ -21,9 +21,16 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const Safe = require('./safefile.js');
 
 const DAY = 86400000;
 const DAYS = [1, 7, 30, 365];
+
+// The public key a key file holds, or null when it holds none that can be used.
+function publicKeyOf(k) {
+  if (!k || typeof k.pub !== 'string' || typeof k.priv !== 'string') return null;
+  try { return crypto.createPublicKey({ key: Buffer.from(k.pub, 'base64'), format: 'der', type: 'spki' }); } catch (_) { return null; }
+}
 
 class HistKeep {
   constructor({ dir, name, wrap, max = 2000 }) {
@@ -41,19 +48,21 @@ class HistKeep {
     this.days = DAYS.includes(Number(days)) ? Number(days) : 7;
     if (on && !this.on) {
       this.on = true;
-      if (!this._pub()) this._makeKeys();
+      // A key file that cannot be read is not a missing one: never make a new pair over it.
+      if (!this._pub() && !this.keyBlocked) this._makeKeys();
     } else if (!on && this.on) {
       this.on = false;
       this.forget();
     } else this.on = !!on;
   }
 
-  // The public key (plain, in the key file); null when there's none yet.
+  // The public key (plain, in the key file); null when there's none yet. A key file that cannot be
+  // read (permission, I/O) sets keyBlocked: it is left alone, never replaced by a new pair, because
+  // the kept history could only be opened by it. A file that cannot be used is kept as .kept first.
   _pub() {
-    try {
-      const k = JSON.parse(fs.readFileSync(this.keyFile, 'utf8'));
-      return crypto.createPublicKey({ key: Buffer.from(k.pub, 'base64'), format: 'der', type: 'spki' });
-    } catch (_) { return null; }
+    const { value: k, state } = Safe.readJson(this.keyFile, null, { valid: (k) => !!publicKeyOf(k) });
+    this.keyBlocked = state === 'unreadable';
+    return publicKeyOf(k);
   }
 
   _makeKeys() {
@@ -61,8 +70,7 @@ class HistKeep {
     const pub = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
     const priv = privateKey.export({ format: 'der', type: 'pkcs8' });
     const wrapped = this.wrap.encrypt(priv).toString('base64');
-    fs.mkdirSync(path.dirname(this.keyFile), { recursive: true });
-    fs.writeFileSync(this.keyFile, JSON.stringify({ v: 1, pub, priv: wrapped }), { mode: 0o600 });
+    Safe.writeJson(this.keyFile, { v: 1, pub, priv: wrapped }, { mode: 0o600 });
   }
 
   _seal(items) {
@@ -105,23 +113,26 @@ class HistKeep {
     if (!this.on) return [];
     if (this.unlocked) return this.unlocked.filter((x) => x.at >= Date.now() - this.days * DAY);
     let lines = [];
-    try { lines = fs.readFileSync(this.file, 'utf8').split('\n').filter(Boolean); } catch (_) { /* none yet */ }
+    let whole = true; // the log read in full: only then may it be rewritten
+    try { lines = fs.readFileSync(this.file, 'utf8').split('\n').filter(Boolean); } catch (e) { whole = e.code === 'ENOENT'; }
     const since = Date.now() - this.days * DAY;
     let items = [];
+    let bad = false; // a line that did not open: kept, so the log is not compacted over it
     if (lines.length) {
-      const k = JSON.parse(fs.readFileSync(this.keyFile, 'utf8'));
+      const { value: k } = Safe.readJson(this.keyFile, null, { valid: (k) => !!publicKeyOf(k) });
+      if (!k) return [];
       const priv = crypto.createPrivateKey({ key: this.wrap.decrypt(Buffer.from(k.priv, 'base64')), format: 'der', type: 'pkcs8' });
       for (const l of lines) {
         try {
           const rec = JSON.parse(l);
           if (Number(rec.t) < since) continue;
           items = merge(this._open(rec, priv), items, Infinity);
-        } catch (_) { /* a broken line: skipped */ }
+        } catch (_) { bad = true; /* a broken line: skipped, and left in the file */ }
       }
     }
     items = items.filter((x) => Number(x.at) >= since).slice(0, this.max);
     this.unlocked = items;
-    this._compact();
+    if (whole && !bad) this._compact();
     return items;
   }
 
@@ -131,8 +142,10 @@ class HistKeep {
     const since = Date.now() - this.days * DAY;
     try {
       const lines = fs.readFileSync(this.file, 'utf8').split('\n').filter(Boolean);
-      const keep = lines.filter((l) => { try { return Number(JSON.parse(l).t) >= since; } catch (_) { return false; } });
-      if (keep.length !== lines.length) fs.writeFileSync(this.file, keep.length ? keep.join('\n') + '\n' : '', { mode: 0o600 });
+      // A line that does not parse is kept: it may be a record cut short by a power cut, and a
+      // rewrite without it would drop it for good. Only lines whose time is surely old go.
+      const keep = lines.filter((l) => { try { return Number(JSON.parse(l).t) >= since; } catch (_) { return true; } });
+      if (keep.length !== lines.length) Safe.writeText(this.file, keep.length ? keep.join('\n') + '\n' : '', { mode: 0o600 });
     } catch (_) { /* none */ }
   }
 
@@ -140,15 +153,13 @@ class HistKeep {
     try {
       if (!this.unlocked.length) { fs.rmSync(this.file, { force: true }); return; }
       const rec = { t: Math.max(...this.unlocked.map((x) => Number(x.at))), ...this._seal(this.unlocked) };
-      const tmp = this.file + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(rec) + '\n', { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      Safe.writeText(this.file, JSON.stringify(rec) + '\n', { mode: 0o600 });
     } catch (_) { /* the log stays as it was */ }
   }
 
   clear() {
     this.unlocked = this.on ? [] : null;
-    try { fs.rmSync(this.file, { force: true }); } catch (_) { /* gone */ }
+    for (const f of [this.file, Safe.keptName(this.file)]) { try { fs.rmSync(f, { force: true }); } catch (_) { /* gone */ } }
   }
 
   // Clear: the saved history goes and the page's pinned rows are saved in its place, one saved row
@@ -171,10 +182,12 @@ class HistKeep {
     this._compact();
   }
 
-  // Off: the saved history and the keys go.
+  // Off: the saved history and the keys go, kept copies too (a .kept key file is still the key).
   forget() {
     this.unlocked = null;
-    for (const f of [this.file, this.keyFile]) { try { fs.rmSync(f, { force: true }); } catch (_) { /* gone */ } }
+    for (const f of [this.file, Safe.keptName(this.file), this.keyFile, Safe.keptName(this.keyFile)]) {
+      try { fs.rmSync(f, { force: true }); } catch (_) { /* gone */ }
+    }
   }
 }
 

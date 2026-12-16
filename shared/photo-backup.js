@@ -25,6 +25,7 @@ const { EventEmitter } = require('events');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const Safe = require('./safefile.js');
 const P = require('./protocol.js');
 
 const T = P.T;
@@ -70,11 +71,9 @@ class PhotoBackup extends EventEmitter {
 
   // The saved state ({phones: {<id>: {on, name, albums: {id: name}, videos, deletes, folder, done: {key: {p, s, a}}, failed: {key: at}}}}).
   static read(file) {
-    try {
-      const d = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (d && typeof d === 'object' && d.phones && typeof d.phones === 'object') return d;
-    } catch (_) { /* none yet */ }
-    return { phones: {} };
+    const valid = (d) => !!d && typeof d === 'object' && !Array.isArray(d) && !!d.phones && typeof d.phones === 'object';
+    const { value: d } = Safe.readJson(file, null, { valid });
+    return d || { phones: {} };
   }
 
   // Whether backup is on for any phone (phonehub.js, at a connection: loads this file only then).
@@ -87,14 +86,10 @@ class PhotoBackup extends EventEmitter {
 
   _save() {
     this.dirty = 0;
-    const tmp = `${this.opts.file}.${process.pid}.tmp`;
     try {
-      fs.mkdirSync(path.dirname(this.opts.file), { recursive: true });
-      fs.writeFileSync(tmp, JSON.stringify(this.data));
-      fs.renameSync(tmp, this.opts.file);
+      Safe.writeJson(this.opts.file, this.data);
     } catch (e) {
       console.error(`[backup] save: ${e.message}`);
-      try { fs.rmSync(tmp, { force: true }); } catch (_) { /* nothing */ }
     }
   }
 

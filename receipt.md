@@ -19461,3 +19461,85 @@ Changed here:
 A second review showed that keeping a push while a field has the keyboard is not safe yet: the controls in the side panel still describe the old layout, so Rows, Delete page, Move right, Try and an action's own fields could change or run something on another page or tile. That part of lane 635's first commit is taken out, so a push during typing is ignored as on `alexfoxtm/main`, and the Name change above, which was only needed for it, is taken out too, with its checks. Both limits, typing and the 300 ms before a save, are for lane 649.
 
 What stays from that commit: no save when the layout did not change, the rechecked drops, and no key move during a gesture.
+
+# Lane 673: a bad store read keeps the file and never replaces it blind
+
+Base `d354e70b` (current main), branch `t3/673-store-safe`. Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin`), `NODE_PATH` the Mac `node_modules`.
+
+## What is really lost, per file
+
+| File | Who writes it | What a default costs | Can the code see it broken? |
+|---|---|---|---|
+| `store.js` → `settings.json` | `saveSettings` (IPC saves) | every setting: pair preferences, feature switches, the Deck's GitHub token | Yes: EACCES/EIO, or a short/empty file after a power cut |
+| `store.js` → `paired.json`, `paired-mesh.json` | `pairing.js`, `mesh/pairing.js` | every paired device and its token hash: each must pair again | Yes |
+| `store.js` → `hosts.json`, `hosts-mesh.json` | `link.js`, `mesh/store.js` | every computer this Mac dials, with its token | Yes |
+| `store.js` → `multi.json` | `multi.js` `set`, `mesh/store.js` | the Multi-device switch and the mesh layout/imported lists; `set` spreads what it read, so a bad read drops the rest | Yes |
+| `store.js` → `phone-return.json` | `pairing.js` | automatic return to the last phone (consent: fails closed) | Yes |
+| `store.js` → the pending identity | `identity.js` | a half-migrated identity (the legacy key is kept elsewhere) | Yes |
+| `shared/web/webhub.js` → `devices.json`, `chats/<id>.json` | the web hub | every web device's key hash (pair again) and the web chats | Yes |
+| `shared/outbox.js` → the outbox | `Outbox._save` | files waiting to send while a device was away (paths only; the files stay) | Yes. **Lane 626 owns this file** |
+| `shared/drop.js` → `drop/room.json` | `DropRoom.flush` | the room's messages and its list of received files (the files stay, unreferenced) | Yes |
+| `shared/chats.js` → `chats.json` | `Chats._save`, `stop` | the conversations kept per phone | Yes |
+| `shared/photobackup.js:172` → the receipt ledger | `Ledger.save` | **nothing is overwritten**: a bad ledger sets `broken` and every save throws | Yes, and it already refuses. No change |
+| `shared/photo-backup.js:74` → `photo-backup.json` | `PhotoBackup._save` | each phone's album choices, folder, what was backed up | Yes |
+| `shared/drive.js:239` → `drive-index-*.json` | `Drive._saveNow` | version vectors and deletion tombstones: conflicts and deletes between devices, not rebuildable from the folder | Yes |
+| `shared/histkeep.js:54/112` → `<name>.key`, `<name>.hist` | `HistKeep` | the key that opens the kept history, and the history | Yes |
+| `shared/localsend/core.js:112/134` → `localsend-identity.json`, `localsend-known.json` | `loadIdentity`, `saveKnown` | the device identity others trust (a new one is a new device) and the trusted peers | Yes |
+| `shared/twindesk-notify.js:54` → `local-api.json` (read only) | `shared/localapi.js` | nothing here: it never writes, it stops with a message, and the app writes the file again when the API starts | Yes, and harmless. No change |
+| `mac/multi.js:16` → `multi.json` | as above | as above | Yes |
+| `mac/phone-bridge.js:53`, `mac/mesh/phone-bridge.js:56` → `phone-adb-known.json` | `_known` (a plain `writeFileSync`, not atomic) | the phones already allowed over adb (asked or rediscovered again) | Yes |
+
+## Item, before, after, test
+
+| Item | Before | After | Test |
+|---|---|---|---|
+| A short or empty store file | logged, default; the file stayed and the next write replaced it | kept as `<name>.kept`, then default; a save does not replace it | `mac/test/store-read.js` |
+| Wrong type (`{}` for a list) | returned as data | kept, default | `mac/test/store-read.js` |
+| Unreadable file (chmod 000) | default; the next write replaced it | default, file untouched; a save renames it to `.kept` first and saves the new data | `mac/test/store-read.js` |
+| A save that cannot rename | the write failed anyway | refuses (`EUNREADABLE`), nothing changed | `mac/test/store-read.js` |
+| A store write | temp + rename, no fsync | temp, fsync, rename, folder fsync | no direct test (a power cut) |
+| The kept copy of a token file | - | same mode as the original (a rename keeps it) | `mac/test/store-read.js` |
+| Forget with a kept copy | - | the forgotten id leaves the kept copy; it goes when nothing is left | `mac/test/store-read.js` |
+| Key file unreadable (histkeep) | a new key pair written over it (EACCES) | left alone, no new pair | `shared/test/histkeep.js` |
+| A torn history line | dropped by unlock's compaction and by prune | kept | `shared/test/histkeep.js` |
+| histkeep's writes | tmp+rename without fsync; key and prune written in place | atomic with fsync | existing `histkeep` tests |
+| Photo backup state | default on any error, the next save replaced it | kept first | `shared/test/photo-backup.js` |
+| Drive index, chats, Drop room, web devices/chats, LocalSend identity/known, adb-known, multi.json | default, a later save replaced it | kept first; never replaced blind | existing suites below |
+
+## Exit codes
+
+On main (`d354e70b`, in a scratch copy with only the new helper copied in):
+`node mac/test/store-read.js` → 1 (the kept settings file is missing), `node shared/test/histkeep.js` → 1 (`the torn line stays`), `node shared/test/photo-backup.js` → 1 (`photo-backup.json.kept` missing).
+
+On the fix: `shared/test/safefile.js` 0, `mac/test/store-read.js` 0, `shared/test/histkeep.js` 0, `shared/test/photo-backup.js` 0, `mac/test/identity-startup.test.js` 0 (26/26). Every `shared/test/*.js` (except `movebench.js`) 0. Of `mac/test/*.js` and `mac/mesh/test/*.js`, 139 suites pass; `mac/test/network-cache.js` exits 124 (it hangs at the same lock test on main too: pre-existing, and it loads none of these modules).
+
+## Mutation results (scratch copy `~/orca/tmp/lane673-mut`, `cp`, no symlink)
+
+Each rule was removed alone and the test run:
+
+| Rule removed | Test | Exit |
+|---|---|---|
+| Keep a corrupt file | `shared/test/safefile.js` | 1 |
+| Do not overwrite an unreadable file | `shared/test/safefile.js`, `mac/test/store-read.js` | 1, 1 |
+| Reject the wrong type | `mac/test/store-read.js` | 1 |
+| fsync before the rename | `shared/test/safefile.js`, `mac/test/store-read.js` | 0, 0 (**not caught**: only a real power cut shows it) |
+| Scrub the kept copy on Forget | `mac/test/store-read.js` | 1 |
+| Keep a torn history line | `shared/test/histkeep.js` | 1 |
+| Leave an unreadable key file alone | `shared/test/histkeep.js` | 1 |
+| Keep the photo backup state | `shared/test/photo-backup.js` | 1 |
+
+## What I decided, and why
+
+- **A save while the file is unreadable:** rename the unreadable file to `<file>.kept`, then write. A rename needs no read permission, so the old bytes survive, and the new pairing or setting is saved instead of vanishing at quit. When the rename itself fails (read-only folder, I/O) the save throws and nothing changes; the values stay in memory.
+- **One kept copy per file**, `<file>.kept`, replaced by the next bad one: no pile. The mode comes from the rename; a kept token file stays as private as it was. It is beside the original in the app's own folder (not a synced one), and never logged.
+- **Forget:** `store.write` compares the new list with the last list this process read or wrote. Only a list that got shorter and holds only ids that were there counts as a removal: the removed ids are dropped from the kept copy, and it is deleted when empty. A list rebuilt after a bad read is longer or holds a new id, so its kept copy stays whole for recovery. If the kept copy cannot be rewritten, it stays as it was (an old credential may remain), which is the best a full disk allows.
+- **histkeep:** an unreadable key file blocks a new pair (only it can open the kept history); a log with any unopened line is not compacted; prune keeps lines it cannot parse; off removes kept key and history copies.
+- **No change:** `twindesk-notify` (read only), the receipt ledger (already refuses to save), and `shared/outbox.js` (lane 626).
+
+## What was not checked
+
+- fsync: a real power cut cannot be made in a test; the mutation shows the tests do not catch its removal.
+- The real app folder, the Keychain and a device were never opened; every test is synthetic.
+- The kept-copy paths of the web hub, phone bridges, LocalSend, chats and Drop have no new dedicated test: their existing suites pass, and the shared helper is covered.
+- Directory fsync is best effort: a system that refuses it is not reported.
+- `mac/test/network-cache.js` was not made to finish (it does not on main either).
