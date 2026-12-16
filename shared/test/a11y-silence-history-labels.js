@@ -50,6 +50,7 @@ function node(kind, data = {}) {
     select: () => { const el = node('select'); const select = { el, options() {}, set() {} }; selects.push(select); return select; },
     row: (label, hint, controls = []) => node('row', { label: node('span', { textContent: label }), hint, controls }),
     note: () => node('div'),
+    describe() {},
     card: (title, rows) => node('div', { title, rows }),
   };
   vm.runInNewContext(read('shared/ui-history.js'), { UI, I18n: { t: translate } }, { filename: 'shared/ui-history.js' });

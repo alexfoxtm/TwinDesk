@@ -32,6 +32,7 @@
     const pop = el('div', 'pair-pop mesh-pop');
     pop.setAttribute('role', 'dialog');
     pop.setAttribute('aria-modal', 'true');
+    pop.setAttribute('aria-label', title); // the dialog's own name, not just its heading
     const body = el('div', 'pop-body');
     body.append(el('strong', '', title), ...lines.map((l, i) => el(i === lines.length - 1 && lines.length > 1 ? 'div' : 'p', i === lines.length - 1 && lines.length > 1 ? 'hint' : '', l)));
     const cancel = el('button', 'btn', t('Cancel'));
@@ -39,8 +40,31 @@
     const actions = el('div', 'banner-actions');
     actions.append(cancel, yes);
     pop.append(body, actions);
-    const close = () => { document.removeEventListener('keydown', onKey, true); pop.remove(); };
-    function onKey(e) { if (e.key === 'Escape') close(); }
+    const opener = document.activeElement; // where the keyboard goes back to
+    const close = () => {
+      document.removeEventListener('keydown', onKey, true);
+      pop.remove();
+      // Back to what opened it. A state push may have redrawn that row meanwhile: then the
+      // first control of the page it was on, never body.
+      if (opener && opener.isConnected && opener.focus) opener.focus();
+      else {
+        const page = document.querySelector('.page:not([hidden])');
+        const first = page && page.querySelector('button, input, select, textarea, a[href]');
+        if (first) first.focus();
+      }
+    };
+    function onKey(e) {
+      if (e.key === 'Escape') { close(); return; }
+      if (e.key !== 'Tab') return;
+      // aria-modal promises the rest is blocked, so Tab stays on this dialog's own controls.
+      const stops = [...pop.querySelectorAll('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])')].filter((n) => !n.disabled);
+      if (!stops.length) return;
+      const first = stops[0];
+      const last = stops[stops.length - 1];
+      if (!pop.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
     cancel.onclick = close;
     yes.onclick = () => { close(); onOk(); };
     document.addEventListener('keydown', onKey, true);

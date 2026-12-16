@@ -208,6 +208,7 @@
       const userRow = UI.row(tr('User name'), '', [], { literalHint: true });
       const pwRow = UI.row(tr('Password'), tr('Shown on the device’s Mount page in TwinDesk Web, with the steps.'), []);
       const shareErr = el('div', { class: 'note warn', hidden: true });
+      UI.describe(shareSw.el, shareErr); // the folder-sharing error is read with its switch
       const smbCard = UI.card(tr('Folder sharing (SMB)'), [shareRow, folderRow, addrRow, userRow, pwRow]);
       const steps = el('ol', { class: 'web-steps' }, [
         el('li', { text: tr('On the iPhone or iPad, open Files, tap ••• and choose Connect to Server.') }),
@@ -227,6 +228,7 @@
         const on = !!m.on;
         shareSw.set(on);
         shareSw.disable(!!m.busy);
+        if (shareSw.el.getAttribute('aria-busy') !== String(!!m.busy)) shareSw.el.setAttribute('aria-busy', String(!!m.busy));
         shareRow.setHint(m.busy ? tr('Working…') : on ? tr('Shared as {share}', { share: m.name || 'MacShare' }) : tr('Asks for an administrator password once.'));
         folderRow.setHint(m.folder || '');
         if (shareErr.hidden !== !m.error) shareErr.hidden = !m.error;
@@ -646,7 +648,8 @@
       // At the top, as on a phone's or a computer's Files page: drop files here to send them.
       const zoneHint = el('div', { class: 'hint' });
       const zone = el('div', { class: 'dropzone dv-drop web-files-zone' }, [el('div', {}, [el('div', { class: 'big', text: tr('Drop files here to send') }), zoneHint])]);
-      zone.onclick = () => UI.webDev && api().webChooseFiles({ id: UI.webDev, kind: 'files' });
+      // No click of its own: Choose… in the card's corner does the same, and a drop zone is not a
+      // control. Dropping files still works.
       let canSend = false;
       zone.ondragover = (e) => { e.preventDefault(); if (canSend) zone.classList.add('over'); };
       zone.ondragleave = () => zone.classList.remove('over');

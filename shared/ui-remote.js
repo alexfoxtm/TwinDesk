@@ -34,6 +34,7 @@ UI.tab({
     const note = UI.note('warn', '');
     const padSwitch = UI.switch((v) => UI.api.setRemote({ pad: v }), { label: tr('Real gamepad') });
     const padRow = UI.row(tr('Real gamepad'), '', [padSwitch]);
+    UI.describe(padSwitch.el, padRow.hint); // off, unsupported or busy, the reason is read with the switch
     const padNote = UI.note('info', '');
     // Which controller games see (#266): some take only a PlayStation one.
     const kindSel = UI.select([{ value: 'xbox', label: tr('Xbox 360 controller') }, { value: 'ds4', label: tr('PlayStation (DualShock 4)') }], (v) => UI.api.setRemote({ padKind: v }));
