@@ -17835,3 +17835,44 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
 - The IPC test stubs Electron and the ctx; it proves the handler hand-off, not a live Electron main process.
 - `mac/audio.js`'s null branch is covered through `Routes.clear`/`clearRemote` and the IPC pass-through, not a live `Audio` and sound device.
 - No device, audio playback, signing, package install or heavy build was used. The commit is local and was not pushed.
+
+# Receipt: mixer accessibility audit leftovers, refresh, speaker names and Escape (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-d8322a0a-2855074f4e6fb35a`, branch `t3/d8322a0a`, clean at `94eb6cd1`.
+- Start: `git merge --ff-only 5a05c8b9` exited 0, HEAD is `5a05c8b91a6eef3f558e768bc05c8e49bb9f0ef3`, and `git merge-base --is-ancestor a672d054 HEAD` exited 0.
+- The owner, link-drop and delayed-edit logic of that candidate is untouched. No push, no stash, no force, no delegation, no device, audio or heavy build.
+
+## Verdicts
+
+1. **selfCheck and UI.fill refresh: OPEN, fixed.** Rows are keyed and kept, sliders skip a refill while dragging, and focus is re-found, so an unchanged refresh rebuilt and refilled nothing. But it rewrote every text and `aria-label` with the value already there (35 writes on one unchanged update, `Play on Studio too` and `aria-valuetext` included), which a screen reader can take for a change and announce again. `setText`/`setAttr` now write only a changed value (the rule `UI.row`'s hint already follows), in the section headers, title and From/To group, the self checkbox and this device's own speakers, each device row and its speaker controls, the status line, the empty line and both slider paints. The periodic system-volume read also refilled its slider while that slider had the keyboard; it now skips only while focused and follows the system again after.
+2. **Speaker names and value text: FIXED-ON-MAIN, except this device's system volume (OPEN, fixed).** Per-speaker tick, volume, delay and gear names and the volume/delay `aria-valuetext` on render and input are already covered by `ui-sound-mix-gear.js` (speaker control names) and `ui-sound-mix-aria.js` (slider values); removing them fails those tests. The one gap was this computer's system volume, named `Volume` alone: it now names its default speaker (`Volume: Desk speakers`).
+3. **Gear button: FIXED-ON-MAIN for expanded state and controls across a refresh and a rebuild; Escape was OPEN, fixed.** The gear already carries `aria-controls` to exactly its own hidden row and `aria-expanded` that follows a click, a hiding render and a rebuild (the gear test). It had no Escape handler at all, so Escape did nothing. Escape on the open delay or gear now collapses the row, and the gear takes the keyboard back; a closed gear leaves Escape to the window. The delayed commit is not changed: Escape closes the disclosure, it does not cancel an edit already made.
+
+No new user-visible text was added (existing keys such as `Volume`, `Delay`, `Sync` and `Play on {me} too` are reused), so no catalog entry was needed and the translation tests were not re-run.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing `~/Projects/mj/bobo-audio/twindesk/mac/node_modules` (no install).
+
+| Check | Before | After |
+|---|---|---|
+| `shared/test/ui-sound-mix-gear.js` with the new assertions, on `5a05c8b9` | `1` (`a refresh rewrites no unchanged text or name`) | `0` |
+| Mutant: the unchanged-write guards write directly | `1` (same assertion) | - |
+| Mutant: `selfVol.setName(...)` removed | `1` (`system volume names the speaker it plays on`) | - |
+| Mutant: the two Escape handlers removed | `1` (`Escape hides the delay row`) | - |
+| Mutant: the focused-volume guard removed from `readVolume` | `1` (`a focused system volume is not refilled under the person`) | - |
+| `shared/test/ui-sound-mix-a11y.js` | `0` | `0` |
+| `shared/test/ui-sound-mix-aria.js` | `0` | `0` |
+| `shared/test/ui-sound-via.js` | `0` | `0` |
+| `shared/test/sound-mesh.test.js` | `0` | `0` |
+| `shared/test/sound-route.test.js` | `0` | `0` |
+| `mac/test/sound-route-ipc.js` | `0` | `0` |
+| `mac/mesh/test/audioset.test.js` | `0` | `0` |
+| `node --check shared/ui-sound-mix.js` and the test | `0` each | `0` each |
+| `git diff --check` | - | `0` |
+
+## Limits
+
+- A synthetic DOM with a stub `document.activeElement`: no real browser, focus ring, accessibility tree or screen reader. "Not re-announced" is shown as "no write of a value already in place", not as a measured announcement.
+- Escape is exercised by calling the handler with a key event object, not a real key press in a window.
+- No audio device, playback, signing, package install or heavy build was used. The commit is local and was not pushed.

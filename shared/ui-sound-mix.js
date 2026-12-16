@@ -11,7 +11,10 @@
 // so a slider being dragged isn't rebuilt under the pointer. When a speaker is added or removed, or
 // the device behind a row changes, they are rebuilt, and the focused control is found again by its
 // device, speaker and action, so the keyboard stays where it was while that control still exists
-// (never moved to another one). A moment with no client (a link drop) keeps the last known device,
+// (never moved to another one). A refresh that changes nothing writes no text or name again, so
+// nothing is re-announced, and the periodic system-volume read leaves the slider alone while it has
+// the keyboard. A delay row closes on Escape, and the gear takes the keyboard back. A moment with no
+// client (a link drop) keeps the last known device,
 // so the same peer's rows and focus survive the flap; a different peer still rebuilds. A slider's
 // delayed commit is bound to the row that made it: if that row is rebuilt, or its device or
 // direction changes, the edit is dropped, never written elsewhere. Across a link drop the row is
@@ -24,6 +27,10 @@
   const OSNAME = { mac: 'macOS', win: 'Windows', windows: 'Windows', linux: 'Linux', android: 'Android', ios: 'iPhone', tv: 'TV' };
   const live = (x) => x === true || !!(x && x.status === 'live');
   const pct = (v) => Math.round((Number(v) || 0) * 100) + '%';
+  // Write only what changed: a refresh that writes the same text or name again can be taken by a
+  // screen reader for a change and announced again (the same rule as UI.row's hint).
+  const setText = (n, v) => { v = String(v); if (n.textContent !== v) n.textContent = v; };
+  const setAttr = (n, k, v) => { v = String(v); if (n.getAttribute(k) !== v) n.setAttribute(k, v); };
   // A speaker control's name: the translated action, then the speaker it acts on
   // ("Volume: Desk speakers"), so a screen reader tells the tick, sliders and gear apart.
   const spoken = (action, name) => (name ? action + ': ' + name : action);
@@ -44,8 +51,8 @@
     let timer = null;
     let dragging = false;
     const paint = () => {
-      out.textContent = pct(input.value);
-      input.setAttribute('aria-valuetext', out.textContent);
+      setText(out, pct(input.value));
+      setAttr(input, 'aria-valuetext', out.textContent);
       input.style.setProperty('--fill', (Number(input.value) * 100) + '%');
     };
     input.oninput = () => {
@@ -58,7 +65,7 @@
     };
     return {
       els: [input, out],
-      setName(name) { input.setAttribute('aria-label', spoken(t('Volume'), name)); },
+      setName(name) { setAttr(input, 'aria-label', spoken(t('Volume'), name)); },
       set(v) {
         if (dragging || v == null) return;
         input.value = String(v);
@@ -79,11 +86,19 @@
     const row = UI.el('div', { class: 'smx-sync', attrs: { id: rowId } }, [UI.el('span', { class: 'smx-sync-label', text: t('Delay') }), input, out]);
     let timer = null;
     let dragging = false;
-    // The row's visibility and the gear's aria-expanded change together, from a click or a render.
-    const show = (on) => { row.hidden = !on; gear.classList.toggle('on', on); gear.setAttribute('aria-expanded', on ? 'true' : 'false'); };
+    // The row's visibility and the gear's aria-expanded change together, from a click, a render or
+    // Escape. Escape collapses it and gives the keyboard back to the gear, never to a hidden slider.
+    const show = (on) => { row.hidden = !on; gear.classList.toggle('on', on); setAttr(gear, 'aria-expanded', on ? 'true' : 'false'); };
     show(false);
-    const paint = () => { out.textContent = t('{ms} ms', { ms: input.value }); input.setAttribute('aria-valuetext', out.textContent); input.style.setProperty('--fill', (Number(input.value) / 5) + '%'); };
+    const paint = () => { setText(out, t('{ms} ms', { ms: input.value })); setAttr(input, 'aria-valuetext', out.textContent); input.style.setProperty('--fill', (Number(input.value) / 5) + '%'); };
+    const onKey = (e) => {
+      if (e.key !== 'Escape' || row.hidden) return;
+      e.preventDefault();
+      show(false);
+      gear.focus();
+    };
     gear.onclick = () => show(row.hidden);
+    gear.onkeydown = onKey;
     input.oninput = () => {
       dragging = true;
       paint();
@@ -91,12 +106,13 @@
       const at = bind && bind();
       timer = setTimeout(() => { dragging = false; onCommit(Number(input.value), at); }, 200);
     };
+    input.onkeydown = onKey;
     return {
       gear,
       row,
       input,
       hide: () => show(false),
-      setName(n) { who = n || ''; gear.setAttribute('aria-label', spoken(t('Sync'), who)); input.setAttribute('aria-label', spoken(t('Delay'), who)); },
+      setName(n) { who = n || ''; setAttr(gear, 'aria-label', spoken(t('Sync'), who)); setAttr(input, 'aria-label', spoken(t('Delay'), who)); },
       set(v) { if (dragging) return; input.value = String(Math.max(0, Math.min(500, Number(v) || 0))); paint(); },
     };
   }
@@ -197,8 +213,8 @@
       return {
         el: UI.el('div', { class: 'card smx-card smx-section' }, [UI.el('div', { class: 'smx-sec-head' }, [b, subEl]), child]),
         setName(next, nextSub) {
-          b.textContent = next;
-          if (subEl) subEl.textContent = nextSub || '';
+          setText(b, next);
+          if (subEl) setText(subEl, nextSub || '');
         },
       };
     };
@@ -284,7 +300,8 @@
       const route = custom ? own.outs || [] : [];
       const extra = custom ? mine.filter((o) => !o.def) : [];
       const def = mine.find((o) => o.def);
-      selfName.textContent = def ? def.name : UI.fill('{me}');
+      setText(selfName, def ? def.name : UI.fill('{me}'));
+      selfVol.setName(def ? def.name : ''); // this computer's own volume names the speaker it plays on
       modeRow.hidden = !own || !api.soundOwn;
       modeSeg.set(custom ? 'custom' : 'system');
       if (own && api.soundOwn && def && def.id !== saidDef) { saidDef = def.id; api.soundOwn({ def: def.id }); } // never a copy on the default one
@@ -320,8 +337,8 @@
       for (const o of extra) {
         const x = ownRows.get(o.id);
         // The row is kept while the speaker's id stays, so every name follows a rename here.
-        x.c.setAttribute('aria-label', playOn(o.name));
-        x.oname.textContent = o.name;
+        setAttr(x.c, 'aria-label', playOn(o.name));
+        setText(x.oname, o.name);
         x.vol.setName(o.name);
         x.sync.setName(o.name);
         const on = route.find((y) => y.id === o.id);
@@ -333,7 +350,7 @@
         if (on) { x.vol.set(on.vol); x.sync.set(on.delay); }
       }
       ownBox.hidden = !extra.length;
-      ownNote.textContent = !custom ? '' : !extra.length ? t('No other speaker on this computer') : own.unsupported ? t(own.unsupported) : '';
+      setText(ownNote, !custom ? '' : !extra.length ? t('No other speaker on this computer') : own.unsupported ? t(own.unsupported) : '');
       ownNote.hidden = !ownNote.textContent;
     }
     listeners.add(() => { if (s) render(); });
@@ -341,7 +358,13 @@
     function readVolume() {
       if (!api.soundVolume) return;
       volAt = Date.now();
-      api.soundVolume().then((r) => { sysVol = r && r.volume; selfVol.set(sysVol); selfRow.classList.toggle('novol', sysVol == null); }).catch(() => {});
+      api.soundVolume().then((r) => {
+        sysVol = r && r.volume;
+        // The person may be on this slider: the poll never moves it under them (a slider mid-drag
+        // is skipped too, in volume.set). It follows the system again once they leave it.
+        if (typeof document === 'undefined' || document.activeElement !== selfVol.els[0]) selfVol.set(sysVol);
+        selfRow.classList.toggle('novol', sysVol == null);
+      }).catch(() => {});
     }
     readVolume();
 
@@ -438,8 +461,8 @@
         return {
           update(rt, devOn, name, owner) {
             // The row is kept while the speaker's id stays, so every name follows a rename here.
-            c.setAttribute('aria-label', playOn(name));
-            oname.textContent = name;
+            setAttr(c, 'aria-label', playOn(name));
+            setText(oname, name);
             vol.setName(name);
             sync.setName(name);
             markSpeaker('dev|' + owner, o, c, vol, sync);
@@ -460,13 +483,13 @@
           d = next;
           const on = onOf(d);
           check.checked = on;
-          name.textContent = d.name;
-          check.setAttribute('aria-label', name.textContent); // follows a rename
-          modeSeg.el.setAttribute('aria-label', name.textContent); // the group's name is the device it belongs to
-          sub.textContent = OSNAME[d.os] || '';
+          setText(name, d.name);
+          setAttr(check, 'aria-label', name.textContent); // follows a rename
+          setAttr(modeSeg.el, 'aria-label', name.textContent); // the group's name is the device it belongs to
+          setText(sub, OSNAME[d.os] || '');
           row.classList.toggle('off', !on);
           const stt = status(d);
-          st.textContent = stt.text;
+          setText(st, stt.text);
           st.className = 'smx-status ' + stt.cls;
           const side = sideOf(d);
           const outs = side ? side.outs || [] : []; // every speaker it has, ticked or not
@@ -477,8 +500,8 @@
           modeSeg.set(custom ? 'custom' : 'system');
           outsEl.hidden = !outs.length || !custom;
           const def = outs.find((o) => o.def);
-          if (!choose && def && !st.textContent) st.textContent = t('Plays on {speaker}', { speaker: def.name });
-          if (!outs.length && d.connected !== false) st.textContent = st.textContent || t('Its speakers show once it says them (an older TwinDesk there: once the sound plays)');
+          if (!choose && def && !st.textContent) setText(st, t('Plays on {speaker}', { speaker: def.name }));
+          if (!outs.length && d.connected !== false && !st.textContent) setText(st, t('Its speakers show once it says them (an older TwinDesk there: once the sound plays)'));
           markRow();
           for (const o of outs) {
             if (!outRows.has(o.id)) outRows.set(o.id, outRow(o));
@@ -497,10 +520,10 @@
       const devs = devicesOf(s, tab);
       const me = UI.fill('{me}');
       const [fromBtn, toBtn] = seg.el.children;
-      fromBtn.textContent = t('From this device');
-      toBtn.textContent = t('To this device');
-      title.textContent = tab === 'out' ? t('Play this device’s sound on') : t('Play on this device');
-      seg.el.setAttribute('aria-label', title.textContent); // the heading, as the From/To group's name
+      setText(fromBtn, t('From this device'));
+      setText(toBtn, t('To this device'));
+      setText(title, tab === 'out' ? t('Play this device’s sound on') : t('Play on this device'));
+      setAttr(seg.el, 'aria-label', title.textContent); // the heading, as the From/To group's name
       // Rebuilt only when what's listed changes (the device behind a row, its switch, its speakers).
       // The owner, not the routing id: Direct lists every peer as 'peer', so keying by that would keep
       // one peer's row (and a focused control in it) when another peer with the same speakers arrives.
@@ -530,7 +553,7 @@
       // The system output can be unticked (muted while sending) only while something else plays this sound:
       // another device, or a speaker picked here. Else it's ticked and stays so (unticking would do nothing).
       const elsewhere = devs.some((d) => d.sendOn) || !!(a.own && a.own.mode === 'custom' && (a.own.outs || []).length);
-      selfCheck.setAttribute('aria-label', UI.fill(t('Play on {me} too'))); // follows a rename
+      setAttr(selfCheck, 'aria-label', UI.fill(t('Play on {me} too'))); // follows a rename
       selfCheck.checked = !a.muteLocal || !elsewhere;
       selfCheck.disabled = !elsewhere;
       selfCheck.title = elsewhere ? '' : t('Plays here while nothing else plays this sound');
@@ -538,7 +561,7 @@
       if (tab === 'out' && Date.now() - volAt > 1500 && el.offsetParent) readVolume(); // the slider follows Windows' volume
       for (const d of devs) rows.get(ownerOf(d)).update(d);
       empty.hidden = devs.length > 0;
-      empty.textContent = tab === 'out' ? t('No other computer is connected: its speakers show here once it is.') : t('No computer is connected.');
+      setText(empty, tab === 'out' ? t('No other computer is connected: its speakers show here once it is.') : t('No computer is connected.'));
       syncCard.hidden = tab !== 'out' || !devs.length;
       syncSw.set(!!a.sync);
       syncRow.setHint(a.sync && !a.muteLocal ? t('Every computer plays 0.2 s late, so speakers in one room play together. {me}’s own speakers play without the delay.') : t('Every computer plays 0.2 s late, so speakers in one room play together.'));
