@@ -17906,3 +17906,41 @@ The red run (exit `1`, 46 pass, 2 fail) is recorded in the source lane commit `c
 - No real data, messages, devices, screen input, contacts, signing, stash, push, delegation or heavy build was run; no build output or DerivedData was produced.
 - No `node_modules` install: the shared main checkout's modules were not needed. The pinned Node binary was reused.
 - Only these Node checks ran, not the full hosted gate. This receipt is the only kept evidence.
+
+---
+
+# Receipt: Messages Actions menu HOLD (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-dfa0738c-13b9963e6daf4713`, branch `t3/astra-menu-handoff`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only a3770e1c` (exit `0`). No push, no stash.
+- Pinned Node: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), reused; no per-worktree install and no `node_modules` needed.
+
+## Why (the HOLD)
+
+The Actions menu in a Texts conversation was a snapshot of one conversation on one phone session, but its items read the menu globals at click time. After Escape detached the t1 menu, opening t2's menu made the detached Archive item see t2 as current: it sent `sms.readstate` for t2 and closed the menu that had replaced it. The menu also stayed in the document when its page hid, when the read permission was lost (so a restored permission could revive it), and across a phone, session or conversation change. It had no `dismissForModal()`, so the update prompt could capture a menu item as its opener and later return the keyboard to a detached item or the page body. And its name was a new, uncatalogued `Message actions` key.
+
+## What changed
+
+- `shared/ui-messages.js` (+44/−18): each menu is built as a local node with its own context; an item runs only while that exact node is still the current menu and its own context still matches, so a replaced or detached menu neither sends nor closes its replacement. `retireReadMenu(s)` closes the menu when the page hides, the read permission is gone (restoring it does not reopen), or the phone, session, conversation or Texts view changes; it runs on every state render, on conversation render, on pill change and from the page's shown/hidden hook. The menu carries `dismissForModal()` (close and return to the Actions button), which the update prompt already calls before capturing its opener. The menu is named by the trigger's own translated visible label (`Actions`), and the read gates (`readStateOk` at open, at click and while retiring) are kept.
+- `shared/test/ui-messages.js` (+87/−1): the name assertion now checks the trigger label, and three synthetic regressions: a detached t1 Archive after Escape and a t2 menu (sends nothing for t2, does not close the replacement, which still archives t2); retirement on page hide, permission loss and restore, phone, session and conversation change; the `dismissForModal` handoff.
+- `shared/test/ui-updater-modal.js` (+18): a synthetic menu whose `dismissForModal()` detaches it and focuses its control; the prompt's opener is that control, and Escape returns there, not to the menu item.
+- `docs/tests.md`: the Messages Actions menu row states the trigger-derived name, the retirement rules, the inert replacement and the prompt handoff.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only a3770e1c` | `0` |
+| Red run, pre-fix source | `node --test ~/orca/tmp/astra-menu-red/shared/test/ui-messages.js` (the `a3770e1c` page plus the new test, in a scratch copy) | `1` (`47` pass, `4` fail: the name/focus test, the replaced-menu test, the retirement test, the handoff test) |
+| Messages page after the fix | `node --test shared/test/ui-messages.js` | `0` (`51` tests, `51` pass, `0` fail) |
+| Updater modal | `node --test shared/test/ui-updater-modal.js` | `0` (`1` test, `1` pass) |
+| Photos page (unchanged) | `node --test shared/test/ui-media.js` | `0` (`39` tests, `39` pass) |
+| Syntax | `node --check` on `shared/ui-messages.js`, `shared/test/ui-messages.js`, `shared/test/ui-updater-modal.js` (each) | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is a synthetic stub in Node (vm): it reads the nodes, attributes, focus calls and sent messages the page makes, not a rendered Mac window, a real focus ring, an accessibility tree or a real phone.
+- The updater handoff is asserted with a synthetic menu node; the Messages menu and the prompt agree on one property (`dismissForModal`), and a menu without it keeps the old return behavior.
+- Only these suites ran, not the full hosted gate. No real data, messages, devices, screen or input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed, and no build output or DerivedData was produced.
+- The scratch pre-fix copy in `~/orca/tmp/astra-menu-red` and the run logs are deleted at finish; this receipt is the only kept evidence.
+- Held for the coordinator; nothing was pushed.
