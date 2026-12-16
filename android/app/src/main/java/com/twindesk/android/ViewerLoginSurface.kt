@@ -2,21 +2,12 @@
 package com.twindesk.android
 
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -154,44 +145,26 @@ internal fun ViewerWithLogin(
                 android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
                 1f,
             ) == 0f
-            // The grip and the toolbar are one slot. Separate slots let the grip leave the
-            // crease and then let the toolbar cover the lower part of that same grip.
-            if (!keyboard) CreaseSafe(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        Modifier.padding(top = 4.dp).width(72.dp).height(foldTouchTarget(48.dp))
-                            .clickable { bar.value = !bar.value },
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
-                        Box(Modifier.width(72.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).background(Color(0x55FFFFFF)))
+            if (!keyboard) ViewerGripBar(bar.value, reduceMotion, { bar.value = !bar.value }) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124))
+                        .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(core.host?.name ?: "Mac", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 8.dp).widthIn(max = 160.dp))
+                    Text(doctorTransport(core), color = Color.White, fontSize = 11.sp,
+                        modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(6.dp))
+                            .background(if (core.link.wired) Color(0xFF30D158).copy(alpha = 0.35f) else Color(0x33FFFFFF))
+                            .padding(horizontal = 6.dp, vertical = 2.dp))
+                    val touch = Modifier.heightIn(min = foldTouchTarget(48.dp))
+                    TextButton(onClick = { stop(); bar.value = true }, modifier = touch) { Text(tr("Stop"), color = Color.White) }
+                    TextButton(onClick = { closeLogin(); bar.value = true }, modifier = touch) { Text(tr("Back"), color = Color.White) }
+                    TextButton(onClick = { lockPage.keyboard(!keyboard); bar.value = true }, modifier = touch) {
+                        Text(if (keyboard) tr("Hide keyboard") else tr("Keyboard"), color = Color.White)
                     }
-                    AnimatedVisibility(
-                        bar.value,
-                        enter = if (reduceMotion) EnterTransition.None else fadeIn(),
-                        exit = if (reduceMotion) ExitTransition.None else fadeOut(),
-                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124))
-                                .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(core.host?.name ?: "Mac", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 8.dp).widthIn(max = 160.dp))
-                            Text(doctorTransport(core), color = Color.White, fontSize = 11.sp,
-                                modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(6.dp))
-                                    .background(if (core.link.wired) Color(0xFF30D158).copy(alpha = 0.35f) else Color(0x33FFFFFF))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp))
-                            val touch = Modifier.heightIn(min = foldTouchTarget(48.dp))
-                            TextButton(onClick = { stop(); bar.value = true }, modifier = touch) { Text(tr("Stop"), color = Color.White) }
-                            TextButton(onClick = { closeLogin(); bar.value = true }, modifier = touch) { Text(tr("Back"), color = Color.White) }
-                            TextButton(onClick = { lockPage.keyboard(!keyboard); bar.value = true }, modifier = touch) {
-                                Text(if (keyboard) tr("Hide keyboard") else tr("Keyboard"), color = Color.White)
-                            }
-                            TextButton(onClick = end, modifier = touch) { Text(tr("Close"), color = Color.White) }
-                        }
-                    }
+                    TextButton(onClick = end, modifier = touch) { Text(tr("Close"), color = Color.White) }
                 }
             }
         } else {

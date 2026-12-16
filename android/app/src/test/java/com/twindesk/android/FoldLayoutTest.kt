@@ -3,6 +3,8 @@ package com.twindesk.android
 
 import android.os.Looper
 import android.view.Gravity
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
@@ -27,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -484,7 +487,7 @@ class FoldLayoutTest {
                     }
                 },
             ) { screen ->
-                assertProductionHandle(screen, ::loginGrip)
+                assertProductionHandle(screen, ::topGrip)
             }
         } finally {
             host?.destroy()
@@ -512,78 +515,165 @@ class FoldLayoutTest {
 
     @Test
     fun loginHandleTapHidesTheToolbar() {
-        // Toolbar visible, keyboard hidden. A tap at the grip's horizontal center, 12 dp above
-        // its bottom, has to reach the grip and hide the toolbar. That point is y=40 dp.
-        val core = connectedMac()
+        // Toolbar visible, keyboard hidden. A finger at the grip's horizontal center, 12 dp above
+        // its bottom, has to reach the grip and hide the toolbar. That point is y=40 dp. A
+        // test-only layer that takes the pointer in front of the grip has to leave the toolbar
+        // shown, which proves the tap goes through the hit test and not the semantics tree.
+        val core = connectedHost("mac")
         var host: WebHost? = null
         var rail: MirrorRail? = null
         var page: LockPage? = null
-        // CreaseSafe remeasures on the hinge state, so layout alone moves the grip. Hiding the
-        // toolbar is a recomposition, and the shared choreographer stops delivering those frames
-        // after the earlier tests. This clock runs only this composition.
+        val shield = mutableStateOf(true)
         val frames = BroadcastFrameClock()
-        var frameTime = 0L
-        fun frame() {
-            frameTime += 32_000_000L
-            Snapshot.sendApplyNotifications()
-            frames.sendFrame(frameTime)
-            shadowOf(Looper.getMainLooper()).idle()
-        }
         try {
             useInnerScreen(
                 frames = frames,
                 setup = { activity ->
-                    android.provider.Settings.Global.putFloat(
-                        activity.contentResolver,
-                        android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-                        0f,
-                    )
+                    reduceMotion(activity, true)
                     host = WebHost(activity, "viewer.html", core)
                     rail = MirrorRail(activity).headless()
                     page = LockPage(activity, core) {}
                 },
                 content = { state ->
                     CompositionLocalProvider(LocalWindowHinge provides state) {
-                        ViewerWithLogin(
-                            core, checkNotNull(host), checkNotNull(rail), true, checkNotNull(page), true, {}, {}, {},
-                        )
+                        Box(Modifier.fillMaxSize()) {
+                            ViewerWithLogin(
+                                core, checkNotNull(host), checkNotNull(rail), true, checkNotNull(page), true, {}, {}, {},
+                            )
+                            if (shield.value) Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                                awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+                            })
+                        }
                     }
                 },
             ) { screen ->
+                val frame = frameDriver(frames)
+                val (x, y) = gripTapPoint(screen, frame)
+                pointerTap(screen.decor, x, y)
                 frame()
-                assertTrue(semanticsDump(screen.decor), loginToolbarShown(screen.decor))
-                val opened = loginGrip(screen.decor).boundsInWindow
-                val mid = ((opened.left + opened.right) / 2f).roundToInt()
-                screen.hinge.value = WindowHinge(IntRect(mid - 8, 0, mid + 8, 8000), true, false, false, false)
+                assertTrue("the layer in front let the tap through to the grip", toolbarShown(screen.decor))
+                shield.value = false
                 frame()
-                screen.pump()
-                val grip = loginGrip(screen.decor).boundsInWindow
-                val density = screen.decor.resources.displayMetrics.density
-                val x = (grip.left + grip.right) / 2f
-                val y = grip.bottom - 12f * density
-                assertEquals(40f * density, y, 1f)
-                val hit = tapAt(screen.decor, x, y)
-                repeat(4) {
-                    frame()
-                    screen.pump()
-                }
-                assertFalse(
-                    "toolbar still has the tap at the handle ($x, $y), hit $hit: ${semanticsDump(screen.decor)}",
-                    loginToolbarShown(screen.decor),
-                )
+                assertTrue(semanticsDump(screen.decor), toolbarShown(screen.decor))
+                assertGripToggles(screen, frame, x, y)
             }
         } finally {
-            android.provider.Settings.Global.putFloat(
-                RuntimeEnvironment.getApplication().contentResolver,
-                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f,
-            )
+            reduceMotion(RuntimeEnvironment.getApplication(), false)
             host?.destroy()
             page?.destroy()
             shadowOf(Looper.getMainLooper()).idle()
             core.bg.shutdownNow()
             core.timers.shutdownNow()
         }
+    }
+
+    @Test
+    fun viewerHandleTapHidesTheToolbarOnAWindowsHost() {
+        checkViewerHandleTap("windows")
+        checkViewerHandleTap("linux")
+    }
+
+    // The same finger as the login test, on the Windows and Linux viewer. Their toolbar shows for
+    // 4 s after each change, so only frames run between a tap and its assertion; the looper clock
+    // moves by the initial pump and the hinge pump, 320 ms in all.
+    private fun checkViewerHandleTap(os: String) {
+        val core = connectedHost(os)
+        var host: WebHost? = null
+        var rail: MirrorRail? = null
+        val bar = mutableStateOf(true)
+        val dock = mutableStateOf(DockModel.Visibility())
+        val frames = BroadcastFrameClock()
+        try {
+            useInnerScreen(
+                frames = frames,
+                setup = { activity ->
+                    reduceMotion(activity, true)
+                    host = WebHost(activity, "viewer.html", core)
+                    rail = MirrorRail(activity).headless()
+                },
+                content = { state ->
+                    CompositionLocalProvider(LocalWindowHinge provides state) {
+                        Box(Modifier.fillMaxSize()) {
+                            ViewerChrome(
+                                core, checkNotNull(host), checkNotNull(rail), true, bar, false, dock,
+                                {}, {}, {}, { emptyList() }, viewerRowEntries(false, {}, {}),
+                            )
+                        }
+                    }
+                },
+            ) { screen ->
+                val frame = frameDriver(frames)
+                val (x, y) = gripTapPoint(screen, frame)
+                assertGripToggles(screen, frame, x, y) { shown -> assertEquals("$os bar state", shown, bar.value) }
+            }
+        } finally {
+            reduceMotion(RuntimeEnvironment.getApplication(), false)
+            host?.destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    // CreaseSafe remeasures on the hinge state, so layout alone moves the grip. Hiding the
+    // toolbar is a recomposition, and the shared choreographer stops delivering those frames
+    // after the earlier tests. This clock runs only this composition and leaves the looper clock.
+    private fun frameDriver(frames: BroadcastFrameClock): () -> Unit {
+        var frameTime = 0L
+        return {
+            repeat(4) {
+                frameTime += 32_000_000L
+                Snapshot.sendApplyNotifications()
+                frames.sendFrame(frameTime)
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+        }
+    }
+
+    private fun reduceMotion(context: android.content.Context, on: Boolean) {
+        android.provider.Settings.Global.putFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            if (on) 0f else 1f,
+        )
+    }
+
+    // Toolbar shown; a 16 px band centred on the grip moves it to one side. Returns the grip's
+    // horizontal centre at 12 dp above its bottom, which is y=40 dp.
+    private fun gripTapPoint(screen: InnerScreen, frame: () -> Unit): Pair<Float, Float> {
+        frame()
+        assertTrue(semanticsDump(screen.decor), toolbarShown(screen.decor))
+        val opened = topGrip(screen.decor).boundsInWindow
+        val mid = ((opened.left + opened.right) / 2f).roundToInt()
+        screen.hinge.value = WindowHinge(IntRect(mid - 8, 0, mid + 8, 8000), true, false, false, false)
+        frame()
+        screen.pump()
+        frame()
+        assertTrue(semanticsDump(screen.decor), toolbarShown(screen.decor))
+        val grip = topGrip(screen.decor).boundsInWindow
+        val density = screen.decor.resources.displayMetrics.density
+        val y = grip.bottom - 12f * density
+        assertEquals(40f * density, y, 1f)
+        return (grip.left + grip.right) / 2f to y
+    }
+
+    // One tap hides the toolbar and a second at the same point brings it back. Only the grip
+    // toggles, so a toolbar button under the finger cannot pass this.
+    private fun assertGripToggles(
+        screen: InnerScreen,
+        frame: () -> Unit,
+        x: Float,
+        y: Float,
+        state: (Boolean) -> Unit = {},
+    ) {
+        pointerTap(screen.decor, x, y)
+        frame()
+        assertFalse("toolbar still has the tap at the handle ($x, $y): ${semanticsDump(screen.decor)}", toolbarShown(screen.decor))
+        state(false)
+        pointerTap(screen.decor, x, y)
+        frame()
+        assertTrue("a second tap at ($x, $y) did not bring the toolbar back: ${semanticsDump(screen.decor)}", toolbarShown(screen.decor))
+        state(true)
     }
 
     @Test
@@ -630,10 +720,13 @@ class FoldLayoutTest {
         }
     }
 
-    private fun connectedMac(): Core {
+    private fun connectedMac(): Core = connectedHost("mac")
+
+    private fun connectedHost(os: String): Core {
         val core = core()
         core.link.write("state", "connected")
-        core.link.write("host", Host("fixture-mac", "Fixture Mac", "mac", "192.0.2.1", 47800, "pin", "token", 0))
+        val name = if (os == "mac") "Fixture Mac" else "Fixture PC"
+        core.link.write("host", Host("fixture-$os", name, os, "192.0.2.1", 47800, "pin", "token", 0))
         return core
     }
 
@@ -690,30 +783,24 @@ class FoldLayoutTest {
         }
     }
 
-    @OptIn(InternalComposeUiApi::class)
-    private fun tapAt(root: View, windowX: Float, windowY: Float): String {
-        // The front-most clickable whose bounds contain the point. A later sibling is drawn above
-        // an earlier one, so the last match is the control a tap at that coordinate reaches.
-        var hit: SemanticsNode? = null
-        fun consider(node: SemanticsNode) {
-            val bounds = node.boundsInWindow
-            if (windowX < bounds.left || windowX >= bounds.right || windowY < bounds.top || windowY >= bounds.bottom) return
-            if (node.config.getOrNull(SemanticsActions.OnClick) != null) hit = node
-            node.children.forEach(::consider)
+    // A finger down and up through the decor view. The View hierarchy and Compose's own hit test
+    // both run, so a layer that takes the pointer in front of the grip fails the test.
+    private fun pointerTap(root: View, windowX: Float, windowY: Float) {
+        val start = android.os.SystemClock.uptimeMillis()
+        fun event(action: Int, at: Long): MotionEvent {
+            val finger = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER })
+            val point = arrayOf(MotionEvent.PointerCoords().apply { x = windowX; y = windowY; pressure = 1f; size = 1f })
+            return MotionEvent.obtain(start, at, action, 1, finger, point, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
         }
-        fun walk(view: View): Sequence<ViewRootForTest> = sequence {
-            if (view is ViewRootForTest) yield(view)
-            if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(walk(view.getChildAt(index)))
+        val down = event(MotionEvent.ACTION_DOWN, start)
+        val up = event(MotionEvent.ACTION_UP, start + 50)
+        try {
+            assertTrue("nothing took the pointer at $windowX,$windowY\n${semanticsDump(root)}", root.dispatchTouchEvent(down))
+            root.dispatchTouchEvent(up)
+        } finally {
+            down.recycle()
+            up.recycle()
         }
-        walk(root).forEach { consider(it.semanticsOwner.rootSemanticsNode) }
-        val node = checkNotNull(hit) { "no clickable at $windowX,$windowY\n${semanticsDump(root)}" }
-        val action = checkNotNull(node.config.getOrNull(SemanticsActions.OnClick)?.action) {
-            "clickable at $windowX,$windowY has no action\n${semanticsDump(root)}"
-        }
-        assertTrue("click at $windowX,$windowY was refused\n${semanticsDump(root)}", action.invoke())
-        val bounds = node.boundsInWindow
-        val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }.orEmpty()
-        return "$text ${bounds.left},${bounds.top} ${bounds.width}x${bounds.height}"
     }
 
     private fun assertBesideCrease(bounds: Rect, left: Float, right: Float, label: String) {
@@ -768,7 +855,7 @@ class FoldLayoutTest {
     }
 
     @OptIn(InternalComposeUiApi::class)
-    private fun loginToolbarShown(root: View): Boolean {
+    private fun toolbarShown(root: View): Boolean {
         val labels = setOf(tr("Stop"), tr("Back"), tr("Keyboard"), tr("Close"))
         return semanticsNodes(root).any { node ->
             node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text in labels }
@@ -776,7 +863,7 @@ class FoldLayoutTest {
     }
 
     @OptIn(InternalComposeUiApi::class)
-    private fun loginGrip(root: View): SemanticsNode {
+    private fun topGrip(root: View): SemanticsNode {
         val found = semanticsNodes(root).filter { node ->
             val bounds = node.boundsInWindow
             node.config.getOrNull(SemanticsActions.OnClick) != null &&

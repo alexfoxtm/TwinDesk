@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
@@ -241,13 +242,12 @@ internal fun ViewerFrame(
     )
 }
 
-// Where the viewer's bar sits: top centre, under the handle. Nothing here limits the Mac viewer's bar but
-// the pane, 10 dp in from each side: MacViewerToolbar.kt fits its one row to that width. A note under it
-// (a desktop the Mac could not switch to) is as wide as the bar.
+// Where the Mac viewer's bar sits: top centre, under the handle, 10 dp in from each side of the pane.
+// Nothing else limits it: MacViewerToolbar.kt fits its one row to that width. A note under it (a
+// desktop the Mac could not switch to) is as wide as the bar. Login and the other hosts use ViewerGripBar.
 @Composable
 internal fun BoxScope.ViewerBarOverlay(
     visible: Boolean,
-    macViewer: Boolean,
     reduceMotion: Boolean,
     note: String,
     bar: @Composable () -> Unit,
@@ -255,20 +255,49 @@ internal fun BoxScope.ViewerBarOverlay(
     AnimatedVisibility(visible,
         enter = if (reduceMotion) EnterTransition.None else fadeIn(),
         exit = if (reduceMotion) ExitTransition.None else fadeOut(),
-        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = if (macViewer) 40.dp else 28.dp,
-            start = if (macViewer) 10.dp else 0.dp, end = if (macViewer) 10.dp else 0.dp)) {
+        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = 40.dp, start = 10.dp, end = 10.dp)) {
         val density = LocalDensity.current
         var barWidth by remember { mutableStateOf(Dp.Unspecified) }
         CreaseSafe(Modifier.fillMaxWidth()) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (macViewer) Box(Modifier.onSizeChanged { barWidth = with(density) { it.width.toDp() } }) { bar() } else bar()
+                Box(Modifier.onSizeChanged { barWidth = with(density) { it.width.toDp() } }) { bar() }
                 if (note.isNotEmpty()) Text(
                     note,
                     color = Color.White,
                     fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 6.dp).widthIn(max = if (macViewer) barWidth else Dp.Unspecified).fillMaxWidth()
+                    modifier = Modifier.padding(top = 6.dp).widthIn(max = barWidth).fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124)).padding(horizontal = 12.dp, vertical = 8.dp),
                 )
+            }
+        }
+    }
+}
+
+// The top grip and the toolbar it shows, for login and for the Windows and Linux viewer. They are one
+// crease-safe column, so the toolbar is laid out under the grip on whichever side of a crease the
+// column lands. Two sibling slots would let the later toolbar take taps on the lower half of the 48 dp grip.
+@Composable
+internal fun BoxScope.ViewerGripBar(
+    visible: Boolean,
+    reduceMotion: Boolean,
+    onGrip: () -> Unit,
+    bar: @Composable ColumnScope.() -> Unit,
+) {
+    CreaseSafe(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier.padding(top = 4.dp).width(72.dp).height(foldTouchTarget(48.dp)).clickable(onClick = onGrip),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Box(Modifier.width(72.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).background(Color(0x55FFFFFF)))
+            }
+            AnimatedVisibility(
+                visible,
+                enter = if (reduceMotion) EnterTransition.None else fadeIn(),
+                exit = if (reduceMotion) ExitTransition.None else fadeOut(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { bar() }
             }
         }
     }
@@ -347,52 +376,43 @@ internal fun BoxScope.ViewerChrome(
             }
         }
     }
-    if (!macViewer) CreaseSafe(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(52.dp)) {
-        Box(
-            Modifier.padding(top = 4.dp).width(72.dp).height(foldTouchTarget(48.dp))
-                .clickable { bar = !bar },
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Box(Modifier.width(72.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).background(Color(0x55FFFFFF)))
-        }
-    }
-    ViewerBarOverlay(bar && !dockOpen, macViewer, reduceMotion, note = s.spaceNote) {
-        if (macViewer) {
-            val transport = doctorTransport(core)
-            MacViewerToolbar(
-                title = name,
-                detail = listOfNotNull(transport, if (s.videoPlaying && s.sharing) s.lastDoctorSample?.summary()
-                    ?: s.decodedSize?.let { "${it.first} × ${it.second}" } else null).joinToString(" · "),
-                menu = menu, onMenu = { menu = it; action++ },
-                canDisplay = dockReady || modes.isNotEmpty() || (s.remote && s.displays.size > 1),
-                canScale = s.sharing, scale = s.viewScale,
-                canResolution = s.remote && s.sharing && core.link.connected,
-                resolution = core.sync.value("res"),
-                onResolution = { value -> if (core.link.connected && core.host?.os == "mac" && s.remote && s.sharing) core.sync.setValue("res", value) },
-                onScale = { s.setViewScale(host, it) },
-                dockReady = dockReady,
-                onDock = {
-                    if (folded && keyboard) toggleKeyboard()
-                    dock = dock.toggle(android.os.SystemClock.uptimeMillis())
-                    menu = ""
-                    action++
-                },
-                modes = modes,
-                mode = if (s.mode == "extend") "extend" else if (s.sharing) "mirror" else "",
-                displays = if (s.remote) s.displays else emptyList(), displayId = s.displayId,
-                spaces = s.spaces && s.sharing && s.inputOn,
-                onMode = { s.pick(it) }, onDisplay = { s.pickDisplay(it) }, onSpace = { s.space(it) },
-                keyboard = keyboard,
-                onKeyboard = { toggleKeyboard(); action++ },
-                touchpad = core.store.flag("screen.touchpad", true),
-                onTouchpad = { s.setOpt("screen.touchpad", it) },
-                moreEntries = moreEntries().map { entry ->
-                    entry.copy(action = { entry.action(); action++ })
-                },
-                onStop = if (s.remote && s.sharing) ({ stop() }) else null,
-                onClose = { close() },
-            )
-        } else Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    if (macViewer) ViewerBarOverlay(bar && !dockOpen, reduceMotion, note = s.spaceNote) {
+        val transport = doctorTransport(core)
+        MacViewerToolbar(
+            title = name,
+            detail = listOfNotNull(transport, if (s.videoPlaying && s.sharing) s.lastDoctorSample?.summary()
+                ?: s.decodedSize?.let { "${it.first} × ${it.second}" } else null).joinToString(" · "),
+            menu = menu, onMenu = { menu = it; action++ },
+            canDisplay = dockReady || modes.isNotEmpty() || (s.remote && s.displays.size > 1),
+            canScale = s.sharing, scale = s.viewScale,
+            canResolution = s.remote && s.sharing && core.link.connected,
+            resolution = core.sync.value("res"),
+            onResolution = { value -> if (core.link.connected && core.host?.os == "mac" && s.remote && s.sharing) core.sync.setValue("res", value) },
+            onScale = { s.setViewScale(host, it) },
+            dockReady = dockReady,
+            onDock = {
+                if (folded && keyboard) toggleKeyboard()
+                dock = dock.toggle(android.os.SystemClock.uptimeMillis())
+                menu = ""
+                action++
+            },
+            modes = modes,
+            mode = if (s.mode == "extend") "extend" else if (s.sharing) "mirror" else "",
+            displays = if (s.remote) s.displays else emptyList(), displayId = s.displayId,
+            spaces = s.spaces && s.sharing && s.inputOn,
+            onMode = { s.pick(it) }, onDisplay = { s.pickDisplay(it) }, onSpace = { s.space(it) },
+            keyboard = keyboard,
+            onKeyboard = { toggleKeyboard(); action++ },
+            touchpad = core.store.flag("screen.touchpad", true),
+            onTouchpad = { s.setOpt("screen.touchpad", it) },
+            moreEntries = moreEntries().map { entry ->
+                entry.copy(action = { entry.action(); action++ })
+            },
+            onStop = if (s.remote && s.sharing) ({ stop() }) else null,
+            onClose = { close() },
+        )
+    } else ViewerGripBar(bar && !dockOpen, reduceMotion, { bar = !bar }) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124))
                     .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
@@ -446,6 +466,13 @@ internal fun BoxScope.ViewerChrome(
                 }
             }
         }
+        if (s.spaceNote.isNotEmpty()) Text(
+            s.spaceNote,
+            color = Color.White,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 6.dp).fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124)).padding(horizontal = 12.dp, vertical = 8.dp),
+        )
     }
     if (macViewer && dockReady) MacDock(
         state = dockState,
