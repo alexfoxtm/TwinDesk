@@ -71,7 +71,8 @@ test('Forget closes a Mesh hello still waiting for its welcome', async (t) => {
   await new Promise((r) => setImmediate(r));
   assert.strictEqual(seen.some((m) => m.t === P.T.WELCOME), false, 'the deferred welcome never commits');
   assert.strictEqual(h.server.clients.size, 0, 'no client was registered');
-  ws.close();
+  await closed(ws);
+  assert.strictEqual(ws.readyState, 3, 'the socket is closed');
 });
 
 test('a re-pair with a new token under the same id refuses the waiting Mesh hello', async (t) => {
@@ -80,8 +81,128 @@ test('a re-pair with a new token under the same id refuses the waiting Mesh hell
   h.setToken(P.randomHex(32));
   h.save();
   h.release();
+  await waitFor(() => seen.some((m) => m.t === P.T.ERROR), 'the refusal');
+  assert.strictEqual(seen.find((m) => m.t === P.T.ERROR).code, P.E.BAD_TOKEN, 'the same code an unknown token gets');
   await new Promise((r) => setImmediate(r));
   assert.strictEqual(seen.some((m) => m.t === P.T.WELCOME), false, 'no welcome after a re-pair');
   assert.strictEqual(h.server.clients.size, 0, 'no client was registered');
+  await closed(ws);
+  assert.strictEqual(ws.readyState, 3, 'the socket is closed');
+});
+
+const closed = (ws) => new Promise((resolve) => {
+  if (ws.readyState === 3) return resolve();
+  ws.on('close', resolve);
+});
+const resumed = (seen) => seen.some((m) => m.t === P.T.WELCOME && m.resumed === true);
+const badToken = (seen) => seen.some((m) => m.t === P.T.ERROR && m.code === P.E.BAD_TOKEN);
+
+// An authenticated session, and a second socket the session can move onto.
+async function openSession(h) {
+  const { ws, seen } = await dial(h.server.port);
+  ws.send(JSON.stringify({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: h.deviceId, name: 'Phone', os: P.OS.MAC, token: h.token(), fx: 1, fx2: 1 }));
+  await waitFor(() => [...h.server.sockets].some((ctx) => !ctx.authed && ctx.pendingId === h.deviceId && ctx.fx2Waited), 'the hello to wait for the files engine');
+  h.release();
+  await waitFor(() => seen.some((m) => m.t === P.T.WELCOME), 'the welcome');
+  const ctx = h.server.clients.get(h.deviceId);
+  assert.ok(ctx, 'the session is live');
+  return { ws, seen, ctx };
+}
+async function newSocket(h) {
+  const before = new Set(h.server.sockets);
+  const c = await dial(h.server.port);
+  await waitFor(() => [...h.server.sockets].some((ctx) => !before.has(ctx) && !ctx.authed), 'the moving socket');
+  return { ...c, ctx: [...h.server.sockets].find((ctx) => !before.has(ctx) && !ctx.authed) };
+}
+const resume = (h, session, move) => h.server._resume(move.ctx, { t: P.T.HELLO, id: h.deviceId, resume: session.ctx.resumeKey });
+async function settle(h, sockets) {
+  for (const ws of sockets) { if (ws.readyState === 1) ws.close(); await closed(ws); }
+  await waitFor(() => h.server.sockets.size === 0, 'the sockets to go');
+}
+
+test('a Mesh session that lost its pairing is not resumed', async (t) => {
+  const h = await hub(t);
+  const session = await openSession(h);
+  const move = await newSocket(h);
+  try {
+    h.pairing.forget(h.deviceId);
+    resume(h, session, move);
+    await waitFor(() => move.seen.some((m) => m.t === P.T.ERROR), 'the refusal on the moving socket');
+    assert.strictEqual(resumed(move.seen), false, 'no resumed welcome');
+    await waitFor(() => badToken(session.seen), 'BAD_TOKEN to the forgotten device');
+    assert.strictEqual(h.server.clients.size, 0, 'the authority is gone before the close event');
+  } finally {
+    await settle(h, [move.ws, session.ws]);
+  }
+});
+
+test('a Mesh re-pair with a new token cannot resume the old session', async (t) => {
+  const h = await hub(t);
+  const session = await openSession(h);
+  const move = await newSocket(h);
+  try {
+    h.setToken(P.randomHex(32));
+    h.save();
+    resume(h, session, move);
+    await waitFor(() => move.seen.some((m) => m.t === P.T.ERROR), 'the refusal on the moving socket');
+    assert.strictEqual(resumed(move.seen), false, 'no resumed welcome');
+    assert.strictEqual(badToken(move.seen), true, 'the same refusal an unknown token gets');
+  } finally {
+    await settle(h, [move.ws, session.ws]);
+  }
+});
+
+test('a Mesh token rotation with a retained hash still resumes', async (t) => {
+  const h = await hub(t);
+  const session = await openSession(h);
+  const move = await newSocket(h);
+  try {
+    const oldHash = h.pairing.paired.find((x) => x.id === h.deviceId).tokenHash;
+    h.setToken(P.randomHex(32));
+    h.save();
+    h.pairing.paired = h.pairing.paired.map((x) => (x.id === h.deviceId ? { ...x, oldHashes: [oldHash] } : x));
+    h.pairing._save();
+    resume(h, session, move);
+    await waitFor(() => move.seen.some((m) => m.t === P.T.WELCOME && m.resumed === true), 'the resumed welcome');
+  } finally {
+    await settle(h, [move.ws, session.ws]);
+  }
+});
+
+test('a Mesh rotation during the wait sets pairId at the commit', async (t) => {
+  const h = await hub(t);
+  const { ws } = await dial(h.server.port);
+  ws.send(JSON.stringify({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: h.deviceId, name: 'Phone', os: P.OS.MAC, token: h.token(), fx: 1, fx2: 1 }));
+  await waitFor(() => [...h.server.sockets].some((ctx) => !ctx.authed && ctx.pendingId === h.deviceId && ctx.fx2Waited), 'the hello to wait for the files engine');
+  const oldHash = h.pairing.paired.find((x) => x.id === h.deviceId).tokenHash;
+  h.setToken(P.randomHex(32));
+  h.save();
+  h.pairing.paired = h.pairing.paired.map((x) => (x.id === h.deviceId ? { ...x, oldHashes: [oldHash] } : x));
+  h.pairing._save();
+  h.release();
+  await waitFor(() => h.server.clients.get(h.deviceId), 'the welcome');
+  const ctx = h.server.clients.get(h.deviceId);
+  assert.strictEqual(ctx.pairId, h.pairing.pairIdOf(h.deviceId), 'pairId is the stored entry’s, set at the commit');
   ws.close();
+  await closed(ws);
+});
+
+test('a Mesh re-pair retires the session that was already live', async (t) => {
+  const h = await hub(t);
+  const session = await openSession(h);
+  const pair = await dial(h.server.port);
+  try {
+    const nonce = P.randomHex(16);
+    pair.ws.send(JSON.stringify({ t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: h.deviceId, name: 'Phone', os: P.OS.MAC, commit: P.commitOf(nonce) }));
+    await waitFor(() => h.pairing.pending, 'the pairing request');
+    pair.ws.send(JSON.stringify({ t: P.T.PAIR_REVEAL, nonce }));
+    await waitFor(() => h.pairing.pending && h.pairing.pending.code, 'the pairing code');
+    h.pairing.respond(true);
+    pair.ws.send(JSON.stringify({ t: P.T.PAIR_CONFIRM }));
+    await waitFor(() => pair.seen.some((m) => m.t === P.T.PAIR_OK), 'the pairing to finish');
+    await waitFor(() => badToken(session.seen), 'the old session revoked');
+    assert.strictEqual(h.server.clients.size, 0, 'no live session survives the new credential');
+  } finally {
+    await settle(h, [pair.ws, session.ws]);
+  }
 });
