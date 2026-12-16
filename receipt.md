@@ -14710,3 +14710,24 @@ track.
 - The test stubs the DOM and the `UI` kit; it checks the attribute the card sets, not a rendered Mac window or the browser's accessible-name computation.
 - App names come from the existing synthetic state; no real notifications, apps or device data were used, and no device, screen input, signing, push, stash, delegation or heavy build was run.
 - Only these checks ran; not the full hosted gate.
+
+# Receipt: wait for the iPad's stream info before counting (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-fe78fd6d-563a136bc41646a0`, branch `t3/streams-test-wait`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 067cb178` to `067cb17865de8dedc6ef6db08a0110ab19b0e965`. No push, no stash.
+- Applied only the one-line streams.test.js wait from `c77eb212..7e5b7f7c` (`git diff c77eb212 7e5b7f7c -- mac/mesh/test/streams.test.js | git apply`): `await next.until((m) => m.t === T.STREAM_INFO);` before `assert.strictEqual(next.count(T.STREAM_INFO), 1);` in "a non-selected iPad can receive its own screen again after reconnect". No other hunk from the range was applied; no behavioral assertion changed.
+
+## Prior failure (read before this run)
+
+`~/orca/tmp/td-coord-backlog.0l8rGw/input427-gate/mac_mesh_test_streams.test.js.log` (459 lines): line 78 `FAILED: a non-selected iPad can receive its own screen again after reconnect`, line 79-81 `AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:` / `0 !== 1`, at `.../main175/mac/mesh/test/streams.test.js:562:12`. The synchronous count read 0 while STREAM_INFO was still in flight.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Mesh streams suite | `NODE_PATH=<main mac/node_modules> mac/mesh/test/streams.test.js` | 0 (40 `passed:`, 0 `FAILED:`; the reconnect test passed at log line 80) |
+
+## Limits
+
+- NODE_PATH was the shared main checkout's `mac/node_modules` (`/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules`); no per-worktree install.
+- The run was capped at `timeout 900` s and finished within it; the log is 455 lines in the lane scratch folder.
+- No real data or devices/input, no contacts, no signing, no stash, no push, no delegation, no heavy build.
