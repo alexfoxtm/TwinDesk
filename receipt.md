@@ -17678,3 +17678,56 @@ Synthetic DOM in Node, not a real browser: it models focus, the detach blur and 
 - Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: the walk is modeled focus, not a real focus ring, and no device input was used.
 - No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed (`node_modules` was not used), and no build output or DerivedData was produced.
 - The commit is local and was not pushed (held for the coordinator).
+
+---
+
+# Receipt: Deck size no-op arrow (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-c0613a55-d9e3b1ad976072b8`, branch `t3/skip-noop-layout-resize`, clean checkout fast-forwarded to `30f170e6` (`git merge-base --is-ancestor HEAD 30f170e6` exited 0 first; `git merge --ff-only 30f170e6` exited 0). No push.
+- Files: `shared/ui-deck.js`, `shared/test/ui-deck-field.js`, `docs/tests.md`, this receipt. Head: this commit (the receipt is committed with it). No device, no build, no signing.
+
+## Finding (Astra HOLD)
+
+When the selected tile had only one pickable size and it was already checked (1×1 on a full grid), ArrowRight resolved to that same radio and ran its click. The click called `change()` with a resize to the size already set, which redrew and queued a 300 ms save. While that save waited, the layout update guard (`!saveTimer`) dropped an incoming layout, and the save then wrote the stale local layout over it.
+
+## Fix
+
+- `shared/ui-deck.js`: a size radio's click returns early when that size is already checked. No redraw, no `sizeFocus`, no queued save; the arrow key is still handled. A pick of a different size, and the Add space menu, are unchanged.
+
+## Test (extended first, then red)
+
+`shared/test/ui-deck-field.js`:
+
+- `mount()` now records every `setTimeout`, so a test can see a save waiting.
+- New test: a full 4×2 page where the selected 1×1 tile's only pickable size is 1×1. ArrowRight is handled, no 300 ms save is queued, and a layout rendered right after is drawn (the incoming tile's new label appears). Against `30f170e6`'s `shared/ui-deck.js` the queued-save assertion fails.
+- The existing focus test also asserts a real pick still queues exactly one save.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 30f170e6` | `0` |
+| Staging: new test against the unfixed `shared/ui-deck.js` | `node shared/test/ui-deck-field.js` | `1` (7/8; `the no-op arrow queues no save`) |
+| Mutant: the fixed test against `30f170e6`'s page | `git show 30f170e6:shared/ui-deck.js > ~/orca/tmp/ui-deck-30f170e6.js`, then `DECK_SRC=~/orca/tmp/ui-deck-30f170e6.js node shared/test/ui-deck-field.js` | `1` (7/8; the same test) |
+| Correction: the fixed page | `node shared/test/ui-deck-field.js` | `0` (8/8) |
+| Deck suite | `node shared/test/ui-deck-grid.js` | `0` (5/5) |
+| Deck suite | `node shared/test/ui-deck-menu.js` | `0` (5/5) |
+| Deck suite | `node shared/test/ui-deck-refresh.js` | `0` |
+| Deck suite | `node shared/test/deck.js` | `0` |
+| Deck suite | `node shared/test/deck-apps.js` | `0` |
+| Deck suite | `node shared/test/deck-catalog.js` | `0` |
+| Deck suite | `node shared/test/deck-android.js` | `0` |
+| Deck suite | `node shared/test/deck-ios.js` | `0` |
+| Deck suite | `node shared/test/deck-look.js` | `0` (4/4) |
+| Deck suite | `node shared/test/deck-obs-ipc.js` | `0` (4/4) |
+| Mac Deck suite | `node mac/test/deck-apps.js` | `0` (`mac deck-apps: ok`) |
+| Syntax | `node --check shared/ui-deck.js` · `node --check shared/test/ui-deck-field.js` | `0` each |
+
+## Limits
+
+- Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: the radios are modeled nodes, not real focus rings. No screen reader ran.
+- The Android Kotlin Desk tests need Gradle and were not run; this is a shared JS change and no heavy build was allowed.
+- No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed, and no build output or DerivedData was produced.
+- The commit is local and was not pushed (held for the coordinator).

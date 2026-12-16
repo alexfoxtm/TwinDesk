@@ -80,6 +80,7 @@ const I18n = { t: (text, vars) => `⟨${String(text).replace(/\{(\w+)\}/g, (m, k
 
 function mount({ selectAttrs } = {}) {
   const tabs = [];
+  const timers = []; // every setTimeout the page queues, so a test can see a save waiting
   let document = null;
   const doc = () => document;
   document = {
@@ -122,13 +123,15 @@ function mount({ selectAttrs } = {}) {
   };
   const context = {
     UI, window, document, I18n, navigator: { platform: 'MacIntel' },
-    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: (id) => { if (id) timers[id - 1] = null; },
+    setInterval: () => 0, clearInterval() {},
   };
   vm.runInNewContext(source, context, { filename });
   assert.equal(tabs.length, 1, 'the Deck page is registered once');
   const body = el('main');
   const render = tabs[0].build(body);
-  return { body, render, document };
+  return { body, render, document, timers };
 }
 
 const state = (layout) => ({ deck: { layout, can: [], caps: {}, platform: 'mac', surface: ['Pixel'] } });
@@ -294,7 +297,7 @@ test('arrow keys move through the usable sizes only, and the pick keeps the focu
 });
 
 test('picking a size returns the focus to the checked radio after the redraw', () => {
-  const { body, render, document } = mount();
+  const { body, render, document, timers } = mount();
   render(state(sizeLayout()));
   selectTile(body);
   const r = radio(body, '2×1');
@@ -305,4 +308,25 @@ test('picking a size returns the focus to the checked radio after the redraw', (
   assert.equal(document.activeElement, on[0], 'the pick keeps the keyboard on the new radio');
   const tile = flat(body).find((n) => hasClass(n, 'deck-tile') && n.getAttribute('aria-label') === 'Sized');
   assert.equal(tile.style.gridArea, '1 / 1 / span 1 / span 2', 'the tile is the picked size');
+  assert.equal(timers.filter((x) => x && x.ms === 300).length, 1, 'a real pick queues its save');
+});
+
+test('an arrow on the only pickable size queues no save, so an incoming layout still lands', () => {
+  // A full 4×2 page: the 1×1 tile's only pickable size is the one it already has.
+  const packed = (tile = {}) => M.normalize({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 4, rows: 2, tiles: [
+    { id: 'sz', x: 0, y: 0, w: 1, h: 1, label: 'Sized', action: { k: 'sys', what: 'lock' }, ...tile },
+    { id: 'blk', x: 1, y: 0, w: 3, h: 2, label: 'Block', action: { k: 'sys', what: 'lock' } },
+    { id: 'low', x: 0, y: 1, w: 1, h: 1, label: 'Low', action: { k: 'sys', what: 'lock' } },
+  ] }] }] });
+  const { body, render, timers } = mount();
+  const queuedSaves = () => timers.filter((x) => x && x.ms === 300);
+  render(state(packed()));
+  selectTile(body);
+  assert.deepEqual(sizeRadios(body).filter((n) => !n.disabled).map(radioLabel), ['1×1'], 'only the checked size can be picked');
+  assert.equal(arrow(radio(body, '1×1'), 'ArrowRight'), true, 'the arrow is handled');
+  assert.deepEqual(queuedSaves(), [], 'the no-op arrow queues no save');
+
+  // An edit from the device arrives inside the 300 ms save window: it is applied, not dropped.
+  render(state(packed({ label: 'Incoming' })));
+  assert.ok(flat(body).find((n) => hasClass(n, 'deck-tile') && n.getAttribute('aria-label') === 'Incoming'), 'the incoming layout is drawn');
 });

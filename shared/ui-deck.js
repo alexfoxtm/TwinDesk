@@ -491,7 +491,14 @@
           shape.style.width = `${w * 7 + (w - 1) * 2}px`;
           shape.style.height = `${h * 7 + (h - 1) * 2}px`;
           b.append(shape, el('span', { text: `${w}×${h}` }));
-          b.onclick = () => { sizeFocus = `${w}x${h}`; change(() => { L = M.resize(L, tl.id, w, h); }); };
+          b.onclick = () => {
+            // A pick of the size already checked is a no-op: it must not redraw or queue a save,
+            // or the pending save would drop and then overwrite an incoming layout (e.g. an
+            // arrow key on a tile whose only pickable size is the one it has).
+            if (on) return;
+            sizeFocus = `${w}x${h}`;
+            change(() => { L = M.resize(L, tl.id, w, h); });
+          };
           return { w, h, b, on };
         });
         const stop = sizeBtns.find((x) => x.on) || sizeBtns.find((x) => !x.b.disabled);
