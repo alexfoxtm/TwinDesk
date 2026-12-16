@@ -156,6 +156,31 @@ const start = (p, a, b) => {
     a.shutdown(); b.shutdown();
   }
 
+  // ---- a file arriving after ReZume was switched off is removed, not left in the cache ----
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rz-off-'));
+    const cache = path.join(dir, 'cache');
+    const p = pair();
+    const expected = [];
+    const a = side(p.link.a);
+    const b = side(p.link.b, { cacheDir: cache, expectFile: (batch, d) => expected.push([batch, d]) });
+    start(p, a, b);
+    p.bus.b.emit('rz.offer', { id: 'late', kind: 'doc', name: 'late.docx', size: 4, title: 'late' });
+    await b.take();
+    const [batch, d] = expected.at(-1);
+    assert.strictEqual(d, cache, 'the copy was expected in the cache');
+    fs.mkdirSync(cache, { recursive: true });
+    const copy = path.join(cache, 'late.docx');
+    fs.writeFileSync(copy, 'late');
+    b.c.receive = false;
+    b.apply();
+    assert.strictEqual(b.received({ kind: 'rezume', batch, ok: true, placed: [copy] }), true, 'it is handled, not announced as a file');
+    assert.ok(!fs.existsSync(copy), 'the copy is removed once ReZume is off');
+    assert.deepStrictEqual(b.opened, [], 'and it opens nothing');
+    fs.rmSync(dir, { recursive: true, force: true });
+    a.shutdown(); b.shutdown();
+  }
+
   // ---- a phone: its apps only with Mirror apps and wireless debugging ----
   {
     const p = pair('android', 'win');

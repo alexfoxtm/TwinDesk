@@ -21354,3 +21354,41 @@ Existing suites touching the changed files also pass: `mac/mesh/test/audioset.te
 - No real microphone, camera or speaker was opened, and the app was never launched: every test stubs Electron, the helper and osascript.
 - A renderer crash, sleep/wake, and a real Bluetooth call link are not reproduced here.
 - Reported, not changed (outside this lane or not provable headless): `PhoneHub.onCall` takes `call.state` without binding it to the current phone socket; `Mic`'s `mic.stop` carries no session, so a late stop could end a newer receive. Android and iOS were read only.
+
+# Receipt: phone leftovers (lane 741, `t3/741-phone-leftovers`)
+
+- Branch: `t3/741-phone-leftovers` (from `td/small737`)
+
+## What was wrong and what changed
+
+1. **Calls (`shared/phonehub.js`).** `PhoneHub.onCall` read `call.state` from any phone socket. After the same phone reconnected, a late `ringing` from the old socket showed a call, and a late `ringing`/`idle` changed or ended the call the replacement had started. It now takes `(m, ctx, ws)` and drops unless `livePhone(ctx, ws)` names the phone connected now on its current connection, as the neighbouring Files, Photos and read-state handlers and `shared/callmedia.js` do.
+2. **Microphone (`shared/mic.js`).** `mic.stop` named no session, so a late stop from an earlier send could end a newer receive. The sender's stop now carries the session it ends, and the receiver keeps the session of the offer it took: a stop for another session is ignored. Both fields are optional: a stop with no session (an older app) stops as before, and a receiver that ignores the extra field is unaffected. `PROTOCOL_VERSION` is unchanged.
+3. **Device ids (`mac/pairing.js`, `mac/mesh/pairing.js`, `mac/link.js`, `shared/protocol.js`).** A peer's id was taken as any non-empty string at `pair.start` (both hosts), at `pair.ok` on the Mac as guest, and in a mesh introduction. Released apps send only 32 lowercase hex (Android, iPhone, iPad, TV, the older desktop hosts) or a lowercase UUID (Mac, TwinDesk Web). The new `P.isDeviceId` accepts exactly those two fixed-length forms, so an empty, odd, uppercase, prefixed, multiline, path-bearing, huge or cut id is refused as `BAD_MESSAGE` before it reaches `paired.json`, settings keys or key markers. `hello` does not re-check a saved id, so an existing pairing keeps working.
+4. **ReZume partner (`shared/rezume-solo.js`, `mac/ipc.js`, `mac/mesh/ipc.js`).** The pick in `settings.rezume.with` survived Forget, so a later pairing under the same id inherited it. `soloLink.forget(id)` clears it (also on the bus's `forgotten` event), and both the Direct and Multi-device Forget actions clear the saved pick for that id.
+5. **ReZume late copy (`shared/rezume.js`).** A document file arriving after ReZume was switched off (or its wait ran out) stayed in the cache. `received` now removes copies of a ReZume batch nobody waits for, only inside the ReZume cache, and reports it handled when one went; it still opens a batch while waiting, and a batch for another id does not end that wait.
+
+## Tests (each file alone, pinned Node 22.24.0)
+
+| Item | Verdict | Fix | Test | Exit before / after |
+|---|---|---|---|---|
+| 1 Calls | fault | `onCall` requires the current live phone connection | `shared/test/phonehub-call.js` | 1 / 0 |
+| 2 Microphone | fault | stop names its session; an older stop still stops | `shared/test/mic.js` | 1 / 0 |
+| 3 Device ids | fault | `P.isDeviceId` at every new-id entry point | `mac/test/pairing-id.js` | 1 / 0 |
+| 4 ReZume partner | fault | clear the pick on Forget | `shared/test/rezume-solo.js` | 1 / 0 |
+| 5 ReZume late copy | fault | remove an unwanted batch's cache copies | `shared/test/rezume.js` | 1 / 0 |
+
+"Before" is a scratch copy under `~/orca/tmp` with the module from `td/small737` (`git show`) and the new test. Two stand-in ids in `shared/test/pairfail.js` and `shared/test/qr-pairing.js` were changed to real id forms, since they only stood in for a device.
+
+Existing suites touching the changed files also pass: `shared/test/phonehub-current.js`, `phonehub-calls-off.js`, `phonehub-readstate.js`, `phonehub-link.test.js`, `call-start-hold.js`, `call-audio-hold.js`, `callmedia.js`, `phone-mic.js`, `pairfail.js`, `qr-pairing.js`, `rezume-guards.js`, `rezume-key.js`, `mac/test/direct-pairing.test.js`, `preload-file-actions.test.js`, `mac/mesh/test/forget.test.js`, `phones.test.js`.
+
+## Faults that belong elsewhere
+
+- Android, iOS and the TV app accept the other side's id on their own pairing paths; `android/` and `ios/` are read-only here. They would need the same form check at `pair.start`/`pair.ok` (Android `Store.kt` keeps any saved `deviceId`; iOS `Store.swift` checks only its own id).
+- The pick is mutual: a device that is forgotten never hears it, so it can re-announce its old pick when it pairs again. This change clears the forgetting side; binding a pick to a pairing lifetime on both sides would close it.
+
+## What was not checked
+
+- The Electron Forget actions themselves (`mac/ipc.js`, `mac/mesh/ipc.js`) were not run; the pick logic they call is tested.
+- No real socket, phone, microphone, WebRTC, transfer or app launch: every test stubs the window, link or server.
+- `shared/protocol.js` is required by nearly every test in the tree; only the suites above that name the changed behaviour were run.
+- Windows and Linux hosts are retired in this fork; their id form was read from the history (`crypto.randomUUID`), not run.

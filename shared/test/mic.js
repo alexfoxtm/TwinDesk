@@ -75,6 +75,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.strictEqual(mic.sending, null);
   assert.ok(win.sent.some((m) => m.t === 'stop-send'));
   assert.ok(link.out.some((m) => m.t === T.MIC_STOP));
+  assert.strictEqual(link.out.find((m) => m.t === T.MIC_STOP).session, session, 'the stop names the session it ends');
 
   // Receive on: our policy says so, offers reach the window.
   cfg.micReceive = true;
@@ -83,6 +84,19 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.ok(link.out.some((m) => m.t === T.MIC_POLICY && m.accept === true));
   link.emit(T.MIC_OFFER, { t: T.MIC_OFFER, session: 3, sdp: 'o' });
   assert.ok(win.sent.some((m) => m.t === T.MIC_OFFER && m.session === 3));
+
+  // A stop names the session it ends: one for an earlier offer is ignored, one for this
+  // offer stops it, and one with no session (an older app) stops as before.
+  const stops = () => win.sent.filter((m) => m.t === 'stop-recv').length;
+  link.emit(T.MIC_OFFER, { t: T.MIC_OFFER, session: 4, sdp: 'o' });
+  const before = stops();
+  link.emit(T.MIC_STOP, { t: T.MIC_STOP, session: 3 });
+  assert.strictEqual(stops(), before, 'a stop for an earlier session is ignored');
+  link.emit(T.MIC_STOP, { t: T.MIC_STOP, session: 4 });
+  assert.strictEqual(stops(), before + 1, 'a stop for the offer taken here stops it');
+  link.emit(T.MIC_OFFER, { t: T.MIC_OFFER, session: 5, sdp: 'o' });
+  link.emit(T.MIC_STOP, { t: T.MIC_STOP });
+  assert.strictEqual(stops(), before + 2, 'a stop with no session (an older app) still stops');
 
   // The link closes: sending stops, the other side's acceptance is forgotten.
   link.emit(T.MIC_POLICY, { t: T.MIC_POLICY, accept: true });

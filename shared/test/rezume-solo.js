@@ -6,7 +6,7 @@ const { soloLink } = require('../rezume-solo.js');
 const P = require('../protocol.js');
 
 const handlers = new Map();
-const peerFns = { welcome: [], closed: [] };
+const peerFns = { welcome: [], closed: [], forgotten: [] };
 const conn = [];
 const sent = [];
 const sess = new Map();
@@ -65,7 +65,7 @@ assert.strictEqual(welcomed, 2);
 {
   const nodes = new Map();
   const node = (id, os) => {
-    const n = { id, os, handlers: new Map(), peerFns: { welcome: [], closed: [] }, conn: new Set(), saved: null, got: [], welcomed: 0, closed: 0 };
+    const n = { id, os, handlers: new Map(), peerFns: { welcome: [], closed: [], forgotten: [] }, conn: new Set(), saved: null, got: [], welcomed: 0, closed: 0 };
     n.bus = {
       connectedIds: () => [...n.conn],
       onPeer: (ev, fn) => n.peerFns[ev].push(fn),
@@ -133,6 +133,17 @@ assert.strictEqual(welcomed, 2);
   assert.strictEqual(A.saved, null);
   assert.strictEqual(C.saved, null);
   assert.strictEqual(C.solo.id(), null);
+
+  // Forget takes the pick with it: a later pairing under the same id inherits nothing.
+  A.solo.choose('C');
+  assert.strictEqual(A.saved.id, 'C');
+  A.peerFns.forgotten.forEach((f) => f('C'));
+  assert.strictEqual(A.saved, null, 'a forgotten partner is cleared');
+  A.solo.choose('C');
+  assert.strictEqual(A.saved.id, 'C');
+  A.solo.forget('C');
+  assert.strictEqual(A.saved, null, 'forget() clears it too');
+  assert.strictEqual(A.solo.id(), null);
 }
 
 console.log('rezume-solo: ok');

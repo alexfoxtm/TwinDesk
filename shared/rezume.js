@@ -701,8 +701,15 @@ class ReZume extends EventEmitter {
 
   // A batch arrived (the receivers' onBatch): ours when it's a rezume one.
   received(b) {
-    if (!b || b.kind !== 'rezume' || !this.waiting) return false;
+    if (!b || b.kind !== 'rezume') return false;
     const w = this.waiting;
+    const wanted = w && (typeof b.batch !== 'string' || !b.batch || b.batch === 'rz-' + w.id);
+    if (!wanted) {
+      // ReZume was switched off (or the wait ran out) after the file was asked for: the copy is
+      // no longer wanted, so it is removed rather than left in the cache, and it opens nothing.
+      // True only when it went: otherwise the receiver's ordinary notice still names it.
+      return this._discard(b);
+    }
     this.waiting = null;
     const p = b.placed && b.placed[0];
     if (!b.ok || !p) {
@@ -714,6 +721,22 @@ class ReZume extends EventEmitter {
     this.emit('opened', { title: w.title, how: 'doc' });
     this.emit('change');
     return true;
+  }
+
+  // Files of a ReZume batch nobody waits for any more: only the copies in our own cache go.
+  // True when one was removed.
+  _discard(b) {
+    const dir = this.cacheDir ? path.resolve(this.cacheDir) : '';
+    let removed = false;
+    if (dir) {
+      for (const p of Array.isArray(b.placed) ? b.placed : []) {
+        const abs = typeof p === 'string' ? path.resolve(p) : '';
+        if (!abs || !abs.startsWith(dir + path.sep)) continue;
+        try { fs.unlinkSync(abs); removed = true; } catch (_) { /* already gone */ }
+      }
+    }
+    if (removed) this.emit('change');
+    return removed;
   }
 
   // Where copies go: a folder of the cache, emptied when TwinDesk quits ('' = the platform's own).

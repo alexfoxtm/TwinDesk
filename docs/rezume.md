@@ -8,7 +8,8 @@ In Multi-device it works with one device of the mesh at a time, picked on the Re
 **ReZume with** (`shared/rezume-solo.js`, `settings.rezume.with`). The pick is mutual between computers:
 A picks C, so C is told (`rz.partner {on: true, at}`) and is with A, and whoever either was with before
 is told it's over (`rz.partner {on: false}`). Picks made while apart are said again as the two meet
-(`again: true`); the newer one wins. A phone takes no part: picking it is the computer's own choice, and
+(`again: true`); the newer one wins. Forget clears the pick, so a later pairing under the same id
+inherits nothing. A phone takes no part: picking it is the computer's own choice, and
 with nothing picked, a phone that is the only device connected is the one. Documents go through Files,
 which is the selected device's, so the partner is selected while a document goes (as crossing to it
 with the pointer does). App windows and documents edited in place stay one-to-one.
@@ -45,7 +46,8 @@ apart there either.
 ## Documents: Preview, Edit or Window
 
 - **Preview** (the default): a copy, kept in the cache folder (`TwinDesk ReZume` in the system's
-  temporary folder) and removed when TwinDesk quits.
+  temporary folder) and removed when TwinDesk quits, or at once when it arrives after ReZume was
+  switched off or the wait ran out.
 - **Edit** (ReZume › Edit documents in place, on both computers): the file itself is shared for
   the session (`shared/rzlive.js`): WebDAV over TLS with the session's certificate, which the other
   computer pins from the session, and a secret token in the path. Only that file and the files the

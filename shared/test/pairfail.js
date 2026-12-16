@@ -78,15 +78,16 @@ class FakeServer extends EventEmitter {
 
 const ADDR = '10.0.0.9';
 const mkctx = () => ({ address: ADDR, ws: { closed: false, close() { this.closed = true; } } });
+const PEER_ID = 'a'.repeat(32); // a device id form every app sends (32 lowercase hex)
 const startPair = (server, c) => {
   const nw = P.randomHex(16);
-  server.emit('preauth', c, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: 'peer', name: 'Peer', os: P.OS.WIN, commit: P.commitOf(nw) });
+  server.emit('preauth', c, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: PEER_ID, name: 'Peer', os: P.OS.WIN, commit: P.commitOf(nw) });
   return nw;
 };
 // A fresh well-formed pair.start: 'accepted' (and disarmed again) or 'refused' by the lockout.
 const probe = (server, pairing) => {
   const c = mkctx();
-  server.emit('preauth', c, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: 'peer', name: 'Peer', os: P.OS.WIN, commit: '0'.repeat(64) });
+  server.emit('preauth', c, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: PEER_ID, name: 'Peer', os: P.OS.WIN, commit: '0'.repeat(64) });
   if (pairing.pending) {
     pairing._clear(); // probe only: leave no failure and no live timer behind
     return 'accepted';
@@ -169,7 +170,7 @@ for (const [name, make] of Object.entries(hosts)) {
   pairing = make(server);
   for (let i = 0; i < MAX; i++) {
     const c = mkctx();
-    server.emit('preauth', c, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: 'peer', commit: 'xyz' });
+    server.emit('preauth', c, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: PEER_ID, commit: 'xyz' });
     server.emit('closed', c);
   }
   assert.strictEqual(probe(server, pairing), 'refused', `${name}: ${MAX} malformed starts lock the address`);
@@ -190,7 +191,7 @@ for (const [name, make] of Object.entries(hosts)) {
   server.emit('preauth', c, { t: P.T.PAIR_REVEAL, nonce: nw });
   server.emit('preauth', c, { t: P.T.PAIR_CONFIRM });
   pairing.respond(true);
-  assert.ok(pairing.paired.some((e) => e.id === 'peer'), `${name}: the pairing finished`);
+  assert.ok(pairing.paired.some((e) => e.id === PEER_ID), `${name}: the pairing finished`);
   assert.ok(server.sent.some((m) => m.t === P.T.PAIR_OK), `${name}: pair.ok sent`);
   for (let i = 0; i < MAX - 1; i++) cancelCycle();
   assert.strictEqual(probe(server, pairing), 'accepted', `${name}: a success cleared the earlier failures`);

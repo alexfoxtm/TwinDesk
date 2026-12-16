@@ -132,7 +132,7 @@ class Pairing extends EventEmitter {
       if (msg.v !== P.PROTOCOL_VERSION) {
         return this.server.fail(ctx, P.E.VERSION_MISMATCH, `Mac speaks protocol v${P.PROTOCOL_VERSION}`);
       }
-      if (typeof msg.id !== 'string' || !msg.id || typeof msg.commit !== 'string' || !HEX(64).test(msg.commit)) {
+      if (!P.isDeviceId(msg.id) || typeof msg.commit !== 'string' || !HEX(64).test(msg.commit)) {
         this.fails.fail(ctx.address);
         return this.server.fail(ctx, P.E.BAD_MESSAGE, 'pair.start needs id and commit');
       }

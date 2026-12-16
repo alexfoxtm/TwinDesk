@@ -58,12 +58,13 @@ class Mic {
     this.queue = [];
     this.peerAccepts = false; // the other side's mic.policy: it uses our microphone
     this.sending = null; // {session} while our microphone goes over
+    this.recvSession = null; // the session of the offer taken here, so a late stop ends only it
     this.counter = 0;
     this.modules = []; // Linux: the pactl modules we loaded
     this.status = { sending: false, receiving: false, error: '', into: '', inputs: [], outputs: [] };
 
     this.tx.welcome(() => { this.peerAccepts = false; this.apply(true); });
-    this.tx.closed(() => { this.peerAccepts = false; this._stopSend(false); this._toWin({ t: 'stop-recv' }); this.apply(); this._syncMicSticky(); });
+    this.tx.closed(() => { this.peerAccepts = false; this._stopSend(false); this._stopRecv(); this.apply(); this._syncMicSticky(); });
     this.tx.on(T.MIC_POLICY, (m) => {
       const accept = m.accept === true;
       if (m.ask) this._policy(); // the other side just loaded its microphone: it asks for ours
@@ -74,7 +75,12 @@ class Mic {
     this.tx.on(T.MIC_OFFER, (m) => { if (this.cfg().micReceive && typeof m.sdp === 'string') this._recvOffer(m); });
     this.tx.on(T.MIC_ANSWER, (m) => { if (this.sending && m.session === this.sending.session && typeof m.sdp === 'string') this._toWin(m); });
     this.tx.on(T.MIC_ICE, (m) => this.win && this._toWin(m));
-    this.tx.on(T.MIC_STOP, () => this.win && this._toWin({ t: 'stop-recv' }));
+    this.tx.on(T.MIC_STOP, (m) => {
+      // A stop names the session it ends. An older app sends none: stop as before. One from
+      // an earlier session must not end a newer one.
+      if (this.recvSession !== null && m && m.session !== undefined && m.session !== this.recvSession) return;
+      this._stopRecv();
+    });
 
     this._onOut = (e, m) => { if (this._ours(e) && m && [T.MIC_OFFER, T.MIC_ANSWER, T.MIC_ICE].includes(m.t)) this.tx.send(m); };
     this._onState = (e, s) => {
@@ -100,7 +106,7 @@ class Mic {
   async apply(ask = false) {
     const c = this.cfg();
     this._policy(ask);
-    if (!c.micReceive) this._toWin({ t: 'stop-recv' });
+    if (!c.micReceive) this._stopRecv();
     if (c.micReceive && this.platform === 'linux') await this._linuxMic(true);
     if (!c.micReceive && this.modules.length) await this._linuxMic(false);
     if ((c.micSend || c.micReceive) && (!this.win || this.win.isDestroyed())) this._create(); // on: the pickers list the devices
@@ -136,14 +142,21 @@ class Mic {
   }
 
   _recvOffer(m) {
+    this.recvSession = m.session === undefined ? null : m.session;
     this._toWin({ ...m, ice: this.tx.ice() });
+  }
+
+  _stopRecv() {
+    this.recvSession = null;
+    this._toWin({ t: 'stop-recv' });
   }
 
   _stopSend(tell) {
     if (!this.sending) return;
+    const session = this.sending.session;
     this.sending = null;
     this._toWin({ t: 'stop-send' });
-    if (tell && this.tx.connected()) this.tx.send({ t: T.MIC_STOP });
+    if (tell && this.tx.connected()) this.tx.send({ t: T.MIC_STOP, session });
     this._syncMicSticky();
   }
 
@@ -202,6 +215,7 @@ class Mic {
     this.win = null;
     this.ready = false;
     this.queue = [];
+    this.recvSession = null;
     Object.assign(this.status, { sending: false, receiving: false, into: '' });
   }
 

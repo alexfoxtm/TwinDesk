@@ -85,6 +85,16 @@ function soloLink({ bus, sessions, partner = null }) {
   }
   bus.onPeer('welcome', recheck);
   bus.onPeer('closed', recheck);
+  // A forgotten device takes its pick with it: a later pairing under the same id inherits nothing.
+  bus.onPeer('forgotten', (id) => forget(id));
+
+  function forget(id) {
+    if (!partner) return;
+    const cur = picked();
+    if (!cur || cur.id !== id) return;
+    partner.set(null);
+    recheck();
+  }
 
   const view = () => {
     const p = picked();
@@ -99,6 +109,7 @@ function soloLink({ bus, sessions, partner = null }) {
     blocked,
     recheck,
     choose,
+    forget,
     view,
     link: {
       on: (t, fn) => bus.on(t, (m, from) => { if (from && from === id()) fn(m); }),

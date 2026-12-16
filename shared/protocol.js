@@ -237,7 +237,7 @@
       MIC_OFFER: 'mic.offer', // sender->receiver {session, sdp}
       MIC_ANSWER: 'mic.answer', // receiver->sender {session, sdp}
       MIC_ICE: 'mic.ice', // either {session, to: 'recv'|'send', candidate}
-      MIC_STOP: 'mic.stop', // sender->receiver {}
+      MIC_STOP: 'mic.stop', // sender->receiver {session?}: the offer's session it ends; an older sender omits it and the receiver stops as before
       // Camera sharing between two computers (shared/camshare.js, the Camera tab): one's camera in a
       // window on the other, WebRTC set up through these, the picture straight between them.
       CAM_POLICY: 'cam.policy', // either way, after welcome and on change {share}: this side lets the other see its camera
@@ -716,6 +716,14 @@
   // Voice typing refused: the Keyboard switch is off here (remote.state voiceWhy).
   P.KEYBOARD_OFF = 'Keyboard is off on this computer: turn it on in TwinDesk’s Keyboard page there';
   P.isPhoneOs = (os) => os === P.OS.ANDROID || os === P.OS.IOS;
+
+  // A device id as every released app makes one: Android, iPhone, iPad, Android TV and the
+  // older desktop hosts use 32 lowercase hex (Proto.randomHex(16)); the Mac and TwinDesk Web
+  // use a lowercase UUID. Nothing else ever went on the wire: no newline, path separator,
+  // empty value or unbounded length. Both forms are fixed length, so no id is a prefix of
+  // another. A saved pairing is not checked again by hello: an old record still works.
+  P.isDeviceId = (id) => typeof id === 'string' &&
+    (/^[0-9a-f]{32}$/.test(id) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id));
 
   if (typeof module !== 'undefined' && module.exports) module.exports = P;
   else root.MacShareProtocol = P;

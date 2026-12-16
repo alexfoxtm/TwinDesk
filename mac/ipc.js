@@ -82,6 +82,14 @@ function setupIpc(ctx) {
     pushState();
   }
 
+  // A forgotten device takes ReZume's pick with it: a later pairing under the same id inherits nothing.
+  function forgetRezumePartner(id) {
+    const w = settings.rezume && settings.rezume.with;
+    if (!w || w.id !== String(id)) return;
+    settings.rezume.with = null;
+    save();
+  }
+
   function setGroup(group, partial) {
     const schema = SCHEMA[group];
     for (const [k, v] of Object.entries(partial || {})) if (schema[k]) {
@@ -283,6 +291,7 @@ function setupIpc(ctx) {
       ctx.link.cancelPair();
     },
     forgetHost(hostId) {
+      forgetRezumePartner(hostId);
       ctx.link.forget(String(hostId));
     },
     refreshDiscovery() {
@@ -914,6 +923,7 @@ function setupIpc(ctx) {
     },
     forget(deviceId) {
       if (ctx.batteryAlerts && deviceId != null && deviceId !== '') ctx.batteryAlerts.forget(String(deviceId));
+      forgetRezumePartner(deviceId);
       // The device can be a saved host or a paired client.
       ctx.proximityLock?.forget(String(deviceId));
       if (ctx.link.hosts.some((h) => h.id === String(deviceId))) return ctx.link.forget(String(deviceId));
