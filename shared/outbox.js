@@ -198,10 +198,12 @@ class Outbox extends EventEmitter {
 
   // The device was forgotten: nothing it queued may go to it, or to a later device that takes its
   // id, and it is no longer where files sent while away wait. Its entries' paths leave the file.
-  forgetDevice(id) {
+  // pair: the pairing lifetime of the direction forgotten. Entries of another direction under the
+  // same device id have another lifetime and stay. No pair (an old entry), or no pair given: all go.
+  forgetDevice(id, pair = '') {
     if (typeof id !== 'string' || !id) return;
     const n = this.entries.length;
-    this.entries = this.entries.filter((e) => e.peer !== id);
+    this.entries = this.entries.filter((e) => e.peer !== id || (!!pair && !!e.pair && e.pair !== pair));
     const hadLast = !!(this.last && this.last.id === id);
     if (hadLast) this.last = null;
     if (n !== this.entries.length || hadLast) this._changed();

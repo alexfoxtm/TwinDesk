@@ -289,6 +289,7 @@ class Link extends EventEmitter {
     };
     this.hosts = [host, ...this.hosts.filter((h) => h.id !== host.id)];
     this._save();
+    this.emit('paired', { id: host.id, lifetime: host.lifetime }); // a new pairing: fresh switches
     this.pairState = null;
     this.mode = 'session';
     this.host = host;

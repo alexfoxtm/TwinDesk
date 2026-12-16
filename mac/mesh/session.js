@@ -34,6 +34,7 @@ class Session extends EventEmitter {
     this.swapOut = P.newRoleSwapState('');
     this._subscribed = new WeakSet();
     this._up = false;
+    this._replaced = false; // the next down is a replacement (keeps the selection)
     this._linkMesh = false; // the guest link's welcome said mesh: 1
     this.meshCapable = false; // the device speaks the mesh (hello/welcome `mesh: 1`); set when it comes up
     this.taps = []; // hub: fn(msg, source) -> true when it consumed the message (see _deliver)
@@ -252,6 +253,8 @@ class Session extends EventEmitter {
     if (prev === ctx) return;
     // Replaced by a new socket of the same device: down (replaced), then up below, so the features start clean.
     if (prev && ctx && this._up) this._transition(false, {}, true);
+    // The old socket's synchronous close comes before the new one is set: keep the replacement.
+    if (prev && !ctx && prev.replacedBy) this._replaced = true;
     this.ctx = ctx;
     if (ctx) this.name = ctx.name || this.name;
     this._sync();
@@ -326,7 +329,9 @@ class Session extends EventEmitter {
     const up = this.connected;
     if (up !== this._up) {
       this._trackOutbound();
-      this._transition(up, msg);
+      const replaced = this._replaced === true;
+      this._replaced = false;
+      this._transition(up, msg, replaced);
     }
     this._changed();
   }

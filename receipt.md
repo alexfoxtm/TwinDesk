@@ -19602,3 +19602,74 @@ Pinned `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the existing `~/Projects/
 ### Coordinator correction: the remaining direction goes on syncing (2026-12-16)
 
 The round above kept the pair on a one-direction Forget but still put the id in `gone`, so the remaining direction's live session had its `pair.sync` ignored, and its own switch changes were not sent or saved, until the next welcome. That direction is still paired, so there is nothing to refuse. `forget(id, {drop: false})` now returns before it marks the id, in `mac/pairsync.js` and `shared/pairsync-mesh.js`. The three tests that pinned the silence now assert that the live session is heard; they fail with the two lines in the old order.
+
+# Receipt: fresh switches, kept selection, one direction's files (SubQ sub-agent, lane 612 round 4)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d2160a0f-57a6a3fbd4b8805c`, branch `t3/612-forget4`.
+- Base `td/forget655` (`c2d6f0c6`), which carries the coordinator's copies of rounds 1-3 and lane 616.
+  One local commit holds the fix, tests, docs and this receipt. No push, stash, reset or force.
+
+## Overlap check
+
+Read `git diff td/waiting654 td/forget655` for `mac/ipc.js`, `mac/mesh/ipc.js`, `mac/mesh/pairing.js`.
+The coordinator's `pairId` at the commit matches the saved lifetime (`pairIdOf`), and the Forget
+handlers are consistent. I kept their changes and only added the one-direction `forgetDevice` lifetime
+in `forgetHost` (named below).
+
+## Findings
+
+1. **High, switches after Forget + restart.** `PairSync` now hears a `paired` record (Direct through
+   `mac/peer.js`, Mesh on `hub.server`). The record saves the id and lifetime with `fresh: true`; the
+   first welcome starts with Terminal and Sound off, both ways, and replaces the marker with the
+   pair's values while keeping the lifetime. A pair with no record (from before this version) keeps
+   its switches. `FRESH_OFF` moved to `shared/pairsync-fresh.js`, so Direct loads no Mesh PairSync.
+2. **High, selection on reconnect.** The Mesh server marks the old ctx `replacedBy` before its
+   synchronous close, and `mac/mesh/session.js` carries that replacement through `_sync` into
+   `_down(..., replaced)`, so the Hub keeps the selection. The close still resets the fast-file view.
+3. **and 4. Transfer resume and the Direct guest.** `ctx.pairId` is the saved lifetime on both
+   routes (guest host record, host paired record). `_keep` saves it, and a continuation needs a
+   non-empty saved pair equal to the session's: a Mesh renewal keeps the resume and destination, a
+   new pairing under the same id gets neither, and an old record with no pair is not resumed.
+4. **Low.** The constant moved to `shared/pairsync-fresh.js`; `shared/test/pairsync.js` asserts that
+   requiring Direct's `mac/pairsync.js` leaves `shared/pairsync-mesh.js` out of the module cache.
+5. **forgetHost direction.** `forgetDevice(id, pair)` and `retireDevice(id, pair)` now keep another
+   direction's waiting files and active batches; an entry with no lifetime cannot be told apart and
+   still goes. `mac/ipc.js` and `mac/mesh/ipc.js` pass the saved host lifetime (two lines each).
+
+## Exits (against `td/forget655` in a scratch export, then here)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node`, existing `NODE_PATH`.
+
+| File | Before | After |
+|---|---|---|
+| `mac/mesh/test/selection-reconnect.test.js` (new) | `1` | `0` |
+| `shared/test/pairsync.js` | `1` | `0` |
+| `shared/test/outbox.js` | `1` | `0` |
+| `mac/test/drop-pairing.test.js` (new; the old record case) | `1` | `0` |
+| `mac/test/direct-pairing.test.js` | `0` | `0` |
+| `mac/mesh/test/pending-forget.test.js` | `0` | `0` |
+| `mac/mesh/test/switch.test.js` | not changed | `0` |
+| `mac/test/filesend-owner.test.js` | `1` | `1` (the same failure on the base: not from this change) |
+| `node --check` on changed JS | | `0` |
+| `git diff --check` | | `0` |
+
+## Mutations (scratch copy, one at a time)
+
+| Removed | Exit | Failing test |
+|---|---|---|
+| `pair` in `_keep` | `1` | Drop: a new pairing gets none of the old batch |
+| Mesh queued-message guard | `1` | Mesh: a released session takes no queued message |
+| Direct replacement `_finishClose` | `1` | Direct: a same-id replacement finishes once |
+| Resume `released` half | `1` | Direct: each closing flag alone |
+| Resume `expectedClose` half | `1` | Direct: each closing flag alone |
+
+Both halves matter: `released` is set by a release, `expectedClose` by a replaced or failed socket
+whose released flag is not set. Neither is redundant.
+
+## Limits
+
+- Loopback sockets and synthetic transports; the delayed close is a no-op `close` plus a later call.
+  No real device, keyboard, button, Electron window, app build or signing.
+- `mac/test/filesend-owner.test.js` fails here and on the base with the same assertion; it was not
+  changed by this work.
+- Not the full suite: only the tests covering the touched files plus `switch.test.js`. Not pushed.

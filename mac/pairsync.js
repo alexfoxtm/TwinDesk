@@ -14,7 +14,7 @@
 'use strict';
 
 const P = require('../shared/protocol.js');
-const { FRESH_OFF } = require('../shared/pairsync-mesh.js');
+const { FRESH_OFF } = require('../shared/pairsync-fresh.js');
 
 // feature -> settings paths for this Mac's out / in direction.
 const FEATURES = {
@@ -60,11 +60,17 @@ class PairSync {
       this.peerId = ctx.deviceId;
       const wasGone = this.gone.delete(ctx.deviceId); // a new pairing of that id starts over
       const saved = this._byPeer()[ctx.deviceId];
-      if (saved) this._adopt(this._restorable(saved));
+      if (saved && saved.fresh) { // the pairing was made now, also across a restart
+        this._freshPair();
+        this.last = this.values();
+        this._remember(this.last);
+      } else if (saved) this._adopt(this._restorable(saved));
       else if (wasGone) this._freshPair(); // not the old pairing's switches left in the settings
       this.last = this.values();
       if (ctx.role !== 'host') server.send(ctx, { t: P.T.PAIR_SYNC, all: this.last }); // we are the host
     });
+    // A pairing was just made (mac/pairing.js): its switches start fresh, even after a restart.
+    server.on('paired', (info) => this._paired(info));
     // Before the selection moves on (or the device goes): that pair is kept as it is now, so a device that
     // isn't selected goes by its own up-to-date pair (shared/consent.js, #245). The route has no target
     // any more here, so nothing is sent; values only the pair had (a phone's) stay as they were saved.
@@ -233,7 +239,23 @@ class PairSync {
 
   _remember(vals) {
     if (!this.peerId || this.gone.has(this.peerId)) return; // a forgotten pair is never written back
-    this._byPeer()[this.peerId] = vals;
+    const prev = this._byPeer()[this.peerId] || {};
+    // Keep the pair's lifetime id (written when it was paired) so a later pairing can be told apart;
+    // the fresh marker has done its work and goes.
+    this._byPeer()[this.peerId] = { ...vals, ...(prev.lifetime ? { lifetime: prev.lifetime } : {}) };
+    this.saveSettings();
+  }
+
+  // A pairing was made: its id and lifetime, so the first welcome starts with the guarded switches
+  // off even if this process restarted since. A saved pair of the same lifetime is left alone.
+  _paired(info) {
+    const id = info && typeof info.id === 'string' ? info.id : '';
+    if (!id) return;
+    const lifetime = typeof info.lifetime === 'string' ? info.lifetime : '';
+    const all = this._byPeer();
+    const cur = all[id];
+    if (cur && cur.lifetime === lifetime && !cur.fresh) return;
+    all[id] = { ...(cur || {}), ...(lifetime ? { lifetime } : {}), fresh: true };
     this.saveSettings();
   }
 
