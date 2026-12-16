@@ -85,8 +85,8 @@ class Terminal extends EventEmitter {
       this.bus.on(P.T.SSH_KEY, (m, from) => this._onKey(m, { deviceId: from }));
       this.bus.on(P.T.SSH_FORGET, (_m, from) => forget(from));
     } else {
-      server.on(`t:${P.T.SSH_KEY}`, (m, ctx) => this._onKey(m, ctx));
-      server.on(`t:${P.T.SSH_FORGET}`, (_m, ctx) => forget(ctx.deviceId));
+      server.on(`t:${P.T.SSH_KEY}`, (m, ctx, ws) => { if (this._live(ctx, ws)) this._onKey(m, ctx); });
+      server.on(`t:${P.T.SSH_FORGET}`, (_m, ctx, ws) => { if (this._live(ctx, ws)) forget(ctx.deviceId); });
     }
     this.refresh();
     setInterval(() => this.refresh(), 15000);
@@ -108,6 +108,16 @@ class Terminal extends EventEmitter {
     this.remoteLogin = up;
     this.emit('change');
     if (was === false && up) this._answerCurrent(); // Remote Login was just turned on
+  }
+
+  // Only the live primary socket may change authorized_keys. After a reconnect the replaced
+  // context still carries the paired device id, and a resumed session's fallback socket shares
+  // it, so neither may install a key or forget a host. With no current session, a context that
+  // was not released still may.
+  _live(ctx, ws) {
+    const c = this.server.current;
+    if (!c) return !!ctx && !ctx.released;
+    return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
   }
 
   async _onKey(m, ctx) {

@@ -22566,3 +22566,43 @@ The four checks it asserts: a replaced context delivers nothing, the live primar
 - No Electron launch, app build, device, screen, tap or install; `peer` is a fake object.
 - The full suite was not run; only the new test and the syntax checks above.
 - Nothing was pushed: the branch is local, as the task asked.
+
+# Receipt: lane 793, ssh.key and ssh.forget only from the live primary socket
+
+- Branch: `t3/793-ssh-key-live`, base `5f2aad93` (checked out before any edit).
+- Code files: `mac/terminal.js`, `mac/test/ssh-key-replaced-socket.js`.
+
+## Why
+
+The Direct listeners for `ssh.key` and `ssh.forget` acted on `ctx.deviceId` with no
+live-socket check. After a reconnect the replaced context still carries the paired device
+id, and a resumed session's fallback socket shares it, so either could install a public key
+in `~/.ssh/authorized_keys` or forget a host.
+
+## What changed
+
+`Terminal._live(ctx, ws)` decides which context may act. With no `server.current` a context
+that is not released may. With a current session, `ctx.ws` must be `server.current.ws`, and a
+provided `ws` must be that same socket; a message with no `ws` for the live context still
+acts. Both Direct listeners now check it. The mesh `if (this.bus)` path, `mac/ssh-client.js`,
+`mac/main.js` and the `SSH_INFO` listener are unchanged.
+
+## Tests (exit read from the log)
+
+Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| New socket guard | `node --test mac/test/ssh-key-replaced-socket.js` | 0 (1 pass, 0 fail) |
+| Same suite, `ssh.key` guard removed in a scratch copy | `node --test <scratch>/mac/test/ssh-key-replaced-socket.js` | 1 |
+| Same suite, `ssh.forget` guard removed in a scratch copy | `node --test <scratch>/mac/test/ssh-key-replaced-socket.js` | 1 |
+| Fork isolation (source assertions on `terminal.js`) | `node mac/test/fork-isolation.js` | 0 (`fork-isolation: ok`) |
+| Syntax | `node --check mac/terminal.js mac/test/ssh-key-replaced-socket.js` | 0 |
+
+The test stubs Electron and `net` before requiring `mac/terminal.js`, and writes a
+disposable `HOME`. No Electron launch, no sshd, no device. Both scratch copies were
+discarded.
+
+## Push
+
+- Not pushed. One commit on `t3/793-ssh-key-live`.
