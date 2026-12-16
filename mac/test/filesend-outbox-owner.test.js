@@ -13,6 +13,9 @@ const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
 const { FileSend } = require('../filesend.js');
+// A scratch copy can stand in for shared/outbox.js when a gate is removed on purpose (never a
+// symlink into a checkout): OUTBOX_SRC=/tmp/mutated-outbox.js node --test …
+const { Outbox } = require(process.env.OUTBOX_SRC || '../../shared/outbox.js');
 const P = require('../../shared/protocol.js');
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -128,6 +131,25 @@ test('forgetting A drops its queued Bluetooth files and its last device', async 
   assert.equal(fs.existsSync(h.outboxFile), false, 'the saved queue holds none of A’s paths');
 });
 
+test('Forget during a transfer retires the active batch: the closing socket keeps no remainder', async (t) => {
+  const h = fixture(t);
+  const A = context('A', 'device-a', 'pair-a');
+  h.server.current = A;
+  h.server.emit('client', A);
+  await tick();
+  const paused = h.sender.sendBatch([h.file], 'send');
+  assert.equal(h.sender.pause(paused.batch), true, 'one batch is paused');
+  const active = h.sender.sendBatch([h.file], 'send');
+  assert.ok(h.sender.batches.has(active.batch), 'and one is on its way');
+
+  h.sender.forgetDevice('device-a'); // Forget empties the queue first
+  h.server.current = null;
+  h.server.emit('closed', A); // then the closing socket runs its keep-the-rest handler
+
+  assert.equal(h.sender.outbox.view.length, 0, 'nothing of A comes back after Forget');
+  assert.equal(fs.existsSync(h.outboxFile), false, 'and none of its paths stay in the saved queue');
+});
+
 test('an entry from before pairing was recorded waits for a proven pairing, not a re-paired id', async (t) => {
   const h = fixture(t);
   const A = context('A', 'device-a', 'pair-a');
@@ -138,4 +160,33 @@ test('an entry from before pairing was recorded waits for a proven pairing, not 
   await tick();
   assert.deepEqual(offersTo(h.sent, A), [], 'no proof it is the same device: nothing goes');
   assert.equal(h.sender.outbox.view.length, 1, 'the entry is kept for a Remove or a proven session');
+});
+
+// The two gates are pinned on their own, with a sender that takes everything: a FileSend would
+// repeat the check, so only a raw Outbox shows that flush and Resume refuse by themselves.
+const waiting = (pair) => ({ id: 'entry', state: 'waiting', paths: [__filename], name: 'x', peer: 'device-a', peerName: 'A', ...(pair ? { pair } : {}), at: Date.now() });
+
+test('flush itself refuses another pairing on the same id, even when the sender would take it', () => {
+  const sent = [];
+  const o = new Outbox({ hours: () => 24, peer: () => ({ id: 'device-a', name: 'B', pair: 'pair-b' }), send: (e) => { sent.push(e); return true; } });
+  o.entries.push(waiting('pair-a'));
+  o.flush();
+  assert.deepEqual(sent, [], 'the pairing equality, not the sender, is what refuses B');
+});
+
+test('the same pairing still takes its entry', () => {
+  const sent = [];
+  const o = new Outbox({ hours: () => 24, peer: () => ({ id: 'device-a', name: 'A', pair: 'pair-a' }), send: (e) => { sent.push(e); return true; } });
+  o.entries.push(waiting('pair-a'));
+  o.flush();
+  assert.equal(sent.length, 1, 'the equality matches its own pairing');
+});
+
+test('Resume itself refuses another pairing on the same id, even when the sender would take it', () => {
+  const sent = [];
+  const o = new Outbox({ hours: () => 0, peer: () => ({ id: 'device-a', name: 'B', pair: 'pair-b' }), send: (e) => { sent.push(e); return true; } });
+  o.entries.push({ ...waiting('pair-a'), state: 'paused' });
+  assert.equal(o.resume('entry'), false);
+  assert.deepEqual(sent, [], 'the Resume gate, not the sender, is what refuses B');
+  assert.equal(o.entries.length, 1, 'and the entry is untouched');
 });

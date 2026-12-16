@@ -521,9 +521,14 @@ looked at when a device connects.
 
 On the computers, an entry is kept for one device and one pairing lifetime (`peer`, `pair` in the
 saved entry): a new pairing that takes the same device id in the session slot is offered, sent,
-resumed and settled nothing of it. Forget drops that device's entries and the last-connected record
-they would otherwise wait on. An entry saved before the pairing was recorded goes only to a session
-with no pairing identity to tell it apart. Android's `Files.Waiting` names only the computer.
+resumed and settled nothing of it. The pairing lifetime is the host's stored token hash on the side
+that accepts the connection, and the same one-way value from its saved credential on the side that
+dials. Forget drops that device's entries, retires the batches it had on their way (so the closing
+socket writes no remainder back), and clears the last-connected record they would otherwise wait on.
+A new send while nothing is connected carries a pairing only when the pairing store's current
+credential proves that destination; an old last-connected record it cannot prove is not promised a
+delivery. An entry saved before the pairing was recorded goes only to a session with no pairing
+identity to tell it apart. Android's `Files.Waiting` names only the computer.
 
 On iPhone and iPad a waiting share keeps the computer and pairing it was shared under (its
 id, fingerprint and token). It goes only to that same pair, an unowned share (none was paired) goes
