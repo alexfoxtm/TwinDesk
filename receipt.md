@@ -22123,3 +22123,12 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: Android Drop safeName matches shared
+
+- Branch: `t3/798-android-drop-name` (from `5f2aad93`).
+- Code head: `4d33ef26ea3fc57176ad2b67f36a08ed5142d8a4`.
+- `android/.../Drop.kt`: `safeName` strips `[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u061c]`, then maps `[\\/:*?"<>|\u0000-\u001f\u007f]` to `_`, then the existing leading-dot, trim and empty-name behavior. Size limit and picture path unchanged.
+- `DropTest.receivedFileNameDropsBidiAndInvisibleMarksAndMapsControls`: a received `invoice\u202Efdp\u200B.txt\u007F` is stored as `invoicefdp.txt_` and its bytes read back intact.
+- Test (from `android/`): `./gradlew :app:testFullDebugUnitTest --tests 'com.twindesk.android.DropTest.receivedFileNameDropsBidiAndInvisibleMarksAndMapsControls' --offline`. With the old regex the same test failed (`org.junit.ComparisonFailure`, exit 1); after the fix it exits 0.
+- No push, fetch, merge, rebase or PR.
