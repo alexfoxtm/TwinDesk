@@ -78,9 +78,10 @@
     ok.focus();
   }
 
-  // A yes/no pop like confirm's, for any switch that needs one: {title, lines, hint, ok}; onOk on yes,
-  // onNo on Cancel or Escape (Cursor › Mouse and keyboard over Bluetooth).
-  function ask({ title, lines = [], hint = '', ok }, onOk, onNo = () => {}) {
+  // A yes/no pop like confirm's, for any switch that needs one: {title, lines, hint, ok, danger}; onOk
+  // on yes, onNo on Cancel or Escape (Cursor › Mouse and keyboard over Bluetooth; Mesh › Forget).
+  // danger: the yes answer destroys something, so it is the red button and Cancel has the focus first.
+  function ask({ title, lines = [], hint = '', ok, danger = false }, onOk, onNo = () => {}) {
     const el = (tag, cls, text) => {
       const e = document.createElement(tag);
       if (cls) e.className = cls;
@@ -90,21 +91,29 @@
     const pop = el('div', 'pair-pop mesh-pop');
     pop.setAttribute('role', 'dialog');
     pop.setAttribute('aria-modal', 'true');
+    pop.setAttribute('aria-label', title);
     const body = el('div', 'pop-body');
     body.append(el('strong', '', title), ...lines.map((l) => el('p', '', l)));
     if (hint) body.append(el('div', 'hint', hint));
     const no = el('button', 'btn', t('Cancel'));
-    const yes = el('button', 'btn primary', ok);
+    const yes = el('button', danger ? 'btn danger primary' : 'btn primary', ok);
     const actions = el('div', 'banner-actions');
     actions.append(no, yes);
     pop.append(body, actions);
     const close = () => { document.removeEventListener('keydown', onKey, true); pop.remove(); };
-    function onKey(e) { if (e.key === 'Escape') { close(); onNo(); } }
+    function onKey(e) {
+      if (e.key === 'Escape') { close(); onNo(); return; }
+      if (e.key !== 'Tab') return;
+      // Two stops: keep Tab and Shift+Tab between them (aria-modal promises it).
+      if (e.shiftKey && document.activeElement === no) { e.preventDefault(); yes.focus(); }
+      else if (!e.shiftKey && document.activeElement === yes) { e.preventDefault(); no.focus(); }
+    }
     no.onclick = () => { close(); onNo(); };
     yes.onclick = () => { close(); onOk(); };
     document.addEventListener('keydown', onKey, true);
     document.body.append(pop);
-    yes.focus();
+    (danger ? no : yes).focus();
+    return { pop, no, yes, close };
   }
 
   window.MeshIntro = { art, confirm, ask };
