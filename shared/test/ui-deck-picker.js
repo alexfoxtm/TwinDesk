@@ -24,6 +24,18 @@ const source = fs.readFileSync(filename, 'utf8');
 
 const hasClass = (n, c) => String(n.className).split(/\s+/).includes(c);
 
+// A node is in the page only when every step up is a real child link: a replaced child keeps its
+// old parent pointer in this fixture, so the parent alone would call a detached node connected.
+function inDocument(n, d) {
+  for (let x = n; x;) {
+    if (x === d.body) return true;
+    const p = x.parent;
+    if (!p || !Array.isArray(p.children) || !p.children.includes(x)) return false;
+    x = p;
+  }
+  return false;
+}
+
 // A selector as simple as ui-deck.js asks for: a tag, .classes, [attr] or [attr="value"], and one
 // :not(...) around the same, or :disabled.
 function matchesPart(n, raw) {
@@ -73,7 +85,9 @@ function makeNode(tag, props = {}, children = [], doc = () => null) {
     getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; },
     removeAttribute(k) { delete this.attrs[k]; },
     addEventListener() {}, removeEventListener() {},
-    focus() { const d = doc(); if (d) d.activeElement = n; },
+    // As a browser does: only a node in the page can take the focus, never a detached one.
+    get isConnected() { const d = doc(); return !!(d && inDocument(n, d)); },
+    focus() { const d = doc(); if (d && n.isConnected) d.activeElement = n; },
     remove() {
       const d = doc();
       if (d && d.activeElement && n.contains && n.contains(d.activeElement)) d.activeElement = d.body;
@@ -203,7 +217,9 @@ function mount({ updater = false, deckState } = {}) {
   const stops = () => [...sheet().querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
     .filter((n) => !n.disabled && n.getAttribute('tabindex') !== '-1' && n.getClientRects().length);
   const tick = () => { for (const fn of intervals) fn(); };
-  return { body, render, document, window, saves, settle, advance, tick, press, shade, sheet, stops, listeners, el };
+  const stage = () => body.querySelector('.deck-stage');
+  const side = () => body.querySelector('.deck-side');
+  return { body, render, document, window, saves, settle, advance, tick, press, shade, sheet, stops, stage, side, listeners, el };
 }
 
 const flat = (n) => [n, ...(n.children || []).filter((c) => c && c.children).flatMap(flat)];
@@ -221,6 +237,21 @@ function open(h) {
   assert.ok(h.shade(), 'the picker opened');
   return cell;
 }
+
+// Select a tile: the side panel then shows that tile's own controls.
+function selectTile(h, id) {
+  const tile = [...h.stage().querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === id);
+  assert.ok(tile, `the tile ${id} is drawn`);
+  tile.focus();
+  tile.onclick();
+  h.advance(0); // focusSel puts the keyboard back on the selected tile a moment later
+  assert.ok(h.stage().querySelector('.deck-tile.selected'), 'the tile is selected');
+}
+
+const macroLayout = () => M.normalize({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 4, rows: 4, tiles: [
+  { id: 'steps', x: 0, y: 0, label: 'Steps', action: { k: 'macro', steps: [] } },
+] }] }] });
+const sideButtons = (h) => [...h.side().querySelectorAll('button')];
 
 test('the page behind the picker is inert while it is open, and restored on Escape', () => {
   const h = mount();
@@ -420,4 +451,83 @@ test('the 3 s refresh redraw keeps the opener too', async () => {
 
   assert.equal(h.press('Escape'), true);
   assert.equal(h.document.activeElement, cell(), 'the equivalent cell has the focus back');
+});
+
+test('the fixture keeps the focus off a detached node, as a browser does', () => {
+  const h = mount();
+  const gone = h.el('button', { text: 'Gone' });
+  gone.focus();
+  assert.ok(h.document.activeElement === h.document.body, 'a detached control cannot take the focus');
+  h.document.body.append(gone);
+  gone.focus();
+  assert.ok(h.document.activeElement === gone, 'once it is in the page it can');
+});
+
+test('a delayed deckState redraw keeps the Change action opener for the same tile', async () => {
+  const pending = [];
+  const h = mount({ deckState: () => new Promise((res) => pending.push(res)) });
+  h.render(state(layout()));
+  selectTile(h, 'one');
+  const row = h.side().querySelector('.deck-action-row');
+  assert.ok(row, 'the tile panel has a Change action row');
+  row.focus();
+  row.onclick();
+  assert.ok(h.shade(), 'the picker opened');
+  assert.equal(h.sheet().querySelector('h2').textContent, 'Change action', 'it is the Change action sheet');
+
+  pending.shift()({ dark: true }); // the delayed state lands while the sheet is open
+  await h.settle();
+  const again = h.side().querySelector('.deck-action-row');
+  assert.ok(again && again !== row, 'the redraw replaced the opener');
+
+  assert.equal(h.press('Escape'), true);
+  assert.ok(!h.shade(), 'the sheet closes');
+  assert.ok(h.document.activeElement === again, 'the same tile’s Change action row has the focus back');
+});
+
+test('a delayed deckState redraw keeps the Add a step opener for the same tile', async () => {
+  const pending = [];
+  const h = mount({ deckState: () => new Promise((res) => pending.push(res)) });
+  h.render(state(macroLayout()));
+  selectTile(h, 'steps');
+  const find = () => sideButtons(h).find((b) => /^Add a step/.test(b.textContent));
+  const add = find();
+  assert.ok(add, 'the macro editor has an Add a step button');
+  add.focus();
+  add.onclick();
+  assert.ok(h.shade(), 'the step picker opened');
+  assert.equal(h.sheet().querySelector('h2').textContent, 'Add a step', 'it is the Add a step sheet');
+
+  pending.shift()({ dark: true }); // the delayed state lands while the sheet is open
+  await h.settle();
+  const again = find();
+  assert.ok(again && again !== add, 'the redraw replaced the opener');
+
+  assert.equal(h.press('Escape'), true);
+  assert.ok(!h.shade(), 'the sheet closes');
+  assert.ok(h.document.activeElement === again, 'the same tile’s Add a step button has the focus back');
+});
+
+test('Escape does not follow a tile id onto another page', async () => {
+  // Two pages carry the same tile id (a page copied in): only the page the sheet was opened on
+  // counts, so once that page is gone the id on the next page is not the opener.
+  const pending = [];
+  const h = mount({ deckState: () => new Promise((res) => pending.push(res)) });
+  const two = M.normalize({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles', pages: [
+    { id: 'p1', name: 'One', cols: 4, rows: 4, tiles: [{ id: 'one', x: 0, y: 0, label: 'One', action: { k: 'sys', what: 'lock' } }] },
+    { id: 'p2', name: 'Two', cols: 4, rows: 4, tiles: [{ id: 'one', x: 1, y: 1, label: 'Moved', action: { k: 'sys', what: 'lock' } }] },
+  ] }] });
+  h.render(state(two));
+  selectTile(h, 'one');
+  const row = h.side().querySelector('.deck-action-row');
+  row.focus();
+  row.onclick();
+  assert.ok(h.shade(), 'the picker opened');
+
+  // The device's next layout drops page One: the same tile id is only left on page Two.
+  h.render(state({ ...two, spaces: [{ ...two.spaces[0], pages: two.spaces[0].pages.slice(1) }] }));
+  assert.ok(h.side().querySelector('.deck-action-row'), 'page Two draws a row for the same id');
+  assert.equal(h.press('Escape'), true);
+  assert.ok(!h.shade(), 'the sheet closes');
+  assert.ok(h.document.activeElement === h.document.body, 'the other page’s row is not focused');
 });

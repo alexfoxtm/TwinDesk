@@ -16923,3 +16923,42 @@ On `34ad3b2c` the first test failed (`covered cell 0,0 is not a tab stop`, actua
 - Only the ten Deck Node suites ran; no Mac, Android or iOS build.
 - No `node_modules` was needed, none was installed and the main checkout's was not used.
 - No real data, device or screen input, contacts, signing, stash, push, delegation or heavy build. The Git actions are one fast-forward and this local commit.
+
+# Receipt: resolve the Astra HOLD on the Deck picker's opener (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-4b5e5980-dc956e69959cade8`, branch `t3/restore-picker-opener-focus`.
+- Base: clean checkout fast-forwarded `94eb6cd1..e17652b9` (`git merge --ff-only`). No push, no stash.
+- Changed: `shared/ui-deck.js` (the opener is looked up again by tile, cell or side-panel key, on the same page only), `shared/test/ui-deck-picker.js` (the fixture's focus refuses detached nodes; two control regressions and a page-scope case), `docs/tests.md` (the Deck action picker row), this receipt.
+
+## Why (the HOLD)
+
+The sheet captured its opener when it opened. A delayed `deckState` answer redraws the whole page, so the captured node is detached by the time Escape runs. The empty-cell and tile openers were found again by `data-cell`/`data-tile`, but the Change action row and the macro editor's Add a step button had no identity to find: Escape focused the detached node, which a browser ignores, so the keyboard fell to the page body. The fixture's `focus()` accepted any node, detached or not, so it could not see that.
+
+`opener()` now looks up the same control on the page as it is at close time: the tile or cell of the same page, or the side-panel control with the same `data-focus-key` (`action:<page>:<tile>`, `step-add:<page>:<tile>`). It requires the page the sheet was opened on, and it never falls back to a detached node: without a survivor nothing is focused. The fixture's nodes now report `isConnected` from their real child links and `focus()` refuses a node that is not in the page, as a browser does.
+
+## Regression first
+
+The two new cases open the sheet from the Change action row and from Add a step, let a delayed `deckState` answer redraw the page, and press Escape: each expects the same tile's control, in its new node, to hold the focus. Against `e17652b9`'s `shared/ui-deck.js` they fail (not ok 11-12). A third case drops the page the sheet was opened on while the same tile id survives on the next page, and expects Escape to focus nothing; the fixture case checks that a detached node cannot take the focus and an attached one can. The nine existing cases (empty cell, updater ownership and stacking, handled key) are unchanged and still pass.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `~/orca/tmp/t3-picker-opener/logs/`, deleted at finish; each check under `timeout 300`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, both controls against `e17652b9`'s source | `DECK_SRC=~/orca/tmp/t3-picker-opener/ui-deck-before.js node shared/test/ui-deck-picker.js` | `1` (not ok 11-12; `# pass 11`, `# fail 2`) |
+| Fixed, picker | `node shared/test/ui-deck-picker.js` | `0` (13 tests, `# fail 0`) |
+| Red, stacking against `e965ca05`'s CSS | `DECK_CSS=~/orca/tmp/t3-picker-opener/ui-deck-before.css node shared/test/ui-deck-picker.js` | `1` (`the picker (1000) is painted below the updater (1000)`) |
+| Deck refresh | `node shared/test/ui-deck-refresh.js` | `0` |
+| Deck grid | `node shared/test/ui-deck-grid.js` | `0` |
+| Deck field | `node shared/test/ui-deck-field.js` | `0` |
+| Deck engine | `node shared/test/deck.js` | `0` |
+| Updater modal | `node shared/test/ui-updater-modal.js` | `0` |
+| Updater precedence | `node shared/test/updater-precedence.js` | `0` |
+| Syntax | `node --check shared/ui-deck.js`, `node --check shared/test/ui-deck-picker.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM and UI kit are synthetic: no real browser, accessibility tree, screen reader or Deck device. The focus is the harness's `activeElement`, now refusing detached nodes, but it is still a model, not a browser's focus engine.
+- Only the Deck, updater and picker Node suites ran; no Mac, Android or iOS build, and not the full hosted gate.
+- The side-panel keys are read from the source by the test tree; no real tile or page data was used.
+- No real data, device or screen input, contacts, signing, stash, push, delegation or heavy build. No `node_modules` was needed. The Git actions are one fast-forward and this local commit.

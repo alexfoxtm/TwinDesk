@@ -440,7 +440,7 @@
         const set = (fn, o) => change(() => fn(sel()), o);
         const a = tl.action;
         const entry = C.entry(a);
-        const actionRow = el('button', { class: 'deck-action-row' }, [
+        const actionRow = el('button', { class: 'deck-action-row', attrs: { 'data-focus-key': `action:${p.id}:${tl.id}` } }, [
           el('span', { class: 'deck-action-icon' }, [Icons.svg(M.symbolOf(a) || 'none', 20)]),
           el('span', { class: 'deck-action-text' }, [
             el('strong', { text: entry ? t(C.text(entry.name, platform)) : t('Choose an action') }),
@@ -772,6 +772,7 @@
             el('label', { class: 'deck-wait-label' }, [t('Wait'), wait, 'ms']), up, rm]);
         }));
         const add = UI.button(t('Add a step…'), () => picker(null, (a) => set((x) => { x.action.steps.push({ action: a, wait: 0 }); }), { forMacro: true }), 'small');
+        add.setAttribute('data-focus-key', `step-add:${page().id}:${tl.id}`);
         add.disabled = steps.length >= 20;
         // Record steps: what's pressed while this button has the focus (in this window only, nothing
         // system-wide), each shortcut a step, typed letters one Type text step, the pauses kept.
@@ -842,10 +843,18 @@
       function picker(current, onPick, { forMacro = false } = {}) {
         const prev = document.activeElement;
         // The page can redraw while the sheet is open (the 3 s refresh, a device state), which
-        // replaces the control it was opened from. Its exact equivalent is looked up at close
-        // time: the same tile, or the same cell of the same page.
-        const from = prev && prev.getAttribute ? { tile: prev.getAttribute('data-tile'), cell: prev.getAttribute('data-cell') } : {};
+        // replaces the control it was opened from. At close time its exact equivalent is looked
+        // up again: the same tile, the same cell, or the same control of the side panel, and only
+        // on the page the sheet was opened on. A control that did not survive is not focused.
+        const pageAt = page() && page().id;
+        const from = prev && prev.getAttribute ? {
+          tile: prev.getAttribute('data-tile'),
+          cell: prev.getAttribute('data-cell'),
+          key: prev.getAttribute('data-focus-key'),
+        } : {};
         const opener = () => {
+          const p = page();
+          if (!p || p.id !== pageAt) return null;
           if (from.tile) {
             const again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === from.tile);
             if (again) return again;
@@ -854,7 +863,11 @@
             const again = [...stage.querySelectorAll('.deck-cell')].find((n) => n.getAttribute('data-cell') === from.cell);
             if (again) return again;
           }
-          return prev;
+          if (from.key) {
+            const again = [...side.querySelectorAll('[data-focus-key]')].find((n) => n.getAttribute('data-focus-key') === from.key);
+            if (again) return again;
+          }
+          return prev && prev.isConnected !== false ? prev : null;
         };
         let group = '';
         let q = '';
