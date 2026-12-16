@@ -57,6 +57,22 @@ class Store(private val ctx: Context) {
         prefs.edit().putString("hosts", JSONArray(hosts().filter { it.id != id }.map { it.json() }).toString()).apply()
     }
 
+    // A welcome commits its host record only while it is still that pairing (same id and token):
+    // a late answer from a socket of a forgotten or replaced pairing writes nothing back.
+    @Synchronized fun touchHost(h: Host): Boolean {
+        val saved = hosts().find { it.id == h.id } ?: return false
+        if (saved.token != h.token) return false
+        putHost(h)
+        return true
+    }
+
+    // A refused token drops only the credential it answered, never a newer pairing under the same id.
+    @Synchronized fun forgetHostIf(h: Host) {
+        val saved = hosts().find { it.id == h.id } ?: return
+        if (saved.token != h.token) return
+        forgetHost(h.id)
+    }
+
     // The computer's sound here (audio m2w): on, as a TV is a speaker; the computer still decides to send it.
     var sound: Boolean
         get() = prefs.getBoolean("sound", true)

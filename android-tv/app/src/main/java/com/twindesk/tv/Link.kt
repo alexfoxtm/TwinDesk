@@ -253,7 +253,9 @@ class Link(private val store: Store, private val events: Events) {
         val h = host ?: return
         if (parting) { raw(msg(Proto.T.BYE)); ws?.close(1000, null); return }
         m.optString("macName").takeIf { it.isNotEmpty() }?.let { h.name = it.take(64) }
-        store.putHost(h)
+        // The welcome can be late: the pairing was forgotten, or replaced by a new one under the
+        // same id. Commit its record only while it is still that pairing.
+        if (!store.touchHost(h)) { raw(msg(Proto.T.BYE)); ws?.close(1000, null); return }
         rttMs = null
         fxToken = m.optString("fx").takeIf { Regex("^[0-9a-f]{32}$").matches(it) } ?: ""
         peerIdle = false
@@ -318,7 +320,7 @@ class Link(private val store: Store, private val events: Events) {
             Proto.E.ASLEEP -> "$name is asleep"
             else -> "Closed ($code)"
         }
-        if (code == Proto.E.BAD_TOKEN) host?.let { store.forgetHost(it.id) }
+        if (code == Proto.E.BAD_TOKEN) host?.let { store.forgetHostIf(it) }
     }
 
     private fun pairFailed(error: String) {
