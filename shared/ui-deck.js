@@ -108,11 +108,17 @@
       let closeMenus = null;
       function addMenu() {
         const wrap = el('div', { class: 'deck-add' });
-        const b = el('button', { class: 'deck-chip deck-chip-add', attrs: { 'aria-haspopup': 'menu' } }, [el('span', { class: 'deck-chip-in' }, [el('span', { text: '+' }), el('span', { text: t('Add space') })])]);
+        const b = el('button', { class: 'deck-chip deck-chip-add', attrs: { 'aria-haspopup': 'menu', 'aria-expanded': 'false' } }, [el('span', { class: 'deck-chip-in' }, [el('span', { text: '+' }), el('span', { text: t('Add space') })])]);
         const menu = el('div', { class: 'deck-menu', attrs: { role: 'menu' } });
+        // Every open and close goes through here, so the trigger's answer never disagrees with
+        // the menu's class.
+        const setOpen = (on) => {
+          menu.classList.toggle('open', on);
+          b.setAttribute('aria-expanded', String(on));
+        };
         const item = (label, hint, fn, disabled) => {
           const i = el('button', { class: 'deck-menu-item', disabled: !!disabled, attrs: { role: 'menuitem' } }, [el('strong', { text: label }), el('span', { text: hint })]);
-          i.onclick = () => { menu.classList.remove('open'); fn(); };
+          i.onclick = () => { setOpen(false); fn(); };
           return i;
         };
         const hasWin = L.spaces.some((s) => s.kind === 'windows');
@@ -137,15 +143,30 @@
         };
         b.onclick = (e) => {
           e.stopPropagation();
-          if (menu.classList.contains('open')) { menu.classList.remove('open'); return; }
+          if (menu.classList.contains('open')) { setOpen(false); return; }
           place();
-          menu.classList.add('open');
+          setOpen(true);
           menu.querySelector('.deck-menu-item:not(:disabled)')?.focus();
         };
         menu.onclick = (e) => e.stopPropagation();
-        menu.onkeydown = (e) => { if (e.key === 'Escape') { menu.classList.remove('open'); b.focus(); } };
+        // Escape closes and gives the keyboard back to the trigger; the arrows, Home and End
+        // walk the enabled items (a disabled one is not a stop), wrapping at either end.
+        menu.onkeydown = (e) => {
+          if (e.key === 'Escape') { setOpen(false); b.focus(); return; }
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+          const list = [...menu.querySelectorAll('.deck-menu-item')].filter((i) => !i.disabled);
+          if (!list.length) return;
+          e.preventDefault();
+          const at = list.indexOf(document.activeElement);
+          let next;
+          if (e.key === 'Home') next = 0;
+          else if (e.key === 'End') next = list.length - 1;
+          else if (e.key === 'ArrowDown') next = at < 0 ? 0 : (at + 1) % list.length;
+          else next = at < 0 ? list.length - 1 : (at - 1 + list.length) % list.length;
+          list[next].focus();
+        };
         if (closeMenus) closeMenus();
-        const shut = () => menu.classList.remove('open');
+        const shut = () => setOpen(false);
         const onScroll = () => { if (menu.classList.contains('open')) place(); };
         document.addEventListener('click', shut);
         window.addEventListener('resize', shut);
