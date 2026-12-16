@@ -41,6 +41,7 @@ Module._load = function (request, parent, isMain) {
 const { PhoneBridge } = require('../phone-bridge.js');
 const { PhoneBridge: MeshBridge } = require('../mesh/phone-bridge.js');
 const { AppPanel } = require('../app-panel.js');
+const P = require('../../shared/protocol.js');
 process.on('exit', () => fs.rmSync(userData, { recursive: true, force: true }));
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -410,4 +411,43 @@ test('Mesh discards an in-flight controller when its scoped phone disconnects an
   assert.equal(h.bridge.control, active.session);
   assert.equal(h.bridge.state, 'ready');
   assert.equal(h.bridge.lastPhoneClip, undefined);
+});
+
+test('Mesh phone input stays with the phone that turned it on', () => {
+  const h = harness('phone', MeshBridge);
+  try {
+    const a = phone('phone-a', '10.0.0.2');
+    const b = phone('phone-b', '10.1.1.8');
+    h.server.current = a;
+    h.server.emit(`t:${P.T.PHONE_INPUT}`, { on: true }, a);
+    assert.equal(h.bridge.phoneInput, true);
+
+    // A's old socket closes after B is already current: the input path is A's, not the socket's.
+    h.server.emit('closed', a);
+    assert.equal(h.bridge.phoneInput, true, 'a late close of a replaced phone kept the input on');
+
+    // B is not current: its message changes nothing.
+    h.server.emit(`t:${P.T.PHONE_INPUT}`, { on: false }, b);
+    assert.equal(h.bridge.phoneInput, true, 'input from another phone was ignored');
+
+    // A's moves reach A...
+    let before = h.sent.length;
+    h.bridge.input.mouse(2, 10, 20, 1080, 2400, 0, 0); // ACTION.MOVE
+    assert.equal(h.sent.length, before + 1);
+    assert.equal(h.sent.at(-1).deviceId, 'phone-a');
+
+    // ...and never B, once B is current: the queued move is A's, not the new phone's.
+    h.server.current = b;
+    h.bridge.input.lastMove = 0;
+    before = h.sent.length;
+    h.bridge.input.mouse(2, 30, 40, 1080, 2400, 0, 0);
+    assert.equal(h.sent.length, before, 'the previous phone’s move reached the new phone');
+
+    // No phone current: the close clears it.
+    h.server.current = null;
+    h.server.emit('closed');
+    assert.equal(h.bridge.phoneInput, false);
+  } finally {
+    h.stop();
+  }
 });
