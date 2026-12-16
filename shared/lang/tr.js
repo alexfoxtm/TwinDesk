@@ -518,7 +518,7 @@
   "Forget": "Unut",
   "Forget {name}": "Unut: {name}",
   "Forget {name}?": "{name} unutulsun mu?",
-  "This removes the pairing on this device. You’ll need a new pairing code to connect it again.": "Bu, eşleştirmeyi bu cihazdan kaldırır. Yeniden bağlanmak için yeni bir eşleştirme kodu gerekir.",
+  "This removes the pairing on this device.": "Bu, eşleştirmeyi bu cihazdan kaldırır.",
   "{count} saved pairings for this device are removed.": "Bu cihaz için kayıtlı {count} eşleştirme kaldırılacak.",
   "How {name} appears on this computer": "{name} bu bilgisayarda nasıl görünür",
   "Forget?": "Unutulsun mu?",

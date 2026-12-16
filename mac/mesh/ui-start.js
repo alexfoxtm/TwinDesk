@@ -459,7 +459,7 @@
       title: tr('Forget {name}?', { name: t.name }),
       lines: [
         ...(ids.length > 1 ? [tr('{count} saved pairings for this device are removed.', { count: ids.length })] : []),
-        tr('This removes the pairing on this device. You’ll need a new pairing code to connect it again.'),
+        tr('This removes the pairing on this device.'),
       ],
       ok: tr('Forget'),
       danger: true,

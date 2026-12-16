@@ -520,7 +520,7 @@
   "Forget": "Forget",
   "Forget {name}": "Forget {name}",
   "Forget {name}?": "Forget {name}?",
-  "This removes the pairing on this device. You’ll need a new pairing code to connect it again.": "This removes the pairing on this device. You’ll need a new pairing code to connect it again.",
+  "This removes the pairing on this device.": "This removes the pairing on this device.",
   "{count} saved pairings for this device are removed.": "{count} saved pairings for this device are removed.",
   "How {name} appears on this computer": "How {name} appears on this computer",
   "Forget?": "Forget?",

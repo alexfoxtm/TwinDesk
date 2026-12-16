@@ -518,7 +518,7 @@
   "Forget": "Забыть",
   "Forget {name}": "Забыть {name}",
   "Forget {name}?": "Забыть {name}?",
-  "This removes the pairing on this device. You’ll need a new pairing code to connect it again.": "Это удалит пару на этом устройстве. Для повторного подключения понадобится новый код.",
+  "This removes the pairing on this device.": "Это удалит пару на этом устройстве.",
   "{count} saved pairings for this device are removed.": "Для этого устройства будет удалено сохранённых пар: {count}.",
   "How {name} appears on this computer": "Как {name} отображается на этом компьютере",
   "Forget?": "Забыть?",

@@ -13618,3 +13618,44 @@ Mutants (scratch tree `~/orca/tmp/t3-mesh-danger-dialog/base`, extracted from `2
 - The Chrome fixture was read only and not rerun, because it writes its evidence into the shared folder. Its R1 expectations predate this fix: it expected the changed-group focus on `#phones` and the last-removal fallback to have `id="phones"`, while this fix moves those to a device tile and a visible section. A rerun would need those probes updated.
 - `forgetPeer` records only in the tests; no device was unpaired. The translations are checked by the key and placeholder tests, not by native speakers.
 - Only the checks above ran, not the full hosted gate or any Mac, Android or iOS build.
+
+---
+
+# Receipt: Mesh Forget confirm line drops the new-code promise (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-c0b08e98-b83cc11a0b03c42a`, branch `t3/remove-forget-code-promise`.
+- Base: clean checkout fast-forwarded `94eb6cd1..3ba40f6f` (`git merge --ff-only 3ba40f6f`). Local commit only; no push, no stash.
+- Scope: `mac/mesh/ui-start.js`, `mac/mesh/test/forget.test.js`, the nine `shared/lang` catalogs, `docs/tests.md`, this receipt. No real Forget, device or screen input, contact, data, signing, push, stash, delegation or heavy build.
+
+## Why
+
+The reviewer kept one HOLD: the Mesh Forget question's second sentence promised a new pairing code, but `forgetPeer` unpairs only this device, and with Auto-join on the mesh can reintroduce the device without one (`docs/mesh.md`, Joining everyone). The question now says only `This removes the pairing on this device.`
+
+## What changed
+
+- `mac/mesh/ui-start.js`: the confirm line uses the shorter key.
+- The nine `shared/lang` catalogs: the two-sentence key is removed and `This removes the pairing on this device.` is added, each with the first sentence of its reviewed translation. English is the key, so the old key is not kept beside it.
+- `mac/mesh/test/forget.test.js`: the existing group-Forget test expects the shorter line and asserts no line matches `/pairing code/i`.
+- `docs/tests.md`: the Mesh sidebar Forget row says the question promises no new pairing code and records this run.
+
+## Regression first (AGENTS 1.4)
+
+The assertion was written before the production change. On `3ba40f6f`'s code it failed: `node mac/mesh/test/forget.test.js` exited 1 (8 pass, 1 fail: the confirm line).
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Mesh Forget | `node mac/mesh/test/forget.test.js` | `0` (9 pass, 0 fail) |
+| Catalogs | `node shared/test/i18n.js` | `0` (3922 entries) |
+| Mac texts | `node shared/test/mac-i18n.js` | `0` |
+| Mac shell texts | `node shared/test/i18n-mac-shell.js` | `0` |
+| Mac i18n | `node shared/test/i18n-mac.js` | `0` |
+| Sidebar renderer | `node mac/mesh/test/sidebar-rest.test.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is synthetic and `MeshIntro` is stubbed; no real Electron dialog, window or screen reader ran.
+- The translations are the reviewed first sentences, checked by the key and placeholder tests, not by native speakers.
+- `forgetPeer` records only in the test; no device was unpaired. Only the checks above ran, not the full hosted gate or any build.

@@ -264,8 +264,9 @@ test('one native Forget per device group: it asks once, names the device and the
   assert.equal(ask.copy.danger, true);
   assert.deepEqual([...ask.copy.lines], [ // a fresh array: lines were built in the vm's realm
     '2 saved pairings for this device are removed.',
-    'This removes the pairing on this device. You’ll need a new pairing code to connect it again.',
+    'This removes the pairing on this device.',
   ]);
+  assert.equal([...ask.copy.lines].some((line) => /pairing code/i.test(line)), false, 'no line promises a new pairing code: Auto-join can bring the device back without one');
   forget.click();
   assert.equal(shell.asks.length, 1, 'one question at a time');
   ask.ok();

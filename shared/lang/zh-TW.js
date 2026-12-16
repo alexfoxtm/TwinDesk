@@ -467,7 +467,7 @@
   "Forget": "取消配對",
   "Forget {name}": "忘記 {name}",
   "Forget {name}?": "忘記 {name}？",
-  "This removes the pairing on this device. You’ll need a new pairing code to connect it again.": "這會移除這台裝置上的配對。重新連線需要使用新的配對碼。",
+  "This removes the pairing on this device.": "這會移除這台裝置上的配對。",
   "{count} saved pairings for this device are removed.": "將移除這部裝置的 {count} 個已儲存配對。",
   "Forget?": "確定取消配對？",
   "Found nearby": "附近的裝置",

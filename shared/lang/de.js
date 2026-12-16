@@ -518,7 +518,7 @@
   "Forget": "Vergessen",
   "Forget {name}": "{name} vergessen",
   "Forget {name}?": "{name} vergessen?",
-  "This removes the pairing on this device. You’ll need a new pairing code to connect it again.": "Dadurch wird die Kopplung auf diesem Gerät entfernt. Zum erneuten Verbinden brauchst du einen neuen Kopplungscode.",
+  "This removes the pairing on this device.": "Dadurch wird die Kopplung auf diesem Gerät entfernt.",
   "{count} saved pairings for this device are removed.": "Für dieses Gerät werden {count} gespeicherte Kopplungen entfernt.",
   "How {name} appears on this computer": "Wie {name} auf diesem Computer angezeigt wird",
   "Forget?": "Vergessen?",
