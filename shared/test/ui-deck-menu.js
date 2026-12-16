@@ -380,13 +380,46 @@ test('a collapse hook that throws does not stop the updater opening, or the hook
   const d = mount(deckLayout());
   open(d);
   const real = [...d.window.__menuDismissers];
-  d.window.__menuDismissers = new Set([() => { throw new Error('boom'); }, ...real]);
+  // A sentinel after the throwing hook: the menu closing is not proof, because showing the
+  // dialog already collapses the focused menu directly before the hooks are walked.
+  let after = false;
+  d.window.__menuDismissers = new Set([() => { throw new Error('boom'); }, ...real, () => { after = true; }]);
   const modal = loadUpdater(d);
   modal.show({ latest: '3.3.5-1', current: '3.3.4-168', releaseNotes: 'x' });
   const overlay = d.document.body.children.find((n) => n.classList.contains('updater-overlay'));
   assert.ok(overlay && !overlay.hidden, 'the updater opened');
   assert.equal(d.document.activeElement, overlay._refs.updateBtn, 'and holds the keyboard');
-  assert.equal(d.menu().classList.contains('open'), false, 'the hook after the throwing one still ran');
+  assert.equal(after, true, 'the hook after the throwing one still ran');
+});
+
+test('a redraw takes the old menu and its collapse hook out', () => {
+  const d = mount(deckLayout());
+  open(d);
+  assert.equal(d.window.__menuDismissers.size, 1, 'the open menu registered its hook');
+  const next = deckLayout();
+  next.spaces[0].name = 'Renamed';
+  d.update(d.state(next));
+  assert.equal(d.window.__menuDismissers.size, 0, 'the rebuilt menu is closed and registered nothing');
+  const menus = d.document.body.children.filter((n) => n && n.classList && n.classList.contains('deck-menu'));
+  assert.equal(menus.length, 1, 'the old menu node was removed');
+});
+
+test('a menu hook whose menu is already closed never takes the keyboard', () => {
+  const d = mount(deckLayout());
+  open(d);
+  // The hook is still registered: showing a dialog collapses the focused menu directly
+  // before it walks the hooks, and the hook runs afterwards.
+  const hook = [...d.window.__menuDismissers][0];
+  d.menu().dismissForModal();
+  // A menu that is already closed keeps the keyboard where it is.
+  const before = d.body.querySelectorAll('[role="tab"]')[0];
+  before.focus();
+  d.menu().dismissForModal();
+  assert.equal(d.document.activeElement === before, true, 'a closed menu takes nothing');
+  const elsewhere = d.body.querySelectorAll('[role="tab"]')[0];
+  elsewhere.focus();
+  hook();
+  assert.equal(d.document.activeElement === elsewhere, true, 'the keyboard stays where it was');
 });
 
 test('a dialog falls back inside the Deck when the live trigger is hidden, inert or has no box', () => {
