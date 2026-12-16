@@ -216,6 +216,7 @@ test('Local API send over a real paired Direct peer', async (t) => {
     const f = source(files, 'e.txt', 'for the paired peer only\n');
     assert.deepEqual((await post(d.info.port, d.info.key, { paths: [f] })).body, { ok: true, status: 'sent' });
     await waitFor(() => fs.existsSync(receivedAt(d, 'e.txt')), 'e.txt to arrive at the paired peer', LONG);
+    await waitFor(() => d.fileSend.batches.size === 0, 'the paired send to settle', LONG);
     const fileMessages = intruder.client.inbox.filter((m) => [T.FILE_OFFER, T.FILE_CHUNK, T.FILE_END, T.FILES_DONE].includes(m.t));
     assert.deepEqual(fileMessages, [], 'no file message reached the unpaired peer');
     intruder.client.close();
