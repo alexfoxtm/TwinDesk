@@ -54,7 +54,7 @@
   const needAdb = (hint, used = () => true) => {
     const row = UI.row(tr('Wireless debugging isn’t set up'), hint, [UI.button(tr('Set Up'), () => UI.go('connection'), 'small primary')]);
     const card = UI.card('', [row]);
-    return { el: card, update(s) { const br = (s.phone || {}).bridge || {}; card.hidden = br.state === 'ready' || !used(s); row.setHint(br.state === 'connecting' ? tr('Connecting to the phone’s wireless debugging…') : hint); } };
+    return { el: card, update(s) { const br = (s.phone || {}).bridge || {}; const hide = br.state === 'ready' || !used(s); if (card.hidden !== hide) card.hidden = hide; row.setHint(br.state === 'connecting' ? tr('Connecting to the phone’s wireless debugging…') : hint); } };
   };
 
   UI.tab({
@@ -154,7 +154,7 @@
         const br = ph.bridge || {};
         if (pickRow) {
           const list = Array.isArray(ph.phones) ? ph.phones : [];
-          pickRow.hidden = list.length < 2;
+          if (pickRow.hidden !== (list.length < 2)) pickRow.hidden = list.length < 2;
           pick.options(list.map((p) => ({ value: p.id, label: p.name || p.id })));
           if (ph.activeId) pick.set(ph.activeId);
         }
@@ -166,7 +166,8 @@
           : br.mirrorMode === 'auto' ? (native ? tr('Auto: Limited until wireless debugging is set up') : tr('Auto: Full (ADB), wireless debugging is ready'))
             : native ? tr('Limited: {phone} shares its screen itself. Tap Start there each time. Touch and typing need the full app’s Accessibility; no dragging in steps, hover or pinch', { phone: name })
               : tr('Full (ADB): through wireless debugging, with full touch, keys and sound') + (ready ? '' : tr(' (not set up yet)')));
-        showBtn.disabled = native ? !br.nativeMirror || UI.onBle(s) : !ready;
+        const showOff = native ? !br.nativeMirror || UI.onBle(s) : !ready;
+        if (showBtn.disabled !== showOff) showBtn.disabled = showOff;
         showRow.setHint(native && UI.onBle(s) ? tr('Screens need Wi-Fi: {phone} is connected through Bluetooth', { phone: name })
           : tr('Opens in its own window. Close it any time; the phone keeps running.'));
         const st = ph.settings || {};
@@ -177,14 +178,14 @@
         if (mac || linux) controls.set(st.controls === 'bottom' ? 'bottom' : 'top');
         else controls.set(st.controls === 'side' || st.controls === 'bottom' ? st.controls : 'top');
         if (enterSends) enterSends.set(st.enterSends !== false);
-        if (enterAll) { enterAll.set(st.enterAll === true); enterAllRow.hidden = st.enterSends === false; }
+        if (enterAll) { enterAll.set(st.enterAll === true); if (enterAllRow.hidden !== (st.enterSends === false)) enterAllRow.hidden = st.enterSends === false; }
         if (arrowSwipe) arrowSwipe.set(st.arrowSwipe === true);
         if (hover) hover.set(st.hover !== false);
         if (keepOff) keepOff.set(st.keepPanelOff === true);
         const wins = br.windows || [];
         if (rotateBtn) {
           const scr = wins.find((w) => w.kind === 'screen');
-          rotateBtn.disabled = !scr;
+          if (rotateBtn.disabled !== !scr) rotateBtn.disabled = !scr;
           rotateRow.setHint(scr ? tr('Turns the open phone screen window') : tr('Show the phone screen first'));
           screenOff.set(!!(scr && scr.screenOff));
           screenOff.disable(!scr || !!scr.native);
@@ -192,7 +193,7 @@
             : scr.native ? tr('Needs Full (ADB)')
               : tr('The phone’s own screen goes dark; it keeps showing here, and saves the battery'));
         }
-        winCard.hidden = !wins.length;
+        if (winCard.hidden !== !wins.length) winCard.hidden = !wins.length;
         const wk = JSON.stringify(wins);
         if (wk !== winKey) {
           winKey = wk;
@@ -253,13 +254,15 @@
         const profileTotal = profiles ? profiles.groups.reduce((n, g) => n + g.apps.length, 0) : 0;
         const profileShown = profiles ? profiles.groups.reduce((n, g) => n + (g.state === 'ready' ? g.apps.filter((a) => matches(a.name)).length : 0), 0) : 0;
         const total = apps.length + profileTotal;
-        count.textContent = total ? tr(term ? '{shown} of {total}' : total === 1 ? '1 app' : '{total} apps', { shown: shown.length + profileShown, total }) : '';
+        const countText = total ? tr(term ? '{shown} of {total}' : total === 1 ? '1 app' : '{total} apps', { shown: shown.length + profileShown, total }) : '';
+        if (count.textContent !== countText) count.textContent = countText;
         const inst = (ph.bridge || {}).appInstall;
         const busy = !!(inst && inst.state === 'installing');
         if (installBtn) {
-          installBtn.hidden = !ready;
-          installBtn.disabled = busy;
-          installBtn.textContent = busy ? (inst.total > 1 ? tr('Installing {done} of {total}…', { done: inst.done + 1, total: inst.total }) : tr('Installing…')) : tr('+ Install Apps');
+          if (installBtn.hidden !== !ready) installBtn.hidden = !ready;
+          if (installBtn.disabled !== !!busy) installBtn.disabled = !!busy;
+          const installText = busy ? (inst.total > 1 ? tr('Installing {done} of {total}…', { done: inst.done + 1, total: inst.total }) : tr('Installing…')) : tr('+ Install Apps');
+          if (installBtn.textContent !== installText) installBtn.textContent = installText;
         }
         notice.update(ph, apps, ready, '', profileTotal);
         const k = JSON.stringify([deviceId, term, ph.assets, ready, profiles]);

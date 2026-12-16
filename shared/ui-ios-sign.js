@@ -166,10 +166,12 @@
     function render(v) {
       const devs = v?.devices || [];
       const managed = devs.filter((d) => d.managed);
-      managedCard.hidden = !v;
-      availableCard.hidden = !v || managed.length === devs.length;
-      all.disabled = !managed.length || !v?.bundled || v.stored?.valid !== true || v.batch?.some((i) => ['wait', 'running'].includes(i.status)) || managed.every((d) => d.queued || d.refreshing);
-      empty.hidden = !!managed.length;
+      if (managedCard.hidden !== !v) managedCard.hidden = !v;
+      const availHide = !v || managed.length === devs.length;
+      if (availableCard.hidden !== availHide) availableCard.hidden = availHide;
+      const allOff = !managed.length || !v?.bundled || v.stored?.valid !== true || v.batch?.some((i) => ['wait', 'running'].includes(i.status)) || managed.every((d) => d.queued || d.refreshing);
+      if (all.disabled !== allOff) all.disabled = allOff;
+      if (empty.hidden !== !!managed.length) empty.hidden = !!managed.length;
       for (const [id, row] of rows) {
         const d = devs.find((d) => d.udid === id);
         if (d && row.d.managed === d.managed && row.d.epoch === d.epoch) continue;
@@ -435,6 +437,11 @@
       let appKey = '';
       let certKey = '';
       let idsKey = '';
+        // Write only what changed: a state push repeats most of this page.
+        const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
+        const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
+        const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
+        const setValue = (n, v) => { v = String(v == null ? '' : v); if (n.value !== v) n.value = v; };
       return (s) => {
         const v = s.iosSign || {};
         const run = v.run;
@@ -448,24 +455,26 @@
         exact = v.udid || '';
         macSigner = !!v.developer;
         peerId = v.session?.id || '';
-        modeCard.hidden = !v.developer;
+        setHidden(modeCard, !v.developer);
         mode.set(v.mode || 'apple');
         missing.set(!v.available || (v.on && !local && v.appleReady === false)
           ? tr('The signing helper is not available in this build of TwinDesk.')
           : local && !v.bundled ? tr('No TwinDesk iPad build stored yet')
             : local && v.stored && !v.stored.valid ? tr('The stored TwinDesk iPad build is invalid') : '');
-        onCard.hidden = !v.available;
+        setHidden(onCard, !v.available);
         onSw.set(v.on);
         onRow.setHint(local ? tr('Uses the stored TwinDesk iPad build and profiles prepared by Xcode.')
           : tr('{Computer} installs TwinDesk on your iPhone or iPad and refreshes it before its signing expires. This switch also controls Apple ID refresh on the connected device.', { Computer: Here }));
         const on = !!(v.available && v.on);
-        warn.hidden = hero.hidden = webNote.hidden = on || local;
-        how.hidden = local;
-        for (const c of [expCard, installCard, refreshCard, keepCard]) c.hidden = !on || local;
-        for (const c of [devCard, progCard, autoCard]) c.hidden = !on;
-        devCard.hidden = !on || local;
+        setHidden(warn, on || local);
+        setHidden(hero, on || local);
+        setHidden(webNote, on || local);
+        setHidden(how, local);
+        for (const c of [expCard, installCard, refreshCard, keepCard]) setHidden(c, !on || local);
+        for (const c of [devCard, progCard, autoCard]) setHidden(c, !on);
+        setHidden(devCard, !on || local);
         roster.render(on && local ? v : null);
-        localCard.hidden = !on || !local;
+        setHidden(localCard, !on || !local);
         // The stored build and its checked version; a legacy copy inside the app says so.
         const storedVersion = v.stored?.build ? `${v.stored.version} (${v.stored.build})` : v.stored?.version;
         storedRow.setHint(!v.bundled ? tr('No TwinDesk iPad build stored yet')
@@ -480,37 +489,38 @@
         const renewalMessage = renewal?.message && ['account', 'managed', 'unavailable', 'failed'].includes(renewal.state) && tr(renewal.message);
         const commandMessage = renewal?.command && tr(renewal.command);
         renewNote.set([...new Set([accountMessage, renewalMessage, commandMessage].filter(Boolean))].join(' · '));
-        bindRow.hidden = !on || local || !v.developer || !peerId || !exact || v.session.udid === exact;
+        setHidden(bindRow, !on || local || !v.developer || !peerId || !exact || v.session.udid === exact);
         bindRow.setHint(bindRow.hidden ? '' : tr('Use the selected device for refresh requests from {name}.', { name: v.session.name }));
         // The label names the selected device while the row offers it. The name is the device's own
         // text, so the label alone is marked literal and never filled.
         if (chosen && !bindRow.hidden) {
-          bindRow.label.textContent = tr('Refresh from {name}', { name: chosen.name });
+          setText(bindRow.label, tr('Refresh from {name}', { name: chosen.name }));
           bindRow.label.dataset.literal = '';
         } else {
-          bindRow.label.textContent = tr('Refresh from the device');
+          setText(bindRow.label, tr('Refresh from the device'));
           delete bindRow.label.dataset.literal;
         }
-        bindButton.disabled = !!run;
-        deviceAutoRow.hidden = !v.developer || !chosen || !v.auto;
+        setDisabled(bindButton, !!run);
+        setHidden(deviceAutoRow, !v.developer || !chosen || !v.auto);
         // The row is offered only for a selected device, in either signing mode, so the label names
         // it. The name is the device's own text and the switch repeats it as its aria-label, so the
         // label and the switch are marked literal and never filled; the row itself is not.
         if (chosen) {
-          deviceAutoRow.label.textContent = tr('Refresh {name} automatically', { name: chosen.name });
+          setText(deviceAutoRow.label, tr('Refresh {name} automatically', { name: chosen.name }));
           deviceAutoRow.label.dataset.literal = '';
           deviceAuto.el.dataset.literal = '';
         } else {
-          deviceAutoRow.label.textContent = tr('Refresh this device automatically');
+          setText(deviceAutoRow.label, tr('Refresh this device automatically'));
           delete deviceAutoRow.label.dataset.literal;
           delete deviceAuto.el.dataset.literal;
         }
-        deviceAuto.el.setAttribute('aria-label', deviceAutoRow.label.textContent);
+        const autoLabel = deviceAutoRow.label.textContent;
+        if (deviceAuto.el.getAttribute('aria-label') !== autoLabel) deviceAuto.el.setAttribute('aria-label', autoLabel);
         deviceAuto.set(chosen?.auto !== false);
         offlineUdid = !local && !v.session?.udid ? v.session?.boundUdid || '' : '';
-        offlineAutoRow.hidden = !v.developer || !offlineUdid || !v.auto;
+        setHidden(offlineAutoRow, !v.developer || !offlineUdid || !v.auto);
         if (offlineUdid) {
-          offlineAutoRow.label.textContent = tr('Refresh {name} automatically', { name: v.session.name });
+          setText(offlineAutoRow.label, tr('Refresh {name} automatically', { name: v.session.name }));
           offlineAuto.set(v.session.auto !== false);
         }
         // In developer mode Xcode refreshes the selected device, so the hint names it; a cleared
@@ -521,13 +531,14 @@
           ? tr('Renews the profiles through Xcode when they run out within the chosen time, then refreshes {name}.', { name: chosen.name })
           : tr('Renews the profiles through Xcode when they run out within the chosen time, then refreshes the device.'))
           : tr('{computer} sends refresh requests to TwinDesk on the device.', { computer: Here }));
-        updAutoRow.hidden = cacheRow.hidden = local;
+        setHidden(updAutoRow, local);
+        setHidden(cacheRow, local);
         // Names the selected device; a cleared selection goes back to the general sentence.
         updAutoRow.setHint(chosen
           ? tr('When a new release is out, {computer} signs and installs it on {name} the same way as a refresh. The app and its data stay.', { computer: Here, name: chosen.name })
           : tr('When a new release is out, {computer} signs and installs it on the device the same way as a refresh. The app and its data stay.', { computer: Here }));
-        if (local) pass.value = '';
-        anisette.textContent = tr('Your Apple ID and password are sent only to Apple. Apple’s sign-in also requires an anisette server ({server}). It never receives your credentials, but it does hold the device identity Apple trusts after two-factor verification.', { server: v.anisette || 'ani.iloader.app' });
+        if (local) setValue(pass, '');
+        setText(anisette, tr('Your Apple ID and password are sent only to Apple. Apple’s sign-in also requires an anisette server ({server}). It never receives your credentials, but it does hold the device identity Apple trusts after two-factor verification.', { server: v.anisette || 'ani.iloader.app' }));
         // The Apple ID typed for an expired device belongs to the form on screen. A device switch,
         // signing off (this return), developer mode, or retiring the form drops it. The same open
         // form keeps what is being typed: that case is still this device. Signing off returns
@@ -536,7 +547,7 @@
         const viaPhoneNow = !!(expiredNow && expiredNow.apps && !expiredNow.apps.find((a) => a.twindesk) && v.phone && v.phone.signedIn);
         const typedLive = !!(expiredNow && expiredNow.seen && on && !local && !v.saved && !viaPhoneNow);
         const expFormKey = typedLive ? `${v.udid || ''}\0${expiredNow.udid}` : '';
-        if (!typedLive || expFormKey !== expForm) expEmail.value = expPass.value = '';
+        if (!typedLive || expFormKey !== expForm) { setValue(expEmail, ''); setValue(expPass, ''); }
         expForm = expFormKey;
         if (!on) return;
 
@@ -595,10 +606,10 @@
         installHead.setHint(!v.udid ? tr('Then sign in with your Apple ID to install TwinDesk.')
           : missingTd ? tr('Sign in with your Apple ID to install it. The TwinDesk iOS app then requests future refreshes through {computer}.', { computer: here })
             : tr('Not normally required, as TwinDesk refreshes itself through the iOS app. Use this for a first install with a different Apple ID, or if the app has expired.'));
-        installBtn.disabled = !!run || !v.udid;
-        installBtn.textContent = v.ipa ? tr('Install {name}', { name: v.ipa }) : missingTd ? tr('Install TwinDesk') : tr('Install');
-        ipaRow.hidden = !v.anyIpa;
-        sessRow.hidden = !v.saved;
+        setDisabled(installBtn, !!run || !v.udid);
+        setText(installBtn, v.ipa ? tr('Install {name}', { name: v.ipa }) : missingTd ? tr('Install TwinDesk') : tr('Install'));
+        setHidden(ipaRow, !v.anyIpa);
+        setHidden(sessRow, !v.saved);
         if (v.saved) {
           sessSel.options([
             { value: 'saved', label: v.saved.email ? tr('The saved session ({account})', { account: v.saved.email }) : tr('The saved session') },
@@ -610,11 +621,11 @@
         }
         credRows();
         ipaRow.setHint(v.ipa || 'TwinDesk');
-        ipaClear.hidden = !v.ipa;
+        setHidden(ipaClear, !v.ipa);
 
         // ---- expired ----
         const x = v.expired;
-        expCard.hidden = !x;
+        setHidden(expCard, !x);
         if (x) {
           expUdid = x.udid;
           const dev = x.name || tr('your iPhone or iPad');
@@ -631,11 +642,11 @@
           // No saved session (or Keep a copy off): an Apple ID typed here, used for this run only.
           const typed = !v.saved && !viaPhone;
           const canGo = x.seen && !run && v.ready;
-          expEmailRow.hidden = expPassRow.hidden = !typed || !x.seen;
-          expBtn.hidden = !x.seen;
-          expBtn.disabled = !canGo;
-          expBtn.textContent = typed ? tr('Sign in and refresh all') : tr('Refresh all');
-          expLook.hidden = x.seen;
+          setHidden(expEmailRow, expPassRow.hidden = !typed || !x.seen);
+          setHidden(expBtn, !x.seen);
+          setDisabled(expBtn, !canGo);
+          setText(expBtn, typed ? tr('Sign in and refresh all') : tr('Refresh all'));
+          setHidden(expLook, x.seen);
           expRow.setHint(!x.seen ? tr('{computer} doesn’t see {device} right now. Connect it by cable, unlock it and tap Trust; with Wi-Fi sync on it also works without the cable.', { computer: Here, device: dev })
             : typed ? tr('No Apple session is saved on {computer}. Sign in once; with Keep a copy on, later refreshes need no password.', { computer: here })
               : v.saved && v.saved.email ? tr('With the saved session ({account}). No password is needed.', { account: v.saved.email })
@@ -644,9 +655,9 @@
 
         // ---- progress ----
         const shown = local ? !!run || !!last.error || v.batch?.length : run || last.done || last.error || last.info;
-        progCard.hidden = !shown;
+        setHidden(progCard, !shown);
         // Running: at the top, under the switch. Finished: its result stays above the devices too.
-        stopBtn.hidden = !run;
+        setHidden(stopBtn, !run);
         if (shown) {
           const seen = run ? run.seen || [] : [];
           const now = run ? run.step : '';
@@ -658,12 +669,12 @@
             const pct = k === now && (k === 'sign' || k === 'install') && run.percent ? el('span', { class: 'pct', text: `${run.percent}%` }) : null;
             return el('li', { class: state }, [state === 'now' ? el('span', { class: 'ios-spin' }) : state === 'done' ? check() : dot(), el('span', { text: tr(label) }), pct]);
           }));
-          steps.hidden = !list.length;
+          setHidden(steps, !list.length);
           const pctNow = run && (now === 'sign' || now === 'install') ? run.percent || 0 : 0;
-          bar.hidden = !run || !(now === 'sign' || now === 'install');
+          setHidden(bar, !run || !(now === 'sign' || now === 'install'));
           bar.firstChild.style.width = `${pctNow}%`;
           const its = local ? v.batch || [] : (run ? run.items : last.items) || [];
-          items.hidden = !its.length;
+          setHidden(items, !its.length);
           items.replaceChildren(...its.map((it) => {
             if (local) {
               const labels = { wait: 'Waiting', running: 'Refreshing…', done: it.installed ? 'Refreshed' : 'Installed', failed: 'Failed', removed: 'Removed', stopped: 'Stopped' };
@@ -692,10 +703,10 @@
           }));
           if (run) {
             result.className = 'ios-result';
-            result.textContent = local ? tr('Refreshing…') : [run.from === 'phone' ? tr('Requested by TwinDesk on the iPhone.') : '', run.note ? tr(run.note) : ''].filter(Boolean).join(' ');
-            result.hidden = !result.textContent;
+            setText(result, local ? tr('Refreshing…') : [run.from === 'phone' ? tr('Requested by TwinDesk on the iPhone.') : '', run.note ? tr(run.note) : ''].filter(Boolean).join(' '));
+            setHidden(result, !result.textContent);
           } else {
-            result.hidden = false;
+            setHidden(result, false);
             result.className = `ios-result ${last.error ? 'bad' : last.done && !last.done.failed ? 'good' : ''}`;
             const e = last.error;
             result.replaceChildren(...(e ? [el('strong', { text: tr(e.message || 'The operation failed') }),
@@ -708,9 +719,9 @@
         }
         if (local && v.batch?.length) result.hidden = true;
         const need = run && run.from !== 'phone' ? run.need : null;
-        codeRow.hidden = !(need && need.what === 'code');
-        certRow.hidden = certList.hidden = !(need && need.what === 'cert');
-        phoneAsks.hidden = !(run && run.from === 'phone' && run.need);
+        setHidden(codeRow, !(need && need.what === 'code'));
+        setHidden(certRow, certList.hidden = !(need && need.what === 'cert'));
+        setHidden(phoneAsks, !(run && run.from === 'phone' && run.need));
         if (need && need.what === 'code' && need.error) codeRow.setHint(need.error);
         const ck = JSON.stringify((need && need.certs) || []);
         if (ck !== certKey) {
@@ -723,18 +734,18 @@
         }
 
         // ---- on the device ----
-        refreshCard.hidden = local || (!v.udid && !sess && !near.length);
+        setHidden(refreshCard, local || (!v.udid && !sess && !near.length));
         const phone = v.phone;
         const kept = v.keep && v.kept && v.kept.signedIn;
-        refreshBtn.disabled = !!run || !(kept || (phone && phone.signedIn) || (!sess && near.length));
-        allBtn.hidden = !(v.anyIpa && apps.length > 1);
-        allBtn.disabled = refreshBtn.disabled;
+        setDisabled(refreshBtn, !!run || !(kept || (phone && phone.signedIn) || (!sess && near.length)));
+        setHidden(allBtn, !(v.anyIpa && apps.length > 1));
+        setDisabled(allBtn, refreshBtn.disabled);
         refreshRow.setHint(td ? [leftText(td.expires), phone && phone.signedIn ? tr('Apple ID: {account}', { account: phone.email }) : kept ? tr('Session stored on {computer} for {account}', { computer: here, account: v.kept.email }) : ''].filter(Boolean).join(', ')
           : !sess && near.length ? (near.length === 1 ? tr('Nearby over Bluetooth. Refresh now wakes TwinDesk on {name}.', { name: near[0].name }) : tr('Nearby over Bluetooth. Refresh now wakes TwinDesk on the device.'))
             : sess && !(phone && phone.signedIn) ? tr('Not signed in. Sign in on the iPhone under TwinDesk › App refresh.') : v.udid ? tr('Not installed') : '');
         const up = v.update;
-        updateRow.hidden = !up;
-        updateBtn.disabled = !!run || !(kept || (phone && phone.signedIn));
+        setHidden(updateRow, !up);
+        setDisabled(updateBtn, !!run || !(kept || (phone && phone.signedIn)));
         if (up) updateRow.setHint(tr('{latest} is available. {device} has {version}.', { latest: up.latest, version: up.version, device: devName }));
         const ak = JSON.stringify([apps.filter((a) => !a.twindesk), v.anyIpa, !!(kept || (phone && phone.signedIn))]) + Math.floor(Date.now() / 3600000);
         if (ak !== appKey) {
@@ -757,17 +768,17 @@
         retrySel.options((v.retries || [1, 3, 6, 12, 24]).map((h) => ({ value: String(h), label: h === 1 ? tr('After 1 hour') : tr('After {count} hours', { count: h }) })));
         retrySel.set(String(v.retry || 6));
         for (const r of [daysRow, howRow, whichRow, retryRow]) r.hidden = !v.auto;
-        howRow.hidden = local || !v.auto;
-        whichRow.hidden = local || !v.auto || !v.anyIpa;
+        setHidden(howRow, local || !v.auto);
+        setHidden(whichRow, local || !v.auto || !v.anyIpa);
         cacheSw.set(v.cache);
 
         // ---- keep a copy, app IDs ----
-        keepRow.hidden = !v.canKeep;
+        setHidden(keepRow, !v.canKeep);
         keepSw.set(v.keep);
         const ids = v.ids;
         const canIds = !!(v.keep && v.kept && v.kept.signedIn);
-        idsBtn.disabled = !canIds || !!(ids && ids.loading);
-        idsBtn.textContent = ids && ids.list ? tr('Reload') : tr('View app IDs');
+        setDisabled(idsBtn, !canIds || !!(ids && ids.loading));
+        setText(idsBtn, ids && ids.list ? tr('Reload') : tr('View app IDs'));
         idsRow.setHint(ids && ids.loading ? tr('Loading from Apple…')
           : ids && ids.error ? tr(ids.error)
             : ids && ids.list ? [tr('{count} registered', { count: ids.list.length }), ids.available != null ? tr('{count} more can be created this week', { count: ids.available }) : '', ids.teamName ? tr('Team: {team}', { team: ids.teamName }) : ''].filter(Boolean).join(', ')

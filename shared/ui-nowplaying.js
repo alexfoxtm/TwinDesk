@@ -28,7 +28,7 @@ UI.mediaControlsRow = () => {
       const on = (s.audio || {}).phoneMedia !== false;
       sw.set(on);
       tintSw.set(UI.npTint());
-      tintRow.hidden = !on;
+      if (tintRow.hidden !== !on) tintRow.hidden = !on;
       one.update(s);
       const m = s.phoneMedia;
       row.setHint(on && m && m.why === 'listener'
@@ -48,7 +48,7 @@ UI.playOneRow = () => {
     el: row,
     update(s) {
       const a = s.audio || {};
-      row.hidden = a.phoneMedia === false;
+      if (row.hidden !== (a.phoneMedia === false)) row.hidden = a.phoneMedia === false;
       sw.set(a.playOne === true);
     },
   };
@@ -72,7 +72,8 @@ UI.phoneAudioCard = () => {
   return {
     el: card,
     update(s) {
-      card.hidden = !UI.isPhone(s) || s.btAudio === undefined; // Multi-device has neither yet
+      const cardHide = !UI.isPhone(s) || s.btAudio === undefined; // Multi-device has neither yet
+      if (card.hidden !== cardHide) card.hidden = cardHide;
       if (card.hidden) return;
       const a = s.audio || {};
       const b = s.btAudio;

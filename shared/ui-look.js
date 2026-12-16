@@ -66,8 +66,9 @@
       }
       for (const b of buttons) {
         const on = b.value === (look.accent || '');
-        b.classList.toggle('on', on);
-        b.setAttribute('aria-checked', on ? 'true' : 'false');
+        if (b.classList.contains('on') !== on) b.classList.toggle('on', on);
+        const checked = on ? 'true' : 'false';
+        if (b.getAttribute('aria-checked') !== checked) b.setAttribute('aria-checked', checked);
       }
     };
     return row;

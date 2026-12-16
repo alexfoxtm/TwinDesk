@@ -4,6 +4,10 @@
 'use strict';
 
 (() => {
+  // Write only what changed: a state push repeats most of this page.
+  const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
+  const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
+  const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
   const tr = (text, vars) => window.I18n ? window.I18n.t(text, vars)
     : text.replace(/\{(\w+)\}/g, (m, k) => vars && Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m);
 
@@ -181,7 +185,7 @@ UI.tab({
       unsure();
       api.hub({ do: 'audio', a: 'forget' });
     }, 'small');
-    const unsure = () => { forgetBtn.dataset.sure = ''; forgetBtn.textContent = tr('Forget'); forgetBtn.classList.remove('danger'); };
+    const unsure = () => { forgetBtn.dataset.sure = ''; const label = tr('Forget'); if (forgetBtn.textContent !== label) forgetBtn.textContent = label; forgetBtn.classList.remove('danger'); };
     const forgetRow = UI.row(tr('Forget'), '', [forgetBtn], { literal: true });
     const setupCard = UI.card(tr('Bluetooth setup'), [step1, step2, step3, pairedRow, forgetRow]);
     // Back in this window from pairing (Settings, or the phone): connected at once when they are.
@@ -251,49 +255,49 @@ UI.tab({
       if (hadCall && !c && ready) setTimeout(() => UI.hubAsk({ t: 'call.log', n: 100 }), 1500); // the call just ended is in the log now
       hadCall = !!c;
 
-      nowCard.hidden = !c;
+      setHidden(nowCard, !c);
       if (c) {
         avatarSlot.replaceChildren(UI.avatar(c.name || c.number, c.photo));
-        who.textContent = c.name || c.number || tr('Unknown number');
+        setText(who, c.name || c.number || tr('Unknown number'));
         const bt = h.audio && h.audio.state === 'ready';
         sub.textContent = c.app ? (c.state === 'ringing' ? tr('Incoming {app} call', { app: c.app }) : tr('{app} call · {time}', { app: c.app, time: UI.duration((Date.now() - c.since) / 1000) }))
           : c.state === 'ringing' ? c.name && c.number ? tr('Incoming call · {number}', { number: c.number }) : tr('Incoming call')
           : tr(bt ? (h.audio.here ? '{state} · {duration} · Sound here' : '{state} · {duration} · Sound on the phone') : '{state} · {duration}', { state: tr(c.dir === 'out' ? 'Calling' : 'On a call'), duration: UI.duration((Date.now() - c.since) / 1000) });
         const ringing = c.state === 'ringing';
-        answer.hidden = !ringing;
-        decline.hidden = !ringing;
-        end.hidden = ringing;
-        mute.hidden = ringing;
-        mute.textContent = h.muted ? tr('Unmute') : tr('Mute');
-        where.hidden = ringing || !bt || h.audio.canMove === false;
-        where.textContent = bt && h.audio.here ? tr('Sound on the phone') : tr('Sound here');
+        setHidden(answer, !ringing);
+        setHidden(decline, !ringing);
+        setHidden(end, ringing);
+        setHidden(mute, ringing);
+        setText(mute, h.muted ? tr('Unmute') : tr('Mute'));
+        setHidden(where, ringing || !bt || h.audio.canMove === false);
+        setText(where, bt && h.audio.here ? tr('Sound on the phone') : tr('Sound here'));
         const can = c.can || [];
-        silence.hidden = !ringing || !can.includes('silence');
-        silence.disabled = !!c.silenced;
-        silence.textContent = c.silenced ? tr('Silenced') : tr('Silence');
-        hold.hidden = ringing || !can.includes('hold');
-        hold.textContent = c.held ? tr('Resume') : tr('Hold');
-        tonesBtn.hidden = ringing || !can.includes('dtmf');
+        setHidden(silence, !ringing || !can.includes('silence'));
+        setDisabled(silence, !!c.silenced);
+        setText(silence, c.silenced ? tr('Silenced') : tr('Silence'));
+        setHidden(hold, ringing || !can.includes('hold'));
+        setText(hold, c.held ? tr('Resume') : tr('Hold'));
+        setHidden(tonesBtn, ringing || !can.includes('dtmf'));
         if (tonesBtn.hidden) { tones.hidden = true; tonesBtn.classList.remove('on'); }
       } else {
-        tones.hidden = true;
+        setHidden(tones, true);
         tonesBtn.classList.remove('on');
-        sent.textContent = '';
+        setText(sent, '');
       }
       const sims = (h.perm && h.perm.calls && h.perm.calls.sims) || [];
       simPick.options([{ value: '', label: tr('Default SIM') }, ...sims.map((x) => ({ value: x.id, label: x.label }))]);
-      simPick.el.hidden = sims.length < 2;
-      dialCard.hidden = !ready;
-      contactsCard.hidden = !canContacts(s);
-      recentCard.hidden = !ready || !(h.perm && !(h.perm.calls.missing || []).includes('numbers'));
+      setHidden(simPick.el, sims.length < 2);
+      setHidden(dialCard, !ready);
+      setHidden(contactsCard, !canContacts(s));
+      setHidden(recentCard, !ready || !(h.perm && !(h.perm.calls.missing || []).includes('numbers')));
 
       // Sound
       // The calls' sound over Bluetooth where this computer can carry it; Pause what plays here
       // everywhere (the Mac has no Bluetooth calls' sound, #293). The sound card still shows on a
       // Mac session so the person can see why it is unavailable.
       const btSound = !!h.calls && !!h.canAudio;
-      soundCard.hidden = !h.calls || (!h.canAudio && !s.macId);
-      audioRow.hidden = statusRow.hidden = !btSound;
+      setHidden(soundCard, !h.calls || (!h.canAudio && !s.macId));
+      setHidden(audioRow, !btSound); setHidden(statusRow, !btSound);
       audioSw.set(!!h.callAudio);
       pauseSw.set(!!h.callPause);
       audioRow.setHint(tr(h.audioLimit || ''));
@@ -315,30 +319,30 @@ UI.tab({
         else if (a.state === 'needs-pair') status = tr('Not paired with {phone} over classic Bluetooth: pair them in Bluetooth settings, as below. TwinDesk connects once they are', { phone, me: UI.fill('{me}') });
       }
       statusRow.setHint(status);
-      retryBtn.hidden = !(a && ['failed', 'off'].includes(a.state));
+      setHidden(retryBtn, !(a && ['failed', 'off'].includes(a.state)));
       const devices = (a && h.connected && a.devices) || [];
-      which.el.hidden = !(a && (a.state === 'choose' || (devices.length > 1 && a.state !== 'ready')));
+      setHidden(which.el, !(a && (a.state === 'choose' || (devices.length > 1 && a.state !== 'ready'))));
       if (!which.el.hidden) {
         which.options([{ value: '', label: tr('Which one is {phone}?', { phone, me: UI.fill('{me}') }) }, ...devices.map((d) => ({ value: d.id, label: d.name }))]);
         which.set(a.device || '');
       }
 
       // Setup: the steps until they're paired, Forget always at the bottom.
-      setupCard.hidden = !btSound || !h.callAudio || !h.connected || !a || ['off', 'starting', 'unavailable'].includes(a.state);
+      setHidden(setupCard, !btSound || !h.callAudio || !h.connected || !a || ['off', 'starting', 'unavailable'].includes(a.state));
       const paired = !needsPair && !!(a && a.device);
-      step1.hidden = paired;
-      step2.hidden = paired;
-      step3.hidden = paired;
-      pairedRow.hidden = !paired;
+      setHidden(step1, paired);
+      setHidden(step2, paired);
+      setHidden(step3, paired);
+      setHidden(pairedRow, !paired);
       if (paired) {
-        pairedRow.label.textContent = tr('Paired with {phone}', { phone, me: UI.fill('{me}') });
+        setText(pairedRow.label, tr('Paired with {phone}', { phone, me: UI.fill('{me}') }));
         pairedRow.setHint(tr('Over classic Bluetooth, which carries the calls’ sound'));
       } else {
-        step1.label.textContent = tr('1. On {phone}: Settings › Bluetooth › Pair new device', { phone, me: UI.fill('{me}') });
+        setText(step1.label, tr('1. On {phone}: Settings › Bluetooth › Pair new device', { phone, me: UI.fill('{me}') }));
         step1.setHint(tr('{phone} can be found while that screen is open', { phone, me: UI.fill('{me}') }));
-        step2.label.textContent = tr('2. Pair from {me}', { me: UI.fill('{me}') });
+        setText(step2.label, tr('2. Pair from {me}', { me: UI.fill('{me}') }));
         step2.setHint(audioPairHow(a) || tr('In {me}’s Bluetooth settings, add a device and pick {phone}', { phone, me: UI.fill('{me}') }));
-        settingsBtn.hidden = !h.btSettings;
+        setHidden(settingsBtn, !h.btSettings);
         step3.setHint(bt && bt.bonding ? tr('Pairing… Confirm it on {phone} and on {me}', { phone, me: UI.fill('{me}') })
           : h.pairWatch ? tr('Looking for {phone}… TwinDesk connects as soon as they’re paired', { phone, me: UI.fill('{me}') })
             : tr('TwinDesk connects as soon as they’re paired'));

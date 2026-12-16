@@ -89,10 +89,16 @@ const UI = {
   },
 
   // ---- controls: each returns { el, set(value), ... } ----
+  // set() writes only what changed: a state push repeats most controls, and an identical write
+  // can be taken by a screen reader for a change (and costs a layout) - the same rule as row's hint.
   switch(onChange, { disabled = false, label = '' } = {}) {
     const el = UI.el('input', { type: 'checkbox', class: 'switch', disabled, attrs: { role: 'switch', 'aria-label': label } });
     el.onchange = () => onChange(el.checked);
-    return { el, set: (v) => { el.checked = !!v; }, disable: (d) => { el.disabled = !!d; } };
+    return {
+      el,
+      set: (v) => { v = !!v; if (el.checked !== v) el.checked = v; },
+      disable: (d) => { d = !!d; if (el.disabled !== d) el.disabled = d; },
+    };
   },
 
   segmented(options, onChange) {
@@ -113,7 +119,10 @@ const UI = {
     const firstEnabled = () => btns.findIndex((_, i) => usable(i));
     const lastEnabled = () => { for (let i = btns.length - 1; i >= 0; i--) if (usable(i)) return i; return -1; };
     function setStop(i) {
-      for (let j = 0; j < btns.length; j++) btns[j][1].tabIndex = j === i ? 0 : -1;
+      for (let j = 0; j < btns.length; j++) {
+        const stop = j === i ? 0 : -1;
+        if (btns[j][1].tabIndex !== stop) btns[j][1].tabIndex = stop;
+      }
     }
     // Focus outside: the checked radio, else the first usable one.
     function stopOutside() {
@@ -160,12 +169,18 @@ const UI = {
       el,
       set(v) {
         for (const [val, b] of btns) {
-          b.classList.toggle('on', val === v);
-          b.setAttribute('aria-checked', String(val === v));
+          const on = val === v;
+          if (b.classList.contains('on') !== on) b.classList.toggle('on', on);
+          const checked = String(on);
+          if (b.getAttribute('aria-checked') !== checked) b.setAttribute('aria-checked', checked);
         }
         refresh();
       },
-      disable: (d) => { for (const [, b] of btns) b.disabled = !!d; refresh(); },
+      disable: (d) => {
+        d = !!d;
+        for (const [, b] of btns) if (b.disabled !== d) b.disabled = d;
+        refresh();
+      },
     };
     api.set(); // every radio starts aria-checked=false, one tab stop
     return api;
@@ -191,7 +206,7 @@ const UI = {
         if (document.activeElement === el) return;
         const s = String(v);
         if (![...el.options].some((o) => o.value === s)) el.append(UI.el('option', { value: s, text: s }));
-        el.value = s;
+        if (el.value !== s) el.value = s;
       },
     };
   },
@@ -207,8 +222,10 @@ const UI = {
       el: UI.el('div', { class: 'slider' }, [input, out]),
       set(v) {
         if (dragging) return;
-        input.value = v;
-        out.textContent = format(Number(v));
+        const value = String(v);
+        if (input.value !== value) input.value = value;
+        const text = format(Number(v));
+        if (out.textContent !== text) out.textContent = text;
       },
     };
   },
@@ -242,7 +259,7 @@ const UI = {
       else delete hintEl.dataset.peer;
       const text = literalHint ? t || '' : UI.fill(t || '');
       if (hintEl.textContent !== text) hintEl.textContent = text; // the same text: left alone (no repaint)
-      hintEl.hidden = !t;
+      if (hintEl.hidden !== !t) hintEl.hidden = !t;
     };
     if (onClick) {
       row.classList.add('clickable');
@@ -428,7 +445,7 @@ const UI = {
     const fill = (value) => literal ? value || '' : UI.fill(value);
     const n = UI.el('div', { class: `note ${kind}`, text: fill(text) });
     if (literal) n.dataset.literal = '';
-    n.set = (t) => { const v = fill(t || ''); if (n.textContent !== v) n.textContent = v; n.hidden = !t; }; // the same text: left alone (no repaint)
+    n.set = (t) => { const v = fill(t || ''); if (n.textContent !== v) n.textContent = v; if (n.hidden !== !t) n.hidden = !t; }; // the same text: left alone (no repaint)
     return n;
   },
 
@@ -444,7 +461,11 @@ const UI = {
   keyRecorder(onChange, opts = {}) {
     const b = UI.el('button', { class: 'btn small keyrec' });
     let value = '', recording = false;
-    const show = () => { b.textContent = recording ? I18n.t('Press keys…') : UI.keysLabel(value) || I18n.t('None'); b.classList.toggle('on', recording); };
+    const show = () => {
+      const text = recording ? I18n.t('Press keys…') : UI.keysLabel(value) || I18n.t('None');
+      if (b.textContent !== text) b.textContent = text;
+      if (b.classList.contains('on') !== recording) b.classList.toggle('on', recording);
+    };
     const keyOf = (e) => {
       if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3);
       if (/^Digit\d$/.test(e.code)) return e.code.slice(5);
