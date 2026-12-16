@@ -124,18 +124,26 @@ struct OverviewView: View {
                     Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
                 }
             }
-            HStack(spacing: 10) {
-                if core.dev.can.contains(.lock) { Button { core.dev.act("lock") } label: { Label(tr("Lock"), systemImage: "lock.fill") }.secondaryButton() }
-                if core.dev.can.contains(.sleep) { Button { core.dev.act("sleep") } label: { Label(tr("Sleep"), systemImage: "moon.fill") }.secondaryButton() }
-                if core.dev.can.contains(.dnd) {
-                    Button { core.dev.act("dnd", ["on": !(core.dev.dnd ?? false)]) } label: {
-                        Label(tr("Focus"), systemImage: core.dev.dnd == true ? "moon.circle.fill" : "moon.circle")
-                    }.secondaryButton()
-                }
+            // Side by side when there's room; one under another when there isn't: a fixed row
+            // squeezes each label to an ellipsis on the Duo's cover display, in its two-column
+            // Home, or at a large text size. Every control stays in both.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { controlButtons }
+                VStack(alignment: .leading, spacing: 8) { controlButtons }
             }
             .controlSize(.small)
         }
         .glassCard()
+    }
+
+    @ViewBuilder private var controlButtons: some View {
+        if core.dev.can.contains(.lock) { Button { core.dev.act("lock") } label: { Label(tr("Lock"), systemImage: "lock.fill") }.secondaryButton() }
+        if core.dev.can.contains(.sleep) { Button { core.dev.act("sleep") } label: { Label(tr("Sleep"), systemImage: "moon.fill") }.secondaryButton() }
+        if core.dev.can.contains(.dnd) {
+            Button { core.dev.act("dnd", ["on": !(core.dev.dnd ?? false)]) } label: {
+                Label(tr("Focus"), systemImage: core.dev.dnd == true ? "moon.circle.fill" : "moon.circle")
+            }.secondaryButton()
+        }
     }
 
     private func sendPhotos(_ items: [PhotosPickerItem]) {

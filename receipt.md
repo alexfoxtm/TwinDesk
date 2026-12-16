@@ -4070,3 +4070,33 @@ Build 173 (`1561974d`) failed the arm64 Release build at `Pages.swift`: `Orienta
 | Runner syntax | `python3 -m py_compile ios/test/run-orientation-mask.py` | 0 |
 
 No production edits. No device, signing, app build, push or delegation.
+
+## 2026-12-15 · iPhone Duo Home control row
+
+- Branch: `t3/iphone-duo-home-layout`, base `0e4afed0` (fork main).
+- Head: this commit (the receipt is committed with it).
+- Writer 3/8, round 1/3. Owned file: `ios/TwinDesk/UI/HomeView.swift`; no other writer's file was touched.
+
+### Affected screen
+
+iPhone and iPad Overview (Home): the computer controls card, shown while connected with volume or lock. On iPhone Duo that is the cover display's single column and the inner display's two-column Home; the iPad draws the same card.
+
+### The concrete issue
+
+`controls` put Lock, Sleep and Focus in one fixed `HStack`. A narrow column (the Duo cover, or the roughly 384 pt column of its two-column Home) at a large Dynamic Type size has less width than the three capsule labels need, so SwiftUI squeezes the labels to ellipses instead of moving a control. The iPad had the same row with no fallback.
+
+### The fix
+
+The three buttons moved to one `@ViewBuilder controlButtons` group. `ViewThatFits(in: .horizontal)` draws it as the existing `HStack` first and as a leading `VStack` when it does not fit. No control, action, label or condition changed; the iPad keeps the row whenever it fits and stacks only when it would squeeze.
+
+### Evidence
+
+- `node shared/test/ios-home-control-row.js` exit 0.
+- The same test with the `ViewThatFits` wrapper mutated back to the plain `HStack`: exit 1 (`the control row must try the buttons side by side, then under one another`); the file was then restored byte for byte.
+- `xcrun swiftc -parse ios/TwinDesk/UI/HomeView.swift` exit 0 (syntax only, no typecheck).
+- `node shared/test/a11y-transport-labels.js` exit 0.
+- `node shared/test/search.js` exit 0.
+
+### Visual limits
+
+No device, simulator, render, screenshot, Dynamic Type size or VoiceOver was exercised. The source check proves the structure, not the pixels, and the full Xcode build was not run (a heavy build). The Duo's folded and unfolded poses, and the iPad split view, were not seen; the foldable checks in `docs/tests.md` remain for a device run. No push, no device, no install.
