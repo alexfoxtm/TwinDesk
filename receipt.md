@@ -15773,3 +15773,42 @@ Red on the `51509747` source, green with the fix.
 - The DOM and UI kit are synthetic: no real browser, accessibility tree or screen reader; not the full hosted gate.
 - Only the named Node tests ran; no Mac, Android or iOS build.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+# Receipt: covered Deck grid cells leave the tab order and accessibility tree (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f8d31be2-09b9c5f382a3c25f`, branch `t3/exclude-covered-grid-cells`.
+- Base: clean checkout fast-forwarded `94eb6cd1..34ad3b2c` (`git merge --ff-only`; no stash).
+- Code head: `5e914437` (one local commit); this receipt is on top.
+- Files: `shared/ui-deck.js`, `shared/test/ui-deck-grid.js`, `docs/tests.md` (a Deck grid cells row), this receipt.
+
+## Finding
+
+`drawGrid` draws one button per grid position for the whole page and appends the tiles after them. A cell under a tile stayed a focusable button named Add a tile here, so Tab walked through invisible cells and a screen reader announced controls the tile already covers.
+
+## Change
+
+- Before the cells, compute the covered positions from `p.tiles` (`x..x+w-1`, `y..y+h-1`).
+- A covered cell is created with `tabindex="-1"` and `aria-hidden="true"` and no name; an open cell keeps its `aria-label`.
+- Both kinds keep `dropTarget` (dragover, dragleave, drop) and their click handler. Tiles are unchanged: appended after the cells, `role="button"`, `tabindex="0"`, draggable, same grid areas. A page with no tiles draws every cell as before.
+
+## Regression first
+
+`shared/test/ui-deck-grid.js` mounts the real `shared/ui-deck.js` in a vm with a synthetic DOM and a stub UI kit, renders one Deck page, and checks five things: covered cells leave the tab order and accessibility tree; open cells keep their name, click and drop; covered cells keep their drag and drop targets and accept a dragged tile; tiles and the grid layout are unchanged; a drop on a covered cell still moves the tile and is saved after the page's delay.
+
+On `34ad3b2c` the first test failed (`covered cell 0,0 is not a tab stop`, actual `null`, expected `-1`) and the other four passed. With the fix all five pass.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `.lane-scratch/logs/`, deleted at finish)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, base source with the new test | `node shared/test/ui-deck-grid.js` | `1` (AssertionError: covered cell 0,0 is not a tab stop; `null !== '-1'`) |
+| Fixed, new test | `node shared/test/ui-deck-grid.js` | `0` (5 tests: 5 pass, 0 fail) |
+| Fixed, Deck neighbours | `node shared/test/deck.js`, `deck-android.js`, `deck-apps.js`, `deck-catalog.js`, `deck-ios.js`, `deck-look.js`, `deck-obs-ipc.js` | `0` each |
+| Syntax | `node --check shared/ui-deck.js` and `node --check shared/test/ui-deck-grid.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM and the UI kit are synthetic (`UI.el` and the controls are the test's own, modelled on `mac/control.js`): no real browser, Electron window, phone, screen reader or Deck device.
+- The drop test calls the cell's handler directly. In a browser the tile over the cell usually receives the pointer, so it pins that the drop target is not removed, not a real drag session.
+- Only these Node tests ran; not the full hosted gate or any Mac, Android or iOS build.
+- No device or screen input, contacts, real data, signing, stash, push, delegation or heavy build. No `node_modules` was needed. The Git actions are one fast-forward and two local commits.
