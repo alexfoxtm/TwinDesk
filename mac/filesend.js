@@ -222,6 +222,11 @@ class FileSend extends EventEmitter {
     // that hands out a new object on each read (a Mesh files relay's) has no session to keep it for.
     const session = this.server.route ? null : this.server.current;
     if (session && this.server.current === session) Object.defineProperty(b, 'owner', { value: session });
+    // Who this batch is for, kept from the start so Forget can tell it from another device's: the
+    // session's device in Direct, the scoped peer's in Multi-device. A batch made with neither has
+    // none, and no Forget can attribute it.
+    const device = session ? (session.deviceId || session.name || '') : (typeof this.server.id === 'string' ? this.server.id : '');
+    if (device) b.device = device;
     this.batches.set(batch, b);
     const offered = [];
     for (const [index, f] of list.entries()) {
@@ -280,9 +285,10 @@ class FileSend extends EventEmitter {
     if (typeof id !== 'string' || !id) return;
     this.outbox.forgetDevice(id);
     for (const [batch, b] of [...this.batches]) {
+      // The batch's own device first: a replacement in the slot is not who it was made for.
       const c = b.owner || this.server.current;
-      const dev = c ? (c.deviceId || c.name || '') : '';
-      if (dev && dev !== id) continue;
+      const dev = b.device || (c ? (c.deviceId || c.name || '') : '');
+      if (dev !== id) continue; // another device's, or unknown: a Forget of this id cannot claim it
       this._retireBatch(batch);
     }
   }

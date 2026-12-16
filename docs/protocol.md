@@ -519,23 +519,22 @@ on Android): files sent while no device is connected, a batch's rest after Pause
 dropped connection cut off. Only the paths are kept, never copies. Nothing polls: the outbox is
 looked at when a device connects.
 
-An entry names one device **and** one pairing lifetime. A new pairing that takes the same device id
-is offered none of the old one's files, Pause then Resume goes back to the exact pairing that kept
-the batch, and Forget drops that device's entries from the saved list too. An entry saved by an older
-version has no pairing: it stays listed for a Remove but is never sent on a guess. The same Mac value
-comes out whichever side dialled (the host hashes the stored token hash; a guest hashes its token once
-more to reach it).
-
-On the computers, an entry is kept for one device and one pairing lifetime (`peer`, `pair` in the
-saved entry): a new pairing that takes the same device id in the session slot is offered, sent,
-resumed and settled nothing of it. The pairing lifetime is the host's stored token hash on the side
+An entry names one device **and** one pairing lifetime (`peer`, `pair` in the saved entry). A new
+pairing that takes the same device id is offered, sent, resumed and settled nothing of the old one's
+files, Pause then Resume goes back to the exact pairing that kept the batch, and Forget drops that
+device's entries from the saved list too. The lifetime is the host's stored token hash on the side
 that accepts the connection, and the same one-way value from its saved credential on the side that
-dials. Forget drops that device's entries, retires the batches it had on their way (so the closing
-socket writes no remainder back), and clears the last-connected record they would otherwise wait on.
-A new send while nothing is connected carries a pairing only when the pairing store's current
-credential proves that destination; an old last-connected record it cannot prove is not promised a
-delivery. An entry saved before the pairing was recorded goes only to a session with no pairing
-identity to tell it apart. Android's `Files.Waiting` names only the computer.
+dials, so the same value comes out whichever side dialled. A grant (the mesh introducing the same
+pair again) is the one rotation that keeps them: on both sides the waiting entries move from the
+lifetimes it replaces to the new one, while a manual pairing again, or Forget and pair, inherits
+none. A side that has not rotated yet still connects with its old token (the host keeps the last
+two), and its entries move when the grant reaches it. Forget also retires the batches the device had
+on their way (so the closing socket writes no remainder back) and clears the last-connected record
+they would otherwise wait on. A new send while nothing is connected carries a pairing only when the
+pairing store's current credential proves that destination; an old last-connected record it cannot
+prove is not promised a delivery. An entry saved before the pairing was recorded has none: it stays
+listed for a Remove and goes only to a session with no pairing identity to tell it apart, never on a
+guess. Android's `Files.Waiting` records the computer and its pairing lifetime the same way.
 
 - **`file.cancel {id, pause: true}`:** the sender paused its batch. The receiver drops that file as
   for a cancel, ends the batch without `files.done` and remembers its folders.

@@ -217,6 +217,35 @@ const tick = () => new Promise((r) => setImmediate(r));
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
+  // A destination saved without a pairing is proven by the pairing store before it is queued: it
+  // goes to that pairing, or it is refused at once instead of waiting forever.
+  {
+    const sessions = new Map();
+    const sentTo = [];
+    const hub = {
+      selectedId: null,
+      sessions: { get: (id) => sessions.get(id) || null },
+      _connectedIds: () => [...sessions.keys()].filter((id) => sessions.get(id).connected),
+    };
+    const senderOf = (id) => ({
+      sendBatch: (paths) => { sentTo.push([id, paths.join()]); return { files: paths.length }; },
+      sendList: (list) => { sentTo.push([id, list.map((f) => f.path).join()]); return { files: list.length }; },
+    });
+    const box = new MeshOutbox({ hub, hours: () => 24, senderOf, pairOf: (id) => (id === 'A' ? 'pair-a' : '') });
+    // A `last` record from an older version: the device, no pairing lifetime.
+    box.outbox.last = { id: 'A', name: 'PC-A' };
+    assert.strictEqual(box.viewFor('A').add([__filename]), 'queued');
+    assert.strictEqual(box.outbox.entries[0].pair, 'pair-a', 'the store proves the pairing now');
+    sessions.set('A', { connected: true, pairId: 'pair-a', displayName: () => 'PC-A' });
+    box.connected('A');
+    assert.deepStrictEqual(sentTo, [['A', __filename]], 'and it is delivered to that pairing');
+
+    // The store says it is not paired: nothing is queued that could never be sent.
+    box.outbox.last = { id: 'B', name: 'PC-B' };
+    assert.strictEqual(box.viewFor('B').add([__filename]), null, 'an unproven destination is refused');
+    assert.deepStrictEqual(box.outbox.view, [], 'and no entry waits for it');
+  }
+
   console.log('filedrop-mesh: ok');
 })().catch((e) => {
   console.error(e);

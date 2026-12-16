@@ -29,7 +29,9 @@ class MeshOutbox {
   constructor({ hub, file = null, hours, senderOf, pairOf = null }) {
     Object.assign(this, { hub, senderOf, pairOf });
     this.for = null; // the device the outbox acts for right now (with()), else the selected one
-    this.outbox = new Outbox({ file, hours, peer: () => this.peer(this.for || hub.selectedId), send: (e) => this._send(e) });
+    // A destination saved without a pairing (an upgraded `last`) is proven by pairOf or not queued at
+    // all: an entry that could never be delivered is not promised one. No store: the old rule.
+    this.outbox = new Outbox({ file, hours, peer: () => this.peer(this.for || hub.selectedId), send: (e) => this._send(e), pairOf: pairOf ? (id) => this._pair(id) : null });
   }
 
   _pair(id) {
@@ -77,6 +79,11 @@ class MeshOutbox {
   // id, and its paths leave the saved list (shared/outbox.js forgetDevice).
   forgetDevice(id) {
     this.outbox.forgetDevice(id);
+  }
+
+  // A grant rotated that device's pairing: its waiting entries move to the new lifetime.
+  rebind(id, oldPairs, pair) {
+    this.outbox.rebind(id, oldPairs, pair);
   }
 
   // Paused files go on: to their own device, if it's connected (not to the selected one).
