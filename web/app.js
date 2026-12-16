@@ -163,7 +163,13 @@
   }
   function seg(options, get, set, cls = '') {
     const s = el('div', { class: `seg ${cls}`.trim(), role: 'radiogroup' });
-    s.paint = () => s.replaceChildren(...options.map(([v, l]) => el('button', { type: 'button', class: get() === v ? 'on' : '', text: l, onclick: () => { set(v); s.paint(); } })));
+    let shown = {};
+    s.paint = () => {
+      const now = get();
+      if (now === shown) return;
+      shown = now;
+      s.replaceChildren(...options.map(([v, l]) => el('button', { type: 'button', class: now === v ? 'on' : '', text: l, onclick: () => { set(v); s.paint(); } })));
+    };
     s.paint();
     return s;
   }
@@ -172,14 +178,14 @@
     if (!hint) h.hidden = true;
     const l = el('span', { class: 'label', text: label });
     const r = el('div', { class: `row${onclick ? ' click' : ''}`, onclick }, [el('div', { class: 'text' }, [l, h]), ctl ? el('div', { class: 'ctl' }, [].concat(ctl)) : null]);
-    r.setHint = (t) => { h.textContent = t || ''; h.hidden = !t; };
-    r.setLabel = (t) => { l.textContent = t; };
+    r.setHint = (t) => { t = t || ''; setText(h, t); setHidden(h, !t); };
+    r.setLabel = (t) => setText(l, t);
     return r;
   }
   const valueRow = (label) => {
     const v = el('span', { class: 'value' });
     const r = row(label, '', [v]);
-    r.set = (t) => { v.textContent = t == null || t === '' ? '—' : t; };
+    r.set = (t) => setText(v, t == null || t === '' ? '—' : t);
     return r;
   };
   function card(title, kids, action) {
@@ -187,19 +193,50 @@
     const bar = el('div', { class: 'card-title' }, [t, action || null]);
     bar.hidden = !title && !action;
     const w = el('div', { class: 'card-wrap' }, [bar, el('div', { class: 'card' }, kids)]);
-    w.setTitle = (x) => { t.textContent = x; bar.hidden = !x && !action; };
+    w.setTitle = (x) => { x = x || ''; setText(t, x); setHidden(bar, !x && !action); };
     return w;
   }
   function head(title, ctl) {
     const d = el('div', { class: 'desc' });
     const h = el('h1', { class: 'head', text: title });
     const e = el('div', { class: 'head-row' }, [el('div', {}, [h, d]), ctl || null]);
-    e.desc = (t) => { d.textContent = t || ''; d.hidden = !t; };
-    e.setHead = (t) => { h.textContent = t; };
+    e.desc = (t) => { t = t || ''; setText(d, t); setHidden(d, !t); };
+    e.setHead = (t) => setText(h, t);
     e.desc('');
     return e;
   }
   const note = (text, kind = '') => el('div', { class: `note ${kind}`, text });
+  // The computer pushes its whole state often. A view that writes a value a node already has makes
+  // the browser do work and can drop the keyboard, a selection or the scroll under the person, so
+  // every per-push write asks first whether it changes anything.
+  const setText = (n, t) => { t = t == null ? '' : String(t); if (n.textContent !== t) n.textContent = t; };
+  const setHidden = (n, h) => { h = !!h; if (n.hidden !== h) n.hidden = h; };
+  const setClass = (n, c) => { c = c || ''; if (n.className !== c) n.className = c; };
+  const setChecked = (i, v) => { v = !!v; if (i.checked !== v) i.checked = v; };
+  const setDisabled = (i, v) => { v = !!v; if (i.disabled !== v) i.disabled = v; };
+  const setStyle = (s, k, v) => { if (s[k] !== v) s[k] = v; };
+  const setOn = (n, on) => { if (String(n.className || '').split(' ').includes('on') !== !!on) n.classList.toggle('on', !!on); };
+  // A list rebuilt for a real change keeps what the person had: the element found again by its
+  // data-k key gets the keyboard and the selection back, and the scroll stays where it was.
+  function keepFocus(box, rebuild) {
+    const a = document.activeElement;
+    const inside = !!a && a !== box && box.contains(a);
+    const keyed = inside && a.closest && a.closest('[data-k]');
+    const k = keyed && box.contains(keyed) ? keyed.dataset.k : '';
+    const step = [];
+    for (let n = keyed ? a : null; n && n !== keyed; n = n.parent) step.unshift([...n.parent.children].indexOf(n));
+    const sel = inside && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd, a.selectionDirection] : null;
+    const top = box.scrollTop;
+    rebuild();
+    if (inside) {
+      let again = k ? box.querySelector(`[data-k="${k}"]`) : null;
+      const back = again;
+      for (const i of step) again = again && again.children[i];
+      if (!again || !again.focus) again = back;
+      if (again) { again.focus(); if (sel && again.setSelectionRange) again.setSelectionRange(sel[0], sel[1], sel[2]); }
+    }
+    if (box.scrollTop !== top) box.scrollTop = top;
+  }
   const bytes = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const ago = (t) => {
     const s = Math.round((Date.now() - t) / 1000);
@@ -247,7 +284,7 @@
   const copyBox = (get) => {
     const m = el('span', { class: 'mono' });
     const e = el('div', { class: 'copybox' }, [m, btn(tr('Copy'), () => copy(get()), 'small')]);
-    e.update = () => { m.textContent = get(); };
+    e.update = () => setText(m, get());
     e.update();
     return e;
   };
@@ -911,10 +948,10 @@
       el('div', { style: 'min-width:0' }, [el('div', { class: 'name', text: 'TwinDesk' }), el('div', { class: 'who' }, [dot, who])]),
     ]);
     e.update = () => {
-      dot.className = `dot${online() ? ' good' : S.conn === 'connecting' || S.conn === 'boot' ? ' warn' : ''}`;
-      who.textContent = !S.creds ? (S.serving ? tr('Not connected · {name} available', { name: S.serving.name }) : tr('Not connected'))
+      setClass(dot, `dot${online() ? ' good' : S.conn === 'connecting' || S.conn === 'boot' ? ' warn' : ''}`);
+      setText(who, !S.creds ? (S.serving ? tr('Not connected · {name} available', { name: S.serving.name }) : tr('Not connected'))
         : online() ? [pcName(), S.link === 'USB-C' ? 'USB-C' : '', S.rtt != null ? `${S.rtt} ms` : ''].filter(Boolean).join(' · ')
-          : S.conn === 'paused' ? tr('{name} · Disconnected', { name: pcName() }) : S.conn === 'offline' ? tr('{name} · Not reachable', { name: pcName() }) : tr('{name} · Connecting…', { name: pcName() });
+          : S.conn === 'paused' ? tr('{name} · Disconnected', { name: pcName() }) : S.conn === 'offline' ? tr('{name} · Not reachable', { name: pcName() }) : tr('{name} · Connecting…', { name: pcName() }));
     };
     e.update();
     return e;
@@ -923,17 +960,24 @@
 
   function renderNav() {
     if (navEl) {
-      navEl.replaceChildren(...[...BOTTOM, 'more'].map((id) => {
-        const on = id === 'more' ? more || !BOTTOM.includes(cur) : !more && cur === id;
-        const p = PAGE[id] || { title: tr('More'), icon: 'more' };
-        const count = id === 'more' && S.unseen ? el('i', { class: 'count', text: String(Math.min(99, S.unseen)) }) : null;
-        const live = id === 'receive' && S.screen.on ? el('span', { class: 'dot' }) : null;
-        return el('button', { class: on ? 'on' : '', onclick: () => (id === 'more' ? showMore() : show(id)) }, [
-          el('span', { class: 'pill' }, [icon(p.icon, 24), count, live]), el('span', { text: p.short || p.title }),
-        ]);
-      }));
+      const key = JSON.stringify([cur, more, S.unseen, S.screen.on]);
+      if (navEl.key !== key) {
+        navEl.key = key;
+        navEl.replaceChildren(...[...BOTTOM, 'more'].map((id) => {
+          const on = id === 'more' ? more || !BOTTOM.includes(cur) : !more && cur === id;
+          const p = PAGE[id] || { title: tr('More'), icon: 'more' };
+          const count = id === 'more' && S.unseen ? el('i', { class: 'count', text: String(Math.min(99, S.unseen)) }) : null;
+          const live = id === 'receive' && S.screen.on ? el('span', { class: 'dot' }) : null;
+          return el('button', { class: on ? 'on' : '', onclick: () => (id === 'more' ? showMore() : show(id)) }, [
+            el('span', { class: 'pill' }, [icon(p.icon, 24), count, live]), el('span', { text: p.short || p.title }),
+          ]);
+        }));
+      }
     }
     if (sideEl) {
+      const key = JSON.stringify([cur, S.unseen, S.screen.on, S.cam.on, S.listening, S.mic.on, kaOn]);
+      if (sideEl.key === key) return;
+      sideEl.key = key;
       const kids = [topEl];
       let g = null;
       for (const p of PAGES) {
@@ -1028,9 +1072,9 @@
   function policyNote(v) {
     const off = (POLICY[cur] || []).filter(([k]) => S.allow && S.allow[k] === false).map(([, label]) => label);
     if (!v.policy) { v.policy = el('div', { class: 'note warn policy' }); v.el.prepend(v.policy); }
-    v.policy.hidden = !off.length || !S.creds;
-    v.policy.textContent = off.length === 1 ? tr('{what} is turned off for this {device} on {name}. Turn it on in TwinDesk there, on this {device}’s page.', { what: off[0], device: ME.kind, name: pcName() })
-      : off.length ? tr('{what} and {last} are turned off for this {device} on {name}. Turn them on in TwinDesk there, on this {device}’s page.', { what: off.slice(0, -1).join(', '), last: off[off.length - 1], device: ME.kind, name: pcName() }) : '';
+    setHidden(v.policy, !off.length || !S.creds);
+    setText(v.policy, off.length === 1 ? tr('{what} is turned off for this {device} on {name}. Turn it on in TwinDesk there, on this {device}’s page.', { what: off[0], device: ME.kind, name: pcName() })
+      : off.length ? tr('{what} and {last} are turned off for this {device} on {name}. Turn them on in TwinDesk there, on this {device}’s page.', { what: off.slice(0, -1).join(', '), last: off[off.length - 1], device: ME.kind, name: pcName() }) : '');
   }
   function renderPage() {
     if (topEl) topEl.update();
@@ -1071,10 +1115,11 @@
       ]),
       msg, btns,
     ]);
+    let buttonsKey = '';
     e.update = (buttons, text) => {
-      meN.textContent = load().name || ME.model;
-      pcN.textContent = pcName();
-      line.className = `line${online() ? ' up' : S.conn === 'connecting' || S.conn === 'boot' ? '' : ' idle'}`;
+      setText(meN, load().name || ME.model);
+      setText(pcN, pcName());
+      setClass(line, `line${online() ? ' up' : S.conn === 'connecting' || S.conn === 'boot' ? '' : ' idle'}`);
       // Just connected: the line fills in and both pictures light up once.
       if (online() && heroWas === false) {
         e.classList.remove('just');
@@ -1084,11 +1129,12 @@
         haptic();
       }
       heroWas = online();
-      ltxt.textContent = statusText();
-      msg.textContent = text || '';
-      msg.hidden = !msg.textContent;
-      if (buttons) btns.replaceChildren(...buttons);
-      btns.hidden = !btns.children.length;
+      setText(ltxt, statusText());
+      setText(msg, text || '');
+      setHidden(msg, !msg.textContent);
+      const key = (buttons || []).map((b) => b.textContent).join('|');
+      if (key !== buttonsKey) { buttonsKey = key; btns.replaceChildren(...(buttons || [])); }
+      setHidden(btns, !btns.children.length);
     };
     return e;
   }
@@ -1190,7 +1236,7 @@
     box.update = () => {
       let later = 0;
       try { later = Number(localStorage.getItem(LATER)) || 0; } catch (_) {}
-      box.hidden = S.secure || !S.creds || location.protocol !== 'http:' || Date.now() - later < 3 * 864e5;
+      setHidden(box, S.secure || !S.creds || location.protocol !== 'http:' || Date.now() - later < 3 * 864e5);
       if (box.hidden || box.firstChild) return;
       box.replaceChildren(tile('lock', ['#30d158', '#248a3d'], 40),
         el('div', { class: 'ic-text' }, [el('b', { text: tr('Set up a secure connection') }), el('div', { class: 'desc', text: STANDALONE ? tr('For the camera, screen sharing, alerts and the clipboard. Takes a minute, once. Then add TwinDesk again from the secure address.') : tr('For the camera, screen sharing, alerts and the clipboard. Takes a minute, once, before adding TwinDesk as an app.') })]),
@@ -1204,12 +1250,14 @@
   function installCard() {
     const box = el('div', { class: 'card install-card' });
     const LATER = 'twindesk.web.installLater';
+    let key = '';
     box.update = () => {
       let later = 0;
       try { later = Number(localStorage.getItem(LATER)) || 0; } catch (_) {}
       const can = ME.apple || MAC_SAFARI || !!installEvt;
-      box.hidden = STANDALONE || !S.creds || !can || Date.now() - later < 7 * 864e5 || (location.protocol === 'http:' && !S.secure && !skipSecure() && !secLater());
-      if (box.hidden) return;
+      setHidden(box, STANDALONE || !S.creds || !can || Date.now() - later < 7 * 864e5 || (location.protocol === 'http:' && !S.secure && !skipSecure() && !secLater()));
+      if (box.hidden || key === pcName()) return;
+      key = pcName();
       const notNow = link(tr('Not now'), () => { try { localStorage.setItem(LATER, String(Date.now())); } catch (_) {} box.hidden = true; });
       const how = ME.apple ? el('div', { class: 'desc', html: tr('Tap <b>Share</b> in Safari, then <b>Add to Home Screen</b>. It opens connected, with alerts on the Lock Screen.') })
         : MAC_SAFARI ? el('div', { class: 'desc', html: tr('In Safari’s menu bar, choose <b>File › Add to Dock</b>. It opens connected, in its own window.') })
@@ -1435,62 +1483,80 @@
     const inst = installCard();
     const secOffer = secureOffer();
     page.append(hero, off, secOffer, inst, grid);
+    let actionsKey = '', factsKey = '', offKey = '', nKey = '', fKey = '', playKey = '', clipMuted = false, gridOne = false;
     return () => {
       inst.update();
       secOffer.update();
       const can = (S.devs && S.devs.can) || {};
       const st = (S.devs && S.devs.state) || {};
       const ringing = !!st.ringing;
-      name.textContent = pcName();
-      dot.className = `dot${online() ? ' good' : S.conn === 'offline' || S.conn === 'paused' ? '' : ' warn'}`;
-      stText.textContent = [statusText(), osName(S.pc && S.pc.os)].filter(Boolean).join(' · ');
-      const A = online() ? [
-        btn(tr('Show screen'), () => openViewer(), 'primary', 'display'),
-        btn(tr('Send files'), () => pickFiles(), '', 'up'),
-        can.ring && btn(ringing ? tr('Stop ringing') : tr('Ring'), () => { haptic(); send({ t: 'dev.do', do: ringing ? 'ringStop' : 'ring' }); st.ringing = !ringing; renderPage(); }, ringing ? 'on' : '', 'ring'),
-        can.lock && btn(tr('Lock'), () => { haptic(); send({ t: 'dev.do', do: 'lock' }); toast(tr('Locking {name}', { name: pcName() })); }, '', 'lock'),
-        can.sleep && btn(tr('Sleep'), () => { haptic(); send({ t: 'dev.do', do: 'sleep' }); toast(tr('Putting {name} to sleep', { name: pcName() })); }, '', 'sleep'),
-        btn(tr('Disconnect'), () => disconnectHere(), '', 'stop'),
-      ] : S.conn === 'paused' ? [
-        btn(tr('Connect'), () => reconnect(), 'primary'),
-        btn(tr('Use another computer'), () => forgetHere()),
-      ] : [
-        btn(tr('Try again'), () => { tries = 0; connect(); }, 'primary'),
-        btn(tr('Use another computer'), () => forgetHere()),
-      ];
-      actions.replaceChildren(...A.filter(Boolean));
+      setText(name, pcName());
+      setClass(dot, `dot${online() ? ' good' : S.conn === 'offline' || S.conn === 'paused' ? '' : ' warn'}`);
+      setText(stText, [statusText(), osName(S.pc && S.pc.os)].filter(Boolean).join(' · '));
+      const ak = JSON.stringify([online(), S.conn === 'paused', ringing, !!can.ring, !!can.lock, !!can.sleep]);
+      if (ak !== actionsKey) {
+        actionsKey = ak;
+        const A = (online() ? [
+          btn(tr('Show screen'), () => openViewer(), 'primary', 'display'),
+          btn(tr('Send files'), () => pickFiles(), '', 'up'),
+          can.ring && btn(ringing ? tr('Stop ringing') : tr('Ring'), () => { haptic(); send({ t: 'dev.do', do: ringing ? 'ringStop' : 'ring' }); st.ringing = !ringing; renderPage(); }, ringing ? 'on' : '', 'ring'),
+          can.lock && btn(tr('Lock'), () => { haptic(); send({ t: 'dev.do', do: 'lock' }); toast(tr('Locking {name}', { name: pcName() })); }, '', 'lock'),
+          can.sleep && btn(tr('Sleep'), () => { haptic(); send({ t: 'dev.do', do: 'sleep' }); toast(tr('Putting {name} to sleep', { name: pcName() })); }, '', 'sleep'),
+          btn(tr('Disconnect'), () => disconnectHere(), '', 'stop'),
+        ] : S.conn === 'paused' ? [
+          btn(tr('Connect'), () => reconnect(), 'primary'),
+          btn(tr('Use another computer'), () => forgetHere()),
+        ] : [
+          btn(tr('Try again'), () => { tries = 0; connect(); }, 'primary'),
+          btn(tr('Use another computer'), () => forgetHere()),
+        ]).filter(Boolean);
+        actions.replaceChildren(...A);
+      }
       const F = [
         [tr('Connection'), [S.link, S.secure ? tr('Secure') : tr('Not secure')].filter(Boolean).join(' · ')],
         [tr('Latency'), online() && S.rtt != null ? `${S.rtt} ms` : '—'],
         [tr('Address'), (S.pc && S.pc.ips && S.pc.ips[0]) || location.hostname],
         ['TwinDesk', (S.pc && S.pc.version) || '—'],
       ];
-      facts.replaceChildren(...F.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
-      off.replaceChildren(...(online() ? [] : [offlineNote()]));
+      const fk = JSON.stringify(F);
+      if (fk !== factsKey) { factsKey = fk; facts.replaceChildren(...F.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })])); }
+      const ok = online() ? '' : offlineNote().textContent;
+      if (ok !== offKey) { offKey = ok; off.replaceChildren(...(ok ? [offlineNote()] : [])); }
       const m = S.media || {};
-      np.hidden = !(S.pc && S.pc.media && m.title && online());
-      npT.textContent = m.title || '';
-      npA.textContent = [m.artist, m.album].filter(Boolean).join(' — ');
-      art.style.backgroundImage = m.art ? `url("${m.art}")` : '';
-      art.firstChild.style.display = m.art ? 'none' : '';
-      playB.replaceChildren(icon(m.playing === false ? 'play' : 'pause'));
-      clipText.textContent = S.clip.text || tr('The clipboard is empty');
-      clipText.classList.toggle('muted', !S.clip.text);
-      clip.hidden = !online();
+      setHidden(np, !(S.pc && S.pc.media && m.title && online()));
+      setText(npT, m.title || '');
+      setText(npA, [m.artist, m.album].filter(Boolean).join(' — '));
+      setStyle(art.style, 'backgroundImage', m.art ? `url("${m.art}")` : '');
+      setStyle(art.firstChild.style, 'display', m.art ? 'none' : '');
+      const pk = m.playing === false ? 'play' : 'pause';
+      if (pk !== playKey) { playKey = pk; playB.replaceChildren(icon(pk)); }
+      setText(clipText, S.clip.text || tr('The clipboard is empty'));
+      if (clipMuted !== !S.clip.text) { clipMuted = !S.clip.text; clipText.classList.toggle('muted', clipMuted); }
+      setHidden(clip, !online());
       const N = S.notifs.slice(0, 3);
-      nList.replaceChildren(...N.map((n) => row([n.appName, n.title].filter(Boolean).join(' · ') || tr('Notification'), String(n.body || '').slice(0, 90), [el('span', { class: 'muted', style: 'font-size:12px', text: ago(n.at) })])));
-      notifs.hidden = !N.length;
+      const nk = JSON.stringify(N.map((n) => [n.id, n.appName, n.title, n.body, ago(n.at)]));
+      if (nk !== nKey) {
+        nKey = nk;
+        keepFocus(nList, () => nList.replaceChildren(...N.map((n) => {
+          const r = row([n.appName, n.title].filter(Boolean).join(' · ') || tr('Notification'), String(n.body || '').slice(0, 90), [el('span', { class: 'muted', style: 'font-size:12px', text: ago(n.at) })]);
+          r.dataset.k = n.id;
+          return r;
+        })));
+      }
+      setHidden(notifs, !N.length);
       const fl = S.chat.filter((x) => x.file).slice(-3).reverse();
-      fList.replaceChildren(...fl.map((x) => fileRow(x)));
-      files.hidden = !fl.length;
-      sendCard.hidden = !online() || (ME.mobile && !IPAD);
-      btRow.hidden = !can.bluetooth;
-      dndRow.hidden = !can.dnd;
-      btSw.checked = !!st.bluetooth;
-      dndSw.checked = !!st.dnd;
-      controls.hidden = !online() || (!can.bluetooth && !can.dnd);
+      const fk2 = JSON.stringify(fl.map((x) => [x.id, x.file.name, x.file.size, x.file.got, x.file.saved, ago(x.at)]));
+      if (fk2 !== fKey) { fKey = fk2; keepFocus(fList, () => fList.replaceChildren(...fl.map((x) => fileRow(x)))); }
+      setHidden(files, !fl.length);
+      setHidden(sendCard, !online() || (ME.mobile && !IPAD));
+      setHidden(btRow, !can.bluetooth);
+      setHidden(dndRow, !can.dnd);
+      setChecked(btSw, st.bluetooth);
+      setChecked(dndSw, st.dnd);
+      setHidden(controls, !online() || (!can.bluetooth && !can.dnd));
       // A card alone in the grid takes the whole width.
-      grid.classList.toggle('one', [...grid.children].filter((c) => !c.hidden).length < 2);
+      const one = [...grid.children].filter((c) => !c.hidden).length < 2;
+      if (gridOne !== one) { gridOne = one; grid.classList.toggle('one', one); }
     };
   };
 
@@ -1606,6 +1672,7 @@
     const ext = el('span', { class: 'ext', text: (x.file.name.split('.').pop() || 'file').slice(0, 4) });
     if (isImage(x.file.name) && !/heic$/i.test(x.file.name)) ext.replaceChildren(el('img', { src: fileUrl(x, true), alt: '', loading: 'lazy', onerror: function () { this.remove(); } }));
     r.prepend(ext);
+    r.dataset.k = x.id;
     return r;
   }
   const fileUrl = (x, view) => (S.creds ? `/api/f/${encodeURIComponent(x.file.fid)}?t=${encodeURIComponent(S.creds.token)}${view ? '&view=1' : ''}` : '');
@@ -1692,27 +1759,27 @@
     );
     return () => {
       hd.desc(tr('View and control {name} from this {device}.', { name: pcName(), device: ME.kind }));
-      openB.disabled = !online();
-      openB.lastChild.textContent = overlay && overlay.kind === 'viewer' ? tr('Return to screen') : tr('Open screen');
+      setDisabled(openB, !online());
+      setText(openB.lastChild, overlay && overlay.kind === 'viewer' ? tr('Return to screen') : tr('Open screen'));
       const ext = !!(S.pc && S.pc.extend);
-      modeSeg.hidden = !ext;
+      setHidden(modeSeg, !ext);
       modeRow.setHint(!ext ? tr('Mirror only. Extend requires a newer version of TwinDesk on the computer.') : prefs.mode === 'extend' ? tr('Adds a separate display to {name} for this {device}', { name: pcName(), device: ME.kind }) : tr('Shows {name}’s main display', { name: pcName() }));
       const locked = !!(S.pc && S.pc.control === false);
       ctlRow.setHint(locked ? tr('Turned off in TwinDesk on {name}', { name: pcName() }) : tr('Send touch, keyboard and stylus input to the computer'));
-      ctlSw.checked = prefs.control && !locked;
-      ctlSw.disabled = locked;
-      fullRow.hidden = !document.fullscreenEnabled;
-      fullSw.checked = prefs.full;
-      soundSw.checked = prefs.sound;
-      tapSw.checked = prefs.tap;
-      penSw.checked = prefs.pen;
-      penRow.hidden = !(ME.mobile || navigator.maxTouchPoints > 0);
-      speed.value = prefs.speed;
+      setChecked(ctlSw, prefs.control && !locked);
+      setDisabled(ctlSw, locked);
+      setHidden(fullRow, !document.fullscreenEnabled);
+      setChecked(fullSw, prefs.full);
+      setChecked(soundSw, prefs.sound);
+      setChecked(tapSw, prefs.tap);
+      setChecked(penSw, prefs.pen);
+      setHidden(penRow, !(ME.mobile || navigator.maxTouchPoints > 0));
+      if (speed.value !== String(prefs.speed)) speed.value = prefs.speed;
       paceSeg.paint(); qSeg.paint(); touchSeg.paint(); modeSeg.paint();
       const s = S.screen.status;
-      status.textContent = !online() ? (S.conn === 'offline' ? tr('{name} is not reachable', { name: pcName() }) : tr('Connecting…')) : s.startsWith('error') ? s.replace(/^error: /, '') : '';
-      status.hidden = !status.textContent;
-      status.className = `note${s.startsWith('error') ? ' bad' : ' warn'}`;
+      setText(status, !online() ? (S.conn === 'offline' ? tr('{name} is not reachable', { name: pcName() }) : tr('Connecting…')) : s.startsWith('error') ? s.replace(/^error: /, '') : '');
+      setHidden(status, !status.textContent);
+      setClass(status, `note${s.startsWith('error') ? ' bad' : ' warn'}`);
       const live = s === 'live' || s === 'connected';
       st.status.set(s === 'off' ? tr('Not viewing') : live ? tr('Live') : s.startsWith('error') ? tr('Stopped') : tr('Starting…'));
       st.picture.set(S.picture ? `${S.picture[0]} × ${S.picture[1]}` : '');
@@ -1726,43 +1793,78 @@
     const hd = head(tr('Send screen'));
     const body = el('div');
     page.append(hd, body);
+    // The share panel is made once and then updated: the preview video keeps playing through a push.
+    const shareSlot = el('div');
+    const restSlot = el('div');
+    body.append(shareSlot, restSlot);
+    let stage, prev, live, liveDot, liveText, idleTile, idleB, idleDesc;
+    let audio, audioRow, shareB, stopB, startB, ctl, showRow, shareBox;
+    let restName = null;
+    function buildShare() {
+      prev = el('video', { class: 'present-prev', muted: true, playsinline: true, autoplay: true });
+      prev.muted = true;
+      liveDot = el('span', { class: 'dot' });
+      liveText = el('span');
+      live = el('div', { class: 'present-live' }, [liveDot, liveText]);
+      idleTile = tile('share', PAGE.send.c, 54);
+      idleB = el('b');
+      idleDesc = el('span', { class: 'muted' });
+      stage = el('div', { class: 'present-stage idle', onclick: () => { if (!S.scr.on && needOnline()) startScr(); } }, [prev, live, idleTile, idleB, idleDesc]);
+      audio = sw((on) => { prefs.scrAudio = on; savePrefs(); });
+      audioRow = row(tr('Share audio'), '', [audio]);
+      shareB = btn(tr('Share another'), () => switchScr(), 'big', 'display');
+      stopB = btn(tr('Stop presenting'), () => stopScr(), 'big danger');
+      startB = btn(tr('Start presenting'), () => { if (needOnline()) startScr(); }, 'primary big', 'share');
+      ctl = el('div', { style: 'margin:14px 0 18px;display:grid' }, [shareB, stopB, startB]);
+      showRow = row(tr('Showing'), '');
+      shareBox = el('div', {}, [stage, ctl, card('', [audioRow, showRow])]);
+      shareSlot.append(shareBox);
+    }
+    function updateShare() {
+      const name = pcName();
+      const on = S.scr.on;
+      const vt = on && S.scr.stream && S.scr.stream.getVideoTracks()[0];
+      setClass(stage, `present-stage${on ? '' : ' idle'}`);
+      setHidden(prev, !on);
+      setHidden(live, !on);
+      setHidden(idleTile, on);
+      setHidden(idleB, on);
+      setHidden(idleDesc, on);
+      // The same video element stays; only a new stream is put in it.
+      if (prev.srcObject !== (S.scr.stream || null)) {
+        prev.srcObject = S.scr.stream || null;
+        if (S.scr.stream) prev.play().catch(() => {});
+      }
+      setOn(liveDot, S.scr.status === 'live');
+      setText(liveText, S.scr.status === 'live' ? tr('Live on {name}', { name }) : tr('Connecting…'));
+      setText(idleB, tr('Present to {name}', { name }));
+      setText(idleDesc, ME.os === 'android' ? tr('Shares this phone’s screen in a window there.') : tr('Choose a screen, a window or a tab. It opens in a window there.'));
+      setHidden(shareB, !on || ME.mobile);
+      setHidden(stopB, !on);
+      setHidden(startB, on);
+      setClass(ctl, on && !ME.mobile ? 'two' : 'one');
+      setChecked(audio, prefs.scrAudio !== false);
+      setDisabled(audio, on);
+      audioRow.setHint(on ? (S.scr.stream && S.scr.stream.getAudioTracks().length ? tr('Sound is going. Change it next time you start.') : tr('No sound in this share. Change it next time you start.')) : ME.os === 'android' ? tr('Where Android allows it (Android 10 and later, for apps that let it).') : tr('The tab’s sound, or the whole computer’s where the browser offers it (Chrome and Edge on Windows and ChromeOS).'));
+      setHidden(showRow, !vt);
+      if (vt) showRow.setHint(scrWhat(vt).replace(/^./, (c) => c.toUpperCase()));
+    }
     return () => {
       const name = pcName();
       hd.desc(tr('Show this {device}’s screen on {name}.', { device: ME.kind, name }));
-      let share = null;
-      if (CAN_SHARE) {
-        const vt = S.scr.stream && S.scr.stream.getVideoTracks()[0];
-        const audio = sw((on) => { prefs.scrAudio = on; savePrefs(); });
-        audio.checked = prefs.scrAudio !== false;
-        audio.disabled = S.scr.on;
-        const prev = el('video', { class: 'present-prev', muted: true, playsinline: true, autoplay: true });
-        prev.muted = true;
-        if (S.scr.stream) { prev.srcObject = S.scr.stream; prev.play().catch(() => {}); }
-        const stage = S.scr.on
-          ? el('div', { class: 'present-stage' }, [prev, el('div', { class: 'present-live' }, [el('span', { class: 'dot' + (S.scr.status === 'live' ? ' on' : '') }), S.scr.status === 'live' ? tr('Live on {name}', { name }) : tr('Connecting…')])])
-          : el('div', { class: 'present-stage idle', onclick: () => { if (needOnline()) startScr(); } }, [tile('share', PAGE.send.c, 54), el('b', { text: tr('Present to {name}', { name }) }), el('span', { class: 'muted', text: ME.os === 'android' ? tr('Shares this phone’s screen in a window there.') : tr('Choose a screen, a window or a tab. It opens in a window there.') })]);
-        share = el('div', {}, [
-          stage,
-          el('div', { class: S.scr.on && !ME.mobile ? 'two' : 'one', style: 'margin:14px 0 18px;display:grid' }, S.scr.on
-            ? [ME.mobile ? null : btn(tr('Share another'), () => switchScr(), 'big', 'display'), btn(tr('Stop presenting'), () => stopScr(), 'big danger')].filter(Boolean)
-            : [btn(tr('Start presenting'), () => { if (needOnline()) startScr(); }, 'primary big', 'share')]),
-          card('', [
-            row(tr('Share audio'), S.scr.on ? (S.scr.stream && S.scr.stream.getAudioTracks().length ? tr('Sound is going. Change it next time you start.') : tr('No sound in this share. Change it next time you start.')) : ME.os === 'android' ? tr('Where Android allows it (Android 10 and later, for apps that let it).') : tr('The tab’s sound, or the whole computer’s where the browser offers it (Chrome and Edge on Windows and ChromeOS).'), [audio]),
-            S.scr.on && vt ? row(tr('Showing'), scrWhat(vt).replace(/^./, (c) => c.toUpperCase())) : null,
-          ].filter(Boolean)),
-        ]);
-      } else if (!ME.apple && !window.isSecureContext) {
-        // Browsers hide screen sharing on a plain http page: it's the connection, not the browser.
-        // The same panel as when it can present, with what it takes: the secure page.
-        share = el('div', {}, [
-          el('div', { class: 'present-stage idle', onclick: () => go('connection') }, [tile('share', PAGE.send.c, 54), el('b', { text: tr('Present to {name}', { name }) }), el('span', { class: 'muted', text: tr('Browsers allow screen sharing only on a secure page. Set it up once, then choose a screen, a window or a tab here.') })]),
-          el('div', { class: 'two', style: 'margin:14px 0 18px;display:grid' }, [btn(tr('Set Up Secure Connection'), () => go('connection'), 'primary big', 'lock'), btn(tr('Switch to Secure Address'), () => secureNow(), 'big')]),
-        ]);
-      } else if (!ME.apple) {
-        share = card('', [row(tr('This browser can’t share its screen'), ME.os === 'android' ? tr('Use Chrome for Android, or AirPlay or screen casting if the computer has it turned on.') : tr('Use Chrome, Edge or Firefox, or AirPlay if this {device} has it.', { device: ME.kind }))]);
+      if (CAN_SHARE && !shareBox) buildShare();
+      if (restName === name) { if (CAN_SHARE) updateShare(); return; }
+      restName = name;
+      if (!CAN_SHARE && !ME.apple) {
+        shareSlot.replaceChildren(...(!window.isSecureContext
+          // Browsers hide screen sharing on a plain http page: it's the connection, not the browser.
+          // The same panel as when it can present, with what it takes: the secure page.
+          ? [el('div', { class: 'present-stage idle', onclick: () => go('connection') }, [tile('share', PAGE.send.c, 54), el('b', { text: tr('Present to {name}', { name }) }), el('span', { class: 'muted', text: tr('Browsers allow screen sharing only on a secure page. Set it up once, then choose a screen, a window or a tab here.') })]),
+            el('div', { class: 'two', style: 'margin:14px 0 18px;display:grid' }, [btn(tr('Set Up Secure Connection'), () => go('connection'), 'primary big', 'lock'), btn(tr('Switch to Secure Address'), () => secureNow(), 'big')])]
+          : [card('', [row(tr('This browser can’t share its screen'), ME.os === 'android' ? tr('Use Chrome for Android, or AirPlay or screen casting if the computer has it turned on.') : tr('Use Chrome, Edge or Firefox, or AirPlay if this {device} has it.', { device: ME.kind }))])]));
       }
       if (ME.apple) {
-        body.replaceChildren(
+        restSlot.replaceChildren(
           el('div', { class: 'hero', style: 'padding:26px 20px;text-align:center' }, [tile('cast', PAGE.send.c, 56), el('h2', { style: 'margin:14px 0 4px;font-size:20px', text: tr('AirPlay to {name}', { name }) }), el('div', { class: 'muted', text: S.pc && S.pc.os === 'mac' ? tr('{name} receives AirPlay when AirPlay Receiver is on in its System Settings.', { name }) : tr('{name} appears as an AirPlay receiver when AirPlay is enabled in TwinDesk.', { name }) })]),
           card(tr('Mirror your screen'), [el('ol', { class: 'steps' }, [
             el('li', { html: tr('Open <b>Control Center</b>.') }),
@@ -1777,8 +1879,7 @@
           card('', [row(tr('{name} is not listed', { name }), S.pc && S.pc.os === 'mac' ? tr('On {name}, open System Settings › General › AirDrop & Handoff and turn on AirPlay Receiver (Allow AirPlay for: Current User, or Everyone on the same network). Both devices must be on the same network.', { name }) : tr('Enable AirPlay in TwinDesk on {name} (AirPlay & SMB). Both devices must be on the same network, or connected with a cable.', { name }))]),
         );
       } else if (ME.os === 'android') {
-        body.replaceChildren(
-          share,
+        restSlot.replaceChildren(
           card('', [row(tr('TwinDesk for Android'), tr('Shares this phone’s screen and audio with {name}, and lets {name} control it.', { name }), [el('a', { class: 'btn small primary', href: 'https://github.com/alexfoxtm/TwinDesk/releases/latest', target: '_blank', rel: 'noopener', text: tr('Download') })])]),
           card(tr('Screen casting'), [el('ol', { class: 'steps' }, [
             el('li', { html: tr('Open Quick Settings and tap <b>Screen cast</b> (or Smart View).') }),
@@ -1786,14 +1887,15 @@
           ])]),
         );
       } else if (ME.os === 'mac') {
-        body.replaceChildren(share, card('', [row(
+        restSlot.replaceChildren(card('', [row(
           tr('Install TwinDesk on this computer'),
           tr('TwinDesk shares this screen with {name} as an extended or mirrored display, with keyboard and mouse.', { name }),
           [el('a', { class: 'btn small primary', href: 'https://github.com/alexfoxtm/TwinDesk/releases', target: '_blank', rel: 'noopener', text: tr('Download') })],
         )]));
       } else {
-        body.replaceChildren(share);
+        restSlot.replaceChildren();
       }
+      if (CAN_SHARE) updateShare();
     };
   };
 
@@ -1854,7 +1956,7 @@
         : tr('Files {name} sends from its Files page wait here until you save them. Photos and messages sent in Drop stay in Drop.', { name: pcName() }));
       tabs.paint();
       const badge = waiting.length ? ` (${waiting.length})` : '';
-      tabs.children[1].textContent = tr('Receive') + badge;
+      setText(tabs.children[1], tr('Receive') + badge);
       const ups = [...S.uploads.values()].filter((u) => u.to !== 'drop');
       const key = JSON.stringify([view, files().map((x) => [x.id, x.file.got, x.file.saved]), ups.map((u) => Math.round(u.sent / Math.max(1, u.size) * 50))]);
       if (key === shown) return;
@@ -1866,34 +1968,34 @@
       actions.hidden = !touchOnly;
       if (view === 'send') {
         const out = files().filter((x) => x.from !== 'pc').reverse();
-        prog.replaceChildren(...ups.map((u) => {
+        keepFocus(prog, () => prog.replaceChildren(...ups.map((u) => {
           const r = row(u.name, tr('{sent} of {size}', { sent: bytes(u.sent), size: bytes(u.size) }), [el('span', { class: 'spin' })]);
           r.querySelector('.text').append(el('div', { class: 'bar' }, [el('i', { style: `width:${Math.round(u.sent / Math.max(1, u.size) * 100)}%` })]));
           return r;
-        }));
-        progWrap.hidden = !ups.length;
-        sent.replaceChildren(...out.slice(0, 40).map((x) => fileRow(x)));
-        sentWrap.hidden = !out.length;
+        })));
+        setHidden(progWrap, !ups.length);
+        keepFocus(sent, () => sent.replaceChildren(...out.slice(0, 40).map((x) => fileRow(x))));
+        setHidden(sentWrap, !out.length);
         empty.replaceChildren(el('div', { text: tr('Nothing sent yet. Choose files to send them to {name}.', { name: pcName() }) }));
         empty.hidden = !!(out.length || ups.length) || !touchOnly;
       } else {
         const saved = got.filter((x) => x.file.saved);
-        wait.replaceChildren(...waiting.slice(0, 60).map((x) => {
+        keepFocus(wait, () => wait.replaceChildren(...waiting.slice(0, 60).map((x) => {
           const f = x.file;
           const going = f.got > 0 && f.size && f.got < f.size;
           const r = fileRow(x, [btn(tr('Remove'), () => send({ t: 'chat.del', id: x.id }), 'small')]);
           r.setHint(going ? tr('Saving… {got} of {size}', { got: bytes(f.got), size: bytes(f.size) }) : tr('From {name} · {size} · {ago}', { name: pcName(), size: bytes(f.size), ago: ago(x.at) }));
           if (going) r.querySelector('.text').append(el('div', { class: 'bar' }, [el('i', { style: `width:${Math.round((f.got / f.size) * 100)}%` })]));
           return r;
-        }));
-        waitWrap.hidden = !waiting.length;
-        saveAll.hidden = waiting.length < 2;
-        done.replaceChildren(...saved.slice(0, 40).map((x) => {
+        })));
+        setHidden(waitWrap, !waiting.length);
+        setHidden(saveAll, waiting.length < 2);
+        keepFocus(done, () => done.replaceChildren(...saved.slice(0, 40).map((x) => {
           const r = fileRow(x, [btn(tr('Remove'), () => send({ t: 'chat.del', id: x.id }), 'small')]);
           r.setHint(tr('Saved · {size} · {ago}', { size: bytes(x.file.size), ago: ago(x.file.saved) }));
           return r;
-        }));
-        doneWrap.hidden = !saved.length;
+        })));
+        setHidden(doneWrap, !saved.length);
         empty.replaceChildren(el('div', { text: tr('Nothing to receive. Files {name} sends from its Files page appear here.', { name: pcName() }) }));
         empty.hidden = !!got.length;
       }
@@ -1908,7 +2010,13 @@
     const ta = el('textarea', { rows: '1', placeholder: tr('Message'), enterkeyhint: 'send' });
     const sendB = el('button', { class: 'round go', type: 'submit', 'aria-label': tr('Send'), disabled: true }, [icon('send')]);
     const form = el('form', { class: 'composer' }, [el('button', { class: 'round', type: 'button', 'aria-label': tr('Attach files'), onclick: () => pickFiles(null, true) }, [icon('plus')]), ta, sendB]);
-    const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; sendB.disabled = !ta.value.trim() || !online(); };
+    let grown = '';
+    const grow = () => {
+      const h = Math.min(120, ta.scrollHeight) + 'px';
+      if (h !== grown) { grown = h; ta.style.height = 'auto'; ta.style.height = h; }
+      const d = !ta.value.trim() || !online();
+      if (sendB.disabled !== d) sendB.disabled = d;
+    };
     ta.oninput = grow;
     ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !ME.mobile) { e.preventDefault(); form.requestSubmit(); } };
     form.onsubmit = (e) => { e.preventDefault(); const t = ta.value.trim(); if (!t || !online()) return; send({ t: 'chat', text: t }); ta.value = ''; grow(); haptic(); };
@@ -1939,7 +2047,7 @@
         kids.push(el('div', { class: 'msg me' }, [el('div', { class: 'file' }, [el('div', { class: 'ext', text: (u.name.split('.').pop() || '').slice(0, 4) }), el('div', { style: 'min-width:0' }, [el('div', { class: 'nm', text: u.name }), el('div', { class: 'sz', text: tr('{sent} of {size}', { sent: bytes(u.sent), size: bytes(u.size) }) }), el('div', { class: 'bar' }, [el('i', { style: `width:${Math.round(u.sent / Math.max(1, u.size) * 100)}%` })])]), el('span', { class: 'spin' })])]));
       }
       if (!kids.length) kids.push(el('div', { class: 'empty' }, [tile('drop', PAGE.drop.c, 54), el('div', { text: tr('No messages yet. Send a note, link or photo to {name}.', { name: pcName() }) })]));
-      thread.replaceChildren(...kids);
+      keepFocus(thread, () => thread.replaceChildren(...kids));
       if (atEnd || ups.length) thread.scrollTop = thread.scrollHeight;
     };
   };
@@ -1966,7 +2074,9 @@
       meta.append(el('button', { text: tr('Copy'), onclick: () => copy(x.text) }));
     }
     meta.append(del);
-    return el('div', { class: `msg ${me ? 'me' : 'them'}` }, [body, meta]);
+    const msg = el('div', { class: `msg ${me ? 'me' : 'them'}` }, [body, meta]);
+    msg.dataset.k = x.id;
+    return msg;
   }
 
   const fileInput = el('input', { type: 'file', multiple: true, hidden: true });
@@ -2030,16 +2140,25 @@
     const toPc = card('', [el('div', { class: 'pad16' }, [box, el('div', { class: 'two' }, [btn(tr('Paste from this {device}', { device: ME.kind }), () => pastePhone(), '', 'clipboard'), sendB])])]);
     const tip = row(ME.apple ? tr('Copy with Back Tap') : tr('Clipboard alerts'), ME.apple ? tr('Set up a shortcut to copy the computer’s clipboard with a double tap on the back of your iPhone') : tr('Get notified when something is copied on the computer'), [chev()], () => go(ME.apple ? 'shortcuts' : 'background'));
     page.append(hd, onPc, toPc, histWrap, card('', [tip]));
+    let histKey = '', textMuted = false;
     return () => {
       hd.desc(tr('Copy text between this {device} and {name}.', { device: ME.kind, name: pcName() }));
       onPc.setTitle(tr('{name}’s clipboard', { name: pcName() }));
       toPc.setTitle(tr('Send to {name}', { name: pcName() }));
-      text.textContent = S.clip.text || tr('The clipboard is empty');
-      text.classList.toggle('muted', !S.clip.text);
-      when.textContent = S.clip.at ? ago(S.clip.at) : '';
+      setText(text, S.clip.text || tr('The clipboard is empty'));
+      if (textMuted !== !S.clip.text) { textMuted = !S.clip.text; text.classList.toggle('muted', textMuted); }
+      setText(when, S.clip.at ? ago(S.clip.at) : '');
       const h = (S.clip.history || []).slice(1, 12);
-      histWrap.hidden = !h.length;
-      hist.replaceChildren(...h.map((x) => row(x.text.replace(/\s+/g, ' ').slice(0, 120), `${x.from || ''} · ${ago(x.at)}`, [btn(tr('Copy'), () => copy(x.text), 'small')])));
+      setHidden(histWrap, !h.length);
+      const k = JSON.stringify(h.map((x) => [x.text, x.from, x.at, ago(x.at)]));
+      if (k !== histKey) {
+        histKey = k;
+        keepFocus(hist, () => hist.replaceChildren(...h.map((x, i) => {
+          const r = row(x.text.replace(/\s+/g, ' ').slice(0, 120), `${x.from || ''} · ${ago(x.at)}`, [btn(tr('Copy'), () => copy(x.text), 'small')]);
+          r.dataset.k = String(i);
+          return r;
+        })));
+      }
     };
   };
 
@@ -2065,8 +2184,8 @@
     return () => {
       hd.desc(tr('Use this {device} as a trackpad, keyboard, air mouse, presentation remote or gamepad for {name}.', { device: ME.kind, name: pcName() }));
       const r = S.remote;
-      why.textContent = !online() ? tr('Not connected to {name}', { name: pcName() }) : r && r.allowed === false ? (r.why || tr('Remote input is turned off in TwinDesk on {name}.', { name: pcName() })) : '';
-      why.hidden = !why.textContent;
+      setText(why, !online() ? tr('Not connected to {name}', { name: pcName() }) : r && r.allowed === false ? (r.why || tr('Remote input is turned off in TwinDesk on {name}.', { name: pcName() })) : '');
+      setHidden(why, !why.textContent);
     };
   };
 
@@ -2077,15 +2196,19 @@
     const bg = row(tr('Lock screen alerts'), '', [chev()], () => go('background'));
     const list = el('div');
     page.append(hd, card('', [bg]), list);
+    let listKey = '';
     return () => {
       hd.desc(tr('Notifications from {name}.', { name: pcName() }));
-      on.checked = load().notifs !== false;
-      on.disabled = !online();
+      setChecked(on, load().notifs !== false);
+      setDisabled(on, !online());
       bg.setHint(S.alerts && S.alerts.notifs && notifPerm() === 'granted' ? tr('On. Notifications also arrive when TwinDesk is closed.') : tr('Receive these notifications when TwinDesk is closed'));
       const items = S.notifs;
-      list.replaceChildren(...(items.length ? items.map((n) => {
+      const k = JSON.stringify(items.map((n) => [n.id, n.at, n.appName, n.app, n.title, n.subtitle, n.body, n.icon, ago(n.at)]));
+      if (k === listKey) return;
+      listKey = k;
+      keepFocus(list, () => list.replaceChildren(...(items.length ? items.map((n) => {
         const code = /\b(\d{4,8})\b/.exec(`${n.title} ${n.body}`);
-        return el('div', { class: 'alert' }, [
+        const a = el('div', { class: 'alert' }, [
           el('div', { class: 'aico' }, [n.icon ? el('img', { src: n.icon, alt: '' }) : (n.appName || '?').slice(0, 1)]),
           el('div', { style: 'min-width:0' }, [
             el('div', { class: 'h' }, [el('span', { text: n.appName || n.app || '' }), el('span', { text: ago(n.at) })]),
@@ -2095,7 +2218,9 @@
             code && /code|otp|verif|password|pin/i.test(`${n.title} ${n.body}`) ? btn(tr('Copy code {code}', { code: code[1] }), () => copy(code[1]), 'small soft') : null,
           ]),
         ]);
-      }) : [el('div', { class: 'empty' }, [tile('bell', PAGE.notifications.c, 54), el('div', { text: load().notifs === false ? tr('Notifications are turned off.') : (S.pc && S.pc.os === 'mac' ? tr('No notifications yet. On macOS, TwinDesk needs Full Disk Access to read notifications.') : tr('No notifications yet.')) })])]));
+        a.dataset.k = n.id;
+        return a;
+      }) : [el('div', { class: 'empty' }, [tile('bell', PAGE.notifications.c, 54), el('div', { text: load().notifs === false ? tr('Notifications are turned off.') : (S.pc && S.pc.os === 'mac' ? tr('No notifications yet. On macOS, TwinDesk needs Full Disk Access to read notifications.') : tr('No notifications yet.')) })])])));
     };
   };
 
@@ -2105,10 +2230,14 @@
     const body = el('div');
     page.append(hd, body);
     let asked = false;
+    let mountKey = '';
     return () => {
       if (!asked && online()) { asked = true; send({ t: 'mount.get' }); }
       hd.desc(ME.apple ? tr('Access {name}’s shared folder as a network drive in the Files app.', { name: pcName() }) : tr('Access {name}’s shared folder as a network drive.', { name: pcName() }));
       const m = S.mount;
+      const k = JSON.stringify([m, pcName(), S.pc && S.pc.mount]);
+      if (k === mountKey) return;
+      mountKey = k;
       if (!m || !m.on) {
         body.replaceChildren(
           note(S.pc && S.pc.mount === false ? tr('Folder sharing is not available in this version of TwinDesk on {name}.', { name: pcName() }) : tr('Folder sharing is off. Turn it on in TwinDesk on {name} under AirPlay & SMB.', { name: pcName() }), 'info'),
@@ -2162,12 +2291,12 @@
       b.setTitle(tr('Microphone'));
       lr.setLabel(tr('Play {name}’s audio here', { name: pcName() }));
       lr.setHint(S.listening ? (S.screen.status === 'live' ? tr('Playing') : tr('Starting…')) : tr('Audio only, without the screen'));
-      listen.checked = S.listening;
-      listen.disabled = !online();
+      setChecked(listen, S.listening);
+      setDisabled(listen, !online());
       mr.setLabel(tr('Use as {name}’s microphone', { name: pcName() }));
       mr.setHint(!S.secure ? tr('Requires a secure connection. Set it up under Connection.') : S.mic.on ? (S.mic.status === 'live' ? (S.mic.out ? tr('Live through {device}', { device: S.mic.out }) : tr('Live. Install a virtual audio device on the computer so apps can select it.')) : tr('Starting…')) : tr('Apps on the computer receive it through a virtual audio device'));
-      micSw.checked = S.mic.on;
-      micSw.disabled = !online() || !S.secure;
+      setChecked(micSw, S.mic.on);
+      setDisabled(micSw, !online() || !S.secure);
     };
   };
 
@@ -2185,12 +2314,13 @@
       hd.desc(tr('Use this {device}’s camera on {name}. Turn on Virtual Camera in TwinDesk to use it in video calls.', { device: ME.kind, name: pcName() }));
       r.setLabel(tr('Use as {name}’s camera', { name: pcName() }));
       r.setHint(!S.secure ? tr('Requires a secure connection. Set it up under Connection.') : S.cam.on ? (S.cam.status === 'live' ? tr('Live') : tr('Starting…')) : (S.cam.facing === 'user' ? tr('Front camera') : tr('Rear camera')));
-      camSw.checked = S.cam.on;
-      camSw.disabled = !online() || !S.secure;
-      flip.hidden = !S.cam.on || !ME.mobile;
-      prevWrap.hidden = !S.cam.on;
+      setChecked(camSw, S.cam.on);
+      setDisabled(camSw, !online() || !S.secure);
+      setHidden(flip, !S.cam.on || !ME.mobile);
+      setHidden(prevWrap, !S.cam.on);
+      // The preview element stays; a new stream is put into it, and the camera keeps running.
       if (S.cam.stream && prev.srcObject !== S.cam.stream) { prev.srcObject = S.cam.stream; prev.play().catch(() => {}); }
-      prev.className = S.cam.facing === 'user' ? 'mirror' : '';
+      setClass(prev, S.cam.facing === 'user' ? 'mirror' : '');
     };
   };
 
@@ -2224,16 +2354,16 @@
     page.append(hd, card(tr('Connection'), [kaRow, locRow, mediaRow]), card(tr('Notifications'), [nRow, testRow]), card(tr('Alerts'), aRows), why);
     return () => {
       hd.desc(tr('Keep receiving updates from {name} while this {device} is locked or another app is open.', { name: pcName(), device: ME.kind }));
-      kaSw.checked = prefs.keepAlive;
+      setChecked(kaSw, prefs.keepAlive);
       kaRow.setHint(ME.apple
         ? tr('Plays inaudible audio so iOS keeps the connection open. Other audio pauses briefly when it starts, and battery use increases slightly.')
         : ME.os === 'android' ? tr('Plays inaudible audio so the browser does not suspend the page.')
           : tr('Prevents the browser from suspending this page. Most desktop browsers stay connected without it.'));
       mediaRow.setHint(S.pc && S.pc.media ? tr('Shows media playing on {name} with play, pause and skip controls', { name: pcName() }) : tr('Shows “Connected to {name}” on the lock screen', { name: pcName() }));
-      mediaRow.hidden = !prefs.keepAlive;
-      locSw.checked = !!prefs.keepLoc;
-      locRow.hidden = !prefs.keepAlive || !navigator.geolocation;
-      locSw.disabled = !window.isSecureContext;
+      setHidden(mediaRow, !prefs.keepAlive);
+      setChecked(locSw, !!prefs.keepLoc);
+      setHidden(locRow, !prefs.keepAlive || !navigator.geolocation);
+      setDisabled(locSw, !window.isSecureContext);
       if (!window.isSecureContext) locRow.setHint(tr('Requires a secure connection. Set it up under Connection.'));
       const p = notifPerm();
       const needsHome = ME.apple && !STANDALONE;
@@ -2243,15 +2373,15 @@
             : p === 'denied' ? tr('Blocked. Allow notifications for this site in your browser settings.')
               : p === 'granted' ? (S.push ? tr('On. Alerts arrive even when TwinDesk is closed. Both devices need internet access.') : canPush() ? tr('On while TwinDesk is open. Turn on push to receive alerts when it is closed.') : tr('On while TwinDesk is open in the background.'))
                 : tr('Off'));
-      nBtn.hidden = !S.secure || needsHome || p === 'unsupported' || p === 'denied' || (p === 'granted' && (S.push || !canPush()));
-      nBtn.textContent = p === 'granted' ? tr('Turn on push') : tr('Allow');
-      testRow.hidden = p !== 'granted';
+      setHidden(nBtn, !S.secure || needsHome || p === 'unsupported' || p === 'denied' || (p === 'granted' && (S.push || !canPush())));
+      setText(nBtn, p === 'granted' ? tr('Turn on push') : tr('Allow'));
+      setHidden(testRow, p !== 'granted');
       const a = S.alerts || {};
-      for (const [k] of A) { sws[k].checked = !!a[k]; sws[k].disabled = !online(); }
+      for (const [k] of A) { setChecked(sws[k], a[k]); setDisabled(sws[k], !online()); }
       aRows[3].setLabel(tr('{name} notifications', { name: pcName() }));
-      aRows[5].hidden = !('setAppBadge' in navigator);
-      why.textContent = ME.apple ? tr('iOS only lets a page copy to the clipboard after a tap. Tapping a clipboard alert opens TwinDesk with the text ready to copy. To copy in one step, add the Copy from computer shortcut under Shortcuts.') : '';
-      why.hidden = !why.textContent;
+      setHidden(aRows[5], !('setAppBadge' in navigator));
+      setText(why, ME.apple ? tr('iOS only lets a page copy to the clipboard after a tap. Tapping a clipboard alert opens TwinDesk with the text ready to copy. To copy in one step, add the Copy from computer shortcut under Shortcuts.') : '');
+      setHidden(why, !why.textContent);
     };
   };
 
@@ -2355,7 +2485,8 @@
     return () => {
       hd.desc(tr('Language, appearance and device settings.'));
       nameRow.setHint(tr('The name shown on {name}', { name: pcName() }));
-      if (document.activeElement !== nameIn) nameIn.value = load().name || '';
+      const name = load().name || '';
+      if (document.activeElement !== nameIn && nameIn.value !== name) nameIn.value = name;
     };
   };
 
@@ -2431,7 +2562,7 @@
     };
     return () => {
       const v = (S.pc && S.pc.version) || (S.serving && S.serving.version) || '';
-      ver.textContent = v ? tr('Version {version}', { version: v }) : '';
+      setText(ver, v ? tr('Version {version}', { version: v }) : '');
       devName.set(load().name || ME.model);
       devModel.set(ME.model);
       devSys.set(sys());

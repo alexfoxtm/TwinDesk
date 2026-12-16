@@ -21447,3 +21447,105 @@ Each rule was removed in a scratch copy, its check run, and the file restored.
 - The "abandoned pairing" case is now structural: starting a pairing writes nothing to `Store`, so there is no flag to leave behind. Its test asserts A's choices survive a reconnect; the old behaviour was the `beginPairing` flag, which no longer exists.
 - A transfer already streaming keeps the bytes already sent; Forget stops the rest and the token stops matching.
 - The browser push subscription is still not unsubscribed when the Mac forgets the page; the Mac sends no new pushes.
+## Lane 651: a repeated state push on the Web page
+
+Measured before changing anything: the real `web/app.js` in a Node VM with a recording DOM that counts nodes made, nodes dropped, and every write that set a value a node already had (text, class, attribute, value, hidden, disabled, checked, a style property, a classList change). Each view was shown, then the same state applied again from deep copies and only that second render recorded. Harness was a scratch script under `~/orca/tmp/measure651`.
+
+| Web view | 2nd identical push before: made / dropped / rewrote / wrote | After | Status |
+|---|---|---|---|
+| Overview | 55 / 19 / 26 / 88 | 0 / 0 / 0 / 0 | fixed |
+| Connection | 0 / 0 / 21 / 0 | 0 / 0 / 0 / 0 | fixed |
+| Receive screen | 11 / 11 / 36 / 26 | 0 / 0 / 0 / 0 | fixed |
+| Send screen | 18 / 2 / 8 / 26 | 0 / 0 / 0 / 0 | fixed |
+| Remote | 0 / 0 / 8 / 0 | 0 / 0 / 0 / 0 | fixed |
+| Clipboard | 6 / 1 / 14 / 9 | 0 / 0 / 0 / 0 | fixed |
+| Notifications | 17 / 2 / 10 / 22 | 0 / 0 / 0 / 0 | fixed |
+| Files | 2 / 2 / 7 / 6 | 0 / 0 / 0 / 0 | fixed |
+| Drop | 0 / 0 / 7 / 2 | 0 / 0 / 0 / 0 | fixed |
+| Mount | 35 / 3 / 9 / 46 | 0 / 0 / 0 / 0 | fixed |
+| Sound | 0 / 0 / 20 / 0 | 0 / 0 / 0 / 0 | fixed |
+| Camera | 0 / 0 / 14 / 0 | 0 / 0 / 0 / 0 | fixed |
+| Background | 0 / 0 / 36 / 0 | 0 / 0 / 0 / 0 | fixed |
+| Shortcuts | 0 / 0 / 6 / 0 | 0 / 0 / 0 / 0 | fixed |
+| General | 0 / 0 / 9 / 0 | 0 / 0 / 0 / 0 | fixed |
+| About | 0 / 0 / 14 / 0 | 0 / 0 / 0 / 0 | fixed |
+| Top identity | 0 / 0 / 2 / 0 | 0 / 0 / 0 / 0 | fixed |
+| Navigation, unchanged | 26 / 5 / 4 / 37 | 0 / 0 / 0 / 0 | fixed |
+| Pairing page (unpaired) | 11 / 5 / 23 / 27 | 11 / 5 / 19 / 27 | left: no state push reaches it (there is no socket yet), and pairing is out of this lane's scope |
+
+Every paired view wrote on an unchanged push. The largest were Overview (55 nodes made, 19 dropped, 114 writes), Mount (46 writes into 35 new nodes), Background (36 rewrites), Receive screen (11 nodes remade per push) and the navigation bar (37 writes into 31 nodes).
+
+### Fixes
+
+- `web/app.js` kit: `setText`, `setHidden`, `setClass`, `setChecked`, `setDisabled`, `setStyle` and `setOn` write only when the value changes. `row.setHint`/`setLabel`, `card.setTitle`, `valueRow.set`, `head.desc`/`setHead` and `copyBox.update` go through them, and `seg.paint` rebuilds its buttons only when the chosen value changes.
+- Overview: the action buttons, facts and status note are keyed on what they show, the notification and file lists on their data and ages, the Play/Pause icon on which icon it is, and the clipboard, hidden flags, switches and grid class are guarded.
+- Send screen: the panel is made once and updated. The preview `<video>` stays in the document and only a new stream is put into it; the audio switch, buttons and status text update in place, so a playing preview is never replaced by a redraw.
+- Camera: the preview element is kept and only its stream and mirror class change.
+- Connection, Receive, Remote, Clipboard, Notifications, Files, Drop, Mount, Sound, Background, Shortcuts, General and About: each per-push write is guarded or keyed. Drop's message box keeps its text and does not rewrite its height.
+- The top identity and the navigation bar are keyed on what they show, so they are not rebuilt for a push that changes nothing.
+- `keepFocus(box, rebuild)` keeps the person's place across a real redraw: the focused element is found again by its `data-k` key (and its position inside it), the selection is put back, and the box's scroll stays. It wraps the Overview lists, the notification list, the Files lists, the Drop thread, the clipboard history, and the Mount body.
+- Files, Overview, Notifications, Drop and Clipboard rows carry a `data-k` key for that.
+
+### Tests
+
+`shared/test/web-refresh.js` (new) renders each view twice with deep-copied state in a recording DOM and asserts the second render makes, drops and rewrites nothing, then asserts a real change reaches the screen. `WEB_VIEW` selects a view; `WEB_APP` points it at another copy of `web/app.js`.
+
+| Test | Against `13d15854` (all fixes removed) | Against this change |
+|---|---|---|
+| `WEB_VIEW=overview` | `1` | `0` |
+| `WEB_VIEW=connection` | `1` | `0` |
+| `WEB_VIEW=receive` | `1` | `0` |
+| `WEB_VIEW=send` | `1` | `0` |
+| `WEB_VIEW=remote` | `1` | `0` |
+| `WEB_VIEW=clipboard` | `1` | `0` |
+| `WEB_VIEW=notifications` | `1` | `0` |
+| `WEB_VIEW=files` | `1` | `0` |
+| `WEB_VIEW=drop` | `1` | `0` |
+| `WEB_VIEW=mount` | `1` | `0` |
+| `WEB_VIEW=sound` | `1` | `0` |
+| `WEB_VIEW=camera` | `1` | `0` |
+| `WEB_VIEW=background` | `1` | `0` |
+| `WEB_VIEW=shortcuts` | `1` | `0` |
+| `WEB_VIEW=general` | `1` | `0` |
+| `WEB_VIEW=about` | `1` | `0` |
+| `WEB_VIEW=top` | `1` | `0` |
+| `WEB_VIEW=nav` | `1` | `0` |
+| `WEB_VIEW=keepfocus` | `1` (the helper does not exist there) | `0` |
+
+### Each fix removed on its own
+
+A scratch copy of the fixed file, one fix undone, its view run:
+
+| Fix undone | View | Exit |
+|---|---|---|
+| `row.setHint` guarded | connection | `1` |
+| `seg.paint` repaints only on a change | receive | `1` |
+| Navigation keyed | nav | `1` |
+| Identity text guarded | top | `1` |
+| `keepFocus` restores focus and selection | notifications | `1` |
+
+The Send restructure and the Camera preview keep are covered by the `13d15854` run above (both views exit 1 there); they were not mutated on their own.
+
+### Exits (read from the commands)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the existing `~/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Exit |
+|---|---|
+| `node --check web/app.js` and `node --check shared/test/web-refresh.js` | `0` |
+| `shared/test/web-refresh.js` | `0` |
+| `shared/test/web-send.js` | `0` |
+| `shared/test/web-socket-liveness.js` | `0` |
+| `shared/test/web-viewer-reconnect.js` | `0` |
+| `shared/test/web-upload.js` | `0` |
+| `shared/test/web-usbc.js` | `0` |
+| `shared/test/web-windows.js` | `0` |
+| `shared/test/web-fork-links.js` | `0` |
+| `shared/test/web-i18n.js` | `0` |
+
+### Limits
+
+- A recording DOM in a Node VM: the counts are avoided writes, not milliseconds; no browser paint, accessibility tree, speaker or real media playback is exercised. The kept preview is asserted by element identity and `srcObject`, not by watching it play.
+- The fake DOM blurs a focused element when it is removed, as a browser does; edge cases of focus inside shadow trees or contenteditable are not modelled.
+- Scroll restoration is checked on the keepFocus helper itself, not on a long real thread.
+- Not touched: `dropCreds` and `stopListen` in `web/app.js` and `shared/web/webhub.js` (lane 641), the Mac rooms in `shared/ui-*.js` (lane 644), the Deck, pairing and Forget. The pairing page was measured and left.
