@@ -21,11 +21,8 @@ if (typeof WebSocket !== 'function' || !fs.existsSync(CHROME)) {
   process.exit(0);
 }
 
-// Expected failures, by check name. Choosing an action in the Deck picker is watched because it
-// has left the keyboard on the body before (ui-deck.js close-then-redraw).
-const KNOWN = new Set([
-  'a chosen action lands the keyboard on the new tile',
-]);
+// Expected failures, by check name: none now. A fault found but not fixed yet goes here.
+const KNOWN = new Set([]);
 const CASES = ['deck-picker.js', 'deck-drag-resize.js', 'deck-menu-updater.js', 'messages-actions.js', 'mixer.js'];
 const TOTAL_MS = 150000; // the whole suite, under 3 minutes
 const CASE_MS = 60000; // one case
