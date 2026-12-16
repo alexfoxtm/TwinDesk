@@ -21061,3 +21061,11 @@ Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockFo
 - Load guard: after the restart no new helpers, builds or suites until the 1-minute load was below 60. Lifted at 1:49 PM ET (load about 31): helpers back to a pool of 8 (floor 6) in small steps, one Opus 5.5 reviewer, gated merges and fast-forward fork pushes resumed. The suite the restart cut off was run again on this branch.
 - Writers stay SubQ Savant (opencode); reviews stay Opus 5.5 high (`claudeAgent`).
 - The iPhone waiting-files branch (`td/ioswait726`) is left out of this push: Opus 739 held it (a waiting copy could be deleted before it arrived, and files shared with no computer paired no longer sent themselves).
+
+# Receipt: a lock tunnel ends when its own device closes (lane 768, `t3/768-lock-device`)
+
+- Branch: `t3/768-lock-device`, base `61bcb525`.
+
+`mac/lockview.js` `deviceClosed` cancelled only when `server.current` or the open request belonged to the closing device. A tunnel still held for that device after the session was gone (a pending ticket, or an active viewer with no request) stayed up, so its viewer could keep the Screen Sharing connection. It now also cancels when `tunnel.pending.ctx.deviceId` or `tunnel.active.ctx.deviceId` is that device, and never for another device. `closed()` and `revoked()` are unchanged; `noreclaim` shares `deviceClosed`.
+
+`shared/test/locktunnel.js` (`deviceClosePath`) builds the real server route and lock adapter with disposable sockets: with `server.current` and the request null, the tunnel device's close clears a pending ticket and ends an active viewer; another device's close leaves the pending ticket. With the pending check removed it fails (`the tunnel device cancels its pending ticket with no current session`), and with the active check removed it fails too. The rest of the file still prints `locktunnel: ok`; `mac/test/pushstate-headless.js` and `mac/test/win-visible.js` stay 0.
