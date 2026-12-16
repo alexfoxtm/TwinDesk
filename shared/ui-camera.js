@@ -129,6 +129,7 @@
       windowBtn.title = tr('Open it in a window');
       const startBtn = UI.button(tr('Start'), () => cur && start(!running(cur)));
       const controls = UI.row(tr('Camera on {name}'), '', [startBtn, facingSeg, rotate, windowBtn]);
+      facingSeg.el.setAttribute('aria-label', controls.label.textContent); // the row's label, as the group's name
       // More for the picture: mirrored (here, its window and the virtual camera), and for a phone's
       // camera its quality, light and zoom; Snapshot saves the picture as it shows here.
       const mirror = UI.switch((v) => cam({ do: 'mirror', on: v }), { label: tr('Mirror') });
@@ -136,6 +137,7 @@
       const quality = UI.segmented([{ value: '1280', label: '720p' }, { value: '1920', label: '1080p' }, { value: '3840', label: '4K' }], (v) => { qual = Number(v); adbCam({ quality: qual }); });
       let qual = 1920;
       const qualityRow = UI.row(tr('Quality'), tr('The phone picks its nearest size. Higher needs a good connection'), [quality.el]);
+      quality.el.setAttribute('aria-label', qualityRow.label.textContent); // the row's label, as the group's name
       const light = UI.button(tr('Light'), () => adbCam({ do: 'torch' }));
       const zoomOut = UI.button('−', () => adbCam({ do: 'zoomOut' }));
       zoomOut.title = tr('Zoom out');
@@ -304,6 +306,7 @@
           fromSel.el.disabled = !list.length;
           relabel(controls, p ? tr('Camera on {device}', { device: sourceName(s) }) : tr('Camera'));
         } else relabel(controls, UI.fill(tr('Camera on {name}')), tr('Camera on {name}'));
+        facingSeg.el.setAttribute('aria-label', controls.label.textContent); // follows the row's label
         // A phone shows only what it sends: this computer's camera never goes to a phone.
         if (meshOn || !phone) {
           share.set(!!c.share);

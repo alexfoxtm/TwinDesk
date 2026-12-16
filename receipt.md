@@ -15177,3 +15177,120 @@ Node pinned to `~/orca/tmp/node-22.24.0/bin/node` (`v22.24.0`) for every check.
 - `NODE_PATH` was the shared main checkout's `mac/node_modules`; no per-worktree install. Runs were capped at `timeout 900` s and finished within it.
 - No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no runtime file changed.
 - Only these checks ran, not the full hosted gate. Scratch logs were in the lane scratch folder and were deleted at finish; this receipt is the only kept evidence.
+
+---
+
+# Receipt: Camera page's facing and quality segmented groups are named (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-7c478214-8ac370a2a6c1633a`, branch `t3/fix-camera-group-labels`.
+- Base: fast-forward `94eb6cd1..0e571b28` on a clean checkout (`git merge --ff-only 0e571b28`). No push, no stash.
+- Files: `shared/ui-camera.js`, `shared/test/ui-camera.js`, `docs/tests.md`, this receipt.
+
+## Why
+
+`UI.segmented` (`mac/control.js:98`) draws a `div` with `role="radiogroup"` and no accessible name, and `UI.row` associates no label with its controls. The Camera page's facing group (Back / Front) and quality group (720p / 1080p / 4K) were therefore announced as unnamed radiogroups. This is the same `UI.segmented` gap the General receipts named for Style, Theme and Keep the display awake.
+
+## What changed
+
+- `shared/ui-camera.js`: after the Camera row is built, `facingSeg.el.setAttribute('aria-label', controls.label.textContent)`; the render path repeats it after the mesh/direct relabel so the name follows `Camera on {device}`, `Camera` or `Camera on {name}`. After the quality row, `quality.el.setAttribute('aria-label', qualityRow.label.textContent)` (`Quality`). Both reuse the translated row labels already shown at the call sites; no new `tr()` literal. No camera action, callback, state or host behaviour changed.
+- `shared/test/ui-camera.js`: the fixture's element records `setAttribute` values and its segmented controls are collected; one case finds the facing and quality groups and asserts their `aria-label`s.
+- `docs/tests.md`: the Camera and Controller tabs row states the two names.
+
+## Actual API, verified
+
+- `UI.segmented(options, onChange)` returns `{ el, set, disable }`; `el` is the `role="radiogroup"` element and has `setAttribute`.
+- `UI.row` gives the group no `aria-labelledby`, so naming the group itself is the only in-call-site option.
+- `mac/control.js` is untouched: no kit or behaviour change, only attributes on two groups.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Camera page, baseline | `node shared/test/ui-camera.js` | 0 (2 pass) |
+| Regression, before the fix (HEAD's `shared/ui-camera.js` copied to `~/orca/tmp/camera-labels.CMiK3p`) | `node shared/test/ui-camera.js` | 1 (`expected 'Camera on {name}'`, actual `undefined`) |
+| Same red proof for the quality assertion alone (facing assertion removed) | `node shared/test/ui-camera-quality-only.js` | 1 (`expected 'Quality'`) |
+| Regression, after the fix | `node shared/test/ui-camera.js` | 0 (3 pass) |
+| Page scripts | `node shared/test/page-scripts.js` | 0 |
+| Mac source-scan translations | `node shared/test/mac-i18n.js` | 0 |
+| Catalog selection and interpolation | `node shared/test/i18n.js` | 0 |
+| Peer labels | `node shared/test/peer-labels.test.js` | 0 |
+| Literal labels | `node shared/test/label-literal-files.js` | 0 |
+| Syntax | `node --check shared/ui-camera.js` and on the test | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub; it proves the attribute values, not what VoiceOver speaks.
+- The facing group is named by the Camera row, so when that row shows a device name the group carries it; the quality group's name is the static Quality row.
+- Only these checks ran, not the full hosted gate.
+- No camera use, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; the Git actions are the fast-forward and one local commit.
+
+---
+
+# Receipt: Camera label test resolves the visible row label (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-9cd827fe-b744042e2f6b90ec`, branch `t3/fix-camera-ui-test-labels`.
+- Base: fast-forward `94eb6cd1..a27c37f3` on a clean checkout (`git merge --ff-only a27c37f3`). No push, no stash.
+- Files: `shared/test/ui-camera.js`, `docs/tests.md`, this receipt.
+
+## Why
+
+`a27c37f3` added a test asserting the facing group's `aria-label` is the literal template `Camera on {name}`. In the app that row label is translated (`I18n.t`) and then filled (`UI.fill`, `{name}`/`{me}` from the peer), and the render path relabels it on every render. The literal only matches when both steps are identity and the device name never changes, so the test could not tell the render-path update from the build-time one.
+
+## What changed
+
+- `shared/test/ui-camera.js`: the fixture's `UI.fill` resolves `{name}` and friends from a mutable names map, every `UI.row` is recorded with its children, and the segmented controls are collected. An optional `I18n` stub translates labels for the new case only; the existing cases pass none and keep their English labels.
+- The new case renders once with `Pixel 9` and once with `iPhone 17`. It finds the facing group by its Front option and the quality group by 4K, asserts each group's `aria-label` equals its row's visible `textContent` (translated and filled), asserts the Camera row reads `⟨Camera on Pixel 9⟩` and then `⟨Camera on iPhone 17⟩` on the second render, and that the Quality row is `⟨Quality⟩`.
+- `docs/tests.md`: the Camera and Controller row states the translated, filled label across renders.
+
+## Mutant proof
+
+`shared/ui-camera.js` and the test were copied to `~/orca/tmp/camera-label-mutant.cN9Fbs`, and only the render-path `facingSeg.el.setAttribute('aria-label', controls.label.textContent); // follows the row's label` was removed; the build-time line stayed. Pinned node exited 1: `not ok 3`, expected `⟨Camera on Pixel 9⟩`, actual `⟨Camera on {name}⟩`. The scratch copy was deleted afterwards.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Camera page, corrected test | `node shared/test/ui-camera.js` | 0 (3 pass) |
+| Mutant without the facing render update | `node <scratch>/shared/test/ui-camera.js` | 1 (`not ok 3`, expected `⟨Camera on Pixel 9⟩`, actual `⟨Camera on {name}⟩`) |
+| Syntax | `node --check shared/test/ui-camera.js` | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub: it proves the attribute values, not what VoiceOver speaks.
+- Only these checks ran, not the full hosted gate.
+- No runtime file changed: `shared/ui-camera.js` was read and copied for the mutant only, and no concrete defect was found.
+- No camera use, real data, devices or input, contacts, signing, stash, push, delegation or heavy build; the Git actions are the fast-forward and one local commit.
+
+---
+
+# Receipt: integrate the Camera label delta onto 5c87636e (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-be9b9656-77f27d20b94d0e89`, branch `t3/integrate-camera-label`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 5c87636e` to `5c87636e`. No push, no stash.
+- Integrated only `0e571b28..6b615de2` (`a27c37f3`, `6b615de2`), each file delta once. No other hunk or file from the range was taken, and every fork row in `docs/tests.md` was kept.
+- `shared/ui-camera.js` and `shared/test/ui-camera.js` are the source commits' exact blobs, not edited copies.
+- `docs/tests.md`: only the Camera and Controller tabs row gained the source's closing sentence about the facing group following the translated, filled Camera row across renders and the quality group being named Quality.
+- `receipt.md`: the fork prefix (`5c87636e`, 15179 lines) is unchanged, and the range's 85 receipt lines (the two source receipt sections) are appended once after it.
+- Blob check (`git hash-object` against `6b615de2`'s tree, both equal): `ui-camera.js` `cbeeca82`, `ui-camera` test `7b5195cf`.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Camera page and label test | `shared/test/ui-camera.js` | 0 (3 pass, 0 fail) |
+| Page scripts | `shared/test/page-scripts.js` | 0 |
+| Mac source-scan translations | `shared/test/mac-i18n.js` | 0 |
+| Catalog selection and interpolation | `shared/test/i18n.js` | 0 (3922 catalog entries) |
+| Peer labels | `shared/test/peer-labels.test.js` | 0 |
+| Literal labels | `shared/test/label-literal-files.js` | 0 |
+| Syntax | `node --check` on `shared/ui-camera.js` and the test | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub: it proves the attribute values, not what VoiceOver speaks.
+- English catalogs and the shared i18n checks are what ran; no device or screen reader was used.
+- Runs were capped at `timeout 300` s for the camera test and `timeout 600` s for each translation suite, and all finished within them. No `node_modules` install was needed and no per-worktree install was made.
+- No camera use, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
+- Only these checks ran, not the full hosted gate.
