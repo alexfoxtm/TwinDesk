@@ -68,12 +68,17 @@ function scrubKept(file, before, after) {
   if (!after.every((e) => old.has(idOf(e)))) return; // not a removal
   const gone = new Set([...old].filter((id) => !left.has(id)));
   const kept = Safe.keptName(file);
-  let list, mode;
+  let text, list, mode;
   try {
     mode = fs.statSync(kept).mode & 0o777;
-    list = JSON.parse(fs.readFileSync(kept, 'utf8'));
+    text = fs.readFileSync(kept, 'utf8');
   } catch (_) { return; }
-  if (!Array.isArray(list)) return;
+  try { list = JSON.parse(text); } catch (_) { /* a cut-off file: below */ }
+  if (!Array.isArray(list)) {
+    // Broken text cannot lose one entry. If it names the forgotten device, the whole copy goes.
+    if ([...gone].some((id) => text.includes(id))) try { fs.rmSync(kept, { force: true }); } catch (_) { /* stays */ }
+    return;
+  }
   const remain = list.filter((e) => !idOf(e) || !gone.has(idOf(e)));
   if (remain.length === list.length) return;
   try {

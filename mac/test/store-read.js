@@ -94,6 +94,19 @@ store = fresh();
 store.read('paired.json', []);
 assert.strictEqual(fs.statSync(at('paired.json.kept')).mode & 0o777, 0o600);
 
+// The usual kept copy is a cut-off file: Forget cannot take one entry out of broken text, so a copy
+// that names the forgotten device goes whole, and one that does not stays.
+for (const [forgotten, stays] of [['A', false], ['Z', true]]) {
+  fs.rmSync(at('paired.json.kept'), { force: true });
+  fs.writeFileSync(at('paired.json'), '[{"id":"dev-A","tokenHash":"ha"},{"id":"dev-B","tok', { mode: 0o600 });
+  store = fresh();
+  assert.deepStrictEqual(store.read('paired.json', []), []);
+  store.write('paired.json', [{ id: `dev-${forgotten}`, tokenHash: 'new' }, { id: 'dev-C', tokenHash: 'hc' }]);
+  assert.ok(fs.existsSync(at('paired.json.kept')), 'pairing again keeps the copy');
+  store.write('paired.json', [{ id: 'dev-C', tokenHash: 'hc' }]);
+  assert.strictEqual(fs.existsSync(at('paired.json.kept')), stays, `Forget ${forgotten} with a cut-off copy`);
+}
+
 if (isRoot) {
   console.log('store-read: ok (permission cases skipped as root)');
 } else {
