@@ -1,10 +1,13 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The sound mixer's Sync gear (shared/ui-sound-mix.js): it is a disclosure, so its
-// aria-expanded says whether the delay row is actually shown, after a click and after a
-// render that hides the row (the speaker or device was unticked), and aria-controls names
-// that row with an id no other gear shares. Each speaker's tick, volume, delay and gear are
-// named by their translated action and that speaker, and a rename updates those names
-// without rebuilding the row. A speaker added or removed rebuilds the rows, and the focused
+// aria-expanded says whether the delay row is actually shown, after a click, after a
+// render that hides the row (the speaker or device was unticked) and after Escape (which
+// collapses it and gives the keyboard back to its gear), and aria-controls names that row
+// with an id no other gear shares. Each speaker's tick, volume, delay and gear are named by
+// their translated action and that speaker, and a rename updates those names without
+// rebuilding the row. A refresh with the same state keeps every control, the focus and an
+// open disclosure, and rewrites no unchanged text or name. The periodic system-volume read
+// never refills its slider while it has the keyboard. A speaker added or removed rebuilds the rows, and the focused
 // control is found again by its device, speaker and action while it still exists; one whose
 // speaker went away is replaced by nothing, focus outside the mixer is left alone, and no
 // route is sent. The gates and routing are otherwise unchanged: a gear click and a rename
@@ -38,6 +41,10 @@ function attach(parent, child) {
   parent.children.push(child);
 }
 
+// Every write that sets a value a node already has: an unchanged refresh must add none, since a
+// screen reader can take an identical text or aria-label write for a change and announce it again.
+const redundant = [];
+
 // A minimal DOM: exactly what the mixer builds and updates.
 function makeNode(tag, props = {}, kids = []) {
   const attrs = new Map();
@@ -56,6 +63,7 @@ function makeNode(tag, props = {}, kids = []) {
     // Like the real DOM: setting textContent replaces the children.
     get textContent() { return text; },
     set textContent(v) {
+      if (String(v) === text) redundant.push({ tag, what: 'text', value: text });
       for (const c of node.children) blurWithin(c);
       text = String(v);
       node.children.length = 0;
@@ -74,7 +82,10 @@ function makeNode(tag, props = {}, kids = []) {
       },
       add: (c) => classes.add(c),
     },
-    setAttribute(k, v) { attrs.set(k, String(v)); },
+    setAttribute(k, v) {
+      if (attrs.get(k) === String(v)) redundant.push({ tag, what: k, value: String(v) });
+      attrs.set(k, String(v));
+    },
     getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
     hasAttribute: (k) => attrs.has(k),
     get attrs() { return Object.fromEntries(attrs); },
@@ -228,6 +239,30 @@ assert.strictEqual(after.delay.getAttribute('aria-label'), 'Delay: Studio monito
 assert.strictEqual(after.gear.getAttribute('aria-label'), 'Sync: Studio monitor', 'the gear follows the rename');
 assert.strictEqual(routes.length, routesBeforeRename, 'a rename sends no route');
 
+// ---- A refresh with the same state: every control and row is kept, focus and an open
+// disclosure stay, and no text or name is written again (nothing to re-announce). ----
+const tickNow = () => walk(mixer.el).find((n) => n.tag === 'input' && n.getAttribute('type') === 'checkbox' && n.getAttribute('aria-label') === 'Studio');
+const ctl = (label) => walk(mixer.el).find((n) => n.getAttribute && n.getAttribute('aria-label') === label);
+const tickKeep = tickNow();
+const volKeep = ctl('Volume: Studio monitor');
+const delayKeep = ctl('Delay: Studio monitor');
+const gearKeep = ctl('Sync: Studio monitor');
+gearKeep.onclick();
+assert.strictEqual(gearKeep.getAttribute('aria-expanded'), 'true', 'the gear is open before the refresh');
+volKeep.focus();
+const routesBeforeRefresh = routes.length;
+redundant.length = 0;
+mixer.update(peerState(true, 'Studio monitor', 'peer-a'));
+assert.strictEqual(tickNow(), tickKeep, 'a refresh keeps the tick');
+assert.strictEqual(ctl('Volume: Studio monitor'), volKeep, 'a refresh keeps the volume');
+assert.strictEqual(ctl('Delay: Studio monitor'), delayKeep, 'a refresh keeps the delay');
+assert.strictEqual(ctl('Sync: Studio monitor'), gearKeep, 'a refresh keeps the gear');
+assert.strictEqual(document.activeElement, volKeep, 'a refresh keeps the focus');
+assert.strictEqual(gearKeep.getAttribute('aria-expanded'), 'true', 'a refresh keeps the open disclosure open');
+assert.deepStrictEqual(redundant, [], 'a refresh rewrites no unchanged text or name');
+assert.strictEqual(routes.length, routesBeforeRefresh, 'a refresh sends no route');
+gearKeep.onclick(); // close it again for the tests after
+
 // Click opens, click closes: aria-expanded follows the row both ways, and no route is sent.
 const routesBefore = routes.length;
 gears[0].onclick();
@@ -247,6 +282,37 @@ assert.strictEqual(rows[0].hidden, true, 'unticking the device hides the delay r
 assert.strictEqual(gears[0].getAttribute('aria-expanded'), 'false', 'the render leaves no gear expanded over a hidden row');
 assert.strictEqual(rows[1].hidden, true, 'the unticked device hides every delay row');
 assert.strictEqual(gears[1].getAttribute('aria-expanded'), 'false', 'every gear follows its row');
+
+// ---- Escape closes the delay disclosure from the delay or from the gear, and
+// aria-expanded follows; a refresh in between neither closes nor re-opens it. ----
+state = peerState(true, 'Studio monitor', 'peer-a');
+mixer.update(state);
+const escGear = ctl('Sync: Studio monitor');
+escGear.onclick();
+assert.strictEqual(escGear.getAttribute('aria-expanded'), 'true', 'the gear is open before Escape');
+mixer.update(peerState(true, 'Studio monitor', 'peer-a'));
+assert.strictEqual(escGear.getAttribute('aria-expanded'), 'true', 'a refresh leaves the open gear open');
+const escDelay = ctl('Delay: Studio monitor');
+escDelay.focus();
+let escapeTaken = 0;
+escDelay.onkeydown({ key: 'Escape', preventDefault: () => { escapeTaken++; } });
+assert.strictEqual(visible(escDelay), false, 'Escape hides the delay row');
+assert.strictEqual(escGear.getAttribute('aria-expanded'), 'false', 'Escape collapses the gear');
+assert.strictEqual(document.activeElement, escGear, 'Escape returns the keyboard to its gear');
+assert.strictEqual(escapeTaken, 1, 'Escape is taken from the window, not left to close it');
+escGear.onclick();
+escGear.onkeydown({ key: 'Escape', preventDefault: () => { escapeTaken++; } });
+assert.strictEqual(escGear.getAttribute('aria-expanded'), 'false', 'Escape on the open gear collapses it too');
+assert.strictEqual(escapeTaken, 2, 'the gear takes its own Escape');
+let closedTaken = 0;
+escGear.onkeydown({ key: 'Escape', preventDefault: () => { closedTaken++; } });
+assert.strictEqual(closedTaken, 0, 'a closed gear leaves Escape to the window');
+escGear.onclick();
+let otherTaken = 0;
+escGear.onkeydown({ key: 'Enter', preventDefault: () => { otherTaken++; } });
+assert.strictEqual(escGear.getAttribute('aria-expanded'), 'true', 'another key leaves the disclosure open');
+assert.strictEqual(otherTaken, 0, 'another key is not taken');
+escGear.onclick();
 
 // ---- Focus across a rebuild: adding a speaker recreates every row, but the focused control that
 // still exists (same device, speaker and action) keeps the keyboard, no other control takes it,
@@ -563,6 +629,7 @@ assert.strictEqual(routes.length, beforeRebuild, 'a pending edit from a rebuilt 
 
   const own = ownSpeakerRows();
   assert.strictEqual(own.length, 2, 'one row per extra speaker on this device');
+  assert.strictEqual(selfOf('range').getAttribute('aria-label'), 'Volume: Desk speakers', 'this computer’s system volume names the speaker it plays on');
   ['Studio display', 'Bluetooth headset'].forEach((name, i) => {
     const x = own[i];
     assert.strictEqual(x.oname.textContent, name, `this device's speaker ${i} shows its name`);
@@ -621,6 +688,27 @@ assert.strictEqual(routes.length, beforeRebuild, 'a pending edit from a rebuilt 
   assert.strictEqual(document.activeElement, afterAdd[0].range, 'focus returns to the same speaker’s volume after the add');
   assert.strictEqual(afterAdd[0].oname.textContent, 'Studio monitor', 'it is the same speaker, not the new one');
   assert.strictEqual(ownCalls.length, ownCallsBeforeAdd, 'restoring focus sends no route');
+
+  // ---- The periodic system-volume read never refills the slider while it has the keyboard,
+  // and still follows the system once it does not. ----
+  let sysReads = 0;
+  UI.api.soundVolume = () => { sysReads++; return Promise.resolve({ volume: 0.9 }); };
+  mixer.el.offsetParent = {}; // the page is shown, so render may poll the system volume
+  const realNow = Date.now;
+  Date.now = () => realNow() + 1e7;
+  selfOf('range').focus();
+  mixer.update(state);
+  await Promise.resolve();
+  assert.strictEqual(sysReads, 1, 'the refresh read the system volume');
+  assert.strictEqual(selfOf('range').value, '0.42', 'a focused system volume is not refilled under the person');
+  document.activeElement = null;
+  Date.now = () => realNow() + 2e7;
+  mixer.update(state);
+  await Promise.resolve();
+  assert.strictEqual(sysReads, 2, 'the next refresh read it again');
+  assert.strictEqual(selfOf('range').value, '0.9', 'an unfocused system volume follows the system again');
+  Date.now = realNow;
+  mixer.el.offsetParent = null;
 
   console.log('ok: Sync gear disclosure, speaker control names, this device speaker refresh and focus across a rebuild');
 })().catch((e) => { console.error(e); process.exitCode = 1; });
