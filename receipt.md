@@ -4070,3 +4070,47 @@ Build 173 (`1561974d`) failed the arm64 Release build at `Pages.swift`: `Orienta
 | Runner syntax | `python3 -m py_compile ios/test/run-orientation-mask.py` | 0 |
 
 No production edits. No device, signing, app build, push or delegation.
+
+## 2026-12-15 · Mac Mesh notification action and dismiss routing (round 1/3)
+
+- Branch `t3/preserve-notification-origin-routing`, base `0e4afed0`.
+- Files: `mac/mesh/ipc.js`, `mac/mesh/notifs.js`, `mac/mesh/test/notif-actions.test.js`, `docs/tests.md`, this receipt. No push, no device, no build, no signing.
+
+**Finding.** The control page keys each notification row by origin and ID (`shared/ui-device-parts.js`: `{id, from}`), but the Mesh `notifReply` IPC dropped `from` for act and dismiss. `Notifs.prototype.dismiss` also ignored the origin the popup passed. With two phones sharing an ID, a dismiss for A removed whichever same-ID item was newest (B), and a stale action for departed A resolved to B through the no-origin unique fallback.
+
+**Change.** The IPC forwards the row's string origin. `dismiss(id, from)` uses the exact `offerOf` match: with an origin, only that origin's item is sent to, removed and closed. Without one, a unique ID keeps the legacy behavior; an ambiguous ID is refused and removes neither. A cleared history still closes only the popup whose own origin matches. The native toast action path was already bound to its own item and is unchanged.
+
+**Exits (read from the log).**
+
+| Check | Exit |
+|---|---|
+| Pre-fix, isolated new tests: `dismissStaysWithTheExactOrigin`, `aStaleActionNeverReachesAnotherOrigin`, `anAmbiguousIdWithoutOriginIsRefused` | 1 each |
+| Pre-fix, `legacyIdOnlyStillWorksForAUniqueId` | 0 (the retained legacy behavior) |
+| `node mac/mesh/test/notif-actions.test.js` after the fix | 0 (`notif-actions: ok`) |
+| `node --check` on the three changed JS files | 0 each |
+| Adjacent: `shared/test/notif-{copy,from-apps,guard,look,origin,quiet,quiet-wiring}.js`, `notificon.js`, `notifpop.js`, `mac/test/notif-{gear-settings,reply.test}.js`, `mac/test/notification-permission.js` | 0 each |
+
+**Limits.** A synthetic fixture with Electron stubbed. No phone, device input, contacts, heavy build, signing or push ran. Popup lifecycle was not changed; only which origin's record an action or dismiss may reach.
+
+## 2026-12-15 · Mac Mesh notification dismiss routing (round 2/3, SubQ writer FIX)
+
+- Worktree `~/.t3/worktrees/twindesk/t3-725ee302-7beb71dd3205e4b3`, branch `t3/preserve-notification-origin-routing`, base `c8b10e92` (round 1).
+- Files: `mac/mesh/notifs.js`, `mac/mesh/test/notif-actions.test.js`, `docs/tests.md`, this receipt. No push, no device, no build, no signing.
+
+**Finding (Astra).** With two same-ID history rows (A and B) and one visible B popup, an originless `dismiss` returned true and closed B. `offerOf` refuses the ambiguous ID, but the fallback then borrowed the single popup's origin, so an ambiguous request was treated as B's.
+
+**Change.** `Notifs.prototype.dismiss` keeps the popup fallback only for a request with ZERO history matches. An originless request still succeeds for a unique history match. With multiple same-ID rows it returns false and leaves the rows and popup intact. With no history match it can close a single identifiable popup. An explicit origin still closes only its own popup, and a Reply being typed stays with the popup's own lifecycle. `notif.gone` and `_goneFrom` are unchanged.
+
+**Tests.** `mac/mesh/test/notif-actions.test.js` gains `popFixture` (the `shared/notifpop.js` gone contract: closes a non-typing window, marks a typing one expired) and three through the real `notifReply` IPC handler with a visible popup: `ambiguousOriginlessDismissKeepsThePopup` (Astra's repro), `exactOriginAndClearedHistoryStillCloseTheRightPopup`, and `dismissDefersToThePopupsOwnLifecycle`.
+
+**Exits (read from the log).**
+
+| Check | Exit |
+|---|---|
+| Pre-fix, `ambiguousOriginlessDismissKeepsThePopup` | 1 (`AssertionError: no origin and two same-ID rows: refused`, `true !== false`) |
+| Pre-fix, the other two new tests | 0 each (existing behavior preserved) |
+| `node mac/mesh/test/notif-actions.test.js` after the fix | 0 (`notif-actions: ok`) |
+| `node --check` on the two changed JS files | 0 each |
+| Adjacent: `shared/test/notif-{copy,from-apps,guard,look,origin,quiet,quiet-wiring}.js`, `notificon.js`, `notifpop.js`, `mac/test/notif-{gear-settings,reply.test}.js`, `mac/test/notification-permission.js` | 0 each |
+
+**Limits.** A synthetic fixture with Electron stubbed and a fake popup that follows `shared/notifpop.js`. No phone, device input, contacts, heavy build, signing or push ran. The receipt above now names `mac/test/notif-reply.test.js`, the file that exists.

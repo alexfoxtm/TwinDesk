@@ -48,6 +48,24 @@ function fixture() {
   return { notifs, bus, mesh, shown, sent, connected, settings, sockets, pairIds };
 }
 
+// The popup owner's side of the contract (shared/notifpop.js gone): it decides what a gone
+// means for each window, keeping a Reply being typed until its own close. A test records what
+// TwinDesk asked for; it never edits wins itself.
+function popFixture(wins) {
+  const calls = [];
+  return {
+    calls,
+    wins,
+    gone(id, from) {
+      calls.push({ id, from });
+      for (const w of this.wins.filter((x) => x.id === id && (from === undefined || (x.item && x.item.from === from)))) {
+        if (w.typing) { w.expired = true; continue; }
+        this.wins = this.wins.filter((x) => x !== w);
+      }
+    },
+  };
+}
+
 function actionsStayWithOrigin() {
   const f = fixture();
   f.bus.emit(P.T.NOTIF, { id: 'n1', app: 'mail', title: 'Verification', subtitle: 'Your code is 482913', actions: ['Mark read'] }, 'phone');
@@ -157,6 +175,98 @@ function goneClosesPopupAfterHistoryCleared() {
   f.notifs.pop = { gone(id) { closed.push('untracked:' + id); } };
   f.bus.emit('notif.gone', { id: 'n1' }, 'phone');
   assert.deepStrictEqual(closed, ['n1', 'left'], 'a popup that does not expose origins is left alone');
+}
+
+// The control page's requests carry the row's origin (shared/ui-device-parts.js). The IPC
+// handlers pass it on, so an action or dismiss stays with the exact origin and ID.
+function ipcControl() {
+  const f = fixture();
+  setupIpc({ state: { connect: {}, permissions: {} }, server: new EventEmitter(), notifs: f.notifs });
+  const frame = { url: new URL('../control.html', pathToFileURL(__filename)).href };
+  const event = { sender: { mainFrame: frame }, senderFrame: frame };
+  return { f, call: (msg) => handlers.get('notifReply')(event, msg) };
+}
+
+function dismissStaysWithTheExactOrigin() {
+  const { f, call } = ipcControl();
+  f.notifs.history = [
+    { id: 'shared', from: 'other', title: 'B' },
+    { id: 'shared', from: 'phone', title: 'A' },
+  ];
+  assert.strictEqual(call({ id: 'shared', from: 'phone', dismiss: true }), true);
+  assert.ok(f.notifs.history.some((h) => h.id === 'shared' && h.from === 'other'),
+    'the other phone keeps its same-ID notification');
+  assert.ok(!f.notifs.history.some((h) => h.id === 'shared' && h.from === 'phone'),
+    'only the origin asked for is dismissed');
+}
+
+function aStaleActionNeverReachesAnotherOrigin() {
+  const { f, call } = ipcControl();
+  f.notifs.history = [{ id: 'shared', from: 'other', title: 'B', actions: ['Mark read'], actionPeer: f.mesh.get('other') }];
+  assert.strictEqual(call({ id: 'shared', from: 'phone', act: 0 }), false,
+    'an action for a departed origin is refused');
+  assert.deepStrictEqual(f.sent, [], 'and never sent to the device that shares its ID');
+}
+
+function anAmbiguousIdWithoutOriginIsRefused() {
+  const { f, call } = ipcControl();
+  f.notifs.history = [{ id: 'shared', from: 'other' }, { id: 'shared', from: 'phone' }];
+  assert.strictEqual(call({ id: 'shared', dismiss: true }), false, 'no origin and two matches: refused');
+  assert.strictEqual(f.notifs.history.length, 2, 'neither is removed');
+}
+
+function legacyIdOnlyStillWorksForAUniqueId() {
+  const { f, call } = ipcControl();
+  f.notifs.history = [{ id: 'solo', from: 'phone', title: 'Solo', actions: ['Mark read'], actionPeer: f.mesh.get('phone') }];
+  assert.strictEqual(call({ id: 'solo', act: 0 }), true, 'an older page sends no origin: one match still acts');
+  assert.deepStrictEqual(f.sent, [{ id: 'phone', msg: { t: 'notif.act', id: 'solo', i: 0 } }]);
+  assert.strictEqual(call({ id: 'solo', dismiss: true }), true, 'and still dismisses');
+  assert.ok(!f.notifs.history.some((h) => h.id === 'solo'));
+}
+
+// Astra's round-2 repro: two same-ID history rows and one visible B popup. An originless
+// dismiss is ambiguous, so it must not borrow B's origin, close B, or report success.
+function ambiguousOriginlessDismissKeepsThePopup() {
+  const { f, call } = ipcControl();
+  f.notifs.history = [
+    { id: 'shared', from: 'other', title: 'B' },
+    { id: 'shared', from: 'phone', title: 'A' },
+  ];
+  f.notifs.pop = popFixture([{ id: 'shared', item: { from: 'other' } }]);
+  assert.strictEqual(call({ id: 'shared', dismiss: true }), false, 'no origin and two same-ID rows: refused');
+  assert.deepStrictEqual(f.notifs.pop.calls, [], 'the single B popup is not told it is gone');
+  assert.strictEqual(f.notifs.pop.wins.length, 1, 'B stays visible');
+  assert.strictEqual(f.notifs.history.length, 2, 'neither row is removed');
+}
+
+function exactOriginAndClearedHistoryStillCloseTheRightPopup() {
+  const { f, call } = ipcControl();
+  // A cleared history with one window up: the legacy originless dismiss still closes it.
+  f.notifs.history = [];
+  f.notifs.pop = popFixture([{ id: 'left', item: { from: 'phone' } }]);
+  assert.strictEqual(call({ id: 'left', dismiss: true }), true, 'zero history rows: the popup origin is used');
+  assert.deepStrictEqual(f.notifs.pop.calls, [{ id: 'left', from: undefined }]);
+  assert.strictEqual(f.notifs.pop.wins.length, 0, 'that window closes');
+
+  // An explicit origin closes only its own window, never another origin's.
+  f.notifs.history = [];
+  f.notifs.pop = popFixture([{ id: 'n2', item: { from: 'phone' } }, { id: 'n3', item: { from: 'other' } }]);
+  assert.strictEqual(call({ id: 'n2', from: 'other', dismiss: true }), false, 'a mismatched origin closes nothing');
+  assert.deepStrictEqual(f.notifs.pop.calls, [], 'and asks the popup nothing');
+  assert.strictEqual(call({ id: 'n2', from: 'phone', dismiss: true }), true);
+  assert.deepStrictEqual(f.notifs.pop.wins.map((w) => w.item.from), ['other'], 'only the phone window leaves');
+}
+
+// The popup belongs to shared/notifpop.js. A dismiss only asks it; the window's own lifecycle
+// decides (a Reply being typed is marked expired, not closed).
+function dismissDefersToThePopupsOwnLifecycle() {
+  const { f, call } = ipcControl();
+  f.notifs.history = [];
+  f.notifs.pop = popFixture([{ id: 'draft', item: { from: 'phone' }, typing: true }]);
+  assert.strictEqual(call({ id: 'draft', dismiss: true }), true);
+  assert.deepStrictEqual(f.notifs.pop.calls, [{ id: 'draft', from: undefined }]);
+  assert.strictEqual(f.notifs.pop.wins.length, 1, 'a Reply being typed is not force-closed');
+  assert.strictEqual(f.notifs.pop.wins[0].expired, true, 'its offer is marked gone by the popup');
 }
 
 function exactReplyAndPrivateRelay() {
@@ -339,6 +449,13 @@ function clickBindingStaysWithThePostingPhone() {
 
 try {
   actionsStayWithOrigin();
+  dismissStaysWithTheExactOrigin();
+  aStaleActionNeverReachesAnotherOrigin();
+  anAmbiguousIdWithoutOriginIsRefused();
+  legacyIdOnlyStillWorksForAUniqueId();
+  ambiguousOriginlessDismissKeepsThePopup();
+  exactOriginAndClearedHistoryStillCloseTheRightPopup();
+  dismissDefersToThePopupsOwnLifecycle();
   exactReplyAndPrivateRelay();
   privacyRelayBoundaries();
   refusesRelayAndDisconnectedActions();
