@@ -78,7 +78,12 @@ class FileClip extends EventEmitter {
       if (source(ctx, ws)) this._send(m.id);
     });
     // The other computer's keyboard pressed its copy/paste shortcut while the pointer is here.
-    server.on(`t:${T.FCLIP_KEY}`, (m) => {
+    // Only the live session's primary socket may act: a replaced socket, or a resumed session's
+    // fallback, must not copy or paste. A message the app injects itself carries no ws; its context decides.
+    server.on(`t:${T.FCLIP_KEY}`, (m, ctx, ws) => {
+      const c = server.current;
+      const live = c ? !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws) : !ctx?.released;
+      if (!live) return;
       if (m.action === 'copy') this.copy();
       else if (m.action === 'paste') this.paste();
     });

@@ -22003,3 +22003,15 @@ After each the file was restored (`cmp` matched) and the test was 0 again.
 - The full suite was not run; only the two node tests above.
 - The mac window and the mesh path were not exercised: the bus path is unchanged, and `shared/pairsync-mesh.js` has its own tests.
 - Nothing was pushed: the branch is local, as the task asked.
+
+## Lane 779: fclip.key from the live session only
+
+`mac/fclip.js` guarded `FCLIP_KEY` (the other computer's copy/paste shortcut) so only the live session's primary socket copies or pastes. A replaced socket, and a resumed session's fallback socket, now do nothing; the live socket, and a message with no ws from the live context, still act. With no `server.current` an unreleased context still acts, as `mac/input.js` does. `FCLIP_OFFER`, `FCLIP_GONE` and `FCLIP_PASTE` keep their `source()` paste-route check.
+
+`mac/test/fclip-key-replaced-socket.js` is new (electron stubbed before the require, spies on `copy`/`paste`).
+
+- `node mac/test/fclip-key-replaced-socket.js` (node 22.24.0): exit 0, 1/1 pass.
+- `node shared/test/fclip-mesh.js`: exit 0, `fclip-mesh: ok`.
+- Mutant, `const live = true;` in the listener: exit 1 on `a replaced socket copies and pastes nothing`. The file was restored and `cmp` matched.
+- `docs/tests.md` was not changed: it has no row whose command is a Mac test of `mac/fclip.js` (the iOS Files page row is not that row).
+- Not pushed.
