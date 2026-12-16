@@ -21061,3 +21061,43 @@ Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockFo
 - Load guard: after the restart no new helpers, builds or suites until the 1-minute load was below 60. Lifted at 1:49 PM ET (load about 31): helpers back to a pool of 8 (floor 6) in small steps, one Opus 5.5 reviewer, gated merges and fast-forward fork pushes resumed. The suite the restart cut off was run again on this branch.
 - Writers stay SubQ Savant (opencode); reviews stay Opus 5.5 high (`claudeAgent`).
 - The iPhone waiting-files branch (`td/ioswait726`) is left out of this push: Opus 739 held it (a waiting copy could be deleted before it arrived, and files shared with no computer paired no longer sent themselves).
+
+# Receipt: Local API send-peer waits on the real conditions (lane 754, SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-20a92799-cd6bac0a4860c66f`, branch `t3/754-send-peer`, base `61bcb525`. No push, no fetch, no new worktree, no device.
+- Files: `mac/test/localapi-send-peer.test.js`, this receipt. No product code changed.
+
+## What was wrong
+
+`mac/test/localapi-send-peer.test.js` (the only test of Local API send over a real paired peer) waited on events earlier than the ones its assertions need:
+
+- the `connected` case waited for `a.txt` to exist, but a file exists as soon as its first chunk is written, and a batch still open when the next case cuts the link keeps its remainder in the outbox. The recorded full-suite failures (`next730`, `macwait692`, both `one file waits in the outbox`: `2 !== 1`) are that remainder plus the new `b.txt`.
+- the `queued` case cut the link and reconnected on the default 10 s guard, then trusted the sentinel while the outbox flush (`setImmediate` in `FileSend` after the session is up) had not necessarily been waited on.
+- the `not sent` case checked that `c.txt` was never offered before the sentinel's batch had settled.
+
+## What changed (test only)
+
+- A named `LONG = 30000` guard replaces the default 10 s on every wait for a reconnect, a pairing or a transfer. Nothing sleeps for a fixed time.
+- `connected`: wait for `batches.size === 0` **and** an empty outbox before reading the bytes (the receiver answers `FILES_DONE` only after writing every byte).
+- `queued`: wait for the outbox entry to be handed to the sender before the sentinel, then for the sentinel, the batch settle and `b.txt` itself.
+- `not sent`: settle the sentinel batch before the negative assertions.
+
+Every assertion is kept, and the negative ones now run after more of the guarded event could have happened.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, `.node-version`). No install in this worktree: `ws` came from `NODE_PATH=/Users/AleksandrSlobodanyuk/orca/tmp/t3-flake-verify/node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Run 1 | `node --test mac/test/localapi-send-peer.test.js` | `0` (6 pass, 0 fail) |
+| Run 2 | same | `0` (6 pass, 0 fail) |
+| Run 3 | same | `0` (6 pass, 0 fail) |
+| Mutant: `Outbox.flush()` returns at once, so what waits is never sent on reconnect (scratch copy `~/orca/tmp/td-754-mut`) | same | `1` (`not ok 2 - away, Keep files to send on...`; `timed out waiting for the queued file to leave the outbox`) |
+| Syntax | `node --check mac/test/localapi-send-peer.test.js` | `0` |
+
+## Limits
+
+- The full suite was not run (the lane forbids it). Only this file ran, under the pinned Node 22.
+- The flake was not reproduced live: the recorded failures predate the earlier batch-settle fix and this hardening closes the remaining ordering windows by construction, not by an observed failure.
+- No real device, Electron window, signing, keychain, Deck, LocalSend, clipboard, waiting files, updater or installer was involved.
