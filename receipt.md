@@ -22149,3 +22149,15 @@ nothing).
 - After the fix: exit 0, three PASS lines (`deliveryPersistenceAndRetry`, `refusesStaleWrongOrUnretainedReceipts`, `cleansIncomingNames`).
 
 Not checked: Android's `safeName` in `Drop.kt` has the same gap (it matches the old iOS regex); Android belongs to another lane and was only read. No device, Files app rendering or VoiceOver was exercised.
+
+## Lane 772: Apps requests from a replaced socket
+
+`mac/apps.js` registers its four Direct listeners (APPS_LIST, APP_LAUNCH, APP_FOCUS, APP_CLOSE) through one `_live(ctx, ws)` check. A message whose socket is no longer the live session's does nothing: a replaced primary socket (same ctx, old ws), or a session another device took over. The live session's own primary or fallback socket still applies. In the Mesh a feature is handed a fresh view on every read (`shared/hub-route.js`), so there the check matches the device and trusts the route's ingress check (`conn` is null once the socket was replaced). A message that names no sender (an in-process caller, or `slot-guard.js` emitting a bare `t:app.close`) is left as it was.
+
+New test `mac/test/apps-replaced-socket.js` drives all four types: a stale socket and a stale session do nothing, the live socket and the new session apply, and the fallback socket lists.
+
+- `node mac/test/apps-replaced-socket.js`: exit 0 (`mac apps-replaced-socket: ok`).
+- `node mac/test/slot-guard.js`: 10/10 pass (unchanged; it emits `t:app.close` with no ctx).
+- Mutants, one handler's guard removed at a time, each restored after: APPS_LIST exit 1 (`apps.list: a replaced socket does not appsList`), APP_LAUNCH exit 1 (`app.launch: a replaced socket does not appLaunch`), APP_FOCUS exit 1 (`app.focus: a replaced socket does not appFocus`), APP_CLOSE exit 1 (`app.close: a replaced socket does not appClose`).
+
+`docs/tests.md` was not changed: it has no row for `mac/apps.js` (its Apps behaviour is covered by the Slot 0 guard row, which stays green).
