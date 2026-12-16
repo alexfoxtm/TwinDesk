@@ -4,7 +4,7 @@ TwinDesk on a Mac keeps one device identity: `macId` in `settings.json`, a deriv
 
 This page is the design for starting that identity with **no Keychain entitlement**: no `keychain-access-groups`, no provisioning profile, no privileged helper, no direct Keychain API, and no `security` command. The only Keychain use is `safeStorage` under the app's own code signature.
 
-This page and its synthetic fixture, [mac/test/identity-startup.test.js](../mac/test/identity-startup.test.js), are docs and tests only. `mac/identity.js`, `mac/main.js` and `mac/mesh/main.js` are unchanged. Each rule below is marked **now** (in the code) or **design** (not yet in the runtime).
+This page and its synthetic fixture, [mac/test/identity-startup.test.js](../mac/test/identity-startup.test.js), are docs and tests. `mac/identity.js` carries the verified publish below; the one in-flight readiness gate is still design. Each rule below is marked **now** (in the code) or **design** (not yet in the runtime).
 
 ## What the identity is
 
@@ -70,24 +70,25 @@ An existing `encryptedKey` is never re-sealed and an existing certificate is nev
 | The `safeStorage` item is missing | Electron would make a new key, and the old ciphertext would not open | The decrypt fails; treat it as a denial. Do not regenerate. |
 | `tls.json` unparsable | Unknown state | Refuse, keep the file, do not overwrite. |
 
-## Publish and rollback (design)
+## Publish (now)
 
-Migration writes the sealed copy and the certificate together, then verifies before deleting the legacy key:
+Migration writes the sealed copy and the certificate, reads that file back, decrypts it and checks it against the certificate, and only then deletes the legacy key:
 
 ```
-previous = read(tls.json)            // bytes, or absent
 write(tls.json, { encryptedKey, certPem })
-if not (read back, decrypt, key matches cert, fingerprint equal):
-    if previous was absent: remove tls.json
-    else: write(tls.json, previous)
-    throw                            // key.pem is untouched
+saved = read(tls.json); key = decrypt(saved.encryptedKey); check key matches saved.certPem
+    fails: remove the copy just written; keep key.pem
+           matching legacy pair: start on it
+           fresh identity: throw     // never keep a seal nothing can open
 remove key.pem
 ```
 
-- Verification is a real read-back and decrypt, not just a file-exists check.
+- Verification is a real read-back and decrypt, not a file-exists check.
 - `key.pem` is removed only after verification.
-- If rollback itself fails, the legacy key is still kept and the failure is reported. No path leaves the legacy key deleted with an unverified sealed copy.
-- A publish that throws before the rename leaves the legacy key in place (the fixture checks this against the real `identity.js`).
+- No path leaves the legacy key deleted with an unverified sealed copy. If removing the unverified `tls.json` itself fails, the legacy key is still kept.
+- One copy migrates at a time. Both mains take `app.requestSingleInstanceLock()` before the identity load, and the lock is per data folder, so a second copy cannot publish into the same folder. A crash between the write and the removal is finished by the next load, which opens the sealed copy and then removes the key.
+
+The design model in `identity-startup.test.js` still covers restoring a previous `tls.json`. The runtime never overwrites one: it migrates only when the file is absent, with one copy running.
 
 ## Invariants and where they are checked
 
@@ -102,7 +103,9 @@ remove key.pem
 | An existing `encryptedKey` and certificate are reused | real `identity.js` |
 | A failed publish keeps the legacy key | real `identity.js` |
 | Both mains gate every listener on the one load, consume `macId`/`macName` from it, and Mesh's `selfId` is the loaded `macId` | source scan of both mains, with mutants |
-| Verified publish, restore on failure | design model in `identity-startup.test.js` |
+| A sealed copy is read back and checked before the legacy key goes; an unverifiable one is removed and the legacy pair kept | real `identity.js`, synthetic `safeStorage` |
+| One copy migrates a data folder: the single-instance lock is taken before the identity load | source scan of both mains |
+| Restore of a previous `tls.json` on a failed publish | design model in `identity-startup.test.js` (the runtime never overwrites one) |
 
 ## Limits
 
@@ -111,7 +114,8 @@ remove key.pem
 - Without an entitlement or a helper there is no way to bypass a denial. The design's answer is to stop cleanly, not to find another way in.
 - A build whose signature changes between runs can prompt or be denied on each run. Ad-hoc signing changes the identity every build; fork builds use the pinned Apple Development identity instead (see `AGENTS.md`).
 - `safeStorage` is per login user. Another user or a copied profile cannot read it.
-- The readiness gate and verified publish are design only in this round. `identity-storage.test.js` covers the current code.
+- The readiness gate is design only in this round. `identity-storage.test.js` and `identity-startup.test.js` cover the current code.
+- The read-back proves what the filesystem returns, not what survives a power loss: no file or directory is fsynced here, so an OS-level ordering failure is outside what the tests can show.
 
 ## Verification still to do
 
