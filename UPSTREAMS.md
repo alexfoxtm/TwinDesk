@@ -334,3 +334,9 @@ DuoDesk main was [`50125ca0c4f73ab3253e739dd8a6ec9cf1a8444b`](https://github.com
 | [50125ca0c4f73ab3253e739dd8a6ec9cf1a8444b](https://github.com/0xCodez/DuoDesk/commit/50125ca0c4f73ab3253e739dd8a6ec9cf1a8444b), [@0xCodez](https://github.com/0xCodez) | Skipped. Replaces the README screenshots and hero image with pictures of the real DuoDesk app. The fork keeps its own README and product identity (Rules 1 and 4). |
 
 The zh-TW catalog was added to the fork later on the same day (`f74a3287`, `a995a921`, recorded for `a758c50b` and `2c769aa0`), so rows above that say the fork does not have zh-TW describe the state at the time that port ran.
+
+December 15, 2026. Fork base `a2246f1f`. An older upstream hunk outside the ranges above was adapted for one fork fix.
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [9d822f252b769f1bc2c5bdd4dc37de078480b550](https://github.com/InukaAsith/TwinDesk/commit/9d822f252b769f1bc2c5bdd4dc37de078480b550), [@InukaAsith](https://github.com/InukaAsith) | Adapted the `.hub-menu` look for the Messages Actions menu only, as `.msg-actions-menu` (`shared/ui-messages.js`, `shared/phonehub.css`), with a named menu, arrow/Home/End keys, Escape and Tab return, outside and focus dismissal, both-axis clamping, and actions that recheck their conversation, phone and read permission. Photos' right-click menu is left as it was. The Calls, Share screen, sidebar, Photos viewer and other UI hunks in that commit are not ported. |

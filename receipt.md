@@ -16647,3 +16647,45 @@ Same command: exit `0`, 8 pass, 0 fail.
 - No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
 - No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
 - Only these Node checks ran, not the full hosted gate. No scratch log is kept; this receipt is the only kept evidence.
+
+---
+
+# Receipt: Messages Actions menu (SubQ implementation sub-agent)
+
+- Worktree: this checkout, branch `t3/messages-actions-menu`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only a2246f1f` (exit 0) to `a2246f1f`. No push, no stash.
+- Pinned Node: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), reused; no per-worktree install and no `node_modules` needed.
+
+## Why
+
+`shared/ui-messages.js` appended the Actions menu to `document.body` with no positioned CSS of its own, clamped only `left`, placed its `top` without a viewport check, and captured the conversation and newest message when the menu opened. A menu left open across a conversation switch, a phone-session change, a withdrawn texting-app permission or a detached node could still send an `sms.readstate` for the old context.
+
+## What changed
+
+- `shared/ui-messages.js`: the menu carries `msg-actions-menu`, `role="menu"` and the name `Message actions`; the Actions button carries `aria-haspopup="menu"` and `aria-expanded`. Opening focuses the first enabled item. ArrowDown/ArrowUp move with wrap, Home/End go to the first/last enabled. Escape and Tab close and return to the button; an outside mousedown, focus leaving, and window blur close it. Placement is fixed to the button, flips above when the bottom would not fit, and clamps both axes. Each item rechecks the same conversation, phone device and session, read permission, Texts view and connected node before running; Archive and Mark read/unread resolve the current thread and newest message at click time, and `carrierAsk` still names the current phone.
+- `shared/phonehub.css`: `.msg-actions-menu` gets the fixed positioned look adapted from upstream `9d822f25`'s `.hub-menu`, scoped so Photos' right-click menu is untouched; `z-index: 40` is above the page and photo viewer (20) and below `.pair-pop` (50) and the updater/Deck sheets (1000).
+- `shared/test/ui-messages.js`: two synthetic regressions (menu name/focus/keys/clamping; stale conversation/phone/permission/detached node send nothing), plus the harness's focus, connected-node, menu query and menu rect stubs.
+- `docs/tests.md`: one row. `UPSTREAMS.md`: one row crediting `9d822f25` for the adapted look only.
+
+## Red before the fix
+
+Pinned node, `node shared/test/ui-messages.js`: exit `1`, 48 tests, 46 pass, 2 fail (the two new menu tests; the 46 existing tests still pass).
+
+## Green after the fix
+
+Same command: exit `0`, 48 tests, 48 pass, 0 fail.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Messages page | `node shared/test/ui-messages.js` | `0` (48 tests: 48 pass, 0 fail) |
+| Photos page (unchanged) | `node shared/test/ui-media.js` | `0` (29 tests: 29 pass, 0 fail) |
+| Syntax | `node --check shared/ui-messages.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is a synthetic stub in Node (vm): the suite reads the nodes, attributes, focus calls, geometry stubs and sent messages the page makes, not a rendered Mac window, a real focus ring, an accessibility tree, a screen reader or a real phone.
+- No real data, messages, devices, screen input, contacts, signing, stash, push, delegation or heavy build was run; no build output or DerivedData was produced.
+- No `node_modules` install: the shared main checkout's modules were not needed. The pinned Node binary was reused.
+- Only these Node checks ran, not the full hosted gate. This receipt is the only kept evidence.
