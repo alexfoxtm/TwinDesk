@@ -19202,3 +19202,52 @@ Node: `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH=$HOME/Projects/mj/bobo-audi
 - A token rotated by a grant now moves the entries. A manual pairing again (not a grant) still leaves an old entry listed and unsent, and an entry from the other mode's pairing in the shared `outbox.json` waits for that mode.
 - If the app quits between the host's pairing save and the outbox move, the entries stay at the old lifetime until the next grant; if the grant is never sent again, they stay listed and unsent.
 - Android's `Files.Waiting` was not changed: this lane's rotation events are the Mac's.
+
+## Lane 632: a pairing lifetime id on Android, and the owner of a cut batch
+
+Base `td/waiting632` (7cd77adf, fork main plus the Forget fix and the waiting-files work). Branch `t3/632-android-waiting`. The design changed under the lane: an entry is bound to a random pairing lifetime id kept in the saved record, not to a hash of the current token. This lane does Android only.
+
+### a) The lifetime id (files waiting, and what is remembered per pairing): FIXED
+
+- `Store.kt`: `Host.pairLifetime` is saved in the record. An older record without one gets a random id on its first read and is written back before anything uses it, under the store's lock so one record cannot get two ids. `putHost` keeps the id for a renewal (the saved record read back with a new token, same id and certificate), for an ordinary update of the same saved pair, and makes a new one for a first pairing, a new certificate, or a record built from scratch. `saveHosts` revokes a widget's pairing on a changed lifetime (and certificate), not on a changed token.
+- `Link.kt` (`onPairOk`, the TwinDesk Network branch): a pairing made again starts with no lifetime, even when it copies the old record's other fields.
+- `Files.kt`: `Files.Waiting.pair` is the computer's lifetime id. An entry saved by an older version carries the token-derived value: it is converted once at load, only when the saved record still proves it, and saved. The saved record is read before the conversion, so an old record has its id first. A live `Host` that does not carry the id is resolved against the saved record for the same credential.
+- `FilesWaitingOwnerTest.kt`: the old record and its entry; a renewal; a grant message that changes nothing; a new token under the same id; the same pairing reconnecting; a restart; an entry with no pairing; Forget; the two cases below.
+
+### b) A cut batch kept the rest for whatever computer was connected later: FIXED (High, also on main)
+
+- `Files.kt`: `OutBatch` records its owner (id, name and lifetime) when it is made, and `keepRest` keeps the remainder for that owner only, never for `lastHost()` read at close time. `forgetHost` retires the computer's batches in the same critical section as the waiting list, so the later close writes no remainder for another computer, and cancels their notifications. `flush` takes an entry with the result of `waiting.remove(w)`, so two flushes cannot both send it, and every change to the waiting list and its saved copy is under one lock.
+- `FilesWaitingOwnerTest.kt`: a batch cut off while another computer is connected waits for its own; Forget A while B is saved, then A's close, then B connects: B gets no offer.
+
+### c) Test determinism
+
+`settle` submits a barrier to every thread of a pool at once (the rendezvous releases only when all of them are inside it), because a plain barrier can run beside an earlier task on the background pool's other thread. The restart case also waits for the offer instead of asserting frames right after `settle`.
+
+### What is remembered per pairing after a renewal
+
+| Remembered thing | Saved as | After a renewal | Why |
+|---|---|---|---|
+| Files waiting | `files.waiting`, entry `pair` | kept | the lifetime id is kept (this lane) |
+| Laptop battery choice | `laptopPower.<id>`, `laptopPower.fired.<id>` | kept | `putHost` now clears them only on a changed lifetime |
+| Task alerts | `taskAlerts.<id>` | kept | same |
+| Saved widget pairing | `widget.pair.<id>` | kept | `saveHosts` keeps it while the lifetime and certificate stay |
+| `pair.sync` switches | `sync.<id>` | kept | keyed by host id, not touched by `putHost`; also kept after a replacement (wrong direction), in `PairSync.kt`, which lane 617 owns |
+| Clipboard queue while away | in memory, by host id and fingerprint | kept | `Clip.knownPair` uses id and fingerprint, not the token |
+| Photo backup | `pb.pair.<id>` = hash(certificate + token) | lost | it still hashes the token; not changed here (it needs a saved-value migration) |
+
+### Exits
+
+| Check | Command | Base 7cd77adf | Here |
+|---|---|---|---|
+| Waiting owner suite | `./gradlew :app:testFullDebugUnitTest --tests '*FilesWaitingOwnerTest' --offline` | `1` (10 tests, 4 failed: renewal, old record, cut batch owner, forgotten computer) | `0` (10 tests, 0 failed) |
+| Related suites | the same task with `MacWidgetTest`, `LaptopPower*`, `EmbeddedRouteTest`, `PairSyncTest`, `PhotoBackupTest`, `CableOnlyTest`, `LinkReconnectTest`, `FilesWaitingOwnerTest` | not run | `0` (70 tests, 0 failed) |
+| Full Android unit suite | `./gradlew :app:testFullDebugUnitTest --offline` | not run | `0` |
+
+Gradle ran from `android/` under the compile slot `~/orca/tmp/twindesk-compile-slot` (my own token, released after each run). The shared Gradle cache is missing `material3`'s transformed AAR, so the runs used an isolated `GRADLE_USER_HOME` (`~/orca/tmp/lane632-gradle-home`, with `modules-2` and `wrapper` symlinked to the real one); nothing in the shared cache was changed. The base run was a detached worktree at `~/orca/tmp/lane632-base` with only this test file copied in.
+
+### Limits
+
+- No device, emulator, APK or signing: Robolectric only.
+- No renewal message reaches Android today: `Link` handles no grant or mesh introduction, so the lifetime rule is exercised through `Store.putHost` and `Files`, not a real grant. If a grant handler is added, it must call `putHost` with the saved record's lifetime.
+- The Mac rows in `docs/tests.md` and the Mac grant code still describe the token-hash lifetime and moving entries; the Mac lane changes them.
+- The phone-to-phone path (`Peer.kt`, `peer.rev`) writes a fresh `Host` each session; its waiting files would not follow that token. Left to lane 617.

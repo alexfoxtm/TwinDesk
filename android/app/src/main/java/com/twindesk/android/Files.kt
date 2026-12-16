@@ -99,7 +99,10 @@ class Files(core: Core) : Feature(core) {
         var sent = 0L
     }
 
-    class OutBatch(val id: String, val kind: String, val name: String, val files: Int, val bytes: Long, val photoSocket: okhttp3.WebSocket? = null, val route: Link.TrustedRoute? = null, val destinationName: String? = null) {
+    // owner: the computer this batch was made for, and its pairing lifetime then. A close keeps the
+    // rest for that owner only, never for what is connected or saved when the close arrives.
+    class OutBatch(val id: String, val kind: String, val name: String, val files: Int, val bytes: Long, val photoSocket: okhttp3.WebSocket? = null, val route: Link.TrustedRoute? = null, val destinationName: String? = null,
+                   val ownerId: String = "", val ownerName: String = "", val ownerPair: String = "") {
         @Volatile var cancelId: String? = null
         @Volatile var acknowledged = 0
         val canPause: Boolean get() = kind == "send" && route == null && cancelId != null && acknowledged < files
@@ -159,10 +162,22 @@ class Files(core: Core) : Feature(core) {
     // with the app, is left out.
     class Waiting(val id: String, val items: List<Item>, val name: String, val cont: String, val host: String, val hostName: String, @Volatile var paused: Boolean, @Volatile var at: Long, val pair: String = "")
     val waiting = java.util.concurrent.CopyOnWriteArrayList<Waiting>()
+    // Every change to the waiting list and its saved copy is one critical section, so two
+    // flushes at once cannot both take an entry and a Forget cannot race a batch being kept.
+    private val waitingLock = Any()
 
-    // The pairing lifetime of a computer's credential, as the Mac derives it: an entry for one
-    // pairing never goes to another that takes the same id. An empty token has no pairing.
+    // The pairing lifetime of a computer's credential: made when a person pairs, kept through a
+    // token renewal, gone with Forget or a new pairing. An entry for one pairing never goes to
+    // another that takes the same id. An empty token has no pairing.
     private fun pairOf(h: Host): String {
+        if (h.token.isEmpty()) return ""
+        if (h.pairLifetime.isNotEmpty()) return h.pairLifetime
+        // A live Host built elsewhere may not carry it: the saved record for this exact credential does.
+        return core.store.hosts().firstOrNull { it.id == h.id && it.fp == h.fp && it.token == h.token }?.pairLifetime.orEmpty()
+    }
+
+    // The value an older version saved: a hash of the token. Only to convert its entries once.
+    private fun legacyPairOf(h: Host): String {
         if (h.token.isEmpty()) return ""
         val tokenHash = Proto.sha256(h.token.toByteArray()).hex()
         return Proto.sha256(("notif pair:" + tokenHash).toByteArray()).hex()
@@ -181,13 +196,26 @@ class Files(core: Core) : Feature(core) {
 
     private fun loadWaiting() {
         val a = runCatching { org.json.JSONArray(core.store.prefsString("files.waiting", "[]")) }.getOrNull() ?: return
-        for (i in 0 until a.length()) runCatching {
-            val o = a.getJSONObject(i)
-            val its = o.getJSONArray("items")
-            val items = (0 until its.length()).map { its.getJSONObject(it) }
-                .map { Item(Uri.parse(it.getString("uri")), it.getString("name"), it.getLong("size"), it.optString("rel")) }
-                .filter { readable(it.uri) }
-            if (items.isNotEmpty()) waiting.add(Waiting(o.getString("id"), items, o.optString("name"), o.optString("cont"), o.getString("host"), o.optString("hostName"), o.optBoolean("paused"), o.getLong("at"), o.optString("pair")))
+        val hosts = core.store.hosts() // read first: an older record gets its lifetime id before this
+        var converted = false
+        synchronized(waitingLock) {
+            for (i in 0 until a.length()) runCatching {
+                val o = a.getJSONObject(i)
+                val its = o.getJSONArray("items")
+                val items = (0 until its.length()).map { its.getJSONObject(it) }
+                    .map { Item(Uri.parse(it.getString("uri")), it.getString("name"), it.getLong("size"), it.optString("rel")) }
+                    .filter { readable(it.uri) }
+                // An entry saved by an older version names the token-derived value. It is converted
+                // once, and only for the pairing that record still proves.
+                var pair = o.optString("pair")
+                val h = hosts.find { it.id == o.getString("host") }
+                if (pair.isNotEmpty() && h != null && h.pairLifetime.isNotEmpty() && pair == legacyPairOf(h)) {
+                    pair = h.pairLifetime
+                    converted = true
+                }
+                if (items.isNotEmpty()) waiting.add(Waiting(o.getString("id"), items, o.optString("name"), o.optString("cont"), o.getString("host"), o.optString("hostName"), o.optBoolean("paused"), o.getLong("at"), pair))
+            }
+            if (converted) saveWaiting()
         }
         prune()
     }
@@ -204,22 +232,29 @@ class Files(core: Core) : Feature(core) {
     private fun prune() {
         val now = System.currentTimeMillis()
         val keep = keepHours * 3600_000L
-        if (waiting.removeIf { now - it.at >= if (it.paused) maxOf(keep, 7 * 86400_000L) else keep }) saveWaiting()
+        synchronized(waitingLock) {
+            if (waiting.removeIf { now - it.at >= if (it.paused) maxOf(keep, 7 * 86400_000L) else keep }) saveWaiting()
+        }
     }
 
     private fun lastHost(): Host? = core.host ?: core.store.hosts().firstOrNull()
 
     // A batch on its way stops here; the files that hadn't arrived wait (paused: for Resume).
+    // They wait for the computer the batch was made for, and its lifetime then: what is connected
+    // or saved now (another computer) must never be taken for the owner.
     private fun keepRest(batch: String, paused: Boolean): Boolean {
-        if (outBatches[batch]?.route != null) return false
+        val b = outBatches[batch] ?: return false
+        if (b.route != null) return false
         val items = outItems[batch] ?: return false
         val got = arrived[batch] ?: emptySet<String>()
         val rest = items.filter { it.rel.ifEmpty { it.name } !in got }
-        val h = lastHost() ?: return false
-        if (rest.isEmpty() || (!paused && keepHours <= 0)) return false
-        val b = outBatches[batch]
-        waiting.add(Waiting(UUID.randomUUID().toString(), rest, b?.name ?: trCount(rest.size, "item"), outCont[batch] ?: batch, h.id, h.name, paused, System.currentTimeMillis(), pairOf(h)))
-        saveWaiting()
+        if (rest.isEmpty() || (!paused && keepHours <= 0) || b.ownerId.isEmpty()) return false
+        synchronized(waitingLock) {
+            // Retired at Forget while this close was reading: nothing waits for it.
+            if (outBatches[batch] !== b) return false
+            waiting.add(Waiting(UUID.randomUUID().toString(), rest, b.name, outCont[batch] ?: batch, b.ownerId, b.ownerName, paused, System.currentTimeMillis(), b.ownerPair))
+            saveWaiting()
+        }
         return true
     }
 
@@ -246,40 +281,60 @@ class Files(core: Core) : Feature(core) {
     }
 
     fun resume(id: String) {
-        val w = waiting.find { it.id == id } ?: return
-        w.paused = false
-        w.at = System.currentTimeMillis()
-        saveWaiting()
+        synchronized(waitingLock) {
+            val w = waiting.find { it.id == id } ?: return
+            w.paused = false
+            w.at = System.currentTimeMillis()
+            saveWaiting()
+        }
         core.changed()
         if (core.link.connected) core.bg.execute { flush() }
     }
 
     fun forget(id: String) {
-        waiting.removeIf { it.id == id }
-        saveWaiting()
+        synchronized(waitingLock) { if (waiting.removeIf { it.id == id }) saveWaiting() }
         core.changed()
     }
 
     // The computer was forgotten (or refused this phone's pairing): its waiting files go too, from
-    // the saved list, so a later pairing that takes its id is offered none of them.
+    // the saved list, so a later pairing that takes its id is offered none of them. The batch it
+    // had on its way is retired in the same step, so the close that comes later keeps no remainder
+    // for whatever computer is connected then.
     fun forgetHost(id: String) {
-        if (waiting.removeIf { it.host == id }) saveWaiting()
+        val retired = ArrayList<OutBatch>()
+        synchronized(waitingLock) {
+            var changed = waiting.removeIf { it.host == id }
+            for (b in outBatches.values.filter { it.ownerId == id }) {
+                if (outBatches.remove(b.id, b)) {
+                    for (f in outgoing.filter { it.batch == b.id }) outgoing.remove(f)
+                    forgetOut(b.id)
+                    retired.add(b)
+                    changed = true
+                }
+            }
+            if (changed) saveWaiting()
+        }
+        for (b in retired) Notify.cancelFiles(core.ctx, b.key)
         core.changed()
     }
 
     // What waits for the computer connected now goes, oldest first. An entry goes only to the
     // exact pairing that queued it: an id alone is no proof, and an entry saved with no pairing
-    // waits for a Remove.
+    // waits for a Remove. Taking an entry is the step that sends it: two flushes at once cannot
+    // both send the same one.
     private fun flush() {
         prune()
         val h = core.host ?: return
         val pair = pairOf(h)
-        for (w in waiting.toList()) {
-            if (w.paused || w.host != h.id || w.pair != pair) continue
-            waiting.remove(w)
-            send(w.items, "send", UUID.randomUUID().toString(), w.cont)
+        val sending = ArrayList<Waiting>()
+        synchronized(waitingLock) {
+            for (w in waiting.toList()) {
+                if (w.paused || w.host != h.id || w.pair != pair) continue
+                if (waiting.remove(w)) sending.add(w)
+            }
+            if (sending.isNotEmpty()) saveWaiting()
         }
-        saveWaiting()
+        for (w in sending) send(w.items, "send", UUID.randomUUID().toString(), w.cont)
         core.changed()
     }
 
@@ -991,8 +1046,10 @@ class Files(core: Core) : Feature(core) {
             if (destination != null) return false
             val h = lastHost()
             if (kind != "send" || h == null || keepHours <= 0) return false
-            waiting.add(Waiting(UUID.randomUUID().toString(), items, if (items.size == 1) items[0].name else trCount(items.size, "item"), "", h.id, h.name, false, System.currentTimeMillis(), pairOf(h)))
-            saveWaiting()
+            synchronized(waitingLock) {
+                waiting.add(Waiting(UUID.randomUUID().toString(), items, if (items.size == 1) items[0].name else trCount(items.size, "item"), "", h.id, h.name, false, System.currentTimeMillis(), pairOf(h)))
+                saveWaiting()
+            }
             core.changed()
             return true
         }
@@ -1000,7 +1057,9 @@ class Files(core: Core) : Feature(core) {
         val unique = items.map { if (it.rel.contains('/')) return@map it; var n = it.name; var i = 2; while (!seen.add(n)) { n = it.name.substringBeforeLast('.') + " ${i++}" + it.name.substringAfterLast('.', "").let { e -> if (e.isEmpty()) "" else ".$e" } }; it.copy(name = n) }
         val bytes = unique.sumOf { it.size }
         val tops = unique.map { it.rel.ifEmpty { it.name }.substringBefore('/') }.toSet()
-        val out = OutBatch(batch, kind, if (tops.size == 1) tops.first() else trCount(tops.size, "item"), unique.size, bytes, photoSocket, destination?.route, destination?.name)
+        val owner = core.host // the computer this batch is for, kept for however it ends
+        val out = OutBatch(batch, kind, if (tops.size == 1) tops.first() else trCount(tops.size, "item"), unique.size, bytes, photoSocket, destination?.route, destination?.name,
+            owner?.id.orEmpty(), owner?.name.orEmpty(), owner?.let { pairOf(it) }.orEmpty())
         out.move = move
         if (photoSocket == null) outBatches[batch] = out
         if (kind == "send" && destination == null) {
