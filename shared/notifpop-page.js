@@ -103,10 +103,10 @@
       : st.notice === 'refused' ? t('Not sent') : '';
     $('notice').hidden = !$('notice').textContent;
     $('send').disabled = expired;
-    // The field is named for what it answers: the translated Reply and the app line as shown,
-    // never the notification's title or text. An app name is literal, never translated. With no
-    // app line there is nothing to add, so the plain translated Reply stays.
-    $('replyBox').setAttribute('aria-label', appLine ? `${t('Reply')} · ${appLine}` : t('Reply'));
+    // The field is named for what it answers: the translated Reply and the app alone, never the
+    // device, the notification's title or text. An app name is literal, never translated. With no
+    // app there is nothing to add, so the plain translated Reply stays even when a device is shown.
+    $('replyBox').setAttribute('aria-label', st.app ? `${t('Reply')} · ${st.app}` : t('Reply'));
     size();
   }
 

@@ -2,11 +2,11 @@
 // shared/notifpop-page.js + preload-notifpop.js + notifpop.js: Escape on an empty Reply ends the
 // typing protection and re-arms the timer, so three cancelled Replies do not pin every window and
 // drop every new pop-up; a non-empty draft keeps its protection. Also the Reply field's name: the
-// translated Reply and the app line as displayed, never the notification's title or text, and
-// plain Reply when no app is shown. The page, the preload and the manager are the real scripts,
-// with a synthetic DOM, window, IPC and a controlled clock (no real message, timer, device or
-// input), so a re-armed timer is proven by the stub window's closed flag, not only by the entry
-// leaving pop.wins.
+// translated Reply and the app alone, never the device, the notification's title or text, and
+// plain Reply when no app is shown even if a device is. The page, the preload and the manager are
+// the real scripts, with a synthetic DOM, window, IPC and a controlled clock (no real message,
+// timer, device or input), so a re-armed timer is proven by the stub window's closed flag, not
+// only by the entry leaving pop.wins.
 'use strict';
 
 const assert = require('assert');
@@ -313,22 +313,33 @@ function escape(page) {
     pop.closeAll();
   }
 
-  // The Reply field is named by the translated Reply and the app line as displayed, never by the
-  // notification's title or text; with no app shown, the plain translated Reply stays.
+  // The Reply field is named by the translated Reply and the app alone, never the device or the
+  // notification's title or text; with no app shown, the plain translated Reply stays even when a
+  // device is. The displayed app line keeps the device.
   {
     const pop = fresh();
     pop.show({ id: 'N', app: 'com.whatsapp', appName: 'WhatsApp', title: 'Fixture title', body: 'Fixture body', reply: true }, { from: 'Pixel 9' });
     await tick();
     const page = clickReply(pop, 'N');
     const box = page.document.els.replyBox;
-    assert.strictEqual(page.document.els.app.textContent, 'WhatsApp · Pixel 9', 'the app line shows the app and the device');
-    assert.strictEqual(box.getAttribute('aria-label'), 'Reply · WhatsApp · Pixel 9', 'the field is named by Reply and the displayed app line');
-    for (const leak of ['Fixture title', 'Fixture body']) {
-      assert.ok(!box.getAttribute('aria-label').includes(leak), `the name never carries the notification's ${leak}`);
+    assert.strictEqual(page.document.els.app.textContent, 'WhatsApp · Pixel 9', 'the app line still shows the app and the device');
+    assert.strictEqual(box.getAttribute('aria-label'), 'Reply · WhatsApp', 'the field is named by Reply and the app, not the device');
+    for (const leak of ['Pixel 9', 'Fixture title', 'Fixture body']) {
+      assert.ok(!box.getAttribute('aria-label').includes(leak), `the name never carries the ${leak}`);
     }
-    // An in-place update renames the field with the line it now shows.
+    // An in-place update renames the field with the app it now shows.
     pop.show({ id: 'N', app: 'com.whatsapp', appName: 'WhatsApp Business', title: 'Fixture title', reply: true });
-    assert.strictEqual(box.getAttribute('aria-label'), 'Reply · WhatsApp Business · Pixel 9', 'the name follows the displayed app line');
+    assert.strictEqual(page.document.els.app.textContent, 'WhatsApp Business · Pixel 9', 'the app line follows the update');
+    assert.strictEqual(box.getAttribute('aria-label'), 'Reply · WhatsApp Business', 'the name follows the app');
+    pop.closeAll();
+  }
+  {
+    const pop = fresh();
+    pop.show({ id: 'N', title: 'Fixture title', reply: true }, { from: 'Pixel 9' });
+    await tick();
+    const page = clickReply(pop, 'N');
+    assert.strictEqual(page.document.els.app.textContent, 'Pixel 9', 'the app line shows the device alone');
+    assert.strictEqual(page.document.els.replyBox.getAttribute('aria-label'), 'Reply', 'no app shown: the plain translated Reply remains, without the device');
     pop.closeAll();
   }
   {
