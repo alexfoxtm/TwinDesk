@@ -88,7 +88,10 @@
       if (text) e.textContent = text;
       return e;
     };
-    const pop = el('div', 'pair-pop mesh-pop');
+    // A native <dialog> shown with showModal(): the page behind it is inert, so it takes no clicks
+    // and no focus (a danger answer must not be reachable around). Without showModal, the old
+    // div-like dialog with its two-stop Tab trap is kept.
+    const pop = el('dialog', 'pair-pop mesh-pop');
     pop.setAttribute('role', 'dialog');
     pop.setAttribute('aria-modal', 'true');
     pop.setAttribute('aria-label', title);
@@ -100,18 +103,35 @@
     const actions = el('div', 'banner-actions');
     actions.append(no, yes);
     pop.append(body, actions);
-    const close = () => { document.removeEventListener('keydown', onKey, true); pop.remove(); };
+    let modal = false;
+    let done = false;
+    const close = () => {
+      if (done) return;
+      done = true;
+      document.removeEventListener('keydown', onKey, true);
+      pop.removeEventListener('cancel', onCancel);
+      if (modal && pop.open) { try { pop.close(); } catch (_) { /* already gone */ } }
+      pop.remove();
+    };
+    function onCancel(e) { e.preventDefault(); close(); onNo(); } // Escape: answered here, not by the browser
     function onKey(e) {
       if (e.key === 'Escape') { close(); onNo(); return; }
-      if (e.key !== 'Tab') return;
+      if (modal || e.key !== 'Tab') return;
       // Two stops: keep Tab and Shift+Tab between them (aria-modal promises it).
       if (e.shiftKey && document.activeElement === no) { e.preventDefault(); yes.focus(); }
       else if (!e.shiftKey && document.activeElement === yes) { e.preventDefault(); no.focus(); }
     }
     no.onclick = () => { close(); onNo(); };
     yes.onclick = () => { close(); onOk(); };
-    document.addEventListener('keydown', onKey, true);
     document.body.append(pop);
+    if (typeof pop.showModal === 'function') {
+      pop.addEventListener('cancel', onCancel);
+      try { pop.showModal(); modal = true; } catch (_) { pop.removeEventListener('cancel', onCancel); }
+    }
+    if (!modal) {
+      pop.setAttribute('open', '');
+      document.addEventListener('keydown', onKey, true);
+    }
     (danger ? no : yes).focus();
     return { pop, no, yes, close };
   }

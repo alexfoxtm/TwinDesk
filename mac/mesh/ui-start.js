@@ -415,8 +415,27 @@
     try { node.focus({ preventScroll: true }); } catch (_) { node.focus(); }
     return true;
   }
+  // A render replaces every tile, so the opener captured when the question opened may be detached.
+  // Its focus key finds the control for the same device in the list as it is now; the old node is
+  // used only while it is still in the document.
+  function focusOpener(opener) {
+    const key = opener && opener.dataset && opener.dataset.focusKey;
+    return focusBack((key && findByFocusKey($('phones'), key)) || opener);
+  }
+  // Nothing of that group is left to return to: the next device, else the one before it, else
+  // Show more, else a visible section. The list itself is skipped when it is empty (CSS hides it).
+  function focusNear(index) {
+    const all = forgetItems();
+    const next = all[index] || all[index - 1] || null;
+    const more = [...$('phones').children].find((n) => n.classList && n.classList.contains('phones-more'));
+    if (focusBack(next && (next.querySelector('.phone-tile') || next))) return;
+    if (focusBack(more)) return;
+    const sections = [...$('nav').querySelectorAll('.nav-item')];
+    if (focusBack(sections.find((n) => n.classList.contains('active')) || sections[0])) return;
+    focusBack($('phones').children.length ? $('phones') : null);
+  }
   // After a render: the group is gone, so the keyboard moves to the next device (else the one before
-  // it, else Show more, else the list). A group that changed under the answer is dropped.
+  // it, else Show more, else a visible section). A group that changed under the answer is dropped.
   function settleForget() {
     if (!forgetPending) return;
     const p = forgetPending;
@@ -425,16 +444,11 @@
       const now = lastTiles.find((t) => t.id === p.id);
       if (now && now.state === 'offline' && sameIds(forgetIds(now.forget), p.ids)) return;
       forgetPending = null;
-      if (!focusBack(item.querySelector('.tile-forget'))) focusBack(p.returnTo);
+      if (!focusOpener(p.returnTo)) focusNear(p.index);
       return;
     }
     forgetPending = null;
-    const all = forgetItems();
-    const next = all[p.index] || all[p.index - 1] || null;
-    const more = [...$('phones').children].find((n) => n.classList && n.classList.contains('phones-more'));
-    if (focusBack(next && (next.querySelector('.phone-tile') || next))) return;
-    if (focusBack(more)) return;
-    focusBack($('phones'));
+    focusNear(p.index);
   }
   function askForget(t, opener) {
     const ids = forgetIds(t.forget);
@@ -445,7 +459,7 @@
       title: tr('Forget {name}?', { name: t.name }),
       lines: [
         ...(ids.length > 1 ? [tr('{count} saved pairings for this device are removed.', { count: ids.length })] : []),
-        tr('This removes the pairing on both devices. You’ll need a new pairing code to connect it again.'),
+        tr('This removes the pairing on this device. You’ll need a new pairing code to connect it again.'),
       ],
       ok: tr('Forget'),
       danger: true,
@@ -453,7 +467,7 @@
       forgetOpen = false;
       const now = lastTiles.find((x) => x.id === t.id);
       if (!now || now.state !== 'offline' || !sameIds(forgetIds(now.forget), ids)) { // changed meanwhile: forget nothing
-        if (!focusBack(opener)) focusBack($('phones'));
+        if (!focusOpener(opener)) focusNear(0); // its control may be gone: the first device, else a section
         return;
       }
       forgetPending = { id: t.id, index: forgetItems().findIndex((n) => n.dataset.id === t.id), ids, returnTo: opener };
@@ -462,11 +476,11 @@
         if (ok.some(Boolean) || !forgetPending || forgetPending.id !== t.id) return; // some went: the next render settles it
         forgetPending = null;
         const item = forgetItems().find((n) => n.dataset.id === t.id) || null; // every id failed: stay on the control
-        if (!focusBack(item && item.querySelector('.tile-forget'))) focusBack(opener);
+        if (!focusBack(item && item.querySelector('.tile-forget')) && !focusOpener(opener)) focusNear(0);
       });
     }, () => {
       forgetOpen = false;
-      focusBack(opener); // Cancel and Escape put the keyboard back where it was
+      if (!focusOpener(opener)) focusNear(forgetItems().findIndex((n) => n.dataset.id === t.id)); // Cancel and Escape put the keyboard back where it was, on the control as it is now
     });
     return true;
   }

@@ -13550,3 +13550,71 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0, the `.nod
 The File Shelf sweep with TMPDIR=$HOME/orca/tmp hit ENOENT when the clash check used a shortened display path for a disk read. The normal sweep passed. Integrated the test-only change from 8c6d4702 to expand that prefix for the read, preserving the distinct-path and byte checks.
 
 Node v22.24.0 ran shared/test/drop-async.js with the normal temporary directory and with TMPDIR=$HOME/orca/tmp. Both exited 0. These are synthetic local writes. No transfer or application code changed.
+
+---
+
+# Receipt: Mesh Forget question HOLD fix (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-0def6ff5-8a4e147756bf9c56`, branch `t3/mesh-danger-dialog-fix`.
+- Base: clean checkout fast-forwarded `94eb6cd1..2705748a` (`git merge --ff-only 2705748a`). Local commit only; no push, no stash.
+- Scope: `shared/mesh-intro.js`, `mac/mesh/ui-start.js`, `mac/mesh/test/forget.test.js`, new `shared/test/ui-glass-danger.js`, `shared/ui-glass.css`, `mac/control.css`, `mac/mesh/control.css`, the nine `shared/lang` catalogs, `docs/tests.md`, this receipt. No real Forget, device or screen input, contact, signing, push, stash, delegation or heavy build.
+
+## Round 1 (the HOLD, as found on 2705748a)
+
+The read-only evidence `~/orca/tmp/mesh-forget-fixture/evidence/results.json` (Chrome 159 headless, synthetic peers, a recording `forgetPeer`) failed three probes:
+
+1. **Cancel after an unrelated rename redraw.** The rename rebuilt the list, so the captured opener was detached; Cancel called `focusBack(opener)` with no fallback and focus landed on `<body>`.
+2. **The last device removed.** `settleForget` fell back to `#phones`, but `#phones:empty` is `display: none`, so `focus()` did nothing and focus stayed on `<body>`.
+3. **Glass.** `.glass .btn.primary` in `ui-glass.css` (loaded after `ui-device.css`) repainted the danger answer with the accent fill.
+
+The review also held that the danger question was not truly modal (a `div` with `aria-modal`, while the page behind could still take clicks and focus), that the confirm line promised removal on both devices although `forgetPeer` unpairs only locally, and that the exact group re-check and eligibility must be preserved.
+
+The fixture's `results.json` is round 1's evidence; it was read only and is not altered here. Round 1 recorded no node exit in this receipt.
+
+## Round 2 (this fix)
+
+### What changed
+
+- `shared/mesh-intro.js`: `ask()` builds a native `<dialog>`. Where `showModal` exists it is shown modally, so the page behind is inert and takes no background click or focus; Escape is answered through the dialog's `cancel` event (prevented, then `onNo`), and the browser contains Tab. Without `showModal`, or if it throws, the dialog gets `open` and keeps the old two-stop Tab/Shift+Tab trap and its keydown Escape. A non-danger question still focuses its answer first; a danger one focuses Cancel. `confirm()` is unchanged.
+- `mac/mesh/ui-start.js`: Cancel/Escape, the changed-group path and a failed Forget return to the opener's **current** node, found by its `data-focus-key` in the list as it is now (the old node is used only while connected). One `focusNear(index)` falls back to the next device, the previous one, Show more, then the active (else first) sidebar section, never the empty `#phones`. The group re-check (`state === 'offline'` and the exact sorted ids) and eligibility are unchanged.
+- Catalogs: `This removes the pairing on this device. You’ll need a new pairing code to connect it again.` replaces the "both devices" line in all nine `shared/lang` catalogs. English is the key, so the old key is removed everywhere, not left beside the new one.
+- `shared/ui-glass.css`: `.glass .btn.primary.danger` keeps `var(--bad)` fill and border after the accent rule.
+- `mac/control.css` and `mac/mesh/control.css`: a modal `dialog.pair-pop` drops the pop's stand-in spread shadow, since the browser now paints `::backdrop` (0.35 black).
+
+### Regression first (AGENTS 1.4)
+
+The new assertions were written before the production change. The first red run of `mac/mesh/test/forget.test.js` hung while formatting a failed El comparison (the stub had no connectivity), so `isConnected` was modelled in the stub and object identity is compared with `assert.ok(a === b)`. The red run then failed the confirm line and the two dialog tests; tests 5-7 were measured after the `ui-start.js` edit, so their red proof is the mutant table below (the same base file, nothing else reverted).
+
+### Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; logs in `~/orca/tmp/t3-mesh-danger-dialog/logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Mesh Forget | `node mac/mesh/test/forget.test.js` | `0` (9 pass, 0 fail) |
+| Glass danger | `node shared/test/ui-glass-danger.js` | `0` (1 pass) |
+| Catalogs | `node shared/test/i18n.js` | `0` (3922 entries) |
+| Mac texts | `node shared/test/mac-i18n.js` | `0` |
+| Mac shell texts | `node shared/test/i18n-mac-shell.js` | `0` |
+| Mac i18n | `node shared/test/i18n-mac.js` | `0` |
+| Mac feature/general/window texts | `i18n-mac-features.js`, `i18n-mac-general.js`, `i18n-mac-window.js` | `0` each |
+| Sidebar renderer | `node mac/mesh/test/sidebar-rest.test.js` | `0` |
+| Phone pages | `NODE_PATH=<main checkout>/mac/node_modules node mac/mesh/test/phones.test.js` | `0` |
+| Modules | `node shared/test/modules.js` | `0` |
+| Glass banner | `node shared/test/ui-glass-updater-banner.js` | `0` |
+| Window chrome | `node mac/test/win-chrome.js` | `0` |
+| Syntax | `node --check` on the 16 changed `.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+Mutants (scratch tree `~/orca/tmp/t3-mesh-danger-dialog/base`, extracted from `2705748a`, with this tree's tests and catalogs; each reverts one fix):
+
+| Fix reverted | Command | Exit |
+|---|---|---|
+| `mac/mesh/ui-start.js` (its "both devices" line patched to the new text, so the text is not the cause) | `node mac/mesh/test/forget.test.js` | `1` (3 fail: changed-group fallback, Cancel after a rebuild, last removal) |
+| `shared/mesh-intro.js` | `node mac/mesh/test/forget.test.js` | `1` (2 fail: the native dialog, the no-showModal trap) |
+| `shared/ui-glass.css` | `node shared/test/ui-glass-danger.js` | `1` (the danger fill is the accent) |
+
+## Limits
+
+- The unit DOM is synthetic: `showModal`/`close` and focus are the stub's, so inertness itself is not measured; the test pins that the native modal API is used, and the browser is what guarantees the rest. No real Electron window or screen reader was run.
+- The Chrome fixture was read only and not rerun, because it writes its evidence into the shared folder. Its R1 expectations predate this fix: it expected the changed-group focus on `#phones` and the last-removal fallback to have `id="phones"`, while this fix moves those to a device tile and a visible section. A rerun would need those probes updated.
+- `forgetPeer` records only in the tests; no device was unpaired. The translations are checked by the key and placeholder tests, not by native speakers.
+- Only the checks above ran, not the full hosted gate or any Mac, Android or iOS build.

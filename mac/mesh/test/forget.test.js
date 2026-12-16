@@ -27,6 +27,7 @@ class El {
     this.disabled = false;
     this.style = { removeProperty() {} };
     this.focusCount = 0;
+    this.open = false;
     for (const [key, value] of Object.entries(props)) {
       if (key === 'attrs') for (const [name, v] of Object.entries(value)) this.setAttribute(name, v);
       else this[key] = value;
@@ -116,7 +117,15 @@ class El {
     if (this.doc) this.doc.activeElement = this;
   }
   click() { this.onclick?.({ stopPropagation() {}, preventDefault() {} }); }
-  addEventListener() {}
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter((f) => f !== fn); }
+  dispatch(type, ev) { for (const fn of [...(this.listeners[type] || [])]) fn(ev); }
+  // Only what is still in the document can take the keyboard: a tile replaced by a rebuild is not.
+  get isConnected() {
+    let n = this;
+    for (; n.parentElement; n = n.parentElement);
+    return !!(n.doc && n === n.doc.body);
+  }
 }
 
 // ---- the real sidebar renderer, in a vm with stubs ----
@@ -127,7 +136,7 @@ const stateFor = (peers) => ({ client: null, peers, phone: { nearby: [], connect
 async function boot(initial) {
   const elements = new Map();
   const document = { activeElement: null, body: new El('body'), getElementById: (id) => {
-    if (!elements.has(id)) { const e = new El('div', { id }); e.doc = document; elements.set(id, e); }
+    if (!elements.has(id)) { const e = new El('div', { id }); e.doc = document; document.body.append(e); elements.set(id, e); }
     return elements.get(id);
   } };
   document.body.doc = document;
@@ -235,16 +244,16 @@ test('one native Forget per device group: it asks once, names the device and the
   const forget = office.querySelector('.tile-forget');
   assert.ok(forget, 'the group has a Forget control');
   assert.equal(forget.tag, 'button', 'it is a native button');
-  assert.equal(forget.parentElement, office, 'it is the tile’s sibling');
+  assert.ok(forget.parentElement === office, 'it is the tile’s sibling');
   assert.equal(tile.contains(forget), false, 'never inside the tile');
-  assert.deepEqual(office.children, [tile, forget], 'DOM order: the tile, then its Forget');
+  assert.ok(office.children.length === 2 && office.children[0] === tile && office.children[1] === forget, 'DOM order: the tile, then its Forget');
   assert.equal(tile.querySelectorAll('*').some((n) => n.tag === 'button' || n.attrs.role === 'button'), false, 'no interactive control inside the tile');
   assert.equal(forget.getAttribute('aria-label'), 'Forget Office Mac');
   assert.equal(forget.getAttribute('aria-haspopup'), 'dialog');
   assert.equal(forget.tabIndex, 0, 'it is a tab stop');
   assert.equal(forget.onkeydown, undefined, 'no shortcut of its own');
   assert.equal(tile.onkeydown, undefined, 'none on the tile either');
-  assert.equal(shell.item('c').querySelector('.tile-forget'), null, 'a connected device has no Forget');
+  assert.ok(shell.item('c').querySelector('.tile-forget') === null, 'a connected device has no Forget');
 
   forget.click();
   assert.deepEqual(shell.forgotten, [], 'opening the question forgets nothing');
@@ -255,7 +264,7 @@ test('one native Forget per device group: it asks once, names the device and the
   assert.equal(ask.copy.danger, true);
   assert.deepEqual([...ask.copy.lines], [ // a fresh array: lines were built in the vm's realm
     '2 saved pairings for this device are removed.',
-    'This removes the pairing on both devices. You’ll need a new pairing code to connect it again.',
+    'This removes the pairing on this device. You’ll need a new pairing code to connect it again.',
   ]);
   forget.click();
   assert.equal(shell.asks.length, 1, 'one question at a time');
@@ -296,7 +305,7 @@ test('a failed Forget leaves the group and puts focus back on its control', asyn
   shell.asks[0].ok();
   await flush();
   assert.deepEqual(shell.forgotten, ['a']);
-  assert.equal(shell.document.activeElement, shell.forget('a'), 'focus returns to the control');
+  assert.ok(shell.document.activeElement === shell.forget('a'), 'focus returns to the control');
   shell.forget('a').click();
   assert.equal(shell.asks.length, 2, 'the flow is not left pending');
 });
@@ -308,46 +317,101 @@ test('the answer is re-checked: a group that changed or is no longer offline is 
   shell.asks[0].ok();
   await flush();
   assert.deepEqual(shell.forgotten, [], 'the group is no longer the one the question named');
+  // The tile is now the connected device's, with no Forget: the next device toward the answer.
+  assert.ok(shell.document.activeElement === shell.tile('b'), 'a visible control, not the detached opener or the list');
 });
 
-test('the question is a named dialog: Cancel first, a danger answer, Escape cancels, Tab stays inside', () => {
+test('Cancel after a rebuild returns to the current matching opener, not the replaced node', async () => {
+  const shell = await boot(stateFor([offline('a', 'Office Mac'), offline('b', 'Other')]));
+  const old = shell.forget('a');
+  old.click();
+  shell.publish(stateFor([offline('a', 'Office Mac'), offline('b', 'Renamed')])); // a new tile key: every tile is rebuilt
+  const fresh = shell.forget('a');
+  assert.ok(fresh !== old, 'the rebuild replaced the opener');
+  assert.equal(old.isConnected, false);
+  shell.asks[0].no();
+  assert.ok(shell.document.activeElement === fresh, 'Cancel puts the keyboard on the current control for that device');
+});
+
+test('removing the last device moves the keyboard to a visible control, not the empty list', async () => {
+  const shell = await boot(stateFor([offline('a', 'Office Mac')]));
+  shell.forget('a').click();
+  shell.asks[0].ok();
+  shell.publish(stateFor([])); // the group is gone, and #phones is empty (hidden by CSS)
+  await flush();
+  const active = shell.document.activeElement;
+  assert.ok(active, 'something has the keyboard');
+  assert.ok(active !== shell.document.getElementById('phones'), 'not the empty list');
+  assert.ok(active.classList.contains('nav-item'), 'a visible sidebar section');
+});
+
+// The question alone, in its own vm: `native` gives the elements showModal/close as a browser does.
+function askDoc(native) {
   const doc = {
     activeElement: null, listeners: {},
     body: null,
-    createElement(tag) { const e = new El(tag); e.doc = doc; return e; },
+    createElement(tag) {
+      const e = new El(tag);
+      e.doc = doc;
+      if (native) {
+        e.showModal = () => { e.open = true; e.shown = (e.shown || 0) + 1; };
+        e.close = () => { e.open = false; };
+      }
+      return e;
+    },
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
     removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter((f) => f !== fn); },
   };
   doc.body = new El('body'); doc.body.doc = doc;
   const window = { I18n: { t: (key, vars) => I18n.t(key, vars) } };
   runInNewContext(readFileSync(require.resolve('../../../shared/mesh-intro.js'), 'utf8'), { window, document: doc, FeatureArt: {} });
+  return { doc, ask: window.MeshIntro.ask };
+}
+
+test('a danger question is a native modal dialog: named, Cancel first, a danger answer, Escape cancels', () => {
+  const { doc, ask } = askDoc(true);
+  const seen = [];
+  const q = ask({ title: 'Forget Office Mac?', lines: ['body'], ok: 'Forget', danger: true }, () => seen.push('yes'), () => seen.push('no'));
+  assert.equal(q.pop.tag, 'dialog', 'a native dialog element');
+  assert.equal(q.pop.open, true, 'shown with showModal: the page behind takes no clicks and no focus');
+  assert.equal(q.pop.getAttribute('aria-label'), 'Forget Office Mac?', 'the dialog has an accessible name');
+  assert.match(q.yes.class, /(^|\s)danger(\s|$)/);
+  assert.match(q.yes.class, /(^|\s)primary(\s|$)/);
+  assert.equal(q.no.focusCount, 1, 'Cancel has the focus first');
+  assert.equal(q.yes.focusCount, 0);
+  assert.ok(doc.activeElement === q.no);
+  assert.equal((doc.listeners.keydown || []).length, 0, 'no manual trap beside the native one');
+  const ev = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+  q.pop.dispatch('cancel', ev);
+  assert.equal(ev.defaultPrevented, true, 'Escape is answered here, not left to the browser');
+  assert.deepEqual(seen, ['no'], 'Escape cancels');
+  assert.ok(q.pop.parentElement === null, 'closed and removed');
+  assert.equal(q.pop.open, false);
+
+  const plain = ask({ title: 'Turn on?', ok: 'Turn on' }, () => {}, () => {});
+  assert.equal(plain.yes.focusCount, 1, 'a non-danger question still focuses its answer first');
+  assert.equal(plain.no.focusCount, 0);
+});
+
+test('without showModal the question keeps the manual two-stop trap and Escape', () => {
+  const { doc, ask } = askDoc(false);
   const key = (k, shift = false) => {
     const ev = { key: k, shiftKey: shift, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
     for (const fn of [...(doc.listeners.keydown || [])]) fn(ev);
     return ev;
   };
   const seen = [];
-  const ask = window.MeshIntro.ask({ title: 'Forget Office Mac?', lines: ['body'], ok: 'Forget', danger: true }, () => seen.push('yes'), () => seen.push('no'));
-  assert.equal(ask.pop.getAttribute('role'), 'dialog');
-  assert.equal(ask.pop.getAttribute('aria-modal'), 'true');
-  assert.equal(ask.pop.getAttribute('aria-label'), 'Forget Office Mac?', 'the dialog has an accessible name');
-  assert.match(ask.yes.class, /(^|\s)danger(\s|$)/);
-  assert.match(ask.yes.class, /(^|\s)primary(\s|$)/);
-  assert.equal(ask.no.focusCount, 1, 'Cancel has the focus first');
-  assert.equal(ask.yes.focusCount, 0);
-  key('Escape');
-  assert.deepEqual(seen, ['no'], 'Escape cancels');
-  assert.equal(doc.listeners.keydown.length, 0, 'the dialog lets its keys go');
-
-  const second = window.MeshIntro.ask({ title: 'Forget?', ok: 'Forget', danger: true }, () => {}, () => {});
-  doc.activeElement = second.yes;
+  const q = ask({ title: 'Forget?', ok: 'Forget', danger: true }, () => seen.push('yes'), () => seen.push('no'));
+  assert.equal(q.pop.tag, 'dialog');
+  assert.equal(q.pop.getAttribute('open'), '', 'shown without the modal API');
+  assert.equal(q.no.focusCount, 1);
+  doc.activeElement = q.yes;
   assert.equal(key('Tab').defaultPrevented, true, 'Tab stays inside');
-  assert.equal(second.no.focusCount, 2);
-  doc.activeElement = second.no;
+  assert.equal(q.no.focusCount, 2);
+  doc.activeElement = q.no;
   assert.equal(key('Tab', true).defaultPrevented, true, 'Shift+Tab stays inside');
-  assert.equal(second.yes.focusCount, 1);
-
-  const plain = window.MeshIntro.ask({ title: 'Turn on?', ok: 'Turn on' }, () => {}, () => {});
-  assert.equal(plain.yes.focusCount, 1, 'a non-danger question still focuses its answer first');
-  assert.equal(plain.no.focusCount, 0);
+  assert.equal(q.yes.focusCount, 1);
+  key('Escape');
+  assert.deepEqual(seen, ['no']);
+  assert.equal(doc.listeners.keydown.length, 0, 'the dialog lets its keys go');
 });

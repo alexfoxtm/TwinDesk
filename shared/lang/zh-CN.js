@@ -518,7 +518,7 @@
   "Forget": "取消配对",
   "Forget {name}": "忘记 {name}",
   "Forget {name}?": "忘记 {name}？",
-  "This removes the pairing on both devices. You’ll need a new pairing code to connect it again.": "这会移除两台设备上的配对。重新连接需要使用新的配对码。",
+  "This removes the pairing on this device. You’ll need a new pairing code to connect it again.": "这会移除这台设备上的配对。重新连接需要使用新的配对码。",
   "{count} saved pairings for this device are removed.": "将移除该设备的 {count} 个已保存配对。",
   "How {name} appears on this computer": "{name} 在这台电脑上的显示方式",
   "Forget?": "确定取消配对？",

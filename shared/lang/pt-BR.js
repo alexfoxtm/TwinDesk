@@ -510,7 +510,7 @@
   "Forget": "Esquecer",
   "Forget {name}": "Esquecer {name}",
   "Forget {name}?": "Esquecer {name}?",
-  "This removes the pairing on both devices. You’ll need a new pairing code to connect it again.": "Isso remove o pareamento nos dois dispositivos. Você precisará de um novo código de pareamento para conectar de novo.",
+  "This removes the pairing on this device. You’ll need a new pairing code to connect it again.": "Isso remove o pareamento neste dispositivo. Você precisará de um novo código de pareamento para conectar de novo.",
   "{count} saved pairings for this device are removed.": "{count} pareamentos salvos deste dispositivo serão removidos.",
   "How {name} appears on this computer": "Como {name} aparece neste computador",
   "Forget?": "Esquecer?",

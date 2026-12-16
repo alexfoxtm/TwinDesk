@@ -500,7 +500,7 @@
   "Forget": "שכח",
   "Forget {name}": "שכח את {name}",
   "Forget {name}?": "לשכוח את {name}?",
-  "This removes the pairing on both devices. You’ll need a new pairing code to connect it again.": "הפעולה תסיר את הצימוד משני המכשירים. כדי לחבר אותו שוב תצטרך קוד צימוד חדש.",
+  "This removes the pairing on this device. You’ll need a new pairing code to connect it again.": "הפעולה תסיר את הצימוד מהמכשיר הזה. כדי לחבר אותו שוב תצטרך קוד צימוד חדש.",
   "{count} saved pairings for this device are removed.": "יוסרו {count} צימודים שמורים של המכשיר הזה.",
   "How {name} appears on this computer": "איך {name} מופיע במחשב הזה",
   "Forget?": "לשכוח?",

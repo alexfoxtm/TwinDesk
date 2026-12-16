@@ -518,7 +518,7 @@
   "Forget": "Olvidar",
   "Forget {name}": "Olvidar {name}",
   "Forget {name}?": "¿Olvidar {name}?",
-  "This removes the pairing on both devices. You’ll need a new pairing code to connect it again.": "Esto elimina el emparejamiento en ambos dispositivos. Necesitarás un nuevo código de emparejamiento para conectarlo de nuevo.",
+  "This removes the pairing on this device. You’ll need a new pairing code to connect it again.": "Esto elimina el emparejamiento en este dispositivo. Necesitarás un nuevo código de emparejamiento para conectarlo de nuevo.",
   "{count} saved pairings for this device are removed.": "Se eliminarán {count} emparejamientos guardados de este dispositivo.",
   "How {name} appears on this computer": "Cómo aparece {name} en este ordenador",
   "Forget?": "¿Olvidar?",
