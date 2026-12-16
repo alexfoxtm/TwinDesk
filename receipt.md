@@ -20832,3 +20832,47 @@ The compile slot at `~/orca/tmp/twindesk-compile-slot` was taken with this run's
 
 - The decision functions are tested, not an Activity, MediaProjection prompt, service lifecycle or live stream. The service wiring was compiled and read.
 - No device, emulator, APK or signing was used.
+
+# Receipt: Android pairing at the commit, round 2 (lane 617)
+
+- Worktree: `.t3/worktrees/twindesk/t3-dc9f2aa2-e2569a80c54bc518`, branch `t3/dc9f2aa2`.
+- Base: `e1bdb113` (the capture-reuse fix). No push, stash, device, signing or emulator.
+
+## 1. Host hello
+
+Fault: the token check read the guest record, and the commit later wrote that stale snapshot back (`Peer.hello`). A Forget between them was undone, and Forget only ended a connection that already had `peerId`.
+
+Fix: `GuestAdmission` (`Peer.kt`) checks and writes the record under `store`, the lock `Peer.forget` takes through the same class. It reads again at the commit; a forgotten record, or a re-pair under the same id with another token hash, is refused and the old snapshot is not written. The session identity (`hostWs`, role, id, name, os) is set in the same locked step. `PendingHellos` tracks sockets that said hello before committing; `Peer.forget` closes only that id's, clears the resume window, then ends a live session. Tests: `GuestAdmissionTest`, `PeerForgetTest` (production classes and `Peer.forget`).
+
+## 2. Unlock key
+
+Fault: `host.<id>` (the Keystore key id) survived Forget, and a Face/fingerprint prompt or key reply that began under one pairing could commit after a new pairing took the id.
+
+Fix: `PairRun` is a pairing generation; a welcome moves it and `Forget` moves it for that id. `Unlock.forget` deletes `host.<id>`, the Keystore key it names, a staged key, the waiting request and the per-id state. `Core.forget` calls it, and `Core.onLinkClosed` does too for `BAD_TOKEN`, so a refused token is a Forget. `prompt` captures the generation and `finish` commits only while it owns it; `unlock.saved` writes only while the staged key's generation is current. The same pairing reconnecting keeps the key. Tests: `PairRunTest`, `UnlockForgetTest` (production `PairRun`, `Unlock` and both Core routes).
+
+## 3. Resume welcome
+
+Fixed: `Link.promote` now publishes `ws` (and the alternate fields) inside the same `synchronized(store)` block as the saved-pair check, so Forget cannot land between them. The old socket's cancel moved after the block. Test: `LinkReconnectTest.aResumePublishesTheSessionBeforeItCanBeForgotten`, whose old socket blocks in `cancel`; it reads `ws` under the store lock while that cancel waits.
+
+Lock order relied on: `store` then `roundTripLock` (the `ws` setter), and `store` then the Peer monitor (`hosting()` from `ended()` in the hello commit). Nothing takes them the other way: `matches`, `sendForLive`, `terminalPrimary` and `checkRoundTrip` hold `roundTripLock` and read fields without the store, and Peer's synchronized methods do not read the store.
+
+## 4. Files receive
+
+The PUT receive already checks `inFiles[f.id] === f` before every chunk, and `Peer.forget` ends the session, whose `ended()` runs `inFailed` for each file: it closes the stream and deletes the pending MediaStore row, so no partial file stays visible. Added the same identity check at the start of the asynchronous `get(f)` so a queued fetch cannot run against a later pairing's link. No waiting-files code (`Files.kt`) was touched. No new test drives a real upload: the check needs a live HTTP body and the waiting queue belongs to another lane.
+
+## Exits
+
+| Check | Before | After |
+|---|---|---|
+| `./gradlew :app:testFullDebugUnitTest` for the seven classes, with the protections mutated back (stale-snapshot write, close-every-socket, no Forget clears, no generation guard, publish after cancel) | `1` (9 of 23 failed: `GuestAdmissionTest.aForgottenRecordIsNotWrittenBack`, `aNewPairingUnderTheSameIdIsNotOverwrittenByTheOldToken`, `aPendingHandshakeIsClosedOnlyForItsOwnDevice`; `LinkReconnectTest.aResumePublishesTheSessionBeforeItCanBeForgotten`; `PeerForgetTest.forgetEndsAResumableSessionAndThatDevicesPendingHelloOnly`; `UnlockForgetTest.aNewPairingUnderTheSameIdInheritsNoKey`, `aKeyReplyFromTheOldPairingIsNotWrittenIntoTheNewOne`, `forgetFromThePairedListDropsTheSavedKey`, `aRefusedTokenDropsTheSavedKeyToo`) | - |
+| The same task, fixed (`GuestAdmissionTest`, `PairRunTest`, `UnlockForgetTest`, `LinkReconnectTest`, `PeerForgetTest`, `PairSyncTest`, `CaptureGrantTest`) | - | `0` |
+| `UnlockForgetTest` alone with the prompt's generation guard removed | `1` (1 of 6 failed: `aPromptAnswerFromTheOldPairingNeitherSignsNorSends`) | - |
+| `git diff --check` | - | `0` |
+
+Runs took the compile slot at `~/orca/tmp/twindesk-compile-slot` with their own token and released only it. `GRADLE_USER_HOME` stayed isolated at `~/orca/tmp/twindesk-gradle-home`.
+
+## Limits
+
+- `UnlockForgetTest` exercises the saved pointer and the staged-key reply. The biometric prompt itself is not entered; `PairRunTest` covers the generation the prompt's answer is checked against.
+- The hello test covers the record and pending-socket classes plus `Peer.forget`; no real TLS handshake runs.
+- Capture and files decisions are tested as functions; no Activity, MediaProjection, live socket or device.

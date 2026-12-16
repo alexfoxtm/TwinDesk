@@ -950,6 +950,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
         companion.forget(id)
         taskAlerts.forget(id)
         laptopPower.forget(id)
+        unlock.forget(id)
         synchronized(store) {
             if (returnHost()?.id == id || embeddedTargetId == id) stopReturn()
             link.disconnectEmbedded(id)
@@ -1160,6 +1161,8 @@ class Core private constructor(val ctx: Context) : Link.Events {
     override fun onEmbeddedClosed(host: Host, code: String?) = onLinkClosed(host, code, embedded = true)
 
     private fun onLinkClosed(host: Host, code: String?, embedded: Boolean) {
+        // A refused token is a Forget too: the saved unlock key pointer and its Keystore keys go.
+        if (code == Proto.E.BAD_TOKEN) unlock.forget(host.id)
         debugLog.record(when (code) {
             Proto.E.BAD_TOKEN -> DebugLog.Event.PAIR_REVOKED
             Proto.E.REPLACED -> DebugLog.Event.SESSION_REPLACED
