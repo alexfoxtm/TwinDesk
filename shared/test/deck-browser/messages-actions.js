@@ -51,8 +51,9 @@ const msgState = () => ({
     const actions = await markActions();
     check('the Actions button appears in a Texts conversation with read state', actions !== null, { actions });
 
-    // --- Enter opens it ---
-    await clickSel(h, '.harness-actions');
+    // --- Enter opens it (a real key, on the focused button, not a click) ---
+    await evalIn(h, `document.querySelector('.harness-actions').focus(); true`);
+    await press(h, 'Enter');
     let s = await snap(h);
     check('Enter on Actions opens the menu with its first enabled item focused', s.actionsMenu && s.active.role === 'menuitem', s.active);
     await press(h, 'Escape');
