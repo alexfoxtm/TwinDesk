@@ -48,27 +48,39 @@ final class Files: Feature {
         guard let prompt = sharePrompt, prompt.id == id else { return }
         sharePrompt = nil
         // Cancelled: our copies go, and their records, so a restart cannot send them. The
-        // person's original file is not ours and stays where it is (discard checks the folder).
-        for url in prompt.files { discard(url); forgetRecord(url) }
+        // person's original file is not ours and stays where it is (only Outbox copies go).
+        waiting.dismissPrompt()
         core.changed()
     }
 
     func sendShare(_ id: UUID, to target: String) {
         guard let prompt = sharePrompt, prompt.id == id else { return }
-        sharePrompt = nil
         let name = target.isEmpty ? prompt.hostName : prompt.targets.first { $0.id == target }?.name ?? ""
-        guard let host = core.host, ShareOwner.goes(prompt.owner, to: ShareOwner(id: host.id, fp: host.fp, token: host.token)),
-              core.link.fileRouteCurrent(prompt.route),
-              target.isEmpty || shareTargets.contains(where: { $0.id == target }),
-              send(prompt.files, to: target, route: prompt.route) else {
-            // The computer or pairing changed: these files stay waiting for their own one.
-            requeue(prompt.files, prompt.owner)
-            shareError = tr("Couldn’t send to {name}", ["name": name.isEmpty ? tr("the computer") : name])
-            core.changed()
-            return
+        let sent = waiting.sendPrompt { [weak self] urls in
+            guard let self, let host = self.core.link.fileSession()?.host,
+                  ShareOwner.goes(prompt.owner, to: ShareOwner(id: host.id, fp: host.fp, token: host.token)) else { return false }
+            if target.isEmpty {
+                // The same session: a move from Bluetooth to Wi-Fi keeps the send (fast transfer,
+                // no route). A changed session or pairing sends nothing.
+                guard self.core.link.fileRouteSessionCurrent(prompt.route), self.send(urls) else { return false }
+            } else {
+                guard self.core.link.fileRouteCurrent(prompt.route),
+                      self.shareTargets.contains(where: { $0.id == target }),
+                      self.send(urls, to: target, route: prompt.route) else { return false }
+            }
+            return true
         }
-        // Sent: their records go now, so a restart after this cannot send them a second time.
-        for url in prompt.files { forgetRecord(url) }
+        if !sent {
+            shareError = tr("Couldn’t send to {name}", ["name": name.isEmpty ? tr("the computer") : name])
+        }
+        sharePrompt = nil
+        if sent {
+            flushShares()
+        } else {
+            // After the sheet's own dismissal, so its setter cannot dismiss the new prompt:
+            // a failed choice asks again, it never turns into another recipient.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.flushShares() }
+        }
         core.changed()
     }
 
@@ -274,8 +286,10 @@ final class Files: Feature {
         if let prompt = sharePrompt {
             sharePrompt = nil
             // Not lost: they wait for that same computer and pairing to come back.
-            requeue(prompt.files, prompt.owner)
+            waiting.closePrompt()
             shareError = tr("Couldn’t send to {name}", ["name": prompt.hostName])
+        } else if waiting.prompt != nil {
+            waiting.closePrompt()
         }
         for file in outgoing { file.state = "cancelled"; file.stop?() }
         for f in incoming.values { try? f.handle.close(); try? FileManager.default.removeItem(at: f.url) }
@@ -637,176 +651,133 @@ final class Files: Feature {
     // Documents/Inbox: they go to the computer, from a folder of ours (Inbox is read-only for us).
     // Each belongs to the computer and pairing current when it was shared (nil: none was paired,
     // so the first one paired may take it), never to whichever computer connects next.
-    private struct PendingShare: Equatable {
-        let url: URL
-        let owner: ShareOwner?
-    }
-    private var pendingShares: [PendingShare] = []
-
     // Where the waiting copies live, and where their records do. Caches may be purged by iOS
     // (then a record's file is missing and the entry is dropped, never sent); Application
     // Support is not purged, so the record itself survives.
     static var outboxDir: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Outbox", isDirectory: true)
     }
+    static var inboxDir: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Inbox", isDirectory: true)
+    }
     private let records = ShareRecordStore(
         dir: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("TwinDesk", isDirectory: true)
             .appendingPathComponent("ShareOutbox", isDirectory: true))
-    private var restoredWaiting = false
+    private var waiting: WaitingShares!
+    private var retryFlush: DispatchWorkItem?
 
-    // The pairing a share taken now belongs to: the session's computer, else the one last used
-    // or first paired. Nil only when no computer is paired.
-    private var currentShareOwner: ShareOwner? {
-        let host = core.host ?? core.store.lastHostId.flatMap { core.store.host($0) } ?? core.store.hosts().first
-        guard let host else { return nil }
-        return ShareOwner(id: host.id, fp: host.fp, token: host.token)
+    override init(_ core: Core) {
+        super.init(core)
+        waiting = WaitingShares(outbox: Self.outboxDir, inbox: Self.inboxDir,
+                                temporary: FileManager.default.temporaryDirectory, records: records)
+        waiting.transport = { [weak self] urls in self?.send(urls) ?? false }
+        // Read the waiting list back before any new share is accepted. If the pairing store
+        // cannot be read now (locked), nothing is deleted and the next flush tries again.
+        waiting.restore(hosts: shareHosts())
     }
 
-    private func requeue(_ urls: [URL], _ owner: ShareOwner?) {
-        pendingShares.insert(contentsOf: urls.map { PendingShare(url: $0, owner: owner) }, at: 0)
+    // What the app knows about pairings now, with the session's computer and route read
+    // together. saved nil: the store could not be read, which is not "no computer paired".
+    private func shareHosts() -> WaitingShares.Hosts { shareHosts(core.link.fileSession()) }
+
+    private func shareHosts(_ session: (host: Computer, route: Link.FileRoute)?) -> WaitingShares.Hosts {
+        let saved = core.store.hostsRead()?.map { ShareOwner(id: $0.id, fp: $0.fp, token: $0.token) }
+        let connected = session.map { ShareOwner(id: $0.host.id, fp: $0.host.fp, token: $0.host.token) }
+        return WaitingShares.Hosts(connected: connected, saved: saved, lastUsed: core.store.lastHostId)
+    }
+
+    // The owner a share taken now belongs to, decided once: the share keeps it even if another
+    // computer is connected when its bytes have arrived. The route comes from the same read.
+    func shareCapture() -> (owner: ShareOwner?, known: Bool, route: Link.FileRoute?) {
+        let session = core.link.fileSession()
+        switch WaitingShares.choice(shareHosts(session)) {
+        case .known(let owner): return (owner, true, session?.route)
+        case .unknown: return (nil, false, session?.route)
+        }
     }
 
     func importInbox() {
-        restoreWaiting()
         let fm = FileManager.default
-        let inbox = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Inbox", isDirectory: true)
-        guard let items = try? fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil), !items.isEmpty else { return flushShares() }
+        guard let items = try? fm.contentsOfDirectory(at: Self.inboxDir, includingPropertiesForKeys: nil), !items.isEmpty else { return flushShares() }
         for u in items { adopt(u) }
         flushShares()
     }
 
-    // At the next start (the first time the app is active in this process): the waiting list is
-    // read back from its records. A record that is damaged, whose copy is gone, or whose computer
-    // is no longer paired is never sent: only our copy under Caches/Outbox is deleted. A copy with
-    // no record (shared before records existed) is left as it was, as today.
-    private func restoreWaiting() {
-        guard !restoredWaiting else { return }
-        restoredWaiting = true
-        let fm = FileManager.default
-        let hosts = core.store.hosts().map { ShareOwner(id: $0.id, fp: $0.fp, token: $0.token) }
-        for found in records.load() {
-            let dir = Self.outboxDir.appendingPathComponent(found.key, isDirectory: true)
-            guard let record = found.record else {
-                // Damaged: never sent. Its folder holds only copies we made.
-                try? fm.removeItem(at: dir)
-                records.remove(found.key)
-                continue
-            }
-            let url = dir.appendingPathComponent(record.file)
-            switch ShareOwner.restore(record, fileExists: fm.fileExists(atPath: url.path), hosts: hosts) {
-            case .wait(let owner):
-                if !pendingShares.contains(where: { $0.url == url }) {
-                    pendingShares.append(PendingShare(url: url, owner: owner))
-                }
-            case .discard:
-                discard(url)
-                records.remove(found.key)
-            }
-        }
+    // A file handed to us (onOpenURL with a file, the Inbox, a drop): kept in Caches/Outbox
+    // until sent. Only staging files are moved; the person's own file is copied.
+    func adopt(_ url: URL) {
+        waiting.adopt(url, hosts: shareHosts())
     }
 
-    // A file handed to us (onOpenURL with a file, the Inbox): kept in Caches/Outbox until sent.
-    func adopt(_ url: URL) {
-        let fm = FileManager.default
-        let out = Self.outboxDir
-        try? fm.createDirectory(at: out, withIntermediateDirectories: true)
-        let dest = out.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try? fm.createDirectory(at: dest, withIntermediateDirectories: true)
-        let target = dest.appendingPathComponent(url.lastPathComponent)
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        // Ours (Inbox, a temporary copy): moved. Anyone else's (opened in place from the Files app,
-        // LSSupportsOpeningDocumentsInPlace): copied, the original stays where it is.
-        let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path
-        let mine = url.resolvingSymlinksInPath().path.hasPrefix(home + "/") || url.path.hasPrefix(FileManager.default.temporaryDirectory.path)
-        if !mine || (try? fm.moveItem(at: url, to: target)) == nil { try? fm.copyItem(at: url, to: target) }
-        if fm.fileExists(atPath: target.path) {
-            let owner = currentShareOwner
-            pendingShares.append(PendingShare(url: target, owner: owner))
-            remember(target, owner)
-        }
+    func adopt(_ url: URL, owner: ShareOwner?) {
+        waiting.adopt(url, owner: owner)
     }
 
     // Files already in Outbox (ShareIn): sent now, or once connected.
     func queue(_ urls: [URL]) {
-        let owner = currentShareOwner
-        pendingShares.append(contentsOf: urls.map { PendingShare(url: $0, owner: owner) })
-        for url in urls { remember(url, owner) }
+        waiting.queue(urls, hosts: shareHosts())
         flushShares()
     }
 
-    // The record that lets a waiting copy survive a restart: its Outbox folder is the key, the
-    // file's name is in it. Only copies under Outbox are recorded.
-    private func remember(_ url: URL, _ owner: ShareOwner?) {
-        guard isOurs(url) else { return }
-        records.put(ShareOwner.record(file: url.lastPathComponent, owner: owner), for: url.deletingLastPathComponent().lastPathComponent)
-    }
-
-    private func forgetRecord(_ url: URL) {
-        guard isOurs(url) else { return }
-        records.remove(url.deletingLastPathComponent().lastPathComponent)
-    }
-
-    private func isOurs(_ url: URL) -> Bool {
-        url.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL == Self.outboxDir.standardizedFileURL
+    func queue(_ urls: [URL], owner: ShareOwner?) {
+        waiting.queue(urls, owner: owner)
+        flushShares()
     }
 
     func flushShares() {
-        guard core.connected, !pendingShares.isEmpty, sharePrompt == nil, let host = core.host,
-              let route = core.link.fileRoute() else { return }
-        // Only what belongs to the computer connected now: another's waits for its own, and a
-        // share made before any was paired goes to the first one.
-        let now = ShareOwner(id: host.id, fp: host.fp, token: host.token)
-        let ready = pendingShares.filter { ShareOwner.goes($0.owner, to: now) }
-        guard !ready.isEmpty else { return }
-        pendingShares.removeAll { p in ready.contains(where: { $0.url == p.url }) }
-        let list = ready.map(\.url)
-        let targets = shareTargets
-        if !targets.isEmpty {
-            sharePrompt = SharePrompt(files: list, route: route, hostName: core.host?.name ?? tr("the computer"), targets: targets, owner: now)
-            core.changed()
-        } else if send(list, route: route) {
-            for url in list { forgetRecord(url) }
+        let session = core.link.fileSession()
+        let hosts = shareHosts(session)
+        let route = session?.route
+        // An ordinary send needs no route (fast transfer, and a transport move keeps the batch);
+        // only the sheet's targets are tied to one.
+        waiting.flush(hosts: hosts, targets: !shareTargets.isEmpty && route != nil,
+                      alsoLive: Set(outgoing.map(\.url)))
+        syncPrompt(route: route)
+        if waiting.needsRetry && core.connected && sharePrompt == nil {
+            retryFlushAfterAMoment()
         } else {
-            pendingShares.insert(contentsOf: ready, at: 0) // the route changed under us: still waiting
+            retryFlush?.cancel()
+            retryFlush = nil
         }
     }
 
-    var waitingShares: Int { pendingShares.count }
+    // A refused send stays waiting while the computer is still connected: try it again shortly
+    // instead of leaving it until the next unrelated change.
+    private func retryFlushAfterAMoment() {
+        guard retryFlush == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.retryFlush = nil
+            self.flushShares()
+        }
+        retryFlush = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    // The sheet follows the waiting list: shown when it has a prompt, gone when it has none (or
+    // no targets are left to show).
+    private func syncPrompt(route: Link.FileRoute?) {
+        guard let p = waiting.prompt else { sharePrompt = nil; return }
+        guard let route, !shareTargets.isEmpty else {
+            waiting.closePrompt(ask: true) // no targets: wait for a new choice, never auto-send
+            sharePrompt = nil
+            return
+        }
+        if sharePrompt == nil {
+            sharePrompt = SharePrompt(files: p.files, route: route, hostName: core.link.fileSession()?.host.name ?? tr("the computer"),
+                                      targets: shareTargets, owner: p.owner)
+        }
+    }
+
+    var waitingShares: Int { waiting.waitingCount }
 
     // A forgotten computer takes its waiting shares with it. Only our copies in Caches/Outbox
     // are deleted, never the person's original file.
     func forget(_ id: String) {
-        let gone = pendingShares.filter { $0.owner?.belongs(to: id) == true }
-        pendingShares.removeAll { $0.owner?.belongs(to: id) == true }
-        var urls = gone.map(\.url)
-        if let prompt = sharePrompt, prompt.owner.belongs(to: id) {
-            urls.append(contentsOf: prompt.files)
-            sharePrompt = nil
-        }
-        // A record for that computer still on disk (its copy not held here): drop it too.
-        for found in records.load() where found.record?.id == id {
-            if let record = found.record {
-                urls.append(Self.outboxDir.appendingPathComponent(found.key, isDirectory: true)
-                    .appendingPathComponent(record.file))
-            }
-            records.remove(found.key)
-        }
-        for url in urls { discard(url); forgetRecord(url) }
-        if !urls.isEmpty { core.changed() }
-    }
-
-    private func discard(_ url: URL) {
-        let fm = FileManager.default
-        let out = Self.outboxDir.standardizedFileURL
-        guard url.standardizedFileURL.path.hasPrefix(out.path + "/") else { return }
-        try? fm.removeItem(at: url)
-        let dir = url.deletingLastPathComponent()
-        if dir.deletingLastPathComponent().standardizedFileURL == out,
-           (try? fm.contentsOfDirectory(atPath: dir.path))?.isEmpty == true {
-            try? fm.removeItem(at: dir)
-        }
+        waiting.forget(id)
+        if sharePrompt?.owner.belongs(to: id) == true { sharePrompt = nil }
+        core.changed()
     }
 
     // Files picked here (document picker, photos, the share sheet's inbox): offered to the computer.

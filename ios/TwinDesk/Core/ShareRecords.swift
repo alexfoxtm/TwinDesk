@@ -1,5 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The waiting-share list read back after a restart, without ever writing a pairing token: an
+// The waiting-share records read back after a restart, without ever writing a pairing token: an
 // entry's record keeps its computer id in the clear and a salted SHA-256 of id, fingerprint and
 // token. A record that is damaged, whose copy is gone, or whose computer is no longer paired is
 // never sent: only its own copy under Caches/Outbox is deleted.
@@ -13,10 +13,11 @@ struct ShareRecord: Codable, Equatable {
     let proof: String
 }
 
-// What the next start does with a record it found.
-enum ShareRestore: Equatable {
-    case wait(ShareOwner?) // still waiting for that computer (nil: the first one paired)
-    case discard // never sent; only our copy is deleted
+// What the waiting list needs of its records, so ios/test can run it with a store that fails.
+protocol ShareRecordSink {
+    func load() -> [ShareRecordStore.Found]
+    @discardableResult func put(_ record: ShareRecord, for key: String) -> Bool
+    @discardableResult func remove(_ key: String) -> Bool
 }
 
 extension ShareOwner {
@@ -44,22 +45,13 @@ extension ShareOwner {
         let salt = newSalt()
         return owner?.record(file: file, salt: salt) ?? ShareRecord(file: file, id: "", salt: salt, proof: "")
     }
-
-    // A record read at the next start: may it still be sent?
-    // Damaged or its file gone: no. The same computer and pairing: yes. An ownerless share: to
-    // the first computer paired, as before. Anything else: no, and only our copy goes.
-    static func restore(_ record: ShareRecord?, fileExists: Bool, hosts: [ShareOwner]) -> ShareRestore {
-        guard let record, fileExists else { return .discard }
-        if record.id.isEmpty { return .wait(nil) }
-        return hosts.first { $0.owns(record) }.map { .wait($0) } ?? .discard
-    }
 }
 
 // One small JSON record per Outbox folder, kept in Application Support: iOS purges Caches, and a
 // record that outlives its copy is what lets the next start drop that entry instead of sending
 // it. Written with complete-until-first-unlock protection: readable after the first unlock (the
 // app runs in the background while the phone is locked), never before it.
-struct ShareRecordStore {
+struct ShareRecordStore: ShareRecordSink {
     let dir: URL
 
     struct Found: Equatable {
@@ -95,15 +87,22 @@ struct ShareRecordStore {
             && key.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-" }
     }
 
-    func put(_ record: ShareRecord, for key: String) {
-        guard Self.safe(key), let data = try? JSONEncoder().encode(record) else { return }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? data.write(to: dir.appendingPathComponent(key + ".json"),
-                        options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    @discardableResult
+    func put(_ record: ShareRecord, for key: String) -> Bool {
+        guard Self.safe(key), let data = try? JSONEncoder().encode(record) else { return false }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: dir.appendingPathComponent(key + ".json"),
+                           options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return true
+        } catch { return false }
     }
 
-    func remove(_ key: String) {
-        guard Self.safe(key) else { return }
-        try? FileManager.default.removeItem(at: dir.appendingPathComponent(key + ".json"))
+    @discardableResult
+    func remove(_ key: String) -> Bool {
+        guard Self.safe(key) else { return false }
+        let url = dir.appendingPathComponent(key + ".json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return true }
+        do { try FileManager.default.removeItem(at: url); return true } catch { return false }
     }
 }

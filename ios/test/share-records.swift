@@ -36,17 +36,9 @@ struct ShareRecordsTest {
         let rb = a.record(file: "file.txt", salt: ShareOwner.newSalt())
         precondition(rb.salt != ra.salt && rb.proof != ra.proof, "each entry has its own salt and proof")
 
-        // 4. What the next start decides.
-        precondition(ShareOwner.restore(ra, fileExists: true, hosts: [aAgain]) == .wait(aAgain), "the same pairing still waits")
-        precondition(ShareOwner.restore(ra, fileExists: true, hosts: [b]) == .discard, "a forgotten or other computer is never sent")
-        precondition(ShareOwner.restore(ra, fileExists: true, hosts: [aRepaired]) == .discard, "its id repaired is never sent")
-        precondition(ShareOwner.restore(ra, fileExists: false, hosts: [aAgain]) == .discard, "a missing copy is never sent")
-        precondition(ShareOwner.restore(nil, fileExists: true, hosts: [aAgain]) == .discard, "a damaged record is never sent")
-        let unowned = ShareOwner.record(file: "u.txt", owner: nil)
-        precondition(ShareOwner.restore(unowned, fileExists: true, hosts: [b]) == .wait(nil), "an ownerless share goes to the first computer paired")
-
-        // 5. The store across a restart: a sent entry's record is gone, a damaged one is reported
+        // 4. The store across a restart: a sent entry's record is gone, a damaged one is reported
         //    as damaged (so its copy is deleted, never sent), and a bad path is refused.
+        let unowned = ShareOwner.record(file: "u.txt", owner: nil)
         let base = fm.temporaryDirectory.appendingPathComponent("td-share-records-\(UUID().uuidString)")
         try! fm.createDirectory(at: base, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: base) }
@@ -76,14 +68,14 @@ struct ShareRecordsTest {
         try! fm.createDirectory(at: base.appendingPathComponent("folder-5.json"), withIntermediateDirectories: true)
         precondition(!ShareRecordStore(dir: base).load().contains { $0.key == "folder-5" }, "a record that cannot be read is neither sent nor deleted")
 
-        // Files.swift is where this decision is used: restored at start, recorded when waiting,
-        // dropped when sent, cancelled or forgotten.
+        // Files.swift is where these records are used: restored at start, flushed, and dropped
+        // when sent, cancelled or forgotten.
         let root = URL(fileURLWithPath: fm.currentDirectoryPath)
         let files = (try? String(contentsOf: root.appendingPathComponent("ios/TwinDesk/Core/Files.swift"), encoding: .utf8)) ?? ""
-        precondition(files.contains("restoreWaiting()"), "Files restores the waiting list at start")
-        precondition(files.contains("ShareOwner.restore("), "Files asks the restore decision")
-        precondition(files.contains("records.put("), "a waiting share is recorded")
-        precondition(files.contains("forgetRecord("), "a sent, cancelled or forgotten share drops its record")
+        precondition(files.contains("waiting.restore("), "Files restores the waiting list at start")
+        precondition(files.contains("waiting.flush("), "Files asks the waiting decisions")
+        precondition(files.contains("waiting.forget("), "Forget reaches the waiting list")
+        precondition(files.contains("waiting.dismissPrompt("), "Cancel drops the prompt's records")
         print("share records: same pairing only, no token stored, damaged or missing never sent, sent once")
     }
 }
