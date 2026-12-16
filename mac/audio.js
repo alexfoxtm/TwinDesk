@@ -52,15 +52,16 @@ class Audio extends EventEmitter {
       this._idle();
       this._syncAudioSticky();
     });
-    server.on(`t:${P.T.AUDIO_ROUTE}`, (m) => this.routes.onRoute(m)); // the sender's pick of our speakers, its sync
-    server.on(`t:${P.T.AUDIO_OUTS}`, (m) => this.routes.onOuts(m)); // the receiver's speakers for our sound
-    server.on(`t:${P.T.AUDIO_POLICY}`, (m) => {
+    const on = (t, fn) => server.on(`t:${t}`, (m, ctx) => this._fromLive(ctx) && fn(m));
+    on(P.T.AUDIO_ROUTE, (m) => this.routes.onRoute(m)); // the sender's pick of our speakers, its sync
+    on(P.T.AUDIO_OUTS, (m) => this.routes.onOuts(m)); // the receiver's speakers for our sound
+    on(P.T.AUDIO_POLICY, (m) => {
       this.peerAccepts = m.accept === true;
       this.evaluate();
     });
-    server.on(`t:${P.T.AUDIO_OFFER}`, (m) => m.dir === 'w2m' && this._onOffer(m));
-    server.on(`t:${P.T.AUDIO_STOP}`, (m) => m.dir === 'w2m' && this._stopRecv());
-    for (const t of [P.T.AUDIO_ANSWER, P.T.AUDIO_ICE]) server.on(`t:${t}`, (m) => this._toWin('remote', m));
+    on(P.T.AUDIO_OFFER, (m) => m.dir === 'w2m' && this._onOffer(m));
+    on(P.T.AUDIO_STOP, (m) => m.dir === 'w2m' && this._stopRecv());
+    for (const t of [P.T.AUDIO_ANSWER, P.T.AUDIO_ICE]) on(t, (m) => this._toWin('remote', m));
     stream.on('change', () => this.evaluate()); // the screen may have started/stopped carrying sound
 
     ipcMain.on('audio:out', (e, m) => {
@@ -93,6 +94,13 @@ class Audio extends EventEmitter {
     const c = this.server.current;
     const consent = this.meshHub.consent; // this device's own pair (shared/consent.js)
     return consent && c ? !!consent.get(c.deviceId, 'audio', key === 'send' ? 'out' : 'in') : cur;
+  }
+
+  // Direct still delivers what a replaced socket sends (peer.js _deliver): only the live peer's sound
+  // messages count. Multi-device does not need it: each Audio's route hears its one device only, and its
+  // `current` is a new object on every read (shared/hub-route.js viewOf), so identity would drop them all.
+  _fromLive(ctx) {
+    return !!this.meshHub || (!!ctx && ctx === this.server.current);
   }
 
   _syncAudioSticky() {

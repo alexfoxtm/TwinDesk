@@ -22161,3 +22161,34 @@ New test `mac/test/apps-replaced-socket.js` drives all four types: a stale socke
 - Mutants, one handler's guard removed at a time, each restored after: APPS_LIST exit 1 (`apps.list: a replaced socket does not appsList`), APP_LAUNCH exit 1 (`app.launch: a replaced socket does not appLaunch`), APP_FOCUS exit 1 (`app.focus: a replaced socket does not appFocus`), APP_CLOSE exit 1 (`app.close: a replaced socket does not appClose`).
 
 `docs/tests.md` was not changed: it has no row for `mac/apps.js` (its Apps behaviour is covered by the Slot 0 guard row, which stays green).
+
+# Receipt: sound messages from a replaced socket (lane 773, `t3/773-audio-live`)
+
+Base `61bcb5258b9c6d45a9f7515d49613e99fa23f772`. Code, test and the `docs/tests.md` row: `edbc0ac6`. This section is the commit after it.
+
+## What was wrong
+
+In Direct, `mac/peer.js` delivers a message from a socket that is no longer `server.current`, with its ctx. `mac/audio.js` ignored the ctx, so a replaced socket could change the speakers, what the peer accepts, start or stop the receive, and feed an answer or ICE to the sound window.
+
+## What changed
+
+- `mac/audio.js`: the seven `audio.*` handlers return unless `_fromLive(ctx)`. Without a mesh hub that is `ctx === server.current`. With one it is always true: the route already hears one device, and its `current` is a new object on every read.
+- `mac/test/audio-start-race.js`: its live messages now carry `server.current`, as `peer.js` sends them. It emitted them with no ctx, and the guard refuses that (exit 1 before this edit).
+
+## Tests (each file alone, at `edbc0ac6`, Node 26.15.0)
+
+| Run | Exit |
+|---|---|
+| `node mac/test/audio-start-race.js` | 0 |
+| `node mac/test/audio-route-owner.js` | 0 |
+| `node mac/test/audio-replaced-socket.js` | 0 |
+| `audio-replaced-socket.js`, guard made to always handle | 1 (`audio.policy from a replaced socket, first time`) |
+| `audio-replaced-socket.js`, `mac/audio.js` from the base | 1 (the same assertion) |
+| `audio-replaced-socket.js`, one handler unguarded at a time (route, outs, policy, offer, stop, answer with ice) | 1 each |
+| `audio-replaced-socket.js`, guard by identity with a mesh hub too | 1 (`a mesh route’s message is not dropped by identity`) |
+| `audio-replaced-socket.js`, guard restored | 0 |
+
+## What was not checked
+
+- No mesh session ran with the real `Audio`. The test's mesh case is a stand-in for the `current` getter only. `mac/mesh/test/audioset.test.js` exits 0, but it uses its own fake Audio, so it says nothing about this guard.
+- Electron, a device and real sound were not used.

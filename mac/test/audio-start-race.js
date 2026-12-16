@@ -56,7 +56,7 @@ function fixture() {
   {
     const { a, server, settings, acquire, released } = fixture();
     server.emit('client');
-    server.emit('t:audio.policy', { accept: true });
+    server.emit('t:audio.policy', { accept: true }, server.current);
     await tick(); // the window loaded, the capture is pending
     settings.audio.send = false;
     a.applySettings();
@@ -73,7 +73,7 @@ function fixture() {
   {
     const { a, server, settings, acquire } = fixture();
     server.emit('client');
-    server.emit('t:audio.policy', { accept: true });
+    server.emit('t:audio.policy', { accept: true }, server.current);
     await tick();
     settings.audio.send = false;
     a.applySettings();
@@ -90,7 +90,7 @@ function fixture() {
     const { a, server, settings } = fixture();
     settings.audio.send = false;
     server.emit('client');
-    server.emit('t:audio.offer', { dir: 'w2m', session: 7, sdp: 'x' });
+    server.emit('t:audio.offer', { dir: 'w2m', session: 7, sdp: 'x' }, server.current);
     settings.audio.receive = false;
     a.applySettings();
     const win = wins[wins.length - 1];
