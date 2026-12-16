@@ -45,34 +45,40 @@ function worker(cache) {
   const cache = new Map();
   const first = worker(cache);
 
-  // No pairing yet: only the app's name, with nothing of the push.
+  // No marker: an updated worker on a page that was paired before it still shows the content.
   await first.push({ title: 'Secret mail', body: 'the code is 123456', kind: 'notifs' });
   assert.strictEqual(first.shown.length, 1);
-  assert.strictEqual(first.shown[0].title, 'TwinDesk');
-  assert.strictEqual(first.shown[0].opts.body, '');
-  assert.ok(!JSON.stringify(first.shown[0].opts).includes('Secret') && !JSON.stringify(first.shown[0].opts).includes('123456'), 'nothing of the push is shown');
-  assert.strictEqual(Object.keys(first.shown[0].opts.data).length, 0, 'and it carries no action');
+  assert.strictEqual(first.shown[0].title, 'Secret mail', 'a missing marker means paired');
 
-  // A push with no data is the same.
-  await first.push(null);
+  // Forget writes the unpaired marker: nothing of the push is shown, only the app's name.
+  await first.setPairing(false);
+  await first.push({ title: 'Secret mail', body: 'the code is 123456', kind: 'notifs' });
   assert.strictEqual(first.shown[1].title, 'TwinDesk');
+  assert.strictEqual(first.shown[1].opts.body, '');
+  assert.ok(!JSON.stringify(first.shown[1].opts).includes('Secret') && !JSON.stringify(first.shown[1].opts).includes('123456'), 'nothing of the push is shown');
+  assert.strictEqual(Object.keys(first.shown[1].opts.data).length, 0, 'and it carries no action');
 
-  // Paired: the page's content shows.
+  // A push with no data is the same while unpaired.
+  await first.push(null);
+  assert.strictEqual(first.shown[2].title, 'TwinDesk');
+
+  // A new pairing removes the marker: the content shows again.
   await first.setPairing(true);
   await first.push({ title: 'Secret mail', body: 'the code is 123456', kind: 'notifs' });
-  assert.strictEqual(first.shown[2].title, 'Secret mail');
+  assert.strictEqual(first.shown[3].title, 'Secret mail');
 
-  // A restarted worker reads the marker from Cache Storage.
+  // A restarted worker reads the unpaired marker from Cache Storage.
+  await first.setPairing(false);
   const second = worker(cache);
-  await second.push({ title: 'After restart', body: 'x', kind: 'notifs' });
-  assert.strictEqual(second.shown[0].title, 'After restart');
+  await second.push({ title: 'Queued before Forget', body: 'still secret', kind: 'clip' });
+  assert.strictEqual(second.shown[0].title, 'TwinDesk');
+  assert.ok(!JSON.stringify(second.shown[0].opts).includes('Queued') && !JSON.stringify(second.shown[0].opts).includes('secret'));
 
-  // Forgotten again: nothing of the push, also after a restart.
-  await second.setPairing(false);
+  // And a restarted worker after a new pairing shows content.
+  await second.setPairing(true);
   const third = worker(cache);
-  await third.push({ title: 'Queued before Forget', body: 'still secret', kind: 'clip' });
-  assert.strictEqual(third.shown[0].title, 'TwinDesk');
-  assert.ok(!JSON.stringify(third.shown[0].opts).includes('Queued') && !JSON.stringify(third.shown[0].opts).includes('secret'));
+  await third.push({ title: 'After pairing again', body: 'x', kind: 'notifs' });
+  assert.strictEqual(third.shown[0].title, 'After pairing again');
 
   console.log('web-sw-pairing: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

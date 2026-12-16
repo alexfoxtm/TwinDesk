@@ -127,9 +127,10 @@ function run() {
       S.conn = 'online';
       // What a lost pairing does with notifications; a computer only away must not do it.
       let unsubscribed = 0, cleared = 0, marks = [];
-      unsubscribePush = async () => { unsubscribed++; };
-      clearShownNotifications = async () => { cleared++; };
-      markPairing = async (on) => { marks.push(on); };
+      const order = [];
+      unsubscribePush = async () => { unsubscribed++; order.push('unsubscribe'); };
+      clearShownNotifications = async () => { cleared++; order.push('clear'); };
+      markPairing = async (on) => { marks.push(on); if (on === false) order.push('mark'); };
       connect();
       const first = WebSocket.last;
       first.open();
@@ -201,6 +202,7 @@ function run() {
       assert.equal(S.creds, null, 'and the page forgets the pairing');
       assert.equal(unsubscribed, 1, 'the push subscription is dropped');
       assert.equal(cleared, 1, 'shown notifications and the badge are cleared');
+      assert.deepEqual(order, ['mark', 'unsubscribe', 'clear'], 'the worker hears first, then the subscription goes, then what was shown');
       assert.equal(marks.filter((x) => x === false).length, 1, 'and the service worker is told there is no pairing');
       assert.deepEqual(stopped.sort(), ['cam', 'mic', 'scr'], 'the camera, microphone and screen stop');
       assert.equal(audioClosed, true, 'the sound from the computer stops');

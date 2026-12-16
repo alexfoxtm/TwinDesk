@@ -21622,3 +21622,55 @@ Before: `12/19` checks passed on `td/webtv697` (exit `1`). After: `19/19` (exit 
 - Two Macs in one browser profile is reasoned from origins, not run.
 - The viewer's display sheet, the Remote overlay and the other 15 pages were not audited for names, focus traps or state exposure; the Tab walk and AX check ran on Overview (and the More menu and Files segment at phone width).
 - A push already accepted by the push service cannot be recalled; A3 is what keeps its content unshown.
+
+# Receipt: Lane 641 round 5 · the A3 marker direction, and the whole Web page audited
+
+- Branch `t3/641-web-push-a11y2` from `t3/641-web-push-a11y` (`8175ab4c`), in the lane's own worktree.
+- Web only, no forbidden file. No push, stash, reset, sign, device or subagent. Chrome runs use the scratch profile of `shared/test/deck-browser/cdp.js`; scratch is under `~/orca/tmp` and cleaned with `find -delete`.
+
+## A3 · a missing marker means paired
+
+- The page writes only the unpaired marker (`'0'`) at Forget, and a new pairing deletes it. `sw.js` shows the content when the marker is missing or not `'0'`; only `'0'` gives the minimal `TwinDesk` notification (empty body, no real-alert tag, no action).
+- Order at Forget: `markPairing(false)`, then `unsubscribePush()`, then `clearShownNotifications()`; `web-viewer-reconnect.js` asserts that order and that a 4002 keeps all three.
+- A Forget while the page is closed: the Mac deletes the subscription and the device (A2), so the push service has nothing to deliver; a push already accepted by it cannot be recalled, and while the page is closed nothing can mark it unpaired. At the next open the page connects, is refused as forgotten, and writes the marker. This residue is stated, not hidden.
+- Version: the browser compares `sw.js` itself, and the worker's fetch handler skips `/sw.js`; the shell cache (`twindesk-shell-v1`) is network-first for `app.js`, so no version had to change. A page still running the old worker keeps working: the new page writes `'0'` at Forget (the old worker shows the generic notification) and deletes the marker on pairing (the old worker shows the generic one until the browser updates it, never content it should not).
+
+## B · every page, both widths, both states
+
+`web-browser-a11y.js` now audits all 16 pages at 1280×900 and 390×844, connected and not connected, plus the More menu (phone), the viewer's display sheet and the Remote overlay: accessibility-tree names, Tab reachability, no control inside a control, switch/segmented/nav state. A page in the app that the test's list does not have fails it. Contrast is scanned and printed: one item on Overview, `.btn.primary` white on `--accent` at 3.65:1; it is the brand accent, not a plainly wrong token, so it is listed and not changed.
+
+New fixes this round:
+
+| Fault | Fix | Check |
+|---|---|---|
+| Switches on Receive, Notifications, Sound, Camera and Background were unnamed | `sw(onchange, label)` sets `aria-label` from the existing visible words; `row()` names any field beside its label | every control has a name |
+| Segmented choices and the selected page were colour only | `role="radio"` + `aria-checked`; `aria-current="page"` on both navs | selection exposed |
+| A row with a real control inside it was one button around it | `row()` puts the name and the action on the text when a control is present | no control inside a control |
+| The toast, the More menu and its focus/Escape (from round 4) | unchanged, now proven across the page list | live region, More focus and Escape |
+
+Before: `304/407` checks, exit `1` (against `td/webtv697`'s `web/app.js`, `app.css` and `index.html`). After: `408/408`, exit `0`.
+`web-sw-pairing.js` against the old worker: exit `1`; after: `0`.
+
+## Mutation table (each rule removed in a scratch copy, then restored)
+
+| Rule removed | Check | Mutant | Restored |
+|---|---|---|---|
+| A3 missing marker is paired | `web-sw-pairing` | `1` | `0` |
+| Forget order: marker, unsubscribe, clear | `web-viewer-reconnect` | `1` | `0` |
+| Name+action on the text when a row has a control | `web-browser-a11y` | `1` | `0` |
+| Row names the field beside it | `web-browser-a11y` | `1` | `0` |
+| Switch `aria-label` | `web-browser-a11y` | `1` | `0` |
+
+## Exits
+
+| Check | Exit |
+|---|---|
+| All Web suites (`node shared/test/web-*.js`, 14 files) | `0` each |
+| `node --check` on the changed JS | `0` |
+
+## Not checked
+
+- No real push service, permission prompt, phone or device; the worker is a VM with Cache Storage and the browser is headless Chrome with a made-up state.
+- Two Macs in one profile is reasoned from origins, not run.
+- Contrast is a computed scan of Overview only; other pages' low-contrast text is not listed.
+- The residual push accepted by the push service while the page is closed (above) is not observable here.

@@ -55,14 +55,16 @@ self.addEventListener('fetch', (e) => {
   if (e.request.mode === 'navigate' || FILES.includes(u.pathname)) e.respondWith(fresh(e.request));
 });
 
-// Whether the page still has a pairing. The page writes it here (Cache Storage, shared with it)
-// when it pairs, and clears it on Forget, so a push queued before that shows nothing of its own.
+// Whether the page still has a pairing. The page writes only the unpaired state here (Cache
+// Storage, shared with it) on Forget, and a pairing removes it: a browser that updates this worker
+// by itself after a push must not turn a paired page into "TwinDesk" just because nothing is
+// written yet. A missing marker is paired, as before.
 const PAIRING_CACHE = 'twindesk-pairing';
 async function pairingOn() {
-  try { const c = await caches.open(PAIRING_CACHE); const r = await c.match('/paired'); return !!r && (await r.text()) === '1'; } catch (_) { return false; }
+  try { const c = await caches.open(PAIRING_CACHE); const r = await c.match('/paired'); return !r || (await r.text()) !== '0'; } catch (_) { return true; }
 }
 async function setPairing(on) {
-  try { const c = await caches.open(PAIRING_CACHE); if (on) await c.put('/paired', new Response('1')); else await c.delete('/paired'); } catch (_) {}
+  try { const c = await caches.open(PAIRING_CACHE); if (on) await c.delete('/paired'); else await c.put('/paired', new Response('0')); } catch (_) {}
 }
 
 self.addEventListener('message', (e) => {
