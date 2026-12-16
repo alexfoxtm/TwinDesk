@@ -174,19 +174,12 @@ function surfaces(tok, backdrop, glass) {
 
 // With nothing connected a switch that needs a device is held: still focusable, but dimmed
 // (mac/control.css .no-peer). If that dim is the element's own opacity, it fades the page's focus
-// ring too. Return the element opacity a held switch carries (1 when it is dimmed some other way,
-// e.g. its track and knob), so the ring can be measured as it is actually composited.
+// ring too. The ring is drawn only on a focused Files switch, so return the element opacity such a
+// switch carries (1 when it is dimmed some other way, e.g. its track and knob), so the ring can be
+// measured as it is actually composited. The cascade helpers are declared below; they are hoisted.
 function heldOpacity(css) {
-  let found = 1;
-  const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-  for (const [, selector, body] of rules) {
-    const held = selector.split(',').map((s) => s.trim()).some((s) => s.includes('.no-peer')
-      && !s.includes('::') && /(?:^|[\s>])\.switch(?![\w-])/.test(s));
-    if (!held) continue;
-    const m = /(?:^|;)\s*opacity\s*:\s*([\d.]+)/.exec(body);
-    if (m) found = Math.min(found, parseFloat(m[1]));
-  }
-  return found;
+  const rules = heldRules(css, { path: 'files', disabled: false, checked: false, focused: true });
+  return alpha(rules['element:opacity']?.value);
 }
 
 for (const window of WINDOWS) {
@@ -225,34 +218,42 @@ for (const window of WINDOWS) {
   });
 }
 
-// ---- a held switch is dimmed once ----
-// .switch:disabled dims the element at 45%, and the .no-peer rules dim the track and the knob at
-// 45% too. A switch that is both would paint 45% of 45% (20.25%), so it must be dimmed once, at
-// 45%, keeping the held track and cursor it had before (mac/control.css .no-peer).
+// ---- held switches: the exact paint before the change, and one 45% dim on Files ----
+// A held switch is dimmed by the element's own opacity (45%), as it was before e1df597d; the
+// Files keyboard ring is drawn on that element (#page-files :focus-visible), so only a focused
+// held switch on Files moves the dim to its track and knob, leaving the element opaque for the
+// ring. .switch:disabled dims the element at 45% too, the same property, so a held switch is
+// dimmed once (not 45% of 45%).
 
-// Classes and pseudo-classes only (:not() counts its argument); these selectors have no ids or
-// elements, and a pseudo-element (::after) does not add to it.
+// Ids, then classes and pseudo-classes (:not() counts its argument); a pseudo-element (::after)
+// does not add to it. An id outranks any number of classes, so the counts are compared in order.
 function specificity(selector) {
-  let n = 0;
-  for (const m of selector.replace(/::[a-z-]+/g, '').matchAll(/\.([\w-]+)|:([\w-]+)(?:\(([^)]*)\))?/g)) {
-    if (m[1]) n++;
-    else if (m[2] === 'not') n += specificity(m[3] || '');
-    else n++;
+  let ids = 0, classes = 0;
+  for (const m of selector.replace(/::[a-z-]+/g, '').matchAll(/#([\w-]+)|\.([\w-]+)|:([\w-]+)(?:\(([^)]*)\))?/g)) {
+    if (m[1]) ids++;
+    else if (m[2]) classes++;
+    else if (m[3] === 'not') { const inner = specificity(m[4] || ''); ids += inner.ids; classes += inner.classes; }
+    else classes++;
   }
-  return n;
+  return { ids, classes };
 }
-// Would this selector match a switch in body.no-peer, on a page that is not free, or in a free
-// page's dir-card, in that state? :not(...) is read before the plain form it contains.
-function matchesHeld(selector, { path, disabled, checked }) {
+// Equal specificity keeps the later rule, so a tie counts as a win for the rule being read.
+const beats = (a, b) => (a.ids !== b.ids ? a.ids > b.ids : a.classes >= b.classes);
+// Would this selector match a switch in body.no-peer, on the Files page, on another page, or in a
+// free page's dir-card, in that state? :not(...) is read before the plain form it contains.
+function matchesHeld(selector, { path, disabled, checked, focused }) {
   if (!/(?:^|[\s>])\.switch(?![\w-])/.test(selector)) return false;
   if (selector.includes('.local-setting') && !selector.includes(':not(.local-setting)')) return false;
   if (selector.includes('.dir-card') && path !== 'free') return false;
-  if (selector.includes('.page:not(.free)') && path !== 'direct') return false;
+  if (selector.includes('#page-files') && path !== 'files') return false;
+  if (selector.includes('.page:not(.free)') && path === 'free') return false;
   if (selector.includes('.page.free') && path !== 'free') return false;
   const notDisabled = selector.includes(':not(:disabled)');
   if (notDisabled ? disabled : selector.includes(':disabled') && !disabled) return false;
   const notChecked = selector.includes(':not(:checked)');
   if (notChecked ? checked : selector.includes(':checked') && !checked) return false;
+  const notFocused = selector.includes(':not(:focus-visible)');
+  if (notFocused ? focused : selector.includes(':focus-visible') && !focused) return false;
   return true;
 }
 // The declarations that win for that switch, by specificity then source order, per property:
@@ -272,7 +273,7 @@ function heldRules(css, state) {
         if (!prop || !value) continue;
         const key = `${part}:${prop}`;
         const w = specificity(selector);
-        if (!win[key] || w >= win[key].w) win[key] = { w, value, selector };
+        if (!win[key] || beats(w, win[key].w)) win[key] = { w, value, selector };
       }
     }
   }
@@ -286,21 +287,33 @@ const alpha = (value) => {
 };
 
 for (const window of WINDOWS) {
-  test(`a held switch is dimmed once, at 45%, disabled or not (${window.name})`, () => {
+  test(`a held switch keeps its pre-change paint, and Files dims a focused one once (${window.name})`, () => {
     const css = read(window.control);
-    for (const path of ['direct', 'free']) {
+    for (const path of ['files', 'other', 'free']) {
       for (const disabled of [false, true]) {
         for (const checked of [false, true]) {
-          const rules = heldRules(css, { path, disabled, checked });
-          const where = `${path} ${disabled ? 'disabled' : 'held'} ${checked ? 'on' : 'off'}`;
-          const element = alpha(rules['element:opacity']?.value);
-          const knob = alpha(rules['after:opacity']?.value);
-          const track = alpha(rules['element:background']?.value);
-          assert.ok(Math.abs(element * knob - 0.45) < 1e-9, `${where}: the knob paints at ${(element * knob * 100).toFixed(2)}%, not 45%`);
-          assert.ok(Math.abs(element * track - 0.45) < 1e-9, `${where}: the track paints at ${(element * track * 100).toFixed(2)}%, not 45%`);
-          // The held presentation is what the dim is for: its track and its cursor stay.
-          assert.match(rules['element:background']?.selector || '', /\.no-peer/, `${where}: the track is not the held one`);
-          assert.equal(rules['element:cursor']?.value, 'not-allowed', `${where}: the cursor is not not-allowed`);
+          for (const focused of [false, true]) {
+            const rules = heldRules(css, { path, disabled, checked, focused });
+            const where = `${path} ${disabled ? 'disabled' : 'held'} ${checked ? 'on' : 'off'}${focused ? ' focused' : ''}`;
+            const element = alpha(rules['element:opacity']?.value);
+            const knob = alpha(rules['after:opacity']?.value);
+            const track = alpha(rules['element:background']?.value);
+            assert.equal(rules['element:cursor']?.value, 'not-allowed', `${where}: the cursor is not not-allowed`);
+            if (path === 'files' && focused) {
+              // The ring is drawn on the element, so it stays opaque; the one 45% dim is on the
+              // track and knob, and the held track stays.
+              assert.equal(element, 1, `${where}: the element is at ${element}, so the focus ring fades`);
+              assert.ok(Math.abs(knob - 0.45) < 1e-9, `${where}: the knob paints at ${(knob * 100).toFixed(0)}%, not 45%`);
+              assert.ok(Math.abs(track - 0.45) < 1e-9, `${where}: the track paints at ${(track * 100).toFixed(0)}%, not 45%`);
+              assert.match(rules['element:background']?.selector || '', /\.no-peer/, `${where}: the track is not the held one`);
+            } else {
+              // Exactly what f17c5f85 painted: one 45% element dim, a full track and a full knob.
+              assert.ok(Math.abs(element - 0.45) < 1e-9, `${where}: the element paints at ${element}, not 45%`);
+              assert.equal(knob, 1, `${where}: the knob is dimmed with the element (${knob})`);
+              assert.equal(track, 1, `${where}: the track is dimmed with the element (${track})`);
+              assert.equal(rules['element:background']?.value, checked ? 'var(--faint)' : 'var(--track-off)', `${where}: the track is not the pre-change one`);
+            }
+          }
         }
       }
     }

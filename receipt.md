@@ -12512,3 +12512,37 @@ With nothing connected, a switch that needs a device is held: still in the tab o
 
 - Source-level CSS cascade modelled for these selectors (classes, pseudo-classes, `:not`), not a rendered switch: no browser paint, no accessibility tree, no device input.
 - The cascade model covers the two `.no-peer` paths and the switch states; it does not model inherited opacity or every property.
+
+---
+
+# Receipt: restore the held-switch paint, scope the Files ring fix to focused Files switches (SubQ writer)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-8df2bf2b-2322f6239f7a8093`
+- Branch: `t3/files-switch-ring-paint`, fast-forwarded to `ec44cd97` (Files: a held switch is dimmed once, not twice)
+- Files: `mac/control.css`, `mac/mesh/control.css`, `shared/test/ui-files-focus.js`, `docs/tests.md`, this receipt. No JS runtime, no device, no input, no signing, no build, no push.
+
+## Finding
+
+`e1df597d` moved the held-switch dim off the element and onto the track and knob for every held switch: `.no-peer .page:not(.free) ...` and `.no-peer .page.free .dir-card ...`. That kept the Files focus ring opaque, but it also repainted switches on every unrelated page and the free page's dir card (a `color-mix` track and a 45% knob instead of the element's 45%). `ec44cd97` then had to add `opacity: 1` for held disabled switches, because the track and knob dim stacked with `.switch:disabled`'s 45% (20.25%).
+
+## Fix
+
+- Both `control.css`: the `.no-peer` held rule is the pre-change one again - element `opacity: 0.45`, `not-allowed`, and `--faint` on a checked track - so every page paints exactly as `f17c5f85` did.
+- The Files page is the only place the ring is drawn on the switch (`#page-files :focus-visible`, `control-pages.css`), so only a focused (`:focus-visible`) held Files switch moves the dim: `#page-files` gives the override id specificity, the element is `opacity: 1`, and the track and knob carry the 45%. `opacity: 1` also outranks `.switch:disabled`, so a switch that is both is dimmed once, not 45% of 45%; the held track and cursor stay.
+- `shared/test/ui-files-focus.js`: the cascade model now counts ids, understands `#page-files` and `:focus-visible`, and walks a Files switch, another page and the free dir card, on/off, disabled or not, focused or not. It asserts the exact pre-change paint everywhere except a focused Files switch, which must be opaque with one 45% dim on the track and knob. The ring check measures the element opacity of that focused Files switch.
+
+## Tests (Node v26.15.0)
+
+| Run | Exit |
+|---|---|
+| `node shared/test/ui-files-focus.js`, before the CSS change (regression first) | 1, `files held off: the element paints at 1, not 45%` |
+| `node shared/test/ui-files-focus.js`, this tree | 0 (4 of 4) |
+| the same with the Files focused override removed | 1, `files held off focused: the element is at 0.45, so the focus ring fades`, and `simple light #0a84ff card: a held switch (opacity 0.45) drops the focus ring to 2.84:1, under 3:1` |
+| `node --check shared/test/ui-files-focus.js` | 0 |
+| `node mac/dev/files-layout-check.js` (synthetic fixture, headless Chrome) | 0, every measurement kept at 760/1200 px English and 760 px German, Direct and Multi-device |
+| headless Chrome probe of `mac/control.css` + `control-pages.css` with `body.no-peer` (disposable, `~/orca/tmp/switch-ring-compare`) | focused Files switch: `opacity: 1`, knob `0.45`, track 45% (`color(srgb 1 1 1 / 0.0723529)` off, `color(srgb 0.423529 0.423529 0.439216 / 0.45)` on), `not-allowed`; every other held switch: `opacity: 0.45`, knob `1`, full track |
+
+## Limits
+
+- Source-level CSS cascade plus contrast arithmetic, and a manual headless Chrome probe; not a committed rendered focus test for every accent, mode and style, and no accessibility tree or device input.
+- The cascade model covers these selectors (ids, classes, pseudo-classes, `:not`) and the switch states; it does not model inherited opacity or every property.
