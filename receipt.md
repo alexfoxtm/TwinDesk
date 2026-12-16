@@ -18049,3 +18049,272 @@ The menu's `sms.readstate` message goes `UI.hubAsk` → `UI.api.hub({do:'send', 
 - The captured-pair test injects the switch between the menu's check and its request with a counting getter on `session`; it proves the two reads, not a real scheduler. Tests `52` and `53` pin behavior that was already correct (`60b109a0` and the host's live check), so they are green before and after; only `51` and `54` were red first.
 - The host guards were not changed: no test showed a host gap. The phone-side write and role checks are `MessagesReadStateTest.kt`'s (Robolectric) and were not rerun here.
 - Only these suites ran, not the full hosted gate. No push, stash, force, device, package install, delegation or heavy build. Committed locally only.
+
+
+## Deck picker opener: integrate 21350844 and close two focus gaps
+
+Base: lane 576, starting checkout `94eb6cd1`; `git merge --ff-only b1dbffa9` (fast-forward, exit `0`), and `git merge-base --is-ancestor b3a1e8ff HEAD` exits `0`. `21350844`'s net delta over `e17652b9` was applied by hand against the current `shared/ui-deck.js` (its parents are already in `b1dbffa9`), then two reviewer-confirmed gaps were closed.
+
+## What changed
+
+- `shared/ui-deck.js`: the `Change action` row and the macro `Add a step…` button carry a `data-focus-key`; the picker's opener is looked up at close time by tile, cell or key, only on the page it was opened on. New: a found opener must still be reachable (connected, drawn, not hidden or inert, not disabled), else the first reachable control of the same Deck section takes the keyboard; and a close under a still-open newer modal (the updater) no longer pulls the focus back behind it.
+- `shared/test/ui-deck-picker.js`: `21350844`'s tests (redrawn side-panel openers, another page's tile id) plus five new ones: a disabled opener, a hidden opener, a redrawn-away grid cell, and the two updater-focus cases.
+- `docs/tests.md`: the picker row rewritten for the 19-test suite and its receipts.
+
+## Exits (read from the logs)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) with `NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules`; every suite under `timeout 300`.
+
+| Check | Command | Before | After | Tests after |
+|---|---|---|---|---|
+| Picker suite | `node shared/test/ui-deck-picker.js` | `0` (9/9 at `94eb6cd1`) | `0` | 19/19 |
+| Picker suite on the failing-first base | `DECK_SRC=<b1dbffa9 + 21350844 delta> node shared/test/ui-deck-picker.js` | `1` | | 14 pass, 5 fail (not ok 14-18) |
+| Picker suite against `e17652b9`'s `ui-deck.js` | `DECK_SRC=<e17652b9:shared/ui-deck.js> ...` | `1` | | 12 pass, 7 fail (not ok 11-12, 14-18) |
+| Deck menu | `node shared/test/ui-deck-menu.js` | `0` | `0` | 5/5 |
+| Deck refresh | `node shared/test/ui-deck-refresh.js` | `0` | `0` | `ui-deck-refresh: ok` |
+| Deck drag refresh | `node shared/test/ui-deck-drag-refresh.js` | n/a | n/a | the file is not in the tree |
+| Updater modal | `node shared/test/ui-updater-modal.js` | `0` | `0` | all pass |
+| Syntax | `node --check shared/ui-deck.js` · `node --check shared/test/ui-deck-picker.js` | | `0` each | |
+| Whitespace | `git diff --check` | | `0` | |
+
+## Limits
+
+- The failing-first base is not a commit: `DECK_SRC` pointed at a reconstructed file (HEAD's `shared/ui-deck.js` with only `21350844`'s net delta applied), so the before column for it is reproducible by hand, not by hash. The `e17652b9` source came straight from git.
+- `shared/test/ui-deck-drag-refresh.js` does not exist in this tree (`ls shared/test/ui-deck-*.js`), so that suite could not be run; `ui-updater-*.js` is only `ui-updater-modal.js`.
+- The before value for `ui-updater-modal.js` was measured from an extracted `94eb6cd1` `shared/` tree (`git archive`), not a checkout; the other before values were run in the starting checkout before the merge.
+- Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: the focus model is the harness's `activeElement`, the updater's Tab is only observed where it preventDefaults, and the z-index is read from the stylesheet text. No screen reader ran.
+- No push, stash, force, device, real data, package install, delegation or heavy build. No worktree was created. The commits are local.
+
+# Receipt: Deck gesture hold across the 3 s refresh, and the Size radios kept live
+
+- Branch: `t3/deck-gesture-radio-state`, fast-forwarded from `94eb6cd1` to `5471a10b`.
+- Integrated: only the net Deck gesture delta `e01ea615..0ca75e0e` (`dd750f7b`, `cd166764`, `7fd9bb7e`, `0ca75e0e`).
+- Resolved against `30f170e6` (radio navigation) and `5471a10b` (exact focused radio refresh).
+
+## Why
+
+A 3 s widget refresh that landed during a tile drag or a corner resize rebuilt the grid under the
+pointer: the drag source was detached (a browser cancels such a drag) and the resize handle with
+it, and a canceled pointer left the session running. A deferred fetch was then drawn with a plain
+`draw()` that dropped the keyboard, and a resize release rebuilt the side, taking the keyboard from
+a Label field focused during the drag while leaving the Size radio on the old size when a blur
+ended the session on a page with no widget. The delta fixes those; on this base it had to keep the
+newer radio navigation (one tab stop, arrow walk) and the exact focused size radio across a
+refresh.
+
+## What changed
+
+`shared/ui-deck.js` (+144/−26):
+
+- Held gesture state (`dragging`, `resizing`, `stale`, `dragBlur`, `dragNode`): a changed fetch
+  during a gesture is remembered and drawn when it ends, and `draw()` clears `stale` only when it
+  paints the side.
+- A tile drag clears its class and blur handler on `dragend`, a drop or a window blur. One pointer
+  owns a resize session: a second pointerdown installs none, and another pointer's move, up or
+  cancel is ignored.
+- Release, cancel and blur share one finish: `flushStale()` draws the deferred fetch through
+  `paint()`, otherwise the size controls are updated in place.
+- `paint()` is the refresh's guarded draw, shared with the deferred one: a field being typed in
+  keeps the page, and the tile, or the exact enabled size radio, that had the keyboard is focused
+  again by id (the `5471a10b` radio rule kept).
+- `updateSizes()` updates the side's Size controls in place: live checked state (`x.on` replaces the
+  `on` captured at draw time), `aria-checked`, `disabled`, `title`, and the single tab stop (the
+  checked size, else the first enabled one). Picking the size just set is a no-op; the size it left
+  is still enabled and picks back.
+
+`shared/test/ui-deck-drag-refresh.js` (new, 709 lines, 38 checks): the delta's 33 gesture checks,
+plus 5 for the radio in-place update (the tab stop, the no-op pick, the left size still offered and
+picking, and an unlisted size leaving the first enabled one as the tab stop).
+
+`docs/tests.md`: one new row, `Deck drag and resize refresh`.
+
+## Regression first
+
+The 5 radio checks fail on `0ca75e0e`'s `shared/ui-deck.js` (the delta alone, with its older radio
+code): 34/38, the four named checks (the fifth, "the size the tile left is still offered", passes
+there). Against the base `5471a10b` the file is 25/38 (the gesture checks have nothing to hold yet),
+and against the HOLD `7fd9bb7e` it is 31/38.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0).
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 5471a10b` | 0 |
+| Regression first: new test against `0ca75e0e`'s page | `git show 0ca75e0e:shared/ui-deck.js > <tmp>/ui-deck.js`, then `DECK_SRC=<tmp>/ui-deck.js node shared/test/ui-deck-drag-refresh.js` | 1 (34/38) |
+| Base before integration | the same with `5471a10b` | 1 (25/38) |
+| HOLD | the same with `7fd9bb7e` | 1 (31/38) |
+| Integrated | `node shared/test/ui-deck-drag-refresh.js` | 0 (38/38) |
+| Deck suite | `node shared/test/ui-deck-field.js` | 0 (8/8) |
+| Deck suite | `node shared/test/ui-deck-refresh.js` | 0 (`ui-deck-refresh: ok`) |
+| Deck suite | `node shared/test/ui-deck-grid.js` | 0 (5/5) |
+| Deck suite | `node shared/test/ui-deck-menu.js` | 0 (5/5) |
+| Deck suite | `node shared/test/deck.js` | 0 (`deck: ok`) |
+| Deck suite | `node shared/test/deck-apps.js` | 0 |
+| Deck suite | `node shared/test/deck-catalog.js` | 0 |
+| Deck suite | `node shared/test/deck-android.js` | 0 |
+| Deck suite | `node shared/test/deck-ios.js` | 0 |
+| Deck suite | `node shared/test/deck-look.js` | 0 |
+| Deck suite | `node shared/test/deck-obs-ipc.js` | 0 |
+| Mac Deck suite | `node mac/test/deck-apps.js` | 0 |
+| Mac mesh Deck suite | `node mac/mesh/test/deck-apps.test.js` | 1: `Cannot find module 'ws'` (no `node_modules` in this worktree or the main checkout; environmental, unrelated to `shared/ui-deck.js`) |
+| Syntax | `node --check shared/ui-deck.js` · `node --check shared/test/ui-deck-drag-refresh.js` | 0 each |
+
+## Limits
+
+- Synthetic DOM and a stand-in UI kit in Node, not a browser: node counts, modeled drag, pointer
+  ids, blur and focus, not paint cost or a real focus ring; a real drag is browser behaviour that
+  the fixture models as "the source must stay attached".
+- The Android Kotlin Deck tests need Gradle and were not run; this is a shared JS change and no
+  heavy build was allowed.
+- No real data, devices, screen input, contacts, signing, stash, push, delegation or heavy build was
+  used. No per-worktree install was made and no build output or DerivedData was produced; the lane
+  scratch was deleted.
+- The commit is local and held (HOLD) for the coordinator; nothing was pushed.
+
+# Receipt: Every Deck redraw route defers to a held gesture (lane 585)
+
+- Checkout: `94eb6cd1`, fast-forwarded to `86e64fa8` ("Deck: hold a gesture across the refresh,
+  and keep the Size radios live", on fork main `b3a1e8ff`), confirmed an ancestor of HEAD.
+- Fix: the one MEDIUM finding from the independent review of `86e64fa8`.
+
+## Why
+
+The 3 s refresh and a changed fetch were held across a tile drag or corner resize, but other
+routes still called `draw()` unconditionally: a device layout push (`shared/ui-deck.js:1370`) and
+the GitHub token field's async `deckGitHub().then(draw)` (`:829`). Rebuilding the grid detaches
+the drag source, and a browser fires no `dragend` on a detached source, so `dragging` stayed true:
+`resizeDrag` refused every later pointerdown and every changed refresh was deferred, until a
+window blur or another drag. On `main` both resize and refresh still worked.
+
+## What changed
+
+`shared/ui-deck.js`:
+
+- `draw(withSide, own)`: a draw from any route but the gesture itself is deferred while
+  `heldGesture()`, remembering it in `stale`; `own` is set only by `change()`, the gesture's own
+  edit (a resize move), which must show at once.
+- `heldGesture()` is the one predicate: it returns whether a drag or resize is held, and clears a
+  drag whose source has left the page (nothing will ever end that drag).
+- `clearDrag()` ends the drag state without drawing; `endDrag()` is `clearDrag()` then
+  `flushStale()`; `flushStale()` refuses while `heldGesture()`.
+- The end of `draw()` is the safety net: if a draw rebuilt the grid under a held drag anyway, the
+  detached source's drag is cleared there.
+- `refresh()` and the `gitHubField()` local side draw use `heldGesture()` instead of the raw
+  flags; the comment at `:57` now says every draw route defers, not only the refresh.
+
+Redraw routes (`drawGrid()` has exactly one caller, `draw()`):
+
+1. `change()` (`:90`): `own`, the gesture's own edit.
+2. Space chip (`:116`), page chip (`:205`), tile click (`:354`): guarded, deferred while held.
+3. `paint()` (`:1334`): the 3 s refresh, which checks `heldGesture()` before painting, and
+   `flushStale()`, which does too.
+4. Device layout push (`:1374`): guarded inside `draw()`.
+5. `gitHubField()`'s local side draw (`:827`, called at `:829`, `:842`, `:856`, `:864`): guarded;
+   it paints the side, not the grid.
+
+`shared/test/ui-deck-drag-refresh.js`: three new cases (7 checks) - a layout push mid-drag, a
+`deckGitHub` draw mid-drag, and a drag source removed from the page - each asserting the gesture
+state is not left stuck: the source stays attached or is cleared, a resize starts, and the next
+changed refresh paints.
+
+`docs/tests.md`: the `Deck drag and resize refresh` row.
+
+## Regression first
+
+Against `86e64fa8`'s `shared/ui-deck.js` (`DECK_SRC=<tmp>/ui-deck.before.js`) the new checks fail:
+`a layout push during a tile drag draws nothing and keeps the source` (169 nodes and 7
+replacements against 0), `a deckGitHub draw during a tile drag draws nothing` (4 nodes and 1
+replacement against 0), and `a detached drag source is cleared and the changed refresh paints`
+(`'40%' !== '90%'`); 43/46 pass.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH` the mac
+`node_modules`, no install.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 86e64fa8` | 0 |
+| Ancestor | `git merge-base --is-ancestor b3a1e8ff HEAD` | 0 |
+| Regression first | `DECK_SRC=<tmp>/ui-deck.before.js node shared/test/ui-deck-drag-refresh.js` | 1 (43/46) |
+| Fixed | `node shared/test/ui-deck-drag-refresh.js` | 0 (46/46) |
+| Deck suite | `node shared/test/ui-deck-field.js` | 0 |
+| Deck suite | `node shared/test/ui-deck-grid.js` | 0 |
+| Deck suite | `node shared/test/ui-deck-menu.js` | 0 |
+| Deck suite | `node shared/test/ui-deck-refresh.js` | 0 |
+| Deck suite | `node shared/test/deck-android.js` | 0 |
+| Deck suite | `node shared/test/deck-apps.js` | 0 |
+| Deck suite | `node shared/test/deck-catalog.js` | 0 |
+| Deck suite | `node shared/test/deck-ios.js` | 0 |
+| Deck suite | `node shared/test/deck-look.js` | 0 |
+| Deck suite | `node shared/test/deck-obs-ipc.js` | 0 |
+| Deck suite | `node shared/test/deck.js` | 0 |
+| Syntax | `node --check shared/ui-deck.js` · `node --check shared/test/ui-deck-drag-refresh.js` | 0 each |
+
+# Receipt: finding 285, the remembered Settings view and the value set at construction (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-b771ad53-e50cc58bf4bc0621`, lane 587.
+- Base: checkout `94eb6cd1`, fast-forwarded to fork main `b3a1e8ff` (`git merge --ff-only`). No push.
+- Finding 285: "HOLD confirmed before first render Settings remembered, set at construction." The
+  Files Settings view can be shown before any state render because its tab is remembered
+  (`shared/ui-look.js` `UI.tabbed` reads `td.tab.files` when the page is built). The Encrypt file
+  transfers row was hid only in the render, so at first paint Search and the person saw the row in
+  Multi-device, where unencrypted transfers cannot work (`docs/mesh.md`). Its fix is on fork main
+  (`8e7c2a1e`, applying `981e48c1`): `mac/ui-files.js` hides the row where it is built, from the
+  fixed window mode. Proved fixed, not reopened.
+
+## What changed
+
+- `shared/test/ui-files-transfer-focus.js`: the stand-in switch now matches `mac/control.js` (a
+  checkbox with `role="switch"`, whose change is the only thing that calls back). A new block per
+  mode mounts the real `mac/ui-files.js` with the Settings tab remembered, then pushes a changed
+  `files.plain` before the first render. It asserts the row's visibility at construction and after
+  the render, that the switch's checked state (what its role switch reads) is the changed value,
+  that the keyboard stays on the switch, that the re-read queues no `setFiles` save, and that only
+  an explicit activation saves once.
+- `docs/tests.md`: the Files transfer focus and labels row records the new checks.
+- No runtime file changed.
+
+## Tests (exit read from the log; pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| New block before the fix | `node shared/test/ui-files-transfer-focus.js` against `d31730f1`'s `mac/ui-files.js` in `~/orca/tmp/td-285-prefix`, with the already-known Search and pre-render checks removed so it reaches the new block | 1 (`Multi-device: before the first render the remembered Settings view hides the Encrypt row`, `false !== true`); Direct passed |
+| Full fixture before the fix | the same test unchanged against `d31730f1` | 1 (the earlier `Multi-device: Search does not offer Encrypt file transfers before the Files page renders`) |
+| Fixture after, on main | `node shared/test/ui-files-transfer-focus.js` | 0 (`ui-files-transfer-focus: Pause, Resume and Remove keep their own transfer across a redraw`) |
+| Segmented keyboard | `node shared/test/ui-segmented-keyboard.js` | 0 |
+| Debug settings | `node shared/test/debug-settings.js` | 0 (`debug-settings: ok`) |
+| Emergency shortcut settings | `node shared/test/emergency-shortcut-settings.js` | 0 |
+| Crossing modifier settings | `node shared/test/crossing-modifier-settings.js` | 0 |
+| Device tiles keyboard | `node shared/test/device-tiles-keyboard.js` | 0 |
+| Mesh switch | `node mac/mesh/test/switch.test.js` | 0 |
+| Overview recent clips focus | `node shared/test/device-overview-focus.js` | 0 |
+| Syntax | `node --check shared/test/ui-files-transfer-focus.js` | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Synthetic DOM and a stand-in UI kit in Node, not a browser: node counts, modeled drag,
+  pointer ids, blur and focus; a real drag is browser behaviour the fixture models as "the source
+  must stay attached".
+- `drawSide()` is also called directly after the async "Try on this computer" (`:654`). It paints
+  only the side, not the grid, so it is outside this guard; it can still replace the side under a
+  held resize.
+- The Android Kotlin Deck tests need Gradle and were not run; no heavy build was allowed.
+- No push, stash, force, device, install, delegation or build; the commit is local only.
+
+- Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: focus, `isConnected` and boxes are modeled, not a real focus ring. No screen reader ran.
+- The pre-fix exits are per case (`--test-name-pattern`), not one full-file run; the six older cases were green in each run.
+- No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No install was needed, and no build output or DerivedData was produced.
+- The commit is local and was not pushed (held for the coordinator).
+
+- The DOM is synthetic and the UI kit is a stand-in: the switch is a modeled checkbox, not a real
+  browser control, and no accessibility tree or screen reader ran. The accessibility claim is the
+  native checked state behind `role="switch"`, which is what the Mac kit builds.
+- The remembered tab is the fixture's `localStorage` stub, as in the earlier Search check; the real
+  `UI.tabbed` was exercised by the Search receipt, not here.
+- The pre-fix run used a scratch copy outside the worktree.
+- No real data, transfer, device or screen input, install, signing, push, stash, delegation or heavy
+  build was used. The only Git action is a local commit.
