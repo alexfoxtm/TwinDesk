@@ -322,17 +322,31 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     override fun onChange() = core.changed()
     override fun onWelcome(host: Host) {
         resumeUntil = 0
-        role = "guest"
-        peerId = host.id
-        peerName = host.name
-        peerOs = host.os
-        peerCaps = null
-        key = ""
-        // A token for the other way (it can connect to us later, without pairing again), and our certificate.
         val token = Proto.randomHex(32)
-        val g = guests()
-        g.put(host.id, JSONObject().put("name", host.name).put("tokenHash", Proto.sha256(token.toByteArray()).hex()).put("at", System.currentTimeMillis()))
-        store.setPrefsString(GUESTS, g.toString())
+        val tokenHash = Proto.sha256(token.toByteArray()).hex()
+        // The reverse token and the session identity are written in one step under the store
+        // lock, and only while the exact saved pair that authenticated this connection is still
+        // there. Forget or a new pairing under this id cannot land between the check and the write.
+        val committed = synchronized(store) {
+            if (store.savedPair(host, HOSTS) == null) false else {
+                role = "guest"
+                peerId = host.id
+                peerName = host.name
+                peerOs = host.os
+                peerCaps = null
+                key = ""
+                val g = guests()
+                g.put(host.id, JSONObject().put("name", host.name).put("tokenHash", tokenHash).put("at", System.currentTimeMillis()))
+                store.setPrefsString(GUESTS, g.toString())
+                true
+            }
+        }
+        if (!committed) {
+            // The pairing this welcome authenticated for is gone or replaced: nothing is handed
+            // to it, and this socket is not kept as a session.
+            link.disconnect()
+            return
+        }
         send(msg("peer.rev", "token" to token, "fp" to myFp, "port" to PeerServer.PEER_PORT))
         started()
     }
