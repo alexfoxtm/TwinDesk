@@ -76,7 +76,8 @@ class PairSync(core: Core) : Feature(core) {
         val saved = core.store.pairSync(host.id)
         if (saved == null) {
             // A device met for the first time: every shared switch starts off, whatever the
-            // previous pairing left in the global settings (the Mac's FRESH_OFF).
+            // previous pairing left in the global settings. (The Mac keeps Terminal and
+            // Sound off this way; here every shared switch does.)
             for (f in keys.keys - "rezume") {
                 apply(f, "out", false)
                 apply(f, "in", false)
