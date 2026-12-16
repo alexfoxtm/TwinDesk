@@ -195,9 +195,9 @@ class PhoneBridge extends EventEmitter {
     server.on(`t:${T.PHONE_SOUND}`, (m, ctx) => this._currentPhone(ctx) && this.netSound.asked && this.views && this.views.netAudio(m));
     // An iPhone's microphone (its app captures it, phone.mic.want): into the same window kind as Android's.
     this.iosMic = { asked: false, on: false, error: '' };
-    server.on(`t:${T.PHONE_MIC}`, (m, ctx) => ctx && ctx.os === P.OS.IOS && this.views && this.views.netMicAudio(m));
-    server.on(`t:${T.PHONE_MIC_STATE}`, (m, ctx) => {
-      if (!ctx || ctx.os !== P.OS.IOS) return;
+    server.on(`t:${T.PHONE_MIC}`, (m, ctx, ws) => this._iosLive(ctx, ws) && this.views && this.views.netMicAudio(m));
+    server.on(`t:${T.PHONE_MIC_STATE}`, (m, ctx, ws) => {
+      if (!this._iosLive(ctx, ws)) return;
       Object.assign(this.iosMic, { on: m.on === true, error: typeof m.error === 'string' ? m.error.slice(0, 200) : '' });
       this.emit('change');
     });
@@ -239,6 +239,17 @@ class PhoneBridge extends EventEmitter {
 
   _live(epoch) {
     return epoch === this._epoch && isPhone(this.server.current) && this.server.current.deviceId === this._boundId;
+  }
+
+  // An iPhone's microphone message counts only from its live primary socket: a replaced iPhone,
+  // or a resumed session's fallback, must not play mic audio or change iosMic. With no session
+  // current, an unreleased context may still act (its last message can arrive as it closes).
+  _iosLive(ctx, ws) {
+    if (!ctx || ctx.os !== P.OS.IOS) return false;
+    const cur = this.server.current;
+    if (!cur) return ctx.released !== true;
+    if (ctx.ws !== cur.ws) return false;
+    return ws == null || ws === cur.ws;
   }
 
   // Pin both the authenticated Direct peer and the live ADB control generation.
