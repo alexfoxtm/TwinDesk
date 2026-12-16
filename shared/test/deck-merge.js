@@ -122,4 +122,78 @@ const page = (l, id) => l.spaces[0].pages.find((p) => p.id === id);
   assert.equal(page(out, 'p2').tiles[0].label, 'Two mine');
 }
 
-console.log('deck-merge: ok');
+console.log('deck-merge: model ok');
+
+// ---- the shared wire fixture, and the computer's phone save ----
+// The same JSON is read by the Android and iOS fixtures, so the wire format cannot drift.
+{
+  const fs = require('fs');
+  const path = require('path');
+  const { EventEmitter } = require('events');
+  const P = require('../protocol.js');
+  const { Deck, startDeck } = require('../deck.js');
+  const T = P.T;
+  const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'deck-save.json'), 'utf8'));
+
+  assert.deepStrictEqual(M.merge(fixture.base, fixture.current, fixture.edited, 'theirs'), fixture.merged.theirs, 'the fixture\'s phone-side merge');
+  assert.deepStrictEqual(M.merge(fixture.base, fixture.current, fixture.edited, 'mine'), fixture.merged.mine, 'the fixture\'s Mac-side merge');
+
+  class FakeServer extends EventEmitter {
+    constructor() { super(); this.sent = []; this.current = null; }
+    sendToClient(m) { this.sent.push(m); }
+    last(t) { return [...this.sent].reverse().find((m) => m.t === t); }
+  }
+
+  (async () => {
+    const server = new FakeServer();
+    const settings = { deck: fixture.base };
+    startDeck({
+      platform: 'mac', helper: { send() {}, request: async () => ({}) }, server,
+      settings: () => settings, saveSettings() {}, readClipboard: () => '', onChange() {},
+      sys: { caps: () => ({ windows: true }) },
+    });
+    server.current = { os: 'android', name: 'Pixel' };
+    server.emit('client', server.current);
+    server.emit(`t:${T.DECK_HELLO}`, {});
+    const pushed = server.last(T.DECK_LAYOUT);
+    assert.equal(typeof pushed.rev, 'string');
+    assert.ok(pushed.rev.length > 0, 'a layout carries its revision');
+
+    // The Mac edits, then the phone saves a layout made from the copy before that edit.
+    // WITH the base revision both edits are kept (this is the case that failed before).
+    const d = [...Deck.all][0];
+    d.setLayout(fixture.current);
+    const afterMac = server.last(T.DECK_LAYOUT);
+    assert.notEqual(afterMac.rev, pushed.rev, 'the Mac edit is a new revision');
+    server.emit(`t:${T.DECK_SAVE}`, { layout: fixture.edited, base: pushed.rev });
+    assert.deepStrictEqual(settings.deck, fixture.merged.theirs, 'both edits are kept');
+    assert.equal(M.find(settings.deck, 'a').label, 'A phone', 'the phone\'s later edit of the same field wins');
+    assert.equal(M.find(settings.deck, 'e').label, 'E', 'the Mac\'s added tile stays');
+    assert.equal(M.find(settings.deck, 'f').label, 'F', 'the phone\'s added tile stays');
+    assert.equal(M.find(settings.deck, 'd'), null, 'a tile the Mac deleted stays deleted');
+    assert.equal(M.find(settings.deck, 'g'), null, 'a tile the phone deleted stays deleted');
+
+    // A save with no base works as before: the phone's whole layout is the result.
+    d.setLayout(fixture.current);
+    server.emit(`t:${T.DECK_SAVE}`, { layout: fixture.edited });
+    assert.deepStrictEqual(settings.deck, M.fromDevice(fixture.current, fixture.edited), 'an older phone\'s save is taken whole');
+
+    // A base the computer no longer knows falls back the same way.
+    d.setLayout(fixture.current);
+    server.emit(`t:${T.DECK_SAVE}`, { layout: fixture.edited, base: 'r999999' });
+    assert.deepStrictEqual(settings.deck, M.fromDevice(fixture.current, fixture.edited), 'an unknown base falls back');
+
+    // Only a bounded history is kept: after enough edits the first revision is gone.
+    for (let i = 0; i < 20; i++) {
+      const v = JSON.parse(JSON.stringify(fixture.current));
+      M.find(v, 'a').label = `Mac ${i}`;
+      d.setLayout(v);
+    }
+    const before = settings.deck;
+    server.emit(`t:${T.DECK_SAVE}`, { layout: fixture.edited, base: pushed.rev });
+    assert.deepStrictEqual(settings.deck, M.fromDevice(before, fixture.edited), 'a revision older than the history falls back');
+
+    for (const x of [...Deck.all]) x.shutdown();
+    console.log('deck-merge: save base ok');
+  })().catch((e) => { console.error(e); process.exit(1); });
+}
