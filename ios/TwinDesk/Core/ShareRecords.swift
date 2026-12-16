@@ -64,17 +64,19 @@ struct ShareRecordStore {
 
     struct Found: Equatable {
         let key: String // the Outbox folder's name
-        let record: ShareRecord? // nil: unreadable or damaged
+        let record: ShareRecord? // nil: damaged
     }
 
     init(dir: URL) { self.dir = dir }
 
     func load() -> [Found] {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
-        return names.filter { $0.hasSuffix(".json") && Self.safe(String($0.dropLast(".json".count))) }.sorted().map { name in
+        return names.filter { $0.hasSuffix(".json") && Self.safe(String($0.dropLast(".json".count))) }.sorted().compactMap { name in
             let key = String(name.dropLast(".json".count))
-            let data = try? Data(contentsOf: dir.appendingPathComponent(name))
-            let record = data.flatMap { try? JSONDecoder().decode(ShareRecord.self, from: $0) }
+            // Not readable now (file protection, a read error) is not damage: left for the next
+            // start, neither sent nor deleted.
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)) else { return nil }
+            let record = try? JSONDecoder().decode(ShareRecord.self, from: data)
             return Found(key: key, record: record.flatMap { Self.plausible($0) ? $0 : nil })
         }
     }
