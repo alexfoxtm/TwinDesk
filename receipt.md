@@ -21851,3 +21851,35 @@ Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 a
 After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
 
 OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
+
+# Receipt: lane 777, clipboard pictures from a replaced socket (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-0663c9ff-a527d5d629035323`, branch `t3/777-clip-image-live`, switched from `1f27c1ef` (the coordinator commit) before any work. Clean before the work. No push, no fetch, no merge, no rebase, no PR.
+- Commits: this section's commit.
+
+## What changed
+
+`mac/clipboard.js` only. The `clip.image`, `clip.image.part` and `clip.policy` listeners now begin with `if (!this._live(ctx, ws)) return;`. `_live` is true only for the current context (`ctx === this.server.current`) on a socket that is not detached and is still that context's connection (`connectionOf(ctx, ws)`, the same checks `clip.request` already made). An injected message has no socket and belongs to the live session, as with `clip.request`. So a replaced socket can no longer start a picture, add a piece, or change `peerAccepts`/`peerImages`, while the live session's own messages still apply. The `clip`, `clip.queue` and `clip.request` listeners are unchanged.
+
+`mac/test/clipboard-image-replaced-socket.js` (new): a fake server and helper with a live context and socket, then each of the three listeners fed first from a replaced (detached) socket and then from the live one. It asserts the stale message changes nothing and the live message does.
+
+`docs/tests.md` is unchanged: no clipboard-image row exists for this rule (its rows cover receive order, formats and history, not socket liveness).
+
+## Tests and exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| The new test, 3 cases | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/clipboard-image-replaced-socket.js` | 0 (3 pass, 0 fail) |
+
+## Mutations (one guard removed from a copy of the file, the test run, the file restored)
+
+| Guard removed | Failing cases | Exit |
+|---|---|---|
+| `clip.image` | 1 (`a replaced socket does not start a picture`) | 1 |
+| `clip.image.part` | 1 (`a replaced socket does not add a piece`) | 1 |
+| `clip.policy` | 1 (`a replaced socket does not change what the peer accepts`) | 1 |
+
+## What was not checked
+
+- The full suite was not run. No device, screen, tap or install ran; no real contacts were messaged.
+- Only the listener entry points are exercised on the fake server; a real resume or BLE-to-Wi-Fi socket swap was not driven.
