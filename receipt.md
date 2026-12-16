@@ -18428,6 +18428,7 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH` t
 | Mesh switch | `node mac/mesh/test/switch.test.js` | 0 |
 | Overview recent clips focus | `node shared/test/device-overview-focus.js` | 0 |
 | Syntax | `node --check shared/test/ui-files-transfer-focus.js` | 0 |
+
 | Whitespace | `git diff --check` | 0 |
 
 ## Limits
@@ -18956,5 +18957,6 @@ It also never hands the keyboard behind a shown `[aria-modal="true"]` dialog, an
 ## Limits
 
 - Synthetic DOM only: `activeElement` and modeled `hidden`, no paint, accessibility tree, speaker or sound. The real-engine check is the Deck browser harness (`shared/test/deck-browser-focus.js`, lane 599).
+
 
 
