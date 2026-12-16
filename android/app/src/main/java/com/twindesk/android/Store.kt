@@ -24,9 +24,15 @@ data class Host(
     var relay: RelayInfo? = null, // its own relay, if it has one (Relay.kt)
     @Volatile var embeddedNode: String? = null,
     val diagnosticOs: String? = null,
+    // The pairing's lifetime id: made when a person pairs two devices, kept through a token
+    // renewal, and gone with Forget or a new pairing. What is remembered per pairing follows it.
+    var pairLifetime: String = "",
 ) {
     internal fun sameSavedPair(other: Host) =
         id == other.id && fp == other.fp && token == other.token && os == other.os && diagnosticOs == other.diagnosticOs
+
+    internal fun sameLifetime(other: Host) =
+        id == other.id && pairLifetime.isNotEmpty() && pairLifetime == other.pairLifetime
 
     internal fun sameEmbeddedPair(other: Host) = os == "mac" && other.os == "mac" &&
         id == other.id && fp == other.fp && token == other.token && embeddedNode == other.embeddedNode
@@ -41,6 +47,7 @@ data class Host(
         .apply { relay?.let { put("relay", it.json()) } }
         .apply { embeddedNode?.let { put("embeddedNode", it) } }
         .apply { diagnosticOs?.let { put("diagnosticOs", it) } }
+        .apply { if (pairLifetime.isNotEmpty()) put("pairLifetime", pairLifetime) }
 
     companion object {
         internal fun diagnosticRole(os: Any?): String? = when (os) {
@@ -55,6 +62,7 @@ data class Host(
             RelayInfo.from(o.optJSONObject("relay")),
             o.optString("embeddedNode").takeIf(stableNode::matches),
             diagnosticRole(o.opt("diagnosticOs")),
+            o.optString("pairLifetime"),
         )
     }
 }
@@ -89,9 +97,26 @@ class Store(private val ctx: Context) {
     fun setDeviceName(name: String) = prefs.edit().putString("deviceName", name.trim().take(64)).apply()
 
     // key: "hosts" (computers), or "peerHosts" (phones this one connects to, Peer.kt).
+    // A record saved by an older version has no lifetime id: it gets one here, saved before it is
+    // used, so the same pairing keeps the same id on every read.
     fun hosts(key: String = "hosts"): List<Host> = try {
         val a = JSONArray(prefs.getString(key, "[]"))
-        (0 until a.length()).map { Host.from(a.getJSONObject(it)) }
+        val list = (0 until a.length()).map { Host.from(a.getJSONObject(it)) }
+        if (list.none { it.pairLifetime.isEmpty() }) list
+        else synchronized(this) {
+            // Re-read under the lock: another reader may have saved them meanwhile, and one record
+            // must not get two lifetimes.
+            val b = JSONArray(prefs.getString(key, "[]"))
+            var made = false
+            val saved = (0 until b.length()).map {
+                val h = Host.from(b.getJSONObject(it))
+                if (h.pairLifetime.isEmpty()) { h.pairLifetime = Proto.randomHex(16); made = true }
+                h
+            }
+            // Committed, not applied: the id must be on disk before an entry is converted to it.
+            if (made) prefs.edit().putString(key, jsonArray(saved.map { it.json() }).toString()).commit()
+            saved
+        }
     } catch (e: Exception) {
         emptyList()
     }
@@ -107,8 +132,10 @@ class Store(private val ctx: Context) {
             if (key == "hosts") {
                 for (h in hosts(key)) {
                     if (list.none { it.id == h.id && it.fp == h.fp }) LockVault(ctx).forget(h.id)
+                    // The lifetime, not the token: a renewal keeps the widget's pairing.
                     if (h.os == "mac" && list.none {
-                            h.sameWidgetPair(it) && (h.embeddedNode == null || h.embeddedNode == it.embeddedNode)
+                            it.os == h.os && it.fp == h.fp && it.sameLifetime(h) &&
+                                (h.embeddedNode == null || h.embeddedNode == it.embeddedNode)
                         }) edit.remove(widgetPairKey(h.id))
                 }
             }
@@ -146,14 +173,25 @@ class Store(private val ctx: Context) {
     @Synchronized
     fun putHost(h: Host, key: String = "hosts", verifiedNode: String? = null) {
         val old = hosts(key)
+        val prev = old.find { it.id == h.id }
+        // The lifetime follows the pairing, not the token. A renewal (the saved record read back
+        // with its new token over the authenticated path) carries the same lifetime and keeps it;
+        // a first pairing, a new certificate or a record made from scratch gets a new one.
+        val lifetime = when {
+            prev == null -> h.pairLifetime.ifEmpty { Proto.randomHex(16) }
+            h.pairLifetime.isNotEmpty() && h.fp == prev.fp && h.pairLifetime == prev.pairLifetime -> prev.pairLifetime
+            prev.sameSavedPair(h) -> prev.pairLifetime
+            else -> Proto.randomHex(16)
+        }
+        val saved = h.copy(pairLifetime = lifetime)
         // A new pairing under the same id inherits nothing of the old one: its alerts, its laptop
         // watch and its shared switches are dropped with the pair they were saved for.
-        if (key == "hosts" && old.any { it.id == h.id && !it.sameSavedPair(h) }) prefs.edit()
+        if (key == "hosts" && prev != null && !prev.sameLifetime(saved)) prefs.edit()
             .remove("taskAlerts.${h.id}").remove("laptopPower.${h.id}").remove("laptopPower.fired.${h.id}")
             .remove("sync.${h.id}").apply()
         val binding = if (key == "hosts" && h.os == "mac") verifiedNode ?:
             old.find { it.id == h.id && it.fp == h.fp && it.os == h.os }?.embeddedNode else null
-        saveHosts(listOf(h.copy(embeddedNode = binding)) + old.filter { it.id != h.id }, key)
+        saveHosts(listOf(saved.copy(embeddedNode = binding)) + old.filter { it.id != h.id }, key)
     }
 
     // Keep the latest endpoint and host ordering. A changed binding uses the normal widget revocation rule.

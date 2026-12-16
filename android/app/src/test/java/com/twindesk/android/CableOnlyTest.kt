@@ -227,14 +227,14 @@ class CableOnlyTest {
             assertFalse(core.store.flag(Core.CABLE_ONLY, false))
             core.store.putHost(host)
             val saved = core.store.hosts().single()
-            assertEquals(host, saved)
+            assertEquals(host, saved.copy(pairLifetime = "")) // the saved record also names its pairing lifetime
             link.connect(saved)
             drain(tasks)
             assertEquals("connecting", link.state)
             assertFalse(link.wired)
             assertFalse(link.ble)
             assertFalse(link.embedded)
-            assertEquals(host, link.host)
+            assertEquals(host, link.host?.copy(pairLifetime = ""))
             assertEquals("127.0.0.1" to lan.localPort, link.endpoint())
             assertFalse(core.cableOnly)
         } finally {
