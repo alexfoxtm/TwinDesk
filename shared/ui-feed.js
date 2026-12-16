@@ -257,12 +257,20 @@
       if (h.image && h.image.thumb) kids.push(el('img', { class: 'hub-pic', src: h.image.thumb, alt: '' }));
       kids.push(el('div', { class: 'hub-text' + (h.image ? ' hint' : ''), text: h.image ? `${t(h.image.shot ? 'Screenshot' : 'Picture')}, ${h.image.w} × ${h.image.h}` : (h.text || '').trim() || t('(whitespace)') }));
       const acts = el('div', { class: 'drop-acts' }, [el('span', { class: 'drop-time', text: time(h.at), title: new Date(h.at).toLocaleString() })]);
+      // Each action carries the row's local ID and its own name, so a repaint can put the keyboard
+      // back on the same action of the same surviving row. Never the clip's text: two rows can read alike.
+      const action = (icon, label, fn) => {
+        const b = act(icon, label, fn);
+        b.dataset.clipItem = String(h.historyId);
+        b.dataset.clipAct = icon;
+        return b;
+      };
       const a = !h.image && !h.truncated && !h.clipped && api.openClip && window.ClipAct && ClipAct.of(h.text);
-      if (a) acts.append(act('open', t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip({ id: h.historyId })));
-      if (h.image ? h.image.copy : !h.truncated) acts.append(act('copy', t('Copy'), () => api.copyHistory({ id: h.historyId })));
+      if (a) acts.append(action('open', t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip({ id: h.historyId })));
+      if (h.image ? h.image.copy : !h.truncated) acts.append(action('copy', t('Copy'), () => api.copyHistory({ id: h.historyId })));
       if (o.pinClip) {
         const pin = UI.button(t(h.pinned ? 'Unpin' : 'Pin'), () => o.pinClip({ id: h.historyId, pinned: !h.pinned }), 'small');
-        pin.dataset.clipPin = h.historyId;
+        pin.dataset.clipPin = String(h.historyId);
         pin.disabled = !h.pinned && s.clipboard.pinLimitReached;
         if (pin.disabled) pin.title = t('Unpin a clip to pin another');
         acts.append(pin);
@@ -345,9 +353,25 @@
         if (d !== day) { day = d; nodes.push(el('div', { class: 'hub-day', text: clock(x.at) })); }
         nodes.push(clipBubble(x, s));
       }
-      const focusedPin = o.pinClip && document.activeElement?.dataset.clipPin;
+      // The keyboard stays on the same action of the same surviving row: this repaint replaces every
+      // node, so find the new one by the row's local ID and the action's name, never by its text.
+      // Focus outside this feed (or in another feed) is left alone.
+      const active = document.activeElement;
+      const owner = active && typeof bubbles.contains === 'function' && bubbles.contains(active) ? active : null;
+      const keepPin = o.pinClip && owner && owner.dataset ? owner.dataset.clipPin : null;
+      const keepAct = owner && owner.dataset && owner.dataset.clipItem != null && owner.dataset.clipAct
+        ? { item: owner.dataset.clipItem, act: owner.dataset.clipAct }
+        : null;
       bubbles.replaceChildren(...nodes);
-      if (focusedPin) bubbles.querySelector(`[data-clip-pin="${focusedPin}"]`)?.focus({ preventScroll: true });
+      const find = (n) => {
+        if (!n || typeof n !== 'object') return null;
+        const d = n.dataset || {};
+        if (keepPin != null && d.clipPin === keepPin) return n;
+        if (keepAct && d.clipItem === keepAct.item && d.clipAct === keepAct.act) return n;
+        for (const c of n.children || []) { const hit = find(c); if (hit) return hit; }
+        return null;
+      };
+      if (keepPin != null || keepAct) find(bubbles)?.focus({ preventScroll: true });
       if (atEnd || paint.first) scroll.scrollTop = scroll.scrollHeight;
       paint.first = false;
     }

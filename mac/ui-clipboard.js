@@ -62,8 +62,6 @@ UI.tab({
     const latest = UI.switch((v) => set({ queueLatest: v }), { label: I18n.t('Put the latest on the clipboard') });
     const latestRow = UI.row(I18n.t('Put the latest on the clipboard'), I18n.t('When queued copies arrive here, the newest one is pasted next'), [latest]);
     const awayCard = UI.card(I18n.t('While away'), [queueRow, latestRow]);
-    const list = el('div', { class: 'history' });
-    const clearBtn = UI.button(I18n.t('Clear'), () => api.clearHistory(), 'small');
 
     // Recent's rules (mac/clipboard-history.js): paused, nothing listed; the same copy again moves up or stays.
     const paused = UI.switch((v) => set({ historyPaused: v }), { label: I18n.t('Pause Recent') });
@@ -96,7 +94,6 @@ UI.tab({
         skipNote, handoffNote, hist.el],
     });
 
-    let lastKey = '';
     return (s) => {
       const c = s.clipboard;
       hist.update(s);
@@ -136,27 +133,6 @@ UI.tab({
           : s.client && c.lastSkip === `${s.client.name} doesn’t take the clipboard` ? I18n.t('{device} doesn’t take the clipboard', { device: s.client.name }) : I18n.t(c.lastSkip || '');
       skipNote.set(c.enabled && c.lastSkip ? I18n.t('Last copy not sent: {reason}.', { reason }) : '');
       handoffNote.set(c.enabled ? I18n.t('Handoff also shares the clipboard between Apple devices. If switching or pasting stalls right after a copy, turn off Handoff on this Mac in System Settings › General › AirDrop & Handoff.') : '');
-      clearBtn.disabled = !c.history.length;
-      const key = JSON.stringify(c.history.map((h) => [h.historyId, h.at, h.dir, h.truncated, h.clipped, !!(h.image && h.image.copy)])) + Math.floor(Date.now() / 15000);
-      if (key === lastKey) return;
-      lastKey = key;
-      list.replaceChildren(...(c.history.length
-        ? c.history.map((h) => el('div', { class: 'hist-item' }, [
-          el('span', { class: `hist-dir ${h.dir}`, title: UI.fill(h.dir === 'out' ? I18n.t('Sent to {name}') : I18n.t('From {name}')) }, [UI.icon(h.dir === 'out' ? 'up' : 'down')]),
-          h.image && h.image.thumb ? el('img', { class: 'hist-thumb', src: h.image.thumb, alt: '' }) : null,
-          el('div', { class: 'hist-text' }, [
-            h.image
-              ? el('div', { class: 'hist-preview', text: `${I18n.t(h.image.shot ? 'Screenshot' : 'Picture')}, ${h.image.w} × ${h.image.h}` })
-              : el('div', { class: 'hist-preview selectable', attrs: { 'data-literal': '' }, text: h.text.replace(/\s+/g, ' ').trim() || I18n.t('(whitespace)') }),
-            el('div', { class: 'hint', text: `${UI.fill(h.dir === 'out' ? I18n.t('To {name}') : I18n.t('From {name}'))}, ${UI.ago(h.at)}, ${UI.bytes(h.size)}` }),
-          ]),
-          (() => {
-            const a = !h.image && !h.truncated && !h.clipped && api.openClip && window.ClipAct && ClipAct.of(h.text);
-            return a ? UI.button(I18n.t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip({ id: h.historyId }), 'small') : null;
-          })(),
-          (h.image ? h.image.copy : !h.truncated) ? UI.button(I18n.t('Copy'), () => api.copyHistory({ id: h.historyId }), 'small') : null,
-        ]))
-        : [UI.row(c.historySize ? I18n.t('Nothing yet') : I18n.t('Recent items are off'), '')]));
     };
   },
 });

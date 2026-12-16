@@ -16010,3 +16010,490 @@ A scratch copy (`~/orca/tmp`, deleted) of the test with one real `await wait(45)
 - Only the four silence suites above ran, not the full hosted gate (396 shared tests) or any Mac, Android or iOS build.
 - No per-worktree install: no `node_modules` was needed. The pinned Node binary was reused, and the linked `shared/silence.js` in the proof copies was read-only.
 - No real data, devices or input, contacts, signing, stash, push, delegation, stress or heavy build was run, and no build output or DerivedData was produced. All scratch copies and logs were deleted; this receipt is the only kept evidence.
+
+---
+
+# Receipt: the Sync gear is a synced disclosure (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-671f53f7-449c6c0db4147f87`, branch `t3/sync-sound-gear-disclosure`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 744ae44d` to `744ae44d` (origin/main). No push, no stash.
+- Production code changed: `shared/ui-sound-mix.js` only. Tests and docs: `shared/test/ui-sound-mix-gear.js` (new) and one `docs/tests.md` row.
+- Code head: `d8259c48`; this receipt commit is on top.
+
+## Why
+
+The gear that reveals a speaker's delay slider only toggled `row.hidden` and a CSS class. A screen reader had no expanded state and no relation to the row, and a render that hid the row (the speaker or device was unticked) left the gear looking unchanged.
+
+## What changed
+
+`shared/ui-sound-mix.js` (+12/−7 in the diff):
+
+- Each `syncer()` row gets a unique id from a module counter (`smx-sync-<n>`); the gear carries `aria-controls` for it and starts `aria-expanded="false"`.
+- One `show(on)` sets `row.hidden`, the `on` class and `aria-expanded` together. The click calls it, and the existing gates in `paintOwn()` and `outRow.update()` call `sync.hide()` instead of assigning `row.hidden` directly, so a render cannot hide the row while the gear still says expanded.
+- No routing change: the gear still sends no route, and the volume/delay commit paths are untouched.
+
+`shared/test/ui-sound-mix-gear.js` (new): a synthetic DOM and the real `shared/ui-sound-mix.js`. With two speakers it checks one gear per speaker, each `aria-controls` equal to its own row's id and distinct from the other, every gear starting collapsed over a hidden row, a click opening and a second click closing with no route sent, and a render after unticking the device collapsing every gear with its row.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `shared/test/ui-sound-mix-gear.js` at `744ae44d` | 1 (missing `aria-controls`; no `aria-expanded` existed) |
+| Mutant: render hides the row without collapsing the gear | the same test against a scratch copy with `if (!hit) sync.hide();` reverted to `sync.row.hidden = true;` | 1 (`the render leaves no gear expanded over a hidden row`, `'true' !== 'false'`) |
+| Sync gear disclosure | `shared/test/ui-sound-mix-gear.js` | 0 |
+| Syntax | `node --check shared/ui-sound-mix.js` | 0 |
+| Syntax | `node --check shared/test/ui-sound-mix-gear.js` | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub: it proves the attribute values, not what VoiceOver speaks.
+- Runs were capped at `timeout 120` s for the test and `timeout 60` s for each `--check`, and all finished within them. No `node_modules` install was needed and no per-worktree install was made.
+- No playback, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and local commits only.
+- Only these checks ran, not the full hosted gate.
+
+---
+
+
+---
+
+# Receipt: the Audio mixer's volume and delay sliders read out what they show (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-ca6a79d7-6b49514643881cdb`, branch `t3/sync-volume-delay-aria`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 744ae44d` to `744ae44d`. No push, no stash.
+- Files: `shared/ui-sound-mix.js`, `shared/test/ui-sound-mix-aria.js`, `docs/tests.md`, this receipt.
+
+## Why
+
+The mixer's volume and delay sliders show a percentage or milliseconds beside the thumb (`out.textContent`), but neither range set `aria-valuetext`. A screen reader therefore read the raw range value (`0.5` on a 0–1 volume, `100` on a 0–500 delay) instead of the visible text. `selfCheck` is owned by an independent writer and was not touched.
+
+## What changed
+
+`shared/ui-sound-mix.js` (+3/−1): in `volume()`'s and `syncer()`'s `paint()`, after writing the visible readout, set the input's `aria-valuetext` to that same text. `paint()` is what `set()` (render) and `oninput` (input) already call, so both paths stay in sync. No timer, debounce, `onInput`, `onCommit` or route code changed.
+
+`shared/test/ui-sound-mix-aria.js` (new): a synthetic DOM loads the real module, renders a one-to-one state with one routed speaker, and asserts on render that the speaker volume (`50%`), its delay (`100 ms`) and the system volume (`30%`, after the `soundVolume` promise) each have an `aria-valuetext` equal to their visible readout. Moving the volume to 0.73 and the delay to 250 updates both readouts, schedules exactly one commit each, sends no route before the commit, and the commits still send the new level with the kept delay and the new delay with the kept level. A later render at 0.2 / 40 repaints both and schedules no commit.
+
+`docs/tests.md`: one coverage row, Audio mixer slider values.
+
+## Regression first
+
+With pinned node and the test in place but before the fix, it failed: exit 1, `AssertionError: the volume reads out its visible percent`, `undefined !== '50%'`. After the fix it passed: exit 0, `ui-sound-mix-aria: ok`.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| New test, before the fix | `node shared/test/ui-sound-mix-aria.js` | 1 (`the volume reads out its visible percent`, `undefined !== '50%'`) |
+| New test, after the fix | `node shared/test/ui-sound-mix-aria.js` | 0 (`ui-sound-mix-aria: ok`) |
+| Sound graph | `node shared/test/sound-mesh.test.js` | 0 |
+| Sound routes | `node shared/test/sound-route.test.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 |
+| Catalog selection and interpolation | `node shared/test/i18n.js` | 0 (3922 catalog entries) |
+| Syntax | `node --check shared/ui-sound-mix.js` and the test | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub: it proves the attribute values, not what VoiceOver speaks.
+- No sound was played and no device or screen reader was used.
+- Only these checks ran, not the full hosted gate.
+- No real data, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
+
+---
+
+# Receipt: the Audio mixer slider values on top of the Sync gear disclosure (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-c8f95973-960d399c90dba48c`, branch `t3/mixer-disclosure-values`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 52822b89` to `52822b89`. No push, no stash.
+- Integrated only `744ae44d..588447d0`, which holds one commit, `588447d0` (Audio mixer: volume and delay sliders read out their visible percent and ms), onto a base that already carries `d8259c48` and `52822b89` (the Sync gear disclosure and its receipt). No other hunk or file from the range was taken.
+- Files: `shared/ui-sound-mix.js` (two added lines), `shared/test/ui-sound-mix-aria.js` (new, the source blob exactly), `docs/tests.md` (one row), this receipt.
+
+## What changed
+
+- `shared/ui-sound-mix.js`: in `volume()`'s and `syncer()`'s `paint()`, after the visible readout, `input.setAttribute('aria-valuetext', out.textContent)`. The disclosure code from `d8259c48` (`show(on)`, `aria-expanded`, `aria-controls`, `sync.hide()`) is unchanged; the two changes share the same `paint()` paths.
+- `shared/test/ui-sound-mix-aria.js`: the source commit's blob, checked with `git hash-object` against `588447d0`'s tree: `0c154bc10647f8cba5d5b16d4c92a441d9faca25` both sides.
+- Both synthetic-DOM tests stay once (`ui-sound-mix-aria.js` and `ui-sound-mix-gear.js`), both `docs/tests.md` rows stay once (Audio mixer slider values after Media slider values; Sync gear disclosure before it), and both receipt sections stay once.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Slider values | `shared/test/ui-sound-mix-aria.js` | 0 (`ui-sound-mix-aria: ok`) |
+| Sync gear disclosure | `shared/test/ui-sound-mix-gear.js` | 0 (`ok: Sync gear disclosure`) |
+| Sound graph | `shared/test/sound-mesh.test.js` | 0 (`sound-mesh: all passed`) |
+| Sound routes | `shared/test/sound-route.test.js` | 0 (`sound-route: all passed`) |
+| Page scripts | `shared/test/page-scripts.js` | 0 |
+| Catalog selection and interpolation | `shared/test/i18n.js` | 0 (3922 catalog entries) |
+| Mutant: the two `aria-valuetext` lines removed in a scratch copy, disclosure kept | `shared/test/ui-sound-mix-aria.js` | 1 (`the volume reads out its visible percent`, expected `'50%'`) |
+| Syntax | `node --check shared/ui-sound-mix.js` | 0 |
+| Syntax | `node --check shared/test/ui-sound-mix-aria.js` | 0 |
+| Syntax | `node --check shared/test/ui-sound-mix-gear.js` | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub: it proves the attribute values, not what VoiceOver speaks.
+- `NODE_PATH` was the shared main checkout's `mac/node_modules`; no install in this worktree.
+- Runs were capped at `timeout 300` s for each suite and `timeout 120` s for the mutant, and all finished within them. The mutant scratch copy was deleted at finish.
+- No playback, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
+- Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: Audio mixer's Play on checkbox names the device (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-e3bca744-b002a0829da715d6`, branch `t3/fix-play-on-label`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 744ae44d` to `744ae44d`. No push, no stash.
+- Code head: `7e7a9934`; this receipt commit is on top. Both messages were committed through a heredoc (`git commit -F -`).
+
+## Why
+
+`shared/ui-sound-mix.js` built this computer's "Play on {me} too" checkbox with the raw template as its `aria-label`, so a screen reader read the literal `{me}` instead of the device name, and nothing refilled it when the device was renamed.
+
+## What changed
+
+- `shared/ui-sound-mix.js`: the checkbox's label is `UI.fill(t('Play on {me} too'))` at construction, and `render()` sets the same filled label on every render (after a rename too). The key and its translations are unchanged, and the checkbox's `muteLocal` action is untouched.
+- `shared/test/ui-sound-mix-a11y.js`: the synthetic regression. The real `shared/ui-sound-mix.js` runs in a stub DOM with the real English catalog and a mutable `UI.state`; it asserts `Play on Studio too` at the first render, `Play on Laptop too` after a rename, no `{me}` left, and unticking/ticking still sending `{muteLocal: true}` and `{muteLocal: false}`.
+- `docs/tests.md`: one row for it.
+
+## Regression and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y before the fix | `node shared/test/ui-sound-mix-a11y.js` | 1 (`AssertionError`: actual `Play on {me} too`, expected `Play on Studio too`) |
+| Audio mixer a11y after the fix | `node shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Catalog interpolation | `node shared/test/i18n.js` | 0 (3922 catalog entries) |
+| Mac source-scan translations | `node shared/test/mac-i18n.js` | 0 |
+| Literal labels | `node shared/test/label-literal-files.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 |
+| Syntax | `node --check shared/ui-sound-mix.js` and `node --check shared/test/ui-sound-mix-a11y.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Runs were capped at `timeout 60` s for the a11y test and each `node --check`, and `timeout 120` s for each i18n and page-scripts suite; all finished within them.
+- The DOM is a stub: it proves the attribute values, not what VoiceOver speaks. English is the only catalog exercised.
+- No playback, sound device, real data, device or screen input, contacts, signing, stash, push, delegation or heavy build; no `node_modules` install. The Git actions are the fast-forward and two local commits.
+- Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: Audio mixer device row names (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-ca3558d8-955d5bc0a2cc017d`, branch `t3/fix-sound-mixer-accessibility-labels`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only e59b5603` to `e59b5603`. No push, no stash.
+- Code head: this commit's parent `e59b5603`; this receipt is in the same commit. Committed through a heredoc (`git commit -F -`).
+
+## Why
+
+In a device row of `shared/ui-sound-mix.js`, the tick's `aria-label` was fixed at construction, so a screen reader kept the old device name after a rename. The System default/Choose devices `role=radiogroup` had no accessible name at all.
+
+## What changed
+
+- `shared/ui-sound-mix.js` (`deviceRow`): on every update, after `name.textContent = d.name`, the tick and the mode group get `aria-label` = that current visible device label. The row is not rebuilt (same nodes, same `rows` map), the route callbacks are untouched, and individual speaker controls are not edited.
+- `shared/test/ui-sound-mix-a11y.js`: the synthetic fixture now also builds a one-to-one device row (peer Pixel, two speakers, `choose`), asserts the tick and group read `Pixel`, renames to Pixel 9 and asserts the same two nodes read `Pixel 9`, and clicks System default to assert it still sends `{id: 'peer', dir: 'out', outs: null}`.
+- `docs/tests.md`: a row for the device-row names beside the self-checkbox row.
+
+## Regression and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y before the fix | `node shared/test/ui-sound-mix-a11y.js` | 1 (`AssertionError`: actual `undefined`, expected `Pixel` for the speaker-mode group) |
+| Audio mixer a11y after the fix | `node shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Syntax | `node --check shared/ui-sound-mix.js` and `node --check shared/test/ui-sound-mix-a11y.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Runs were capped at `timeout 60` s each and all finished within them. No `node_modules` install was needed and no per-worktree install was made.
+- The DOM is a stub: it proves the attribute values and node identity, not what VoiceOver speaks. English is the only catalog exercised. No playback, devices or input, real data, contacts, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
+- Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: integrate the Audio mixer label deltas onto 02067247 (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-585bd7fd-c8d2a87e0b077a89`, branch `t3/integrate-sound-mix-tests`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 02067247` to `02067247`. No push, no stash.
+- Integrated only `744ae44d..63df767b` (`7e7a9934`, `e59b5603`, `63df767b`), each file delta once. No other hunk or file from the range was taken, and every fork row in `docs/tests.md` was kept.
+- `docs/tests.md`: the two Audio mixer rows (self checkbox, device row names) inserted once beside the existing Audio mixer slider values row; all other rows are byte-identical to `02067247` (`git diff 02067247 -- docs/tests.md` is the two rows).
+- `receipt.md`: the `02067247` prefix (15421 lines) is unchanged and the range's 69-line net receipt delta is appended once (line 15298 of `63df767b:receipt.md` onward, prefix hash equal at `744ae44d`).
+- Blob check (`git hash-object` against `63df767b`'s tree): `shared/test/ui-sound-mix-a11y.js` `b2c5154b`, equal.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y (self and device rows) | `shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Audio mixer aria | `shared/test/ui-sound-mix-aria.js` | 0 (`ui-sound-mix-aria: ok`) |
+| Audio mixer gear | `shared/test/ui-sound-mix-gear.js` | 0 (`ok: Sync gear disclosure`) |
+| Sound route | `shared/test/sound-route.test.js` | 0 (`sound-route: all passed`) |
+| Mesh audio set | `mac/mesh/test/audioset.test.js` | 0 (`audioset: all passed`) |
+| Mesh call pause | `mac/mesh/test/call-pause.test.js` | 0 |
+| Mesh deck apps | `mac/mesh/test/deck-apps.test.js` | 1 without `ws` (`Cannot find module 'ws'`), 0 with `NODE_PATH` at ws 8.23.2 |
+| Mesh server links | `mac/mesh/test/server-links.test.js` | 1 without `ws`, 0 with `NODE_PATH` |
+| Mesh streams | `mac/mesh/test/streams.test.js` | 1 without `ws`, 0 with `NODE_PATH` |
+| i18n, 16 suites | `shared/test/i18n*.js` and `shared/test/mac-i18n.js` | 0 each (`i18n.js`: 3922 catalog entries) |
+| Syntax | `node --check shared/ui-sound-mix.js`, `shared/test/ui-sound-mix-a11y.js` | not run separately; both suites loaded and ran |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Timeouts: `timeout 120` s for each ui-sound-mix and sound-route suite, `timeout 180` s for each i18n suite, `timeout 300` s for each mesh suite; all finished within them.
+- No TwinDesk `node_modules` exists in this worktree or under the T3 TwinDesk worktrees, so there was no main `node_modules` to share. The three mesh suites that need `ws` ran with `NODE_PATH` at an existing ws 8.23.2 install (satisfies `mac/package.json`'s `^8.23.0`); no per-worktree install was made.
+- Synthetic DOM and stubs: no real speaker, playback, device, screen reader or contact is exercised. English is the only catalog exercised beyond the shared i18n checks.
+- No real data, playback, devices or input, contacts, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
+- Scratch logs were in `.lane-scratch` in the lane folder and were deleted at finish; this receipt is the only kept evidence.
+- Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: the sound mixer's per-speaker controls have distinct names (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-78db8668-4617d940b1304e64`, branch `t3/speaker-control-names`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 52822b89` to `52822b89` (`Receipt: Sync gear disclosure`). No push, no stash.
+- Production code changed: `shared/ui-sound-mix.js` only. Tests and docs: `shared/test/ui-sound-mix-gear.js` (extended) and one `docs/tests.md` row.
+- Code head: `c3092790`; this receipt commit is on top.
+
+## Why
+
+One speaker's tick, volume slider and delay slider were all named with the bare speaker name, and every Sync gear was named `Sync`. A screen reader heard three identical names per speaker and one name per gear, so it could not tell which control did what or which speaker it belonged to. The rows are deliberately kept while a speaker's id stays (so a dragged slider is not rebuilt), which also meant a renamed speaker kept its old visible and accessible names.
+
+## What changed
+
+`shared/ui-sound-mix.js`:
+
+- `spoken(action, name)` joins a translated action and the speaker (`Volume: Desk speakers`), and `playOn(name)` fills the existing `Play on {me}` translation.
+- The per-speaker tick is `Play on <speaker>`, the volume `Volume: <speaker>`, the delay `Delay: <speaker>`, and the gear `Sync: <speaker>`; `volume()` and `syncer()` gained `setName(name)` for the two sliders and the gear.
+- `outRow.update()` applies the current speaker name to the visible label and all four names. The row is keyed by id, so a rename changes no node and sends no route. The "This device" extra-speaker rows use the same names at creation.
+- No routing change, no change to slider values or to the self checkbox.
+
+`shared/test/ui-sound-mix-gear.js` (extended): it checks that each speaker's four controls are named from their action and speaker, that the four names differ, and that renaming the second speaker keeps the same tick, volume, delay and gear nodes, updates the visible and accessible names, and sends no route.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `shared/test/ui-sound-mix-gear.js` with the extended fixture at `52822b89` | 1 (`tick 0 names its action and speaker`: `'Desk speakers' !== 'Play on Desk speakers'`) |
+| Speaker control names and Sync gear disclosure | `shared/test/ui-sound-mix-gear.js` | 0 |
+| Catalog selection and interpolation | `shared/test/i18n.js` | 0 (3922 catalog entries) |
+| Syntax | `node --check shared/ui-sound-mix.js` | 0 |
+| Syntax | `node --check shared/test/ui-sound-mix-gear.js` | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub: it proves the attribute values, not what VoiceOver speaks.
+- The fixture covers the per-device speaker rows, where rows are kept across a rename. The "This device" extra-speaker rows (the `soundOwn` path) are rebuilt when a speaker's name changes, so they get the new names by construction; no separate fixture drives them.
+- `shared/test/i18n.js` ran under `timeout 120` s and finished well within it; the gear test and the `--check` runs finish in about a second. No `node_modules` install was needed and no per-worktree install was made.
+- No playback, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and two local commits.
+- Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: this device's extra speakers refresh in place on a rename (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-ec408166-682b7754a09f27b6`, branch `t3/speaker-rename-refresh`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 30cca088` to `30cca088`. No push, no stash.
+- Production code changed: `shared/ui-sound-mix.js` only. Tests and docs: `shared/test/ui-sound-mix-gear.js` (extended) and one `docs/tests.md` row.
+- Code head: `759c00e3`; this receipt commit is on top.
+
+## Why
+
+`paintOwn()` keyed its per-speaker rows by `id + name`. A rename of one of this computer's extra speakers therefore changed the key and cleared and rebuilt every row, unlike the remote device rows, which are keyed by id and update in place. The rebuild closed an open delay disclosure, replaced a volume slider under a pointer that was dragging it, and dropped focus.
+
+## What changed
+
+`shared/ui-sound-mix.js`:
+
+- The own-row key is now the speakers' ids plus whether own-sound exists (`extra.map((o) => o.id).join('|') + '|' + !!own`), so a name-only change keeps the rows while a speaker added or removed, or own-sound support appearing, still rebuilds.
+- Each kept row stores its visible name node, and the update loop sets the visible name plus all four accessible names from the latest speaker name: the tick (`Play on <speaker>`), the volume (`Volume: <speaker>`), the delay (`Delay: <speaker>`) and the gear (`Sync: <speaker>`).
+- The local route lookup, the disclosure hide/show and the slider guards are unchanged.
+
+`shared/test/ui-sound-mix-gear.js` (extended): a synthetic `navigator.mediaDevices` lists the default speaker plus two extras, and the fake DOM's `textContent` now clears children like the real one. It checks both extras' visible and four accessible names, opens one gear, starts a volume drag, renames that speaker through the devicechange listener, and asserts the same row, tick, volume, gear and delay nodes, the dragged value, the open disclosure and no `soundOwn` route. It then removes a speaker and asserts the rows rebuild collapsed.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `shared/test/ui-sound-mix-gear.js` with the extended fixture at `30cca088` | 1 (`the local rename keeps the row`) |
+| This device speaker refresh, Sync gear disclosure and speaker control names | `shared/test/ui-sound-mix-gear.js` | 0 |
+| Syntax | `node --check shared/ui-sound-mix.js` | 0 |
+| Syntax | `node --check shared/test/ui-sound-mix-gear.js` | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub: it proves the attribute values and node identity, not what VoiceOver speaks.
+- The audio outputs are synthetic objects: no device is opened and no sound plays. The rename's no-route claim covers the `soundOwn` calls made during the rename; the drag's own commit timer is left to fire after the assertions.
+- Runs were capped at `timeout 120` s for the test and `timeout 60` s for each `--check`, and all finished within them. No `node_modules` install was needed and no per-worktree install was made.
+- No real data, playback, devices or input, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and local commits.
+- Only these checks ran, not the full hosted gate.
+
+# Receipt: bound Save all's item-name reads at 5000 entries
+
+- Branch: `t3/bound-save-item-read-count`, fast-forwarded to `34ad3b2c`.
+- Code head: `34ad3b2c`. No runtime change: the test, its docs row and this receipt only.
+
+## Why
+
+`shared/ui-pfiles.js`'s `save()` matches the chosen names against one Set of the open names
+(`new Set(items.map((x) => x.name))` then `filter((n) => openNames.has(n))`). A per-name row scan
+(`items.some((x) => x.name === n)` or a `find`) is still correct, so every existing assertion
+passed while Save all went quadratic: 5000 chosen names x up to 5000 rows. The 5000-entry
+benchmark asserted counts, focus and kept nodes, but never how often it read an entry's name, so
+it could not tell the two apart.
+
+## What changed
+
+- `shared/test/ui-pfiles.js` (+16/-2): in the opt-in 5000-entry benchmark every delivered
+  entry's `name` becomes a counting getter. The counter is reset immediately before the Save
+  click, so only the Save phase is bounded (the listing, its paint and the All click are not),
+  and `SAVE_NAME_READS_MAX = BENCH_ROWS * 2` is asserted right after it. A failure prints the
+  read count.
+- `docs/tests.md`: the Phone file selection row now names that bound next to the benchmark.
+- `shared/ui-pfiles.js`: unchanged.
+
+## Tests
+
+| Check | Command | Exit |
+|---|---|---|
+| Default (benchmark skipped) | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-pfiles.js` | `0` (25 tests: 24 pass, 0 fail, 1 skipped) |
+| Benchmark | `PFILES_BENCH=1 ~/orca/tmp/node-22.24.0/bin/node shared/test/ui-pfiles.js` | `0` (25 pass, 0 fail) |
+| Syntax, test | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/ui-pfiles.js` | `0` |
+| Syntax, runtime | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-pfiles.js` | `0` |
+| Scratch: linear runtime, test bound set to 0 | `PFILES_BENCH=1 ... node shared/test/ui-pfiles.js` in `~/orca/tmp/t3-8d62d340-save-name-reads` | `1` (`Save read 5000 item names; a linear match reads at most 0`) |
+| Scratch: quadratic `items.some` per chosen name, real bound | same command, twice | `1` both runs (`Save read 12502500 item names; a linear match reads at most 10000`) |
+
+The scratch tree copied the test, `shared/ui-share-lists.js` and `shared/ui-pfiles.js`, and changed
+only the copy's `save()` to `names.filter((n) => items.some((x) => x.name === n))`. The real
+runtime reads exactly 5000 names in the Save phase (one per entry); the row scan reads 12,502,500
+in both runs, so the 10,000 bound catches it while leaving room for a second linear pass. The
+scratch tree is not part of the commit and is deleted at the end of the lane.
+
+## Limits
+
+- Synthetic DOM only: no phone, browser, screen reader, device or screen input, real data,
+  signing, push, stash or heavy build. `mac/node_modules` was not needed.
+- The bound counts `name` property reads on the delivered entry objects; it does not time Save.
+- The quadratic version existed only in the scratch tree; the repository runtime was never edited.
+
+---
+
+# Receipt: stage the Audio mixer and Phone Files Save benchmark deltas (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-d5595c4d-e7d799fb88f13845`, branch `t3/stage-mixer-save-benchmark`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only a3080aac` to `a3080aac`. No push, no stash.
+- Integrated only `744ae44d..059c3427` (Audio mixer a11y) and `34ad3b2c..d0673af6` (bound Save all's item-name reads), each file delta once. No other hunk or file from either range was taken.
+- `docs/tests.md`: the six Audio mixer rows (slider values, self checkbox, device row names, Sync gear disclosure, speaker control names, this device speaker refresh) inserted once at their row positions, and the Phone file selection benchmark row updated once. `git diff a3080aac -- docs/tests.md` is exactly 7 added lines and 1 removed line; every other fork row is byte-identical.
+- `receipt.md`: `a3080aac`'s 15965-line prefix is unchanged; the mixer range's 311-line net receipt delta and the Save range's 48-line delta are appended once (359 added lines, no deletions).
+- Blob check (`git hash-object` against `059c3427`'s tree): `shared/ui-sound-mix.js` `6f1f1de8`, `shared/test/ui-sound-mix-a11y.js` `b2c5154b`, `shared/test/ui-sound-mix-aria.js` `0040d4de`, `shared/test/ui-sound-mix-gear.js` `c28254ef`, all equal. `shared/test/ui-pfiles.js` took the range's 18-line delta onto `a3080aac`'s newer test (+16/−2), not the range's whole blob, which is 546 lines behind.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y | `shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Audio mixer slider values | `shared/test/ui-sound-mix-aria.js` | 0 (`ui-sound-mix-aria: ok`) |
+| Sync gear, control names, this device refresh | `shared/test/ui-sound-mix-gear.js` | 0 (`ok: Sync gear disclosure, speaker control names and this device speaker refresh`) |
+| Phone Files, benchmark skipped | `shared/test/ui-pfiles.js` | 0 (25 tests: 24 pass, 0 fail, 1 skipped) |
+| Phone Files benchmark | `PFILES_BENCH=1 shared/test/ui-pfiles.js` | 0 (25 pass, 0 fail) |
+| Syntax | `node --check` on `shared/ui-sound-mix.js`, the three mixer tests and `shared/test/ui-pfiles.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Synthetic DOM and stubs only: no real speaker, playback, phone, screen reader, device or screen input is exercised.
+- `NODE_PATH` was the shared main checkout's `mac/node_modules`; no install in this worktree.
+- Runs were capped at `timeout 300` s for the mixer tests and the default Phone Files run and `timeout 600` s for the benchmark; all finished within them.
+- No real data, devices or input, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
+- Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: integrate a3080aac..f9894eac onto 2583cd9d (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-9226dd70-ede346f978f58c51`, branch `t3/integrate-commit-range`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 2583cd9d` to `2583cd9d`. No push, no stash.
+- Integrated only `a3080aac..f9894eac` (3 commits: `a8e98cfb`, `287d3084`, `f9894eac`; net diff 7 files) onto `2583cd9d`. No other commit or hunk was taken. The range's own receipt text was not copied: it records the `a8e98cfb` prefix of another tree; this section is the kept evidence here.
+- Kept from `2583cd9d`: the Audio mixer and Phone Files Save source, tests and docs rows, every pre-existing `docs/tests.md` row, and the whole `receipt.md` prefix (16354 lines, md5 `b00180ddbe4edee55c3fdccd96a02da8`, byte-identical before this section was appended).
+- `docs/tests.md`: exactly two `+` rows (Clipboard page repaint; Recent action focus across a repaint), no row removed or changed (`git diff 2583cd9d -- docs/tests.md` has no `-` line).
+- `git diff --check`: `0`.
+
+## Exact source blobs
+
+Integrated files are `f9894eac`'s exact blobs; kept files are `2583cd9d`'s.
+
+| File | Blob | From |
+|---|---|---|
+| `shared/ui-feed.js` | `e23b1291f44bd7b5b09d0b762a0db1a4747f1f10` | `f9894eac` |
+| `mac/ui-clipboard.js` | `123158e21c9293cb294a6774c3a4072f43d12c3d` | `f9894eac` |
+| `shared/test/i18n-mac-features.js` | `327c3bc8d95809a6e2feb5d1157ac8c02fa0d571` | `f9894eac` |
+| `mac/test/clipboard-page-feed.js` (new) | `ecddc71cd8c777cbe91d1aef37591db21150cb33` | `f9894eac` |
+| `shared/test/ui-feed-focus.js` (new) | `98ecc6c62b4d12651b1d4886f2987eb4fd5919ef` | `f9894eac` |
+| `shared/ui-sound-mix.js` | `6f1f1de8f24158aa69db7908a0737ac6ebc43deb` | `2583cd9d` |
+| `shared/test/ui-sound-mix-a11y.js` | `b2c5154bfd67ab9b2a98caaf5b608633ac3e5130` | `2583cd9d` |
+| `shared/test/ui-sound-mix-aria.js` | `0040d4de81025cb449f26b6199f1f170c0987004` | `2583cd9d` |
+| `shared/test/ui-sound-mix-gear.js` | `c28254ef4550f0b97a4db496e50970fc8a1ed2bb` | `2583cd9d` |
+| `shared/test/ui-pfiles.js` | `a11b672038b2319fac6175aa190f3286cfde308e` | `2583cd9d` |
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Mixer a11y | `node shared/test/ui-sound-mix-a11y.js` | `0` (`ui-sound-mix a11y: ok`) |
+| Mixer ARIA | `node shared/test/ui-sound-mix-aria.js` | `0` (`ui-sound-mix-aria: ok`) |
+| Mixer gear and names | `node shared/test/ui-sound-mix-gear.js` | `0` (`ok: Sync gear disclosure, speaker control names and this device speaker refresh`) |
+| Clipboard page feed | `node mac/test/clipboard-page-feed.js` | `0` (`the feed repaints on data, and no detached Recent list rebuilds on the 15 s tick`) |
+| Feed focus | `node shared/test/ui-feed-focus.js` | `0` (8 tests: 8 pass, 0 fail) |
+| Feed rows | `node shared/test/ui-feed.js` | `0` (3 tests: 3 pass, 0 fail) |
+| Feed double-click | `node shared/test/ui-feed-dblclick.js` | `0` (4 tests: 4 pass, 0 fail) |
+| Mac features i18n | `node shared/test/i18n-mac-features.js` | `0` (`audio, notifications, mount, phone and clipboard rendering with literal data passed`) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is a synthetic stub in Node (vm): the suites read the nodes, attributes, labels and focus calls the pages make, not a rendered Mac window, a real focus ring, an accessibility tree, a screen reader or a real clipboard.
+- No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`. Each run was capped at `timeout 120` s and finished well within it.
+- No real data, clipboard, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced. The Git actions are the fast-forward and this local commit only.
+- Only these Node checks ran, not the full hosted gate. No scratch log is kept; this receipt is the only kept evidence.
+
+---
+
+# Receipt: integrate a3080aac..72b3253a onto 97f7ecf1 (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-be0e5c3c-2382916a7912eba5`, branch `t3/mixer-clipboard-benchmark`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 97f7ecf1` to `97f7ecf1`. No push, no stash.
+- Integrated only `a3080aac..72b3253a` (2 commits: `2583cd9d`, `72b3253a`; net diff 12 files) onto `97f7ecf1`. No other commit or hunk was taken.
+- `docs/tests.md`: the range's rows applied, then two rows corrected. Recent action focus now says the restore uses `preventScroll` while the feed's existing follow-new-items still scrolls to the newest item when the reader was less than 80 px from the bottom (or on first paint). Phone file selection now says the quadratic row scan is 12,502,500 reads in all for 5000 names, an average of 2500.5 per name, not 5000.
+- `receipt.md`: the base prefix (16012 lines) kept byte-identical; the range's 437-line receipt delta appended once. This section is appended last.
+- `git diff --check`: `0`.
+
+## Exact source blobs
+
+Every integrated file equals `72b3253a`'s blob.
+
+| File | Blob |
+|---|---|
+| `shared/ui-feed.js` | `e23b1291f44bd7b5b09d0b762a0db1a4747f1f10` |
+| `mac/ui-clipboard.js` | `123158e21c9293cb294a6774c3a4072f43d12c3d` |
+| `shared/test/i18n-mac-features.js` | `327c3bc8d95809a6e2feb5d1157ac8c02fa0d571` |
+| `mac/test/clipboard-page-feed.js` (new) | `ecddc71cd8c777cbe91d1aef37591db21150cb33` |
+| `shared/test/ui-feed-focus.js` (new) | `98ecc6c62b4d12651b1d4886f2987eb4fd5919ef` |
+| `shared/ui-sound-mix.js` | `6f1f1de8f24158aa69db7908a0737ac6ebc43deb` |
+| `shared/test/ui-sound-mix-a11y.js` | `b2c5154bfd67ab9b2a98caaf5b608633ac3e5130` |
+| `shared/test/ui-sound-mix-aria.js` | `0040d4de81025cb449f26b6199f1f170c0987004` |
+| `shared/test/ui-sound-mix-gear.js` | `c28254ef4550f0b97a4db496e50970fc8a1ed2bb` |
+| `shared/test/ui-pfiles.js` | `a11b672038b2319fac6175aa190f3286cfde308e` |
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Mixer a11y | `node shared/test/ui-sound-mix-a11y.js` | `0` (`ui-sound-mix a11y: ok`) |
+| Mixer ARIA | `node shared/test/ui-sound-mix-aria.js` | `0` (`ui-sound-mix-aria: ok`) |
+| Mixer gear and names | `node shared/test/ui-sound-mix-gear.js` | `0` (`ok: Sync gear disclosure, speaker control names and this device speaker refresh`) |
+| Clipboard page feed | `node mac/test/clipboard-page-feed.js` | `0` (the feed repaints on data, and no detached Recent list rebuilds on the 15 s tick) |
+| Feed focus | `node shared/test/ui-feed-focus.js` | `0` (8 tests: 8 pass, 0 fail) |
+| Feed rows | `node shared/test/ui-feed.js` | `0` (3 tests: 3 pass, 0 fail) |
+| Feed double-click | `node shared/test/ui-feed-dblclick.js` | `0` (4 tests: 4 pass, 0 fail) |
+| Mac features i18n | `node shared/test/i18n-mac-features.js` | `0` (`audio, notifications, mount, phone and clipboard rendering with literal data passed`) |
+| Phone Files | `node shared/test/ui-pfiles.js` | `0` (25 pass, 0 fail, 1 skipped: the opt-in benchmark) |
+| Phone Files benchmark | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (25 pass, 0 fail; Save all stays under the `BENCH_ROWS * 2` read bound) |
+
+## Limits
+
+- The DOM is a synthetic stub in Node (vm): the suites read the nodes, attributes, labels and focus calls the pages make, not a rendered Mac window, a real focus ring, an accessibility tree, a screen reader or a real clipboard.
+- The 12,502,500 / 2500.5 figures are arithmetic for the quadratic alternative (sum of 1..5000 over 5000 names); the benchmark itself asserts the shipped linear bound, never a duration.
+- No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`. Each run was capped at `timeout 300` s (600 s for the benchmark) and finished well within it.
+- No real data, clipboard, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced. The Git actions are the fast-forward and this local commit only.
+- Only these Node checks ran, not the full hosted gate. No scratch log is kept; this receipt is the only kept evidence.

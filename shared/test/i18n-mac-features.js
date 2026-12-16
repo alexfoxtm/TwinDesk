@@ -106,20 +106,20 @@ assert.ok(syncRow, 'Clipboard draws the Sync segmented group');
 const syncSeg = syncRow.children.find((c) => c && c.tag === 'segment');
 assert.strictEqual(syncRow.label.textContent, '同步', 'the row shows the translated label');
 assert.strictEqual((syncSeg.attrs || {})['aria-label'], '同步', 'the Sync group is named by its row’s translated label');
-// A replacement at the same timestamp must refresh both Copy buttons.
+// A replacement at the same timestamp must refresh the attached Recent list's Copy button.
 const copies = [];
 clipboard.UI.api.copyHistory = (request) => copies.push(structuredClone(request));
 const overview = clipboard.UI.deviceParts.lower(clipboard.UI.row);
 const lists = clipboard.nodes.filter((n) => n.class === 'history');
-assert.strictEqual(lists.length, 2);
+assert.strictEqual(lists.length, 1, 'the Clipboard page keeps only the attached device Overview list');
 for (const historyId of [11, 12]) {
   copyState.clipboard.history = [{ historyId, at: 1, dir: 'in', text: 'preview' }];
   clipboard.render(copyState);
   overview.update(copyState, { devName: device });
   for (const list of lists) list.children[0].children.find((n) => n?.text === 'Copy').onclick();
 }
-assert.deepStrictEqual(copies, [{ id: 11 }, { id: 11 }, { id: 12 }, { id: 12 }]);
-// A replacement at the same timestamp must refresh both Open buttons, and each sends only its row ID.
+assert.deepStrictEqual(copies, [{ id: 11 }, { id: 12 }]);
+// A replacement at the same timestamp must refresh the attached Recent list's Open button, and each sends only its row ID.
 const opens = [];
 clipboard.UI.api.openClip = (request) => opens.push(structuredClone(request));
 for (const historyId of [21, 22]) {
@@ -128,7 +128,7 @@ for (const historyId of [21, 22]) {
   overview.update(copyState, { devName: device });
   for (const list of lists) list.children[0].children.find((n) => n?.text === 'Open').onclick();
 }
-assert.deepStrictEqual(opens, [{ id: 21 }, { id: 21 }, { id: 22 }, { id: 22 }]);
+assert.deepStrictEqual(opens, [{ id: 21 }, { id: 22 }]);
 const receive = load('mac/ui-display-pc.js');
 const receiveState = { client: { name: device }, receive: { status: 'live', stats: { decoder: 'VideoToolbox (hw)' } } };
 receive.render(receiveState);
