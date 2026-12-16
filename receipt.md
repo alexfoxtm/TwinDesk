@@ -18845,3 +18845,4 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
 - The IPC and `setRoute` tests stub Electron and the sound classes: they prove the hand-off, not a live Electron main process or audio output.
 - Multi-device drop state was read from `mac/mesh/audioset.js` and `shared/sound-mesh.js` (`mixOf` → `v.remote || null`); no mesh device was run.
 
+
