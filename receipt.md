@@ -17955,6 +17955,85 @@ The red run (exit `1`, 46 pass, 2 fail) is recorded in the source lane commit `c
 | Updater precedence | `node shared/test/updater-precedence.js` | `0` (3 tests: 3 pass, 0 fail) |
 | i18n catalogs | `node shared/test/i18n.js` | `0` (3922 catalog entries) |
 | Syntax | `node --check shared/ui-messages.js` | `0` |
+
+
+---
+
+# Receipt: Deck Add space menu / updater hand-off, two review gaps (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-98e9ae3c-3719b76a31195717`, branch `t3/98e9ae3c`. Start checkout `94eb6cd1`; `git merge --ff-only a672d054` exited 0; `git merge-base --is-ancestor b3a1e8ff HEAD` exited 0 before any edit. No push.
+- Files: `shared/ui-deck.js`, `shared/ui-updater-modal.js`, `shared/test/ui-deck-menu.js`, `docs/tests.md`, this receipt. No device, no build, no signing.
+
+## Findings
+
+1. The updater found a menu only through `activeElement.closest('[role="menu"]')`. With the menu open but the keyboard elsewhere (a click on the menu padding, a Tab away), it never collapsed: `open` and `aria-expanded="true"` stayed under the dialog, no opener was captured, and closing the dialog left the keyboard on the page body.
+2. `draw()` → `drawSpaces()` rebuilds the Add space trigger, including from a refresh, while the dialog is open. `restoreOpener` then saw a detached opener and returned without focusing anything.
+
+## Fix
+
+- `shared/ui-deck.js`: the Add space menu registers a collapse hook in `window.__menuDismissers` (removed when the menu is rebuilt or closed). The hook collapses through `setOpen(false)` and returns `{ menu, trigger }`. The trigger carries `data-return-key="deck-add-space"`; the spaces bar carries `data-return-fallback="deck-add-space"` and `tabindex="-1"`. `dismissForModal` from `a672d054` and the picker's Escape handling are unchanged.
+- `shared/ui-updater-modal.js`: on first show it runs the registered hooks wherever the keyboard is, then keeps the trigger as the return target only when the keyboard was inside that menu or on the trigger. On close, a keyed opener is resolved again from the live page; if the live control is detached, hidden, disabled or has no box, the marked fallback in the Deck takes the keyboard. A keyed opener never falls back to the page body. General openers keep the old connected/disabled checks.
+
+## Test (extended first, then red)
+
+`shared/test/ui-deck-menu.js` now models `isConnected` from the parent chain, detaches children on `replaceChildren`, gives connected visible nodes a box, and implements `document.querySelector`/`querySelectorAll`/`contains`. New cases:
+
+- A dialog opens while the menu is open and the keyboard is on another control: the menu collapses and the dismissal returns to that control, not the trigger.
+- A redraw replaces the trigger under the dialog: the dismissal goes to the live trigger, not the detached node.
+- The live trigger is disabled: the dismissal goes to the Deck fallback, never the page body.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin). `NODE_PATH` was the shared `mac/node_modules`; no install.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only a672d054` | `0` |
+| Ancestry | `git merge-base --is-ancestor b3a1e8ff HEAD` | `0` |
+| Red, gap 1 | `node --test-name-pattern "keyboard is elsewhere" shared/test/ui-deck-menu.js` | `1` (`the open menu steps aside anyway`, `true !== false`) |
+| Red, gap 2 live trigger | `node --test-name-pattern "live trigger" shared/test/ui-deck-menu.js` | `1` (`the keyboard goes to the live trigger, not the detached one`, `false !== true`) |
+| Red, gap 2 fallback | `node --test-name-pattern "falls back inside" shared/test/ui-deck-menu.js` | `1` (`the Deck marks a fallback`) |
+| Green, all menu cases | `node shared/test/ui-deck-menu.js` | `0` (9/9) |
+| Older source | `DECK_SRC=~/orca/tmp/deck-old/ui-deck-b3a1e8ff.js node shared/test/ui-deck-menu.js` | `1` (5 pass, 4 fail) |
+| Updater suite | `node shared/test/ui-updater-modal.js` | `0` |
+| Deck suite | `node shared/test/ui-deck-field.js` | `0` |
+| Deck suite | `node shared/test/ui-deck-grid.js` | `0` |
+| Deck suite | `node shared/test/ui-deck-refresh.js` | `0` |
+| Syntax | `node --check shared/ui-deck.js` · `node --check shared/ui-updater-modal.js` · `node --check shared/test/ui-deck-menu.js` | `0` each |
+
+---
+
+# Receipt: the paired-peer half of the Local API's POST /v1/send (SubQ test sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-46ef7e82-9531b37326e79f72`, fast-forwarded to `a672d054` (`git merge --ff-only a672d05480b7d0f6f918b4c9f654bc2e2d995b14` exited 0; HEAD confirmed equal). No push.
+- Files: `mac/test/localapi-send-peer.test.js` (new), `docs/tests.md` (the Local API journey row), this receipt. Head: this commit (the receipt is committed with it). No device, no build, no signing.
+
+## Gap
+
+`shared/test/localapi.js` drives the real loopback server but its `send` action only records paths: no paired peer receives a file. No other test constructed a `LocalApi` over a real peer (`rg -l "new LocalApi" shared/test mac/test mac/mesh/test` found only stub-action suites), so the docs row was right and the gap is real.
+
+## Test
+
+- Two in-process Macs on loopback: the host (`Server` + `Pairing`) and the guest (`Link`), paired with the real 6-digit protocol (`pairing.respond(true)` + `confirmCode()`), each with the real one-to-one `Peer`.
+- The real `LocalApi` listens on 127.0.0.1 with an ephemeral port; its `send` action is the real `FileSend.send`; the guest runs the real `Drop` into a temp folder.
+- Asserts: connected send answers `{ok:true,status:"sent"}` and the received name and bytes match; away with Keep files to send on answers `queued`, then arrives exactly once after reconnect (a sentinel file proves the order on the socket); away with it off answers `{ok:false,status:"not sent"}` and never arrives; missing, wrong 48-hex and malformed bearer keys answer 401 and offer nothing; a raw client with a wrong token is refused and receives no file message while the paired peer keeps the send.
+- `TWINDESK_NO_FX2=1` keeps the files engine out (its idle stop holds the process 30 s); the transfer is the ordinary WSS chunk path.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH=~/Projects/mj/bobo-audio/twindesk/mac/node_modules`, each run under `timeout 300`.
+
+| Check | Command | Exit |
+|---|---|---|
+| New test, five runs in a row | `node --test mac/test/localapi-send-peer.test.js` (×5) | `0` each (6/6 passed each) |
+| Existing Local API suite | `node shared/test/localapi.js` | `0` (`localapi: ok`) |
+| Direct pairing fixture | `node --test mac/test/direct-pairing.test.js` | `0` (5/5) |
+| Sender offers | `node --test mac/test/filesend-offer.js` | `0` |
+| Sender session ownership | `node --test mac/test/filesend-owner.test.js` | `0` (5/5) |
+| Multi-device send set | `node --test mac/mesh/test/sendset.test.js` | `0` |
+| Multi-device receive set | `node --test mac/mesh/test/dropset.test.js` | `0` |
+| Mutant: API handler cut from the send path | temp worktree at `a672d054`, `shared/localapi.js` `POST /v1/send` answers `sent` without calling `actions.send`, then `node --test mac/test/localapi-send-peer.test.js` | `1` (6 fail; first `timed out waiting for a.txt to arrive`) |
+| Syntax | `node --check mac/test/localapi-send-peer.test.js` | `0` |
 | Whitespace | `git diff --check` | `0` |
 
 ## Limits
@@ -18458,3 +18537,8 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
 ### Integration note: the focused-volume guard was removed
 
 The coordinator dropped lane 594's rule that a focused system-volume slider skips the periodic read. A slider keeps the focus after a click, so the volume keys would have stopped moving it, and the next arrow key would have stepped from the stale value. The read now skips the slider only while it is being moved (`volume.set`'s existing rule), as on fork main. `shared/test/ui-sound-mix-gear.js` asserts both halves; with the guard put back it exits 1 (`a focused system volume follows the volume keys`).
+
+- Direct only. In Multi-device the Local API's send action is `() => null` (`mac/mesh/main.js`), so there is no real send path to drive; wiring it is product work, not this test.
+- Both peers are in-process loopback sockets, not two machines; the transport, pairing, token and receive code are real.
+- No product bug was found: every assertion passed on the first fixed harness run.
+- No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used; no npm install. The commit is local and was not pushed.
