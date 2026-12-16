@@ -15566,3 +15566,43 @@ One speaker's tick, volume slider and delay slider were all named with the bare 
 - `shared/test/i18n.js` ran under `timeout 120` s and finished well within it; the gear test and the `--check` runs finish in about a second. No `node_modules` install was needed and no per-worktree install was made.
 - No playback, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and two local commits.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: this device's extra speakers refresh in place on a rename (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-ec408166-682b7754a09f27b6`, branch `t3/speaker-rename-refresh`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 30cca088` to `30cca088`. No push, no stash.
+- Production code changed: `shared/ui-sound-mix.js` only. Tests and docs: `shared/test/ui-sound-mix-gear.js` (extended) and one `docs/tests.md` row.
+- Code head: `759c00e3`; this receipt commit is on top.
+
+## Why
+
+`paintOwn()` keyed its per-speaker rows by `id + name`. A rename of one of this computer's extra speakers therefore changed the key and cleared and rebuilt every row, unlike the remote device rows, which are keyed by id and update in place. The rebuild closed an open delay disclosure, replaced a volume slider under a pointer that was dragging it, and dropped focus.
+
+## What changed
+
+`shared/ui-sound-mix.js`:
+
+- The own-row key is now the speakers' ids plus whether own-sound exists (`extra.map((o) => o.id).join('|') + '|' + !!own`), so a name-only change keeps the rows while a speaker added or removed, or own-sound support appearing, still rebuilds.
+- Each kept row stores its visible name node, and the update loop sets the visible name plus all four accessible names from the latest speaker name: the tick (`Play on <speaker>`), the volume (`Volume: <speaker>`), the delay (`Delay: <speaker>`) and the gear (`Sync: <speaker>`).
+- The local route lookup, the disclosure hide/show and the slider guards are unchanged.
+
+`shared/test/ui-sound-mix-gear.js` (extended): a synthetic `navigator.mediaDevices` lists the default speaker plus two extras, and the fake DOM's `textContent` now clears children like the real one. It checks both extras' visible and four accessible names, opens one gear, starts a volume drag, renames that speaker through the devicechange listener, and asserts the same row, tick, volume, gear and delay nodes, the dragged value, the open disclosure and no `soundOwn` route. It then removes a speaker and asserts the rows rebuild collapsed.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `shared/test/ui-sound-mix-gear.js` with the extended fixture at `30cca088` | 1 (`the local rename keeps the row`) |
+| This device speaker refresh, Sync gear disclosure and speaker control names | `shared/test/ui-sound-mix-gear.js` | 0 |
+| Syntax | `node --check shared/ui-sound-mix.js` | 0 |
+| Syntax | `node --check shared/test/ui-sound-mix-gear.js` | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub: it proves the attribute values and node identity, not what VoiceOver speaks.
+- The audio outputs are synthetic objects: no device is opened and no sound plays. The rename's no-route claim covers the `soundOwn` calls made during the rename; the drag's own commit timer is left to fire after the assertions.
+- Runs were capped at `timeout 120` s for the test and `timeout 60` s for each `--check`, and all finished within them. No `node_modules` install was needed and no per-worktree install was made.
+- No real data, playback, devices or input, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and local commits.
+- Only these checks ran, not the full hosted gate.
