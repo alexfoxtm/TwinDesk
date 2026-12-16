@@ -20923,3 +20923,58 @@ Runs took the compile slot at `~/orca/tmp/twindesk-compile-slot` with their own 
 - The guest and direction tests are Robolectric at SDK 29 (SDK 34's `Environment.isExternalStorageManager` crashes without storage volumes) and call the production `Peer.onWelcome`, `Peer.forget`, `Core.forget` and `Core.onClosed`; no TLS handshake, phone or reverse connection runs.
 - The unlock tests cover the saved pointer, the staged-key ownership and the prompt answer through a fake signature. The real biometric prompt and Android Keystore are not entered.
 - Trust ordering is read under the store lock while a socket cancel is held; it is not a live resume.
+
+# Receipt: Android pairing at the commit, round 4 (lane 617)
+
+- Worktree: `.t3/worktrees/twindesk/t3-dc9f2aa2-e2569a80c54bc518`, branch `t3/617-round4`.
+- Base: `td/android639` = `8a9c7c29`. No push, stash, device, signing or emulator.
+
+## RuntimeGrantTest and the consent request
+
+The failing fixture opened `PeerGrantActivity` with only a host role, so `stillOurs()` refused it. Real paths could open it without a remembered grant: the notification's Start and a restored process had no grant in memory, and a sound-only remote request started the consent without binding one. Fixed: the consent Intent carries the peer and proof, the activity reads them (and saves them in the instance state), and the sound-only path binds the request too. The fixture now starts through `startStandaloneSound` with a saved guest, and both tests add a replaced-pairing case: no prompt and no service.
+
+## Review findings
+
+| # | Where | Fix |
+|---|---|---|
+| 1 | `Unlock.kt` `StagedKey.saved` | A reply that matches no staged key is ignored; only an established owner's key is deleted. A duplicate after a save, or another computer's key, deletes nothing. |
+| 2 | `Peer.forget` | The forward and reverse records are removed under one `store` lock, which a guest welcome also takes; it cannot write the reverse token back between them. |
+| 3 | `PeerScreen` sound-only path | It calls `rememberGrant` before opening the consent, like the screen and standalone paths. |
+| 4 | `PeerCaptureService.onStartCommand` | STOP is handled before `startedFor` is assigned, so it keeps the service's own grant and its destruction still cleans up. |
+| 5 | `Peer.forget` | The resume window and pending connection are cleared only for that id. |
+| 6 | `Unlock.keyFor` | It returns a key only while `hostProof` equals the saved pair's proof; `forget` and the computer's own FORGET read the raw key. |
+| 7 | `PeerGrantActivity` | The request comes from the saved instance state, then the Intent extras, then the live grant; a reconnect of the same pairing still matches by proof, and a replaced pairing does not. |
+| 8 | `PairSync.onWelcome` | With no saved JSON, every shared switch except ReZume is reset off, as for a device met for the first time (the Mac's `FRESH_OFF`). |
+
+## The five protections, removed alone
+
+| Protection | Removed from | Test | Exit |
+|---|---|---|---|
+| Capture ownership check | `PeerGrantActivity.onActivityResult` | `RuntimeGrantTest` | `1` |
+| Guest record removal under one lock | `Peer.forget` | `PeerForgetTest.aGuestWelcomeCannotWriteBackAfterForgetRemovesBoth` | `1` |
+| Cleanup of a replaced pair's switches | `Store.forgetHost` / `putHost` | `PairSyncTest` | `1` |
+| Publish inside the saved-pair lock | `Link.promote` | `LinkReconnectTest` | `1` |
+| Pending-hello registration | `Peer.hello` | none that fails | not covered |
+
+The pending-hello registration is still pinned only through the `PendingHellos` class test: pausing a real hello between its registration and its store lock would need a test hook in production code, which I did not add. `PeerForgetTest` proves Forget closes a registered pending socket and scopes its resume clear, not that `hello` registered it.
+
+## Exits
+
+| Check | Before | After |
+|---|---|---|
+| Full `./gradlew :app:testFullDebugUnitTest --offline` on the base | `1` (596 tests, 1 failed: `RuntimeGrantTest.screenRequestedDuringMicPromptSurvivesDenial`) | - |
+| Full suite now | - | `0` (605 tests, 0 failed, 1 skipped) |
+| Each mutation above | `1` | - |
+| `git diff --check` | - | `0` |
+
+Runs took the compile slot at `~/orca/tmp/twindesk-compile-slot` with their own token and released only it; lane 632's lock was waited for, never cleared. `GRADLE_USER_HOME` stayed isolated at `~/orca/tmp/twindesk-gradle-home`.
+
+## Lock order relied on
+
+`store` → `roundTripLock` (the `ws` setter), `store` → Peer monitor (`hosting()` from `ended()`), and Core monitor → `store` (`Core.forget`). Peer's synchronized methods do not read the store; `PairRun` and `StagedKey` hold no store lock while calling out.
+
+## Limits
+
+- Robolectric only: no phone, live peer, TLS handshake, MediaProjection prompt or real Keystore. The guest tests run at SDK 29 because SDK 34's `Environment.isExternalStorageManager` crashes without storage volumes.
+- The capture tests exercise the activity and the permission/result paths, not a real projection or stream.
+- The pending-hello registration is not covered by a wiring test (above).

@@ -307,14 +307,17 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
 
     fun forget(id: String) {
         // A session that can be resumed, or a hello still waiting for its commit, belongs to this
-        // device too. The record goes first, under the store lock hello commits in: a hello that
-        // already committed is then a live session, and one that has not cannot commit any more.
-        resumeUntil = 0
-        waitingFor = ""
-        guestAdmission.forget(id)
+        // device too. Both records go in one step under the store lock a welcome commits in: a
+        // welcome that already committed is then a live session, and one that has not cannot
+        // write the reverse token back after the forward one is gone.
+        if (peerId == id) resumeUntil = 0
+        if (waitingFor == id) waitingFor = ""
+        synchronized(store) {
+            guestAdmission.forget(id)
+            store.forgetHost(id, HOSTS)
+        }
         for (socket in hellos.closeFor(id)) runCatching { (socket as? PeerServer.Ws)?.close() }
         if (peerId == id && connected) { send(msg("peer.forget")); disconnect() }
-        store.forgetHost(id, HOSTS)
         core.changed()
     }
 

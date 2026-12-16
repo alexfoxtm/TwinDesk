@@ -130,6 +130,41 @@ class UnlockForgetTest {
         assertEquals("the current pairing still commits", 1, signature.signed)
     }
 
+    @Test fun aReplacedTokenDoesNotSendTheOldKey() = use { core ->
+        val h = paired(core, token = "old-token")
+        core.store.setFlag("unlock", true)
+        core.unlock.onWelcome(h)
+        val proof = core.unlock.savedProof(h.id)
+        prefs(core).edit().putString("host.${h.id}", "k-old").putString("hostProof.${h.id}", proof).commit()
+        val again = paired(core, id = h.id, token = "new-token")
+        val socket = RecordingSocket()
+        core.link.write("host", again)
+        core.link.write("ws", socket)
+        core.link.write("state", "connected")
+
+        core.unlock.onWelcome(again)
+
+        val hi = socket.frames.map { JSONObject(it) }.first { it.optString("t") == Unlock.HI }
+        assertEquals("a token replaced without Forget sent the old key", "", hi.optString("key"))
+    }
+
+    @Test fun theSamePairingStillSendsItsKey() = use { core ->
+        val h = paired(core, token = "token")
+        core.store.setFlag("unlock", true)
+        core.unlock.onWelcome(h)
+        val proof = core.unlock.savedProof(h.id)
+        prefs(core).edit().putString("host.${h.id}", "k-kept").putString("hostProof.${h.id}", proof).commit()
+        val socket = RecordingSocket()
+        core.link.write("host", h)
+        core.link.write("ws", socket)
+        core.link.write("state", "connected")
+
+        core.unlock.onWelcome(h)
+
+        val hi = socket.frames.map { JSONObject(it) }.first { it.optString("t") == Unlock.HI }
+        assertEquals("k-kept", hi.optString("key"))
+    }
+
     private class RecordingSignature : java.security.Signature("SHA256withECDSA") {
         var signed = 0
         override fun engineInitSign(privateKey: java.security.PrivateKey?) {}

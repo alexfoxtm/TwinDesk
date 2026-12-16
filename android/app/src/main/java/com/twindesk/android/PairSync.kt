@@ -73,12 +73,20 @@ class PairSync(core: Core) : Feature(core) {
     }
 
     override fun onWelcome(host: Host) {
-        core.store.pairSync(host.id)?.let { saved ->
-            // ReZume isn't restored: the computer hosts, and its values come right after this.
-            for (f in keys.keys - "rezume") saved.optJSONObject(f)?.let { v ->
-                if (v.has("out")) apply(f, "out", v.optBoolean("out"))
-                if (v.has("in")) apply(f, "in", v.optBoolean("in"))
+        val saved = core.store.pairSync(host.id)
+        if (saved == null) {
+            // A device met for the first time: every shared switch starts off, whatever the
+            // previous pairing left in the global settings (the Mac's FRESH_OFF).
+            for (f in keys.keys - "rezume") {
+                apply(f, "out", false)
+                apply(f, "in", false)
             }
+            return
+        }
+        // ReZume isn't restored: the computer hosts, and its values come right after this.
+        for (f in keys.keys - "rezume") saved.optJSONObject(f)?.let { v ->
+            if (v.has("out")) apply(f, "out", v.optBoolean("out"))
+            if (v.has("in")) apply(f, "in", v.optBoolean("in"))
         }
     }
 
