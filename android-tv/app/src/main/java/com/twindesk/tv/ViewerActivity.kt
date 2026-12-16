@@ -17,6 +17,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 
 class ViewerActivity : Activity() {
+    private lateinit var tv: Tv
     private var host: WebHost? = null
     private var attached = false
     // The attach posted from onStart carries this generation: onStop and onDestroy move it on, so a
@@ -24,6 +25,9 @@ class ViewerActivity : Activity() {
     private var generation = 0
     private var started = false
     private lateinit var bar: LinearLayout
+    private lateinit var mirror: Button
+    private lateinit var extend: Button
+    private lateinit var stop: Button
     // The remote's keys: the bar owns them while it is open, the picture otherwise.
     private val input = ViewerInput(
         setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP),
@@ -35,7 +39,7 @@ class ViewerActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-        val tv = Tv.get(this)
+        tv = Tv.get(this)
         val h = WebHost(this, "viewer.html", tv)
         host = h
         h.view.isFocusable = false // the remote's keys are this activity's (the bar), not the page's
@@ -56,9 +60,9 @@ class ViewerActivity : Activity() {
             setPadding((20 * d).toInt(), (8 * d).toInt(), (20 * d).toInt(), (8 * d).toInt())
             setOnClickListener { click(); input.barAction(); bar.visibility = View.GONE }
         }.also { bar.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins((6 * d).toInt(), 0, (6 * d).toInt(), 0) }) }
-        btn("Mirror") { tv.screen.pick("mirror") }
-        btn("Extend") { tv.screen.pick("extend") }
-        btn("Stop sharing") { tv.screen.end(); finish() }
+        mirror = btn("Mirror") { tv.screen.pick("mirror") }
+        extend = btn("Extend") { tv.screen.pick("extend") }
+        stop = btn("Stop sharing") { tv.screen.end(); finish() }
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         root.addView(h.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = (24 * d).toInt() })
@@ -68,7 +72,6 @@ class ViewerActivity : Activity() {
     override fun onStart() {
         super.onStart()
         started = true
-        val tv = Tv.get(this)
         tv.shown(true)
         val h = host ?: return
         val asked = ++generation
@@ -84,7 +87,6 @@ class ViewerActivity : Activity() {
     override fun onStop() {
         started = false
         generation++ // a posted attach from onStart must not run after this
-        val tv = Tv.get(this)
         host?.let { tv.screen.detach(it) }
         attached = false
         tv.shown(false)
@@ -103,7 +105,11 @@ class ViewerActivity : Activity() {
         val down = e.action == KeyEvent.ACTION_DOWN
         if ((down || e.action == KeyEvent.ACTION_UP) && input.key(down, e.keyCode, e.repeatCount)) {
             bar.visibility = if (input.barShown) View.VISIBLE else View.GONE
-            if (input.barShown) bar.getChildAt(0)?.requestFocus()
+            if (input.barShown) {
+                // The bar says which mode is on and which the computer offers, then takes the keys.
+                A11y.viewerMode(tv.screen.mode, tv.screen.modes, mirror, extend)
+                listOf(mirror, extend, stop).firstOrNull { it.isEnabled }?.requestFocus()
+            }
             return true
         }
         return super.dispatchKeyEvent(e)

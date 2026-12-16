@@ -31,7 +31,10 @@ class MainActivity : Activity() {
     private lateinit var scroller: ScrollView
     private val rail = LinkedHashMap<String, Button>()
     private var tab = "overview"
-    private var drawn = ""
+    private var drawn: String? = null
+    private var chrome: Chrome? = null
+    private var dotState = ""
+    private var shownTab = ""
     private val redraw: () -> Unit = { render() }
     private var pendingShare: List<Uri> = emptyList()
     private var pickerFor: String? = null // the computer and pairing the file picker was opened for
@@ -77,11 +80,19 @@ class MainActivity : Activity() {
             rail[id] = b
             side.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, (4 * d).toInt(), 0, (4 * d).toInt()) })
         }
-        root.addView(ScrollView(this).apply { addView(side); isFillViewport = true; setBackgroundColor(0xFF0A0A0D.toInt()) }, LinearLayout.LayoutParams((280 * d).toInt(), ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(ScrollView(this).apply {
+            addView(side)
+            isFillViewport = true
+            setBackgroundColor(0xFF0A0A0D.toInt())
+            // The tabs take the focus, not the rail itself: a focused ScrollView shows nothing and
+            // OK on it does nothing (the page's scroller below is the same).
+            isFocusable = false
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }, LinearLayout.LayoutParams((280 * d).toInt(), ViewGroup.LayoutParams.MATCH_PARENT))
 
         // The page.
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((48 * d).toInt(), (32 * d).toInt(), (48 * d).toInt(), (24 * d).toInt()) }
-        title = TextView(this).apply { textSize = 30f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, (14 * d).toInt()) }
+        title = TextView(this).apply { textSize = 30f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, (14 * d).toInt()); A11y.heading(this) }
         status = TextView(this).apply { textSize = 16f; setTextColor(0xFFB0B0B8.toInt()); setPadding(0, (6 * d).toInt(), 0, (14 * d).toInt()) }
         page.addView(title)
         page.addView(status)
@@ -122,7 +133,7 @@ class MainActivity : Activity() {
         super.onStart()
         tv.watch(redraw)
         tv.shown(true)
-        drawn = ""
+        drawn = null
         render()
     }
 
@@ -174,33 +185,36 @@ class MainActivity : Activity() {
         val s = tv.store
         val ph = tv.phones
         val pp = ph.pairing
-        status.text = when {
-            p != null -> "Pairing with ${p.name}"
-            link.connected -> ""
-            link.state == "connecting" -> "Connecting to ${h?.name}…"
-            link.message.isNotEmpty() -> link.message
-            tv.discovery.error.isNotEmpty() -> tv.discovery.error
-            else -> "Not connected. Open TwinDesk on your computer, on the same network as this TV."
+        val line = ChromeLine.of(p?.name, pp?.name, link.connected, ph.connected, link.state == "connecting", link.message, tv.discovery.error, h?.name, link.rttMs, ph.name)
+        // An unchanged push touches no view: each line is written only when it differs. The ping is
+        // such a push: it moves the link line's ms and nothing else (and the line is not announced).
+        if (line != chrome) {
+            chrome = line
+            if (status.text.toString() != line.status) status.text = line.status
+            status.visibility = if (line.status.isEmpty()) View.GONE else View.VISIBLE
+            if (linkLine.text.toString() != line.link) linkLine.text = line.link
+            if (dotState != line.dotState) {
+                dotState = line.dotState
+                dot.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(line.dot) }
+                dot.contentDescription = line.dotState
+            }
+            A11y.announce(status, line.live)
         }
-        status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
-        for ((id, b) in rail) b.isActivated = id == tab
-        val color = when { link.connected || ph.connected -> 0xFF34C759; link.state == "connecting" || p != null || pp != null -> 0xFFFFB020; else -> 0xFF6E6E76 }.toInt()
-        dot.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
-        linkLine.text = when {
-            link.connected -> (h?.name ?: "Connected") + (link.rttMs?.let { ", $it ms" } ?: "")
-            ph.connected -> ph.name
-            p != null || pp != null -> "Pairing"
-            link.state == "connecting" -> "Connecting…"
-            else -> "Not connected"
+        if (shownTab != tab) {
+            shownTab = tab
+            for ((id, b) in rail) A11y.chosen(b, id == tab)
         }
         // Rebuilt only when something on it changed, so the focus stays where it was.
-        val key = listOf(tab, link.state, p?.phase, p?.code, p?.error, h?.id, h?.name, tv.files.line, tv.files.recent.joinToString(), InputService.running != null, tv.inputAsked,
+        val key = listOf(tab, link.state, link.message, p?.phase, p?.code, p?.name, p?.error, h?.id, h?.name, tv.files.line, tv.files.recent.joinToString(), InputService.running != null, tv.inputAsked,
             s.sound, s.volume, s.mode, s.value("res", "1080"), s.value("pace", "fast"), s.autoConnect, s.autoShow, storageOk(), tv.screen.sharing, tv.screen.modes, tv.screen.mode,
             tv.discovery.list().joinToString { it.id + it.name + it.invited }, s.hosts().joinToString { it.id + it.name },
             ph.connected, ph.name, pp?.name, pp?.code, pp?.allowed, ph.paired().joinToString()).joinToString("|")
         if (key == drawn) return
         drawn = key
-        val focus = currentFocus?.takeIf { isInBody(it) }?.tag
+        // Where the focus was, by identity and by place, read before the old page goes.
+        val oldOrder = all().filter { it.isFocusable }.mapNotNull { it.tag as? String }
+        val focused = currentFocus?.takeIf { isInBody(it) }?.let { it.tag as? String }
+        val focusIndex = focused?.let { oldOrder.indexOf(it) }?.takeIf { it >= 0 } ?: 0
         if (title.tag != tab) scroller.scrollTo(0, 0)
         title.tag = tab
         body.removeAllViews()
@@ -217,8 +231,14 @@ class MainActivity : Activity() {
             else -> overview()
         }
         if (link.connected && pendingShare.isNotEmpty()) { tv.files.send(pendingShare); pendingShare = emptyList() }
-        // Back on the same button after a rebuild when the focus was on the page (a pairing code takes it).
-        if (focus != null || p?.phase == "code" || pp?.code?.isNotEmpty() == true) (all().firstOrNull { focus != null && it.tag == focus } ?: firstInBody())?.requestFocus()
+        // Back on the same control after a rebuild; a control the page no longer has goes to its
+        // nearest neighbour, and a page with no control leaves the focus on the rail's selected tab.
+        val order = all().filter { it.isFocusable }.mapNotNull { it.tag as? String }
+        val want = FocusKeeper.next(focused, focusIndex, order, "tab:$tab", p?.phase == "code" || pp?.code?.isNotEmpty() == true)
+        if (want != null) {
+            if (want.startsWith("tab:")) rail[want.removePrefix("tab:")]?.requestFocus()
+            else all().firstOrNull { it.tag == want }?.requestFocus()
+        }
     }
 
     private fun all(): List<View> {
@@ -409,10 +429,10 @@ class MainActivity : Activity() {
         when (p.phase) {
             "code" -> {
                 text("Check that ${p.name} shows the same code:", 18f)
-                body.addView(TextView(this).apply { text = p.code.chunked(3).joinToString(" "); textSize = 64f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.MONOSPACE; setPadding(0, 12, 0, 24) })
+                body.addView(codeView(this, p.code))
                 row(button("The codes match", "match") { tv.link.confirmCode() }, button("Cancel", "cancel") { tv.link.cancelPairing() })
             }
-            "failed" -> { text(p.error, 18f); row(button("Back", "back") { tv.link.cancelPairing() }) }
+            "failed" -> { text(p.error, 18f, live = true); row(button("Back", "back") { tv.link.cancelPairing() }) }
             "waiting" -> { text("Waiting for ${p.name} to confirm…", 18f); row(button("Cancel", "cancel") { tv.link.cancelPairing() }) }
             else -> { text("Connecting to ${p.name}…", 18f); row(button("Cancel", "cancel") { tv.link.cancelPairing() }) }
         }
@@ -425,7 +445,7 @@ class MainActivity : Activity() {
             p.allowed -> { text("Waiting for ${p.name}: tap Pair there when the codes match.", 18f); row(button("Cancel", "pcancel") { tv.phones.respondPair(false) }) }
             else -> {
                 text("Check that ${p.name} shows the same code:", 18f)
-                body.addView(TextView(this).apply { text = p.code.chunked(3).joinToString(" "); textSize = 64f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.MONOSPACE; setPadding(0, 12, 0, 24) })
+                body.addView(codeView(this, p.code))
                 row(button("The codes match", "pmatch") { tv.phones.respondPair(true) }, button("Cancel", "pcancel") { tv.phones.respondPair(false) })
             }
         }
@@ -449,11 +469,18 @@ class MainActivity : Activity() {
 
     private fun heading(s: String) = body.addView(TextView(this).apply {
         text = s; textSize = 20f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD; setPadding(0, (22 * dp).toInt(), 0, 8)
+        A11y.heading(this)
     })
 
-    private fun big(s: String) = body.addView(TextView(this).apply { text = s; textSize = 26f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD })
+    private fun big(s: String) = body.addView(TextView(this).apply {
+        text = s; textSize = 26f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD
+        A11y.heading(this)
+    })
 
-    private fun text(s: String, size: Float) = body.addView(TextView(this).apply { text = s; textSize = size; setTextColor(0xFFD0D0D8.toInt()); setPadding(0, 6, 0, 10) })
+    private fun text(s: String, size: Float, live: Boolean = false) = body.addView(TextView(this).apply {
+        text = s; textSize = size; setTextColor(0xFFD0D0D8.toInt()); setPadding(0, 6, 0, 10)
+        if (live) A11y.announce(this, true)
+    })
 
     private fun fact(label: String, value: String) {
         val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt()) }
@@ -462,10 +489,10 @@ class MainActivity : Activity() {
         body.addView(r)
     }
 
-    // A heading and its options in a row; the chosen one is blue.
+    // A heading and its options in a row; the chosen one is blue, and says it is chosen.
     private fun choices(label: String, options: List<Pair<String, String>>, chosen: String, pick: (String) -> Unit) {
         heading(label)
-        row(*options.map { (id, name) -> button(name, "$label:$id") { pick(id) }.apply { isActivated = id == chosen } }.toTypedArray())
+        row(*options.map { (id, name) -> button(name, "$label:$id") { pick(id) }.apply { A11y.chosen(this, id == chosen) } }.toTypedArray())
     }
 
     private fun row(vararg views: View): LinearLayout {

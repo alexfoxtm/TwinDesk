@@ -19657,3 +19657,68 @@ so they are only read, not tested.
   probes and both threads are kept.
 - The Astra reviews finished earlier on 2026-12-16 (the last one is 667) ran on the OpenCode route.
   Their findings stand.
+
+# Receipt: Lane 663 · Android TV: the remote's focus and TalkBack
+
+- Worktree `.t3/worktrees/twindesk/t3-5056a92e-d619981931850d7b`, branch `t3/663-tv-remote-a11y` from `b51d1e44` (branch `td/webtv641`), the commit where the TV app has its unit tests.
+- Scope: `android-tv/app/src/main/java/com/twindesk/tv/{MainActivity,ViewerActivity,FocusKeeper,ChromeLine,A11y}.kt`, three new test files under `android-tv/app/src/test/java/com/twindesk/tv/`, `docs/tests.md` and this receipt. No file another lane owns was edited; `Link.kt`, `Store.kt`, `PairingRun.kt` and `Web.kt` are untouched. No push, stash, reset, force, signing, version bump, tag, device, emulator or screen input.
+
+## Found (read from the code; every line is the base commit's)
+
+| # | Fault | Where | How I know | Result |
+|---|---|---|---|---|
+| 1 | A rebuild restores the focus by tag, but a control the page no longer has falls to `firstInBody()`, and a page with no control (About) falls to nothing: the focus is dropped | `MainActivity.kt:203`, `:221` | `focus` is kept only when it is in the body; the fallback is the first focusable leaf, and About has none, so `requestFocus()` is never called after `body.removeAllViews()` | fixed |
+| 2 | Every push writes the header before the unchanged-push return: status text, rail `isActivated`, a new `GradientDrawable` dot, link text | `MainActivity.kt:177-195` before `:201` | the `key == drawn` return is after those writes | fixed |
+| 3 | The rebuild key misses `link.message` and `p.name`, so a changed message on a failed connection or a renamed pairing leaves the page stale | `MainActivity.kt:197-200` | neither value is in the list, and both are drawn (`:301`, `:411`) | fixed |
+| 4 | The selected tab is only `isActivated` (colour); TalkBack does not say selected | `MainActivity.kt:186` | `isActivated` alone is not a spoken state | fixed |
+| 5 | On/Off and Mirror/Extend choices are only `isActivated` | `MainActivity.kt:468` | same | fixed |
+| 6 | Section headings are plain `TextView`s: no heading navigation | `MainActivity.kt:450` | no `isAccessibilityHeading` anywhere in the tree | fixed |
+| 7 | The connection dot (green/amber/grey) has no name | `MainActivity.kt:64`, `:188` | a plain `View` with no `contentDescription` | fixed |
+| 8 | A pairing code, a pairing error and the status of a pairing are never announced | `MainActivity.kt:177`, `:412`, `:428`, `:415` | no live region is set anywhere | fixed |
+| 9 | The rail's `ScrollView` can take the focus itself (it has focusable children and the default `FOCUS_BEFORE_DESCENDANTS`), showing no focus mark | `MainActivity.kt:80` | the page's scroller is deliberately not focusable (`:90`); the rail's is not | fixed |
+| 10 | While a phone pairing is on screen the status line still says "Not connected. Open TwinDesk on your computer…" | `MainActivity.kt:177-184` | the status `when` never reads the phone pairing | fixed |
+| 11 | A connecting state with no host name reads "Connecting to null…" | `MainActivity.kt:180` | `h?.name` is interpolated without a fallback | fixed |
+| 12 | The viewer bar does not say whether Mirror or Extend is on, and offers Extend even when the computer does not | `ViewerActivity.kt:59-61`, `:106` | the buttons carry no state, and `Screen.pick` silently sends Mirror for an unoffered mode | fixed |
+
+## What changed
+
+- `FocusKeeper.kt` (new): the control to focus after a rebuild. The same tag when it is still there; otherwise the control at the old index, clamped; a page with no control gives the selected rail tab (`tab:<tab>`), never nothing and never the rail's first tab; a pairing code takes the first control even from the rail. `MainActivity.render` reads the old focusable order and index before `removeAllViews`, and focuses the result.
+- `ChromeLine.kt` (new): the status line, the link line, the dot's colour, the dot's spoken state and whether the status is announced, as one value. `MainActivity.render` writes a line only when the value changed, so an unchanged push touches no view. Only a pairing, a message or a discovery error is a live region; the ping line never is. A phone pairing now names itself, and a nameless host says "your computer".
+- `A11y.kt` (new): `chosen` (the blue `isActivated` plus the spoken `isSelected`), `heading` (`isAccessibilityHeading` on API 28+), `announce` (polite live region), `viewerMode` (the sharing mode is selected; an unoffered mode is disabled and says "Not offered" with `stateDescription` on API 30+), and `codeView` (the pairing code in groups of three, a live region). The button drawable has no selected state, so the look is unchanged.
+- `MainActivity.kt`: the tab rail and the choices call `chosen`; the title, `big` and `heading` are headings; the dot's `contentDescription` is its state; the pairing code and a failed pairing's error are live regions; the rail scroller is not focusable; the key adds `link.message` and `p?.name`.
+- `ViewerActivity.kt`: holds `tv` and the three bar buttons; when the bar opens it marks the mode with `A11y.viewerMode` and focuses the first enabled button.
+- `docs/tests.md`: the TV command line and the TV test paragraph, plus three rows.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| All TV unit tests, after | `android-tv/`: `GRADLE_USER_HOME=~/orca/tmp/twindesk-gradle-home ./gradlew :app:testDebugUnitTest --offline` | `0` (36 tests: 6 A11y, 2 AboutVersion, 8 ChromeLine, 5 FocusKeeper, 1 PairRun, 8 StorePairing, 6 ViewerInput) |
+| Base, before the new tests | the same suite at `b51d1e44` | not rerun here; the 17 existing tests are the ones the base carried |
+| Each rule removed | see the mutation table | `1` each |
+
+The compile slot `~/orca/tmp/twindesk-compile-slot` was taken with my own token and only that token was removed.
+
+## Mutation table (the rule removed in a scratch copy under `~/orca/tmp`, the copy deleted after)
+
+| Rule removed | Test | Mutant |
+|---|---|---|
+| `FocusKeeper` neighbour by index (`order[0]`) | `FocusKeeperTest.aGoneControlGoesToItsNeighbour` | `1` |
+| `ChromeLine` phone pairing names itself (`false ->`) | `ChromeLineTest.aPhonePairingIsNotShownAsNotConnected` | `1` |
+| `A11y.chosen` sets `isSelected` (`false`) | `A11yTest.aChosenOptionIsBlueAndSelected` | `1` |
+| `A11y.viewerMode` disables an unoffered mode (`true`) | `A11yTest.aModeTheComputerDoesNotOfferIsDisabled` | `1` |
+| `codeView` announces the code | `A11yTest.thePairingCodeIsGroupedAndAnnounced` | `1` |
+| `A11y.heading` marks a heading | `A11yTest.aHeadingIsAHeading` | `1` |
+
+## Only read, not run
+
+- The wiring of `FocusKeeper`, `ChromeLine` and `A11y` in `MainActivity.render` and in `ViewerActivity.dispatchKeyEvent`: no Activity is run, since `Tv` has no test seam and the session state cannot be set from a test. Their decisions are tested, and the mutations above are on those decisions.
+- The rail scroller's `isFocusable = false`: it needs an Activity to observe.
+- `link.message` and `p?.name` in the rebuild key: the key list lives in the Activity; there is no unit seam.
+- `text(..., live = true)` on a failed pairing's error: the status line's live flag is tested in `ChromeLineTest`; this body copy is read.
+
+## Not checked
+
+- No real TV, remote, TalkBack, large system font or device: Robolectric for the View facts, plain JVM for the rest.
+- Large system text is read, not measured: labels wrap rather than clip, the rail and the page scroll, and the viewer bar is measured within the screen, but no layout was rendered at a large font scale.
+- Whether TalkBack announces a live region on a view added in the same frame (the pairing code and the error are new views) is not verified; the status line is a persistent view.
