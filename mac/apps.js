@@ -44,7 +44,7 @@ class Apps extends EventEmitter {
     this.autoShare = false;
     this.emptySince = 0;
 
-    const on = (t, fn) => server.on(`t:${t}`, fn);
+    const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws) => this._live(ctx, ws) && fn(m));
     on(P.T.APPS_LIST, () => this._list());
     on(P.T.APP_LAUNCH, (m) => this._launch(String(m.id || '')));
     on(P.T.APP_FOCUS, (m) => this.helper.request('appFocus', { wid: Number(m.wid) }).catch(() => {}));
@@ -64,6 +64,21 @@ class Apps extends EventEmitter {
   get enabled() {
     if (this.allows) return !!this.allows();
     return this.getSettings().apps.offer !== false;
+  }
+
+  // Only the live session's own socket may list, launch, focus or close apps. A socket it
+  // replaced still delivers messages for a moment; they do nothing. The Mesh hands a feature
+  // a new view on every read (shared/hub-route.js), so there the session is matched by its
+  // device and by the ingress socket the route already checked (conn is null once replaced).
+  _live(ctx, ws) {
+    const c = this.server.current;
+    if (!ctx) return !ws; // nothing names the sender (an in-process caller or a test)
+    if (!c) return false;
+    if (ctx !== c) {
+      if (typeof ctx.source !== 'function' || ctx.deviceId !== c.deviceId) return false;
+      if ('conn' in ctx && !ctx.conn) return false;
+    }
+    return !ws || (ws.detached !== true && (ws === c.ws || ws === c.alt || ws === ctx.ws || ws === ctx.alt));
   }
 
   async _list() {
