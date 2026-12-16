@@ -4,6 +4,9 @@ package com.twindesk.android
 import java.util.concurrent.ExecutorService
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +63,49 @@ class PairSyncTest {
             assertEquals("single key", revision + 1, core.version.value)
             assertTrue(core.store.flag("screen.smooth", false))
             assertTrue(socket.frames.none { JSONObject(it).optString("t") == Proto.T.PAIR_SYNC })
+        } finally {
+            (core.link.read("exec") as ExecutorService).shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    @Test fun aForgottenPairKeepsNoSwitchesForANewPairingWithTheSameId() {
+        val core = core()
+        try {
+            val id = "mac-same-id"
+            val first = Host(id, "Mac", "mac", "192.0.2.1", 47800, "fp-one", "token-one", 0)
+            core.store.putHost(first)
+            core.store.setPairSync(id, JSONObject().put("clipboard", JSONObject().put("out", true)))
+            core.store.setFlag("clip.send", false)
+
+            core.forget(id)
+
+            assertNull("Forget keeps no shared switches for that id", core.store.pairSync(id))
+            val second = Host(id, "Mac again", "mac", "192.0.2.2", 47800, "fp-two", "token-two", 0)
+            core.store.putHost(second)
+            core.sync.onWelcome(second)
+            assertFalse("a new pairing under the same id inherited the old clipboard grant",
+                core.store.flag("clip.send", false))
+        } finally {
+            (core.link.read("exec") as ExecutorService).shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    @Test fun theSamePairingReconnectingStillGetsItsSwitchesBack() {
+        val core = core()
+        try {
+            val host = Host("mac-reconnect", "Mac", "mac", "192.0.2.1", 47800, "fp", "token", 0)
+            core.store.putHost(host)
+            core.store.setPairSync(host.id, JSONObject().put("clipboard", JSONObject().put("out", true)))
+            core.store.setFlag("clip.send", false)
+
+            core.sync.onWelcome(host)
+
+            assertTrue("the same saved pair keeps its shared switch", core.store.flag("clip.send", false))
+            assertNotNull(core.store.pairSync(host.id))
         } finally {
             (core.link.read("exec") as ExecutorService).shutdownNow()
             core.bg.shutdownNow()
