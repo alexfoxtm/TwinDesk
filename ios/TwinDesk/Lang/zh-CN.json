@@ -1,6 +1,7 @@
 {
   " · tap to copy": " · 点按复制",
   " · {count} items": " · {count} 项",
+  " ({index} of {count})": "（{index}/{count}）",
   "1 file": "1 个文件",
   "1 item": "1 项",
   "1 word typed on {name}": "已在 {name} 上输入 1 个词",
