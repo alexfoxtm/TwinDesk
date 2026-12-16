@@ -975,6 +975,85 @@ test('Photos viewer keyboard: blur, a newer modal, or a closing viewer dismisses
   assert.equal(h.doc.activeElement, h.selectBtn, 'the keyboard returns to the grid');
 });
 
+test('Photos viewer keyboard: ArrowDown, ArrowUp, Home and End reach every enabled menu item, Save included, and Tab still leaves', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList([{ id: 'a', video: false, at: day, name: 'A.jpg', size: 10 }]);
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  const menu = () => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+  const items = () => menu().querySelectorAll('button').filter((b) => !b.disabled);
+  const labels = () => items().map((b) => b.textContent);
+
+  f.doc.dispatch('keydown', { key: 'ContextMenu' });
+  const list = labels();
+  assert.equal(f.doc.activeElement, items()[0], 'the first enabled item has the keyboard');
+  assert.ok(list.includes('Save'), 'Save is one of the enabled items');
+
+  // ArrowDown walks every enabled item in order and wraps; ArrowUp wraps the other way.
+  const down = [];
+  for (let i = 1; i <= list.length; i++) {
+    const ev = f.doc.dispatch('keydown', { key: 'ArrowDown' });
+    assert.equal(ev.defaultPrevented, true, 'ArrowDown is taken by the menu, not left to scroll the page');
+    down.push(f.doc.activeElement.textContent);
+  }
+  assert.deepEqual(down, [...list.slice(1), list[0]], 'ArrowDown reaches each item once and wraps');
+  f.doc.dispatch('keydown', { key: 'ArrowUp' });
+  assert.equal(f.doc.activeElement.textContent, list[list.length - 1], 'ArrowUp from the first wraps to the last');
+  f.doc.dispatch('keydown', { key: 'Home' });
+  assert.equal(f.doc.activeElement.textContent, list[0], 'Home goes to the first item');
+  f.doc.dispatch('keydown', { key: 'End' });
+  assert.equal(f.doc.activeElement.textContent, list[list.length - 1], 'End goes to the last item');
+
+  // Save is reachable by the arrows, and Enter keeps the browser's native button activation
+  // instead of being swallowed; that activation clicks the focused item.
+  f.doc.dispatch('keydown', { key: 'Home' });
+  for (let i = 0; i < list.length && f.doc.activeElement.textContent !== 'Save'; i++) f.doc.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(f.doc.activeElement.textContent, 'Save', 'the arrows reach Save');
+  const save = f.doc.activeElement;
+  const enter = f.doc.dispatch('keydown', { key: 'Enter' });
+  assert.equal(enter.defaultPrevented, false, 'Enter keeps the button’s native activation');
+  save.click();
+  assert.deepEqual(f.asked.at(-1), { t: 'media.save', ids: ['a'] }, 'activating Save saves the shown picture');
+  assert.equal(menu(), undefined, 'the item closes the menu');
+
+  // Tab exits the menu and stays trapped in the viewer, as before.
+  f.doc.dispatch('keydown', { key: 'ContextMenu' });
+  assert.ok(menu(), 'the menu reopens');
+  const tab = f.doc.dispatch('keydown', { key: 'Tab' });
+  assert.equal(tab.defaultPrevented, true, 'the viewer still handles Tab');
+  assert.equal(menu(), undefined, 'Tab dismisses the menu');
+  let inside = false;
+  for (let cur = f.doc.activeElement; cur; cur = cur.parentNode) if (cur === f.viewer) inside = true;
+  assert.equal(inside, true, 'Tab keeps the keyboard in the viewer');
+});
+
+test('Photos viewer keyboard: the menu closes when its picture is replaced, and a detached item cannot act on the next one', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList(['a', 'b'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
+  const menu = () => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  f.doc.dispatch('keydown', { key: 'ContextMenu' });
+  assert.ok(menu(), 'the menu opens on A');
+  const staleSave = menu().querySelectorAll('button').find((b) => b.textContent === 'Save');
+  assert.ok(staleSave && !staleSave.disabled, 'the menu offers Save for A');
+
+  // A is removed: the viewer switches to B, so the menu built for A must not stay.
+  f.deliverDelete({ ids: ['a'], failed: 0, confirm: 0 });
+  assert.equal(f.viewer.hidden, false, 'the viewer stays open on B');
+  assert.equal(menu(), undefined, 'the menu for A closes when B replaces it');
+
+  // Even called directly on the detached item, Save must not reach the bar's live button,
+  // which now saves B.
+  const saves = () => f.asked.filter((m) => m.t === 'media.save').length;
+  const before = saves();
+  staleSave.onclick();
+  assert.equal(saves(), before, 'the detached Save sends nothing for B');
+});
+
 test('Photos viewer keyboard: opening moves the focus into the viewer and Tab cycles there, never behind it', () => {
   const f = mountMedia({ canRemove: true });
   const day = localTs(2026, 11, 27, 12);

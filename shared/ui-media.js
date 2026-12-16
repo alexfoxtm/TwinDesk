@@ -923,6 +923,10 @@ UI.tab({
     function view(it) {
       const wasOpen = !viewer.hidden;
       const last = viewing;
+      // The menu is a snapshot of the bar for the picture it was opened on: a new picture
+      // (a removal switching to the next, a step) replaces its owner, so it closes first. A
+      // closing viewer gives no keyboard back here; the close order below owns it.
+      if (it !== viewing) closeMenu(!!it);
       resetZoom();
       viewing = it;
       viewer.hidden = !it;
@@ -1042,6 +1046,11 @@ UI.tab({
       if (viewer.hidden || !viewing) return;
       const back = menu ? menuBack : document.activeElement;
       closeMenu();
+      // The items act on the picture they were opened for, through the bar's buttons, which
+      // are one set reused by every picture. They are fenced to this menu and this owner:
+      // once the menu is detached (a new picture, a newer menu, a close) an item does nothing,
+      // so a queued or late activation cannot save or remove the next picture instead.
+      const owner = viewing;
       const [x, y] = menuPoint(clientX, clientY);
       const items = [
         [zoom > MIN_ZOOM ? tr('Actual size') : tr('Zoom in'), () => (zoom > MIN_ZOOM ? resetZoom() : zoomAt(2, x, y))],
@@ -1054,20 +1063,44 @@ UI.tab({
           if (!confirmBig) bigRemove.click();
         }]]),
       ];
-      menuBack = back;
-      menu = el('div', { class: 'hub-menu', attrs: { role: 'menu' } }, items.map((item) => {
+      const box = el('div', { class: 'hub-menu', attrs: { role: 'menu' } }, items.map((item) => {
         if (!item) return el('div', { class: 'hub-menu-sep' });
         const b = el('button', { class: 'hub-menu-item', text: item[0], attrs: { role: 'menuitem' } });
         b.disabled = !!item[2];
-        b.onclick = () => { closeMenu(true); item[1](); };
+        b.onclick = () => {
+          if (menu !== box || viewing !== owner) return;
+          closeMenu(true);
+          item[1]();
+        };
         return b;
       }));
+      menuBack = back;
+      menu = box;
       document.body.append(menu);
       const r = menu.getBoundingClientRect();
       menu.style.left = Math.min(x, window.innerWidth - r.width - 8) + 'px';
       menu.style.top = Math.min(y, window.innerHeight - r.height - 8) + 'px';
       const first = Array.from(menu.querySelectorAll('button')).find((b) => !b.disabled);
       if (first) first.focus();
+    }
+
+    // The menu's enabled items, in order: the up/down arrows, Home and End move the keyboard
+    // between them, and Enter or Space then activates the focused one natively (it is a
+    // button), so the menu needs no activation code of its own.
+    function menuItems() {
+      return menu ? Array.from(menu.querySelectorAll('button')).filter((b) => !b.disabled) : [];
+    }
+
+    function moveMenuItem(key) {
+      const list = menuItems();
+      if (!list.length) return;
+      const at = list.indexOf(document.activeElement);
+      let next;
+      if (key === 'Home') next = 0;
+      else if (key === 'End') next = list.length - 1;
+      else if (key === 'ArrowDown') next = at < 0 ? 0 : (at + 1) % list.length;
+      else next = at < 0 ? list.length - 1 : (at - 1 + list.length) % list.length;
+      list[next].focus();
     }
 
     viewerStage.addEventListener('contextmenu', (e) => {
@@ -1116,6 +1149,9 @@ UI.tab({
       // The menu owns Escape and the step arrows while it is open: the first Escape dismisses
       // it, the next one closes the viewer. Nothing steps the picture behind the menu.
       else if (e.key === 'Escape') { if (menu) closeMenu(true); else view(null); }
+      // With the menu open the up/down arrows, Home and End walk its enabled items, so Save is
+      // reachable without a pointer; Enter or Space then activates the focused one natively.
+      else if (menu && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End')) { e.preventDefault(); moveMenuItem(e.key); }
       else if (e.key === 'ArrowLeft') { if (!menu) step(-1); }
       else if (e.key === 'ArrowRight') { if (!menu) step(1); }
       // Shift+F10 and the Menu key are the keyboard's context menu: the same menu as a right
