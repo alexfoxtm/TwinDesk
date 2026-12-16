@@ -14739,3 +14739,50 @@ The nearby gate log `~/orca/tmp/td-coord-backlog.0l8rGw/segmented439-gate/shared
 - The stub DOM models only the attribute reader the kit uses; it is not a browser or an accessibility tree.
 - No real keys, device or screen input, user data, signing, stash, push, delegation or heavy build was run, and no runtime file changed.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: Camera page's facing and quality segmented groups are named (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-7c478214-8ac370a2a6c1633a`, branch `t3/fix-camera-group-labels`.
+- Base: fast-forward `94eb6cd1..0e571b28` on a clean checkout (`git merge --ff-only 0e571b28`). No push, no stash.
+- Files: `shared/ui-camera.js`, `shared/test/ui-camera.js`, `docs/tests.md`, this receipt.
+
+## Why
+
+`UI.segmented` (`mac/control.js:98`) draws a `div` with `role="radiogroup"` and no accessible name, and `UI.row` associates no label with its controls. The Camera page's facing group (Back / Front) and quality group (720p / 1080p / 4K) were therefore announced as unnamed radiogroups. This is the same `UI.segmented` gap the General receipts named for Style, Theme and Keep the display awake.
+
+## What changed
+
+- `shared/ui-camera.js`: after the Camera row is built, `facingSeg.el.setAttribute('aria-label', controls.label.textContent)`; the render path repeats it after the mesh/direct relabel so the name follows `Camera on {device}`, `Camera` or `Camera on {name}`. After the quality row, `quality.el.setAttribute('aria-label', qualityRow.label.textContent)` (`Quality`). Both reuse the translated row labels already shown at the call sites; no new `tr()` literal. No camera action, callback, state or host behaviour changed.
+- `shared/test/ui-camera.js`: the fixture's element records `setAttribute` values and its segmented controls are collected; one case finds the facing and quality groups and asserts their `aria-label`s.
+- `docs/tests.md`: the Camera and Controller tabs row states the two names.
+
+## Actual API, verified
+
+- `UI.segmented(options, onChange)` returns `{ el, set, disable }`; `el` is the `role="radiogroup"` element and has `setAttribute`.
+- `UI.row` gives the group no `aria-labelledby`, so naming the group itself is the only in-call-site option.
+- `mac/control.js` is untouched: no kit or behaviour change, only attributes on two groups.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Camera page, baseline | `node shared/test/ui-camera.js` | 0 (2 pass) |
+| Regression, before the fix (HEAD's `shared/ui-camera.js` copied to `~/orca/tmp/camera-labels.CMiK3p`) | `node shared/test/ui-camera.js` | 1 (`expected 'Camera on {name}'`, actual `undefined`) |
+| Same red proof for the quality assertion alone (facing assertion removed) | `node shared/test/ui-camera-quality-only.js` | 1 (`expected 'Quality'`) |
+| Regression, after the fix | `node shared/test/ui-camera.js` | 0 (3 pass) |
+| Page scripts | `node shared/test/page-scripts.js` | 0 |
+| Mac source-scan translations | `node shared/test/mac-i18n.js` | 0 |
+| Catalog selection and interpolation | `node shared/test/i18n.js` | 0 |
+| Peer labels | `node shared/test/peer-labels.test.js` | 0 |
+| Literal labels | `node shared/test/label-literal-files.js` | 0 |
+| Syntax | `node --check shared/ui-camera.js` and on the test | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub; it proves the attribute values, not what VoiceOver speaks.
+- The facing group is named by the Camera row, so when that row shows a device name the group carries it; the quality group's name is the static Quality row.
+- Only these checks ran, not the full hosted gate.
+- No camera use, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; the Git actions are the fast-forward and one local commit.

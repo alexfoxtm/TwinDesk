@@ -13,10 +13,13 @@ const source = fs.readFileSync(filename, 'utf8');
 function mountCamera({ padCard, tabbed, api = {} }) {
   const noop = () => {};
   const el = (_tag, _props, children = []) => ({
-    style: {}, children, setAttribute: noop,
+    style: {}, children, attrs: {},
+    setAttribute(name, value) { this.attrs[name] = String(value); },
     replaceChildren(...nodes) { this.children = nodes; },
   });
   const control = () => ({ el: el(), set: noop, disable: noop, options: noop });
+  const segments = [];
+  const segmented = (options) => { const node = el(); segments.push({ options, el: node }); return { el: node, set: noop, disable: noop }; };
   const body = el();
   body.append = (...children) => body.children.push(...children);
   let page;
@@ -26,7 +29,7 @@ function mountCamera({ padCard, tabbed, api = {} }) {
     deviceKind: () => 'computer',
     fill: (text) => text,
     button: () => el(),
-    segmented: control,
+    segmented,
     select: control,
     switch: control,
     row: (text) => ({ label: { textContent: text, dataset: {} }, setHint: noop }),
@@ -34,7 +37,7 @@ function mountCamera({ padCard, tabbed, api = {} }) {
     note: () => el(),
   };
   vm.runInNewContext(source, { UI, window: {}, document: { querySelector: () => null } }, { filename });
-  return { body, render: page.build(body) };
+  return { body, segments, render: page.build(body) };
 }
 
 test('Camera & Controller renders state through both tabs with one set of camera cards', (t) => {
@@ -83,4 +86,18 @@ test('Camera renders its cards directly without the tab helper', (t) => {
   assert.equal(body.children.length, 5);
   assert.equal(pads.update.mock.callCount(), 1);
   assert.equal(pads.update.mock.calls[0].arguments[0], state);
+});
+
+test('Camera names its facing and quality segmented groups with their rows', (t) => {
+  const pads = { cards: [{}], update: t.mock.fn() };
+  const { segments, render } = mountCamera({ padCard: () => pads });
+
+  render({});
+
+  const facing = segments.find((s) => s.options.some((o) => o.value === 'front'));
+  const quality = segments.find((s) => s.options.some((o) => o.value === '3840'));
+  assert.ok(facing, 'the facing group is built');
+  assert.ok(quality, 'the quality group is built');
+  assert.equal(facing.el.attrs['aria-label'], 'Camera on {name}');
+  assert.equal(quality.el.attrs['aria-label'], 'Quality');
 });
