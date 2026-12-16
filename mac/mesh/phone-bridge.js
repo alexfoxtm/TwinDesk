@@ -90,11 +90,14 @@ class PhoneBridge extends EventEmitter {
     // The phone this input belongs to (its device id, set when input turns on): a phone that took
     // over must not receive the last one's touch, scroll or pinch.
     this._inputId = null;
-    this.input = new PhoneInput((m) => {
+    // The owner is read when an event is made, and a queued move, scroll or pinch carries the owner
+    // it was scheduled for (shared/phoneinput.js): clearing the owner, or another phone taking
+    // over, must not hand that event to whoever is current when its timer fires.
+    this.input = new PhoneInput((m, owner) => {
       // No owner yet means no other phone ever turned this input on (the current one is the only
-      // candidate); once an owner is known, only that phone receives the touch, scroll or pinch.
-      if (isPhone(this.server.current) && (!this._inputId || this.drives(this._inputId))) this.server.sendToClient(m);
-    });
+      // candidate); once an event was made for an owner, only that phone receives it.
+      if (isPhone(this.server.current) && (!owner || this.server.current.deviceId === owner)) this.server.sendToClient(m);
+    }, () => this._inputId);
     this.phoneInput = false;
     this.kvm = null; // the pointer while the Mac drives the phone: {route, x, y, push}
     this._cross = null; // one summary for this crossing (take until goHome), not a line per move
@@ -111,7 +114,7 @@ class PhoneBridge extends EventEmitter {
     // across restarts.
     this.known = new Set(readJson(knownFile(), []));
     server.on(`t:${T.PHONE_INPUT}`, (m, ctx) => {
-      if (!isPhone(ctx) || ctx !== server.current) return;
+      if (!isPhone(ctx) || !this.drives(ctx.deviceId)) return;
       if (m.on !== true) {
         if (this.pan) this.pan.end();
         if (this.views) { this.views.activeApp = ''; this.views.multipleApps = true; this.views.a11y = false; }
@@ -144,7 +147,7 @@ class PhoneBridge extends EventEmitter {
     phone.on('adb', () => this._kick());
     // The pairing code typed on the phone (its guide's notification), with its pairing port.
     server.on(`t:${T.ADB_PAIR}`, (m, ctx) => {
-      if (!isPhone(ctx) || ctx !== server.current) return;
+      if (!isPhone(ctx) || !this.drives(ctx.deviceId)) return;
       const port = Number(m.port) | 0;
       const address = this.adbAddress();
       this.pair(m.code, port > 0 && port < 65536 ? `${address}:${port}` : '');

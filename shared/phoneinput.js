@@ -19,14 +19,21 @@ const MOVE_MS = 30;
 const SCROLL_MS = 60;
 
 class PhoneInput {
-  // send(msg): to the phone (the session)
-  constructor(send) {
+  // send(msg, owner): to the phone (the session). owner (optional): owner()'s answer when the event
+  // was made; a queued move or scroll keeps the owner it was scheduled for, so a send can tell
+  // which phone it belongs to even after the owner changed.
+  constructor(send, owner) {
     this.send = send;
+    this.owner = owner || null;
     this.closed = false;
     this.lastMove = 0;
     this.pendingMove = null;
     this.moveTimer = null;
     this.scrollAcc = null;
+  }
+
+  _owner() {
+    return this.owner ? this.owner() : null;
   }
 
   _clearMove() {
@@ -40,7 +47,7 @@ class PhoneInput {
     this._clearMove();
     if (!m || this.closed) return;
     this.lastMove = Date.now();
-    this.send({ t: P.T.PHONE_IN, a: 'm', x: m.x, y: m.y });
+    this.send({ t: P.T.PHONE_IN, a: 'm', x: m.x, y: m.y }, m.owner);
   }
 
   mouse(action, x, y, w, h, actionButton, buttons) {
@@ -51,7 +58,7 @@ class PhoneInput {
       const now = Date.now();
       const wait = MOVE_MS - (now - this.lastMove);
       if (wait > 0) {
-        this.pendingMove = { x, y };
+        this.pendingMove = { x, y, owner: this._owner() };
         if (!this.moveTimer) {
           this.moveTimer = setTimeout(() => {
             this.moveTimer = null;
@@ -62,31 +69,41 @@ class PhoneInput {
       }
       this._clearMove();
       this.lastMove = now;
-      return this.send({ t: P.T.PHONE_IN, a: 'm', x, y });
+      return this.send({ t: P.T.PHONE_IN, a: 'm', x, y }, this._owner());
     }
     if (actionButton !== 1) return; // the left button touches; the others are mapped to keys by the bridge
     if (action === ACTION.DOWN) this._clearMove();
     else if (this.pendingMove) this._flushMove();
-    this.send({ t: P.T.PHONE_IN, a: action === ACTION.DOWN ? 'd' : 'u', x, y });
+    this.send({ t: P.T.PHONE_IN, a: action === ACTION.DOWN ? 'd' : 'u', x, y }, this._owner());
   }
 
   scroll(x, y, w, h, hs, vs) {
-    const acc = this.scrollAcc || (this.scrollAcc = { x, y, h: 0, v: 0 });
+    const owner = this._owner();
+    let acc = this.scrollAcc;
+    // A queued scroll belongs to the phone that made it: send it for that owner now instead of
+    // adding another phone's movement to it.
+    if (acc && acc.owner !== owner) {
+      if (acc.timer) clearTimeout(acc.timer);
+      this.scrollAcc = null;
+      if (acc.h || acc.v) this.send({ t: P.T.PHONE_IN, a: 's', x: Math.round(acc.x), y: Math.round(acc.y), h: acc.h, v: acc.v }, acc.owner);
+      acc = null;
+    }
+    acc = acc || (this.scrollAcc = { x, y, h: 0, v: 0, owner });
     acc.h += hs;
     acc.v += vs;
     if (acc.timer) return;
     acc.timer = setTimeout(() => {
       this.scrollAcc = null;
-      if (acc.h || acc.v) this.send({ t: P.T.PHONE_IN, a: 's', x: Math.round(acc.x), y: Math.round(acc.y), h: acc.h, v: acc.v });
+      if (acc.h || acc.v) this.send({ t: P.T.PHONE_IN, a: 's', x: Math.round(acc.x), y: Math.round(acc.y), h: acc.h, v: acc.v }, acc.owner);
     }, SCROLL_MS);
   }
 
   pinch(x, y, from, to, vertical) {
-    if (!this.closed) this.send({ t: P.T.PHONE_IN, a: 'z', x: Math.round(x), y: Math.round(y), from: Math.round(from), to: Math.round(to), vert: vertical ? 1 : 0 });
+    if (!this.closed) this.send({ t: P.T.PHONE_IN, a: 'z', x: Math.round(x), y: Math.round(y), from: Math.round(from), to: Math.round(to), vert: vertical ? 1 : 0 }, this._owner());
   }
 
   key(action, keycode, meta = 0) {
-    this.send({ t: P.T.PHONE_IN, a: 'k', d: action === ACTION.DOWN ? 1 : 0, k: keycode, m: meta });
+    this.send({ t: P.T.PHONE_IN, a: 'k', d: action === ACTION.DOWN ? 1 : 0, k: keycode, m: meta }, this._owner());
   }
 
   tap(keycode, meta = 0) {

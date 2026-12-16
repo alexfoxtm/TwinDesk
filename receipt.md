@@ -21141,3 +21141,57 @@ the lane's takeover case is unchanged.
 | Cable only, phone mic | `node shared/test/cableonly.js`, `node shared/test/phone-mic.js` | 0 each |
 
 No device and no Electron launch: the suites stub Electron, adb and the phone hub.
+
+# Receipt: lane 769 follow-up, the phone input owner on a real mesh route
+
+- Branch: `t3/769-mesh-phone-input` (tip before this commit `daa4ee9f`)
+- Code files: `mac/mesh/phone-bridge.js`, `shared/phoneinput.js`, `mac/test/phone-bridge-takeover.js`, `docs/tests.md`
+
+## What was wrong
+
+1. `phone.input` and `adb.pair` were accepted only when `ctx === server.current`. On a real
+   mesh route each message gets a new view object from `viewOf()` (its `deviceId` is the
+   session id), so the identity check never matched and every phone message was rejected:
+   `phoneInput` stayed false and `pair()` was never called.
+2. `PhoneInput` queued a throttled move or a scroll and sent it later from a shared callback.
+   `phone.input {on: false}` cleared `_inputId` to null, so the callback's "no owner" branch
+   then delivered the queued event to whichever phone was current, even though it was made
+   for the previous one.
+
+## What changed
+
+- Both listeners use the existing `drives(ctx.deviceId)`: a message is accepted when its
+  device id is the current phone's, and a different device id changes nothing. The two view
+  objects no longer have to be the same object.
+- `PhoneInput` takes an optional `owner()` and reads it when an event is made. A queued move
+  keeps its owner with the pending move, and a queued scroll keeps it on its accumulator (a
+  scroll from another owner flushes the old one first rather than merging). `send(msg, owner)`
+  receives that owner, so the mesh bridge can drop an event whose owner is no longer current
+  even after `_inputId` was cleared or another phone turned input on.
+- The mesh callback sends while the current peer is an Android phone and either the event has
+  no owner (no phone ever turned input on) or its owner is the current phone's device id.
+
+Not changed: `shared/hub-route.js`, `mac/mesh/phones.js`, `mac/dragin.js`, `mac/phone-bridge.js`
+(no owner is passed there, so it behaves as before).
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| Shared input and launcher | `node shared/test/phoneinput.test.js` | 0 (`phoneinput + bridge launcher/mouse tests ok`) |
+| Mesh phone bridge (8 old + 2 new) | `node --test mac/test/phone-bridge-takeover.js` | 0 (10 pass, 0 fail) |
+| Same suite with the two fixes reverted | `node --test mac/test/phone-bridge-takeover.js` | 1 (8 pass, 2 fail: both new cases) |
+
+The new cases are `Mesh phone input and adb pairing accept a fresh view of the current phone`
+(a new object with the same device id turns input on and pairs; a different device id does
+neither) and `Mesh queued phone input keeps the owner it was scheduled for` (A turns input on,
+a scroll is queued, B becomes current and clears the owner, the timer fires, B receives
+nothing).
+
+## What was not checked
+
+- No Electron launch and no device: Electron, adb and the phone hub are stubbed, and the
+  views are plain objects.
+- The queued-event case uses real timers and waits past `SCROLL_MS` (60 ms).
