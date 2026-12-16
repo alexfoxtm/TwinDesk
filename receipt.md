@@ -15261,3 +15261,50 @@ Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run.
 - Menu arrows and stale handlers are another lane's work and stay on HOLD here.
 - No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed.
 - Scratch diff, logs and extracted rows in `~/orca/tmp` were deleted at finish; this receipt is the only kept evidence.
+
+---
+
+# Receipt: Photos viewer menu keyboard walk and owner fence, integrated
+
+- Branch: `t3/integrate-fast-forward-changes`, fast-forwarded to `347e720e`.
+- Integrated range: `ae60c2cb..a871d10c` (2 commits: `902a0a35` code, `a871d10c` receipt); the source receipt is rewritten into this appended ledger entry.
+- Code head: `25738838` (the `902a0a35` change cherry-picked onto `347e720e`).
+- The receipts above are unchanged.
+
+## Why
+
+The Astra review held `a29a213c`: with the context menu open, ArrowDown, ArrowUp, Home and End reached nothing, so Save was not reachable from the keyboard. The menu also outlived the picture it was built for: removing A switched the viewer to B and the menu's Save then saved B through the bar's one reused button. A detached item could still act.
+
+## What changed (code commit `25738838`, from `902a0a35`)
+
+`shared/ui-media.js` (+42/−5):
+
+- `view(it)` closes the menu first when the shown picture changes (`closeMenu(!!it)`): a replacement gives the keyboard back to the viewer, a close leaves it to the close order.
+- The item callback is fenced to its menu element and its owner picture: once the menu is detached or the picture replaced, the item returns without acting.
+- ArrowDown and ArrowUp walk the enabled menu items in order and wrap; Home and End jump to the first and last. Enter and Space are not handled, so the focused button activates natively. Tab keeps its old path (dismiss the menu, trap in the viewer).
+- The earlier Remove confirmation (the menu only arms the toolbar) and the Ctrl/Cmd zoom guard are kept unchanged.
+
+`shared/test/ui-media.js` (+79): two regressions.
+`shared/test/photos-viewer-focus.html` (+27): a real-DOM check that removing the menu's picture closes the menu, keeps the keyboard in the viewer, and leaves the detached Save inert (optional fixture, not run here).
+`docs/tests.md`: the Photos grid keyboard row states the new rules beside the Remove and zoom sentences.
+
+## Exits
+
+Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 347e720e` | `0` |
+| ui-media | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `0` (`37` tests, `37` pass, `0` fail) |
+| photo-move | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/photo-move.js` | `0` (`3` tests, `3` pass, `0` fail) |
+| Syntax, page | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-media.js` | `0` |
+| Syntax, test | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/ui-media.js` | `0` |
+| Syntax, photo-move | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/photo-move.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The node fixture is a synthetic DOM; native Enter/Space activation is asserted by its not being swallowed and by clicking the focused item, as a browser button does. The optional Chrome fixture covers real-DOM focus of owner replacement and was not run here.
+- The source commits are not kept as separate commits: the code change is one cherry-pick, and the source's receipt was rewritten into this appended ledger entry.
+- No real data, contacts, device, screen or input, signing, stash, push, delegation or heavy build was used. `mac/node_modules` is shared from the main checkout; no per-worktree install was needed.
+- No build output or DerivedData was produced by this task, so there is none to remove.
