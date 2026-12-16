@@ -18880,3 +18880,28 @@ Pinned `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the existing `~/Projects/
 - Electron is stubbed and the sessions are objects, not a running app: no app was built or signed, no window opened, no device or real pairing was used.
 - The pairSync fix is scoped to Forget. A pairing that replaces the credential without Forget (`_maybeFinish`, `grantFor`) still keeps per-id state, and the `BAD_TOKEN` path drops only the host credential; both are outside this lane.
 - The debug, hotspot, resume, layout and iossign faults above are read from the code paths and reproduced by reasoning, not by a new failing test.
+
+# Receipt: Forget cleanup, round 2 (SubQ implementation sub-agent, lane 616)
+
+- Worktree `.t3/worktrees/twindesk/t3-9bee91f3-de531d999c9b29fb`, on top of `383179df`. No push, stash, force, delegation, app build or device. Each regression test runs production code and was also run against a scratch copy of `383179df`.
+
+## Items
+
+1. **One-direction Forget and the pair.** `PairSync.forget(id, {drop = true})` and `PairSyncMesh.forget` now always put the id in `gone` (late `pair.sync`, `_ask` and `_keep` are ignored), and delete the kept pair and pending ask only with `drop`. `forgetHost` passes `drop: false` while the same id is still in the pairing store. `hub.forgetPeer` emits `{dropPair: true}`, `hub.forgetGuest` emits `{dropPair: !links.get(id)}`. Before `1` (`shared/test/pairsync-mesh.test.js`: `the pair is kept while the other direction is paired`), after `0`.
+2. **A new pairing starts fresh.** Direct `PairSync` remembers that its id was gone, and with no saved pair turns the `FRESH_OFF` switches off in the settings (`_freshPair`, the same constant Mesh uses). Mesh `_welcome` captures `wasGone` and applies `_closed(snapshot)` plus `_mirror` instead of a bare `check()`. Before `1` (`shared/test/pairsync.js`: `a new pairing of that id starts without the old grants`), after `0`. The Mesh case is asserted in `mac/mesh/test/forget-directions.test.js` (guarded switches stored off); on `383179df` that file already fails at item 6a, so it is not isolated there.
+3. **Debug permission.** `revokePairs` now retires a forgotten id even when it has no `phoneAllow` grant, and `startDebug` exposes `forget` for the host-only route. Phone grants keep their pair rules. Before `1` (`mac/mesh/test/debug.test.js`: `the permission went with the pairing`), after `0`.
+4. **Incoming resume.** A batch records the pairing it arrived on (`b.pair`, from `ctx.pairId`) and `_keep` stores it with the record; a `cont` offer matches only the same device id **and** the same pairing (`!saved.pair || saved.pair === ctx.pairId`). Same pairing still resumes; a new pairing is a new batch. Before `1` (`mac/test/photo-save-as.test.js`, `with none of the old range hashes`), after `0`; the whole file exits `0`.
+5. **Phone hotspot secret.** `forgetHotspot(id)` deletes `settings.net.hotspots[id]` and saves, on the Paired-list Forget and on `forgetHost`, in both apps. Before `1` (`mac/test/forget-directions.test.js`: `its hotspot secret goes, another device’s stays`), after `0`.
+6a. **Layout on the Paired-list route.** The Mesh `forget` action now calls `kvm.forgetDevice(id)` beside `hub.forgetPeer`. Before `1` (`mac/mesh/test/forget-directions.test.js`: `it leaves the shared layout`), after `0`.
+6b. **iOS signing map.** Not fixed: `shared/iossign.js:750` keeps `device: {phoneId: udid}`. Removing it needs a new forget method on `IosSign` and wiring through both apps' Forget, which is more than a small change; a later lane should clear `cfg.device[id]` and the bound UDID's cached apps on Forget.
+
+## Exits (after the change)
+
+`0`: `mac/test/photo-save-as.test.js`, `mac/test/forget-directions.test.js`, `mac/mesh/test/forget-directions.test.js`, `mac/mesh/test/debug.test.js`, `shared/test/pairsync.js`, `shared/test/pairsync-mesh.test.js`, `shared/test/consent.test.js`, `shared/test/terminal-ask.test.js`, `shared/test/folder-sync.js`, `shared/test/debug-settings.js`, `shared/test/phone-debug.test.js`, `shared/test/meshdebug.test.js`, `mac/test/notif-reply.test.js`, `mac/mesh/test/notif-actions.test.js`, `mac/mesh/test/layout-sync.test.js`, `mac/mesh/test/phones.test.js`, `node --check` on every changed JS, `git diff --check`.
+
+## Could not check
+
+- No live app, device or real Electron: the Mac tests stub Electron and use in-memory sockets; Debug runs on loopback.
+- The Direct `_freshPair` applies only after a Forget; an ordinary first pairing still starts from the settings, as before.
+- A `BAD_TOKEN` answer from a host still drops only the outbound credential, so a pair kept for that id survives until it is forgotten; the same goes for a pairing replaced without Forget.
+- The iossign map (6b) is unfixed.

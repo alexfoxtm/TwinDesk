@@ -83,6 +83,14 @@ function setupIpc(ctx) {
     pushState();
   }
 
+  // A saved phone hotspot is that phone's secret (its SSID and sealed password): Forget drops it.
+  function forgetHotspot(id) {
+    const hotspots = settings.net && settings.net.hotspots;
+    if (!hotspots || !Object.hasOwn(hotspots, id)) return;
+    delete hotspots[id];
+    store.saveSettings(settings);
+  }
+
   function setGroup(group, partial) {
     const schema = SCHEMA[group];
     for (const [k, v] of Object.entries(partial || {})) if (schema[k]) {
@@ -293,9 +301,11 @@ function setupIpc(ctx) {
     },
     forgetPeer(deviceId) {
       if (!ctx.hub) return;
-      ctx.notifs?.clearOtp?.(String(deviceId));
-      ctx.proximityLock?.forget(String(deviceId));
-      ctx.hub.forgetPeer(String(deviceId));
+      const id = String(deviceId);
+      ctx.notifs?.clearOtp?.(id);
+      ctx.proximityLock?.forget(id);
+      forgetHotspot(id);
+      ctx.hub.forgetPeer(id);
       ctx.kvm.forgetDevice(String(deviceId)); // it leaves the shared layout too (docs/mesh.md)
       ctx.terminal.forget(String(deviceId));
       if (ctx.batteryAlerts) ctx.batteryAlerts.forget(String(deviceId));
@@ -309,8 +319,12 @@ function setupIpc(ctx) {
       ctx.link.cancelPair();
     },
     forgetHost(hostId) {
-      ctx.pairSync?.()?.forget?.(String(hostId)); // the pair kept for it goes with the host
-      ctx.link.forget(String(hostId));
+      const id = String(hostId);
+      // A one-direction Forget keeps the pair while the same device is still paired the other way.
+      ctx.pairSync?.()?.forget?.(id, { drop: !ctx.pairing.list().some((p) => p.id === id) });
+      ctx.dbg?.()?.forget?.(id);
+      forgetHotspot(id);
+      ctx.link.forget(id);
     },
     refreshDiscovery() {
       ctx.discovery.refresh();
@@ -979,8 +993,11 @@ function setupIpc(ctx) {
       // The device can be a saved host, a paired client, or both (each side saved the other):
       // hub.forgetPeer revokes both directions, not just the first one found.
       ctx.proximityLock?.forget(id);
-      if (ctx.hub) ctx.hub.forgetPeer(id);
-      else if (ctx.link.hosts.some((h) => h.id === id)) ctx.link.forget(id);
+      forgetHotspot(id);
+      if (ctx.hub) {
+        ctx.hub.forgetPeer(id);
+        ctx.kvm?.forgetDevice(id); // it leaves the shared layout too
+      } else if (ctx.link.hosts.some((h) => h.id === id)) ctx.link.forget(id);
       else ctx.pairing.forget(id);
       ctx.terminal.forget(id);
     },

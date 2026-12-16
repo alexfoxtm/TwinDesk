@@ -82,6 +82,14 @@ function setupIpc(ctx) {
     pushState();
   }
 
+  // A saved phone hotspot is that phone's secret (its SSID and sealed password): Forget drops it.
+  function forgetHotspot(id) {
+    const hotspots = settings.net && settings.net.hotspots;
+    if (!hotspots || !Object.hasOwn(hotspots, id)) return;
+    delete hotspots[id];
+    store.saveSettings(settings);
+  }
+
   function setGroup(group, partial) {
     const schema = SCHEMA[group];
     for (const [k, v] of Object.entries(partial || {})) if (schema[k]) {
@@ -283,8 +291,11 @@ function setupIpc(ctx) {
       ctx.link.cancelPair();
     },
     forgetHost(hostId) {
-      ctx.pairSync?.forget?.(String(hostId)); // the pair kept for it goes with the host
-      ctx.link.forget(String(hostId));
+      const id = String(hostId);
+      // A one-direction Forget keeps the pair while the same device is still paired the other way.
+      ctx.pairSync?.forget?.(id, { drop: !ctx.pairing.list().some((p) => p.id === id) });
+      forgetHotspot(id);
+      ctx.link.forget(id);
     },
     refreshDiscovery() {
       ctx.discovery.refresh();
@@ -916,6 +927,7 @@ function setupIpc(ctx) {
     forget(deviceId) {
       const id = String(deviceId);
       ctx.pairSync?.forget?.(id); // the two-way switches kept for that pairing
+      forgetHotspot(id);
       if (ctx.batteryAlerts && deviceId != null && deviceId !== '') ctx.batteryAlerts.forget(id);
       // The device can be a saved host, a paired client, or both (each side saved the other):
       // Forget revokes every direction it has, not just the first one found.
