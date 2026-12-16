@@ -111,8 +111,27 @@ struct DropReceiptsTests {
         print("PASS refusesStaleWrongOrUnretainedReceipts")
     }
 
+    // A received name is cleaned as shared/drop.js cleans it: invisible direction marks and
+    // zero-width marks go, and a control such as DEL becomes "_", so a name cannot read as
+    // another. The file's bytes are kept under that cleaned name.
+    static func cleansIncomingNames() {
+        testRoot = testBase.appendingPathComponent("names")
+        let core = Core()
+        let drop = prepare(core)
+        let bytes = Data("named".utf8)
+        var item = incoming(core, id: "incoming-name", text: "")
+        item["file"] = ["name": "invoice\u{202E}fdp\u{200B}.txt\u{007F}", "size": bytes.count,
+                        "mime": "text/plain", "data": bytes.base64EncodedString()]
+        deliver(drop, core, Drop.MSG, ["item": item])
+        let saved = drop.view().first { $0.id == "incoming-name" }!
+        precondition(saved.file?.name == "invoicefdp.txt_", "cleaned name, got \(saved.file?.name ?? "nil")")
+        precondition((try! Data(contentsOf: drop.fileURL(saved)!)) == bytes)
+        print("PASS cleansIncomingNames")
+    }
+
     static func main() {
         deliveryPersistenceAndRetry()
         refusesStaleWrongOrUnretainedReceipts()
+        cleansIncomingNames()
     }
 }

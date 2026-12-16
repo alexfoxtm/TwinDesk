@@ -22123,3 +22123,29 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: iPhone Drop cleans a received name (lane 758, `t3/758-ios-one-gap`)
+
+- Base: `1f27c1ef` on `t3/758-ios-one-gap`.
+- Files: `ios/TwinDesk/Core/Drop.swift`, `ios/test/drop-receipts.swift`, `docs/tests.md`, this receipt. No device, no push, no PR.
+
+## The doc sentence and the code
+
+`shared/drop.js` is the Drop contract, and its name rule says: "Bidi overrides and invisible characters are removed so a name cannot read as a different one ("Report\u202efdp.exe" would show as "Reportexe.pdf")". `docs/localsend.md` states the same rule for file and device names: characters "that are not shown or that turn the text around (the right-to-left override in `invoice‮fdp.exe`) are taken out".
+
+`ios/TwinDesk/Core/Drop.swift` `safeName` did the other: it replaced only `\\/:*?"<>|` and C0 controls, so a received file kept the bidi override, the zero-width marks and DEL in its saved name (and in the name the page and the file path use). A peer could name a file `invoice‮fdp.exe` and it would show as `invoiceexe.pdf`, the deceptive case the doc names.
+
+## What changed
+
+`safeName` now removes the same invisible range as `shared/drop.js` (`U+200B-200F`, `U+202A-202E`, `U+2060-2069`, `U+FEFF`, `U+061C`) and replaces DEL (`U+007F`) with `_` as the C0 controls already were. The leading-dot and whitespace handling is unchanged.
+
+`ios/test/drop-receipts.swift` gains `cleansIncomingNames`: a received attachment named `invoice\u{202E}fdp\u{200B}.txt\u{007F}` is stored as `invoicefdp.txt_` and its bytes are intact. `docs/tests.md`'s iOS Drop receipts row says so.
+
+## Tests
+
+`python3 ios/test/run-drop-receipts.py`
+
+- Before the fix, with `Drop.swift` at `1f27c1ef`: exit 1 (precondition "cleaned name, got invoice‮fdp​.txt").
+- After the fix: exit 0, three PASS lines (`deliveryPersistenceAndRetry`, `refusesStaleWrongOrUnretainedReceipts`, `cleansIncomingNames`).
+
+Not checked: Android's `safeName` in `Drop.kt` has the same gap (it matches the old iOS regex); Android belongs to another lane and was only read. No device, Files app rendering or VoiceOver was exercised.
