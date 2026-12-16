@@ -49,6 +49,7 @@ class AudioHub {
     helper.on('pcm', (buf) => this._onPcm(buf));
     helper.on('exit', () => {
       this.capturing = false;
+      this.applyMute(); // nothing is captured now: give the sound back (the next capture mutes again)
     });
     helper.on('ready', () => {
       if (this.consumers.size) this._sync();
@@ -85,6 +86,11 @@ class AudioHub {
         this.error = e.message;
         console.error(`[audio] capture: ${e.message}`);
       }
+      // The last consumer let go while it started: the switch off wins, capture goes too.
+      if (this.capturing && !this.consumers.size) {
+        this.capturing = false;
+        this.helper.request('audioCapture', { on: false }).catch(() => {});
+      }
     } else if (!want && this.capturing) {
       this.capturing = false;
       this.helper.request('audioCapture', { on: false }).catch(() => {});
@@ -114,10 +120,13 @@ class AudioHub {
     this.rest = whole < buf.length ? Buffer.from(buf.subarray(whole)) : null;
     if (!whole) return;
     const frames = buf.subarray(0, whole);
+    let gone = false;
     for (const [name, wc] of this.consumers) {
-      if (wc.isDestroyed()) this.consumers.delete(name);
+      if (wc.isDestroyed()) { this.consumers.delete(name); gone = true; }
       else wc.send('pcm', frames);
     }
+    // The last window closed (or crashed) without releasing: stop the capture and the mute.
+    if (gone) this._sync();
   }
 }
 
