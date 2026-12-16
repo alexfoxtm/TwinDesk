@@ -274,3 +274,17 @@ test('a Mesh reconnect under the same id finishes the old session once', async (
     await waitFor(() => h.server.sockets.size === 0, 'the sockets to go');
   }
 });
+
+test('a released Mesh session takes no queued message', async (t) => {
+  const h = await hub(t);
+  const session = await openSession(h);
+  const got = [];
+  h.server.on('message', (m) => got.push(m));
+  try {
+    h.server.release(session.ctx);
+    h.server._onMessage(session.ctx, Buffer.from(JSON.stringify({ t: P.T.CLIP, text: 'after release' })), false, session.ctx.ws);
+    assert.deepStrictEqual(got, [], 'no feature saw the queued message');
+  } finally {
+    await settle(h, [session.ws]);
+  }
+});

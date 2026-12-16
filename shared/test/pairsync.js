@@ -10,6 +10,9 @@ const path = require('path');
 const { PairSync: MacSync } = require('../../mac/pairsync.js');
 const P = require('../protocol.js');
 
+// Direct's switch sync loads no Multi-device PairSync module (FRESH_OFF lives in a neutral file).
+assert.strictEqual(require.cache[require.resolve('../pairsync-mesh.js')], undefined, 'Direct loaded no Mesh PairSync');
+
 const ROOT = path.join(__dirname, '../..');
 
 const apply = (settings) => (f, dir, value) => {
@@ -305,3 +308,39 @@ function meshNode(selected, roles) {
 }
 
 console.log('pairsync: passed');
+
+// A newly made pairing starts with the guarded switches off, also with a new PairSync instance over
+// the same store (a restart). An existing pair from before this version, with no saved record,
+// keeps its switches: only a pairing record tells the two apart.
+{
+  const settings = base();
+  settings.terminal = { allowPc: true, connectPc: true };
+  settings.audio = { send: true, receive: true };
+  const server = new EventEmitter();
+  server.current = { deviceId: 'peer', os: P.OS.MAC, role: 'host' };
+  server.send = () => {};
+  server.sendToClient = () => {};
+  const mk = () => new MacSync({ server, getSettings: () => settings, saveSettings() {}, apply: () => {} });
+  mk(); // the app that saw the pairing made
+  server.emit('paired', { id: 'peer', lifetime: 'life-1' });
+  mk(); // after a restart
+  server.emit('client', { ...server.current });
+  assert.deepStrictEqual(
+    [settings.terminal.allowPc, settings.terminal.connectPc, settings.audio.send, settings.audio.receive],
+    [false, false, false, false],
+    'a new pairing starts fresh after a restart');
+  assert.strictEqual(settings.pairSync.peer.lifetime, 'life-1', 'the pair keeps its lifetime id');
+}
+{
+  const settings = base();
+  settings.terminal = { allowPc: true, connectPc: true };
+  settings.pairSync = {};
+  const server = new EventEmitter();
+  server.current = { deviceId: 'peer', os: P.OS.MAC, role: 'host' };
+  server.send = () => {};
+  server.sendToClient = () => {};
+  new MacSync({ server, getSettings: () => settings, saveSettings() {}, apply: () => {} });
+  server.emit('client', { ...server.current });
+  assert.deepStrictEqual([settings.terminal.allowPc, settings.terminal.connectPc], [true, true],
+    'an existing pair with no saved record keeps its switches');
+}

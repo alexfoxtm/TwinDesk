@@ -1060,8 +1060,9 @@ class Drop extends EventEmitter {
       if (m.drop === 'send' && !this._accepts() && !asked) return refuse('not_allowed');
       const saved = m.drop === 'send' && typeof m.cont === 'string' ? this.kept.get(m.cont) : null;
       // A kept batch belongs to the pairing that sent it, not just to its device id: a new pairing
-      // with the same id is not offered its old ranges or its old destination.
-      const was = saved && saved.from === source.deviceId && (!saved.pair || saved.pair === ctx.pairId) ? saved : null;
+      // with the same id is not offered its old ranges or its old destination. An old record with no
+      // pairing id cannot be told apart, so it is not resumed either.
+      const was = saved && saved.from === source.deviceId && !!saved.pair && saved.pair === ctx.pairId ? saved : null;
       // A phone's batch for another device of the mesh (shared/files-relay.js): into a folder of its own, passed on.
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
       b = { from: source.deviceId, pair: typeof ctx.pairId === 'string' ? ctx.pairId : '', conn: source.conn, owner: route.owner, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : (pasted && pasted.dir) || this.cfg.folder || DOWNLOADS), app: !!(pasted && pasted.app), count, offered: 0, done: 0, ok: 0, tops: new Map(was?.tops), placed: new Map(was?.placed), failed: new Map(was?.failed), current: new Set(), transfers: new Set(),

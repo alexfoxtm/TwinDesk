@@ -29,12 +29,10 @@
 'use strict';
 
 const P = require('./protocol.js');
+const { FRESH_OFF } = require('./pairsync-fresh.js');
 
 const T = P.T;
 const GUARD = { terminal: 'out' }; // feature → our direction that lets the other device in
-// Off for a device met for the first time, both ways, whatever the device shown has: each one is turned on
-// for that device only (Terminal; Sound, so turning sound on doesn't send it to every device of the mesh).
-const FRESH_OFF = { terminal: ['out', 'in'], audio: ['out', 'in'] };
 const ASK_MAX = 10;
 
 class PairSyncMesh {
@@ -47,6 +45,8 @@ class PairSyncMesh {
     this.gone = new Set(); // forgotten ids: nothing of theirs is kept until a new pairing of that id
     this.bus.on(T.PAIR_SYNC, (m, from) => this._heard(m, from));
     this.bus.onPeer('welcome', (id) => this._welcome(id));
+    // A pairing was just made (mac/mesh/pairing.js): its switches start fresh, even after a restart.
+    if (this.hub && this.hub.server) this.hub.server.on('paired', (info) => this._paired(info));
     // dropPair false: the other direction is still paired (hub.forgetGuest with its guest link).
     this.bus.onPeer('forgotten', (id, info) => this.forget(id, { drop: !info || info.dropPair !== false }));
     this.hub.on('selected', (id) => this._show(id || null));
@@ -81,7 +81,9 @@ class PairSyncMesh {
 
   // A device's pair: its saved one, else the settings (a device met for the first time takes them).
   pairOf(id) {
-    return id === this.shownId ? this._snapshot(id) : this.all[id] || this._closed(this._snapshot(id));
+    const saved = this.all[id];
+    if (id === this.shownId) return this._snapshot(id);
+    return saved && !saved.fresh ? saved : this._closed(this._snapshot(id));
   }
 
   // A pair for a device met for the first time: the guarded switches off, whatever the settings have.
@@ -180,6 +182,9 @@ class PairSyncMesh {
   _keep(id, add) {
     if (this.gone.has(id)) return; // a forgotten pair is never written back
     const cur = this.all[id] || { values: {} };
+    const lifetime = cur.lifetime; // kept from the pairing that made it
+    delete cur.fresh; // the first welcome has now started it
+    if (lifetime) cur.lifetime = lifetime;
     if (!cur.values) cur.values = {};
     for (const [k, v] of Object.entries(add.values || {})) if (v !== undefined) cur.values[k] = v;
     for (const [f, v] of Object.entries(add)) {
@@ -237,12 +242,28 @@ class PairSyncMesh {
   }
 
   // A device's session started: the host tells its pair (an older app adopts it as before).
+  // A pairing was made: its id and lifetime, so the first welcome starts fresh even after a
+  // restart. A saved pair of the same lifetime is left alone.
+  _paired(info) {
+    const id = info && typeof info.id === 'string' ? info.id : '';
+    if (!id) return;
+    const lifetime = typeof info.lifetime === 'string' ? info.lifetime : '';
+    const s = this.settings();
+    if (!s.pairSync || typeof s.pairSync !== 'object') s.pairSync = {};
+    const cur = s.pairSync[id];
+    if (cur && cur.lifetime === lifetime && !cur.fresh) return;
+    s.pairSync[id] = { ...(cur || {}), ...(lifetime ? { lifetime } : {}), fresh: true };
+    this.save();
+  }
+
   _welcome(id) {
     const wasGone = this.gone.delete(id); // a new pairing of that id starts over
+    const saved = this.all[id];
+    const fresh = wasGone || !!(saved && saved.fresh); // a pairing made now, also across a restart
     if (id === this.shownId) {
       // No saved pair for a new pairing: start from the settings with the guarded switches off,
       // as a device met for the first time does. check() alone would keep the old pairing's.
-      if (wasGone && !this.all[id]) {
+      if (fresh) {
         const first = this._closed(this._snapshot(id));
         this._keep(id, first);
         this._mirror(first, id);
