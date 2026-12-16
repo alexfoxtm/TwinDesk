@@ -18227,3 +18227,95 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0).
   used. No per-worktree install was made and no build output or DerivedData was produced; the lane
   scratch was deleted.
 - The commit is local and held (HOLD) for the coordinator; nothing was pushed.
+
+# Receipt: Every Deck redraw route defers to a held gesture (lane 585)
+
+- Checkout: `94eb6cd1`, fast-forwarded to `86e64fa8` ("Deck: hold a gesture across the refresh,
+  and keep the Size radios live", on fork main `b3a1e8ff`), confirmed an ancestor of HEAD.
+- Fix: the one MEDIUM finding from the independent review of `86e64fa8`.
+
+## Why
+
+The 3 s refresh and a changed fetch were held across a tile drag or corner resize, but other
+routes still called `draw()` unconditionally: a device layout push (`shared/ui-deck.js:1370`) and
+the GitHub token field's async `deckGitHub().then(draw)` (`:829`). Rebuilding the grid detaches
+the drag source, and a browser fires no `dragend` on a detached source, so `dragging` stayed true:
+`resizeDrag` refused every later pointerdown and every changed refresh was deferred, until a
+window blur or another drag. On `main` both resize and refresh still worked.
+
+## What changed
+
+`shared/ui-deck.js`:
+
+- `draw(withSide, own)`: a draw from any route but the gesture itself is deferred while
+  `heldGesture()`, remembering it in `stale`; `own` is set only by `change()`, the gesture's own
+  edit (a resize move), which must show at once.
+- `heldGesture()` is the one predicate: it returns whether a drag or resize is held, and clears a
+  drag whose source has left the page (nothing will ever end that drag).
+- `clearDrag()` ends the drag state without drawing; `endDrag()` is `clearDrag()` then
+  `flushStale()`; `flushStale()` refuses while `heldGesture()`.
+- The end of `draw()` is the safety net: if a draw rebuilt the grid under a held drag anyway, the
+  detached source's drag is cleared there.
+- `refresh()` and the `gitHubField()` local side draw use `heldGesture()` instead of the raw
+  flags; the comment at `:57` now says every draw route defers, not only the refresh.
+
+Redraw routes (`drawGrid()` has exactly one caller, `draw()`):
+
+1. `change()` (`:90`): `own`, the gesture's own edit.
+2. Space chip (`:116`), page chip (`:205`), tile click (`:354`): guarded, deferred while held.
+3. `paint()` (`:1334`): the 3 s refresh, which checks `heldGesture()` before painting, and
+   `flushStale()`, which does too.
+4. Device layout push (`:1374`): guarded inside `draw()`.
+5. `gitHubField()`'s local side draw (`:827`, called at `:829`, `:842`, `:856`, `:864`): guarded;
+   it paints the side, not the grid.
+
+`shared/test/ui-deck-drag-refresh.js`: three new cases (7 checks) - a layout push mid-drag, a
+`deckGitHub` draw mid-drag, and a drag source removed from the page - each asserting the gesture
+state is not left stuck: the source stays attached or is cleared, a resize starts, and the next
+changed refresh paints.
+
+`docs/tests.md`: the `Deck drag and resize refresh` row.
+
+## Regression first
+
+Against `86e64fa8`'s `shared/ui-deck.js` (`DECK_SRC=<tmp>/ui-deck.before.js`) the new checks fail:
+`a layout push during a tile drag draws nothing and keeps the source` (169 nodes and 7
+replacements against 0), `a deckGitHub draw during a tile drag draws nothing` (4 nodes and 1
+replacement against 0), and `a detached drag source is cleared and the changed refresh paints`
+(`'40%' !== '90%'`); 43/46 pass.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH` the mac
+`node_modules`, no install.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 86e64fa8` | 0 |
+| Ancestor | `git merge-base --is-ancestor b3a1e8ff HEAD` | 0 |
+| Regression first | `DECK_SRC=<tmp>/ui-deck.before.js node shared/test/ui-deck-drag-refresh.js` | 1 (43/46) |
+| Fixed | `node shared/test/ui-deck-drag-refresh.js` | 0 (46/46) |
+| Deck suite | `node shared/test/ui-deck-field.js` | 0 |
+| Deck suite | `node shared/test/ui-deck-grid.js` | 0 |
+| Deck suite | `node shared/test/ui-deck-menu.js` | 0 |
+| Deck suite | `node shared/test/ui-deck-refresh.js` | 0 |
+| Deck suite | `node shared/test/deck-android.js` | 0 |
+| Deck suite | `node shared/test/deck-apps.js` | 0 |
+| Deck suite | `node shared/test/deck-catalog.js` | 0 |
+| Deck suite | `node shared/test/deck-ios.js` | 0 |
+| Deck suite | `node shared/test/deck-look.js` | 0 |
+| Deck suite | `node shared/test/deck-obs-ipc.js` | 0 |
+| Deck suite | `node shared/test/deck.js` | 0 |
+| Syntax | `node --check shared/ui-deck.js` · `node --check shared/test/ui-deck-drag-refresh.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Synthetic DOM and a stand-in UI kit in Node, not a browser: node counts, modeled drag,
+  pointer ids, blur and focus; a real drag is browser behaviour the fixture models as "the source
+  must stay attached".
+- `drawSide()` is also called directly after the async "Try on this computer" (`:654`). It paints
+  only the side, not the grid, so it is outside this guard; it can still replace the side under a
+  held resize.
+- The Android Kotlin Deck tests need Gradle and were not run; no heavy build was allowed.
+- No push, stash, force, device, install, delegation or build; the commit is local only.
