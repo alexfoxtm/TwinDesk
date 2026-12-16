@@ -13454,3 +13454,82 @@ One part of the fix reverted in a scratch copy (`~/orca/tmp/np-r4-mut/<mutant>`)
 - Track identity is still the phone id plus the metadata the phone sends (there is no track id),
   so a metadata change within one track also ends a gesture.
 - No phone, media or user data was used, and nothing was installed, signed, pushed or delegated.
+
+---
+
+# Receipt: Now Playing held drag through a key, test re-run (test sub-agent)
+
+- Checkout: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-5c97c3b3-ab2d5ba12fa0f512`,
+  branch `t3/nowplaying-test-receipt`, fast-forwarded `94eb6cd1` → `df60b413` (clean tree, no stash).
+- Covers only `75ce28e9..df60b413`, which is the single commit `df60b413` ("nowplaying: a held drag
+  keeps its owner through a key"). The receipts above cover everything through `75ce28e9`.
+- Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+- Candidate under test: the absolute path `<checkout>/shared/ui-nowplaying.js` (HEAD `df60b413`).
+- The commit itself changes `shared/ui-nowplaying.js`, `shared/test/ui-nowplaying-a11y.js` and one
+  `docs/tests.md` row; this receipt adds no runtime or test edit.
+
+## Test exits (numeric, read from each log)
+
+| Check | Command | Exit | Log |
+|---|---|---|---|
+| A11y/DOM stub | `node shared/test/ui-nowplaying-a11y.js` | 0 | `ui-nowplaying-a11y: ok` |
+| Play one | `node shared/test/play-one.js` | 0 | `play-one: passed` |
+| i18n Mac features | `node shared/test/i18n-mac-features.js` | 0 | `i18n-mac-features: audio, notifications, mount, phone and clipboard rendering with literal data passed` |
+| Drag regression (Chrome) | `node ~/orca/tmp/np-drag-regression/run.js <abs candidate>` | 0 | `7/7 passed` |
+| Base fixture (Chrome) | `node ~/orca/tmp/np-fixture/run.js <abs candidate>` | 0 | `32/32 passed` |
+
+Limits of the numbers: the a11y stub prints no case count (it asserts and throws on the first
+failure), so exit 0 means every assertion passed, not "N of N". The two Chrome runners print
+their counts (7 and 32) and set exit 1 on any failure. All five logs are in
+`~/orca/tmp/np-test-receipt/`. No test failed, so no red baseline was available without editing
+the tree, which this brief forbids.
+
+## Event ordering: simulated vs native
+
+Read from the harness code, not from its comments:
+
+| Harness | What it actually dispatches (per interaction) |
+|---|---|
+| `np-drag-regression` seek/volume drag | `pointerdown` → `input` → (`update`) → `input` → `pointerup` → `change` |
+| `np-drag-regression` keyboard | `keydown` → `input` → `keyup` → `change` |
+| `np-fixture` "synthetic drag" | `input` → `change` only (no pointer or key events at all) |
+| `np-fixture` volume drag | `input` only, then the 1.5 s debounce |
+| `shared/test/ui-nowplaying-a11y.js` drag | `pointerdown` → `input` → `pointerup` → `change` (and `pointerup` with no change where stated) |
+| `shared/test/ui-nowplaying-a11y.js` key | `keydown` → `input` → `change` (no `keyup`) |
+
+Native ordering measured in the same headless Chrome with trusted CDP input on a real
+`<input type=range>` (scratch probe `~/orca/tmp/np-test-receipt/native-order.js`, exit 0):
+
+- Mouse drag: `pointerdown`, `mousedown`, `input`, `input`, `input`, `pointerup`, `mouseup`,
+  `change` (every event `isTrusted: true`; value 5 → 8).
+- Press and release with no move: `pointerdown`, `mousedown`, `pointerup`, `mouseup`, no `input`
+  and no `change`.
+- Arrow key: `keydown`, `input`, `change`, `keyup` (value 8 → 9).
+
+So the drag fixture's order for a pointer drag matches the native one (release before change,
+change once), and its keyboard scenario does not: native `change` comes before `keyup`, the
+fixture sends it after. The a11y stub matches native for both. `np-fixture` never models the
+pointer sequence, so it exercises the readout/routing, not drag ownership.
+
+Every event the fixtures send is a synthetic `dispatchEvent` (untrusted), and each `input` is
+preceded by a direct `el.value = …` assignment. Chrome ignores untrusted events for a range's
+default action, so no native thumb movement, hit-testing, pointer capture or native `change`
+generation is exercised: the fixtures test the card's listeners, not the browser's slider. Only
+the native-order probe above uses trusted input.
+
+## Other limits
+
+- The Chrome fixtures use real range inputs and Chrome's real AX tree, but their interactions
+  are synthetic. The AX probe is a negative control: Chrome's headless AX tree reports
+  `valuetext` as the raw value even when `aria-valuetext` is set (`#probe` with
+  `aria-valuetext="five of ten"` reads `valuetext: "5"`), so the AX checks cannot verify the
+  readout; only the DOM attribute checks can.
+- `shared/test/ui-nowplaying-a11y.js` runs on a plain-object DOM stub: no native range, no
+  browser, no accessibility tree; `setTimeout` callbacks are fired by hand and `preventDefault`
+  is a stub counter. It has no candidate argument (`require('../ui-nowplaying.js')`), so it
+  always tests the checkout's file; the absolute candidate was passed only to the two Chrome
+  runners.
+- The native-order probe covers a mouse pointer and one arrow key only: no touch or pen, no
+  `pointercancel`, no multi-key repeats, no screen reader.
+- No screen reader (VoiceOver/TalkBack), phone, device input, real media or real data was
+  exercised; nothing was installed, signed, stashed, pushed or delegated, and no heavy build ran.
