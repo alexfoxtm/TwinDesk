@@ -519,7 +519,7 @@ func handle(_ line: String) {
       let pb = NSPasteboard.general
       func read(_ count: Int) -> [String: Any]? {
         guard pb.changeCount == count, now() < deadline else { return nil }
-        let text = pb.string(forType: .string) ?? ""
+        let text = pasteboardPlainText(pb)
         guard pb.changeCount == count, now() < deadline else { return nil }
         let urls = checkFiles
           ? (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
