@@ -21061,3 +21061,32 @@ Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockFo
 - Load guard: after the restart no new helpers, builds or suites until the 1-minute load was below 60. Lifted at 1:49 PM ET (load about 31): helpers back to a pool of 8 (floor 6) in small steps, one Opus 5.5 reviewer, gated merges and fast-forward fork pushes resumed. The suite the restart cut off was run again on this branch.
 - Writers stay SubQ Savant (opencode); reviews stay Opus 5.5 high (`claudeAgent`).
 - The iPhone waiting-files branch (`td/ioswait726`) is left out of this push: Opus 739 held it (a waiting copy could be deleted before it arrived, and files shared with no computer paired no longer sent themselves).
+
+---
+
+# Receipt: iPhone received file names and a cancelled share's leftovers (SubQ writer)
+
+- Worktree: the T3 lane worktree for this task
+- Branch: `t3/751-ios-localsend`, base `61bcb525` (published main)
+- Files: `ios/TwinDesk/Core/Files.swift`, `ios/TwinDesk/Core/ShareIn.swift`, `ios/test/files-received.swift`, `ios/test/run-files-received.py`, `ios/test/share-in-files.swift`, `ios/test/run-share-in-files.py`, `docs/tests.md`, this receipt. No push, no device, no build.
+
+## Findings
+
+1. Received files: `Files.offer` deduped a name only when `rel.count == 1` or the computer chose a folder. A folder send repeats a relative path across batches, and `FileManager.createFile` truncates an existing file and returns true, so the second `Photos/a.txt` silently replaced the first. The comment right above it already says "Keep both".
+2. Incoming share: `ShareIn`'s failure path removed only the file in progress. Files completed earlier in the same share stayed in `Caches/Outbox` forever when the share ended without `end` (Cancel, or a dropped connection): nothing queues or sends them.
+
+## Fixes
+
+- `Files.offer`: the free-name loop runs for every relative path, not only flat ones or uploads.
+- `ShareIn.fail()`: removes the session's completed staged files too, after closing and removing the partial one.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Files received, fixed | `python3 ios/test/run-files-received.py` | 0 (`files received: a repeated relative path keeps both files`) |
+| Files received, mutant (`61bcb525` Files.swift) | `python3 ios/test/run-files-received.py` | 1 (`Precondition failed: a repeated relative path keeps the second file under a free name`) |
+| Incoming share, fixed | `python3 ios/test/run-share-in-files.py` | 0 (`share in: a cancelled share leaves no staged file behind`) |
+| Incoming share, mutant (`61bcb525` ShareIn.swift) | `python3 ios/test/run-share-in-files.py` | 1 (`Fatal error: timed out: the staged files are cleaned up`) |
+
+No device, simulator, Gradle or full suite ran. `WaitingShares.swift` and `ShareRecords.swift` are not on this commit and were not touched; neither were the Mac or Android LocalSend paths.

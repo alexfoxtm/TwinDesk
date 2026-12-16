@@ -77,6 +77,9 @@ final class ShareIn: Feature {
         }
         func fail() {
             if let f = s.file { try? f.handle.close(); try? FileManager.default.removeItem(at: f.url) }
+            // Without "end" nothing will ever send these: a cancelled or broken share leaves none behind.
+            for u in s.files { try? FileManager.default.removeItem(at: u) }
+            s.files = []
             c.cancel()
         }
         // What's in buf: a file's bytes, or lines.
