@@ -126,7 +126,9 @@ class Session extends EventEmitter {
   // refuses while a reconnect of the same pairing stays valid.
   get pairId() {
     if (this.linkUp && this.link && this.link.pairing && this.link.pairing.token) {
-      return P.sha256Hex('notif pair:' + this.link.pairing.token);
+      // Same value as the host's ctx.pairId for that credential: the stored side keeps the token
+      // hash, this side has the token, so hash it once more before the lifetime hash.
+      return P.sha256Hex('notif pair:' + P.sha256Hex(this.link.pairing.token));
     }
     return this.hostUp && this.ctx.pairId ? this.ctx.pairId : '';
   }

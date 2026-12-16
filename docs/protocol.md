@@ -519,6 +519,13 @@ on Android): files sent while no device is connected, a batch's rest after Pause
 dropped connection cut off. Only the paths are kept, never copies. Nothing polls: the outbox is
 looked at when a device connects.
 
+An entry names one device **and** one pairing lifetime. A new pairing that takes the same device id
+is offered none of the old one's files, Pause then Resume goes back to the exact pairing that kept
+the batch, and Forget drops that device's entries from the saved list too. An entry saved by an older
+version has no pairing: it stays listed for a Remove but is never sent on a guess. The same Mac value
+comes out whichever side dialled (the host hashes the stored token hash; a guest hashes its token once
+more to reach it).
+
 On the computers, an entry is kept for one device and one pairing lifetime (`peer`, `pair` in the
 saved entry): a new pairing that takes the same device id in the session slot is offered, sent,
 resumed and settled nothing of it. Forget drops that device's entries and the last-connected record

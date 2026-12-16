@@ -24,21 +24,35 @@ const { Outbox } = require('./outbox.js');
 class MeshOutbox {
   // hub (sessions, _connectedIds, selectedId); file; hours(); senderOf(id) → that device's sender (a
   // FileDrop, the Mac's FileSend), or null: sendList(list, kind, batch, {cont, name}), sendBatch(paths, kind).
-  constructor({ hub, file = null, hours, senderOf }) {
-    Object.assign(this, { hub, senderOf });
+  // pairOf(id): the device's pairing lifetime (a stable value per pairing, whichever side dialled),
+  // or '' when it has none. Default: the live session's pairId.
+  constructor({ hub, file = null, hours, senderOf, pairOf = null }) {
+    Object.assign(this, { hub, senderOf, pairOf });
     this.for = null; // the device the outbox acts for right now (with()), else the selected one
     this.outbox = new Outbox({ file, hours, peer: () => this.peer(this.for || hub.selectedId), send: (e) => this._send(e) });
   }
 
+  _pair(id) {
+    if (!id) return '';
+    const s = this.hub.sessions.get(id);
+    // The live session is what a kept batch recorded, so it decides while connected.
+    if (s && s.connected && s.pairId) return s.pairId;
+    if (this.pairOf) return this.pairOf(id) || '';
+    return (s && s.pairId) || '';
+  }
+
   peer(id) {
     const s = id ? this.hub.sessions.get(id) : null;
-    return s && s.connected ? { id, name: s.displayName() } : null;
+    if (!s || !s.connected) return null;
+    const pair = this._pair(id);
+    return { id, name: s.displayName(), ...(pair ? { pair } : {}) };
   }
 
   // A device, connected or not (what a cut-off batch is kept for).
   named(id) {
     const s = this.hub.sessions.get(id);
-    return { id, name: s ? s.displayName() : '' };
+    const pair = this._pair(id);
+    return { id, name: s ? s.displayName() : '', ...(pair ? { pair } : {}) };
   }
 
   with(id, fn) {
@@ -57,6 +71,12 @@ class MeshOutbox {
   // What waits for a device goes (it connected, or its sender was just made).
   connected(id) {
     this.with(id, () => this.outbox.connected());
+  }
+
+  // The device was forgotten: nothing it queued may go to it, or to a later device that takes its
+  // id, and its paths leave the saved list (shared/outbox.js forgetDevice).
+  forgetDevice(id) {
+    this.outbox.forgetDevice(id);
   }
 
   // Paused files go on: to their own device, if it's connected (not to the selected one).

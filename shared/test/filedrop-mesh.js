@@ -4,8 +4,11 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { EventEmitter } = require('events');
-const { FileDropSet } = require('../filedrop-mesh.js');
+const { FileDropSet, MeshOutbox } = require('../filedrop-mesh.js');
 
 function fakeHub(ids) {
   const hub = new EventEmitter();
@@ -140,6 +143,79 @@ const tick = () => new Promise((r) => setImmediate(r));
   set.onBatchProgress = (b) => prog.push(b.to);
   B.onBatchProgress({ sent: 1 });
   assert.deepStrictEqual(prog, ['B']);
+
+  // An entry belongs to one device AND one pairing lifetime. A new pairing that takes the same
+  // device id gets none of the old one's files; its own pairing still gets them, once, also after
+  // a restart; and Forget takes them out of the saved list.
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-mesh-outbox-'));
+    const waiting = path.join(dir, 'waiting.txt');
+    fs.writeFileSync(waiting, 'waiting');
+    const outFile = path.join(dir, 'outbox.json');
+    const sessions = new Map();
+    const sentTo = [];
+    const hub = {
+      selectedId: 'A',
+      sessions: { get: (id) => sessions.get(id) || null },
+      _connectedIds: () => [...sessions.keys()].filter((id) => sessions.get(id).connected),
+    };
+    const senderOf = (id) => ({
+      sendBatch: (paths) => { sentTo.push([id, paths.join()]); return { files: paths.length }; },
+      sendList: (list) => { sentTo.push([id, list.map((f) => f.path).join()]); return { files: list.length }; },
+    });
+    const open = () => new MeshOutbox({ hub, file: outFile, hours: () => 24, senderOf });
+    const connect = (id, pair) => sessions.set(id, { connected: true, pairId: pair, displayName: () => 'PC-' + id });
+    const queue = (box, id, rel) => box.viewFor(id).keep([{ path: waiting, rel, size: 1 }], { why: 'cut', cont: 'b1' });
+
+    connect('A', 'pair-a');
+    let box = open();
+    queue(box, 'A', 'a.txt');
+    assert.deepStrictEqual(box.outbox.view.map((e) => [e.state, e.peerName]), [['waiting', 'PC-A']]);
+
+    // A new pairing takes A's id: it is offered nothing of the old pairing's file.
+    connect('A', 'pair-b');
+    box.connected('A');
+    assert.deepStrictEqual(sentTo, [], 'a re-paired id is not offered the old pairing’s file');
+    assert.strictEqual(box.outbox.view.length, 1, 'the entry waits for its own pairing');
+
+    // The same pairing reconnects: it goes, exactly once.
+    connect('A', 'pair-a');
+    box.connected('A');
+    assert.deepStrictEqual(sentTo, [['A', waiting]], 'its own pairing gets it');
+    box.connected('A');
+    assert.strictEqual(sentTo.length, 1, 'and not again');
+    assert.deepStrictEqual(box.outbox.view, []);
+
+    // A restart keeps it, and the same pairing still gets it exactly once.
+    sentTo.length = 0;
+    queue(box, 'A', 'restart.txt');
+    box = open(); // a new outbox reads the same file
+    assert.strictEqual(box.outbox.view.length, 1, 'a restart keeps it');
+    connect('A', 'pair-a');
+    box.connected('A');
+    box.connected('A');
+    assert.deepStrictEqual(sentTo, [['A', waiting]], 'one delivery after a restart');
+
+    // Forget drops its entries and its last device, from the saved file too.
+    queue(box, 'A', 'forget.txt');
+    box.forgetDevice('A');
+    assert.deepStrictEqual(box.outbox.view, []);
+    assert.strictEqual(box.outbox.last, null);
+    assert.strictEqual(fs.existsSync(outFile), false, 'no path of the forgotten device stays saved');
+
+    // An entry an older version saved names no pairing: it is kept and shown, and never sent to a
+    // pairing it cannot be proven to belong to.
+    fs.writeFileSync(outFile, JSON.stringify({ entries: [{ id: 'legacy', state: 'waiting', paths: [waiting], name: 'waiting.txt', peer: 'A', peerName: 'PC-A', at: Date.now() }] }));
+    box = open();
+    sentTo.length = 0;
+    assert.strictEqual(box.outbox.view.length, 1, 'the older entry is not silently dropped');
+    connect('A', 'pair-a');
+    box.connected('A');
+    assert.deepStrictEqual(sentTo, [], 'no pairing proof, so nothing goes');
+    assert.strictEqual(box.outbox.view.length, 1, 'it waits for a Remove');
+
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 
   console.log('filedrop-mesh: ok');
 })().catch((e) => {
