@@ -22192,3 +22192,46 @@ In Direct, `mac/peer.js` delivers a message from a socket that is no longer `ser
 
 - No mesh session ran with the real `Audio`. The test's mesh case is a stand-in for the `current` getter only. `mac/mesh/test/audioset.test.js` exits 0, but it uses its own fake Audio, so it says nothing about this guard.
 - Electron, a device and real sound were not used.
+
+---
+
+# Receipt: lane 776, notification messages from a replaced socket (SubQ writer)
+
+- Worktree: this checkout, branch `t3/776-notif-live` from the coordinator commit `1f27c1ef`.
+- Files: `mac/notifs.js`, `mac/test/notif-replaced-socket.js`, `docs/tests.md` (a notification row already existed), this receipt. No push, no device, no build, no signing.
+- Not changed: `shared/notifacts.js`, `shared/notifpop.js`, and the existing `t:notif.gone` handler, which already returns on `_retired`.
+
+## Why
+
+`mac/notifs.js` took `notif.policy` from any Direct server listener without looking at who sent it, so
+a socket that a newer connection had replaced could still change what this Mac thinks the peer
+accepts. `notif` was already judged by `_show`'s `_retired` check; both rules are now pinned by one
+test.
+
+## What changed
+
+`mac/notifs.js`: the `notif.policy` listener now takes `(m, ctx, ws)` and returns when
+`_retired(ctx, ws)` says the delivery no longer belongs to the live session - the same guard the
+`notif.gone` handler and `_show` use. A released context, or a socket that is not one of the live
+session's paths (`ws`, `alt`, or its outbound), changes nothing. The live session's own messages,
+including ones on a promoted socket, still apply.
+
+## Test
+
+`mac/test/notif-replaced-socket.js`: A is live, then B replaces it under the same device id
+(`A.released = true`, `server.current = B`). A's `notif.policy`, sent twice, leaves the accept flag
+alone; A's `notif` is neither kept nor shown, does not replace the live row and does not close its
+toast. B's policy and notification apply, on `B.ws` and on `B.alt`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `NODE_PATH=.../mac/node_modules node mac/test/notif-replaced-socket.js` | 0 (`notif replaced socket: ok`) |
+| Mutant: `notif.policy` guard removed | the same | 1 (`a replaced socket does not change the peer’s policy`) |
+| Mutant: `_show`'s `_retired` guard removed | the same | 1 (`a replaced socket keeps no row`) |
+| Neighbours | `shared/test/notif-audit.js`, `notif-quiet-wiring.js`, `notif-delivery.js`, `mac/test/notif-gear-settings.js`, `notif-reply.test.js`, `notification-permission.js` | 0 each |
+| Syntax | `node --check mac/notifs.js`, `node --check mac/test/notif-replaced-socket.js` | 0 each |
+
+## Limits
+
+Synthetic contexts, a stub server and helper, Electron's `Notification` stubbed. No phone, real
+notification, device input, build or signing ran.

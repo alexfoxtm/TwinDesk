@@ -73,7 +73,8 @@ class Notifs extends EventEmitter {
       this.peerAccepts = false;
       this._watch();
     });
-    server.on(`t:${T.NOTIF_POLICY}`, (m) => {
+    server.on(`t:${T.NOTIF_POLICY}`, (m, ctx, ws) => {
+      if (this._retired(ctx, ws)) return; // a late policy from a session that is no longer live
       if (!m || typeof m !== 'object') return; // a malformed peer message changes nothing
       this.peerAccepts = !!m.accept;
       this._watch();
