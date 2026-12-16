@@ -19344,3 +19344,49 @@ to be done.
 ## Deck, Mixer and browser keyboard check on one tree (2026-12-16)
 
 Coordinator integration of the Deck picker, gesture, Add space and live-tile work, the Mixer Sync row hand-off and the Chrome keyboard check on fork main `72f444d0`. One change on top of the lanes: the Chrome check's only expected failure, "a chosen action lands the keyboard on the new tile", is fixed by the Deck work here, so it left the expected list and now fails the run if it comes back. The command's description in `docs/tests.md` no longer announces two expected faults.
+
+# Receipt: Deck layout pushes during the 300 ms save window (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-1ba876fc-3cb4293813499e5b`, branch `t3/635-deck-merge`, clean at `e1343f71` (`td/deck634`, fork main plus the finished Deck work). No push, no stash.
+- Commits: `7684bf98` (the review's A, B, C and the no-op save rule), then the merge commit on top.
+
+## The fault and the fix
+
+A local edit is drawn at once and saved 300 ms later as the whole layout. A layout the phone pushed inside that window was ignored (`!saveTimer` in the render handler), and the save then overwrote it: the phone's edit was lost on both sides.
+
+`change()` now keeps every edit that really changed the layout as the function that made it, with the space, page and tile the person was on when it ended. When a push arrives while that save waits, `mergeInto()` keeps the pushed layout and runs those functions again on it. Each edit was made id-based so it finds its space, page, tile, layout or set again (`spaceById`, `pageById`, `onPage`, `onSpace`, `onLayout`, and `set` looking its tile up by id). The queued 300 ms save then sends the merged layout once; our own echo is recognised by `sent`, so nothing loops.
+
+Conflict rule: the same field of the same tile edited on both sides keeps the local value, the later one the person sees. A tile the phone deleted stays deleted (the local edit finds nothing). A tile added on either side stays. Two tiles in one place are settled by `M.normalize()`, as everywhere else.
+
+A push while a field has the keyboard no longer needs a pending save to be kept: the layout is kept and drawn once the field is left, because `paint()` already refuses to replace a field being typed in.
+
+## A, B, C (commit `7684bf98`)
+
+- A save is queued only when the layout really changed: the check is in `change()`, the one place that queues it.
+- A page-tab drop rechecks that the page still exists, and a cell drop rechecks what the cell holds now versus when it was drawn (an unseen tile is never swapped with).
+- A keyboard move is refused while a gesture is held or the tile is gone.
+
+## Proof (exits read from the logs)
+
+`DECK_SRC` was pointed at `git show e1343f71:shared/ui-deck.js`.
+
+| Check | On e1343f71 | On the fix |
+|---|---|---|
+| `node shared/test/ui-deck-merge.js` (17 checks) | exit 1, 17 FAIL | exit 0, 17 ok |
+| `shared/test/ui-deck-refresh.js` | exit 0 | exit 0 |
+| `shared/test/ui-deck-drag-refresh.js` | exit 0, 58/58 | exit 0, 58/58 |
+| `shared/test/ui-deck-field.js`, `-grid.js`, `-menu.js`, `-picker.js` | exit 0 each | exit 0 each |
+| `shared/test/deck.js`, `shared/test/deck-catalog.js` | exit 0 each | exit 0 each |
+| `node shared/test/deck-browser-focus.js` (Chrome, not edited here) | not run on e1343f71 | exit 0, 58/58 checks, 31.4 s |
+
+Taking the merge out of the fixed page (a temporary copy that ignores a push while a save waits) fails 12 of the 17 checks, exit 1: the first save has only the local edit (the pushed tile edit is `Beta`, not `Beta from phone`) and a phone-deleted tile comes back from the local edit. Taking out only the no-op check in `change()` fails 1 check, exit 1 (the keyboard move into the grid edge saves): the drops still hold because they recheck their page and cell themselves, so the no-op check is the general net under every other control.
+
+## The other direction (reported, not fixed)
+
+- Phone over computer: the phone replaces its whole layout on every `deck.layout` (`android/.../Deck.kt:207-209`, `ios/TwinDesk/Core/Deck.swift:46-48`) and sends its whole layout on every edit (`Deck.kt:249`, `Deck.swift:97`), while the computer trusts it whole in `shared/deck.js:134` (`on(T.DECK_SAVE, ... setLayout(M.fromDevice(this.layout, m.layout)))`). A phone save built from a layout the computer has already moved past overwrites the computer's newer one; there is no merge on either side of that path.
+- Two computers in Multi-device: each computer keeps its own `settings.deck` and its own Deck page (`mac/mesh/main.js:1105-1109`, one Deck per phone link via `deck.add`, `mac/mesh/ipc.js:756`), and `deck.layout` goes only to devices with a Deck session, never to another computer's page. So the loss is the same per-computer page race, not a cross-computer merge; nothing merges two computers' layouts.
+
+## Limits
+
+- The test mounts a synthetic DOM with a stand-in UI kit; no real browser or phone ran. The Chrome check covers the real browser but not these new cases.
+- The reverse-direction paths above are code-read, not reproduced with a running phone.
