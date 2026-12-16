@@ -121,4 +121,38 @@ class RezumeWatchTest {
         assertTrue(rezumeTreeFresh("com.android.chrome", "com.android.chrome", now = 5_000L, treeAt = 4_000L))
         assertFalse(rezumeTreeFresh("com.android.chrome", "com.android.chrome", now = 4_000L + REZUME_SAFETY_MS, treeAt = 4_000L))
     }
+
+    @Test fun aPrivateWindowIsOnlyWhatChromeMarks() {
+        val pkg = "com.android.chrome"
+        assertTrue(rezumePrivate(pkg, listOf("$pkg:id/location_bar_incognito_badge")))
+        assertTrue(rezumePrivate(pkg, listOf("$pkg:id/new_tab_incognito_icon", "$pkg:id/url_bar")))
+        assertFalse(rezumePrivate(pkg, listOf("$pkg:id/url_bar")))
+        assertFalse(rezumePrivate(pkg, emptyList()))
+        assertFalse("another package's id is not Chrome's", rezumePrivate(pkg, listOf("com.example.page:id/new_tab_incognito_title")))
+    }
+
+    @Test fun theWatchNeedsEverySwitchAndAccessibility() {
+        assertTrue(rezumeWantsWatch(on = true, send = true, connected = true, peerOn = true, accessibility = true))
+        assertFalse(rezumeWantsWatch(on = false, send = true, connected = true, peerOn = true, accessibility = true))
+        assertFalse(rezumeWantsWatch(on = true, send = false, connected = true, peerOn = true, accessibility = true))
+        assertFalse(rezumeWantsWatch(on = true, send = true, connected = false, peerOn = true, accessibility = true))
+        assertFalse(rezumeWantsWatch(on = true, send = true, connected = true, peerOn = false, accessibility = true))
+        assertFalse("no accessibility: nothing in front to read", rezumeWantsWatch(on = true, send = true, connected = true, peerOn = true, accessibility = false))
+    }
+
+    @Test fun aDocumentIsOpenedOnlyWhileOnAndReceiving() {
+        assertTrue(rezumeTakesFile(on = true, receive = true))
+        assertFalse(rezumeTakesFile(on = false, receive = true))
+        assertFalse(rezumeTakesFile(on = true, receive = false))
+    }
+
+    // The pure decisions above are only worth their names if the reader uses them (a call site
+    // reverted to the old code must fail here too).
+    @Test fun theDecisionsAreTheOnesTheReaderUses() {
+        val src = java.io.File("src/main/java/com/twindesk/android/Rezume.kt").readText()
+        assertTrue("a shared link is checked", src.contains("val url = linkIn(text)"))
+        assertTrue("a private window is refused", src.contains("privateWindow(root, pkg)"))
+        assertTrue("the watch needs every switch", src.contains("rezumeWantsWatch(on, opt(\"send\")"))
+        assertTrue("a document is opened only while on", src.contains("rezumeTakesFile(on, opt(\"receive\"))"))
+    }
 }

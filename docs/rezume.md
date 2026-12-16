@@ -33,6 +33,15 @@ window; a video (YouTube, Vimeo, Twitch, Dailymotion, a video file) opens at the
 in the Mac browser when it permits JavaScript from Apple Events. A document's path never leaves the device: only its name and size do, and the file
 goes only to a side that asked for it.
 
+A Chromium browser's private window is never offered: its window's `mode` says incognito before its
+tab is read, so no address, title or document of it is taken. A browser whose window has no `mode`
+(or refuses it) is read as before. Safari has no scripting property for a private window (its
+dictionary on disk offers none), and Firefox is read through System Events, which doesn't say
+either: a private window in those can't be told apart, and its tab is offered like any other. On
+Android, Chrome's own markers are what the phone can see (the address bar's incognito badge, or its
+private new-tab page's icon and title); a loaded private page hides the badge, so it can't be told
+apart there either.
+
 ## Documents: Preview, Edit or Window
 
 - **Preview** (the default): a copy, kept in the cache folder (`TwinDesk ReZume` in the system's
