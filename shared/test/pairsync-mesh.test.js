@@ -21,7 +21,8 @@ hub.selectedId = 'A';
 const sent = [];
 const on = new Map();
 const welcomes = [];
-const bus = { on: (t, fn) => on.set(t, fn), onPeer: (ev, fn) => ev === 'welcome' && welcomes.push(fn), send: (id, m) => { sent.push([id, m]); return true; } };
+const forgotten = [];
+const bus = { on: (t, fn) => on.set(t, fn), onPeer: (ev, fn) => { if (ev === 'welcome') welcomes.push(fn); if (ev === 'forgotten') forgotten.push(fn); }, send: (id, m) => { sent.push([id, m]); return true; } };
 const applied = [];
 const roles = { A: 'guest', B: 'host', C: 'guest' };
 const paired = [];
@@ -76,4 +77,20 @@ assert.strictEqual(settings.pairSync.B.values.speed, undefined, 'not a phone: no
 hub.selectedId = 'C';
 hub.emit('selected', 'C');
 assert.deepStrictEqual(settings.pairSync.C.clipboard, { out: true, in: false });
+// Forget: that device's kept pair and its pending ask go; a late pair.sync cannot write them back,
+// and the next pairing of the same id is welcomed with the defaults, not the old grants.
+roles.D = 'guest';
+settings.pairSync.D = { clipboard: { out: true, in: false }, values: { gestures: false } };
+settings.pairAsk.D = { terminal: 1 };
+sent.length = 0;
+for (const fn of forgotten) fn('D');
+assert.strictEqual(settings.pairSync.D, undefined, 'the kept pair is gone');
+assert.strictEqual(settings.pairAsk.D, undefined, 'the pending ask is gone');
+on.get('pair.sync')({ feature: 'clipboard', dir: 'out', on: false }, 'D'); // in flight at Forget
+assert.strictEqual(settings.pairSync.D, undefined, 'a late pair.sync does not write it back');
+for (const fn of welcomes) fn('D');
+const welcome = sent.pop();
+assert.strictEqual(welcome[0], 'D');
+assert.deepStrictEqual(welcome[1].all.clipboard, { out: settings.clipboard.send, in: settings.clipboard.receive }, 'the new pairing gets the settings, not the old pair');
+assert.strictEqual(welcome[1].all.values.gestures, true, 'nor its old value');
 console.log('pairsync-mesh: ok');
