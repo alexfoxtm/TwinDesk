@@ -21061,3 +21061,24 @@ Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockFo
 - Load guard: after the restart no new helpers, builds or suites until the 1-minute load was below 60. Lifted at 1:49 PM ET (load about 31): helpers back to a pool of 8 (floor 6) in small steps, one Opus 5.5 reviewer, gated merges and fast-forward fork pushes resumed. The suite the restart cut off was run again on this branch.
 - Writers stay SubQ Savant (opencode); reviews stay Opus 5.5 high (`claudeAgent`).
 - The iPhone waiting-files branch (`td/ioswait726`) is left out of this push: Opus 739 held it (a waiting copy could be deleted before it arrived, and files shared with no computer paired no longer sent themselves).
+
+# Receipt: CI ws pin and Mac job Node version
+
+- Branch: `t3/765-ci-ws-pin`, from the coordinator parent `61bcb525`.
+- One product file changed: `.github/workflows/test.yml`. `.node-version` and `mac/package.json` are unchanged.
+
+## What changed
+
+- Both "Install test dependencies" steps install `ws@8.23.0`, the minimum of `mac/package.json`'s `"ws": "^8.23.0"`, instead of `ws@8.18.0`.
+- The `network` job's `actions/setup-node` reads `node-version-file: .node-version` (22.24.0), like the shared job, instead of the floating `node-version: 22`.
+
+## Test
+
+`shared/test/ci-ws-pin.js` reads the workflow, `mac/package.json` and `.node-version`. It fails unless both install lines are exactly `ws@<minimum>` and agree, every `actions/setup-node` step reads `node-version-file: .node-version`, and no step sets a floating `node-version`. It runs text checks only, so no `npm install` was run.
+
+| Run | Exit |
+|---|---|
+| `node shared/test/ci-ws-pin.js` on `61bcb525`, before the edit | 1: `ws install is ws@8.18.0, expected ws@8.23.0` twice, and `setup-node at line 130` floating `node-version: 22` |
+| `node shared/test/ci-ws-pin.js` after the workflow edit | 0: `both installs ws@8.23.0, 2 setup-node step(s) read .node-version (22.24.0)` |
+
+`node shared/test/toolchain-pins.js` also ran: it now lists both `test.yml` setup-node steps as `exact node-version = 22.24.0 [node-version-file .node-version]`, and it exits 1 only because this machine runs Node 26.15.0 against the 22.24.0 pin (no Node 22 is installed here), not because of a workflow disagreement.

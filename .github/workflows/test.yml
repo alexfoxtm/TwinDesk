@@ -27,7 +27,7 @@ jobs:
 
       # Keep ws in the checkout even when npm finds a parent package.json.
       - name: Install test dependencies
-        run: npm --prefix "$PWD" install --no-save --no-package-lock --ignore-scripts ws@8.18.0
+        run: npm --prefix "$PWD" install --no-save --no-package-lock --ignore-scripts ws@8.23.0
 
       # movebench.js is a benchmark, not part of the test run.
       - name: Shared tests
@@ -129,11 +129,11 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
 
       # Keep ws in the checkout even when npm finds a parent package.json.
       - name: Install test dependencies
-        run: npm --prefix "$PWD" install --no-save --no-package-lock --ignore-scripts ws@8.18.0
+        run: npm --prefix "$PWD" install --no-save --no-package-lock --ignore-scripts ws@8.23.0
 
       # Every mac/test suite except the ones the Ubuntu job already runs and
       # the two that need a real Electron install (mirror-toolbar-electron.js,
