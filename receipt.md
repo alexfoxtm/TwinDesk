@@ -1669,3 +1669,48 @@ Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
 
+
+---
+
+# Receipt: reconnect and stream-stability audit of build 172 (SubQ writer, round 1/3)
+
+- AGENTS.md read first: `~/.t3/worktrees/twindesk/t3-dec11-coordinator-ba-4c6183476d125dfa/AGENTS.md`
+  (124 lines), plus the worktree's own AGENTS.md and `docs/architecture.md`, `docs/protocol.md`,
+  `docs/mesh.md`, `docs/screen-mesh.md`, `docs/tests.md` as the task matched them.
+- Worktree: `~/orca/tmp/t3-audit-reconnect`, branch `t3-audit-reconnect`, from `8bc38b07`
+  (`Merge t3-integrated-candidate-12e (M12e) into candidate 12f`).
+- Source matches the 172 build: `9db270e0` (`build: bump fork build counter to 172`) is an ancestor
+  of `8bc38b07` (`git merge-base --is-ancestor 9db270e0 8bc38b07` → 0).
+- Deliverables: `RECONNECT-AUDIT.md` and this section (appended to the worktree's existing
+  receipt.md, not replacing it).
+- No code changed, no commit, no push, no build, no install, no launch, no device screen input,
+  no network disruption.
+
+## What was read
+
+- Session/transport: `shared/protocol.js`, `shared/quiet.js`, `shared/reclaim.js`,
+  `shared/sleepwake.js`, `shared/peerstate.js`, `shared/disconnect-alerts.js`.
+- Mac: `mac/link.js`, `mac/peer.js`, `mac/server.js`, `mac/discovery.js`, `mac/stream.js`,
+  `mac/pcview.js`; Mesh: `mac/mesh/link.js`, `mac/mesh/server.js`, `mac/mesh/session.js`,
+  `mac/mesh/phones.js`, `mac/mesh/streams.js`, `mac/main.js` (quiet and sleepwake wiring).
+- iPhone / iPad: `ios/TwinDesk/Core/{Link,Core,Peer,PeerServer,Screen,Mirror,Discovery,Background,Proto}.swift`.
+- Android: `android/.../{Link,Core,Discovery,Web,ViewerRetry,Peer,Proto}.kt`; TV `Link.kt` skimmed.
+- Web: `web/app.js`, `shared/web/{webwire,webhub}.js`.
+- Docs: `docs/architecture.md`, `docs/protocol.md` (quiet links, resume), `docs/mesh.md`,
+  `docs/screen-mesh.md`, `docs/tests.md`, `CHANGELOG.md`.
+
+## Checks run
+
+- `git worktree add -b t3-audit-reconnect ~/orca/tmp/t3-audit-reconnect 8bc38b07`
+- `git merge-base --is-ancestor 9db270e0 8bc38b07`
+- Content greps for reconnect, backoff, resume, grace, stale, heartbeat and sleep/wake across the
+  four app surfaces, followed by reading each hit in context.
+
+## Open items
+
+1. R-1, R-2 and R-4 need a runtime check to pin user-visible timing (browser TCP timeout, dial
+   duration to a sleeping host, whether iOS delivers a close before the grace ends).
+2. The 10 s `DEVICE_STALE_MS` prune on Android phones versus 20 s on iOS is a difference, not a
+   confirmed bug; no test or doc claims one value.
+3. Recommended lanes (not fixed here): web liveness (R-1), web viewer retention (R-3), Mac link
+   backoff and `asleep` stop (R-2), iOS late resume (R-4), peer host grace (R-5).
