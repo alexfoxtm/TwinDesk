@@ -16409,3 +16409,44 @@ scratch tree is not part of the commit and is deleted at the end of the lane.
 - No real data, playback, devices or input, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and two local commits.
 - No scratch, log or shot files were made; nothing to delete.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: bind mixer delayed edits to their row and device (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-7c2f8ad6-6882c9eb7f1c849b`, branch `t3/speaker-owner-focus-safety`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only abe68267` to `abe68267`. No push, no stash.
+- Code commit `acf3527d`, one commit on `abe68267`: `shared/ui-sound-mix.js` +52/−23, `shared/sound-route.js` +13/−3, `mac/audio.js` +2/−2, `mac/ipc.js` +1/−1, `mac/mesh/ipc.js` +1/−1, `mac/mesh/audioset.js` +2/−2, `shared/sound-mesh.js` +2/−2, `shared/test/ui-sound-mix-gear.js` +73/−0, `shared/test/sound-route.test.js` +12/−0, `shared/test/ui-sound-mix-a11y.js` +1/−1, `shared/test/ui-sound-mix-aria.js` +2/−2, `docs/tests.md` +2/−1.
+
+## Why
+
+Astra HOLD on `abe68267`. Direct lists the other device under the `'peer'` routing sentinel, and the mixer's rebuild key used `d.id`: a peer change with the same speaker ids kept every row, so a focused tick, volume or gear silently became the other peer's control (the node was never blurred, only re-marked). Separately, a slider's delayed commit read the live `d` and `route` when its timer fired, so a `0.47` volume pending for 150 ms (or a delay pending 200 ms) on peer A committed against peer B after the peer changed.
+
+## What changed
+
+- The rebuild key and the device row/section maps use `ownerOf(d)` (the real client id; `'peer'` only before a client exists), so a peer change rebuilds even with identical speakers. Focus is then found by the old owner's identity and never transferred: nothing takes the old control's place.
+- Each device row has a lifetime, retired when the rows are rebuilt. `volume()` and `syncer()` take an optional `bind()` that runs at each input and returns where the edit was made: owner, direction and the row's lifetime. The delayed commit drops the edit when the row was retired or the owner or From/To direction changed; a live row applies it to the route as it is at commit time, not the drag's snapshot. This computer's own extra speaker rows are bound to their generation the same way.
+- The route write carries `owner` through the existing IPC payload (`soundRoute` → `Audio.setRoute` → `Routes.setLocal`/`setRemote`). `Routes.owns(owner)` refuses an edit made for another device, in either direction, so a state push that lags the peer change cannot route A's pending edit to B through Direct's sentinel. An ownerless edit (an older app) behaves as before. Mesh passes the same field, where owner and edge id are equal, so its behavior is unchanged.
+
+## Tests
+
+Regression first, on the pinned Node 22.24.0: `shared/test/ui-sound-mix-gear.js` failed on `the owner change rebuilds the row even when the speakers are the same` (exit 1), and `shared/test/sound-route.test.js` failed on `another device’s edit is refused` (exit 1). After the fix:
+
+| Check | Command | Exit |
+|---|---|---|
+| Mixer focus, names, disclosures, delayed edits | `shared/test/ui-sound-mix-gear.js` | 0 (`ok: Sync gear disclosure, speaker control names, this device speaker refresh and focus across a rebuild`) |
+| Audio mixer a11y | `shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Audio mixer slider values | `shared/test/ui-sound-mix-aria.js` | 0 (`ui-sound-mix-aria: ok`) |
+| Phone sound mode group | `shared/test/ui-sound-via.js` | 0 (`ui-sound-via: ok`) |
+| Multi-device sound | `shared/test/sound-mesh.test.js` | 0 (`sound-mesh: all passed`) |
+| Sound routes, owner binding | `shared/test/sound-route.test.js` | 0 (`sound-route: all passed`) |
+| Syntax | `node --check` on the nine changed sources and tests | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Synthetic DOM, stubs and a fake clock only: no real browser focus, screen reader, speaker, playback, device, input or contact is exercised.
+- Runs were capped at `timeout 120` s for the two regression proofs and `timeout 300` s for the six final runs; all finished within them.
+- No node_modules install was needed in this worktree (these shared suites use none); no Go build, Gradle, build output or DerivedData.
+- No real data, signing, stash, push, delegation or heavy build. The Git actions are the fast-forward and two local commits.
+- No scratch, log or shot files were made; nothing to delete.
+- Only these checks ran, not the full hosted gate.
