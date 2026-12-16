@@ -958,7 +958,7 @@ class LocalSend extends EventEmitter {
     try {
       await this._store(session, f, part);
     } catch (e) {
-      this.o.log(`[localsend] can't store ${f.name}: ${e.message}`);
+      this.o.log(`[localsend] can't store a file: ${e.code || e.message}`); // no name: the log is not the file
       fs.rm(part, { force: true }, () => {});
       session.transfer.done -= counted;
       f.state = 'waiting';
@@ -974,7 +974,7 @@ class LocalSend extends EventEmitter {
     // The app's own mark on what arrives (macOS: quarantine). A file isn't lost for want of it.
     const mark = async (p) => {
       if (!this.o.mark) return;
-      try { await this.o.mark(p); } catch (e) { this.o.log(`[localsend] can't mark ${path.basename(p)}: ${e.message}`); }
+      try { await this.o.mark(p); } catch (e) { this.o.log(`[localsend] can't mark what arrived: ${e.code || e.message}`); }
     };
     const run = async () => {
       const check = () => {

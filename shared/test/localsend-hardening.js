@@ -578,7 +578,48 @@ async function group6() {
   console.log('group 6 (discovery): ok');
 }
 
-const groups = [group1, group2, group3, group4, group5, group6];
+// ---- 7. Privacy: an announcement and /info say what a stranger may know, and the log keeps no
+// file name and no text that came with a file. ----
+async function group7() {
+  const n = node('Privacy');
+  await n.start();
+  const info = (await raw(n.port, 'GET', `${API}/info`)).json;
+  assert.deepStrictEqual(Object.keys(info).sort(), ['alias', 'deviceModel', 'deviceType', 'download', 'fingerprint', 'port', 'protocol', 'version']);
+  assert.strictEqual(info.alias, 'Privacy');
+  assert.ok(!JSON.stringify(info).includes(os.homedir()), 'no home folder');
+  assert.ok(!JSON.stringify(info).includes(os.hostname()), 'no computer name');
+  const announce = n.info(true);
+  assert.deepStrictEqual(Object.keys(announce).sort(), ['alias', 'announce', 'deviceModel', 'deviceType', 'download', 'fingerprint', 'port', 'protocol', 'version']);
+  assert.ok(!('peers' in announce) && !('known' in announce) && !('files' in announce));
+  n.stop();
+
+  // The log keeps no file name and no text.
+  const lines = [];
+  const log = (l) => lines.push(l);
+  const ro = path.join(tmp, 'log-read-only');
+  fs.mkdirSync(ro);
+  fs.chmodSync(ro, 0o500);
+  const secret = 'private-name.txt';
+  const content = 'the secret text of the file';
+  const unreachable = node('LogStore', { saveDir: () => path.join(ro, 'inside'), log });
+  await unreachable.start();
+  const prep = await raw(unreachable.port, 'POST', `${API}/prepare-upload`, offerOf([{ id: 's', fileName: secret, data: Buffer.from(content) }]));
+  assert.strictEqual(prep.status, 200);
+  assert.strictEqual((await up(unreachable.port, prep.json.sessionId, 's', prep.json.files.s, Buffer.from(content))).status, 500);
+  fs.chmodSync(ro, 0o700);
+  unreachable.stop();
+  const unmarked = node('LogMark', { mark: () => Promise.reject(new Error('no xattr')), log });
+  await unmarked.start();
+  const prep2 = await raw(unmarked.port, 'POST', `${API}/prepare-upload`, offerOf([{ id: 's', fileName: secret, data: Buffer.from(content) }]));
+  assert.strictEqual(prep2.status, 200);
+  assert.strictEqual((await up(unmarked.port, prep2.json.sessionId, 's', prep2.json.files.s, Buffer.from(content))).status, 200);
+  unmarked.stop();
+  assert.ok(lines.length >= 2, 'both were said');
+  for (const line of lines) assert.ok(!line.includes(secret) && !line.includes(content), `the log keeps it: ${line}`);
+  console.log('group 7 (privacy): ok');
+}
+
+const groups = [group1, group2, group3, group4, group5, group6, group7];
 
 (async () => {
   for (const group of groups) await group();
