@@ -927,6 +927,12 @@ app.whenReady().then(() => {
   peer.on('rtt', pushRtt);
 
   svc = startServices({ server: peer, getSettings: () => settings, pushState, onHelperReady: refreshPermissions,
+    // What a device's current stored credential proves, for files queued while it is away: a saved
+    // guest host from its token, a paired client from its token hash.
+    pairOf: (id) => {
+      const h = link.hosts.find((x) => x.id === id);
+      return h ? P.pairIdOfToken(h.token) : pairing.pairIdOf(id);
+    },
     clipboardPair: (ctx) => !ctx ? null : ctx.role === 'host'
       ? !link.stopped && link.hosts.find((it) => it.id === ctx.deviceId)
       : pairing.paired.find((it) => it.id === ctx.deviceId),
