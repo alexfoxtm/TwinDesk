@@ -10,6 +10,16 @@ const os = require('node:os');
 const path = require('node:path');
 const { FolderShare, embeddedFolder, EMBEDDED_FOLDER } = require('../foldershare.js');
 
+// Wait for what really happens, with a limit: a fixed sleep is a guess that fails under load.
+async function waitFor(fn, ms, what) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (fn()) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error(`timed out after ${ms} ms waiting for ${what}`);
+}
+
 async function setup(t, embedded) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-multiple-folders-'));
   const key = path.join(temp, 'key.pem'), cert = path.join(temp, 'cert.pem');
@@ -43,13 +53,13 @@ async function setup(t, embedded) {
   }
   await share.host();
   const offer = () => messages.at(-1);
-  const request = (operation, rel = '', method = 'GET', body, token = offer().token) => new Promise((resolve, reject) => {
+  const request = (operation, rel = '', method = 'GET', body, token = offer().token, headers = {}) => new Promise((resolve, reject) => {
     const req = https.request({ hostname: '127.0.0.1', port: embedded ? listener.address().port : share.port,
-      path: (embedded ? EMBEDDED_FOLDER : '') + `/${token}/${operation}?p=${encodeURIComponent(rel)}`, method, ca: tls.cert },
+      path: (embedded ? EMBEDDED_FOLDER : '') + `/${token}/${operation}?p=${encodeURIComponent(rel)}`, method, headers, ca: tls.cert },
     async res => {
       const chunks = [];
       for await (const part of res) chunks.push(part);
-      resolve({ code: res.statusCode, body: Buffer.concat(chunks).toString() });
+      resolve({ code: res.statusCode, body: Buffer.concat(chunks).toString(), headers: res.headers });
     });
     req.on('error', reject);
     req.end(body);
@@ -71,8 +81,10 @@ test('assigned virtual folders browse and edit through direct, USB and embedded 
     assert.equal(list.code, 200);
     assert.deepEqual(JSON.parse(list.body).items.map(x => x.name), ['Photos', 'Photos 2']);
     assert.equal(JSON.parse((await f.request('stat', 'Photos 2')).body).name, 'Photos 2');
-    assert.deepEqual(await f.request('file', 'Photos/one.txt'), { code: 200, body: 'first photo' });
-    assert.deepEqual(await f.request('file', 'Photos 2/two.txt'), { code: 200, body: 'second photo' });
+    const one = await f.request('file', 'Photos/one.txt');
+    assert.deepEqual([one.code, one.body], [200, 'first photo']);
+    const two = await f.request('file', 'Photos 2/two.txt');
+    assert.deepEqual([two.code, two.body], [200, 'second photo']);
     assert.equal((await f.request('file', 'secret/private.txt')).code, 404);
     assert.equal((await f.request('file', 'Photos/outside/private.txt')).code, 400);
     assert.equal((await f.request('mkdir', '', 'POST')).code, 403);
@@ -86,7 +98,8 @@ test('assigned virtual folders browse and edit through direct, USB and embedded 
     await f.share.host();
     assert.notEqual(f.offer().token, old);
     assert.equal(f.offer().virtual, undefined);
-    assert.deepEqual(await f.request('file', 'one.txt'), { code: 200, body: 'first photo' });
+    const legacy = await f.request('file', 'one.txt');
+    assert.deepEqual([legacy.code, legacy.body], [200, 'first photo']);
   }
 });
 
@@ -95,6 +108,7 @@ test('revoked assignments and replacement owners reject old capabilities and abo
     const f = await setup(t, embedded);
     const old = f.offer().token;
     const endpoint = embedded ? f.listener.address().port : f.share.port;
+    const parts = () => fs.readdirSync(f.folders[0]).filter(name => name.startsWith('blocked.txt.twindesk-part'));
     const uploading = https.request({ hostname: '127.0.0.1', port: endpoint, ca: f.tls.cert, method: 'PUT',
       path: (embedded ? EMBEDDED_FOLDER : '') + `/${old}/file?p=Photos%2Fblocked.txt`,
       headers: { 'Content-Length': 128 } });
@@ -103,7 +117,8 @@ test('revoked assignments and replacement owners reject old capabilities and abo
       uploading.on('response', res => { res.resume(); resolve(res.statusCode); });
     });
     uploading.write('partial');
-    await new Promise(resolve => setTimeout(resolve, 30));
+    // The upload is really in progress (its part file is on disk) before it is revoked.
+    await waitFor(() => parts().length > 0, 5000, 'the upload to reach the disk');
     f.settings.sharedFolders = f.settings.sharedFolders.filter(x => x.id !== 'first');
     await f.share.host();
     assert.notEqual(f.offer().token, old);
@@ -111,11 +126,29 @@ test('revoked assignments and replacement owners reject old capabilities and abo
     assert.equal(fs.existsSync(path.join(f.folders[0], 'blocked.txt')), false);
     const stale = await f.request('file', 'Photos/one.txt', 'GET', undefined, old).catch(() => ({ code: 0 }));
     assert.ok([0, 403, 404].includes(stale.code), 'old token cannot read another mount');
-    await new Promise(resolve => setTimeout(resolve, 20));
-    assert.equal(fs.readdirSync(f.folders[0]).some(name => name.startsWith('blocked.txt.twindesk-part')), false);
+    // A cut-short upload leaves nothing: no part file, waited for with a limit.
+    await waitFor(() => parts().length === 0, 5000, 'the part file to be removed');
     const current = f.offer().token;
     f.replace({ deviceId: 'galaxy', address: '127.0.0.1', transport: 'ip', ws: { readyState: 1 } });
     await f.share.host();
     assert.notEqual(f.offer().token, current);
   }
+});
+
+test('file ranges: inside, open-ended, suffix, and past the end', async t => {
+  const f = await setup(t, false);
+  assert.equal((await f.request('file', 'Photos/range.txt', 'PUT', '0123456789')).code, 201);
+  const get = (range) => f.request('file', 'Photos/range.txt', 'GET', undefined, undefined, { Range: range });
+  let r = await get('bytes=2-4');
+  assert.deepEqual([r.code, r.body, r.headers['content-range']], [206, '234', 'bytes 2-4/10']);
+  r = await get('bytes=7-');
+  assert.deepEqual([r.code, r.body], [206, '789']);
+  r = await get('bytes=-3');
+  assert.deepEqual([r.code, r.body], [206, '789']);
+  r = await get('bytes=0-0');
+  assert.deepEqual([r.code, r.body], [206, '0']);
+  r = await get('bytes=20-');
+  assert.equal(r.code, 416, 'past the end: no bytes');
+  r = await get('bytes=5-2');
+  assert.equal(r.code, 416, 'backwards: no bytes');
 });

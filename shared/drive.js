@@ -292,17 +292,21 @@ class Drive extends EventEmitter {
     const seen = new Set();
     const changed = [];
     let unsettled = false;
+    // What the walk could not see (an unreadable folder, the Drive folder unmounted or gone, the file
+    // cap) is not proof of a deletion: no tombstones from a scan that didn't see everything.
+    let complete = true;
     const files = [];
     const walk = async (dirAbs, relDir, depth) => {
-      if (depth > MAX_DEPTH || files.length >= MAX_FILES) return;
+      if (depth > MAX_DEPTH) { complete = false; return; }
+      if (files.length >= MAX_FILES) { complete = false; return; }
       let list;
-      try { list = await fsp.readdir(dirAbs, { withFileTypes: true }); } catch { return; }
+      try { list = await fsp.readdir(dirAbs, { withFileTypes: true }); } catch { complete = false; return; }
       for (const ent of list) {
         if (ignored(ent.name)) continue;
         const abs = path.join(dirAbs, ent.name);
         const relDisk = relDir ? `${relDir}/${ent.name}` : ent.name;
         if (ent.isDirectory()) await walk(abs, relDisk, depth + 1);
-        else if (ent.isFile() && files.length < MAX_FILES) files.push({ abs, relDisk });
+        else if (ent.isFile()) { if (files.length < MAX_FILES) files.push({ abs, relDisk }); else complete = false; }
         // symlinks and everything else: never followed, never synced
       }
     };
@@ -319,7 +323,10 @@ class Drive extends EventEmitter {
       const m = Math.floor(st.mtimeMs);
       const L = this.index.get(rel);
       if (L && !L.d && L.s === st.size && L.m === m) continue; // unchanged
-      if (now - m < SETTLE_MS) { unsettled = true; continue; } // still being written
+      // Still being written: only a mtime near now says that. An mtime hours ahead (another
+      // device's clock, an archive's timestamps) is not "written a moment ago": it would otherwise
+      // never settle, and rescan forever without ever syncing.
+      if (Math.abs(now - m) < SETTLE_MS) { unsettled = true; continue; }
       let h;
       try { h = await hashFile(abs); } catch { continue; }
       if (L && !L.d && L.h === h) { // touched, not changed
@@ -330,7 +337,7 @@ class Drive extends EventEmitter {
       this.index.set(rel, e);
       changed.push(e);
     }
-    for (const [rel, L] of this.index) {
+    if (complete) for (const [rel, L] of this.index) {
       if (L.d || seen.has(rel) || this.skipped.has(rel) || this.pending.has(rel)) continue;
       const e = { p: rel, s: 0, m: now, h: '', d: true, v: bump(L.v, this.me), by: this.me };
       this.index.set(rel, e);
@@ -403,7 +410,10 @@ class Drive extends EventEmitter {
         } else pulls.push(this._pull(R, R.v));
         continue;
       }
-      const c = cmp(R.v, L.v);
+      let c = cmp(R.v, L.v);
+      // The same version vector with different content (an index was lost or rolled back): not
+      // "nothing to do". Treated as a conflict, so both copies are kept and they agree again.
+      if (c === 'eq' && (L.d !== R.d || L.h !== R.h)) c = 'cc';
       if (c === 'eq' || c === 'lt') continue;
       if (c === 'gt') {
         if (R.d) {
@@ -562,7 +572,11 @@ class Drive extends EventEmitter {
     if (await this._caseClash(pull.p)) { await drop(); this.skipped.add(pull.p); return false; }
     await fsp.mkdir(path.dirname(abs), { recursive: true });
     if (!current()) { await drop(); return false; }
-    if (st && pull.expect) await this.trashFn(abs).catch(() => {}); // the old version to the Trash, as a deletion would
+    // Whatever is there now (the old version of an edit, or a file that came back while the index
+    // still had it deleted) goes to the Trash first, as a deletion would: never renamed over.
+    if (st) {
+      try { await this.trashFn(abs); } catch { await drop(); return false; }
+    }
     await fsp.rename(tmp, abs);
     const m = pull.m ? new Date(pull.m) : new Date();
     await fsp.utimes(abs, m, m).catch(() => {});

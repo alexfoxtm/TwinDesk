@@ -615,14 +615,17 @@ class FolderShare extends EventEmitter {
       case 'PUT file': {
         const tmp = `${p}.twindesk-part-${crypto.randomBytes(8).toString('hex')}`;
         const l = this._track(rel, root, res);
+        const out = fs.createWriteStream(tmp);
         const ok = await new Promise((resolve) => {
-          const out = fs.createWriteStream(tmp);
           out.on('error', () => resolve(false));
           out.on('finish', () => resolve(!l.cut));
           req.on('aborted', () => { out.destroy(); resolve(false); });
           res.once('close', () => { out.destroy(); resolve(false); });
           req.pipe(out);
         });
+        // A stream destroyed before its open still creates the file: remove it only once the
+        // stream is done with it (otherwise the empty part file stays behind).
+        await new Promise((resolve) => { if (out.closed) resolve(); else out.once('close', resolve); });
         this.live.delete(l);
         if (!ok || !allowed()) { fs.rm(tmp, { force: true }, () => {}); return l.cut ? undefined : done(409); }
         try {
