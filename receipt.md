@@ -21851,3 +21851,14 @@ Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 a
 After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
 
 OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
+
+## Lane 786: ssh.info only from the live primary socket
+
+`mac/ssh-client.js` now ignores an `ssh.info` that does not come from the live session's primary socket. A replaced socket (a newer client took the session) or a fallback socket after a resume can no longer write a host, clear the fork block, or change status. With no live session the existing test behavior is kept: an unreleased context still applies. A message with no ws still applies when its context is live.
+
+Checks in this worktree:
+
+- `node mac/test/ssh-info-replaced-socket.js`: exit 0 (`ssh-info-replaced-socket: ok`).
+- With the `_liveInfo` guard removed: exit 1 (`replaced socket: no host written`). The guard was restored before the committed run.
+
+Not pushed; no PR.
