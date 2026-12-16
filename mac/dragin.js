@@ -12,6 +12,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const P = require('../shared/protocol.js');
+const { connectionOf } = require('../shared/asked-send.js');
 
 const ROOT = path.join(os.tmpdir(), 'macshare-incoming', 'drag');
 const MAX_FILES = 10000;
@@ -47,8 +48,11 @@ class DragIn {
     this.onStarted = () => {}; // kvm.js: the session began (or failed to), the held moves go on
     this.homeUntil = 0; // kvm.home said the PC's files follow as a drag at home (expectHome)
 
-    server.on(`t:${P.T.DRAG_START}`, (m) => this._start(m));
-    server.on(`t:${P.T.DRAG_CANCEL}`, (m) => this.cur && m.drag === this.cur.id && this.cancel());
+    // Only the connection that is still live may start or cancel a drag: a replaced socket's
+    // late message must not touch the drag this session has now (Direct) or this device's (Mesh).
+    const live = (ctx, ws) => !!connectionOf(ctx, ws);
+    server.on(`t:${P.T.DRAG_START}`, (m, ctx, ws) => { if (live(ctx, ws)) this._start(m); });
+    server.on(`t:${P.T.DRAG_CANCEL}`, (m, ctx, ws) => { if (live(ctx, ws) && this.cur && m.drag === this.cur.id) this.cancel(); });
     server.on('closed', () => !server.current && this.cancel());
     helper.on('event', (name, ev) => {
       const d = this.cur;

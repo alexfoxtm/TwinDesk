@@ -21851,3 +21851,38 @@ Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 a
 After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
 
 OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
+
+---
+
+# Receipt: lane 774, drag messages from a replaced socket (SubQ writer)
+
+- Worktree: this checkout, branch `t3/774-drag-live` from the coordinator commit `1f27c1ef`.
+- Files: `mac/dragin.js`, `mac/test/dragin-replaced-socket.js`, this receipt. No push, no device.
+- `docs/tests.md` is unchanged: it has no drag-in row to update.
+
+## Why
+
+`DragIn` listened for `drag.start` and `drag.cancel` without looking at who sent them. A socket
+that a newer connection had replaced could still start a drag (cancelling the live one first) or
+cancel the live one.
+
+## What changed
+
+`mac/dragin.js`: both listeners now take `(m, ctx, ws)` and act only when
+`connectionOf(ctx, ws)` is non-null (`shared/asked-send.js`) - the sender is still the open,
+held socket of the session (Direct: `ctx.ws` or `ctx.alt`, not a released ctx; Mesh: the
+route's ingress socket). The live session's own messages, including ones on a promoted
+socket, still apply.
+
+## Test
+
+`mac/test/dragin-replaced-socket.js`: a drag started by A, then B replaces A (`A.released`).
+A's late `drag.start` starts nothing and cancels nothing; A's late `drag.cancel` cancels
+nothing; B starts and cancels normally, also from B's second socket.
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `NODE_PATH=.../mac/node_modules node mac/test/dragin-replaced-socket.js` | 0 (`dragin replaced socket: ok`) |
+| Mutant: start guard removed | the same | 1 (`a replaced socket does not start a drag`) |
+| Mutant: cancel guard removed | the same | 1 (`a replaced socket does not cancel the drag`) |
+| Syntax | `node --check mac/dragin.js`, `node --check mac/test/dragin-replaced-socket.js` | 0 each |
