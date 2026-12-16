@@ -549,6 +549,78 @@
     return normalize(n);
   }
 
+  // Two JSON values, the same: key order never matters.
+  function same(a, b) {
+    if (a === b) return true;
+    if (typeof a !== typeof b || !a || !b || typeof a !== 'object') return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a)) return a.length === b.length && a.every((v, i) => same(v, b[i]));
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && same(a[k], b[k]));
+  }
+  const plain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  // An array whose every entry is an object with its own id: spaces, pages, tiles, layouts, sets.
+  function keyed(...lists) {
+    for (const list of lists) {
+      const ids = new Set();
+      for (const x of list) {
+        if (!plain(x) || typeof x.id !== 'string' || !x.id || ids.has(x.id)) return false;
+        ids.add(x.id);
+      }
+    }
+    return true;
+  }
+
+  // Three-way merge of layouts (or of any part of one): base is the last layout both sides had,
+  // mine and theirs what each side has now. A side that did not change a value takes the other
+  // side's; both changed the same field: the winner named by `prefer` ('theirs' by default) takes
+  // it, the later edit. Deleted on either side stays deleted, added on either side stays with its
+  // own id and contents, and entries of a list are matched by id (tiles within their page) or, for
+  // a list without ids (a macro's steps, a layout's zones), by place while every side has the same
+  // length. The result is normalized, like every layout.
+  function merge(base, mine, theirs, prefer = 'theirs') {
+    const win = (m, t) => (prefer === 'mine' ? m : t);
+    const mergeList = (b, m, t) => {
+      const first = prefer === 'mine' ? m : t;
+      const second = prefer === 'mine' ? t : m;
+      const order = [];
+      const seen = new Set();
+      for (const x of [...first, ...second]) if (!seen.has(x.id)) { seen.add(x.id); order.push(x.id); }
+      const bm = new Map(b.map((x) => [x.id, x])), mm = new Map(m.map((x) => [x.id, x])), tm = new Map(t.map((x) => [x.id, x]));
+      const out = [];
+      for (const id of order) {
+        const v = one(bm.get(id), mm.get(id), tm.get(id));
+        if (v !== undefined) out.push(v);
+      }
+      return out;
+    };
+    function one(b, m, t) {
+      if (same(t, b)) return m;
+      if (same(m, b)) return t;
+      // Both sides changed it: a value gone from either side was deleted there and stays gone.
+      if (b !== undefined && (m === undefined || t === undefined)) return undefined;
+      // An action whose kind one side changed (and the other has another kind) is one edit, not
+      // fields to mix (a volume's level never lands in an app action): the winner's whole action.
+      if (plain(b) && plain(m) && plain(t) && typeof b.k === 'string' && (m.k !== b.k || t.k !== b.k) && m.k !== t.k) return win(m, t);
+      if (plain(b) && plain(m) && plain(t)) {
+        const out = {};
+        for (const k of new Set([...Object.keys(b), ...Object.keys(m), ...Object.keys(t)])) {
+          const v = one(b[k], m[k], t[k]);
+          if (v !== undefined) out[k] = v;
+        }
+        return out;
+      }
+      if (Array.isArray(b) && Array.isArray(m) && Array.isArray(t)) {
+        if (keyed(b, m, t)) return mergeList(b, m, t);
+        if (b.length === m.length && b.length === t.length && b.every((x) => plain(x))) {
+          return b.map((x, i) => one(x, m[i], t[i]));
+        }
+      }
+      return win(m, t);
+    }
+    return normalize(one(base || {}, mine || {}, theirs || {}));
+  }
+
   const space = (l, id) => (l.spaces || []).find((s) => s.id === id) || null;
   const pageOf = (l, spaceId, pageId) => { const s = space(l, spaceId); return (s && (s.pages || []).find((p) => p.id === pageId)) || null; };
   // A tile by its id, wherever it is (ids are unique in a layout).
@@ -651,7 +723,7 @@
 
   const api = {
     KINDS, LOCAL, DEVICE, MEDIA, WHATS, MODS, COLORS, SYMBOLS, GRID, SPAN, ZONE_GRID,
-    normalize, fit, starter, starterLayouts, look, LOOK, LOOKS, STYLES, template, TEMPLATES, pageFile, deckFile, fromFile, action, combo, codesOf, url, forDevice, fromDevice,
+    normalize, fit, starter, starterLayouts, look, LOOK, LOOKS, STYLES, template, TEMPLATES, pageFile, deckFile, fromFile, action, combo, codesOf, url, forDevice, fromDevice, same, merge,
     space, pageOf, find, uses, widgets, repoOf, TOOLS, where, fits, free, move, resize, symbolOf, iconOf, newId,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
