@@ -151,7 +151,86 @@ async function group1() {
   console.log('group 1 (consent): ok');
 }
 
-const groups = [group1];
+// ---- 2. Where files go: the sender's name decides nothing about the folder, and nothing that is
+// already there is replaced or written through. ----
+async function group2() {
+  const n = node('Paths');
+  await n.start();
+  const outside = path.join(tmp, 'outside');
+  fs.mkdirSync(outside, { recursive: true });
+  fs.writeFileSync(path.join(outside, 'keep.txt'), 'outside');
+  fs.symlinkSync(path.join(outside, 'keep.txt'), path.join(n.save, 'link.txt'));
+  fs.symlinkSync(outside, path.join(n.save, 'linkdir'));
+  fs.writeFileSync(path.join(n.save, 'keep.txt'), 'original');
+
+  const send = async (files) => {
+    const prep = await raw(n.port, 'POST', `${API}/prepare-upload`, offerOf(files));
+    assert.strictEqual(prep.status, 200, files.map((f) => f.fileName).join(','));
+    for (const f of files) assert.strictEqual((await up(n.port, prep.json.sessionId, f.id, prep.json.files[f.id], f.data)).status, 200, f.fileName);
+    await until(() => !n._sessions.has(prep.json.sessionId), 'the session is over');
+  };
+
+  const long = `${'я'.repeat(400)}.jpeg`;
+  const combined = `${'e\u0301'.repeat(150)}.txt`;
+  const sameA = Buffer.from('first same');
+  const sameB = Buffer.from('second same');
+  await send([
+    { id: 'p1', fileName: '../../evil.txt', data: Buffer.from('evil') },
+    { id: 'p2', fileName: '..\\..\\win\\CON.txt', data: Buffer.from('con') },
+    { id: 'p3', fileName: '/abs/secret:name?.txt ', data: Buffer.from('abs') },
+    { id: 'p4', fileName: 'nul\u0000byte\u001f.txt', data: Buffer.from('nul') },
+    { id: 'p5', fileName: '.hidden', data: Buffer.from('hidden') },
+    { id: 'p6', fileName: '...', data: Buffer.from('dots') },
+    { id: 'p7', fileName: long, data: Buffer.from('long') },
+    { id: 'p8', fileName: combined, data: Buffer.from('combined') },
+    { id: 'p9', fileName: 'keep.txt', data: Buffer.from('second keep') },
+    { id: 'p10', fileName: 'same.txt', data: sameA },
+    { id: 'p11', fileName: 'same.txt', data: sameB },
+    { id: 'p12', fileName: 'link.txt', data: Buffer.from('through?') },
+    { id: 'p13', fileName: 'linkdir/x.txt', data: Buffer.from('through a folder?') },
+    { id: 'p14', fileName: 'a/../../b.txt', data: Buffer.from('b') },
+  ]);
+
+  // Everything is inside the folder, and a path that leaves it is nowhere.
+  const walk = (dir, rel = '') => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const at = path.join(dir, e.name);
+    const r = path.join(rel, e.name);
+    if (e.isSymbolicLink()) return []; // there before the transfer; checked below
+    return e.isDirectory() ? walk(at, r) : [r];
+  });
+  const inside = walk(n.save);
+  for (const rel of inside) assert.strictEqual(fs.realpathSync(path.join(n.save, rel)), path.join(n.save, rel), `${rel} is not a link out`);
+  assert.ok(!fs.existsSync(path.join(tmp, 'evil.txt')) && !fs.existsSync(path.join(tmp, 'win')) && !fs.existsSync(path.join(tmp, 'abs')), 'nothing beside the folder');
+
+  // Each name, as stored.
+  assert.strictEqual(fs.readFileSync(path.join(n.save, 'evil.txt'), 'utf8'), 'evil');
+  assert.strictEqual(fs.readFileSync(path.join(n.save, 'win', '_CON.txt'), 'utf8'), 'con');
+  assert.strictEqual(fs.readFileSync(path.join(n.save, 'abs', 'secret_name_.txt'), 'utf8'), 'abs');
+  assert.strictEqual(fs.readFileSync(path.join(n.save, 'nul_byte_.txt'), 'utf8'), 'nul');
+  assert.strictEqual(fs.readFileSync(path.join(n.save, '.hidden'), 'utf8'), 'hidden');
+  assert.strictEqual(fs.readFileSync(path.join(n.save, 'file'), 'utf8'), 'dots');
+  const longStored = inside.find((r) => r.startsWith('я') && r.endsWith('.jpeg'));
+  assert.ok(longStored && Buffer.byteLength(path.basename(longStored)) <= 200, 'a long name is cut to the budget');
+  const combinedStored = inside.find((r) => r.endsWith('.txt') && r !== 'keep.txt' && r !== 'keep (2).txt' && !r.includes(path.sep) && r.startsWith('é'));
+  assert.ok(combinedStored && combinedStored.normalize('NFC') === combinedStored, 'a combined name is stored composed');
+  // A name that is already there is not replaced: the old file stays, the new one is next to it.
+  assert.strictEqual(fs.readFileSync(path.join(n.save, 'keep.txt'), 'utf8'), 'original');
+  assert.strictEqual(fs.readFileSync(path.join(n.save, 'keep (2).txt'), 'utf8'), 'second keep');
+  // Two files with one name at once: both, under different names.
+  assert.strictEqual(fs.readFileSync(path.join(n.save, 'same.txt'), 'utf8'), 'first same');
+  assert.strictEqual(fs.readFileSync(path.join(n.save, 'same (2).txt'), 'utf8'), 'second same');
+  // A link in the folder is not written through: it is not the file that arrived.
+  assert.strictEqual(fs.readFileSync(path.join(outside, 'keep.txt'), 'utf8'), 'outside');
+  assert.strictEqual(fs.readFileSync(path.join(n.save, 'link (2).txt'), 'utf8'), 'through?');
+  assert.strictEqual(fs.readFileSync(path.join(n.save, 'linkdir (2)', 'x.txt'), 'utf8'), 'through a folder?');
+  assert.deepStrictEqual(fs.readdirSync(outside).sort(), ['keep.txt']);
+  // '..' in the middle of a folder is gone, not a step up.
+  assert.strictEqual(fs.readFileSync(path.join(n.save, 'a', 'b.txt'), 'utf8'), 'b');
+  n.stop();
+  console.log('group 2 (where files go): ok');
+}
+
+const groups = [group1, group2];
 
 (async () => {
   for (const group of groups) await group();
