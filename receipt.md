@@ -1669,3 +1669,44 @@ Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
 
+
+----
+
+# Audit receipt: performance/jank 172 (SubQ writer, round 1/3)
+
+- Date: 2026-12-14
+- Coordinator worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-dec11-coordinator-ba-4c6183476d125dfa`
+- Audit worktree: `/Users/AleksandrSlobodanyuk/orca/tmp/t3-audit-perf`, branch `t3-audit-perf`, base `8bc38b07` ("Merge t3-integrated-candidate-12e (M12e) into candidate 12f")
+- Created with: `git worktree add -b t3-audit-perf ~/orca/tmp/t3-audit-perf 8bc38b07`
+
+## Deliverables
+
+- `PERF-AUDIT-172.md` (findings, 10 ranked)
+- this receipt section
+
+No code changed. No commit, no push. No device or simulator profiling.
+
+## What was audited
+
+Startup path (what blocks first frame), main-thread blocking (sync I/O, JSON parse, layout thrash), image/frame pipeline sizes, and timer/interval frequency across `mac/`, `mac/mesh/`, `shared/`, `shared/web/`, with a glance at `web/` and spot checks of `android/` and `ios/`.
+
+## Method (static evidence)
+
+Read the entry points and their call chains: `mac/main.js`, `mac/mesh/main.js`, `mac/control.html`, `mac/control.js`, `mac/ui-start.js`, `mac/server.js`, `mac/link.js`, `mac/store.js`, `mac/apps.js`, `mac/kvm.js`, `mac/mesh/kvm.js`, `mac/mesh/server.js`, `mac/mesh/link.js`, `mac/mesh/hub.js`, `mac/stream.js`, `mac/capture.js`, `mac/phoneview-renderer.js`, `mac/discovery.js`, `mac/embedded-tailnet.js`, `shared/protocol.js`, `shared/framegen.js`, `shared/ui-messages.js`, `shared/notificon.js`, `shared/web/webhub.js`, `docs/tests.md`, `docs/architecture.md`.
+
+Grep sweeps over `mac/`, `shared/`, `web/`: `setInterval`, `requestAnimationFrame`, `readFileSync`/`writeFileSync`/`existsSync`/`execSync`, `JSON.parse`/`JSON.stringify`, `getBoundingClientRect`/`offsetWidth` (layout thrash), `base64`/`toDataURL`/`drawImage`, `getSources`, `MAX_`/`maxPayload`.
+
+Counts used in the findings, measured on the worktree:
+- `mac/main.js`: 129 relative `require`s, 1,763,687 bytes of required JS at load.
+- `mac/control.html`: 97 scripts total, 57 eager (1,008,806 bytes) and 40 deferred through `modload.js` (883,953 bytes).
+- `mac/mesh/main.js`: 147 relative requires (219,608 bytes).
+
+## Verification
+
+Each cited line was read in the worktree at `8bc38b07`; no line numbers are from memory. Cost figures are order-of-magnitude estimates from code paths and payload limits, not measurements, and are labelled as such in the findings.
+
+## Coverage limits
+
+- No running app, device, simulator or profiler was used; jank claims rest on code paths and limits.
+- Android/iOS were spot-checked (main-thread blocking APIs) with no conclusive finding; they are not fully audited this round.
+- `shared/test/movebench.js`, the only performance benchmark, is excluded from hosted CI.
