@@ -164,6 +164,19 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
 
     func fileRoute() -> FileRoute? { q.sync { fileRouteOnQueue() } }
     func fileRouteCurrent(_ expected: FileRoute) -> Bool { q.sync { fileRouteOnQueue() == expected } }
+    // The same session, even after a move from Bluetooth to Wi-Fi (the transport changes, the
+    // session does not).
+    func fileRouteSessionCurrent(_ expected: FileRoute) -> Bool {
+        q.sync { fileRouteOnQueue()?.session == expected.session }
+    }
+    // The connected computer and its file route, read together: a share's owner never comes from
+    // one session and its route from another.
+    func fileSession() -> (host: Computer, route: FileRoute)? {
+        q.sync {
+            guard let host, let route = fileRouteOnQueue() else { return nil }
+            return (host, route)
+        }
+    }
 
     // The laptop battery's last decision runs on this queue only while the session is still live
     // for that route: no terminal error and no move since. It keeps a post or rearm from slipping

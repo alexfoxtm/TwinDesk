@@ -519,6 +519,27 @@ on Android): files sent while no device is connected, a batch's rest after Pause
 dropped connection cut off. Only the paths are kept, never copies. Nothing polls: the outbox is
 looked at when a device connects.
 
+On iPhone and iPad the record on disk is the waiting share's only truth. Each file's record is
+`waiting` (for one exact computer and pairing), `choice` (a person must pick) or `sending` (a
+target was picked). The record is written before the entry exists in memory; if that write fails
+the entry is shown as not saved and only a person's tap can send it. Opening the prompt writes
+`choice` first. Only a successful write of `sending`, with the chosen target, lets the transport
+start. The record is deleted only after the transport accepted the file. A refused send goes back
+to its former state; if that write fails, `sending` stays. After a restart `sending` becomes
+`choice`, because it may already have gone, and is never sent by itself. A batch is one record per
+file: no file's failure changes another file's record, and there is no rollback of several
+records. `choice` never becomes `waiting` without a person. When the pairing store cannot be read,
+nothing is sent, even while connected, until a readable store proves the owner; what cannot be
+proved is a `choice`. Records from before these states existed, and Outbox copies from the
+released app with no record, are read as `choice`. The Files page lists each waiting share with its
+name, its computer (or Choose a computer), Send… and Remove. The record keeps the copy's file name
+and the computer id in clear, and a salted SHA-256 of the id, fingerprint and token, never the
+token. Only staging files (Documents/Inbox, the app's temporary folder) are moved into the
+outbox; anything else is copied, so a cancel or Forget never deletes the person's file. Forget
+drops that computer's records and copies. A choice need does not hold back other shares that may
+go, and new targets are a reason to flush. The share extension and a drop keep the computer seen
+when the share was taken, not whoever is connected when the bytes arrive.
+
 - **`file.cancel {id, pause: true}`:** the sender paused its batch. The receiver drops that file as
   for a cancel, ends the batch without `files.done` and remembers its folders.
 - **`file.offer {…, cont}`:** a batch that carries on an earlier one. `cont` is the first batch's id.
