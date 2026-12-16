@@ -21292,84 +21292,6 @@ Full `./gradlew :app:testFullDebugUnitTest --offline`: exit `0`, 642 tests, 0 fa
 - No real TV, computer, browser profile or device; Robolectric for `Store`, the Node vm and hub fixtures for Web.
 - The Activity, WebView and WebRTC wiring is only read, as above.
 
-## Lane 659: spoken names, roles and tap targets in the iPhone app (2026-12-16)
-
-Branch `t3/659-ios-a11y`, cut from `a0a0439a` (main). The commit SHA is in the hand-off report; this
-section is part of that commit, so the receipt names the branch instead of a SHA it would change.
-
-The new source check is `ios/test/control-labels.swift`. It parses `ios/TwinDesk/UI/*.swift`
-structurally (comments and the whole of every string literal masked, braces and parentheses
-matched) and judges each `Button` and each `.onTapGesture` view as a whole, not one line at a time:
-an icon-only `Button` (its label draws only an `Image`, with no `Text`, `Label` or other text) must
-chain `.accessibilityLabel`, and a view that handles taps itself must have both
-`.accessibilityLabel` and `.accessibilityAddTraits(.isButton)`. `DeckView.swift` is skipped with a
-reason in the test: lane 649 owns the Deck's files.
-
-### Measured, per kind of fault
-
-| Kind | In scope: found | Fixed | Left, and why |
-|---|---|---|---|
-| 1. No spoken name | 21 icon-only Buttons; 4 unnamed (`DropView.swift:79`, `PeerViews.swift:565`, `Tiles.swift:249`, `:251`); 1 unnamed tappable image (`PeerViews.swift:370`); `Dock.swift:47` already named | 5 (`DropView:79` Clear; `PeerViews:565` Send; `Tiles:249/:251` Previous/Next; `PeerViews:370` the photo grid, now one element per photo) | `DeckView.swift:732, :761` unnamed icon Buttons, and `:458, :522, :863, :1430, :1552, :1627, :1824, :1882` tappable views with no name or no button trait: lane 649 owns them. `DropView.swift:29`'s gear is named "Devices" (not a fault of kind 1; its name is broad, not a symbol name) |
-| 2. State or role not spoken | Hand-drawn tabs and tiles read one by one: `Dock.swift:117-127`, `Pages.swift:160-167`, `RootView.swift:548-552`, `:778-789`, `Glass.swift:130-149` already add `.isSelected`; the quick-action tile (`Tiles.swift:158-200`), the language row (`SettingsView.swift:325-338`) and the photo (`PeerViews.swift:370-378`) did not; the signing step (`SignerView.swift:155-164`) kept its state only in an icon | 4 (tile `Tiles:200`; language `SettingsView:337`; photo `PeerViews:377`; step value `SignerView:162`) | `SignerView.swift:352` "How this works" still does not say expanded/collapsed: the honest value needs new strings ("Expanded"/"Collapsed"), and none exists. `RootView.swift:757` keeps its 64 pt tab bar, like the system bar |
-| 3. Tap area under 44 pt | 9 controls: `Glass.swift:142` swatch (36), `Tiles.swift:207` remove badge (22), `Tiles.swift:249/:251` move chevrons, `DropView.swift:79` clear (13), `PeerViews.swift:135` refresh, `:565` send, `SignerView.swift:330` refresh, `HomeView.swift:396-401` and `Pages.swift:827-833` media buttons | 9 | Nothing else measured under 44 among controls; sizes that come from text or variables were not measured (no renderer here) |
-| 4. Text cut at large sizes | 4 `lineLimit(1)` labels with no fallback in the quick-action tiles (`Tiles.swift:173, :184, :241`); the rest of the UI's `lineLimit(1)` sites | 3 (`.minimumScaleFactor(0.8)` on the tile labels) | `RootView.swift:782` and `PeerViews.swift:252` already have a fallback; `ActivityView.swift:76`, `HistoryView.swift:29, :121` and `Glass.swift:211` truncate by design with no fixed height and stay usable; none was checked in a simulator |
-| 5. Decorative image read aloud | 32 image sites in 12 files, plus the Mirror guide drawing | 32 `.accessibilityHidden(true)` (`Glass.swift` FeatureIcon, DenseRow icon, LiveDot; `Tiles.swift` badge; `ClipboardView.swift` 2; `DropView.swift` 3; `FilesView.swift` 3; `HomeView.swift` 3; `Pages.swift` 3; `RootView.swift` 4; `SearchView.swift` 4; `SettingsView.swift` 2; `SignerView.swift` 4) and `MirrorGuide.swift` made one labelled element | Images that are a named Button's content stay readable as content (e.g. `HomeView.swift:471`, `Pages.swift:150`); `SignerView` progress views stay (they carry state); `ShareScreen.swift`, `DropIn.swift` and the Deck are other lanes |
-
-Two sliders were also unnamed (`HomeView.swift:120-126`, `Pages.swift:836-842`): the speaker icons
-around them were read and the slider itself had no name. Both are now `.accessibilityLabel(tr("Sound"))`
-(an existing key), with the icons hidden.
-
-No new English string was added, so no catalog changed. `node shared/test/ios-i18n.js` exits `0`.
-
-### Exit codes (read from the logs)
-
-| Check | Before | After |
-|---|---|---|
-| `xcrun swiftc -o "$d/control-labels" ios/test/control-labels.swift && "$d/control-labels" .` | exit `1`: 5 unnamed | exit `0`: 0 unnamed |
-| `xcrun swiftc -typecheck … $(git ls-files 'ios/TwinDesk/*.swift')` | | exit `0` after each batch |
-| `node shared/test/ios-i18n.js` | | exit `0` |
-
-### Mutations
-
-Each fix was removed alone in a scratch copy of `ios/TwinDesk/UI`, and the check re-run on it.
-
-| Removed | Result |
-|---|---|
-| `DropView.swift` `.accessibilityLabel(tr("Clear"))` | FAIL icon-only Button, exit `1` |
-| `PeerViews.swift` `.accessibilityLabel(tr("Photos"))` | FAIL onTapGesture with no accessibility label, exit `1` |
-| `PeerViews.swift` `.accessibilityAddTraits(.isButton)` | FAIL onTapGesture with no button trait, exit `1` |
-
-The kind-2, kind-3 and kind-4 fixes are not covered by this check (it checks names and roles only),
-so they are only read, not tested.
-
-### Limits
-
-- No simulator, device or renderer here: no VoiceOver, no touch hit test, no Dynamic Type render and
-  no visual check. Dynamic Type and touch sizes were reasoned from the source.
-- Only `ios/TwinDesk/UI` is checked by the source test. View code elsewhere under `ios/TwinDesk`
-  (WebIOS, the extensions) was not audited.
-- Menus and NavigationLinks were read by hand but are outside the check.
-- The Deck (`DeckView.swift`), `ShareScreen.swift`, `DropIn.swift`, `ShareIn.swift` and the listed
-  Core files were not changed; their faults go to their lanes.
-
----
-
-# Receipt: who reviews, from 2026-12-16 11:25 AM ET
-
-- Owner's order: every Astra (reviewer) role runs on Opus 5.5 at high effort through Claude-Almatech
-  (`providerInstanceId: claudeAgent`, `model: claude-opus-5-5`). Never the OpenCode model
-  `openai/gpt-6.3-astra`, and never Claude-3205 (`claudeAgent_almatech`).
-- Writers stay SubQ Savant on OpenCode. One reviewer at a time, for major changes; a session never
-  reviews code it wrote.
-- This replaces the 11:17 AM ET note that allowed SubQ as the reviewer.
-- Why: the OpenCode `openai/*` route bills the owner's OpenAI API key.
-- Moved: review 668 (Web page and Android TV after Forget). It was stopped on the OpenCode route at
-  11:17 AM ET with no verdict; a SubQ session (670) took it over and was stopped at 11:25 AM ET, also
-  with no verdict. An Opus 5.5 high session on `claudeAgent` continues it at `5f3c7aba`. The notes,
-  probes and both threads are kept.
-- The Astra reviews finished earlier on 2026-12-16 (the last one is 667) ran on the OpenCode route.
-  Their findings stand.
-
 # Receipt: Lane 641 round 3 · the HOLD findings, Web and Android TV
 
 - Branch `t3/641-forget3` from `td/batch674` (`996ed865`), in the lane's own worktree. The previous lane commits stay on `t3/641-web-tv`.
@@ -21549,3 +21471,94 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the existing 
 - The fake DOM blurs a focused element when it is removed, as a browser does; edge cases of focus inside shadow trees or contenteditable are not modelled.
 - Scroll restoration is checked on the keepFocus helper itself, not on a long real thread.
 - Not touched: `dropCreds` and `stopListen` in `web/app.js` and `shared/web/webhub.js` (lane 641), the Mac rooms in `shared/ui-*.js` (lane 644), the Deck, pairing and Forget. The pairing page was measured and left.
+
+## Lane 651 round 2: the Web page in a real browser
+
+Review 668 ran the page in real headless Chrome and found it broken. The round-1 section above is corrected here, not edited. These of its claims were wrong or proved less than they said:
+
+- **"keepFocus ... keeps the person's place across a real redraw"** is wrong in a browser. It walked `n.parent`, a property only the stand-in DOM had; a browser has `parentNode`. Any list redraw with the keyboard on a control inside a keyed row threw `Cannot read properties of undefined (reading 'children')`, so the row was not removed, the notice stayed, and Files and Clipboard stopped updating.
+- **"The Send preview `<video>` stays in the document and only a new stream is put into it"** is wrong after Stop: main takes the preview out when presenting stops, and the round-1 page kept it. Its stage also carried hidden idle nodes main does not have, and its button row and Showing row were always present where main adds them only when they apply.
+- **"Drop's message box ... does not rewrite its height"** is true but incomplete: after the text was cleared the box no longer shrank (heights 41, 120, 120 where main gives 41, 120, 41).
+- The round-1 table of zeros and its "Each fix removed on its own" table were measured in the stand-in DOM only. They were right for that stand-in, and they do not prove the page works; the real-browser run below is what does.
+
+### The browser check
+
+`shared/test/web-browser-refresh.js` runs the real `web/app.js` and `web/app.css` in headless Chrome over the DevTools protocol, reusing `shared/test/deck-browser/cdp.js` with its own fresh profile folder, a server on 127.0.0.1 only, and made-up state. It fails on any page exception and on a zero count (the unchanged push must count nothing, each changed field must count something, and the run must have checks).
+
+Each of the 16 pages is drawn, the same state pushed again, then each drawn field changed one at a time. Writes are counted with a MutationObserver (nodes, attributes, text) plus wrapped `checked`/`value` setters, since those IDL properties are not attributes. With `WEB_MAIN_APP` the same scenario runs on main's file (`5f3c7aba`) and every first draw and changed field is compared. The keyboard is checked on a button in a keyed list, in a text field with a selection and on a removed row; another computer, offline and reconnected, Forget, the growing and shrinking message box, and the Send and Camera previews through start, new stream, stop and start again are checked too.
+
+| Page | Main: writes on an unchanged push | This change | Changed fields compared |
+|---|---|---|---|
+| Overview | 18 | 0 | 6 |
+| Connection | 16 | 0 | 4 |
+| Receive screen | 24 | 0 | 4 |
+| Send screen | 6 | 0 | 2 |
+| Remote | 5 | 0 | 2 |
+| Clipboard | 9 | 0 | 2 |
+| Notifications | 7 | 0 | 3 |
+| Files | 6 | 0 | 3 |
+| Drop | 7 | 0 | 3 |
+| Mount | 5 | 0 | 2 |
+| Sound | 12 | 0 | 3 |
+| Camera | 9 | 0 | 2 |
+| Background | 21 | 0 | 3 |
+| Shortcuts | 4 | 0 | 3 |
+| General | 6 | 0 | 1 |
+| About | 13 | 0 | 2 |
+
+Every changed field and every first draw is identical to main's rendered DOM. Focus is the only allowed difference: main loses it and this keeps it.
+
+### Fixes in this round
+
+- `keepFocus` walks `parentNode`, and the element is found again by its `data-k` key and its position inside it, so the focused control itself (not just its row) gets the keyboard back.
+- The message box lets its fixed height go before measuring, but only when its text changed, so a push still writes nothing.
+- Ring acts on the current `S.devs` object, not the one captured when its button was made. After a push replaced the state, the button had read Ring and did nothing.
+- The Notifications list key includes whether notifications are on, so the empty list relabels when the switch is turned off.
+- The Send panel attaches exactly the idle or live nodes main has: the preview is kept while presenting and taken out on Stop; the buttons and Showing row are attached only when main would have them; the live text is a text node as main's is.
+- `shareFile` checks the pairing again after each await: a Save still running when the device was forgotten returns quietly instead of throwing on the missing `S.creds` (main throws `Cannot read properties of null (reading 'token')`).
+- The stand-in DOM in `shared/test/web-refresh.js` lost `parent` (it is `parentNode`) and its listener store (a WeakMap), so it no longer has a property a browser lacks.
+
+### Round-1 code against main
+
+Running the browser check on `75ba9115`'s `web/app.js` with main as the baseline: 145/160, exit 1. The 15 failures were: the page raised no exception; a removed row leaves the keyboard on the page; the message box grows and shrinks; a Save still running at Forget leaves quietly; Ring turns into Stop ringing; the Notifications switch updates the empty list; send: stop takes the preview out, as main does; send: the first draw, connecting and stop are main's; the Notifications switch, Ring, the message box heights, the removed row and the send preview stopped are main's.
+
+### Each fix removed on its own
+
+A scratch copy of the fixed file, one fix undone, the browser check run (no baseline):
+
+| Fix undone | Exit | The check that fails |
+|---|---|---|
+| `keepFocus` uses `parentNode` | `1` | the page raised no exception: `Cannot read properties of undefined (reading 'children')`; a removed row leaves the keyboard on the page |
+| Message box remeasures when its text changed | `1` | the message box grows and shrinks: 41, 120, 120 |
+| Ring acts on the current state | `1` | Ring turns into Stop ringing: reads Ring, state false |
+| Notification list key includes Notifications on | `1` | the Notifications switch updates the empty list |
+| Send preview taken out on Stop | `1` | send: stop takes the preview out, as main does |
+| A Save after Forget checks the pairing again | `1` | a Save still running at Forget leaves quietly: `Cannot read properties of null (reading 'token')` |
+
+### Exits (read from the commands)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the existing `~/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Exit |
+|---|---|
+| `node --check web/app.js` | `0` |
+| `node --check shared/test/web-refresh.js` | `0` |
+| `node --check shared/test/web-browser-refresh.js` | `0` |
+| `shared/test/web-browser-refresh.js` (with main as the baseline) | `0` (160/160) |
+| `shared/test/web-refresh.js` | `0` |
+| `shared/test/web-send.js` | `0` |
+| `shared/test/web-socket-liveness.js` | `0` |
+| `shared/test/web-viewer-reconnect.js` | `0` |
+| `shared/test/web-upload.js` | `0` |
+| `shared/test/web-usbc.js` | `0` |
+| `shared/test/web-windows.js` | `0` |
+| `shared/test/web-fork-links.js` | `0` |
+| `shared/test/web-i18n.js` | `0` |
+
+### Limits
+
+- Headless Chrome on this Mac: a real engine, layout and focus, but no real screen, speaker or phone browser. The previews are checked by element identity, `srcObject`, `paused` and `readyState`, not by watching or hearing them.
+- The changed fields are a chosen set per page, not every field the page can draw (the table's last column counts them).
+- The side-by-side comparison needs `WEB_MAIN_APP`; without it the check asserts the same values but does not compare to a live main.
+- The stand-in DOM test (`web-refresh.js`) is kept for fast per-view runs; it is not the proof of the page.
+- Not touched: `dropCreds` and `stopListen` in `web/app.js` and `shared/web/webhub.js` (lane 641), the Mac rooms in `shared/ui-*.js` (lane 644), the Deck, pairing and Forget. The pairing page is still measured and left.
