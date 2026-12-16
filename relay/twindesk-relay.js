@@ -25,7 +25,12 @@ const PORT = Number(arg('port', 'RELAY_PORT', 47100));
 const HOST = arg('host', 'RELAY_HOST', '0.0.0.0');
 // The wire cannot carry whitespace or non-ASCII in a key, and shared/relay.js strips exactly
 // those before sending one. Strip the same characters here or such a key matches nothing.
-const KEY = String(arg('key', 'RELAY_KEY', '')).replace(/[^\x21-\x7e]/g, '').slice(0, 128);
+const RAW_KEY = String(arg('key', 'RELAY_KEY', ''));
+const KEY = RAW_KEY.replace(/[^\x21-\x7e]/g, '').slice(0, 128);
+if (RAW_KEY && !KEY) { // nothing left of it: without this the relay would run open to everyone
+  console.error('The key needs at least one plain letter, digit or symbol (ASCII). The relay was not started.');
+  process.exit(2);
+}
 const MAX_HOSTS = 1000, MAX_WAITING = 64, JOIN_MS = 15000, IDLE_MS = 180000, MAX_CONNS = 4000;
 
 const hosts = new Map(); // id → control socket

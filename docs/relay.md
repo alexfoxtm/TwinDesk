@@ -17,7 +17,7 @@ You need Node 16 or later on a machine that both devices can reach, for example 
 node relay/twindesk-relay.js --port 47100 --key "choose-a-secret"
 ```
 
-The key is optional, but use one: only devices given the same key can use your relay. The environment variables `RELAY_PORT`, `RELAY_KEY` and `RELAY_HOST` work too.
+The key is optional, but use one: only devices given the same key can use your relay. Use plain letters, digits and symbols: spaces and other characters are left out, and a relay whose key has nothing left does not start. The environment variables `RELAY_PORT`, `RELAY_KEY` and `RELAY_HOST` work too.
 
 Run the relay on another machine, not on the computer itself.
 

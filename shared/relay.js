@@ -177,6 +177,7 @@ class RelayHost extends EventEmitter {
     s.on('error', () => s.destroy());
     readLine(s, TAKE_MS, (err, line, rest) => {
       if (!this.running || err || line !== 'ok' || !this.server || !this.server.https) return s.destroy();
+      this.takes.delete(s); // the server's from here: stop() ends only what is still being taken
       if (rest.length) s.unshift(rest);
       if (s.remoteAddress) RelayHost.addrs.add(s.remoteAddress.replace(/^::ffff:/i, '').toLowerCase()); // never a local path (Biometric unlock)
       this.server.https.emit('connection', s);

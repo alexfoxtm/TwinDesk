@@ -82,6 +82,13 @@ function client(id, key, send) {
       spaced.kill();
     }
 
+    // A key with nothing the wire can carry must not become "no key": the relay refuses to start.
+    const none = spawn(process.execPath, [path.join(__dirname, '../../relay/twindesk-relay.js'),
+      '--port', String(PORT + 2), '--host', '127.0.0.1', '--key', 'ключ'], { stdio: 'ignore' });
+    const left = setTimeout(() => none.kill(), 5000);
+    assert.strictEqual(await new Promise((r) => none.once('exit', r)), 2);
+    clearTimeout(left);
+
     // Switching the relay off while a phone connection is still being taken must not hand it
     // to the server afterwards.
     await new Promise((resolve, reject) => {
@@ -107,6 +114,16 @@ function client(id, key, send) {
           midDial.stop();
           await new Promise((r) => setTimeout(r, 500)); // the delayed ok would have landed by now
           assert.strictEqual(delivered, 0);
+          // One already handed over is the server's: switching off does not cut it.
+          let given = null;
+          https.on('connection', (c) => { given = c; });
+          const later = new R.RelayHost({ server: { https }, addr: `127.0.0.1:${stubRelay.address().port}`, id: R.idOf('later') });
+          later.start();
+          for (let i = 0; i < 100 && !given; i++) await new Promise((r) => setTimeout(r, 50));
+          assert.ok(given, 'handed over');
+          later.stop();
+          assert.ok(!given.destroyed, 'a session that is already on goes on');
+          given.destroy();
           stubRelay.close();
           resolve();
         } catch (e) { reject(e); }
