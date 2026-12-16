@@ -13577,7 +13577,7 @@ Round 2, fixed source:
 ## Same-path identity: what is fixed, and the limit
 
 - Fixed: after a retire, an answer is dropped unless the current owner has an outstanding request for that path and folder generation. A late answer for a folder left since, or for a root nobody has asked for yet, is dropped, and the rows were already removed.
-- Limit: once the new owner has asked for the same path (root after a reconnect), a late old answer and the new one are identical in shape, and the UI cannot tell them apart without a request id, owner or session on the `fs.list` answer. Adding one is a protocol change, which this task excludes. The row guards still stop a detached row from acting, but an old listing accepted as the new owner's draws rows that look current. The phone session's connection identity is known in `phonehub.js` / `FsBrowse.kt`; a local tag there could close this without changing the wire, but that is outside this file's HOLD.
+- Limit: once the new owner has asked for the same path (root after a reconnect), including after that request has been answered, a late old answer and the new one are identical in shape, and the UI cannot tell them apart without a request id, owner or session on the `fs.list` answer. The guard does not check whether the request is still pending, so a second late answer at the same path is accepted too. Adding an identity is a protocol change, which this task excludes. The row, breadcrumb and Delete guards still stop a detached control from acting, but an old listing accepted as the new owner's draws rows that look current. The phone session's connection identity is known in `phonehub.js` / `FsBrowse.kt`; a local tag there could close this without changing the wire, but that is outside this file's HOLD.
 
 ## Limits
 
@@ -13585,5 +13585,51 @@ Round 2, fixed source:
 - The pinned Node 22.24.0 is the `.node-version` pin; the host Node was not used for these numbers.
 - Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
 - The red and mutant trees hold only copies of `shared/ui-pfiles.js`, `shared/ui-share-lists.js` and the test, so they are not full merges.
+- The Save/Delete assertions stop at the page's message; the phone's `FsBrowse` on the other end is not exercised.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+
+# Receipt: Phone Files breadcrumb, Delete prompt and Save all after a reviewer HOLD (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-e4768099-1a4ef8c05b900731`, branch `t3/guard-detached-breadcrumb`.
+- Base: the assigned checkout, clean and fast-forwarded from `94eb6cd1` to `46cc2fd2` (`git merge --ff-only`, no stash). `46cc2fd2` is a descendant of `94eb6cd1`.
+- Files: `shared/ui-pfiles.js`, `shared/test/ui-pfiles.js`, `docs/tests.md`, this receipt. `shared/phonehub.js` is another writer's and was not touched.
+
+## HOLD items and what changed
+
+- **Retain an enabled Sub breadcrumb from A/Sub/Inner, draw B's root answer, invoke the detached Sub: it asked B for Sub.** A breadcrumb had no identity: after a retire, the detached `Sub` button still called `open('Sub')`, which asked the new owner for the old owner's folder. Each breadcrumb now carries `{ device, epoch, path }`; `crumbLive` requires it to be attached to the current crumbs and to match the current owner and folder generation, and `crumbAct` retires the owner instead of opening when it does not.
+- **Clear the stale Delete prompt when retiring the owner, before paint.** `retireOwner` already cleared the selection but left the Delete button reading `Delete X?` in danger style until a paint, which a late listing never does (`fs.list` with a changed owner retires and returns). It now hides the selection bar and runs the shared `paintDelete()` at once.
+- **Avoid the O(n²) Save all membership.** `save` matched every chosen name against `items.some`, a full row scan per name. It builds one `Set` of the open names and filters once.
+- **Keep same-folder refreshes.** `open(path)` still bumps `listEpoch` only when the folder changes, so a Refresh or a listing of the same folder keeps the epoch, the kept row nodes and focus; the new guards do not retire crumbs or rows for it (a same-folder repaint detaches them, as before).
+- **Correct the limitation.** `docs/tests.md` and the earlier receipt section now say the same-path ambiguity also holds after the request was answered, since the guard does not check `pending`, and that no request id exists on the wire.
+
+## Regression first
+
+The two new cases in `shared/test/ui-pfiles.js` are red on the `46cc2fd2` source:
+
+- an armed Delete prompt is cleared when the owner retires before any paint;
+- a breadcrumb from before a reconnect cannot ask the new owner for its folder.
+
+The fixture gains one accessor, `crumb(label)`, over the existing crumbs element. The 5000-entry benchmark now also clicks All then Save, asserting one `fs.save` with every path and a cleared selection; it still asserts no duration.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `~/orca/tmp/t3-guard-detached-breadcrumb-lane/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Baseline, `46cc2fd2` | `node shared/test/ui-pfiles.js` | `0` (22 pass, 0 fail, 1 skipped) |
+| Red, new tests on the base source | `node shared/test/ui-pfiles.js` | `1` (22 pass, 2 fail, 1 skipped: tests 21, 22) |
+| Default, fixed | `node shared/test/ui-pfiles.js` | `0` (24 pass, 0 fail, 1 skipped) |
+| Benchmark, fixed | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (25 pass, 0 fail) |
+| Mutant M4: breadcrumb guard removed | `node shared/test/ui-pfiles.js` | `1` (23 pass, 1 fail: test 22) |
+| Mutant M5: retire keeps the Delete prompt and bar | `node shared/test/ui-pfiles.js` | `1` (23 pass, 1 fail: test 21) |
+| Mutant M6: Save membership by `items.some` | `node shared/test/ui-pfiles.js` | `0` (24 pass, 1 skipped): an equivalent mutant, the change is only the cost, and the benchmark covers its scale |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader. Focus is the fixture's `document.activeElement`.
+- The pinned Node 22.24.0 is the `.node-version` pin; the host Node was not used for these numbers.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
+- The mutant trees hold only copies of `shared/ui-pfiles.js`, `shared/ui-share-lists.js` and the test, so they are not full merges.
 - The Save/Delete assertions stop at the page's message; the phone's `FsBrowse` on the other end is not exercised.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.

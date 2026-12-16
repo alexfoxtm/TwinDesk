@@ -201,11 +201,15 @@ UI.tab({
       asking = null;
       newRow.hidden = true;
       loaded = false;
-      // The rows and the status line are the old owner's: take them out now, not at the
-      // next paint, so nothing still attached can be clicked or read for the new one.
+      // The rows, breadcrumbs and status line are the old owner's: take them out now, not at
+      // the next paint, so nothing still attached can be clicked or read for the new one.
       list.replaceChildren();
       crumbs.replaceChildren();
       status.textContent = '';
+      // An armed Delete and its prompt are the old owner's too: clear them now, so no
+      // stale "Delete X?" is read or clicked while waiting for the next paint.
+      selBar.hidden = true;
+      paintDelete();
     }
     function syncOwner() {
       const key = deviceKey();
@@ -223,6 +227,15 @@ UI.tab({
     // previous owner's rows and state first, as the redraw would have.
     function rowAct(r, fn) {
       if (rowLive(r)) return fn();
+      if (syncOwner()) paint();
+    }
+
+    // A breadcrumb acts only while it is still the chain drawn for this owner and folder
+    // generation: a reconnect or a repaint can retire it before it is clicked.
+    const crumbLive = (b) => !!b && !!b._fsCrumb && crumbs.contains(b)
+      && b._fsCrumb.device === deviceKey() && b._fsCrumb.epoch === listEpoch;
+    function crumbAct(b, path) {
+      if (crumbLive(b)) return open(path);
       if (syncOwner()) paint();
     }
 
@@ -252,8 +265,10 @@ UI.tab({
 
     function save(names) {
       if (syncOwner()) return paint(); // the rows it was chosen from may be gone
-      // A name from a listing that is no longer open is not saved from it.
-      names = names.filter((n) => items.some((x) => x.name === n));
+      // A name from a listing that is no longer open is not saved from it. One Set of the
+      // open names keeps Save all linear in a 5000-entry folder.
+      const openNames = new Set(items.map((x) => x.name));
+      names = names.filter((n) => openNames.has(n));
       if (!names.length) return;
       UI.hubAsk({ t: 'fs.save', paths: names.map(join) });
       status.textContent = tr(names.length === 1 ? 'Saving {file} to {me}’s {folder}…' : 'Saving {count} items to {me}’s {folder}…', { file: names[0], count: names.length, me: UI.fill('{me}'), folder: UI.receivedName(UI.state) });
@@ -394,6 +409,15 @@ UI.tab({
       return r;
     }
 
+    // The Delete prompt is state, not layout: an owner change can clear it without a
+    // paint, so the two paint paths and the retire share this one update.
+    function paintDelete() {
+      deleteBtn.textContent = confirmDelete
+        ? tr(chosen.size === 1 ? 'Delete {file}?' : 'Delete {count} items?', { file: [...chosen][0], count: chosen.size })
+        : tr('Delete');
+      deleteBtn.classList.toggle('danger', confirmDelete);
+    }
+
     function paint() {
       syncOwner(); // a repaint never draws the previous owner's rows or editor
       const parts = cwd ? cwd.split('/') : [];
@@ -401,7 +425,8 @@ UI.tab({
         .flatMap((c, i, all) => {
           const b = el('button', { class: 'hub-crumb', text: c.label });
           b.disabled = i === all.length - 1;
-          b.onclick = () => open(c.path);
+          b._fsCrumb = { device: deviceKey(), epoch: listEpoch, path: c.path };
+          b.onclick = () => crumbAct(b, c.path);
           return i ? [el('span', { class: 'hub-crumb-sep', text: '›' }), b] : [b];
         }));
       upBtn.disabled = !cwd;
@@ -474,8 +499,7 @@ UI.tab({
       saveBtn.setAttribute('data-literal', '');
       deleteBtn.setAttribute('data-literal', '');
       saveBtn.textContent = importTo ? tr('Import to {folder}', { folder: importTo.name }) : tr('Save to {me}', { me: UI.fill('{me}') });
-      deleteBtn.textContent = confirmDelete ? tr(chosen.size === 1 ? 'Delete {file}?' : 'Delete {count} items?', { file: [...chosen][0], count: chosen.size }) : tr('Delete');
-      deleteBtn.classList.toggle('danger', confirmDelete);
+      paintDelete();
       paintedEditing = editing;
     }
 
@@ -498,8 +522,7 @@ UI.tab({
       selBar.hidden = !chosen.size;
       selText.textContent = tr('{count} chosen', { count: chosen.size });
       saveBtn.textContent = importTo ? tr('Import to {folder}', { folder: importTo.name }) : tr('Save to {me}', { me: UI.fill('{me}') });
-      deleteBtn.textContent = confirmDelete ? tr(chosen.size === 1 ? 'Delete {file}?' : 'Delete {count} items?', { file: [...chosen][0], count: chosen.size }) : tr('Delete');
-      deleteBtn.classList.toggle('danger', confirmDelete);
+      paintDelete();
     }
 
     UI.hubOn('fs.list', (m) => {

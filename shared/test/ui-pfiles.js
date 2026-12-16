@@ -270,6 +270,8 @@ function mountPfiles({ offline = false } = {}) {
   const [selBar, , listCard, status, live] = browser.children;
   const list = listCard.card.children[0];
   const wrap = browser.parentNode;
+  const crumbs = wrap.children[0].children[1];
+  const crumb = (label) => crumbs.children.find((n) => n.tag === 'button' && n.textContent === label);
   const [selText, , , saveBtn, renameBtn, moveBtn, deleteBtn, allBtn, clearBtn] = selBar.children;
 
   // Simulate browser click dispatch (including native checkbox toggle + bubbling to row.onclick).
@@ -348,7 +350,7 @@ function mountPfiles({ offline = false } = {}) {
     asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, allBtn, clearBtn, status, live,
     state, render: () => render(state), body, page, document, browser, el,
     rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, done, drop, changeDevice, pressKey,
-    inputByLabel, buttonInList, key, type, tick, asBrowserCollection,
+    inputByLabel, buttonInList, key, type, tick, asBrowserCollection, crumb,
   };
 }
 
@@ -1180,6 +1182,52 @@ test('a late listing from a retired owner is not shown, and its rows cannot act 
   assert.equal(f.list.children[0].textContent, 'This folder is empty', 'an answered empty folder is not still loading');
 });
 
+test('an armed Delete prompt is cleared when the owner retires before any paint', () => {
+  const f = mountPfiles();
+  const fsDo = () => f.asked.filter((m) => m.t === 'fs.do');
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.render();
+  f.deliverList('', [{ name: 'beta', dir: false }]);
+  f.clickNode(f.rowByName('beta').label);
+  f.clickNode(f.deleteBtn);
+  assert.equal(f.deleteBtn.textContent, 'Delete beta?');
+
+  // A late answer from the old owner arrives after the session changed: it retires the
+  // owner without any paint, so the stale prompt must be gone already, not drawn over later.
+  f.state.hub.session = 8;
+  f.deliverList('', [{ name: 'beta', dir: false }]);
+  assert.equal(f.deleteBtn.textContent, 'Delete', 'the armed Delete prompt is cleared on retire');
+  assert.equal(f.deleteBtn.classList.contains('danger'), false);
+  assert.equal(f.selBar.hidden, true, 'the old selection bar is retired');
+  assert.deepEqual(fsDo(), [], 'the retired selection sends no delete');
+});
+
+test('a breadcrumb from before a reconnect cannot ask the new owner for its folder', () => {
+  const f = mountPfiles();
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.render();
+  f.deliverList('', [{ name: 'Sub', dir: true }]);
+  f.clickNode(f.rowByName('Sub').label);
+  f.deliverList('Sub', [{ name: 'Inner', dir: true }]);
+  f.clickNode(f.rowByName('Inner').label);
+  f.deliverList('Sub/Inner', [{ name: 'beta', dir: false }]);
+  const subCrumb = f.crumb('Sub');
+  assert.equal(subCrumb.disabled, false, 'Sub is an enabled breadcrumb above Inner');
+
+  // The phone reconnects, and the new owner's root answer is drawn.
+  f.state.hub.session = 8;
+  f.render();
+  f.deliverList('', [{ name: 'Docs', dir: true }]);
+
+  // A's still-enabled "Sub" is detached now, but invoking it must not ask B for Sub.
+  const asks = f.asked.length;
+  f.clickNode(subCrumb);
+  assert.equal(f.asked.length, asks, 'a detached breadcrumb asks nothing of the new owner');
+  assert.equal(f.asked.at(-1).path, '', 'the new owner is not asked for A’s Sub');
+});
+
 test('a chosen file that returns as a same-name folder leaves the selection, the anchor and an armed Delete', () => {
   const f = mountPfiles();
   f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
@@ -1268,6 +1316,14 @@ test('a 5000-entry synthetic folder keeps every row node, its focus and the sele
   assert.equal(f.selText.textContent, `${BENCH_ROWS} chosen`);
   assert.ok(rows().every((r, i) => r === start[i]), 'All kept every row node');
   assert.equal(rows().filter((r) => f.checkOf(r).checked).length, BENCH_ROWS, 'All checked every checkbox');
+
+  // Save all matches the chosen names against one Set of the open names, not a row scan
+  // per name: one fs.save carrying every path, and the selection is retired.
+  f.clickNode(f.saveBtn);
+  const saves = f.asked.filter((m) => m.t === 'fs.save');
+  assert.equal(saves.length, 1, 'Save all sends one fs.save');
+  assert.equal(saves[0].paths.length, BENCH_ROWS, 'with every chosen path');
+  assert.equal(f.chosenNames().length, 0, 'Save clears the selection');
 
   f.clickNode(f.clearBtn);
   assert.equal(rows().length, BENCH_ROWS, 'Done keeps the row count');
