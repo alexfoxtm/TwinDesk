@@ -330,8 +330,12 @@ class ClipImages {
     if (this.o.onReceiveStart) this.o.onReceiveStart();
     let written = false;
     try {
-      await this._write(() => writeClipImage(this.clipboard, img, pic.png));
-      written = true;
+      written = await this._write(async () => {
+        if (!this.accept) return false; // switched off, or gone, while it waited its turn
+        await writeClipImage(this.clipboard, img, pic.png);
+        return true;
+      });
+      if (!written) return;
       // As the clipboard holds it now (it may re-encode it): never sent back.
       this.sig.received = sigOf(await this._read()) || sigOf(img);
       this.o.remember('in', this._item({ png: pic.png, w: pic.w || img.getSize().width, h: pic.h || img.getSize().height }, img, pic.shot));
@@ -546,8 +550,12 @@ class MeshClipImages extends ClipImages {
     if (this.o.onReceiveStart) this.o.onReceiveStart();
     let written = false;
     try {
-      await this._write(() => writeClipImage(this.clipboard, img, pic.png));
-      written = true;
+      written = await this._write(async () => {
+        if (!this.on || !this._takesFrom(from)) return false; // switched off while it waited its turn
+        await writeClipImage(this.clipboard, img, pic.png);
+        return true;
+      });
+      if (!written) return void this.log(`${what}: not taken, receiving was switched off meanwhile`);
       this.sig.received = sigOf(await this._read()) || sigOf(img);
       this.log(`${what}: on the clipboard`);
       const name = this.o.peerName(from) || 'another device';

@@ -159,6 +159,17 @@ class Clipboard extends EventEmitter {
     return run;
   }
 
+  // What was admitted is asked again at its turn: the switch, the pairing or a newer copy may have
+  // changed while it waited. false: nothing was written.
+  _writeText(text, valid) {
+    return this._write(async () => {
+      if (!valid()) return false;
+      require('../shared/otp.js').invalidateQuietCopy();
+      await clipboard.writeText(text);
+      return true;
+    });
+  }
+
   // Call after settings.clipboard changed (and once at start).
   applySettings() {
     const c = this.cfg;
@@ -241,10 +252,7 @@ class Clipboard extends EventEmitter {
       if (!valid()) return;
       const write = mayBeRemote || (await readText()) !== text;
       if (!valid()) return;
-      if (write) {
-        require('../shared/otp.js').invalidateQuietCopy();
-        await this._write(() => clipboard.writeText(text));
-      }
+      if (write && !await this._writeText(text, valid)) return;
       const stillAdmitted = valid();
       // A newer clip may have been applied while this one was written.
       if (sequence < this.lastAppliedText) return;
@@ -536,10 +544,7 @@ class Clipboard extends EventEmitter {
         if (!valid()) return;
         const same = !mayBeRemote && (await readText().catch(() => '')) === last;
         if (!valid()) return;
-        if (!same) {
-          require('../shared/otp.js').invalidateQuietCopy();
-          await this._write(() => clipboard.writeText(last));
-        }
+        if (!same && !await this._writeText(last, valid)) return;
         if (sequence < this.lastAppliedText) return;
         this.lastAppliedText = sequence;
         ++this.readSequence;
