@@ -849,8 +849,9 @@
         const list = el('div', { class: 'deck-sheet-list', attrs: { role: 'listbox', 'aria-label': t('Actions') } });
         // While the sheet is open it is the only thing the keyboard and the accessibility tree
         // reach: every other child of body is inert, and Tab and Shift+Tab cycle its own controls.
-        // Each one's own inert value is put back when it closes.
-        const behind = [...document.body.children].filter((n) => n !== shade);
+        // Each one's own inert value is put back when it closes. A modal root is not something
+        // behind the sheet: a newer modal can open above it, and it must keep its own focus.
+        const behind = [...document.body.children].filter((n) => n !== shade && n.getAttribute('aria-modal') !== 'true');
         const wasInert = behind.map((n) => n.inert);
         const inertOn = (on) => behind.forEach((n, i) => { n.inert = on ? true : wasInert[i]; });
         inertOn(true);
@@ -894,6 +895,14 @@
           }));
         }
         function key(e) {
+          // A newer modal opened above the sheet owns the keyboard while it is up: its own
+          // Escape and Tab run, and this sheet's wait until it closes.
+          const active = document.activeElement;
+          if (active && active !== document.body) {
+            const newer = [...document.body.querySelectorAll('[aria-modal="true"]')]
+              .some((n) => n !== sheet && n.contains(active) && n.getClientRects().length);
+            if (newer) return;
+          }
           if (e.key === 'Escape') { e.preventDefault(); close(); return; }
           if (e.key === 'Tab') {
             // Tab and Shift+Tab wrap at the sheet's ends, so a stop behind the shade is never

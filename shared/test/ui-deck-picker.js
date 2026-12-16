@@ -2,7 +2,9 @@
 // shared/ui-deck.js's action picker: while the sheet is open it is the only thing the keyboard
 // can reach. Tab and Shift+Tab cycle its own controls (a disabled action is not a stop), the
 // page behind it is inert, and Escape closes it and gives the opener its focus back. What the
-// picker does stays the same: a chosen action still closes it and lands on the tile.
+// picker does stays the same: a chosen action still closes it and lands on the tile. A newer
+// modal opened above it (the real updater) keeps its own keyboard and focus, and the picker
+// takes them back when it closes.
 // The synthetic DOM and stand-in UI kit follow shared/test/ui-deck-refresh.js.
 // Run with: node shared/test/ui-deck-picker.js
 // DECK_SRC points it at another ui-deck.js (a receipt against an older one: the checkout one otherwise).
@@ -34,7 +36,11 @@ function matchesPart(n, raw) {
   if (tag && String(n.tag).toLowerCase() !== tag.toLowerCase()) return false;
   for (const m of part.matchAll(/\.([\w-]+)/g)) if (!hasClass(n, m[1])) return false;
   for (const m of part.matchAll(/\[([\w-]+)(?:=["']?([^\]"']*)["']?)?\]/g)) {
-    const v = n.getAttribute(m[1]);
+    let v = n.getAttribute(m[1]);
+    // As in a browser, the hidden and inert properties reflect their attributes, so a
+    // selector sees a value the page set as a property, not only one written as an attribute.
+    if (v == null && m[1] === 'hidden' && n.hidden) v = '';
+    if (v == null && m[1] === 'inert' && n.inert) v = '';
     if (v == null) return false;
     if (m[2] != null && v !== m[2]) return false;
   }
@@ -78,6 +84,10 @@ function makeNode(tag, props = {}, children = [], doc = () => null) {
       return this.children.some((c) => c && c.contains && c.contains(x));
     },
     matches(sel) { return matches(n, sel); },
+    closest(sel) {
+      for (let x = n; x; x = x.parent) if (x.matches && x.matches(sel)) return x;
+      return null;
+    },
     querySelector(sel) { return n.querySelectorAll(sel)[0] || null; },
     querySelectorAll(sel) {
       const out = [];
@@ -106,7 +116,7 @@ function makeNode(tag, props = {}, children = [], doc = () => null) {
 // The app's own I18n is a global; the text is already the English source.
 const I18n = { t: (text, vars) => String(text).replace(/\{(\w+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m)) };
 
-function mount() {
+function mount({ updater = false } = {}) {
   const tabs = [];
   const saves = [];
   const intervals = [];
@@ -148,7 +158,9 @@ function mount() {
   const listeners = [];
   document = {
     head: makeNode('head', {}, [], doc), body: makeNode('body', {}, [], doc), activeElement: null, hidden: false,
+    readyState: 'complete',
     createElement: (tag) => makeNode(tag, {}, [], doc),
+    getElementById: () => null,
     addEventListener(type, fn, capture) { listeners.push({ type, fn, capture: !!capture }); },
     removeEventListener(type, fn, capture) {
       const i = listeners.findIndex((x) => x.type === type && x.fn === fn && x.capture === !!capture);
@@ -161,20 +173,27 @@ function mount() {
     I18n, innerWidth: 1400,
     addEventListener() {}, removeEventListener() {}, confirm: () => true,
   };
-  const context = {
+  const context = vm.createContext({
     UI, window, document, I18n, navigator: { platform: 'MacIntel' },
     setTimeout: setTimeoutFake, clearTimeout: clearTimeoutFake, setInterval: (fn) => intervals.push(fn), clearInterval() {},
-  };
-  vm.runInNewContext(source, context, { filename });
+  });
+  vm.runInContext(source, context, { filename });
+  // The real updater, mounted in the same page the way the app loads it: hidden until shown.
+  // Its banner stays out (no #content here); the modal is what this test opens over the sheet.
+  if (updater) vm.runInContext(fs.readFileSync(require.resolve('../ui-updater-modal.js'), 'utf8'), context, { filename: require.resolve('../ui-updater-modal.js') });
   assert.equal(tabs.length, 1, 'the Deck page is registered once');
   const body = makeNode('main', {}, [], doc);
   document.body.append(body); // the page is a child of body, beside the sheet's shade
   const render = tabs[0].build(body);
   const settle = async () => { await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
-  // The key the page hears, as the document listener receives it.
+  // The key the page hears, as the document receives it: capture listeners first, then
+  // bubble ones, as a browser dispatches them.
   const press = (key, shiftKey = false) => {
     let prevented = false;
-    for (const l of listeners.filter((x) => x.type === 'keydown')) l.fn({ key, shiftKey, preventDefault() { prevented = true; } });
+    const ev = { key, shiftKey, preventDefault() { prevented = true; } };
+    const ls = listeners.filter((x) => x.type === 'keydown');
+    for (const l of ls.filter((x) => x.capture)) l.fn(ev);
+    for (const l of ls.filter((x) => !x.capture)) l.fn(ev);
     return prevented;
   };
   const shade = () => document.body.children.find((n) => hasClass(n, 'deck-sheet-shade')) || null;
@@ -182,7 +201,7 @@ function mount() {
   // What Tab may land on: the same rule the sheet uses, read here to check it.
   const stops = () => [...sheet().querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
     .filter((n) => !n.disabled && n.getAttribute('tabindex') !== '-1' && n.getClientRects().length);
-  return { body, render, document, saves, settle, advance, press, shade, sheet, stops, el };
+  return { body, render, document, window, saves, settle, advance, press, shade, sheet, stops, el };
 }
 
 const flat = (n) => [n, ...(n.children || []).filter((c) => c && c.children).flatMap(flat)];
@@ -262,4 +281,42 @@ test('a chosen action still closes the sheet and lands on the tile', () => {
   h.advance(300);
   assert.equal(h.saves.length, 1, 'the new tile is saved');
   assert.equal(h.saves[0].spaces[0].pages[0].tiles.length, 2, 'the tile was added');
+});
+
+test('a newer updater modal above the picker keeps its focus, Escape and Tab, then the picker takes them back', () => {
+  const h = mount({ updater: true });
+  h.render(state(layout()));
+  const opener = open(h);
+  const search = h.document.activeElement;
+  const overlay = h.document.body.children.find((n) => hasClass(n, 'updater-overlay'));
+  assert.ok(overlay, 'the real updater is mounted');
+  assert.equal(overlay.hidden, true, 'and starts hidden');
+
+  h.window.UpdaterModal.show({ latest: '3.3.4-172', current: '3.3.4-168', releaseNotes: '' });
+  assert.equal(overlay.hidden, false, 'the updater opened over the picker');
+  assert.notEqual(overlay.inert, true, 'the picker did not make the updater inert');
+  const updateBtn = overlay._refs.updateBtn;
+  assert.equal(h.document.activeElement, updateBtn, 'the updater holds the focus');
+
+  const buttons = overlay.querySelectorAll('button').filter((b) => !b.disabled && !b.hidden);
+  assert.ok(buttons.length > 2, 'the updater has several stops');
+  assert.equal(h.press('Tab'), true, 'Tab is handled');
+  assert.equal(h.document.activeElement, buttons[0], 'Tab wraps at the updater\'s end, inside it');
+  // From a middle stop the updater leaves Tab to the browser's own next stop: nothing above
+  // it moves the focus, and nothing above it prevents the key.
+  buttons[1].focus();
+  assert.equal(h.press('Tab'), false, 'the picker does not take Tab');
+  assert.equal(h.document.activeElement, buttons[1], 'and does not move the updater\'s focus');
+  buttons[0].focus();
+  assert.equal(h.press('Tab', true), true);
+  assert.equal(h.document.activeElement, buttons[buttons.length - 1], 'Shift+Tab wraps the other way inside it');
+
+  assert.equal(h.press('Escape'), true, 'Escape is handled');
+  assert.equal(overlay.hidden, true, 'it closed the updater');
+  assert.ok(h.shade(), 'not the picker');
+  assert.equal(h.document.activeElement, search, 'the picker has the focus back');
+
+  assert.equal(h.press('Escape'), true);
+  assert.equal(h.shade(), null, 'the picker is the only modal again, so Escape closes it');
+  assert.equal(h.document.activeElement, opener, 'and the opener has the focus back');
 });
