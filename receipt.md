@@ -21259,3 +21259,32 @@ Run: `cd android && ./gradlew :app:testStandardDebugUnitTest --tests "com.twinde
 - No phone or emulator, no signing, install or push.
 - Multicast discovery was off in every test (`multicast = false`); only the TCP/TLS path is covered.
 - `shared/localsend` and every iOS file were left alone; the Node core belongs to another writer.
+---
+
+# Receipt: the app-window input path carries no mods, pinned (SubQ writer, lane 759)
+
+- Worktree: this checkout; branch `t3/759-appsend-mods`, base `61bcb525` (`git switch -c t3/759-appsend-mods 61bcb525`)
+- Files: `mac/test/appsend-input-mods.js` (new), `docs/tests.md` (the Viewer key modifiers row), this receipt. No product code, no push, no device.
+- The doc said the app-window path (`mac/appsend.js`, a `wid`) is not covered and carries no `mods`. The code agrees: its key branch builds `ev = { t: m.t, code: ... }` only. The doc was right; the gap was the missing test.
+
+## What the test pins
+
+`mac/test/appsend-input-mods.js` loads the real `AppSend` (electron stubbed via `Module._load`, as `mac/test/displays-reshape.js` does), puts a live stream and bounds for `wid` 7, and emits `in.kd` with `mods: 1|2|4|8`:
+- without the Ctrl/Cmd swap: `{ t: 'in.kd', code: 'MetaLeft' }` — no `mods` field;
+- with the swap: `{ t: 'in.kd', code: 'ControlLeft' }` — the code swaps, the modifiers still do not appear;
+- `in.ku` with `mods: 8`: `{ t: 'in.ku', code: 'ControlLeft' }`.
+
+`docs/tests.md`'s existing Viewer key modifiers row now says the path is covered by this test, with the file in its command column; no second row.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| New test | `node mac/test/appsend-input-mods.js` | 0 (`appsend input mods: ok`) |
+| Existing mods test (unchanged) | `node mac/test/input-mods.js` | 0 (`mac mods input ok`) |
+| Mutant: key branch forwards `mods` (`ev = { t: m.t, code: m.code, mods: m.mods }`) | `node mac/test/appsend-input-mods.js` | 1 (`swap false`: actual `mods: 15`) |
+| Mutant reverted | `git diff --exit-code mac/appsend.js` | 0 (clean) |
+
+## Unresolved
+
+Nothing. Not pushed.
