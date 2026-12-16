@@ -20740,3 +20740,19 @@ Full `./gradlew :app:testFullDebugUnitTest --offline`: exit `0`, 642 tests, 0 fa
 
 - Of the requested rule-removal tests, these were not made: the network re-pair lifetime (`Link.onPairOk` embedded branch), `asked()` refusing another pairing's capture, the capture service checking its owner at start, the refused guest welcome closing its socket (the socket state assertion did not distinguish it in the fixture), the stale `get(f)` guard, `keepRest` after Forget, and `finishPair` for a cancelled pairing. Each needs an interleaving or a live service the JVM fixture cannot drive without a production test hook. `Forget` clearing a pending unlock prompt is covered.
 - Robolectric only: no device, live peer, TLS handshake, MediaProjection prompt or real Keystore.
+
+# Receipt: Android review 732, answers (coordinator, on td/android728)
+
+The review held on two cases; both are fixed, with three of its low items.
+
+| Finding | Fix | Test |
+|---|---|---|
+| A 168 waiting file with no saved computer was adopted by a later pairing after a restart | `Files.loadWaiting` saves the entry as having no pairing, only when the saved computers could be read | `FilesWaitingOwnerTest.anEntryWithNoPairingStaysWithoutOneAfterARestart` |
+| A refusal over Tailscale deleted the unlock key of a pairing that stays | `Core.onLinkClosed` drops the key only for a refusal that also drops the record | `UnlockUpgradeTest.aRefusalOverTailscaleKeepsTheKeyOfThePairingThatStays` |
+| A key left by a 168 Forget was adopted by the next pairing | `Unlock.dropUnowned` at start | `UnlockUpgradeTest.aKeyWithNoSavedComputerGoesAtStart`, `aKeyStaysAtStartWhenTheStoreCannotBeRead` |
+| A Forget or another computer during a flush | `Files.send(waited)` asks the entry's pairing again; the owner is read once | `FilesWaitingOwnerTest.anEntryTakenByAFlushGoesOnlyToItsOwnPairing` |
+| A queued `pair.sync` wrote switches back after a Forget | `Store.keepPairSync` | `PairSyncTest.aMessageQueuedBeforeAForgetLeavesNoSwitchesBehind` |
+
+Not changed: a widget's own `Store` during the first start after an update, and a pairing cancelled just after its last check (both named by the review as very unlikely).
+
+Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockForgetTest` and the other waiting-file tests, 52 run, 0 failed; with the five rules switched off, exactly the five rule tests above fail.

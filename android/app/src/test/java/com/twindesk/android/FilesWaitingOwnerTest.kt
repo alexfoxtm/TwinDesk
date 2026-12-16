@@ -191,6 +191,57 @@ class FilesWaitingOwnerTest {
         }
     }
 
+    // Left by an older version's Forget: no pairing then, and none after a restart either, though a
+    // new pairing has taken the id meanwhile.
+    @Test fun anEntryWithNoPairingStaysWithoutOneAfterARestart() {
+        val context = RuntimeEnvironment.getApplication()
+        val uri = fileUri(context)
+        val legacy = JSONArray().put(
+            JSONObject().put("id", "old").put("name", "waiting.txt").put("cont", "")
+                .put("host", "mac-a").put("hostName", "Mac A").put("paused", false).put("at", System.currentTimeMillis())
+                .put("items", JSONArray().put(JSONObject().put("uri", uri.toString()).put("name", "waiting.txt").put("size", 7).put("rel", "")))
+        )
+        context.getSharedPreferences("twindesk", Context.MODE_PRIVATE).edit().putString("files.waiting", legacy.toString()).apply()
+        val first = core(context)
+        try {
+            waitUntil("the older entry loads and is saved") {
+                JSONArray(first.store.prefsString("files.waiting", "[]")).optJSONObject(0)?.has("pair") == true
+            }
+            first.store.putHost(hostA)
+        } finally { dispose(first) }
+        val second = core(context)
+        try {
+            waitUntil("it loads again") { second.files.waiting.size == 1 }
+            assertTrue(second.files.waitingEarlier(second.files.waiting.single()))
+            val socket = RecordingSocket()
+            connect(second, socket, hostA)
+            second.files.onWelcome(hostA)
+            settle(second)
+            assertEquals("nothing goes to the new pairing", emptyList<JSONObject>(), fileTraffic(socket))
+        } finally { dispose(second) }
+    }
+
+    // flush takes every entry first and sends them one by one: what changed in between is asked again.
+    @Test fun anEntryTakenByAFlushGoesOnlyToItsOwnPairing() = withCore { core ->
+        val item = Files.Item(fileUri(core.ctx), "waiting.txt", 7)
+        core.store.saveHosts(listOf(hostA, other))
+        assertTrue(core.files.send(listOf(item), "send"))
+        val taken = core.files.waiting.single()
+        core.files.waiting.clear()
+        val socket = RecordingSocket()
+        connect(core, socket, other)
+        core.files.send(taken.items, "send", "b1", taken.cont, waited = taken)
+        settle(core)
+        assertEquals("another computer gets nothing", emptyList<JSONObject>(), fileTraffic(socket))
+        assertEquals("it waits again for its own", listOf(taken.id), core.files.waiting.map { it.id })
+        core.files.waiting.clear()
+        core.store.forgetHost(hostA.id)
+        core.files.send(taken.items, "send", "b2", taken.cont, waited = taken)
+        settle(core)
+        assertTrue("a forgotten computer's files wait for nobody", core.files.waiting.isEmpty())
+        assertEquals(emptyList<JSONObject>(), fileTraffic(socket))
+    }
+
     // The saved record's lifetime id, read as saved (the test compiles against older code too).
     private fun lifetimeOf(core: Core) =
         JSONArray(core.store.prefsString("hosts", "[]")).getJSONObject(0).optString("pairLifetime")

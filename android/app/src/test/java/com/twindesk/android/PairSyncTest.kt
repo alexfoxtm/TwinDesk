@@ -131,4 +131,26 @@ class PairSyncTest {
             core.timers.shutdownNow()
         }
     }
+
+    // A pair.sync already on its way when the computer was forgotten writes nothing back.
+    @Test fun aMessageQueuedBeforeAForgetLeavesNoSwitchesBehind() {
+        val core = core()
+        try {
+            val host = Host("mac-gone", "Mac", "mac", "192.0.2.1", 47800, "fp", "token", 0)
+            core.store.putHost(host)
+            core.link.write("host", host)
+            core.link.write("ws", RecordingSocket())
+            core.link.write("state", "connected")
+            val m = JSONObject().put("t", Proto.T.PAIR_SYNC).put("feature", "clipboard").put("dir", "in").put("on", true)
+            core.sync.onMessage(Proto.T.PAIR_SYNC, m)
+            assertNotNull("saved while it is paired", core.store.pairSync(host.id))
+            core.store.forgetHost(host.id)
+            core.sync.onMessage(Proto.T.PAIR_SYNC, m)
+            assertEquals(null, core.store.pairSync(host.id))
+        } finally {
+            (core.link.read("exec") as ExecutorService).shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
 }
