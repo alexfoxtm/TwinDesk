@@ -406,6 +406,7 @@
       fromBtn.textContent = t('From this device');
       toBtn.textContent = t('To this device');
       title.textContent = tab === 'out' ? t('Play this device’s sound on') : t('Play on this device');
+      seg.el.setAttribute('aria-label', title.textContent); // the heading, as the From/To group's name
       // Rebuilt only when what's listed changes (devices, their switch, their speakers).
       const key = tab + '|' + devs.map((d) => {
         const side = sideOf(d);

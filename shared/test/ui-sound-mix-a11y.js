@@ -3,8 +3,9 @@
 // checkbox names it for a screen reader with the device's current name, not the
 // literal template, and the name follows a rename on the next render. A device's tick
 // and its System default/Choose devices group are named after that device's current
-// visible label too, without the row being rebuilt or its route changing. A synthetic
-// DOM, so no device, speaker or sound is needed.
+// visible label too, without the row being rebuilt or its route changing. The From/To
+// group is named by the card's visible heading, which follows the chosen tab. A
+// synthetic DOM, so no device, speaker or sound is needed.
 // Run: node shared/test/ui-sound-mix-a11y.js
 'use strict';
 
@@ -180,5 +181,19 @@ assert.strictEqual(sent.length, routesBeforeRename, 'a rename sends no route');
 sent.length = 0;
 group.children[0].onclick();
 assert.deepStrictEqual(sent, [{ id: 'peer', dir: 'out', outs: null }], 'System default still routes to the device default');
+
+// The From/To group at the top is named by the card's visible heading, and the two stay
+// in step when the tab changes; switching still sends nothing.
+const fromTo = () => walk(mix.el).find((n) => n.className === 'seg' && n.children[0] && n.children[0].textContent === tr.t('From this device'));
+const headTitle = () => walk(mix.el).find((n) => (n.className || '').split(/\s+/).includes('smx-head')).children[0];
+assert.ok(fromTo() && headTitle(), 'the head has its From/To group and its heading');
+assert.strictEqual(fromTo().attrs['aria-label'], tr.t('Play this device’s sound on'), 'the From/To group is named by the heading');
+sent.length = 0;
+fromTo().children[1].onclick();
+assert.strictEqual(headTitle().textContent, tr.t('Play on this device'), 'To changes the heading');
+assert.strictEqual(fromTo().attrs['aria-label'], tr.t('Play on this device'), 'the group follows the heading');
+assert.deepStrictEqual(sent, [], 'switching From/To sends nothing');
+fromTo().children[0].onclick();
+assert.strictEqual(fromTo().attrs['aria-label'], tr.t('Play this device’s sound on'), 'back on From, the group is named again');
 
 console.log('ui-sound-mix a11y: ok');
