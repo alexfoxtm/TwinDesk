@@ -56,6 +56,11 @@ class Wired extends EventEmitter {
         console.log(`[wired] ${ctx.name || ctx.deviceId} sent phone.wired with a nonce that matches no cable we asked (${m.nonce ? 'unknown' : 'missing'}): it is on the cable, but we cannot tell which USB device it is`);
         return;
       }
+      // A mesh view is a new object per message, so the nonce alone does not prove the sender is
+      // the connection this peer has for that phone now: a replaced socket still carries it.
+      const live = this.peer.ctxOf(ctx.deviceId);
+      const conn = ctx.conn || ctx.ws;
+      if (!conn || !live || (live.conn || live.ws) !== conn) return;
       hit[1].confirmed = true;
       hit[1].failed = false;
       this.byDevice.set(ctx.deviceId, hit[0]);
