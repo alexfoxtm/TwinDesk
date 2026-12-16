@@ -1785,6 +1785,7 @@ struct DeckTileEditor: View {
     @State private var h = 1
     @State private var action: JSON = ["k": "none"]
     @State private var pinned = false
+    @State private var opened: JSON? // the tile as it was when the editor opened
     @State private var picking = false
     @State private var fresh = false // just added in an empty place: leaving without Save takes it away again
     @State private var saved = false
@@ -1887,6 +1888,7 @@ struct DeckTileEditor: View {
     private func load() {
         guard !loaded, let (t, _) = core.deck.find(tileId) else { return }
         loaded = true
+        opened = t
         label = t.str("label", max: 40)
         let i = t.str("icon", max: 16)
         if DeckCatalog.sf[i] != nil || i.isEmpty { icon = i } else { emoji = i }
@@ -1908,11 +1910,13 @@ struct DeckTileEditor: View {
     }
 
     private func save() {
+        guard let opened else { return } // the tile was gone before the editor read it
         let ic = emoji.trimmingCharacters(in: .whitespaces).isEmpty ? icon : String(emoji.trimmingCharacters(in: .whitespaces).prefix(16))
-        let a = action
-        core.deck.edit { l in Deck.editTile(&l, tileId) { t in
-            t["label"] = String(label.prefix(40)); t["icon"] = ic; t["color"] = color; t["w"] = w; t["h"] = h; t["action"] = a
-        } }
+        // Only the fields the person changed since opening: a field the computer changed
+        // meanwhile is kept, and a tile that is gone is not written.
+        let now: JSON = ["label": String(label.prefix(40)), "icon": ic, "color": color, "w": w, "h": h, "action": action]
+        let patch = DeckPatch.changed(opened, now, ["label", "icon", "color", "w", "h", "action"])
+        core.deck.edit { l in Deck.editTile(&l, tileId) { t in for (k, v) in patch { t[k] = v } } }
         TileLayout.pin(core.store, tileId, pinned)
     }
 }
