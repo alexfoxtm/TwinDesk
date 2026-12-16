@@ -153,6 +153,8 @@
     let s = null;
     let shape = '';
     const rows = new Map(); // key → {update(d)}
+    const secs = new Map(); // device id → its section, kept across a rename
+    let selfSec = null;
     const title = UI.el('span');
     const seg = UI.segmented([
       { value: 'out', label: UI.fill(t('From {me}')) },
@@ -167,8 +169,19 @@
     // A section per device: this one first (From), then each connected computer with its speakers.
     const syncCard = UI.el('div', { class: 'card smx-card' }, [syncRow]);
     const el = UI.el('div', { class: 'card-wrap' }, [head, list, empty, syncCard]);
-    const section = (name, sub, child) => UI.el('div', { class: 'card smx-card smx-section' }, [
-      UI.el('div', { class: 'smx-sec-head' }, [UI.el('b', { text: name }), sub ? UI.el('span', { class: 'smx-sub', text: sub }) : null]), child]);
+    // A section's header is kept and renamed in place: a device rename keeps its id, so the same
+    // section stays and only its text changes (its rows are never rebuilt).
+    const section = (name, sub, child) => {
+      const b = UI.el('b', { text: name });
+      const subEl = sub ? UI.el('span', { class: 'smx-sub', text: sub }) : null;
+      return {
+        el: UI.el('div', { class: 'card smx-card smx-section' }, [UI.el('div', { class: 'smx-sec-head' }, [b, subEl]), child]),
+        setName(next, nextSub) {
+          b.textContent = next;
+          if (subEl) subEl.textContent = nextSub || '';
+        },
+      };
+    };
 
     // This computer's own speakers (From): the system's output (it plays the sound itself: ticked, it isn't muted
     // while sending) at the system volume, then every other speaker of this computer, each a copy of its sound
@@ -401,14 +414,21 @@
       if (key !== shape) {
         shape = key;
         rows.clear();
+        secs.clear();
         list.textContent = '';
-        if (tab === 'out') list.append(section(t('This device'), me, selfRow));
+        selfSec = tab === 'out' ? section(t('This device'), me, selfRow) : null;
+        if (selfSec) list.append(selfSec.el);
         for (const d of devs) {
           const r = deviceRow(d);
           rows.set(d.id, r);
-          list.append(section(d.name, OSNAME[d.os] || '', r.el));
+          const sec = section(d.name, OSNAME[d.os] || '', r.el);
+          secs.set(d.id, sec);
+          list.append(sec.el);
         }
       }
+      // A device can be renamed without changing id, so its header follows it in place.
+      if (selfSec) selfSec.setName(t('This device'), me);
+      for (const d of devs) secs.get(d.id).setName(d.name, OSNAME[d.os] || '');
       // The system output can be unticked (muted while sending) only while something else plays this sound:
       // another device, or a speaker picked here. Else it's ticked and stays so (unticking would do nothing).
       const elsewhere = devs.some((d) => d.sendOn) || !!(a.own && a.own.mode === 'custom' && (a.own.outs || []).length);

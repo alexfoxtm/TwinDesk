@@ -156,11 +156,25 @@ assert.ok(tick && group, 'the device row has its tick and its speaker-mode group
 assert.strictEqual(tick.attrs['aria-label'], 'Pixel', 'the tick names the device it turns on');
 assert.strictEqual(group.attrs['aria-label'], 'Pixel', 'the speaker-mode group names its device');
 
+// The section header over the device names it too, and a rename keeps that same header node.
+const headsOf = () => walk(mix.el).filter((n) => (n.className || '').split(/\s+/).includes('smx-sec-head'));
+const devHead = () => headsOf()[headsOf().length - 1]; // this computer's section comes first
+const headName = () => {
+  const b = devHead().children.find((c) => c.tag === 'b');
+  return b && b.textContent;
+};
+const head = devHead();
+assert.strictEqual(headName(), 'Pixel', 'the section header names the device');
+
+const routesBeforeRename = sent.length;
 push(devState('Pixel 9'));
 assert.strictEqual(tickOf(), tick, 'a rename keeps the same tick');
 assert.strictEqual(groupOf(), group, 'a rename keeps the same group');
+assert.strictEqual(devHead(), head, 'a rename keeps the same section header');
 assert.strictEqual(tick.attrs['aria-label'], 'Pixel 9', 'the tick follows a rename');
 assert.strictEqual(group.attrs['aria-label'], 'Pixel 9', 'the group follows a rename');
+assert.strictEqual(headName(), 'Pixel 9', 'the section header follows a rename');
+assert.strictEqual(sent.length, routesBeforeRename, 'a rename sends no route');
 
 // The route is unchanged: System default still sends the device's default speaker (no route).
 sent.length = 0;
