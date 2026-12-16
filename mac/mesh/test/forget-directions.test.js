@@ -39,6 +39,7 @@ const { Pairing } = require('../pairing.js');
 const { LinkManager } = require('../links.js');
 const { Hub } = require('../hub.js');
 const { setupIpc } = require('../ipc.js');
+const { Outbox } = require('../../../shared/outbox.js');
 const { Mesh } = require('../../../shared/mesh.js');
 const { pairSyncMesh } = require('../../../shared/pairsync-mesh.js');
 const { FEATURES } = require('../../../mac/pairsync.js');
@@ -48,7 +49,7 @@ store.init(path.join(root, 'profile'));
 const HEX = (c) => c.repeat(64);
 const entry = (id) => ({ macId: id, macName: id, os: 'mac', address: '10.0.0.2', port: 47800, fp: 'f'.repeat(64), token: HEX(id[0]), lastSeen: 1 });
 
-function world({ paired = [], hosts = [] } = {}) {
+function world({ paired = [], hosts = [], fileSend = null } = {}) {
   const server = new EventEmitter();
   server.clients = new Map();
   server.port = 47800;
@@ -81,7 +82,7 @@ function world({ paired = [], hosts = [] } = {}) {
   });
   const actions = setupIpc({
     state: { connect: {}, permissions: {} }, settings, pushState() {}, t: (s) => s,
-    server, pairing, link: links, hub, terminal, kvm, pairSync: () => pairSync,
+    server, pairing, link: links, hub, terminal, kvm, pairSync: () => pairSync, fileSend,
   });
   return { actions, server, pairing, links, terminal, kvm, settings, hub, pairSync };
 }
@@ -173,6 +174,26 @@ function world({ paired = [], hosts = [] } = {}) {
   w.hub.bus.onPeer('forgotten', (id, info) => heard.push([id, info]));
   w.hub.forgetGuest('peer');
   assert.deepStrictEqual(heard, [['peer', { dropPair: false, pair: 'pair-host' }]], 'the forgotten direction’s lifetime is named');
+}
+
+// Forgetting only the guest direction drops that direction's waiting files and keeps the
+// host direction's, even though the hosts view has no lifetime on it.
+{
+  const box = new Outbox({ send: () => false, peer: () => null });
+  const seen = [];
+  const fileSend = { forgetDevice(id, pair) { seen.push([id, pair]); box.forgetDevice(id, pair); } };
+  const w = world({ paired: ['peer'], hosts: ['peer'], fileSend });
+  const life = w.links.get('peer').pairing.lifetime;
+  assert.equal(typeof life, 'string');
+  assert.ok(life, 'the saved host has a guest lifetime');
+  assert.equal(w.links.hosts.find((h) => h.id === 'peer').lifetime, undefined, 'the UI host list does not carry it');
+  box.entries = [
+    { id: 'guest-file', peer: 'peer', pair: life, state: 'waiting', paths: ['/tmp/guest-file'] },
+    { id: 'host-file', peer: 'peer', pair: 'host-life', state: 'waiting', paths: ['/tmp/host-file'] },
+  ];
+  w.actions.forgetHost('peer');
+  assert.deepStrictEqual(seen, [['peer', life]], 'Forget names the guest lifetime, not an empty one');
+  assert.deepStrictEqual(box.entries.map((e) => e.id), ['host-file'], 'the other direction’s waiting file stays');
 }
 
 // A link removed (the host forgot us: BAD_TOKEN, or forgotten here) names its lifetime too.

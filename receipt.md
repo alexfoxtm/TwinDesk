@@ -21023,3 +21023,11 @@ from before the rebase. No push. Android and iOS are untouched; nothing on the w
 - Every test file that names a changed file was run (`shared/test`, `mac/test`, `mac/mesh/test`):
   69 files, each exit `0`. `mac/mesh/test/deck-apps.test.js` is not a test file (it does not exist;
   `rg` matched a source name) and `mac/mesh/test/lib/mesh.js` is a helper.
+
+## 720 forgetHost lifetime follow-up
+
+Muse held `30791380` because Multi-device Forget of one direction deleted the other direction's waiting files. `forgetHost` read `host.lifetime` from the hosts view (`mac/mesh/links.js` `view()`), which has no lifetime. An empty lifetime makes `forgetDevice` drop every waiting entry for that id.
+
+`forgetHost` now passes `ctx.link.get(id).pairing.lifetime`, the guest lifetime stored on the link. The UI host list is unchanged.
+
+`mac/mesh/test/forget-directions.test.js` builds a real outbox with a guest-lifetime entry and a `host-life` entry for the same id, then calls `forgetHost`. The guest file goes and the host file stays, and the recorded lifetime is the link's. Passing `undefined` instead makes that assertion exit 1. With the link lifetime, the file exits 0 (Node v26.15.0). The parent is not in `61bcb525`. Not pushed.

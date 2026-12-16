@@ -320,8 +320,11 @@ function setupIpc(ctx) {
     },
     forgetHost(hostId) {
       const id = String(hostId);
-      const host = ctx.link.hosts.find((h) => h.id === id);
-      if (ctx.fileSend) ctx.fileSend.forgetDevice(id, host && host.lifetime); // only that direction's waiting files
+      // The hosts list is the UI view and has no lifetime. The saved guest link does:
+      // an empty lifetime would drop every waiting file for this id, including the
+      // direction that is still paired.
+      const life = ctx.link.get(id)?.pairing?.lifetime;
+      if (ctx.fileSend) ctx.fileSend.forgetDevice(id, life); // only that direction's waiting files
       // A one-direction Forget keeps the pair while the same device is still paired the other way.
       ctx.pairSync?.()?.forget?.(id, { drop: !ctx.pairing.list().some((p) => p.id === id) });
       ctx.dbg?.()?.forget?.(id);
