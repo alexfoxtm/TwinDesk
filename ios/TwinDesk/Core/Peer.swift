@@ -34,6 +34,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     private(set) var waitingFor = ""
     private var waitUntil = Date.distantPast
     private var key = ""
+    private var resumeFor = "" // the phone that window belongs to: the last session that dropped
     private var resumeUntil = Date.distantPast
     var connected: Bool { !role.isEmpty }
     // The other phone: its os (pairing, its hello) and what it can do (peer.info's caps).
@@ -152,10 +153,8 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     // refused token ends only the saved pairing we connect with, never the guest token we issued
     // for the other direction (the Mac's rule, Peer.linkRefused).
     private func end(_ id: String, _ what: PairEnd) {
-        if what.resume {
-            resumeUntil = .distantPast
-            if waitingFor == id { waitingFor = "" }
-        }
+        if what.ends(resumeFor, id) { resumeFor = ""; resumeUntil = .distantPast }
+        if what.ends(waitingFor, id) { waitingFor = "" }
         if peerId == id && connected {
             if what.guestRecord { send(msg("peer.forget")) }
             disconnect()
@@ -264,6 +263,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
             let deliberate = ["local", Proto.E.released, Proto.E.replaced, Proto.E.badToken, Proto.E.busy]
             if let c = code, deliberate.contains(c) { return }
             if self.link.state == "failed" { return }
+            self.resumeFor = host.id
             if self.resumeUntil == .distantPast { self.resumeUntil = Date().addingTimeInterval(Proto.phoneGrace) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 guard Date() < self.resumeUntil, !self.connected, self.link.state != "connecting", self.link.pair == nil,

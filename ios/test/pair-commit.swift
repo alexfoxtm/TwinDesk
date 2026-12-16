@@ -21,7 +21,11 @@ struct PairCommitTest {
         check(PairEnd.refused.guests(guest, "phone") == guest, "a refused token keeps the guest token of the other direction")
         check(PairEnd.forgotten.guests(guest, "phone") == ["other": 2], "a person's Forget drops it")
         check(PairEnd.refused.hostRecord && PairEnd.forgotten.hostRecord, "both end the saved pairing")
-        check(PairEnd.refused.resume && PairEnd.forgotten.resume, "both end a resume")
+        for end in [PairEnd.refused, .forgotten] {
+            check(end.ends("phone", "phone"), "both end this phone's resume")
+            check(!end.ends("other", "phone"), "another phone's resume goes on")
+            check(!end.ends("", "phone") && !end.ends("", ""), "with no resume there is none to end")
+        }
         print("pair commit: ok")
     }
 

@@ -19709,3 +19709,204 @@ Reported, not fixed (no credential crosses, and the action surfaces are another 
 
 - No device, simulator, real Keychain, real socket or real welcome: Link and Peer are reasoned from the code and pinned by a source check, not driven.
 - No real notification or Drop room was exercised; item 4 is a code reading.
+
+
+# Receipt: a forgotten device's waiting welcome (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d2160a0f-57a6a3fbd4b8805c`, branch `t3/d2160a0f`.
+- Start `94eb6cd1`; `git merge --ff-only 5a05c8b9` exited 0; HEAD is `5a05c8b9`.
+- One local commit holds the fix, the tests, the docs row and this receipt. No push, no stash, no force.
+
+## The bug and the fix
+
+A hello that passed the token check could wait for the files engine before its welcome. Forget during
+that wait compared only `deviceId`, and the waiting ctx had only `pendingId`; the deferred callback then
+committed the welcome without asking the store again.
+
+- `mac/server.js` and `mac/mesh/server.js`: `closeDevice` now also matches `pendingId`, and marks an
+  unauthenticated ctx `released` before failing it, so the deferred callback cannot run. `authenticate`
+  now calls a `credentialCheck` at the commit (after the wait, before eviction or welcome); a false is
+  the same `BAD_TOKEN` refusal an unknown token gets.
+- `mac/pairing.js` and `mac/mesh/pairing.js` set `credentialCheck` from the entry and token hash the
+  hello was accepted with. Direct requires that exact entry and hash; Mesh re-applies its own rule
+  (current or retained hash, and the witnessed node for an embedded peer), so rotation is unchanged.
+
+## Places with the same pattern
+
+| Place | Pattern | Verdict |
+|---|---|---|
+| Direct server, `mac/server.js` `authenticate` / `closeDevice` | token check, fast-files wait, commit; Forget looked only at `deviceId` | **Faulty, fixed** |
+| Multi-device hub, `mac/mesh/server.js` `authenticate` / `closeDevice` | same wait and same Forget gap | **Faulty, fixed** |
+| Direct dialling side, `mac/link.js` `_onWelcome` | fingerprint check, hello, welcome | Safe: `forget()` closes the socket, and the message handler is bound to that exact socket (`ws === this.ws`), so a late welcome is dropped |
+| Approving a new pairing, `mac/pairing.js` `respond` / `_maybeFinish` | code check, then commit | Safe: the check and the commit are synchronous, and `forget` clears the pending request and fails its ctx |
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
+`~/Projects/mj/bobo-audio/twindesk/mac/node_modules` (no install).
+
+| Check | Before (`5a05c8b9`) | After |
+|---|---|---|
+| `node --test mac/test/direct-pairing.test.js` | `1`: re-pair and forgotten timed out; still paired passed | `0` |
+| `node --test mac/mesh/test/pending-forget.test.js` (new) | `1`: both cases | `0` |
+| `node --test mac/test/peer-held-owner.test.js` | not changed | `0` |
+| `node --test mac/test/identity-startup.test.js` | not changed | `0` |
+| `node shared/test/netlink-regressions.js` | not changed | `0` |
+| `node mac/mesh/test/load-all.js` | not changed | `0` |
+| Every other test naming `server.js` or the hub (57 files) | not changed | `0` each |
+| `node --check` on each changed JS | | `0` |
+| `git diff --check` | | `0` |
+
+Mutation, in scratch copies (never a symlink into a checkout): removing only the pending-socket half
+makes the forgotten case fail in both suites; removing only the commit check makes the re-pair case
+fail in both suites.
+
+## Limits
+
+- Loopback sockets with a held readiness promise and raw clients; no phone, device, window or input.
+- The Mesh re-pair case replaces the stored entry directly, as `_maybeFinish` does; it does not run the
+  full Mesh pairing dialog.
+- No app was built or signed, and the commit was not pushed.
+
+# Receipt: lane 605, iPhone and iPad waiting shares across Forget and a new pairing
+
+- Base: `7623a3f5` (HEAD after `git merge --ff-only 7623a3f5`).
+- Finding: High, files waiting to be sent could go to a different device after Forget or a new pairing.
+
+## Routes into and out of `Files.pendingShares`
+
+- **In:** `adopt` from `onOpenURL` (`Core.openURL`), the Documents Inbox (`importInbox` at launch), the Files and Home document pickers, and `DropIn`; `queue` from `ShareIn` (the share extension's staged files in `Caches/Outbox`). Every route appended a bare URL, with no record of the computer or pairing current at the time.
+- **Out:** `flushShares` took the whole list and sent it to whichever computer was connected (`send(list)`), or put it in a `SharePrompt` for that computer. `waitingShares` counted the list.
+- **Switching computers / pairing a new one:** OPEN. A share taken while A was current but not flushed (no connection, or a SharePrompt already open, or the extension's "Waiting to send" path) went to B when B connected. A new pairing that reused A's device id took it too.
+- **Forget:** OPEN. `Core.forget` reached the Link and the Store only, so A's waiting shares and an open prompt for A stayed, and could be delivered to a later computer.
+- **SharePrompt left open while the computer changes:** the prompt's `FileRoute` is session-bound, so it could not send to another computer, but a failed `sendShare` dropped its files, and `onClosed` dropped them with only an error.
+- **Same pairing reconnect:** `onWelcome` calls `flushShares` after 0.5 s, so it still sends once.
+- **App restart:** the list is in memory only; a restart loses it (the copies stay in `Caches/Outbox`). It cannot send to another computer. Unchanged, and below.
+
+## Fix
+
+- New pure `ios/TwinDesk/Core/ShareOwner.swift`: `goes(owner, to: host)` sends only when the device id, fingerprint and token all match, and lets an ownerless share go first; `belongs(to:)` is the Forget match.
+- `ios/TwinDesk/Core/Files.swift`: each waiting share keeps its `ShareOwner?`, taken from the current host, else the last used or first paired computer (nil only when none is paired). `flushShares` sends only the shares that belong to the connected pairing, passing the captured route, and keeps the rest. The prompt keeps its owner, refuses another host, and puts its files back on a changed route/host or a close instead of dropping them. `forget` removes that computer's waiting shares and prompt and deletes only their `Caches/Outbox` copies (and empty per-share folders), never an original file.
+- `ios/TwinDesk/Core/Core.swift`: `forget` calls `files.forget(id)`.
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Before: new fixture against `7623a3f5`'s Files.swift (disposable tree) | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/test/share-owner.swift && ./share-owner` | `133` (precondition: Files.swift must ask ShareOwner) |
+| After: new fixture | `xcrun swiftc -o ~/orca/tmp/twindesk-share-owner/share-owner ios/TwinDesk/Core/ShareOwner.swift ios/test/share-owner.swift && ~/orca/tmp/twindesk-share-owner/share-owner` | `0` |
+| Share targets | `xcrun swiftc -o ~/orca/tmp/twindesk-share-owner/file-share-targets ios/TwinDesk/Core/FileShareTarget.swift ios/test/file-share-targets.swift && ~/orca/tmp/twindesk-share-owner/file-share-targets` | `0` |
+| Share session | `xcrun swiftc -o ~/orca/tmp/twindesk-share-owner/share-session ios/Share/ShareSession.swift ios/test/share-session.swift && ~/orca/tmp/twindesk-share-owner/share-session` | `0` |
+| Files transfer typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | `0` |
+| Syntax of the changed Swift | `xcrun swiftc -parse ios/TwinDesk/Core/Files.swift ios/TwinDesk/Core/Core.swift ios/TwinDesk/Core/ShareOwner.swift` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits and choices for Alex
+
+- The share extension still says "Waiting to send" / "TwinDesk sends them once it's connected" (`ShareViewController.swift:315`). That stays true: a waiting share does send on reconnect to its own computer. If the person Forgets that computer the share is removed rather than sent, which the message does not spell out; no new wording was added.
+- A restart still drops the in-memory waiting list (the files stay in `Caches/Outbox`). Persisting it would need owner metadata on disk, and the pairing token must not go in `UserDefaults`; left unchanged.
+- Cancelling an open SharePrompt still drops its files without deleting their `Caches/Outbox` copies (pre-existing). They cannot be sent elsewhere.
+- No full Xcode build, simulator, device, signing, `ForkBuild.xcconfig` change, push, stash or delegation was used. The Files logic is checked by the pure decision, a source check, a syntax parse and the FilesView typecheck; its flush/forget bodies were not executed on a device.
+- The commit is local and not pushed.
+
+# Receipt: lane 610, iPhone and iPad waiting shares across a restart
+
+- Base: `12ed17d6` (HEAD after `git merge --ff-only 12ed17d6`).
+- Finding: Medium, a waiting share survived only in memory; an app restart lost the list while its copies stayed in `Caches/Outbox`, and a cancelled SharePrompt left its copies forever.
+
+## Where the list was lost
+
+`ios/Share/ShareViewController.swift` stages what was shared in the extension's own temporary folder and streams it to the app on `127.0.0.1:47833` (`ShareIn.swift`). `ShareIn` writes each file into `Caches/Outbox/<uuid>/<name>` and, on `{"t":"end"}`, calls `Files.queue`. `queue` appended `PendingShare(url, owner)` to `Files.pendingShares`, which was memory only. Nothing read `Caches/Outbox` back at launch: `importInbox` reads only `Documents/Inbox`. When iOS ended the app, the list was gone and the copies were never sent, although the extension had already shown "Waiting to send" / "TwinDesk sends them once it's connected" (`ShareViewController.swift:315`). A SharePrompt's files had left `pendingShares` too, so a cancel (including a swipe of the sheet, through `RootView`'s binding setter) dropped the list entry and left the copies.
+
+## Fix
+
+- New pure `ios/TwinDesk/Core/ShareRecords.swift`: `ShareRecord {file, id, salt, proof}`, `ShareOwner.proof(salt:)` = SHA-256 over id, fingerprint, token and salt (newline-joined), `owns`, `record`, and `restore(record, fileExists, hosts)` → `.wait(owner)` only for the same id, fingerprint and token (an ownerless share goes to the first paired computer), else `.discard`. `ShareRecordStore` keeps one small JSON record per Outbox folder and treats an unreadable or implausible record (a path outside its folder, non-hex, wrong length) as damaged.
+- Where: `Library/Application Support/TwinDesk/ShareOutbox/<outbox-folder>.json`, written with `.completeFileProtectionUntilFirstUserAuthentication`. Application Support because iOS may purge Caches at any time; the record is the state that says what may still be sent, so it must not share Caches' fate. The protection is the after-first-unlock one because the app reconnects in the background while the phone is locked. The payload stays in `Caches/Outbox`, as `docs/protocol.md` says and as `discard` expects: if iOS purges Caches, the record's file is missing and the entry is dropped, never sent.
+- `ios/TwinDesk/Core/Files.swift`: `importInbox` restores the list once per process before flushing; `adopt` and `queue` write a record; `flushShares` and `sendShare` remove it after a successful send; `dismissShare` discards the prompt's own copies and records; `forget` drops the forgotten computer's records and copies. A record is kept while the files sit in an open prompt, so a restart asks again. `discard` uses the one `outboxDir`. A copy with no record (shared before records existed) is left as it was, today's behaviour.
+- `docs/protocol.md` and the `docs/tests.md` row say the list survives a restart and what a record holds.
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Before: new fixture without the record code | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/test/share-records.swift -o /tmp/share-records-before` | `1` (`ShareOwner` has no member `record`) |
+| After: new fixture | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/TwinDesk/Core/ShareRecords.swift ios/test/share-records.swift -o /tmp/share-records && /tmp/share-records` | `0` |
+| Share owner | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/test/share-owner.swift -o /tmp/share-owner && /tmp/share-owner` | `0` |
+| Share targets | `swiftc ios/TwinDesk/Core/FileShareTarget.swift ios/test/file-share-targets.swift -o /tmp/file-share-targets && /tmp/file-share-targets` | `0` |
+| Share session | `swiftc ios/Share/ShareSession.swift ios/test/share-session.swift -o /tmp/share-session && /tmp/share-session` | `0` |
+| Files transfer typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | `0` |
+| Syntax of the changed Swift | `swiftc -parse ios/TwinDesk/Core/Files.swift ios/TwinDesk/Core/ShareRecords.swift ios/TwinDesk/Core/ShareOwner.swift` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- No full Xcode build, simulator, device, signing or push was used. `Files.swift`'s restore, record and discard bodies were parsed and their decisions are exercised through `ShareRecords`, but they were not run end to end on iOS.
+- If iOS purges `Caches`, the waiting copy is gone: the record is dropped at the next start and nothing is sent. The payload was not moved out of Caches.
+- The copies of a successfully sent share stay until iOS purges Caches: the transfer owns them until it finishes (unchanged).
+- The commit is local and not pushed.
+
+## iPhone waiting shares: a record that cannot be read is kept (2026-12-16, coordinator correction)
+
+Lane 610 treated a record it could not read (file protection, a read error) as damaged, and a damaged
+record deletes its waiting copy. Not readable now is not damage: `ShareRecordStore.load` leaves such a
+record for the next start, so nothing is sent and nothing is deleted.
+
+| Check | Exit |
+|---|---|
+| `ios/test/share-records.swift` with the new case | 0 |
+| Same test against lane 610's `ShareRecords.swift` | 133 |
+| `ios/test/share-owner.swift` · `ios/test/run-files-transfer-typecheck.py` | 0 · 0 |
+| `swiftc -typecheck` of every `ios/TwinDesk` source, iOS 16 simulator SDK | 0 |
+
+No Xcode build, simulator or device run.
+
+# Receipt: lane 627, iPhone waiting shares redone after the independent review
+
+- Base: `bb94a31e` (`git checkout -B t3/627-ios-waiting td/ios625-hold`), the held lane 610 change plus its record-read correction. The old branch `t3/422b8e15` is kept.
+- Finding: the waiting list's decisions lived inside `Files.swift`, so the review found real defects there and the tests could not run them. They now live in `ios/TwinDesk/Core/WaitingShares.swift`, compiled and run by `ios/test/waiting-shares.swift` with a recording transport, a fake host store and a real temporary folder.
+
+## The review's items
+
+1. **Failed or stale choice turned into another recipient.** Before: `sendShare` requeued the files under the prompt owner, and the next flush sent them to the connected computer. After: `WaitingShares.sendPrompt` removes the record first, and on a refused send puts the files back with `ask`, so `flush` prompts again and never auto-sends. Test: `stale`.
+2. **`adopt` moved the person's own file.** Before: every URL under the app container was moved into `Caches/Outbox`, so Cancel or Forget deleted the only copy. After: only `Documents/Inbox` and the app's temporary folder are moved; anything else is copied, and `discard` deletes only inside `Outbox`. Test: `adopt`.
+3. **A prompt or transfer restored twice.** Before: `importInbox` restored after a prompt could already be open, comparing only `pendingShares`. After: restore runs in `Files.init`, before the share listener accepts anything, and `WaitingShares.restore` compares its pending entries, its prompt and the live outgoing URLs. Test: `restore-live`.
+4. **An unreadable Keychain deleted every copy.** Before: `Store.readHosts` returned `[]` on any error, which restore read as "no computer paired". Probe at `bb94a31e`: `ShareOwner.restore(record, fileExists: true, hosts: [])` discarded (exit `133` on the new rule). After: `Store.hostsRead` returns nil for unreadable, restore then deletes nothing, binds no owner and is retried; adoption under it writes no ownerless record. Test: `unreadable`.
+5. **Ownerless prompt kept an ownerless record.** Before: the prompt owner was memory only. After: the acquired owner is written before the prompt (and the ownerless record is removed if it cannot be rewritten), and the prompt is skipped if neither is possible. Test: `acquire`.
+6. **A forgotten computer still named by the session was used as owner.** Before: `currentShareOwner` trusted `core.host`. After: `WaitingShares.choice` trusts the connected computer only while it is a saved pairing, else the last used, else the first; a stale session gets nothing sent. Test: `forgotten`.
+7. **Ordinary sends lost fast transfer and stranded on a transport move.** Before: `flush` passed a route, and the fast branches need `route == nil`. After: an ordinary send is the transport directly with no route; a prompt send to the connected computer checks the same session (`fileRouteSessionCurrent`), so a Bluetooth-to-Wi-Fi move keeps it. The pairing check stays. Source check in the test.
+8. **Silent record failures.** Before: `put`/`remove` returned nothing. After: both return Bool; a record that cannot be removed stops the send, a record that cannot be written leaves the in-memory behaviour. Tests: `records-fail`, `records-put`, `records-ownerless`.
+9. **Tests passed while production broke.** `WaitingShares` now holds the queue, prompt, restore, Forget and discard decisions, and `Files.swift` calls it. `ios/test/waiting-shares.swift` runs that same type; breaking a flush, Forget or discard fails it. Docs corrected in `docs/tests.md` and `docs/protocol.md`.
+10. **No retry after a refused send.** `WaitingShares.needsRetry` is set on a refused send or failed record removal; `Files` schedules one flush 2 s later while connected. Test: `retry`.
+
+## Older faults in the same path
+
+- Fixed: `ShareIn` now captures owner and route together at hello and queues the files under that owner at the end, not under whoever is connected then.
+- Fixed: `DropIn` captures the owner at the drop and adopts under it when the bytes are ready.
+- Fixed: `Link.fileSession()` reads the connected computer and its file route in one step; `Files` uses it instead of separate `core.host` / `fileRoute()` reads.
+- `Link.host` still keeps a forgotten computer until the session closes; the waiting list no longer trusts it, and no send goes to it.
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Before: unreadable store on `bb94a31e` | `swiftc ShareOwner.swift ShareRecords.swift probe.swift && ./probe` (files from `bb94a31e` in `~/orca/tmp/lane627-before`) | `133` (precondition: an unreadable store must not discard) |
+| Waiting shares (new) | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/TwinDesk/Core/ShareRecords.swift ios/TwinDesk/Core/WaitingShares.swift ios/test/waiting-shares.swift -o /tmp/waiting-shares && /tmp/waiting-shares` | `0` |
+| Share records | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/TwinDesk/Core/ShareRecords.swift ios/test/share-records.swift -o /tmp/share-records && /tmp/share-records` | `0` |
+| Share owner | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/test/share-owner.swift -o /tmp/share-owner && /tmp/share-owner` | `0` |
+| Share targets | `swiftc ios/TwinDesk/Core/FileShareTarget.swift ios/test/file-share-targets.swift -o /tmp/file-share-targets && /tmp/file-share-targets` | `0` |
+| Share session | `swiftc ios/Share/ShareSession.swift ios/test/share-session.swift -o /tmp/share-session && /tmp/share-session` | `0` |
+| Files transfer typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | `0` |
+| Whole app typecheck | `xcrun swiftc -typecheck -swift-version 5 -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios16.0-simulator -I network/bridge/include $(git ls-files 'ios/TwinDesk/*.swift')` (with the untracked `WaitingShares.swift` appended before the commit) | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- No Xcode build, simulator, device, signing or push was used. The whole app was typechecked, and the waiting decisions were run as pure code; `Files`, `ShareIn` and `DropIn` were typechecked, not driven on iOS.
+- Before the change the fixture cannot run at `bb94a31e`: the decisions were inside `Files.swift` (UIKit and the app objects), which `ios/test` cannot compile. Only item 4 has a separate before probe; the other items' before results are the review's reproductions, each now encoded in the after test.
+- The waiting copy is still in `Caches`: if iOS purges it, the record is dropped and nothing is sent. The person's original is never moved or deleted.
+
+# iPhone: ending one phone no longer cancels another phone's resume (2026-12-16, coordinator)
+
+`Peer.end` cleared `resumeUntil` for any id, so a Forget or a refused token of phone B stopped the reconnect to phone A after a dropped session. The window now has an owner (`resumeFor`), and `PairEnd.ends` decides by id. The same fault was found on Android in review 639.
+
+Tests: `ios/test/pair-commit.swift` (the decision) and `shared/test/ios-pair-lifecycle.js` (the wiring in `Peer.swift`). Not driven on a phone.
