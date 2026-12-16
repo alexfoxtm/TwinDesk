@@ -14135,3 +14135,29 @@ and 39.63 GiB. The General font change f196bf8f passed 528 of 528 local
 checks. This follow-up changes only receipt.md. The Mesh Forget synthetic
 fixture in ~/orca/tmp/mesh-forget-fixture/ is retained for modal regression
 checks, including the runner, harness, README and evidence directory.
+
+# Receipt: applog link line test made deterministic (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-64f94cda-5cfbe8850b3f500b`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 6ed2925a` to `6ed2925a36f6b4c443c3adbe0f62f785b5f88495`. Local branch `t3/stabilize-applog-link-test`. No push.
+- Task: stabilize the link-line case in `shared/test/applog.js` only. It waited on real 200 ms windows and asserted ranges, so the sample count, percentiles and moves rate depended on scheduling. `feda2f3d` was not adopted: its fixed sample could not tell p95/p99 from sorted[0].
+
+## What changed
+
+- `shared/test/applog.js`: the link-line case now drives the actual `applog.linkStats` (no runtime edit) through a hand clock. `Date.now` returns a clock advanced 10 ms per tick; `setInterval` stores the tick callback so it is called exactly 20 times for one 200 ms window; `perf_hooks.monitorEventLoopDelay` is a deterministic stub. The sample list is 1..10 twice, so p50 is 6 and p95/p99/max are 10 (p95/p99 differ from the smallest sample), lane is 1.5, queued max 1000, and 100 KvmMoves in that window read 500/s. Two further windows with the sample returning null assert no line. Every patched global and the env var are restored in `finally`. No unbounded loop: fixed tick counts only.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Normal, pinned node | `~/orca/tmp/node-22.24.0/bin/node shared/test/applog.js` | `0` (`applog: ok`); 5 repeats all `0` |
+| Mutant `sorted[0]` for p95/p99 | same, with line 262 temporarily changed | `1` (`AssertionError`: got `p95 1 ms / p99 1 ms`, expected `p95 10 ms / p99 10 ms`) |
+| Restored source | `git diff --stat -- shared/applog.js` | `0` (only `shared/test/applog.js` is modified) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The case pins `Date.now`, `setInterval`/`clearInterval` and `monitorEventLoopDelay`; it does not exercise a real timer, a real event-loop histogram or real scheduling jitter. The production `linkStats` code path is the actual one.
+- Expected values are hardcoded from the fixed 20-sample list (1..10 twice) using the percentile rule the code documents; a change to that rule needs this line updated.
+- Other cases in `shared/test/applog.js` still use real waits and were left alone per scope.
+- Scratch: `~/orca/tmp/t3-64f94cda-applog/applog-normal.log` and `applog-mutant.log` are kept (cited above); the repeat logs and the temporary applog backup were deleted.
+- No device or screen input, real data, contacts, signing, push, stash, delegation, CPU stress or heavy build was used; the only Git actions are the fast-forward and one local commit.
