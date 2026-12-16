@@ -11,6 +11,7 @@ const fs = require('fs');
 const https = require('https');
 const os = require('os');
 const path = require('path');
+const tls = require('tls');
 
 const ls = require('../localsend/core.js');
 const { API, PORT } = ls;
@@ -66,7 +67,8 @@ function raw(port, method, target, body, headers = {}, o = {}) {
     });
     req.on('error', () => resolve({ status: 0, error: true }));
     if (o.destroy) o.destroy.then(() => req.destroy());
-    if (o.hold && data) { req.write(data.subarray(0, 10)); o.hold.then(() => req.end(data.subarray(10))); } else req.end(data || undefined);
+    if (o.cut && data) { req.write(data); setTimeout(() => req.destroy(), 50); }
+    else if (o.hold && data) { req.write(data.subarray(0, 10)); o.hold.then(() => req.end(data.subarray(10))); } else req.end(data || undefined);
   });
 }
 
@@ -279,7 +281,153 @@ async function group3() {
   console.log('group 3 (off means off): ok');
 }
 
-const groups = [group1, group2, group3];
+// ---- 4. Limits: a body longer, shorter or endless, a slow sender, many sessions, a giant or broken
+// JSON body, a huge file count, a folder that can't be written. After each: no session, no part. ----
+async function group4() {
+  const n = node('Limits');
+  n.policy = (o) => n.answer(o.id, true);
+  await n.start();
+  const staging = path.join(n.o.dir, 'localsend-incoming');
+  const parts = () => (fs.existsSync(staging) ? fs.readdirSync(staging).flatMap((d) => fs.readdirSync(path.join(staging, d))).length : 0);
+  const data = Buffer.from('12345678');
+  const open = async (id, size = data.length) => {
+    const prep = await raw(n.port, 'POST', `${API}/prepare-upload`, offerOf([{ id, fileName: `${id}.bin`, data: Buffer.alloc(size) }]));
+    assert.strictEqual(prep.status, 200, id);
+    return prep.json;
+  };
+  const end = async (sid) => {
+    await until(() => !n._sessions.has(sid), 'the session is over');
+    await sleep(30);
+    assert.strictEqual(parts(), 0, 'no part is left');
+  };
+
+  // Longer than announced, in the chunked form (no length to compare): refused at the extra byte.
+  {
+    const s = await open('long');
+    const at = Date.now();
+    const over = await up(n.port, s.sessionId, 'long', s.files.long, Buffer.alloc(data.length + 1, 1), { 'Transfer-Encoding': 'chunked' });
+    assert.strictEqual(over.status, 400, `over: ${over.status}`);
+    assert.ok(Date.now() - at < 5000, 'the sender is told why, not left on a socket until it times out');
+    assert.strictEqual(n._sessions.get(s.sessionId).files.get('long').state, 'waiting', 'it may be sent again');
+    assert.strictEqual(n._sessions.get(s.sessionId).transfer.done, 0, 'no byte of a refused body counts');
+    n.cancel(`in-${s.sessionId}`);
+    await end(s.sessionId);
+  }
+  // Shorter than announced: the sender vanishes half way.
+  {
+    const s = await open('short');
+    const half = raw(n.port, 'POST', `${API}/upload?sessionId=${s.sessionId}&fileId=short&token=${s.files.short}`, data.subarray(0, 4), { 'Content-Length': String(data.length) }, { cut: true });
+    const res = await half;
+    assert.ok(res.status !== 200 || res.error, 'a short body is not a file');
+    await until(() => n._sessions.get(s.sessionId).files.get('short').state === 'waiting', 'it may be sent again');
+    assert.strictEqual(n._sessions.get(s.sessionId).transfer.done, 0);
+    n.cancel(`in-${s.sessionId}`);
+    await end(s.sessionId);
+  }
+  // Endless: a body that never says it is done is cut at what was offered.
+  {
+    const s = await open('endless');
+    const huge = Buffer.alloc(1024 * 1024, 3);
+    const at = Date.now();
+    const res = await up(n.port, s.sessionId, 'endless', s.files.endless, huge, { 'Transfer-Encoding': 'chunked' });
+    assert.strictEqual(res.status, 400, `endless: ${res.status}`);
+    assert.ok(Date.now() - at < 5000, 'an endless body is answered, not held');
+    assert.strictEqual(n._sessions.get(s.sessionId).transfer.done, 0);
+    n.cancel(`in-${s.sessionId}`);
+    await end(s.sessionId);
+  }
+  // A slow sender: nothing arrives for the socket's idle time, so the connection is ended, not kept.
+  {
+    const s = await open('slow', 1024 * 1024);
+    const started = Date.now();
+    const slow = raw(n.port, 'POST', `${API}/upload?sessionId=${s.sessionId}&fileId=slow&token=${s.files.slow}`, Buffer.alloc(1024 * 1024, 4), {}, { hold: new Promise(() => {}) });
+    const res = await slow;
+    assert.ok(res.status !== 200 && Date.now() - started >= 25_000, `slow: ${res.status} after ${Date.now() - started}ms`);
+    await until(() => n._sessions.get(s.sessionId).files.get('slow').state === 'waiting', 'it may be sent again');
+    assert.strictEqual(n._sessions.get(s.sessionId).transfer.done, 0);
+    n.cancel(`in-${s.sessionId}`);
+    await end(s.sessionId);
+  }
+  // Four sessions at most: the fifth is refused without a question; when one ends, it may ask.
+  {
+    const sids = [];
+    for (let i = 0; i < 4; i++) {
+      const s = await open(`many${i}`);
+      sids.push(s.sessionId);
+    }
+    const asked = n.offered.length;
+    assert.strictEqual((await raw(n.port, 'POST', `${API}/prepare-upload`, offerOf([{ id: 'm', fileName: 'm', data }]))).status, 409);
+    assert.strictEqual(n.offered.length, asked, 'the fifth is not asked about');
+    n.cancel(`in-${sids[0]}`);
+    await end(sids[0]);
+    const fifth = await open('fifth');
+    n.cancel(`in-${fifth.sessionId}`);
+    for (const sid of sids.slice(1)) n.cancel(`in-${sid}`);
+    await end(fifth.sessionId);
+    for (const sid of sids.slice(1)) await end(sid);
+  }
+  // A giant JSON body, with a length and without one.
+  {
+    const big = Buffer.from(JSON.stringify({ info: rawInfo, files: {}, pad: 'x'.repeat(5 * 1024 * 1024) }));
+    const withLength = await raw(n.port, 'POST', `${API}/prepare-upload`, big);
+    assert.ok(withLength.status === 400 || withLength.error, `big: ${withLength.status}`);
+    const chunked = await raw(n.port, 'POST', `${API}/prepare-upload`, big, { 'Transfer-Encoding': 'chunked' });
+    assert.ok(chunked.status === 400 || chunked.error, `big chunked: ${chunked.status}`);
+    assert.strictEqual(n._sessions.size, 0);
+    assert.strictEqual(parts(), 0);
+  }
+  // Broken JSON: an array, null, a string, a truncated body.
+  for (const body of ['[]', 'null', '"x"', '{', '{"info":1}', '\u0000\u0001']) {
+    const res = await raw(n.port, 'POST', `${API}/prepare-upload`, Buffer.from(body));
+    assert.strictEqual(res.status, 400, body);
+  }
+  // A huge file count: 5001 is not an offer; 5000 is, and is the person's question.
+  {
+    const files = (count) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`k${i}`, { id: `k${i}`, fileName: `f${i}.txt`, size: 0 }]));
+    assert.strictEqual((await raw(n.port, 'POST', `${API}/prepare-upload`, { info: rawInfo, files: files(5001) })).status, 400);
+    const many = await raw(n.port, 'POST', `${API}/prepare-upload`, { info: rawInfo, files: files(5000) });
+    assert.strictEqual(many.status, 200);
+    assert.strictEqual(n._sessions.get(many.json.sessionId).files.size, 5000);
+    n.cancel(`in-${many.json.sessionId}`);
+    await end(many.json.sessionId);
+  }
+  // The folder can't be written: the offer is accepted, the file is not kept, and the person can be told.
+  {
+    const ro = path.join(tmp, 'read-only');
+    fs.mkdirSync(ro);
+    fs.chmodSync(ro, 0o500);
+    const r = node('ReadOnly', { saveDir: () => path.join(ro, 'inside') });
+    await r.start();
+    const prep = await raw(r.port, 'POST', `${API}/prepare-upload`, offerOf([{ id: 'ro', fileName: 'ro.txt', data }]));
+    assert.strictEqual(prep.status, 200);
+    const res = await up(r.port, prep.json.sessionId, 'ro', prep.json.files.ro, data);
+    assert.strictEqual(res.status, 500, 'it says it could not store it');
+    assert.strictEqual(r._sessions.get(prep.json.sessionId).files.get('ro').state, 'waiting');
+    assert.strictEqual(parts(), 0);
+    r.cancel(`in-${prep.json.sessionId}`);
+    await until(() => !r._sessions.has(prep.json.sessionId), 'the session is over');
+    fs.chmodSync(ro, 0o700);
+    r.stop();
+  }
+  // Hundreds of connections at once: the excess is dropped, and the node still answers after.
+  {
+    const at = Date.now();
+    const held = await Promise.all(Array.from({ length: 120 }, () => new Promise((resolve) => {
+      const s = tls.connect({ host: '127.0.0.1', port: n.port, rejectUnauthorized: false });
+      s.once('secureConnect', () => resolve(s));
+      s.once('error', () => resolve(null));
+    })));
+    for (const s of held) if (s) s.destroy();
+    let answer = null;
+    for (let i = 0; i < 100 && !answer; i++) { const r = await raw(n.port, 'GET', `${API}/info`); if (r.status === 200) answer = r; else await sleep(100); }
+    assert.ok(answer, `it answers again after ${Date.now() - at}ms`);
+    assert.ok(n._server.listening);
+  }
+  n.stop();
+  console.log('group 4 (limits): ok');
+}
+
+const groups = [group1, group2, group3, group4];
 
 (async () => {
   for (const group of groups) await group();

@@ -948,7 +948,10 @@ class LocalSend extends EventEmitter {
       f.state = 'waiting'; // the sender may send this file again
       if (counted) this._progress(session, true); // what was shown of it is taken back
       if (bad) return this._reply(res, 422, { message: 'Checksum mismatch' });
-      if (res.destroyed || !req.socket || req.socket.destroyed) return undefined; // it hung up: nobody to tell
+      if (res.destroyed) return undefined; // it hung up: nobody to tell
+      // The request stream can be gone (pipeline destroyed it) while the answer can still be
+      // written. Say why it failed instead of leaving the sender on a socket that times out.
+      if (!res.socket || res.socket.destroyed) { res.destroy(); return undefined; }
       res.setHeader('Connection', 'close');
       return this._reply(res, failed.code === 'size' ? 400 : 500, { message: failed.code === 'size' ? 'Size mismatch' : 'Upload interrupted' });
     }
