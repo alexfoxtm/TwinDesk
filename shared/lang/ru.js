@@ -3071,7 +3071,7 @@
   "Right-click a file for Copy, Copy to… and Move to…": "Правый щелчок по файлу: Копировать, Копировать в… и Переместить в…",
   "Drop on a device in the share corner to send it to its Downloads": "Бросьте на устройство в углу «Поделиться», чтобы отправить в его «Загрузки»",
   "Shake a file: the shelf opens in the top-right corner": "Встряхните файл: полка откроется в правом верхнем углу",
-  "It lists received files newest first, with the latest backed-up photo at the top": "Полученные файлы идут сначала новые, последнее фото из резервной копии остаётся сверху",
+  "It lists received files newest first": "Полученные файлы идут сначала новые",
   "Drag an item out to another app, or use Show in Finder": "Перетащите элемент в другое приложение или нажмите «Показать в Finder»",
   "A mark on the right edge stays while the shelf holds a received file": "Пока на полке есть полученный файл, справа остаётся метка",
   "Back to the shelf": "Назад к полке",

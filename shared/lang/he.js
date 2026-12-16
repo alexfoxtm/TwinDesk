@@ -2831,7 +2831,7 @@
   "Right-click a file for Copy, Copy to… and Move to…": "לחץ לחיצה ימנית על קובץ עבור העתק, העתק אל… והעבר אל…",
   "Drop on a device in the share corner to send it to its Downloads": "שחרר על מכשיר בפינת השיתוף כדי לשלוח לתיקיית ההורדות שלו",
   "Shake a file: the shelf opens in the top-right corner": "נער קובץ: המדף נפתח בפינה הימנית העליונה",
-  "It lists received files newest first, with the latest backed-up photo at the top": "קבצים שהתקבלו מהחדש לישן, והתמונה האחרונה מגיבוי נשארת למעלה",
+  "It lists received files newest first": "קבצים שהתקבלו מהחדש לישן",
   "Drag an item out to another app, or use Show in Finder": "גרור פריט לאפליקציה אחרת או השתמש ב\"הצג ב-Finder\"",
   "A mark on the right edge stays while the shelf holds a received file": "סימון בקצה הימני נשאר כל עוד המדף מחזיק קובץ שהתקבל",
   "Back to the shelf": "חזרה למדף",

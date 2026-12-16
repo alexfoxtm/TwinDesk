@@ -124,14 +124,17 @@ test('the steps describe what the Mac shelf does, not the retired holding shelf'
 });
 
 // mac/file-shelf-receipts.js pins the latest backed-up photo first whatever its time, and alone it
-// does not leave the edge mark (a photo row counts only when it was also received). The steps must
-// say so: the order belongs to the received files, and the mark is for a received file.
-test('the steps qualify the order and the edge mark to received files', () => {
+// does not leave the edge mark (a photo row counts only when it was also received). But the tab is
+// shared by Direct and Mesh, and only Direct supplies a photo (mac/main.js; mac/mesh/main.js does
+// not), so the steps say only what both shelves do: the order belongs to the received files, the
+// photo row stays Direct's own, and the mark is for a received file.
+test('the steps qualify the order and the edge mark to received files, and promise no photo', () => {
   const { steps } = mount();
   const order = steps.find((s) => /newest first/i.test(s.textContent));
   assert.ok(order, 'a step gives the order');
   assert.match(order.textContent, /received files/i, 'the order is the received files');
-  assert.match(order.textContent, /photo/i, 'the pinned backed-up photo is named');
+  assert.equal(order.textContent, 'It lists received files newest first', 'the shared step is mode-neutral');
+  assert.doesNotMatch(order.textContent, /photo/i, 'no photo: Mesh has no photo row, so the shared step cannot promise one');
   const mark = steps.find((s) => /right edge/i.test(s.textContent));
   assert.ok(mark, 'a step gives the mark');
   assert.match(mark.textContent, /received file/i, 'the mark is for a received file');

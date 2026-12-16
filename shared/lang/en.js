@@ -3071,7 +3071,7 @@
   "Right-click a file for Copy, Copy to… and Move to…": "Right-click a file for Copy, Copy to… and Move to…",
   "Drop on a device in the share corner to send it to its Downloads": "Drop on a device in the share corner to send it to its Downloads",
   "Shake a file: the shelf opens in the top-right corner": "Shake a file: the shelf opens in the top-right corner",
-  "It lists received files newest first, with the latest backed-up photo at the top": "It lists received files newest first, with the latest backed-up photo at the top",
+  "It lists received files newest first": "It lists received files newest first",
   "Drag an item out to another app, or use Show in Finder": "Drag an item out to another app, or use Show in Finder",
   "A mark on the right edge stays while the shelf holds a received file": "A mark on the right edge stays while the shelf holds a received file",
   "Back to the shelf": "Back to the shelf",

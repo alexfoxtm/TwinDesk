@@ -3071,7 +3071,7 @@
   "Right-click a file for Copy, Copy to… and Move to…": "Haz clic derecho en un archivo para Copiar, Copiar en… y Mover a…",
   "Drop on a device in the share corner to send it to its Downloads": "Suelta sobre un dispositivo en la esquina de compartir para enviarlo a sus Descargas",
   "Shake a file: the shelf opens in the top-right corner": "Agita un archivo: la bandeja se abre en la esquina superior derecha",
-  "It lists received files newest first, with the latest backed-up photo at the top": "Los archivos recibidos, lo más reciente primero; la última foto copiada queda arriba",
+  "It lists received files newest first": "Los archivos recibidos, lo más reciente primero",
   "Drag an item out to another app, or use Show in Finder": "Arrastra un elemento a otra app o usa Mostrar en el Finder",
   "A mark on the right edge stays while the shelf holds a received file": "Una marca en el borde derecho permanece mientras la bandeja tenga un archivo recibido",
   "Back to the shelf": "Volver a la bandeja",

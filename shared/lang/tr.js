@@ -3071,7 +3071,7 @@
   "Right-click a file for Copy, Copy to… and Move to…": "Kopyala, Şuraya kopyala… ve Şuraya taşı… için dosyaya sağ tıklayın",
   "Drop on a device in the share corner to send it to its Downloads": "İndirilenler klasörüne göndermek için paylaşma köşesindeki bir cihaza bırakın",
   "Shake a file: the shelf opens in the top-right corner": "Bir dosyayı sallayın: raf sağ üst köşede açılır",
-  "It lists received files newest first, with the latest backed-up photo at the top": "Alınan dosyalar en yeni önce, son yedeklenen fotoğraf en üstte kalır",
+  "It lists received files newest first": "Alınan dosyalar en yeni önce",
   "Drag an item out to another app, or use Show in Finder": "Bir öğeyi başka bir uygulamaya sürükleyin veya Finder'da göster'i kullanın",
   "A mark on the right edge stays while the shelf holds a received file": "Raf alınan bir dosyayı tutarken sağ kenarda bir işaret kalır",
   "Back to the shelf": "Rafa dön",

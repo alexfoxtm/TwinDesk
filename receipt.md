@@ -12894,3 +12894,46 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0, the `.nod
 - The eight translations are new text checked by the key and placeholder tests, not by native speakers.
 - The rendered check was run on this Mac's Chrome only; Chrome is local, not hosted CI.
 - No device or screen input, real data, signing, stash, push, delegation or heavy build was used. The only Git action is a local commit on top of `2b1b5ecf`.
+
+---
+
+# Receipt R7: the File Shelf order step is mode-neutral (File Shelf R3 HOLD) (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-6f1f415f-ac55e1e18167f8d5`, branch `t3/refresh-received-items-illustration`, base `4e93e8d6`. Local commit only; no push.
+- HOLD: `shared/ui-shelf.js` promised the pinned photo in a step shown in Mesh too, but only Direct supplies a photo.
+- Scope: the nine `shared/lang/*.js` catalogs, `shared/ui-shelf.js`, `shared/test/ui-shelf-tab.js`, a comment in `mac/file-shelf-receipts.js`, `docs/tests.md`, this receipt. No shelf, transport, IPC, window, CSS or edge-mark behaviour changed.
+
+## HOLD
+
+`mac/main.js` creates the shelf with a photo getter (`() => photoBackup?.latest()`, plus its recheck); `mac/mesh/main.js` does not, so Mesh's shelf has no pinned photo row. The tab is the same `shared/ui-shelf.js` in both windows (`mac/control.html` and `mac/mesh/control.html` both load it), so its order step promised something half its readers can never see. The photo itself stays pinned in Direct, first whatever its time, and alone it still leaves the edge mark off (`mac/file-shelf-receipts.js`, unchanged).
+
+## What changed
+
+- `It lists received files newest first, with the latest backed-up photo at the top` → `It lists received files newest first` in `shared/ui-shelf.js` and all nine catalogs. Each translation keeps its existing wording for the received order and drops only the photo clause.
+- `shared/test/ui-shelf-tab.js`: the order test now pins the exact mode-neutral string and asserts no photo is promised; its comment says why (Direct has one, Mesh does not).
+- `mac/file-shelf-receipts.js`: the comment that said the tab's steps say exactly that the photo is pinned now says the shared step gives only the received order, because only Direct supplies a photo.
+- `docs/tests.md`: the File Shelf tab row says the order step names the received files and no photo.
+
+## Regression first (AGENTS 1.4)
+
+The order test was changed before the UI or catalogs. Before: exit 1, 6 pass, 1 fail, `AssertionError` in `the steps qualify the order and the edge mark to received files, and promise no photo`. After: exit 0, 7 pass, 0 fail.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0, the `.node-version` pin). Logs in `~/orca/tmp/t3-shelf-r3-logs`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Shelf tab (regression) | `node shared/test/ui-shelf-tab.js` | `1` before (6 pass, 1 fail), `0` after (7 pass, 0 fail) |
+| i18n catalogs | `node shared/test/i18n.js` | `0` (3919 catalog entries passed) |
+| Mac texts | `node shared/test/mac-i18n.js` | `0` |
+| Mac shelf receipts | `node mac/test/file-shelf-receipts.js` | `0` (6 pass, 0 fail) |
+| Mac shelf | `node mac/test/file-shelf.js` | `0` (5 pass, 0 fail) |
+| Syntax | `node --check` on the three changed `.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The eight translations are the existing reviewed text with the photo clause removed, checked by the key and placeholder tests, not by native speakers.
+- The tab test is synthetic (a stub DOM): no rendered tab, window or shelf was opened. The drawing and CSS did not change, so the rendered shelf check was not rerun.
+- No device or screen input, real data, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit on top of `4e93e8d6`.

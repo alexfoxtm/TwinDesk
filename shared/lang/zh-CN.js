@@ -3071,7 +3071,7 @@
   "Right-click a file for Copy, Copy to… and Move to…": "右键点击文件可拷贝、拷贝到…和移动到…",
   "Drop on a device in the share corner to send it to its Downloads": "放到共享角里的设备上，即发送到它的“下载”",
   "Shake a file: the shelf opens in the top-right corner": "摇动文件：文件架在右上角打开",
-  "It lists received files newest first, with the latest backed-up photo at the top": "已接收的文件按最新在前，最近备份的照片留在顶部",
+  "It lists received files newest first": "已接收的文件按最新在前",
   "Drag an item out to another app, or use Show in Finder": "把项目拖到其他应用，或使用“在访达中显示”",
   "A mark on the right edge stays while the shelf holds a received file": "文件架有已接收的文件时，右边缘会保留一个标记",
   "Back to the shelf": "返回文件架",
