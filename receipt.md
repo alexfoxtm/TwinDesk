@@ -18013,6 +18013,7 @@ The red run (exit `1`, 46 pass, 2 fail) is recorded in the source lane commit `c
 | Syntax | `node --check shared/ui-messages.js` | `0` |
 
 
+
 ---
 
 # Receipt: Deck Add space menu / updater hand-off, two review gaps (SubQ implementation sub-agent)
@@ -18090,6 +18091,7 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH=~/
 | Multi-device receive set | `node --test mac/mesh/test/dropset.test.js` | `0` |
 | Mutant: API handler cut from the send path | temp worktree at `a672d054`, `shared/localapi.js` `POST /v1/send` answers `sent` without calling `actions.send`, then `node --test mac/test/localapi-send-peer.test.js` | `1` (6 fail; first `timed out waiting for a.txt to arrive`) |
 | Syntax | `node --check mac/test/localapi-send-peer.test.js` | `0` |
+
 | Whitespace | `git diff --check` | `0` |
 
 ## Limits
@@ -18845,6 +18847,7 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
 - The `still()` test proves the owner identity is not moved by a detached control; it does not reproduce the reviewer's timer sequence, which is not reachable through the mixer's public updates (see above).
 - The IPC and `setRoute` tests stub Electron and the sound classes: they prove the hand-off, not a live Electron main process or audio output.
 - Multi-device drop state was read from `mac/mesh/audioset.js` and `shared/sound-mesh.js` (`mixOf` → `v.remote || null`); no mesh device was run.
+
 
 
 
