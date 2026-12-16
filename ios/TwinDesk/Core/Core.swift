@@ -121,6 +121,8 @@ final class Core: ObservableObject, LinkEvents {
         if on { offScreenWork?.cancel(); offScreenWork = nil; unfocused = false; Notifier.shared.cancel("net.need") }
         // Back in front: revalidate the OS permission, wherever the return happens.
         if on { laptopPower.refresh() }
+        computers.setFront(on) // a page's 30-second ask only while it is shown
+        mesh.setFront(on)
         quietCheck()
         if on {
             autoConnectTailnet()

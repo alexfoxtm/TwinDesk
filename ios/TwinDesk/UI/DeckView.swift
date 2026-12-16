@@ -299,9 +299,11 @@ struct DeckScreen: View {
             guard f != nil else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { if flash == f { withAnimation { flash = nil } } }
         }
-        .task {
+        .task(id: core.connected) {
+            // Only while a computer is there to answer: a disconnected Deck has nothing to ask.
+            guard core.connected else { return }
             while !Task.isCancelled {
-                if core.connected && core.deck.layout != nil { core.deck.askState() }
+                if core.deck.layout != nil { core.deck.askState() }
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }

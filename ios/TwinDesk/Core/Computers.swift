@@ -3,7 +3,7 @@ import Foundation
 
 // The authenticated Mac's read-only roster. The connection route owns every reply and timer.
 final class Computers: Feature {
-    struct Device: Identifiable {
+    struct Device: Identifiable, Equatable {
         let id: String
         let name: String
         let os: String
@@ -13,17 +13,22 @@ final class Computers: Feature {
 
     private(set) var devices: [Device] = []
     private var route: Link.FileRoute?
-    private var looking = 0
-    private var timer: Timer?
+    private var poll = LookPoll()
     var visible: Bool { route.map { core.link.fileRouteCurrent($0) } == true && !devices.isEmpty }
 
-    func look(_ on: Bool) {
-        looking = max(0, looking + (on ? 1 : -1))
+    func look(_ on: Bool) { syncPoll(poll.look(on)) }
+    func setFront(_ on: Bool) { syncPoll(poll.setFront(on)) }
+
+    // The 30-second ask runs only while the page is looked at, in front, and a
+    // session answers (IdleWork.swift LookPoll): it starts when all three hold and
+    // stops when one ends.
+    private var timer: Timer?
+    private func syncPoll(_ polling: Bool) {
         timer?.invalidate()
         timer = nil
-        guard looking > 0 else { return }
+        guard polling else { return }
         ask()
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.ask() }
+        timer = Timer.scheduledTimer(withTimeInterval: LookPoll.every, repeats: true) { [weak self] _ in self?.ask() }
     }
 
     private func ask() {
@@ -34,12 +39,13 @@ final class Computers: Feature {
     override func onWelcome(_ host: Computer, _ m: JSON) {
         devices = []
         route = nil
-        if looking > 0 { ask() }
+        syncPoll(poll.link(true))
     }
 
     override func onClosed() {
         devices = []
         route = nil
+        syncPoll(poll.link(false))
         core.changed()
     }
 
@@ -49,7 +55,7 @@ final class Computers: Feature {
         if m["_meshReset"] as? Bool == true {
             devices = []
             route = captured
-            if looking > 0 { ask() }
+            if poll.polling { ask() }
             core.changed()
             return true
         }
@@ -66,7 +72,10 @@ final class Computers: Feature {
             next.append(Device(id: id, name: name, os: os, online: member.bool("online"), connected: member.bool("self")))
         }
         route = captured
-        devices = next.sorted { a, b in a.connected != b.connected ? a.connected : a.name.localizedStandardCompare(b.name) == .orderedAscending }
+        let sorted = next.sorted { a, b in a.connected != b.connected ? a.connected : a.name.localizedStandardCompare(b.name) == .orderedAscending }
+        // Every 30 s the roster comes again: redraw only when it says something new.
+        guard sorted != devices else { return true }
+        devices = sorted
         core.changed()
         return true
     }

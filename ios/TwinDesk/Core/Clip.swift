@@ -67,13 +67,14 @@ final class Clip: Feature {
         peerAccepts = false
         peerImages = false
         sendPolicy()
-        startWatching()
+        watchSession(true)
     }
 
     override func onClosed() {
         peerAccepts = false
         peerImages = false
         pic = nil
+        watchSession(false) // the session is gone: nothing can be copied to it
     }
 
     override func onMessage(_ t: String, _ m: JSON) -> Bool {
@@ -166,11 +167,19 @@ final class Clip: Feature {
 
     // ---- the iPhone's copies ----
 
-    // The clipboard's change count, once a second while we run (it's free: no paste prompt).
-    private func startWatching() {
-        if watch != nil { return }
-        watch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.check() }
-        watch?.tolerance = 0.5 // iOS may fold it into other wakeups (battery)
+    // The clipboard's change count, once a second while a session is up (it's free: no
+    // paste prompt), and not one wake more: without one a copy can go nowhere
+    // (IdleWork.swift PasteWatch).
+    private var watchGate = PasteWatch()
+    private func watchSession(_ connected: Bool) {
+        let run = watchGate.update(connected: connected)
+        if run, watch == nil {
+            watch = Timer.scheduledTimer(withTimeInterval: PasteWatch.every, repeats: true) { [weak self] _ in self?.check() }
+            watch?.tolerance = 0.5 // iOS may fold it into other wakeups (battery)
+        } else if !run {
+            watch?.invalidate()
+            watch = nil
+        }
     }
 
     func appBecameActive() { check() }
