@@ -19344,3 +19344,103 @@ to be done.
 ## Deck, Mixer and browser keyboard check on one tree (2026-12-16)
 
 Coordinator integration of the Deck picker, gesture, Add space and live-tile work, the Mixer Sync row hand-off and the Chrome keyboard check on fork main `72f444d0`. One change on top of the lanes: the Chrome check's only expected failure, "a chosen action lands the keyboard on the new tile", is fixed by the Deck work here, so it left the expected list and now fails the run if it comes back. The command's description in `docs/tests.md` no longer announces two expected faults.
+
+
+# Receipt: Deck layout pushes during the 300 ms save window (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-1ba876fc-3cb4293813499e5b`, branch `t3/635-deck-merge`, clean at `e1343f71` (`td/deck634`, fork main plus the finished Deck work). No push, no stash.
+- Commits: `7684bf98` (the review's A, B, C and the no-op save rule), then the merge commit on top.
+
+## The fault and the fix
+
+A local edit is drawn at once and saved 300 ms later as the whole layout. A layout the phone pushed inside that window was ignored (`!saveTimer` in the render handler), and the save then overwrote it: the phone's edit was lost on both sides.
+
+`change()` now keeps every edit that really changed the layout as the function that made it, with the space, page and tile the person was on when it ended. When a push arrives while that save waits, `mergeInto()` keeps the pushed layout and runs those functions again on it. Each edit was made id-based so it finds its space, page, tile, layout or set again (`spaceById`, `pageById`, `onPage`, `onSpace`, `onLayout`, and `set` looking its tile up by id). The queued 300 ms save then sends the merged layout once; our own echo is recognised by `sent`, so nothing loops.
+
+Conflict rule: the same field of the same tile edited on both sides keeps the local value, the later one the person sees. A tile the phone deleted stays deleted (the local edit finds nothing). A tile added on either side stays. Two tiles in one place are settled by `M.normalize()`, as everywhere else.
+
+A push while a field has the keyboard no longer needs a pending save to be kept: the layout is kept and drawn once the field is left, because `paint()` already refuses to replace a field being typed in.
+
+## A, B, C (commit `7684bf98`)
+
+- A save is queued only when the layout really changed: the check is in `change()`, the one place that queues it.
+- A page-tab drop rechecks that the page still exists, and a cell drop rechecks what the cell holds now versus when it was drawn (an unseen tile is never swapped with).
+- A keyboard move is refused while a gesture is held or the tile is gone.
+
+## Proof (exits read from the logs)
+
+`DECK_SRC` was pointed at `git show e1343f71:shared/ui-deck.js`.
+
+| Check | On e1343f71 | On the fix |
+|---|---|---|
+| `node shared/test/ui-deck-merge.js` (17 checks) | exit 1, 17 FAIL | exit 0, 17 ok |
+| `shared/test/ui-deck-refresh.js` | exit 0 | exit 0 |
+| `shared/test/ui-deck-drag-refresh.js` | exit 0, 58/58 | exit 0, 58/58 |
+| `shared/test/ui-deck-field.js`, `-grid.js`, `-menu.js`, `-picker.js` | exit 0 each | exit 0 each |
+| `shared/test/deck.js`, `shared/test/deck-catalog.js` | exit 0 each | exit 0 each |
+| `node shared/test/deck-browser-focus.js` (Chrome, not edited here) | not run on e1343f71 | exit 0, 58/58 checks, 31.4 s |
+
+Taking the merge out of the fixed page (a temporary copy that ignores a push while a save waits) fails 12 of the 17 checks, exit 1: the first save has only the local edit (the pushed tile edit is `Beta`, not `Beta from phone`) and a phone-deleted tile comes back from the local edit. Taking out only the no-op check in `change()` fails 1 check, exit 1 (the keyboard move into the grid edge saves): the drops still hold because they recheck their page and cell themselves, so the no-op check is the general net under every other control.
+
+## The other direction (reported, not fixed)
+
+- Phone over computer: the phone replaces its whole layout on every `deck.layout` (`android/.../Deck.kt:207-209`, `ios/TwinDesk/Core/Deck.swift:46-48`) and sends its whole layout on every edit (`Deck.kt:249`, `Deck.swift:97`), while the computer trusts it whole in `shared/deck.js:134` (`on(T.DECK_SAVE, ... setLayout(M.fromDevice(this.layout, m.layout)))`). A phone save built from a layout the computer has already moved past overwrites the computer's newer one; there is no merge on either side of that path.
+- Two computers in Multi-device: each computer keeps its own `settings.deck` and its own Deck page (`mac/mesh/main.js:1105-1109`, one Deck per phone link via `deck.add`, `mac/mesh/ipc.js:756`), and `deck.layout` goes only to devices with a Deck session, never to another computer's page. So the loss is the same per-computer page race, not a cross-computer merge; nothing merges two computers' layouts.
+
+## Limits
+
+- The test mounts a synthetic DOM with a stand-in UI kit; no real browser or phone ran. The Chrome check covers the real browser but not these new cases.
+- The reverse-direction paths above are code-read, not reproduced with a running phone.
+
+# Receipt: the Deck browser check proves what it reports, round 2 (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3c949637-f2e1f56d51ed49d3`, `git checkout -B t3/622-chrome td/deck634` from a clean tree, HEAD `e1343f71`. No push, no stash.
+
+## What was wrong and what changed
+
+- **The runner could pass on nothing** (`deck-browser-focus.js`). It ignored each case's exit status, so a broken Deck init gave `22/22` and exit 0, and `CHROME=/usr/bin/false` gave `0/0` and exit 0. A case now passes only when it exits successfully (or its only failures are known ones), prints its summary, and reports exactly its expected number of checks (`EXPECTED`, one entry per case); a page exception, a missing report, a short or long report is a failure. Skipping is still only for no Chrome or no WebSocket.
+- **A stalled navigation could orphan Chrome** (`cdp.js:133`). `Page.loadEventFired` was awaited apart from `Page.navigate`, so its later rejection was unhandled and Node exited before the case's `finally`. `openPage` now waits on lifecycle events with the `loaderId` the navigation returned (about:blank's own load can no longer be taken for it, which is also why the mount helpers were sometimes undefined), and both outcomes are always consumed. `startDrag` guards its intercepted-drag wait the same way. `launch` also registers an `exit` guard (and keeps the signal guard) that kills only the Chrome it started and removes its profile.
+- **Three cases claimed more than they did**: `mixer.js` faked a drop with the speaker list still present; `deck-drag-resize.js` pushed a layout it never asserted and ended with a check that passed on an earlier save; `messages-actions.js` said Enter and clicked. Each now asserts a fresh result, and `stalled-load.js` proves the stall and the exit guard.
+- `docs/tests.md`: the browser row now says what the cases do and that a case must report its full count.
+
+## Findings, none of them a Deck page fault
+
+- **Mixer drop.** With the real `remote: null` (no speaker list) three checks failed, as the review said. The page's documented behaviour is the honest one: a hidden gear is replaced by nothing, the device tick keeps the keyboard by identity, and a retired row's pending commit is dropped. The fixture was wrong, not the page, and is corrected. No fault to report.
+- **Resize push.** The pushed layout is intentionally ignored while a resize save is pending (`shared/ui-deck.js`: "the pending save would drop and then overwrite an incoming layout"). The case now lets that save land before pushing, then asserts the pushed label is painted. No fault.
+- **Final resize.** The last check read `saves.at(-1)`, which could be the earlier 2b save; it now reads only saves after the resize, and taking the resize out fails it (`14/15`).
+
+## Each case can fail (one mutation, scratch copy of the page)
+
+| Case | Mutation in a scratch copy | Result |
+|---|---|---|
+| `deck-picker.js` | the search field refuses focus | exit 1, 12/14 |
+| `deck-drag-resize.js` | `macshare.deckSave` records nothing | exit 1, 12/15 |
+| `deck-drag-resize.js` | the final resize taken out | exit 1, 14/15 (`resizing still works...`) |
+| `deck-menu-updater.js` | a capture Escape handler stops the updater closing | exit 1 |
+| `messages-actions.js` | the `sms.thread` hub reply dropped | exit 1, 9/10 |
+| `mixer.js` | after a render, focus the first range when the keyboard was lost | exit 1, 8/12 |
+| `stalled-load.js` | a normal page instead of the one that never loads | exit 1, 1/2 |
+
+## Item 1, the two runs
+
+| Check | Command | Exit |
+|---|---|---|
+| Broken Deck init, old runner | `node runner-old.js` (`e1343f71`'s runner, `pages.js` throwing in `__mountDeck`) | `0` (`22/22`, the review's finding) |
+| Broken Deck init, new runner | `node runner-new.js`, same page | `1` (three cases exited 1, reported 0 checks) |
+| No working browser | `CHROME=/usr/bin/false node shared/test/deck-browser-focus.js` | `1` (`0/0`, five cases exited 1 with no report) |
+
+## Full runs
+
+| Run | Exit | Time |
+|---|---|---|
+| Five in a row | `0` each (63/63) | 40 s, 51 s, 45 s, 56 s, 53 s |
+| Beside `nice -n 10 node shared/test/kvm-moves.js` | `0` (63/63) | 57 s (`kvm-moves` exit 0) |
+
+## No Chrome left
+
+After the runs: `ps -A -o pid,command | rg 'user-data-dir=.*/(deck|mixer|msg)-browser-case'` matched nothing (exit 1), so no Chrome of the harness was running. Each case's `close` removes its own `mkdtemp` profile; a few old `profile*` directories from earlier killed runs remain in the temp page directories, with no process using them.
+
+## Limits
+
+- Headless Chrome 159 on this Mac; the bridge is fake and every state is fixture data. No screen reader, accessibility tree or real audio device ran.
+- The exit guard was measured through a child process that exits at once, not through every possible crash path.

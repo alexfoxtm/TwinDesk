@@ -83,6 +83,10 @@ const STATE = (layout) => ({ deck: { layout, can: [], caps: {}, platform: 'mac',
     await cdp.mouse(inst.conn, sid, 'mousePressed', handle.x, handle.y, { button: 'left', buttons: 1, clickCount: 1 });
     await cdp.mouse(inst.conn, sid, 'mouseMoved', handle.x + 40, handle.y + 40, { button: 'left', buttons: 1 });
     await settle(h);
+    // Let the resize's own save land first: with a save pending, an incoming layout is ignored
+    // by design (shared/ui-deck.js), so the push below would never be drawn.
+    const savesAfterMove = await evalIn(h, `window.__log.saves.length`);
+    await until(h, `window.__log.saves.length > ${savesAfterMove}`, 2000);
     await evalIn(h, `__watchStage()`);
     const beforeArrivals = await evalIn(h, `window.__mut`);
     const fetches2 = await evalIn(h, `window.__log.deckState.length`);
@@ -100,6 +104,7 @@ const STATE = (layout) => ({ deck: { layout, can: [], caps: {}, platform: 'mac',
     check('after the release the held state is drawn exactly once', resizeAfter === beforeArrivals + 1, { beforeArrivals, resizeAfter });
     check('the resize saved a bigger size', sizeSaved && (sizeSaved[0] > 1 || sizeSaved[1] > 1), sizeSaved);
     check('the deferred mixer level is painted after the resize', (await mixerBar()) === '60%', { bar: await mixerBar() });
+    check('the pushed layout label is painted after the resize', await evalIn(h, `[...document.querySelectorAll('.deck-tile')].some((n) => n.textContent.includes('Volume pushed'))`));
 
     // ---- 2c. the dragged tile is removed mid-drag ----
     await mount(LAYOUT());
@@ -121,15 +126,16 @@ const STATE = (layout) => ({ deck: { layout, can: [], caps: {}, platform: 'mac',
     await until(h, `!!document.querySelector('.deck-tile[data-tile="vol"] .deck-resize')`);
     const handle2 = await rect(h, '.deck-tile[data-tile="vol"] .deck-resize');
     const canResize = !!handle2;
+    // A save from this resize only: the earlier one in 2b must not make this check pass.
+    const savesBefore2 = await evalIn(h, `window.__log.saves.length`);
     if (canResize) {
       await cdp.mouse(inst.conn, sid, 'mouseMoved', handle2.x, handle2.y, { button: 'none' });
       await cdp.mouse(inst.conn, sid, 'mousePressed', handle2.x, handle2.y, { button: 'left', buttons: 1, clickCount: 1 });
       await cdp.mouse(inst.conn, sid, 'mouseMoved', handle2.x + 40, handle2.y + 40, { button: 'left', buttons: 1 });
-      const savesBefore = await evalIn(h, `window.__log.saves.length`);
       await cdp.mouse(inst.conn, sid, 'mouseReleased', handle2.x + 40, handle2.y + 40, { button: 'left', buttons: 0, clickCount: 1 });
-      await until(h, `window.__log.saves.length > ${savesBefore}`, 4000);
+      await until(h, `window.__log.saves.length > ${savesBefore2}`, 4000);
     }
-    const size2 = await evalIn(h, `(() => { const l = window.__log.saves.at(-1); const t = l && l.spaces[0].pages[0].tiles.find((x) => x.id === 'vol'); return t ? [t.w, t.h] : null; })()`);
+    const size2 = await evalIn(h, `(() => { const ls = window.__log.saves.slice(${savesBefore2}); for (const l of ls) { const t = l.spaces[0].pages[0].tiles.find((x) => x.id === 'vol'); if (t) return [t.w, t.h]; } return null; })()`);
     check('resizing still works after the removed drag source', canResize && size2 && (size2[0] > 1 || size2[1] > 1), { canResize, size2 });
   } finally {
     await cdp.close(inst);

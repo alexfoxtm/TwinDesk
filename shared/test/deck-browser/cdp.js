@@ -70,6 +70,9 @@ async function launch({ profile }) {
   const onSignal = () => { drop(); process.exit(1); };
   process.once('SIGTERM', onSignal);
   process.once('SIGINT', onSignal);
+  // Last guard: an abrupt exit (an unhandled rejection, process.exit) still closes the one Chrome
+  // this launch started, and only that one, and removes its profile.
+  process.on('exit', drop);
   let ws;
   try {
     const wsUrl = await new Promise((res, rej) => {
@@ -87,13 +90,14 @@ async function launch({ profile }) {
     drop();
     process.removeListener('SIGTERM', onSignal);
     process.removeListener('SIGINT', onSignal);
+    process.removeListener('exit', drop);
     throw e;
   }
-  return { proc, conn: new Conn(ws), ws, dir, onSignal };
+  return { proc, conn: new Conn(ws), ws, dir, onSignal, drop };
 }
 
 async function close(inst) {
-  try { inst.conn.send('Browser.close'); } catch (_) {}
+  try { inst.conn.send('Browser.close').catch(() => {}); } catch (_) {}
   try { inst.ws.close(); } catch (_) {}
   await new Promise((res) => {
     if (inst.proc.exitCode != null) return res();
@@ -102,6 +106,7 @@ async function close(inst) {
   });
   process.removeListener('SIGTERM', inst.onSignal);
   process.removeListener('SIGINT', inst.onSignal);
+  process.removeListener('exit', inst.drop);
   try { fs.rmSync(inst.dir, { recursive: true, force: true }); } catch (_) {}
 }
 
@@ -127,12 +132,33 @@ async function evaluate(conn, sessionId, expression) {
   return r.result.value;
 }
 
-// Navigate by opening a new page at the URL, then wait for its load event.
-async function openPage(conn, url) {
+// Navigate by opening a new page at the URL, then wait for the load of THAT navigation: the
+// lifecycle event carries the loaderId Page.navigate returned, so about:blank's own load can
+// never be taken for it. Events are buffered from before the navigation, so a fast load is not
+// missed, and a stalled page (load never fires) rejects on the timeout: the case then closes the
+// browser it started. If the navigation itself fails, no load promise is left unhandled.
+async function openPage(conn, url, timeout = 15000) {
   const page = await newPage(conn, 'about:blank');
-  const loaded = waitEvent(conn, 'Page.loadEventFired', page.sessionId, 15000);
-  await conn.send('Page.navigate', { url }, page.sessionId);
-  await loaded;
+  await conn.send('Page.setLifecycleEventsEnabled', { enabled: true }, page.sessionId);
+  const events = [];
+  let poke = null;
+  const off = conn.on((msg) => {
+    if (msg.sessionId !== page.sessionId || msg.method !== 'Page.lifecycleEvent') return;
+    events.push(msg.params);
+    if (poke) poke();
+  });
+  const waitFor = (want) => new Promise((res, rej) => {
+    const hit = events.find(want);
+    if (hit) return res(hit);
+    const timer = setTimeout(() => { poke = null; rej(new Error(`timed out waiting for ${url} to load`)); }, timeout);
+    poke = () => { const h = events.find(want); if (h) { clearTimeout(timer); poke = null; res(h); } };
+  });
+  try {
+    const nav = await conn.send('Page.navigate', { url }, page.sessionId);
+    await waitFor((p) => p.name === 'load' && (!nav.loaderId || p.loaderId === nav.loaderId));
+  } finally {
+    off();
+  }
   return page;
 }
 
