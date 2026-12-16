@@ -19539,3 +19539,46 @@ so they are only read, not tested.
   probes and both threads are kept.
 - The Astra reviews finished earlier on 2026-12-16 (the last one is 667) ran on the OpenCode route.
   Their findings stand.
+
+---
+
+# Receipt: network engine and user-run relay audit (lane 700, SubQ implementation sub-agent)
+
+- Branch `t3/700-network-relay`, from `c0d4734b` (today's main).
+- Owned and read in full: `network/**` (engine, bridge, fileops, mobileif, cmd, build.sh), `relay/twindesk-relay.js`, `shared/relay.js`, `mac/embedded-tailnet.js`, `mac/embedded-media.js`, `mac/embedded-adb.js`, and their tests.
+
+## Fixed (each regression test fails on `c0d4734b` and passes after)
+
+1. **`shared/relay.js`: a take in flight survived Stop.** `stop()` destroyed only the control socket, so a `TDR1 take` already dialed could still get `ok` and be handed to `server.https` after the relay was switched off. Now in-flight takes are tracked and destroyed by `stop()`, `_take` refuses to start when not running, and its reply callback re-checks. Test in `shared/test/relay.js` with a stub relay that delays the take reply: the server receives no connection after `stop()` (before: 1, after: 0).
+2. **`relay/twindesk-relay.js`: a key with whitespace or non-ASCII matched nothing.** The client's `cleanKey` strips `[^\x21-\x7e]` before sending, but the relay compared the raw `--key`/`RELAY_KEY`, so a key like `two words` could never authenticate even though startup said "(with a key)". The relay now strips the same characters. Test: a relay started with `--key 'two words'` reaches ready for a `RelayHost` with that key (before: failed, "The relay’s key is wrong"; after: ready).
+
+## Pinned where it was right and untested (who gets in)
+
+`network/engine/forward_test.go`:
+- `eligibleMac`: a plain Mac is true; nil, off-netmap, expired, shared-in, keyless and tagged are false; a phone and malformed node names are false; an empty tag list is still true.
+- `pickTarget`: only the exact id, never self, only while Running, online, same owner, Mac-eligible; prefers IPv4; refuses a family with no source address.
+- `isOwnedAddress`: exact /32 or /128 only; refuses a wider prefix, a shared-in node and a tagged node.
+- `ingress.connectedTo`: reads the socket's real peer port; a different port, a closed socket and a listening socket are refused.
+- `readBridgeProof`: the exact 32-byte token only, before expiry, never a truncated token.
+- Ends: after `copyTraffic` returns no connection stays attached; `authenticateBridge` keeps only its winner.
+
+## Checked and found right (no change)
+
+- Who gets in: the serve listener lives in the tsnet stack, not host loopback. `forwardHost` requires a Tailscale source, a keyed WhoIs node of the same owner on an exact owned address, a phone/tablet host name, and a Running backend. `claimIngress` needs the current generation and a socket whose real peer is the backend port, and is single-use. The bridge listener is loopback-only, one 15 s window, one 256-bit proof, one winner, and revalidates the target and its key before and after dialing. `serve` requires the Mac role; `dial` refuses it.
+- Ends: `stop` revokes sessions and bridges before waiting. Tunnels close their connections. `copyTraffic` closes both sides before waiting for its copies. The helper exits on stdin EOF when the app dies. Logout removes only the private account tree through `os.Root`.
+- Limits and errors: 16 KiB ABI request cap, 750 ms proof read, 8 proof readers, 8 bridges, 32 host streams, dial/serve deadlines. Failure replies carry fixed codes only, never backend text.
+- Secrets: logs discarded, the auth URL is validated and only returned after a login request, state is under 0700 with 0600 lock and identity files, and no credential goes in a process argument.
+- Relay: 512-byte first line, 4 KiB control line, 15 s join wait, 64 waiting per host, 1000 hosts, 4000 connections, constant-time key compare, `pipe` backpressure, half-close forwarding, no ids or keys in the log, nothing on disk.
+
+## Belongs to another lane (not edited)
+
+- `mac/server.js`, `mac/mesh/server.js`, `mac/input.js`, `mac/mesh/streams.js`, and the `main.js` wiring. I read the call sites to check that `embeddedMediaAllowed` always receives a string `t`; it does.
+- `android/`, `ios/`, `web/`: the JNI and Swift callers of the ABI.
+
+## Not checked
+
+- A full engine build for Mac, Android or iPhone was not started (heavy; the brief forbids it). Only the darwin host test build with the production tags ran.
+- `network/test-mobile-connect.py`: the iOS fixture passed; the Kotlin half stopped because `kotlinc` is not installed here.
+- A real Tailscale sign-in, a real device, sleep/wake, and a vanished peer on a real network.
+- `network/build.sh`'s cache locking beyond reading it.
+- Spliced relay sockets have no keepalive, so a peer that vanishes without a FIN is held until its own TCP gives up. Not fixed: there is no deterministic test for it.
