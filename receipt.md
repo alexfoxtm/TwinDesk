@@ -15295,3 +15295,40 @@ Node pinned to `~/orca/tmp/node-22.24.0/bin/node` (`v22.24.0`) for every check.
 - Runs were capped at `timeout 300` s for the camera test and `timeout 600` s for each translation suite, and all finished within them. No `node_modules` install was needed and no per-worktree install was made.
 - No camera use, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: Audio mixer's Play on checkbox names the device (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-e3bca744-b002a0829da715d6`, branch `t3/fix-play-on-label`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 744ae44d` to `744ae44d`. No push, no stash.
+- Code head: `7e7a9934`; this receipt commit is on top. Both messages were committed through a heredoc (`git commit -F -`).
+
+## Why
+
+`shared/ui-sound-mix.js` built this computer's "Play on {me} too" checkbox with the raw template as its `aria-label`, so a screen reader read the literal `{me}` instead of the device name, and nothing refilled it when the device was renamed.
+
+## What changed
+
+- `shared/ui-sound-mix.js`: the checkbox's label is `UI.fill(t('Play on {me} too'))` at construction, and `render()` sets the same filled label on every render (after a rename too). The key and its translations are unchanged, and the checkbox's `muteLocal` action is untouched.
+- `shared/test/ui-sound-mix-a11y.js`: the synthetic regression. The real `shared/ui-sound-mix.js` runs in a stub DOM with the real English catalog and a mutable `UI.state`; it asserts `Play on Studio too` at the first render, `Play on Laptop too` after a rename, no `{me}` left, and unticking/ticking still sending `{muteLocal: true}` and `{muteLocal: false}`.
+- `docs/tests.md`: one row for it.
+
+## Regression and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y before the fix | `node shared/test/ui-sound-mix-a11y.js` | 1 (`AssertionError`: actual `Play on {me} too`, expected `Play on Studio too`) |
+| Audio mixer a11y after the fix | `node shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Catalog interpolation | `node shared/test/i18n.js` | 0 (3922 catalog entries) |
+| Mac source-scan translations | `node shared/test/mac-i18n.js` | 0 |
+| Literal labels | `node shared/test/label-literal-files.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 |
+| Syntax | `node --check shared/ui-sound-mix.js` and `node --check shared/test/ui-sound-mix-a11y.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Runs were capped at `timeout 60` s for the a11y test and each `node --check`, and `timeout 120` s for each i18n and page-scripts suite; all finished within them.
+- The DOM is a stub: it proves the attribute values, not what VoiceOver speaks. English is the only catalog exercised.
+- No playback, sound device, real data, device or screen input, contacts, signing, stash, push, delegation or heavy build; no `node_modules` install. The Git actions are the fast-forward and two local commits.
+- Only these checks ran, not the full hosted gate.
