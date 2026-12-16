@@ -24,6 +24,7 @@
     const daysRow = UI.row(daysLabel, t('Older items are deleted'), [days.el]);
     const err = UI.note('warn', '', { literal: true });
     err.hidden = true;
+    UI.describe(keep.el, err); // an unlock error is read with the switch it is about
     const items = list ? el('div', { class: 'history' }) : null;
     const card = UI.card(what === 'clip' ? t('History') : t('Notification history'), [keepRow, daysRow, err, items].filter(Boolean));
     let asked = false;

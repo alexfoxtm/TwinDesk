@@ -99,14 +99,14 @@
       const cam = (m) => api.camera(m);
       const adbCam = (m) => cur && adbPhone(cur) && api.phoneCamera(true, m);
 
-      // The picture: what the camera's window sends (a JPEG, about 12 a second). A click opens the window.
+      // The picture: what the camera's window sends (a JPEG, about 12 a second). No click of its
+      // own: the Window button below opens the window, and a picture is not a control.
       const img = el('img', { alt: '' });
       Object.assign(img.style, { width: '100%', height: '100%', objectFit: 'contain', display: 'block' });
       const said = el('div', { attrs: { 'data-literal': '' } });
       Object.assign(said.style, { position: 'absolute', inset: '0', display: 'grid', placeItems: 'center', textAlign: 'center', padding: '0 24px', color: '#a1a1a6' });
-      const box = el('div', { title: tr('Open it in a window') }, [img, said]);
-      Object.assign(box.style, { position: 'relative', aspectRatio: '16 / 9', background: '#000', borderRadius: '8px', overflow: 'hidden', cursor: 'pointer', margin: '12px' });
-      box.onclick = () => cur && running(cur) && start(true, true);
+      const box = el('div', [img, said]);
+      Object.assign(box.style, { position: 'relative', aspectRatio: '16 / 9', background: '#000', borderRadius: '8px', overflow: 'hidden', margin: '12px' });
       let url = '';
       if (api.onCamPreview) {
         api.onCamPreview((buf) => {

@@ -50,6 +50,8 @@
     pop.setAttribute('aria-modal', 'true');
     const body = el('div', 'pop-body');
     const title = el('strong', '', t("Turn on Multi-device? "));
+    title.id = 'mesh-confirm-title';
+    pop.setAttribute('aria-labelledby', title.id); // the dialog's name is its own heading
     body.append(
       title,
       el('p', '', t("If you connect only two devices, keep it off.")),
@@ -61,12 +63,24 @@
     actions.append(cancel, ok);
     pop.append(body, actions);
 
+    const opener = document.activeElement; // where the keyboard goes back to
     const close = () => {
       document.removeEventListener('keydown', onKey, true);
       pop.remove();
+      if (opener && opener.isConnected && opener.focus) opener.focus();
+      else {
+        const page = document.querySelector('.page:not([hidden])');
+        const first = page && page.querySelector('button, input, select, textarea, a[href]');
+        if (first) first.focus();
+      }
     };
     function onKey(e) {
-      if (e.key === 'Escape') close();
+      if (e.key === 'Escape') { close(); return; }
+      if (e.key !== 'Tab') return;
+      // aria-modal promises the rest is blocked: keep Tab between this dialog's two answers.
+      if (!pop.contains(document.activeElement)) { e.preventDefault(); ok.focus(); }
+      else if (e.shiftKey && document.activeElement === cancel) { e.preventDefault(); ok.focus(); }
+      else if (!e.shiftKey && document.activeElement === ok) { e.preventDefault(); cancel.focus(); }
     }
     cancel.onclick = close;
     ok.onclick = () => {

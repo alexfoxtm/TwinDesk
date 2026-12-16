@@ -279,6 +279,13 @@ const UI = {
     forms[0].setAttribute('aria-labelledby', lab.getAttribute('id'));
   },
 
+  // Tie a message to its control: the error, or the reason a switch is off or busy, is read with it.
+  describe(control, message) {
+    if (!control || !message) return;
+    if (!message.getAttribute('id')) message.setAttribute('id', `td-desc-${++rowLabelSeq}`);
+    control.setAttribute('aria-describedby', message.getAttribute('id'));
+  },
+
   // A row: label (+ hint) on the left, controls on the right. Returns the row with .hint/.label.
   // Labels and hints may name the computers: {me} (this computer's name), {name} / {Name} (the
   // other one's, or "the other computer"). UI.names fills them in again on every render.
