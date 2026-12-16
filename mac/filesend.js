@@ -71,13 +71,14 @@ function planDrag(paths) {
 class FileSend extends EventEmitter {
   // outboxFile: where Send files keeps what waits for the other device (shared/outbox.js).
   // outbox: given in Multi-device, each device's FileSend a view of one list (mac/mesh/sendset.js).
-  constructor(server, getSettings, { outboxFile = null, outbox = null } = {}) {
+  constructor(server, getSettings, { outboxFile = null, outbox = null, pairOf = null } = {}) {
     super();
     this.server = server;
     this.getSettings = getSettings;
     this.outbox = outbox || new Outbox({
       file: outboxFile,
       hours: () => (getSettings().files || {}).outboxHours,
+      pairOf,
       peer: () => (server.current && server.current.authed !== false ? { id: server.current.deviceId || server.current.name || '', name: server.current.name || '', pair: server.current.pairId || '' } : null),
       send: (e) => {
         const c = server.current;
@@ -272,8 +273,33 @@ class FileSend extends EventEmitter {
 
   resume(id) { return this.outbox.resume(id); }
   forget(id) { this.outbox.remove(id); }
-  // The device is forgotten (Files page, General › Devices): its waiting files go with it.
-  forgetDevice(id) { this.outbox.forgetDevice(id); }
+  // The device is forgotten (Files page, General › Devices): its waiting files go with it, and so do
+  // its active batches. Retiring them first is what keeps a closing socket from writing their
+  // remainder back into the outbox after it was cleared, and a late async step from reviving them.
+  forgetDevice(id) {
+    if (typeof id !== 'string' || !id) return;
+    this.outbox.forgetDevice(id);
+    for (const [batch, b] of [...this.batches]) {
+      const c = b.owner || this.server.current;
+      const dev = c ? (c.deviceId || c.name || '') : '';
+      if (dev && dev !== id) continue;
+      this._retireBatch(batch);
+    }
+  }
+
+  // A batch dropped without a trace: its files leave the list first, so a sender still awaiting
+  // bytes for one of them sees it gone and sends nothing more.
+  _retireBatch(batch) {
+    if (!this.batches.has(batch)) return;
+    for (const f of [...this.outgoing.values()]) {
+      if (f.batch !== batch) continue;
+      this.outgoing.delete(f.id);
+      this.server.fx?.cancel(f.id);
+    }
+    this.batches.delete(batch);
+    this.ready = this.ready.filter((x) => this.outgoing.has(x));
+    this._changed();
+  }
 
   // What of a batch hadn't arrived, into the outbox.
   _keepRest(batch, why) {

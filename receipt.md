@@ -18831,3 +18831,73 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
 - The `still()` test proves the owner identity is not moved by a detached control; it does not reproduce the reviewer's timer sequence, which is not reachable through the mixer's public updates (see above).
 - The IPC and `setRoute` tests stub Electron and the sound classes: they prove the hand-off, not a live Electron main process or audio output.
 - Multi-device drop state was read from `mac/mesh/audioset.js` and `shared/sound-mesh.js` (`mixOf` → `v.remote || null`); no mesh device was run.
+
+---
+
+# Receipt correction: finding 271, Send files waiting across a phone replacement (SubQ implementation sub-agent)
+
+A correction to the receipt above for `7623a3f5`. An independent review put it on HOLD. This section
+supersedes its conclusions, not its text.
+
+## What the review found, and what changed
+
+1. **High, the guest side.** When this Mac is the one that dials, its context had no `pairId`. A send
+   in progress, a Forget of host A, and the synchronous close let `_keepRest` recreate the unfinished
+   entry after the outbox was cleared; a new pairing B with A's device id then received the file,
+   since neither side had a pair value. `mac/link.js` `_onWelcome` now sets `pairId` from the saved
+   credential with `P.pairIdOfToken` (the same one-way value the host records with
+   `P.pairIdOfHash(tokenHash)`; the token itself is not stored or logged by this). `Link.forget(hostId)`
+   emits `forget` before closing, and `mac/services.js` wires it to `fileSend.forgetDevice(id)`, which
+   retires that device's active batches. **Forget routes found:** (a) the control IPC
+   `forget(deviceId)` in `mac/ipc.js`, which calls `FileSend.forgetDevice` and then either
+   `Link.forget` or `Pairing.forget` (whose `closeDevice` closes the socket); (b) `forgetHost(hostId)`
+   in `mac/ipc.js`, which calls `Link.forget`; (c) the BAD_TOKEN path in `mac/link.js` `_onError`,
+   which calls `Link.forget`. For a guest host all three end in `Link.forget`.
+2. **Medium, Forget during a transfer.** One paused and one active batch; Forget emptied the queue,
+   then the closing socket wrote the active remainder back. `FileSend.forgetDevice` now retires the
+   device's batches too: `_retireBatch` deletes each file entry before cancelling its fx work, then
+   the batch, so `closed` has nothing to keep and a still-running async step sees its file gone.
+3. **Medium, upgrade.** An old `last` record with no `pair` made a new offline send carry no `pair`,
+   and the page promised a delivery the outbox would never make. `Outbox` takes `pairOf(id)`.
+   `add`/`keep` prove such a destination with the pairing store's current credential; `add` clears an
+   unprovable last record so the page stops promising. Entries saved before the upgrade are not
+   touched and get no guessed pairing.
+4. **Low, gate coverage.** The outbox tests passed when either gate was removed because the sender
+   repeated the check. Raw `Outbox` cases with a sender that takes everything now pin the `_for`
+   equality and the `_resumeNow` check separately.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0),
+`NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Red: guest Forget routes on `7623a3f5` | `node --test mac/test/filesend-guest-forget.test.js` | `1` (0 pass, 4 fail) |
+| Red: Forget during a transfer on `7623a3f5` | `node --test mac/test/filesend-outbox-owner.test.js` | `1` (7 pass, 1 fail) |
+| Red: upgraded destination on `7623a3f5` | `node shared/test/outbox.js` | `1` (actual `undefined`, expected `pair-current`) |
+| Mac suites after | `node --test mac/test/filesend-guest-forget.test.js mac/test/filesend-outbox-owner.test.js mac/test/filesend-owner.test.js mac/test/filesend-offer.js mac/test/peer-held-owner.test.js mac/test/direct-pairing.test.js` | `0` (25 pass) |
+| Outbox | `node shared/test/outbox.js` | `0` |
+| Mesh outbox | `node shared/test/filedrop-mesh.js` | `0` |
+| Mesh sender set | `node mac/mesh/test/sendset.test.js` | `0` |
+| Netlink regressions | `node shared/test/netlink-regressions.js` | `0` (14 pass) |
+| Syntax | `node --check` on each changed JS file | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+Mutation checks ran against scratch copies of `shared/outbox.js` (with `shared/atomicfile.js`), never
+symlinks into the checkout, selected with `OUTBOX_SRC`:
+
+| Mutation | Exit | Test that failed |
+|---|---|---|
+| Remove the `_resumeNow` gate (`if (!this._for(e, p)) return false;`) | `1` | Resume itself refuses another pairing… |
+| Neutralize the `_for` equality (`return true` instead of `e.pair === p.pair`) | `1` | flush itself refuses another pairing… |
+| Delete the `_for` equality line | `1` | the same pairing still takes its entry |
+
+## Limits
+
+- The guest test uses the real `Link` and `FileSend` with a stub peer, a saved credential and one temp
+  file; it is not a socket or a real loopback pairing, so the review's real-loopback reproduction was
+  not rerun.
+- The Electron IPC handler itself was not driven; the guest test calls what the action calls
+  (`FileSend.forgetDevice`, `Link.forget`), and the host route is covered at `forgetDevice`.
+- No device, Bluetooth radio, screen input, build, signing, push or stash was used. The commit is local.
