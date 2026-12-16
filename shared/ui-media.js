@@ -1045,6 +1045,15 @@ UI.tab({
       return Array.from(document.querySelectorAll('[aria-modal="true"]')).some((m) => m !== viewer && m.getClientRects().length);
     }
 
+    // A text field keeps its own Ctrl/Cmd keys: the photos page is not the only place a key can
+    // land, and an input, textarea, select or editable element is editing text, not viewing.
+    function textTarget(t) {
+      if (!t) return false;
+      if (t.isContentEditable) return true;
+      const tag = String(t.tagName || t.tag || '').toLowerCase();
+      return tag === 'input' || tag === 'textarea' || tag === 'select';
+    }
+
     document.addEventListener('keydown', (e) => {
       if (page.hidden) return;
       // A handler that ran first (the update prompt is loaded before this page in some
@@ -1053,6 +1062,14 @@ UI.tab({
       if (otherModalOpen()) return;
       if (drag && e.key === 'Escape') { cancelDrag(); return; }
       if (viewer.hidden) return;
+      // Ctrl/Cmd with +, - or 0 zooms the shown photo, as the wheel and a double click do
+      // (upstream InukaAsith/TwinDesk). The fork's own zoom math and limits apply. A video
+      // keeps its still, a menu or a text field keeps the key, and the page never zooms too.
+      if ((e.ctrlKey || e.metaKey) && viewing && !viewing.video && !menu && !textTarget(document.activeElement)) {
+        if (e.key === '=' || e.key === '+') { e.preventDefault(); zoomAt(zoom * 1.25); return; }
+        if (e.key === '-') { e.preventDefault(); zoomAt(zoom / 1.25); return; }
+        if (e.key === '0') { e.preventDefault(); resetZoom(); return; }
+      }
       if (e.key === 'Tab') { if (menu) closeMenu(); trapViewerTab(e); }
       // The menu owns Escape and the step arrows while it is open: the first Escape dismisses
       // it, the next one closes the viewer. Nothing steps the picture behind the menu.

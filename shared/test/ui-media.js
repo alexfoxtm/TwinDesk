@@ -1504,6 +1504,61 @@ test('Viewer supports cursor-centered wheel zoom, double-click fit/reset, clampe
   assert.equal(f.viewer.hidden, true, 'Escape closes viewer');
 });
 
+test('Viewer keyboard: Ctrl/Cmd +, - and 0 zoom the shown photo only, never a video, a menu or a text field', () => {
+  const f = mountMedia();
+  bindViewerRects(f);
+  f.deliverList([
+    { id: 'p1', video: false, at: localTs(2026, 11, 27, 12), name: 'P1.jpg', size: 100 },
+    { id: 'v1', video: true, at: localTs(2026, 11, 27, 11), name: 'V1.mp4', size: 100 },
+  ]);
+  f.tileById('p1').onclick();
+  const z = () => parseTransform(f.bigImg.style.transform).z;
+  const approx = (a, b, why) => assert.ok(Math.abs(a - b) < 0.01, `${why}: ${a} vs ${b}`);
+
+  // Ctrl/Cmd with + (or =) and - steps the zoom, and 0 goes back to fit.
+  const plus = f.doc.dispatch('keydown', { key: '=', ctrlKey: true });
+  assert.equal(plus.defaultPrevented, true, 'the handled key does not also zoom the page');
+  approx(z(), 1.25, 'Ctrl+= zooms in');
+  f.doc.dispatch('keydown', { key: '+', metaKey: true });
+  approx(z(), 1.563, 'Cmd++ zooms in again');
+  f.doc.dispatch('keydown', { key: '-', metaKey: true });
+  approx(z(), 1.25, 'Cmd+- zooms out');
+  f.doc.dispatch('keydown', { key: '0', metaKey: true });
+  assert.equal(f.bigImg.style.transform, '');
+  assert.equal(f.viewerStage.classList.contains('zoomed'), false, 'Cmd+0 returns to fit');
+  f.doc.dispatch('keydown', { key: '-', ctrlKey: true });
+  assert.equal(f.bigImg.style.transform, '', '- at fit stays at fit');
+  f.doc.dispatch('keydown', { key: '=' }); // no modifier
+  assert.equal(f.bigImg.style.transform, '', 'a bare = is not a zoom key');
+
+  // A video's still is never zoomed by the keys.
+  f.tileById('v1').onclick();
+  f.doc.dispatch('keydown', { key: '=', metaKey: true });
+  assert.equal(f.bigImg.style.transform, '', 'a video is not zoomed from the keyboard');
+  f.tileById('p1').onclick();
+
+  // The right-click menu owns the keyboard while it is open.
+  f.viewerStage.dispatch('contextmenu', { target: f.bigImg, clientX: 300, clientY: 200 });
+  const menu = () => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+  assert.ok(menu(), 'the right-click menu opened');
+  f.doc.dispatch('keydown', { key: '=', ctrlKey: true });
+  assert.equal(f.bigImg.style.transform, '', 'no zoom while the menu is open');
+  f.win.dispatch('blur');
+  assert.equal(menu(), undefined, 'blur closes the menu');
+
+  // A text field keeps its own keys.
+  const input = f.doc.createElement('input');
+  f.doc.body.append(input);
+  input.focus();
+  assert.equal(f.doc.activeElement, input);
+  f.doc.dispatch('keydown', { key: '=', ctrlKey: true });
+  assert.equal(f.bigImg.style.transform, '', 'no zoom while a text field has the keyboard');
+  input.remove();
+  f.closeBtn.focus();
+  f.doc.dispatch('keydown', { key: '=', metaKey: true });
+  approx(z(), 1.25, 'the viewer controls do not block the keys');
+});
+
 test('Viewer ignores drag at 1x, cancels pan on pointercancel, and clears zoom on load/close/filter/album/device changes', () => {
   const f = mountMedia();
   bindViewerRects(f);

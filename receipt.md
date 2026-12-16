@@ -15046,3 +15046,43 @@ A Photos tile had no name of its own for a screen reader, only a `title` holding
 - English, Russian and German are the only catalogs witnessed here; the other catalogs are covered by the shared i18n suites.
 - No real data, device or screen input, contacts, signing, stash, push, delegation, network or heavy build was used. `mac/node_modules` is shared from the main checkout, so no per-worktree install.
 - No scratch files were kept; this receipt is the only evidence.
+
+# Receipt: visible photo keyboard zoom (SubQ implementation sub-agent)
+
+- Lane branch `t3/upstream-keyboard-zoom-integration`, checkout clean and fast-forwarded to `472ab989` (`git merge --ff-only 472ab989`).
+- Integrated only `b13b68a7..6a024ede`: that range held one commit, `6a024ede`. Its JS hunks (`shared/ui-media.js`, `shared/test/ui-media.js`) applied with `git apply`; `docs/tests.md` and `receipt.md` did not apply and were resolved by hand onto the base's own Photos rows and receipts, keeping the tile-names row, the menu ownership and this receipt's heading.
+- Upstream source: [9d822f25](https://github.com/InukaAsith/TwinDesk/commit/9d822f25), [@InukaAsith](https://github.com/InukaAsith): the Ctrl/Cmd `+`/`=`/`-`/`0` viewer zoom in `shared/ui-media.js`. UPSTREAMS rule 2 (port, don't merge) and rule 3 (fork features win). DuoDesk main `50125ca0` has no viewer zoom, so TwinDesk is the only source for it.
+- Fork adaptation in `shared/ui-media.js`: the keys call the fork's own `zoomAt`/`resetZoom` (1.25 step, the fork's `MIN_ZOOM = 1` to `MAX_ZOOM = 4` clamp), only while a photo is shown (`viewing && !viewing.video`), with no right-click menu open and no text field (`input`/`textarea`/`select`/editable) holding the keyboard. A handled key is `preventDefault`ed. The menu's existing ownership of Escape and the step arrows, and the labels, were not touched.
+- Commit made with a heredoc message (`git commit -F -`); no push.
+
+## Regression first
+
+The new test in `shared/test/ui-media.js` ("Viewer keyboard: Ctrl/Cmd +, - and 0 zoom the shown photo only, never a video, a menu or a text field") was written first and failed before the fix, run against the fast-forwarded base's `shared/ui-media.js` and restored after:
+
+```
+not ok 26 - Viewer keyboard: Ctrl/Cmd +, - and 0 zoom the shown photo only, never a video, a menu or a text field
+  error: the handled key does not also zoom the page
+  false !== true
+```
+
+The other 31 tests passed in that run (`# tests 32`, `# pass 31`, `# fail 1`, exit `1`).
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Node pinned | `~/orca/tmp/node-22.24.0/bin/node --version` | `0` (`v22.24.0`) |
+| Viewer suite after fix | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `0` (`32` tests, `32` pass, `0` fail) |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-media.js` | `0` |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/ui-media.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+| Forward only | `git merge-base --is-ancestor 472ab989 HEAD` | `0` |
+
+## Limits
+
+- Synthetic DOM only: the test runs in the existing `vm` fixture, which models focus, hidden and events. No real Chromium, browser page zoom, menu or IME path was exercised.
+- The photo-only guard is checked with a `video: true` item; the existing wheel and double-click zoom are unchanged and still not restricted to photos.
+- The regression run reused this worktree: `shared/ui-media.js` was copied to the lane folder, the base file checked out, the suite run, and the fixed file copied back. The lane copy was deleted at finish.
+- No device, screen input, contacts, real data, signing, stash, push, delegation or heavy build. No per-worktree install was needed.
+- Scratch logs, the two patch files and the temporary fixed-file copy in the lane folder were deleted at finish; this receipt is the only kept evidence.
+- The UPSTREAMS ledger row for `9d822f25` is part of this change, since this lane ports only its keyboard zoom.
