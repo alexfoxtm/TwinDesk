@@ -48,10 +48,10 @@ class Store(private val ctx: Context) {
     }.getOrDefault(emptyList())
 
     // The newest first: the one Connect goes to when the app opens. Its settings become the ones read.
-    @Synchronized fun putHost(h: Host) {
-        // A pairing the person started by hand is a new one: it inherits nothing from the saved pair
-        // under the same id. A reconnect or a name/address update does not clear anything.
-        if (manualPairing) { clearSettings(h.id); manualPairing = false }
+    // newPairing: the caller knows this record comes from a pairing just made (not a reconnect or a
+    // name/address update), so its settings start fresh. Nothing is remembered between calls.
+    @Synchronized fun putHost(h: Host, newPairing: Boolean = false) {
+        if (newPairing) clearSettings(h.id)
         activeId = h.id
         val list = listOf(h) + hosts().filter { it.id != h.id }
         prefs.edit().putString("activeId", h.id).putString("hosts", JSONArray(list.take(10).map { it.json() }).toString()).apply()
@@ -59,13 +59,10 @@ class Store(private val ctx: Context) {
 
     @Synchronized fun forgetHost(id: String) {
         clearSettings(id)
-        if (activeId == id) activeId = ""
-        prefs.edit().remove("activeId").putString("hosts", JSONArray(hosts().filter { it.id != id }.map { it.json() }).toString()).apply()
+        val edit = prefs.edit()
+        if (activeId == id) { activeId = ""; edit.remove("activeId") }
+        edit.putString("hosts", JSONArray(hosts().filter { it.id != id }.map { it.json() }).toString()).apply()
     }
-
-    // The person started pairing by hand (Link.startPairing): its eventual host starts fresh.
-    fun beginPairing() { manualPairing = true }
-    fun endPairing() { manualPairing = false }
 
     // A welcome commits its host record only while it is still that pairing (same id and token):
     // a late answer from a socket of a forgotten or replaced pairing writes nothing back.
@@ -87,7 +84,6 @@ class Store(private val ctx: Context) {
     // never starts with the old one's choices. Forget and a manual pairing clear them; a reconnect or
     // a renewed token under the same id keeps them.
     @Volatile private var activeId: String = prefs.getString("activeId", "") ?: ""
-    @Volatile private var manualPairing = false
 
     private fun clearSettings(id: String) {
         if (id.isEmpty()) return
@@ -125,4 +121,24 @@ class Store(private val ctx: Context) {
     var autoConnect: Boolean
         get() = prefs.getBoolean("autoConnect", true)
         set(v) = prefs.edit().putBoolean("autoConnect", v).apply()
+
+    init { migrate() }
+
+    // The released app kept one set of choices for the TV, not per computer (sound, mode, volume,
+    // value.res, value.pace). An update hands them to every computer paired right now, once, then
+    // removes them: a computer paired later starts with defaults.
+    private fun migrate() {
+        val legacy = (listOf("sound", "mode", "volume") + prefs.all.keys.filter { it.startsWith("value.") && !it.removePrefix("value.").contains('.') })
+            .filter { prefs.contains(it) }
+        if (legacy.isEmpty()) return
+        val edit = prefs.edit()
+        for (h in hosts()) {
+            if ("sound" in legacy) edit.putBoolean("sound.${h.id}", prefs.getBoolean("sound", true))
+            if ("mode" in legacy) edit.putString("mode.${h.id}", prefs.getString("mode", "mirror") ?: "mirror")
+            if ("volume" in legacy) edit.putInt("volume.${h.id}", prefs.getInt("volume", 100).coerceIn(0, 100))
+            for (k in legacy.filter { it.startsWith("value.") }) edit.putString("value.${h.id}.${k.removePrefix("value.")}", prefs.getString(k, "") ?: "")
+        }
+        for (k in legacy) edit.remove(k)
+        edit.apply()
+    }
 }
