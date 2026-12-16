@@ -1190,7 +1190,15 @@ app.whenReady().then(() => {
   });
   // ReZume off here (not loaded): still answer the other side's policy, so it shows ReZume as off
   // here, not missing, and offers nothing.
-  peer.on(`t:${P.T.RZ_POLICY}`, () => { if (!svc.rz && peer.current) peer.sendToClient({ t: P.T.RZ_POLICY, on: false, web: false, docs: false, apps: false, push: false }); });
+  peer.on(`t:${P.T.RZ_POLICY}`, (msg, ctx, ws) => {
+    // Only the live session answers. A message from a replaced socket, or from the fallback
+    // socket while it is not the session's primary (server.js promotes it to ctx.ws when the
+    // primary closes), is another path and must not speak for this peer. A message with no
+    // socket (injected, or an older caller) still applies while its context is the live one.
+    const live = peer.current;
+    if (svc.rz || !live || ctx !== live || (ws && ws !== live.ws)) return;
+    peer.sendToClient({ t: P.T.RZ_POLICY, on: false, web: false, docs: false, apps: false, push: false });
+  });
   // The other side runs an older TwinDesk (shared/appinfo.js): say so once.
   svc.devctl.on('outdated', (o) => {
     const { FEATURES } = require('../shared/appinfo.js');
