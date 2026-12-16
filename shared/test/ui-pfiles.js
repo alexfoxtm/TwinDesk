@@ -1286,9 +1286,19 @@ test('an invalid Rename stays open and focused, an unchanged name returns to Ren
 // for. Opt-in with PFILES_BENCH=1 so the ordinary gate run skips it; it asserts the counts and
 // the kept nodes, never a duration.
 const BENCH_ROWS = 5000;
+// Save matches the chosen names against the open ones. One Set of the open names reads each
+// entry's name once; a row scan per chosen name reads one per row it checks, about
+// BENCH_ROWS / 2 per name. The bound is a deterministic read count, never a duration.
+const SAVE_NAME_READS_MAX = BENCH_ROWS * 2;
 test('a 5000-entry synthetic folder keeps every row node, its focus and the selection counts', { skip: process.env.PFILES_BENCH !== '1' }, () => {
   const f = mountPfiles();
-  f.deliverList('', Array.from({ length: BENCH_ROWS }, (_, i) => (i % 10 === 0
+  let nameReads = 0;
+  const countNameReads = (entry) => {
+    const name = entry.name;
+    Object.defineProperty(entry, 'name', { get() { nameReads++; return name; }, enumerable: true });
+    return entry;
+  };
+  f.deliverList('', Array.from({ length: BENCH_ROWS }, (_, i) => countNameReads(i % 10 === 0
     ? { name: `synthetic-folder-${String(i).padStart(4, '0')}`, dir: true, n: (i % 7) + 1, at: 1700000000000 - i * 60000 }
     : { name: `synthetic-file-${String(i).padStart(4, '0')}.bin`, dir: false, size: 1024 * (i + 1), at: 1700000000000 - i * 60000 })));
   const rows = () => f.list.children.filter((n) => n.classList.contains('hub-fs-row'));
@@ -1318,8 +1328,12 @@ test('a 5000-entry synthetic folder keeps every row node, its focus and the sele
   assert.equal(rows().filter((r) => f.checkOf(r).checked).length, BENCH_ROWS, 'All checked every checkbox');
 
   // Save all matches the chosen names against one Set of the open names, not a row scan
-  // per name: one fs.save carrying every path, and the selection is retired.
+  // per name: one fs.save carrying every path, and the selection is retired. Only the Save
+  // phase is counted: the listing, its paint and the All click are not part of the bound.
+  nameReads = 0;
   f.clickNode(f.saveBtn);
+  assert.ok(nameReads <= SAVE_NAME_READS_MAX,
+    `Save read ${nameReads} item names; a linear match reads at most ${SAVE_NAME_READS_MAX}`);
   const saves = f.asked.filter((m) => m.t === 'fs.save');
   assert.equal(saves.length, 1, 'Save all sends one fs.save');
   assert.equal(saves[0].paths.length, BENCH_ROWS, 'with every chosen path');

@@ -16,6 +16,10 @@
   const OSNAME = { mac: 'macOS', win: 'Windows', windows: 'Windows', linux: 'Linux', android: 'Android', ios: 'iPhone', tv: 'TV' };
   const live = (x) => x === true || !!(x && x.status === 'live');
   const pct = (v) => Math.round((Number(v) || 0) * 100) + '%';
+  // A speaker control's name: the translated action, then the speaker it acts on
+  // ("Volume: Desk speakers"), so a screen reader tells the tick, sliders and gear apart.
+  const spoken = (action, name) => (name ? action + ': ' + name : action);
+  const playOn = (name) => t('Play on {me}', { me: name });
 
   function checkbox(onChange, label) {
     const el = UI.el('input', { class: 'smx-check', attrs: { type: 'checkbox', 'aria-label': label || '' } });
@@ -25,12 +29,13 @@
 
   // A range with its percentage; onInput(v) at once, onCommit(v) shortly after the last move.
   function volume(onInput, onCommit, label) {
-    const input = UI.el('input', { class: 'smx-range', attrs: { type: 'range', min: '0', max: '1', step: '0.01', 'aria-label': label || '' } });
+    const input = UI.el('input', { class: 'smx-range', attrs: { type: 'range', min: '0', max: '1', step: '0.01', 'aria-label': label || t('Volume') } });
     const out = UI.el('span', { class: 'smx-pct' });
     let timer = null;
     let dragging = false;
     const paint = () => {
       out.textContent = pct(input.value);
+      input.setAttribute('aria-valuetext', out.textContent);
       input.style.setProperty('--fill', (Number(input.value) * 100) + '%');
     };
     input.oninput = () => {
@@ -42,6 +47,7 @@
     };
     return {
       els: [input, out],
+      setName(name) { input.setAttribute('aria-label', spoken(t('Volume'), name)); },
       set(v) {
         if (dragging || v == null) return;
         input.value = String(v);
@@ -51,19 +57,30 @@
   }
 
   // A speaker's sync: a gear that opens a delay slider under the row (0–500 ms).
-  function syncer(onCommit, label) {
-    const gear = UI.el('button', { class: 'smx-gear', attrs: { type: 'button', 'aria-label': t('Sync'), title: t('Sync') } });
+  let syncSeq = 0; // each gear's row gets its own id, so aria-controls names exactly one
+  function syncer(onCommit, name) {
+    let who = name || '';
+    const rowId = 'smx-sync-' + (++syncSeq);
+    const gear = UI.el('button', { class: 'smx-gear', attrs: { type: 'button', 'aria-label': spoken(t('Sync'), who), title: t('Sync'), 'aria-expanded': 'false', 'aria-controls': rowId } });
     gear.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h9 M15 6h2 M3 14h2 M8 14h9"/><circle cx="13.5" cy="6" r="1.8"/><circle cx="6.5" cy="14" r="1.8"/></svg>';
-    const input = UI.el('input', { class: 'smx-range', attrs: { type: 'range', min: '0', max: '500', step: '5', 'aria-label': label || t('Delay') } });
+    const input = UI.el('input', { class: 'smx-range', attrs: { type: 'range', min: '0', max: '500', step: '5', 'aria-label': spoken(t('Delay'), who) } });
     const out = UI.el('span', { class: 'smx-pct' });
-    const row = UI.el('div', { class: 'smx-sync' }, [UI.el('span', { class: 'smx-sync-label', text: t('Delay') }), input, out]);
-    row.hidden = true;
+    const row = UI.el('div', { class: 'smx-sync', attrs: { id: rowId } }, [UI.el('span', { class: 'smx-sync-label', text: t('Delay') }), input, out]);
     let timer = null;
     let dragging = false;
-    const paint = () => { out.textContent = t('{ms} ms', { ms: input.value }); input.style.setProperty('--fill', (Number(input.value) / 5) + '%'); };
-    gear.onclick = () => { row.hidden = !row.hidden; gear.classList.toggle('on', !row.hidden); };
+    // The row's visibility and the gear's aria-expanded change together, from a click or a render.
+    const show = (on) => { row.hidden = !on; gear.classList.toggle('on', on); gear.setAttribute('aria-expanded', on ? 'true' : 'false'); };
+    show(false);
+    const paint = () => { out.textContent = t('{ms} ms', { ms: input.value }); input.setAttribute('aria-valuetext', out.textContent); input.style.setProperty('--fill', (Number(input.value) / 5) + '%'); };
+    gear.onclick = () => show(row.hidden);
     input.oninput = () => { dragging = true; paint(); clearTimeout(timer); timer = setTimeout(() => { dragging = false; onCommit(Number(input.value)); }, 200); };
-    return { gear, row, set(v) { if (dragging) return; input.value = String(Math.max(0, Math.min(500, Number(v) || 0))); paint(); } };
+    return {
+      gear,
+      row,
+      hide: () => show(false),
+      setName(n) { who = n || ''; gear.setAttribute('aria-label', spoken(t('Sync'), who)); input.setAttribute('aria-label', spoken(t('Delay'), who)); },
+      set(v) { if (dragging) return; input.value = String(Math.max(0, Math.min(500, Number(v) || 0))); paint(); },
+    };
   }
 
   // This computer's speakers (the windows' device ids), as the settings window sees them; also told to the
@@ -157,7 +174,7 @@
     // while sending) at the system volume, then every other speaker of this computer, each a copy of its sound
     // with its own volume and delay (windows/own-sound.js; never from a capture that hears TwinDesk: no echo).
     let sysVol = null;
-    const selfCheck = checkbox((on) => api.setAudio({ muteLocal: !on }), t('Play on {me} too'));
+    const selfCheck = checkbox((on) => api.setAudio({ muteLocal: !on }), UI.fill(t('Play on {me} too')));
     const selfVol = volume(null, (v) => api.soundVolume && api.soundVolume(v).then((r) => { sysVol = r && r.volume; }), t('Volume'));
     const selfName = UI.el('span', { class: 'smx-name' });
     const selfSub = UI.el('span', { class: 'smx-sub', text: t('System default') });
@@ -190,7 +207,9 @@
       modeRow.hidden = !own || !api.soundOwn;
       modeSeg.set(custom ? 'custom' : 'system');
       if (own && api.soundOwn && def && def.id !== saidDef) { saidDef = def.id; api.soundOwn({ def: def.id }); } // never a copy on the default one
-      const k = extra.map((o) => o.id + o.name).join('|') + '|' + !!own;
+      // The key is the speakers' ids, never their names: a rename refreshes the kept row in place,
+      // while a speaker added or removed (or the own-sound support appearing) still rebuilds it.
+      const k = extra.map((o) => o.id).join('|') + '|' + !!own;
       if (k !== ownKey) {
         ownKey = k;
         ownRows.clear();
@@ -202,22 +221,28 @@
             if (patch) next.push({ id: o.id, vol: 1, delay: 0, ...(cur.find((x) => x.id === o.id) || {}), ...patch });
             api.soundOwn && api.soundOwn(next);
           };
-          const c = checkbox((on) => set(on ? {} : null), o.name);
-          const vol = volume(null, (v) => set({ vol: v }), o.name);
+          const c = checkbox((on) => set(on ? {} : null), playOn(o.name));
+          const vol = volume(null, (v) => set({ vol: v }), spoken(t('Volume'), o.name));
           const sync = syncer((ms) => set({ delay: ms }), o.name);
           const volEl = UI.el('span', { class: 'smx-vol' }, [...vol.els, sync.gear]);
-          const r = UI.el('div', { class: 'smx-out' }, [UI.el('label', { class: 'smx-line' }, [c, UI.el('span', { class: 'smx-oname', text: o.name })]), volEl]);
+          const oname = UI.el('span', { class: 'smx-oname', text: o.name });
+          const r = UI.el('div', { class: 'smx-out' }, [UI.el('label', { class: 'smx-line' }, [c, oname]), volEl]);
           ownBox.append(r, sync.row);
-          ownRows.set(o.id, { c, vol, sync, volEl, r });
+          ownRows.set(o.id, { c, vol, sync, volEl, r, oname });
         }
       }
       for (const o of extra) {
         const x = ownRows.get(o.id);
+        // The row is kept while the speaker's id stays, so every name follows a rename here.
+        x.c.setAttribute('aria-label', playOn(o.name));
+        x.oname.textContent = o.name;
+        x.vol.setName(o.name);
+        x.sync.setName(o.name);
         const on = route.find((y) => y.id === o.id);
         x.c.checked = !!on;
         x.c.disabled = !own || !api.soundOwn;
         x.volEl.hidden = !on;
-        if (!on) x.sync.row.hidden = true;
+        if (!on) x.sync.hide();
         x.r.classList.toggle('off', !on);
         if (on) { x.vol.set(on.vol); x.sync.set(on.delay); }
       }
@@ -294,24 +319,30 @@
           route = next;
           if (on && !onOf(d)) setOn(d, true); // a speaker ticked: this device plays (or sends) it
           setRoute(d, next);
-        }, o.name);
+        }, playOn(o.name));
         const vol = volume(null, (v) => {
           route = route.map((r) => (r.id === o.id ? { ...r, vol: v } : r));
           setRoute(d, route);
-        }, o.name);
+        }, spoken(t('Volume'), o.name));
         const sync = syncer((ms) => {
           route = route.map((r) => (r.id === o.id ? { ...r, delay: ms } : r));
           setRoute(d, route);
         }, o.name);
         const volEl = UI.el('span', { class: 'smx-vol' }, [...vol.els, sync.gear]);
-        const r = UI.el('div', { class: 'smx-out' }, [UI.el('label', { class: 'smx-line' }, [c, UI.el('span', { class: 'smx-oname', text: o.name })]), volEl]);
+        const oname = UI.el('span', { class: 'smx-oname', text: o.name });
+        const r = UI.el('div', { class: 'smx-out' }, [UI.el('label', { class: 'smx-line' }, [c, oname]), volEl]);
         outsEl.append(r, sync.row);
         return {
-          update(rt, devOn) {
+          update(rt, devOn, name) {
+            // The row is kept while the speaker's id stays, so every name follows a rename here.
+            c.setAttribute('aria-label', playOn(name));
+            oname.textContent = name;
+            vol.setName(name);
+            sync.setName(name);
             const hit = devOn ? rt.find((x) => x.id === o.id) : null;
             c.checked = !!hit;
             volEl.hidden = !hit;
-            if (!hit) sync.row.hidden = true;
+            if (!hit) sync.hide();
             r.classList.toggle('off', !hit);
             if (hit) { vol.set(hit.vol); sync.set(hit.delay); }
           },
@@ -325,6 +356,8 @@
           const on = onOf(d);
           check.checked = on;
           name.textContent = d.name;
+          check.setAttribute('aria-label', name.textContent); // follows a rename
+          modeSeg.el.setAttribute('aria-label', name.textContent); // the group's name is the device it belongs to
           sub.textContent = OSNAME[d.os] || '';
           row.classList.toggle('off', !on);
           const stt = status(d);
@@ -343,7 +376,7 @@
           if (!outs.length && d.connected !== false) st.textContent = st.textContent || t('Its speakers show once it says them (an older TwinDesk there: once the sound plays)');
           for (const o of outs) {
             if (!outRows.has(o.id)) outRows.set(o.id, outRow(o));
-            outRows.get(o.id).update(route, on);
+            outRows.get(o.id).update(route, on, o.name);
           }
           const ticked = on && custom ? route.filter((r) => outs.some((o) => o.id === r.id)) : [];
           for (const [id, x] of outRows) x.lock(ticked.length === 1 && ticked[0].id === id); // the last one can't go
@@ -379,6 +412,7 @@
       // The system output can be unticked (muted while sending) only while something else plays this sound:
       // another device, or a speaker picked here. Else it's ticked and stays so (unticking would do nothing).
       const elsewhere = devs.some((d) => d.sendOn) || !!(a.own && a.own.mode === 'custom' && (a.own.outs || []).length);
+      selfCheck.setAttribute('aria-label', UI.fill(t('Play on {me} too'))); // follows a rename
       selfCheck.checked = !a.muteLocal || !elsewhere;
       selfCheck.disabled = !elsewhere;
       selfCheck.title = elsewhere ? '' : t('Plays here while nothing else plays this sound');
