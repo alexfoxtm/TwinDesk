@@ -14881,3 +14881,102 @@ The assertion was written before the production change. On `3ba40f6f`'s code it 
 
 - Synthetic state only: no real Forget ran, no pairing or user data changed, no device was touched and no screen input was sent.
 - No signing, no stash, no push, no delegation and no heavy build; only the checks above ran, not the full hosted gate.
+
+# Receipt: native notification Reply labels follow the host language (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-32511a0b-ea9ec56e05c868b7`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 488cfc9e` to `488cfc9e`. Local branch `t3/localize-notification-replies`. No push.
+- Task: check `mac/notifs.js`'s native Reply placeholder and "Not sent" subtitle, use the existing host localization for both, keep the fallback, and leave data and routing unchanged. Regression first, stub notifications only.
+
+## What changed
+
+- `mac/notifs.js`: the native toast's `replyPlaceholder` is `this._tr('Reply')` (was the literal `'Reply'`), and the refused-reply toast's `subtitle` is `this._tr('Not sent')` (was `'Not sent'`). Both keys already exist in every catalog (`shared/lang/en.js` and the eight others), so no catalog changed. `_tr` is the same host translation the OTP buttons use, and its catch still returns `formatFallback(key, vars)`. `hasReply`, the reply callback, the `this.reply(...)` arguments and `sendReply` are untouched.
+- `mac/test/notif-native-labels.test.js` (new): a fake Electron `Notification` captures the options. English host: `hasReply: true` and placeholder `Reply`; Russian host: `Ответить`. A notification with no reply offer gets neither field. A refused reply (`sendToClient` false) sends the same `notif.reply` and shows a second toast with subtitle `Не отправлено` and the typed body; an accepted reply shows no second toast. With `require('../shared/i18n.js')` made to throw, `_tr` returns the English key and still fills `Copy {code}`.
+- `docs/tests.md`: a new row before "Phone notification click calls openApp".
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression first, before the fix | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/notif-native-labels.test.js` | `1`; 2 of 4 failed: placeholder `Reply` !== `Ответить`, subtitle `Not sent` !== `Не отправлено` |
+| After the fix | same | `0`; 5 of 5 passed |
+| Existing reply suite | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/notif-reply.test.js` | `0` |
+| Existing click suite | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/notif-open-app.test.js` | `0` |
+| Existing launch suite | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/notif-launch.test.js` | `0` |
+| OTP shortcut suite | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/otp-type-shortcut.test.js` | `0` |
+| Catalog keys, placeholders, fallback | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n.js` | `0` (`... 3919 catalog entries passed`) |
+| Every Mac `tr()` key | `~/orca/tmp/node-22.24.0/bin/node shared/test/mac-i18n.js` | `0` |
+| Syntax | `node --check mac/notifs.js` · `node --check mac/test/notif-native-labels.test.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Electron is stubbed: no real macOS notification centre and no real Reply field. The test reads the options TwinDesk passes, not what the OS renders.
+- Only English and Russian are exercised, one translated catalog as the witness. The other catalogs' keys are checked by `shared/test/i18n.js`, not by this fixture.
+- The fallback is asserted by making the i18n require throw. It is the existing `_tr`/`formatFallback` path, not a new one.
+- No real notifications, device or screen input, contacts, real data, signing, push, stash, delegation, network or heavy build. No dependency install was needed, so no per-worktree `node_modules`.
+- Scratch logs (`/tmp/td-test.log`, `/tmp/td-i18n.log`) were deleted; no evidence files are kept.
+
+# Receipt: accessible names for the two Allow buttons (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-0768defc-19746e951050d5df`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only cb45c25a` to `cb45c25aeb73e0fad70b1de9217d6bb20c322843`. Local branch `t3/accessible-allow-names`. No push.
+- Task: in the Mac Notifications tab both permission buttons showed only “Allow”, so a screen reader heard the same name twice. The visible copy, and every permission, gate and handler, had to stay as they were.
+
+## What changed
+
+- `mac/ui-notifs.js`: the Full Disk Access button keeps its visible “Allow” and gets `aria-label` `I18n.t('Allow Full Disk Access')`, the row's existing translated label. The macOS notifications button is named `${its visible text}: ${I18n.t('macOS notifications')}` at creation and again right after its text is set, so “Allow” and “Open Settings” each stay in the name. Both use existing translated keys; no new copy, no catalog change.
+- `shared/test/a11y-silence-history-labels.js`: the existing fixture's `mac/ui-notifs.js` block now records the buttons and the two API calls, gives the button stub a `textContent` like the real kit, adds `replaceChildren` to the node stub, and asserts the two names differ, go through the German catalog, keep the visible copy, and still call `allowFullDisk`/`allowNativeNotifications`; it then renders the answered state and checks the name follows to `Open Settings: macOS-Mitteilungen`.
+- `docs/tests.md`: one new row, Notification Allow button names.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| New check, before the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/a11y-silence-history-labels.js` on the unfixed tree | `1` (`the Full Disk Access button is named by its translated action and row`, `undefined !== 'Festplattenvollzugriff erlauben'`) |
+| New check, after the fix | same | `0` (`a11y-silence-history-labels: ok`) |
+| Notification permission | `~/orca/tmp/node-22.24.0/bin/node mac/test/notification-permission.js` | `0` (`notification-permission: ok`) |
+| Notification gear settings | `~/orca/tmp/node-22.24.0/bin/node mac/test/notif-gear-settings.js` | `0` (`notif-gear-settings: ok`) |
+| Mac feature translations | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-mac-features.js` | `0` (rendering with literal data passed) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM in Node, not a real browser: no accessibility tree, screen reader, device or input is exercised. The test reads `aria-label` and the visible button text.
+- The German strings stand in for the catalogs: they prove the names come from `I18n.t`, not that every catalog's text was reviewed. `Open Settings` has no catalog entry, so that state's name keeps English there; the test pins it to the visible text, not to a translation.
+- No real notifications, device or screen input, data, signing, stash, push, delegation or heavy build was used. No scratch files were needed outside the worktree; only this receipt is kept.
+
+# Receipt: notification labels integrated onto 067cb178 (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-8b4744c1-a81a567ebb5efe1e`, branch `t3/integrate-notification-labels`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 067cb178` to `067cb17865de8dedc6ef6db08a0110ab19b0e965`. No push.
+- Task: integrate only `2ace6465` (from `488cfc9e..2ace6465`) and `eacbfb97` (from `cb45c25a..eacbfb97`), both notification-label changes, preserving their exact source and test blobs, every fork docs row, and each receipt delta once.
+
+## What changed
+
+- `mac/notifs.js` (`a683afd4`) and `mac/test/notif-native-labels.test.js` (`677fd2d0`) are exactly `2ace6465`'s blobs: the native Reply placeholder and the refused-reply subtitle go through `_tr`, with the English key as fallback.
+- `mac/ui-notifs.js` (`b141dce8`) and `shared/test/a11y-silence-history-labels.js` (`983b8939`) are exactly `eacbfb97`'s blobs: the two Allow buttons in the Mac notifications tab are named by their translated action and row.
+- `docs/tests.md`: every base row is kept, including the per-app group names in the Notification pop-up pause row; the Native notification Reply labels and Notification Allow button names rows are added once each.
+- `receipt.md`: the base receipt is kept and the two commits' receipt sections are appended once each (34 and 28 lines), then this section.
+- Two `git cherry-pick -n` runs and one local commit; nothing else was integrated.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 067cb178` | `0` |
+| Native label | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/notif-native-labels.test.js` | `0` |
+| Silence history | `~/orca/tmp/node-22.24.0/bin/node shared/test/a11y-silence-history-labels.js` | `0` |
+| Notification pause | `~/orca/tmp/node-22.24.0/bin/node shared/test/notif-pause.js` | `0` |
+| Notification permission | `~/orca/tmp/node-22.24.0/bin/node mac/test/notification-permission.js` | `0` |
+| Notification gear settings | `~/orca/tmp/node-22.24.0/bin/node mac/test/notif-gear-settings.js` | `0` |
+| Mac translations | `~/orca/tmp/node-22.24.0/bin/node shared/test/mac-i18n.js` | `0` |
+| Mac feature translations | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-mac-features.js` | `0` |
+| Catalog keys | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n.js` | `0` (3919 entries) |
+| Existing reply suite | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/notif-reply.test.js` | `0` |
+| Syntax | `node --check` on the four changed files | `0` each |
+| Whitespace | `git diff --cached --check` | `0` |
+
+## Limits
+
+- Electron is stubbed: the tests read the options and labels TwinDesk passes, not what macOS renders. No real notification centre, accessibility tree, screen reader or permission dialog was exercised.
+- English/Russian and German are the only catalogs witnessed; the rest are covered only by `shared/test/i18n.js`.
+- No real permissions, notifications, device or screen input, data, contacts, signing, stash, push, delegation, network or heavy build. `mac/node_modules` is shared from the main checkout, so no per-worktree install.
+- Scratch log `/tmp/td-lane-test.log` was deleted at finish; this receipt is the only kept evidence.
