@@ -313,7 +313,7 @@ class Link extends EventEmitter {
   _onPairOk(msg) {
     const ps = this.pairState;
     if (this.mode !== 'pair' || !ps || ps.phase !== 'waiting') return;
-    if (typeof msg.token !== 'string' || !msg.token || typeof msg.macId !== 'string') {
+    if (typeof msg.token !== 'string' || !msg.token || !P.isDeviceId(msg.macId)) {
       return this._pairFailed('The other computer sent a bad pairing message.');
     }
     this.pairing = {

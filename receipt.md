@@ -21392,3 +21392,11 @@ Existing suites touching the changed files also pass: `shared/test/phonehub-curr
 - No real socket, phone, microphone, WebRTC, transfer or app launch: every test stubs the window, link or server.
 - `shared/protocol.js` is required by nearly every test in the tree; only the suites above that name the changed behaviour were run.
 - Windows and Linux hosts are retired in this fork; their id form was read from the history (`crypto.randomUUID`), not run.
+
+## 741 mesh pair.ok follow-up
+
+Muse held `5825fd27` because the Mesh guest's `pair.ok` accepted any string as the other computer's id (`mac/mesh/link.js`). The Direct guest already required `P.isDeviceId`. The Mesh guest now uses that same check. `hello` is unchanged, so a pairing saved under an older or odd id still loads.
+
+`mac/test/pairing-id.js` sends `bad\nid/../x` to a Mesh `Link` in pair-waiting: nothing is saved and the phase is failed. A lowercase UUID is saved and the link enters the session. A saved odd id is still loaded.
+
+With the check put back to `typeof macId === 'string'`, that test exits 1. With `P.isDeviceId`, it exits 0 (Node v26.15.0). The parent is not in `61bcb525`. Not pushed.

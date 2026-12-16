@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // A peer's device id is checked where a new one is taken: the Direct host (mac/pairing.js
-// pair.start) and the Mac as guest (mac/link.js pair.ok). Every released app sends 32 lowercase
-// hex or a lowercase UUID, and a pairing already saved under any id keeps working.
+// pair.start), the Mac as guest (mac/link.js pair.ok), and the Mesh guest (mac/mesh/link.js
+// pair.ok). Every released app sends 32 lowercase hex or a lowercase UUID, and a pairing
+// already saved under any id keeps working.
 // Run: node mac/test/pairing-id.js
 'use strict';
 
@@ -107,6 +108,35 @@ for (const id of ['a'.repeat(32), crypto.randomUUID()]) {
   assert.equal(pairing.grantFor({ id: 'a'.repeat(32) + '/x', name: 'X', os: P.OS.ANDROID }), null, 'a mesh introduction with a path is refused');
   const made = pairing.grantFor({ id: 'a'.repeat(32), name: 'X', os: P.OS.ANDROID });
   assert.ok(made && made.token, 'a released form is introduced');
+}
+
+// ---- the mesh guest: pair.ok uses the same id form as the Direct guest ----
+{
+  const { Link: MeshLink } = require('../mesh/link.js');
+  const saved = [];
+  const mesh = new MeshLink({
+    device: { id: crypto.randomUUID(), name: 'Guest Mac' },
+    store: { load: () => null, save: (e) => { saved.push(JSON.parse(JSON.stringify(e))); }, clear() {} },
+  });
+  mesh.ws = { readyState: 1, send() {}, close() {}, terminate() {} };
+  mesh.seenFp = 'ab'.repeat(32);
+  const waiting = () => { mesh.mode = 'pair'; mesh.pairState = { phase: 'waiting', address: '127.0.0.1', port: 47800, macName: 'Host', code: '', error: '' }; };
+  waiting();
+  mesh._onPairOk({ token: 'f'.repeat(64), macId: 'bad\nid/../x', macName: 'Host' });
+  assert.equal(saved.length, 0, 'a mesh host id with a newline or a path is not saved');
+  assert.equal(mesh.mode, 'pair', 'it does not enter the session');
+  assert.equal(mesh.pairState.phase, 'failed');
+  waiting();
+  const okId = crypto.randomUUID();
+  mesh._onPairOk({ token: 'f'.repeat(64), macId: okId, macName: 'Host' });
+  assert.equal(saved.length, 1, 'a lowercase UUID is saved');
+  assert.equal(saved[0].macId, okId);
+  assert.equal(mesh.mode, 'session');
+  const odd = new MeshLink({
+    device: { id: crypto.randomUUID(), name: 'Guest Mac' },
+    store: { load: () => ({ macId: 'odd\nid/../kept', macName: 'Old', address: '10.0.0.2', port: 1, fp: 'ab'.repeat(32), token: 'aa'.repeat(32) }), save() {}, clear() {} },
+  });
+  assert.equal(odd.pairing.macId, 'odd\nid/../kept', 'a saved odd host id is still loaded; hello does not re-check it');
 }
 
 console.log('pairing id: 32 hex and UUID taken; empty, odd, uppercase, prefixed, multiline, path, huge and cut ids refused in Direct and Mesh, and in pair.ok; a saved pairing still connects');
