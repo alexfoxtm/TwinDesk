@@ -21061,3 +21061,35 @@ Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockFo
 - Load guard: after the restart no new helpers, builds or suites until the 1-minute load was below 60. Lifted at 1:49 PM ET (load about 31): helpers back to a pool of 8 (floor 6) in small steps, one Opus 5.5 reviewer, gated merges and fast-forward fork pushes resumed. The suite the restart cut off was run again on this branch.
 - Writers stay SubQ Savant (opencode); reviews stay Opus 5.5 high (`claudeAgent`).
 - The iPhone waiting-files branch (`td/ioswait726`) is left out of this push: Opus 739 held it (a waiting copy could be deleted before it arrived, and files shared with no computer paired no longer sent themselves).
+
+# Receipt: Android LocalSend switch-off, the upload log, and a certificate-less claimer (lane 757)
+
+- Branch: `t3/757-android-localsend-pins` (from `61bcb525`)
+
+## What was wrong
+
+`LocalSendCore.upload`'s catch logged the whole exception (`opts.log("upload: $e")`). An `IOException` message can carry the MediaStore path and the received file's name, so the app log could name a file a person received. The Mac core already logs a code instead of the text.
+
+## What changed
+
+`android/app/src/main/java/com/twindesk/android/LocalSendCore.kt`: the catch computes the code first (`LsException.code`, otherwise `io`) and logs `upload: <code>`; the reply uses that same code. Nothing else changed: the stranger check, the off-switch, session rules, token checks and the 12-connection per-address cap stay as they were.
+
+## Tests
+
+New and committed: `android/app/src/test/java/com/twindesk/android/LocalSendSwitchOffTest.kt`, five tests, each with two real `LocalSendCore` nodes talking TLS on `127.0.0.1`.
+
+| Test | What it pins |
+|---|---|
+| `switchingOffDuringAReceiveDiscardsThePartAndDoesNotCommitIt` | `stop()` mid-upload: the sink's part is discarded and never committed |
+| `switchingOffDuringAQuestionMakesALaterAcceptDoNothing` | `stop()` while the question waits: a later `answer(id, true)` returns false and the sender ends declined |
+| `switchingOffDuringASendCancelsTheTransferAndDiscardsThePart` | `stop()` mid-send: the transfer ends cancelled, and the other side discards its part, never commits it |
+| `aClientWithNoCertificateClaimingToBeThisPhoneIsNotVerifiedAndNotKnown` | a no-certificate client claiming this phone's fingerprint adds no peer; its offers are never verified or known, even after it is accepted once |
+| `anUploadFailureLogsTheCodeAndNotTheFileNameInItsException` | a sink write throws `IOException` whose text holds a planted name: the log has `upload: io`, no planted name, no exception text |
+
+Run: `cd android && ./gradlew :app:testStandardDebugUnitTest --tests "com.twindesk.android.LocalSendSwitchOffTest" --offline` → BUILD SUCCESSFUL, 5 tests, 0 failures, 0 errors. With the log line put back to `opts.log("upload: $e")`, the log test fails; with the fix it passes.
+
+## What was not checked
+
+- No phone or emulator, no signing, install or push.
+- Multicast discovery was off in every test (`multicast = false`); only the TCP/TLS path is covered.
+- `shared/localsend` and every iOS file were left alone; the Node core belongs to another writer.

@@ -1077,7 +1077,10 @@ class LocalSendCore(
             if (all) endSession(s, "done")
             reply(out, 200)
         } catch (e: Exception) {
-            opts.log("upload: $e")
+            // The code, never the exception's text: an IOException message can carry the MediaStore
+            // path and the received file's name.
+            val code = (e as? LsException)?.code ?: "io"
+            opts.log("upload: $code")
             runCatching { dest?.discard() }
             s.done.addAndGet(-counted)
             val live = synchronized(lock) {
@@ -1086,7 +1089,6 @@ class LocalSendCore(
                 sessions.containsKey(s.id)
             }
             if (live && counted > 0) events.transfer(snapshot(s, "running")) // what was shown of it is taken back
-            val code = (e as? LsException)?.code ?: "io"
             reply(out, if (!live) 409 else if (code == "size") 400 else if (code == "integrity") 422 else 500,
                 msg(if (!live) "Cancelled" else if (code == "size") "Size mismatch" else if (code == "integrity") "Checksum mismatch" else "Upload interrupted"))
         }
