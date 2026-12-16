@@ -22123,3 +22123,52 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+---
+
+# Receipt: chats messages only from the live session socket
+
+- When: 2026-12-16.
+- Branch: `t3/803-chats-live`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Scope: only the message arm of the chats link in `mac/main.js`; `shared/chats.js`,
+  the `peer.on('transport')` chats.sync line, google-messages and every other listener are untouched.
+
+## Why
+
+The chats facade's link dropped the socket context:
+`peer.on('t:' + ev, (m, ctx, ws) => fn(m, ws))`. `shared/chats.js` checks a picture
+message against the socket it came from (`exact(ws)`), so after a newer client
+replaced the old context, or a resumed session kept the old socket as a fallback,
+a picture message from either ignored the socket check. A message with no ws
+(the app's own inject) must still be decided by the live context.
+
+## What changed
+
+`mac/main.js` (one line, the t: arm only; welcome and closed unchanged):
+
+- The arm calls `fn(m, ws)` only when the context is the live session's primary
+  socket: `ctx.ws === peer.current.ws`, and a carried `ws` is that same socket
+  (`ws == null || ws === c.ws`).
+- With no live session, an unreleased context is still heard and a released one
+  is not (`!ctx?.released`), matching `mac/input.js`.
+
+`mac/test/chats-replaced-socket.js` (new): slices only that `link.on` out of
+`mac/main.js` with `fs` and `vm.runInNewContext` (as `mac/test/control-visible.js`
+does), stubs `peer`, and asserts the live primary is heard, a fallback socket is
+not, a no-ws message for the live context is, a context replaced later is not,
+and the no-live-session unreleased/released split. It does not require
+`mac/main.js` and does not boot Electron.
+
+## Tests
+
+| Suite | Command | Result |
+|---|---|---|
+| `chats-replaced-socket` | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/chats-replaced-socket.js` | 0 |
+| Mutation: t: arm restored to `(m, ctx, ws) => fn(m, ws)` | same command | 1 (`a carried fallback socket is not heard`) |
+
+`docs/tests.md` is unchanged: no row for this listener exists to update.
+
+## What was not checked
+
+- No Electron launch and no device: the arm is sliced and the peer is a stub.
+- Not pushed, fetched, merged, rebased, and no PR opened.
