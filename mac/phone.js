@@ -67,7 +67,20 @@ class Phone extends EventEmitter {
     });
     server.on('transport', () => this._syncApps());
     server.route?.onState?.(() => this._syncApps()); // includes same-transport socket replacements
-    const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws, bytes) => isPhone(ctx) && fn(m, ctx, ws, bytes));
+    // Only the live ingress reaches the phone feature. Direct follows mac/input.js: the live session's
+    // primary socket, or with no session an unreleased context (a resumed session's fallback socket is
+    // not the primary). Mesh follows PHONE_INFO below: the current phone by device id, not object
+    // identity, and the same connection when both sides name one.
+    const liveIngress = (ctx, ws) => {
+      const current = server.current;
+      if (server.route) {
+        if (!ctx || !current || ctx.deviceId !== current.deviceId) return false;
+        return !ctx.conn || !current.conn || ctx.conn === current.conn;
+      }
+      if (!current) return !ctx?.released;
+      return !!ctx && ctx.ws === current.ws && (ws == null || ws === current.ws);
+    };
+    const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws, bytes) => isPhone(ctx) && liveIngress(ctx, ws) && fn(m, ctx, ws, bytes));
     on(T.PHONE_INFO, (m, ctx, ws) => {
       if (ctx.os === P.OS.IOS && (this.server.route
         ? !ctx.conn || ctx.deviceId !== this.server.current?.deviceId
