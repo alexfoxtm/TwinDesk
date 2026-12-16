@@ -39,6 +39,7 @@ class Clipboard extends EventEmitter {
     this.receiving = 0;
     this.pending = null; // a send held back during a receive: its reason and outbound owner
     this.outboundOwner = null;
+    this.writeChain = Promise.resolve(); // clipboard writes, in the order they were admitted
     this.concealed = false; // last helper report for the current item
     this.remote = false; // … and whether it came from another Apple device (Universal Clipboard, #211)
     this.frontApp = ''; // the app in front when the current local copy was seen (mac/skip-apps.js)
@@ -71,6 +72,7 @@ class Clipboard extends EventEmitter {
       remember: (dir, item, from, to) => this._remember(dir, item, undefined, to),
       popup: (kind, text, presentation) => this.emit('popup', kind, presentation || text),
       onChange: () => this.emit('change'),
+      serialize: (fn) => this._write(fn),
       pasteKeys: '⌘V',
     });
 
@@ -149,6 +151,14 @@ class Clipboard extends EventEmitter {
     return this.getSettings().clipboard;
   }
 
+  // One clipboard write at a time, in the order they were admitted. A picture's write can be
+  // slow (the clipboard re-encodes it); text copied right after it must land after it, not under it.
+  _write(fn) {
+    const run = this.writeChain.then(fn);
+    this.writeChain = run.then(() => {}, () => {});
+    return run;
+  }
+
   // Call after settings.clipboard changed (and once at start).
   applySettings() {
     const c = this.cfg;
@@ -211,7 +221,7 @@ class Clipboard extends EventEmitter {
     // The phone bridge can report our last send back while a newer local copy is being read.
     if (msg.text === this.lastSent && (this.readsInFlight || this.pending)) return;
     const c = this.cfg;
-    if (!c.enabled || !c.receive || !P.clipAllowed(msg.text) || !ctx) return;
+    if (!c.enabled || !c.receive || !msg.text || !P.clipAllowed(msg.text) || !ctx) return;
     const owner = this._outboundOwner();
     if (owner?.ctx !== ctx) return;
     const source = ws ?? owner.ws; // the phone bridge injects locally on the active session
@@ -233,7 +243,7 @@ class Clipboard extends EventEmitter {
       if (!valid()) return;
       if (write) {
         require('../shared/otp.js').invalidateQuietCopy();
-        await clipboard.writeText(text);
+        await this._write(() => clipboard.writeText(text));
       }
       const stillAdmitted = valid();
       // A newer clip may have been applied while this one was written.
@@ -528,7 +538,7 @@ class Clipboard extends EventEmitter {
         if (!valid()) return;
         if (!same) {
           require('../shared/otp.js').invalidateQuietCopy();
-          await clipboard.writeText(last);
+          await this._write(() => clipboard.writeText(last));
         }
         if (sequence < this.lastAppliedText) return;
         this.lastAppliedText = sequence;

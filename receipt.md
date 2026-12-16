@@ -19539,3 +19539,81 @@ so they are only read, not tested.
   probes and both threads are kept.
 - The Astra reviews finished earlier on 2026-12-16 (the last one is 667) ran on the OpenCode route.
   Their findings stand.
+
+---
+
+# Receipt: lane 693, clipboard end-to-end hunt (SubQ writer, round 1/3)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-d56753cd-29a4804e69577371`
+- Branch: `t3/693-clipboard`, base `c0d4734b` (today's main)
+- Owned: clipboard code under `mac/`, `mac/mesh/`, `shared/` and its tests. No push, no app launch, no signing, no device, no real Mac clipboard read or write.
+- Node: pinned 22.24.0 (`~/orca/tmp/node-22.24.0/bin`), `NODE_PATH` at a Mac checkout's `node_modules`.
+
+## Findings fixed (each with a regression test)
+
+| # | Finding | File | Test |
+|---|---|---|---|
+| 1 | An older picture write that finishes after newer text took the clipboard back, so the text was lost (Direct and Mesh). Writes are now one chain, in admission order. | `mac/clipboard.js`, `mac/mesh/clipboard.js`, `shared/clipimage.js` | `shared/test/mac-clipboard-repeat.js`, `shared/test/mac-mesh-clipboard.js` |
+| 2 | An incoming clip with empty text cleared the clipboard and added an empty Recent row. Both phones already ignore it (`Clip.kt`, `Clip.swift`). | `mac/clipboard.js`, `mac/mesh/clipboard.js` | both files above |
+| 3 | Multi-device's away queue sent copies to a device whose per-device Send clipboard consent was off, and queued copies made while it was off. It now queues and sends only to a device we may send to. | `shared/clipqueue.js`, `mac/mesh/clipboard.js` | `shared/test/mac-mesh-clipboard.js` |
+
+Every new test fails at `c0d4734b` and passes here (scratch checkout `~/orca/tmp/693-base`, copied test files, same `NODE_PATH`).
+
+## Pins added where the behaviour was already right
+
+- `Forget drops the copies queued for that device` (Mesh away queue).
+- `a concealed copy is not queued for an away device`.
+
+## Route table (verdict)
+
+| Route / case | Verdict | Evidence |
+|---|---|---|
+| Concealed / transient / auto-generated text or picture (nspasteboard.org types) | right, pinned | helper `Pasteboard.swift` lists all three plus 1Password; `mac-clipboard-repeat.js`, `mac-mesh-clipboard.js`, `clipimage.js` assert no send and no Recent row |
+| Away queue holds a concealed copy | was right, no test; pin added | new pin test |
+| Clipboard off for that device, that direction (live) | right, pinned | `mac/mesh/test/pooled.test.js`, `mac-clipboard-tenure.js` |
+| Clipboard off for that device, that direction (away queue) | **broken, fixed** | finding 3 |
+| After Forget | right; Direct pinned in `mac-clipboard-queue.js`, Mesh pin added | new pin test |
+| Session only resumable | reviewed, not tested | `_outboundOwner()` needs a live, non-detached socket; no resume fixture drove a copy in that window |
+| History list / log line / notification preview for concealed items | right | no `_remember` on a skipped item; logs carry lengths and device names only; the picture popup carries no content |
+| Copy while away or asleep | right, pinned | `shared/test/clipqueue.js`, `mac-clipboard-queue.js` |
+| Copy right after connect | right, pinned | `mac-clipboard-tenure.js`, `mac-clipboard-repeat.js` (`no echo after reconnect`) |
+| Two copies within one poll | latest wins by design | stale-read fences in both tests; the intermediate text is no longer on the pasteboard to recover |
+| Copy during a large transfer | picture path pinned (`mac-clipboard-tenure.js`, `mac-clipboard-repeat.js` socket capacity); text during a file transfer not driven |
+| Same text twice on purpose | right, pinned | `mac-clipboard-repeat.js` (`the same text copied again after an incoming clip is sent again`); the echo guard is `lastSent`/`lastReceived` |
+| Image copy followed at once by text | **broken, fixed** | finding 1 |
+| File copy followed at once by text | not checked | files clipboard (`mac/fclip.js`, `shared/fclip-mesh.js`) was not driven |
+| Echo between two or three computers | right, pinned | `shared/test/mesh-pool.js` (relay, dedupe, echo), `mac/mesh/test/pooled.test.js`, `clipsync.js` own-echo |
+| Same clip over two routes | right, pinned | `Pool._hasSeen` dedupe in `mesh-pool.js` |
+| Clip coming back after a reconnect | right, pinned | `mac-clipboard-repeat.js` |
+| Rich text whose plain form is equal | right (plain text is the only form read) | `lastSent`/`lastReceived` dedupe |
+| RTF / HTML with only one representation | **gap, not fixed** | `mac-helper/.../main.swift` `clipboardText` reads `.string` only; no plain text and no picture means nothing is sent. A fix needs the real pasteboard to prove the conversion |
+| Images PNG / TIFF / HEIC | PNG right and pinned; **TIFF/HEIC gap, not fixed** | `shared/clipimage.js:174` `readClipImage` takes only `image/png` items. The helper can convert (`TDClipboardImagePNG`), the JS read cannot. Needs a real Mac to prove |
+| Large image against the size limit | right, pinned | `shared/test/clipimage.js`, compact-snapshot tests |
+| Emoji / combined characters at a chunk border | not applicable | text goes as one `clip`, not chunks; image and file chunks are byte ranges |
+| Line ends | not checked | no normalisation anywhere in the text path |
+| Very long text | right, pinned | `shared/test/clip-allowed.js` (256 KiB UTF-8, multibyte) |
+| Empty clipboard | **broken, fixed** for an incoming empty clip; outgoing empty was already refused | finding 2 |
+| Several files with the same name | not checked | files clipboard, outside the text/picture route walked |
+| Chunked clip whose sender disappears | reviewed, not changed | `ImageIn` drops on peer close/reset, next header or text; a silent but connected sender can hold up to 10 MB until the next clipboard event (`STALE_MS` is checked only when a part arrives) |
+| Memory for a device that does not come back | reviewed, bounded | `MeshClipQueue` keeps at most 50 items / 1 MB per away device until Forget or re-pair; at most one queue per paired device |
+
+## Checks (exit read from the log)
+
+| Check | Exit |
+|---|---|
+| 14 suites with `clip` in the name: `shared/test/clip-allowed`, `clipact`, `clipimage`, `clippoll`, `clipqueue`, `clipsync`, `fclip-mesh`, `mac-clipboard-queue`, `mac-clipboard-repeat`, `mac-clipboard-tenure`, `mac-mesh-clipboard`, `mobile-clipboard-history`, `i18n-mac-features`, `mac/test/clipboard-page-feed` | 0 each |
+| `node --test mac/test/clip-skip-apps.test.js`, `mac/test/clipboard-history.test.js`, `mac/test/otp-privacy.test.js`, `mac/mesh/test/pooled.test.js` | 0 each (`# fail 0`) |
+| `node --check` on the 6 changed JS files | 0 each |
+| The 5 new tests at `c0d4734b` (scratch) | 1 each (all fail) |
+| The same 5 tests here | 0 (all pass) |
+
+## Other lanes
+
+- `android/` and `ios/`: not edited. Read only. Both already ignore an empty incoming clip; Android's concealed handling is on its send side (`Clip.kt` `isSensitive`).
+- The files clipboard (`mac/fclip.js`, `shared/fclip-mesh.js`, `mac/mesh/dropset.js`, `shared/files-mesh.js`) was not driven; it is the files lane's surface.
+
+## Not done
+
+- No app was launched and no real clipboard touched, so helper Swift behaviour (RTF/HTML fallback, TIFF/HEIC conversion) is read, not proven.
+- No resume-session, Bluetooth, or large file transfer fixture ran.
+- `docs/tests.md` gained three rows; `docs/protocol.md` and `docs/permissions.md` had no false sentence to correct.

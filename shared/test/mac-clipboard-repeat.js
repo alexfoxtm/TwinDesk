@@ -626,3 +626,31 @@ test('a direct read and picture transfer stay on the socket that started them', 
     assert.equal(sent[2].id, sent[1].id, 'only the fallback transfer delivers a part');
   });
 });
+
+test('an older picture write that finishes last does not take the clipboard back from newer text', async () => {
+  const { c } = setup();
+  c.images.policy({ images: true });
+  let finishPicture;
+  clipboard.writeImage = () => new Promise((resolve) => { finishPicture = () => { text = ''; resolve(); }; });
+  clipboard.writeText = async (value) => { text = String(value); };
+  text = 'before';
+  const png = pngHead(4, 4);
+  c.images.header({ t: P.T.CLIP_IMAGE, id: 'pic', w: 4, h: 4, png: png.toString('base64') });
+  await tick();
+  assert.equal(typeof finishPicture, 'function', 'the picture write is in flight');
+  const incoming = c._onClip({ text: 'after-pic' });
+  await tick();
+  finishPicture();
+  await incoming;
+  await tick();
+  assert.equal(text, 'after-pic', 'the older picture does not overwrite the newer text');
+  assert.equal(c.lastReceived, 'after-pic');
+});
+
+test('an empty clip changes nothing', async () => {
+  const { c } = setup();
+  text = 'keep me';
+  await c._onClip({ text: '' });
+  assert.equal(text, 'keep me', 'the clipboard is not cleared');
+  assert.deepEqual(c.history, [], 'and no empty row is listed');
+});
