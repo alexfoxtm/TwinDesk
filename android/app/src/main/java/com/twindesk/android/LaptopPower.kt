@@ -113,7 +113,7 @@ internal interface LaptopPowerHook {
     fun observe(route: Link.TrustedRoute, ping: JSONObject, receivedWall: Long)
     // The saved pair this watch belonged to is gone (Forget or a refused token): stop renewing it
     // now, synchronously, before the queued teardown runs.
-    fun pairRemoved(id: String) {}
+    fun pairRemoved(host: Host) {}
 }
 
 class LaptopPower internal constructor(
@@ -243,8 +243,8 @@ class LaptopPower internal constructor(
     }
 
     // Link's saved pair disappeared. Clear the authority synchronously, then retire its card.
-    override fun pairRemoved(id: String) {
-        if (watchId == id) invalidateThenRecompute()
+    override fun pairRemoved(host: Host) {
+        if (pairRemovedClears(watchId, watchFp, host)) invalidateThenRecompute()
     }
 
     // Clears every piece of watch authority without touching the OS. Returns the card identity so
@@ -431,3 +431,8 @@ class LaptopPower internal constructor(
         }
     }
 }
+
+// A removal clears a watch only for the exact pairing that watch belongs to. A replacement saved
+// under the same id with another certificate keeps its state.
+internal fun pairRemovedClears(watchId: String, watchFp: String, host: Host): Boolean =
+    watchId.isNotEmpty() && watchId == host.id && watchFp == host.fp

@@ -93,8 +93,35 @@ class Unlock(core: Core) : Feature(core) {
     private fun keyFor(host: String): String {
         val key = rawKey(host)
         if (key.isEmpty()) return ""
-        val proof = prefs.getString("hostProof.$host", "") ?: ""
-        return if (proof.isNotEmpty() && proof == savedProof(host)) key else ""
+        val saved = prefs.getString("hostProof.$host", "") ?: ""
+        val now = pairNow(host)
+        if (saved.isNotEmpty()) {
+            if (now is PairNow.Saved && now.proof == saved) return key
+            // A store that could not be read decides nothing and deletes nothing.
+            if (now is PairNow.Unreadable) return ""
+            // Never adopt a different pairing's key. The pointer goes first, then the key: a
+            // crash in between leaves an unused key, never a key used for the wrong pairing.
+            prefs.edit().remove("host.$host").remove("hostProof.$host").commit()
+            delete(key)
+            return ""
+        }
+        // A key saved by the released app has no proof. Adopt it once, only from a store that
+        // could really be read and still has this pairing, and write the proof before it is used.
+        if (now !is PairNow.Saved) return ""
+        prefs.edit().putString("hostProof.$host", now.proof).commit()
+        return key
+    }
+
+    private sealed class PairNow {
+        data class Saved(val proof: String) : PairNow()
+        object Missing : PairNow()
+        object Unreadable : PairNow()
+    }
+
+    private fun pairNow(id: String): PairNow = try {
+        core.store.hostFor(id)?.let { PairNow.Saved(pairProof(it)) } ?: PairNow.Missing
+    } catch (e: Exception) {
+        PairNow.Unreadable
     }
 
     private fun rawKey(host: String) = prefs.getString("host.$host", "") ?: ""
@@ -114,8 +141,9 @@ class Unlock(core: Core) : Feature(core) {
         if (id.isEmpty()) return
         run.forget(id)
         val key = rawKey(id)
+        // Pointer first, then the key: a crash in between leaves an unused Keystore entry.
+        prefs.edit().remove("host.$id").remove("hostProof.$id").commit()
         if (key.isNotEmpty()) delete(key)
-        prefs.edit().remove("host.$id").remove("hostProof.$id").apply()
         staged.forget(id)
         states.remove(id)
         said.remove(id)

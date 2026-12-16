@@ -124,6 +124,17 @@ class Store(private val ctx: Context) {
     internal fun savedPair(host: Host, key: String = "hosts"): Host? =
         hosts(key).firstOrNull(host::sameSavedPair)
 
+    // One saved record, or null when it is not there. Unlike hosts(), a list that cannot be read
+    // throws instead of looking empty, so a caller can tell "not paired" from "could not tell".
+    internal fun hostFor(id: String, key: String = "hosts"): Host? {
+        val a = JSONArray(prefs.getString(key, "[]"))
+        for (i in 0 until a.length()) {
+            val h = Host.from(a.getJSONObject(i))
+            if (h.id == id) return h
+        }
+        return null
+    }
+
     @Synchronized
     fun saveHosts(list: List<Host>, key: String = "hosts") {
         val encoded = jsonArray(list.map { it.json() }).toString()
