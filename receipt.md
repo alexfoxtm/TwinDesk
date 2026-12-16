@@ -20860,3 +20860,76 @@ Gradle ran from `android/` under the compile slot `~/orca/tmp/twindesk-compile-s
 - No renewal message reaches Android today: `Link` handles no grant or mesh introduction, so the lifetime rule is exercised through `Store.putHost` and `Files`, not a real grant. If a grant handler is added, it must call `putHost` with the saved record's lifetime.
 - The Mac rows in `docs/tests.md` and the Mac grant code still describe the token-hash lifetime and moving entries; the Mac lane changes them.
 - The phone-to-phone path (`Peer.kt`, `peer.rev`) writes a fresh `Host` each session; its waiting files would not follow that token. Left to lane 617.
+
+# Receipt: Forget on top of the waiting-files lifetime (SubQ sub-agent, lane 612 round 5)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d2160a0f-57a6a3fbd4b8805c`, branch `t3/612-forget5`.
+- Started clean, then `git checkout -B t3/612-forget5 t3/626-lifetime3` (`c27e4bb3`). Cherry-picked in
+  order `c51897f9 eea5e76a 259f76ce 143416c3 a6809a8c c2d6f0c6 05802d74`, resolving conflicts by
+  keeping both sides' rules and one copy of each doc row. One local commit on top holds the rest.
+  No push, stash, reset or force.
+
+## How the fresh marker and the proof work together
+
+1. A pairing writes `{lifetime, fresh}` into PairSync's saved pair; a grant also writes
+   `provedFrom`, the lifetime its new credential can be proved back to.
+2. That record is in the settings store, so a restart between the grant and the first hello keeps it.
+3. 626's `_hello` sets `ctx.pairId` to the lifetime of the credential that actually opened; a right
+   `pl` proof moves the record back to `provedFrom` before the welcome.
+4. At welcome PairSync consumes the marker: `pairId === provedFrom` is a proved renewal, so the
+   switches and selection stay; any other `pairId` is fresh, so the guarded switches go off.
+5. Forget deletes the saved pair, so the next pairing inherits neither the marker nor the switches.
+
+## Items
+
+1. **Switches after Forget + restart.** The `paired` record is saved with its lifetime and a fresh
+   marker; the first welcome starts Terminal and Sound off, also from a new `PairSync` instance. An
+   older pair with no record keeps its switches. Direct and Mesh.
+2. **Selection on reconnect.** The old ctx is marked `replacedBy` before its synchronous close;
+   `mac/mesh/session.js` carries that into `_down(..., replaced)`, so the Hub keeps the selected
+   device while the features still get the close and the fast-file view resets.
+3. **Transfer resume and the Direct guest.** `ctx.pairId` is the saved lifetime on both routes.
+   `_keep` saves it and a continuation requires a non-empty match: a proved Mesh renewal keeps its
+   resume and destination, a new pairing under the same id gets neither, and an old record with no
+   pair is not resumed.
+4. **forgetHost direction.** `forgetDevice(id, lifetime)` / `retireDevice(id, lifetime)` keep another
+   direction's waiting files and active batches; an entry with no lifetime cannot be told apart and
+   goes. `mac/ipc.js` and `mac/mesh/ipc.js` pass the saved host lifetime (two lines each).
+5. **Low.** `FRESH_OFF` is in neutral `shared/pairsync-fresh.js`; `shared/test/pairsync.js` asserts
+   Direct's `PairSync` leaves `shared/pairsync-mesh.js` out of the module cache.
+
+## Exits
+
+| Test | Before (`td/forget655`) | After |
+|---|---|---|
+| `shared/test/pairsync.js` | `1` | `0` |
+| `mac/test/direct-pairing.test.js` | `0` | `0` |
+| `mac/mesh/test/pending-forget.test.js` | `1` | `0` |
+| `mac/test/drop-pairing.test.js` | `1` | `0` |
+| `mac/mesh/test/selection-reconnect.test.js` | `1` | `0` |
+| `mac/test/filesend-owner.test.js` | not changed by this round | `0` |
+| Every `mac/mesh/test/*.test.js`, `mac/test/*pairing*`, `mac/test/filesend-*`, both forget-directions, `shared/test/pairsync*.js`, `shared/test/outbox.js`, `shared/test/filedrop-mesh.js` (57 files) | | `0` each |
+| `node --check` on changed JS | | `0` |
+| `git diff --check` | | `0` |
+
+## Mutations (scratch copy, one at a time, no symlink)
+
+| Rule removed | Exit | Failing test |
+|---|---|---|
+| Proved-renewal branch in PairSync | `1` | pairsync: proved renewal keeps Terminal |
+| Fresh branch in PairSync | `1` | pairsync: a new pairing starts fresh after a restart |
+| `credentialCheck` call at the Direct commit | `1` | direct-pairing: re-paired under the same id is refused |
+| `pair` in `_keep` | `1` | drop-pairing: a Mesh renewal keeps its resume |
+| Mesh queued-message guard | `1` | pending-forget: a released session takes no queued message |
+| Direct replacement `_finishClose` | `1` | direct-pairing: a same-id replacement finishes once |
+| Resume `released` half | `1` | direct-pairing: each closing flag alone |
+| Resume `expectedClose` half | `1` | direct-pairing: each closing flag alone |
+
+## Left and not checked
+
+- `android/` and `ios/` are as 626 has them; nothing there was changed.
+- The Mesh guest's new pairing reaches PairSync through `Link` → `LinkManager` → `Hub` →
+  `Server`; a proved guest grant keeps the saved lifetime and writes no fresh marker.
+- Not checked: a real device, radio or transfer, an Electron window, an app build or signing, and
+  the full suite (only the files this round touches, plus `switch.test.js`, were run). Loopback
+  sockets and memory storage stand in for devices. Nothing was pushed.

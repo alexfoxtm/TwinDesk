@@ -61,9 +61,16 @@ class PairSync {
       const wasGone = this.gone.delete(ctx.deviceId); // a new pairing of that id starts over
       const saved = this._byPeer()[ctx.deviceId];
       if (saved && saved.fresh) { // the pairing was made now, also across a restart
-        this._freshPair();
-        this.last = this.values();
-        this._remember(this.last);
+        if (saved.provedFrom && saved.provedFrom === ctx.pairId) { // a renewal the receiver proved
+          delete saved.fresh;
+          delete saved.provedFrom;
+          this.saveSettings();
+          this._adopt(this._restorable(saved));
+        } else {
+          this._freshPair();
+          this.last = this.values();
+          this._remember(this.last);
+        }
       } else if (saved) this._adopt(this._restorable(saved));
       else if (wasGone) this._freshPair(); // not the old pairing's switches left in the settings
       this.last = this.values();
@@ -252,10 +259,10 @@ class PairSync {
     const id = info && typeof info.id === 'string' ? info.id : '';
     if (!id) return;
     const lifetime = typeof info.lifetime === 'string' ? info.lifetime : '';
+    const provedFrom = info && typeof info.provedFrom === 'string' ? info.provedFrom : '';
     const all = this._byPeer();
     const cur = all[id];
-    if (cur && cur.lifetime === lifetime && !cur.fresh) return;
-    all[id] = { ...(cur || {}), ...(lifetime ? { lifetime } : {}), fresh: true };
+    all[id] = { ...(cur || {}), ...(lifetime ? { lifetime } : {}), ...(provedFrom ? { provedFrom } : {}), fresh: true };
     this.saveSettings();
   }
 

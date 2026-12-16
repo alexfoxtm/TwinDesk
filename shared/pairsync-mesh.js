@@ -184,6 +184,7 @@ class PairSyncMesh {
     const cur = this.all[id] || { values: {} };
     const lifetime = cur.lifetime; // kept from the pairing that made it
     delete cur.fresh; // the first welcome has now started it
+    delete cur.provedFrom;
     if (lifetime) cur.lifetime = lifetime;
     if (!cur.values) cur.values = {};
     for (const [k, v] of Object.entries(add.values || {})) if (v !== undefined) cur.values[k] = v;
@@ -248,11 +249,11 @@ class PairSyncMesh {
     const id = info && typeof info.id === 'string' ? info.id : '';
     if (!id) return;
     const lifetime = typeof info.lifetime === 'string' ? info.lifetime : '';
+    const provedFrom = info && typeof info.provedFrom === 'string' ? info.provedFrom : '';
     const s = this.settings();
     if (!s.pairSync || typeof s.pairSync !== 'object') s.pairSync = {};
     const cur = s.pairSync[id];
-    if (cur && cur.lifetime === lifetime && !cur.fresh) return;
-    s.pairSync[id] = { ...(cur || {}), ...(lifetime ? { lifetime } : {}), fresh: true };
+    s.pairSync[id] = { ...(cur || {}), ...(lifetime ? { lifetime } : {}), ...(provedFrom ? { provedFrom } : {}), fresh: true };
     this.save();
   }
 
@@ -260,10 +261,16 @@ class PairSyncMesh {
     const wasGone = this.gone.delete(id); // a new pairing of that id starts over
     const saved = this.all[id];
     const fresh = wasGone || !!(saved && saved.fresh); // a pairing made now, also across a restart
+    const pairId = this.hub.sessions && this.hub.sessions.get(id) ? this.hub.sessions.get(id).pairId : '';
     if (id === this.shownId) {
       // No saved pair for a new pairing: start from the settings with the guarded switches off,
       // as a device met for the first time does. check() alone would keep the old pairing's.
-      if (fresh) {
+      if (fresh && saved && saved.provedFrom && saved.provedFrom === pairId) {
+        delete saved.fresh; // a renewal the receiver proved: the pair's switches stay
+        delete saved.provedFrom;
+        this.save();
+        this.check();
+      } else if (fresh) {
         const first = this._closed(this._snapshot(id));
         this._keep(id, first);
         this._mirror(first, id);

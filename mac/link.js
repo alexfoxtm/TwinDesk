@@ -290,9 +290,11 @@ class Link extends EventEmitter {
       lifetime: P.randomHex(16), // a person paired these two devices: a new lifetime
       lastSeen: Date.now(),
     };
+    const prevHost = this.hosts.find((h) => h.id === host.id);
     this.hosts = [host, ...this.hosts.filter((h) => h.id !== host.id)];
     this._save();
-    this.emit('paired', { id: host.id, lifetime: host.lifetime }); // a new pairing: fresh switches
+    // The same saved lifetime is a renewal; a new one is a new pairing and starts fresh.
+    this.emit('paired', { id: host.id, lifetime: host.lifetime, ...(prevHost && prevHost.lifetime === host.lifetime ? { provedFrom: host.lifetime } : {}) });
     this.pairState = null;
     this.mode = 'session';
     this.host = host;

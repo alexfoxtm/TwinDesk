@@ -171,7 +171,10 @@ class Pairing extends EventEmitter {
     this.paired = this.paired.filter((x) => x.id !== id);
     this.paired.push(entry);
     this._save();
-    if (!prev || prev.lifetime !== lifetime) this.server.emit('paired', { id, lifetime });
+    // A proved renewal is moved back to prev's lifetime at its first hello: the marker names it,
+    // so PairSync can tell a renewal from a new pairing, also after a restart.
+    const provedFrom = prev && typeof prev.lifetime === 'string' ? prev.lifetime : '';
+    this.server.emit('paired', { id, lifetime, ...(provedFrom ? { provedFrom } : {}) });
     console.log(`[pairing] introduced ${entry.name} (${id}) by the mesh`);
     this.emit('change');
     return { token, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC, fp: this.id.fp };

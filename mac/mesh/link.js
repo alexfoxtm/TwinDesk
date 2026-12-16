@@ -335,6 +335,7 @@ class Link extends EventEmitter {
       os: osOf(msg.os),
     };
     this.store.save(this.pairing);
+    this.emit('paired', { id: this.pairing.macId, lifetime: this.pairing.lifetime }); // a new pairing: fresh switches
     this.pairState = null;
     this.mode = 'session';
     this._setStatus('connecting', '');
