@@ -1198,5 +1198,7 @@
   "Saved for {name}. Turn it off to stop its alerts.": "已为 {name} 保存。关闭它即可停止提醒。",
   "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk 可能以无声方式显示此提醒：在设置中允许声音即可同时听到。",
   "As {name} last saw them.": "{name} 上次看到时的情况。",
-  "Refresh {name}": "刷新 {name}"
+  "Refresh {name}": "刷新 {name}",
+  "No computer is connected.": "没有连接电脑。",
+  "Send to {name}": "发送到 {name}"
 }

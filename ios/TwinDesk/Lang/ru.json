@@ -1198,5 +1198,7 @@
   "Saved for {name}. Turn it off to stop its alerts.": "Сохранено для {name}. Отключите, чтобы прекратить оповещения.",
   "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk может показать это оповещение без звука: разрешите звуки в Настройках, чтобы его услышать.",
   "As {name} last saw them.": "Как их в последний раз видел {name}.",
-  "Refresh {name}": "Обновить {name}"
+  "Refresh {name}": "Обновить {name}",
+  "No computer is connected.": "Компьютер не подключён.",
+  "Send to {name}": "Отправить на «{name}»"
 }
