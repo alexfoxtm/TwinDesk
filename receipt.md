@@ -16497,3 +16497,66 @@ Every integrated file equals `72b3253a`'s blob.
 - No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`. Each run was capped at `timeout 300` s (600 s for the benchmark) and finished well within it.
 - No real data, clipboard, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced. The Git actions are the fast-forward and this local commit only.
 - Only these Node checks ran, not the full hosted gate. No scratch log is kept; this receipt is the only kept evidence.
+
+---
+
+# Receipt: keep the mixer section header on a same-ID device rename (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-8e64a0e0-290a87fc377dfe38`, branch `t3/fix-mixer-rename-headers`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 2583cd9d` to `2583cd9d`. No push, no stash.
+- Code commit `83c44dc0`, one commit on `2583cd9d`: `shared/ui-sound-mix.js` +24/−4, `shared/test/ui-sound-mix-a11y.js` +14/−0, `docs/tests.md` +1/−1.
+- Cause: the mixer's rebuild key in `render()` is device and speaker ids only, so a same-ID rename neither rebuilt the section nor updated the header built from the old `d.name`; only the rows inside followed.
+- Fix: `section()` returns its element with a `setName`; the mixer keeps each device's section (and this computer's) and renames the header on every render. Rows, ticks, segmented groups and speaker controls stay the same nodes, and the rename sends no route.
+- Regression first: the extended `ui-sound-mix-a11y.js` rename case failed before the fix with `the section header follows a rename` (`'Pixel' !== 'Pixel 9'`, exit 1), then passed.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y (rename header regression) | `shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Audio mixer slider values | `shared/test/ui-sound-mix-aria.js` | 0 (`ui-sound-mix-aria: ok`) |
+| Sync gear, control names, this device refresh | `shared/test/ui-sound-mix-gear.js` | 0 (`ok: Sync gear disclosure, speaker control names and this device speaker refresh`) |
+| Syntax | `node --check` on `shared/ui-sound-mix.js` and the three mixer tests | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Synthetic DOM only: no real speaker, playback, device, screen reader or screen input is exercised.
+- Runs were capped at `timeout 300` s each; all finished within them.
+- No real data, playback, devices or input, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and two local commits.
+- No scratch, log or shot files were made; nothing to delete.
+- Only these checks ran, not the full hosted gate.
+---
+
+# Receipt: integrate 2583cd9d..808688dc header fix onto ea1fe34c (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-468c66c7-43c76a934a105d64`, branch `t3/integrate-header-fix`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only ea1fe34c` to `ea1fe34c`. No push, no stash.
+- Integrated only `2583cd9d..808688dc` (2 commits: `83c44dc0`, `808688dc`; net diff 4 files) onto `ea1fe34c`. No other commit or hunk was taken.
+- `docs/tests.md`: only the Audio mixer device row names row applied; the corrected benchmark and feed wording were left as they were.
+- `receipt.md`: the base prefix (16499 lines) kept byte-identical; the range's 28-line receipt delta appended once. This section is appended last.
+- Code commit `83c44dc0`: `shared/ui-sound-mix.js` +24/−4, `shared/test/ui-sound-mix-a11y.js` +14/−0, `docs/tests.md` +1/−1.
+- The one local integration commit was made with `git commit -F -` (a heredoc message), not `-m`.
+
+## Exact source blobs
+
+| File | Blob |
+|---|---|
+| `shared/ui-sound-mix.js` | `b092e61dd24f902998c2a2ec14305c2216b671f3` |
+| `shared/test/ui-sound-mix-a11y.js` | `24efaddf5de9c82ff81491bdf9cdecb8bce28011` |
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y (rename header) | `node shared/test/ui-sound-mix-a11y.js` | `0` (`ui-sound-mix a11y: ok`) |
+| Audio mixer slider values | `node shared/test/ui-sound-mix-aria.js` | `0` (`ui-sound-mix-aria: ok`) |
+| Sync gear, control names, this device refresh | `node shared/test/ui-sound-mix-gear.js` | `0` (`ok: Sync gear disclosure, speaker control names and this device speaker refresh`) |
+| Feed focus | `node shared/test/ui-feed-focus.js` | `0` (8 tests: 8 pass, 0 fail) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM only: no real speaker, playback, device, screen reader or screen input is exercised.
+- No per-worktree install: no `node_modules` was needed. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`. Each run was capped at `timeout 300` s and finished well within it.
+- No real data, devices or input, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and this local commit only.
+- No scratch, log or shot files were made; nothing to delete.
+- Only these checks ran, not the full hosted gate.
