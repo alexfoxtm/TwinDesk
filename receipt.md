@@ -14739,3 +14739,72 @@ The nearby gate log `~/orca/tmp/td-coord-backlog.0l8rGw/segmented439-gate/shared
 - The stub DOM models only the attribute reader the kit uses; it is not a browser or an accessibility tree.
 - No real keys, device or screen input, user data, signing, stash, push, delegation or heavy build was run, and no runtime file changed.
 - Only these checks ran, not the full hosted gate.
+
+# Receipt: wait for the iPad's stream info before counting (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-fe78fd6d-563a136bc41646a0`, branch `t3/streams-test-wait`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 067cb178` to `067cb17865de8dedc6ef6db08a0110ab19b0e965`. No push, no stash.
+- Applied only the one-line streams.test.js wait from `c77eb212..7e5b7f7c` (`git diff c77eb212 7e5b7f7c -- mac/mesh/test/streams.test.js | git apply`): `await next.until((m) => m.t === T.STREAM_INFO);` before `assert.strictEqual(next.count(T.STREAM_INFO), 1);` in "a non-selected iPad can receive its own screen again after reconnect". No other hunk from the range was applied; no behavioral assertion changed.
+
+## Prior failure (read before this run)
+
+`~/orca/tmp/td-coord-backlog.0l8rGw/input427-gate/mac_mesh_test_streams.test.js.log` (459 lines): line 78 `FAILED: a non-selected iPad can receive its own screen again after reconnect`, line 79-81 `AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:` / `0 !== 1`, at `.../main175/mac/mesh/test/streams.test.js:562:12`. The synchronous count read 0 while STREAM_INFO was still in flight.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Mesh streams suite | `NODE_PATH=<main mac/node_modules> mac/mesh/test/streams.test.js` | 0 (40 `passed:`, 0 `FAILED:`; the reconnect test passed at log line 80) |
+
+## Limits
+
+- NODE_PATH was the shared main checkout's `mac/node_modules` (`/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules`); no per-worktree install.
+- The run was capped at `timeout 900` s and finished within it; the log is 455 lines in the lane scratch folder.
+- No real data or devices/input, no contacts, no signing, no stash, no push, no delegation, no heavy build.
+
+# Receipt: the Pop-ups and Look segmented groups named by their row labels (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-1e6a90e7-d94cd5e106601f5a`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 067cb178` to `067cb178`. Local branch `t3/popup-appearance-segments`. No push.
+- Task: in Notifications › Showing here, name only the two top-level pop-up appearance segmented groups (Pop-ups, Look) with the translated label each row shows. The per-app Show / No pop-ups / Hide groups keep their literal app names, and routing, callbacks and the shared kit are unchanged.
+
+## What changed
+
+- `shared/ui-notifrules.js`: `style.el.setAttribute('aria-label', t('Pop-ups'))` and `look.el.setAttribute('aria-label', t('Look'))`, the same pattern `shared/ui-look.js` uses for its Style and Theme groups. The `UI.segmented` / `UI.row` kit, the `set({ style })` / `set({ look })` callbacks, `lookRow.hidden`, and the per-app `seg.el.setAttribute('aria-label', name)` (untranslated) are untouched.
+- `shared/test/notif-pause.js`: with the stubbed node recording attributes and `I18n.t` echoing its source, it asserts the Pop-ups and Look rows' groups carry exactly their row labels, beside the existing app-row naming checks. It fails before the source change (`actual undefined, expected 'Pop-ups'`).
+- `docs/tests.md`: the Notification pop-up pause row notes the top-level group naming.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Baseline before the test change | `node shared/test/notif-pause.js` | `0` (`notif-pause ok`) |
+| Regression first (test added, source unchanged) | same | `1` (`AssertionError`: the Pop-ups group is named by its row, `undefined` vs `'Pop-ups'`) |
+| After the fix | same | `0` (`notif-pause ok`) |
+| Related notification suites | `for f in shared/test/notif*.js; do node "$f"; done` | `0` each (13 files) |
+| Syntax | `node --check shared/ui-notifrules.js`, `--check shared/test/notif-pause.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The test stubs the DOM and the `UI` kit: it checks the attribute the card sets, not a rendered Mac window, an accessibility tree, or the browser's accessible-name computation.
+- Only synthetic state was used: no real notifications, apps, contacts or user data, and no device, screen input, signing, push, stash, delegation or heavy build was run.
+- Only these checks ran, not the full hosted gate, and no Android, iOS or Mac build.
+
+# Receipt: staging the streams reconnect wait and the pop-up group naming (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-57ceaf8b-4c84ed2e68e0be4a`, branch `t3/stage-test-deltas`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 0e571b28` to `0e571b28`. No push, no stash.
+- Applied only the two assigned deltas onto `0e571b28`, once each: `mac/mesh/test/streams.test.js` from `067cb178..3844559d`, and `shared/ui-notifrules.js`, `shared/test/notif-pause.js`, `docs/tests.md` from `067cb178..28d0c2b1`. No other hunk or file from either range was taken, and the receipt prefix above is unchanged apart from the two appended sections.
+- Blob check (`git hash-object` against the source commits' trees, all equal): `streams.test.js` `44d63f47`, `ui-notifrules.js` `2bd54be1`, `notif-pause.js` `05f51e20`, `tests.md` `295f73df`. Each of the four files is identical between `067cb178` and `0e571b28`, so no newer checkout change was overwritten.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Notification pop-up pause | `NODE_PATH=<main mac/node_modules> node shared/test/notif-pause.js` | `0` (`notif-pause ok`) |
+| Mesh streams suite | `NODE_PATH=<main mac/node_modules> node mac/mesh/test/streams.test.js` | `0` (40 `passed:`, 0 `FAILED:`; the reconnect test passed at log line 77) |
+
+## Limits
+
+- NODE_PATH was the shared main checkout's `mac/node_modules` (`/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules`); no per-worktree install.
+- The runs were capped at `timeout 300` s (notif-pause) and `timeout 900` s (streams) and finished within them; logs are `~/orca/tmp/t3-stage-test-deltas/notif-pause.log` (1 line) and `streams.log` (444 lines).
+- Only these two checks ran, not the full hosted gate, and no Android, iOS or Mac build.
+- No real data or devices/input, no contacts, no signing, no stash, no push, no delegation, no heavy build.

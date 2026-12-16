@@ -559,6 +559,7 @@ test('a non-selected iPad can receive its own screen again after reconnect', asy
     await waitFor(() => started.length === 3, 'fresh policy and Start restarted the iPad’s sender');
     assert.ok(started[2][1] > started[1][1]);
     assert.strictEqual(st._target()?.id, 1);
+    await next.until((m) => m.t === T.STREAM_INFO);
     assert.strictEqual(next.count(T.STREAM_INFO), 1);
     st.peer.route.deliver({ t: T.SCREEN_CTL, share: false, close: true }, retiredSocket);
     assert.ok(st.active, 'retired socket cannot stop the replacement');
