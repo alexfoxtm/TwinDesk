@@ -161,14 +161,19 @@ test('a Mesh re-pair with a new token cannot resume the old session', async (t) 
 
 test('a Mesh token rotation with a retained hash still resumes', async (t) => {
   const h = await hub(t);
+  h.pairing.paired = h.pairing.paired.map((x) => ({ ...x, lifetime: 'life-old' }));
+  h.pairing._save();
   const session = await openSession(h);
+  assert.strictEqual(session.ctx.pairId, 'life-old');
   const move = await newSocket(h);
   const resumeKey = session.ctx.resumeKey;
   try {
-    const oldHash = h.pairing.paired.find((x) => x.id === h.deviceId).tokenHash;
+    const before = h.pairing.paired.find((x) => x.id === h.deviceId);
+    const oldHash = before.tokenHash;
+    const oldLifetime = before.lifetime;
     h.setToken(P.randomHex(32));
     h.save();
-    h.pairing.paired = h.pairing.paired.map((x) => (x.id === h.deviceId ? { ...x, oldHashes: [oldHash] } : x));
+    h.pairing.paired = h.pairing.paired.map((x) => (x.id === h.deviceId ? { ...x, lifetime: 'life-new', oldHashes: [oldHash], oldLifetimes: [oldLifetime] } : x));
     h.pairing._save();
     resume(h, move, resumeKey);
     await waitFor(() => move.seen.some((m) => m.t === P.T.WELCOME && m.resumed === true), 'the resumed welcome');
@@ -179,18 +184,25 @@ test('a Mesh token rotation with a retained hash still resumes', async (t) => {
 
 test('a Mesh rotation during the wait sets pairId at the commit', async (t) => {
   const h = await hub(t);
+  h.pairing.paired = h.pairing.paired.map((x) => ({ ...x, lifetime: 'life-old' }));
+  h.pairing._save();
   const { ws } = await dial(h.server.port);
   ws.send(JSON.stringify({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: h.deviceId, name: 'Phone', os: P.OS.MAC, token: h.token(), fx: 1, fx2: 1 }));
   await waitFor(() => [...h.server.sockets].some((ctx) => !ctx.authed && ctx.pendingId === h.deviceId && ctx.fx2Waited), 'the hello to wait for the files engine');
-  const oldHash = h.pairing.paired.find((x) => x.id === h.deviceId).tokenHash;
+  h.pairing.paired = h.pairing.paired.map((x) => ({ ...x, lifetime: 'life-old' }));
+  h.pairing._save();
+  const before = h.pairing.paired.find((x) => x.id === h.deviceId);
+  const oldHash = before.tokenHash;
+  const oldLifetime = before.lifetime;
   h.setToken(P.randomHex(32));
   h.save();
-  h.pairing.paired = h.pairing.paired.map((x) => (x.id === h.deviceId ? { ...x, oldHashes: [oldHash] } : x));
+  h.pairing.paired = h.pairing.paired.map((x) => (x.id === h.deviceId ? { ...x, lifetime: 'life-new', oldHashes: [oldHash], oldLifetimes: [oldLifetime] } : x));
   h.pairing._save();
   h.release();
   await waitFor(() => h.server.clients.get(h.deviceId), 'the welcome');
   const ctx = h.server.clients.get(h.deviceId);
-  assert.strictEqual(ctx.pairId, h.pairing.pairIdOf(h.deviceId), 'pairId is the stored entry’s, set at the commit');
+  assert.strictEqual(ctx.pairId, oldLifetime, 'pairId is the lifetime of the credential that opened it');
+  assert.notStrictEqual(ctx.pairId, h.pairing.pairIdOf(h.deviceId), 'not the record’s newest lifetime');
   ws.close();
   await closed(ws);
 });

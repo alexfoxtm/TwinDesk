@@ -261,6 +261,7 @@ class LinkManager extends EventEmitter {
     link.on('closed', (msg) => this.emit('closed', link, msg));
     link.onState(() => this.emit('change', link));
     link.on('rtt', (rtt) => this.emit('rtt', link, rtt)); // the ping alone: hub.js sends it without a state push
+    link.on('paired', (info) => this.emit('paired', info)); // a new pairing of the guest link
     link.on('request', () => this.emit('request', link)); // a pairing code is ready: show the window
     return link;
   }
