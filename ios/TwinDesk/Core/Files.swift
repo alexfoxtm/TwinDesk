@@ -284,6 +284,8 @@ final class Files: Feature {
         expected.removeAll()
         pasteFileIDs.removeAll()
         cancelledFileIDs.removeAll()
+        // Nothing is delivered now: each Outbox copy stays and its record becomes a choice.
+        for batch in Array(outboxBatches.keys) { endOutbox(batch, ok: false) }
         if let prompt = sharePrompt {
             sharePrompt = nil
             // Not lost: they wait for that same computer and pairing to come back.
@@ -667,6 +669,8 @@ final class Files: Feature {
             .appendingPathComponent("ShareOutbox", isDirectory: true))
     private var waiting: WaitingShares!
     private var retryFlush: DispatchWorkItem?
+    // Outbox copies on their way, by batch: kept until files.done with ok.
+    private var outboxBatches: [String: [URL]] = [:]
 
     override init(_ core: Core) {
         super.init(core)
@@ -676,6 +680,14 @@ final class Files: Feature {
         // Read the waiting list back before any new share is accepted. If the pairing store
         // cannot be read now (locked), nothing is deleted and the next flush tries again.
         waiting.restore(hosts: shareHosts())
+        // The records are readable only after the first unlock: a start before it reads none,
+        // so the list is read again once it can be.
+        NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.waiting.restore(hosts: self.shareHosts())
+            self.flushShares()
+        }
     }
 
     // What the app knows about pairings now, with the session's computer and route read
@@ -835,6 +847,8 @@ final class Files: Feature {
         }
         let batch = batchID ?? UUID().uuidString
         guard !batches.contains(where: { $0.id == batch }) else { return false }
+        // The copy of a waiting file outlives this transfer: it goes only at files.done with ok.
+        if outboxCopies { outboxBatches[batch] = urls }
         var items: [(URL, String, Int64)] = []
         var seen = Set<String>()
         for (ui, u) in urls.enumerated() {
@@ -858,8 +872,10 @@ final class Files: Feature {
             let id = UUID().uuidString
             let leaf = (it.1 as NSString).lastPathComponent
             let file = Outgoing(id: id, url: it.0, name: leaf, size: it.2, batch: batch, route: route, deadline: deadline, fence: fence)
-            // A waiting copy lives as long as its transfer: the Outgoing removes it at the end.
-            file.cleanup = cleanup ?? (outboxCopies ? { [weak self] in self?.waiting.discard(it.0) } : nil)
+            // A capture's temporary copy lives as long as its transfer. An Outbox copy does not:
+            // it is kept until files.done with ok (endOutbox), so a failed or cancelled send
+            // never leaves a waiting record with no bytes.
+            file.cleanup = cleanup
             outgoing.append(file)
             var fields: JSON = ["id": id, "name": leaf, "size": it.2, "drop": kind, "batch": batch, "rel": it.1,
                                 "index": index, "count": items.count, "bytes": bytes]
@@ -886,6 +902,7 @@ final class Files: Feature {
     }
 
     private func stopOutgoing(_ batch: String, tell: Bool) {
+        endOutbox(batch, ok: false)
         let files = outgoing.filter { $0.batch == batch }
         let fenced = Set(files.filter { $0.fence != nil }.map { $0.id })
         for file in files { file.state = "cancelled" }
@@ -906,6 +923,14 @@ final class Files: Feature {
             if let route = batchRoutes[batch]?.route { core.link.sendFile(cancel, route: route) }
             else { core.send(cancel) }
         }
+    }
+
+    // The end of a batch that carried Outbox copies. Only files.done with ok deletes them; a
+    // close, cancel or refusal keeps each copy and turns its record into a choice, so it can be
+    // sent again instead of offering 0 bytes.
+    private func endOutbox(_ batch: String, ok: Bool) {
+        guard let urls = outboxBatches.removeValue(forKey: batch) else { return }
+        waiting.finished(urls, ok: ok)
     }
 
     private func failOutgoingFile(_ file: Outgoing) {
@@ -1073,10 +1098,11 @@ final class Files: Feature {
         let recipient = batchRoutes.removeValue(forKey: id)?.name ?? core.link.host?.name ?? tr("the computer")
         let ok = m.bool("ok")
         if !ok || deadline != nil {
-            stopOutgoing(id, tell: false)
+            stopOutgoing(id, tell: false) // and its Outbox copies become a choice
         } else {
             batchCancelIDs.removeValue(forKey: id)
             pendingFileAcks = pendingFileAcks.filter { $0.value != id }
+            endOutbox(id, ok: true) // delivered: only now do the copies and records go
         }
         batches[i].finished = true
         batches[i].ok = ok

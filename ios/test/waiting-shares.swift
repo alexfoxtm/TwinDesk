@@ -102,7 +102,7 @@ struct WaitingSharesTest {
         try! fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
 
-        // The record is the state: waiting -> sending (written first) -> deleted only on accept.
+        // The record is the state: waiting -> sending (written first) -> deleted only at files.done.
         do {
             let h = harness("states")
             let u = copy(h.outbox, "u.txt")
@@ -113,47 +113,51 @@ struct WaitingSharesTest {
             precondition(h.transport.sent.isEmpty, "no send unless sending was written")
             h.store.failPut = []
             h.w.flush(hosts: onlyA, targets: false)
-            precondition(h.transport.sent.count == 1 && record(h.store, u) == nil, "accepted: sent once, record gone")
+            precondition(h.transport.sent.count == 1, "accepted: sent once")
+            precondition(state(h.store, u) == "sending" && exists(u), "the record and copy stay until files.done")
+            h.w.finished([u], ok: true)
+            precondition(record(h.store, u) == nil && !exists(u), "files.done with ok ends it")
             precondition(h.w.rows.isEmpty, "and it leaves the list")
         }
 
-        // Refused: back to waiting. No answer: sending stays, and a restart turns it into choice,
-        // never a resend.
+        // Refused: a choice with its copy kept. No answer: sending stays, and a restart turns it
+        // into choice, never a resend.
         do {
             let h = harness("answers")
             let u = copy(h.outbox, "u.txt")
             h.w.queue([u], hosts: onlyA)
             h.transport.answer = .refused
             h.w.flush(hosts: onlyA, targets: false)
-            precondition(state(h.store, u) == "waiting", "a refused send goes back to waiting")
+            precondition(state(h.store, u) == "choice" && exists(u), "a refused send is a choice, its copy kept")
             h.transport.answer = .noAnswer
-            h.w.flush(hosts: onlyA, targets: false)
+            precondition(!h.w.sendNow(u, owner: a), "no answer: nothing is confirmed")
             precondition(state(h.store, u) == "sending", "no answer leaves sending")
             let w = h.restart(hosts: onlyA)
-            precondition(state(h.store, u) == "choice", "a restart makes sending a choice")
+            precondition(state(h.store, u) == "choice" && exists(u), "a restart makes sending a choice, copy kept")
             h.transport.answer = .accepted
             w.flush(hosts: onlyA, targets: false)
             precondition(h.transport.sent.isEmpty, "a choice is never auto-sent")
         }
 
-        // Finding 1: a failed record removal after acceptance leaves sending; a restart makes it
-        // choice and it is not sent to the connected computer. A choice never becomes waiting.
+        // Finding 1: a failed record removal at files.done leaves sending; a restart drops it
+        // with its copy gone, and it is never sent again. A choice never becomes waiting.
         do {
             let h = harness("finding-1")
             let u = copy(h.outbox, "u.txt")
             h.w.queue([u], hosts: onlyA)
-            h.store.failRemove = [key(u)]
             h.w.flush(hosts: onlyA, targets: false)
+            h.store.failRemove = [key(u)]
+            h.w.finished([u], ok: true)
             precondition(state(h.store, u) == "sending", "a failed delete leaves sending")
             h.store.failRemove = []
             let w = h.restart(hosts: onlyA)
-            precondition(state(h.store, u) == "choice", "restart: choice")
+            precondition(!w.rows.contains { $0.id == u }, "its copy went with ok: no row comes back")
             let before = h.transport.sent.count
             w.flush(hosts: onlyA, targets: false)
-            precondition(h.transport.sent.count == before, "never sent to A again without a choice")
+            precondition(h.transport.sent.count == before, "never sent again without a choice")
         }
 
-        // Finding 2: a refused send's record goes back; a restart sends it once, not twice.
+        // Finding 2: a refused send's record is a choice; a person's send goes once, not twice.
         do {
             let h = harness("finding-2")
             let u = copy(h.outbox, "u.txt")
@@ -162,8 +166,9 @@ struct WaitingSharesTest {
             h.w.flush(hosts: onlyA, targets: false)
             let w = h.restart(hosts: onlyA)
             h.transport.answer = .accepted
-            w.flush(hosts: onlyA, targets: false)
-            precondition(h.transport.sent.count == 1, "one send after the restart")
+            precondition(w.sendNow(u, owner: a), "the person sends it")
+            precondition(h.transport.sent.count == 1, "one send")
+            w.finished([u], ok: true)
             let w2 = h.restart(hosts: onlyA)
             w2.flush(hosts: onlyA, targets: false)
             precondition(h.transport.sent.count == 1, "and not a second one")
@@ -178,7 +183,9 @@ struct WaitingSharesTest {
             h.w.flush(hosts: onlyA, targets: true)
             precondition(h.w.prompt?.files == [u], "the computer is offered")
             precondition(h.w.sendPrompt(target: "", h.transport.send), "it can be sent")
-            precondition(h.transport.sent.count == 1 && record(h.store, u) == nil)
+            precondition(h.transport.sent.count == 1)
+            h.w.finished([u], ok: true)
+            precondition(record(h.store, u) == nil && !exists(u), "files.done with ok ends it")
             let v = copy(h.outbox, "v.txt")
             h.w.queueAsking([v])
             h.w.remove(v)
@@ -203,7 +210,7 @@ struct WaitingSharesTest {
             let s = copy(h.outbox, "s.txt")
             h.w.queue([s], hosts: onlyA)
             h.w.flush(hosts: onlyA, targets: false)
-            precondition(h.transport.sent.contains { $0.urls == [s] }, "sent")
+            precondition(h.transport.sent.flatMap(\.urls).contains(s), "sent")
             // A sending record left by a crash before the delete.
             _ = h.store.put(ShareOwner.record(file: s.lastPathComponent, owner: a, state: "sending"), for: key(s))
             let w = h.restart(hosts: onlyA)
@@ -214,7 +221,7 @@ struct WaitingSharesTest {
         }
 
         // Upgrade: an f01e2de9 record (no state) becomes choice; a released Outbox copy with no
-        // record becomes choice and is visible.
+        // record is deleted at start, never listed (3.3.4 wrote no records).
         do {
             let h = harness("upgrade")
             let u = copy(h.outbox, "old-record.txt")
@@ -290,14 +297,15 @@ struct WaitingSharesTest {
             precondition(g.transport.sent.map(\.urls) == [[v]], "B takes its own once: \(wb.rows)")
         }
 
-        // Rule 1: after acceptance, a restart has no row, no prompt; Remove, Forget and Cancel
-        // delete the copy; a copy without a record is deleted at start.
+        // Rule 1: once files.done says ok, a restart has no row, no prompt; Remove, Forget and
+        // Cancel delete the copy; a copy without a record is deleted at start.
         do {
             let h = harness("rule1")
             let u = copy(h.outbox, "u.txt")
             h.w.queue([u], hosts: onlyA)
             h.w.flush(hosts: onlyA, targets: false)
             precondition(h.transport.sent.count == 1)
+            h.w.finished([u], ok: true)
             let w = h.restart(hosts: onlyA)
             precondition(w.rows.isEmpty && w.prompt == nil, "accepted: nothing comes back")
 
@@ -384,6 +392,7 @@ struct WaitingSharesTest {
             precondition(h.w.prompt == nil && state(h.store, u) == "waiting", "B's sheet neither offers nor changes A's file")
             h.w.flush(hosts: both(a), targets: false)
             precondition(h.transport.sent.map(\.urls) == [[u]], "and it goes to A")
+            h.w.finished([u], ok: true)
 
             // Not saved: what it was taken for still counts.
             let v = copy(h.outbox, "v.txt")
@@ -413,18 +422,20 @@ struct WaitingSharesTest {
             h.transport.answer = .refused
             precondition(!h.w.sendNow(u, owner: a) && h.w.rows.count == 1, "a refusal keeps it")
             h.transport.answer = .accepted
-            precondition(h.w.sendNow(u, owner: a) && h.w.rows.isEmpty && record(h.store, u) == nil, "and it goes when it can")
+            precondition(h.w.sendNow(u, owner: a), "and it goes when it can")
+            h.w.finished([u], ok: true)
+            precondition(h.w.rows.isEmpty && record(h.store, u) == nil, "files.done with ok ends it")
         }
 
-        // Rule 5: a needs-retry is cleared when a flush starts; an unreadable capture is resolved
-        // at the next readable flush, to its owner or to choice.
+        // Rule 5: an unreadable capture is resolved at the next readable flush, to its owner or to
+        // choice; a refusal is a choice, so there is nothing to retry.
         do {
             let h = harness("rule5")
             let u = copy(h.outbox, "u.txt")
             h.w.queue([u], hosts: onlyA)
             h.transport.answer = .refused
             h.w.flush(hosts: onlyA, targets: false)
-            precondition(h.w.needsRetry)
+            precondition(!h.w.needsRetry && state(h.store, u) == "choice", "a refusal needs no retry")
             h.w.flush(hosts: onlyA, targets: true)
             precondition(!h.w.needsRetry, "a flush starts clean")
 
@@ -445,6 +456,99 @@ struct WaitingSharesTest {
             precondition(w.rows.first?.state == "choice" && exists(u), "shown as a choice")
         }
 
+        // Lane 745-1: an unreadable record keeps its copy and record; the read after unlock
+        // restores it.
+        do {
+            let h = harness("unreadable-kept")
+            let dir = h.outbox.appendingPathComponent("K1", isDirectory: true)
+            try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let u = file(dir, "u.txt")
+            // A record that cannot be read now: a folder where its file should be.
+            try! fm.createDirectory(at: h.base.appendingPathComponent("Records/K1.json"), withIntermediateDirectories: true)
+            let w = h.restart(hosts: onlyA)
+            precondition(exists(u), "an unreadable record never deletes its copy")
+            precondition(w.rows.isEmpty, "and nothing is shown yet")
+            // Unlocked: the record can be read, and restore runs again.
+            try! fm.removeItem(at: h.base.appendingPathComponent("Records/K1.json"))
+            _ = h.store.put(ShareOwner.record(file: "u.txt", owner: a, state: "waiting"), for: "K1")
+            w.restore(hosts: onlyA)
+            precondition(w.rows.count == 1 && w.rows.first?.computerId == "mac-a", "after unlock it is read")
+            h.transport.answer = .accepted
+            w.flush(hosts: onlyA, targets: false)
+            precondition(h.transport.sent.map(\.urls) == [[u]], "and can go")
+        }
+
+        // Lane 745-3: a send keeps its record and copy until files.done with ok; a kill turns it
+        // into a choice, never a resend, and the copy can go again.
+        do {
+            let h = harness("until-done")
+            let u = copy(h.outbox, "u.txt")
+            h.w.queue([u], hosts: onlyA)
+            h.w.flush(hosts: onlyA, targets: false)
+            precondition(h.transport.sent.map(\.urls) == [[u]], "sent")
+            precondition(exists(u) && state(h.store, u) == "sending", "kept while it is on its way")
+            let w = h.restart(hosts: onlyA) // a kill before files.done
+            precondition(state(h.store, u) == "choice", "a kill makes it a choice")
+            precondition(exists(u), "and the copy is still there to go again")
+            w.flush(hosts: onlyA, targets: false)
+            precondition(h.transport.sent.count == 1, "never resent by itself")
+            precondition(w.sendNow(u, owner: a), "the person may send it again")
+            precondition(h.transport.sent.count == 2, "once more")
+            w.finished([u], ok: true)
+            precondition(!exists(u) && record(h.store, u) == nil, "only files.done with ok ends it")
+        }
+
+        // Lane 745-3: a batch that failed or was cancelled keeps its copy and is a choice.
+        do {
+            let h = harness("failed-done")
+            let u = copy(h.outbox, "u.txt")
+            h.w.queue([u], hosts: onlyA)
+            h.w.flush(hosts: onlyA, targets: false)
+            h.w.finished([u], ok: false)
+            precondition(state(h.store, u) == "choice" && exists(u), "a failed files.done keeps the copy as a choice")
+            let w = h.restart(hosts: onlyA)
+            precondition(w.rows.count == 1, "it is still listed")
+        }
+
+        // Lane 745-4: a share made before any computer was paired goes to the first connected
+        // saved computer, and that owner is written before the send.
+        do {
+            let h = harness("no-owner")
+            let u = copy(h.outbox, "u.txt")
+            h.w.queue([u], owner: nil)
+            precondition(h.w.rows.first?.computerId == "", "nobody owns it yet")
+            h.w.flush(hosts: onlyA, targets: false)
+            precondition(h.transport.sent.map(\.urls) == [[u]], "the first connected saved computer takes it")
+            precondition(record(h.store, u)?.id == a.id, "its owner was written")
+        }
+
+        // Lane 745-5: re-pairing the same computer keeps its id on the choice record and drops
+        // only the proof; Forget of it still finds the file.
+        do {
+            let h = harness("re-pair")
+            let u = copy(h.outbox, "u.txt")
+            h.w.queue([u], owner: a)
+            let a2 = ShareOwner(id: a.id, fp: "fp-2", token: "tok-2")
+            let hosts = WaitingShares.Hosts(connected: a2, saved: [a2], lastUsed: nil)
+            h.w.flush(hosts: hosts, targets: false)
+            precondition(state(h.store, u) == "choice", "the other pairing is a choice")
+            precondition(record(h.store, u)?.id == a.id && record(h.store, u)?.proof == "", "the id stays, only the proof goes")
+            let w = h.restart(hosts: hosts)
+            precondition(w.rows.first?.computerId == a.id, "a restart still shows the computer")
+            w.forget(a.id)
+            precondition(!exists(u) && record(h.store, u) == nil, "Forget still sees the file")
+        }
+
+        // Lane 745-6: several waiting files are one record each, but one send call.
+        do {
+            let h = harness("one-call")
+            let u = [copy(h.outbox, "u.txt"), copy(h.outbox, "v.txt"), copy(h.outbox, "w.txt")]
+            h.w.queue(u, hosts: onlyA)
+            h.w.flush(hosts: onlyA, targets: false)
+            precondition(h.transport.sent.count == 1 && Set(h.transport.sent[0].urls) == Set(u), "one send call for all")
+            for f in u { precondition(state(h.store, f) == "sending", "each keeps its own record") }
+        }
+
         // Files wires the list and the decisions; ShareIn and DropIn keep the capture.
         let root = URL(fileURLWithPath: fm.currentDirectoryPath)
         let files = (try? String(contentsOf: root.appendingPathComponent("ios/TwinDesk/Core/Files.swift"), encoding: .utf8)) ?? ""
@@ -452,7 +556,9 @@ struct WaitingSharesTest {
         let shareIn = (try? String(contentsOf: root.appendingPathComponent("ios/TwinDesk/Core/ShareIn.swift"), encoding: .utf8)) ?? ""
         let dropIn = (try? String(contentsOf: root.appendingPathComponent("ios/TwinDesk/UI/DropIn.swift"), encoding: .utf8)) ?? ""
         precondition(files.contains("waiting.restore(") && files.contains("waiting.flush("), "Files runs the model")
-        precondition(files.contains("outboxCopies ? { [weak self] in self?.waiting.discard(it.0) }"), "the transfer owns the copy")
+        precondition(!files.contains("waiting.discard(it.0)"), "the transfer never deletes the Outbox copy")
+        precondition(files.contains("endOutbox(id, ok: true)") && files.contains("endOutbox(batch, ok: false)"), "files.done ok, or a close, cancel or refusal, ends it")
+        precondition(files.contains("protectedDataDidBecomeAvailableNotification"), "the list is read again after unlock")
         precondition(files.components(separatedBy: "outboxCopies: true) else").count == 3, "also when it was picked in the sheet, with or without a target")
         precondition(files.contains("No computer is connected."), "offline Send… says why")
         precondition(files.contains("fileRouteSessionCurrent"), "a prompt send survives a transport move")
@@ -461,6 +567,6 @@ struct WaitingSharesTest {
         precondition(shareIn.contains("queue(files, owner: s.owner)") && shareIn.contains("queueAsking(files)"), "ShareIn keeps the capture")
         precondition(shareIn.contains("s.owner = st.2") && shareIn.contains("s.ownerKnown = st.3"), "ShareIn keeps what hello captured")
         precondition(dropIn.contains("adopt(u, owner: capture.owner)") && dropIn.contains("adoptAsking(u)"), "DropIn keeps the capture")
-        print("waiting shares: record states, failed steps, restart, upgrade, and the two rules at every step")
+        print("waiting shares: record states, kept until files.done, failed steps, restart, upgrade, and the two rules at every step")
     }
 }

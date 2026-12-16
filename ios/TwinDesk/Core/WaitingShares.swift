@@ -3,7 +3,9 @@
 // `waiting` (for one exact computer), `choice` (a person must pick) or `sending` (a target was
 // written; the transport may have it). Every read, write and delete can fail on its own, and a
 // restart can happen after any step: a restart never sends, and a `sending` record becomes
-// `choice` because it may already have gone.
+// `choice` because it may already have gone. A send keeps its record and copy `sending` until
+// files.done with ok (`finished`); a close, cancel or refusal turns it into `choice`, so a kill
+// or a drop can send it again.
 import Foundation
 
 final class WaitingShares {
@@ -158,13 +160,16 @@ final class WaitingShares {
     // ---- at the next start ----
 
     // Old records become choice (never released, so nothing is trusted to send by itself); a
-    // `sending` record may already have gone, so it becomes choice too. Outbox copies with no
-    // record (the released app's) become choice so the person can send or remove them.
+    // `sending` record may already have gone, so it becomes choice too. An Outbox copy with no
+    // record (the released app's leftovers: 3.3.4 wrote no records) is deleted at start, never
+    // listed or offered. Read again after unlock: a record that could not be read is kept.
     func restore(hosts: Hosts) {
         var seen = Set<String>()
         guard let founds = records.load() else { return } // unreadable: delete nothing, upgrade nothing
         for found in founds {
             seen.insert(found.key)
+            // Not readable now: its copy and record stay for the read after unlock.
+            if found.unreadable { continue }
             let dir = outbox.appendingPathComponent(found.key, isDirectory: true)
             guard let record = found.record else {
                 // Damaged: the file is still shown as a choice, never silently lost.
@@ -186,12 +191,14 @@ final class WaitingShares {
             if state == .waiting, record.id.isEmpty { state = .choice }
             if state == .waiting, hosts.saved != nil, owner == nil, !record.id.isEmpty {
                 // The computer is no longer paired: keep it for the person, but only to remove.
+                // Its id stays on the record (Forget still finds it); only the proof goes.
                 state = .choice
                 owner = nil
             }
             var e = Entry(url: url, record: record, state: state, owner: owner, target: record.target)
-            if state != State(rawValue: record.state ?? "") || (state == .choice && record.state == "sending") {
-                _ = write(&e, state: state, owner: owner, target: nil)
+            if state != State(rawValue: record.state ?? "") || (state == .choice && record.state == "sending")
+                || (state == .choice && owner == nil && !record.id.isEmpty && !record.proof.isEmpty) {
+                _ = write(&e, state: state, owner: owner, target: nil, id: state == .choice && owner == nil ? record.id : nil)
             }
             entries.append(e)
         }
@@ -230,12 +237,15 @@ final class WaitingShares {
         // An owner taken while the store was unreadable is checked now: the exact pairing or a
         // choice. It never blocks another entry.
         if let saved = hosts.saved {
-            for var e in entries where !(e.record?.id.isEmpty ?? true) {
+            // Not a sending entry: its transfer is in flight, and its record must not change.
+            for var e in entries where e.state != .sending && !(e.record?.id.isEmpty ?? true) {
                 if let h = saved.first(where: { $0.owns(e.record!) }) {
                     e.owner = h
                     replace(e)
-                } else if e.record?.state != State.choice.rawValue {
-                    _ = write(&e, state: .choice, owner: nil, target: nil)
+                } else if e.record?.state != State.choice.rawValue || !(e.record?.proof.isEmpty ?? true) {
+                    // The pairing is gone: keep the computer id on the record and drop only
+                    // the proof, so the person still sees it and Forget still finds it.
+                    _ = write(&e, state: .choice, owner: nil, target: nil, id: e.record?.id)
                     replace(e)
                 }
             }
@@ -264,11 +274,20 @@ final class WaitingShares {
             return
         }
 
-        // Direct: one file at a time, each with its own record.
-        for e in entries where e.state == .waiting && e.owner == connected && hosts.saved != nil {
-            guard !prompted.contains(where: { $0.url == e.url }) else { continue }
-            send(e.url, target: "", former: .waiting)
+        // Direct: every file that may go, in one send call; each keeps its own record.
+        guard hosts.saved != nil else { return }
+        var going: [URL] = []
+        for var e in entries where e.state == .waiting {
+            if e.owner == nil, e.record?.id.isEmpty ?? true {
+                // Made before any computer was paired: the first connected saved computer takes
+                // it, and that owner is written before the send so a kill cannot lose it.
+                guard write(&e, state: .waiting, owner: connected, target: nil) else { continue }
+                replace(e)
+            }
+            guard e.owner == connected else { continue }
+            going.append(e.url)
         }
+        if !going.isEmpty { sendAll(going, target: "") }
     }
 
     // Who a choice entry may go to: its saved owner, or the connected one when it had none.
@@ -282,57 +301,86 @@ final class WaitingShares {
     }
 
     // The person chose a target for the prompt: `sending` is written first, and only then may the
-    // transport start. A refused send goes back to its former state; if that write fails,
-    // `sending` stays and a restart turns it into `choice`.
+    // transport start, once for every file. Accepted only means the offer was queued: the record
+    // and copy stay `sending` until files.done with ok (`finished`). A refusal turns each into a
+    // `choice`, keeping its copy; if that write fails, `sending` stays and a restart makes it one.
     @discardableResult
     func sendPrompt(target: String, _ send: ([URL], String) -> Answer) -> Bool {
         guard !prompted.isEmpty else { return false }
-        var any = false
+        var going: [Entry] = []
         var left: [Entry] = []
         for var e in prompted {
-            let former = e.state
+            guard FileManager.default.fileExists(atPath: e.url.path) else {
+                // Its copy is gone: nothing can be sent, and a retry would offer 0 bytes.
+                _ = records.remove(key(e.url))
+                discard(e.url)
+                continue
+            }
             guard write(&e, state: .sending, owner: e.owner, target: target) else {
                 left.append(e) // still the former state on disk
                 continue
             }
-            switch send([e.url], target) {
-            case .accepted:
-                _ = records.remove(key(e.url))
-                any = true
-            case .refused:
-                _ = write(&e, state: former, owner: e.owner, target: nil)
-                left.append(e) // sending if that write failed: a restart makes it a choice
-            case .noAnswer:
-                left.append(e) // sending stays: a restart makes it a choice, never a resend
-            }
+            going.append(e)
         }
-        entries.insert(contentsOf: left, at: 0)
         prompted = []
-        return any
+        entries.insert(contentsOf: left, at: 0)
+        guard !going.isEmpty else { return false }
+        entries.insert(contentsOf: going, at: 0)
+        return answer(going, send(going.map(\.url), target))
     }
 
+    // One send call for several entries, each with its own record.
     @discardableResult
-    private func send(_ url: URL, target: String, former: State) -> Bool {
-        guard var e = entries.first(where: { $0.url == url }) else { return false }
-        guard write(&e, state: .sending, owner: e.owner, target: target) else { return false }
-        replace(e)
-        switch transport([url], target) {
+    private func sendAll(_ urls: [URL], target: String) -> Bool {
+        var going: [Entry] = []
+        for var e in entries where urls.contains(e.url) {
+            guard FileManager.default.fileExists(atPath: e.url.path) else {
+                // Its copy is gone: nothing can be sent, and a retry would offer 0 bytes.
+                _ = records.remove(key(e.url))
+                entries.removeAll { $0.url == e.url }
+                continue
+            }
+            guard write(&e, state: .sending, owner: e.owner, target: target) else { continue }
+            replace(e)
+            going.append(e)
+        }
+        guard !going.isEmpty else { return false }
+        return answer(going, transport(going.map(\.url), target))
+    }
+
+    private func answer(_ going: [Entry], _ a: Answer) -> Bool {
+        switch a {
         case .accepted:
-            _ = records.remove(key(url))
-            entries.removeAll { $0.url == url }
+            // The offer was queued, not the file delivered: sending stays until files.done.
             return true
         case .refused:
-            guard write(&e, state: former, owner: e.owner, target: nil) else {
-                needsRetry = true // leaving `sending` is a choice after a restart, never a send
-                return false
+            for var e in going {
+                guard write(&e, state: .choice, owner: e.owner, target: nil) else {
+                    needsRetry = true // sending stays: a restart makes it a choice, never a resend
+                    continue
+                }
+                replace(e)
             }
-            replace(e)
-            needsRetry = true
             return false
         case .noAnswer:
-            replace(e) // sending stays
-            return false
+            return false // sending stays: a restart makes it a choice, never a resend
         }
+    }
+
+    // The end of a send's batch, from Files: files.done with ok, or a close, cancel or refusal
+    // (ok false). Only ok ends the entries for good; anything else keeps each copy and makes it a
+    // choice, so a kill or a drop can send it again.
+    func finished(_ urls: [URL], ok: Bool) {
+        let set = Set(urls)
+        for var e in entries where set.contains(e.url) && e.state == .sending {
+            if ok {
+                _ = records.remove(key(e.url))
+                discard(e.url)
+            } else if write(&e, state: .choice, owner: e.owner, target: nil) {
+                replace(e)
+            }
+        }
+        if ok { entries.removeAll { set.contains($0.url) && $0.state == .sending } }
     }
 
     private func replace(_ e: Entry) {
@@ -360,7 +408,7 @@ final class WaitingShares {
             guard write(&e, state: .choice, owner: owner, target: nil) else { return false }
             replace(e)
         }
-        return send(url, target: "", former: e.state)
+        return sendAll([url], target: "")
     }
 
     func dismissPrompt() {
@@ -424,8 +472,14 @@ final class WaitingShares {
     private func key(_ url: URL) -> String { url.deletingLastPathComponent().lastPathComponent }
 
     // Writes the record, then makes it the entry's state: a failed write changes nothing.
-    private func write(_ e: inout Entry, state: State, owner: ShareOwner?, target: String?) -> Bool {
-        let record = ShareOwner.record(file: e.url.lastPathComponent, owner: owner, state: state.rawValue, target: target)
+    // `id` with no owner writes the computer id alone (no proof): the pairing is gone.
+    private func write(_ e: inout Entry, state: State, owner: ShareOwner?, target: String?, id: String? = nil) -> Bool {
+        let record: ShareRecord
+        if owner == nil, let id, !id.isEmpty {
+            record = ShareRecord(file: e.url.lastPathComponent, id: id, salt: ShareOwner.newSalt(), proof: "", state: state.rawValue, target: target)
+        } else {
+            record = ShareOwner.record(file: e.url.lastPathComponent, owner: owner, state: state.rawValue, target: target)
+        }
         guard records.put(record, for: key(e.url)) else { return false }
         e.record = record
         e.state = state

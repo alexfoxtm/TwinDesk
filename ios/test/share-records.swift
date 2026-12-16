@@ -64,9 +64,19 @@ struct ShareRecordsTest {
         precondition(after.first(where: { $0.key == "folder-3" })?.record == nil, "a record that is not JSON is damaged")
         precondition(after.first(where: { $0.key == "folder-4" })?.record == nil, "a record naming another folder is damaged")
 
-        // A record that cannot be read now is not damage: it is left alone for the next start.
+        // A record that cannot be read now is not damage: it is reported back, so the caller
+        // keeps its copy and reads it again after unlock.
         try! fm.createDirectory(at: base.appendingPathComponent("folder-5.json"), withIntermediateDirectories: true)
-        precondition(!(ShareRecordStore(dir: base).load() ?? []).contains { $0.key == "folder-5" }, "a record that cannot be read is neither sent nor deleted")
+        let five = (ShareRecordStore(dir: base).load() ?? []).first { $0.key == "folder-5" }
+        precondition(five != nil && five?.record == nil, "a record that cannot be read is reported, not dropped")
+
+        // A record that keeps only its computer id (the pairing changed) is readable, and no
+        // pairing matches it: a person may still pick that computer, and Forget still finds it.
+        let idOnly = ShareRecord(file: "file.txt", id: "mac-a", salt: salt, proof: "")
+        store.put(idOnly, for: "folder-6")
+        let six = (ShareRecordStore(dir: base).load() ?? []).first { $0.key == "folder-6" }
+        precondition(six?.record == idOnly, "the id alone is a readable record")
+        precondition(!a.owns(idOnly) && !aAgain.owns(idOnly), "and no pairing matches it")
 
         // Files.swift is where these records are used: restored at start, flushed, and dropped
         // when sent, cancelled or forgotten.

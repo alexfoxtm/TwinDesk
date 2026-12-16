@@ -1,8 +1,10 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The waiting-share records read back after a restart, without ever writing a pairing token: an
 // entry's record keeps its computer id in the clear and a salted SHA-256 of id, fingerprint and
-// token. A record that is damaged, whose copy is gone, or whose computer is no longer paired is
-// never sent: only its own copy under Caches/Outbox is deleted.
+// token. A record whose pairing is gone keeps the id alone, with no proof. A record that is
+// damaged, whose copy is gone, or whose computer is no longer paired is never sent: only its own
+// copy under Caches/Outbox is deleted. A record that cannot be read yet (file protection) is
+// reported as unreadable, so its copy and record are kept for a later read after unlock.
 import Foundation
 import CryptoKit
 
@@ -10,7 +12,7 @@ struct ShareRecord: Codable, Equatable {
     let file: String // the copy's name inside its Outbox folder
     let id: String // the computer it belongs to ("" for a share made with none paired)
     let salt: String // random per entry: equal pairings still give different proofs
-    let proof: String
+    let proof: String // "" when only the computer is known (its pairing changed or was forgotten)
     // waiting | choice | sending. nil: a record from before the states existed (read as choice).
     let state: String?
     let target: String? // the share target picked for sending ("" = the connected computer)
@@ -44,9 +46,10 @@ extension ShareOwner {
         ShareRecord(file: file, id: id, salt: salt, proof: proof(salt: salt))
     }
 
-    // The same computer and the same pairing, never just the same device id.
+    // The same computer and the same pairing, never just the same device id. A record with no
+    // proof (the pairing changed or was forgotten) matches nothing.
     func owns(_ record: ShareRecord) -> Bool {
-        id == record.id && proof(salt: record.salt) == record.proof
+        id == record.id && !record.proof.isEmpty && proof(salt: record.salt) == record.proof
     }
 
     static func newSalt() -> String {
@@ -70,7 +73,14 @@ struct ShareRecordStore: ShareRecordSink {
 
     struct Found: Equatable {
         let key: String // the Outbox folder's name
-        let record: ShareRecord? // nil: damaged
+        let record: ShareRecord? // nil: damaged, or unreadable now
+        let unreadable: Bool // true: could not be read now (file protection, a read error), not damage
+
+        init(key: String, record: ShareRecord?, unreadable: Bool = false) {
+            self.key = key
+            self.record = record
+            self.unreadable = unreadable
+        }
     }
 
     init(dir: URL) { self.dir = dir }
@@ -80,21 +90,25 @@ struct ShareRecordStore: ShareRecordSink {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return nil }
         return names.filter { $0.hasSuffix(".json") && Self.safe(String($0.dropLast(".json".count))) }.sorted().compactMap { name in
             let key = String(name.dropLast(".json".count))
-            // Not readable now (file protection, a read error) is not damage: left for the next
-            // start, neither sent nor deleted.
-            guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)) else { return nil }
+            // Not readable now (file protection, a read error) is not damage: reported as
+            // unreadable, so the caller keeps its copy and record for a read after unlock.
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)) else {
+                return Found(key: key, record: nil, unreadable: true)
+            }
             let record = try? JSONDecoder().decode(ShareRecord.self, from: data)
             return Found(key: key, record: record.flatMap { Self.plausible($0) ? $0 : nil })
         }
     }
 
-    // A record names one plain file in its own folder, with lowercase hex of the right length.
+    // A record names one plain file in its own folder, with lowercase hex of the right length,
+    // and a proof only when it names a computer. A record that keeps the id alone (its pairing
+    // changed) is readable: a person may still pick that computer, and Forget still finds it.
     // Anything else is damaged, so its copy is never sent.
     private static func plausible(_ r: ShareRecord) -> Bool {
         func hex(_ s: String, _ n: Int) -> Bool { s.count == n && s.allSatisfy { $0.isHexDigit && !$0.isUppercase } }
         return !r.file.isEmpty && r.file != "." && r.file != ".." && !r.file.contains("/")
             && r.id.count <= 64 && !r.id.contains("\n")
-            && hex(r.salt, 32) && (r.id.isEmpty ? r.proof.isEmpty : hex(r.proof, 64))
+            && hex(r.salt, 32) && (r.id.isEmpty ? r.proof.isEmpty : (r.proof.isEmpty || hex(r.proof, 64)))
     }
 
     private static func safe(_ key: String) -> Bool {

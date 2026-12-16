@@ -524,16 +524,20 @@ On iPhone and iPad the record on disk is the waiting share's only truth. Each fi
 target was picked). The record is written before the entry exists in memory; if that write fails
 the entry is shown as not saved and only a person's tap can send it. Opening the prompt writes
 `choice` first. Only a successful write of `sending`, with the chosen target, lets the transport
-start. The record is deleted only after the transport accepted the file. A refused send goes back
-to its former state; if that write fails, `sending` stays. After a restart `sending` becomes
-`choice`, because it may already have gone, and is never sent by itself. A batch is one record per
-file: no file's failure changes another file's record, and there is no rollback of several
-records. `choice` never becomes `waiting` without a person. When the pairing store cannot be read,
-nothing is sent, even while connected, until a readable store proves the owner; what cannot be
-proved is a `choice`. Records from before these states existed are read as `choice`; a copy
-with no record (the released app's leftovers) is deleted at start, never listed, and a damaged
-record with its file is shown as `choice`. The Outbox copy lives as long as its record or its
-running transfer: the transfer removes it when it ends, and Remove, Forget and Cancel remove it
+start; several files go in one transport call, each keeping its own record. Accepted only means
+the offer was queued: the record and copy stay `sending` until files.done with ok. A refused send,
+a close or a cancel turns it into `choice`, keeping its copy; if that write fails, `sending` stays.
+After a restart `sending` becomes `choice`, because it may already have gone, and is never sent by
+itself. A batch is one record per file: no file's failure changes another file's record, and there
+is no rollback of several records. `choice` never becomes `waiting` without a person. When the
+pairing store cannot be read, nothing is sent, even while connected, until a readable store proves
+the owner; what cannot be proved is a `choice` that keeps the computer id and drops the proof, so
+Forget still finds it. A share with no owner goes to the first connected saved computer, whose
+owner is written before the send. Records from before these states existed are read as `choice`;
+a copy with no record (the released app's leftovers) is deleted at start, never listed, and a
+damaged record with its file is shown as `choice`. A record that cannot be read yet is kept, with
+its copy, and read again after unlock. The Outbox copy lives until files.done with ok: a failed or
+cancelled transfer keeps it, and Remove, Forget and Cancel in the sheet remove it
 too. The Files page lists each waiting share with its
 name, its computer (or Choose a computer), Send… and Remove. The record keeps the copy's file name
 and the computer id in clear, and a salted SHA-256 of the id, fingerprint and token, never the

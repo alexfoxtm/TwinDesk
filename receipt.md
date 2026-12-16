@@ -20630,3 +20630,39 @@ Each removal was applied alone in a scratch copy under `~/orca/tmp`, compiled an
 - Files picked in the sheet kept their copy until the next start. Their transfer owns the copy now, with or without a target.
 
 `waiting-shares` exits 0; with round 5's model it fails at the first of these.
+
+# Receipt: lane 745, iPhone waiting files held by the review of a73a5a1f
+
+- Base: `a73a5a1f` (`td/ioswait726`), branch `t3/745-ios-waiting`. One commit on top; its SHA is what the reply returns.
+- Files: `ios/TwinDesk/Core/ShareRecords.swift`, `ios/TwinDesk/Core/WaitingShares.swift`, `ios/TwinDesk/Core/Files.swift`, `ios/test/waiting-shares.swift`, `ios/test/share-records.swift`, `docs/protocol.md`, `docs/tests.md`.
+- Not touched: Mac, Android, web, Deck, LocalSend, clipboard, keychain/identity, the updater, the installer, signing, `ShareIn`, `DropIn`, `FilesView`.
+
+## Findings
+
+| Finding | Fix | Test | Exit before | Exit after |
+|---|---|---|---|---|
+| 1 an unreadable record deleted its Outbox copy | `load()` returns it as `Found.unreadable` instead of dropping it; `restore()` puts its key in `seen` and touches nothing; the list is read again on `protectedDataDidBecomeAvailable` | `unreadable-kept`, `share-records` | `133` | `0` |
+| 2 a send that returned false deleted the copy, and the retry offered 0 bytes | the transfer no longer owns an Outbox copy (`file.cleanup = cleanup`); only files.done with ok discards it; an entry whose copy is missing is never sent | `until-done`, `one-call`, source checks | `133` | `0` |
+| 3 accepted deleted the record and copy at file.end | accepted keeps `sending`; `finished(ok:)` is the only end; refusal, close and cancel write `choice` and keep the copy | `until-done`, `failed-done` | `133` | `0` |
+| 4 an ownerless waiting entry never sent | `flush` gives it the first connected saved computer, writing that owner before the send | `no-owner` | `133` | `0` |
+| 5 re-pairing kept no computer id | a `choice` record keeps the id with `proof` empty; `plausible` accepts it and `owns` matches nothing | `re-pair`, `share-records` | `133` | `0` |
+| 6 one batch per file | every entry that may go is one transport call, each keeping its own record | `one-call` | `133` | `0` |
+| 7 the comment said released copies become `choice` | it says they are deleted at start (3.3.4 wrote no records); no records are invented for them | `upgrade` (existing) | comment only | `0` |
+
+The "before" numbers are each new case run alone against the a73a5a1f sources, with a no-op `finished` stub only where that API is new (the failure is then the old behavior, not the missing name). `133` is SIGTRAP from a failed precondition. The first failing line of each: `an unreadable record never deletes its copy`, `kept while it is on its way`, `a failed files.done keeps the copy as a choice`, `the first connected saved computer takes it`, `the id stays, only the proof goes`, `one send call for all`.
+
+## Checks
+
+| Check | Exit |
+|---|---|
+| `waiting-shares` (whole fixture) | before: does not compile against a73a5a1f (`finished` is new); after `0` |
+| `share-records` | before `133`, after `0` |
+| `share-owner` (run because `owns` changed) | `0` |
+| whole-app typecheck, iPhoneOS SDK arm64 iOS 16, with a stub `CTwinDeskNetwork` module | `0` |
+
+## Limits
+
+- No full suite, Gradle, xcodebuild, simulator, device, signing, push, stash or reset. No screen input and no contacts.
+- The whole-app typecheck stubs `CTwinDeskNetwork` (two C declarations): the real module is built from `network/`, which was not built. No error came from `Files`, `WaitingShares` or `ShareRecords`.
+- `ShareIn`'s selected-send path still removes its Outbox copies when the send is rejected. Those copies carry no record, so there is nothing to list or retry; the sheet path fixed here is `Files.sendShare` through `sendPrompt`.
+- The commit is local and not pushed.
