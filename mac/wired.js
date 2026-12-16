@@ -51,7 +51,13 @@ class Wired extends EventEmitter {
     // Every session from 127.0.0.1 is a phone through adb reverse: its WebRTC uses the relay.
     raw.netemIceFor = netemTurn(raw.https);
     raw.iceFor = (ctx) => (P.isPhoneOs(ctx.os) && !ctx.embeddedPeer && isLoopback(ctx.address) && ctx.transport !== 'ble' && this.turnOk ? this._ice() : null);
-    peer.on('t:phone.wired', (m, ctx) => {
+    // Only the live session's primary socket may confirm the cable: a replaced context, or a
+    // resumed session's fallback socket, must not write byDevice. A message the app injects
+    // itself carries no ws; its context decides.
+    peer.on('t:phone.wired', (m, ctx, ws) => {
+      const c = this.peer.current;
+      const live = c ? !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws) : !ctx?.released;
+      if (!live) return;
       const hit = [...this.plugged].find(([, p]) => p.nonce && p.nonce === m.nonce);
       if (!hit || !ctx.deviceId) return;
       hit[1].confirmed = true;

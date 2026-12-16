@@ -22123,3 +22123,37 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: lane 796, phone.wired only from the live socket
+
+- Worktree: this checkout (`~/.t3/worktrees/twindesk/t3-0041249c-d99631d367a0eba1`)
+- Branch: `t3/796-wired-live`, base `5f2aad93` (`Log the six gated lanes on fork main`)
+- Head: this commit (the receipt is committed with it)
+- Files: `mac/wired.js`, `mac/test/wired-replaced-socket.js`, this receipt. One commit. No push, no device, no adb, no Electron.
+
+## What changed
+
+`mac/wired.js`, the `phone.wired` listener, now reads the socket too. It confirms only from the
+live primary socket: with no current peer session, an unreleased context may act; with one,
+`ctx.ws` must be that session's `ws`, and a provided `ws` must be the same socket. A replaced
+context or a fallback socket returns before `confirmed`, `byDevice` and `cable.note`. A message
+with no `ws` still confirms for the live context. The nonce and `deviceId` checks are unchanged.
+`mac/mesh/wired.js` is untouched.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `/Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0);
+`NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| New test | `node mac/test/wired-replaced-socket.js` | 0 (`wired replaced socket: ok`) |
+| Mutant: guard replaced by `const live = true;` in a scratch copy | the same test against the copy | 1 (`a replaced socket confirms nothing`); the copy was discarded |
+
+`mac/test/wired-replaced-socket.js` stubs adb, the turn relay and `cable.note`: a replaced socket
+confirms nothing, the live primary with the matching nonce confirms, and a fallback socket
+confirms nothing. No `docs/tests.md` row was added: none names this check.
+
+## Unresolved
+
+None. Nothing is pushed.
