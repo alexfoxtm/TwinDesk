@@ -34,6 +34,17 @@ const T = P.T;
 const WHAT = ['calls', 'messages', 'media', 'files'];
 const isPhone = (ctx) => !!ctx && P.isPhoneOs(ctx.os); // an iPhone answers Photos and Files; Calls and Messages it says it can't
 const sameConnection = (a, b) => a?.conn === b?.conn && a?.deviceId === b?.deviceId;
+const OPEN = 1; // WebSocket.OPEN
+// The socket a Mesh view names, when it may still identify the connection: not replaced (the
+// same object on both reads), not closing or closed, not released, not unauthenticated. A view
+// of a session that is gone marks the ctx itself.
+const viewSocket = (v) => {
+  if (!v || v.released === true || v.authed === false) return null;
+  const ws = v.ws;
+  if (!ws || typeof ws !== 'object' || ws.released === true || ws.authed === false) return null;
+  if (ws.readyState != null && ws.readyState !== OPEN) return null;
+  return ws;
+};
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 const picture = (v, max) => (typeof v === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= max ? v : '');
 // Android's message-store row ids are signed 64-bit Longs. Compare them as BigInt: a 19-digit
@@ -255,8 +266,13 @@ class PhoneHub extends EventEmitter {
     if (!phone || !ctx || ctx.deviceId !== phone.deviceId) return null;
     const socket = typeof this.server.outbound === 'function' ? this.server.outbound(phone) : undefined;
     const current = connectionOf(phone, socket);
-    if (current ? !sameConnection(current, connectionOf(ctx, ws)) : ctx !== phone) return null;
-    return phone;
+    if (current) return sameConnection(current, connectionOf(ctx, ws)) ? phone : null;
+    if (ctx === phone) return phone;
+    // A Mesh route hands a fresh view on every read, and may report no outbound connection
+    // object to compare. That view still names its session's socket: the same object is the
+    // same connection, while a replaced, closed, released or unauthenticated socket is not.
+    const now = viewSocket(phone);
+    return now && now === viewSocket(ctx) ? phone : null;
   }
 
   // A reply that reports work done on the phone also needs a live connection: a route that
@@ -267,8 +283,12 @@ class PhoneHub extends EventEmitter {
   livePhone(ctx, ws) {
     const phone = this.currentPhone(ctx, ws);
     if (!phone || phone.released === true) return null;
-    if (typeof this.server.outbound === 'function' && !this.server.outbound(phone)) return null;
-    return phone;
+    if (typeof this.server.outbound !== 'function') return phone;
+    const outbound = this.server.outbound(phone);
+    if (outbound) return phone;
+    // The route reports no live outbound. A fresh Mesh view was accepted above on the socket
+    // both views name; the session object itself (Direct) keeps the strict rule.
+    return ctx !== phone && viewSocket(ctx) === viewSocket(phone) ? phone : null;
   }
 
   // The phone connected now, while it is a live Android route: what a message-store write

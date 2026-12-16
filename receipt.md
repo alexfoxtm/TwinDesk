@@ -21101,3 +21101,22 @@ Three more guards, each `livePhone(ctx, ws)`:
 | Mutant: calls-reply guard removed | 1 (`a replaced socket's call log, finished call and contacts reach nothing`) |
 
 Each mutant was restored. No re-review. Not pushed. The full suite was not run.
+
+# Receipt: a Mesh view of the live phone is accepted (lane 753, `t3/753-nectar-parity`)
+
+- Base: `382e0760` (this branch's tip before the fix).
+- Claim checked: `docs/tests.md`, Phone hub replies: "Only the phone connected now, on the connection it is on now, reaches the window".
+
+`shared/test/photo-alerts.js` failed at `shown.length === 1` ("mesh route accepts the live authenticated session"). `hub.state` from a Mesh route was dropped, so the media state never arrived and `media.new` had nothing to notify about. The route makes a fresh view on every read (`viewOf`), and `currentPhone` fell back to object identity (`ctx !== phone`) against `server.current` when it had no outbound connection object to compare; a legitimate fresh view is never that same object. The same test passes on `origin/main` (`1f27c1ef`), where `hub.state` had no live-phone guard.
+
+Fix: when there is no outbound connection object, `currentPhone` compares the socket both views name (`viewSocket`): the same object on both reads is the same connection, and a replaced, closing/closed, released or unauthenticated socket is refused. `livePhone` keeps the strict outbound rule for the session object itself (Direct), and accepts a fresh Mesh view only after that socket check. No assertion was changed.
+
+| Check | Exit |
+|---|---|
+| `NODE_PATH=.../mac/node_modules ~/orca/tmp/node-22.24.0/bin/node shared/test/photo-alerts.js`, before the fix | 1 (`mesh route accepts the live authenticated session`) |
+| the same command, after | 0 |
+| Every `shared/test/*.js` except `movebench.js` (419 files) | 0 each |
+| Every `mac/mesh/test/*.js` (44 files) | 0 each |
+| `mac/test/photo-move.test.js`, `photo-save-as.test.js`, `otp-privacy.test.js` (the PhoneHub users) | 0 each |
+
+Not checked: no real phone, socket or Electron; the full `mac/test` sweep was not completed.
