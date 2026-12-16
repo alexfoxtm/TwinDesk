@@ -24,8 +24,8 @@ const { Outbox } = require('./outbox.js');
 class MeshOutbox {
   // hub (sessions, _connectedIds, selectedId); file; hours(); senderOf(id) → that device's sender (a
   // FileDrop, the Mac's FileSend), or null: sendList(list, kind, batch, {cont, name}), sendBatch(paths, kind).
-  // pairOf(id): the device's pairing lifetime (a stable value per pairing, whichever side dialled),
-  // or '' when it has none. Default: the live session's pairId.
+  // pairOf(id): the device's saved pairing lifetime id (kept through a grant), or '' when it has
+  // none or two saved directions disagree. Default: the live session's pairId.
   constructor({ hub, file = null, hours, senderOf, pairOf = null }) {
     Object.assign(this, { hub, senderOf, pairOf });
     this.for = null; // the device the outbox acts for right now (with()), else the selected one
@@ -79,11 +79,6 @@ class MeshOutbox {
   // id, and its paths leave the saved list (shared/outbox.js forgetDevice).
   forgetDevice(id) {
     this.outbox.forgetDevice(id);
-  }
-
-  // A grant rotated that device's pairing: its waiting entries move to the new lifetime.
-  rebind(id, oldPairs, pair) {
-    this.outbox.rebind(id, oldPairs, pair);
   }
 
   // Paused files go on: to their own device, if it's connected (not to the selected one).

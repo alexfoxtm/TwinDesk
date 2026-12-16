@@ -71,7 +71,7 @@ async function pausedThenReplaced(t, opts) {
 test('a Bluetooth Send paused for A is not offered or resumed to B on A’s slot', async (t) => {
   const { sender, sent, B, entry } = await pausedThenReplaced(t);
   sent.length = 0;
-  assert.equal(sender.resume(entry.id), true, 'Resume is accepted for the row');
+  assert.equal(sender.resume(entry.id), false, 'Resume reports no success for another pairing');
   await tick();
   assert.deepEqual(offersTo(sent, B), [], 'Resume offers nothing to B');
   assert.equal(sender.outbox.view.length, 1, 'and the entry is not settled away');

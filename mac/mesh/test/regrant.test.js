@@ -34,4 +34,31 @@ assert.deepStrictEqual(server.failed, [P.E.BAD_TOKEN], 'three grants old');
 pairing.forget('guest-1');
 hello(t4);
 assert.strictEqual(server.failed.length, 2, 'forgotten: none of them');
+
+// The lifetime id: a record saved before it gets one once, from the old pairing value, saved.
+{
+  const st = memoryStorage();
+  st.write('paired.json', [{ id: 'guest-2', tokenHash: 'a'.repeat(64) }]);
+  const pr = new Pairing(new EventEmitter(), { macId: 'mac-2', macName: 'Mac', fp: 'ab'.repeat(32) }, { storage: st });
+  assert.strictEqual(pr.pairIdOf('guest-2'), P.pairIdOfHash('a'.repeat(64)), 'the old pairing value becomes the id');
+  assert.strictEqual(st.read('paired.json')[0].lifetime, P.pairIdOfHash('a'.repeat(64)), 'and it is saved before use');
+}
+
+// A grant keeps it only for the same installation: a live authenticated session under the old
+// credential. A reused id with no such session gets a new one, and the old files do not go to it.
+{
+  const server2 = new EventEmitter();
+  server2.clients = new Map();
+  server2.fail = () => {};
+  server2.closeDevice = () => {};
+  const pr = new Pairing(server2, { macId: 'mac-3', macName: 'Mac', fp: 'ab'.repeat(32) }, { storage: memoryStorage() });
+  pr.grantFor({ id: 'guest-3', name: 'G', os: P.OS.LINUX });
+  const first = pr.pairIdOf('guest-3');
+  pr.grantFor({ id: 'guest-3', name: 'G', os: P.OS.LINUX });
+  assert.notStrictEqual(pr.pairIdOf('guest-3'), first, 'no session proves continuity: a new lifetime');
+  const kept = pr.pairIdOf('guest-3');
+  server2.clients.set('guest-3', { id: 'guest-3', deviceId: 'guest-3', authed: true, pairId: kept });
+  pr.grantFor({ id: 'guest-3', name: 'G', os: P.OS.LINUX });
+  assert.strictEqual(pr.pairIdOf('guest-3'), kept, 'a live session under the old credential keeps it');
+}
 console.log('regrant: all passed');

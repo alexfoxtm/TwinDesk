@@ -42,8 +42,8 @@ function harness(t) {
   guest.on('forget', (id) => sender.forgetDevice(id));
   guest.on('closed', (ctx) => { peer.current = null; peer.emit('closed', ctx); });
 
-  const connect = (name, token) => {
-    const host = { id: HOST_ID, name, token, address: '127.0.0.1', port: 1, lastSeen: Date.now() };
+  const connect = (name, token, lifetime = pairOf(token)) => {
+    const host = { id: HOST_ID, name, token, lifetime, address: '127.0.0.1', port: 1, lastSeen: Date.now() };
     guest.hosts = [host, ...guest.hosts.filter((h) => h.id !== HOST_ID)];
     guest.host = host;
     guest.mode = 'session';
@@ -65,10 +65,10 @@ function harness(t) {
 
 const offersTo = (sent, ctx) => sent.filter((x) => x.to === ctx && x.m.t === P.T.FILE_OFFER).map((x) => x.m);
 
-test('the guest derives the pairing lifetime the host records, from the stored credential', (t) => {
+test('the guest reads the saved pairing lifetime of its host record', (t) => {
   const h = harness(t);
-  const A = h.connect('A', TOKEN_A);
-  assert.strictEqual(A.pairId, pairOf(TOKEN_A), 'the guest’s pairing lifetime is the host’s, one-way from the token');
+  const A = h.connect('A', TOKEN_A, 'life-a');
+  assert.strictEqual(A.pairId, 'life-a', 'the saved lifetime, not a hash of the token');
 });
 
 test('Forget on the guest retires the active batch, so a new pairing on the same id gets nothing', async (t) => {

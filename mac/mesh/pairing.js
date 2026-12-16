@@ -24,6 +24,15 @@ class Pairing extends EventEmitter {
     this.server = server;
     this.id = identity;
     this.paired = this.store.read('paired.json', []);
+    // A record saved before the lifetime id existed gets one once, from the pairing value the
+    // waiting entries of that version already carry, and it is saved before it is used.
+    let upgraded = false;
+    for (const e of this.paired) {
+      if (!e || typeof e !== 'object' || (typeof e.lifetime === 'string' && e.lifetime)) continue;
+      e.lifetime = typeof e.tokenHash === 'string' && e.tokenHash ? P.pairIdOfHash(e.tokenHash) : P.randomHex(16);
+      upgraded = true;
+    }
+    if (upgraded) this._save();
     const saved = this.store.read(RETURNS, []);
     this.returnPairs = new Set(this.paired.filter((e) =>
       e.os === P.OS.ANDROID && Array.isArray(saved) && saved.includes(e.tokenHash)).map((e) => e.tokenHash));
@@ -47,11 +56,11 @@ class Pairing extends EventEmitter {
     return this.paired.map(({ id, name, os, pairedAt, lastSeen }) => ({ id, name, os: os || P.OS.WIN, pairedAt, lastSeen }));
   }
 
-  // The pairing lifetime of a device's current credential (the same value ctx.pairId carries), or
-  // '' when it is not paired any more. Forget removes it at once, so a waiting click retires then.
+  // The saved pairing lifetime id of a device (the same value ctx.pairId carries), or '' when it is
+  // not paired any more. It survives a token grant and goes with Forget or a new pairing.
   pairIdOf(id) {
     const e = this.paired.find((x) => x.id === id);
-    return e ? P.sha256Hex('notif pair:' + e.tokenHash) : '';
+    return e && typeof e.lifetime === 'string' ? e.lifetime : '';
   }
 
   // What the control window shows about an in-progress request.
@@ -78,6 +87,14 @@ class Pairing extends EventEmitter {
     this.emit('change');
   }
 
+  // The saved lifetime is kept only for the same installation: an authenticated session under that
+  // old credential proves it. The saved records hold no peer certificate fingerprint to prove it
+  // otherwise.
+  _provenNow(e) {
+    const c = this.server && this.server.clients && this.server.clients.get(e.id);
+    return !!(c && c.authed === true && c.released !== true && c.pairId && c.pairId === e.lifetime);
+  }
+
   // A pairing without the 6-digit flow, for a device the mesh introduces (shared/intro.js): the same
   // entry as a finished pairing. Returns the credential for the guest, or null (bad id, list full).
   grantFor({ id, name, os } = {}) {
@@ -91,14 +108,15 @@ class Pairing extends EventEmitter {
     this._setReturn(id, false);
     const prev = this.paired.find((x) => x.id === id);
     const oldHashes = prev ? [prev.tokenHash].concat(prev.oldHashes || []).filter((h) => typeof h === 'string').slice(0, 2) : [];
-    const entry = { id, name: String(name || 'Device').slice(0, 64), os: Object.values(P.OS).includes(os) ? os : P.OS.WIN, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now, ...(oldHashes.length ? { oldHashes } : {}) };
+    // A grant keeps the saved lifetime only when this Mac can prove it is the same installation: a
+    // live authenticated session under the old credential. A reused id with no such session gets a
+    // new lifetime, so the old files do not go to it.
+    const lifetime = prev && typeof prev.lifetime === 'string' && this._provenNow(prev) ? prev.lifetime : P.randomHex(16);
+    const entry = { id, name: String(name || 'Device').slice(0, 64), os: Object.values(P.OS).includes(os) ? os : P.OS.WIN, tokenHash: P.sha256Hex(token), lifetime, pairedAt: now, lastSeen: now, ...(oldHashes.length ? { oldHashes } : {}) };
     this.paired = this.paired.filter((x) => x.id !== id);
     this.paired.push(entry);
     this._save();
     console.log(`[pairing] introduced ${entry.name} (${id}) by the mesh`);
-    // The same pair, a new token: waiting files follow it (mac/mesh/sendset.js). None of the
-    // lifetimes a manual pairing or a Forget would leave behind is listed.
-    if (oldHashes.length) this.emit('grant', { id, oldPairs: oldHashes.map((h) => P.pairIdOfHash(h)), pair: P.pairIdOfHash(entry.tokenHash) });
     this.emit('change');
     return { token, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC, fp: this.id.fp };
   }
@@ -222,6 +240,7 @@ class Pairing extends EventEmitter {
     this.paired = this.paired.filter((x) => x.id !== p.id);
     this.paired.push({
       id: p.id, name: p.name, os: p.os, diagnosticOs: p.diagnosticOs, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now,
+      lifetime: P.randomHex(16), // a person paired these two devices: a new lifetime
       ...(p.embeddedNonce ? { tailNode: p.ctx.embeddedPeer } : {}),
     });
     this._save();
@@ -248,8 +267,8 @@ class Pairing extends EventEmitter {
       return this.server.fail(ctx, P.E.BAD_TOKEN, 'Not paired with this Mac');
     }
     // The pairing lifetime a notification click is bound to (shared/notif-origin.js users):
-    // stable across a reconnect, different after Forget and a fresh pairing.
-    ctx.pairId = P.sha256Hex('notif pair:' + e.tokenHash);
+    // the saved id, stable across a reconnect and a token grant, different after Forget and a fresh pairing.
+    ctx.pairId = typeof e.lifetime === 'string' ? e.lifetime : '';
     // A route update can arrive long after hello. Retained grants and replaced pairs cannot authorize one.
     const { tokenHash, os } = e;
     ctx.canShareMacRoute = currentToken && P.isPhoneOs(os) && msg.os === os
