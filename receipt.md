@@ -15175,5 +15175,6 @@ Node pinned to `~/orca/tmp/node-22.24.0/bin/node` (`v22.24.0`) for every check.
 - DOM and Electron are stubbed in these suites: they read the attributes, labels and options TwinDesk sets, not a rendered Mac window or an accessibility tree.
 - English, German and the zh-CN fixture are the only catalogs witnessed here; the rest are covered only by `shared/test/i18n.js`.
 - `NODE_PATH` was the shared main checkout's `mac/node_modules`; no per-worktree install. Runs were capped at `timeout 900` s and finished within it.
-- No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no runtime file changed.
+- No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run.
+- The UI changes are in `mac/ui-clipboard.js`, `shared/ui-notifrules.js`, `shared/notifpop-page.js` and `shared/notifpop.html`. Only the reconnect change is confined to a test.
 - Only these checks ran, not the full hosted gate. Scratch logs were in the lane scratch folder and were deleted at finish; this receipt is the only kept evidence.
