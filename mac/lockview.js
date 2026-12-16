@@ -264,7 +264,10 @@ function startLockView({ server, powerMonitor, remoteAllowed, readLock = readLoc
   const client = () => { cancel('session-ended'); available = false; nextProbe = 0; sent = ''; void inspectLock(); };
   const closed = (ctx) => { if (request?.ctx === ctx || tunnel.pending?.ctx === ctx || tunnel.active?.ctx === ctx) cancel('session-ended'); };
   const revoked = (ctx) => { if (ctx === server.current || request?.ctx === ctx || tunnel.pending?.ctx === ctx || tunnel.active?.ctx === ctx) cancel('session-ended'); };
-  const deviceClosed = (id) => { if (server.current?.deviceId === id || request?.ctx.deviceId === id) cancel('session-ended'); };
+  const deviceClosed = (id) => {
+    if (server.current?.deviceId === id || request?.ctx.deviceId === id ||
+        tunnel.pending?.ctx.deviceId === id || tunnel.active?.ctx.deviceId === id) cancel('session-ended');
+  };
   const transport = () => { cancel('session-ended'); sent = ''; state(); };
   const message = async (msg, ctx, source) => {
     if (msg.t !== P.T.LOCK_OPEN && msg.t !== P.T.LOCK_END && msg.t !== P.T.LOCK_READY && msg.t !== P.T.LOCK_KEEP) return;

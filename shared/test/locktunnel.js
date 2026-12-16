@@ -425,4 +425,44 @@ async function failurePath() {
   } finally { tunnel.close(); }
 }
 
-(async () => { await mainPath(); await failurePath(); console.log('locktunnel: ok'); })().catch((err) => { console.error(err); process.exitCode = 1; });
+// A held tunnel belongs to the device that opened it even after the session is gone: its own
+// device close cancels a pending ticket or an active viewer, and another device's close does not.
+async function deviceClosePath() {
+  const pending = fixture();
+  try {
+    await turn();
+    pending.power.emit('lock-screen');
+    await turn();
+    assert(pending.server.lockview.issue(pending.ctx, REQUEST), 'the locked viewer issues a pending ticket');
+    pending.server.current = null;
+    pending.server.emit('deviceClosed', pending.ctx.deviceId);
+    assert.strictEqual(pending.server.lockview.pending, null, 'the tunnel device cancels its pending ticket with no current session');
+  } finally { pending.server.close(); }
+
+  const other = fixture();
+  try {
+    await turn();
+    other.power.emit('lock-screen');
+    await turn();
+    assert(other.server.lockview.issue(other.ctx, REQUEST));
+    other.server.current = null;
+    other.server.emit('deviceClosed', 'another-device');
+    assert(other.server.lockview.pending, 'another device does not cancel this tunnel');
+  } finally { other.server.close(); }
+
+  const active = fixture();
+  try {
+    await turn();
+    active.power.emit('lock-screen');
+    await turn();
+    const ticket = active.server.lockview.issue(active.ctx, REQUEST);
+    const ws = active.accept(ticket.ticket);
+    assert(active.server.lockview.active, 'the accepted tunnel is active');
+    active.server.current = null;
+    active.server.emit('noreclaim', active.ctx.deviceId);
+    assert.strictEqual(active.server.lockview.active, null, 'the tunnel device cancels its active viewer with no current session');
+    assert.strictEqual(ws.readyState, 3);
+  } finally { active.server.close(); }
+}
+
+(async () => { await mainPath(); await failurePath(); await deviceClosePath(); console.log('locktunnel: ok'); })().catch((err) => { console.error(err); process.exitCode = 1; });

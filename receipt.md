@@ -21358,3 +21358,10 @@ Coverage row updated: `docs/tests.md` · Connection Doctor route.
 | Green | `node mac/test/permission-reset-entrypoints.js` | 0 |
 | Mutant: the link-local skip removed | the same | 1 (`a link-local EHOSTUNREACH is expected and not printed`) |
 | Syntax | `node --check` on both changed JS files | 0 each |
+# Receipt: a lock tunnel ends when its own device closes (lane 768, `t3/768-lock-device`)
+
+- Branch: `t3/768-lock-device`, base `61bcb525`.
+
+`mac/lockview.js` `deviceClosed` cancelled only when `server.current` or the open request belonged to the closing device. A tunnel still held for that device after the session was gone (a pending ticket, or an active viewer with no request) stayed up, so its viewer could keep the Screen Sharing connection. It now also cancels when `tunnel.pending.ctx.deviceId` or `tunnel.active.ctx.deviceId` is that device, and never for another device. `closed()` and `revoked()` are unchanged; `noreclaim` shares `deviceClosed`.
+
+`shared/test/locktunnel.js` (`deviceClosePath`) builds the real server route and lock adapter with disposable sockets: with `server.current` and the request null, the tunnel device's close clears a pending ticket and ends an active viewer; another device's close leaves the pending ticket. With the pending check removed it fails (`the tunnel device cancels its pending ticket with no current session`), and with the active check removed it fails too. The rest of the file still prints `locktunnel: ok`; `mac/test/pushstate-headless.js` and `mac/test/win-visible.js` stay 0.
