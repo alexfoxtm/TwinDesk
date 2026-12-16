@@ -20013,3 +20013,70 @@ No timer changed here reads sleep or wake, so there is no sleep/wake case; none 
 Nothing needed outside these files.
 
 The three older tests that load the changed files gained what those now use (`phones.test.js`: `interfaces`; `sidebar-rest.test.js` and `forget.test.js`: a document that takes listeners); found by the full suite, all exit 0.
+# Receipt: Deck layout merge both ways, and the phone's save base (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f254eb6c-0d6fde1833b20cd3`, branch `t3/649-deck-phone-merge`, from `td/deck661` (`d354e70b`, one commit on `td/deck657`), clean before the work. No push, no stash, no reset.
+- Commits: `c8343985` (the merge and the Deck page), then this section's commit (the phone's base revision and the computer's save).
+- Lane 635's `5c069757` was not built on. Its merge test file was taken as the expected results, and its replay-based merge was replaced by the design below.
+
+## Design
+
+One pure `M.merge(base, mine, theirs, prefer)` in `shared/deck-model.js`. `base` is the last layout both sides had; a side that did not change a value takes the other side's. Per space, page, tile (by id, within its page), step and field:
+
+- both changed the same field: the named winner, the later edit (`mine` for the Mac's save window, `theirs` for a phone save arriving at the computer);
+- deleted on either side stays deleted; added on either side stays with its own id and contents;
+- an action whose kind one side changed is taken whole, never mixed field by field (a step wait never lands in a media action);
+- a list with ids (spaces, pages, tiles, layouts, sets) merges by id; a list without (a macro's steps, a layout's zones) by place while the lengths agree;
+- the result goes through `M.normalize()`, so two pages both deleted still leaves one.
+
+On the Deck page (`shared/ui-deck.js`) a push that arrives while a field has the keyboard, a gesture is held or the 300 ms save waits is kept aside as `theirs`; the controls keep working on `mine`, the layout they were drawn for; `M.merge(base, mine, theirs, 'mine')` runs when the field is left, the gesture ends or the edit is saved. A save due while another tab is shown waits for the page and merges the push it never rendered. Side controls act by the page id, tile id and action kind they were drawn for: a drop or resize on a tile the waiting push deleted changes nothing, Rows/Columns/Move/Delete page recheck the page, Try and the action fields refuse a changed action kind, and a size the waiting push has no room for is refused.
+
+On the computer (`shared/deck.js`) each phone session numbers the layouts it sends (`rev: 'r12'`) and keeps the last 16 in memory. A `deck.save` may carry `base: rev`; the computer merges the phone's edit onto its current layout from that base and pushes the result. An older phone sends no base, an older computer ignores it (`PROTOCOL_VERSION` unchanged), and a base no longer known (restart, too old) falls back to taking the whole layout.
+
+## The wire field
+
+- `deck.layout {layout, rev, can, caps, mac, platform}`: the layout's revision, reused while the layout is unchanged.
+- `deck.save {layout, base}`: the revision the edit was made from; absent from an older phone.
+- Documented in `docs/protocol.md` (## Deck), `docs/capabilities.md`, and `shared/protocol.js` / `shared/deck.js` comments.
+- Android `Deck.kt`: `rev` read from `deck.layout`, cleared on welcome/close, put in `deck.save` as `base` when non-empty.
+- iOS `DeckWire.swift` (new, Foundation only) reads `rev` and builds `deck.save`; `Deck.swift` uses it.
+
+## Tests and exits (read from the logs)
+
+| Check | Before | After |
+|---|---|---|
+| `node shared/test/deck-merge.js` (model + fixture + computer save) | exit 1 on the base `shared/deck.js` (`'undefined' == 'string'`, no rev; 21 ui checks on the base `ui-deck.js`) | exit 0 |
+| `node shared/test/ui-deck-merge.js` (29 checks) | exit 1, 21 FAIL against the base `shared/ui-deck.js` | exit 0, 29 ok |
+| `node shared/test/deck.js` | exit 0 | exit 0 |
+| `node shared/test/ui-deck-refresh.js`, `-field.js`, `-grid.js`, `-menu.js`, `-picker.js`, `-drag-refresh.js` | exit 0 each on the base | exit 0 each |
+| `android/.../DeckSaveBaseTest` (3 tests) | exit 1 on the base `Deck.kt` (2 failed: `saveCarriesTheBaseRevision`, `theNewestRevisionIsTheBase`; the no-revision fallback passes there too) | exit 0 |
+| `ios/test/deck-save.swift` (`swiftc` Proto + DeckWire + test) | no `DeckWire` on the base, so it does not compile | exit 0 |
+| iOS whole-app build (`xcodegen` + `xcodebuild -sdk iphoneos`, after `network/build.sh ios`) | not run | exit 0, **BUILD SUCCEEDED** |
+| `node shared/test/deck-browser-focus.js` (Chrome) | not run before | exit 0, 63/63 checks, 46.3 s |
+
+The shared fixture is `shared/test/fixtures/deck-save.json`, read by all three: the JS merge and computer save, `DeckSaveBaseTest.kt`, and `deck-save.swift`.
+
+## Mutation table (one rule removed in a scratch copy or restored copy, then restored)
+
+| Rule removed | Test | Exit |
+|---|---|---|
+| `M.merge`: a value deleted on either side stays deleted | `deck-merge.js` | 1 |
+| `M.merge`: an action whose kind changed is taken whole | `deck-merge.js` | 1 |
+| `M.merge`: lists with ids merge by id | `deck-merge.js` | 1 |
+| `M.merge`: a side that did not change takes the other's value | `deck-merge.js` | 1 |
+| `ui-deck.js`: `base` is its own copy, not shared with `L` | `ui-deck-merge.js` | 1 (`a push during typing is kept and saved with the next edit`) |
+| `ui-deck.js`: a push during typing, a gesture or a save is kept aside | `ui-deck-merge.js` | 1 (`a push in the save window keeps the local edit and its own`) |
+| `deck.js`: the save merges from its base | `deck-merge.js` | 1 (`both edits are kept`) |
+| `deck.js`: the revision history is bounded | `deck-merge.js` | 1 (`a revision older than the history falls back`) |
+| Android `Deck.kt` at its base (no base in the save) | `DeckSaveBaseTest` | 1, 2 of 3 failed |
+| iOS `DeckWire`: base always set | `deck-save.swift` | 1 (`with no revision, no base`) |
+| iOS `DeckWire`: rev never read | `deck-save.swift` | 1 (`the layout's revision is read`) |
+
+Each mutation was restored and the file compared by md5 with its copy (one hash).
+
+## What was not checked or is left
+
+- The phone UI was not driven on a device: the Android test exercises the real `Deck` object and link frames under Robolectric, the iOS test the real `DeckWire`; no screen, tap or drag ran.
+- A push while the person is dragging or typing: checked by reading both editors (`Deck.kt` `remember(id)` and `DeckTileEditor`'s `@State` keep the draft across a layout push) and by the synthetic-DOM page tests; not on a device.
+- Multi-device: each computer keeps its own `settings.deck` and its own Deck per phone link; nothing changed there.
+- The whole-app iOS build used the local network cache and a scratch DerivedData; it is a build, not a run.
