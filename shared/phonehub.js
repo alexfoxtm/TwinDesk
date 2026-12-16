@@ -201,7 +201,7 @@ class PhoneHub extends EventEmitter {
       const peer = this.photoMoveRoute;
       if (peer && sameConnection(peer, connectionOf(ctx, ws))) this.photoMove.answer(m);
     });
-    on(T.CALL_STATE, (m) => this.onCall(m));
+    on(T.CALL_STATE, (m, ctx, ws) => this.onCall(m, ctx, ws));
     on(T.SHARE_OFFER, (m) => { if (this.share) { this.share.onOffer(m); this.share.host(); } });
     on(T.SHARE_SET, (m) => this.share && this.share.act('serve', { on: !!m.serve })); // switched on the phone
     for (const t of Object.keys(ANSWERS)) on(t, (m, ctx, ws) => this.onAnswer(m, ctx, ws));
@@ -722,8 +722,11 @@ class PhoneHub extends EventEmitter {
     this.emit('call', null, had);
   }
 
-  onCall(m) {
+  onCall(m, ctx, ws) {
     if (!this.settings.calls) return;
+    // Only the phone connected now, on the connection it is on now: a replaced socket or another
+    // phone must not put its call in this window (its buttons act on the current phone).
+    if (!this.livePhone(ctx, ws)) return;
     const was = this.call;
     const st = m.state === 'ringing' || m.state === 'offhook' ? m.state : 'idle';
     if (st === 'idle') {

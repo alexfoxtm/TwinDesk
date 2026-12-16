@@ -21061,3 +21061,20 @@ Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockFo
 - Load guard: after the restart no new helpers, builds or suites until the 1-minute load was below 60. Lifted at 1:49 PM ET (load about 31): helpers back to a pool of 8 (floor 6) in small steps, one Opus 5.5 reviewer, gated merges and fast-forward fork pushes resumed. The suite the restart cut off was run again on this branch.
 - Writers stay SubQ Savant (opencode); reviews stay Opus 5.5 high (`claudeAgent`).
 - The iPhone waiting-files branch (`td/ioswait726`) is left out of this push: Opus 739 held it (a waiting copy could be deleted before it arrived, and files shared with no computer paired no longer sent themselves).
+
+# Receipt: a call state only from the phone connected now (lane 753, `t3/753-nectar-parity`)
+
+- Base: `61bcb525` (fork main).
+- Claim checked: `docs/tests.md`, Phone hub replies: "Only the phone connected now, on the connection it is on now, reaches the window".
+
+`PhoneHub.onCall` was registered for every authenticated phone (`on(T.CALL_STATE, (m) => this.onCall(m))`) and never asked which connection a call state came from. A state already queued on a replaced socket, or sent by another phone connected to the same Mesh, replaced the call shown in the window; its Answer, End and Mute then went to whichever phone is current.
+
+Fix: the handler passes `ctx` and `ws`, and `onCall` returns unless `livePhone(ctx, ws)` is the phone connected now on its live outbound socket, the same guard the Files replies and the read-state receipt use. A truly socketless Direct link keeps its rule.
+
+| Check | Exit |
+|---|---|
+| `node shared/test/phonehub-current.js`, before the fix | 1 (`a call state from the replaced socket is not shown`) |
+| `node shared/test/phonehub-current.js`, after | 0 |
+| `phonehub-calls-off`, `phonehub-link.test`, `phonehub-readstate`, `call-audio-hold`, `call-start-hold`, `callmedia`, `callpause`, `mac/test/call-pause-owner.js`, `mac/mesh/test/call-pause.test.js` | 0 each |
+
+Not checked: no real phone, socket or Electron; the call window's own actions are not exercised.

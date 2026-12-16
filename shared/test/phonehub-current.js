@@ -15,7 +15,7 @@ const T = P.T;
 const sock = () => ({ readyState: 1 });
 const phoneOf = (ws, deviceId = 'phone-1') => ({ deviceId, name: 'Pixel', os: P.OS.ANDROID, authed: true, ws });
 
-function setup({ outbound = false } = {}) {
+function setup({ outbound = false, calls = false } = {}) {
   const server = new EventEmitter();
   const sent = [];
   server.sendToClient = (m) => sent.push(m);
@@ -24,7 +24,7 @@ function setup({ outbound = false } = {}) {
   server.current = phone;
   // Mesh's Peer has outbound(ctx); a Direct link may not.
   if (outbound) server.outbound = (ctx) => (ctx === server.current ? ctx.ws : null);
-  const settings = { hub: { files: true, media: true, calls: false, messages: false } };
+  const settings = { hub: { files: true, media: true, calls, messages: false } };
   const hub = new PhoneHub({ server, getSettings: () => settings, save() {} });
   const data = [];
   hub.on('data', (m) => data.push(m));
@@ -117,8 +117,30 @@ function socketless() {
   assert.deepEqual(f.data.at(-1), list, "a socketless link still delivers its session's own reply");
 }
 
+// ---- a call state: only the phone connected now, on its current socket, is shown ----
+function calls() {
+  for (const outbound of [false, true]) {
+    const f = setup({ outbound, calls: true });
+    const old = f.phone;
+    const oldWs = f.ws;
+    const newWs = sock();
+    const replacement = phoneOf(newWs);
+    f.server.current = replacement;
+    f.server.emit('client', replacement);
+
+    f.from({ t: T.CALL_STATE, state: 'ringing', number: '555-0100' }, old, oldWs);
+    assert.equal(f.hub.call, null, 'a call state from the replaced socket is not shown');
+    const other = phoneOf(sock(), 'phone-2');
+    f.from({ t: T.CALL_STATE, state: 'ringing', number: '555-0111' }, other, other.ws);
+    assert.equal(f.hub.call, null, "another phone's call state is not shown");
+    f.from({ t: T.CALL_STATE, state: 'ringing', number: '555-0199' }, replacement, newWs);
+    assert.equal(f.hub.call && f.hub.call.number, '555-0199', "the replacement phone's own call state is shown");
+  }
+}
+
 main();
 failure();
 closing();
 socketless();
-console.log('phonehub replies: the current phone and socket are delivered; a replaced socket, another phone, no phone and a released or closing connection are dropped; Photos and a socketless link keep their rules');
+calls();
+console.log('phonehub replies: the current phone and socket are delivered; a replaced socket, another phone, no phone and a released or closing connection are dropped; a call state follows the same rule; Photos and a socketless link keep their rules');
