@@ -13544,3 +13544,9 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0, the `.nod
 - The eight translations are the existing reviewed text with the photo clause removed, checked by the key and placeholder tests, not by native speakers.
 - The tab test is synthetic (a stub DOM): no rendered tab, window or shelf was opened. The drawing and CSS did not change, so the rendered shelf check was not rerun.
 - No device or screen input, real data, signing, push, stash, delegation or heavy build was used. The only Git action is a local commit on top of `4e93e8d6`.
+
+## Drop fixture with a temporary directory under home
+
+The File Shelf sweep with TMPDIR=$HOME/orca/tmp hit ENOENT when the clash check used a shortened display path for a disk read. The normal sweep passed. Integrated the test-only change from 8c6d4702 to expand that prefix for the read, preserving the distinct-path and byte checks.
+
+Node v22.24.0 ran shared/test/drop-async.js with the normal temporary directory and with TMPDIR=$HOME/orca/tmp. Both exited 0. These are synthetic local writes. No transfer or application code changed.
