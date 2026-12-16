@@ -47,7 +47,8 @@ class PairSyncMesh {
     this.gone = new Set(); // forgotten ids: nothing of theirs is kept until a new pairing of that id
     this.bus.on(T.PAIR_SYNC, (m, from) => this._heard(m, from));
     this.bus.onPeer('welcome', (id) => this._welcome(id));
-    this.bus.onPeer('forgotten', (id) => this.forget(id));
+    // dropPair false: the other direction is still paired (hub.forgetGuest with its guest link).
+    this.bus.onPeer('forgotten', (id, info) => this.forget(id, { drop: !info || info.dropPair !== false }));
     this.hub.on('selected', (id) => this._show(id || null));
   }
 
@@ -191,11 +192,13 @@ class PairSyncMesh {
     if (this.onPair) this.onPair(id);
   }
 
-  // The pairing was forgotten: its kept pair and its pending ask go. A late pair.sync, or the
-  // pages' next check, cannot write them back; the next pairing of the same id clears `gone`.
-  forget(id) {
+  // The pairing was forgotten: a late pair.sync, or the pages' next check, cannot change it; the
+  // next pairing of the same id clears `gone`. drop: its kept pair and pending ask go too, unless the
+  // other direction is still paired (a one-direction Forget keeps them for its next session).
+  forget(id, { drop = true } = {}) {
     if (!id) return;
     this.gone.add(id);
+    if (!drop) return;
     const s = this.settings();
     let changed = false;
     if (s.pairSync && Object.hasOwn(s.pairSync, id)) { delete s.pairSync[id]; changed = true; }
@@ -235,8 +238,16 @@ class PairSyncMesh {
 
   // A device's session started: the host tells its pair (an older app adopts it as before).
   _welcome(id) {
-    this.gone.delete(id); // a new pairing of that id starts over
-    if (id === this.shownId) this.check();
+    const wasGone = this.gone.delete(id); // a new pairing of that id starts over
+    if (id === this.shownId) {
+      // No saved pair for a new pairing: start from the settings with the guarded switches off,
+      // as a device met for the first time does. check() alone would keep the old pairing's.
+      if (wasGone && !this.all[id]) {
+        const first = this._closed(this._snapshot(id));
+        this._keep(id, first);
+        this._mirror(first, id);
+      } else this.check();
+    }
     if (this.peerRole && this.peerRole(id) !== 'guest') return;
     this.bus.send(id, { t: T.PAIR_SYNC, all: this.pairOf(id) });
   }

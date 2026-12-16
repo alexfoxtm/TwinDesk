@@ -173,6 +173,9 @@ function startDebug(opts) {
     const d = debugSettings(settings);
     const retired = new Set(d.phoneAllow.filter(g => g.id === forgotten ||
       (hub.pairing && g.pair !== phones.pairIdentity(g.id))).map(g => g.id));
+    // A device with no phone grant is retired by name: a Forgotten device asks again, whatever
+    // it was allowed to debug before.
+    if (typeof forgotten === 'string' && forgotten) retired.add(forgotten);
     if (!retired.size) return;
     d.phoneAllow = d.phoneAllow.filter(g => !retired.has(g.id));
     d.allow = d.allow.filter(id => !retired.has(id));
@@ -399,6 +402,7 @@ function startDebug(opts) {
     api,
     ask: uiAsk,
     next,
+    forget: revokePairs, // a Forget route with no bus event (a saved host) drops its permission too
     // For the window's state.
     view: () => {
       const d = debugSettings(settings);

@@ -93,4 +93,16 @@ const welcome = sent.pop();
 assert.strictEqual(welcome[0], 'D');
 assert.deepStrictEqual(welcome[1].all.clipboard, { out: settings.clipboard.send, in: settings.clipboard.receive }, 'the new pairing gets the settings, not the old pair');
 assert.strictEqual(welcome[1].all.values.gestures, true, 'nor its old value');
+
+// A Forget that leaves the other direction paired keeps the pair, but the live session's sync is
+// ignored until it welcomes again.
+roles.E = 'guest';
+settings.pairSync.E = { clipboard: { out: true, in: false }, values: {} };
+for (const fn of forgotten) fn('E', { dropPair: false });
+assert.ok(settings.pairSync.E, 'the pair is kept while the other direction is paired');
+on.get('pair.sync')({ feature: 'clipboard', dir: 'out', on: true }, 'E'); // in flight at Forget
+assert.deepStrictEqual(settings.pairSync.E, { clipboard: { out: true, in: false }, values: {} }, 'its live session changes nothing');
+sent.length = 0;
+for (const fn of welcomes) fn('E'); // the next welcome
+assert.deepStrictEqual(sent.pop()[1].all.clipboard, { out: true, in: false }, 'the kept pair is restored');
 console.log('pairsync-mesh: ok');

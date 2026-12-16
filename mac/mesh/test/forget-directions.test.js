@@ -41,6 +41,7 @@ const { Hub } = require('../hub.js');
 const { setupIpc } = require('../ipc.js');
 const { Mesh } = require('../../../shared/mesh.js');
 const { pairSyncMesh } = require('../../../shared/pairsync-mesh.js');
+const { FEATURES } = require('../../../mac/pairsync.js');
 require('node:module')._load = load;
 
 store.init(path.join(root, 'profile'));
@@ -69,16 +70,20 @@ function world({ paired = [], hosts = [] } = {}) {
   const terminal = { forgotten: [], forget(id) { this.forgotten.push(id); } };
   const kvm = { forgotten: [], forgetDevice(id) { this.forgotten.push(id); } };
   // The real pair store, on the hub's bus: Forget's 'forgotten' is what clears it.
-  const settings = { mesh: {}, pairSync: { peer: { clipboard: { out: true, in: false } } }, pairAsk: { peer: { terminal: 1 } }, clipboard: { send: true, receive: true } };
+  const settings = {
+    mesh: {}, pairSync: { peer: { clipboard: { out: true, in: false }, terminal: { out: true, in: false } } }, pairAsk: { peer: { terminal: 1 } },
+    clipboard: { send: true, receive: true }, terminal: { allowPc: true, connectPc: true },
+  };
   const pairSync = pairSyncMesh({
-    bus: hub.bus, hub, features: {}, values: {}, settings: () => settings, save() {},
-    setFeature() {}, setValue() {}, peerRole: () => 'guest', peerOs: () => 'mac', onPair() {},
+    bus: hub.bus, hub, features: { terminal: FEATURES.terminal }, values: {}, settings: () => settings, save() {},
+    setFeature: (f, dir, on) => { settings[f][dir === 'out' ? 'allowPc' : 'connectPc'] = on; }, setValue() {},
+    peerRole: () => 'guest', peerOs: () => 'mac', onPair() {},
   });
   const actions = setupIpc({
     state: { connect: {}, permissions: {} }, settings, pushState() {}, t: (s) => s,
     server, pairing, link: links, hub, terminal, kvm, pairSync: () => pairSync,
   });
-  return { actions, server, pairing, links, terminal, settings };
+  return { actions, server, pairing, links, terminal, kvm, settings, hub, pairSync };
 }
 
 // Both directions for one device: the Paired list's Forget removes each of them.
@@ -89,8 +94,59 @@ function world({ paired = [], hosts = [] } = {}) {
   assert.deepEqual(w.links.list().map((l) => l.pairing.macId), ['other'], 'the outbound host is gone');
   assert.ok(w.server.closed.some(([id]) => id === 'peer'), 'its live session was closed');
   assert.deepEqual(w.terminal.forgotten, ['peer']);
+  assert.deepEqual(w.kvm.forgotten, ['peer'], 'it leaves the shared layout');
   assert.strictEqual(w.settings.pairSync.peer, undefined, 'the two-way switches kept for it go too');
   assert.strictEqual(w.settings.pairAsk.peer, undefined, 'and its pending ask');
+}
+
+// Forgetting a host alone keeps the pair while the same device is still paired the other way.
+{
+  const w = world({ paired: ['peer'], hosts: ['peer'] });
+  w.actions.forgetHost('peer');
+  assert.deepEqual(w.links.list(), []);
+  assert.deepEqual(w.pairing.list().map((p) => p.id), ['peer'], 'the inbound pairing stays');
+  assert.ok(w.settings.pairSync.peer, 'and so does its pair');
+  const sync = (id, m) => { for (const fn of w.hub._busHandlers.get('pair.sync') || []) fn(m, id); };
+  sync('peer', { feature: 'terminal', dir: 'out', on: true }); // its live session
+  assert.deepEqual(w.settings.pairSync.peer.terminal, { out: true, in: false }, 'which changes nothing');
+  w.hub._peerEvent('welcome', 'peer'); // the next welcome
+  assert.ok(!w.pairSync.gone.has('peer'), 'the welcome clears the tombstone');
+  sync('peer', { feature: 'terminal', dir: 'out', on: true });
+  assert.deepEqual(w.settings.pairSync.peer.terminal, { out: true, in: true }, 'then it is heard again');
+}
+
+// With no other direction left, the host's Forget drops the pair.
+{
+  const w = world({ hosts: ['peer'] });
+  w.actions.forgetHost('peer');
+  assert.strictEqual(w.settings.pairSync.peer, undefined);
+}
+
+// hub.forgetGuest keeps the pair while this Mac still dials it as a guest, and drops it otherwise.
+{
+  const w = world({ paired: ['peer'], hosts: ['peer'] });
+  w.hub.forgetGuest('peer');
+  assert.deepEqual(w.pairing.list(), []);
+  assert.ok(w.settings.pairSync.peer, 'the guest link is still there');
+  const sync = (id, m) => { for (const fn of w.hub._busHandlers.get('pair.sync') || []) fn(m, id); };
+  sync('peer', { feature: 'terminal', dir: 'out', on: true });
+  assert.deepEqual(w.settings.pairSync.peer.terminal, { out: true, in: false }, 'its live session changes nothing');
+}
+{
+  const w = world({ paired: ['peer'] });
+  w.hub.forgetGuest('peer');
+  assert.strictEqual(w.settings.pairSync.peer, undefined, 'no direction left');
+}
+
+// A forgotten device that is still shown and pairs again starts with the guarded switches off.
+{
+  const w = world({ paired: ['peer'] });
+  w.hub.selectedId = 'peer';
+  w.hub.emit('selected', 'peer');
+  w.settings.pairSync.peer = { terminal: { out: true, in: true }, values: {} }; // what the old pairing left
+  w.hub._peerEvent('forgotten', 'peer');
+  w.hub._peerEvent('welcome', 'peer'); // the new pairing
+  assert.deepEqual(w.settings.pairSync.peer.terminal, { out: false, in: false }, 'not the old pairing’s switches');
 }
 
 // Only the outbound direction: it goes, and the pairing store is not asked to close anything.
