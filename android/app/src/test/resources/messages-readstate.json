@@ -1,0 +1,11 @@
+{
+  "why": "The real sms.readstate messages, one copy for both sides of the wire. The Mac page sends them (shared/ui-messages.js) and phonehub bounds them (shared/phonehub.js); Android reads and answers them (Messages.kt). Read by shared/test/phonehub-readstate.js and MessagesReadStateTest.kt, so a field renamed on either side fails.",
+  "requests": [
+    { "t": "sms.readstate", "op": "archive", "thread": "7", "ref": "read-1-1700000000000" },
+    { "t": "sms.readstate", "op": "read", "id": "s12", "ref": "read-2-1700000000001" }
+  ],
+  "replies": [
+    { "t": "sms.readstate.done", "ref": "read-1-1700000000000", "op": "archive", "thread": "7", "id": "", "ok": true },
+    { "t": "sms.readstate.done", "ref": "read-2-1700000000001", "op": "read", "thread": "", "id": "s12", "ok": true }
+  ]
+}
