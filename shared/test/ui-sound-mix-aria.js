@@ -146,8 +146,8 @@ async function main() {
 
   const nodes = walk(mix.el);
   const ranges = nodes.filter((n) => n.tag === 'input' && n.attrs.type === 'range');
-  const volIn = ranges.find((n) => n.attrs.max === '1' && n.attrs['aria-label'] === 'Studio Display');
-  const delayIn = ranges.find((n) => n.attrs.max === '500' && n.attrs['aria-label'] === 'Studio Display');
+  const volIn = ranges.find((n) => n.attrs.max === '1' && n.attrs['aria-label'] === 'Volume: Studio Display');
+  const delayIn = ranges.find((n) => n.attrs.max === '500' && n.attrs['aria-label'] === 'Delay: Studio Display');
   const selfVol = ranges.find((n) => n.attrs.max === '1' && n.attrs['aria-label'] === 'Volume');
   assert.ok(volIn, 'the speaker volume slider is built');
   assert.ok(delayIn, 'the speaker delay slider is built');
