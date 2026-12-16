@@ -21040,7 +21040,7 @@ Existing suites touching the changed files also pass: `mac/mesh/test/audioset.te
 - No real microphone, camera or speaker was opened, and the app was never launched: every test stubs Electron, the helper and osascript.
 - A renderer crash, sleep/wake, and a real Bluetooth call link are not reproduced here.
 - Reported, not changed (outside this lane or not provable headless): `PhoneHub.onCall` takes `call.state` without binding it to the current phone socket; `Mic`'s `mic.stop` carries no session, so a late stop could end a newer receive. Android and iOS were read only.
-# Receipt: Android review 732, answers (coordinator, on td/android728)
+# Receipt: Android review 732, answers (coordinator, td/android736)
 
 The review held on two cases; both are fixed, with three of its low items.
 
@@ -21054,7 +21054,7 @@ The review held on two cases; both are fixed, with three of its low items.
 
 Not changed: a widget's own `Store` during the first start after an update, and a pairing cancelled just after its last check (both named by the review as very unlikely).
 
-Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockForgetTest` and the other waiting-file tests, 52 run, 0 failed; with the five rules switched off, exactly the five rule tests above fail.
+Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockForgetTest` and the other waiting-file tests, 52 run, 0 failed; with the five rules switched off, exactly the five rule tests fail (`aKeyStaysAtStartWhenTheStoreCannotBeRead` guards the opposite case and stays green).
 
 # Receipt: orders of Dec 16 after the 1:36 PM ET restart
 
@@ -21416,3 +21416,12 @@ Mutation checked: removing the close handler's `if (isPhone(server.current)) ret
 `shared/test/peerlogs.test.js` gains the mid-copy case: with a three-piece log and the switch turned off as the second request goes out, only the first piece is in the copy and two requests were sent; on the old file it holds all three and sends three. It exits 1 on the old `shared/peerlogs.js` and 0 now, and the rest of the same file passes.
 
 Not checked: the real Multi-device switch and window (the test drives `collect()` directly), and a real peer on a network.
+# Receipt: the low findings of Android re-check 743 (coordinator)
+
+The re-check passed `td/android736` and named two low findings and one older fault; all three are fixed.
+
+| Finding | Fix | Test |
+|---|---|---|
+| A 168 key with no proof could outlive a refusal over Tailscale and be adopted by the next pairing | `Unlock.settleOldKeys` binds it at start to the pairing saved then | `UnlockUpgradeTest.anOlderKeyBelongsToThePairingSavedAtStart` |
+| A flush inside a Forget could leave a stale waiting row | `Core.forget` clears the waiting files again once the record is gone | none: read only, the gap cannot be held open in a unit test |
+| A refusal over Tailscale dropped the clipboard queue of a pairing that stays (older) | `Core.onLinkClosed` | `UnlockUpgradeTest.aRefusalOverTailscaleKeepsTheClipboardQueue` |

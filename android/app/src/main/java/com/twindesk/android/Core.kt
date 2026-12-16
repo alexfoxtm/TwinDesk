@@ -962,6 +962,9 @@ class Core private constructor(val ctx: Context) : Link.Events {
             if (link.host?.id == id && !link.embedded) link.disconnect()
             store.forgetHostClearingCredentials(id)
         }
+        // Again, now that the record is gone: a flush that ran since the first call may have put an
+        // entry back while the pairing was still saved.
+        files.forgetHost(id)
         changed()
     }
 
@@ -1181,7 +1184,8 @@ class Core private constructor(val ctx: Context) : Link.Events {
         val retainViewer = accidental && link.state != "failed"
         main.post {
             // bad_token forgets the pair in Link before this runs. A drop keeps the while-away queue.
-            clip.onSessionEnded(code, host.id)
+            // A refusal over Tailscale keeps the pair, so its queue stays too.
+            clip.onSessionEnded(if (embedded && code == Proto.E.BAD_TOKEN) null else code, host.id)
             updates.fork.onClosed()
             for (f in features) runCatching {
                 if (f === screen) screen.onLinkClosed(host, retainViewer) else f.onClosed()
