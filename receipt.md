@@ -19051,3 +19051,56 @@ symlinks into the checkout, selected with `OUTBOX_SRC`:
 - The Electron IPC handler itself was not driven; the guest test calls what the action calls
   (`FileSend.forgetDevice`, `Link.forget`), and the host route is covered at `forgetDevice`.
 - No device, Bluetooth radio, screen input, build, signing, push or stash was used. The commit is local.
+
+## Lane 602: Multi-device and Android halves of the Send-files owner finding
+
+- Worktree: `.t3/worktrees/twindesk/t3-a0c47a61-557cdae86e828e3d`, branch `t3/a0c47a61`. Started at `94eb6cd1` and fast-forwarded: `git merge --ff-only 7623a3f5` exited 0, and `git rev-parse HEAD` equals `7623a3f51ec9db91819e94ff88f2bc37ace706e7`. No push, no stash, no force.
+
+### Pair identity, both dial directions
+
+`Session.pairId` had two derivations: a guest (we dialled) hashed the raw token from `hosts.json`, `P.sha256Hex('notif pair:' + token)`, while a host (it dialled us) used `ctx.pairId`, `P.sha256Hex('notif pair:' + tokenHash)` from `paired.json`, where `tokenHash = sha256(token)`. The same pairing therefore gave different values by direction. The guest branch now hashes the token once more, so both directions give the host's value for the same credential (`mac/mesh/session.js`). The review's regression is included: `MeshOutbox.peer()` supplied no pairing, so a Pause kept under `c.pairId` could never Resume; it now carries the live session's pairing, and `connected()` keeps it in `last`.
+
+### Multi-device: OPEN, fixed
+
+- `shared/filedrop-mesh.js` `MeshOutbox`: `pairOf(id)` (optional), `_pair(id)` (live session first, then `pairOf`), `peer()`/`named()` carry `pair`, `forgetDevice(id)`.
+- `mac/mesh/sendset.js`: `pairOf` = stored host lifetime, else the guest link's token hashed like the host; listens for the hub's `forgotten` and drops that device; `forgetDevice`.
+- `mac/mesh/session.js`: the guest `pairId` derivation above.
+- `mac/mesh/ipc.js`: Forget and Forget host call `fileSend.forgetDevice(id)`; the paired-client Forget path does not emit `forgotten`, so it is called there too.
+- `mac/test/notif-launch.test.js`: its guest-link formula follows the new derivation.
+
+### Android: OPEN, fixed
+
+- `Files.kt`: `Waiting.pair` (saved, loaded with `optString` so an older entry loads as `""`), `pairOf(host)` = the Mac's `sha256('notif pair:' + sha256(token))`, queue sites record it, `flush` requires it, `forgetHost(id)` clears a computer's entries.
+- `Core.kt`: `forget(id)` calls `files.forgetHost(id)`; `link.pairForgotten` is wired.
+- `Link.kt`: a refused/forgotten pairing invokes `pairForgotten` beside `laptopPower.pairRemoved`.
+
+### Tests, red first
+
+- `shared/test/filedrop-mesh.js`, the MeshOutbox block: before the fix `node` exited 1 on `a re-paired id is not offered the old pairing’s file`; after, exit 0.
+- `mac/mesh/test/sendset.test.js`, three new tests, run against a `git archive 7623a3f5` copy in `~/orca/tmp` with the same test file: exit 1, `FAILED` for the pairing identity, Forget and `Pause then Resume` (2 passed). Here: exit 0, all 5 passed.
+- `FilesWaitingOwnerTest.kt` (new), run against the same base archive (one `.pair` diagnostic line removed so it compiles): `GRADLE_EXIT 1`, `5 tests completed, 3 failed` (Forget, the re-paired id, the older entry). Here: `GRADLE_EXIT 0`, 5 passed.
+
+### Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 7623a3f5` | `0` |
+| Mesh outbox | `node shared/test/filedrop-mesh.js` | `0` |
+| Shared outbox | `node shared/test/outbox.js` | `0` |
+| Mesh sender set | `node mac/mesh/test/sendset.test.js` | `0` (5 passed) |
+| Direct outbox owner | `node mac/test/filesend-outbox-owner.test.js` | `0` |
+| Direct sender owner | `node mac/test/filesend-owner.test.js` | `0` |
+| Auto-join | `node mac/mesh/test/autojoin.test.js` | `0` |
+| Notification launch (changed formula) | `node mac/test/notif-launch.test.js` | `0` |
+| Android waiting owner | `./gradlew :app:testFullDebugUnitTest --tests 'com.twindesk.android.FilesWaitingOwnerTest' --offline` | `0` (5 passed) |
+| Syntax | `node --check` on every changed `.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+Node: `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules`, each under `timeout 300`.
+
+### Limits
+
+- No device, radio or real transfer: the Mac tests use a real hub over loopback and a raw client, Android is Robolectric with a readable content provider. Nothing was signed, installed or contacted.
+- The shared Gradle 9.8.1 transform cache is missing `material3`'s transformed AAR, so the default `GRADLE_USER_HOME` fails at `checkFullDebugAarMetadata`. I did not touch that cache: the run used an isolated `GRADLE_USER_HOME` (`~/orca/tmp/lane602-gradle-home`) whose `modules-2` and wrapper are symlinked to the real one, under the compile slot.
+- A pairing token rotated between queue and reconnect gives a different lifetime, so an old entry stays listed and is not sent. Entries from the other mode's pairing in the shared `outbox.json` wait for that mode. An older entry with no pairing stays visible for a Remove but is never sent.
+- The `mac/mesh/ipc.js` Forget calls are wiring; the `hub.forgetPeer` → `forgotten` → drop path is what the test drives. Commits are local and not pushed.
