@@ -168,7 +168,10 @@
       const now = get();
       if (now === shown) return;
       shown = now;
-      s.replaceChildren(...options.map(([v, l]) => el('button', { type: 'button', class: now === v ? 'on' : '', text: l, onclick: () => { set(v); s.paint(); } })));
+      s.replaceChildren(...options.map(([v, l]) => el('button', {
+        type: 'button', class: now === v ? 'on' : '', text: l, role: 'radio', 'aria-checked': String(now === v),
+        onclick: () => { set(v); s.paint(); },
+      })));
     };
     s.paint();
     return s;
@@ -177,7 +180,13 @@
     const h = el('span', { class: 'hint', text: hint || '' });
     if (!hint) h.hidden = true;
     const l = el('span', { class: 'label', text: label });
-    const r = el('div', { class: `row${onclick ? ' click' : ''}`, onclick }, [el('div', { class: 'text' }, [l, h]), ctl ? el('div', { class: 'ctl' }, [].concat(ctl)) : null]);
+    // A row that does something is a control: in the Tab order, named by its text, and opened
+    // by Return or Space as a button is.
+    const r = el('div', {
+      class: `row${onclick ? ' click' : ''}`, onclick,
+      ...(onclick ? { role: 'button', tabindex: '0' } : {}),
+    }, [el('div', { class: 'text' }, [l, h]), ctl ? el('div', { class: 'ctl' }, [].concat(ctl)) : null]);
+    if (onclick) r.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onclick(e); } };
     r.setHint = (t) => { t = t || ''; setText(h, t); setHidden(h, !t); };
     r.setLabel = (t) => setText(l, t);
     return r;
@@ -480,6 +489,7 @@
     o.creds = S.creds;
     o.pc = S.pc;
     save(o);
+    if (S.creds) markPairing(true);
     const frag = credsHash(S.creds);
     history.replaceState(null, '', `/#${frag}`);
     const m = $('manifest');
@@ -489,8 +499,13 @@
   function dropCreds(why) {
     // The pairing is gone: the viewer has nothing left to reconnect to, and what this device was
     // sharing (camera, microphone, screen) or hearing from the computer stops here too, quietly.
+    // Its push subscription, shown notifications and badge go too; a computer that is only away
+    // keeps them (this is not the offline path).
     closeOverlay(true);
     stopCam(true); stopMic(true); stopScr(true); stopListen(true);
+    unsubscribePush();
+    clearShownNotifications();
+    markPairing(false);
     blobs.clear(); // a file fetched for the old pairing is not offered again
     const o = load();
     delete o.creds;
@@ -968,7 +983,7 @@
           const p = PAGE[id] || { title: tr('More'), icon: 'more' };
           const count = id === 'more' && S.unseen ? el('i', { class: 'count', text: String(Math.min(99, S.unseen)) }) : null;
           const live = id === 'receive' && S.screen.on ? el('span', { class: 'dot' }) : null;
-          return el('button', { class: on ? 'on' : '', onclick: () => (id === 'more' ? showMore() : show(id)) }, [
+          return el('button', { class: on ? 'on' : '', 'aria-current': on ? 'page' : undefined, onclick: () => (id === 'more' ? showMore() : show(id)) }, [
             el('span', { class: 'pill' }, [icon(p.icon, 24), count, live]), el('span', { text: p.short || p.title }),
           ]);
         }));
@@ -984,7 +999,7 @@
         if (p.g === 'bottom' && g !== 'bottom') kids.push(el('div', { class: 'sep' }));
         else if (g !== null && p.g !== g) kids.push(el('div', { class: 'group' }));
         g = p.g;
-        kids.push(el('button', { class: `nav-item${cur === p.id ? ' on' : ''}`, onclick: () => show(p.id) }, [tile(p.icon, p.c, 26), el('span', { class: 'label', text: p.title }), navState(p.id)]));
+        kids.push(el('button', { class: `nav-item${cur === p.id ? ' on' : ''}`, 'aria-current': cur === p.id ? 'page' : undefined, onclick: () => show(p.id) }, [tile(p.icon, p.c, 26), el('span', { class: 'label', text: p.title }), navState(p.id)]));
       }
       sideEl.replaceChildren(...kids);
     }
@@ -1042,6 +1057,16 @@
     if (PAGE[g]) show(g);
   }
 
+  // The menu keeps the keyboard: the first control takes focus when it opens, and Escape goes
+  // back to the page with focus on the More button that opened it.
+  const moreButton = () => [...document.querySelectorAll('nav button, .side button')].find((n) => (n.textContent || '').trim() === tr('More'));
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !more) return;
+    e.preventDefault();
+    show('overview');
+    const b = moreButton();
+    if (b) b.focus();
+  });
   function showMore() {
     more = true;
     if (!wideQ.matches) topEl.hidden = true;
@@ -1061,6 +1086,8 @@
     flush();
     sheetEl.replaceChildren(page);
     renderNav();
+    const first = [...page.querySelectorAll('button,a[href],input,select,textarea,[tabindex]')].find((n) => n.getClientRects().length);
+    if (first) first.focus();
   }
 
   // What the computer turned off for this device (its pages in TwinDesk there): said at the top of the page.
@@ -2962,6 +2989,30 @@
       const sub = reg && (await reg.pushManager.getSubscription());
       if (sub) await sub.unsubscribe();
     } catch (_) {}
+  }
+  // Whether this page still has a pairing, for the service worker: it must show nothing from a
+  // push that arrives after Forget. Kept in Cache Storage, which the page and the worker share,
+  // so it survives a worker restart.
+  async function markPairing(on) {
+    try {
+      if (typeof caches !== 'undefined') {
+        const c = await caches.open('twindesk-pairing');
+        if (on) await c.put('/paired', new Response('1'));
+        else await c.delete('/paired');
+      }
+    } catch (_) {}
+    try {
+      const w = (navigator.serviceWorker && navigator.serviceWorker.controller) || (swReg && swReg.active);
+      if (w) w.postMessage({ t: 'pairing', on: !!on });
+    } catch (_) {}
+  }
+  // The notifications this computer showed (this page's origin) and its badge.
+  async function clearShownNotifications() {
+    try {
+      const reg = swReg || (await navigator.serviceWorker.getRegistration());
+      if (reg) for (const n of await reg.getNotifications()) n.close();
+    } catch (_) {}
+    setBadge(0);
   }
   // The computer's alert on the socket (no push, the page in the background): shown here.
   async function localAlert(m) {
