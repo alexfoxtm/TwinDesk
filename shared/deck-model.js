@@ -659,8 +659,19 @@
     const b = base || {}, m = mine || {}, t = theirs || {};
     const joined = one(b, m, t);
     const out = normalize(joined);
-    // The last resort, so a tile is never dropped: a page of its own at the end of its space.
-    const spare = (s, p, tile) => s.pages.push({ ...p, id: newId('p'), name: `Page ${s.pages.length + 1}`, tiles: [{ ...tile, x: 0, y: 0, w: 1, h: 1 }] });
+    // The last resort, so a tile is never dropped: any free cell, then a page of its own at the
+    // end of its space while the space is under its page cap (normalize() cuts one past it).
+    const spare = (s, p, tile) => {
+      const put = (q) => {
+        for (let rows = q.rows; ; rows++) {
+          const f = free({ ...q, rows }, 1, 1);
+          if (f) { q.rows = rows; q.tiles.push({ ...tile, ...f, w: 1, h: 1 }); return true; }
+          if (rows >= GRID[1]) return false;
+        }
+      };
+      if (s.pages.some(put)) return;
+      if (s.pages.length < MAX_PAGES) s.pages.push({ ...p, id: newId('p'), name: `Page ${s.pages.length + 1}`, tiles: [{ ...tile, x: 0, y: 0, w: 1, h: 1 }] });
+    };
     // A tile normalize() dropped after the merge (two tiles on one cell, or one off the grid)
     // is put back on its page instead of being lost.
     out.spaces.forEach((s, i) => {
@@ -683,8 +694,16 @@
     const cb = count(b), cm = count(m), ct = count(t);
     const pageIn = (l, id) => { for (const s of l.spaces || []) for (const p of s.pages || []) if (p.id === id) return p; return null; };
     for (const id of cb.keys()) {
-      if (cb.get(id) !== 1 || cm.get(id) !== 1 || ct.get(id) !== 1) continue;
+      if (cb.get(id) !== 1 || (cm.get(id) || 0) > 1 || (ct.get(id) || 0) > 1) continue;
       const at = [b, m, t].map((l) => where(l, id));
+      if (!at[0]) continue;
+      // Deleted on a side whose page is still there: stays deleted, even when the other side
+      // moved it to another page (page by page, the move is an add there and would keep it).
+      // A page deleted takes its tiles with it, but a tile the other side moved is kept below.
+      if ([m, t].some((l, i) => !at[i + 1] && pageIn(l, at[0].page.id))) {
+        for (const had of whereAll(out, id)) had.page.tiles = had.page.tiles.filter((x) => x.id !== id);
+        continue;
+      }
       if (at.some((x) => !x) || (at[0].page.id === at[1].page.id && at[1].page.id === at[2].page.id)) continue;
       const tile = one(find(b, id), find(m, id), find(t, id));
       if (tile === undefined) continue; // deleted on a side: stays deleted

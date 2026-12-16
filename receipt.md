@@ -20502,3 +20502,30 @@ Each mutation was restored and the file compared by md5 with its copy (one hash)
 ## Unresolved
 
 None. The change is committed on `t3/749-deck-merge`; nothing is pushed.
+
+# Receipt: lane 749 follow-up, a delete wins over a move and a spare page stays under the cap (SubQ writer)
+
+- worktree: this checkout; branch `t3/749-deck-merge`, from `71e1ab27` (`whereAll` fix). No push, no fetch, no merge, no rebase, no new branch, no device.
+- files: `shared/deck-model.js`, `shared/test/deck-merge.js`, `docs/tests.md` (one existing row), this receipt.
+
+## Two findings in merge()
+
+1. **A deleted tile came back when the other side moved it.** The cross-page loop needed the id once on base, mine and theirs, so a delete (0 on a side) skipped it; page by page the move is an add on the new page and `one()` kept it. The loop now treats an id missing from a side whose base page still exists as a delete and removes every copy. A side that deleted the page is not a tile delete: a tile the other side moved is still kept.
+2. **A tile was dropped when its target page was full and the space was at the page cap.** `spare()` pushed a page, the cross-page loop emptied it and spared again past `MAX_PAGES`, and the final `normalize()` cut the tile's page. `spare()` now uses any free cell on an existing page first (growing rows to the maximum if needed) and adds a page only while the space is under its cap.
+
+`where()`/`whereAll()` are unchanged, and the `whereAll` fix (a tile both sides moved is kept once, on the winner's page) still passes.
+
+## Regressions (`shared/test/deck-merge.js`)
+
+- `a delete is not undone by a move`: base has `t` on `p1`; one side deletes it, the other moves it to `p2`; for `prefer` mine and theirs, in both roles, the result has no `t`.
+- `the tile is kept with N pages`: one space, `p2` filled at 8 × 8, mine moves `t` onto it; with 19 pages (the cap) and with 3, `t` is kept once and the result is normalized.
+
+Both fail on `71e1ab27` (assertion errors) and pass after the fix.
+
+## Exits (read from the log, pinned Node 22.24.0, `NODE_PATH` at a Mac checkout's `node_modules`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Deck merge | `node shared/test/deck-merge.js` | 0 (`model ok`, `save base ok`) |
+| Deck | `node shared/test/deck.js` | 0 (`deck: ok`) |
+| Mutant: both regressions on `71e1ab27` | the same `deck-merge.js` against the old `deck-model.js` | 1 each (`a delete is not undone by a move (mine)`, `the tile is kept with 19 pages`) |

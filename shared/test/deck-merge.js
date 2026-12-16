@@ -225,6 +225,49 @@ const page = (l, id) => l.spaces[0].pages.find((p) => p.id === id);
   }
 }
 
+// A tile deleted on one side stays deleted even when the other side moves it to another page.
+// Page by page the move is an add on the new page, so the delete would be undone there.
+{
+  const b = M.normalize({ spaces: [{ id: 's', kind: 'tiles', pages: [
+    { id: 'p1', name: 'One', cols: 4, rows: 4, tiles: [{ id: 't', x: 0, y: 0, w: 1, h: 1, label: 'T', action: { k: 'none' } }] },
+    { id: 'p2', name: 'Two', cols: 4, rows: 4, tiles: [] },
+  ] }] });
+  const gone = clone(b); page(gone, 'p1').tiles = [];
+  const moved = clone(b); page(moved, 'p2').tiles.push(page(moved, 'p1').tiles.pop());
+  const copies = (l) => l.spaces.flatMap((s) => s.pages.flatMap((p) => p.tiles.filter((t) => t.id === 't')));
+  for (const prefer of ['mine', 'theirs']) {
+    for (const [del, mv] of [[gone, moved], [moved, gone]]) {
+      const out = M.merge(b, del, mv, prefer);
+      assert.equal(tile(out, 't'), undefined, `a delete is not undone by a move (${prefer})`);
+      assert.equal(copies(out).length, 0, `no copy of the deleted tile (${prefer})`);
+    }
+  }
+}
+
+// A tile whose target page is full, with the space at its page cap, is still kept: a spare page
+// pushed past the cap is cut by the final normalize(). With fewer pages it is kept too.
+{
+  const b = (n) => {
+    const pages = [
+      { id: 'p1', name: 'One', cols: 8, rows: 8, tiles: [{ id: 't', x: 0, y: 0, w: 1, h: 1, label: 'T', action: { k: 'none' } }] },
+      { id: 'p2', name: 'Two', cols: 8, rows: 8, tiles: [] },
+    ];
+    for (let i = 3; i <= n; i++) pages.push({ id: `p${i}`, name: `P${i}`, cols: 8, rows: 8, tiles: [] });
+    return M.normalize({ spaces: [{ id: 's', kind: 'tiles', pages }] });
+  };
+  const copies = (l) => l.spaces.flatMap((s) => s.pages.flatMap((p) => p.tiles.filter((t) => t.id === 't').map(() => p.id)));
+  for (const n of [3, 19]) {
+    const base = b(n);
+    const mine = clone(base); page(mine, 'p2').tiles.push(page(mine, 'p1').tiles.pop());
+    const theirs = clone(base);
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) page(theirs, 'p2').tiles.push({ id: `f${x}${y}`, x, y, w: 1, h: 1, label: '', action: { k: 'none' } });
+    const out = M.merge(base, mine, theirs, 'theirs');
+    assert.ok(tile(out, 't'), `the tile is kept with ${n} pages`);
+    assert.equal(copies(out).length, 1, `one copy with ${n} pages`);
+    assert.deepEqual(M.normalize(out), out, `normalized with ${n} pages`);
+  }
+}
+
 console.log('deck-merge: model ok');
 
 // ---- the shared wire fixture, and the computer's phone save ----
