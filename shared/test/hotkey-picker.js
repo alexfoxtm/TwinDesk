@@ -40,6 +40,7 @@ class Element {
   }
 
   setAttribute(name, value) { this.attributes[name] = String(value); }
+  getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null; }
 
   append(...nodes) {
     for (const node of nodes) {
