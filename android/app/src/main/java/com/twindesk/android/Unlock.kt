@@ -88,7 +88,16 @@ class Unlock(core: Core) : Feature(core) {
         km != null && km.isDeviceSecure && bm != null && bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
     }.getOrDefault(false)
 
-    private fun keyFor(host: String) = prefs.getString("host.$host", "") ?: ""
+    // A saved key is usable only while the pairing that saved it is still the saved one: a token
+    // replaced without Forget must not make the old key travel in unlock.hi.
+    private fun keyFor(host: String): String {
+        val key = rawKey(host)
+        if (key.isEmpty()) return ""
+        val proof = prefs.getString("hostProof.$host", "") ?: ""
+        return if (proof.isNotEmpty() && proof == savedProof(host)) key else ""
+    }
+
+    private fun rawKey(host: String) = prefs.getString("host.$host", "") ?: ""
 
     override fun onWelcome(host: Host) {
         run.begin(host.id)
@@ -104,7 +113,7 @@ class Unlock(core: Core) : Feature(core) {
     fun forget(id: String) {
         if (id.isEmpty()) return
         run.forget(id)
-        val key = keyFor(id)
+        val key = rawKey(id)
         if (key.isNotEmpty()) delete(key)
         prefs.edit().remove("host.$id").remove("hostProof.$id").apply()
         staged.forget(id)
@@ -190,7 +199,7 @@ class Unlock(core: Core) : Feature(core) {
             SAVED -> {
                 val key = m.optString("key")
                 if (staged.saved(host, key, savedProof(host), m.optBoolean("ok"))) {
-                    keyFor(host).let { if (it.isNotEmpty() && it != key) delete(it) }
+                    rawKey(host).let { if (it.isNotEmpty() && it != key) delete(it) }
                     prefs.edit().putString("host.$host", key).putString("hostProof.$host", savedProof(host)).apply()
                     note = tr("{name} can now be unlocked from this phone. Key {fp}", "name" to shown(host), "fp" to m.optString("fp"))
                 }
@@ -206,7 +215,7 @@ class Unlock(core: Core) : Feature(core) {
             }
             FORGET -> {
                 val key = m.optString("key")
-                if (key.isNotEmpty() && key == keyFor(host)) { delete(key); prefs.edit().remove("host.$host").apply(); core.changed() }
+                if (key.isNotEmpty() && key == rawKey(host)) { delete(key); prefs.edit().remove("host.$host").remove("hostProof.$host").apply(); core.changed() }
             }
         }
         return true
@@ -461,14 +470,14 @@ internal class StagedKey(private val delete: (String) -> Unit) {
         proofs[id] = proof
     }
 
-    // The computer answered for this key. True only when it is still the staged key and the pair
-    // that asked for it is still the saved one; otherwise only this key is deleted.
+    // The computer answered for this key. A reply that matches no staged key is ignored: it may
+    // be a duplicate after a successful save, or another computer's key. Only an established
+    // owner's key is deleted, and only when the saved pair changed or the answer failed.
     fun saved(id: String, key: String, proofNow: String, ok: Boolean): Boolean {
-        if (key.isEmpty()) return false
-        val mine = keys[id] == key
-        if (!mine || !ok || proofs[id] != proofNow) {
+        if (key.isEmpty() || keys[id] != key) return false
+        if (!ok || proofs[id] != proofNow) {
             delete(key)
-            if (mine) take(id, key)
+            take(id, key)
             return false
         }
         take(id, key)
