@@ -20978,3 +20978,423 @@ Runs took the compile slot at `~/orca/tmp/twindesk-compile-slot` with their own 
 - Robolectric only: no phone, live peer, TLS handshake, MediaProjection prompt or real Keystore. The guest tests run at SDK 29 because SDK 34's `Environment.isExternalStorageManager` crashes without storage volumes.
 - The capture tests exercise the activity and the permission/result paths, not a real projection or stream.
 - The pending-hello registration is not covered by a wiring test (above).
+
+
+# Receipt: a forgotten device's waiting welcome (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d2160a0f-57a6a3fbd4b8805c`, branch `t3/d2160a0f`.
+- Start `94eb6cd1`; `git merge --ff-only 5a05c8b9` exited 0; HEAD is `5a05c8b9`.
+- One local commit holds the fix, the tests, the docs row and this receipt. No push, no stash, no force.
+
+## The bug and the fix
+
+A hello that passed the token check could wait for the files engine before its welcome. Forget during
+that wait compared only `deviceId`, and the waiting ctx had only `pendingId`; the deferred callback then
+committed the welcome without asking the store again.
+
+- `mac/server.js` and `mac/mesh/server.js`: `closeDevice` now also matches `pendingId`, and marks an
+  unauthenticated ctx `released` before failing it, so the deferred callback cannot run. `authenticate`
+  now calls a `credentialCheck` at the commit (after the wait, before eviction or welcome); a false is
+  the same `BAD_TOKEN` refusal an unknown token gets.
+- `mac/pairing.js` and `mac/mesh/pairing.js` set `credentialCheck` from the entry and token hash the
+  hello was accepted with. Direct requires that exact entry and hash; Mesh re-applies its own rule
+  (current or retained hash, and the witnessed node for an embedded peer), so rotation is unchanged.
+
+## Places with the same pattern
+
+| Place | Pattern | Verdict |
+|---|---|---|
+| Direct server, `mac/server.js` `authenticate` / `closeDevice` | token check, fast-files wait, commit; Forget looked only at `deviceId` | **Faulty, fixed** |
+| Multi-device hub, `mac/mesh/server.js` `authenticate` / `closeDevice` | same wait and same Forget gap | **Faulty, fixed** |
+| Direct dialling side, `mac/link.js` `_onWelcome` | fingerprint check, hello, welcome | Safe: `forget()` closes the socket, and the message handler is bound to that exact socket (`ws === this.ws`), so a late welcome is dropped |
+| Approving a new pairing, `mac/pairing.js` `respond` / `_maybeFinish` | code check, then commit | Safe: the check and the commit are synchronous, and `forget` clears the pending request and fails its ctx |
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
+`~/Projects/mj/bobo-audio/twindesk/mac/node_modules` (no install).
+
+| Check | Before (`5a05c8b9`) | After |
+|---|---|---|
+| `node --test mac/test/direct-pairing.test.js` | `1`: re-pair and forgotten timed out; still paired passed | `0` |
+| `node --test mac/mesh/test/pending-forget.test.js` (new) | `1`: both cases | `0` |
+| `node --test mac/test/peer-held-owner.test.js` | not changed | `0` |
+| `node --test mac/test/identity-startup.test.js` | not changed | `0` |
+| `node shared/test/netlink-regressions.js` | not changed | `0` |
+| `node mac/mesh/test/load-all.js` | not changed | `0` |
+| Every other test naming `server.js` or the hub (57 files) | not changed | `0` each |
+| `node --check` on each changed JS | | `0` |
+| `git diff --check` | | `0` |
+
+Mutation, in scratch copies (never a symlink into a checkout): removing only the pending-socket half
+makes the forgotten case fail in both suites; removing only the commit check makes the re-pair case
+fail in both suites.
+
+## Limits
+
+- Loopback sockets with a held readiness promise and raw clients; no phone, device, window or input.
+- The Mesh re-pair case replaces the stored entry directly, as `_maybeFinish` does; it does not run the
+  full Mesh pairing dialog.
+- No app was built or signed, and the commit was not pushed.
+
+# Receipt: a revoked session, resumed (SubQ implementation sub-agent, lane 612 round 2)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d2160a0f-57a6a3fbd4b8805c`, branch `t3/d2160a0f`.
+- On top of `c7480510`. One local commit holds the fix, the tests, the docs and this receipt. No push,
+  no stash, no force.
+
+## The gap and the fix
+
+An authenticated session could survive Forget through a transport move. `fail()` starts the close,
+but until its callback runs the context stayed registered, unreleased, with its resume key, so
+`_resume()` admitted it again and the features kept their authority. A re-pair also replaced the
+stored credential without retiring the live session.
+
+- `mac/server.js`, `mac/mesh/server.js`: `_revokeCtx` marks the context released, clears its resume
+  key and removes it from `current` / `clients` before `fail()`. `revokeDevice` applies it to a
+  device's live and pending sockets; `closeDevice` (Forget) also ends that phone's grace. A re-pair
+  calls `revokeDevice` without emitting Forget.
+- `_resume` in both servers now refuses a session that is closing (`expectedClose` / `released`) and
+  one whose stored pairing no longer matches, revoking it if it does not.
+- `mac/pairing.js`: the phone/takeover yield and grace end moved into the commit gate, so they run
+  only after the final credential check.
+- `mac/mesh/pairing.js`: `pairId` is set at the commit from the stored entry, and a finished re-pair
+  retires the live session.
+
+## Places and verdicts
+
+| Place | Verdict |
+|---|---|
+| Direct `_resume` and `closeDevice` | Faulty, fixed |
+| Mesh `_resume` and `closeDevice` | Faulty, fixed |
+| Direct re-pair (`_maybeFinish`) | Faulty, fixed |
+| Mesh re-pair (`_maybeFinish`) | Faulty, fixed |
+| Direct phone/takeover yield (`_hello`) | Faulty order, fixed |
+| Mesh `pairId` before the wait | Faulty, fixed |
+| Direct phone grace after Forget | Faulty, fixed |
+| Direct dialling side (`mac/link.js`) | Safe: Forget closes the socket and handlers are bound to it |
+| Approving a pairing (`respond` / `_maybeFinish`) | Safe: check and commit are synchronous; the re-pair retirement is the part that was missing |
+
+Files touched in the other lanes' areas: `shared/test/qr-pairing.js` only, its fake server gained a
+no-op `revokeDevice`. `mac/ipc.js`, `mac/mesh/ipc.js`, `mac/mesh/session.js` and `mac/link.js` were not
+edited.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
+`~/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Before (`c7480510`) | After |
+|---|---|---|
+| `node --test mac/test/direct-pairing.test.js` | `1`: all six new cases failed (resume after Forget, release, changed credential, re-pair retirement, grace, yield order) | `0` |
+| `node --test mac/mesh/test/pending-forget.test.js` | `1`: resume after Forget, re-pair resume, `pairId` at commit, re-pair retirement failed; retained-hash rotation passed | `0` |
+| Every test naming `server.js`, the hub or resume (108 JS files) | not changed | `0` each |
+| `shared/test/qr-pairing.js` | `1`: its fake server had no `revokeDevice` | `0` |
+| `node --check` on each changed JS | | `0` |
+| `git diff --check` | | `0` |
+
+Mutation, in one scratch copy and restored between runs (no symlink into a checkout), each removed
+alone:
+
+| Removed protection | Exit | Failing test |
+|---|---|---|
+| Clearing `current` at revocation | `1` | Direct: authority gone before the close event |
+| `_resume` closing check | `1` | Direct: a released session cannot resume |
+| `_resume` credential check | `1` | Direct: a replaced credential cannot resume |
+| `onCommit` for Mesh `pairId` | `1` | Mesh: `pairId` is the stored entry's |
+| Yield moved back before the check | `1` | Direct: a refused phone hello yields nothing |
+| Ending the grace in `revokeDevice` | `1` | Direct: Forget ends a running grace |
+| `revokeDevice` after a re-pair | `1` | Direct and Mesh: the re-pair retires the live session |
+
+## Limits
+
+- Loopback sockets, raw clients, a held readiness promise and the real server/pairing classes. No
+  phone, device, window or input.
+- The resume is driven by calling the real `_resume` on a real second socket; the close handshake
+  timing is the one the test controls.
+- The full Mesh pairing dialog is exercised for the re-pair retirement, but the credential-replacement
+  resume case writes the stored entry directly, as `_maybeFinish` does.
+- No app was built or signed, and the commit was not pushed.
+
+---
+
+# Receipt correction: finding 271, Send files waiting across a phone replacement (SubQ implementation sub-agent)
+
+A correction to the receipt above for `7623a3f5`. An independent review put it on HOLD. This section
+supersedes its conclusions, not its text.
+
+## What the review found, and what changed
+
+1. **High, the guest side.** When this Mac is the one that dials, its context had no `pairId`. A send
+   in progress, a Forget of host A, and the synchronous close let `_keepRest` recreate the unfinished
+   entry after the outbox was cleared; a new pairing B with A's device id then received the file,
+   since neither side had a pair value. `mac/link.js` `_onWelcome` now sets `pairId` from the saved
+   credential with `P.pairIdOfToken` (the same one-way value the host records with
+   `P.pairIdOfHash(tokenHash)`; the token itself is not stored or logged by this). `Link.forget(hostId)`
+   emits `forget` before closing, and `mac/services.js` wires it to `fileSend.forgetDevice(id)`, which
+   retires that device's active batches. **Forget routes found:** (a) the control IPC
+   `forget(deviceId)` in `mac/ipc.js`, which calls `FileSend.forgetDevice` and then either
+   `Link.forget` or `Pairing.forget` (whose `closeDevice` closes the socket); (b) `forgetHost(hostId)`
+   in `mac/ipc.js`, which calls `Link.forget`; (c) the BAD_TOKEN path in `mac/link.js` `_onError`,
+   which calls `Link.forget`. For a guest host all three end in `Link.forget`.
+2. **Medium, Forget during a transfer.** One paused and one active batch; Forget emptied the queue,
+   then the closing socket wrote the active remainder back. `FileSend.forgetDevice` now retires the
+   device's batches too: `_retireBatch` deletes each file entry before cancelling its fx work, then
+   the batch, so `closed` has nothing to keep and a still-running async step sees its file gone.
+3. **Medium, upgrade.** An old `last` record with no `pair` made a new offline send carry no `pair`,
+   and the page promised a delivery the outbox would never make. `Outbox` takes `pairOf(id)`.
+   `add`/`keep` prove such a destination with the pairing store's current credential; `add` clears an
+   unprovable last record so the page stops promising. Entries saved before the upgrade are not
+   touched and get no guessed pairing.
+4. **Low, gate coverage.** The outbox tests passed when either gate was removed because the sender
+   repeated the check. Raw `Outbox` cases with a sender that takes everything now pin the `_for`
+   equality and the `_resumeNow` check separately.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0),
+`NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Red: guest Forget routes on `7623a3f5` | `node --test mac/test/filesend-guest-forget.test.js` | `1` (0 pass, 4 fail) |
+| Red: Forget during a transfer on `7623a3f5` | `node --test mac/test/filesend-outbox-owner.test.js` | `1` (7 pass, 1 fail) |
+| Red: upgraded destination on `7623a3f5` | `node shared/test/outbox.js` | `1` (actual `undefined`, expected `pair-current`) |
+| Mac suites after | `node --test mac/test/filesend-guest-forget.test.js mac/test/filesend-outbox-owner.test.js mac/test/filesend-owner.test.js mac/test/filesend-offer.js mac/test/peer-held-owner.test.js mac/test/direct-pairing.test.js` | `0` (25 pass) |
+| Outbox | `node shared/test/outbox.js` | `0` |
+| Mesh outbox | `node shared/test/filedrop-mesh.js` | `0` |
+| Mesh sender set | `node mac/mesh/test/sendset.test.js` | `0` |
+| Netlink regressions | `node shared/test/netlink-regressions.js` | `0` (14 pass) |
+| Syntax | `node --check` on each changed JS file | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+Mutation checks ran against scratch copies of `shared/outbox.js` (with `shared/atomicfile.js`), never
+symlinks into the checkout, selected with `OUTBOX_SRC`:
+
+| Mutation | Exit | Test that failed |
+|---|---|---|
+| Remove the `_resumeNow` gate (`if (!this._for(e, p)) return false;`) | `1` | Resume itself refuses another pairing… |
+| Neutralize the `_for` equality (`return true` instead of `e.pair === p.pair`) | `1` | flush itself refuses another pairing… |
+| Delete the `_for` equality line | `1` | the same pairing still takes its entry |
+
+## Limits
+
+- The guest test uses the real `Link` and `FileSend` with a stub peer, a saved credential and one temp
+  file; it is not a socket or a real loopback pairing, so the review's real-loopback reproduction was
+  not rerun.
+- The Electron IPC handler itself was not driven; the guest test calls what the action calls
+  (`FileSend.forgetDevice`, `Link.forget`), and the host route is covered at `forgetDevice`.
+- No device, Bluetooth radio, screen input, build, signing, push or stash was used. The commit is local.
+
+## Lane 602: Multi-device and Android halves of the Send-files owner finding
+
+- Worktree: `.t3/worktrees/twindesk/t3-a0c47a61-557cdae86e828e3d`, branch `t3/a0c47a61`. Started at `94eb6cd1` and fast-forwarded: `git merge --ff-only 7623a3f5` exited 0, and `git rev-parse HEAD` equals `7623a3f51ec9db91819e94ff88f2bc37ace706e7`. No push, no stash, no force.
+
+### Pair identity, both dial directions
+
+`Session.pairId` had two derivations: a guest (we dialled) hashed the raw token from `hosts.json`, `P.sha256Hex('notif pair:' + token)`, while a host (it dialled us) used `ctx.pairId`, `P.sha256Hex('notif pair:' + tokenHash)` from `paired.json`, where `tokenHash = sha256(token)`. The same pairing therefore gave different values by direction. The guest branch now hashes the token once more, so both directions give the host's value for the same credential (`mac/mesh/session.js`). The review's regression is included: `MeshOutbox.peer()` supplied no pairing, so a Pause kept under `c.pairId` could never Resume; it now carries the live session's pairing, and `connected()` keeps it in `last`.
+
+### Multi-device: OPEN, fixed
+
+- `shared/filedrop-mesh.js` `MeshOutbox`: `pairOf(id)` (optional), `_pair(id)` (live session first, then `pairOf`), `peer()`/`named()` carry `pair`, `forgetDevice(id)`.
+- `mac/mesh/sendset.js`: `pairOf` = stored host lifetime, else the guest link's token hashed like the host; listens for the hub's `forgotten` and drops that device; `forgetDevice`.
+- `mac/mesh/session.js`: the guest `pairId` derivation above.
+- `mac/mesh/ipc.js`: Forget and Forget host call `fileSend.forgetDevice(id)`; the paired-client Forget path does not emit `forgotten`, so it is called there too.
+- `mac/test/notif-launch.test.js`: its guest-link formula follows the new derivation.
+
+### Android: OPEN, fixed
+
+- `Files.kt`: `Waiting.pair` (saved, loaded with `optString` so an older entry loads as `""`), `pairOf(host)` = the Mac's `sha256('notif pair:' + sha256(token))`, queue sites record it, `flush` requires it, `forgetHost(id)` clears a computer's entries.
+- `Core.kt`: `forget(id)` calls `files.forgetHost(id)`; `link.pairForgotten` is wired.
+- `Link.kt`: a refused/forgotten pairing invokes `pairForgotten` beside `laptopPower.pairRemoved`.
+
+### Tests, red first
+
+- `shared/test/filedrop-mesh.js`, the MeshOutbox block: before the fix `node` exited 1 on `a re-paired id is not offered the old pairing’s file`; after, exit 0.
+- `mac/mesh/test/sendset.test.js`, three new tests, run against a `git archive 7623a3f5` copy in `~/orca/tmp` with the same test file: exit 1, `FAILED` for the pairing identity, Forget and `Pause then Resume` (2 passed). Here: exit 0, all 5 passed.
+- `FilesWaitingOwnerTest.kt` (new), run against the same base archive (one `.pair` diagnostic line removed so it compiles): `GRADLE_EXIT 1`, `5 tests completed, 3 failed` (Forget, the re-paired id, the older entry). Here: `GRADLE_EXIT 0`, 5 passed.
+
+### Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 7623a3f5` | `0` |
+| Mesh outbox | `node shared/test/filedrop-mesh.js` | `0` |
+| Shared outbox | `node shared/test/outbox.js` | `0` |
+| Mesh sender set | `node mac/mesh/test/sendset.test.js` | `0` (5 passed) |
+| Direct outbox owner | `node mac/test/filesend-outbox-owner.test.js` | `0` |
+| Direct sender owner | `node mac/test/filesend-owner.test.js` | `0` |
+| Auto-join | `node mac/mesh/test/autojoin.test.js` | `0` |
+| Notification launch (changed formula) | `node mac/test/notif-launch.test.js` | `0` |
+| Android waiting owner | `./gradlew :app:testFullDebugUnitTest --tests 'com.twindesk.android.FilesWaitingOwnerTest' --offline` | `0` (5 passed) |
+| Syntax | `node --check` on every changed `.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+Node: `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules`, each under `timeout 300`.
+
+### Limits
+
+- No device, radio or real transfer: the Mac tests use a real hub over loopback and a raw client, Android is Robolectric with a readable content provider. Nothing was signed, installed or contacted.
+- The shared Gradle 9.8.1 transform cache is missing `material3`'s transformed AAR, so the default `GRADLE_USER_HOME` fails at `checkFullDebugAarMetadata`. I did not touch that cache: the run used an isolated `GRADLE_USER_HOME` (`~/orca/tmp/lane602-gradle-home`) whose `modules-2` and wrapper are symlinked to the real one, under the compile slot.
+- A pairing token rotated between queue and reconnect gives a different lifetime, so an old entry stays listed and is not sent. Entries from the other mode's pairing in the shared `outbox.json` wait for that mode. An older entry with no pairing stays visible for a Remove but is never sent.
+- The `mac/mesh/ipc.js` Forget calls are wiring; the `hub.forgetPeer` → `forgotten` → drop path is what the test drives. Commits are local and not pushed.
+
+## Lane 626: the files that wait for a device that is away
+
+Base `td/waiting626` (3fa9e695, fork main 8a98f6a9 plus the Mac, Multi-device and Android waiting commits). Branch `t3/626-waiting`. Each fix has a regression test that runs the production code, fails on a base archive of `td/waiting626`, and passes here.
+
+### a) Direct Forget ends another device's batch: FIXED
+
+- `mac/filesend.js`: every batch records its device at the start (`b.device`): the session's device in Direct, the scoped peer's id (`server.id`) in Multi-device. `forgetDevice(id)` retires a batch only when that device is `id`; a batch with no device is left alone instead of being retired by whichever device is forgotten. A batch made with no session has no device to attribute, so no Forget can claim it.
+- `mac/test/filesend-outbox-owner.test.js`: a batch made with no session survives `forgetDevice('device-a')`.
+- Base: `not ok 6 - Forget of one device leaves a batch whose device is unknown alone` (`# pass 9, # fail 1`). Here: `# pass 10, # fail 0`.
+
+### b) Multi-device token rotation strands waiting files: FIXED
+
+- `shared/outbox.js`: `rebind(id, oldPairs, pair)` moves that device's entries, and `last`, only from the named old lifetimes; another device on the same old lifetime and the same device under a manual pairing stay.
+- `mac/mesh/pairing.js`: `grantFor` emits `grant {id, oldPairs, pair}` with the old token hashes it keeps (`oldHashes`) and the new lifetime.
+- `mac/mesh/links.js`: `addGrant` on an existing link emits the same event; it moves the entries before saving the new token.
+- `mac/mesh/sendset.js` and `shared/filedrop-mesh.js`: `MeshOutbox.rebind`, and `SendSet` listens on the host pairing and the guest links.
+- One side rotated, the other not: the old token still enters (the host keeps the last two) and the session carries the host's new lifetime; the entries move when the grant reaches the unrotated side. A quit in between: the host saves the pairing before moving entries, so a quit leaves the entries at the old lifetime and the next grant finishes it (the old hash is kept). The guest moves entries before saving the link token, so a quit leaves them on the token the host already made current, and they match when it dials with its old one.
+- Tests: `shared/test/outbox.js` (rebind unit), `shared/test/filedrop-mesh.js` (a `last` record with no pairing is proven and delivered, or refused), `mac/mesh/test/sendset.test.js` (host and guest grant move the entry; the host offers it once the new token connects).
+- Base: `shared/test/outbox.js` exit 1, `TypeError: o7.rebind is not a function`; `mac/mesh/test/sendset.test.js` `FAILED` for both grant tests (`the grant moves it, not strands it`, `the guest link’s grant moves it`). Here: exit 0 for both, all 7 sender-set tests pass.
+
+### c) MeshOutbox queued what it could never send: FIXED
+
+- `shared/filedrop-mesh.js`: when it has a `pairOf`, `MeshOutbox` gives it to `Outbox`, so a `last` destination with no pairing is proven or refused at once. With no pairing store the old rule stays.
+- `shared/test/filedrop-mesh.js`: a `last` record with no pairing gets the proven pairing and is delivered; when the store proves nothing, `add` returns `null` and no entry waits.
+- Base: exit 1, `AssertionError: the store proves the pairing now` (actual `undefined`, expected `'pair-a'`). Here: exit 0.
+
+### d) docs/protocol.md
+
+The two overlapping paragraphs are one. It says a grant moves entries on both sides, that a manual pairing or Forget and pair inherits none, that an unrotated side still connects with its old token, and that Android's `Files.Waiting` records the computer and its pairing lifetime (no longer "names only the computer"). New wording beyond the merge is the grant sentence and the Android correction; the rest is the two paragraphs' own text. `docs/multi-device.md` names the grant in its outbox line, and `docs/tests.md` rows 324-325 carry the new cases.
+
+### Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Shared outbox | `node shared/test/outbox.js` | `0` |
+| Mesh outbox | `node shared/test/filedrop-mesh.js` | `0` |
+| Mesh sender set | `node mac/mesh/test/sendset.test.js` | `0` (7 passed) |
+| Guest Forget | `node mac/test/filesend-guest-forget.test.js` | `0` (4 passed) |
+| Direct outbox owner | `node --test mac/test/filesend-outbox-owner.test.js` | `0` (10 passed) |
+| Auto-join | `node mac/mesh/test/autojoin.test.js` | `0` |
+| Re-grant | `node mac/mesh/test/regrant.test.js` | `0` |
+| Syntax | `node --check` on every changed `.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+Node: `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules`. The base runs used a detached worktree of `td/waiting626` in `~/orca/tmp/lane626-base` with only these test files copied in, then removed with `git worktree remove --force`.
+
+### Limits
+
+- No device, radio or transfer: a stub server and synthetic contexts for Direct, a real hub over loopback and a raw client for Multi-device. Nothing was signed, installed or sent.
+- A token rotated by a grant now moves the entries. A manual pairing again (not a grant) still leaves an old entry listed and unsent, and an entry from the other mode's pairing in the shared `outbox.json` waits for that mode.
+- If the app quits between the host's pairing save and the outbox move, the entries stay at the old lifetime until the next grant; if the grant is never sent again, they stay listed and unsent.
+- Android's `Files.Waiting` was not changed: this lane's rotation events are the Mac's.
+
+## Lane 626, round 2: one pairing lifetime id
+
+Base `td/waiting633` (a183c62e, the round-1 work on current main). Branch `t3/626-lifetime`. The token-hash lifetime and the `rebind`/`grant` machinery are gone.
+
+### Where the id is made, kept, shared and dropped
+
+- Made: `mac/pairing.js` and `mac/mesh/pairing.js` `_maybeFinish` (a manual/QR pairing on the host), `mac/link.js` and `mac/mesh/link.js` `_onPairOk` (the guest), `mac/mesh/links.js` `addGrant` (a new mesh host, or a changed certificate), and `mac/mesh/pairing.js` `grantFor` when there is no continuity proof. It is `P.randomHex(16)`.
+- Kept: in `paired.json` (host) and `hosts.json` (guest), through every token grant, and on the batch (`b.pair`), the saved entry (`pair`) and `last` (`pair`). `Session.pairId` and both `pairIdOf` read the saved record.
+- Shared: only inside one saved record and the sessions that use it. The two directions of one pair are two records; nothing saved proves they are one installation (the host record keeps no peer certificate fingerprint), so they keep two ids. One live session holding both would prove it, but its value cannot outlive the disconnect, so it is not merged.
+- Dropped: `pairing.forget`, `links.forget`, `link.forget` (Forget), and a manual or QR pairing replaces the record.
+
+### Upgrade
+
+| Saved record / entry | Converted to | When |
+|---|---|---|
+| `paired.json` entry, no `lifetime` | `P.pairIdOfHash(tokenHash)` | once at load, saved before use |
+| `hosts.json` / mesh `hosts.json` entry, no `lifetime` | `P.pairIdOfToken(token)` | once at load, saved before use |
+| outbox entry with `pair` (round 1) | unchanged | it matches the upgraded record's id |
+| outbox entry with no `pair` (main) | unchanged | never sent on a guess, stays listed for Remove |
+| outbox entry with any other `pair` | unchanged | stays waiting, visibly |
+
+The old pairing value becomes the id, so the round-1 entries keep working; nothing is moved after the record's first save.
+
+### Items
+
+1. High, two directions: `mac/filesend.js` records `b.pair` from the authenticated connection at batch creation, `_owns` refuses another lifetime and `_keepRest` stamps the remainder with `b.pair`. `Outbox.resume` returns false and leaves the row paused when another lifetime holds the id. `Session.pairId` reads the saved record. Before: `mac/mesh/test/sendset.test.js` exit 1 (4 passed, 7 failed, including the identity test); `shared/test/outbox.js` exit 1 (`another lifetime holds the id: no success`); `mac/test/direct-pairing.test.js` exit 1 (3 pass, 2 fail). After: 0, 0, 0 (5 pass).
+2. Medium, grant then Resume: before, `a grant while paused…` and `two grants then Pause and reconnect…` FAILED on a183c62e; after, passed.
+3. Medium, guest quit between move and save: `mac/mesh/test/autojoin.test.js` drives `addGrant` with a storage whose next write throws. Before: exit 1 (`the old pairing value becomes the id`). After: exit 0. The lifetime is not part of the token change, in memory or on disk, so there is no window.
+4. High, Multi-device guest: `SendSet.forgetDevice` retires the device's sender first (`FileSend.retireDevice`) and also runs on a link `remove` (remote Forget / BAD_TOKEN), clearing `last`. Before: Forget during send, refused token and manual re-pair FAILED on a183c62e. After: passed.
+5. High, `grantFor` reusing an id: the lifetime is kept only when a live authenticated session carries the old one, else a new one is made. `mac/mesh/test/regrant.test.js`: before exit 1 (`and it is saved before use`), after exit 0. `docs/protocol.md` and `docs/multi-device.md` no longer promise it without condition.
+6. Tests: the direction test now asserts both real roles (`Session.pairId` for the guest link and the host ctx) equal their saved records, and that a grant does not change either. Reverting `Session.pairId` to a token hash fails it. The Forget paths are driven through the real hub `forgetPeer` and the real link removal; the Electron `ipc.js` handler is a one-line call to them and is not itself instantiated.
+
+### Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Shared outbox | `node shared/test/outbox.js` | `0` |
+| Mesh outbox | `node shared/test/filedrop-mesh.js` | `0` |
+| Mesh sender set | `node mac/mesh/test/sendset.test.js` | `0` (11 passed) |
+| Guest Forget | `node mac/test/filesend-guest-forget.test.js` | `0` (4 passed) |
+| Direct outbox owner | `node --test mac/test/filesend-outbox-owner.test.js` | `0` (10 passed) |
+| Auto-join | `node mac/mesh/test/autojoin.test.js` | `0` |
+| Re-grant | `node mac/mesh/test/regrant.test.js` | `0` |
+| Notification launch | `node mac/test/notif-launch.test.js` | `0` (36 passed) |
+| Direct pairing | `node mac/test/direct-pairing.test.js` | `0` (5 passed) |
+| Syntax | `node --check` on every changed `.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+Node: `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules`. Base runs used a detached worktree of a183c62e in `~/orca/tmp/lane633-base` with only the changed test files copied in, then `git worktree remove --force`.
+
+### Limits
+
+- No device, radio or transfer: synthetic contexts and a stub peer for Direct; a real hub over loopback and a raw client for Multi-device. Nothing was signed, installed or sent.
+- The mutual pair (each computer paired with the other) is covered by the lifetime mismatch rule and the manual re-pair test, not by a separate two-way dial test.
+- The Electron `ipc.js`/services layer is not instantiated; the hub and link paths it calls are.
+- `notif-launch.test.js`'s fixture now names the saved lifetime; it passes on the base too, since the base derives the same value from the token hash.
+- `android/` was not edited (Lane 632 owns it).
+
+## Lane 632: a pairing lifetime id on Android, and the owner of a cut batch
+
+Base `td/waiting632` (7cd77adf, fork main plus the Forget fix and the waiting-files work). Branch `t3/632-android-waiting`. The design changed under the lane: an entry is bound to a random pairing lifetime id kept in the saved record, not to a hash of the current token. This lane does Android only.
+
+### a) The lifetime id (files waiting, and what is remembered per pairing): FIXED
+
+- `Store.kt`: `Host.pairLifetime` is saved in the record. An older record without one gets a random id on its first read and is written back before anything uses it, under the store's lock so one record cannot get two ids. `putHost` keeps the id for a renewal (the saved record read back with a new token, same id and certificate), for an ordinary update of the same saved pair, and makes a new one for a first pairing, a new certificate, or a record built from scratch. `saveHosts` revokes a widget's pairing on a changed lifetime (and certificate), not on a changed token.
+- `Link.kt` (`onPairOk`, the TwinDesk Network branch): a pairing made again starts with no lifetime, even when it copies the old record's other fields.
+- `Files.kt`: `Files.Waiting.pair` is the computer's lifetime id. An entry saved by an older version carries the token-derived value: it is converted once at load, only when the saved record still proves it, and saved. The saved record is read before the conversion, so an old record has its id first. A live `Host` that does not carry the id is resolved against the saved record for the same credential.
+- `FilesWaitingOwnerTest.kt`: the old record and its entry; a renewal; a grant message that changes nothing; a new token under the same id; the same pairing reconnecting; a restart; an entry with no pairing; Forget; the two cases below.
+
+### b) A cut batch kept the rest for whatever computer was connected later: FIXED (High, also on main)
+
+- `Files.kt`: `OutBatch` records its owner (id, name and lifetime) when it is made, and `keepRest` keeps the remainder for that owner only, never for `lastHost()` read at close time. `forgetHost` retires the computer's batches in the same critical section as the waiting list, so the later close writes no remainder for another computer, and cancels their notifications. `flush` takes an entry with the result of `waiting.remove(w)`, so two flushes cannot both send it, and every change to the waiting list and its saved copy is under one lock.
+- `FilesWaitingOwnerTest.kt`: a batch cut off while another computer is connected waits for its own; Forget A while B is saved, then A's close, then B connects: B gets no offer.
+
+### c) Test determinism
+
+`settle` submits a barrier to every thread of a pool at once (the rendezvous releases only when all of them are inside it), because a plain barrier can run beside an earlier task on the background pool's other thread. The restart case also waits for the offer instead of asserting frames right after `settle`.
+
+### What is remembered per pairing after a renewal
+
+| Remembered thing | Saved as | After a renewal | Why |
+|---|---|---|---|
+| Files waiting | `files.waiting`, entry `pair` | kept | the lifetime id is kept (this lane) |
+| Laptop battery choice | `laptopPower.<id>`, `laptopPower.fired.<id>` | kept | `putHost` now clears them only on a changed lifetime |
+| Task alerts | `taskAlerts.<id>` | kept | same |
+| Saved widget pairing | `widget.pair.<id>` | kept | `saveHosts` keeps it while the lifetime and certificate stay |
+| `pair.sync` switches | `sync.<id>` | kept | keyed by host id, not touched by `putHost`; also kept after a replacement (wrong direction), in `PairSync.kt`, which lane 617 owns |
+| Clipboard queue while away | in memory, by host id and fingerprint | kept | `Clip.knownPair` uses id and fingerprint, not the token |
+| Photo backup | `pb.pair.<id>` = hash(certificate + token) | lost | it still hashes the token; not changed here (it needs a saved-value migration) |
+
+### Exits
+
+| Check | Command | Base 7cd77adf | Here |
+|---|---|---|---|
+| Waiting owner suite | `./gradlew :app:testFullDebugUnitTest --tests '*FilesWaitingOwnerTest' --offline` | `1` (10 tests, 4 failed: renewal, old record, cut batch owner, forgotten computer) | `0` (10 tests, 0 failed) |
+| Related suites | the same task with `MacWidgetTest`, `LaptopPower*`, `EmbeddedRouteTest`, `PairSyncTest`, `PhotoBackupTest`, `CableOnlyTest`, `LinkReconnectTest`, `FilesWaitingOwnerTest` | not run | `0` (70 tests, 0 failed) |
+| Full Android unit suite | `./gradlew :app:testFullDebugUnitTest --offline` | not run | `0` |
+
+Gradle ran from `android/` under the compile slot `~/orca/tmp/twindesk-compile-slot` (my own token, released after each run). The shared Gradle cache is missing `material3`'s transformed AAR, so the runs used an isolated `GRADLE_USER_HOME` (`~/orca/tmp/lane632-gradle-home`, with `modules-2` and `wrapper` symlinked to the real one); nothing in the shared cache was changed. The base run was a detached worktree at `~/orca/tmp/lane632-base` with only this test file copied in.
+
+### Limits
+
+- No device, emulator, APK or signing: Robolectric only.
+- No renewal message reaches Android today: `Link` handles no grant or mesh introduction, so the lifetime rule is exercised through `Store.putHost` and `Files`, not a real grant. If a grant handler is added, it must call `putHost` with the saved record's lifetime.
+- The Mac rows in `docs/tests.md` and the Mac grant code still describe the token-hash lifetime and moving entries; the Mac lane changes them.
+- The phone-to-phone path (`Peer.kt`, `peer.rev`) writes a fresh `Host` each session; its waiting files would not follow that token. Left to lane 617.

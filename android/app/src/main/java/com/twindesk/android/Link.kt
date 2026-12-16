@@ -1871,8 +1871,10 @@ class Link(
                     val address = if (savedAddress == "localhost" || savedAddress == "::1" ||
                         savedAddress.startsWith("127.") || savedAddress.startsWith("::ffff:127.")) "" else savedAddress
                     val port = if (address.isEmpty()) Proto.PORT else previous?.port ?: Proto.PORT
+                    // A pairing made again is a new pairing lifetime, whatever id or certificate it
+                    // shares with the old record (Store.putHost follows that, not the token).
                     (previous?.copy(name = name, address = address, port = port, token = token, embeddedNode = offer.node,
-                        diagnosticOs = "mac") ?: Host(id, name, "mac", "", Proto.PORT, offer.pin, token,
+                        diagnosticOs = "mac", pairLifetime = "") ?: Host(id, name, "mac", "", Proto.PORT, offer.pin, token,
                         System.currentTimeMillis(), embeddedNode = offer.node, diagnosticOs = "mac"))
                         .also { store.putHost(it, hostsKey, verifiedNode = offer.node) }
                 }
