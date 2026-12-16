@@ -40,14 +40,14 @@ const picture = (v, max) => (typeof v === 'string' && /^data:image\/(jpeg|png|we
 // What the pages may ask the phone for, and which switch it needs.
 const ASKS = {
   [T.CALL_DO]: 'calls', [T.CALL_LOG]: 'calls', [T.CONTACTS]: 'calls',
-  [T.SMS_THREADS]: 'messages', [T.SMS_THREAD]: 'messages', [T.SMS_PART]: 'messages', [T.SMS_SEND]: 'messages',
+  [T.SMS_THREADS]: 'messages', [T.SMS_THREAD]: 'messages', [T.SMS_PART]: 'messages', [T.SMS_SEND]: 'messages', [T.SMS_READ_STATE]: 'messages',
   [T.MEDIA_LIST]: 'media', [T.MEDIA_THUMB]: 'media', [T.MEDIA_VIEW]: 'media', [T.MEDIA_SAVE]: 'media', [T.MEDIA_DELETE]: 'media', [T.MEDIA_ALBUMS]: 'media',
   [T.FS_LIST]: 'files', [T.FS_DO]: 'files', [T.FS_SAVE]: 'files',
 };
 // The phone's answers, passed to the window.
 const ANSWERS = {
   [T.CALL_DONE]: 'calls', [T.CALL_LOG]: 'calls', [T.CONTACTS]: 'calls',
-  [T.SMS_THREADS]: 'messages', [T.SMS_THREAD]: 'messages', [T.SMS_PART]: 'messages', [T.SMS_SENT]: 'messages', [T.SMS_NEW]: 'messages',
+  [T.SMS_THREADS]: 'messages', [T.SMS_THREAD]: 'messages', [T.SMS_PART]: 'messages', [T.SMS_SENT]: 'messages', [T.SMS_NEW]: 'messages', [T.SMS_READ_STATE_DONE]: 'messages',
   [T.MEDIA_LIST]: 'media', [T.MEDIA_THUMB]: 'media', [T.MEDIA_VIEW]: 'media', [T.MEDIA_DELETE]: 'media', [T.MEDIA_ALBUMS]: 'media',
   [T.FS_LIST]: 'files', [T.FS_DONE]: 'files',
 };
@@ -154,6 +154,7 @@ class PhoneHub extends EventEmitter {
           perm: perm(m.messages), missing: missing(m.messages),
           sims: m.messages && Array.isArray(m.messages.sims) ? m.messages.sims.filter((x) => x && Number.isInteger(x.id)).slice(0, 4).map((x) => ({ id: x.id, label: str(x.label, 40) })) : [], // texts' SIMs (two or more)
           mms: !!(m.messages && m.messages.mms), // sends pictures and group texts
+          readState: !!(m.messages && m.messages.readState === true), // holds Android's texting-app role: may write the message store (sms.readstate)
         },
         media: {
           perm: perm(m.media),
@@ -233,11 +234,12 @@ class PhoneHub extends EventEmitter {
     return phone;
   }
 
-  // A file reply also needs a live connection: a route that names its socket
-  // (server.outbound) has none while that socket is released or closing, so a late listing
-  // or completion is dropped even when ctx is the phone's own session object. A link with
-  // no outbound() at all (truly socketless) keeps the session check alone.
-  liveFilePhone(ctx, ws) {
+  // A reply that reports work done on the phone also needs a live connection: a route that
+  // names its socket (server.outbound) has none while that socket is released or closing, so a
+  // late file listing or completion, or a read-state receipt, is dropped even when ctx is the
+  // phone's own session object. A link with no outbound() at all (truly socketless) keeps the
+  // session check alone.
+  livePhone(ctx, ws) {
     const phone = this.currentPhone(ctx, ws);
     if (!phone) return null;
     if (typeof this.server.outbound === 'function' && !this.server.outbound(phone)) return null;
@@ -540,7 +542,7 @@ class PhoneHub extends EventEmitter {
     const out = { t: m.t };
     // Messages' requests name the phone and session they were made for: a delayed one is refused
     // rather than sent to a phone that has since replaced it. A send must say which.
-    const carrier = m.t === T.SMS_SEND || m.t === T.SMS_THREADS || m.t === T.SMS_THREAD || m.t === T.SMS_PART;
+    const carrier = m.t === T.SMS_SEND || m.t === T.SMS_THREADS || m.t === T.SMS_THREAD || m.t === T.SMS_PART || m.t === T.SMS_READ_STATE;
     if (carrier && (m.t === T.SMS_SEND || m.phone !== undefined) && !this.samePhone(m.phone)) return false;
     switch (m.t) {
       case T.CALL_DO: return this.callAct(str(m.a, 20), m);
@@ -561,6 +563,26 @@ class PhoneHub extends EventEmitter {
         if (addrs.length > 1) out.addrs = addrs;
         const image = picture(m.image, 6000000);
         if (image) out.image = image;
+        break;
+      }
+      case T.SMS_READ_STATE: {
+        // A write to the phone's message store: Android lets only the default texting app do it,
+        // so the phone says it holds that role (hub.state messages.readState), and the request is
+        // from the phone and session connected now, with one action and the field it needs.
+        const allowed = this.state?.messages;
+        if (!allowed || allowed.readState !== true || !this.samePhone(m.phone)) return false;
+        const op = ['archive', 'read', 'unread', 'allRead'].includes(m.op) ? m.op : '';
+        if (!op) return false;
+        out.op = op;
+        const ref = str(m.ref, 60);
+        if (ref) out.ref = ref;
+        if (op === 'archive') {
+          if (typeof m.thread !== 'string' || !/^\d{1,18}$/.test(m.thread) || !(Number(m.thread) > 0)) return false;
+          out.thread = m.thread;
+        } else if (op !== 'allRead') {
+          if (typeof m.id !== 'string' || !/^[sm]\d{1,18}$/.test(m.id) || !(Number(m.id.slice(1)) > 0)) return false;
+          out.id = m.id;
+        }
         break;
       }
       case T.MEDIA_LIST: Object.assign(out, { kind: ['all', 'photos', 'videos', 'screenshots'].includes(m.kind) ? m.kind : 'all', before: str(m.before, 40), n: n(m.n, 500, 120), ...(/^[A-Za-z0-9/_:.\-]{1,80}$/.test(m.album || '') ? { album: m.album } : {}) }); break; // album: one album's (media.albums: Android's bucket number, the iPhone's album identifier)
@@ -739,10 +761,13 @@ class PhoneHub extends EventEmitter {
       const phone = this.currentPhone(ctx, ws);
       if (!phone) return;
       m = { ...m, phone: { deviceId: phone.deviceId, session: this.phoneSession } };
-    } else if (ANSWERS[m.t] === 'files' && !this.liveFilePhone(ctx, ws)) {
+    } else if (ANSWERS[m.t] === 'files' && !this.livePhone(ctx, ws)) {
       // A late listing or completion from a session the phone has replaced, or from a
       // connection that is released or closing, is dropped here; the page also checks the
       // owner and folder its request was made for.
+      return;
+    } else if (m.t === T.SMS_READ_STATE_DONE && !this.livePhone(ctx, ws)) {
+      // The receipt for a message-store write is only this phone's, on the connection it is on now.
       return;
     }
     if (m.t === T.MEDIA_LIST && this.savePhotoAs) {
