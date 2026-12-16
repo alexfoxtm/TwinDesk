@@ -18648,7 +18648,59 @@ What one side sends and the other ignores: the reply's `op`, `thread`, `id` and 
 - `shared/test/phonehub-readstate.js`: a `fixture()` case sends each shared request through the real `PhoneHub.act` and requires it forwarded field for field, then requires each receipt to name its request's `ref` and carry a boolean `ok`, and forwards it through the hub.
 - `android/app/src/test/java/com/twindesk/android/MessagesReadStateTest.kt`: `theSharedFixtureAgreesWithTheWire` runs each shared request through the real `Messages.readState` (Robolectric providers, role held), and requires each reply to match its receipt field for field and to name its request's `ref`.
 - `docs/tests.md`: the Message read state bridge and Message read state rows now state the shared fixture, and the Android row lists the file.
+# Receipt: Deck, Messages and Mixer keyboard checks in a real browser engine (lane 599)
 
+Base `52ff6bd4` (`git merge --ff-only 52ff6bd4`, HEAD confirmed). Test sub-agent only: no product
+file was changed, and the two focus findings below are reported for their owners, not fixed.
+
+## Browser
+
+Google Chrome 159.0.8154.108, `--headless`, one temporary profile per run, driven over the
+DevTools protocol (WebSocket) with real input: `Input.dispatchKeyEvent`, `Input.dispatchMouseEvent`,
+and for HTML5 drags `Input.setInterceptDrags` followed by `Input.dispatchDragEvent`. Only the Chrome
+processes this harness started were closed. No window was opened on the desktop.
+
+## Harness (outside the tree)
+
+`~/orca/tmp/deck-keyboard-browser-check/`: `cdp.js` (launch and input), `pages.js` (pages built from
+this checkout’s real `shared/*.js` and stylesheets, a fake bridge and fixture state), `util.js`, and
+`case1-picker.js`, `case2-drag-resize.js`, `case3-menu-updater.js`, `case4-messages-actions.js`,
+`case5-mixer.js`. Each case runs under `timeout 120` with
+`TWINDESK=<checkout> NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules
+~/orca/tmp/node-22.24.0/bin/node <case>.js`.
+
+## Cases
+
+| Case | Result | Observed |
+|---|---|---|
+| 1. Deck picker | 13/14 | Tab cycles all 33 stops and never leaves the sheet; Shift+Tab wraps backwards; Escape and an outside click both return to the opener cell; after a redraw, Escape focuses the equivalent cell; a disabled opener falls back to the stage. **FAIL:** choosing an action closes the sheet and adds the tile but leaves `document.activeElement` on `BODY` |
+| 2. Deck drag and resize under arrivals | 14/14 | With a layout push, a real 3 s refresh and a `deckGitHub` answer arriving mid-drag: 0 stage rebuilds, the source node stays attached; after the drop exactly 1 rebuild, the tile moved, and the pushed label, mixer level and token field all painted. The same for a corner resize. A source removed mid-drag gets no `dragend`; the next changed refresh clears it, and a resize then works |
+| 3. Add space menu and updater | 10/10 | Opens with its first enabled item focused; arrows, End and wrap; Escape returns to the trigger; the updater over a focused item takes the keyboard, and after a redraw closing it focuses the rebuilt trigger; from the menu padding focus is on the body and stays there; from elsewhere (body after Tab) it stays there; a disabled item is not a stop |
+| 4. Messages Actions menu | 10/10 | Enter and Space both open it with the first item focused; arrows, Home, End and wrap; Tab dismisses and moves on to the attach button; switching thread retires it (focus to the composer); switching phone retires it (focus to the body); the updater over it steps it aside, and closing the updater returns focus to Actions |
+| 5. Mixer | 8/9 | A speaker-list refresh keeps the focused slider on its own node; a peer drop and restore keeps the row and the gear; a delayed slider commit survives the same peer’s drop and is written once; a switch to another peer with the same speaker ids drops the old commit and hands no focus to the new peer’s slider or gear; a removed speaker’s focus goes nowhere. **FAIL:** a collapsing Sync row leaves focus on `BODY` instead of its gear |
+
+## Product findings (reported, not fixed)
+
+1. **Choosing an action in the Deck picker loses the keyboard to `<body>`.** Open the Deck, click
+   an empty cell, click any action. The sheet closes and the new tile is selected, but
+   `document.activeElement` is `BODY`. The picker’s `close()` focuses the opener cell
+   (`shared/ui-deck.js:1111-1112`), then the pick callback’s `change()` redraws the grid
+   (`:260-266`, `:1139`) and replaces that cell; nothing focuses the new tile.
+2. **A collapsing Sync (delay) row never hands focus to its gear.** In the Mixer (Direct) with a
+   peer speaker ticked, click the speaker’s gear, focus the Delay slider, then clear that
+   speaker’s route (e.g. untick it). `document.activeElement` becomes `BODY`. `outRow.update` hides
+   `.smx-vol` and then the Sync row (`shared/ui-sound-mix.js:448-449`); the gear is inside
+   `.smx-vol` (`:433`) and `.smx-vol[hidden] { display: none }` (`shared/ui-sound-mix.css:23`), so
+   the documented gear fallback (`shared/ui-sound-mix.js:235-237`) finds a hidden gear and focuses
+   nothing.
+
+## Removed fix
+
+A temporary copy of HEAD (`git archive HEAD | tar -x -C ~/orca/tmp/twindesk-599-copy.MVBzay`, removed
+afterwards) with the picker’s opener re-lookup replaced by the pre-fix
+`reachable(prev) ? prev : null`. `case1-picker.js` then exits 1 with 11/14: `after a redraw, Escape
+focuses the equivalent cell` and `a disabled opener hands focus to the stage, never the body` fail.
+With the fix it is 13/14 and both pass; the remaining failure is finding 1.
 ## Exits (read from the logs)
 
 | Check | Command | Exit |
@@ -19169,3 +19221,31 @@ No real phone pushed a layout, and no real phone drag was involved: the Chrome p
 ### The 300 ms save window (not changed)
 
 A layout push that arrives while this page's 300 ms save is pending is still dropped (`shared/ui-deck.js` update handler), because a queued save would overwrite the phone's newer edit and applying the push would silently discard the local one. I would fix it by keeping the incoming layout and replaying the local edit onto it as a patch by space/page/tile id (the same id lookup used here), then saving and drawing the merged layout once, instead of dropping either side. That changes how the phone and the Mac merge edits, so it is left for the owner.
+
+- Synthetic DOM only: `activeElement` and modeled `hidden`, no paint, accessibility tree, speaker or sound. The real-engine check is the Deck browser harness (`shared/test/deck-browser-focus.js`, lane 599).
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Stack | `git merge --ff-only 52ff6bd4` | 0 |
+| HEAD | `git rev-parse HEAD` | 0 (`52ff6bd4cd6171da451daacf031b87ecaf5e5b51`) |
+| Browser | `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version` | 0 (`Google Chrome 159.0.8154.108`) |
+| Case 1 | `node case1-picker.js` | 1 (13/14, finding 1) |
+| Case 2 | `node case2-drag-resize.js` | 0 (14/14) |
+| Case 3 | `node case3-menu-updater.js` | 0 (10/10) |
+| Case 4 | `node case4-messages-actions.js` | 0 (10/10) |
+| Case 5 | `node case5-mixer.js` | 1 (8/9, finding 2) |
+| Removed fix | `TWINDESK=<copy> node case1-picker.js` | 1 (11/14) |
+
+## Limits
+
+- Headless Chrome is the real engine and the input is real, but the bridge is a fake and every
+  state is fixture data: no phone, real Deck, audio device, updater server or screen reader.
+- “Focus” is `document.activeElement`; the accessibility tree and the painted focus ring were not
+  inspected.
+- The HTML5 drag is started by real mouse input and delivered by CDP’s drag interception; a
+  person’s drag follows the same events once the browser starts it.
+- Headless Chrome has no browser chrome, so Tab past the last page element lands on the body.
+- No in-tree test was added: the harness is too large for `shared/test` and needs Chrome, so it
+  stays outside the repository. `docs/tests.md` is unchanged: its coverage rows are only for tests
+  in this tree, and none asserts these checks.
