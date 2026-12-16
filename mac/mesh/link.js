@@ -259,7 +259,14 @@ class Link extends EventEmitter {
     const p = this.pairing;
     this.diagnosticPair = null;
     this._diagnosticHello = guestPair(p);
-    this._raw({ t: T.HELLO, v: P.PROTOCOL_VERSION, id: this.device.id, name: this.device.name, os: P.OS.MAC, token: p.token, mesh: 1, fx: 1, ...(this.fx2Hello && this.fx2Hello() ? { fx2: 1 } : {}), ...this._ilHello(), ...(this.takeover ? { takeover: true } : {}) });
+    this.helloToken = p.token; // which credential this hello used (a late BAD_TOKEN may be for another)
+    // A token newer than the last one let in is proven to belong to this saved lifetime: the host
+    // can move it back after its grant (docs/protocol.md). No proof when it is the same credential.
+    const fresh = typeof p.lastIn === 'string' && p.lastIn && P.sha256Hex(p.token) !== p.lastIn;
+    const pl = fresh && typeof p.lifetime === 'string' && p.lifetime
+      ? { v: 1, of: p.lifetime, h: P.pairProof(p.lastIn, p.macId, this.device.id, p.token) }
+      : null;
+    this._raw({ t: T.HELLO, v: P.PROTOCOL_VERSION, id: this.device.id, name: this.device.name, os: P.OS.MAC, token: p.token, mesh: 1, fx: 1, ...(pl ? { pl } : {}), ...(this.fx2Hello && this.fx2Hello() ? { fx2: 1 } : {}), ...(this._ilHello()), ...(this.takeover ? { takeover: true } : {}) });
     this.timers.hello = setTimeout(() => {
       this.lastError = 'No answer';
       if (this.ws) this.ws.terminate();
@@ -367,6 +374,9 @@ class Link extends EventEmitter {
     this.fx = require('../../shared/meshfx.js').token(msg);
     this.fx2Port = this.fx ? require('../../shared/meshfx.js').fx2Port(msg) : 0;
     this.fxAddress = peerIp(this.ws, this.pairing.address);
+    // The credential this welcome let in: the next grant's proof is made from it. Only after a welcome.
+    const letIn = this.helloToken ? P.sha256Hex(this.helloToken) : '';
+    if (letIn && this.pairing.lastIn !== letIn) { this.pairing.lastIn = letIn; this.store.save(this.pairing); }
     this.emit('welcome', msg);
   }
 
@@ -377,6 +387,14 @@ class Link extends EventEmitter {
       return this._pairFailed((code === P.E.VERSION_MISMATCH && versionMessage(msg, name)) || PAIR_ERRORS[code] || `Pairing failed (${code}).`);
     }
     if (code === P.E.BAD_TOKEN) {
+      // A refusal answers one credential: the one this hello sent. If a grant saved a newer one, it
+      // says nothing about it: reconnect with that. Only a refusal of the saved credential forgets.
+      if (this.pairing && this.helloToken && this.pairing.token !== this.helloToken) {
+        console.log(`[link] the older credential of ${this.pairing.macName || this.pairing.macId} was refused: reconnecting with the saved one`);
+        this._closeSocket();
+        this._scheduleReconnect(0);
+        return;
+      }
       console.log(`[link] ${this.pairing ? `${this.pairing.macName} (${this.pairing.macId})` : 'the host'} doesn't take our token any more: forgotten here`);
       const name = this.pairing ? this.pairing.macName : 'the other computer';
       this.forget();

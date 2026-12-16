@@ -57,11 +57,12 @@ It is off by default, and while it is off TwinDesk runs exactly the code it runs
 - A file in `mesh/` named like one a folder up is its mesh version: when a fix there applies to both,
   make it in both.
 - Send files waiting is one outbox for every device (`shared/filedrop-mesh.js` `MeshOutbox`), each
-  entry bound to its device and saved pairing lifetime id; Forget drops that device's entries, and a
-  grant keeps the id only with proof of the same installation (a live session under the old
-  credential, or the same saved certificate fingerprint), else starts a new one
-  (`mac/mesh/sendset.js`, `mac/mesh/ipc.js`). The Direct and Multi-device modes share `outbox.json`,
-  so an entry for the other mode's pairing waits for that mode instead of going to a look-alike id.
+  entry bound to its device and the lifetime of the credential that queued it: every credential has
+  its own. A grant makes a new one on the host, and the receiver's first hello with the new
+  credential may prove continuity and move it back (docs/protocol.md). Forget drops that
+  direction's entries (`mac/mesh/sendset.js`, `mac/mesh/ipc.js`). The Direct and Multi-device modes
+  share `outbox.json`, so an entry for the other mode's pairing waits for that mode instead of going
+  to a look-alike id.
 - The design: [mesh.md](mesh.md) and [screen-mesh.md](screen-mesh.md).
 
 See [the test commands](tests.md) for shared and Mac Mesh tests. `switch.test.js` checks mode handover and

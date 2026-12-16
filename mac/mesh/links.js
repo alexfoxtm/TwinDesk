@@ -144,11 +144,14 @@ class LinkManager extends EventEmitter {
     if (have) {
       // Already a link: the host made this token for us and may no longer take the one we have. Kept
       // for the next connect (else 'not paired' then, and the host forgotten here for good).
+      // An introducer must not replace a pinned certificate: a grant for a saved computer with
+      // another one is refused whole (nothing written, the live session and its transfer stay),
+      // and a person pairs again. The same certificate proves the host, so the lifetime is kept.
+      if (have.pairing && entry.fp && have.pairing.fp !== entry.fp) {
+        console.log(`[autojoin] refused a grant for ${entry.macName || entry.macId}: its certificate changed`);
+        return false;
+      }
       if (have.pairing && have.pairing.token !== entry.token) {
-        // The same installation (its saved certificate fingerprint) keeps its lifetime through the
-        // grant. A certificate that changed is a new installation under a reused id: new lifetime,
-        // so the old files do not go to it.
-        if (have.pairing.fp !== entry.fp) have.pairing.lifetime = P.randomHex(16);
         have.pairing.token = entry.token;
         have.pairing.diagnosticOs = null;
         this._save(have, have.pairing);
