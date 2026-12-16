@@ -325,6 +325,8 @@
           const on = onOf(d);
           check.checked = on;
           name.textContent = d.name;
+          check.setAttribute('aria-label', name.textContent); // follows a rename
+          modeSeg.el.setAttribute('aria-label', name.textContent); // the group's name is the device it belongs to
           sub.textContent = OSNAME[d.os] || '';
           row.classList.toggle('off', !on);
           const stt = status(d);

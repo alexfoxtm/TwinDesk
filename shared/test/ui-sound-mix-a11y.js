@@ -1,7 +1,9 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Audio › the mixer (shared/ui-sound-mix.js): this computer's own "Play on {me} too"
 // checkbox names it for a screen reader with the device's current name, not the
-// literal template, and the name follows a rename on the next render. A synthetic
+// literal template, and the name follows a rename on the next render. A device's tick
+// and its System default/Choose devices group are named after that device's current
+// visible label too, without the row being rebuilt or its route changing. A synthetic
 // DOM, so no device, speaker or sound is needed.
 // Run: node shared/test/ui-sound-mix-a11y.js
 'use strict';
@@ -72,6 +74,7 @@ global.UI = {
   el: makeNode,
   api: {
     setAudio: (m) => sent.push(m),
+    soundRoute: (m) => sent.push(m),
   },
   peer: (s) => ({ me: (s && s.macName) || 'This Mac', name: (s && s.peerName) || '' }),
   fill(text) {
@@ -86,7 +89,11 @@ global.UI = {
     return node;
   },
   segmented(options, onChange) {
-    const el = makeNode('div', { class: 'seg' }, options.map((o) => makeNode('button', { text: o.label })));
+    const el = makeNode('div', { class: 'seg' }, options.map((o) => {
+      const b = makeNode('button', { text: o.label });
+      b.onclick = () => { if (!b.disabled) onChange(o.value); };
+      return b;
+    }));
     let value = options[0] && options[0].value;
     return { el, set(v) { value = v; }, get() { return value; } };
   },
@@ -121,5 +128,43 @@ assert.deepStrictEqual(sent, [{ muteLocal: true }], 'unticking mutes this comput
 selfCheck.checked = true;
 selfCheck.onchange();
 assert.deepStrictEqual(sent, [{ muteLocal: true }, { muteLocal: false }], 'ticking plays on this computer again');
+
+// A device row (one-to-one): its tick and its System default/Choose devices group are named
+// after the device, and both follow a rename on the next render without the row being rebuilt.
+const devState = (peerName) => ({
+  macName: 'Studio',
+  peerName,
+  client: {},
+  audio: {
+    send: true,
+    remote: {
+      outs: [{ id: 'spk', name: 'Built-in Speakers', def: true }, { id: 'hp', name: 'Headphones' }],
+      choose: true,
+      custom: false,
+      route: [],
+    },
+  },
+});
+const devOf = () => walk(mix.el).find((n) => (n.className || '').split(/\s+/).includes('smx-dev') && !(n.className || '').split(/\s+/).includes('smx-self'));
+const tickOf = () => walk(devOf()).find((n) => n.tag === 'input' && n.attrs.type === 'checkbox');
+const groupOf = () => walk(devOf()).find((n) => n.className === 'seg');
+
+push(devState('Pixel'));
+const tick = tickOf();
+const group = groupOf();
+assert.ok(tick && group, 'the device row has its tick and its speaker-mode group');
+assert.strictEqual(tick.attrs['aria-label'], 'Pixel', 'the tick names the device it turns on');
+assert.strictEqual(group.attrs['aria-label'], 'Pixel', 'the speaker-mode group names its device');
+
+push(devState('Pixel 9'));
+assert.strictEqual(tickOf(), tick, 'a rename keeps the same tick');
+assert.strictEqual(groupOf(), group, 'a rename keeps the same group');
+assert.strictEqual(tick.attrs['aria-label'], 'Pixel 9', 'the tick follows a rename');
+assert.strictEqual(group.attrs['aria-label'], 'Pixel 9', 'the group follows a rename');
+
+// The route is unchanged: System default still sends the device's default speaker (no route).
+sent.length = 0;
+group.children[0].onclick();
+assert.deepStrictEqual(sent, [{ id: 'peer', dir: 'out', outs: null }], 'System default still routes to the device default');
 
 console.log('ui-sound-mix a11y: ok');

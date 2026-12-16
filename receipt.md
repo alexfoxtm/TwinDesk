@@ -15332,3 +15332,35 @@ Node pinned to `~/orca/tmp/node-22.24.0/bin/node` (`v22.24.0`) for every check.
 - The DOM is a stub: it proves the attribute values, not what VoiceOver speaks. English is the only catalog exercised.
 - No playback, sound device, real data, device or screen input, contacts, signing, stash, push, delegation or heavy build; no `node_modules` install. The Git actions are the fast-forward and two local commits.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: Audio mixer device row names (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-ca3558d8-955d5bc0a2cc017d`, branch `t3/fix-sound-mixer-accessibility-labels`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only e59b5603` to `e59b5603`. No push, no stash.
+- Code head: this commit's parent `e59b5603`; this receipt is in the same commit. Committed through a heredoc (`git commit -F -`).
+
+## Why
+
+In a device row of `shared/ui-sound-mix.js`, the tick's `aria-label` was fixed at construction, so a screen reader kept the old device name after a rename. The System default/Choose devices `role=radiogroup` had no accessible name at all.
+
+## What changed
+
+- `shared/ui-sound-mix.js` (`deviceRow`): on every update, after `name.textContent = d.name`, the tick and the mode group get `aria-label` = that current visible device label. The row is not rebuilt (same nodes, same `rows` map), the route callbacks are untouched, and individual speaker controls are not edited.
+- `shared/test/ui-sound-mix-a11y.js`: the synthetic fixture now also builds a one-to-one device row (peer Pixel, two speakers, `choose`), asserts the tick and group read `Pixel`, renames to Pixel 9 and asserts the same two nodes read `Pixel 9`, and clicks System default to assert it still sends `{id: 'peer', dir: 'out', outs: null}`.
+- `docs/tests.md`: a row for the device-row names beside the self-checkbox row.
+
+## Regression and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y before the fix | `node shared/test/ui-sound-mix-a11y.js` | 1 (`AssertionError`: actual `undefined`, expected `Pixel` for the speaker-mode group) |
+| Audio mixer a11y after the fix | `node shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Syntax | `node --check shared/ui-sound-mix.js` and `node --check shared/test/ui-sound-mix-a11y.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Runs were capped at `timeout 60` s each and all finished within them. No `node_modules` install was needed and no per-worktree install was made.
+- The DOM is a stub: it proves the attribute values and node identity, not what VoiceOver speaks. English is the only catalog exercised. No playback, devices or input, real data, contacts, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
+- Only these checks ran, not the full hosted gate.
