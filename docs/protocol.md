@@ -524,6 +524,10 @@ saved entry): a new pairing that takes the same device id in the session slot is
 resumed and settled nothing of it. Forget drops that device's entries and the last-connected record
 they would otherwise wait on. An entry saved before the pairing was recorded goes only to a session
 with no pairing identity to tell it apart. Android's `Files.Waiting` names only the computer.
+On iPhone and iPad a waiting share also keeps the computer and pairing it was shared under (its
+id, fingerprint and token). It goes only to that same pair, an unowned share (none was paired) goes
+to the first one, and Forget drops the forgotten computer's shares with their copies in
+`Caches/Outbox`, never the person's original file.
 
 - **`file.cancel {id, pause: true}`:** the sender paused its batch. The receiver drops that file as
   for a cancel, ends the batch without `files.done` and remembers its folders.

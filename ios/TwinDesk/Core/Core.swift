@@ -614,6 +614,7 @@ final class Core: ObservableObject, LinkEvents {
         candidateOffset[id] = nil
         taskAlerts.forget(id)
         laptopPower.forget(id)
+        files.forget(id)
         link.forget(id)
     }
 

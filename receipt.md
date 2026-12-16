@@ -17821,3 +17821,44 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH=$H
 - Mesh (`MeshOutbox`) still names no pairing lifetime, so a same-id replacement there keeps the old by-id rule; unchanged per the brief.
 - Android's `Files.Waiting` names only the computer and was not changed.
 - The commit is local and was not pushed (held for the coordinator).
+
+# Receipt: lane 605, iPhone and iPad waiting shares across Forget and a new pairing
+
+- Base: `7623a3f5` (HEAD after `git merge --ff-only 7623a3f5`).
+- Finding: High, files waiting to be sent could go to a different device after Forget or a new pairing.
+
+## Routes into and out of `Files.pendingShares`
+
+- **In:** `adopt` from `onOpenURL` (`Core.openURL`), the Documents Inbox (`importInbox` at launch), the Files and Home document pickers, and `DropIn`; `queue` from `ShareIn` (the share extension's staged files in `Caches/Outbox`). Every route appended a bare URL, with no record of the computer or pairing current at the time.
+- **Out:** `flushShares` took the whole list and sent it to whichever computer was connected (`send(list)`), or put it in a `SharePrompt` for that computer. `waitingShares` counted the list.
+- **Switching computers / pairing a new one:** OPEN. A share taken while A was current but not flushed (no connection, or a SharePrompt already open, or the extension's "Waiting to send" path) went to B when B connected. A new pairing that reused A's device id took it too.
+- **Forget:** OPEN. `Core.forget` reached the Link and the Store only, so A's waiting shares and an open prompt for A stayed, and could be delivered to a later computer.
+- **SharePrompt left open while the computer changes:** the prompt's `FileRoute` is session-bound, so it could not send to another computer, but a failed `sendShare` dropped its files, and `onClosed` dropped them with only an error.
+- **Same pairing reconnect:** `onWelcome` calls `flushShares` after 0.5 s, so it still sends once.
+- **App restart:** the list is in memory only; a restart loses it (the copies stay in `Caches/Outbox`). It cannot send to another computer. Unchanged, and below.
+
+## Fix
+
+- New pure `ios/TwinDesk/Core/ShareOwner.swift`: `goes(owner, to: host)` sends only when the device id, fingerprint and token all match, and lets an ownerless share go first; `belongs(to:)` is the Forget match.
+- `ios/TwinDesk/Core/Files.swift`: each waiting share keeps its `ShareOwner?`, taken from the current host, else the last used or first paired computer (nil only when none is paired). `flushShares` sends only the shares that belong to the connected pairing, passing the captured route, and keeps the rest. The prompt keeps its owner, refuses another host, and puts its files back on a changed route/host or a close instead of dropping them. `forget` removes that computer's waiting shares and prompt and deletes only their `Caches/Outbox` copies (and empty per-share folders), never an original file.
+- `ios/TwinDesk/Core/Core.swift`: `forget` calls `files.forget(id)`.
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Before: new fixture against `7623a3f5`'s Files.swift (disposable tree) | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/test/share-owner.swift && ./share-owner` | `133` (precondition: Files.swift must ask ShareOwner) |
+| After: new fixture | `xcrun swiftc -o ~/orca/tmp/twindesk-share-owner/share-owner ios/TwinDesk/Core/ShareOwner.swift ios/test/share-owner.swift && ~/orca/tmp/twindesk-share-owner/share-owner` | `0` |
+| Share targets | `xcrun swiftc -o ~/orca/tmp/twindesk-share-owner/file-share-targets ios/TwinDesk/Core/FileShareTarget.swift ios/test/file-share-targets.swift && ~/orca/tmp/twindesk-share-owner/file-share-targets` | `0` |
+| Share session | `xcrun swiftc -o ~/orca/tmp/twindesk-share-owner/share-session ios/Share/ShareSession.swift ios/test/share-session.swift && ~/orca/tmp/twindesk-share-owner/share-session` | `0` |
+| Files transfer typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | `0` |
+| Syntax of the changed Swift | `xcrun swiftc -parse ios/TwinDesk/Core/Files.swift ios/TwinDesk/Core/Core.swift ios/TwinDesk/Core/ShareOwner.swift` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits and choices for Alex
+
+- The share extension still says "Waiting to send" / "TwinDesk sends them once it's connected" (`ShareViewController.swift:315`). That stays true: a waiting share does send on reconnect to its own computer. If the person Forgets that computer the share is removed rather than sent, which the message does not spell out; no new wording was added.
+- A restart still drops the in-memory waiting list (the files stay in `Caches/Outbox`). Persisting it would need owner metadata on disk, and the pairing token must not go in `UserDefaults`; left unchanged.
+- Cancelling an open SharePrompt still drops its files without deleting their `Caches/Outbox` copies (pre-existing). They cannot be sent elsewhere.
+- No full Xcode build, simulator, device, signing, `ForkBuild.xcconfig` change, push, stash or delegation was used. The Files logic is checked by the pure decision, a source check, a syntax parse and the FilesView typecheck; its flush/forget bodies were not executed on a device.
+- The commit is local and not pushed.
