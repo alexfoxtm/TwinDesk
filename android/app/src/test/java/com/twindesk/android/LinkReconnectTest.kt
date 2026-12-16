@@ -353,6 +353,52 @@ class LinkReconnectTest {
         }
     }
 
+    // The welcome's identity checks narrow trust before the socket is published. The old socket's
+    // cancel blocks, so the test reads the published socket and the trust together under the lock.
+    @Test fun aResumeNarrowsTrustBeforePublishingTheSocket() {
+        val core = core()
+        val h = Host("mac-trust", "Mac", "mac", "127.0.0.1", lan.localPort, "pin", "token", 0)
+        core.store.putHost(h)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        fun socket(block: Boolean) = object : WebSocket {
+            override fun request() = okhttp3.Request.Builder().url("wss://127.0.0.1").build()
+            override fun queueSize() = 0L
+            override fun send(text: String) = true
+            override fun send(bytes: okio.ByteString) = false
+            override fun close(code: Int, reason: String?) = true
+            override fun cancel() { if (block) { entered.countDown(); release.await() } }
+        }
+        val oldWs = socket(block = true)
+        val newWs = socket(block = false)
+        core.link.write("host", h)
+        core.link.write("ws", oldWs)
+        core.link.write("alt", oldWs)
+        core.link.write("ble", false)
+        core.link.write("state", "connected")
+        core.link.write("macWelcomed", true)
+        core.link.write("diagnosticPair", h)
+        val promote = Link::class.java.getDeclaredMethod("promote", WebSocket::class.java, JSONObject::class.java)
+            .apply { isAccessible = true }
+        val dial = Thread { promote.invoke(core.link, newWs, msg(Proto.T.WELCOME, "resumed" to true, "macId" to "another", "os" to "mac")) }
+        try {
+            dial.start()
+            assertTrue("the old socket was not cancelled", entered.await(5, TimeUnit.SECONDS))
+
+            synchronized(core.store) {
+                assertTrue("the session was published after the lock was released", core.link.read("ws") === newWs)
+                assertEquals("the new socket was visible with the old Mac trust", false, core.link.read("macWelcomed"))
+                assertEquals("the new socket was visible with the old diagnostic pair", null, core.link.read("diagnosticPair"))
+            }
+        } finally {
+            release.countDown()
+            dial.join(5_000)
+            (core.link.read("exec") as ScheduledExecutorService).shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
     @Test fun normalDropStillResumes() {
         val core = core()
         val h = host()

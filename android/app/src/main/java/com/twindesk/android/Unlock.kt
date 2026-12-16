@@ -66,8 +66,7 @@ class Unlock(core: Core) : Feature(core) {
     @Volatile var note: String = ""; private set
     private var hostId = ""
     private var hostName = ""
-    private val staged = java.util.concurrent.ConcurrentHashMap<String, String>() // computer id → key made for Add, until saved
-    private val stagedGen = java.util.concurrent.ConcurrentHashMap<String, Int>() // … and the pairing it was made under
+    private val staged = StagedKey { delete(it) } // computer id → key made for Add, until saved
     private val refusals = HashMap<String, ArrayList<Long>>()
     private val quietUntil = HashMap<String, Long>()
     private var cancel: CancellationSignal? = null
@@ -106,12 +105,9 @@ class Unlock(core: Core) : Feature(core) {
         if (id.isEmpty()) return
         run.forget(id)
         val key = keyFor(id)
-        if (key.isNotEmpty()) {
-            delete(key)
-            prefs.edit().remove("host.$id").apply()
-        }
-        staged.remove(id)?.let { delete(it) }
-        stagedGen.remove(id)
+        if (key.isNotEmpty()) delete(key)
+        prefs.edit().remove("host.$id").remove("hostProof.$id").apply()
+        staged.forget(id)
         states.remove(id)
         said.remove(id)
         refusals.remove(id)
@@ -119,6 +115,23 @@ class Unlock(core: Core) : Feature(core) {
         if (pending?.host == id) { pending = null; cancel?.cancel(); dismiss() }
         if (hostId == id) { hostId = ""; hostName = "" }
         core.changed()
+    }
+
+    // A refused token is not a person's Forget: it drops the key only when that key belongs to
+    // the refused pairing, never a newer pairing's that took the same id.
+    fun forgetRefused(host: Host) {
+        val saved = prefs.getString("hostProof.${host.id}", "") ?: ""
+        if (saved.isNotEmpty() && saved != pairProof(host)) return
+        forget(host.id)
+    }
+
+    // One-way: a hash of the pair, never the token itself.
+    private fun pairProof(host: Host): String =
+        Proto.sha256(("unlock pair:" + host.fp + ":" + host.token).toByteArray()).hex()
+
+    internal fun savedProof(id: String): String {
+        val host = synchronized(core.store) { core.store.hosts().firstOrNull { it.id == id } } ?: return ""
+        return pairProof(host)
     }
 
     override fun onClosed() {
@@ -176,18 +189,10 @@ class Unlock(core: Core) : Feature(core) {
             }
             SAVED -> {
                 val key = m.optString("key")
-                if (key.isNotEmpty() && key == staged[host]) {
-                    // The reply belongs to the pairing that asked for the key; a new one under
-                    // this id must not inherit it.
-                    if (stagedGen[host] != run.generation) {
-                        delete(key)
-                    } else if (m.optBoolean("ok")) {
-                        keyFor(host).let { if (it.isNotEmpty() && it != key) delete(it) }
-                        prefs.edit().putString("host.$host", key).apply()
-                        note = tr("{name} can now be unlocked from this phone. Key {fp}", "name" to shown(host), "fp" to m.optString("fp"))
-                    } else delete(key)
-                    staged.remove(host)
-                    stagedGen.remove(host)
+                if (staged.saved(host, key, savedProof(host), m.optBoolean("ok"))) {
+                    keyFor(host).let { if (it.isNotEmpty() && it != key) delete(it) }
+                    prefs.edit().putString("host.$host", key).putString("hostProof.$host", savedProof(host)).apply()
+                    note = tr("{name} can now be unlocked from this phone. Key {fp}", "name" to shown(host), "fp" to m.optString("fp"))
                 }
                 core.changed()
             }
@@ -251,20 +256,21 @@ class Unlock(core: Core) : Feature(core) {
         val sig: Signature
         val keyId: String
         val pub: String
+        var stagedKey = ""
         try {
             if (p.enroll) {
                 keyId = "k" + Proto.randomHex(12)
                 pub = makeKey(keyId)
                 if (p.wrap.isNotEmpty()) makeWrapKey(keyId)
-                staged[p.host] = keyId
-                stagedGen[p.host] = gen
+                staged.stage(p.host, keyId, savedProof(p.host))
+                stagedKey = keyId
             } else {
                 keyId = keyFor(p.host)
                 pub = ""
             }
             sig = Signature.getInstance("SHA256withECDSA").apply { initSign(privateKey(keyId) ?: throw IllegalStateException("no key")) }
         } catch (e: Exception) {
-            if (p.enroll) { send(p.host, JSONObject().put("t", NO).put("rid", p.id).put("why", tr("This phone couldn’t make a key"))); staged.remove(p.host)?.let { delete(it) } }
+            if (p.enroll) { send(p.host, JSONObject().put("t", NO).put("rid", p.id).put("why", tr("This phone couldn’t make a key"))); staged.abandon(p.host, stagedKey) }
             else { note = tr("Add this phone again on {name}: its key is gone (a new fingerprint?)", "name" to shown(p.host)); no(p.host, p.nonce, "gone") }
             pending = null
             core.changed()
@@ -293,6 +299,8 @@ class Unlock(core: Core) : Feature(core) {
     private fun finish(p: Pending, keyId: String, pub: String, s: Signature, gen: Int) {
         // The prompt may be answered after Forget or after a new pairing took this id.
         if (!run.owns(p.host, gen)) {
+            // This prompt made its own key; it is not the key a newer pairing staged under the id.
+            if (p.enroll) staged.abandon(p.host, keyId)
             if (pending === p) pending = null
             core.changed()
             return
@@ -438,4 +446,50 @@ internal class PairRun {
     }
 
     fun owns(id: String, gen: Int) = host == id && gen == generation
+}
+
+// A key made for "Add phone", waiting for the computer's answer. It belongs to the saved pair that
+// asked for it, not to the socket: a reconnect of that pair keeps it, while Forget or a new pairing
+// under the same id retires it. Work that finishes late deletes only the key it made itself, never
+// whatever is staged now under that id.
+internal class StagedKey(private val delete: (String) -> Unit) {
+    private val keys = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val proofs = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun stage(id: String, key: String, proof: String) {
+        keys[id] = key
+        proofs[id] = proof
+    }
+
+    // The computer answered for this key. True only when it is still the staged key and the pair
+    // that asked for it is still the saved one; otherwise only this key is deleted.
+    fun saved(id: String, key: String, proofNow: String, ok: Boolean): Boolean {
+        if (key.isEmpty()) return false
+        val mine = keys[id] == key
+        if (!mine || !ok || proofs[id] != proofNow) {
+            delete(key)
+            if (mine) take(id, key)
+            return false
+        }
+        take(id, key)
+        return true
+    }
+
+    // A failed prompt or a stale answer: its own key goes, never a newer one staged under the id.
+    fun abandon(id: String, key: String) {
+        if (key.isEmpty()) return
+        delete(key)
+        take(id, key)
+    }
+
+    fun forget(id: String) {
+        keys.remove(id)?.let(delete)
+        proofs.remove(id)
+    }
+
+    private fun take(id: String, key: String) {
+        if (keys[id] != key) return
+        keys.remove(id)
+        proofs.remove(id)
+    }
 }

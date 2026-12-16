@@ -1419,6 +1419,12 @@ class Link(
                 if (address != null && (saved.address != address.first || saved.port != address.second)) {
                     store.putHost(saved.copy(address = address.first, port = address.second), hostsKey)
                 }
+                // Trust is narrowed before the socket is published: no other thread may see the
+                // new socket with the old trust.
+                if ((welcome.has("macId") && welcome.opt("macId") != h?.id) ||
+                    (welcome.has("os") && welcome.opt("os") != "mac")) macWelcomed = false
+                if ((welcome.has("macId") && welcome.opt("macId") != h?.id) ||
+                    (welcome.has("os") && welcome.opt("os") != h?.diagnosticOs)) diagnosticPair = null
                 // Publish the session before releasing the lock: Forget takes the same lock, so
                 // it cannot land between the saved-pair check and this publish.
                 retired = alt
@@ -1433,10 +1439,6 @@ class Link(
         retired?.cancel()
         // A resume belongs to the authenticated session identified by its secret and pinned certificate.
         // Older hosts send only resumed:true. If identity or role is supplied, it must agree.
-        if ((welcome.has("macId") && welcome.opt("macId") != h?.id) ||
-            (welcome.has("os") && welcome.opt("os") != "mac")) macWelcomed = false
-        if ((welcome.has("macId") && welcome.opt("macId") != h?.id) ||
-            (welcome.has("os") && welcome.opt("os") != h?.diagnosticOs)) diagnosticPair = null
         lanOffer = null
         lanAskAfter = 0L
         resumeTried.clear()
