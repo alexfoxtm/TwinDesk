@@ -14597,3 +14597,89 @@ track.
 - The shared UI kit is unchanged; each caller names its own select.
 - The German strings stand in for the catalogs: they prove the name comes from `I18n.t`, not that every catalog's text was reviewed.
 - No real notifications, device or screen input, data, signing, stash, push, delegation or heavy build was used. Scratch logs lived in `/tmp` and were removed; only this receipt is kept.
+
+---
+
+# Receipt: Mac UI.segmented keyboard navigation (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-bc1849db-663eb4815a9f983d`, branch `t3/segmented-keyboard-navigation`.
+- Base: fast-forward `94eb6cd1..84b579d8` on a clean checkout (`git merge --ff-only 84b579d8`). No push, no stash.
+- `mac/control.js` `UI.segmented` (both shells load it: `mac/mesh/control.html` has `<base href="../">`); no caller changed. One roving tab stop: the checked radio when focus is outside, the focused radio while inside, back to the checked one on blur. Arrows/Home/End move focus only, wrapping, skipping a disabled radio, horizontal arrows following RTL. Enter and Space keep native activation, so `onChange` runs once. Only `set()` writes `aria-checked` and `.on`; `disable()` keeps its gate and a disabled group has no tab stop.
+- `shared/test/ui-segmented-keyboard.js`: one main case and one failure case, written and run before the change.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| New keyboard test, before the change | `node shared/test/ui-segmented-keyboard.js` | 1 (`one tab stop before a selection, on the first enabled radio`, actual 3 tab stops) |
+| New keyboard test | `node shared/test/ui-segmented-keyboard.js` | 0 (main and failure cases) |
+| Strict scratch contract | `node ~/orca/tmp/mac-ui-segmented-keyboard-safety.js --root . --rev HEAD --control mac/control.js --strict --quiet` | 0 (invariants 16 pass, 0 fail; keyboard spec 17 pass, 0 fail) |
+| Scratch at HEAD, before the change | the same without `--control` | 0 without `--strict` (3 spec pass, 14 fail); 1 with `--strict` |
+| Related suites | `node shared/test/look-still.js`; `node shared/test/i18n-mac.js`; `node shared/test/i18n-mac-general.js`; `node shared/test/ui-mac-shell-first-run.js`; `node shared/test/page-scripts.js` | 0 each |
+| Syntax | `node --check mac/control.js`; `node --check shared/test/ui-segmented-keyboard.js` | 0 each |
+
+## Limits
+
+- The test is a synthetic DOM in Node, not a real browser or an accessibility tree; it models focus, blur and native Enter/Space activation, not key repeat or screen-reader output.
+- No rendered layout check: this is a behaviour change and no CSS changed.
+- Only these checks ran; not the full hosted gate, and no Android, iOS or Mac build.
+
+# Receipt: Segmented focus HOLD fixes (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-dbc54dfd-45c6e5cbb044b043`, branch `t3/segmented-focus-navigation`.
+- Base: fast-forward `94eb6cd1..c1f85939` on a clean checkout (`git merge --ff-only c1f85939`). No push, no stash.
+- HOLD fixed, `mac/control.js` `UI.segmented` (both shells load it: `mac/mesh/control.html` has `<base href="../">`):
+  - A direct focus (a click, or Tab landing on the stop) now sets the roving stop; `onfocus` refreshes instead of only arrows doing it.
+  - Blur reads `relatedTarget`, not `document.activeElement`, which Chrome may not have moved yet. Moving inside follows the receiving radio; leaving restores the checked radio (or the first usable one). This is the real-Chrome `[-1,0,-1]` after checked 0 → ArrowRight → outside focus.
+  - `usable()` also skips a hidden option, so the Large radio hidden in a one-row editor (`shared/ui-device-parts.js:447`) is skipped by arrows, wrap, Home and End, and is never a tab stop.
+  - Kept: native Enter/Space activation (no `preventDefault` for them), RTL horizontal arrows, the disabled gate, and `aria-checked`/`.on` written only by the host's `set()`.
+- Focus indicator, `mac/control.css` and `mac/mesh/control.css`: `.seg button:focus-visible` left the shared box-shadow group for its own `outline: 2px solid var(--accent); outline-offset: -2px`. `.seg button.on` (and Glass's `.glass .seg button.on` in `shared/ui-glass.css`) sets `box-shadow`, which masked the old ring; an outline draws over both and needs no Glass-specific rule.
+- `shared/test/ui-segmented-keyboard.js`: extended first with a focus-and-hidden case (direct focus; blur with Chrome's timing, where `activeElement` is still the leaving radio and `relatedTarget` is the receiver; hidden skipped by wrap, End, Home and ArrowDown; a hidden checked radio is not a tab stop).
+- `mac/dev/segmented-focus.html` and `mac/dev/segmented-focus-check.js`: the rendered check. It loads the real kit, `mac/control.css` and `shared/ui-glass.css` in headless Chrome and reports 9 checks.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Extended keyboard test, before the fix | `node shared/test/ui-segmented-keyboard.js` | 1 (`a direct focus sets the roving stop`, actual `['Fastest']`, expected `['Steady']`) |
+| Extended keyboard test | `node shared/test/ui-segmented-keyboard.js` | 0 (main, focus-and-hidden and failure cases) |
+| Rendered check, before the fix (HEAD's `control.js` and `control.css` mirrored in a temp dir) | `node mac/dev/segmented-focus-check.js` | 1 (5 problems: direct focus stop `0,-1,-1`; wrap and End on hidden `0,-1,x`; checked outline `none 3px`; Glass outline `none 3px`) |
+| Rendered check | `node mac/dev/segmented-focus-check.js` | 0 (9 checks, Google Chrome 159.0.8154.108) |
+| Related suites | `node shared/test/look-still.js`; `node shared/test/i18n-mac.js`; `node shared/test/i18n-mac-general.js`; `node shared/test/ui-mac-shell-first-run.js`; `node shared/test/page-scripts.js` | 0 each |
+| Syntax | `node --check mac/control.js`; `node --check shared/test/ui-segmented-keyboard.js`; `node --check mac/dev/segmented-focus-check.js` | 0 each |
+| Impeccable detector | `impeccable detect --json mac/control.css mac/mesh/control.css mac/control.js shared/test/ui-segmented-keyboard.js mac/dev/segmented-focus.html` | 6 advisories, all pre-existing `bounce-easing` (`mac/control.css` 172, 204, 221; `mac/mesh/control.css` 180, 212, 229); none from this change |
+
+## Limits
+
+- The keyboard test is a synthetic DOM in Node, not a real browser or an accessibility tree; it models focus, blur with `relatedTarget`, and native Enter/Space activation, not key repeat or screen-reader output.
+- The rendered check is headless Chrome on one machine: it reads the computed outline of a checked radio and the tab-stop arrays, not a screenshot, an accessibility tree, every accent or theme, or the real app window. It runs no screen input.
+- In Chrome 159 the blur handler already sees `document.activeElement` moved to the receiver, so the rendered check passes the leaving case on the old code too; the relatedTarget fix is proven by the synthetic timing in the unit test.
+- Only these checks ran; not the full hosted gate, and no Android, iOS or Mac build.
+
+---
+
+# Receipt: segmented keyboard integration into the HOLD staging tree (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-124347bb-0326e302ded46b07`, branch `t3/integrate-segmented-keyboard`.
+- Base: fast-forward `94eb6cd1..cb45c25a` on a clean checkout (`git merge --ff-only cb45c25a`). No push, no stash.
+- Integrated the net segmented range `84b579d8..406a8cc3` only: `mac/control.js`, `mac/control.css`, `mac/mesh/control.css`, `mac/dev/segmented-focus.html`, `mac/dev/segmented-focus-check.js` and `shared/test/ui-segmented-keyboard.js` were taken from `406a8cc3` blob-for-blob (`git checkout 406a8cc3 -- <paths>`; `git diff 406a8cc3 -- <paths>` is empty). The base already contained `84b579d8`; `406a8cc3` was not in `cb45c25a`.
+- `docs/tests.md`: every fork row was kept (including the Traditional Chinese App font sentence in Mac General translations and the notification/media rows), and only the source additions were appended: the segmented rendered-check paragraph and the Segmented keyboard on the Mac row (9 added lines, 0 removed vs `cb45c25a`).
+- `receipt.md`: the source receipt delta from `84b579d8..406a8cc3` was appended once above this section, then this integration receipt.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Segmented keyboard unit | `node shared/test/ui-segmented-keyboard.js` | 0 (main, focus-and-hidden and failure cases passed) |
+| Segmented focus rendered | `node mac/dev/segmented-focus-check.js` | 0 (9 checks passed in headless Chrome, Google Chrome 159.0.8154.108) |
+| Mac General i18n | `node shared/test/i18n-mac-general.js` | 0 |
+| Files focus | `node shared/test/ui-files-focus.js` | 0 (node:test: fail 0, cancelled 0, skipped 0, todo 0) |
+| Syntax | `node --check mac/control.js`; `node --check shared/test/ui-segmented-keyboard.js`; `node --check mac/dev/segmented-focus-check.js` | 0 each |
+| Exact source blobs | `git diff 406a8cc3 -- mac/control.css mac/control.js mac/mesh/control.css mac/dev/segmented-focus-check.js mac/dev/segmented-focus.html shared/test/ui-segmented-keyboard.js` | 0 (empty) |
+
+## Limits
+
+- Local HOLD staging only: no push, no delegation, no heavy builds, no signing, no device or screen input, and no real user data.
+- The rendered check is headless Chrome on one machine with synthetic state: it reads the tab-stop arrays and the computed focus outline, not a real app window, an accessibility tree or a screenshot, and it runs no screen input.
+- Only these checks ran, not the full hosted gate, and no Android, iOS or Mac build.
+- The Chrome profile was a temporary directory; the scratch logs in the system temp directory were removed at finish. No build output or DerivedData was produced.

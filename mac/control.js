@@ -99,20 +99,76 @@ const UI = {
     const el = UI.el('div', { class: 'seg', attrs: { role: 'radiogroup' } });
     const btns = options.map((o) => {
       const b = UI.el('button', { text: o.label, title: o.title || '', attrs: { role: 'radio' } });
-      b.onclick = () => onChange(o.value);
+      b.onclick = () => { if (!b.disabled) onChange(o.value); };
       el.append(b);
       return [o.value, b];
     });
-    return {
+    // Roving focus: one tab stop. Arrows move focus and the tab stop only; the
+    // checked state follows the host's set(), never an optimistic guess. A hidden
+    // option (Large in a one-row editor, shared/ui-device-parts.js) is skipped like
+    // a disabled one, by arrows, wrap and Home/End.
+    const usable = (i) => i >= 0 && i < btns.length && !btns[i][1].disabled && !btns[i][1].hidden;
+    const checkedIndex = () => btns.findIndex(([, b]) => b.getAttribute('aria-checked') === 'true');
+    const focusedIndex = () => btns.findIndex(([, b]) => b === document.activeElement);
+    const firstEnabled = () => btns.findIndex((_, i) => usable(i));
+    const lastEnabled = () => { for (let i = btns.length - 1; i >= 0; i--) if (usable(i)) return i; return -1; };
+    function setStop(i) {
+      for (let j = 0; j < btns.length; j++) btns[j][1].tabIndex = j === i ? 0 : -1;
+    }
+    // Focus outside: the checked radio, else the first usable one.
+    function stopOutside() {
+      let i = checkedIndex();
+      if (!usable(i)) i = firstEnabled();
+      setStop(i);
+    }
+    function refresh() {
+      const i = focusedIndex();
+      if (usable(i)) setStop(i); else stopOutside();
+    }
+    function goTo(i) { if (usable(i)) btns[i][1].focus(); }
+    function move(from, step) {
+      for (let n = 0; n < btns.length; n++) {
+        const i = (from + step * (n + 1) + btns.length * (n + 1)) % btns.length;
+        if (usable(i)) return goTo(i);
+      }
+    }
+    for (const [, b] of btns) {
+      b.onkeydown = (e) => {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        const i = btns.findIndex(([, x]) => x === b);
+        const rtl = typeof getComputedStyle === 'function' && getComputedStyle(el).direction === 'rtl';
+        if (e.key === 'ArrowRight') move(i, rtl ? -1 : 1);
+        else if (e.key === 'ArrowLeft') move(i, rtl ? 1 : -1);
+        else if (e.key === 'ArrowDown') move(i, 1);
+        else if (e.key === 'ArrowUp') move(i, -1);
+        else if (e.key === 'Home') goTo(firstEnabled());
+        else if (e.key === 'End') goTo(lastEnabled());
+        else return; // Enter, Space and Tab keep their native behaviour
+        e.preventDefault();
+      };
+      b.onfocus = refresh; // direct focus (a click, Tab) makes its radio the tab stop
+      // On blur, relatedTarget says where focus went; document.activeElement may still be
+      // this radio in Chrome. Moving inside follows the receiving radio; leaving restores
+      // the checked (or first usable) radio.
+      b.onblur = (e) => {
+        const to = e && e.relatedTarget;
+        const i = to ? btns.findIndex(([, x]) => x === to) : -1;
+        if (usable(i)) setStop(i); else stopOutside();
+      };
+    }
+    const api = {
       el,
       set(v) {
         for (const [val, b] of btns) {
           b.classList.toggle('on', val === v);
           b.setAttribute('aria-checked', String(val === v));
         }
+        refresh();
       },
-      disable: (d) => { for (const [, b] of btns) b.disabled = !!d; },
+      disable: (d) => { for (const [, b] of btns) b.disabled = !!d; refresh(); },
     };
+    api.set(); // every radio starts aria-checked=false, one tab stop
+    return api;
   },
 
   select(options, onChange) {
