@@ -21925,3 +21925,38 @@ New `mac/test/kvm-replaced-socket.js` builds a real Kvm with a fake server, help
 
 - No device, screen or app build ran; the test drives node fixtures only.
 - `docs/tests.md` was not changed: its KVM rows cover `mac/mesh/kvm.js`, and no row covers the one-to-one Kvm.
+
+---
+
+# Receipt: lane 774, drag messages from a replaced socket (SubQ writer)
+
+- Worktree: this checkout, branch `t3/774-drag-live` from the coordinator commit `1f27c1ef`.
+- Files: `mac/dragin.js`, `mac/test/dragin-replaced-socket.js`, this receipt. No push, no device.
+- `docs/tests.md` is unchanged: it has no drag-in row to update.
+
+## Why
+
+`DragIn` listened for `drag.start` and `drag.cancel` without looking at who sent them. A socket
+that a newer connection had replaced could still start a drag (cancelling the live one first) or
+cancel the live one.
+
+## What changed
+
+`mac/dragin.js`: both listeners now take `(m, ctx, ws)` and act only when
+`connectionOf(ctx, ws)` is non-null (`shared/asked-send.js`) - the sender is still the open,
+held socket of the session (Direct: `ctx.ws` or `ctx.alt`, not a released ctx; Mesh: the
+route's ingress socket). The live session's own messages, including ones on a promoted
+socket, still apply.
+
+## Test
+
+`mac/test/dragin-replaced-socket.js`: a drag started by A, then B replaces A (`A.released`).
+A's late `drag.start` starts nothing and cancels nothing; A's late `drag.cancel` cancels
+nothing; B starts and cancels normally, also from B's second socket.
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `NODE_PATH=.../mac/node_modules node mac/test/dragin-replaced-socket.js` | 0 (`dragin replaced socket: ok`) |
+| Mutant: start guard removed | the same | 1 (`a replaced socket does not start a drag`) |
+| Mutant: cancel guard removed | the same | 1 (`a replaced socket does not cancel the drag`) |
+| Syntax | `node --check mac/dragin.js`, `node --check mac/test/dragin-replaced-socket.js` | 0 each |
