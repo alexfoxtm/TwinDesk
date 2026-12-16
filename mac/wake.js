@@ -53,7 +53,15 @@ class Wake extends EventEmitter {
       bus.on(P.T.WOL_INFO, (m, from) => { const x = peer(from); if (x) this._learn(from, x, m); });
     } else {
       server.on('client', (ctx) => server.send(ctx, info()));
-      server.on(`t:${P.T.WOL_INFO}`, (m, ctx) => ctx && this._learn(ctx.deviceId, ctx, m));
+      // Learn only from the live primary socket: a replaced context or a resumed session's
+      // fallback socket must not write a wake peer (it saves settings). A message with no ws
+      // still applies to the live context.
+      server.on(`t:${P.T.WOL_INFO}`, (m, ctx, ws) => {
+        if (!ctx) return;
+        const c = server.current;
+        if (c ? ctx.ws !== c.ws || (ws != null && ws !== c.ws) : ctx.released) return;
+        this._learn(ctx.deviceId, ctx, m);
+      });
     }
     this.checkWomp();
   }
