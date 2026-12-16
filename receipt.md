@@ -15178,3 +15178,49 @@ Node pinned to `~/orca/tmp/node-22.24.0/bin/node` (`v22.24.0`) for every check.
 - No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run.
 - The UI changes are in `mac/ui-clipboard.js`, `shared/ui-notifrules.js`, `shared/notifpop-page.js` and `shared/notifpop.html`. Only the reconnect change is confined to a test.
 - Only these checks ran, not the full hosted gate. Scratch logs were in the lane scratch folder and were deleted at finish; this receipt is the only kept evidence.
+
+---
+
+# Receipt: the Mirroring mode segmented group is named (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-9f6ed294-321caf66aa80d44c`, branch `t3/label-segmented-control`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 3b6865a9` to `3b6865a9`. No push, no stash.
+- Files: `shared/ui-mirror.js`, `shared/test/i18n-mac-mirror.js`, `docs/tests.md`, this receipt.
+- Task: check the Auto / Full (ADB) / Limited segmented control. If unnamed, apply the existing translated visible row label to the group only, preserving behaviour.
+
+## Why
+
+`UI.segmented` (`mac/control.js:98`) draws a `div` with `role="radiogroup"` and no accessible name. The visible text beside it is `UI.row`'s sibling `<span class="label">`, and `UI.row` (`mac/control.js:225`) associates no label with its controls. So Mirroring's "Show the screen through" group was announced as an unnamed radiogroup.
+
+## What changed
+
+- `shared/ui-mirror.js:74`: after the segment is built, `mode.el.setAttribute('aria-label', tr('Show the screen through'))`. It reuses the translated row label the row already shows, so no new `tr()` literal is added. Only the group element is named; the three radio buttons keep their own option labels and get no name of their own.
+- `shared/test/i18n-mac-mirror.js`: a synthetic-DOM fixture runs the real `shared/ui-mirror.js`, builds the Mirroring tab, finds the row labelled "Show the screen through" and its segmented group, and asserts the group's `aria-label` equals the row's translated label in `en` and `zh-CN` (where the row reads 屏幕显示方式, so a fixed English name fails). It also asserts the three options keep their labels, no radio carries an `aria-label`, the group shows the bridge's mode, and choosing Limited still saves `{mirror: 'native'}`. Written and run first, before the source change.
+- `docs/tests.md`: a Mirroring mode group name row.
+
+## Actual API, verified
+
+- `UI.segmented(options, onChange)` returns `{ el, set, disable }`; `el` is the `role="radiogroup"` element and has `setAttribute`.
+- `UI.row` gives the group no `aria-labelledby`, so naming the group itself is the only in-call-site option.
+- `mac/control.js` is untouched: one attribute on one group, no kit or behaviour change. `shared/ui-mirror.js` is loaded by `mac/control.html` and `mac/mesh/control.html` only, both with that kit.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression fixture, before the fix (source restored from HEAD with `git checkout -- shared/ui-mirror.js`, no stash; the fixed copy was put back after) | `node shared/test/i18n-mac-mirror.js` | `1` (`AssertionError: en: the mode group is named by its row’s translated label`, `undefined !== 'Show the screen through'`, line 81) |
+| Regression fixture, after the fix | same | `0` (`i18n-mac-mirror: the mode group is named by its translated row label, group only`) |
+| Translations catalog | `node shared/test/i18n.js` | `0` |
+| Mac source-scan translations | `node shared/test/mac-i18n.js` | `0` |
+| Page script loads | `node shared/test/page-scripts.js` | `0` |
+| Profile apps grid | `node shared/test/profile-apps-grid.js` | `0` |
+| Profile apps visibility | `node shared/test/profile-apps-visibility.js` | `0` |
+| Phone apps UI | `node shared/test/phone-apps-ui.test.js` | `0` |
+| Syntax | `node --check shared/ui-mirror.js` · `node --check shared/test/i18n-mac-mirror.js` | `0` · `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The fixture's DOM is a stub; it proves the attribute value equals the translated row text and that the radios are untouched, not what VoiceOver speaks or the browser's accessible-name computation.
+- Only `en` and `zh-CN` run. The other `UI.segmented` gaps in the shared kit (a label argument, row association, initial `aria-checked`, roving focus) are out of scope and were left alone by instruction.
+- No real phone, device or screen input, contacts, real data, signing, push, stash, delegation or heavy build; no `node_modules` install was needed and no build output or DerivedData was produced.
+- Only these checks ran, not the full hosted gate. Scratch was in `~/orca/tmp/mirror-seg-lane` and was deleted at finish; this receipt is the only kept evidence.
