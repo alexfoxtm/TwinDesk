@@ -22107,3 +22107,19 @@ nothing).
 - No Electron launch and no device: Electron, adb and the phone hub are stubbed, and the
   views are plain objects.
 - The queued-event case uses real timers and waits past `SCROLL_MS` (60 ms).
+
+# Receipt: six gated lanes on fork main
+
+- When: 2026-12-16 17:40 ET.
+- Base: `1f27c1eff868952fbf47ba1719a484a2151beb7d`.
+- This commit is the fast-forward of those six lanes onto alexfoxtm/TwinDesk main.
+- 769 `t3/769-mesh-phone-input` `f6335162aeed4337b7a4682f35f92b3c83bde1ae`. Phone input matches the phone by device id, and a queued event keeps the owner captured when it was made. `shared/test/phoneinput.test.js` and `mac/test/phone-bridge-takeover.js` had exited 0.
+- 775 `t3/775-pairsync-live` `7663aa2a4e2c39943514a936021470446aa7b180`. Direct pair.sync only from the live socket. `mac/test/pairsync-replaced-socket.js` had exited 0.
+- 779 `t3/779-fclip-key-live` `a5c72e059cd77f4fb7a87e11deeec4870a911d7d`. FCLIP_KEY only from the live session socket. `mac/test/fclip-key-replaced-socket.js` had exited 0.
+- The three fixes alongside those lanes are the verified small socket guards with no open review:
+  - 770 `t3/770-input-live` `ff0594be463157b11f9a494c981932af850d7605`. Direct input only from the live primary socket. `mac/test/input-replaced-socket.js` had exited 0.
+  - 771 `t3/771-kvm-live` `975aeb6b6ec1ac2ac388371d15094083d6ce587e`. KVM take, link, and layout only from the live session. `mac/test/kvm-replaced-socket.js` had exited 0.
+  - 774 `t3/774-drag-live` `b5860ff474005fef2359be28070fc1640b4ee29f`. A replaced socket cannot start or cancel a drag. `mac/test/dragin-replaced-socket.js` had exited 0.
+- 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
+- The shared suite was not re-run on this combined tip.
+- Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
