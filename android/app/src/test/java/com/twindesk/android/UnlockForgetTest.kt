@@ -5,7 +5,6 @@
 package com.twindesk.android
 
 import android.content.SharedPreferences
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -53,6 +52,16 @@ class UnlockForgetTest {
         assertFalse(prefs(core).contains("host.${h.id}"))
     }
 
+    @Test fun aRefusedTokenKeepsANewerPairingsKey() = use { core ->
+        val h = paired(core)
+        val prefs = prefs(core)
+        prefs.edit().putString("host.${h.id}", "k-new").putString("hostProof.${h.id}", "a-newer-pairing").commit()
+
+        core.onClosed(h, Proto.E.BAD_TOKEN)
+
+        assertTrue("a refused token dropped a newer pairing's key", prefs.contains("host.${h.id}"))
+    }
+
     @Test fun theSamePairingReconnectingKeepsItsKey() = use { core ->
         val h = paired(core)
         core.unlock.onWelcome(h)
@@ -78,14 +87,24 @@ class UnlockForgetTest {
     @Test fun aKeyReplyFromTheOldPairingIsNotWrittenIntoTheNewOne() = use { core ->
         val h = paired(core)
         core.unlock.onWelcome(h)
-        core.unlock.write("staged", ConcurrentHashMap(mapOf(h.id to "k-stage")))
-        core.unlock.write("stagedGen", ConcurrentHashMap(mapOf(h.id to 0)))
+        (core.unlock.read("staged") as StagedKey).stage(h.id, "k-stage", "the-old-pair")
         val again = paired(core, id = h.id, token = "token-two")
         core.unlock.onWelcome(again) // a new pairing lifetime
 
         core.unlock.onMessage("unlock.saved", JSONObject().put("key", "k-stage").put("ok", true))
 
         assertFalse(prefs(core).contains("host.${h.id}"))
+    }
+
+    @Test fun aKeyReplyAfterAReconnectOfTheSamePairIsKept() = use { core ->
+        val h = paired(core)
+        core.unlock.onWelcome(h)
+        (core.unlock.read("staged") as StagedKey).stage(h.id, "k-stage", core.unlock.savedProof(h.id))
+        core.unlock.onWelcome(h) // the same saved pair reconnects
+
+        core.unlock.onMessage("unlock.saved", JSONObject().put("key", "k-stage").put("ok", true))
+
+        assertTrue(prefs(core).getString("host.${h.id}", "") == "k-stage")
     }
 
     @Test fun aPromptAnswerFromTheOldPairingNeitherSignsNorSends() = use { core ->
