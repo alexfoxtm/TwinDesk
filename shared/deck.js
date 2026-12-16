@@ -146,7 +146,12 @@ class Deck {
       // long ago): its whole layout is taken, as before.
       if (!known) return this.setLayout(M.fromDevice(this.layout, m.layout));
       const current = M.forDevice(this.layout, { windows: this.caps.windows });
-      this.setLayout(M.fromDevice(this.layout, M.merge(known, current, M.normalize(m.layout), 'theirs')));
+      const fromPhone = M.normalize(m.layout);
+      const merged = M.merge(known, current, fromPhone, 'theirs');
+      // The phone's next save may carry the same base (it has not seen the answer yet), so what
+      // it sent becomes this session's layout for that base: a change then undone ends undone.
+      this.history.set(base, fromPhone);
+      this.setLayout(M.fromDevice(this.layout, merged));
     });
     on(T.DECK_APPS, () => this._apps());
     on(T.DECK_WINS, () => this._wins());

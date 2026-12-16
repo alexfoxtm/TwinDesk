@@ -19606,3 +19606,44 @@ Each mutation was restored and the file compared by md5 with its copy (one hash)
 - A push while the person is dragging or typing: checked by reading both editors (`Deck.kt` `remember(id)` and `DeckTileEditor`'s `@State` keep the draft across a layout push) and by the synthetic-DOM page tests; not on a device.
 - Multi-device: each computer keeps its own `settings.deck` and its own Deck per phone link; nothing changed there.
 - The whole-app iOS build used the local network cache and a scratch DerivedData; it is a build, not a run.
+
+# Receipt: lane 649 round 2, the three review faults (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f254eb6c-0d6fde1833b20cd3`, branch `t3/649-deck-merge2`, from `td/deck680` (`1adced33`, the two lane 649 commits on today's main). Clean before the work. No push, no stash, no reset.
+- Commits: this section's commit.
+
+## The three faults and their fixes
+
+1. **A change then undone before the answer came back.** Two saves from the phone carried the same base; the second equalled the base, so the merge took the computer's side and the undone change returned (`deck649-undo.js` printed `Changed`). After a save is taken, `shared/deck.js` now stores what the phone sent as this session's layout for that base (`history.set(base, M.normalize(m.layout))`). The phone's next save starts from it: a change then undone ends undone, and a computer edit between the saves survives. The bounded history is unchanged.
+2. **`offscreen()` read `n.parent`.** That property exists only in the stand-in DOM; a browser has `parentElement`, so a page hidden by its container was never seen as hidden. `shared/ui-deck.js` now walks `parentElement`, and `shared/test/ui-deck-merge.js`'s stand-in sets `parentElement` and no longer has `parent`. The stand-in-only property was the only one introduced by the change; the older stand-ins in other Deck tests still carry their own `parent`, which this change does not use.
+3. **A phone editor wrote every field it showed.** The tile editor on both phones saved label, icon, color, w, h and action with the newest layout as base, undoing a field the computer changed meanwhile. The rule is now plain model code on each platform: `DeckPatch.changed(base, now, fields)` (iOS `DeckPatch.swift`, Android `DeckPatch.kt`) returns only the fields that differ (key order ignored, an action one field). The tile editor keeps the tile as it was when it opened and writes that patch onto the live tile by id; a tile that is gone is not written. `Deck.edit` on both phones now saves only when the layout really changed, so an empty patch sends nothing. iOS has only the tile editor (`DeckTileEditor`); its other Deck edits (orientation, swipe, add/delete page, add/delete tile, sets) each write one field or a structural change by id, and the settings toggles one field. Android's only editor writing a whole existing object is `TileEditor`; the others create or remove by id.
+
+## Tests and exits (read from the logs)
+
+| Fault | Test | Before | After |
+|---|---|---|---|
+| 1 | `node shared/test/deck-merge.js` (change+undo, add+delete, and with a computer edit between) | exit 1, `the undo ends undone` (with `history.set` removed) | exit 0 |
+| 1 | `deck649-undo.js` against this tree | printed `Changed` on the base | prints `A` (the old label) |
+| 2 | `node shared/test/ui-deck-merge.js` (30 checks) | exit 1, `a save due while the Deck tab is hidden saves nothing` (with `.parent`) | exit 0 |
+| 2 | `node shared/test/deck-browser-focus.js` (Chrome, 67 checks, the new case 7) | exit 1, case 7 2/4 (with `.parent`) | exit 0, 67/67, 49.8 s |
+| 3 | `ios/test/deck-patch.swift` (`swiftc` Proto + DeckPatch + test) | exit 1, 5 fail (with `changed()` returning every field) | exit 0 |
+| 3 | `android/.../DeckPatchTest` (4 tests) and `DeckSaveBaseTest` (4 tests) | exit 1 (all 4 DeckPatchTest tests) with the base comparison removed | exit 0 |
+| all | `shared/test/deck*.js` and `shared/test/ui-deck*.js` | | exit 0 each (16 files) |
+| all | `ios/test/deck-save.swift` | | exit 0 |
+| all | whole-app iOS typecheck (all 89 sources, iPhoneOS SDK, the network module map from `ios/Vendor`) | | exit 0 (warnings only) |
+
+## Mutations (one rule removed, then restored and compared by md5)
+
+| Rule removed | Test | Exit |
+|---|---|---|
+| `deck.js`: the base keeps what the phone sent | `deck-merge.js` | 1 (`the undo ends undone`) |
+| `ui-deck.js`: `parentElement` in `offscreen()` | `ui-deck-merge.js` | 1 (`a save due while the Deck tab is hidden saves nothing`) |
+| `ui-deck.js`: `parentElement` in `offscreen()` | Chrome case 7 | 1 (2/4, `{"a":"Typed","b":"Beta"}`) |
+| iOS `DeckPatch.changed`: the base comparison | `deck-patch.swift` | 1 (5 fail) |
+| Android `DeckPatch.changed`: the base comparison | `DeckPatchTest` | 1 (4 failed) |
+
+## What was not checked
+
+- No device, screen, tap or drag ran. The tile editors' use of the patch is code-read and typechecked (all iOS sources) or compiled (Android), not driven through their Composables/SwiftUI views; the patch rule itself is tested on both platforms.
+- iOS `Deck.edit`'s no-op guard is code-read and typechecked; Android's is covered by `DeckSaveBaseTest.anEditThatWritesNothingSavesNothing`.
+- Multi-device is unchanged: each computer keeps its own Deck and `settings.deck`.
