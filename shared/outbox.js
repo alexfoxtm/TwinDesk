@@ -28,11 +28,12 @@ const PAUSED_MS = 7 * 86400000;
 class Outbox extends EventEmitter {
   // file: where it's kept (null: memory only, the tests). hours(): settings.files.outboxHours.
   // send(entry): hands an entry to the sender while connected → true when it went.
-  // peer(): {id, name, pair?} of the device connected now, or null (pair: its pairing lifetime, so an
-  // entry never goes to another pairing that takes the same device id). paired(): {id, name} of the
-  // device this one is paired with, for before any has connected since (just updated): files then
-  // wait for it. pairOf(id): the pairing lifetime that device's current stored credential proves,
-  // or '' when it is not paired (the computers' pairing store); absent: no pairing identity here.
+  // peer(): {id, name, pair?} of the device connected now, or null (pair: its pairing lifetime id, a
+  // saved value that survives a token grant, so an entry never goes to another pairing that takes the
+  // same device id). paired(): {id, name} of the device this one is paired with, for before any has
+  // connected since (just updated): files then wait for it. pairOf(id): that device's saved pairing
+  // lifetime id, or '' when it is not paired (or two saved directions disagree); absent: no pairing
+  // identity here.
   constructor({ file = null, hours = () => DEFAULT_HOURS, send, peer, paired = () => null, pairOf = null, now = Date.now } = {}) {
     super();
     Object.assign(this, { file, hours, sendFn: send, peer, paired, pairOf, now });
@@ -125,9 +126,9 @@ class Outbox extends EventEmitter {
   }
 
   // A destination saved before pairing was recorded (an upgraded `last`, or a session with no
-  // pairing value) is proven by the pairing store's current credential. No store here (Mesh), or
-  // one that still has no pairing identity, keeps the old rule; a store that says it is gone
-  // proves nothing, and the send is not promised.
+  // pairing value) is proven by the pairing store's saved lifetime id. No store here (Mesh), or
+  // one that still has no pairing identity, keeps the old rule; a store that says it is gone (or
+  // has two directions that disagree) proves nothing, and the send is not promised.
   _proven(to) {
     if (!to || !to.id || to.pair) return to;
     if (typeof this.pairOf !== 'function') return to;
@@ -160,6 +161,10 @@ class Outbox extends EventEmitter {
     // Keep files to send off: nothing can be kept, so a resumed entry can only go now, explicitly.
     // Otherwise it is left paused, its expiry untouched, for the user to try again or remove.
     if (this.keepMs <= 0) return this._resumeNow(e);
+    // Another lifetime holds the device id right now: it is not this entry's, so Resume reports no
+    // success and leaves it paused, visibly waiting, for the connection it belongs to.
+    const now = this.peer();
+    if (now && now.id && !this._for(e, now)) return false;
     e.state = 'waiting';
     e.at = this.now(); // its wait starts again
     this._changed();
@@ -189,19 +194,6 @@ class Outbox extends EventEmitter {
     const n = this.entries.length;
     this.entries = this.entries.filter((x) => x.id !== id);
     if (n !== this.entries.length) this._changed();
-  }
-
-  // A grant gave the same pair a new token: the entries of that device at the pairing lifetimes it
-  // replaces move with it, so they are not stranded. Only a grant calls this: a manual pairing again,
-  // or Forget and pair, starts with no entry of the old pair (and Forget removed them).
-  rebind(id, oldPairs, pair) {
-    if (typeof id !== 'string' || !id || typeof pair !== 'string' || !pair) return;
-    const from = new Set((oldPairs || []).filter((p) => typeof p === 'string' && p && p !== pair));
-    if (!from.size) return;
-    let moved = 0;
-    for (const e of this.entries) if (e.peer === id && from.has(e.pair)) { e.pair = pair; moved++; }
-    if (this.last && this.last.id === id && from.has(this.last.pair)) { this.last.pair = pair; moved++; }
-    if (moved) this._changed();
   }
 
   // The device was forgotten: nothing it queued may go to it, or to a later device that takes its
