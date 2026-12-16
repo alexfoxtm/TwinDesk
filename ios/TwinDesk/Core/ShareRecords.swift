@@ -11,6 +11,15 @@ struct ShareRecord: Codable, Equatable {
     let id: String // the computer it belongs to ("" for a share made with none paired)
     let salt: String // random per entry: equal pairings still give different proofs
     let proof: String
+    let ask: Bool? // needs an explicit choice: an old record (nil) does not
+
+    init(file: String, id: String, salt: String, proof: String, ask: Bool? = nil) {
+        self.file = file
+        self.id = id
+        self.salt = salt
+        self.proof = proof
+        self.ask = ask
+    }
 }
 
 // What the waiting list needs of its records, so ios/test can run it with a store that fails.
@@ -41,9 +50,10 @@ extension ShareOwner {
         return (0..<16).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &rng)) }.joined()
     }
 
-    static func record(file: String, owner: ShareOwner?) -> ShareRecord {
+    static func record(file: String, owner: ShareOwner?, ask: Bool = false) -> ShareRecord {
         let salt = newSalt()
-        return owner?.record(file: file, salt: salt) ?? ShareRecord(file: file, id: "", salt: salt, proof: "")
+        let proof = owner?.proof(salt: salt) ?? ""
+        return ShareRecord(file: file, id: owner?.id ?? "", salt: salt, proof: proof, ask: ask ? true : nil)
     }
 }
 
