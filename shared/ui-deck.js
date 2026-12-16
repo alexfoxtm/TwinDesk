@@ -54,6 +54,12 @@
       let apps = null; // the app picker's list, asked for once
       let dev = null; // sound devices, Bluetooth devices, displays, levels (deckState)
       let devKey = ''; // a digest of dev as the page now shows it; '' makes the next refresh draw
+      // A held gesture is never redrawn under the pointer: rebuilding the grid detaches the drag
+      // source (the browser then cancels the drag) and the resize handle. A changed fetch that
+      // lands meanwhile is remembered and drawn once the gesture ends.
+      let dragging = false;
+      let resizing = false;
+      let stale = false;
       let can = [];
       let caps = {};
       let saveTimer = null;
@@ -92,6 +98,7 @@
         // claim the whole state (it reads dev's levels and states); a partial one leaves it
         // unknown, so the next refresh draws instead of trusting a mix of two states.
         devKey = withSide ? stateDigest(dev) : '';
+        if (withSide) stale = false;
       }
 
       // ---- spaces and pages ----
@@ -309,8 +316,8 @@
         if (!runs(tl.action)) n.classList.add('cant');
         tileFace(tl, n);
         n.draggable = true;
-        n.ondragstart = (e) => { e.dataTransfer.setData('text/x-deck', tl.id); e.dataTransfer.effectAllowed = 'move'; n.classList.add('dragging'); };
-        n.ondragend = () => n.classList.remove('dragging');
+        n.ondragstart = (e) => { e.dataTransfer.setData('text/x-deck', tl.id); e.dataTransfer.effectAllowed = 'move'; n.classList.add('dragging'); dragging = true; };
+        n.ondragend = () => { n.classList.remove('dragging'); dragging = false; flushStale(); };
         n.onclick = () => { if (selId !== tl.id) tryNote = ''; selId = tl.id; draw(); focusSel(); };
         n.onkeydown = (e) => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); n.onclick(); }
@@ -342,14 +349,29 @@
           last = `${w}x${h}`;
           change(() => { L = M.resize(L, tl.id, w, h); }, { side: false });
         };
-        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); drawSide(); };
+        const up = () => {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          window.removeEventListener('pointercancel', up);
+          resizing = false;
+          if (!flushStale()) drawSide();
+        };
+        resizing = true;
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', up);
+      }
+      // Draw a fetch that landed mid-gesture, once nothing is held any more. Returns whether it drew.
+      function flushStale() {
+        if (dragging || resizing || !stale) return false;
+        stale = false;
+        draw();
+        return true;
       }
       function dropTarget(node, onDrop) {
         node.ondragover = (e) => { if ([...e.dataTransfer.types].includes('text/x-deck')) { e.preventDefault(); node.classList.add('over'); } };
         node.ondragleave = () => node.classList.remove('over');
-        node.ondrop = (e) => { e.preventDefault(); node.classList.remove('over'); const id = e.dataTransfer.getData('text/x-deck'); if (id) onDrop(id); };
+        node.ondrop = (e) => { e.preventDefault(); node.classList.remove('over'); const id = e.dataTransfer.getData('text/x-deck'); dragging = false; if (id) onDrop(id); flushStale(); };
       }
       function luminance(hex) {
         const n = parseInt(hex.slice(1), 16);
@@ -1164,6 +1186,8 @@
           const typing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
           const key = stateDigest(dev);
           if (!L || typing || (key && key === devKey)) return;
+          // A drag or resize in progress keeps its nodes; the fetch is drawn when it ends.
+          if (dragging || resizing) { stale = true; return; }
           // The redraw replaces every node: give the tile that had the keyboard its focus back,
           // and nothing else (a control that was not a tile is not followed).
           const had = document.activeElement;
