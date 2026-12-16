@@ -20623,3 +20623,56 @@ Node: `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH=$HOME/Projects/mj/bobo-audi
 - The shared Gradle 9.8.1 transform cache is missing `material3`'s transformed AAR, so the default `GRADLE_USER_HOME` fails at `checkFullDebugAarMetadata`. I did not touch that cache: the run used an isolated `GRADLE_USER_HOME` (`~/orca/tmp/lane602-gradle-home`) whose `modules-2` and wrapper are symlinked to the real one, under the compile slot.
 - A pairing token rotated between queue and reconnect gives a different lifetime, so an old entry stays listed and is not sent. Entries from the other mode's pairing in the shared `outbox.json` wait for that mode. An older entry with no pairing stays visible for a Remove but is never sent.
 - The `mac/mesh/ipc.js` Forget calls are wiring; the `hub.forgetPeer` → `forgotten` → drop path is what the test drives. Commits are local and not pushed.
+
+## Lane 626: the files that wait for a device that is away
+
+Base `td/waiting626` (3fa9e695, fork main 8a98f6a9 plus the Mac, Multi-device and Android waiting commits). Branch `t3/626-waiting`. Each fix has a regression test that runs the production code, fails on a base archive of `td/waiting626`, and passes here.
+
+### a) Direct Forget ends another device's batch: FIXED
+
+- `mac/filesend.js`: every batch records its device at the start (`b.device`): the session's device in Direct, the scoped peer's id (`server.id`) in Multi-device. `forgetDevice(id)` retires a batch only when that device is `id`; a batch with no device is left alone instead of being retired by whichever device is forgotten. A batch made with no session has no device to attribute, so no Forget can claim it.
+- `mac/test/filesend-outbox-owner.test.js`: a batch made with no session survives `forgetDevice('device-a')`.
+- Base: `not ok 6 - Forget of one device leaves a batch whose device is unknown alone` (`# pass 9, # fail 1`). Here: `# pass 10, # fail 0`.
+
+### b) Multi-device token rotation strands waiting files: FIXED
+
+- `shared/outbox.js`: `rebind(id, oldPairs, pair)` moves that device's entries, and `last`, only from the named old lifetimes; another device on the same old lifetime and the same device under a manual pairing stay.
+- `mac/mesh/pairing.js`: `grantFor` emits `grant {id, oldPairs, pair}` with the old token hashes it keeps (`oldHashes`) and the new lifetime.
+- `mac/mesh/links.js`: `addGrant` on an existing link emits the same event; it moves the entries before saving the new token.
+- `mac/mesh/sendset.js` and `shared/filedrop-mesh.js`: `MeshOutbox.rebind`, and `SendSet` listens on the host pairing and the guest links.
+- One side rotated, the other not: the old token still enters (the host keeps the last two) and the session carries the host's new lifetime; the entries move when the grant reaches the unrotated side. A quit in between: the host saves the pairing before moving entries, so a quit leaves the entries at the old lifetime and the next grant finishes it (the old hash is kept). The guest moves entries before saving the link token, so a quit leaves them on the token the host already made current, and they match when it dials with its old one.
+- Tests: `shared/test/outbox.js` (rebind unit), `shared/test/filedrop-mesh.js` (a `last` record with no pairing is proven and delivered, or refused), `mac/mesh/test/sendset.test.js` (host and guest grant move the entry; the host offers it once the new token connects).
+- Base: `shared/test/outbox.js` exit 1, `TypeError: o7.rebind is not a function`; `mac/mesh/test/sendset.test.js` `FAILED` for both grant tests (`the grant moves it, not strands it`, `the guest link’s grant moves it`). Here: exit 0 for both, all 7 sender-set tests pass.
+
+### c) MeshOutbox queued what it could never send: FIXED
+
+- `shared/filedrop-mesh.js`: when it has a `pairOf`, `MeshOutbox` gives it to `Outbox`, so a `last` destination with no pairing is proven or refused at once. With no pairing store the old rule stays.
+- `shared/test/filedrop-mesh.js`: a `last` record with no pairing gets the proven pairing and is delivered; when the store proves nothing, `add` returns `null` and no entry waits.
+- Base: exit 1, `AssertionError: the store proves the pairing now` (actual `undefined`, expected `'pair-a'`). Here: exit 0.
+
+### d) docs/protocol.md
+
+The two overlapping paragraphs are one. It says a grant moves entries on both sides, that a manual pairing or Forget and pair inherits none, that an unrotated side still connects with its old token, and that Android's `Files.Waiting` records the computer and its pairing lifetime (no longer "names only the computer"). New wording beyond the merge is the grant sentence and the Android correction; the rest is the two paragraphs' own text. `docs/multi-device.md` names the grant in its outbox line, and `docs/tests.md` rows 324-325 carry the new cases.
+
+### Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Shared outbox | `node shared/test/outbox.js` | `0` |
+| Mesh outbox | `node shared/test/filedrop-mesh.js` | `0` |
+| Mesh sender set | `node mac/mesh/test/sendset.test.js` | `0` (7 passed) |
+| Guest Forget | `node mac/test/filesend-guest-forget.test.js` | `0` (4 passed) |
+| Direct outbox owner | `node --test mac/test/filesend-outbox-owner.test.js` | `0` (10 passed) |
+| Auto-join | `node mac/mesh/test/autojoin.test.js` | `0` |
+| Re-grant | `node mac/mesh/test/regrant.test.js` | `0` |
+| Syntax | `node --check` on every changed `.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+Node: `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules`. The base runs used a detached worktree of `td/waiting626` in `~/orca/tmp/lane626-base` with only these test files copied in, then removed with `git worktree remove --force`.
+
+### Limits
+
+- No device, radio or transfer: a stub server and synthetic contexts for Direct, a real hub over loopback and a raw client for Multi-device. Nothing was signed, installed or sent.
+- A token rotated by a grant now moves the entries. A manual pairing again (not a grant) still leaves an old entry listed and unsent, and an entry from the other mode's pairing in the shared `outbox.json` waits for that mode.
+- If the app quits between the host's pairing save and the outbox move, the entries stay at the old lifetime until the next grant; if the grant is never sent again, they stay listed and unsent.
+- Android's `Files.Waiting` was not changed: this lane's rotation events are the Mac's.
