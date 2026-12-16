@@ -54,8 +54,46 @@ const { Engine } = require('../fx2-engine.js');
     const e = new Engine((m) => { if (m.ev === 'port') res({ port: m.port, e }); });
     e.handle({ op: 'listen', tls, port: want });
   });
-  const want = await freePort();
-  const a = await portOf(want);
+  // The engine keeps its server private until it is listening, so watch the one it creates to
+  // learn why a bind missed, and always put https.createServer back.
+  const bind = async (want) => {
+    const https = require('https');
+    const codes = [];
+    const real = https.createServer;
+    https.createServer = (...args) => {
+      const s = real(...args);
+      s.on('error', (e) => codes.push(e.code));
+      return s;
+    };
+    try { return { ...(await portOf(want)), code: codes[0] }; } finally { https.createServer = real; }
+  };
+  // Another test in the parallel suite can take the probed port between probe and bind, so retry
+  // the pair, bounded, and only when the first bind really met EADDRINUSE; the fallback server it
+  // left listening is closed before the next round.
+  const hold = async (probe, tryBind, max = 5) => {
+    let want, a;
+    for (let i = 0; i < max; i += 1) {
+      want = await probe();
+      a = await tryBind(want);
+      if (a.port === want || a.code !== 'EADDRINUSE') break;
+      if (a.e.server) a.e.server.close();
+    }
+    return { want, a };
+  };
+  // The policy itself, without sockets: a lost port is retried and its server closed; any other miss is not.
+  {
+    const closed = [];
+    let n = 0;
+    const r = await hold(async () => 1000 + n, async (p) => (n++ ? { port: p }
+      : { port: p + 1, code: 'EADDRINUSE', e: { server: { close: () => closed.push(p) } } }));
+    assert.equal(r.a.port, r.want, 'a competing bind is retried');
+    assert.deepEqual(closed, [1000], 'the stray server is closed');
+    let tries = 0;
+    const miss = await hold(async () => 2000, async (p) => { tries += 1; return { port: p + 1, code: 'EACCES', e: { server: null } }; });
+    assert.equal(tries, 1, 'an unrelated mismatch is not retried');
+    assert.notEqual(miss.a.port, miss.want);
+  }
+  const { want, a } = await hold(freePort, bind);
   assert.equal(a.port, want, 'the port it had');
   const b = await portOf(want); // taken by a
   assert.ok(b.port > 0 && b.port !== want, 'taken: any port');

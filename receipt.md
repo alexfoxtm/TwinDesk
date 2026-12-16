@@ -13349,3 +13349,40 @@ The outbox selector uses its row’s translated Keep files to send label. The sh
 - node shared/test/outbox.js exited 0.
 
 These checks cover the renderer fixture and outbox logic. They do not measure screen-reader speech or real transfers.
+
+---
+
+# Receipt: the files-fallback port fixture retries only a lost port (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-32a1ca9d-0c0c977ad55cd251`, branch `t3/integrate-pinned-test-receipt`.
+- Base: fast-forward `94eb6cd1..284e23dd` on a clean checkout (`git merge --ff-only 284e23dd`). No push, no stash.
+- Integrated: `bd37254a..59e5f1b3`, the exact test file only: `git checkout 59e5f1b3 -- shared/test/files-fallback.js` (+40/−2). No other path from the range was taken, and no production file changed.
+- Files: `shared/test/files-fallback.js`, this receipt.
+
+## What the integrated test pins
+
+The fixture probed a free port and then asked the engine to listen on it; a parallel suite can take the port in between, so the engine falls back and `assert.equal(a.port, want, 'the port it had')` fails. The fix retries the probe and bind pair, bounded at 5 rounds, only when the first bind really met EADDRINUSE, closing the fallback server before the next round. The engine keeps its server private until it is listening, so the fixture reads the first bind error code by watching `https.createServer` and always restores it. Both exact port assertions are unchanged. A synthetic block pins the policy without sockets: a competing bind is retried and its stray server closed; an EACCES miss is not retried.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Integrated fixture | `node shared/test/files-fallback.js` | 0 (`files-fallback: ok`) |
+| Proof, synthetic port pool | `node proof.js` (in `~/orca/tmp/fb-port-race`) | 0 (`proof: ok`) |
+| Real Engine, a competing listener takes the first probed port | `node real-race.js` (same folder) | 0 (`files-fallback: ok`) |
+| Real Engine, a non-EADDRINUSE miss | `node real-mismatch.js` (same folder) | 1, expected (`AssertionError: the port it had`) |
+| Syntax | `node --check shared/test/files-fallback.js` | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+`proof.js` shows the old fixture standalone passing, then failing under one competing bind at `the port it had` (want 54905, engine 54906), and the second assertion failing too (`taken: any port`, b.port 54905); the retrying version wins after two steals (`{want: 54907, a: 54907, b: 54908, rounds: 3}`).
+
+## Docs
+
+- `docs/tests.md` needs no change: no row names `files-fallback`, and the product behavior it covers is unchanged. No other doc line was made false by the integrated test.
+
+## Limits
+
+- `real-mismatch.js` was generated against another checkout (`t3-b227ffa0-8db531b62aef7334`); its first listen fails on a fake TLS key and certificate (`PEM routines::no start line`), not EACCES as its header comment says. It still proves a non-EADDRINUSE miss is not retried (its probe would throw on a second try, and it did not), while the committed fixture's synthetic block is what pins EACCES by code.
+- The proof scripts are synthetic or scratch-only: `proof.js` uses no sockets, and the real ones exercise the Engine from the other checkout, not this one.
+- Only this fixture ran, not the full hosted gate or any Mac, Android or iOS build.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git actions are the fast-forward, the file checkout and one local commit.
