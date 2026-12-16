@@ -82,6 +82,9 @@
       const space = () => L.spaces.find((s) => s.id === spaceId) || L.spaces[0];
       const page = () => { const s = space(); return s.kind === 'tiles' ? (s.pages.find((p) => p.id === pageId) || s.pages[0]) : null; };
       const sel = () => (page() && page().tiles.find((x) => x.id === selId)) || null;
+      // A control drawn earlier may act after a layout push changed or removed its tile. It never
+      // acts on the node it closed over: the tile is looked up by its id in the current layout.
+      const tileHere = (id) => { const p = page(); return !!(p && p.tiles.some((x) => x.id === id)); };
 
       // An edit: applied, normalized, drawn and saved (a moment later, once per burst of typing).
       function change(fn, { side: redrawSide = true } = {}) {
@@ -134,7 +137,8 @@
         // A newer modal collapses every open menu through these hooks. A menu registers only
         // while it is open: closing it leaves nothing behind for the modal to walk.
         const dismissers = window.__menuDismissers || (window.__menuDismissers = new Set());
-        const dismissForModal = () => { if (menu.classList.contains('open')) setOpen(false); };
+        // Idempotent: a hook can run after the menu was already closed directly.
+        const dismissForModal = () => { setOpen(false); };
         // Every open and close goes through here, so the trigger's answer never disagrees with
         // the menu's class.
         const setOpen = (on) => {
@@ -229,7 +233,7 @@
         plus.setAttribute('aria-label', t('Add a page'));
         pagesBar.replaceChildren(...s.pages.map((p) => {
           const b = chip(p.name, p.id === page().id, () => { pageId = p.id; selId = ''; draw(); });
-          dropTarget(b, (id) => change(() => { L = M.move(L, id, p.id); }));
+          dropTarget(b, (id) => { if (!tileHere(id)) return; change(() => { L = M.move(L, id, p.id); }); });
           return b;
         }), plus);
       }
@@ -263,7 +267,7 @@
               // takes the keyboard, so choosing an action never leaves the focus on the body.
               focusSel();
             });
-            dropTarget(cell, (id) => change(() => { L = M.move(L, id, p.id, x, y); }));
+            dropTarget(cell, (id) => { if (!tileHere(id)) return; change(() => { L = M.move(L, id, p.id, x, y); }); });
             grid.append(cell);
           }
         }
@@ -397,7 +401,22 @@
         }
         return n;
       }
-      const focusSel = () => setTimeout(() => { const s = stage.querySelector('.deck-tile.selected'); if (s) s.focus(); }, 0);
+      // A dialog that is on screen owns the keyboard, whether or not it holds the focus yet.
+      const modalUp = () => [...document.body.querySelectorAll('[aria-modal="true"]')]
+        .filter((n) => n.getAttribute && n.getAttribute('aria-modal') === 'true')
+        .some((n) => !n.hidden && (!n.getClientRects || n.getClientRects().length > 0));
+      const focusSel = () => {
+        const from = document.activeElement;
+        setTimeout(() => {
+          // The focus is put back a moment after the redraw, but only if nothing else happened
+          // meanwhile: a dialog shown in that moment keeps the keyboard, and so does a control
+          // the person moved to.
+          if (document.activeElement !== from) return;
+          if (modalUp()) return;
+          const s = stage.querySelector('.deck-tile.selected');
+          if (s) s.focus();
+        }, 0);
+      };
       // Drag the corner: the tile covers the cells up to the one under the pointer (where they're free).
       function resizeDrag(e, tl, grid) {
         e.preventDefault();
@@ -418,6 +437,10 @@
         const mine = (ev) => pid == null || !ev || ev.pointerId == null || ev.pointerId === pid;
         const move = (ev) => {
           if (!mine(ev)) return;
+          // A layout push may have deleted the tile this session started on. M.resize would
+          // refuse it, but change() would still save the whole layout, and that save would drop
+          // the phone's next push. End the gesture instead: it changes and saves nothing.
+          if (!tileHere(tl.id)) { finish(); return; }
           const w = Math.max(1, Math.min(M.SPAN, Math.floor((ev.clientX - r.left) / cw) - tl.x + 1));
           const h = Math.max(1, Math.min(M.SPAN, Math.floor((ev.clientY - r.top) / ch) - tl.y + 1));
           if (`${w}x${h}` === last) return;
@@ -479,6 +502,16 @@
         // for the next tick.
         return paint();
       }
+      // paint() refuses while a field is being typed in. Nothing else retries on a page with no
+      // polling widget, so the deferred layout is drawn once the field is left.
+      document.addEventListener('focusout', () => {
+        setTimeout(() => {
+          if (!stale) return;
+          const a = document.activeElement;
+          if (a && a.matches && a.matches('input, textarea, select') && body.contains(a)) return;
+          flushStale();
+        }, 0);
+      });
       function dropTarget(node, onDrop) {
         node.ondragover = (e) => { if ([...e.dataTransfer.types].includes('text/x-deck')) { e.preventDefault(); node.classList.add('over'); } };
         node.ondragleave = () => node.classList.remove('over');
@@ -549,7 +582,12 @@
         return s.el;
       };
       const panel = (title, kids) => el('section', { class: 'deck-panel' }, [el('h3', { text: title }), ...kids]);
-      function remove(id) { change(() => { const p = page(); p.tiles = p.tiles.filter((x) => x.id !== id); selId = ''; }); }
+      function remove(id) {
+        // The tile may be gone already (a layout push while its control was on screen): nothing
+        // to remove, and no save of a layout that did not change.
+        if (!tileHere(id)) return;
+        change(() => { const p = page(); p.tiles = p.tiles.filter((x) => x.id !== id); selId = ''; });
+      }
 
       // The Size radios as the side last drew them, and the tile they describe. A resize changes
       // only the selected tile's size, so its controls are updated in place rather than by
@@ -606,7 +644,14 @@
           );
           return;
         }
-        const set = (fn, o) => change(() => fn(sel()), o);
+        const set = (fn, o) => {
+          // The side may outlive its tile (a deferred layout push): act on the tile as it is now,
+          // and do nothing at all when it is gone.
+          const x = sel();
+          if (!x) return false;
+          change(() => fn(x), o);
+          return true;
+        };
         const a = tl.action;
         const entry = C.entry(a);
         const actionRow = el('button', { class: 'deck-action-row', attrs: { 'data-focus-key': `action:${p.id}:${tl.id}` } }, [
@@ -643,8 +688,10 @@
             // arrow key on a tile whose only pickable size is the one it has). The checked size
             // is read live: a resize updates the radios in place.
             if (x.on) return;
+            const cur = sel();
+            if (!cur || cur.id !== tl.id) return; // the tile this panel was drawn for is gone
             sizeFocus = `${w}x${h}`;
-            change(() => { L = M.resize(L, tl.id, w, h); });
+            change(() => { L = M.resize(L, cur.id, w, h); });
           };
           return x;
         });
@@ -684,26 +731,35 @@
         const note = el('span', { class: `deck-try-note${tryNote.startsWith('!') ? ' bad' : ''}`, text: tryNote.replace(/^!/, ''), attrs: { 'aria-live': 'polite' } });
         rows.push(el('div', { class: 'deck-actions' }, [
           UI.button(t('Try on this computer'), async () => {
-            const k = sel().action.k;
+            const cur = sel();
+            if (!cur) return;
+            const k = cur.action.k;
             if (M.DEVICE.includes(k)) tryNote = t('This one works on the phone');
             else if (k === 'slider') tryNote = t('Drag it on the phone');
             else {
-              const r = await api.deckRun(sel().action);
+              const r = await api.deckRun(cur.action);
               tryNote = r && r.ok ? t('Done') : `!${(r && r.why) || t('It didn’t work')}`;
               if (r && r.ok) refresh();
             }
-            drawSide();
+            // A held gesture keeps its nodes: the note is drawn when it ends.
+            if (heldGesture()) stale = true; else drawSide();
           }, 'small'),
           note, el('span', { class: 'deck-spacer' }),
-          UI.button(t('Duplicate'), () => change(() => {
-            const p2 = page();
-            const f = M.free(p2, tl.w, tl.h);
-            const g = f || M.free(p2, 1, 1);
-            if (!g) return;
-            const id = M.newId();
-            p2.tiles.push({ ...JSON.parse(JSON.stringify(tl)), id, x: g.x, y: g.y, ...(f ? {} : { w: 1, h: 1 }) });
-            selId = id;
-          }), 'small'),
+          UI.button(t('Duplicate'), () => {
+            // The panel is not redrawn by a resize, so the tile it closed over can be a size
+            // behind: copy the tile as the layout has it now, and nothing when it is gone.
+            const src = sel();
+            if (!src) return;
+            change(() => {
+              const p2 = page();
+              const f = M.free(p2, src.w, src.h);
+              const g = f || M.free(p2, 1, 1);
+              if (!g) return;
+              const id = M.newId();
+              p2.tiles.push({ ...JSON.parse(JSON.stringify(src)), id, x: g.x, y: g.y, ...(f ? {} : { w: 1, h: 1 }) });
+              selId = id;
+            });
+          }, 'small'),
           UI.button(t('Delete'), () => remove(tl.id), 'small destructive'),
         ]));
         side.replaceChildren(panel(t('Tile'), rows));
@@ -1062,33 +1118,43 @@
           key: prev.getAttribute('data-focus-key'),
         } : {};
         // What a person can still reach: drawn, not hidden or inert itself, not inside
-        // something hidden or inert, and not disabled. A found opener that fails this is not
-        // focused. Self and ancestors are checked apart so each rule is its own.
-        const reachable = (n) => !!n && n.isConnected !== false && !n.disabled && !n.hidden && !n.inert
+        // something hidden or inert, not disabled, shown (a visibility:hidden control is not
+        // focusable), and with a box. A found opener that fails this is not focused. Self and
+        // ancestors are checked apart so each rule is its own.
+        const shown = (n) => {
+          if (n.style && (n.style.visibility === 'hidden' || n.style.display === 'none')) return false;
+          if (typeof getComputedStyle !== 'function') return true;
+          try { const cs = getComputedStyle(n); return !cs || (cs.visibility !== 'hidden' && cs.display !== 'none'); } catch (_) { return true; }
+        };
+        const reachable = (n) => !!n && n.isConnected !== false && !n.disabled && !n.hidden && !n.inert && shown(n)
           && !(n.parentElement && n.parentElement.closest && n.parentElement.closest('[hidden], [inert]'))
           && (!n.getClientRects || n.getClientRects().length > 0);
         // The opener's section is recorded while it is still attached. A browser clears a
         // removed node's parent, so on close closest() on a redrawn-away opener finds nothing
         // and the focus would fall to the page body; the live section is looked up by name.
         const sectionAt = prev && prev.closest ? (prev.closest('.deck-side') ? 'side' : prev.closest('.deck-stage') ? 'stage' : null) : null;
-        const opener = () => {
+        // Give the keyboard back, in order: the opener's live equivalent, the first control of
+        // its section, then the opener itself. A candidate is used only when the focus actually
+        // moved to it: a hidden or disabled control refuses it, and the next one is tried.
+        const backTo = () => {
           const p = page();
           if (!p || p.id !== pageAt) return null;
           let again = null;
           if (from.tile) again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === from.tile);
           if (!again && from.cell) again = [...stage.querySelectorAll('.deck-cell')].find((n) => n.getAttribute('data-cell') === from.cell);
           if (!again && from.key) again = [...side.querySelectorAll('[data-focus-key]')].find((n) => n.getAttribute('data-focus-key') === from.key);
-          if (reachable(again)) return again;
-          // The opener was redrawn away, disabled or hidden while the sheet was open: the first
-          // control a person can reach in the same part of the Deck takes the keyboard, never
-          // the page body. The page guard above stays first: another page's look-alike is not it.
           const area = sectionAt === 'side' ? side : sectionAt === 'stage' ? stage : null;
-          if (area) {
-            const fallback = [...area.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
-              .find((n) => n.getAttribute('tabindex') !== '-1' && reachable(n));
-            if (fallback) return fallback;
+          const list = [
+            again,
+            ...(area ? [...area.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')].filter((n) => n.getAttribute('tabindex') !== '-1') : []),
+            prev,
+          ];
+          for (const n of list) {
+            if (!n || n === document.body || !reachable(n) || typeof n.focus !== 'function') continue;
+            n.focus();
+            if (document.activeElement === n) return n;
           }
-          return reachable(prev) && prev !== document.body ? prev : null;
+          return null;
         };
         let group = '';
         let q = '';
@@ -1110,9 +1176,8 @@
           inertOn(false);
           // A newer modal above the sheet owns the keyboard: while it is open the focus stays
           // where it is (inside it, or on the body) instead of being pulled back behind it.
-          if ([...document.body.querySelectorAll('[aria-modal="true"]')].some((n) => n !== sheet && !n.hidden && n.getClientRects().length)) return;
-          const back = opener();
-          if (back && back.focus) back.focus();
+          if (modalUp()) return;
+          backTo();
         };
         const sheet = el('div', { class: 'deck-sheet', attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('Choose an action') } }, [
           el('header', {}, [el('h2', { text: forMacro ? t('Add a step') : current ? t('Change action') : t('New tile') }), search, UI.button(t('Cancel'), close, 'small')]),
@@ -1139,7 +1204,14 @@
                 el('span', { class: 'deck-action-text' }, [el('strong', { text: t(C.text(x.name, platform)) }), el('span', { text: ok ? t(C.text(x.desc, platform)) : t(av.why || 'Not on this computer') })]),
                 x.local ? el('span', { class: 'deck-badge', text: t('Stays on this computer') }) : null,
               ]);
-              b.onclick = () => { close(); onPick(M.action(JSON.parse(JSON.stringify(x.action))), x); };
+              b.onclick = () => {
+                close();
+                onPick(M.action(JSON.parse(JSON.stringify(x.action))), x);
+                // The pick redraws the page and replaces the control it was opened from. Only a
+                // side control is found again by its stable key; a grid cell's tile is focused
+                // by focusSel, a moment later.
+                if (from.key && !modalUp()) backTo();
+              };
               out.push(b);
             }
           }
@@ -1147,8 +1219,19 @@
         }
         function drawGroups() {
           groups.replaceChildren(...[{ id: '', name: 'All' }, ...C.GROUPS].filter((g) => !g.id || entries.some((x) => x.group === g.id)).map((g) => {
-            const b = el('button', { class: `deck-sheet-group${group === g.id ? ' on' : ''}`, text: t(g.name) });
-            b.onclick = () => { group = g.id; q = ''; search.value = ''; drawGroups(); drawList(); list.scrollTop = 0; };
+            const b = el('button', { class: `deck-sheet-group${group === g.id ? ' on' : ''}`, text: t(g.name), attrs: { 'data-group': g.id } });
+            b.onclick = () => {
+              group = g.id;
+              q = '';
+              search.value = '';
+              drawGroups();
+              drawList();
+              list.scrollTop = 0;
+              // The whole group row was just replaced: the chosen group itself keeps the
+              // keyboard instead of dropping it on the page body.
+              const again = groups.querySelector(`[data-group="${g.id}"]`);
+              if (again) again.focus();
+            };
             return b;
           }));
         }

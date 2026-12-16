@@ -739,3 +739,155 @@ test('one Escape closes only the topmost dialog, and the picker keeps the rest',
   assert.ok(!h.shade(), 'the picker closes on the next Escape');
   assert.ok(h.document.activeElement === opener, 'and the opener has the focus back');
 });
+
+// ---- what a pick does after it closes: where the keyboard goes, and the late focus ----
+
+const pickEnabled = (h) => {
+  const pick = h.sheet().querySelectorAll('.deck-sheet-item').find((n) => !n.disabled);
+  assert.ok(pick, 'an action can be chosen');
+  return pick;
+};
+
+test('choosing an action through Change action keeps the keyboard on the redrawn row', () => {
+  const h = mount();
+  h.render(state(layout()));
+  selectTile(h, 'one');
+  const row = h.side().querySelector('.deck-action-row');
+  row.focus();
+  row.onclick();
+  pickEnabled(h).onclick();
+  const again = h.side().querySelector('.deck-action-row');
+  assert.ok(again && again !== row, 'the pick redrew the row');
+  assert.equal(h.document.activeElement === again, true, 'the same tile’s Change action row has the keyboard');
+  assert.equal(h.document.activeElement === h.document.body, false, 'never the body');
+});
+
+test('choosing an action through Add a step keeps the keyboard on the redrawn button', () => {
+  const h = mount();
+  const l = macroLayout();
+  h.render({ deck: { layout: l, can: ['text'], caps: {}, platform: 'mac', surface: ['Pixel'] } });
+  selectTile(h, 'steps');
+  const find = () => sideButtons(h).find((b) => /^Add a step/.test(b.textContent));
+  const add = find();
+  add.focus();
+  add.onclick();
+  pickEnabled(h).onclick();
+  const again = find();
+  assert.ok(again && again !== add, 'the pick redrew the button');
+  assert.equal(h.document.activeElement === again, true, 'the Add a step button has the keyboard back');
+  assert.equal(h.document.activeElement === h.document.body, false, 'never the body');
+});
+
+test('choosing a picker group keeps the keyboard on that group', () => {
+  const h = mount();
+  h.render(state(layout()));
+  open(h);
+  const group = h.sheet().querySelectorAll('.deck-sheet-group').find((n) => n.getAttribute('data-group'));
+  assert.ok(group, 'a named group is drawn');
+  group.onclick();
+  const again = h.sheet().querySelector(`[data-group="${group.getAttribute('data-group')}"]`);
+  assert.ok(again && again !== group, 'the group row was redrawn');
+  assert.equal(h.document.activeElement === again, true, 'the chosen group has the keyboard');
+  assert.equal(h.document.activeElement === h.document.body, false, 'never the body');
+});
+
+test('choosing an action after the device deleted the selected tile does nothing and does not throw', () => {
+  const h = mount();
+  h.render(state(layout()));
+  selectTile(h, 'one');
+  const row = h.side().querySelector('.deck-action-row');
+  row.focus();
+  row.onclick();
+  h.render(state(M.normalize({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 4, rows: 4, tiles: [] }] }] })));
+  assert.doesNotThrow(() => pickEnabled(h).onclick());
+  h.advance(300);
+  assert.equal(h.saves.length, 0, 'nothing was saved');
+});
+
+test('a dialog shown before the late focus keeps it', () => {
+  const h = mount({ updater: true });
+  h.render(state(layout()));
+  open(h);
+  pickEnabled(h).onclick();
+  h.window.UpdaterModal.show({ latest: '3.3.4-172', current: '3.3.4-168', releaseNotes: '' });
+  const overlay = h.document.body.children.find((n) => hasClass(n, 'updater-overlay'));
+  h.advance(0);
+  assert.equal(h.document.activeElement === overlay._refs.updateBtn, true, 'the dialog keeps the keyboard');
+  assert.equal(h.document.activeElement === h.stage().querySelector('.deck-tile.selected'), false, 'not the tile behind it');
+
+  // The dialog can be up with nothing focused: the focus must still not land behind it.
+  const h2 = mount({ updater: true });
+  h2.render(state(layout()));
+  open(h2);
+  pickEnabled(h2).onclick();
+  h2.window.UpdaterModal.show({ latest: '3.3.4-172', current: '3.3.4-168', releaseNotes: '' });
+  h2.document.activeElement = h2.document.body;
+  h2.advance(0);
+  assert.equal(h2.document.activeElement === h2.stage().querySelector('.deck-tile.selected'), false, 'a dialog on screen keeps the late focus off the tile even with nothing focused');
+});
+
+test('the late focus does not follow when the keyboard has moved on', () => {
+  const h = mount();
+  h.render(state(layout()));
+  open(h);
+  pickEnabled(h).onclick();
+  const moved = h.side().querySelector('button');
+  moved.focus();
+  h.advance(0);
+  assert.equal(h.document.activeElement === moved, true, 'the control the person moved to keeps it');
+});
+
+test('a redrawn opener that is inert itself, hidden by visibility or has no box hands the focus to its section', async () => {
+  const cases = {
+    'inert itself': (again) => { again.inert = true; },
+    'visibility hidden': (again) => { again.style.visibility = 'hidden'; },
+    'no box': (again) => { again.getClientRects = () => []; },
+  };
+  for (const [name, mutate] of Object.entries(cases)) {
+    const pending = [];
+    const h = mount({ deckState: () => new Promise((res) => pending.push(res)) });
+    h.render(state(layout()));
+    selectTile(h, 'one');
+    const row = h.side().querySelector('.deck-action-row');
+    row.focus();
+    row.onclick();
+    pending.shift()({ dark: true });
+    await h.settle();
+    const again = h.side().querySelector('.deck-action-row');
+    assert.ok(again && again !== row, `${name}: the redraw replaced the opener`);
+    mutate(again);
+    assert.equal(h.press('Escape'), true);
+    assert.ok(h.document.activeElement !== again, `${name}: the unreachable opener is not focused`);
+    assert.ok(h.document.activeElement !== h.document.body, `${name}: never the page body`);
+    assert.ok(h.side().contains(h.document.activeElement), `${name}: a control of the section takes it`);
+  }
+});
+
+test('the fallback skips a control that is not a tab stop', async () => {
+  const pending = [];
+  const h = mount({ deckState: () => new Promise((res) => pending.push(res)) });
+  h.render(state(layout()));
+  selectTile(h, 'one');
+  const row = h.side().querySelector('.deck-action-row');
+  row.focus();
+  row.onclick();
+  pending.shift()({ dark: true });
+  await h.settle();
+  h.side().querySelector('.deck-action-row').disabled = true;
+  const earlier = h.el('button', { text: 'Earlier' });
+  earlier.setAttribute('tabindex', '-1');
+  h.side().prepend(earlier);
+  assert.equal(h.press('Escape'), true);
+  assert.ok(h.document.activeElement !== earlier, 'a -1 tab stop is not the fallback');
+  assert.ok(h.document.activeElement !== h.document.body, 'never the page body');
+});
+
+test('closing the picker removes its key listener', () => {
+  const h = mount();
+  h.render(state(layout()));
+  open(h);
+  assert.equal(h.listeners.filter((x) => x.type === 'keydown').length, 1, 'the picker listens while it is open');
+  assert.equal(h.press('Escape'), true);
+  assert.equal(h.listeners.filter((x) => x.type === 'keydown').length, 0, 'and not after it closed');
+  assert.equal(h.press('Tab'), false, 'a key after the close is not handled');
+});

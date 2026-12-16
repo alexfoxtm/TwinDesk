@@ -73,6 +73,7 @@ function makeNode(tag, props = {}, children = [], doc = () => null) {
     },
     getClientRects() { return [{}]; },
     getBoundingClientRect() { return { left: 0, top: 0, right: 700, bottom: 400, width: 700, height: 400 }; },
+    scrollIntoView() {},
     get firstChild() { return this.children[0]; },
     classList: {
       add(c) { if (!hasClass(n, c)) n.className = `${n.className} ${c}`.trim(); },
@@ -136,6 +137,8 @@ function mount() {
   const removeFrom = (m) => (type, fn) => { const a = m.get(type) || []; const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); };
   const win = (type, ev) => { for (const fn of [...(winL.get(type) || [])]) fn(ev); };
   const winCount = (type) => (winL.get(type) || []).length;
+  const docEvent = (type, ev) => { for (const fn of [...(docL.get(type) || [])]) fn(ev); };
+  const docCount = (type) => (docL.get(type) || []).length;
 
   const saves = [];
   let dev = { mix: [{ name: 'Music', level: 0.4, muted: false }], volume: 0.4, displays: [], bt: { radio: true, devices: [] }, agents: { sessions: [], usage: [] }, builds: [] };
@@ -149,7 +152,7 @@ function mount() {
       deckObs: async () => null, deckSetObs: async () => ({}),
     },
     tab: (def) => tabs.push(def),
-    button: (label) => el('button', { text: label }),
+    button: (label, onClick) => { const b = el('button', { text: label }); b.onclick = onClick; return b; },
     card: (title, children = []) => el('div', { class: 'card' }, children),
     row: (label, hint, controls = []) => el('div', { class: 'row' }, controls),
     segmented: () => ({ el: el('div', { class: 'seg' }), set() {} }),
@@ -193,7 +196,7 @@ function mount() {
   };
   return {
     body, render, document, stats, reset, counts, saves, settle, tick, advance, tile, stage, cellAt, page,
-    win, winCount, transfer, dev: () => dev, el,
+    win, winCount, docEvent, docCount, transfer, dev: () => dev, el,
   };
 }
 
@@ -211,6 +214,11 @@ const withBuild = () => ({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles
   { id: 'bld', x: 0, y: 0, w: 2, h: 2, label: 'Build', action: { k: 'widget', what: 'build' } },
   { id: 'mix', x: 2, y: 2, w: 2, h: 2, label: 'Mixer', action: { k: 'widget', what: 'mixer' } },
 ] }] }] });
+// One 1x1 tile with room around it, for a resize that changes its size.
+const small = () => ({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 4, rows: 4, tiles: [
+  { id: 'one', x: 0, y: 0, w: 1, h: 1, label: 'One', action: { k: 'volume', what: 'up' } },
+] }] }] });
+const sideButton = (h, prefix) => flat(h.body).find((n) => n.tag === 'button' && String(n.textContent).startsWith(prefix));
 const state = (l) => ({ deck: { layout: l, can: [], caps: {}, platform: 'mac', surface: ['Pixel'] } });
 const barWidth = (n) => { const bar = flat(n).find((x) => hasClass(x, 'deck-tile-bar')); return bar && bar.firstChild && bar.firstChild.style.width; };
 const sizeOn = (h) => {
@@ -790,6 +798,202 @@ async function check(name, fn) {
     await check('a detached drag source is cleared and the changed refresh paints', () => {
       assert.equal(barWidth(h.tile('Mixer')), '90%');
       assert.equal(h.winCount('blur'), 0, 'the drag blur handler is released');
+    });
+  }
+
+  // 22. A side control that was drawn before a resize acts on the tile as it is now, not on the
+  //     node it closed over: Duplicate copies the size the resize just set.
+  {
+    const h = mount();
+    h.render(state(small()));
+    await h.settle();
+    resizeTile(h, 'One', 150, 150); // 2x2 with 100x100 cells
+    h.win('pointerup', { pointerId: 31 });
+    const dup = sideButton(h, 'Duplicate');
+    assert.ok(dup, 'the side has a Duplicate button');
+    dup.onclick();
+    h.advance(300);
+    await check('Duplicate copies the size a resize just set', () => {
+      const tiles = h.page().tiles;
+      assert.equal(tiles.length, 2, 'the tile was copied');
+      const copy = tiles.find((x) => x.id !== 'one');
+      assert.deepEqual([copy.w, copy.h], [2, 2]);
+    });
+  }
+
+  // 23. A drop of a tile the phone deleted changes and saves nothing, so the phone's next push
+  //     is not dropped behind a queued save.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    const src = h.tile('Volume');
+    const dt = h.transfer();
+    src.ondragstart({ dataTransfer: dt });
+    const pushed = layout();
+    pushed.spaces[0].pages[0].tiles = pushed.spaces[0].pages[0].tiles.filter((x) => x.id !== 'other');
+    h.render(state(pushed)); // deferred; L now has no 'other'
+    const cell = h.cellAt(6, 0);
+    cell.ondragover({ preventDefault() {}, dataTransfer: dt });
+    const saves = h.saves.length;
+    cell.ondrop({ preventDefault() {}, dataTransfer: dt });
+    // The phone's next push arrives inside the 300 ms a buggy save would hold.
+    const next = layout();
+    next.spaces[0].pages[0].tiles = [
+      ...next.spaces[0].pages[0].tiles.filter((x) => x.id !== 'other'),
+      { id: 'fresh', x: 3, y: 0, label: 'Fresh', action: { k: 'volume', what: 'up' } },
+    ];
+    h.render(state(next));
+    h.advance(300);
+    await check('a drop of a deleted tile saves nothing and cleans the cell up', () => {
+      assert.equal(h.saves.length, saves, 'no save was queued');
+      assert.equal(hasClass(cell, 'over'), false, 'the drop mark is gone');
+      assert.equal(h.winCount('blur'), 0, 'the drag handlers are released');
+    });
+    await check('and the phone’s next push is applied, not lost', () => assert.ok(h.tile('Fresh'), 'the new tile is drawn'));
+  }
+
+  // 24. A resize gesture whose tile the phone deleted ends without a change or a save.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    h.tile('Volume').onclick();
+    h.advance(0);
+    const handle = flat(h.tile('Volume')).find((n) => hasClass(n, 'deck-resize'));
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 5 });
+    const pushed = layout();
+    pushed.spaces[0].pages[0].tiles = pushed.spaces[0].pages[0].tiles.filter((x) => x.id !== 'other');
+    h.render(state(pushed));
+    const saves = h.saves.length;
+    h.win('pointermove', { pointerId: 5, clientX: 250, clientY: 150 });
+    h.advance(300);
+    await check('a resize move on a deleted tile saves nothing and ends the session', () => {
+      assert.equal(h.saves.length, saves, 'no save was queued');
+      assert.equal(h.winCount('pointermove'), 0, 'the session released its handlers');
+    });
+  }
+
+  // 25. Duplicate, Delete and Change action on a tile the phone deleted do nothing at all.
+  for (const what of ['Duplicate', 'Delete', 'Change action']) {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    h.tile('Volume').onclick();
+    h.advance(0);
+    const handle = flat(h.tile('Volume')).find((n) => hasClass(n, 'deck-resize'));
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 6 });
+    const pushed = layout();
+    pushed.spaces[0].pages[0].tiles = pushed.spaces[0].pages[0].tiles.filter((x) => x.id !== 'other');
+    h.render(state(pushed)); // deferred, so the old side stays
+    await h.settle();
+    const saves = h.saves.length;
+    let threw = null;
+    try {
+      if (what === 'Change action') {
+        flat(h.body).find((n) => hasClass(n, 'deck-action-row')).onclick();
+        const pick = flat(h.document.body).find((n) => hasClass(n, 'deck-sheet-item') && !n.disabled);
+        assert.ok(pick, 'an action can be chosen');
+        pick.onclick();
+      } else {
+        sideButton(h, what).onclick();
+      }
+      h.advance(300);
+    } catch (e) { threw = e; }
+    await check(`${what} on a deleted tile does nothing and does not throw`, () => {
+      assert.equal(threw, null, threw && threw.message);
+      assert.equal(h.saves.length, saves, 'no save was queued');
+    });
+  }
+
+  // 26. A deferred layout is painted once the field being typed in is left, on a page with no
+  //     polling widget: a Label for a deleted tile does nothing, and leaving it draws the push.
+  {
+    const h = mount();
+    h.render(state(plain()));
+    await h.settle();
+    h.tile('Volume').onclick();
+    h.advance(0);
+    const handle = flat(h.tile('Volume')).find((n) => hasClass(n, 'deck-resize'));
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 9 });
+    const pushed = plain();
+    pushed.spaces[0].pages[0].tiles = [];
+    h.render(state(pushed)); // deferred while the pointer is held
+    const label = flat(h.body).find((n) => n.tag === 'input' && n.getAttribute('aria-label') === 'Label');
+    assert.ok(label, 'the old side still has its Label field');
+    label.focus();
+    h.win('pointerup', { pointerId: 9 });
+    let threw = null;
+    try { label.oninput(); } catch (e) { threw = e; }
+    await check('typing in a Label for a deleted tile does nothing and does not throw', () => {
+      assert.equal(threw, null, threw && threw.message);
+      assert.ok(flat(h.body).includes(label), 'the field is still there while it has the keyboard');
+    });
+    h.document.activeElement = h.document.body; // leave the field
+    h.docEvent('focusout', {});
+    h.advance(0);
+    await check('leaving the field draws the deferred layout on a page with no widget', () => {
+      assert.equal(h.tile('Volume'), undefined, 'the pushed layout is drawn');
+    });
+  }
+
+  // 27. The GitHub token field asked for during a drag is marked deferred: its answer is drawn
+  //     once the drag ends, not lost.
+  {
+    const h = mount();
+    h.render(state(withBuild()));
+    await h.settle();
+    h.tile('Build').onclick();
+    h.advance(0);
+    const src = h.tile('Build');
+    src.ondragstart({ dataTransfer: h.transfer() });
+    await h.settle(); // the deckGitHub answer lands mid-drag
+    h.win('blur', {});
+    await check('the deferred GitHub field is drawn after the drag', () => assert.ok(
+      flat(h.body).find((n) => n.tag === 'input' && n.type === 'password'), 'the token field is in the side'));
+  }
+
+  // 28. A resize that ends releases every handler it installed.
+  {
+    const h = mount();
+    h.render(state(plain()));
+    await h.settle();
+    h.tile('Volume').onclick();
+    h.advance(0);
+    const handle = flat(h.tile('Volume')).find((n) => hasClass(n, 'deck-resize'));
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 12 });
+    assert.equal(h.winCount('pointercancel'), 1, 'the cancel handler is installed');
+    assert.equal(h.winCount('blur'), 1, 'the blur handler is installed');
+    h.win('pointerup', { pointerId: 12 });
+    await check('a release removes the pointermove, pointerup, pointercancel and blur handlers', () => {
+      assert.equal(h.winCount('pointermove'), 0);
+      assert.equal(h.winCount('pointerup'), 0);
+      assert.equal(h.winCount('pointercancel'), 0);
+      assert.equal(h.winCount('blur'), 0);
+    });
+  }
+
+  // 29. The size radio that a redraw makes disabled takes no focus.
+  {
+    const h = mount();
+    h.render(state(small()));
+    await h.settle();
+    h.tile('One').onclick();
+    h.advance(0);
+    const handle = flat(h.tile('One')).find((n) => hasClass(n, 'deck-resize'));
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 13 });
+    // A push fills the cells a 2x2 would need, so that pick no longer fits.
+    const pushed = small();
+    pushed.spaces[0].pages[0].tiles.push(
+      { id: 'b1', x: 1, y: 0, label: 'B1', action: { k: 'volume', what: 'up' } },
+      { id: 'b2', x: 0, y: 1, label: 'B2', action: { k: 'volume', what: 'up' } },
+      { id: 'b3', x: 1, y: 1, label: 'B3', action: { k: 'volume', what: 'up' } },
+    );
+    h.render(state(pushed));
+    radio(h.body, '2×2').onclick();
+    await check('a disabled size radio is never focused after the redraw', () => {
+      assert.equal(h.document.activeElement === radio(h.body, '2×2'), false);
+      assert.equal(h.document.activeElement, h.document.body);
     });
   }
 
