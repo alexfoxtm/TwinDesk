@@ -14980,3 +14980,39 @@ The assertion was written before the production change. On `3ba40f6f`'s code it 
 - English/Russian and German are the only catalogs witnessed; the rest are covered only by `shared/test/i18n.js`.
 - No real permissions, notifications, device or screen input, data, contacts, signing, stash, push, delegation, network or heavy build. `mac/node_modules` is shared from the main checkout, so no per-worktree install.
 - Scratch log `/tmp/td-lane-test.log` was deleted at finish; this receipt is the only kept evidence.
+
+# Receipt: visible photo keyboard zoom (SubQ implementation sub-agent)
+
+- Lane branch `t3/visible-photo-keyboard-zoom`, checkout clean and fast-forwarded to `b13b68a7`.
+- Upstream source: [9d822f25](https://github.com/InukaAsith/TwinDesk/commit/9d822f25), [@InukaAsith](https://github.com/InukaAsith): the Ctrl/Cmd `+`/`=`/`-`/`0` viewer zoom in `shared/ui-media.js`. UPSTREAMS rule 2 (port, don't merge) and rule 3 (fork features win).
+- Fork adaptation in `shared/ui-media.js`: the keys call the fork's own `zoomAt`/`resetZoom` (1.25 step, the fork's `MIN_ZOOM = 1` to `MAX_ZOOM = 4` clamp), only while a photo is shown (`viewing && !viewing.video`), with no right-click menu open and no text field (`input`/`textarea`/`select`/editable) holding the keyboard. A handled key is `preventDefault`ed. Escape handling and labels were not touched (other lanes).
+
+## Regression first
+
+The new test in `shared/test/ui-media.js` ("Viewer keyboard: Ctrl/Cmd +, - and 0 zoom the shown photo only, never a video, a menu or a text field") was written first and failed before the fix:
+
+```
+not ok 25 - Viewer keyboard: Ctrl/Cmd +, - and 0 zoom the shown photo only, never a video, a menu or a text field
+  error: the handled key does not also zoom the page
+  false !== true
+```
+
+The other 29 tests passed in that run (`# pass 29`, `# fail 1`, exit `1`).
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Node pinned | `~/orca/tmp/node-22.24.0/bin/node --version` | `0` (`v22.24.0`) |
+| Viewer suite after fix | `~/orca/tmp/node-22.24.0/bin/node --test shared/ui-media.js` | `0` (30 tests, 30 pass, 0 fail) |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-media.js` | `0` |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/ui-media.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM only: the test runs in the existing `vm` fixture, which models focus, hidden and events. No real Chromium, browser page zoom, menu or IME path was exercised.
+- The photo-only guard is checked with a `video: true` item; the existing wheel and double-click zoom are unchanged and still not restricted to photos.
+- No device, screen input, contacts, real data, signing, stash, push, delegation or heavy build. `mac/node_modules` is shared from the main checkout; no per-worktree install.
+- Scratch log `ui-media-test.log` was deleted at finish; this receipt is the only kept evidence.
+- The UPSTREAMS ledger row for `9d822f25` is left to the coordinator, since other lanes port hunks from the same commit.
