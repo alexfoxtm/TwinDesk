@@ -57,19 +57,19 @@ final class Files: Feature {
     func sendShare(_ id: UUID, to target: String) {
         guard let prompt = sharePrompt, prompt.id == id else { return }
         let name = target.isEmpty ? prompt.hostName : prompt.targets.first { $0.id == target }?.name ?? ""
-        let sent = waiting.sendPrompt { [weak self] urls in
+        let sent = waiting.sendPrompt(target: target) { [weak self] urls, chosen in
             guard let self, let host = self.core.link.fileSession()?.host,
-                  ShareOwner.goes(prompt.owner, to: ShareOwner(id: host.id, fp: host.fp, token: host.token)) else { return false }
-            if target.isEmpty {
+                  ShareOwner.goes(prompt.owner, to: ShareOwner(id: host.id, fp: host.fp, token: host.token)) else { return .refused }
+            if chosen.isEmpty {
                 // The same session: a move from Bluetooth to Wi-Fi keeps the send (fast transfer,
                 // no route). A changed session or pairing sends nothing.
-                guard self.core.link.fileRouteSessionCurrent(prompt.route), self.send(urls) else { return false }
+                guard self.core.link.fileRouteSessionCurrent(prompt.route), self.send(urls) else { return .refused }
             } else {
                 guard self.core.link.fileRouteCurrent(prompt.route),
-                      self.shareTargets.contains(where: { $0.id == target }),
-                      self.send(urls, to: target, route: prompt.route) else { return false }
+                      self.shareTargets.contains(where: { $0.id == chosen }),
+                      self.send(urls, to: chosen, route: prompt.route) else { return .refused }
             }
-            return true
+            return .accepted
         }
         if !sent {
             shareError = tr("Couldn’t send to {name}", ["name": name.isEmpty ? tr("the computer") : name])
@@ -672,7 +672,7 @@ final class Files: Feature {
         super.init(core)
         waiting = WaitingShares(outbox: Self.outboxDir, inbox: Self.inboxDir,
                                 temporary: FileManager.default.temporaryDirectory, records: records)
-        waiting.transport = { [weak self] urls in self?.send(urls) ?? false }
+        waiting.transport = { [weak self] urls, _ in (self?.send(urls) ?? false) ? .accepted : .refused }
         // Read the waiting list back before any new share is accepted. If the pairing store
         // cannot be read now (locked), nothing is deleted and the next flush tries again.
         waiting.restore(hosts: shareHosts())
@@ -742,8 +742,7 @@ final class Files: Feature {
         let route = session?.route
         // An ordinary send needs no route (fast transfer, and a transport move keeps the batch);
         // only the sheet's targets are tied to one.
-        waiting.flush(hosts: hosts, targets: !shareTargets.isEmpty && route != nil,
-                      alsoLive: Set(outgoing.map(\.url)))
+        waiting.flush(hosts: hosts, targets: !shareTargets.isEmpty && route != nil)
         syncPrompt(route: route)
         if waiting.needsRetry && core.connected && sharePrompt == nil {
             retryFlushAfterAMoment()
@@ -771,7 +770,7 @@ final class Files: Feature {
     private func syncPrompt(route: Link.FileRoute?) {
         guard let p = waiting.prompt else { sharePrompt = nil; return }
         guard let route, !shareTargets.isEmpty else {
-            waiting.closePrompt(ask: true) // no targets: wait for a new choice, never auto-send
+            waiting.closePrompt() // no targets: a choice stays a choice, never an auto-send
             sharePrompt = nil
             return
         }
@@ -782,6 +781,17 @@ final class Files: Feature {
     }
 
     var waitingShares: Int { waiting.waitingCount }
+    var waitingRows: [WaitingShares.Row] { waiting.rows }
+    func waitingComputer(_ id: String) -> String? { id.isEmpty ? nil : core.store.host(id)?.name }
+    func sendWaiting(_ url: URL) {
+        if shareTargets.isEmpty { waiting.sendNow(url) } else { waiting.choose(url) }
+        flushShares()
+        core.changed()
+    }
+    func removeWaiting(_ url: URL) {
+        waiting.remove(url)
+        core.changed()
+    }
 
     // A forgotten computer takes its waiting shares with it. Only our copies in Caches/Outbox
     // are deleted, never the person's original file.

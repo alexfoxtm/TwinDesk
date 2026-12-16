@@ -19949,3 +19949,59 @@ The earlier receipt said ending a pairing ends only that phone's resume. That wa
 - No device, simulator, Xcode build, real Keychain, real socket, real welcome or real biometric prompt. `Link` and `Peer` are pinned in their production text, not driven; the held-queue runs are `Unlock`'s.
 - The reverse-token lock is proven by the source check, not by a concurrent run against the real `Store`.
 - No real Drop room or notification was exercised (that report is the earlier receipt's).
+
+# Receipt: lane 627 round 4, the record is the only truth
+
+- Base: `f01e2de9530b6a8d7a4070da232e3c1bd7e93d41` (`git checkout -b t3/627-ios-waiting4 td/ios665`).
+- Files: `WaitingShares.swift` (rebuilt), `Files.swift`, `FilesView.swift`, `ShareIn.swift`, `DropIn.swift`, `ShareRecords.swift`, their tests. Lane B's `Peer`, `Link`, `Store`, `Core`, `PairRun` and `Unlock` were not edited.
+
+## Design
+
+Each file has one record: `waiting` (one exact computer and pairing), `choice` (a person must pick) or `sending` (a target was picked, with the target in the record). The record is written before the entry exists in memory. Opening the prompt writes `choice`; only a successful `sending` write lets the transport start. The record is deleted only after the transport accepted the file. A refused send returns to its former state; if that write fails, `sending` stays, and a restart turns it into `choice`. There is no batch rollback: each file's record stands alone. `choice` never becomes `waiting` without a person. An unreadable record store changes nothing; an unreadable pairing store sends nothing. Old-format records and released-app Outbox copies become `choice`. The Files page lists each entry with its name, computer or Choose a computer, Send… and Remove.
+
+## Findings
+
+| Item | Before | After | Test |
+|---|---|---|---|
+| 1 failed record removal then reconnect / restart | new fixture does not compile at `f01e2de9`: exit `1` (`ShareRecordSink` and the states do not exist) | `waiting-shares` exit `0`; a failed delete leaves `sending`, a restart makes it `choice`, no resend | `finding-1`, mutation `restart does not turn sending into choice`: `-5` |
+| 2 recovered record write into a copy | same before, exit `1` | refused send returns to `waiting`; restart sends once, not twice | `finding-2` |
+| 6 ownerless entry with a Direct computer stuck | same before, exit `1` | it is offered, can be sent, and can be removed | `finding-6`, mutation `remove does not delete the copy`: `-5` |
+| 7 unverified capture sent; middle removal; restart between delete and accept | same before, exit `1` | unreadable store sends nothing; one failed write changes no other record; a `sending` record after a restart is `choice`, not a resend | `finding-7`, mutation `unreadable records read as none`: `-5` |
+| upgrade | no state in the old record | old records and released Outbox copies become `choice`, shown, never auto-sent | `upgrade` |
+| step walk | none | after every step: sent only to the computer chosen for that file, and accepted at most once | `walk` |
+
+## Mutation table
+
+Each removal was applied alone in a scratch copy under `~/orca/tmp`, compiled and run. `-5` is SIGTRAP from a failed precondition (shell `133`).
+
+| Removal | Exit |
+|---|---|
+| restart does not turn `sending` into `choice` | `-5` |
+| `sending` write ignored before the transport | `-5` |
+| record not deleted after acceptance | `-5` |
+| id-only instead of the exact pairing proof | `-5` |
+| captured owner cleared in `ShareIn` | `-5` |
+| Remove does not delete the copy | `-5` |
+| unreadable records read as none | `-5` |
+| unpaired owner still waits | `-5` |
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Waiting shares | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/TwinDesk/Core/ShareRecords.swift ios/TwinDesk/Core/WaitingShares.swift ios/test/waiting-shares.swift -o /tmp/waiting-shares && /tmp/waiting-shares` | `0` |
+| Before, on `f01e2de9` | the same fixture with `f01e2de9`'s three sources in a scratch copy | `1` (compile) |
+| Share records | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/TwinDesk/Core/ShareRecords.swift ios/test/share-records.swift -o /tmp/share-records && /tmp/share-records` | `0` |
+| Share owner | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/test/share-owner.swift -o /tmp/share-owner && /tmp/share-owner` | `0` |
+| Share targets | `swiftc ios/TwinDesk/Core/FileShareTarget.swift ios/test/file-share-targets.swift -o /tmp/file-share-targets && /tmp/file-share-targets` | `0` |
+| Share session | `swiftc ios/Share/ShareSession.swift ios/test/share-session.swift -o /tmp/share-session && /tmp/share-session` | `0` |
+| Files transfer typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | `0` |
+| Whole app typecheck | `xcrun swiftc -typecheck -swift-version 5 -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios16.0-simulator -I network/bridge/include $(git ls-files 'ios/TwinDesk/*.swift')` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- No Xcode build, simulator, device, signing, Keychain, push, stash or reset. The whole app was typechecked and the model ran as plain Swift; `FilesView`, `Files`, `ShareIn` and `DropIn` were not driven on iOS.
+- The before result is the new fixture failing to compile at `f01e2de9` (the states, `Answer` and the rows do not exist there), not a behavioural run of the old model.
+- A record that cannot be written leaves the entry in memory as not saved; a restart loses it. A record that cannot be deleted after acceptance stays `sending`, and a restart shows it as `choice`, so the person removes it rather than it being sent again.
+- The commit is local and not pushed.

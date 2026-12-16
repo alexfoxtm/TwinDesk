@@ -47,26 +47,26 @@ struct ShareRecordsTest {
         store.put(unowned, for: "folder-2")
         store.put(ra, for: "../escape")
         precondition(!fm.fileExists(atPath: base.deletingLastPathComponent().appendingPathComponent("escape.json").path), "a path outside the store is refused")
-        let loaded = ShareRecordStore(dir: base).load()
+        let loaded = ShareRecordStore(dir: base).load()!
         precondition(loaded.map(\.key) == ["folder-1", "folder-2"], "a new process reads both records back")
         precondition(loaded.first(where: { $0.key == "folder-1" })?.record == ra, "the record reads back unchanged")
 
         // A successful send removed folder-1's record: the next start cannot send it again.
         ShareRecordStore(dir: base).remove("folder-1")
-        precondition(!ShareRecordStore(dir: base).load().contains { $0.key == "folder-1" }, "a sent entry is not sent twice after a restart")
+        precondition(!(ShareRecordStore(dir: base).load() ?? []).contains { $0.key == "folder-1" }, "a sent entry is not sent twice after a restart")
 
         // A damaged record still says which Outbox folder it belonged to.
         try! Data("{not json".utf8).write(to: base.appendingPathComponent("folder-3.json"))
         // A record naming a path outside its folder is damaged too.
         let bad = ShareRecord(file: "../other.txt", id: "mac-a", salt: salt, proof: a.proof(salt: salt))
         try! JSONEncoder().encode(bad).write(to: base.appendingPathComponent("folder-4.json"))
-        let after = ShareRecordStore(dir: base).load()
+        let after = ShareRecordStore(dir: base).load()!
         precondition(after.first(where: { $0.key == "folder-3" })?.record == nil, "a record that is not JSON is damaged")
         precondition(after.first(where: { $0.key == "folder-4" })?.record == nil, "a record naming another folder is damaged")
 
         // A record that cannot be read now is not damage: it is left alone for the next start.
         try! fm.createDirectory(at: base.appendingPathComponent("folder-5.json"), withIntermediateDirectories: true)
-        precondition(!ShareRecordStore(dir: base).load().contains { $0.key == "folder-5" }, "a record that cannot be read is neither sent nor deleted")
+        precondition(!(ShareRecordStore(dir: base).load() ?? []).contains { $0.key == "folder-5" }, "a record that cannot be read is neither sent nor deleted")
 
         // Files.swift is where these records are used: restored at start, flushed, and dropped
         // when sent, cancelled or forgotten.
