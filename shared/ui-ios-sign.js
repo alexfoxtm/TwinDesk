@@ -362,7 +362,11 @@
       const installHead = UI.row('', '', [], { literal: true });
       const emailRow = UI.row('Apple ID', tr('Sent only to Apple. Not stored on {computer}.', { computer: here }), [email], { literal: true });
       const passRow = UI.row(tr('Password'), tr('Used once to sign in and never stored.'), [pass], { literal: true });
-      const credRows = () => { emailRow.hidden = passRow.hidden = useSaved && !sessRow.hidden; };
+      const credRows = () => {
+        const hide = !!(useSaved && !sessRow.hidden);
+        if (emailRow.hidden !== hide) emailRow.hidden = hide;
+        if (passRow.hidden !== hide) passRow.hidden = hide;
+      };
       const installCard = UI.card(tr('Install TwinDesk'), [
         installHead,
         sessRow,
@@ -437,6 +441,9 @@
       let appKey = '';
       let certKey = '';
       let idsKey = '';
+      let stepsKey = '';
+      let itemsKey = '';
+      let resultKey = '';
         // Write only what changed: a state push repeats most of this page.
         const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
         const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
@@ -600,9 +607,9 @@
         // Not found: Install right under the devices. Found: after the options, for an IPA or a reinstall.
         const before = missingTd ? refreshCard : how;
         if (!local && installCard.nextSibling !== before) body.insertBefore(installCard, before);
-        installCard.querySelector('.card-title span').textContent = missingTd ? tr('Install TwinDesk') : tr('Reinstall');
-        installHead.label.textContent = !v.udid ? (eligibleCount ? tr('Select a device above') : tr('No device connected'))
-          : missingTd ? tr('TwinDesk is not installed on {device}', { device: devName }) : tr('Reinstall TwinDesk or install another app');
+        setText(installCard.querySelector('.card-title span'), missingTd ? tr('Install TwinDesk') : tr('Reinstall'));
+        setText(installHead.label, !v.udid ? (eligibleCount ? tr('Select a device above') : tr('No device connected'))
+          : missingTd ? tr('TwinDesk is not installed on {device}', { device: devName }) : tr('Reinstall TwinDesk or install another app'));
         installHead.setHint(!v.udid ? tr('Then sign in with your Apple ID to install TwinDesk.')
           : missingTd ? tr('Sign in with your Apple ID to install it. The TwinDesk iOS app then requests future refreshes through {computer}.', { computer: here })
             : tr('Not normally required, as TwinDesk refreshes itself through the iOS app. Use this for a first install with a different Apple ID, or if the app has expired.'));
@@ -664,17 +671,24 @@
           const ahead = run && run.items ? AHEAD_ALL : AHEAD;
           const list = STEPS.filter(([k]) => seen.includes(k) || (run && ahead.includes(k) && !seen.includes(k)));
           if (!run || local) list.length = 0;
+          const stepsNow = JSON.stringify(list.map(([k]) => [k, k === now ? (run.percent || 0) : (seen.includes(k) ? 1 : 0)]));
+          if (stepsNow !== stepsKey) {
+            stepsKey = stepsNow;
           steps.replaceChildren(...list.map(([k, label]) => {
             const state = k === now ? 'now' : seen.includes(k) ? 'done' : '';
             const pct = k === now && (k === 'sign' || k === 'install') && run.percent ? el('span', { class: 'pct', text: `${run.percent}%` }) : null;
             return el('li', { class: state }, [state === 'now' ? el('span', { class: 'ios-spin' }) : state === 'done' ? check() : dot(), el('span', { text: tr(label) }), pct]);
           }));
+          }
           setHidden(steps, !list.length);
           const pctNow = run && (now === 'sign' || now === 'install') ? run.percent || 0 : 0;
           setHidden(bar, !run || !(now === 'sign' || now === 'install'));
           bar.firstChild.style.width = `${pctNow}%`;
           const its = local ? v.batch || [] : (run ? run.items : last.items) || [];
           setHidden(items, !its.length);
+          const itemsNow = JSON.stringify([!!local, !!run, run ? run.step : '', run ? run.percent || 0 : 0, its]);
+          if (itemsNow !== itemsKey) {
+            itemsKey = itemsNow;
           items.replaceChildren(...its.map((it) => {
             if (local) {
               const labels = { wait: 'Waiting', running: 'Refreshing…', done: it.installed ? 'Refreshed' : 'Installed', failed: 'Failed', removed: 'Removed', stopped: 'Stopped' };
@@ -701,26 +715,34 @@
               el('span', { class: 'state', text: text }),
             ]);
           }));
+          }
           if (run) {
-            result.className = 'ios-result';
+            if (result.className !== 'ios-result') result.className = 'ios-result';
             setText(result, local ? tr('Refreshing…') : [run.from === 'phone' ? tr('Requested by TwinDesk on the iPhone.') : '', run.note ? tr(run.note) : ''].filter(Boolean).join(' '));
             setHidden(result, !result.textContent);
+            resultKey = '';
           } else {
-            setHidden(result, false);
-            result.className = `ios-result ${last.error ? 'bad' : last.done && !last.done.failed ? 'good' : ''}`;
-            const e = last.error;
-            result.replaceChildren(...(e ? [el('strong', { text: tr(e.message || 'The operation failed') }),
-              e.detail && e.detail !== e.message ? el('div', { text: tr(e.detail) }) : null, e.code != null ? el('div', { text: tr('Apple error code: {code}', { code: e.code }) }) : null].filter(Boolean)
-              : last.done && last.done.all ? [el('div', { text: tr('Refresh all finished on {device}: {done} refreshed, {skipped} skipped, {failed} failed.', { device: last.done.device || devName, done: last.done.done || 0, skipped: last.done.skipped || 0, failed: last.done.failed || 0 }) })]
-              : last.done ? [el('div', { text: last.done.expires ? signedUntil(last.done.expires)
-                : tr(last.done.profileOnly ? 'Refreshed on {device} without reinstalling. Valid until {date}.' : 'Installed on {device}. Valid until {date}.', { device: last.done.device || devName, date: new Date((last.done.expires || 0) * 1000).toLocaleString() }) })]
-                : [el('div', { text: tr(last.info) })]));
+            const resultNow = JSON.stringify([last.error || null, last.done || null, last.info || '', devName]);
+            if (resultNow !== resultKey) {
+              resultKey = resultNow;
+              setHidden(result, false);
+              result.className = `ios-result ${last.error ? 'bad' : last.done && !last.done.failed ? 'good' : ''}`;
+              const e = last.error;
+              result.replaceChildren(...(e ? [el('strong', { text: tr(e.message || 'The operation failed') }),
+                e.detail && e.detail !== e.message ? el('div', { text: tr(e.detail) }) : null, e.code != null ? el('div', { text: tr('Apple error code: {code}', { code: e.code }) }) : null].filter(Boolean)
+                : last.done && last.done.all ? [el('div', { text: tr('Refresh all finished on {device}: {done} refreshed, {skipped} skipped, {failed} failed.', { device: last.done.device || devName, done: last.done.done || 0, skipped: last.done.skipped || 0, failed: last.done.failed || 0 }) })]
+                : last.done ? [el('div', { text: last.done.expires ? signedUntil(last.done.expires)
+                  : tr(last.done.profileOnly ? 'Refreshed on {device} without reinstalling. Valid until {date}.' : 'Installed on {device}. Valid until {date}.', { device: last.done.device || devName, date: new Date((last.done.expires || 0) * 1000).toLocaleString() }) })]
+                  : [el('div', { text: tr(last.info) })]));
+            } else setHidden(result, false);
           }
         }
         if (local && v.batch?.length) result.hidden = true;
         const need = run && run.from !== 'phone' ? run.need : null;
         setHidden(codeRow, !(need && need.what === 'code'));
-        setHidden(certRow, certList.hidden = !(need && need.what === 'cert'));
+        const hideCert = !(need && need.what === 'cert');
+        if (certList.hidden !== hideCert) certList.hidden = hideCert;
+        setHidden(certRow, hideCert);
         setHidden(phoneAsks, !(run && run.from === 'phone' && run.need));
         if (need && need.what === 'code' && need.error) codeRow.setHint(need.error);
         const ck = JSON.stringify((need && need.certs) || []);
@@ -767,7 +789,8 @@
         whichSel.set(v.which || 'all');
         retrySel.options((v.retries || [1, 3, 6, 12, 24]).map((h) => ({ value: String(h), label: h === 1 ? tr('After 1 hour') : tr('After {count} hours', { count: h }) })));
         retrySel.set(String(v.retry || 6));
-        for (const r of [daysRow, howRow, whichRow, retryRow]) r.hidden = !v.auto;
+        setHidden(daysRow, !v.auto);
+        setHidden(retryRow, !v.auto);
         setHidden(howRow, local || !v.auto);
         setHidden(whichRow, local || !v.auto || !v.anyIpa);
         cacheSw.set(v.cache);

@@ -465,6 +465,69 @@ function main() {
     results.push({ id: def.id, created: counters.created, removed: counters.removed, redundant: counters.redundant.length, error });
   }
 
+  // iOS signing and Calls stay quiet when a later push repeats a refresh or a call.
+  // The shared state above has neither, which is why these are pushed on their own.
+  function quiet(id, patch) {
+    const def = context.UI.tabs.find((d) => d.id === id);
+    assert.ok(def, id);
+    const { page, body } = pageFor(context.document, context.I18n, def);
+    page._hidden = false;
+    context.document.body.append(page);
+    const s = Object.assign(structuredClone(STATE), patch);
+    context.UI.state = s;
+    const render = def.build(body, page);
+    render(s);
+    const push = structuredClone(s);
+    context.UI.state = push;
+    counters.created = 0; counters.removed = 0; counters.redundant = []; counters.on = true;
+    let error = null;
+    try { render(push); } catch (e) { error = e.message; }
+    counters.on = false;
+    return { id, created: counters.created, removed: counters.removed, redundant: counters.redundant.length, error, render, page };
+  }
+  const sign = {
+    available: true, on: true, mode: 'apple', ready: true, appleReady: true, bundled: true,
+    devices: [{ udid: 'u1', name: 'iPad', seen: true }], udid: 'u1', apps: [], last: {},
+    auto: true, cache: true, keep: false, canKeep: true,
+  };
+  const phone = {
+    client: { id: 'p', name: 'Pixel 9', os: 'android', transport: 'lan', rttMs: 9 },
+    phone: { connected: { id: 'p', name: 'Pixel 9', os: 'android' }, info: { model: 'Pixel 9', caps: [] }, nearby: [], settings: {}, top: [], bridge: { state: 'ready' } },
+  };
+  const held = [
+    ['iOS signing, idle', quiet('iossign', { iosSign: { ...sign } })],
+    ['iOS signing, refresh running', quiet('iossign', { iosSign: { ...sign, run: { step: 'sign', seen: ['auth'], percent: 40, items: [{ name: 'TwinDesk', status: 'sign' }] } } })],
+    ['iOS signing, refresh finished', quiet('iossign', { iosSign: { ...sign, last: { done: { failed: 0, name: 'TwinDesk', expires: 1700000000 } } } })],
+    ['iOS signing, refresh failed', quiet('iossign', { iosSign: { ...sign, last: { error: { message: 'The operation failed', detail: 'x' } } } })],
+    ['Calls, on a call', quiet('calls', { ...phone, hub: { connected: true, calls: true, canAudio: false, perm: { calls: { missing: [] } }, call: { name: 'Ada', number: '1', state: 'active', dir: 'in', since: Date.now() - 5000, can: ['hold'] } } })],
+  ];
+  for (const [label, row] of held) {
+    assert.deepStrictEqual(
+      { error: row.error || null, created: row.created, removed: row.removed, redundant: row.redundant },
+      { error: null, created: 0, removed: 0, redundant: 0 },
+      label,
+    );
+  }
+  const running = held[1][1];
+  const again = structuredClone(STATE);
+  again.iosSign = { ...sign, run: { step: 'sign', seen: ['auth'], percent: 41, items: [{ name: 'TwinDesk', status: 'sign' }] } };
+  context.UI.state = again;
+  counters.created = 0; counters.on = true;
+  running.render(again);
+  counters.on = false;
+  assert.ok(running.page.isConnected && counters.created > 0, 'a new refresh percent still rebuilds the steps');
+  const calling = held[4][1];
+  const renamed = structuredClone(STATE);
+  renamed.client = phone.client;
+  renamed.phone = phone.phone;
+  renamed.hub = { connected: true, calls: true, canAudio: false, perm: { calls: { missing: [] } }, call: { name: 'Bea', number: '1', state: 'active', dir: 'in', since: Date.now() - 5000, can: ['hold'] } };
+  context.UI.state = renamed;
+  counters.created = 0; counters.on = true;
+  calling.render(renamed);
+  counters.on = false;
+  assert.ok(counters.created > 0, 'a different caller still rebuilds the avatar');
+  for (const [, row] of held) row.page.remove();
+
   // The rooms of this window that were left to another lane: the Mixer and pairing.
   const LEFT = new Set(['audio', 'connection']);
   const rows = results.map((r) => `${r.id}: ${r.error ? 'ERROR ' + r.error : `made ${r.created} dropped ${r.removed} rewrote ${r.redundant}${LEFT.has(r.id) ? ' (left)' : ''}`}`);

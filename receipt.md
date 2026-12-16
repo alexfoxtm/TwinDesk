@@ -19779,3 +19779,39 @@ Every test that names a changed script was run again on `td/batch674`, pinned No
 - The write count takes the push's synchronous records (the render is synchronous); a timer a page left running is not counted as the push's write.
 - The pages are `file://`, with the fake bridge and no Electron preload, helper, device or real network; no screen reader, and no real keyboard or pointer input (the special cases set the control's value and dispatch its event).
 - The browser harness is scratch only (`~/orca/tmp`), like `deck-browser-focus.js`'s cases; the committed proof is `shared/test/mac-window-refresh.js`.
+
+## Lane 644, hold: iOS signing and Calls stay quiet
+
+Opus 5.5 held claim 1. The shared synthetic state never opened iOS signing or a call, so those pages could still rebuild on a repeated push. Claims 2 and 3 held. This commit is the key fix on `t3/644-room-redraws2`. No re-review. This tip is not an ancestor of published main `61bcb525`, so it cannot fast-forward. Not pushed.
+
+The earlier browser section measured one made-up state (a Mac peer). iOS signing and an active call were outside that state. The synthetic test now counts a second identical push for iOS signing idle, a refresh in progress, a finished refresh, a failed refresh, and Calls during a call.
+
+`shared/ui-ios-sign.js` rebuilds the steps, the item list, and the finished or failed result only when that block's key changes. Credential rows and the certificate list compare `hidden` before writing. The card title and the install head use `setText`. The progress card stays hidden while idle (`shown` is false when there is no run and no last result), so the steps and result keys are not on the idle path.
+
+`shared/ui-calls.js` rebuilds the avatar only when the name, number, or photo changes. The subtitle uses `setText`. While the tones button is hidden, `tones.hidden` is written only when it is still showing.
+
+`docs/tests.md` names those states on the Mac window room refresh row.
+
+Checks in this worktree. The `NO_COLOR`/`FORCE_COLOR` warning is ignored.
+
+- `node --check` on `shared/ui-ios-sign.js`, `shared/ui-calls.js`, and `shared/test/mac-window-refresh.js`: exit 0 each.
+- `node shared/test/mac-window-refresh.js`: exit 0. `mac-window-refresh: ok (46 rooms, 2 left to another lane)`.
+- `node shared/test/ui-ios-sign.js`: exit 0 (`ui-ios-sign: ok`).
+
+Always-write mutants, one at a time, each restored before the next. Forcing the guarded rebuild makes the identical second push exit 1:
+
+- steps `if (true || stepsNow !== stepsKey)`: exit 1, `iOS signing, refresh running`.
+- items `if (true || itemsNow !== itemsKey)`: exit 1, `iOS signing, refresh running`.
+- result `if (true || resultNow !== resultKey)`: exit 1, `iOS signing, refresh finished`. The test stops at the first held failure, so the failed-refresh label was not the line that threw. Both states use that `replaceChildren`.
+- avatar `if (true || nextAvatar !== avatarKey)`: exit 1, `Calls, on a call`.
+- `setText` in `ui-ios-sign.js` always assigns `textContent`: exit 1, `iOS signing, idle`.
+
+Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 assert still passes. Measured earlier in this session, then restored:
+
+- steps key off: exit 0.
+- result key off: exit 0.
+- avatar key off: exit 1 on `a different caller still rebuilds the avatar`. That is the change path. The held call stayed quiet because the avatar was not rebuilt.
+
+After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
+
+OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.

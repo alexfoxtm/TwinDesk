@@ -222,6 +222,7 @@ UI.tab({
 
     let loaded = false;
     let hadCall = false;
+    let avatarKey = '';
     const canContacts = (s) => UI.hubReady(s, 'calls') && !(s.hub.perm.calls.missing || []).includes('contacts');
     let loadedAt = 0;
     const load = () => {
@@ -257,12 +258,16 @@ UI.tab({
 
       setHidden(nowCard, !c);
       if (c) {
-        avatarSlot.replaceChildren(UI.avatar(c.name || c.number, c.photo));
+        const nextAvatar = `${c.name || ''}\0${c.number || ''}\0${c.photo || ''}`;
+        if (nextAvatar !== avatarKey) {
+          avatarKey = nextAvatar;
+          avatarSlot.replaceChildren(UI.avatar(c.name || c.number, c.photo));
+        }
         setText(who, c.name || c.number || tr('Unknown number'));
         const bt = h.audio && h.audio.state === 'ready';
-        sub.textContent = c.app ? (c.state === 'ringing' ? tr('Incoming {app} call', { app: c.app }) : tr('{app} call · {time}', { app: c.app, time: UI.duration((Date.now() - c.since) / 1000) }))
+        setText(sub, c.app ? (c.state === 'ringing' ? tr('Incoming {app} call', { app: c.app }) : tr('{app} call · {time}', { app: c.app, time: UI.duration((Date.now() - c.since) / 1000) }))
           : c.state === 'ringing' ? c.name && c.number ? tr('Incoming call · {number}', { number: c.number }) : tr('Incoming call')
-          : tr(bt ? (h.audio.here ? '{state} · {duration} · Sound here' : '{state} · {duration} · Sound on the phone') : '{state} · {duration}', { state: tr(c.dir === 'out' ? 'Calling' : 'On a call'), duration: UI.duration((Date.now() - c.since) / 1000) });
+          : tr(bt ? (h.audio.here ? '{state} · {duration} · Sound here' : '{state} · {duration} · Sound on the phone') : '{state} · {duration}', { state: tr(c.dir === 'out' ? 'Calling' : 'On a call'), duration: UI.duration((Date.now() - c.since) / 1000) }));
         const ringing = c.state === 'ringing';
         setHidden(answer, !ringing);
         setHidden(decline, !ringing);
@@ -278,8 +283,9 @@ UI.tab({
         setHidden(hold, ringing || !can.includes('hold'));
         setText(hold, c.held ? tr('Resume') : tr('Hold'));
         setHidden(tonesBtn, ringing || !can.includes('dtmf'));
-        if (tonesBtn.hidden) { tones.hidden = true; tonesBtn.classList.remove('on'); }
+        if (tonesBtn.hidden) { if (!tones.hidden) tones.hidden = true; tonesBtn.classList.remove('on'); }
       } else {
+        avatarKey = '';
         setHidden(tones, true);
         tonesBtn.classList.remove('on');
         setText(sent, '');
