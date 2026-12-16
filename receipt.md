@@ -1669,3 +1669,57 @@ Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
 
+
+---
+
+# Receipt: iPad audit of build 172 on MJ iPad (SubQ writer, round 1/3)
+
+- AGENTS.md read first: `~/.t3/worktrees/twindesk/t3-dec11-coordinator-ba-4c6183476d125dfa/AGENTS.md`.
+- Worktree: `~/orca/tmp/t3-audit-ipad`, branch `t3-audit-ipad`, from `8bc38b07`
+  (`Merge t3-integrated-candidate-12e (M12e) into candidate 12f`).
+- Source matches the 172 build: `9db270e0` (`build: bump fork build counter to 172`) is an ancestor of `8bc38b07`.
+- Deliverables: `ipad-audit-172.md` and this section (appended to the worktree's existing receipt.md, not replacing it).
+- No code changed. No build, no sign, no install, no launch, no screen input, no push.
+
+## Device (read-only queries only)
+
+```
+$ xcrun devicectl list devices
+MJ iPad  00008142-0016603C1A80C01C (UDID)  connected  iPad Pro 13-inch (M5) (iPad17,3)  physical
+
+$ xcrun devicectl device info details --device 00008142-0016603C1A80C01C
+iPad17,3, iPadOS 27.3 (24C65), 512 GB, arm64e/arm64, serial J44NM0M414, booted
+
+$ xcrun devicectl device info apps --device 00008142-0016603C1A80C01C
+TwinDesk  io.github.alexfoxtm.twindesk.ios  3.3.4  172
+```
+
+The details query printed a partial-information warning but returned the model, OS and hardware facts above.
+
+## 172 IPA inspected (read-only)
+
+`/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk-build/ios/dist/TwinDesk.ipa` (unzipped into the approved temp dir, not the worktree; removed after):
+
+- `CFBundleShortVersionString` 3.3.4, `CFBundleVersion` 172.
+- `DTSDKName` `iphoneos27.2`, `DTXcode` 2720 (Xcode 27.2), `UIDeviceFamily` [1, 2], `MinimumOSVersion` 16.0.
+- `UILaunchScreen` present; `UIApplicationSupportsIndirectInputEvents` present; iPad orientations all four.
+- No `UIRequiresFullScreen`, no `UIApplicationSceneManifest`.
+
+## What was read
+
+- `ios/TwinDesk/Info.plist`, `ios/Broadcast/Info.plist`, `ios/Share/Info.plist`, `ios/project.yml`, `ios/ForkBuild.xcconfig`, `ios/build.sh`.
+- `ios/TwinDesk/App/TwinDeskApp.swift`, `UI/RootView.swift`, `UI/Pages.swift`, `UI/Glass.swift`, `UI/FoldPanes.swift`, `UI/Dock.swift`, `UI/DeckView.swift`, `UI/HomeView.swift`, `UI/SearchView.swift`, `UI/Tiles.swift`, `Core/Core.swift`, `Core/Screen.swift`, `Core/TextFocus.swift`, `Core/Web.swift`, `Core/Background.swift`, `Core/Remote.swift`.
+- `android/app/src/main/assets/web/viewer.js`, `remote.js`, `remote.html` (the pages the iOS app bundles).
+- `docs/architecture.md`, `docs/screen-mesh.md`, `docs/tests.md` (iPad and Split View rows).
+
+## Checks run
+
+- Greps for scene/manifest keys, size classes, keyboard and pointer APIs across `ios/TwinDesk`.
+- `plutil -p` on the IPA's Info.plist.
+- `git merge-base --is-ancestor 9db270e0 8bc38b07`.
+- UIKit facts cross-checked against Apple documentation (TN3192, scene lifecycle, UIRequiresFullScreen).
+
+## Open items
+
+- Runtime iPad checks (Stage Manager, Split View, Slide Over, trackpad, software keyboard) were not performed; the device was never driven. SM-2, SM-4 and MT-4 in the findings are code-grounded but need a human check.
+- Fixed iPadOS version: iPadOS 27.3, so the iOS 16-25 custom tab bar path is noted but not assessed.
