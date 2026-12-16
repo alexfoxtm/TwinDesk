@@ -7,6 +7,8 @@
 // This run stubs that interface, dials through a poor link (tools/netem poor: 150 ms RTT,
 // 3% extra-RTT stall, ±30 ms jitter, 5 Mbps, seed 20261125), and records reconnect time,
 // one-way frame latency, and throughput. A tail address is a black hole for the handshake.
+// pipe() is one direction of tools/netem/relay.mjs: a delay line, not a stop-and-wait hop.
+// One-way p50 near RTT/2 and throughput near the 5 Mbps cap are what that link allows.
 // Run with: node --test shared/test/tailnet-5g.js
 'use strict';
 
@@ -114,42 +116,62 @@ function mulberry(seed) {
   };
 }
 
-function pacer() {
+// One direction of tools/netem/relay.mjs (TCP): every read gets its own due time and joins a
+// FIFO delay line, so chunks are in flight together and only the rate cap serializes them.
+// The queue is bounded at 256 KiB / 512 reads and pauses the reader at half, like the relay.
+// A pipe that holds the next read until the previous one is delivered is a stop-and-wait link:
+// frames 40 ms apart queue behind a 75 ms hop and one-way latency grows with every frame.
+const QUEUE_BYTES = 256 * 1024;
+const QUEUE_ITEMS = 512;
+function pipe(src, dst, dir, opened) {
+  const rand = mulberry(cfg.seed + (dir === 'c2s' ? 1 : 2));
+  const bytesPerMs = cfg.mbps * 125;
   let tokens = cfg.burst;
   let at = Date.now();
-  const bytesPerMs = cfg.mbps * 125;
-  return (dst, buf, cb) => {
+  let queued = 0;
+  const queue = [];
+  let timer = null;
+  let writing = false;
+  let ended = false;
+  const drain = () => {
+    if (writing || timer || dst.destroyed) return;
+    const entry = queue[0];
+    if (!entry) { if (ended) dst.end(); return; }
     const now = Date.now();
     tokens = Math.min(cfg.burst, tokens + (now - at) * bytesPerMs);
     at = now;
-    const wait = Math.max(0, (buf.length - tokens) / bytesPerMs);
-    const send = () => {
-      tokens -= buf.length;
-      if (dst.destroyed) return cb();
-      if (!dst.write(buf)) dst.once('drain', cb);
-      else cb();
-    };
-    if (wait > 0) setTimeout(send, Math.ceil(wait));
-    else send();
+    const wait = Math.max(entry.due - now, (entry.data.length - tokens) / bytesPerMs);
+    if (wait > 0) {
+      timer = setTimeout(() => { timer = null; drain(); }, Math.ceil(wait));
+      return;
+    }
+    writing = true;
+    tokens -= entry.data.length;
+    dst.write(entry.data, () => {
+      queue.shift();
+      queued -= entry.data.length;
+      writing = false;
+      if (queued < QUEUE_BYTES / 2 && queue.length < QUEUE_ITEMS / 2 && !src.destroyed) src.resume();
+      drain();
+    });
   };
-}
-
-function pipe(src, dst, dir, opened) {
-  const rand = mulberry(cfg.seed + (dir === 'c2s' ? 1 : 2));
-  const pace = pacer();
-  src.on('data', (chunk) => {
-    src.pause();
-    const jitter = Math.floor(rand() * (2 * cfg.jitter + 1)) - cfg.jitter;
-    const extra = rand() < cfg.loss ? cfg.rtt : 0;
-    const delay = Math.max(0, cfg.rtt / 2 + jitter + extra);
-    setTimeout(() => {
-      if (dst.destroyed) { if (!src.destroyed) src.resume(); return; }
-      pace(dst, chunk, () => { if (!src.destroyed) src.resume(); });
-    }, delay);
+  src.setNoDelay(true);
+  dst.setNoDelay(true);
+  src.on('data', (data) => {
+    for (let off = 0; off < data.length; off += cfg.burst) {
+      const chunk = data.subarray(off, off + cfg.burst);
+      const jitter = Math.floor(rand() * (2 * cfg.jitter + 1)) - cfg.jitter;
+      const extra = rand() < cfg.loss ? cfg.rtt : 0;
+      queued += chunk.length;
+      queue.push({ data: chunk, due: Date.now() + Math.max(0, cfg.rtt / 2 + jitter) + extra });
+    }
+    if (queued >= QUEUE_BYTES / 2 || queue.length >= QUEUE_ITEMS / 2) src.pause();
+    drain();
   });
-  src.on('end', () => dst.end());
+  src.on('end', () => { ended = true; drain(); });
   src.on('error', () => dst.destroy());
   dst.on('error', () => src.destroy());
+  // A closed reader still owes what is in flight, then the FIN (the relay half-closes the same way).
   src.on('close', () => { const i = opened.indexOf(src); if (i !== -1) opened.splice(i, 1); });
 }
 
@@ -273,6 +295,8 @@ test('poor link: carrier NAT does not take the reconnect', { timeout: 25000 }, a
   assert.ok(coldMs < 2000, `cold connect ${coldMs} ms`);
   assert.ok(reconnectMs < 3500, `reconnect ${reconnectMs} ms`);
   assert.strictEqual(ones.length, 12, `frames ${ones.length}`);
-  assert.ok(p50 >= 40 && p50 <= 900, `frame one-way p50 ${p50} ms`);
-  assert.ok(throughputMbps > 2.5 && throughputMbps < 8, `throughput ${throughputMbps.toFixed(2)} Mbps`);
+  // 75 ms ± 30 ms per hop. A stop-and-wait shaper or a send queue in the link puts p50 near 240 ms.
+  assert.ok(p50 >= 40 && p50 <= 200, `frame one-way p50 ${p50} ms`);
+  // 5 Mbps plus the 64 KiB burst. Stop-and-wait between reads caps it near 4.4 Mbps.
+  assert.ok(throughputMbps > 4.6 && throughputMbps < 8, `throughput ${throughputMbps.toFixed(2)} Mbps`);
 });
