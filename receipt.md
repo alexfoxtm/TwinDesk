@@ -14597,3 +14597,31 @@ track.
 - The shared UI kit is unchanged; each caller names its own select.
 - The German strings stand in for the catalogs: they prove the name comes from `I18n.t`, not that every catalog's text was reviewed.
 - No real notifications, device or screen input, data, signing, stash, push, delegation or heavy build was used. Scratch logs lived in `/tmp` and were removed; only this receipt is kept.
+
+# Receipt: accessible names for the two Allow buttons (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-0768defc-19746e951050d5df`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only cb45c25a` to `cb45c25aeb73e0fad70b1de9217d6bb20c322843`. Local branch `t3/accessible-allow-names`. No push.
+- Task: in the Mac Notifications tab both permission buttons showed only “Allow”, so a screen reader heard the same name twice. The visible copy, and every permission, gate and handler, had to stay as they were.
+
+## What changed
+
+- `mac/ui-notifs.js`: the Full Disk Access button keeps its visible “Allow” and gets `aria-label` `I18n.t('Allow Full Disk Access')`, the row's existing translated label. The macOS notifications button is named `${its visible text}: ${I18n.t('macOS notifications')}` at creation and again right after its text is set, so “Allow” and “Open Settings” each stay in the name. Both use existing translated keys; no new copy, no catalog change.
+- `shared/test/a11y-silence-history-labels.js`: the existing fixture's `mac/ui-notifs.js` block now records the buttons and the two API calls, gives the button stub a `textContent` like the real kit, adds `replaceChildren` to the node stub, and asserts the two names differ, go through the German catalog, keep the visible copy, and still call `allowFullDisk`/`allowNativeNotifications`; it then renders the answered state and checks the name follows to `Open Settings: macOS-Mitteilungen`.
+- `docs/tests.md`: one new row, Notification Allow button names.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| New check, before the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/a11y-silence-history-labels.js` on the unfixed tree | `1` (`the Full Disk Access button is named by its translated action and row`, `undefined !== 'Festplattenvollzugriff erlauben'`) |
+| New check, after the fix | same | `0` (`a11y-silence-history-labels: ok`) |
+| Notification permission | `~/orca/tmp/node-22.24.0/bin/node mac/test/notification-permission.js` | `0` (`notification-permission: ok`) |
+| Notification gear settings | `~/orca/tmp/node-22.24.0/bin/node mac/test/notif-gear-settings.js` | `0` (`notif-gear-settings: ok`) |
+| Mac feature translations | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-mac-features.js` | `0` (rendering with literal data passed) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM in Node, not a real browser: no accessibility tree, screen reader, device or input is exercised. The test reads `aria-label` and the visible button text.
+- The German strings stand in for the catalogs: they prove the names come from `I18n.t`, not that every catalog's text was reviewed. `Open Settings` has no catalog entry, so that state's name keeps English there; the test pins it to the visible text, not to a translation.
+- No real notifications, device or screen input, data, signing, stash, push, delegation or heavy build was used. No scratch files were needed outside the worktree; only this receipt is kept.

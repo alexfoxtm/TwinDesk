@@ -22,10 +22,14 @@ UI.tab({
     const hideSw = UI.switch((v) => api.setNotifs({ hideText: v }), { label: I18n.t('Hide message text') });
     const hideRow = UI.row(I18n.t('Hide message text'), I18n.t('Only the app and the title'), [hideSw]);
     const fdaBtn = UI.button(I18n.t('Allow'), () => api.allowFullDisk(), 'small primary');
+    fdaBtn.setAttribute('aria-label', I18n.t('Allow Full Disk Access'));
     const fdaRow = UI.row(I18n.t('Allow Full Disk Access'), I18n.t('Click +, or drag TwinDesk into the list'), [fdaBtn]);
     const recvSw = UI.switch((v) => api.setNotifs({ receive: v }), { label: I18n.t('Show notifications here') });
     const recvRow = UI.row(I18n.t('Show {name}’s notifications on {me}'), '', [recvSw]);
     const nativeBtn = UI.button(I18n.t('Allow'), () => api.allowNativeNotifications(), 'small primary');
+    // Both permission buttons read just “Allow”: name each for a screen reader by its action and its row.
+    const nameNative = () => nativeBtn.setAttribute('aria-label', `${nativeBtn.textContent}: ${I18n.t('macOS notifications')}`);
+    nameNative();
     const nativeRow = UI.row(I18n.t('macOS notifications'), '', [nativeBtn]);
     const apps = el('div');
 
@@ -189,6 +193,7 @@ UI.tab({
       const native = n.nativeAccess || {};
       nativeRow.hidden = !n.receive || (native.authorization === 'authorized' && native.alerts === 'enabled' && !n.nativeFailure);
       nativeBtn.textContent = I18n.t(native.authorization === 'not-determined' ? 'Allow' : 'Open Settings');
+      nameNative();
       nativeRow.setHint(native.authorization === 'denied' ? I18n.t('Notifications are disabled for this app in macOS Settings.')
         : native.alerts === 'disabled' ? I18n.t('Enable alerts for this app in macOS Notifications settings.')
         : n.nativeFailure ? I18n.t('macOS could not show the notification. Check this app’s notification settings.')
