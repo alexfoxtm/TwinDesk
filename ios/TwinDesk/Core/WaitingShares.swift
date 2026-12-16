@@ -246,12 +246,13 @@ final class WaitingShares {
             if prompted.isEmpty {
                 var ready: [Entry] = []
                 for var e in entries where e.state == .waiting || e.state == .choice {
+                    // Another computer's entry is left as it is: it still goes when that one is back.
+                    let c = choiceFor(e, hosts: hosts)
+                    guard c.ok, c.owner == connected || c.owner == nil else { continue }
                     if e.state == .waiting {
                         guard write(&e, state: .choice, owner: e.owner, target: nil) else { continue }
                         replace(e)
                     }
-                    let c = choiceFor(e, hosts: hosts)
-                    guard c.ok, c.owner == connected || c.owner == nil else { continue }
                     e.owner = c.owner ?? connected
                     ready.append(e)
                 }
@@ -272,7 +273,9 @@ final class WaitingShares {
 
     // Who a choice entry may go to: its saved owner, or the connected one when it had none.
     private func choiceFor(_ e: Entry, hosts: Hosts) -> (owner: ShareOwner?, ok: Bool) {
-        guard hosts.saved != nil else { return (nil, false) }
+        guard let saved = hosts.saved else { return (nil, false) }
+        // Not saved: the computer it was taken for is known only here.
+        if e.record == nil, let owner = e.owner { return (owner, saved.contains { $0 == owner }) }
         if e.record?.id.isEmpty ?? true { return (hosts.connected, true) }
         guard let h = hosts.saved?.first(where: { $0.id == e.record?.id }) else { return (nil, false) }
         return (h, true)
@@ -338,21 +341,22 @@ final class WaitingShares {
 
     // The person asked to send this one: it opens the prompt, or goes now when there is no target.
     // `owner` is the computer the person confirmed (the connected one), written before the prompt.
-    func choose(_ url: URL, owner: ShareOwner? = nil) {
-        guard prompted.isEmpty, var e = entries.first(where: { $0.url == url }) else { return }
-        if let owner, e.owner != owner {
-            guard write(&e, state: .choice, owner: owner, target: nil) else { return }
-        } else if e.state != .choice {
-            guard write(&e, state: .choice, owner: e.owner, target: nil) else { return }
+    // False: its record could not be written, or another prompt is open; it stays on the list.
+    @discardableResult
+    func choose(_ url: URL, owner: ShareOwner) -> Bool {
+        guard prompted.isEmpty, var e = entries.first(where: { $0.url == url }) else { return false }
+        if e.owner != owner || e.state != .choice {
+            guard write(&e, state: .choice, owner: owner, target: nil) else { return false }
         }
         entries.removeAll { $0.url == url }
         prompted = [e]
+        return true
     }
 
     @discardableResult
-    func sendNow(_ url: URL, owner: ShareOwner? = nil) -> Bool {
+    func sendNow(_ url: URL, owner: ShareOwner) -> Bool {
         guard var e = entries.first(where: { $0.url == url }) else { return false }
-        if let owner, e.owner != owner {
+        if e.owner != owner {
             guard write(&e, state: .choice, owner: owner, target: nil) else { return false }
             replace(e)
         }

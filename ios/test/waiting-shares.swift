@@ -373,6 +373,49 @@ struct WaitingSharesTest {
             precondition(h.transport.sent.first?.target == "desk_2")
         }
 
+        // Another computer's waiting file is left alone while this one is connected with targets, and
+        // still goes by itself when its own is back.
+        do {
+            let h = harness("other-targets")
+            let u = copy(h.outbox, "u.txt")
+            let both = { (c: ShareOwner) in WaitingShares.Hosts(connected: c, saved: [a, b], lastUsed: nil) }
+            h.w.queue([u], owner: a)
+            h.w.flush(hosts: both(b), targets: true)
+            precondition(h.w.prompt == nil && state(h.store, u) == "waiting", "B's sheet neither offers nor changes A's file")
+            h.w.flush(hosts: both(a), targets: false)
+            precondition(h.transport.sent.map(\.urls) == [[u]], "and it goes to A")
+
+            // Not saved: what it was taken for still counts.
+            let v = copy(h.outbox, "v.txt")
+            h.store.failPut = [key(v)]
+            h.w.queue([v], owner: a)
+            h.store.failPut = []
+            h.w.flush(hosts: both(b), targets: true)
+            precondition(h.w.prompt == nil && h.w.rows.map(\.computerId) == ["mac-a"], "B is not offered it, and its row says A")
+            h.w.flush(hosts: both(a), targets: true)
+            precondition(h.w.prompt?.files == [v], "A is")
+        }
+
+        // Send… on a file nobody owns yet: it belongs to the connected computer, the sheet opens,
+        // and a failed record write leaves it on the list and blocks nothing.
+        do {
+            let h = harness("ownerless")
+            let u = copy(h.outbox, "u.txt")
+            h.w.queue([u], owner: nil)
+            h.store.failPut = [key(u)]
+            precondition(!h.w.choose(u, owner: b) && h.w.prompt == nil && h.w.rows.count == 1, "a failed write changes nothing")
+            h.store.failPut = []
+            precondition(h.w.choose(u, owner: b) && h.w.prompt?.owner == b, "the sheet opens for the connected one")
+            h.w.closePrompt()
+            h.store.failPut = [key(u)]
+            precondition(!h.w.sendNow(u, owner: a) && h.transport.sent.isEmpty, "nothing is sent without its record")
+            h.store.failPut = []
+            h.transport.answer = .refused
+            precondition(!h.w.sendNow(u, owner: a) && h.w.rows.count == 1, "a refusal keeps it")
+            h.transport.answer = .accepted
+            precondition(h.w.sendNow(u, owner: a) && h.w.rows.isEmpty && record(h.store, u) == nil, "and it goes when it can")
+        }
+
         // Rule 5: a needs-retry is cleared when a flush starts; an unreadable capture is resolved
         // at the next readable flush, to its owner or to choice.
         do {
@@ -410,6 +453,7 @@ struct WaitingSharesTest {
         let dropIn = (try? String(contentsOf: root.appendingPathComponent("ios/TwinDesk/UI/DropIn.swift"), encoding: .utf8)) ?? ""
         precondition(files.contains("waiting.restore(") && files.contains("waiting.flush("), "Files runs the model")
         precondition(files.contains("outboxCopies ? { [weak self] in self?.waiting.discard(it.0) }"), "the transfer owns the copy")
+        precondition(files.components(separatedBy: "outboxCopies: true) else").count == 3, "also when it was picked in the sheet, with or without a target")
         precondition(files.contains("No computer is connected."), "offline Send… says why")
         precondition(files.contains("fileRouteSessionCurrent"), "a prompt send survives a transport move")
         precondition(files.contains("waiting.forget("), "Forget reaches the waiting list")

@@ -63,11 +63,11 @@ final class Files: Feature {
             if chosen.isEmpty {
                 // The same session: a move from Bluetooth to Wi-Fi keeps the send (fast transfer,
                 // no route). A changed session or pairing sends nothing.
-                guard self.core.link.fileRouteSessionCurrent(prompt.route), self.send(urls) else { return .refused }
+                guard self.core.link.fileRouteSessionCurrent(prompt.route), self.send(urls, outboxCopies: true) else { return .refused }
             } else {
                 guard self.core.link.fileRouteCurrent(prompt.route),
                       self.shareTargets.contains(where: { $0.id == chosen }),
-                      self.send(urls, to: chosen, route: prompt.route) else { return .refused }
+                      self.send(urls, to: chosen, route: prompt.route, outboxCopies: true) else { return .refused }
             }
             return .accepted
         }
@@ -796,14 +796,12 @@ final class Files: Feature {
         }
         let reown = !row.computerId.isEmpty && row.computerId != connected.id
         if reown && !confirmed { return } // the sheet asks first
-        if shareTargets.isEmpty {
-            guard waiting.sendNow(url, owner: reown ? connected : nil) else {
-                shareError = tr("Not saved")
-                core.changed()
-                return
-            }
-        } else {
-            waiting.choose(url, owner: reown ? connected : nil)
+        let went = shareTargets.isEmpty ? waiting.sendNow(url, owner: connected) : waiting.choose(url, owner: connected)
+        guard went else {
+            // Refused, or its record could not be written: it stays on the list either way.
+            shareError = tr("Couldn’t send to {name}", ["name": core.host?.name ?? tr("the computer")])
+            core.changed()
+            return
         }
         flushShares()
         core.changed()

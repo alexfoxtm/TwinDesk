@@ -20741,3 +20741,12 @@ Each removal was applied alone in a scratch copy under `~/orca/tmp`, compiled an
 - No xcodebuild, simulator, device, signing, Keychain, push, stash or reset. The whole app was typechecked and the model ran as plain Swift; the Files page, `Files`, `ShareIn` and `DropIn` were not driven on iOS.
 - The "before" results are the review's reproductions. I did not run the new fixture on `cb86a549`; the round-5 API does not exist there.
 - The commit is local and not pushed.
+
+# iPhone waiting files: corrections to round 5 (coordinator)
+
+- With Multi-device targets on, connecting to B turned A's `waiting` files into `choice`, so they no longer went by themselves when A was back. The owner is checked before anything is written.
+- A file whose record could not be saved was offered to whichever computer was connected. It keeps the computer it was taken for.
+- Send… on a file with no computer opened an empty prompt that hid the row and blocked every later one. `choose` and `sendNow` always take the connected computer, and say whether they did it.
+- Files picked in the sheet kept their copy until the next start. Their transfer owns the copy now, with or without a target.
+
+`waiting-shares` exits 0; with round 5's model it fails at the first of these.
