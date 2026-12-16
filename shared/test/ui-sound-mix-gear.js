@@ -4,12 +4,18 @@
 // render that hides the row (the speaker or device was unticked), and aria-controls names
 // that row with an id no other gear shares. Each speaker's tick, volume, delay and gear are
 // named by their translated action and that speaker, and a rename updates those names
-// without rebuilding the row. The gates and routing are unchanged: a gear click and a
-// rename send no route. A synthetic DOM, so no device or playback is needed.
+// without rebuilding the row. A speaker added or removed rebuilds the rows, and the focused
+// control is found again by its device, speaker and action while it still exists; one whose
+// speaker went away is replaced by nothing, focus outside the mixer is left alone, and no
+// route is sent. The gates and routing are otherwise unchanged: a gear click and a rename
+// send no route. A synthetic DOM, so no device or playback is needed.
 // Run: node shared/test/ui-sound-mix-gear.js
 'use strict';
 
 const assert = require('assert');
+
+// The stub browser's focus: one control at a time, as document.activeElement is set here.
+globalThis.document = { activeElement: null };
 
 // A minimal DOM: exactly what the mixer builds and updates.
 function makeNode(tag, props = {}, kids = []) {
@@ -24,6 +30,7 @@ function makeNode(tag, props = {}, kids = []) {
     checked: false,
     value: '',
     title: '',
+    focus() { document.activeElement = node; },
     // Like the real DOM: setting textContent replaces the children.
     get textContent() { return text; },
     set textContent(v) { text = String(v); this.children.length = 0; },
@@ -220,6 +227,41 @@ assert.strictEqual(gears[0].getAttribute('aria-expanded'), 'false', 'the render 
 assert.strictEqual(rows[1].hidden, true, 'the unticked device hides every delay row');
 assert.strictEqual(gears[1].getAttribute('aria-expanded'), 'false', 'every gear follows its row');
 
+// ---- Focus across a rebuild: adding a speaker recreates every row, but the focused control that
+// still exists (same device, speaker and action) keeps the keyboard, no other control takes it,
+// focus outside the mixer is left alone, and nothing is routed. ----
+const control = (label) => walk(mixer.el).find((n) => n.getAttribute && n.getAttribute('aria-label') === label);
+state = peerState(true, 'Studio monitor');
+mixer.update(state);
+const spk2Vol = control('Volume: Studio monitor');
+spk2Vol.focus();
+assert.strictEqual(document.activeElement, spk2Vol, 'the stub browser focuses the volume');
+const routesBeforeFocus = routes.length;
+state = peerState(true, 'Studio monitor');
+state.audio.remote.outs.push(speaker('spk3', 'USB speakers'));
+state.audio.remote.route.push({ id: 'spk3', vol: 1, delay: 0 });
+mixer.update(state);
+const spk2VolAfter = control('Volume: Studio monitor');
+assert.notStrictEqual(spk2VolAfter, spk2Vol, 'the added speaker rebuilt the row');
+assert.strictEqual(document.activeElement, spk2VolAfter, 'focus returns to the same speaker’s volume, not another control');
+assert.strictEqual(routes.length, routesBeforeFocus, 'restoring focus sends no route');
+
+// A focused speaker that is removed matches nothing afterwards: no other control is focused.
+const spk3Gear = control('Sync: USB speakers');
+spk3Gear.focus();
+state = peerState(true, 'Studio monitor');
+mixer.update(state);
+assert.strictEqual(control('Sync: USB speakers'), undefined, 'the removed speaker has no control');
+assert.ok(!walk(mixer.el).includes(document.activeElement), 'a removed speaker’s control is not replaced by another');
+
+// Focus outside the mixer is never moved by a rebuild.
+const outside = makeNode('button');
+outside.focus();
+state = peerState(true, 'Studio monitor');
+state.audio.remote.outs.push(speaker('spk3', 'USB speakers'));
+mixer.update(state);
+assert.strictEqual(document.activeElement, outside, 'a rebuild never steals focus from outside the mixer');
+
 // ---- This device's own extra speakers (From): a local speaker rename refreshes the row in place,
 // like a remote one, while a real topology change still rebuilds it. Synthetic outputs only: no
 // device, no playback. ----
@@ -302,5 +344,18 @@ assert.strictEqual(gears[1].getAttribute('aria-expanded'), 'false', 'every gear 
   assert.strictEqual(rebuilt[0].syncRow.hidden, true, 'the rebuilt disclosure starts collapsed');
   assert.strictEqual(rebuilt[0].gear.getAttribute('aria-expanded'), 'false', 'the rebuilt gear starts collapsed');
 
-  console.log('ok: Sync gear disclosure, speaker control names and this device speaker refresh');
+  // Focus across that rebuild: the focused speaker survives an add (same id), so it keeps the
+  // keyboard, the new speaker never takes it, and no route is sent.
+  rebuilt[0].range.focus();
+  const ownCallsBeforeAdd = ownCalls.length;
+  ownDevices.push({ kind: 'audiooutput', deviceId: 'spk4', label: 'USB speakers' });
+  await deviceChanges[0]();
+  const afterAdd = ownSpeakerRows();
+  assert.strictEqual(afterAdd.length, 2, 'the added speaker adds a row');
+  assert.notStrictEqual(afterAdd[0].range, rebuilt[0].range, 'the add rebuilds the rows');
+  assert.strictEqual(document.activeElement, afterAdd[0].range, 'focus returns to the same speaker’s volume after the add');
+  assert.strictEqual(afterAdd[0].oname.textContent, 'Studio monitor', 'it is the same speaker, not the new one');
+  assert.strictEqual(ownCalls.length, ownCallsBeforeAdd, 'restoring focus sends no route');
+
+  console.log('ok: Sync gear disclosure, speaker control names, this device speaker refresh and focus across a rebuild');
 })().catch((e) => { console.error(e); process.exitCode = 1; });
