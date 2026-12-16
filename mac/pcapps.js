@@ -22,6 +22,16 @@ app.on('before-quit', () => { quitting = true; });
 const T = P.T;
 const POINTER = new Set([T.IN_MOVE, T.IN_DOWN, T.IN_UP, T.IN_WHEEL]);
 
+// Only the live session's primary socket may change what this Mac shows for the PC's apps. A newer
+// client replaces the old session (server.authenticate) and a resumed session keeps its old socket as
+// a fallback (server._resume): neither may change the app list, a launch result, the window list, an
+// offer, ICE or a stop. A message the app injects itself carries no ws; its context still decides.
+const live = (server, ctx, ws) => {
+  const c = server.current;
+  if (!c) return !ctx?.released; // no live session (a test's stub server): accept a context not released
+  return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
+};
+
 class PcApps extends EventEmitter {
   // allowed(): "Open {name}'s apps here" for this peer's device, its own pair in Multi-device (shared/consent.js)
   constructor({ server, getSettings, allowed = null }) {
@@ -49,26 +59,33 @@ class PcApps extends EventEmitter {
       this._sync([]);
       this.emit('change');
     });
-    server.on(`t:${T.PAPPS_RESULT}`, (m) => {
+    server.on(`t:${T.PAPPS_RESULT}`, (m, ctx, ws) => {
+      if (!live(server, ctx, ws)) return;
       this.listing = false;
       const str = (v, n) => String(v == null ? '' : v).slice(0, n);
       this.apps = (Array.isArray(m.apps) ? m.apps : []).filter((a) => a && a.id != null)
         .map((a) => ({ id: str(a.id, 1024), name: str(a.name, 200), icon: /^data:image\/png;base64,/.test(a.icon) ? a.icon : '' }));
       this.emit('change');
     });
-    server.on(`t:${T.PAPP_LAUNCHED}`, (m) => {
+    server.on(`t:${T.PAPP_LAUNCHED}`, (m, ctx, ws) => {
+      if (!live(server, ctx, ws)) return;
       this.launch[String(m.id)] = m.ok ? 'ok' : String(m.why || 'didn’t start');
       this.emit('change');
     });
-    server.on(`t:${T.PAPP_WINDOWS}`, (m) => this.accepting && Array.isArray(m.windows) && this._sync(m.windows));
-    server.on(`t:${T.RTC2_OFFER}`, (m) => this._onOffer(m));
+    server.on(`t:${T.PAPP_WINDOWS}`, (m, ctx, ws) => live(server, ctx, ws) && this.accepting && Array.isArray(m.windows) && this._sync(m.windows));
+    server.on(`t:${T.RTC2_OFFER}`, (m, ctx, ws) => {
+      if (!live(server, ctx, ws)) return;
+      this._onOffer(m);
+    });
     // `win: 'view'` is another Mac's viewer talking to our own sender (appsend.js), not for us.
-    server.on(`t:${T.RTC2_ICE}`, (m) => {
+    server.on(`t:${T.RTC2_ICE}`, (m, ctx, ws) => {
+      if (!live(server, ctx, ws)) return;
       if (m.win === 'view') return;
       const w = this._bySession(m.session);
       if (w) this._toWin(w, { ...m });
     });
-    server.on(`t:${T.RTC2_STOP}`, (m) => {
+    server.on(`t:${T.RTC2_STOP}`, (m, ctx, ws) => {
+      if (!live(server, ctx, ws)) return;
       if (m.win === 'view') return;
       const w = this._bySession(m.session);
       if (!w) return;
