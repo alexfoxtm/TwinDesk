@@ -193,6 +193,52 @@ console.log('deck-merge: model ok');
     server.emit(`t:${T.DECK_SAVE}`, { layout: fixture.edited, base: pushed.rev });
     assert.deepStrictEqual(settings.deck, M.fromDevice(before, fixture.edited), 'a revision older than the history falls back');
 
+    // A phone that changes and undoes (or adds and deletes) before the computer's answer: the
+    // second save carries the same base, and the undo must end where the phone shows.
+    const fresh = (deck) => {
+      const server = new FakeServer();
+      const settings = { deck };
+      const api = startDeck({
+        platform: 'mac', helper: { send() {}, request: async () => ({}) }, server,
+        settings: () => settings, saveSettings() {}, readClipboard: () => '', onChange() {},
+        sys: { caps: () => ({ windows: true }) },
+      });
+      server.current = { os: 'android', name: 'Pixel' };
+      server.emit('client', server.current);
+      server.emit(`t:${T.DECK_HELLO}`, {});
+      return { server, settings, d: api.unit(), pushed: server.last(T.DECK_LAYOUT) };
+    };
+    {
+      const { server, settings, pushed } = fresh(fixture.base);
+      const changed = JSON.parse(JSON.stringify(pushed.layout));
+      M.find(changed, 'a').label = 'Changed';
+      server.emit(`t:${T.DECK_SAVE}`, { layout: changed, base: pushed.rev });
+      assert.equal(M.find(settings.deck, 'a').label, 'Changed', 'the change is taken');
+      server.emit(`t:${T.DECK_SAVE}`, { layout: pushed.layout, base: pushed.rev });
+      assert.equal(M.find(settings.deck, 'a').label, 'A', 'the undo ends undone');
+    }
+    {
+      const { server, settings, d, pushed } = fresh(fixture.base);
+      const changed = JSON.parse(JSON.stringify(pushed.layout));
+      M.find(changed, 'a').label = 'Changed';
+      server.emit(`t:${T.DECK_SAVE}`, { layout: changed, base: pushed.rev });
+      const mac = JSON.parse(JSON.stringify(settings.deck));
+      M.find(mac, 'b').x = 3;
+      d.setLayout(mac); // a computer edit in between
+      server.emit(`t:${T.DECK_SAVE}`, { layout: pushed.layout, base: pushed.rev });
+      assert.equal(M.find(settings.deck, 'a').label, 'A', 'the undo ends undone');
+      assert.equal(M.find(settings.deck, 'b').x, 3, 'the computer edit survives');
+    }
+    {
+      const { server, settings, pushed } = fresh(fixture.base);
+      const added = JSON.parse(JSON.stringify(pushed.layout));
+      added.spaces[0].pages[0].tiles.push({ id: 'z', x: 3, y: 2, w: 1, h: 1, label: 'Z', action: { k: 'none' } });
+      server.emit(`t:${T.DECK_SAVE}`, { layout: added, base: pushed.rev });
+      assert.ok(M.find(settings.deck, 'z'), 'the added tile is taken');
+      server.emit(`t:${T.DECK_SAVE}`, { layout: pushed.layout, base: pushed.rev });
+      assert.equal(M.find(settings.deck, 'z'), null, 'the add then delete ends deleted');
+    }
+
     for (const x of [...Deck.all]) x.shutdown();
     console.log('deck-merge: save base ok');
   })().catch((e) => { console.error(e); process.exit(1); });

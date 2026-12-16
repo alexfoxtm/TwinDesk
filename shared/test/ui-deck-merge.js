@@ -29,15 +29,15 @@ function makeNode(tag, props = {}, children = [], doc = () => null) {
     tag, className: '', textContent: '', value: '', hidden: false, disabled: false,
     attrs: {}, children: [], dataset: {}, style, parent: null,
     append(...items) {
-      for (const x of items.filter((v) => v != null && v !== false)) { this.children.push(x); if (x && typeof x === 'object') x.parent = this; }
+      for (const x of items.filter((v) => v != null && v !== false)) { this.children.push(x); if (x && typeof x === 'object') x.parentElement = this; }
     },
-    prepend(...items) { items.reverse(); for (const x of items.filter((v) => v != null && v !== false)) { this.children.unshift(x); if (x && typeof x === 'object') x.parent = this; } },
+    prepend(...items) { items.reverse(); for (const x of items.filter((v) => v != null && v !== false)) { this.children.unshift(x); if (x && typeof x === 'object') x.parentElement = this; } },
     replaceChildren(...items) {
       const d = doc();
       if (d && d.activeElement && d.body && this.children.some((c) => c && c.contains && c.contains(d.activeElement))) d.activeElement = d.body;
       if (n.onReplace) n.onReplace();
       this.children = items.filter((v) => v != null && v !== false);
-      for (const x of this.children) if (x && typeof x === 'object') x.parent = this;
+      for (const x of this.children) if (x && typeof x === 'object') x.parentElement = this;
     },
     setAttribute(k, v) { this.attrs[k] = String(v); },
     getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; },
@@ -47,7 +47,7 @@ function makeNode(tag, props = {}, children = [], doc = () => null) {
     remove() {
       const d = doc();
       if (d && d.activeElement && n.contains && n.contains(d.activeElement)) d.activeElement = d.body;
-      if (n.parent) n.parent.children = n.parent.children.filter((x) => x !== n);
+      if (n.parentElement) n.parentElement.children = n.parentElement.children.filter((x) => x !== n);
     },
     contains(x) {
       if (x == null) return false;
@@ -75,7 +75,7 @@ function makeNode(tag, props = {}, children = [], doc = () => null) {
   Object.assign(n, props);
   if (props.attrs) n.attrs = { ...props.attrs };
   n.children = [...children].filter((x) => x != null && x !== false);
-  for (const c of n.children) if (c && typeof c === 'object') c.parent = n;
+  for (const c of n.children) if (c && typeof c === 'object') c.parentElement = n;
   return n;
 }
 
@@ -559,6 +559,29 @@ async function check(name, fn) {
       assert.equal(h.saves.length, 1);
       assert.deepEqual([byId(h, 'one').w, byId(h, 'one').h], [4, 4]);
       assert.equal(byId(h, 'b').label, 'Beta phone');
+    });
+  }
+
+  // A save due while the Deck tab is hidden waits, and merges both edits when it is shown.
+  {
+    const h = mount();
+    h.render(state(twoPages()));
+    await h.settle();
+    typeLabel(h, 'Alpha', 'Mine');
+    h.body.parentElement = { hidden: true }; // the page the Deck sits in, hidden by another tab
+    const pushed = twoPages();
+    pushed.spaces[0].pages[0].tiles[1].label = 'Beta phone';
+    h.render(state(pushed));
+    await h.settle();
+    h.advance(300);
+    await check('a save due while the Deck tab is hidden saves nothing', () => assert.equal(h.saves.length, 0));
+    h.body.parentElement.hidden = false;
+    h.render(state(pushed));
+    await h.settle();
+    await check('... and when shown, both edits are saved', () => {
+      assert.equal(h.saves.length, 1);
+      assert.equal(h.saves[0].spaces[0].pages[0].tiles[0].label, 'Mine');
+      assert.equal(h.saves[0].spaces[0].pages[0].tiles[1].label, 'Beta phone');
     });
   }
 

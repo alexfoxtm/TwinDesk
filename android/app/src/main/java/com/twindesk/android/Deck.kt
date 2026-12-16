@@ -258,8 +258,12 @@ class Deck(core: Core) : Feature(core) {
         core.send(m)
     }
     fun edit(fn: (JSONObject) -> Unit) {
-        val l = JSONObject((layout ?: return).toString())
+        val cur = layout ?: return
+        val l = JSONObject(cur.toString())
         fn(l)
+        // Nothing written (a tile, page or space the edit was for is gone): no save, so no
+        // unchanged layout replaces a newer push.
+        if (l.toString() == cur.toString()) return
         save(l)
     }
 
@@ -1637,6 +1641,7 @@ internal fun snapZone(fx: Float, fy: Float): JSONObject? {
 @Composable
 private fun TileEditor(core: Core, d: Deck, t: JSONObject, page: JSONObject, close: () -> Unit) {
     val id = t.optString("id")
+    val opened = remember(id) { JSONObject(t.toString()) } // the tile as it was when the editor opened
     var label by remember(id) { mutableStateOf(t.str("label", 40)) }
     var icon by remember(id) { mutableStateOf(t.str("icon", 16)) }
     var color by remember(id) { mutableStateOf(t.optString("color", "#0a84ff")) }
@@ -1721,7 +1726,15 @@ private fun TileEditor(core: Core, d: Deck, t: JSONObject, page: JSONObject, clo
         },
         confirmButton = {
             TextButton(onClick = {
-                d.edit { l -> tileIn(l, id)?.apply { put("label", label); put("icon", icon); put("color", color); put("w", w); put("h", h); put("action", action) } }
+                // Only the fields the person changed since opening: a field the computer changed
+                // meanwhile is kept, and a tile that is gone is not written.
+                if (d.find(id) != null) {
+                    val now = JSONObject().apply {
+                        put("label", label); put("icon", icon); put("color", color); put("w", w); put("h", h); put("action", action)
+                    }
+                    val patch = DeckPatch.changed(opened, now, listOf("label", "icon", "color", "w", "h", "action"))
+                    d.edit { l -> tileIn(l, id)?.apply { patch.keys().forEach { k -> put(k, patch.get(k)) } } }
+                }
                 Tiles.pin(core.store, id, pinned)
                 close()
             }) { Text(tr("Save"), color = pal.accent) }
