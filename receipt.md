@@ -22277,3 +22277,28 @@ Checks in this worktree, on pinned Node 22.24.0:
 - `node mac/test/filesend-owner.test.js`: exit 0 (5 pass). `node mac/test/filesend-offer.js`: exit 0. `node mac/mesh/test/sendset.test.js`: exit 0 (2 pass).
 
 Limits: stub transport and synthetic contexts only; no real socket, device, drag or transfer. No `docs/tests.md` row existed for file-send drags, so none was added. Nothing was pushed.
+
+---
+
+# Receipt: only the live apps-lane session is obeyed
+
+- Branch: `t3/780-appsend-live`, from `1f27c1ef` (`git switch -c t3/780-appsend-live 1f27c1ef`)
+- Files: `mac/appsend.js`, `mac/test/appsend-replaced-socket.js` (new), `docs/tests.md` (the Viewer key modifiers row), this receipt. No product decision, no push, no device.
+
+## Why
+
+Every apps message was registered as `on(t, fn)` with no socket check: a newer client replaces the old session (`server.authenticate`), and a resumed session keeps its old socket as a fallback (`server._resume`), so either could still change accepts, list, launch, focus, close, return, resize or inject input.
+
+## What changed
+
+`mac/appsend.js` gets the same `live(ctx, ws)` check `mac/input.js` uses: with a session, the context must be the current one and the ws must be absent or the current one; with no session, a context that is not released still applies (the shape the existing stub-server tests rely on). It wraps `PAPP_POLICY`, `PAPPS_LIST`, `PAPP_LAUNCH`, `PAPP_FOCUS`, `PAPP_CLOSE`, `PAPP_RETURN`, `PAPP_SIZE` and every `IN_TYPES` type. `RTC2_ANSWER`/`RTC2_ICE` and the `ipcMain` handlers are untouched, as is `mac/apps.js`.
+
+`mac/test/appsend-replaced-socket.js` loads the real `AppSend` (electron stubbed through `Module._load`, as `mac/test/appsend-input-mods.js` does) with a stub server and helper, and for each guarded message checks: the live session applies it, no ws applies it, no session with an unreleased context applies it, a replaced context (with or without ws), a fallback ws, and a released context do nothing.
+
+## Checks
+
+| What | Command | Result |
+|---|---|---|
+| New test | `NODE_PATH=…/mac/node_modules node mac/test/appsend-replaced-socket.js` | 0 (`appsend replaced socket: ok`) |
+| Existing appsend test | `node mac/test/appsend-input-mods.js` | 0 (`appsend input mods: ok`) |
+| Mutants, one at a time, each restored | bypass the wrapper for one of the 7 papp registrations; bypass it for `in.wh`; accept the fallback ws; accept a replaced context; accept a released context; refuse no ws | 12/12 fail (exit 1) |

@@ -1,0 +1,155 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// Only the live session's primary socket drives the apps lane (`mac/appsend.js`): a newer client
+// replaces the old session, and a resumed session keeps its old socket as a fallback. Neither may
+// change accepts, list, launch, focus, close, return, resize or inject input. The live session's
+// own messages still do, including one with no ws, and with no live session a context that is not
+// released still applies. Offline: electron is stubbed and a stub server and helper record what
+// the app does.
+// Run with: node mac/test/appsend-replaced-socket.js
+'use strict';
+
+const assert = require('assert');
+const { EventEmitter } = require('events');
+const Module = require('module');
+
+const electron = {
+  BrowserWindow: class extends EventEmitter {},
+  ipcMain: new EventEmitter(),
+  screen: {
+    getAllDisplays: () => [],
+    getPrimaryDisplay: () => ({ bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea: { x: 0, y: 0, width: 1512, height: 982 }, scaleFactor: 2 }),
+  },
+  desktopCapturer: { getSources: async () => [] },
+};
+const originalLoad = Module._load;
+Module._load = function (request) {
+  if (request === 'electron') return electron;
+  return originalLoad.apply(this, arguments);
+};
+electron.ipcMain.setMaxListeners(0); // one stub for every AppSend the test makes
+const { AppSend } = require('../appsend.js');
+const P = require('../../shared/protocol.js');
+Module._load = originalLoad;
+
+const T = P.T;
+const SETTINGS = { apps: { offer: true }, sharing: {}, bitrateMbps: 8 };
+
+class StubServer extends EventEmitter {
+  constructor() {
+    super();
+    this.current = null;
+    this.sent = [];
+  }
+  sendToClient(m) { this.sent.push(m); }
+  keySwap() { return false; }
+  send() {}
+}
+
+class StubHelper extends EventEmitter {
+  constructor() {
+    super();
+    this.calls = [];
+  }
+  request(name, args) {
+    this.calls.push(['request', name, args]);
+    return Promise.resolve({});
+  }
+  send(name, args) { this.calls.push(['send', name, args]); }
+}
+
+function make() {
+  const server = new StubServer();
+  const helper = new StubHelper();
+  const app = new AppSend({ server, helper, displays: null, getSettings: () => SETTINGS, allows: () => false });
+  return { app, server, helper, cur: { ws: {} }, other: { ws: {} } };
+}
+
+const calls = (s) => [...s.helper.calls, ...s.server.sent];
+const accepts = (s) => s.app.view.accepts;
+
+// Emit one message as `type` from a chosen sender:
+//   current: false  no live session    ctx: 'other' a replaced context, 'released' a released one
+//   ws: 'other'     the old fallback socket, 'none' no ws at all
+function did(type, msg, setup, { current = true, ctx = 'cur', ws = 'cur' } = {}, observe = calls) {
+  const s = make();
+  setup(s);
+  s.server.current = current ? s.cur : null;
+  const sender = ctx === 'other' ? s.other : ctx === 'released' ? { released: true } : ctx === 'none' ? {} : s.cur;
+  const socket = ws === 'other' ? s.other.ws : ws === 'none' ? undefined : s.cur.ws;
+  s.server.emit(`t:${type}`, msg, sender, socket);
+  return observe(s);
+}
+
+function assertLive(label, type, msg, setup, expected, observe = calls) {
+  assert.deepStrictEqual(did(type, msg, setup, {}, observe), expected, `${label}: live session`);
+  assert.deepStrictEqual(did(type, msg, setup, { ws: 'none' }, observe), expected, `${label}: no ws`);
+  assert.deepStrictEqual(did(type, msg, setup, { current: false, ctx: 'none' }, observe), expected, `${label}: no session, not released`);
+}
+
+function assertBlocked(label, type, msg, setup, empty, observe = calls) {
+  assert.deepStrictEqual(did(type, msg, setup, { ctx: 'other', ws: 'other' }, observe), empty, `${label}: replaced socket`);
+  assert.deepStrictEqual(did(type, msg, setup, { ctx: 'other', ws: 'none' }, observe), empty, `${label}: replaced context, no ws`);
+  assert.deepStrictEqual(did(type, msg, setup, { ws: 'other' }, observe), empty, `${label}: fallback socket`);
+  assert.deepStrictEqual(did(type, msg, setup, { current: false, ctx: 'released' }, observe), empty, `${label}: released context`);
+}
+
+const nothing = () => {};
+
+// papp.policy: the viewer's accept.
+assertLive('policy', T.PAPP_POLICY, { accept: true }, nothing, true, accepts);
+assertBlocked('policy', T.PAPP_POLICY, { accept: true }, nothing, false, accepts);
+
+// papps.list: answered (this Mac lets nothing open, so the empty list is the synchronous answer).
+assertLive('list', T.PAPPS_LIST, {}, nothing, [{ t: T.PAPPS_RESULT, apps: [] }]);
+assertBlocked('list', T.PAPPS_LIST, {}, nothing, []);
+
+// papp.launch: answered.
+const launch = (s) => s.server.sent.map((m) => [m.t, m.id, m.ok]);
+assertLive('launch', T.PAPP_LAUNCH, { id: 'com.example.app' }, nothing, [[T.PAPP_LAUNCHED, 'com.example.app', false]], launch);
+assertBlocked('launch', T.PAPP_LAUNCH, { id: 'com.example.app' }, nothing, [], launch);
+
+// papp.focus: raised only for a window of ours that is not a pop-up.
+const mine = (s) => { s.app.windows = [{ wid: 11, id: 'a', popup: false }]; };
+assertLive('focus', T.PAPP_FOCUS, { wid: 11 }, mine, [['request', 'appFocus', { wid: 11 }]]);
+assertBlocked('focus', T.PAPP_FOCUS, { wid: 11 }, mine, []);
+
+// papp.close: closed only for a window of ours.
+const window12 = (s) => { s.app.windows = [{ wid: 12, id: 'a' }]; };
+assertLive('close', T.PAPP_CLOSE, { wid: 12 }, window12, [['request', 'appClose', { wid: 12 }]]);
+assertBlocked('close', T.PAPP_CLOSE, { wid: 12 }, window12, []);
+
+// papp.return: a moved window comes back.
+const moved = (s) => {
+  s.app.moved.set(21, { pid: 1 });
+  s.app.bringBack = (wid, home) => s.helper.send('bringBack', { wid, home });
+};
+assertLive('return', T.PAPP_RETURN, { wid: 21 }, moved, [['send', 'bringBack', { wid: 21, home: true }]]);
+assertBlocked('return', T.PAPP_RETURN, { wid: 21 }, moved, []);
+
+// papp.size: resized to the viewer's size over the window's scale.
+const window13 = (s) => { s.app.windows = [{ wid: 13, id: 'a', popup: false, scale: 2 }]; };
+assertLive('size', T.PAPP_SIZE, { wid: 13, w: 100, h: 200 }, window13, [['request', 'appResize', { wid: 13, w: 50, h: 100 }]]);
+assertBlocked('size', T.PAPP_SIZE, { wid: 13, w: 100, h: 200 }, window13, []);
+
+// Every input type: injected only at a streamed window.
+const INPUT_BOUNDS = { x: 1, y: 2, width: 30, height: 40 };
+const streamed = (s) => {
+  s.app.streams.set(31, 1);
+  s.app.bounds.set(31, INPUT_BOUNDS);
+  s.app.front = 31; // no raise before the injection
+};
+const inputCases = [
+  [T.IN_MOVE, { x: 3, y: 4 }, { t: T.IN_MOVE, x: 3, y: 4 }],
+  [T.IN_DOWN, { x: 3, y: 4, b: 1 }, { t: T.IN_DOWN, x: 3, y: 4, b: 1 }],
+  [T.IN_UP, { x: 3, y: 4, b: 1 }, { t: T.IN_UP, x: 3, y: 4, b: 1 }],
+  [T.IN_WHEEL, { dx: 5, dy: 6 }, { t: T.IN_WHEEL, dx: 5, dy: 6 }],
+  [T.IN_KEY_DOWN, { code: 'KeyA' }, { t: T.IN_KEY_DOWN, code: 'KeyA' }],
+  [T.IN_KEY_UP, { code: 'KeyA' }, { t: T.IN_KEY_UP, code: 'KeyA' }],
+];
+for (const [type, extra, ev] of inputCases) {
+  const msg = { t: type, wid: 31, ...extra };
+  assertLive(`input ${type}`, type, msg, streamed, [['send', 'input', { ev, bounds: INPUT_BOUNDS }]]);
+  assertBlocked(`input ${type}`, type, msg, streamed, []);
+}
+
+console.log('appsend replaced socket: ok');

@@ -59,7 +59,16 @@ class AppSend extends EventEmitter {
       this._idle();
     });
     helper.on('ready', () => this._moveKey()); // a restarted helper is told the move key again
-    const on = (t, fn) => server.on(`t:${t}`, fn);
+    // Only the live session's primary socket drives apps. A newer client replaces the old session
+    // (server.authenticate), and a resumed session keeps its old socket as a fallback (server._resume):
+    // neither may change what is accepted, listed, opened, closed or injected. Messages the app sends
+    // itself carry no ws; the session's context still decides those.
+    const live = (ctx, ws) => {
+      const c = server.current;
+      if (!c) return !ctx?.released; // a test with no live session: accept a context that is not released
+      return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
+    };
+    const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws) => { if (live(ctx, ws)) fn(m); });
     on(T.PAPP_POLICY, (m) => {
       this.accepts = m.accept === true;
       this._sync(this.windows);
