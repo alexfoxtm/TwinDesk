@@ -791,3 +791,36 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+---
+
+# Receipt - build numbering analysis (round 1/3)
+
+- Task: reconcile the 168/169/171/172 build numbers and recommend the next numbers; analysis only.
+- Read first: `AGENTS.md` in `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-dec11-coordinator-ba-4c6183476d125dfa` (same rules as this worktree's copy: §1.2 push/signing, one xcconfig bump per distributed build).
+- Isolation: `git worktree add -b t3-build-numbering ~/orca/tmp/t3-build-numbering af6eaabd` (exit 0; new branch from `af6eaabd93c38d16feef5ca3f4ba866238ce2b69`).
+- Deliverable: `build-numbering-analysis.md` (this worktree). This receipt is the only other file. It is appended below the candidate's integration receipt, which is kept unchanged above.
+- No tracked file other than this accumulator was touched; nothing was built, signed, installed, pushed, or sent to a device.
+
+## What was checked (all read-only)
+
+| Check | Command | Exit / result |
+|---|---|---|
+| remotes are the fork only | `git remote -v` (coordinator worktree) | 0 (alexfoxtm/origin = github.com/alexfoxtm/TwinDesk) |
+| candidate and 171 line are unrelated | `git merge-base --is-ancestor 5e4cdc72 af6eaabd` | 1 (expected: not an ancestor) |
+| tree distance | `git diff --stat af6eaabd 5e4cdc72` | 0 (105 files, +483/-14017) |
+| counter at the candidate | `git show af6eaabd:ios/ForkBuild.xcconfig` | 0 (168) |
+| counter behind the 171 set | `git show 5e4cdc72:ios/ForkBuild.xcconfig` | 0 (171) |
+| counter now staged | `cat ~/Projects/mj/bobo-audio/twindesk-build/ios/ForkBuild.xcconfig`; `git show 761a5db3:ios/ForkBuild.xcconfig` | 0 (172 both) |
+| Android id formula | `git show af6eaabd:android/app/build.gradle.kts` | 0 (`100_000 + forkBuild`, name 3.3.4) |
+| installed receipts | `mac/test/install-readiness.js` | read (Mac 169, Galaxy 100169) |
+| AB inventory | `git show 65966357:inventory-171-172.md` | 0 (171 set from 5e4cdc72; 172 is a bump with no artifacts) |
+| no 172 artifact on disk | `find ~/Projects/mj/bobo-audio/twindesk-build ~/orca/tmp/twindesk-build-169 -iname '*172*'`; `ls */dist` | 0 (Rust fingerprints only; dist still holds the 171 set) |
+
+## Result in one line
+
+Ship the next distributed build as 3.3.4 with Apple 172 and Android/TV 100172, reusing the staged 172 bump; rebuild every native artifact from the shipping commit, reusing nothing from the 171 set or older.
+
+## Not done (by instruction)
+
+No push, no build, no sign, no install, no device access.
