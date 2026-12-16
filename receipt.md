@@ -20095,3 +20095,106 @@ Every new test fails at `c0d4734b` and passes here (scratch checkout `~/orca/tmp
 # Receipt: a clipboard write asks again at its turn (coordinator, on lane 693)
 
 Lane 693 puts clipboard writes in one line. A clip that waits there could have been written after receiving was switched off, after Forget, or after a newer copy; text and pictures now check again at their turn, and a write that did not happen does not count as received. Tests `a clip waiting behind a picture write…` in `shared/test/mac-clipboard-repeat.js` and `shared/test/mac-mesh-clipboard.js`: 1 on the lane's commit, 0 here. All 21 clipboard, code and pool suites: 0.
+
+---
+
+# Receipt: Android idle work (lane 685)
+
+- Branch: `t3/685-android-idle`, from `c0d4734b` (today's main)
+- Code head: `b5b5dae1` (this receipt is a separate commit on top)
+- Scope: `android/` (not `android-tv/`), `docs/tests.md`, `receipt.md`.
+
+## Inventory of repeating or scheduled work
+
+`(a)` no computer connected, app closed (service still running); `(b)` connected, screen off;
+`(c)` its feature switched off. Counts are runs of the task, not battery numbers.
+
+| Work | file:line | Starts / stops | (a) | (b) | (c) | One run |
+|---|---|---|---|---|---|---|
+| Performance wake + Wi-Fi lock renewal | `Core.kt:294` | `updateTimers`, while `performance && connected && !ble`; cancelled when the reason ends, one last run releases | 0 (was 30/min) | 30/min | 0 (was 30/min) | re-acquires the 10 min wake lock, renews Wi-Fi lock, or releases both |
+| Bluetooth reconcile | `Core.kt:287` | `updateTimers`, while BLE enabled and allowed (or connected over BLE / BT fallback) | 30/min (scan + advertise = discovery) | 30/min only if the session is over BLE or Wi-Fi with BT fallback; else one run | 0 | prune, start/stop scan, advertise, Wi-Fi route checks |
+| Discovery beacon loop | `Discovery.kt:244` | `discovery.start()` / `stop()` | 12/min screen off (5 s) | ~1.3/min connected (45 s); 12/min if another phone is present | n/a (Cable-only stops it) | one UDP beacon to each broadcast address, prune stale peers |
+| Discovery multicast lock | `Discovery.kt:278` | `screen()`, held only while running and screen on | released | released | n/a | holds the lock so broadcasts arrive |
+| Link heartbeat / quiet ping | `Link.kt:2031` | `scheduleBeat`, re-armed per beat while connected | none | 20/min idle (3 s), 60/min with performance or activity; exact `AlarmManager` alarm for the quiet deadline | n/a | send ping, check deadline |
+| Peer ticker | `Peer.kt:218` | `peer.updateTicker`, while hosting/pairing/waiting/temporary host | 0 | 60/min while hosting or pairing | 0 | peer tick |
+| Netlink ticker | `Netlink.kt:515` | `netTimerNeeded`, while held messages or expiring needs | 0 | 60/min during Wi-Fi Direct work | 0 | flush held messages, release stale needs |
+| LocalSend ticker | `LocalSendCore.kt:537` | `LocalSendCore.start` / `stop` while the node runs | 2/min (announce while screen on; paused screen off) | 2/min (expire only when paused; announce during a transfer) | 2/min (the node stays for direct peers by design) | expire peers, announce unless paused |
+| Embedded network poll | `EmbeddedNetwork.kt:92` | while the embedded network is desired and started | 30/min if Tailscale is on | 30/min | 0 when disabled | read native status |
+| Update check | `Updates.kt:69` | `Updates.start`, 15 s then every 6 h; auto off or F-Droid build stops it | 0.0028/min | 0.0028/min | 0 when auto is off | one HTTPS GitHub release check |
+| ReZume safety tick | `Rezume.kt:88` | only while the accessibility watch is live | 0 | only while a front app is watched | 0 | one tree tick |
+| DevCtl minute poll | `DevCtl.kt:548` | while connected and a computer asked within 150 s | 0 | 1/min while the ask window is fresh, then stops | 0 | send device state |
+| Banking app poll | `BankGuard.kt:158` | screen on, Usage access, something exposed, no Accessibility | 0 (screen off) | 0 (screen off) | 0 (feature off) | query usage events |
+| Mesh ask | `MeshMgr.kt:31` | while Overview is composed and connected | 0 | 0 (screen off: not composed) | n/a | `mesh.ask` every 30 s |
+| Deck polls | `Deck.kt:451,975,1207` | while the Deck screen is composed | 0 | 0 | 0 | state every 3 s, clock every 1 s, wins every 4 s |
+| Lock keep | `LockView.kt:61` | while a lock tunnel is active (lock page visible) | 0 | 0 | n/a | `lock.keep` every 60 s |
+| Pointer log | `Pointer.kt:161` | only while an overlay waits for layout | 0 | 1/s during an active pointer | n/a | write a log snapshot |
+| Voice note meter | `VoiceNote.kt:81` | while recording | 0 | foreground only | n/a | read the meter |
+| Desk mode clock | `DeskMode.kt:252` | while the Desk mode screen is composed | 0 | 0 | 0 | update the clock every 1 s |
+| Content observers and receivers (MediaAlerts, Screenshots, Media trash, PhotoBackup, Messages, Hub, DevCtl, Discovery screen) | see each file | registered on a session/feature and unregistered when it ends | unregistered | registered, no run until a change | unregistered when off | handle one change |
+
+Blocking threads (discovery receive, beacon wait, BLE serve queues) wait on a socket,
+semaphore or queue; they do no work until something arrives.
+
+## Change
+
+`Core.kt` no longer schedules the performance tick in `start()`. `updateTimers()` arms it
+only while `performance && link.connected && !link.ble` (`IdlePolicy.performanceTimerNeeded`),
+cancels it when that ends, and runs it once more to release a held lock. The setting's setter
+already calls `changed()` → `requestTimers()`, and every link state change does too, so the
+reason returning re-arms it, including after a service restart (`start()` ends with
+`requestTimers()`).
+
+## Measurement (virtual clock)
+
+`PerformanceTickTest` injects a `ScheduledExecutorService` with a virtual clock into `Core.timers`
+and counts runs of the 2 s periodic task per 60 simulated seconds:
+
+| State | Before `c0d4734b` (from the code) | After |
+|---|---|---|
+| (a) performance on, disconnected | 30/min (unconditional `bg` timer from `start()`) | 0/min |
+| (b) connected, screen off | 30/min | 30/min |
+| (c) performance off, connected | 30/min | 0/min |
+| reason returns after disconnect | n/a | 30/min |
+| after service restart | n/a | 30/min |
+
+Before, the count is read from the code (`start()` scheduled it once, forever); the test cannot
+call `start()` without opening its sockets, so its base run fails on the connected case instead
+(0 runs on `timers`, expected 30).
+
+## Tests and exit codes (read from the logs)
+
+| Test | Command (from `android/`) | Before (`c0d4734b`) | After |
+|---|---|---|---|
+| `PerformanceTickTest.performanceTickerRunsOnlyWhileASessionNeedsIt` | `./gradlew :app:testFullDebugUnitTest --tests '*PerformanceTickTest' --offline` | exit 1: `AssertionError` (connected: expected 30, was 0) | exit 0 |
+| `PerformanceTickTest.performanceTickerStartsAgainWhenTheReasonReturnsAndAfterAServiceRestart` | same | exit 1: `AssertionError` | exit 0 |
+| `IdleTimersTest.onlyTimersWithWorkAreArmed` (new predicate cases) | `--tests '*IdleTimersTest'` | not run: it names `performanceTimerNeeded`, which does not exist there (compile error) | exit 0 |
+| Full suite | `./gradlew :app:testFullDebugUnitTest --offline` | main's own suite was green | exit 0 |
+| `git diff --check` | repository root | | exit 0 |
+
+Environment for every Gradle run: `ANDROID_HOME=$HOME/Library/Android/sdk`,
+`JAVA_HOME=/opt/homebrew/Cellar/openjdk@17/17.0.21.1/libexec/openjdk.jdk/Contents/Home`,
+`GRADLE_USER_HOME=$HOME/orca/tmp/twindesk-gradle-home`, with the compile slot held.
+
+## Left, and why
+
+- Bluetooth reconcile every 2 s: it is discovery (scan and advertise) and reconnect; the
+  low-power advertising policy already reduces what it does with the screen off.
+- Discovery beacon every 5 s with the screen off: how computers see this phone; it is the
+  discovery path, and the multicast lock is already released.
+- LocalSend's 30 s ticker while paused: `expire()` still does work, the announce is already
+  paused, and it is 2 wakeups a minute in a lane under review.
+- Update check every 6 h: the updater's own reason, not tied to a session.
+- Embedded network poll every 2 s: the network engine is on because the person turned it on.
+- Peer, Netlink and Link timers: already armed only with a reason by earlier lanes.
+- DevCtl's minute poll: bounded by the 150 s ask window.
+- Compose `while (true)` loops: they stop when their screen leaves composition.
+
+## Not checked
+
+- No device or emulator was installed, launched or driven; no battery figure was measured
+  (counts only, as asked).
+- `android-tv/` and the Go engine under `network/` were not audited.
+- Files reserved for the other change (`Store`, `Unlock`, `Peer`, `PeerScreen`, `PairSync`,
+  `Files` waiting-files/onWelcome, `Link` onWelcome) were not edited. `Peer`'s ticker was read:
+  it is already gated by `peerTimerNeeded`. No idle fix was found needed in them.
+- Manufacturer Bluetooth/radio behaviour is not observable in a unit test.
