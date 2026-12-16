@@ -1825,3 +1825,55 @@ Command: `node --test mac/test/embedded-tailnet.test.js` from the worktree root.
 
 The two cancelled tests were `:350` ("iOS screen relay requires the exact viewer…") and
 `:382` ("interactive iOS viewer binds Direct input…").
+
+---
+
+# Receipt: web socket liveness (R-1), SubQ writer round 1/3
+
+- Audit: `~/orca/tmp/t3-audit-reconnect/RECONNECT-AUDIT.md`, finding R-1 (High), Web device column.
+- Worktree: `~/orca/tmp/t3-socket-timeout`; branch `t3-socket-timeout`, base `eef91d92`
+  (`Merge t3-pairing-row-fix (42b6e140) into candidate 13`).
+- Scope: Web only (`web/app.js`). No push, no device, nothing built or installed.
+
+## The bug
+
+`web/app.js` only had a pong deadline on the USB-C path (`via`), so a socket the browser still called
+OPEN over a gone network (phone slept, Wi-Fi changed) kept the page `Online` and silently dropped
+sends until the browser's own TCP timeout, often minutes. `connect()` also returned early while the
+socket was CONNECTING or OPEN, so the `online` and visibility handlers could not force a redial.
+
+## The fix
+
+- A heartbeat deadline now runs for every socket, not just the cable: the page pings every 5 s and
+  declares the socket dead after 15 s without a pong (three missed heartbeats; 8 s on the USB-C cable,
+  where the cable may have come out).
+- On expiry it flips the page to `offline` and closes the socket, so the existing `onclose` path does
+  its cleanup and dials again. `onclose` keeps `offline` (instead of `connecting`) for that close.
+- After sleep or a network change (`online`, `visibilitychange` to visible) the old clock is not
+  trusted: the socket gets one heartbeat to answer, and only then is it declared dead. A hidden
+  page's throttled timers never count as silence.
+- Sends fail explicitly (`send()` returns false) instead of being queued, so a stale action cannot
+  fire minutes later when the socket returns.
+
+## Files
+
+- `web/app.js` - the deadline, `dropSilent`, `wakeSocket`, pong/wake resets, the per-close reason.
+- `shared/test/web-socket-liveness.js` - new regression test: the real app in a vm with a fake clock,
+  fake timers and fake sockets.
+- `docs/tests.md` - a coverage row for the new test.
+
+## Test evidence
+
+- `node shared/test/web-socket-liveness.js` - exit 0. Covers: three unanswered heartbeats close the
+  socket, the page leaves `Online`, and a retry dials; answered heartbeats keep it; a hidden page
+  does not kill it and one unanswered heartbeat after waking does; the mutant (deadline raised to
+  `1e9`) keeps the dead socket and stays `Online`.
+- Mutant: with `const DEAD_MS = 1e9;` the test fails at `the silent socket is closed after the deadline`
+  (exit 1). The source was restored and the test re-run green.
+- `node --check web/app.js` and `node --check shared/test/web-socket-liveness.js` - exit 0.
+- Existing Web tests still pass: `web-send`, `web-fork-links`, `web-i18n` - exit 0 each.
+
+## Limits
+
+- Static and vm evidence only; the exact browser timing after a real phone sleep still needs a
+  runtime check on a device. The audit's other findings (R-2..R-10) are out of scope.
