@@ -132,7 +132,7 @@ struct PhonesSection: View {
     // One card: the switch, then the phones found (nearby first, then paired ones that aren't).
     private var phonesCard: some View {
         DenseCard(title: tr("Phones and tablets")) {
-            if peer.on { Button { core.discovery.refresh() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless).accessibilityLabel(tr("Look again")) }
+            if peer.on { Button { core.discovery.refresh() } label: { Image(systemName: "arrow.clockwise").frame(minWidth: 44, minHeight: 44) }.buttonStyle(.borderless).accessibilityLabel(tr("Look again")) }
         } content: {
             ToggleRow(title: tr("Connect with phones"), detail: peer.on ? tr("Android phones and iPhones nearby with TwinDesk see this one, and it sees them") : tr("Off: other phones don’t see this one"), on: bind("peer.on"))
                 .padding(.vertical, 6)
@@ -369,6 +369,13 @@ struct PeerPhotosView: View {
                     .onAppear { thumb(id); if i == items.count - 1 && more { load() } }
                     .onTapGesture { if picked.isEmpty { open(id) } else { toggle(id) } }
                     .onLongPressGesture { toggle(id) }
+                    // One stop per photo: its position, and whether it is picked for saving.
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(tr("Photos"))
+                    .accessibilityValue("\(i + 1) / \(items.count)")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAddTraits(picked.contains(id) ? .isSelected : [])
+                    .accessibilityAction { if picked.isEmpty { open(id) } else { toggle(id) } }
                 }
             }
             if loading { ProgressView().padding() }
@@ -555,8 +562,9 @@ struct PeerThreadView: View {
             if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary) }
             HStack {
                 TextField(tr("Message"), text: $text, axis: .vertical).textFieldStyle(.roundedBorder)
-                Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+                Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2).frame(width: 44, height: 44) }
                     .disabled(sending || groupBlocked || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || to.isEmpty)
+                    .accessibilityLabel(tr("Send"))
             }
             .padding()
         }

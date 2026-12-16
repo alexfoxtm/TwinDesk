@@ -51,8 +51,9 @@ struct ClipboardView: View {
                                     HStack(spacing: 12) {
                                         Image(systemName: item.dir == "in" ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
                                             .foregroundStyle(item.dir == "in" ? .green : .blue)
+                                            .accessibilityHidden(true)
                                         Text(item.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                                        Image(systemName: "doc.on.doc").foregroundStyle(.secondary)
+                                        Image(systemName: "doc.on.doc").foregroundStyle(.secondary).accessibilityHidden(true)
                                     }
                                     .padding(.vertical, 8).contentShape(Rectangle())
                                 }
