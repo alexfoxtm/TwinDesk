@@ -78,12 +78,12 @@ class FileSend extends EventEmitter {
     this.outbox = outbox || new Outbox({
       file: outboxFile,
       hours: () => (getSettings().files || {}).outboxHours,
-      peer: () => (server.current && server.current.authed !== false ? { id: server.current.deviceId || server.current.name || '', name: server.current.name || '' } : null),
+      peer: () => (server.current && server.current.authed !== false ? { id: server.current.deviceId || server.current.name || '', name: server.current.name || '', pair: server.current.pairId || '' } : null),
       send: (e) => {
         const c = server.current;
-        // Never hand a kept batch to another session: only the device it was kept for takes it
-        // (a new context of the same device included). Mesh's outbox binds each entry itself.
-        if (!c || (!server.route && e.peer && e.peer !== (c.deviceId || c.name || ''))) return false;
+        // Never hand a kept batch to another session: only the device and pairing it was kept for
+        // takes it (a new socket of the same pairing included). Mesh's outbox binds each entry itself.
+        if (!c || (!server.route && e.peer && (e.peer !== (c.deviceId || c.name || '') || (e.pair && e.pair !== (c.pairId || ''))))) return false;
         return !!(e.list ? this.sendList(e.list, 'send', crypto.randomUUID(), { cont: e.cont, name: e.name }) : this.sendBatch(e.paths, 'send'));
       },
     });
@@ -272,6 +272,8 @@ class FileSend extends EventEmitter {
 
   resume(id) { return this.outbox.resume(id); }
   forget(id) { this.outbox.remove(id); }
+  // The device is forgotten (Files page, General › Devices): its waiting files go with it.
+  forgetDevice(id) { this.outbox.forgetDevice(id); }
 
   // What of a batch hadn't arrived, into the outbox.
   _keepRest(batch, why) {
@@ -281,7 +283,7 @@ class FileSend extends EventEmitter {
     // The batch's own session, not whoever is connected now: Pause after a replacement must keep
     // A's file for A, also when no session is connected at all.
     const c = b.owner || this.server.current;
-    return this.outbox.keep(rest, { why, cont: b.cont || batch, name: b.name, peer: c ? { id: c.deviceId || c.name || '', name: c.name || '' } : null });
+    return this.outbox.keep(rest, { why, cont: b.cont || batch, name: b.name, peer: c ? { id: c.deviceId || c.name || '', name: c.name || '', pair: c.pairId || '' } : null });
   }
 
   // A batch gone quietly (paused, or kept for later): not listed as failed.

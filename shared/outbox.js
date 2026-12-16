@@ -28,8 +28,10 @@ const PAUSED_MS = 7 * 86400000;
 class Outbox extends EventEmitter {
   // file: where it's kept (null: memory only, the tests). hours(): settings.files.outboxHours.
   // send(entry): hands an entry to the sender while connected → true when it went.
-  // peer(): {id, name} of the device connected now, or null. paired(): {id, name} of the device this
-  // one is paired with, for before any has connected since (just updated): files then wait for it.
+  // peer(): {id, name, pair?} of the device connected now, or null (pair: its pairing lifetime, so an
+  // entry never goes to another pairing that takes the same device id). paired(): {id, name} of the
+  // device this one is paired with, for before any has connected since (just updated): files then
+  // wait for it.
   constructor({ file = null, hours = () => DEFAULT_HOURS, send, peer, paired = () => null, now = Date.now } = {}) {
     super();
     Object.assign(this, { file, hours, sendFn: send, peer, paired, now });
@@ -49,7 +51,7 @@ class Outbox extends EventEmitter {
     try {
       const j = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       if (Array.isArray(j.entries)) this.entries = j.entries.filter((e) => e && typeof e.id === 'string' && (Array.isArray(e.paths) || Array.isArray(e.list))).slice(0, MAX_ENTRIES);
-      if (j.last && typeof j.last.id === 'string') this.last = { id: j.last.id, name: String(j.last.name || '') };
+      if (j.last && typeof j.last.id === 'string') this.last = { id: j.last.id, name: String(j.last.name || ''), ...(typeof j.last.pair === 'string' && j.last.pair ? { pair: j.last.pair } : {}) };
     } catch (_) { /* none yet */ }
     this._prune();
   }
@@ -79,8 +81,8 @@ class Outbox extends EventEmitter {
   connected() {
     const p = this.peer();
     if (p && p.id) {
-      const known = this.last && this.last.id === p.id && this.last.name === p.name;
-      this.last = { id: p.id, name: String(p.name || '') };
+      const known = this.last && this.last.id === p.id && this.last.name === p.name && (this.last.pair || '') === (p.pair || '');
+      this.last = { id: p.id, name: String(p.name || ''), ...(p.pair ? { pair: p.pair } : {}) };
       if (!known) this._save();
     }
     this.flush();
@@ -95,7 +97,7 @@ class Outbox extends EventEmitter {
     if (!to || this.keepMs <= 0) return null;
     const list = paths.filter((x) => typeof x === 'string').slice(0, MAX_FILES);
     if (!list.length) return null;
-    this._push({ id: crypto.randomUUID(), state: 'waiting', paths: list, name: nameOf(list), peer: to.id, peerName: to.name, at: this.now() });
+    this._push({ id: crypto.randomUUID(), state: 'waiting', paths: list, name: nameOf(list), peer: to.id, peerName: to.name, ...(to.pair ? { pair: to.pair } : {}), at: this.now() });
     return 'queued';
   }
 
@@ -106,14 +108,24 @@ class Outbox extends EventEmitter {
     const to = peer || this.peer() || this.last || this._paired();
     if (!files.length || !to || !to.id) return null;
     if (why !== 'paused' && this.keepMs <= 0) return null;
-    const e = { id: crypto.randomUUID(), state: why === 'paused' ? 'paused' : 'waiting', list: files, name: name || nameOf(files.map((f) => f.path)), cont, peer: to.id, peerName: to.name || '', at: this.now() };
+    const e = { id: crypto.randomUUID(), state: why === 'paused' ? 'paused' : 'waiting', list: files, name: name || nameOf(files.map((f) => f.path)), cont, peer: to.id, peerName: to.name || '', ...(to.pair ? { pair: to.pair } : {}), at: this.now() };
     this._push(e);
     return e.id;
   }
 
   _paired() {
     const p = this.paired && this.paired();
-    return p && typeof p.id === 'string' && p.id ? { id: p.id, name: String(p.name || '') } : null;
+    return p && typeof p.id === 'string' && p.id ? { id: p.id, name: String(p.name || ''), ...(p.pair ? { pair: p.pair } : {}) } : null;
+  }
+
+  // An entry is for one device and one pairing lifetime: an id alone is no proof, since a new
+  // pairing (or a restored install) can take the same id in the session slot. An entry saved
+  // before the pairing was recorded keeps the old by-id rule only where the session has no
+  // pairing identity to tell it apart.
+  _for(e, p) {
+    if (!p || !p.id || !e.peer || e.peer !== p.id) return false;
+    if (!e.pair) return !p.pair;
+    return e.pair === p.pair;
   }
 
   _push(e) {
@@ -144,7 +156,7 @@ class Outbox extends EventEmitter {
   _resumeNow(e) {
     if (this._resuming.has(e.id)) return false; // reentrant: the attempt already running decides
     const p = this.peer();
-    if (!p || !p.id || e.peer !== p.id) return false;
+    if (!this._for(e, p)) return false;
     const entry = e.list ? { ...e, list: e.list.filter((f) => exists(f.path)) } : { ...e, paths: e.paths.filter(exists) };
     if (!(entry.list || entry.paths).length) return false;
     this._resuming.add(e.id);
@@ -162,6 +174,17 @@ class Outbox extends EventEmitter {
     if (n !== this.entries.length) this._changed();
   }
 
+  // The device was forgotten: nothing it queued may go to it, or to a later device that takes its
+  // id, and it is no longer where files sent while away wait. Its entries' paths leave the file.
+  forgetDevice(id) {
+    if (typeof id !== 'string' || !id) return;
+    const n = this.entries.length;
+    this.entries = this.entries.filter((e) => e.peer !== id);
+    const hadLast = !!(this.last && this.last.id === id);
+    if (hadLast) this.last = null;
+    if (n !== this.entries.length || hadLast) this._changed();
+  }
+
   // Everything waiting for the device connected now goes, oldest first.
   flush() {
     const pruned = this._prune();
@@ -169,7 +192,7 @@ class Outbox extends EventEmitter {
     if (!p || !p.id) { if (pruned) this._changed(); return; }
     let changed = pruned;
     for (const e of [...this.entries]) {
-      if (e.state !== 'waiting' || e.peer !== p.id) continue;
+      if (e.state !== 'waiting' || !this._for(e, p)) continue;
       const entry = e.list ? { ...e, list: e.list.filter((f) => exists(f.path)) } : { ...e, paths: e.paths.filter(exists) };
       if (!(entry.list || entry.paths).length) { this.entries = this.entries.filter((x) => x !== e); changed = true; continue; }
       if (!this.sendFn(entry)) break; // the sender can't now: next time
