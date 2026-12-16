@@ -180,6 +180,9 @@ final class Store {
             d.removeObject(forKey: TaskAlerts.preferenceKey(id))
             d.removeObject(forKey: LaptopPower.preferenceKey(id))
             d.removeObject(forKey: LaptopPower.firedKey(id))
+            // Every Forget route goes through here (a person's Forget and a refused token alike):
+            // the unlock key is kept by id alone, which a new pairing reuses.
+            d.removeObject(forKey: Unlock.preferenceKey(id))
         }
     }
 
