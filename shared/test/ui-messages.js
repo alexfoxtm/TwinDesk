@@ -2043,6 +2043,76 @@ test('an Actions menu retires on page hide, read-permission loss even if restore
   }
 });
 
+test('an Actions item sends the phone and session its menu opened on, and refuses after a switch', () => {
+  const state = actionsState();
+  const page = inbox(state);
+  const reads = () => page.asked.filter((msg) => msg.t === 'sms.readstate');
+  const menuIn = () => page.document.body.children.find((node) => String(node.class).includes('msg-actions-menu'));
+  const { menu } = openActions(page, state); // fixture-phone, session 1
+  // Between the menu's own check and the request the live pair moves on: the first read is the
+  // check, the second the request. The item sends the pair it checked, or nothing at all.
+  let liveReads = 0;
+  Object.defineProperty(state.hub, 'session', { configurable: true, get: () => (++liveReads > 1 ? 2 : 1) });
+  menu.children.at(-1).onclick();
+  assert.equal(reads().length, 0, 'no request goes to the replacement phone');
+  assert.equal(menuIn(), undefined, 'and the menu retires');
+});
+
+test('an Actions item sends nothing after its conversation disappears', () => {
+  const state = actionsState();
+  const page = inbox(state);
+  const reads = () => page.asked.filter((msg) => msg.t === 'sms.readstate');
+  const { menu } = openActions(page, state); // t1 is open
+  page.received.get('sms.threads')({ items: [{ id: 't2', addrs: ['+12025550101'], at: 90 }] }); // t1 is gone, openId still t1
+  menu.children[0].onclick(); // Archive
+  assert.equal(reads().length, 0, 'the stale Archive sends nothing');
+});
+
+test('an Actions item sends nothing once the phone is released', () => {
+  const state = actionsState();
+  const page = inbox(state);
+  const reads = () => page.asked.filter((msg) => msg.t === 'sms.readstate');
+  const { menu } = openActions(page, state);
+  // A released phone has no live role and no connection, as the Mac's view reports it.
+  state.hub.perm.messages.readState = false;
+  state.hub.connected = false;
+  menu.children.at(-1).onclick();
+  assert.equal(reads().length, 0, 'a released phone gets no action');
+});
+
+test('a read-state receipt refreshes only the phone it was sent for, and only while that is still current', () => {
+  const state = actionsState();
+  const page = inbox(state);
+  const reads = () => page.asked.filter((msg) => msg.t === 'sms.readstate');
+  const { menu } = openActions(page, state);
+  menu.children.at(-1).onclick(); // Mark all read
+  const sent = reads().at(-1);
+  assert.equal(typeof sent.ref, 'string', 'the action carries a ref for its receipt');
+
+  // The same phone: the receipt refreshes its lists and sends no state of its own back.
+  let at = page.asked.length;
+  page.received.get('sms.readstate.done')({ t: 'sms.readstate.done', ref: sent.ref, op: 'allRead', ok: true });
+  assert.deepEqual(page.asked.slice(at).map((m) => m.t), ['sms.threads', 'sms.thread'], 'it only refreshes the lists');
+  assert.equal(reads().length, 1, 'the receipt sends no new read-state action');
+
+  // The phone is replaced before the receipt: it asks nothing of the new phone, even though the
+  // receipt names no phone at all.
+  const second = actionsState();
+  const p2 = inbox(second);
+  const { menu: m2 } = openActions(p2, second);
+  m2.children.at(-1).onclick();
+  const ref2 = p2.asked.filter((m) => m.t === 'sms.readstate').at(-1).ref;
+  second.hub.deviceId = 'other-phone';
+  second.hub.session = 2;
+  p2.paint(second);
+  at = p2.asked.length;
+  p2.received.get('sms.readstate.done')({ t: 'sms.readstate.done', ref: ref2, op: 'allRead', ok: true });
+  assert.equal(p2.asked.length, at, 'a receipt for the replaced phone asks nothing of the new one');
+  // A ref this page never sent is no read-state receipt either.
+  p2.received.get('sms.readstate.done')({ t: 'sms.readstate.done', ref: 'not-mine', op: 'allRead', ok: true });
+  assert.equal(p2.asked.length, at, 'an unknown ref asks nothing');
+});
+
 test('the update prompt hands the keyboard off before it captures its opener', () => {
   const state = actionsState();
   const page = inbox(state);
