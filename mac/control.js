@@ -120,8 +120,10 @@ const UI = {
     const lastEnabled = () => { for (let i = btns.length - 1; i >= 0; i--) if (usable(i)) return i; return -1; };
     function setStop(i) {
       for (let j = 0; j < btns.length; j++) {
-        const stop = j === i ? 0 : -1;
-        if (btns[j][1].tabIndex !== stop) btns[j][1].tabIndex = stop;
+        const stop = j === i ? '0' : '-1';
+        // The attribute, not the tabIndex property: a button with none reads 0, so the checked
+        // one would never be given its explicit tabindex="0".
+        if (btns[j][1].getAttribute('tabindex') !== stop) btns[j][1].tabIndex = stop;
       }
     }
     // Focus outside: the checked radio, else the first usable one.

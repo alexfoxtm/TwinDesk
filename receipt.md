@@ -21508,3 +21508,42 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the Mac app's
 - The counting DOM records a write by comparing with the node's current value; it counts `textContent` only when the node had no children (setting it always replaces children, which `removed` counts).
 - `class` changes are recorded apart and not counted: a class toggle is not what loses focus or is announced again.
 - The Mixer (`shared/ui-sound-mix.js`, the audio room's 11) and pairing (`shared/ui-qrpair.js`, connection's 10) are left to their lanes and only printed.
+
+## Lane 644, round 2: the same change in a real browser
+
+Branch `t3/644-room-redraws2` from `td/batch674` (`996ed865`), with `df11b8ee` cherry-picked (`aeb563e8`; the `receipt.md` conflict kept both sides, and `docs/tests.md` merged).
+
+A stand-in DOM is not proof: lane 651's web-page change passed its own and broke in every browser. So the Mac window was built twice, once from `td/batch674`'s files and once from this branch's, and driven in headless Chrome over the DevTools protocol (`shared/test/deck-browser/cdp.js`, a fresh profile per run, `file://` pages only, fake bridge and one made-up state, only the Chrome this run started). Each room was shown, drawn once, then pushed the same state again (counted), then one field at a time (from the room's own script: every `s.<field>` it names, each leaf changed to a flipped flag, a next number, a longer and an empty string, or a filled array, capped at 80 a room), then the cases a guard can break: a switch, slider and select changed by the person and refused (the push has the old value), a text field typed in but not saved, disconnect and reconnect, another language (Hebrew), and the window hidden and shown. Every scenario's full rendering (text, attributes, value, checked, selected, hidden, disabled, class, style, visibility, focus) was compared with main's.
+
+| Window | Rooms | Comparisons | Differences |
+|---|---|---|---|
+| Mac window (Direct), English, every field | 46 | 753 | 0 |
+| Mac window (Direct), Hebrew, the pushes and the special cases | 46 | 345 | 0 |
+| Multi-device window, English, every field | 48 | 793 | 0 |
+
+Writes on a repeated push (headless Chrome, one push): main 626, this branch 67. This branch's 67 are 4 a room on `page-overview` from a cross-page `ResizeObserver` callback (the same 4 in main) and 2 on the Mixer's sliders (`shared/ui-sound-mix.js`, lane left alone): no room writes anything of its own.
+
+### The one difference found, and fixed
+
+A segmented control's checked radio had no explicit `tabindex="0"` on this branch. `setStop` compared the `tabIndex` property; a button without the attribute reads 0, so the guard skipped the write that main made. In the browser that is the same tab order, but it is a real difference from main, so `setStop` now compares `getAttribute('tabindex')`. (The stand-in DOM had a plain `tabIndex` field, which is why the synthetic test could not see it.)
+
+Regression: `shared/test/ui-segmented-keyboard.js` asserts the checked and unchecked radios' explicit `tabindex` attributes. With `SEG_SRC` pointing at a copy of the old kit it exits 1 (`the tab stop has its explicit tabindex`); with this kit it exits 0.
+
+### Stand-ins made more like a browser
+
+- `shared/test/mac-window-refresh.js`: `children` is read-only (a script that assigns it fails here instead of passing and breaking in the window), and `tabIndex` reflects its attribute, as a button's does. What is still a stand-in: attributes are stored in an `attrs` map, and `hidden`/`disabled` set as properties are not reflected back into it (the browser reflects both); no layout, so visibility is not modelled.
+
+### Could the diff be smaller?
+
+No guard was taken out. Each is one comparison, and the shared test asserts the room it is in; removing one would turn its room back to "left" in the table and the receipt, and several (General's Modules, Engines, Relay and accent rows; the Overview tiles) save 20 to 112 writes. The folders this branch did not touch: the Mixer, pairing, the Deck, outbox/filesend/sendset, `mac/identity.js`, Android, iOS, Web, TV.
+
+### Tests on the new base
+
+Every test that names a changed script was run again on `td/batch674`, pinned Node 22.24.0: all exit 0. The ones closest to the change: `shared/test/mac-window-refresh.js` (0), `ui-segmented-keyboard.js` (0; 1 with the old kit), `ui-general-refresh.js` (0), `ui-nowplaying-refresh.js` (0), `ui-camera.js`, `ui-media.js`, `ui-messages.js`, `ui-pfiles.js`, `ui-hub.js`, `ui-drive.js`, `ui-feed.js`, `ui-feed-focus.js`, `ui-ios-sign.js`, `timeline.js`, `modules.js`, `page-scripts.js`, `kinds-mac-window.js`, `ui-files-focus.js`, `ui-files-narrow.js`, `look-still.js`, `hotkey-picker.js`, `device-tiles-keyboard.js`, `device-overview-focus.js`, `device-overview-top.js`, `emergency-shortcut-settings.js`, `i18n-mac-features.js`, `mac/test/ios-native-screen.test.js`, `notif-gear-settings.js`, `notification-permission.js`.
+
+### Limits
+
+- One made-up state (a Mac window with a Mac peer) and one language per run (English full, Hebrew for the pushes and special cases only). A branch that state does not reach is not compared; the field list is what the room's own file names as `s.<field>`, not every field a shared helper reads.
+- The write count takes the push's synchronous records (the render is synchronous); a timer a page left running is not counted as the push's write.
+- The pages are `file://`, with the fake bridge and no Electron preload, helper, device or real network; no screen reader, and no real keyboard or pointer input (the special cases set the control's value and dispatch its event).
+- The browser harness is scratch only (`~/orca/tmp`), like `deck-browser-focus.js`'s cases; the committed proof is `shared/test/mac-window-refresh.js`.

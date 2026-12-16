@@ -123,7 +123,8 @@ function loadKit() {
   sandbox.window.getComputedStyle = dom.getComputedStyle;
   sandbox.window.MacShareProtocol = { HOTKEYS: ['AltLeft'], hotkeyName: (c) => c };
   vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '..', 'mac/control.js'), 'utf8'), sandbox, { filename: 'mac/control.js' });
+  const kit = process.env.SEG_SRC ? path.resolve(process.env.SEG_SRC) : path.join(__dirname, '..', '..', 'mac/control.js');
+  vm.runInContext(fs.readFileSync(kit, 'utf8'), sandbox, { filename: kit });
   return { UI: sandbox.window.UI, document: dom.document };
 }
 
@@ -155,6 +156,10 @@ function setup(host = () => {}) {
 {
   const t = setup();
   assert.deepStrictEqual(t.tabStops().map((b) => b.textContent), ['Fastest'], 'one tab stop before a selection, on the first enabled radio');
+  // The attribute itself: a button with none reads tabIndex 0, so a guard that compares the
+  // property leaves the checked radio without its explicit tabindex="0" (found in Chrome).
+  assert.strictEqual(t.byText('Fastest').getAttribute('tabindex'), '0', 'the tab stop has its explicit tabindex');
+  assert.strictEqual(t.byText('Smooth').getAttribute('tabindex'), '-1', 'the other radios are out of the tab order');
 
   t.seg.set('smooth');
   assert.deepStrictEqual(t.tabStops().map((b) => b.textContent), ['Smooth'], 'the tab stop follows the checked radio while focus is outside');
