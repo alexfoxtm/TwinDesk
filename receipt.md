@@ -19109,3 +19109,63 @@ The full suite found one more test that needed the change: `mac/mesh/test/switch
 - Synthetic DOM and a stand-in UI kit, not a browser or an accessibility tree; no device input.
 - The fallback cases are the fixture's modeled `hidden`, `inert` and `getClientRects`, not real layout.
 - Only the named shared suites were run, not the hosted gate or any device suite.
+
+## Deck lane 621: stale side controls, gesture saves, deferred paint
+
+Code, tests and docs: `e657aaa6` (on top of `5c77598f`, branch `td/deck615-hold`).
+
+### Each fault, before and after
+
+1. **Duplicate after a resize (High).** The side keeps the tile object it was drawn with, so after an in-place Size update it copied `1x1` instead of `2x2`.
+   - Before: `node shared/test/ui-deck-drag-refresh.js` -> `FAIL Duplicate copies the size a resize just set: Expected values to be strictly deep-equal: [1,1] vs [2,2]`; headless Chrome probe -> `FAIL Duplicate after a resize copies the new size: copy is 1x1, not 2x2`.
+   - After: the new check passes (58/58) and the Chrome scenario is `ok`.
+   - Fix: `sel()` is the source; Duplicate, Delete, Size, Label, colour, steps, Change action and Try now act on the tile looked up by id in the current layout, and do nothing when it is gone.
+2. **A gesture on a deleted tile still saved (High).** `M.move`/`M.resize` refused, but `change()` still queued a whole-layout save; the phone's next push was then dropped by the 300 ms window.
+   - Before: `FAIL a drop of a deleted tile saves nothing and cleans the cell up: no save was queued`; `FAIL and the phone's next push is applied, not lost`; `FAIL a resize move on a deleted tile saves nothing and ends the session`; Duplicate, Delete and Change action each `FAIL ...: no save was queued`; Chrome -> `FAIL ... the drop queued a save`.
+   - After: all pass; Chrome `ok`.
+   - Fix: drop targets and the resize move check `tileHere(id)` first; the resize session ends instead of changing; `remove()` refuses a missing tile; `set()` refuses when nothing is selected.
+3. **Deferred layout never painted after typing (Medium).** `paint()` refused while Label had the keyboard and nothing retried; typing for a deleted tile threw.
+   - Before: `FAIL typing in a Label for a deleted tile does nothing and does not throw: Cannot set properties of null (setting 'label')`; `FAIL leaving the field draws the deferred layout on a page with no widget`; Chrome -> `FAIL a deferred push is painted after the typing ends: typing threw: Script error.`
+   - After: both pass; Chrome `ok`.
+   - Fix: a document `focusout` retries the deferred paint once no field holds the keyboard, and `set()` no longer dereferences a missing tile.
+4. **Late focus over a dialog (Medium).** The zero-delay `focusSel()` ran after the updater was shown, and after the keyboard moved.
+   - Before: Chrome -> `FAIL the late focus stays off a tile behind a dialog: focus is on deck-tile selected big wide widget`; `FAIL the late focus does not follow a moved keyboard: the moved focus was taken back`; node picker tests `not ok 28`, `not ok 29`.
+   - After: pass; Chrome `ok`.
+   - Fix: the timeout runs only while the focus is still where it was scheduled and no `[aria-modal="true"]` dialog is on screen.
+
+### Already on main, fixed in the same functions
+
+- Choosing through Change action, Add a step or a group leaves the keyboard on the redrawn control, not the body (`not ok 24-26` before).
+- Choosing an action after the selected tile was deleted does nothing and does not throw (`not ok 27` before).
+- A `visibility:hidden` opener refuses focus; the next candidate is tried, and each candidate is accepted only when `activeElement` really moved (also covers the opener's own `inert` and no-box cases; `not ok 30` before).
+- The Try reply no longer calls `drawSide()` during a held gesture; it marks the draw deferred.
+
+### Chrome check
+
+Real `ui-deck.js`, `ui-deck.css`, `ui-updater-modal.js`, `updater.css`, `deck-model.js`, `deck-catalog.js`, `deck-icons.js` copied into a `mktemp -d` directory under `~/orca/tmp`; a stand-in UI kit and synthetic state; `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --no-sandbox --user-data-dir=<scratch>/profile --virtual-time-budget=8000 --dump-dom file://<scratch>/probe.html` (no window on the desktop). Exit 0. Against `5c77598f`'s `ui-deck.js`: `PROBE FAIL` with all five scenarios failing; against this tree: `PROBE PASS` with all five ok. The resize uses real PointerEvents and the grid's real box; the drag/drop and layout pushes are synthetic events with a real `DataTransfer`.
+
+### Mutation results
+
+Each line below was removed from a scratch copy of the fixed `shared/ui-deck.js` (or `ui-updater-modal.js`) and the named suite failed:
+
+- drag-refresh: duplicate uses the live tile; resize move guard; drop guard; remove guard; set guard; GitHub deferred marker; release pointercancel; release blur; drop clears `over`; drop ends the drag; disabled-size focus guard; `x.on = on` in `updateSizes`; the size no-op check; the `focusout` flush.
+- picker: focusSel modal guard; focusSel moved-on guard; picker keydown cleanup; reachable's own `inert`; reachable's no-box check; reachable's `shown()`; fallback `tabindex !== '-1'`.
+- menu: `menu.dismissForModal`'s closed guard; the redraw's `closeMenus()`; `dismissers.delete` on close.
+- updater: the `try/catch` around each collapse hook (`ui-deck-menu.js` `not ok 10`).
+
+`shared/test/ui-deck-menu.js` no longer treats "the menu closed" as proof that the hook after the throwing one ran: showing the dialog collapses the focused menu directly first. It now adds a sentinel hook after the throwing one and asserts that sentinel ran.
+
+### Exit codes
+
+- `shared/test/ui-deck-*.js` (6 files), `deck.js`, `deck-catalog.js`, `ui-updater-modal.js`, `ui-messages.js`, `ui-media.js`: all exit 0.
+- `node --check` on `shared/ui-deck.js` and the three changed test files: 0.
+- `git diff --check`: 0.
+- Chrome probe: 0 (`PROBE PASS`).
+
+### What I could not check
+
+No real phone pushed a layout, and no real phone drag was involved: the Chrome probe uses synthetic events and state, though the real page files and a real DOM. Nothing was built, signed or installed, and no input was sent.
+
+### The 300 ms save window (not changed)
+
+A layout push that arrives while this page's 300 ms save is pending is still dropped (`shared/ui-deck.js` update handler), because a queued save would overwrite the phone's newer edit and applying the push would silently discard the local one. I would fix it by keeping the incoming layout and replaying the local edit onto it as a patch by space/page/tile id (the same id lookup used here), then saving and drawing the merged layout once, instead of dropping either side. That changes how the phone and the Mac merge edits, so it is left for the owner.
