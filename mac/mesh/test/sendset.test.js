@@ -123,7 +123,7 @@ test('each device’s drag.policy is its own, and the selection’s is the Files
   }
 });
 
-test('the outbox pairing identity is one value for the same pairing, whichever side dialled', async () => {
+test('each direction reads its own saved lifetime, and a grant keeps it', async () => {
   const A = await node('A');
   const B = await node('B');
   try {
@@ -131,16 +131,26 @@ test('the outbox pairing identity is one value for the same pairing, whichever s
     const setA = new SendSet({ hub: A.hub, server: A.server, FileSend, getSettings: () => settings });
     const setB = new SendSet({ hub: B.hub, server: B.server, FileSend, getSettings: () => settings });
     await pair(A, B); // A dials B: A is the guest of this pairing, B its host
-    assert.ok(A.hub.sessions.get(B.id).connected && B.hub.sessions.get(A.id).connected, 'both directions are up');
-    // The host derives it from the stored token hash, the guest from the token it dials with:
-    // the outbox must see the same value on both sides or a queued file would never follow.
-    assert.strictEqual(setA._pairOf(B.id), setB._pairOf(A.id), 'the guest and the host agree');
+    const lifeA = A.links.get(B.id).pairing.lifetime; // the guest's saved record
+    const lifeB = B.pairing.paired.find((x) => x.id === A.id).lifetime; // the host's saved record
+    assert.ok(lifeA && lifeB, 'each saved record has a lifetime id');
+    assert.notStrictEqual(lifeA, lifeB, 'the two directions are two records, and no saved fingerprint proves they are one installation');
+    assert.strictEqual(A.hub.sessions.get(B.id).pairId, lifeA, 'the guest session reads the saved link lifetime');
+    assert.strictEqual(B.hub.sessions.get(A.id).pairId, lifeB, 'the host session reads the saved paired lifetime');
+    assert.strictEqual(setA._pairOf(B.id), lifeA);
+    assert.strictEqual(setB._pairOf(A.id), lifeB);
+
+    const granted = B.pairing.grantFor({ id: A.id, name: 'A', os: P.OS.MAC });
+    assert.ok(granted && granted.token);
+    assert.strictEqual(B.pairing.pairIdOf(A.id), lifeB, 'a grant keeps the lifetime');
+    assert.strictEqual(B.hub.sessions.get(A.id).pairId, lifeB, 'and the live session still carries it');
+    assert.strictEqual(setB._pairOf(A.id), lifeB);
   } finally {
     close(A, B);
   }
 });
 
-test('a grant on the host moves its waiting files to the new token, and they are delivered', async () => {
+test('a grant while paused keeps the entry, and Resume sends it on the same connection', async () => {
   const A = await node('A');
   const clients = [];
   try {
@@ -150,24 +160,17 @@ test('a grant on the host moves its waiting files to the new token, and they are
     clients.push(p1.client);
     await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
     await waitFor(() => set.byId.has(p1.id), 'a FileSend for One');
-    const oldPair = set._pairOf(p1.id);
-    set.box.viewFor(p1.id).keep([{ path: __filename, rel: 'g.js', size: 1 }], { why: 'cut', cont: 'g1' });
+    const life = A.pairing.pairIdOf(p1.id);
+    set.box.viewFor(p1.id).keep([{ path: __filename, rel: 'g.js', size: 1 }], { why: 'paused', cont: 'g1' });
     const entryId = set.outbox.view[0].id;
-    const pairOfEntry = () => set.outbox.entries.find((e) => e.id === entryId).pair;
-    assert.strictEqual(pairOfEntry(), oldPair, 'queued under the pairing it has now');
+    assert.strictEqual(set.outbox.entries.find((e) => e.id === entryId).pair, life);
 
     const granted = A.pairing.grantFor({ id: p1.id, name: 'One', os: P.OS.ANDROID });
     assert.ok(granted && granted.token);
-    const newPair = P.pairIdOfToken(granted.token);
-    assert.notStrictEqual(newPair, oldPair);
-    assert.strictEqual(pairOfEntry(), newPair, 'the grant moves it, not strands it');
-
-    // The new token connects: what waited is offered, once.
-    p1.client.close();
-    const c2 = await rawConnect(A.port);
-    clients.push(c2);
-    await helloPhone(c2, { id: p1.id, name: 'One', token: granted.token });
-    await waitFor(() => c2.inbox.some((m) => m.t === T.FILE_OFFER), 'the waiting file is offered');
+    assert.strictEqual(A.pairing.pairIdOf(p1.id), life, 'the grant kept the saved lifetime');
+    assert.strictEqual(set._pairOf(p1.id), life, 'and this connection still proves it');
+    assert.strictEqual(set.resume(entryId), true);
+    await waitFor(() => p1.client.inbox.some((m) => m.t === T.FILE_OFFER), 'the waiting file is offered on the same connection');
     assert.deepStrictEqual(set.outbox.view, [], 'and the entry is settled');
   } finally {
     for (const c of clients) c.close();
@@ -175,27 +178,63 @@ test('a grant on the host moves its waiting files to the new token, and they are
   }
 });
 
-test('a grant on the guest moves its waiting files too', async () => {
+test('two grants then Pause and reconnect still deliver', async () => {
   const A = await node('A');
-  const B = await node('B');
+  const clients = [];
   try {
     const settings = { files: { dragEdge: true, outboxHours: 24 } };
-    const setA = new SendSet({ hub: A.hub, server: A.server, FileSend, getSettings: () => settings });
-    await pair(A, B); // A dials B: A is the guest, B the host
-    const oldPair = setA._pairOf(B.id);
-    setA.box.viewFor(B.id).keep([{ path: __filename, rel: 'h.js', size: 1 }], { why: 'cut', cont: 'h1' });
-    const entryId = setA.outbox.view[0].id;
-    const pairOfEntry = () => setA.outbox.entries.find((e) => e.id === entryId).pair;
-    assert.strictEqual(pairOfEntry(), oldPair);
+    const set = new SendSet({ hub: A.hub, server: A.server, FileSend, getSettings: () => settings });
+    const p1 = await pairPhone(A, { name: 'One' });
+    clients.push(p1.client);
+    await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
+    await waitFor(() => set.byId.has(p1.id), 'a FileSend for One');
+    A.pairing.grantFor({ id: p1.id, name: 'One', os: P.OS.ANDROID });
+    const second = A.pairing.grantFor({ id: p1.id, name: 'One', os: P.OS.ANDROID });
+    set.box.viewFor(p1.id).keep([{ path: __filename, rel: 'h.js', size: 1 }], { why: 'paused', cont: 'h1' });
+    const entryId = set.outbox.view[0].id;
 
-    const granted = B.pairing.grantFor({ id: A.id, name: 'A', os: P.OS.MAC });
-    assert.ok(granted && granted.token);
-    assert.strictEqual(pairOfEntry(), oldPair, 'the guest has not heard the grant yet');
-
-    assert.strictEqual(A.links.addGrant({ macId: B.id, macName: B.name, os: P.OS.MAC, address: '127.0.0.1', port: B.port, fp: B.fp, token: granted.token }), false, 'already a link');
-    assert.strictEqual(pairOfEntry(), P.pairIdOfToken(granted.token), 'the guest link’s grant moves it');
+    p1.client.close();
+    const c2 = await rawConnect(A.port);
+    clients.push(c2);
+    await helloPhone(c2, { id: p1.id, name: 'One', token: second.token });
+    await waitFor(() => A.hub.sessions.get(p1.id)?.connected, 'the new connection');
+    assert.strictEqual(set.resume(entryId), true);
+    await waitFor(() => c2.inbox.some((m) => m.t === T.FILE_OFFER), 'the waiting file is offered after the reconnect');
+    assert.deepStrictEqual(set.outbox.view, [], 'and the entry is settled');
   } finally {
-    close(A, B);
+    for (const c of clients) c.close();
+    close(A);
+  }
+});
+
+test('a grant with no live session starts a new lifetime, and the old files do not go to it', async () => {
+  const A = await node('A');
+  const clients = [];
+  try {
+    const settings = { files: { dragEdge: true, outboxHours: 24 } };
+    const set = new SendSet({ hub: A.hub, server: A.server, FileSend, getSettings: () => settings });
+    const p1 = await pairPhone(A, { name: 'One' });
+    clients.push(p1.client);
+    await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
+    await waitFor(() => set.byId.has(p1.id), 'a FileSend for One');
+    const life = A.pairing.pairIdOf(p1.id);
+    set.box.viewFor(p1.id).keep([{ path: __filename, rel: 'i.js', size: 1 }], { why: 'cut', cont: 'i1' });
+    p1.client.close();
+    await waitFor(() => !A.hub.sessions.get(p1.id)?.connected, 'One gone');
+
+    const granted = A.pairing.grantFor({ id: p1.id, name: 'One', os: P.OS.ANDROID });
+    assert.ok(granted && granted.token);
+    assert.notStrictEqual(A.pairing.pairIdOf(p1.id), life, 'no session proves continuity: a new lifetime');
+    const c2 = await rawConnect(A.port);
+    clients.push(c2);
+    await helloPhone(c2, { id: p1.id, name: 'One', token: granted.token });
+    await waitFor(() => A.hub.sessions.get(p1.id)?.connected, 'the new connection');
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(!c2.inbox.some((m) => m.t === T.FILE_OFFER), 'the old file is not offered');
+    assert.strictEqual(set.outbox.view.length, 1, 'it stays visibly waiting');
+  } finally {
+    for (const c of clients) c.close();
+    close(A);
   }
 });
 
@@ -214,6 +253,83 @@ test('forgetting a device drops the files waiting for it', async () => {
     A.hub.forgetPeer(p1.id);
     assert.deepStrictEqual(set.outbox.view, [], 'Forget drops it');
     assert.strictEqual(set.outbox.last, null, 'and nothing is queued for that id again');
+  } finally {
+    for (const c of clients) c.close();
+    close(A);
+  }
+});
+
+test('Forget during a send retires the sender before the teardown writes a row back', async () => {
+  const A = await node('A');
+  const clients = [];
+  try {
+    const settings = { files: { dragEdge: true, outboxHours: 24 } };
+    const set = new SendSet({ hub: A.hub, server: A.server, FileSend, getSettings: () => settings });
+    const p1 = await pairPhone(A, { name: 'One' });
+    clients.push(p1.client);
+    await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
+    await waitFor(() => set.byId.has(p1.id), 'a FileSend for One');
+    assert.ok(A.hub.select(p1.id));
+    assert.ok(set.sendBatch([__filename], 'send'), 'a send is in progress');
+    A.hub.forgetPeer(p1.id);
+    assert.strictEqual(set.byId.get(p1.id).batches.size, 0, 'its sender is retired with the Forget');
+    await waitFor(() => !A.hub.sessions.get(p1.id)?.connected, 'One gone');
+    // The closing peer's own handler, as it runs when the socket is gone.
+    const f = set.byId.get(p1.id);
+    if (f) f.server.emit('closed');
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepStrictEqual(set.outbox.view, [], 'no row is recreated by the closing socket');
+  } finally {
+    for (const c of clients) c.close();
+    close(A);
+  }
+});
+
+test('a refused token clears the last device, so no more files are queued for it', async () => {
+  const A = await node('A');
+  const B = await node('B');
+  try {
+    const settings = { files: { dragEdge: true, outboxHours: 24 } };
+    const setA = new SendSet({ hub: A.hub, server: A.server, FileSend, getSettings: () => settings });
+    await pair(A, B); // A dials B
+    assert.ok(setA.outbox.last && setA.outbox.last.id === B.id, 'B is where away files wait');
+    A.links.get(B.id)._onError({ code: P.E.BAD_TOKEN });
+    await waitFor(() => !A.links.get(B.id), 'the host is forgotten');
+    assert.strictEqual(setA.outbox.last, null, 'nothing waits for it any more');
+    assert.strictEqual(setA.send([__filename]), null, 'and no more files are queued for it');
+  } finally {
+    close(A, B);
+  }
+});
+
+test('a manual re-pair under the same id does not take the old batch’s remainder', async () => {
+  const A = await node('A');
+  const clients = [];
+  try {
+    const settings = { files: { dragEdge: true, outboxHours: 24 } };
+    const set = new SendSet({ hub: A.hub, server: A.server, FileSend, getSettings: () => settings });
+    const p1 = await pairPhone(A, { name: 'One' });
+    clients.push(p1.client);
+    await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
+    await waitFor(() => set.byId.has(p1.id), 'a FileSend for One');
+    assert.ok(A.hub.select(p1.id));
+    const oldLife = A.pairing.pairIdOf(p1.id);
+    const sent = set.sendBatch([__filename], 'send');
+    assert.ok(sent && sent.batch);
+    assert.ok(set.pause(sent.batch), 'the batch is paused under the old lifetime');
+    const entry = set.outbox.view[0];
+
+    const p2 = await pairPhone(A, { id: p1.id, name: 'One' }); // a manual pairing again, same id
+    clients.push(p2.client);
+    await helloPhone(p2.client, { id: p1.id, name: 'One', token: p2.token });
+    await waitFor(() => A.hub.sessions.get(p1.id)?.pairId === A.pairing.pairIdOf(p1.id), 'the new pairing’s session');
+    assert.notStrictEqual(A.pairing.pairIdOf(p1.id), oldLife);
+
+    assert.strictEqual(set.outbox.entries.find((e) => e.id === entry.id).pair, oldLife, 'the row keeps its lifetime, not the new pairing');
+    assert.strictEqual(set.resume(entry.id), false, 'Resume does not report success for another lifetime');
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(!p2.client.inbox.some((m) => m.t === T.FILE_OFFER), 'the new pairing is offered none of it');
+    assert.strictEqual(set.outbox.view.length, 1, 'and the row stays visibly waiting');
   } finally {
     for (const c of clients) c.close();
     close(A);

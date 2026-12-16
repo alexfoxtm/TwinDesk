@@ -24,6 +24,15 @@ class Pairing extends EventEmitter {
     this.server = server;
     this.id = identity;
     this.paired = store.read('paired.json', []);
+    // A record saved before the lifetime id existed gets one once, from the pairing value the
+    // waiting entries of that version already carry, and it is saved before it is used.
+    let upgraded = false;
+    for (const e of this.paired) {
+      if (!e || typeof e !== 'object' || (typeof e.lifetime === 'string' && e.lifetime)) continue;
+      e.lifetime = typeof e.tokenHash === 'string' && e.tokenHash ? P.pairIdOfHash(e.tokenHash) : P.randomHex(16);
+      upgraded = true;
+    }
+    if (upgraded) this._save();
     this.previews = new PhonePreviews(this);
     this.pending = null; // {ctx, id, name, commit, nm, nw, code, confirmed, allowed, timer}
     this.fails = new PairFails(); // failed pairings per address: a lockout after too many (#136)
@@ -44,11 +53,11 @@ class Pairing extends EventEmitter {
     return this.paired.map(({ id, name, os, pairedAt, lastSeen }) => ({ id, name, os: os || P.OS.WIN, pairedAt, lastSeen }));
   }
 
-  // The pairing lifetime of a device's current credential (the same value ctx.pairId carries), or
-  // '' when it is not paired any more. Forget removes it at once, so a waiting click retires then.
+  // The saved pairing lifetime id of a device (the same value ctx.pairId carries), or '' when it is
+  // not paired any more. It survives a token grant and goes with Forget or a new pairing.
   pairIdOf(id) {
     const e = this.paired.find((x) => x.id === id);
-    return e ? P.pairIdOfHash(e.tokenHash) : '';
+    return e && typeof e.lifetime === 'string' ? e.lifetime : '';
   }
 
   // What the control window shows about an in-progress request.
@@ -204,6 +213,7 @@ class Pairing extends EventEmitter {
     this.paired = this.paired.filter((x) => x.id !== p.id);
     this.paired.push({
       id: p.id, name: p.name, os: p.os, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now,
+      lifetime: P.randomHex(16), // a person paired these two devices: a new lifetime
       ...(p.embeddedNonce ? { tailNode: p.ctx.embeddedPeer } : {}),
     });
     this._save();
@@ -278,9 +288,9 @@ class Pairing extends EventEmitter {
   }
 
   _accept(ctx, msg, e, gate) {
-    // The pairing lifetime a notification click is bound to: the same across a reconnect of this
-    // pairing, different after Forget and a fresh pairing (a new token).
-    ctx.pairId = P.pairIdOfHash(e.tokenHash);
+    // The pairing lifetime a notification click is bound to: the saved id, the same across a
+    // reconnect and a token grant, different after Forget and a fresh pairing.
+    ctx.pairId = typeof e.lifetime === 'string' ? e.lifetime : '';
     // A route update can arrive long after hello. Retained grants and replaced pairs cannot authorize one.
     const { tokenHash, os } = e;
     ctx.canShareMacRoute = P.isPhoneOs(os) && msg.os === os

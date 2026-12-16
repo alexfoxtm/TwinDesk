@@ -116,7 +116,7 @@ function meshPairLiveFrom(hub, pairing) {
 
 // One phone, one PhoneViews. Mesh: the real Session and viewOf, and the tree's own Mesh pairLive.
 function rig({ mesh, serial = 's1', transport = 'wifi', adbFn = null } = {}) {
-  const store = { paired: [{ id: 'phone-1', tokenHash: TOKENHASH }] };
+  const store = { paired: [{ id: 'phone-1', tokenHash: TOKENHASH, lifetime: PAIR }] };
   const pairing = { pairIdOf: (id) => (mesh ? MeshPairing : DirectPairing).prototype.pairIdOf.call(store, id) };
   const sess = new Session('phone-1', {});
   const ws = { readyState: 1 };
@@ -338,15 +338,15 @@ test('the production Mesh predicate retires a click at Forget and at release, an
     ['another pairing lifetime', 'pair-old', { released: false }, false],
   ]) {
     const r = rig({ mesh: true });
-    r.store.paired = stored ? [{ id: 'phone-1', tokenHash: stored === PAIR ? TOKENHASH : 'b'.repeat(64) }] : [];
+    r.store.paired = stored ? [{ id: 'phone-1', tokenHash: stored === PAIR ? TOKENHASH : 'b'.repeat(64), lifetime: stored }] : [];
     r.sess.ctx.released = ctx.released;
     assert.equal(r.pairLive('phone-1', PAIR), expected, `${name}: the production Mesh pairLive`);
   }
   // A guest link we dialled, with no stored entry, keeps today's behaviour.
   const store = { paired: [] };
   const s = new Session('mac-2', {});
-  s.link = { authed: true, pairing: { token: 'b'.repeat(64) }, ws: { readyState: 1 } };
-  const linkPair = P.sha256Hex('notif pair:' + P.sha256Hex('b'.repeat(64)));
+  const linkPair = P.sha256Hex('notif pair:' + P.sha256Hex('b'.repeat(64))); // a legacy saved lifetime
+  s.link = { authed: true, pairing: { token: 'b'.repeat(64), lifetime: linkPair }, ws: { readyState: 1 } };
   const guest = meshPairLiveFrom({ sessions: new Map([['mac-2', s]]) }, { pairIdOf: (id) => MeshPairing.prototype.pairIdOf.call(store, id) });
   assert.equal(guest('mac-2', linkPair), true, 'a guest link is unchanged');
 

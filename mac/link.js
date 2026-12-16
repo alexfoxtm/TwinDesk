@@ -29,7 +29,17 @@ class Link extends EventEmitter {
     this.id = id;
     this.canConnect = canConnect;
     this.resolve = resolve; // hostId -> {address, port} seen by discovery
-    this.hosts = store.read('hosts.json', []); // [{id, name, os, address, port, fp, token, lastSeen}]
+    this.hosts = store.read('hosts.json', []); // [{id, name, os, address, port, fp, token, lifetime, lastSeen}]
+    // A saved host from before the lifetime id gets one once, from the pairing value the waiting
+    // entries of that version already carry, saved before it is used.
+    let upgraded = false;
+    for (const h of this.hosts) {
+      if (!h || typeof h !== 'object' || (typeof h.lifetime === 'string' && h.lifetime)) continue;
+      h.lifetime = P.pairIdOfToken(h.token);
+      if (!h.lifetime) h.lifetime = P.randomHex(16);
+      upgraded = true;
+    }
+    if (upgraded) this._save();
     this.pairState = null; // {phase, address, port, name, code, error}
     this.status = { state: 'idle', message: '' };
     this.ws = null;
@@ -274,6 +284,7 @@ class Link extends EventEmitter {
       port: ps.port,
       fp: this.seenFp,
       token: msg.token,
+      lifetime: P.randomHex(16), // a person paired these two devices: a new lifetime
       lastSeen: Date.now(),
     };
     this.hosts = [host, ...this.hosts.filter((h) => h.id !== host.id)];
@@ -298,9 +309,9 @@ class Link extends EventEmitter {
     this._save();
     this.ctx = {
       ws: this.ws, authed: true, deviceId: h.id, name: h.name, os: msg.os || P.OS.MAC, role: 'host',
-      // The same pairing lifetime the host records, from our stored credential: no token is kept
-      // or logged here in any other form.
-      pairId: h.token ? P.pairIdOfToken(h.token) : '',
+      // The saved pairing lifetime id of this host: the same across a reconnect and a token grant,
+      // different after Forget and a fresh pairing. No token is kept or logged here in any other form.
+      pairId: typeof h.lifetime === 'string' ? h.lifetime : '',
       address: this.address, lastRx: Date.now(), rttMs: null,
       fx: typeof msg.fx === 'string' && /^[0-9a-f]{32}$/.test(msg.fx) ? msg.fx : '', // fast files (shared/fastfile.js); older hosts: none
       il: msg.il && typeof msg.il === 'object' ? msg.il : null, // the input lane (shared/inputlane.js); older hosts: none

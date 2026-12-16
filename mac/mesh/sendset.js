@@ -17,7 +17,6 @@
 'use strict';
 
 const { EventEmitter } = require('events');
-const P = require('../../shared/protocol.js');
 const { MeshOutbox } = require('../../shared/filedrop-mesh.js');
 const { ScopedPhonePeer: ScopedPeer } = require('./phones.js');
 
@@ -32,29 +31,34 @@ class SendSet extends EventEmitter {
     this.box = new MeshOutbox({ hub, file: outboxFile, hours: () => (getSettings().files || {}).outboxHours, senderOf: (id) => this.byId.get(id) || null, pairOf: (id) => this._pairOf(id) });
     this.outbox = this.box.outbox;
     this.outbox.on('change', () => this.emit('change'));
-    // A grant is the same pair with a new token, on either side (the host's pairing, the guest's
-    // link): its waiting files move with it. Nothing else rotates them.
-    const grant = (g) => g && this.box.rebind(g.id, g.oldPairs, g.pair);
-    if (hub.pairing) hub.pairing.on('grant', grant);
-    if (hub.links) hub.links.on('grant', grant);
     hub.bus.onPeer('welcome', (id) => this._ensure(id));
     // A Forget takes the device's waiting files with it, from the saved list too (shared/outbox.js).
     hub.bus.onPeer('forgotten', (id) => this.forgetDevice(id));
+    // … and so does a link that ended because the host forgot us (BAD_TOKEN) or was forgotten here:
+    // its sender is retired before the teardown, and nothing stays queued for that id.
+    if (hub.links) hub.links.on('remove', (id) => this.forgetDevice(id));
     for (const s of hub.sessions.list()) if (s.connected) this._ensure(s.id);
   }
 
-  // One value per pairing, whichever side dialled: the stored pairing's lifetime when this Mac knows
-  // it (paired.json, or hosts.json for a host it dials), else the live session's.
+  // The live session's saved lifetime id first. Away from it, the saved records: one id when only one
+  // direction is saved, none when the two directions disagree (no proof which one a wait belongs to).
   _pairOf(id) {
+    const s = id ? this.hub.sessions.get(id) : null;
+    if (s && s.connected && s.pairId) return s.pairId;
+    const seen = new Set();
     const host = this.hub.pairing && this.hub.pairing.pairIdOf(id);
-    if (host) return host;
+    if (host) seen.add(host);
     const link = this.hub.links && this.hub.links.get(id);
-    const token = link && link.pairing && link.pairing.token;
-    return token ? P.sha256Hex('notif pair:' + P.sha256Hex(token)) : '';
+    const guest = link && link.pairing && link.pairing.lifetime;
+    if (guest) seen.add(guest);
+    return seen.size === 1 ? [...seen][0] : '';
   }
 
-  // The device was forgotten: drop what waited for it (also from the saved list).
+  // The device was forgotten: retire its sender first (its batches on their way would otherwise write
+  // a remainder back into the cleared list), then drop what waited for it from the saved list.
   forgetDevice(id) {
+    const f = this.byId.get(id);
+    if (f) f.retireDevice(id);
     this.box.forgetDevice(id);
   }
 
