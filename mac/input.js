@@ -83,14 +83,23 @@ class Input {
       return;
     }
     if (!listen) return; // Mesh authorizes and routes the same events before injection.
+    // Only the live session's primary socket drives input. A newer client replaces the old
+    // session (server.authenticate), and a resumed session keeps its old socket as a fallback
+    // (server._resume): neither may inject, and what they still had queued must change nothing.
+    // Messages the app injects itself carry no ws; the session's context still decides those.
+    const live = (ctx, ws) => {
+      const c = server.current;
+      if (!c) return !ctx?.released; // the input tests' stub server tracks no session
+      return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
+    };
     server.on('client', () => { this.focusRequest++; });
     server.on('closed', () => { this.focusRequest++; });
 
-    for (const t of IN_TYPES) server.on(`t:${t}`, (msg, ctx, ws) => this._onInput(msg, ctx, ws));
+    for (const t of IN_TYPES) server.on(`t:${t}`, (msg, ctx, ws) => { if (live(ctx, ws)) this._onInput(msg, ctx, ws); });
     server.on('closed', () => {
       if (!server.current) this.releaseAll();
     });
-    server.on(`t:${P.T.CLIP_REQUEST}`, () => this.releaseAll()); // Monitor 2 lost focus
+    server.on(`t:${P.T.CLIP_REQUEST}`, (_msg, ctx, ws) => { if (live(ctx, ws)) this.releaseAll(); }); // Monitor 2 lost focus
   }
 
   // Direct has no LAN input epochs. Bind its existing Receive input decision to the
