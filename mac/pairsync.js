@@ -72,7 +72,15 @@ class PairSync {
       }
       if (!server.current) this.peerId = null;
     });
-    server.on(`t:${P.T.PAIR_SYNC}`, (m) => this._applySync(m));
+    // Only the live session's own message: a newer client replaces the old context, and a resume
+    // leaves the old socket as the fallback (`ctx.alt`), which can still deliver. Neither may
+    // change the pair. A message with no socket is an injected one (`peer.inject`), and the mesh
+    // path below is the bus, not this listener.
+    server.on(`t:${P.T.PAIR_SYNC}`, (m, ctx, ws) => {
+      if (ctx && ctx !== this.server.current) return;
+      if (ws && (!ctx || ws !== ctx.ws)) return;
+      this._applySync(m);
+    });
     if (this.bus) {
       this.bus.on(P.T.PAIR_SYNC, (m, fromId) => {
         if (fromId !== this.bus.selectedId()) this._stash(fromId, m);

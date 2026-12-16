@@ -21960,3 +21960,46 @@ nothing; B starts and cancels normally, also from B's second socket.
 | Mutant: start guard removed | the same | 1 (`a replaced socket does not start a drag`) |
 | Mutant: cancel guard removed | the same | 1 (`a replaced socket does not cancel the drag`) |
 | Syntax | `node --check mac/dragin.js`, `node --check mac/test/dragin-replaced-socket.js` | 0 each |
+
+# Receipt: lane 775, a replaced socket applies no `pair.sync` (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-0b03da44-3058c95337eeab61`, branch `t3/775-pairsync-live`, switched from the coordinator commit `1f27c1ef` (`Mac window: iOS signing and Calls write nothing when a refresh or a call is unchanged`). Clean before the work. No push, no fetch, no merge, no rebase, no PR.
+- Edits: `mac/pairsync.js`, new `mac/test/pairsync-replaced-socket.js`, this section. `docs/tests.md` unchanged: its one `pair.sync` row is the mesh/consent "Feature switches" row, which this direct listener's test does not cover, so no pair-sync row existed for it.
+
+## Why
+
+The Direct listener applied every `pair.sync` that reached it, whoever sent it. A resume keeps the session's old socket as the fallback (`ctx.alt`, `mac/server.js _resume`), and that socket can still deliver a message; a newer authenticated client also replaces the old context. Either could change the pair after the session had moved on. The live session's own socket must still apply its message, and the mesh `if (this.bus)` path is untouched.
+
+## What changed
+
+`mac/pairsync.js`, the `t:PAIR_SYNC` listener (one guard, the bus path as it was):
+
+- `ctx && ctx !== this.server.current`: a context a newer client replaced applies nothing. `this.server` is the Mac's `Peer`, whose `current` is `server.current || link.ctx`, so the guest link's own context still counts.
+- `ws && (!ctx || ws !== ctx.ws)`: a message from any socket that is not the session's current one (the old primary left as `alt` after a resume, or a detached path) applies nothing. A promoted socket is `ctx.ws` after the promotion, so it applies.
+- No `ws` is an injected message (`peer.inject`, the phone bridge), and it is still applied. No `ctx` is the older test shape (`shared/test/pairsync.js` emits the message alone), still applied.
+
+`mac/test/pairsync-replaced-socket.js` (new): a real `PairSync` over a fake `EventEmitter` transport (`current`, `send`, `sendToClient`), no Electron, socket or settings file. It sends the same pace value from the resume fallback (same `ctx`, `ws = ctx.alt`), from a replaced context, and from the live socket; it asserts the first two change nothing and call no action, the live one applies (`sharing.pace` fast → steady), and the fallback stays refused afterwards.
+
+## Tests and exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| The new guard test | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/pairsync-replaced-socket.js` | 0 (`pairsync replaced socket: ok`) |
+| The existing direct pair test, unchanged | `node shared/test/pairsync.js` | 0 (`pairsync: passed`) |
+| `node --check mac/pairsync.js`, `mac/test/pairsync-replaced-socket.js` | | 0 each |
+
+## Mutations (one check removed in `mac/pairsync.js`, the test run, the file restored and compared)
+
+| Check removed | Test | Exit |
+|---|---|---|
+| `ctx !== this.server.current` | `mac/test/pairsync-replaced-socket.js` | 1 (`a replaced session does not apply a sync`, `'smooth' !== 'fast'`) |
+| `ws !== ctx.ws` | `mac/test/pairsync-replaced-socket.js` | 1 (`a replaced socket does not apply a sync`, `'smooth' !== 'fast'`) |
+
+After each the file was restored (`cmp` matched) and the test was 0 again.
+
+## What was not checked
+
+- No app build, device, screen, tap or install ran; no real contacts were messaged.
+- The full suite was not run; only the two node tests above.
+- The mac window and the mesh path were not exercised: the bus path is unchanged, and `shared/pairsync-mesh.js` has its own tests.
+- Nothing was pushed: the branch is local, as the task asked.
