@@ -18186,6 +18186,7 @@ The menu's `sms.readstate` message goes `UI.hubAsk` → `UI.api.hub({do:'send', 
 - Only these suites ran, not the full hosted gate. No push, stash, force, device, package install, delegation or heavy build. Committed locally only.
 
 
+
 ## Deck picker opener: integrate 21350844 and close two focus gaps
 
 Base: lane 576, starting checkout `94eb6cd1`; `git merge --ff-only b1dbffa9` (fast-forward, exit `0`), and `git merge-base --is-ancestor b3a1e8ff HEAD` exits `0`. `21350844`'s net delta over `e17652b9` was applied by hand against the current `shared/ui-deck.js` (its parents are already in `b1dbffa9`), then two reviewer-confirmed gaps were closed.
@@ -18843,3 +18844,4 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
 - The `still()` test proves the owner identity is not moved by a detached control; it does not reproduce the reviewer's timer sequence, which is not reachable through the mixer's public updates (see above).
 - The IPC and `setRoute` tests stub Electron and the sound classes: they prove the hand-off, not a live Electron main process or audio output.
 - Multi-device drop state was read from `mac/mesh/audioset.js` and `shared/sound-mesh.js` (`mixOf` → `v.remote || null`); no mesh device was run.
+
