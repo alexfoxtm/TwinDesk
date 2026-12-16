@@ -14683,3 +14683,30 @@ track.
 - The rendered check is headless Chrome on one machine with synthetic state: it reads the tab-stop arrays and the computed focus outline, not a real app window, an accessibility tree or a screenshot, and it runs no screen input.
 - Only these checks ran, not the full hosted gate, and no Android, iOS or Mac build.
 - The Chrome profile was a temporary directory; the scratch logs in the system temp directory were removed at finish. No build output or DerivedData was produced.
+
+# Receipt: each app's notification mode group named by its app label (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-da740e5d-d40f0c6fc999f2d5`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 488cfc9e` to `488cfc9e6edbcafa45009ed064f04d94ff4b3970`. Local branch `t3/name-notifrule-segments`. No push.
+- Task: in Notifications › Showing here, name each phone app's Show / No pop-ups / Hide segmented group with that app's own literal label. No kit change; settings, untranslated app names, callbacks and host state unchanged.
+
+## What changed
+
+- `shared/ui-notifrules.js`: after the group is built, `seg.el.setAttribute('aria-label', name)` on each app row, using the same label the row shows and never through `t()` (app names are not translated). The `UI.segmented` / `UI.row` kit and the row's `literal: true` are untouched, as are the change callback (`set({ phoneApp: { app, name, mode: v } })`) and the rebuild key that keeps host state.
+- `shared/test/notif-pause.js`: the stubbed node records attributes; with the existing synthetic apps ("Quiet" from the saved list, "Other" from history) it asserts each app row's group `aria-label` is exactly that app label. It fails before the source change (`actual undefined, expected 'Quiet'`).
+- `docs/tests.md`: the Notification pop-up pause row notes the group naming.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression first (source unchanged) | `~/orca/tmp/node-22.24.0/bin/node shared/test/notif-pause.js` | `1` (`AssertionError`: the group of Quiet is named by the app, `undefined` vs `'Quiet'`) |
+| After the fix | same | `0` (`notif-pause ok`) |
+| Related notification suites | `for f in shared/test/notif*.js; do ~/orca/tmp/node-22.24.0/bin/node "$f"; done` | `0` each (13 files) |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-notifrules.js`, `--check shared/test/notif-pause.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The test stubs the DOM and the `UI` kit; it checks the attribute the card sets, not a rendered Mac window or the browser's accessible-name computation.
+- App names come from the existing synthetic state; no real notifications, apps or device data were used, and no device, screen input, signing, push, stash, delegation or heavy build was run.
+- Only these checks ran; not the full hosted gate.

@@ -95,6 +95,8 @@ UI.notifShowCard = () => {
       appsBox.replaceChildren(...list.map(([app, name]) => {
         const seg = UI.segmented(MODES, (v) => set({ phoneApp: { app, name, mode: v } }));
         seg.set((own[app] && own[app].mode) || 'show');
+        // The row's app label, as the group's name: an app name is shown as it is, never translated.
+        seg.el.setAttribute('aria-label', name);
         const r = UI.row(name, '', [seg.el], { literal: true });
         const ico = icons[app] ? el('img', { class: 'notif-app-ico', src: icons[app], alt: '' }) : UI.avatar ? UI.avatar(name) : null;
         if (ico) { ico.classList.add('notif-app-ico'); r.prepend(ico); }
