@@ -21061,3 +21061,10 @@ Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockFo
 - Load guard: after the restart no new helpers, builds or suites until the 1-minute load was below 60. Lifted at 1:49 PM ET (load about 31): helpers back to a pool of 8 (floor 6) in small steps, one Opus 5.5 reviewer, gated merges and fast-forward fork pushes resumed. The suite the restart cut off was run again on this branch.
 - Writers stay SubQ Savant (opencode); reviews stay Opus 5.5 high (`claudeAgent`).
 - The iPhone waiting-files branch (`td/ioswait726`) is left out of this push: Opus 739 held it (a waiting copy could be deleted before it arrived, and files shared with no computer paired no longer sent themselves).
+
+# Receipt: tray title reads a missing Now Playing view (t3/763-tray-view)
+
+- `mac/main.js` `updateTrayTitle` read `svc?.nowPlaying?.view.now`. The optional chain stopped at `nowPlaying`, so a present Now Playing with a null or missing `view` threw and stopped the tray title update.
+- `mac/menu-bar-title.js` now exports `nowPlayingTrack(nowPlaying)`, which returns `nowPlaying?.view?.now`; that one call site uses it. Call, transfer and track priority are unchanged: a missing view gives no track title and a call or transfer still shows.
+- `mac/test/menu-bar-title.test.js`: a null view and a missing Now Playing do not throw, a call still wins, a transfer still shows, and a shown track still gives its title. `node --test mac/test/menu-bar-title.test.js`: 11 passed, 0 failed. With the guard removed (`nowPlaying.view.now`) the file exits 1; restored, it passes.
+- `docs/tests.md` Mac menu bar title row updated. No device and no full suite were run.
