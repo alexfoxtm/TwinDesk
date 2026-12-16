@@ -138,6 +138,8 @@ test('Local API send over a real paired Direct peer', async (t) => {
     assert.deepEqual(r.body, { ok: true, status: 'sent' });
     await waitFor(() => fs.existsSync(receivedAt(d, 'a.txt')), 'a.txt to arrive');
     assert.deepEqual(fs.readFileSync(receivedAt(d, 'a.txt')), fs.readFileSync(f), 'the received bytes match');
+    // The file is there before its batch is settled; the next case cuts the link.
+    await waitFor(() => d.fileSend.batches.size === 0, 'the send to settle');
   });
 
   await t.test('away, Keep files to send on: "queued", and it arrives once after reconnect', async () => {
@@ -157,6 +159,7 @@ test('Local API send over a real paired Direct peer', async (t) => {
     const sentinel = source(files, 'b-sentinel.txt', 'sentinel\n');
     assert.deepEqual((await post(d.info.port, d.info.key, { paths: [sentinel] })).body, { ok: true, status: 'sent' });
     await waitFor(() => fs.existsSync(receivedAt(d, 'b-sentinel.txt')), 'the sentinel to arrive');
+    await waitFor(() => d.fileSend.batches.size === 0, 'both sends to settle');
     assert.deepEqual(fs.readFileSync(receivedAt(d, 'b.txt')), fs.readFileSync(f), 'the queued file arrived with its bytes');
     assert.equal(d.offers.filter((n) => n === 'b.txt').length, 1, 'exactly one offer for the queued file');
     assert.equal(d.fileSend.outbox.view.length, 0, 'the outbox is empty again');
