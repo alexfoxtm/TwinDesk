@@ -227,6 +227,7 @@ test('stale read after incoming picture', async () => {
   clipboard.writeImage = () => new Promise((resolve) => { releaseWrite = resolve; });
   const png = pngHead();
   clip.images.header({ t: P.T.CLIP_IMAGE, id: 'pic', w: 2, h: 2, png: png.toString('base64') }, 'peer');
+  await tick(); // the write chain starts it in a microtask
   assert.equal(typeof releaseWrite, 'function', 'the incoming picture reached the clipboard write');
   releaseWrite();
   await tick();
@@ -258,6 +259,91 @@ test('finishing an earlier picture preserves newer incoming text', async () => {
   assert.equal(clipboard.text, 'after-pic');
   assert.equal(clip.lastSync.received, 'after-pic');
   assert.equal(clip.history[0].text, 'after-pic');
+});
+
+test('an older picture write that finishes last does not take the clipboard back from newer text', async () => {
+  const { clip, clipboard, settings } = setup();
+  settings.clipboard.images = true;
+  let finishPicture;
+  clipboard.writeImage = () => new Promise((resolve) => { finishPicture = () => { clipboard.text = ''; resolve(); }; });
+  clipboard.writeText = async (value) => { clipboard.text = String(value); };
+  clipboard.readText = async () => clipboard.text;
+  incomingPicture(clip);
+  await tick();
+  assert.equal(typeof finishPicture, 'function', 'the picture write is in flight');
+  const incoming = clip._onClip({ t: P.T.CLIP, text: 'after-pic' }, 'peer');
+  await tick();
+  finishPicture();
+  await incoming;
+  await tick();
+  assert.equal(clipboard.text, 'after-pic', 'the older picture does not overwrite the newer text');
+  assert.equal(clip.lastSync.received, 'after-pic');
+});
+
+test('an empty clip changes nothing', async () => {
+  const { clip, clipboard } = setup();
+  clipboard.text = 'keep me';
+  await clip._onClip({ t: P.T.CLIP, text: '' }, 'peer');
+  assert.equal(clipboard.text, 'keep me', 'the clipboard is not cleared');
+  assert.deepEqual(clip.history, [], 'and no empty row is listed');
+});
+
+test('Forget drops the copies queued for that device', async () => {
+  const { clip, clipboard, bus } = setup();
+  clip.away.destroy();
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  clipboard.text = 'baseline';
+  await clip.away._look();
+  clipboard.text = 'queued before Forget';
+  await clip.away._look();
+  assert.equal(clip.away.size, 1);
+  bus.peer('forgotten', 'peer');
+  assert.equal(clip.away.size, 0, 'a forgotten device gets no copy from before it was forgotten');
+});
+
+test('a concealed copy is not queued for an away device', async () => {
+  const { clip, clipboard, bus, helper, settings } = setup();
+  settings.clipboard.skipConcealed = true;
+  clip.away.destroy();
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  let info = { changeCount: 1, remote: false, concealed: false };
+  helper.request = async () => info;
+  clipboard.text = 'baseline';
+  await clip.away._look();
+  info = { changeCount: 2, remote: false, concealed: true };
+  clipboard.text = 'a password';
+  await clip.away._look();
+  assert.equal(clip.away.size, 0, 'the queue never holds a concealed copy');
+});
+
+test('the away queue never sends to a device whose clipboard Send consent is off', async () => {
+  const { clip, clipboard, bus } = setup();
+  let sendOut = true;
+  clip.consent = { get: (_id, _feature, dir) => dir !== 'out' || sendOut };
+  clip.away.destroy();
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  clipboard.text = 'baseline';
+  await clip.away._look();
+  sendOut = false;
+  clipboard.text = 'copied while Send was off';
+  await clip.away._look();
+  assert.equal(clip.away.size, 0, 'a copy made while Send is off is not queued');
+  sendOut = true;
+  await clip.away._look();
+  clipboard.text = 'copied while Send was on';
+  await clip.away._look();
+  const sent = [];
+  bus.send = (_id, msg) => { sent.push(...msg.items.map((x) => x.text)); return true; };
+  bus.setIds(['peer']);
+  sendOut = false;
+  clip.away.policy('peer', { accept: true, queue: true });
+  assert.deepEqual(sent, [], 'a revoked Send consent withholds the queue');
+  sendOut = true;
+  clip.away.policy('peer', { accept: true, queue: true });
+  assert.deepEqual(sent, ['copied while Send was on'], 'and the queue goes once it is back');
 });
 
 test('one watcher event during picture readback still sends the local copy', async () => {
