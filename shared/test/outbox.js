@@ -199,18 +199,17 @@ assert.strictEqual(o.view.length, 0);
   assert.strictEqual(o6.last, null, 'and it is no longer where files sent while away wait');
 }
 
-// A grant gave the same pair a new token: only that device's entries at the lifetimes it replaces
-// move. Another device on the same old lifetime, and the same device under a manual pairing, stay.
+// Resume reports success only for the lifetime that holds the device now.
 {
-  const o7 = new Outbox({ hours: () => 24, peer: () => null, now: () => now, send: () => true });
-  const e = (id, peer, pair) => ({ id, state: 'waiting', paths: [a], peer, pair, at: now });
-  o7.entries.push(e('mine', 'A', 'old'), e('other-device', 'B', 'old'), e('after-manual-pair', 'A', 'manual'));
-  o7.last = { id: 'A', name: 'A', pair: 'old' };
-  o7.rebind('A', ['old'], 'new');
-  assert.deepStrictEqual(o7.entries.map((x) => [x.id, x.pair]), [['mine', 'new'], ['other-device', 'old'], ['after-manual-pair', 'manual']]);
-  assert.strictEqual(o7.last.pair, 'new', 'the last device follows too');
-  o7.rebind('A', [], 'newer');
-  assert.strictEqual(o7.entries[0].pair, 'new', 'no old lifetime named: nothing moves');
+  const sent = [];
+  const o7 = new Outbox({ hours: () => 24, peer: () => ({ id: 'A', name: 'A', pair: 'pair-b' }), now: () => now, send: (e) => { sent.push(e); return true; } });
+  o7.entries.push({ id: 'p', state: 'paused', paths: [a], peer: 'A', pair: 'pair-a', at: now });
+  assert.strictEqual(o7.resume('p'), false, 'another lifetime holds the id: no success');
+  assert.strictEqual(o7.entries[0].state, 'paused', 'and it stays visibly waiting');
+  assert.deepStrictEqual(sent, [], 'nothing is sent');
+  o7.entries[0].pair = 'pair-b';
+  assert.strictEqual(o7.resume('p'), true, 'its own lifetime resumes');
+  assert.strictEqual(sent.length, 1);
 }
 
 fs.rmSync(dir, { recursive: true, force: true });

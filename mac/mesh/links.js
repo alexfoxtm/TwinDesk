@@ -25,7 +25,7 @@ const FILE = 'hosts.json';
 const valid = (p) => !!p && typeof p.macId === 'string' && !!p.macId && typeof p.token === 'string'
   && typeof p.fp === 'string' && !!p.fp && typeof p.address === 'string' && !!p.address && Number.isInteger(p.port);
 
-// An entry as stored: {macId, macName, os, address, port, fp, token, lastSeen}.
+// An entry as stored: {macId, macName, os, address, port, fp, token, lifetime, lastSeen}.
 function fromStored(e) {
   if (!e || typeof e !== 'object') return null;
   const macId = e.macId || e.id;
@@ -38,6 +38,7 @@ function fromStored(e) {
     port: e.port,
     fp: e.fp,
     token: e.token,
+    lifetime: e.lifetime,
     lastSeen: e.lastSeen || 0,
   };
 }
@@ -62,6 +63,15 @@ class LinkManager extends EventEmitter {
     this.closed = false;
     this.server = null;
     this.entries = this._load();
+    // A saved host from before the lifetime id gets one once, from the pairing value the waiting
+    // entries of that version already carry, saved before it is used.
+    let upgraded = false;
+    for (const entry of this.entries) {
+      if (typeof entry.lifetime === 'string' && entry.lifetime) continue;
+      entry.lifetime = P.pairIdOfToken(entry.token) || P.randomHex(16);
+      upgraded = true;
+    }
+    if (upgraded) this._write();
     for (const entry of this.entries) this.links.set(entry.macId, this._newLink(entry));
   }
 
@@ -135,12 +145,12 @@ class LinkManager extends EventEmitter {
       // Already a link: the host made this token for us and may no longer take the one we have. Kept
       // for the next connect (else 'not paired' then, and the host forgotten here for good).
       if (have.pairing && have.pairing.token !== entry.token) {
-        const old = have.pairing.token;
+        // The same installation (its saved certificate fingerprint) keeps its lifetime through the
+        // grant. A certificate that changed is a new installation under a reused id: new lifetime,
+        // so the old files do not go to it.
+        if (have.pairing.fp !== entry.fp) have.pairing.lifetime = P.randomHex(16);
         have.pairing.token = entry.token;
         have.pairing.diagnosticOs = null;
-        // The same pair, a new token: waiting files follow it (mac/mesh/sendset.js) before the save,
-        // so a quit in between leaves them on the token the host already made current.
-        this.emit('grant', { id: entry.macId, oldPairs: [P.pairIdOfToken(old)], pair: P.pairIdOfToken(entry.token) });
         this._save(have, have.pairing);
         this.emit('change', have);
         console.log(`[autojoin] kept the new token of ${entry.macName || entry.macId}`);
@@ -148,6 +158,7 @@ class LinkManager extends EventEmitter {
       return false;
     }
     if (this.links.size >= P.MAX_DEVICES) return false;
+    if (typeof entry.lifetime !== 'string' || !entry.lifetime) entry.lifetime = P.randomHex(16); // a new pair
     this.entries = this.entries.filter((e) => e.macId !== entry.macId);
     this.entries.push(entry);
     this._write();
@@ -282,7 +293,8 @@ class LinkManager extends EventEmitter {
   // A pairing succeeded (or a stored link's address changed): remember the entry.
   _save(link, p) {
     const entry = {
-      macId: p.macId, macName: p.macName, os: p.os, diagnosticOs: p.diagnosticOs, address: p.address, port: p.port, fp: p.fp, token: p.token, lastSeen: Date.now(),
+      macId: p.macId, macName: p.macName, os: p.os, diagnosticOs: p.diagnosticOs, address: p.address, port: p.port, fp: p.fp, token: p.token,
+      lifetime: typeof p.lifetime === 'string' && p.lifetime ? p.lifetime : P.randomHex(16), lastSeen: Date.now(),
     };
     this.entries = this.entries.filter((e) => e.macId !== p.macId);
     this.entries.push(entry);
