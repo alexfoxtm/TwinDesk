@@ -179,8 +179,9 @@ class Discovery extends EventEmitter {
       if (!err && this.status.localNetwork) return;
       // A wildcard broadcast or a unicast send to a peer (or a /32 VPN adapter) doesn't establish LAN access.
       // A self-assigned link can succeed or fail independently of LAN permission.
+      const ifaces = interfaces();
       const lanBroadcast = address !== '255.255.255.255' &&
-        interfaces().some((i) => i.broadcast === address && i.address !== i.broadcast && !i.address.startsWith('169.254.'));
+        ifaces.some((i) => i.broadcast === address && i.address !== i.broadcast && !i.address.startsWith('169.254.'));
       if (!err) {
         if (lanBroadcast) {
           this.status.localNetwork = true;
@@ -188,6 +189,11 @@ class Discovery extends EventEmitter {
         }
         return;
       }
+      // A self-assigned link-local address has no route to its own broadcast, so macOS answers
+      // EHOSTUNREACH or EHOSTDOWN. Neither says the LAN is blocked, so this one stays quiet;
+      // a real LAN broadcast failure below is still printed once.
+      const linkLocalBroadcast = ifaces.some((i) => i.broadcast === address && i.address.startsWith('169.254.'));
+      if (linkLocalBroadcast && (err.code === 'EHOSTUNREACH' || err.code === 'EHOSTDOWN')) return;
       const key = `${address}:${err.code}`;
       if (!this.sendErrors.has(key)) {
         this.sendErrors.add(key);

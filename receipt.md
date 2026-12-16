@@ -21061,3 +21061,29 @@ Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockFo
 - Load guard: after the restart no new helpers, builds or suites until the 1-minute load was below 60. Lifted at 1:49 PM ET (load about 31): helpers back to a pool of 8 (floor 6) in small steps, one Opus 5.5 reviewer, gated merges and fast-forward fork pushes resumed. The suite the restart cut off was run again on this branch.
 - Writers stay SubQ Savant (opencode); reviews stay Opus 5.5 high (`claudeAgent`).
 - The iPhone waiting-files branch (`td/ioswait726`) is left out of this push: Opus 739 held it (a waiting copy could be deleted before it arrived, and files shared with no computer paired no longer sent themselves).
+
+# Receipt: a link-local send failure stays quiet (#767)
+
+- Branch: `t3/767-discovery-log` (from fork main `61bcb525`)
+- Files: `mac/discovery.js`, `mac/test/permission-reset-entrypoints.js`, `docs/tests.md`, this receipt. No push, no device, no build.
+
+## Why
+
+`Discovery._send` printed every failed UDP send once, including a self-assigned link-local broadcast (`169.254.x.x`), which macOS answers with `EHOSTUNREACH` or `EHOSTDOWN` when it has no route. Those failures were already ignored for the Local Network flag (`lanBroadcast` is false for `169.254`), so the line was only noise.
+
+## What changed
+
+- `_send` reads `interfaces()` once. When the address is a link-local interface's broadcast and the code is `EHOSTUNREACH` or `EHOSTDOWN`, it returns before the log. Any other failure on that address still logs.
+- A real LAN broadcast failure is unchanged: it logs once (the `address:code` set) and, for a code in `LOCAL_NETWORK_ERRORS`, still sets `localNetwork` false. `EHOSTDOWN` was not added to that set.
+
+## Test
+
+`mac/test/permission-reset-entrypoints.js` gains `discoverySendLog()`, with `console.error` captured: link-local `EHOSTUNREACH` and `EHOSTDOWN` log nothing and leave `localNetwork` true; a LAN `EHOSTUNREACH` logs exactly one line and sets `localNetwork` false; the repeat logs no second line. `docs/tests.md` gains the Discovery send log row.
+
+## Exits (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `node mac/test/permission-reset-entrypoints.js` | 0 |
+| Mutant: the link-local skip removed | the same | 1 (`a link-local EHOSTUNREACH is expected and not printed`) |
+| Syntax | `node --check` on both changed JS files | 0 each |
