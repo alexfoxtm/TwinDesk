@@ -61,6 +61,7 @@
       let resizing = false;
       let stale = false;
       let dragBlur = null; // the window blur that ends a held drag if the window loses focus
+      let dragNode = null; // the tile being dragged, so a blur without a dragend can clear it
       let can = [];
       let caps = {};
       let saveTimer = null;
@@ -322,6 +323,7 @@
           e.dataTransfer.effectAllowed = 'move';
           n.classList.add('dragging');
           dragging = true;
+          dragNode = n;
           if (dragBlur) window.removeEventListener('blur', dragBlur);
           dragBlur = () => endDrag();
           window.addEventListener('blur', dragBlur);
@@ -347,10 +349,16 @@
       function resizeDrag(e, tl, grid) {
         e.preventDefault();
         e.stopPropagation();
+        // One gesture owns the pointer at a time. A second pointerdown (another finger, or a
+        // second press on the same handle) must not install a second set of handlers: its move
+        // would resize and save while the first pointer is still held, and its release would end
+        // the first pointer's session.
+        if (dragging || resizing) return;
         const p = page();
         const r = grid.getBoundingClientRect();
         const cw = r.width / p.cols, ch = r.height / p.rows;
         let last = `${tl.w}x${tl.h}`;
+        let moved = false;
         // Only the pointer that started this session moves or ends it: another finger's
         // pointermove, pointerup or pointercancel is ignored.
         const pid = e.pointerId;
@@ -361,6 +369,7 @@
           const h = Math.max(1, Math.min(M.SPAN, Math.floor((ev.clientY - r.top) / ch) - tl.y + 1));
           if (`${w}x${h}` === last) return;
           last = `${w}x${h}`;
+          moved = true;
           change(() => { L = M.resize(L, tl.id, w, h); }, { side: false });
         };
         function release() {
@@ -375,7 +384,9 @@
           release();
           // A fetch deferred during the session is drawn through the normal guarded paint; if a
           // field kept it for the next tick, the side is not rebuilt under that field either.
-          if (!flushStale() && !stale) drawSide();
+          // With nothing deferred and no size change there is nothing to redraw, and the side may
+          // hold a field focused after the fetch landed: rebuilding it would take the keyboard.
+          if (!flushStale() && !stale && moved) drawSide();
         }
         // The window losing focus can swallow the pointer's end: release the handlers so the
         // refresh is not held forever, and draw what was deferred.
@@ -389,6 +400,8 @@
       // End a held drag (dragend, a drop, or the window losing focus) and draw its deferred fetch.
       function endDrag() {
         dragging = false;
+        // A blur can end the drag with no dragend to take the class off the source.
+        if (dragNode) { dragNode.classList.remove('dragging'); dragNode = null; }
         if (dragBlur) { window.removeEventListener('blur', dragBlur); dragBlur = null; }
         flushStale();
       }

@@ -492,6 +492,74 @@ async function check(name, fn) {
     await check('a window blur during a tile drag releases it and draws the deferred state', () => assert.equal(barWidth(h.tile('Mixer')), '90%'));
   }
 
+  // 11. One gesture owns the pointer: a second pointerdown while a resize is held installs no
+  //     second session, so it can neither resize and save nor end the first pointer's session.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    h.tile('Mixer').onclick();
+    h.advance(0);
+    const handle = flat(h.tile('Mixer')).find((n) => hasClass(n, 'deck-resize'));
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 29 });
+    const moves = h.winCount('pointermove');
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 42 });
+    await check('a second pointerdown during a resize installs no second session', () => assert.equal(h.winCount('pointermove'), moves));
+    h.win('pointermove', { pointerId: 42, clientX: 300, clientY: 300 });
+    h.advance(300);
+    await check('and the second pointer cannot resize or save', () => assert.equal(h.saves.length, 0));
+    h.win('pointercancel', { pointerId: 42 });
+    h.win('pointermove', { pointerId: 29, clientX: 200, clientY: 200 });
+    h.advance(300);
+    await check('while the first pointer still owns the session', () => assert.ok(h.saves.length > 0, 'the first pointer still moves it'));
+  }
+
+  // 12. An unchanged refresh leaves nothing deferred, so a canceled pointer must not rebuild the
+  //     side: a Label field focused after the fetch landed keeps the keyboard and its node.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    h.tile('Mixer').onclick();
+    h.advance(0);
+    const handle = flat(h.tile('Mixer')).find((n) => hasClass(n, 'deck-resize'));
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 29 });
+    const label = flat(h.body).find((n) => n.tag === 'input' && n.getAttribute('aria-label') === 'Label');
+    assert.ok(label, 'the selected tile has a Label field');
+    label.focus();
+    h.reset();
+    h.tick();
+    await h.settle();
+    h.win('pointercancel', { pointerId: 29 });
+    await check('an unchanged refresh then a pointercancel leaves the newly focused field alone', () => {
+      assert.ok(h.document.activeElement === label, 'the field keeps the keyboard');
+      assert.ok(flat(h.body).includes(label), 'the field is still in the page');
+      assert.deepEqual(h.counts(), { created: 0, replaced: 0 });
+    });
+  }
+
+  // 13. A blur with no dragend and unchanged data still ends the drag: the source loses
+  //     .dragging, its blur handler is released, and the next changed refresh draws again.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    const src = h.tile('Volume');
+    src.ondragstart({ dataTransfer: h.transfer() });
+    assert.ok(hasClass(src, 'dragging'), 'the source is marked dragging');
+    h.win('blur', {});
+    await check('a blur during an unchanged tile drag clears the drag state and its handlers', () => {
+      assert.ok(!hasClass(src, 'dragging'), 'the source is no longer marked dragging');
+      assert.equal(h.winCount('blur'), 0, 'the blur handler is released');
+      assert.equal(h.winCount('pointermove'), 0, 'no pointer handler is left');
+    });
+    h.dev().mix[0].level = 0.9;
+    h.reset();
+    h.tick();
+    await h.settle();
+    await check('and the next changed refresh draws again', () => assert.equal(barWidth(h.tile('Mixer')), '90%'));
+  }
+
   const failed = results.filter((r) => !r.ok);
   for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.ok ? '' : `: ${r.why}`}`);
   console.log(`ui-deck-drag-refresh: ${results.length - failed.length}/${results.length} pass${failed.length ? `, ${failed.length} fail` : ''}`);
