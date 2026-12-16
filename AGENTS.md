@@ -19,7 +19,7 @@ Precedence: current session owner instruction > this file > user-level instructi
 Standing choices:
 
 - **Implementation and fixes:** Grok Build, `grok-4.7` at `xhigh` reasoning effort.
-- **De-slop work and its review:** Codex Astra (`gpt-6.2-astra`) or Claude Fable (`claude-fable-5-2`).
+- **De-slop work and its review:** Codex Astra (`gpt-6.3-astra`) or Claude Fable (`claude-fable-5-2`).
 - **Review is read-only, and the session that wrote the code never reviews it.**
 
 Installed packs this file routes to: `agent-instructions`, `shipping-artifacts`, `document-app`, `derive-tests`, `ui-design`, `test-harness`, `code-review`, `independent-review`, `release-gate`, `delegation`. They update themselves. Nothing pins a version. Another agent may not have loaded them; open the skill by name when a row says to.
@@ -30,8 +30,10 @@ Installed packs this file routes to: `agent-instructions`, `shipping-artifacts`,
 - **Keep every fork feature.** Losing one counts as High.
 - **Apple signing** uses the `Apple Development` certificate `86RNYWFF97`, team `5H4D7574Z4`. Ad-hoc signing is refused. `mac/build-app.sh` signs ad-hoc only when `MAC_ADHOC=1` is set and `MAC_IDENTITY` is not; `MAC_ADHOC=1` skips the pinned certificate even when it is configured. Do not set it.
 - **Bump `ios/ForkBuild.xcconfig` once, when staging a distributed build, and not otherwise.** It is `CURRENT_PROJECT_VERSION`. macOS and iOS use it as `CFBundleVersion`. Android adds 100000 for `versionCode`.
+- **Mac Studio local candidates:** this legacy checkout (build 123) is not the active build source. Use `~/.local/bin/twindesk-build ios --check` (or `android`, `tv`, `mac`) for the integrated sibling `../twindesk-build`. To build, replace `--check` with the full verified candidate SHA. The launcher handles the slot below; do not take it twice. If inputs have advanced, integrate and retest first, never fall back to a stale release script.
 - **On the owner's build Mac, heavy builds share one compile slot:** `mkdir ~/orca/tmp/twindesk-compile-slot` takes it (retry every 30 s while it exists) and `rmdir` releases it, also after a failure.
 - **Screen state never blocks a device install.** Never send screen input or taps. Never message real contacts.
+- **When an install changes how the app looks** (2026-12-10): report before and after screenshots from each real device it is on — iPhone, Galaxy, Mac, and iPad. Capture the device. Never use a mockup or a picture drawn from code. If a device cannot be captured, say so and name it. Say which platforms got the change and which did not, and why. Before reporting, check the after shots for obvious breakage, such as a 3+3 pairing code drawn as 12 boxes.
 - Get the owner's clear go before anything irreversible or outward-facing: a push, a release, a public delete, or spend.
 
 ## 1.3 Stack
@@ -86,7 +88,7 @@ At the start of every new task, find the moment you are in — several can hold 
 | reviewing a diff you did not write, or de-slopping | The session that wrote the code never reviews it. Use the reviewers in § 1.1. | the `code-review` skill · the `independent-review` skill |
 | **pushing or merging** — "just push it" is this row | Fast-forward only to `github.com/alexfoxtm/TwinDesk`. Never push to `upstream`. Never force-push. A clean review covers everything the push adds. Losing a fork feature is High. Name any precondition still open. | the `release-gate` skill · the `independent-review` skill |
 | **signing or packaging a Mac or iOS build** | The `Apple Development` certificate `86RNYWFF97`, team `5H4D7574Z4`. Ad-hoc is refused. Bump `ios/ForkBuild.xcconfig` once, when staging a distributed build, and not otherwise. | `mac/build-app.sh` · `ios/ForkBuild.xcconfig` · `mac/scripts/local-signing-identity.js` |
-| installing on a device, or driving a screen | Screen state never blocks the install. Never send screen input or taps. Never message real contacts. Heavy builds take the compile slot in § 1.2. | `docs/permissions.md` |
+| installing on a device, or driving a screen | Screen state never blocks the install. Never send screen input or taps. Never message real contacts. When the install changes how the app looks, report before and after device screenshots as in § 1.2. Heavy builds take the compile slot in § 1.2. | `docs/permissions.md` |
 | delegating a build or a review | If the brief would be nearly as long as the diff, write the diff. | the `delegation` skill |
 | reading a doc that disagrees with the code | Say so in the summary. The owner decides which side moves. Check mode writes nothing. | the `document-app` skill · the `derive-tests` skill |
 | adding a doc under `docs/` | Link it from the file a session has open at that moment (a router row, or Related Documents in `docs/architecture.md`), then run `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py` on this repo. | the `agent-instructions` skill · `docs/architecture.md` |
