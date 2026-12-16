@@ -17,7 +17,8 @@
 // settings, so clean() and saved() never carry it, and restarting TwinDesk resumes.
 'use strict';
 
-const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+const { cut } = require('./cut.js');
+const str = cut;
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const MAX_APPS = 300;
 

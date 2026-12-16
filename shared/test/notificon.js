@@ -36,6 +36,8 @@ assert.strictEqual(out.take('s4', 'L2', longBad), undefined);
 assert.strictEqual(out.take('s4', 'sp', prefix + 'ab c'), undefined);
 assert.strictEqual(out.take('s5', null, good), good);
 assert.strictEqual(out.take('s5', null, good), undefined);
+// Each device session keeps its own sent set: coming back to an earlier one does not resend.
+assert.strictEqual(out.take('s1', 'app', good), undefined);
 
 function nativeImage() {
   const native = {
