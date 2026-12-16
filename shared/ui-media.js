@@ -122,8 +122,12 @@ UI.tab({
     const bigImg = el('img', { class: 'hub-big', alt: '', draggable: false });
     const bigName = el('div', { class: 'hub-big-name', attrs: { 'data-literal': '' } });
     const bigSub = el('div', { class: 'hint', attrs: { 'data-literal': '' } });
+    // The glyphs are the visible labels; the names are the translated words, so a screen
+    // reader says Previous and Next instead of the brackets.
     const prev = UI.button('‹', () => step(-1));
+    prev.setAttribute('aria-label', tr('Previous'));
     const next = UI.button('›', () => step(1));
+    next.setAttribute('aria-label', tr('Next'));
     const bigSave = UI.button(tr('Save'), () => viewing && save([viewing.id]), 'primary');
     const bigSaveAs = UI.button(tr('Save As…'), () => {
       if (viewing && !viewing.video && viewing.saveKey && !moveActive()) {
@@ -582,11 +586,23 @@ UI.tab({
       paint();
     }
 
+    // A file's own name, without the folder it came from: a tile names what it shows.
+    function fileName(name) {
+      const text = String(name || '');
+      const cut = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'));
+      return cut >= 0 ? text.slice(cut + 1) : text;
+    }
+
     function tile(it) {
       const img = el('img', { alt: '', draggable: false });
       if (thumbs.get(it.id)) img.src = thumbs.get(it.id);
-      const t = el('button', { class: 'hub-tile', attrs: { 'data-literal': '' }, title: `${it.name}\n${new Date(it.at).toLocaleString()}` }, [img,
-        it.video ? el('span', { class: 'hub-dur', text: it.dur ? UI.duration(it.dur / 1000) : tr('Video') }) : null,
+      // What the tile shows is what it is called: the file, and for a video its duration or
+      // the Video fallback. The visible span keeps that same text.
+      const durText = it.video ? (it.dur ? UI.duration(it.dur / 1000) : tr('Video')) : '';
+      const name = fileName(it.name) || (it.video ? tr('Video') : tr('Photos'));
+      const label = it.video && durText !== name ? `${name}, ${durText}` : name;
+      const t = el('button', { class: 'hub-tile', attrs: { 'data-literal': '', 'aria-label': label }, title: `${it.name}\n${new Date(it.at).toLocaleString()}` }, [img,
+        it.video ? el('span', { class: 'hub-dur', text: durText }) : null,
         el('span', { class: 'hub-check' })]);
       t.dataset.id = it.id;
       t.onclick = (e) => {
