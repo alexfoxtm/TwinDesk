@@ -67,6 +67,7 @@ class Clip extends EventEmitter {
     this.lastAppliedText = 0;
     this.receiving = 0;
     this.pending = null; // a sendIfChanged held back while a clip is received: its why
+    this.writeChain = Promise.resolve(); // clipboard writes, in the order they were admitted
     this.history = []; // newest first: {dir: 'out'|'in', at, text, size, from, to}
     this.lastSkip = '';
     this.seen = null; // last clipboard text seen by instant mode
@@ -95,6 +96,7 @@ class Clip extends EventEmitter {
       remember: (dir, item, from, to) => this._remember(dir, item, from, undefined, to),
       popup: (kind, text, presentation) => this.emit('popup', kind, presentation || text),
       log: (line) => console.log(line),
+      serialize: (fn) => this._write(fn),
       copied: () => this.latest.copied('image'), // a picture is a copy as text is: the latest wins
       newest: (pic) => this.latest.accept(pic, 'image'),
       onChange: () => this._changed(),
@@ -105,6 +107,7 @@ class Clip extends EventEmitter {
     this.away = new (require('../../shared/clipqueue.js').MeshClipQueue)(this, {
       readSample: (allowed) => this._readAwaySample(allowed),
       takes: (id) => this._takes(id),
+      sendsTo: (id) => this._sendsTo(id),
       nameOf: (id) => this.mesh.get(id)?.name || id,
       changed: () => this._changed(),
       activePair: opts.activePair,
@@ -170,7 +173,7 @@ class Clip extends EventEmitter {
       if (!valid()) return;
       if (current !== text) {
         require('../../shared/otp.js').invalidateQuietCopy();
-        await this.clipboard.writeText(text);
+        await this._write(() => this.clipboard.writeText(text));
       }
       if (sequence < this.lastAppliedText) return;
       this.lastAppliedText = sequence;
@@ -186,6 +189,14 @@ class Clip extends EventEmitter {
 
   get cfg() {
     return this.getSettings().clipboard;
+  }
+
+  // One clipboard write at a time, in the order they were admitted. A picture's write can be
+  // slow (the clipboard re-encodes it); text copied right after it must land after it, not under it.
+  _write(fn) {
+    const run = this.writeChain.then(fn);
+    this.writeChain = run.then(() => {}, () => {});
+    return run;
   }
 
   // Our pair with that device: our clipboard goes there / theirs is taken here (shared/consent.js).
@@ -349,7 +360,7 @@ class Clip extends EventEmitter {
 
   async _onClip(m, from, source, ws) {
     const c = this.cfg;
-    if (!c.enabled || !this._takes(from) || !m || !P.clipAllowed(m.text)) return;
+    if (!c.enabled || !this._takes(from) || !m || !m.text || !P.clipAllowed(m.text)) return;
     // The phone bridge can report our last send back while a newer local copy is being read. Its
     // clips carry no origin; a mesh device's copy of the same text is a copy, and goes on.
     if (m.o === undefined && m.text === this.lastSync.sent && (this.readsInFlight || this.pending)) return;
@@ -384,7 +395,7 @@ class Clip extends EventEmitter {
       this.images.text(); // a picture still on its way either way is out of date
       if (write) {
         require('../../shared/otp.js').invalidateQuietCopy();
-        await this.clipboard.writeText(text);
+        await this._write(() => this.clipboard.writeText(text));
       }
       const stillAdmitted = valid();
       // A newer clip may have been applied while this one was written.

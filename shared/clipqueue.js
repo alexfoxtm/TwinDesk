@@ -71,7 +71,8 @@ class MeshClipQueue {
   constructor(clip, { concealed = async () => false, readSample = async () => ({ text: await clip._readText() }),
     nameOf = (id) => id,
     activePair = (id) => id, knownPair = () => true, currentSocket = () => null,
-    takes = () => clip.cfg.enabled && clip.cfg.receive, changed = () => clip.onChange() } = {}) {
+    takes = () => clip.cfg.enabled && clip.cfg.receive,
+    sendsTo = () => true, changed = () => clip.onChange() } = {}) {
     this.clip = clip;
     this.concealed = concealed;
     this.readSample = readSample;
@@ -82,6 +83,7 @@ class MeshClipQueue {
     this.knownPair = knownPair;
     this.currentSocket = currentSocket;
     this.takes = takes;
+    this.sendsTo = sendsTo;
     this.known = new Map();
     this.epoch = 0;
     this.pasteEpoch = 0;
@@ -179,7 +181,7 @@ class MeshClipQueue {
     const stillAway = new Map(this._away());
     let added = false;
     for (const [id, pair] of away) {
-      if (stillAway.get(id) !== pair) continue;
+      if (stillAway.get(id) !== pair || !this.sendsTo(id)) continue;
       if (!this.queues.has(id)) this.queues.set(id, new ClipQueue());
       if (this.queues.get(id).add(text, this.clip.cfg.maxKB)) added = true;
     }
@@ -190,7 +192,7 @@ class MeshClipQueue {
     const pair = this.known.get(id);
     const q = this.queues.get(id);
     if (!q?.size || !pair || this.activePair(id) !== pair || !this.knownPair(id, pair) ||
-        !this.applies() || m?.queue !== true || m.accept === false) return;
+        !this.sendsTo(id) || !this.applies() || m?.queue !== true || m.accept === false) return;
     const msg = q.take();
     if (!this.clip.bus.send(id, msg)) { q.items = msg.items; return; }
     this.changed();

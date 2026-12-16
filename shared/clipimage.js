@@ -260,6 +260,12 @@ class ClipImages {
     return readClipImage(this.clipboard, this.nativeImage, stillCurrent, validateRead);
   }
 
+  // The owner's write order when it has one (the Mac serializes text and picture writes), else
+  // straight through.
+  _write(fn) {
+    return this.o.serialize ? this.o.serialize(fn) : fn();
+  }
+
   // The clipboard holds no text: its picture, if there is one and it's new, goes over. Returns
   // what happened: '' (nothing to do), 'sent', or why not (for the tab's note).
   async offerClipboard(concealed, png, {
@@ -324,7 +330,7 @@ class ClipImages {
     if (this.o.onReceiveStart) this.o.onReceiveStart();
     let written = false;
     try {
-      await writeClipImage(this.clipboard, img, pic.png);
+      await this._write(() => writeClipImage(this.clipboard, img, pic.png));
       written = true;
       // As the clipboard holds it now (it may re-encode it): never sent back.
       this.sig.received = sigOf(await this._read()) || sigOf(img);
@@ -540,7 +546,7 @@ class MeshClipImages extends ClipImages {
     if (this.o.onReceiveStart) this.o.onReceiveStart();
     let written = false;
     try {
-      await writeClipImage(this.clipboard, img, pic.png);
+      await this._write(() => writeClipImage(this.clipboard, img, pic.png));
       written = true;
       this.sig.received = sigOf(await this._read()) || sigOf(img);
       this.log(`${what}: on the clipboard`);
