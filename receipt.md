@@ -17778,6 +17778,30 @@ The updater page (`shared/ui-updater-modal.js`) captures its opener on first sho
 
 Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
 
+# Receipt: finding 271, Send files waiting across a phone replacement (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f073dce8-2e47c1a9c768a698`, branch `t3/f073dce8`, started at `94eb6cd1` and fast-forwarded to fork main `b3a1e8ff` (`git merge-base --is-ancestor 94eb6cd1 b3a1e8ff` exited 0 first; `git merge --ff-only b3a1e8ff` exited 0). No push.
+- Files: `shared/outbox.js`, `mac/filesend.js`, `mac/ipc.js`, `mac/test/filesend-outbox-owner.test.js` (new), `docs/protocol.md`, `docs/tests.md`, this receipt. Head: this commit (the receipt is committed with it). No device, no Bluetooth hardware, no build, no signing.
+
+## Finding 271: still open, in its outbox half
+
+The Direct Wi-Fi Send batch owner from `d5e53022` (`mac/filesend.js` `_owns`/`_from`, `mac/test/filesend-owner.test.js`) already keeps a live batch with its session. The persisted queue above it, `shared/outbox.js` (Files › Send files waiting), was still keyed by device id alone (`peer`), and nothing dropped it when the device was forgotten. A phone B that takes A's device id in the session slot under a new pairing (a restored install, a re-paired record) is the same `peer` as A: a paused or waiting entry made for A was offered, sent, resumed and settled to B. After Forget, A's entries and last-connected record stayed, so a later device on that id could still collect them. `mac/mesh/sendset.js` and the Bluetooth route use the same outbox; Bluetooth is only a transport (`shared/blepipe.js`), so the phone session is the same `FileSend`.
+
+## Fix
+
+- `shared/outbox.js`: an entry keeps `pair`, the pairing lifetime taken from the peer at enqueue (`add`, `keep`), and `last` keeps it too (saved and loaded). One `_for(entry, peer)` rule now gates `flush()` and `_resumeNow()`: the device id must match, and a recorded pairing must equal the session's. An entry with no pairing (saved by an older version) goes only to a session with no pairing identity, never to a re-paired id. `forgetDevice(id)` drops that device's entries, clears `last` when it is that device, and saves the file (removing it when empty).
+- `mac/filesend.js`: the outbox peer carries `server.current.pairId`; the `send` guard checks it too; `_keepRest` writes the batch owner's `pairId`; `forgetDevice(id)` reaches the outbox.
+- `mac/ipc.js`: Forget calls `fileSend.forgetDevice(id)` before the host/paired split, so both kinds drop their queue.
+- Routes that receive the value, each checked: `add`, `keep`, `connected`/`last`, `flush`, `_resumeNow`, `_load`/`_save`, `forgetDevice`, and the `FileSend` outbox `send` guard. Mesh is unchanged: `MeshOutbox` names no pairing, so `_for` keeps its old by-id rule there.
+
+## Test, red first
+
+`mac/test/filesend-outbox-owner.test.js` (node:test) drives the real `FileSend` and `Outbox` over a stub BLE session: paused-for-A resumed under B on A's id, away-for-last queued then a new pairing on the id, same-pairing reconnect (still delivers), `forgetDevice`, and a legacy entry with no pairing. Against `b3a1e8ff`'s `mac/filesend.js` and `shared/outbox.js` in `~/orca/tmp/finding271-before` (unchanged shared files symlinked): exit 1, 4 fail, 1 pass. Here: exit 0, 5 pass.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules`, each under `timeout 300`.
+
 | Check | Command | Exit |
 |---|---|---|
 | Fast-forward | `git merge --ff-only b3a1e8ff` | `0` |
@@ -17832,6 +17856,26 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-ver
 
 - Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: the focus model is the harness's `activeElement`, the updater's Tab is only observed where it preventDefaults, and the z-index is read from the stylesheet text rather than a painted stack. No screen reader ran.
 - No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed (`node_modules` was not used), and no build output or DerivedData was produced.
+
+| Before: new test on `b3a1e8ff` sources (disposable tree) | `node mac/test/filesend-outbox-owner.test.js` | `1` (1 pass, 4 fail) |
+| After: new test | `node mac/test/filesend-outbox-owner.test.js` | `0` (5 pass) |
+| Outbox | `node shared/test/outbox.js` | `0` |
+| Direct sender ownership | `node mac/test/filesend-owner.test.js` | `0` |
+| Refused offers | `node mac/test/filesend-offer.js` | `0` |
+| Mesh sender set | `node mac/mesh/test/sendset.test.js` | `0` |
+| Mesh outbox | `node shared/test/filedrop-mesh.js` | `0` |
+| Forget path | `node shared/test/proximity-lock.js` | `0` |
+| Files preload actions | `node mac/test/preload-file-actions.test.js` | `0` |
+| Outbox UI focus | `node shared/test/ui-files-transfer-focus.js` | `0` |
+| Syntax | `node --check shared/outbox.js` · `node --check mac/filesend.js` · `node --check mac/ipc.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- No phone, Bluetooth radio, real transport or real file was used: the session is a stub context with `transport: 'ble'`, and the file is one small temp file.
+- The Forget drop is proven at the `FileSend.forgetDevice` route; the one-line call in `mac/ipc.js` is syntax-checked but not driven by an IPC test.
+- Mesh (`MeshOutbox`) still names no pairing lifetime, so a same-id replacement there keeps the old by-id rule; unchanged per the brief.
+- Android's `Files.Waiting` names only the computer and was not changed.
 - The commit is local and was not pushed (held for the coordinator).
 
 # Receipt: mixer owner candidate HOLD (SubQ implementation sub-agent)
