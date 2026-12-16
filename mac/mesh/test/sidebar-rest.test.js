@@ -132,7 +132,7 @@ async function boot(initial) {
     },
   };
   const body = new Element('body');
-  const document = { getElementById: node, body, get activeElement() { return activeElement || body; } };
+  const document = { getElementById: node, body, visibilityState: 'visible', addEventListener() {}, get activeElement() { return activeElement || body; } };
   const context = {
     UI, I18n, window: { UI, SidebarModel, I18n, dispatchEvent() {}, addEventListener() {} },
     document,

@@ -20013,3 +20013,5 @@ No timer changed here reads sleep or wake, so there is no sleep/wake case; none 
 ## Other lanes
 
 Nothing needed outside these files.
+
+The three older tests that load the changed files gained what those now use (`phones.test.js`: `interfaces`; `sidebar-rest.test.js` and `forget.test.js`: a document that takes listeners); found by the full suite, all exit 0.
