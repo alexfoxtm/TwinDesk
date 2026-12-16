@@ -1714,5 +1714,6 @@
   "1 day ago": "1 天前",
   "{count} days ago": "{count} 天前",
   "Not seen yet": "尚未出现",
-  "Disconnected just now": "刚刚断开连接"
+  "Disconnected just now": "刚刚断开连接",
+  "From an earlier pairing": "来自之前的配对"
 }
