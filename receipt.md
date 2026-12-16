@@ -21851,3 +21851,17 @@ Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 a
 After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
 
 OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
+
+## Lane 778: a replaced socket cannot set the drag policy or end a drag
+
+Writer lane on `t3/778-filesend-drag-live`, from the coordinator commit `1f27c1ef`. `mac/filesend.js` listened for `drag.policy` and `drag.end` with no sender, so a message from a socket the session no longer holds could still change `peerDrag` or end a drag. Both listeners now pass through `_live(ctx, ws)`: in Multi-device, the route view's ingress socket (`conn`, null once replaced); in Direct, the current session and a socket it still holds (`ws`, `ctx.ws` or `ctx.alt`). A message with no sender named stays as before. The `file.accept`, `files.done`, `file.refuse`, `file.done` and `file.cancel` listeners and `mac/dragin.js` are untouched.
+
+New `mac/test/filesend-drag-replaced-socket.js`, over a stub transport and synthetic contexts with one temp file. It covers another device replacing the session (the old socket's policy and `drag.end` ignored, the new session's policy applied, the old session applied again once it is live) and the same session moved to a new socket (the old socket ignored, the live one applied).
+
+Checks in this worktree, on pinned Node 22.24.0:
+
+- `NODE_PATH=…/mac/node_modules node mac/test/filesend-drag-replaced-socket.js`: exit 0, `filesend drag replaced socket: ok`.
+- With only the `drag.policy` guard removed: exit 1. With only the `drag.end` guard removed: exit 1. Each mutant restored before the next.
+- `node mac/test/filesend-owner.test.js`: exit 0 (5 pass). `node mac/test/filesend-offer.js`: exit 0. `node mac/mesh/test/sendset.test.js`: exit 0 (2 pass).
+
+Limits: stub transport and synthetic contexts only; no real socket, device, drag or transfer. No `docs/tests.md` row existed for file-send drags, so none was added. Nothing was pushed.
