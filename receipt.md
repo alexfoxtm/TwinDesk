@@ -15874,3 +15874,29 @@ The red tree held copies of `shared/phonehub.js` (from `8d7663a9`), `shared/prot
 - No device, screen input, contact, signing, push, stash, delegation or heavy build was run; no build output or DerivedData was produced.
 - Only these checks ran, not the full hosted gate.
 - Scratch logs were in `~/orca/tmp/t3-phone-input-label` and were deleted at finish; this receipt is the only kept evidence.
+
+---
+
+# Receipt: integrate 9e09da02 and 78631fff onto 51509747 (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-97b3d196-bc60c86a8d064dda`, branch `t3/integrate-commits-run-tests`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 51509747` to `51509747`. No push, no stash.
+- Integrated only `744ae44d..9e09da02` (`9e09da02`) and `3b6865a9..78631fff` (`78631fff`) by cherry-pick, in that order. No other hunk or file from either range was taken.
+- Every fork docs row is kept: `docs/tests.md` gains exactly the three rows those deltas add (Display Extend/Mirror, Mirroring mode, Cursor phone input), appended once after the Clipboard Sync group name row, and no existing row changed.
+- `receipt.md`: the `51509747` prefix (15733 lines, md5 `b241f68d2d0a3a77f7dc020fe58aadf0`) is byte-identical, and each commit's receipt section is appended once after it (109 + 34 lines).
+- Old assertion blocks: `shared/test/ui-mac-screen-permission.js` keeps every existing case; the only changed line is the fixture's `I18n.t` (optional translation map), plus the new Extend/Mirror group case. The restored "sharing can still be stopped" block is present and the suite is 7/7.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Share screen display suite | `node shared/test/ui-mac-screen-permission.js` | 0 (7 tests, 7 pass, 0 fail) |
+| Mirroring group | `node shared/test/i18n-mac-mirror.js` | 0 |
+| Cursor phone input group | `node shared/test/ui-cursor-phone-input-label.js` | 0 |
+| Hotkey picker | `node shared/test/hotkey-picker.js` | 0 |
+
+## Limits
+
+- The DOM is a synthetic stub in Node (vm): the suites read the attributes and labels the pages set, not a rendered Mac window, an accessibility tree or a screen reader.
+- No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. Runs were capped at `timeout 300` s each and finished within them.
+- No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
+- Only these checks ran, not the full hosted gate. Scratch logs were in `~/orca/tmp/t3-97b3d196-lane` and are deleted at finish; this receipt is the only kept evidence.
