@@ -27,11 +27,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -52,6 +54,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -234,7 +242,10 @@ fun TilesCard(core: Core) {
         if (collapsed) return@MacCard
         BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp)) {
             val gap = 10.dp
-            val cell = ((maxWidth - gap * 3) / 4).coerceAtMost(120.dp) // four across on a phone
+            // The system's text size scales the cells too: at font scale 2 a name and its line need
+            // more room than a phone-width four-across grid gives them.
+            val scale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
+            val cell = (((maxWidth - gap * 3) / 4).coerceAtMost(120.dp)) * scale // four across on a phone
             val placed = Tiles.pack(shown, layout.rows)
             val cols = (placed.maxOfOrNull { it.col + it.w } ?: 0)
             if (placed.isEmpty()) Text(if (editing) tr("Add shortcuts below.") else tr("No shortcuts. Tap Edit to add some."), color = pal.muted, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
@@ -260,9 +271,9 @@ fun TilesCard(core: Core) {
                 // How many rows: one up to MAX_ROWS.
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(tr("Rows"), color = pal.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    RoundButton(Ico.minus, layout.rows > 1) { set(layout.copy(rows = layout.rows - 1)) }
+                    RoundButton(Ico.minus, tr("Remove"), layout.rows > 1) { set(layout.copy(rows = layout.rows - 1)) }
                     Text("${layout.rows}", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(22.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    RoundButton(Ico.plus, layout.rows < Tiles.MAX_ROWS) { set(layout.copy(rows = layout.rows + 1)) }
+                    RoundButton(Ico.plus, tr("Add"), layout.rows < Tiles.MAX_ROWS) { set(layout.copy(rows = layout.rows + 1)) }
                 }
                 // The selected tile: earlier, later, its size.
                 val cur = sel?.let { id -> layout.items.firstOrNull { x -> x.id == id } }
@@ -271,8 +282,8 @@ fun TilesCard(core: Core) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(d.label, color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         val i = layout.items.indexOf(cur)
-                        RoundButton(Ico.left, i > 0) { set(layout.copy(items = layout.items.toMutableList().apply { add(i - 1, removeAt(i)) })) }
-                        RoundButton(Ico.right, i < layout.items.size - 1) { set(layout.copy(items = layout.items.toMutableList().apply { add(i + 1, removeAt(i)) })) }
+                        RoundButton(Ico.left, tr("Left arrow"), i > 0) { set(layout.copy(items = layout.items.toMutableList().apply { add(i - 1, removeAt(i)) })) }
+                        RoundButton(Ico.right, tr("Right arrow"), i < layout.items.size - 1) { set(layout.copy(items = layout.items.toMutableList().apply { add(i + 1, removeAt(i)) })) }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(tr("Size"), color = pal.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
@@ -290,7 +301,7 @@ fun TilesCard(core: Core) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (d in rest) Row(
                             Modifier.clip(RoundedCornerShape(50)).background(pal.chip.takeIf { x -> x != Color.Transparent } ?: pal.hover)
-                                .clickable { set(layout.copy(items = layout.items + Tiles.Item(d.id, "s"))); sel = d.id }
+                                .clickable(role = Role.Button) { set(layout.copy(items = layout.items + Tiles.Item(d.id, "s"))); sel = d.id }
                                 .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -320,11 +331,18 @@ private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolea
     val w = cell * p.w + gap * (p.w - 1)
     val h = cell * p.h + gap * (p.h - 1)
     val state = d.state()
+    val removeLabel = tr("Remove {label}", "label" to d.label)
     Box(Modifier.offset(x = (cell + gap) * p.col, y = (cell + gap) * p.row).size(w, h).then(modifier)) {
         Box(
             Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).background(bg)
                 .then(if (selected) Modifier.border(2.dp, pal.accent, RoundedCornerShape(22.dp)) else Modifier)
-                .clickable(onClick = onTap).padding(if (p.w == 1) 8.dp else 14.dp),
+                .clickable(role = Role.Button, onClick = onTap)
+                // The − badge is a 24dp visual shortcut whose touch area cannot grow to 48dp
+                // without covering this tile and its neighbors; TalkBack removes through here.
+                .semantics {
+                    if (editing) customActions = listOf(CustomAccessibilityAction(removeLabel) { onRemove(); true })
+                }
+                .padding(if (p.w == 1) 8.dp else 14.dp),
         ) {
             val alpha = if (missing) 0.4f else 1f
             when {
@@ -350,12 +368,15 @@ private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolea
                 }
             }
         }
-        // Editing: − in the corner takes it off.
+        // Editing: − in the corner takes it off. It is marked invisible to a screen reader: the
+        // tile's own Remove action is the accessible route, and a 24dp target cannot grow to 48dp
+        // without covering the tile and its neighbors.
         if (editing) Box(
             Modifier.align(Alignment.TopStart).offset(x = (-4).dp, y = (-4).dp).size(24.dp).clip(CircleShape)
-                .background(if (dark) Color(0xFF48484A) else Color(0xFF8E8E93)).clickable(onClick = onRemove),
+                .background(if (dark) Color(0xFF48484A) else Color(0xFF8E8E93)).clickable(onClick = onRemove)
+                .semantics { invisibleToUser() },
             contentAlignment = Alignment.Center,
-        ) { Icon(Ico.minus, tr("Remove {label}", "label" to d.label), tint = Color.White, modifier = Modifier.size(16.dp)) }
+        ) { Icon(Ico.minus, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
     }
 }
 
@@ -376,20 +397,26 @@ private fun Segments(options: List<Pair<String, String>>, value: String, onPick:
         for ((k, label) in options) {
             val on = k == value
             Box(
-                Modifier.clip(RoundedCornerShape(50)).background(if (on) pal.accent else Color.Transparent).clickable { onPick(k) }.padding(horizontal = 14.dp, vertical = 7.dp),
+                Modifier.clip(RoundedCornerShape(50)).background(if (on) pal.accent else Color.Transparent)
+                    .selectable(selected = on, role = Role.Tab) { onPick(k) }.padding(horizontal = 14.dp, vertical = 7.dp),
             ) { Text(label, color = if (on) Color.White else pal.text, fontSize = 13.5.sp, fontWeight = if (on) FontWeight.SemiBold else null) }
         }
     }
 }
 
 @Composable
-private fun RoundButton(icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
+private fun RoundButton(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
     val dark = pal.text.luminance() > 0.5f
+    // The drawn circle stays 38dp; the touch area around it is the 48dp Android asks for.
     Box(
-        Modifier.size(38.dp).clip(CircleShape).background(if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
-            .clickable(enabled = enabled, onClick = onClick),
+        Modifier.size(48.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, tint = if (enabled) pal.text else pal.faint, modifier = Modifier.size(20.dp)) }
+    ) {
+        Box(
+            Modifier.size(38.dp).clip(CircleShape).background(if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, label, tint = if (enabled) pal.text else pal.faint, modifier = Modifier.size(20.dp)) }
+    }
 }
 
 @Composable
