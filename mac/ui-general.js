@@ -21,6 +21,7 @@ UI.tab({
       { value: 'en', label: '🇬🇧 English' }, { value: 'zh-CN', label: '🇨🇳 简体中文' }, { value: 'zh-TW', label: '繁體中文' }, { value: 'ru', label: '🇷🇺 Русский' }, { value: 'tr', label: '🇹🇷 Türkçe' }, { value: 'pt-BR', label: '🇧🇷 Português (Brasil)' }, { value: 'de', label: '🇩🇪 Deutsch' }, { value: 'es', label: '🇪🇸 Español' }, { value: 'he', label: '🇮🇱 עברית' },
     ], (v) => api.setLanguage(v));
     language.set(I18n.locale);
+    language.el.setAttribute('aria-label', t('Language')); // the row's label, as its name
     const PERMS = [
       { kind: 'screen', label: t('Screen Recording'), note: t('To share your screen') },
       { kind: 'accessibility', label: t('mac.accessibility'), note: t('So the other computer can control this one') },
@@ -114,6 +115,7 @@ UI.tab({
     const protoSel = UI.select([
       { value: 'udp', label: t('UDP (tdv2)') }, { value: 'tcp', label: t('TCP (tdv1)') },
     ], (v) => { api.setApp({ inputProtocol: v }); protoRestart.hidden = v === protoStart; });
+    protoSel.el.setAttribute('aria-label', t('Input protocol'));
     const protoRow = UI.row(t('Input protocol'), t('UDP moves the pointer faster. TCP works on networks that block UDP. Applies after a restart'), [protoSel, protoRestart]);
     // Prioritize performance over battery life (settings.app.keepPinging, shared/quiet.js, #143): off, a
     // session nothing uses stops pinging every second so a phone or laptop can sleep; on, as before.

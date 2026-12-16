@@ -9,9 +9,10 @@ function render(locale) {
   const nodes = [], tabs = {}, calls = [];
   const t = (key, vars) => (key === 'mac.accessibility' ? locale === 'en' ? 'Accessibility' : '辅助功能' : locale === 'en' ? key : '译:' + key).replace(/\{(\w+)\}/g, (m, k) => vars && Object.hasOwn(vars, k) ? String(vars[k]) : m);
   function el(tag, options = {}, children = []) {
-    const node = { tag, ...options, textContent: options.text || '', children: [...children],
+    const node = { tag, ...options, textContent: options.text || '', children: [...children], attrs: { ...(options.attrs || {}) },
       append(...items) { this.children.push(...items); }, prepend(...items) { this.children.unshift(...items); },
-      classList: { toggle() {} }, querySelector() { return this; } };
+      classList: { toggle() {} }, querySelector() { return this; },
+      setAttribute(key, value) { this.attrs[key] = value; } };
     nodes.push(node);
     return node;
   }
@@ -26,7 +27,11 @@ function render(locale) {
     card: (label, children) => el('card', { label }, children),
     button: (label, click) => el('button', { label, click }),
     switch: (change, options) => ({ change, ...options, set(value) { this.value = value; }, disable() {} }),
-    select: (options, change) => el('select', { options, change, set(value) { this.value = value; } }),
+    select: (options, change) => {
+      const node = el('select', { options, change, set(value) { this.value = value; } });
+      node.el = node; // the real UI.select returns { el, set, options }
+      return node;
+    },
     segmented: (options, change) => ({ el: el('segmented', { options, change }), set(value) { this.value = value; } }),
     feedback: () => ({ card: el('card'), render() {} }),
     mediaControlsRow: () => ({ el: el('media'), update() {} }),
@@ -47,7 +52,8 @@ function render(locale) {
   for (const name of ['general', 'about', 'setup']) {
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../mac/ui-' + name + '.js'), 'utf8'), context);
   }
-  const general = tabs.general.build(el('general')), about = tabs.about.build(el('about'));
+  const generalBody = el('general');
+  const general = tabs.general.build(generalBody), about = tabs.about.build(el('about'));
   const s = { permissions: { screen: 'granted', accessibility: true, inputMonitoring: true }, ui: {},
     net: { ble: true, blePc: true, radio: 'unauthorized' }, wake: {}, helper: { running: true }, macName: 'Allowed {name} $&',
     about: { app: { name: 'Native {name}', version: '1.2.3', thanks: 'Allowed {name}' }, pc: { cpu: 'CPU {name}', cores: 8 } },
@@ -69,6 +75,15 @@ function render(locale) {
     selector.change(locale === 'en' ? 'zh-CN' : 'en');
   }
   assert.strictEqual(calls.filter(([key]) => key === 'setLanguage').length, 2);
+  // Each unnamed General select is named by the row label it already shows.
+  const flat = (node) => [node, ...(node.children || []).filter(Boolean).flatMap(flat)];
+  const generalNodes = flat(generalBody);
+  const generalLanguage = generalNodes.find((n) => n.tag === 'select' && n.options.some((o) => o.value === 'en'));
+  assert.ok(generalLanguage, 'General draws the language picker');
+  assert.strictEqual(generalLanguage.attrs['aria-label'], t('Language'));
+  const protocol = generalNodes.find((n) => n.tag === 'select' && n.options.some((o) => o.value === 'udp'));
+  assert.ok(protocol, 'General draws the input protocol picker');
+  assert.strictEqual(protocol.attrs['aria-label'], t('Input protocol'));
   assert.ok(nodes.some((n) => n.label === translated('Screen Recording')));
   assert.strictEqual(nodes.filter((n) => n.tag === 'row' && n.label === t('mac.accessibility')).length, 2, 'both macOS permission lists use the contextual Accessibility label');
   assert.ok(nodes.some((n) => n.textContent === translated('Allowed by Accessibility')));
@@ -134,6 +149,27 @@ function render(locale) {
   const allow = nodes.find((n) => n.label === translated('Allow'));
   allow.click();
   assert.ok(calls.some(([key, value]) => key === 'allowPermission' && value === 'screen'));
+
+  // shared/ui-look.js's font picker (stubbed above) is named by its row label too. Its own small
+  // context keeps these nodes out of the General page's.
+  const lookEl = (tag, options = {}, children = []) => {
+    const node = { tag, ...options, attrs: {}, children: [...children],
+      append(...items) { this.children.push(...items); }, setAttribute(key, value) { this.attrs[key] = value; } };
+    return node;
+  };
+  const lookUI = {
+    el: lookEl,
+    row: (label, hint = '', controls = []) => lookEl('row', { label, hint }, controls),
+    select: (options, change) => {
+      const node = lookEl('select', { options, change, set(value) { this.value = value; } });
+      node.el = node;
+      return node;
+    },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../shared/ui-look.js'), 'utf8'),
+    { UI: lookUI, window: { I18n: { t } }, document: {} });
+  const fontRow = lookUI.fontRow(() => {});
+  assert.strictEqual(fontRow.children[0].attrs['aria-label'], t('App font'));
 }
 render('en');
 render('zh-CN');
