@@ -22123,3 +22123,13 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: controller-sharing link keeps only the live primary socket
+
+- When: 2026-12-16.
+- Branch: `t3/800-pad-share`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Changed: `mac/main.js`, only the `on` arm of the `link` in the Camera & Controller block, just before `padShare = new PadShare`. A `t:` message reaches `PadShare` only when `ctx.ws === peer.current.ws` and a carried `ws` is that same socket; a live context with no `ws` still passes. With no live session, an unreleased context passes and a released one is skipped. The welcome arm is still `peer.on('client', fn)`.
+- Not changed: `shared/pad-share.js`, the later `padShare.hello` client listener, unlock, devctl, silence, iossign, chats, Drive, CamShare, ReZume, SCREEN_CTL.
+- Test: `mac/test/pad-share-replaced-socket.js` slices only that `on` arm from `mac/main.js` with `fs` and `vm.runInNewContext`, as `mac/test/control-visible.js` does. It does not require `mac/main.js` and does not boot Electron.
+- Command: `NODE_PATH=<mac node_modules> node mac/test/pad-share-replaced-socket.js`.
+- Exit 0 on this change. Exit 1 when the `t:` arm is restored to `peer.on('t:' + ev, fn)` (checked: the replaced-socket case fails with all three messages applied).
