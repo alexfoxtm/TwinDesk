@@ -22123,3 +22123,40 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: lane 791, CamShare only from the live primary socket (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-77abcca7-11861617edaed059`, branch `t3/791-camshare-live`, switched from `5f2aad93` (`Log the six gated lanes on fork main`). Clean before the work. No push, no fetch, no merge, no rebase, no PR.
+- Edits: `mac/main.js` (the non-welcome branch of the CamShare link `on` in `svc.loadCamera`), new `mac/test/camshare-replaced-socket.js`, this section. `docs/tests.md` unchanged: no row there names this check (its camera rows are the permission ask race, the Camera tab UI, the phone window and the phone camera without ADB, not the Mac CamShare link).
+
+## Why
+
+The Direct listener was ``peer.on(`t:${t}`, (m) => fn(m))``, so every message that reached it drove camera share, whoever sent it. A resume keeps the session's old socket as the fallback (`ctx.alt`), and a newer authenticated client replaces the old context; both can still deliver a message. Only the live session's primary socket may drive it.
+
+## What changed
+
+`mac/main.js`, the `on` of the CamShare `link` (the welcome branch `ctx.os !== P.OS.ANDROID` is untouched):
+
+- `const live = peer.current`.
+- With a live session: `!ctx || ctx.ws !== live.ws || (ws && ws !== live.ws)` returns. A replaced context, and a fallback or detached socket, do nothing.
+- With no live session: a `ctx.released` context returns; an unreleased one still acts, as `mac/input.js` does.
+- No `ws` (a message the app injects itself) is still decided by the live context and acts.
+
+`mac/test/camshare-replaced-socket.js` (new): it reads `mac/main.js`, slices the ``peer.on(`t:${t}`, (m, ctx, ws) => { ... })`` callback with `fs` and runs it through `vm.runInNewContext` with a stub `peer` (`current`, `on`) and `fn`, like `mac/test/control-visible.js`. It does not require `mac/main.js` and boots no Electron. It asserts a replaced context delivers nothing, the live primary delivers, a fallback socket delivers nothing, a message with no ws still delivers for the live context, and with no live session a released context delivers nothing while an unreleased one acts.
+
+## Tests and exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| The new guard test | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/camshare-replaced-socket.js` | 0 (`camshare replaced socket: only the live primary socket drives camera share`) |
+| `node --check mac/main.js` | | 0 |
+| Scratch copy of `mac/main.js` with the guard removed, the test copy beside it | same node, `~/orca/tmp/camshare-791-scratch` | 1 (`a replaced context delivers nothing`) |
+
+The scratch copy was discarded (`~/orca/tmp/camshare-791-scratch` no longer exists).
+
+## What was not checked
+
+- No app build, Electron launch, device, screen, tap or install ran; no camera was opened.
+- The full suite was not run; only the test above and the syntax check.
+- The welcome branch, `shared/camshare.js`, `shared/vcam` and the other `mac/main.js` listeners (Drive, ReZume, RZ_POLICY, REMOTE_HELLO, SCREEN_CTL) were not changed or exercised.
+- Nothing was pushed: the branch is local, as the task asked.

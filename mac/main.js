@@ -1303,7 +1303,16 @@ app.whenReady().then(() => {
     svc.camShare = new CamShare({
       getLanguage: () => i18n.locale,
       link: {
-        on: (t, fn) => (t === 'welcome' ? peer.on('client', (ctx) => ctx.os !== P.OS.ANDROID && fn()) : peer.on(`t:${t}`, (m) => fn(m))),
+        // Camera share comes only from the live primary socket. A replaced context (an older
+        // client taken over) and a resumed session's fallback socket change nothing; a message
+        // the app injects itself carries no ws and is still decided by the live context.
+        on: (t, fn) => (t === 'welcome' ? peer.on('client', (ctx) => ctx.os !== P.OS.ANDROID && fn()) : peer.on(`t:${t}`, (m, ctx, ws) => {
+          const live = peer.current;
+          if (live) {
+            if (!ctx || ctx.ws !== live.ws || (ws && ws !== live.ws)) return;
+          } else if (ctx && ctx.released) return;
+          fn(m);
+        })),
         send: (m) => peer.sendToClient(m),
         connected: computer,
         ble: () => !!(peer.current && peer.current.transport === 'ble'),
