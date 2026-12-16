@@ -10,8 +10,9 @@
 
 const { randomUUID } = require('crypto');
 const { originOf } = require('./notif-origin.js');
+const { cut } = require('./cut.js');
 
-const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+const str = cut;
 
 const isMessagingApp = (app) => /^(?:com\.google\.android\.apps\.messaging|com\.samsung\.android\.messaging)$/.test(app);
 
@@ -313,8 +314,10 @@ function present(n, item, m, { from, code, icon, otpId, autoCopy = true } = {}) 
   }
   if (item.live) {
     if (!n.liveSeen) n.liveSeen = new Set();
-    const seen = n.liveSeen.has(item.id);
-    n.liveSeen.add(item.id);
+    // Per origin and ID: another device's same-ID progress is its own first one.
+    const key = `${item.from || ''}\u0000${item.id}`;
+    const seen = n.liveSeen.has(key);
+    n.liveSeen.add(key);
     if (n.liveSeen.size > 100) n.liveSeen.delete(n.liveSeen.values().next().value);
     if (seen && !item.live.done) return 'none';
   }

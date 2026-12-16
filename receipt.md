@@ -20670,3 +20670,62 @@ Each rule was removed alone and the test run:
 # Receipt: a cut-off kept copy at Forget (coordinator, on lane 673)
 
 Forget took an entry out of `<file>.kept` only when the copy parsed, and the usual reason for a copy is that it does not. A copy that cannot be parsed and names the forgotten device now goes whole; one that does not name it stays. `mac/test/store-read.js` exits 1 with the old `mac/store.js` (`Forget A with a cut-off copy`) and 0 with this one.
+
+# Receipt: notification input, rich fields and bounds (lane 716)
+
+- Branch: `t3/716-notifs` (from `td/store701`)
+- Code head: this commit.
+
+## Why
+
+A bug hunt in the notification pool found six real faults, all on the Mac side:
+a peer's malformed `notif`, `notif.gone` or `notif.policy` threw in the handler (a
+paired device could crash the main process); a text cut at a cap could split an
+emoji or an Arabic letter from its mark; Multi-device never carried a picture, an
+avatar or a progress bar into its rows (so progress posted a new native toast on
+every step, pop-ups showed no progress, and a same-text update was dropped by the
+repeat guard); the repeat guard was global, so two devices posting the same text
+lost the second; an intermediate progress update closed the native toast it was
+meant to update; and the app list and each session's sent-icon set grew without a
+cap.
+
+## What changed
+
+- `shared/cut.js` (new): `cut(v, n)`, a cap that keeps grapheme clusters whole
+  (an emoji, a base with its combining marks) with `Intl.Segmenter`, and at least
+  never leaves half a surrogate pair. Used for every notification string cut in
+  `mac/notifs.js`, `mac/mesh/notifs.js`, `shared/notifacts.js` and
+  `shared/notifrules.js`.
+- `mac/notifs.js`, `mac/mesh/notifs.js`: a non-object `notif`, `notif.gone` or
+  `notif.policy` is ignored; the app list is capped at 200 (the view shows 40).
+- `mac/mesh/notifs.js`: `richOf(m)` fills the row (picture, avatar, progress), the
+  repeat guard keys on the origin and counts a live pop-up window as an update,
+  and a `'none'` presentation no longer closes the toast it was updating.
+- `shared/notifacts.js`: the progress "seen" set is per origin and ID, so another
+  device's same-ID progress is its own first one.
+- `shared/notificon.js`: `IconsOut` keeps one sent set per device session (32
+  sessions, 200 apps each) instead of resetting on every session switch.
+
+## Tests
+
+`shared/test/notif-audit.js` (new) runs the real `mac/notifs.js` and
+`mac/mesh/notifs.js` with Electron's `Notification` and the pop-up window faked at
+their edge. Against `td/store701` it exits 1 on nine cases (both malformed inputs,
+both cuts, the rich row, the native progress update, two devices' same-ID
+progress, the pop-up progress, and the app cap), and 0 after. `shared/test/notificon.js`
+gains the cross-session assertion: it exits 1 before and 0 after. The other 29
+notification/OTP/rule/reply suites in the tree pass. Removed-rule proof, in a
+scratch copy: `td/store701` without the input guard fails the malformed case; the
+`replyIsCurrent` socket check, the copy-socket check and `_sendCurrent`'s guards
+removed fails the reply case.
+
+## What was not checked
+
+- The Android and iOS halves were read only. `Notifs.kt` `removed()` sends
+  `notif.gone` to `captureComputer()`'s current computer, not to every computer
+  that showed the notification, so a dismissal may not reach the others; that
+  belongs to the Android lane.
+- The helper only reports new notification records, never removals, so a
+  Mac-origin notification is never retracted from the other device.
+- No real notification was shown, no device or helper was launched, and the real
+  Notification Center database was never read.

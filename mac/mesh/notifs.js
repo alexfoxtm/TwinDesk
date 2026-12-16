@@ -16,15 +16,17 @@ const { Pool } = require('../../shared/mesh.js');
 const { NotifGuard, isOwn } = require('../../shared/notif-guard.js');
 const { IconsOut, IconsIn } = require('../../shared/notificon.js');
 const { actionsOf, noticeScope, withMeshPhoneActions, hidden, present } = require('../../shared/notifacts.js');
+const { richOf } = require('../../shared/notifpop.js');
 const { modeOf, isPaused } = require('../../shared/notifrules.js');
 const { otpOf, quietCopy } = require('../../shared/otp.js');
 const { OtpOfferTracker } = require('../../shared/otp-offer.js');
 const { createOtpShortcut, validOtpShortcut } = require('../otp-shortcut.js');
 const { typeLatest } = require('../../shared/otp-type.js');
+const { cut } = require('../../shared/cut.js');
 
 const T = P.T;
 const RELAYABLE_OS = new Set([P.OS.MAC, P.OS.WIN, P.OS.LINUX]);
-const str = (v, n = 500) => (typeof v === 'string' ? v.slice(0, n) : '');
+const str = cut;
 
 function formatFallback(key, vars) {
   return vars ? String(key).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : String(key);
@@ -99,8 +101,9 @@ class Notifs extends EventEmitter {
 
     const bus = this.bus;
     bus.on(T.NOTIF, (m, from, _conn, ws) => this._show(m, from, ws));
-    bus.on('notif.gone', (m, from) => this._goneFrom(m.id, from));
+    bus.on('notif.gone', (m, from) => { if (m && typeof m === 'object') this._goneFrom(m.id, from); });
     bus.on(T.NOTIF_POLICY, (m, from) => {
+      if (!m || typeof m !== 'object') return; // a malformed peer message changes nothing
       const e = this.mesh.get(from);
       if (e) e.notifPool = m.accept === true;
       this._watch();
@@ -498,6 +501,7 @@ class Notifs extends EventEmitter {
     if (isOwn(app, ev.appName)) return; // TwinDesk's own toasts are never forwarded
     if (this.guard.repeat('out', app, ev.title, ev.body)) return;
     this.apps.set(app, { app, appName: str(ev.appName, 100) || app, at: Date.now() });
+    if (this.apps.size > 200) this.apps.delete(this.apps.keys().next().value); // the view shows 40; the rest is a peer-fed list
     if (this.webWant && !(this.cfg.muted || []).includes(app)) {
       this.emit('notif', { id: str(ev.id, 64), app, appName: str(ev.appName, 100), title: str(ev.title), subtitle: str(ev.subtitle), body: this.cfg.hideText ? '' : str(ev.body), at: Math.round(Number(ev.at)) || Date.now() });
     }
@@ -540,6 +544,7 @@ class Notifs extends EventEmitter {
   // Hidden items are recorded for Who shares what, then dropped before the pool can relay them.
   // Only an allowed computer-origin notification is relayed; Android and unknown stay on this Mac.
   _show(m, from, ws) {
+    if (!m || typeof m !== 'object') return; // a malformed peer message shows nothing
     if (!this._takes(from)) return;
     this._seen(m.o || from, m);
     if (hidden(this, m, m.o || from)) return;
@@ -548,6 +553,7 @@ class Notifs extends EventEmitter {
     if (r.fresh && r.msg.o && r.msg.o !== from && !this._takes(r.msg.o)) return; // relayed from a device whose notifications we don't take
     if (!r.fresh || !this.Notification || !this.Notification.isSupported()) return;
     const id = str(m.id, 200);
+    const originId = r.msg.o || from;
     let updated = false;
     const replaced = [];
     for (const old of [...this.live]) {
@@ -556,7 +562,11 @@ class Notifs extends EventEmitter {
         replaced.push(old);
       }
     }
-    if (this.guard.repeat('in', m.app, m.title, m.body, noticeScope(m, r.msg.o)) && !updated) return; // a repeat of what was just shown
+    // A window already showing it is an update too (its own item changes in place): the repeat
+    // guard must not drop a progress step or a chat line just because the text is unchanged.
+    if (!updated && id && this.pop && Array.isArray(this.pop.wins)
+      && this.pop.wins.some((w) => w && w.id === id && w.item && w.item.from === originId)) updated = true;
+    if (this.guard.repeat('in', originId, m.app, m.title, m.body, noticeScope(m, r.msg.o)) && !updated) return; // a repeat of what was just shown from that device
     if (m.sounded === true) this.emit('sound'); // it sounded on the phone: pause what plays here a moment (shared/callpause.js)
     const origin = this._nameOf(r.msg.o, m.on, from);
     const appName = str(m.appName, 100);
@@ -566,7 +576,8 @@ class Notifs extends EventEmitter {
     const direct = directOrigin && peer.os === P.OS.ANDROID;
     const directPhone = directOrigin && P.isPhoneOs(peer.os);
     const socket = ws && ws === this.replySocket(from) ? ws : null;
-    const item = this.remember(m, { from, origin: r.msg.o || from, on: origin, direct, copy: directOrigin, socket });
+    const item = this.remember(m, { from, origin: originId, on: origin, direct, copy: directOrigin, socket });
+    Object.assign(item, richOf(m)); // a picture, an avatar, a progress bar: as Direct keeps them
     // A click is bound to the device that delivered it and that device's pairing lifetime, never
     // to the pooled origin or the active phone. A relay is not a direct delivery: it never opens.
     item.sender = str(from, 200);
@@ -609,12 +620,11 @@ class Notifs extends EventEmitter {
         }
       }
     };
-    if (how !== 'native') {
-      if (how === 'popup') {
-        this.shown++;
-        if (m.sounded === true) this._holdPopupSound(item);
-      }
+    if (how === 'none') return void this.changed(); // quiet, or an update already shown in place: nothing replaces it
+    if (how === 'popup') {
       closeReplaced();
+      this.shown++;
+      if (m.sounded === true) this._holdPopupSound(item);
       return void this.changed();
     }
     this.echoes.push({ title, body: body.slice(0, 80), until: Date.now() + 30000 });

@@ -20,9 +20,10 @@ const { otpOf, quietCopy } = require('../shared/otp.js');
 const { OtpOfferTracker } = require('../shared/otp-offer.js');
 const { createOtpShortcut, validOtpShortcut } = require('./otp-shortcut.js');
 const { typeLatest } = require('../shared/otp-type.js');
+const { cut } = require('../shared/cut.js');
 
 const T = P.T;
-const str = (v, n = 500) => (typeof v === 'string' ? v.slice(0, n) : '');
+const str = cut;
 
 function formatFallback(key, vars) {
   return vars ? String(key).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : String(key);
@@ -73,12 +74,14 @@ class Notifs extends EventEmitter {
       this._watch();
     });
     server.on(`t:${T.NOTIF_POLICY}`, (m) => {
+      if (!m || typeof m !== 'object') return; // a malformed peer message changes nothing
       this.peerAccepts = !!m.accept;
       this._watch();
       this.emit('change');
     });
     server.on(`t:${T.NOTIF}`, (m, ctx, ws) => this._show(m, ctx, ws));
     server.on('t:notif.gone', (m, ctx, ws) => {
+      if (!m || typeof m !== 'object') return;
       if (this._retired(ctx, ws)) return; // a late gone from a session that is no longer live
       const offer = m && typeof m.id === 'string' ? this.otp.findByNotif(m.id) : null;
       if (offer && offer.source === 'notif' && offer.sources.size === 1) this.otp.clearSource('notif', offer.phoneId);
@@ -302,6 +305,7 @@ class Notifs extends EventEmitter {
   _local(ev) {
     const app = str(ev.app, 200);
     this.apps.set(app, { app, appName: str(ev.appName, 100) || app, at: Date.now() });
+    if (this.apps.size > 200) this.apps.delete(this.apps.keys().next().value); // the view shows 40; the rest is a peer-fed list
     if (this.webWant && !(this.cfg.muted || []).includes(app)) {
       this.emit('notif', { id: str(ev.id, 64), app, appName: str(ev.appName, 100), title: str(ev.title), subtitle: str(ev.subtitle), body: this.cfg.hideText ? '' : str(ev.body), at: Number(ev.at) || Date.now() });
     }
@@ -316,6 +320,7 @@ class Notifs extends EventEmitter {
   }
 
   _show(m, ctx, socket) {
+    if (!m || typeof m !== 'object') return; // a malformed peer message shows nothing
     const from = ctx && ctx.deviceId;
     // A late post from a session that is no longer the live one: the same phone and pairing
     // may already have reconnected, so it must not replace that session's row, refresh or
