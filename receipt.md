@@ -14070,3 +14070,39 @@ So the preserved range catches both a pointer that never moves and one that is n
 - The translation count is a source scan; the ordinal suffix's wording was not reviewed by a native speaker.
 - Only the three checks above ran, not the full hosted gate.
 - No device or screen input, real data, contacts, signing, push, stash, delegation or heavy build was used; the only Git actions are the fast-forward and one local commit.
+
+---
+
+# Receipt: Traditional Chinese names the Mac General App font row (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-a499a416-bfbe8a7fe83eca89`, branch `t3/fix-zh-tw-app-font-translation`.
+- Base: fast-forward `94eb6cd1..84b579d8` on a clean checkout (`git merge --ff-only 84b579d8`). No push, no stash.
+- Files: `shared/lang/zh-TW.js`, `shared/test/i18n-mac-general.js`, `docs/tests.md`, this receipt. No device or screen input, no real data, no signing, no delegation, no heavy build.
+
+## Finding
+
+`shared/lang/zh-TW.js` mapped `"App font"` to the English `"App font"`, so General's font picker stayed English in Traditional Chinese: both its row label and `aria-label` come from `t('App font')` in `shared/ui-look.js`. `zh-CN` already has `应用字体`.
+
+## Fix
+
+- `shared/lang/zh-TW.js`: `"App font": "應用程式字體"`, reusing the catalog's `應用程式` for App and its `文字大小` for text size. No other entry changed.
+- `shared/test/i18n-mac-general.js`: after the two stub-locale renders, asserts the real catalog through `I18n.create('zh-TW').t('App font')`. The existing font check uses the stub `t`, which prefixes any key, so it could not see a catalog left in English. The new assertion fails on the old value (`actual 'App font'`, `expected '應用程式字體'`).
+- `docs/tests.md`: the Mac General translations row notes the Traditional Chinese catalog check.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression first (old catalog value) | `node shared/test/i18n-mac-general.js` | 1 (`App font` vs `應用程式字體`) |
+| Translations and font row | `node shared/test/i18n-mac-general.js` | 0 |
+| Catalog shape and placeholders | `node shared/test/i18n.js` | 0 (3919 catalog entries) |
+| Font | `node shared/test/app-font.js` | 0 |
+| Mac translation scan | `node shared/test/mac-i18n.js` | 0 |
+| Mac settings translations | `node shared/test/i18n-mac.js` | 0 |
+| Mac feature translations | `node shared/test/i18n-mac-features.js` | 0 |
+| Syntax | `node --check shared/lang/zh-TW.js`, `node --check shared/test/i18n-mac-general.js` | 0 each |
+
+## Limits
+
+- The test checks the catalog value and the row's label path through the real runtime, not a rendered Mac window or the native font menu.
+- Only these checks ran; not the full hosted gate, and no Android, iOS or Mac build.

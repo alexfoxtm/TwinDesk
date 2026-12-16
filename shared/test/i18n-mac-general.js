@@ -4,6 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const I18n = require('../i18n.js');
 
 function render(locale) {
   const nodes = [], tabs = {}, calls = [];
@@ -185,4 +186,7 @@ function render(locale) {
 }
 render('en');
 render('zh-CN');
+// The stub `t` above cannot catch a catalog entry left in English: the real Traditional
+// Chinese catalog must name the App font row.
+assert.strictEqual(I18n.create('zh-TW').t('App font'), '應用程式字體');
 console.log('i18n-mac-general: General/About/Setup translate both locales and preserve native/user values');
