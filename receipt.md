@@ -22123,3 +22123,28 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+---
+
+# Receipt: iOS signing messages only from the live socket
+
+- Branch: `t3/802-iossign-live`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Scope: the `t:` arm of the iossign `link.on` in `mac/main.js` only; `welcome` and `closed` unchanged, and the devctl, silence and chats links untouched.
+
+## Why
+
+`shared/iossign.js` registers handlers with `link.on(t, ...)` and then acts when `link.current` is an iPhone. A replaced socket can still deliver a message, so without a guard its message would act on the live phone.
+
+## What changed
+
+- `mac/main.js`: on the `t:` arm, call `fn(m)` only when `peer.current` exists and `ctx.ws === peer.current.ws`, with a carried `ws` either absent or that same socket. With no live session, an unreleased context still acts and a released one does not.
+- `mac/test/iossign-replaced-socket.js` (new): slices only that `link.on` from `mac/main.js` with `fs` and `vm.runInNewContext`; it does not require `mac/main.js` and does not boot Electron.
+
+## Tests
+
+| Check | Command | Exit |
+|---|---|---|
+| iOS signing replaced socket | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/iossign-replaced-socket.js` | 0 |
+| Same test with the `t:` arm restored to `peer.on('t:' + ev, fn)` | same | 1 (`a replaced context does not act`, 3 !== 2) |
+
+Not run: no Electron launch and no device; only the sliced expression runs in a vm.
