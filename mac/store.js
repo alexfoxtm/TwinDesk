@@ -191,7 +191,9 @@ function validScrollSpeed(v) {
 }
 
 function loadSettings() {
-  const s = read('settings.json', {});
+  const raw = read('settings.json', {});
+  // Valid JSON that is not an object (null, an array, a number) is not a settings file: defaults.
+  const s = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   if (s.sharing) s.sharing.on = false; // screen sharing never starts by itself
   const out = { ...DEFAULT_SETTINGS, ...s };
   for (const k of ['wake', 'sharing', 'virtual', 'kvm', 'keys', 'clipboard', 'ui', 'app', 'audio', 'terminal', 'files', 'smb', 'apps', 'receive', 'papps', 'notifs', 'updates', 'phone', 'mount', 'drive', 'hub', 'camera', 'remote', 'web']) out[k] = { ...DEFAULT_SETTINGS[k], ...(s[k] || {}) };

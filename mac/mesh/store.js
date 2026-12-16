@@ -61,7 +61,9 @@ function write(name, data) {
 
 function loadSettings() {
   const out = store.loadSettings();
-  const m = store.read(MULTI, {});
+  const raw = store.read(MULTI, {});
+  // Valid JSON that is not an object (null, an array, a number) is not multi.json: defaults.
+  const m = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   out.layout = m.layout; // the shared layout (layout-sync.js); none until one was edited
   out.layoutDisplays = m.layoutDisplays || null; // the other devices' monitors (the monitor map, #225)
   // Join every device automatically: on unless switched off in the Multi-device tab, so every computer the

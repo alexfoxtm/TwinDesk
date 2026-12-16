@@ -519,6 +519,9 @@ function displayMode() {
   return t.primary && !settings.virtual.enabled ? 'mirror' : 'custom';
 }
 
+// While Setup shows something missing, notice the grant without waiting for a window focus, and
+// stop as soon as the window is hidden or nothing is missing.
+let permArm = () => {};
 function refreshPermissions() {
   if (svc && svc.notifs) void svc.notifs.nativePermission.refresh();
   state.permissions.screen = systemPreferences.getMediaAccessStatus('screen');
@@ -534,6 +537,7 @@ function refreshPermissions() {
     }, () => {});
   }
   pushState();
+  permArm();
 }
 
 // macOS owns privacy grants. Updates must never reset them automatically.
@@ -716,7 +720,11 @@ app.whenReady().then(() => {
 
   server = new Server(id);
   new (require('../fork-update').ForkUpdate)({ server, version: app.getVersion() });
-  server.on('listening', () => console.log(`[server] listening on 0.0.0.0:${server.port}`));
+  server.on('listening', () => {
+    console.log(`[server] listening on 0.0.0.0:${server.port}`);
+    // A retry took the port after it was refused: the Overview's error goes.
+    if (state.serverError) { state.serverError = null; pushState(); }
+  });
   server.on('listenError', (err) => {
     state.serverError = `Cannot listen on port ${P.PORT}: ${err.code || err.message}`;
     console.error(`[server] ${state.serverError}`);
@@ -1605,11 +1613,27 @@ app.whenReady().then(() => {
     pushState();
   }, 5000);
   // While Setup shows something missing, notice the grant without waiting for a window focus.
-  setInterval(() => {
-    const p = state.permissions;
-    const missing = p.screen !== 'granted' || !p.accessibility || p.inputMonitoring === false;
-    if (missing && win && !win.isDestroyed() && win.isVisible()) refreshPermissions();
-  }, 3000);
+  // Hidden, or nothing missing: the interval is not running. Focus still refreshes immediately.
+  const wakePace = require('../wake-pace'); // when a background timer has a reader
+  let permTimer = null;
+  const permNow = () => ({
+    visible: !!(win && !win.isDestroyed() && win.isVisible()),
+    permissions: state.permissions,
+  });
+  const permTick = () => {
+    if (!wakePace.permShouldPoll(permNow())) { clearInterval(permTimer); permTimer = null; return; }
+    refreshPermissions();
+  };
+  permArm = () => {
+    if (!wakePace.permShouldPoll(permNow())) {
+      if (permTimer) { clearInterval(permTimer); permTimer = null; }
+      return;
+    }
+    if (permTimer) return;
+    permTimer = setInterval(permTick, 3000);
+    permTimer.unref();
+  };
+  permArm();
 });
 
 // Not on one network: the session through Bluetooth (this Mac advertises; phones and PCs connect),

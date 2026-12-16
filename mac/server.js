@@ -30,9 +30,13 @@ const isLoopback = (a) => a === '127.0.0.1' || a === '::1';
 
 // Dev only (dev/stream-check): listen elsewhere so a running PC doesn't take over the session.
 const LISTEN_PORT = Number(process.env.MACSHARE_DEV_PORT) || P.PORT;
+// The port can be held by another process for a while (docs/guide/troubleshooting.md): kept trying
+// until it listens or the app closes. opts.listenRetryMs is for tests.
+const LISTEN_RETRY_MS = 10000;
 
 class Server extends EventEmitter {
-  // opts: hold — don't listen yet, listen() does (main.js: the first session waits for the input lane).
+  // opts: hold — don't listen yet, listen() does (main.js: the first session waits for the input lane);
+  //   port (default LISTEN_PORT; tests use a throwaway port); listenRetryMs (tests: how soon a taken port is tried again).
   constructor({ keyPem, certPem }, opts = {}) {
     super();
     this.current = null; // ctx of the authenticated client
@@ -45,8 +49,19 @@ class Server extends EventEmitter {
     this.wss = new WebSocketServer({ server: this.https, maxPayload: P.MAX_PAYLOAD });
     this.wss.on('connection', (ws, req) => this._onConnection(ws, req));
     this.wss.on('error', () => {}); // ws repeats the server's errors here; listenError below reports them
-    this.https.on('error', (err) => this.emit('listenError', err));
-    this.port = LISTEN_PORT;
+    this.https.on('error', (err) => {
+      this.emit('listenError', err);
+      // Another process holds the port: ask again later, unless this app is closing.
+      if (!err || err.code !== 'EADDRINUSE' || this.closed || this._listenRetry || this.https.listening) return;
+      this._listenRetry = setTimeout(() => {
+        this._listenRetry = null;
+        if (!this.closed && !this.https.listening) this._tryListen();
+      }, this.listenRetryMs);
+      if (this._listenRetry.unref) this._listenRetry.unref();
+    });
+    this.port = opts.port !== undefined ? opts.port : LISTEN_PORT;
+    this.listenRetryMs = Number.isFinite(opts.listenRetryMs) ? opts.listenRetryMs : LISTEN_RETRY_MS;
+    this._listenRetry = null;
     // Cancel the fork's lock-view lease before the remaining Forget listeners or socket closure.
     this.prependListener('forget', (deviceId) => this.emit('deviceClosed', deviceId));
     if (!opts.hold) this.listen();
@@ -57,7 +72,11 @@ class Server extends EventEmitter {
   listen() {
     if (this.https.listening || this._listenAsked) return;
     this._listenAsked = true;
-    this.https.listen(LISTEN_PORT, '0.0.0.0', () => this.emit('listening'));
+    this._tryListen();
+  }
+
+  _tryListen() {
+    this.https.listen(this.port, '0.0.0.0', () => this.emit('listening'));
   }
 
   _onConnection(ws, req) {
@@ -457,6 +476,8 @@ class Server extends EventEmitter {
 
   close() {
     this.closed = true;
+    clearTimeout(this._listenRetry);
+    this._listenRetry = null;
     this.emit('closing');
     if (this.unquiet) this.unquiet();
     clearInterval(this.tick);

@@ -39,14 +39,18 @@ const isLoopback = (a) => a === '127.0.0.1' || a === '::1';
 
 // Dev only (dev/stream-check): listen elsewhere so a running PC doesn't take over the session.
 const LISTEN_PORT = Number(process.env.MACSHARE_DEV_PORT) || P.PORT;
+// The port can be held by another process for a while (docs/guide/troubleshooting.md): kept trying
+// until it listens or the app closes. opts.listenRetryMs is for tests.
+const LISTEN_RETRY_MS = 10000;
 
 // How often liveness is checked. A ping goes out only when nothing was sent for the interval.
 const TICK_MS = 250;
 
 class Server extends EventEmitter {
   // opts: pfx, passphrase; port (default PORT; 0 = any free port, see `port` after 'listening');
-  //   now () -> ms (tests inject a fake clock); tick (false: no timer, call liveness() yourself).
-  constructor({ keyPem, certPem, port, now, tick = true } = {}) {
+  //   now () -> ms (tests inject a fake clock); tick (false: no timer, call liveness() yourself);
+  //   listenRetryMs (tests: how soon a taken port is tried again).
+  constructor({ keyPem, certPem, port, now, tick = true, listenRetryMs } = {}) {
     super();
     this.ilPool = new LanePool(); // the input lanes of the clients (shared/inputlane.js)
     this.clients = new Map(); // deviceId -> ctx, authenticated and connected
@@ -72,14 +76,29 @@ class Server extends EventEmitter {
     });
     this.wss.on('connection', (ws, req) => this._onConnection(ws, req));
     this.wss.on('error', () => {}); // ws repeats the server's errors here; listenError below reports them
-    this.https.on('error', (err) => this.emit('listenError', err)); // e.g. EADDRINUSE: another copy listens
+    this.https.on('error', (err) => { // e.g. EADDRINUSE: another copy listens
+      this.emit('listenError', err);
+      // Another process holds the port: ask again later, unless this app is closing.
+      if (!err || err.code !== 'EADDRINUSE' || this.closed || this._listenRetry || this.https.listening) return;
+      this._listenRetry = setTimeout(() => {
+        this._listenRetry = null;
+        if (!this.closed && !this.https.listening) this._listen();
+      }, this.listenRetryMs);
+      if (this._listenRetry.unref) this._listenRetry.unref();
+    });
     this.port = port !== undefined ? port : LISTEN_PORT;
+    this.listenRetryMs = Number.isFinite(listenRetryMs) ? listenRetryMs : LISTEN_RETRY_MS;
+    this._listenRetry = null;
+    this._listen();
+    this.tick = tick ? setInterval(() => this.liveness(), TICK_MS) : null;
+    this.unquiet = tick ? Quiet.onChange(() => this.liveness()) : null; // a hold reaches the other end at once
+  }
+
+  _listen() {
     this.https.listen(this.port, '0.0.0.0', () => {
       this.port = this.https.address().port;
       this.emit('listening');
     });
-    this.tick = tick ? setInterval(() => this.liveness(), TICK_MS) : null;
-    this.unquiet = tick ? Quiet.onChange(() => this.liveness()) : null; // a hold reaches the other end at once
   }
 
   // The primary client: setPrimary()'s device while it is connected; else the most recently
@@ -486,6 +505,8 @@ class Server extends EventEmitter {
 
   close() {
     this.closed = true;
+    clearTimeout(this._listenRetry);
+    this._listenRetry = null;
     clearInterval(this.tick);
     if (this.unquiet) this.unquiet();
     this.ilPool.close();

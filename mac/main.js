@@ -853,7 +853,11 @@ app.whenReady().then(() => {
   new (require('./fork-update').ForkUpdate)({ server, version: app.getVersion() });
   require('./lockview').startLockView({ server, powerMonitor: require('electron').powerMonitor,
     remoteAllowed: () => settings.sharing.on === true && settings.sharing.remote !== false && settings.streamInput !== false });
-  server.on('listening', () => console.log(`[server] listening on 0.0.0.0:${server.port}`));
+  server.on('listening', () => {
+    console.log(`[server] listening on 0.0.0.0:${server.port}`);
+    // A retry took the port after it was refused: the Overview's error goes.
+    if (state.serverError) { state.serverError = null; pushState(); }
+  });
   applyRelay();
   server.on('listenError', (err) => {
     state.serverError = `Cannot listen on port ${P.PORT}: ${err.code || err.message}`;

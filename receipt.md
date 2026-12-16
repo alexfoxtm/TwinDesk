@@ -21309,3 +21309,33 @@ and `python3 ios/test/run-files-view.py` pass.
   and the loaded private page. The tests are JVM only.
 - The iPhone on a device or simulator.
 - The source check above, unrun.
+
+## Setup, first run and settings on the Mac (t3/738-setup)
+
+Read: `AGENTS.md`, `docs/architecture.md`, `docs/permissions.md`, `docs/multi-device.md`,
+`docs/guide/`, and the Mac setup, General, Multi-device, store and server sources in both modes.
+Every claim below is from the source or from a headless run; no window was opened and no real
+permission, login item or setting was touched.
+
+| Item | Verdict | Fix | Test | Exit before/after |
+| --- | --- | --- | --- | --- |
+| 1. A setup page shows a wrong state | right for the path the app can check. The page reads each permission from the state on every push, the restart hint covers Screen Recording and Input Monitoring, and a withdrawn grant shows again in General. Input Monitoring that the helper never answers (`null`) is shown as Unknown with no Allow on Setup; General still offers it | none | `shared/test/i18n-mac-general.js` (existing) | pass/pass |
+| 2. A choice is lost | right for lost writes: one live settings object, synchronous writes, and both modes share `settings.json`. A newer top-level or group key survives a load and save (pinned). A valid-JSON non-object file crashed the start (see 4) | see 4 | `mac/test/store-shape.js` | fail/pass |
+| 3. Direct <-> Multi-device keeps pairings, switches and settings | right by reading: `multi.json` is written before the restart, the mesh reads the one-to-one files and never writes them, and both modes keep the shared settings. A kill between write and restart leaves the chosen mode. Edge: Turn on/off is disabled when the file already holds that value, so the button can stay on "Restarting…" | none | `mac/mesh/test/storage.test.js`, `mac/mesh/test/switch.test.js` (existing) | pass/pass |
+| 4. First start: nothing saved, a bad file, no network, the port taken, a second copy | broken for the port taken on the Mac: the guide says it retries every 10 s, and neither Mac server retried. Broken for a settings file holding `null`: it threw before the window. Nothing saved, no network and a second copy (single-instance lock) are right | retry listening every 10 s in Direct and Multi-device, clear the shown error on listening; treat a non-object settings file as empty | `mac/test/listen-retry.js`, `mac/test/store-shape.js` | fail/fail -> pass/pass |
+| 5. Login item, menu-bar item, hide-on-close, reopening | right by reading and by the existing test: Open at login is a LaunchAgent that starts hidden, reconciled at start; close hides; the window reopens from the menu bar, `activate` and a second launch. Multiple displays and a display that goes away were not provable here | none | `shared/test/mac-login.js` (existing) | pass/pass |
+| 6. No permission poll faster than needed once the page is closed | broken in Multi-device: one interval ran for the app's whole life and only guarded its body, so it woke every 3 s with the window closed. Direct already stops when hidden or nothing is missing | the mesh now uses the same arm/stop rule as Direct | `mac/mesh/test/perm-poll.test.js` | fail/pass |
+
+Faults that belong elsewhere (reported, not fixed):
+
+- `mac/store.js read()` answers an unreadable or unparseable file with the default, and the next
+  save replaces it: pairings and settings can be lost. `mac/multi.js` has the same pattern. A
+  broader `safefile` change is another branch's work.
+- `mac/mesh/store.js saveSettings` rebuilds `multi.json`'s `mesh` object from known keys, so a key
+  a newer version wrote is dropped on the next save.
+- The mesh's `imported` list keeps 50 entries; past that, a device forgotten in the mesh can be
+  imported again from the one-to-one files.
+- `state.serverError` text is English in every language, and the Setup page does not show it.
+
+Not checked: a real permission prompt or TCC state, a real login item, a real second display or
+one unplugged while hidden, the Dock's own behaviour, and the app itself (never launched).
