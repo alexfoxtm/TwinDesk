@@ -18990,3 +18990,4 @@ A review of round 3 (`d6521404`) found no fault in `mac/identity.js`. Two correc
 Deleting the key before the rename, and skipping the cleanup only for a fresh identity or only for a denied decrypt, passed before these tests. Each now exits `1`.
 
 The full suite found one more test that needed the change: `mac/mesh/test/switch.test.js` starts the real `main.js` with a stand-in `electron` whose `decryptString` returned a stub, so the fresh identity failed its read-back and the one-to-one app never loaded. The stand-in now has a reversible `safeStorage`. Exit `1` before, `0` after; the product code is unchanged.
+
