@@ -1402,7 +1402,15 @@ app.whenReady().then(() => {
     const name = () => (peer.current && peer.current.name) || 'the other device';
     svc.rz = new ReZume({
       link: {
-        on: (t, fn) => peer.on(`t:${t}`, (m) => fn(m)),
+        // Only the live primary socket drives ReZume: a context a newer client replaced, or a
+        // resumed session's fallback socket, can still deliver a message but changes nothing.
+        on: (t, fn) => peer.on(`t:${t}`, (m, ctx, ws) => {
+          const live = peer.current;
+          if (!live) { if (ctx && !ctx.released) fn(m); return; }
+          if (!ctx || ctx.ws !== live.ws) return;
+          if (ws && ws !== live.ws) return;
+          fn(m);
+        }),
         send: (m) => peer.sendToClient(m),
         peer: () => (peer.current ? { os: peer.current.os, name: name() } : null),
         welcome: (fn) => peer.on('client', () => fn()),

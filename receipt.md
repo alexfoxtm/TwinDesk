@@ -22123,3 +22123,43 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: lane 792, a replaced socket drives no ReZume link message (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d508e977-bcf7a03624e2d32a`, branch `t3/792-rezume-link-live`, switched from the coordinator commit `5f2aad93` (`Log the six gated lanes on fork main`). Clean before the work. No push, fetch, merge, rebase or PR.
+- Edits: `mac/main.js` (only the ReZume link `on` callback in `svc.loadRezume`), new `mac/test/rezume-link-replaced-socket.js`, this section. `docs/tests.md` unchanged: no row there names this check.
+
+## Why
+
+The ReZume link listener forwarded every `t:<type>` message that reached it, whoever sent it. A resume keeps the session's old socket as the fallback, and a newer authenticated client replaces the old context; either can still deliver a message. Only the live primary socket may drive ReZume.
+
+## What changed
+
+`mac/main.js`, the `on` entry of the ReZume `link` object (the separate `RZ_POLICY` listener, `send`, `peer`, `welcome` and `closed` are untouched; the other `on:` link earlier in the file is a different object and is unchanged):
+
+- No `peer.current`: a context that is not released still acts.
+- With `peer.current`: `ctx.ws` must be `peer.current.ws`, and a provided `ws` must be that same socket. A replaced context and a resumed session's fallback socket do nothing.
+- A message with no `ws` for the live context still acts.
+
+`mac/test/rezume-link-replaced-socket.js` (new) slices that callback out of `mac/main.js` with `fs` and runs it in `vm.runInNewContext` against a fake `peer` (an `on` registry, `current`, and a deliver function). It never requires `mac/main.js` and never boots Electron. `REZUME_MAIN` can point it at a scratch copy.
+
+## Tests and exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| The new guard test | `NODE_PATH=<mac node_modules> ~/orca/tmp/node-22.24.0/bin/node mac/test/rezume-link-replaced-socket.js` | 0 (`rezume link replaced socket: ok`) |
+| Syntax | `node --check mac/main.js`, `node --check mac/test/rezume-link-replaced-socket.js` | 0 each |
+
+The four checks it asserts: a replaced context delivers nothing, the live primary delivers, the fallback socket delivers nothing, and a message with no `ws` for the live context still delivers.
+
+## Mutation (the guard removed in a scratch copy of `mac/main.js`, the test run against it, the copy discarded)
+
+| Check removed | Test | Exit |
+|---|---|---|
+| The whole guard (back to `(m) => fn(m)`) | `REZUME_MAIN=<scratch copy> node mac/test/rezume-link-replaced-socket.js` | 1 (`a replaced context delivers nothing`, `1 !== 0`) |
+
+## What was not checked
+
+- No Electron launch, app build, device, screen, tap or install; `peer` is a fake object.
+- The full suite was not run; only the new test and the syntax checks above.
+- Nothing was pushed: the branch is local, as the task asked.
