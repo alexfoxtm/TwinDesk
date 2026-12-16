@@ -409,19 +409,15 @@
       if (menu && typeof menu.dismissForModal === 'function') menu.dismissForModal();
       // Menus also register a collapse hook, because the keyboard need not be on an item: a
       // click on the menu's padding or a Tab away leaves it open with nothing focused inside.
-      // The hook returns the trigger it collapsed.
-      let collapsed = null;
+      // A hook that throws is skipped: it must not stop the dialog from opening.
       const dismissers = window.__menuDismissers;
       if (dismissers && typeof dismissers.forEach === 'function') {
-        dismissers.forEach((fn) => { try { const r = fn(); if (r) collapsed = r; } catch (_) {} });
+        dismissers.forEach((fn) => { try { fn(); } catch (_) {} });
       }
+      // Whatever has the keyboard after the menus collapsed is the opener: a menu item's menu
+      // has already given it back to its trigger.
       const now = document.activeElement;
-      // The trigger is the return target only when the keyboard was inside that menu or on
-      // the trigger itself; from anywhere else the dialog gives it back where it found it.
-      const wasOnMenu = collapsed && (active === collapsed.trigger
-        || (collapsed.menu && typeof collapsed.menu.contains === 'function' && collapsed.menu.contains(active)));
-      const back = wasOnMenu ? collapsed.trigger : now;
-      opener = back && back !== document.body && typeof back.focus === 'function' ? back : null;
+      opener = now && now !== document.body && typeof now.focus === 'function' ? now : null;
     }
     overlay.hidden = false;
     updateBtn.focus();
