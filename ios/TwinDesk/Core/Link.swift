@@ -196,6 +196,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     private var pairNonce = ""
     private var pinFp: String?
     private(set) var seenFp = ""
+    // The saved record this connection started from (PairRecord): its welcome writes back only
+    // while that is still the saved one. Nil: a first pairing, with nothing saved yet.
+    private var startedPair: PairRecord?
     private var lastRx = Date()
     private var lastCode: String?
     private var pinger: DispatchSourceTimer?
@@ -289,6 +292,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             self.viaBle = ble
             self.pair = nil
             self.host = saved ?? h
+            // The record the person chose, not what the store says when the dial runs: a Forget
+            // queued before it must still refuse this welcome.
+            self.startedPair = PairRecord(self.host)
             if let route {
                 self.netemSerial += 1
                 self.netemDial = (route, DispatchTime.now().uptimeNanoseconds, self.netemSerial)
@@ -309,6 +315,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             self.closeSocket()
             self.pair = nil
             self.host = h
+            self.startedPair = PairRecord(h)
             self.savedDial = dial
             self.openEmbedded("session", node: node, appID: h.id, fp: h.fp)
             self.setState("connecting", "")
@@ -339,6 +346,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             self.message = ""
             self.host = nil
             self.pairNonce = nonce
+            // A pairing commits its own new record at onPairOk; nothing was saved for it to undo.
+            self.startedPair = nil
             self.pair = PairState(phase: "connecting", address: name, port: Proto.port, name: name, qr: true)
             self.openEmbedded("pair", node: node, appID: id, fp: fp)
             self.changed()
@@ -485,6 +494,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             self.closeSocket()
             self.viaBle = ble
             self.host = nil
+            // A pairing commits its own new record at onPairOk; nothing was saved for it to undo.
+            self.startedPair = nil
             self.pairNonce = nonce
             self.pair = PairState(phase: "connecting", address: address, port: port, name: name, qr: !nonce.isEmpty)
             self.open("pair", address, port, nil)
@@ -957,6 +968,9 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             store.setString(LaptopPower.preferenceKey(id), "")
             store.setString(LaptopPower.firedKey(id), "")
         }
+        // The pairing just made, or the old record a QR pairing is about to replace: a welcome may
+        // commit only while this is still what is saved.
+        startedPair = PairRecord(store.host(id, list))
         pair = nil
         mode = "session"
         host = h
@@ -1040,14 +1054,12 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             h.tailnetNode = node
             savedDial = nil
         } else if !viaTailnet, list == "hosts", h.os == "mac" {
-            guard store.welcomeLocalMac(findable(h)) else {
-                lastCode = "local"
-                ws?.cancel(with: .goingAway, reason: nil)
-                return onClose(nil)
-            }
+            guard store.welcomeLocalMac(findable(h)) else { return refuseWelcome() }
         } else {
-            // QR pairing has a new, explicitly approved token and no prior saved dial.
-            store.putHost(viaTailnet ? h : findable(h), list)
+            // QR pairing has a new, explicitly approved token and no prior saved dial. The commit
+            // still needs the record the connection started from: a Forget or a new pairing that
+            // landed while this welcome was on the way must not be written back.
+            guard store.commitWelcome(viaTailnet ? h : findable(h), list, from: startedPair) else { return refuseWelcome() }
         }
         host = h
         if list == "hosts" {
@@ -1128,6 +1140,14 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             embeddedScreen = EmbeddedScreen(interactive: EmbeddedScreen.supportsInput(m))
         }
         events?.linkWelcome(h, m)
+    }
+
+    // The welcome cannot be committed (the pairing it started from is gone or replaced): write
+    // nothing back and close, as a deliberate local end so nothing resumes it.
+    private func refuseWelcome() {
+        lastCode = "local"
+        ws?.cancel(with: .goingAway, reason: nil)
+        onClose(nil)
     }
 
     private func onError(_ m: JSON) {
