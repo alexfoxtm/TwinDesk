@@ -168,8 +168,8 @@ function pcs(a, b, savedA, savedB, only) {
   assert.strictEqual(s.pairSync.peer, undefined, 'and none is saved for it');
 }
 
-// A Forget that leaves the other direction paired keeps the pair, but the live session's sync is
-// ignored until it welcomes again.
+// A Forget that leaves the other direction paired keeps the pair, and that direction's session,
+// which may be the live one, goes on syncing.
 {
   const server = new EventEmitter();
   server.current = { deviceId: 'peer', os: P.OS.MAC, role: 'guest' };
@@ -183,12 +183,12 @@ function pcs(a, b, savedA, savedB, only) {
   sync.forget('peer', { drop: false });
   assert.ok(s.pairSync.peer, 'the pair is kept while the other direction is paired');
   server.emit(`t:${P.T.PAIR_SYNC}`, { key: 'gestures', value: false });
-  assert.strictEqual(s.kvm.gestures, true, 'its live session changes nothing');
+  assert.strictEqual(s.kvm.gestures, false, 'its live session still changes the settings');
   server.emit('closed');
-  assert.ok(s.pairSync.peer, 'nor does its close');
+  assert.ok(s.pairSync.peer, 'its close keeps the pair');
   server.emit('client', { ...server.current }); // the next welcome
   assert.strictEqual(s.kvm.keyboard, false, 'the kept pair is restored');
-  assert.strictEqual(s.kvm.gestures, true);
+  assert.strictEqual(s.kvm.gestures, false, 'with the change made after the Forget');
   assert.strictEqual(s.terminal.allowPc, true);
 }
 
