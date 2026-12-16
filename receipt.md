@@ -15216,7 +15216,7 @@ Round 2, fixed source:
 
 ## Same-path identity: what is fixed, and the limit
 
-- Fixed: after a retire, an answer is dropped unless the current owner has an outstanding request for that path and folder generation. A late answer for a folder left since, or for a root nobody has asked for yet, is dropped, and the rows were already removed.
+- Fixed: after a retire, an answer is dropped unless the current owner has requested that path in that folder generation. A late answer for a folder left since, or for a root nobody has asked for yet, is dropped, and the rows were already removed. The request need not still be pending: a repeated reply for the same path and generation, such as a second refresh answer, is accepted even after the first one was answered.
 - Limit: once the new owner has asked for the same path (root after a reconnect), including after that request has been answered, a late old answer and the new one are identical in shape, and the UI cannot tell them apart without a request id, owner or session on the `fs.list` answer. The guard does not check whether the request is still pending, so a second late answer at the same path is accepted too. Adding an identity is a protocol change, which this task excludes. The row, breadcrumb and Delete guards still stop a detached control from acting, but an old listing accepted as the new owner's draws rows that look current. The phone session's connection identity is known in `phonehub.js` / `FsBrowse.kt`; a local tag there could close this without changing the wire, but that is outside this file's HOLD.
 
 ## Limits
