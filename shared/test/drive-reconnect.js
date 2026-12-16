@@ -96,6 +96,11 @@ const indexed = (who) => sent[who].filter((m) => m.t === P.T.DRIVE_INDEX).reduce
   assert.strictEqual(indexed('host'), 30, 'first sync: the host sends everything it has');
   assert.ok(memG.have && memG.have.e === H.epoch, 'the guest knows where it is in the host\'s index');
   assert.ok(memH.have && memH.have.e === G.epoch);
+  // The have checkpoint is settled by messages delivered a turn later (shared/drive-link.js
+  // _settle), so idle() can return while the last one is still on its way. Wait for both sides to
+  // have all of each other's index before the drop; what isn't confirmed is sent again next time.
+  const caughtUp = (mem, d) => { const c = d.cursor(); return !!mem.have && mem.have.e === c.e && mem.have.n === c.n; };
+  assert.ok(await wait(() => caughtUp(memH, G) && caughtUp(memG, H)), 'both sides had all of each other\'s index before the drop');
 
   // Back with nothing changed: no entries either way, and neither index is written again.
   let saves = 0;

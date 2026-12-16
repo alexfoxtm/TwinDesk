@@ -16647,3 +16647,68 @@ Same command: exit `0`, 8 pass, 0 fail.
 - No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
 - No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
 - Only these Node checks ran, not the full hosted gate. No scratch log is kept; this receipt is the only kept evidence.
+
+---
+
+# Receipt: name the mixer's From/To group (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-f1e463c5-720e1ef9f1e0fc6f`, branch `t3/name-sound-mix-group`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 808688dc` to `808688dc`. No push, no stash.
+- Code commit `0bcf523e`, one commit on `808688dc`: `shared/ui-sound-mix.js` +1/−0, `shared/test/ui-sound-mix-a11y.js` +17/−2, `docs/tests.md` +1/−0.
+- Finding: the From/To group (`seg`, a `role=radiogroup` from `mac/control.js`) had no accessible name. Its only translated visible context is the card heading (`title`) and its own two radio labels.
+- Fix: in `render()`, after the heading is set, `seg.el.setAttribute('aria-label', title.textContent)`. The name follows the chosen tab (`Play this device’s sound on` / `Play on this device`). The `onChange` callback, `tab`, `seg.set` and every route call are untouched.
+- Regression first: the extended `ui-sound-mix-a11y.js` failed before the fix with `the From/To group is named by the heading` (`undefined !== 'Play this device’s sound on'`, exit 1), then passed.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y (From/To name regression) | `shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Audio mixer slider values | `shared/test/ui-sound-mix-aria.js` | 0 (`ui-sound-mix-aria: ok`) |
+| Sync gear, control names, this device refresh | `shared/test/ui-sound-mix-gear.js` | 0 (`ok: Sync gear disclosure, speaker control names and this device speaker refresh`) |
+| Phone sound mode group | `shared/test/ui-sound-via.js` | 0 (`ui-sound-via: ok`) |
+| Syntax | `node --check` on `shared/ui-sound-mix.js` and `shared/test/ui-sound-mix-a11y.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Synthetic DOM only: no real speaker, playback, device, screen reader or screen input is exercised.
+- Runs were capped at `timeout 300` s each; all finished within them.
+- No real data, playback, devices or input, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and two local commits.
+- No scratch, log or shot files were made; nothing to delete.
+- Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: integrate the Drive reconnect fixture and the mixer From/To group name (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-53dcd6eb-7e8b1a060510650d`, branch `t3/drive-fixture-mixer-label`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only a2246f1f` to `a2246f1f`. No push, no stash.
+- Integrated only `97f7ecf1..b3651130` (1 commit, `b3651130`, `shared/test/drive-reconnect.js` +5) and `808688dc..8cc18cc4` (2 commits, `0bcf523e`, `8cc18cc4`; 4 files). No other commit or hunk was taken.
+- `receipt.md`: the base (16,649 lines) kept byte-identical; the mixer range's 29-line receipt appended once. This section is appended last.
+- `docs/tests.md`: the mixer range's one Audio mixer From/To row applied once; no other row changed.
+- The one local integration commit was made with `git commit -F -` (a heredoc message), not `-m`.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Drive core | `node shared/test/drive.js` | `0` (`drive: ok`) |
+| Drive link | `node shared/test/drive-link.js` | `0` (`drive-link: ok`) |
+| Drive mesh | `node shared/test/drive-mesh.js` | `0` (`drive-mesh: ok`) |
+| Drive reconnect fixture | `node shared/test/drive-reconnect.js` | `0` (`drive-reconnect: ok`) |
+| Drive wake | `node shared/test/drive-wake.js` | `0` (`drive-wake: ok`) |
+| Drive folders | `node shared/test/drive-folders.js` | `0` (`drive-folders: ok`) |
+| Drive UI | `node shared/test/ui-drive.js` | `0` (10 tests: 10 pass, 0 fail) |
+| Audio mixer a11y | `node shared/test/ui-sound-mix-a11y.js` | `0` (`ui-sound-mix a11y: ok`) |
+| Audio mixer slider values | `node shared/test/ui-sound-mix-aria.js` | `0` (`ui-sound-mix-aria: ok`) |
+| Sync gear, control names, this device refresh | `node shared/test/ui-sound-mix-gear.js` | `0` (`ok: Sync gear disclosure, speaker control names and this device speaker refresh`) |
+| Phone sound mode group | `node shared/test/ui-sound-via.js` | `0` (`ui-sound-via: ok`) |
+| Sound mesh | `node shared/test/sound-mesh.test.js` | `0` (`sound-mesh: all passed`) |
+| Sound route | `node shared/test/sound-route.test.js` | `0` (`sound-route: all passed`) |
+
+## Limits
+
+- Synthetic DOM and recording sockets only: no real speaker, playback, device, screen reader, screen input or contact is exercised.
+- Each run was capped at `timeout 300` s and finished well within it.
+- No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
+- No real data, devices or input, contacts, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
+- No scratch, log or shot files were kept; the test logs were temporary and removed.
