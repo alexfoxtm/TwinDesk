@@ -21851,3 +21851,56 @@ Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 a
 After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
 
 OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
+
+# Receipt: Direct input only from the live primary socket, lane 770
+
+- Branch: `t3/770-input-live`, from `1f27c1ef` (`main` at the coordinator commit). No push, fetch, merge, rebase or force.
+- Files: `mac/input.js`, `mac/test/input-replaced-socket.js` (new), this receipt. `docs/tests.md` unchanged: no existing row covers Direct input socket liveness (`Mac pen input` is pen-only, with its own `input-pen.js`).
+- No device, app launch, signing or build was used.
+
+## The fault
+
+In Direct mode (`mac/input.js`, after `if (!listen) return`) the input listeners are on the server for every `IN_*` type and for `CLIP_REQUEST`, and the server delivers those for any authenticated context. After a newer client replaced the old session (`server.authenticate` marks the old context `released`), or after a resume left the old socket as the fallback (`server._resume`), the old socket could still inject input or release what the new session held.
+
+## The guard
+
+```js
+const live = (ctx, ws) => {
+  const c = server.current;
+  if (!c) return !ctx?.released; // the input tests' stub server tracks no session
+  return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
+};
+```
+
+Applied to every `IN_*` listener and to the `CLIP_REQUEST` listener. The comparison is to the session's primary socket (`shared/peerstate.js`'s `activeSocket` rule: never a fallback, closed, released, detached or replaced one). Messages the app injects itself (`peer.inject`) carry no `ws`, so the live context still decides those. The Mesh `if (bus)` path is untouched.
+
+## Test
+
+`mac/test/input-replaced-socket.js`, run as:
+
+`NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/input-replaced-socket.js`
+
+Exit 0, `mac replaced-socket input ok`. It covers: a replaced context injects nothing; the live primary injects; the resumed session's fallback socket injects nothing; a no-socket injected message for the live context still applies; a context replaced later injects nothing while the new one applies; a replaced or fallback socket's `CLIP_REQUEST` releases nothing while the live primary's releases; and with no tracked session a released context is still refused.
+
+Mutation table (scratch copy of `mac/input.js` and the test, one guard removed at a time, then the copy discarded):
+
+| Mutant | Exit | Failing assertion |
+|---|---|---|
+| `if (live(ctx, ws)) this._onInput(msg, ctx, ws)` -> `this._onInput(msg, ctx, ws)` | 1 | `a replaced socket injects nothing` |
+| `if (live(ctx, ws)) this.releaseAll()` -> `this.releaseAll()` | 1 | `a replaced socket releases nothing` |
+
+## Checks run (exit read from the log)
+
+| Check | Exit |
+|---|---|
+| the new test (pinned Node 22.24.0) | 0 |
+| `node mac/test/input-mods.js` | 0 |
+| `node mac/test/input-pen.js` | 0 |
+| `node mac/test/input-text.js` | 0 |
+| `node shared/test/keyboard-focus.js` | 0 |
+| `node --test mac/test/embedded-tailnet.test.js` | 0 (6 pass, 0 fail) |
+
+## Limits
+
+- Offline stub server and helper: no real WebSocket, Electron, helper, device or input.
+- The guard is about socket tenure; it does not add authorization for a live but unpermitted viewer (the existing enabled, grant and embedded checks stay).
