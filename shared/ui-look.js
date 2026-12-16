@@ -76,6 +76,7 @@
   UI.fontRow = (onChange) => {
     const fonts = (window.AppFont && window.AppFont.FONTS) || [];
     const sel = UI.select([{ value: '', label: t('System') }, ...fonts.map((f) => ({ value: f, label: f }))], onChange);
+    sel.el.setAttribute('aria-label', t('App font'));
     const row = UI.row(t('App font'), t('The text of TwinDesk’s own window. The Deck keeps its own text size'), [sel.el]);
     row.render = (v) => sel.set(v || '');
     return row;

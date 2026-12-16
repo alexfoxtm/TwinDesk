@@ -13386,3 +13386,43 @@ The fixture probed a free port and then asked the engine to listen on it; a para
 - The proof scripts are synthetic or scratch-only: `proof.js` uses no sockets, and the real ones exercise the Engine from the other checkout, not this one.
 - Only this fixture ran, not the full hosted gate or any Mac, Android or iOS build.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git actions are the fast-forward, the file checkout and one local commit.
+
+---
+
+# Receipt: Mac General's App font, Language and Input protocol selects are named (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-a64eb5c3-c88f90286c5faf3b`, branch `t3/mac-general-select-labels`.
+- Base: fast-forward `94eb6cd1..f3fa942e` on a clean checkout (`git merge --ff-only f3fa942e`). No push, no stash.
+- Files: `mac/ui-general.js`, `shared/ui-look.js`, `shared/test/i18n-mac-general.js`, `docs/tests.md`, this receipt.
+
+## What changed
+
+`UI.select` draws a bare `<select>`; the visible row text is a sibling `<span class="label">`, so the control had no accessible name. Each call site now names its select with the translated text the row already shows, and the global kit is untouched:
+
+- `mac/ui-general.js`: `language.el.setAttribute('aria-label', t('Language'))` and `protoSel.el.setAttribute('aria-label', t('Input protocol'))`.
+- `shared/ui-look.js` (`fontRow`): `sel.el.setAttribute('aria-label', t('App font'))`.
+
+`shared/test/i18n-mac-general.js` gained the regression: its select stub now exposes `.el` and records attributes like the real kit, it walks the General body to find the language and protocol selects, and it runs the real `shared/ui-look.js` in a small separate context for the font picker. Both the direct language pickers and the font check assert the label equals `t(...)` in `en` and `zh-CN`. `docs/tests.md`'s Mac General translations row now states the naming and lists `shared/ui-look.js`.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Reference a11y check, before the fix | `node ~/orca/tmp/t3-mac-general-a11y/check.js --root $PWD --quiet` | 1 (six unlabeled: App font, Language, Input protocol in Direct and Mesh) |
+| Reference a11y check, after the fix | same | 0 (`0 unlabeled control(s) on General`) |
+| Regression fixture, before the fix | `node shared/test/i18n-mac-general.js` on the HEAD copies of the four sources | 1 (`AssertionError: ... undefined !== 'Language'`) |
+| Regression fixture, after the fix | `node shared/test/i18n-mac-general.js` | 0 (`i18n-mac-general: ...`) |
+| Font row owner | `node shared/test/app-font.js` | 0 (`app-font: ok`) |
+| ui-look loader, peer labels | `node shared/test/peer-labels.test.js` | 0 (3 pass) |
+| ui-look loader, literal labels | `node shared/test/label-literal-files.js` | 0 (1 pass) |
+| Syntax | `node --check` on the three edited scripts | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+The red proof ran in `~/orca/tmp/red-general-labels.SbRGpE`, a scratch copy of the HEAD sources plus the new fixture.
+
+## Limits
+
+- The fixture's DOM is a stub, not a browser; it proves the attribute is set to the translated row text, not what VoiceOver speaks.
+- The reference check is an external read-only harness in `~/orca/tmp`, not part of this repo; it was run against this checkout, not committed.
+- Only `en` and `zh-CN` run, and only the General page's selects are covered; the adjacent unnamed `UI.segmented` radiogroup and the unassociated `UI.row` labels are out of scope.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build; the Git actions are the fast-forward and one local commit.
