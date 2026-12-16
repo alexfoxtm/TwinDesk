@@ -101,34 +101,42 @@ function createDom() {
     if (counters.on) counters.created++;
     const n = {
       tag, tagName: String(tag).toUpperCase(), namespaceURI: ns || 'http://www.w3.org/1999/xhtml',
-      children: [], parentNode: null, ownerDocument: document, nodeType: 1,
+      _children: [], parentNode: null, ownerDocument: document, nodeType: 1,
       attrs: Object.create(null), dataset: {}, _class: new Set(), _style: {},
       _text: '', _value: '', _title: '', _hidden: false, _disabled: false, _checked: false,
       _innerHTML: '', listeners: new Map(),
-      tabIndex: 0, scrollTop: 0, scrollLeft: 0, scrollHeight: 0, clientHeight: 0, offsetWidth: 0, offsetHeight: 0,
+      scrollTop: 0, scrollLeft: 0, scrollHeight: 0, clientHeight: 0, offsetWidth: 0, offsetHeight: 0,
       onclick: null, onchange: null, oninput: null, onkeydown: null, onkeyup: null, onfocus: null, onblur: null,
       onpointerdown: null, onpointerup: null, onpointermove: null, onwheel: null,
     };
-    Object.defineProperty(n, 'childNodes', { get: () => n.children });
+    Object.defineProperty(n, 'childNodes', { get: () => n._children });
+    // Read-only, as in a browser: a script that assigns children (instead of using append,
+    // replaceChildren, ...) must fail here, not pass and break in the window.
+    Object.defineProperty(n, 'children', { get: () => n._children });
     Object.defineProperty(n, 'parentElement', { get: () => (n.parentNode && n.parentNode.tag ? n.parentNode : null) });
-    Object.defineProperty(n, 'firstChild', { get: () => n.children[0] || null });
-    Object.defineProperty(n, 'lastChild', { get: () => n.children[n.children.length - 1] || null });
-    Object.defineProperty(n, 'firstElementChild', { get: () => n.children.find((c) => c && c.tag) || null });
+    Object.defineProperty(n, 'firstChild', { get: () => n._children[0] || null });
+    Object.defineProperty(n, 'lastChild', { get: () => n._children[n._children.length - 1] || null });
+    Object.defineProperty(n, 'firstElementChild', { get: () => n._children.find((c) => c && c.tag) || null });
     Object.defineProperty(n, 'isConnected', { get: () => { let p = n; while (p.parentNode) p = p.parentNode; return p === document.documentElement || p === document.body; } });
     Object.defineProperty(n, 'classList', { get: () => classListOf(n) });
+    // tabIndex reflects the tabindex attribute, as in a browser (a button with none reads 0).
+    Object.defineProperty(n, 'tabIndex', {
+      get: () => (n.attrs.tabindex === undefined ? (n.tag === 'button' || n.tag === 'input' || n.tag === 'select' || n.tag === 'textarea' || n.tag === 'a' ? 0 : -1) : Number(n.attrs.tabindex)),
+      set: (v) => { n.attrs.tabindex = String(Number(v) || 0); },
+    });
     Object.defineProperty(n, 'className', {
       get: () => [...n._class].join(' '),
-      set(v) { n._class = new Set(String(v || '').split(/\s+/).filter(Boolean)); },
+      set(v) { n._class = new Set(String(v || '').split(/\s+/).filter(Boolean)); const c = [...n._class].join(' '); if (c) n.attrs.class = c; else delete n.attrs.class; },
     });
     Object.defineProperty(n, 'textContent', {
-      get: () => (n.children.length ? n.children.map((c) => (c && c.tag ? c.textContent : String(c))).join('') : n._text),
+      get: () => (n._children.length ? n._children.map((c) => (c && c.tag ? c.textContent : String(c))).join('') : n._text),
       set(v) {
         v = String(v == null ? '' : v);
         if (counters.on) {
-          if (!n.children.length && v === n._text) note(tag, 'text', v);
-          counters.removed += n.children.length;
+          if (!n._children.length && v === n._text) note(tag, 'text', v);
+          counters.removed += n._children.length;
         }
-        n.children.length = 0;
+        n._children.length = 0;
         n._text = v;
       },
     });
@@ -138,9 +146,9 @@ function createDom() {
         v = String(v == null ? '' : v);
         if (counters.on) {
           if (v === n._innerHTML) note(tag, 'innerHTML', v);
-          counters.removed += n.children.length;
+          counters.removed += n._children.length;
         }
-        n.children.length = 0;
+        n._children.length = 0;
         n._innerHTML = v;
       },
     });
@@ -181,7 +189,7 @@ function createDom() {
         else for (const [k, val] of String(v || '').split(';').map((x) => x.split(':')).filter((x) => x.length === 2)) n._style[k.trim()] = val.trim();
       },
     });
-    Object.defineProperty(n, 'options', { get: () => n.children.filter((c) => c && c.tag === 'option') });
+    Object.defineProperty(n, 'options', { get: () => n._children.filter((c) => c && c.tag === 'option') });
     Object.defineProperty(n, 'nodeValue', { get: () => n._text, set: (v) => { n._text = String(v); } });
 
     Object.assign(n, {
@@ -207,38 +215,38 @@ function createDom() {
         for (const c of cs) {
           if (c == null || c === false) continue;
           if (typeof c === 'object') { if (c.parentNode) c.remove(); c.parentNode = n; }
-          n.children.push(c);
+          n._children.push(c);
         }
       },
       appendChild(c) { n.append(c); return c; },
       prepend(...cs) {
         const items = cs.filter((c) => c != null && c !== false);
         for (const c of items) if (c && c.tag) c.parentNode = n;
-        n.children.unshift(...items);
+        n._children.unshift(...items);
       },
       insertBefore(c, ref) {
         if (c && c.tag) c.parentNode = n;
-        const i = ref ? n.children.indexOf(ref) : -1;
-        if (i < 0) n.children.push(c); else n.children.splice(i, 0, c);
+        const i = ref ? n._children.indexOf(ref) : -1;
+        if (i < 0) n._children.push(c); else n._children.splice(i, 0, c);
         return c;
       },
       replaceChildren(...cs) {
-        if (counters.on) counters.removed += n.children.filter((c) => c && c.tag).length;
+        if (counters.on) counters.removed += n._children.filter((c) => c && c.tag).length;
         const items = cs.filter((c) => c != null && c !== false);
-        for (const c of n.children) if (c && c.tag) c.parentNode = null;
-        n.children = items;
+        for (const c of n._children) if (c && c.tag) c.parentNode = null;
+        n._children = items;
         for (const c of items) if (c && c.tag) c.parentNode = n;
       },
       replaceWith(...cs) {
         const p = n.parentNode;
         if (!p) return;
-        const i = p.children.indexOf(n);
-        p.children.splice(i, 1, ...cs);
+        const i = p._children.indexOf(n);
+        p._children.splice(i, 1, ...cs);
         n.parentNode = null;
       },
       removeChild(c) {
-        const i = n.children.indexOf(c);
-        if (i >= 0) { n.children.splice(i, 1); if (c && c.tag) c.parentNode = null; }
+        const i = n._children.indexOf(c);
+        if (i >= 0) { n._children.splice(i, 1); if (c && c.tag) c.parentNode = null; }
         return c;
       },
       remove() { if (n.parentNode) n.parentNode.removeChild(n); },
@@ -248,7 +256,7 @@ function createDom() {
         Object.assign(c.attrs, n.attrs);
         c._text = n._text; c._value = n._value; c._title = n._title; c._hidden = n._hidden;
         c._disabled = n._disabled; c._checked = n._checked; c._class = new Set(n._class);
-        if (deep) for (const k of n.children) c.children.push(k && k.tag ? k.cloneNode(true) : k);
+        if (deep) for (const k of n._children) c._children.push(k && k.tag ? k.cloneNode(true) : k);
         return c;
       },
       matches(sel) { return matchSel(n, sel); },
@@ -306,7 +314,7 @@ function createDom() {
   function find(root, sel, one, mode) {
     const out = [];
     const walk = (n) => {
-      for (const c of n.children) {
+      for (const c of n._children) {
         if (!c || !c.tag) continue;
         if (mode === 'tag' ? c.tag === sel : matchSel(c, sel)) { out.push(c); if (one) return true; }
         if (walk(c)) return true;
