@@ -157,12 +157,21 @@ class Files(core: Core) : Feature(core) {
     // off). Saved (files.waiting), so a restart keeps them: what can still be read then goes (the
     // phone's own files, a voice note, a photo); a file another app shared, whose read grant ended
     // with the app, is left out.
-    class Waiting(val id: String, val items: List<Item>, val name: String, val cont: String, val host: String, val hostName: String, @Volatile var paused: Boolean, @Volatile var at: Long)
+    class Waiting(val id: String, val items: List<Item>, val name: String, val cont: String, val host: String, val hostName: String, @Volatile var paused: Boolean, @Volatile var at: Long, val pair: String = "")
     val waiting = java.util.concurrent.CopyOnWriteArrayList<Waiting>()
+
+    // The pairing lifetime of a computer's credential, as the Mac derives it: an entry for one
+    // pairing never goes to another that takes the same id. An empty token has no pairing.
+    private fun pairOf(h: Host): String {
+        if (h.token.isEmpty()) return ""
+        val tokenHash = Proto.sha256(h.token.toByteArray()).hex()
+        return Proto.sha256(("notif pair:" + tokenHash).toByteArray()).hex()
+    }
 
     private fun saveWaiting() {
         val a = org.json.JSONArray()
         for (w in waiting) a.put(JSONObject().put("id", w.id).put("name", w.name).put("cont", w.cont).put("host", w.host).put("hostName", w.hostName)
+            .put("pair", w.pair)
             .put("paused", w.paused).put("at", w.at)
             .put("items", org.json.JSONArray(w.items.map { JSONObject().put("uri", it.uri.toString()).put("name", it.name).put("size", it.size).put("rel", it.rel) })))
         core.store.setPrefsString("files.waiting", a.toString())
@@ -178,7 +187,7 @@ class Files(core: Core) : Feature(core) {
             val items = (0 until its.length()).map { its.getJSONObject(it) }
                 .map { Item(Uri.parse(it.getString("uri")), it.getString("name"), it.getLong("size"), it.optString("rel")) }
                 .filter { readable(it.uri) }
-            if (items.isNotEmpty()) waiting.add(Waiting(o.getString("id"), items, o.optString("name"), o.optString("cont"), o.getString("host"), o.optString("hostName"), o.optBoolean("paused"), o.getLong("at")))
+            if (items.isNotEmpty()) waiting.add(Waiting(o.getString("id"), items, o.optString("name"), o.optString("cont"), o.getString("host"), o.optString("hostName"), o.optBoolean("paused"), o.getLong("at"), o.optString("pair")))
         }
         prune()
     }
@@ -209,7 +218,7 @@ class Files(core: Core) : Feature(core) {
         val h = lastHost() ?: return false
         if (rest.isEmpty() || (!paused && keepHours <= 0)) return false
         val b = outBatches[batch]
-        waiting.add(Waiting(UUID.randomUUID().toString(), rest, b?.name ?: trCount(rest.size, "item"), outCont[batch] ?: batch, h.id, h.name, paused, System.currentTimeMillis()))
+        waiting.add(Waiting(UUID.randomUUID().toString(), rest, b?.name ?: trCount(rest.size, "item"), outCont[batch] ?: batch, h.id, h.name, paused, System.currentTimeMillis(), pairOf(h)))
         saveWaiting()
         return true
     }
@@ -251,12 +260,22 @@ class Files(core: Core) : Feature(core) {
         core.changed()
     }
 
-    // What waits for the computer connected now goes, oldest first.
+    // The computer was forgotten (or refused this phone's pairing): its waiting files go too, from
+    // the saved list, so a later pairing that takes its id is offered none of them.
+    fun forgetHost(id: String) {
+        if (waiting.removeIf { it.host == id }) saveWaiting()
+        core.changed()
+    }
+
+    // What waits for the computer connected now goes, oldest first. An entry goes only to the
+    // exact pairing that queued it: an id alone is no proof, and an entry saved with no pairing
+    // waits for a Remove.
     private fun flush() {
         prune()
         val h = core.host ?: return
+        val pair = pairOf(h)
         for (w in waiting.toList()) {
-            if (w.paused || w.host != h.id) continue
+            if (w.paused || w.host != h.id || w.pair != pair) continue
             waiting.remove(w)
             send(w.items, "send", UUID.randomUUID().toString(), w.cont)
         }
@@ -972,7 +991,7 @@ class Files(core: Core) : Feature(core) {
             if (destination != null) return false
             val h = lastHost()
             if (kind != "send" || h == null || keepHours <= 0) return false
-            waiting.add(Waiting(UUID.randomUUID().toString(), items, if (items.size == 1) items[0].name else trCount(items.size, "item"), "", h.id, h.name, false, System.currentTimeMillis()))
+            waiting.add(Waiting(UUID.randomUUID().toString(), items, if (items.size == 1) items[0].name else trCount(items.size, "item"), "", h.id, h.name, false, System.currentTimeMillis(), pairOf(h)))
             saveWaiting()
             core.changed()
             return true
