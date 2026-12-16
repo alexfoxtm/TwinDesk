@@ -16409,3 +16409,38 @@ scratch tree is not part of the commit and is deleted at the end of the lane.
 - No real data, playback, devices or input, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and two local commits.
 - No scratch, log or shot files were made; nothing to delete.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: keep mixer focus on the real peer and its surviving controls (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-8e0e474a-de65d774f52bf16e`, branch `t3/direct-focus-ownership`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 14a2fe00` to `14a2fe00` (429 commits, no local commits lost). No push, no stash.
+- Code commit `abe68267`, one commit on `14a2fe00`: `shared/ui-sound-mix.js` +29/−11, `shared/test/ui-sound-mix-gear.js` +132/−12, `docs/tests.md` +1/−1.
+- Finding (Astra HOLD, resolved): Direct listed the peer under the `'peer'` routing sentinel, and that sentinel was also the focus identity (`markSpeaker('dev|' + d.id, …)`). After the peer changed and a speaker was added, the rebuilt row's tick or volume of the new peer matched the old peer's focused control (same `'peer'`, same speaker id) and took its focus.
+- Fix, `shared/ui-sound-mix.js`: `devicesOf` keeps `id: 'peer'` for routing (the IPC sentinel: `setOn` still calls `setAudio`, and `soundRoute` still gets `peer`) and adds `focusId` from `s.client.id`; `ownerOf(d)` uses it (falling back to `d.id` when Direct has no client yet, and for Mesh edges). The owner is re-marked on every row update, so a kept row follows a device change.
+- Two further losses on the same rebuild path: the self row's Play on checkbox and system volume are reparented into a rebuilt section (a real browser blurs a reparented node) and carried no identity, so they are now marked `self|sys|check` / `self|sys|vol`; and a focused delay slider whose disclosure collapses was focused while hidden (refused by a browser), so `focusBack` now hands the keyboard to that speaker's surviving gear instead.
+- Fixture first, `shared/test/ui-sound-mix-gear.js`: the stub DOM now tracks parents, moves a child on `append`, blurs a reparented or removed subtree, and refuses to focus a hidden control. New cases: same speaker id on a different Direct peer (tick and volume), the collapsed-delay fallback, the self checkbox/system-volume reparent (node, focus and value kept), and a Multi-device edge; every restore asserts zero routes and the Mesh rows are otherwise unchanged.
+- Regression before the fix (fixed source kept aside, base `shared/ui-sound-mix.js` restored for one run, then restored): exit 1, `AssertionError: another peer’s tick never takes the focus` (the new peer's tick had `__smxFocus: 'dev|peer|tick'`). After the fix: exit 0.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Mixer focus across a rebuild (regression + new cases) | `shared/test/ui-sound-mix-gear.js` | 0 (`ok: Sync gear disclosure, speaker control names, this device speaker refresh and focus across a rebuild`) |
+| Audio mixer a11y | `shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Audio mixer slider values | `shared/test/ui-sound-mix-aria.js` | 0 (`ui-sound-mix-aria: ok`) |
+| Phone sound mode group | `shared/test/ui-sound-via.js` | 0 (`ui-sound-via: ok`) |
+| Sound graph (Multi-device) | `shared/test/sound-mesh.test.js` | 0 (`sound-mesh: all passed`) |
+| Sound routes | `shared/test/sound-route.test.js` | 0 (`sound-route: all passed`) |
+| Regression before the fix | `shared/test/ui-sound-mix-gear.js` against the base `shared/ui-sound-mix.js` | 1 (`another peer’s tick never takes the focus`) |
+| Syntax | `node --check` on `shared/ui-sound-mix.js` and `shared/test/ui-sound-mix-gear.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Synthetic DOM and stubs only: the stub `focus()` sets `document.activeElement`; no real browser focus, `:focus-visible`, screen reader, speaker, playback or sound is exercised.
+- Runs were capped at `timeout 300` s each; all finished within them.
+- No `node_modules` install in this worktree; these suites need none.
+- No real data, playback, devices or input, contacts, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and two local commits.
+- Scratch (`~/orca/tmp/t3-direct-focus/ui-sound-mix.fixed.js`) was used only to restore the fixed source across the regression run; no logs or shots were kept.
+- Only these checks ran, not the full hosted gate.
