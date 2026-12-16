@@ -10,7 +10,7 @@ const { webcrypto } = require('node:crypto');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const app = fs.readFileSync(path.join(__dirname, '../../web/app.js'), 'utf8');
+const app = fs.readFileSync(process.env.WEB_APP || path.join(__dirname, '../../web/app.js'), 'utf8');
 const start = app.indexOf('  // ---------------------------------------------------------------- start\n');
 assert.ok(start > 0, 'run the app definitions without starting pairing or network services');
 
@@ -94,6 +94,7 @@ function run() {
   };
   const storage = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
   const matchMedia = () => ({ matches: false, addEventListener() {} });
+  const listeners = {};
   const sandbox = {
     assert, console, document,
     window: { isSecureContext: true, addEventListener() {} },
@@ -103,7 +104,7 @@ function run() {
     sessionStorage: storage(),
     history: { replaceState() {} },
     crypto: webcrypto,
-    URL, URLSearchParams, TextEncoder, TextDecoder, AbortController,
+    URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, atob, btoa,
     matchMedia,
     getComputedStyle: () => ({ backgroundColor: '#ffffff' }),
     screen: { width: 800, height: 600, orientation: {} },
@@ -116,7 +117,8 @@ function run() {
     setInterval: setTimer,
     clearInterval: clearTimer,
     requestAnimationFrame: (fn) => fn(),
-    addEventListener() {},
+    addEventListener: (t, f) => { listeners[t] = f; },
+    listeners,
     timers,
   };
   const scenario = `
@@ -204,6 +206,77 @@ function run() {
       blobs.set('fid', { fake: true });
       dropCreds('');
       assert.strictEqual(blobs.size, 0, 'a file fetched for the old pairing is not offered again');
+
+      // A saved pairing that is another tab's is not cleared by this tab losing its old one.
+      let un2 = 0, cl2 = 0, mk2 = 0;
+      unsubscribePush = async () => { un2++; };
+      clearShownNotifications = async () => { cl2++; };
+      markPairing = async (on) => { if (on === false) mk2++; };
+      localStorage.setItem('twindesk.web', JSON.stringify({ creds: { id: 'new', key: 'newkey', token: 'n' } }));
+      S.creds = { id: 'old', key: 'oldkey', token: 'o' };
+      dropCreds('');
+      assert.strictEqual(un2 + cl2 + mk2, 0, 'another tab’s pairing keeps its subscription, notifications and marker');
+      assert.strictEqual(JSON.parse(localStorage.getItem('twindesk.web')).creds.id, 'new', 'and its saved record');
+      assert.strictEqual(S.creds, null, 'while this tab drops its own');
+      localStorage.setItem('twindesk.web', JSON.stringify({ creds: { id: 'old', key: 'oldkey', token: 'o' } }));
+      S.creds = { id: 'old', key: 'oldkey', token: 'o' };
+      dropCreds('');
+      assert.ok(un2 === 1 && cl2 === 1 && mk2 === 1, 'and clears it when the saved pairing is its own');
+      assert.ok(!JSON.parse(localStorage.getItem('twindesk.web') || '{}').creds, 'the saved record is gone');
+
+      // An upload is aborted at Forget, and its row goes.
+      const aborted = [];
+      S.creds = { id: 'dev', key: 'key', token: 't9' };
+      S.uploads.set(99, { name: 'u', size: 1, sent: 0, x: { abort: () => aborted.push(99) } });
+      dropCreds('');
+      assert.deepStrictEqual(aborted, [99], 'an upload is aborted at Forget');
+      assert.strictEqual(S.uploads.size, 0, 'and its row goes');
+
+      // A push subscription that finishes after Forget is removed again, and nothing is sent.
+      S.creds = { id: 'dev', key: 'key', token: 't6' };
+      S.pc = { ...S.pc, vapid: 'AAAA' };
+      window.PushManager = function () {};
+      globalThis.Notification = { permission: 'granted' };
+      let ready, releaseSub;
+      const made = { unsubscribed: 0 };
+      const subObj = { toJSON: () => ({ endpoint: 'https://push.example/x', keys: { p256dh: 'a', auth: 'b' } }), unsubscribe: async () => { made.unsubscribed++; return true; } };
+      const reg = { pushManager: {
+        getSubscription: async () => null,
+        subscribe: () => new Promise((r) => { releaseSub = () => r(subObj); }),
+      } };
+      navigator.serviceWorker = { ready: new Promise((r) => { ready = () => r(reg); }) };
+      assert.ok(canPush(), 'push can be had in this fake');
+      connect();
+      const s3 = WebSocket.last;
+      s3.open();
+      s3.receive({ t: 'welcome', token: 't6', pc: S.pc });
+      s3.sent.length = 0;
+      const subP = subscribe(false);
+      ready();
+      for (let i = 0; i < 20 && !releaseSub; i++) await Promise.resolve();
+      assert.ok(releaseSub, 'the subscription is being made');
+      dropCreds('');
+      releaseSub();
+      await subP;
+      assert.strictEqual(made.unsubscribed, 1, 'a subscription made after Forget is removed');
+      assert.ok(!s3.sent.some((m) => m.t === 'push.sub'), 'and nothing is sent for it');
+
+      // Another tab forgot the pairing: this tab drops it, tells the computer while it can, and
+      // never adopts what another tab writes back.
+      localStorage.setItem('twindesk.web', JSON.stringify({ creds: { id: 'dev', key: 'key', token: 't7' } }));
+      S.creds = { id: 'dev', key: 'key', token: 't7' };
+      S.conn = 'online';
+      localStorage.setItem('twindesk.web', JSON.stringify({}));
+      listeners.storage({ key: 'twindesk.web' });
+      assert.strictEqual(S.creds, null, 'the other tab’s Forget drops it here too');
+      assert.ok(s3.sent.some((m) => m.t === 'forget'), 'and the computer is told while a socket with that key is here');
+      S.creds = { id: 'dev', key: 'key', token: 't8' };
+      forgetHere();
+      assert.strictEqual(S.creds, null, 'Use another computer unpairs this tab');
+      localStorage.setItem('twindesk.web', JSON.stringify({ creds: { id: 'dev', key: 'key', token: 't8' } }));
+      listeners.storage({ key: 'twindesk.web' });
+      assert.strictEqual(S.creds, null, 'and another tab’s write does not bring it back');
+      assert.ok(!JSON.parse(localStorage.getItem('twindesk.web') || '{}').creds, 'the written record is removed again');
     })();
   `;
 

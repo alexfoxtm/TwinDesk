@@ -34,7 +34,7 @@ function html() {
   if (i < 0) throw new Error('no start marker');
   const code = `${APP.slice(0, i)}
   window.t = {
-    S, frame, show, renderPage, onMessage, closeOverlay, openViewer, openRemote, row, el,
+    S, frame, show, renderPage, renderNav, onMessage, closeOverlay, openViewer, openRemote, row, el, showMore, shareFile, dropCreds, fileUrl, ctx: () => built.get(cur).el,
     more: () => more, cur: () => cur, pages: () => PAGES.map((p) => p.id),
     screen: (x) => Object.assign(S.screen, x),
   };
@@ -217,6 +217,153 @@ function html() {
       return out.slice(0, 60);
     })()`);
     console.log(`web-browser-a11y: contrast under 4.5 on Overview: ${low.length ? low.map((x) => `${x.ratio} ${x.cls} "${x.text}"`).join(' | ') : 'none'}`);
+
+    // ---- a row that holds a control still opens from a tap anywhere but the control, and once ----
+    await inst.conn.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false }, sid);
+    await ev("window.t.S.conn = 'online'; window.t.show('overview'); window.t.S.unseen = 0; window.t.renderNav();");
+    const tap = {};
+    for (const where of ['text', 'icon', 'chevron', 'top']) {
+      await ev("window.t.show('overview'); window.t.showMore();");
+      const g = await ev(`(() => {
+        const r = [...document.querySelectorAll('.more-row')][0];
+        r.scrollIntoView({ block: 'center' });
+        const q = r.getBoundingClientRect(), z = r.querySelector('.text').getBoundingClientRect();
+        return { x: q.x, y: q.y, w: q.width, h: q.height, tx: z.x, ty: z.y, th: z.height };
+      })()`);
+      const p = where === 'text' ? [g.tx + 20, g.ty + g.th / 2] : where === 'icon' ? [g.x + 25, g.y + g.h / 2] : where === 'chevron' ? [g.x + g.w - 22, g.y + g.h / 2] : [g.tx + 20, g.y + 4];
+      await cdp.click(inst.conn, sid, p[0], p[1]);
+      tap[where] = await ev('window.t.cur()');
+    }
+    check('a tap anywhere on a row opens it: text, icon, chevron and top edge', Object.values(tap).every((x) => x === 'connection'), tap);
+
+    await ev(`(() => {
+      window.__row = 0; window.__ctl = 0;
+      const r = window.t.row('Name', '', [window.t.el('button', { text: 'Inner', onclick: () => window.__ctl++ })], () => window.__row++);
+      r.id = 'test-row';
+      document.body.append(r);
+    })()`);
+    const innerBox = await ev(`(() => { const b = document.querySelector('#test-row .ctl button'); b.scrollIntoView({ block: 'center' }); const q = b.getBoundingClientRect(); return [q.x + q.width / 2, q.y + q.height / 2]; })()`);
+    await cdp.click(inst.conn, sid, innerBox[0], innerBox[1]);
+    const onControl = await ev('({ row: window.__row, ctl: window.__ctl })');
+    const rowBox = await ev(`(() => { const r = document.querySelector('#test-row'); r.scrollIntoView({ block: 'center' }); const q = r.getBoundingClientRect(); return [q.x + 30, q.y + q.height / 2]; })()`);
+    await cdp.click(inst.conn, sid, rowBox[0], rowBox[1]);
+    const onRow = await ev('({ row: window.__row, ctl: window.__ctl })');
+    check('a tap on a row control does only the control, once', onControl.row === 0 && onControl.ctl === 1, onControl);
+    check('a tap on the row beside it does only the row, once', onRow.row === 1 && onRow.ctl === 1, onRow);
+    await ev("document.querySelector('#test-row .text').focus(); window.__row = 0;");
+    await cdp.key(inst.conn, sid, 'Enter');
+    await cdp.key(inst.conn, sid, 'Space');
+    const keys = await ev('window.__row');
+    check('Return and Space on a row act, once each', keys === 2, keys);
+    await ev("document.querySelector('#test-row').remove();");
+
+    // ---- Escape from More gives the keyboard back even when More shows a count ----
+    await ev("window.t.S.unseen = 3; window.t.renderNav(); window.t.showMore();");
+    await cdp.key(inst.conn, sid, 'Escape');
+    const counted = await ev(`({ more: window.t.more(), cur: window.t.cur(), focus: (${DESCRIBE})(document.activeElement) })`);
+    check('Escape returns focus to More when it shows an unread count', counted.more === false && /:: (3More|More)/.test(counted.focus || ''), counted);
+    await ev("window.t.S.unseen = 0; window.t.renderNav();");
+
+    // ---- the bottom bar's unread count follows the state ----
+    await ev("window.t.S.unseen = 0; window.t.renderNav(); window.t.S.unseen = 2; window.t.renderNav();");
+    const badge = await ev(`(() => { const b = [...document.querySelectorAll('nav button')].find((n) => /More/.test(n.textContent)); return b ? b.textContent : null; })()`);
+    check('the bottom bar shows the unread count when it changes', /2/.test(badge || ''), badge);
+
+    // ---- a list redraw under the keyboard keeps the page where it was ----
+    await ev(`(() => {
+      const at = Date.now();
+      window.t.S.notifs = Array.from({ length: 40 }, (_, i) => ({ id: 'n' + i, appName: 'Mail', title: 'Code 12345' + (i % 10), body: 'Your code is 12345' + (i % 10), at: at - i * 1000 }));
+      window.t.show('notifications');
+      window.t.ctx().querySelector('.alert button').focus();
+      const box = [...document.querySelectorAll('*')].find((x) => x.scrollHeight > x.clientHeight + 500 && /auto|scroll/.test(getComputedStyle(x).overflowY));
+      window.__box = box;
+      box.scrollTop = 2500;
+    })()`);
+    const beforeScroll = await ev('window.__box.scrollTop');
+    await ev("window.t.onMessage({ t: 'notif', item: { id: 'new', appName: 'Mail', title: 'x', body: 'y', at: Date.now() } })");
+    const afterScroll = await ev('window.__box.scrollTop');
+    check('a list redraw under the keyboard keeps the page scroll', beforeScroll > 500 && afterScroll === beforeScroll, { beforeScroll, afterScroll });
+
+    // ---- the side menu shows the camera dot when the camera turns on ----
+    await inst.conn.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, sid);
+    await ev("window.t.S.cam.on = false; window.t.frame(); window.t.renderNav(); window.t.S.cam.on = true; window.t.renderNav();");
+    const camDot = await ev(`(() => { const b = [...document.querySelectorAll('.side button')].find((n) => /Camera/.test(n.textContent)); return !!(b && b.querySelector('.state.on')); })()`);
+    check('the side menu shows the camera dot when the camera turns on', camDot);
+    await ev("window.t.S.cam.on = false; window.t.renderNav();");
+    await inst.conn.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false }, sid);
+
+    // ---- the Lock button and the Do Not Disturb switch follow the computer ----
+    await ev("window.t.S.conn = 'online'; window.t.S.devs = { can: { ring: false, lock: true, sleep: false }, state: {} }; window.t.show('overview');");
+    const lockShown = await ev(`!![...document.querySelectorAll('.dv-actions button')].find((b) => /Lock/.test(b.textContent))`);
+    await ev("window.t.S.devs = { can: { ring: false, lock: false, sleep: false }, state: {} }; window.t.renderPage();");
+    const lockGone = await ev(`![...document.querySelectorAll('.dv-actions button')].find((b) => /Lock/.test(b.textContent))`);
+    check('the Overview Lock button follows the computer’s permission', lockShown && lockGone, { lockShown, lockGone });
+    await ev("window.t.S.devs = { can: { dnd: true }, state: { dnd: true, bluetooth: false } }; window.t.renderPage();");
+    const dndBefore = await ev(`document.querySelector('input[aria-label="Do Not Disturb"]').checked`);
+    await ev("window.t.S.devs = { ...window.t.S.devs, state: { ...window.t.S.devs.state, dnd: false } }; window.t.renderPage();");
+    const dndAfter = await ev(`document.querySelector('input[aria-label="Do Not Disturb"]').checked`);
+    check('the Do Not Disturb switch follows the computer', dndBefore === true && dndAfter === false, { dndBefore, dndAfter });
+
+    // ---- a new pairing clears the unpaired marker the worker reads ----
+    const marker = await ev(`(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+      const c = await caches.open('twindesk-pairing');
+      await c.put('/paired', new Response('0'));
+      window.t.onMessage({ t: 'paired', id: 'demo', key: 'example', token: 'fake', pc: { id: 'pc', name: 'Desk', os: 'mac', control: true } });
+      await new Promise((r) => setTimeout(r, 20));
+      const r = await c.match('/paired');
+      return r ? await r.text() : null;
+    })()`);
+    check('a new pairing clears the unpaired marker', marker === null, marker);
+
+    // ---- a file fetched for sharing is not shared after Forget ----
+    const shared = await ev(`(async () => {
+      const realFetch = window.fetch;
+      let release;
+      window.fetch = (u, o) => (/\\/api\\/f\\//.test(String(u)) ? new Promise((r) => { release = () => r(new Response(new Blob(['x']))); }) : realFetch(u, o));
+      let n = 0;
+      Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+      Object.defineProperty(navigator, 'share', { configurable: true, value: async () => { n++; } });
+      const p = window.t.shareFile({ id: 'x', file: { name: 'x.bin', size: 1, fid: 'f' } }, null);
+      window.t.dropCreds('');
+      release();
+      await p;
+      window.fetch = realFetch;
+      delete navigator.canShare; delete navigator.share;
+      return n;
+    })()`);
+    check('a file fetched after Forget is not shared', shared === 0, shared);
+
+    // ---- Save All, then Forget: its timers click nothing, and never an empty link
+    const saveAll = await ev(`(async () => {
+      window.t.S.creds = { id: 'demo', key: 'example', token: 'fake' };
+      window.t.S.conn = 'online';
+      window.t.frame();
+      window.t.S.chat = [
+        { id: 'f1', from: 'pc', kind: 'files', at: Date.now(), file: { name: 'a.txt', size: 3, fid: 'fa', got: 3, saved: 0 } },
+        { id: 'f2', from: 'pc', kind: 'files', at: Date.now(), file: { name: 'b.txt', size: 3, fid: 'fb', got: 3, saved: 0 } },
+      ];
+      window.t.show('files');
+      const clicks = [];
+      const real = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () { clicks.push(this.getAttribute('href') || ''); };
+      [...window.t.ctx().querySelectorAll('button')].find((n) => n.textContent === 'Save All').click();
+      window.t.dropCreds('');
+      await new Promise((r) => setTimeout(r, 1000));
+      HTMLAnchorElement.prototype.click = real;
+      return { clicked: clicks.length, empty: clicks.filter((h) => !h).length };
+    })()`);
+    check('Save All after Forget clicks nothing, and never an empty link', saveAll.clicked === 0 && saveAll.empty === 0, saveAll);
+    const fileLink = await ev(`(() => {
+      window.t.S.creds = { id: 'demo', key: 'example', token: 'fake' };
+      const paired = window.t.fileUrl({ file: { fid: 'x' } });
+      window.t.S.creds = null;
+      const unpaired = window.t.fileUrl({ file: { fid: 'x' } });
+      window.t.S.creds = { id: 'demo', key: 'example', token: 'fake' };
+      window.t.frame();
+      return { paired, unpaired };
+    })()`);
+    check('a file link is empty, not an exception, with no pairing', !!fileLink.paired && fileLink.unpaired === '', fileLink);
   } finally {
     await cdp.close(inst);
     server.close();

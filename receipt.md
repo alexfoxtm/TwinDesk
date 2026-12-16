@@ -20816,3 +20816,59 @@ Before: `304/407` checks, exit `1` (against `td/webtv697`'s `web/app.js`, `app.c
 - Two Macs in one profile is reasoned from origins, not run.
 - Contrast is a computed scan of Overview only; other pages' low-contrast text is not listed.
 - The residual push accepted by the push service while the page is closed (above) is not observable here.
+
+# Receipt: Lane 731 · the Web 725 review, findings 1–7 and the older two
+
+- Branch `t3/731-web-fixes` from `td/web724` (`289f4b9a`), in the lane's own worktree.
+- Web only: `web/app.js`, `shared/web/webhub.js`, `shared/test/web-*`, `docs/permissions.md`, `docs/tests.md`, this receipt. No forbidden file. No push, stash, reset, signing, device, clipboard of this Mac, AppleScript, app launch or subagent. Chrome runs are headless through `shared/test/deck-browser/cdp.js` with its own scratch profile; scratch is under `~/orca/tmp`.
+- Review read in full: `~/orca/tmp/td-coord-backlog.0l8rGw/web725-opus.md`; the reviewer's probe scripts in `~/orca/tmp/rev724.opus/probe/` were read and copied from, not changed.
+
+## Findings
+
+| # | Fix | Test | Exit before | Exit after |
+|---|---|---|---|---|
+| 1 | A row that holds a control gets its action on the whole row again, except inside a real control in `.ctl`; the text keeps the role, tab stop and Return/Space, and only the row handles a pointer, so one press never acts twice | `web-browser-a11y` (tap at text, icon, chevron, top edge; control vs row, once) | `1` (icon, chevron and top edge did nothing) | `0` |
+| 2 | `savedPairingIsMine()` (saved id and key against this tab's) gates every clear of saved credentials, the marker, the subscription and the notifications in `dropCreds` | `web-capture-forget` | `1` | `0` |
+| 3 | Save All captures the pairing, rechecks it after the fetches and in every timer, and never clicks an empty link; a Save with no pairing is disabled; an image preview is made only with a link | `web-browser-a11y` (Save All then Forget: no click, no empty href; `fileUrl` with no pairing is empty) | `1` (2 clicks, 2 empty) | `0` |
+| 4 | `keepFocus` restores with `focus({ preventScroll: true })` | `web-browser-a11y` (redraw under the keyboard keeps the page scroll) | `1` (2500 → 0) | `0` |
+| 5 | The `storage` event drops the same pairing in other tabs and tells the computer while a socket with that key is here; a tab told to use another computer keeps a hashed tombstone in session storage, is not adopted back on reload, and deletes what another tab writes | `web-capture-forget` (rule removed: exit `1`) | `1` | `0` |
+| 6 | The More button is found by `data-more`, not by its exact text, so Escape returns focus when it shows a count | `web-browser-a11y` | `1` | `0` |
+| 7 | The main comparison now lists the intended differences (only `role`, `tabindex` and `aria-*` are ignored; anything else fails); `docs/permissions.md` says one true thing about transfers at Forget, checked against the code | `web-browser-refresh` with `WEB_MAIN_APP` | `1` (114/160) | `0` (160/160) |
+| older: late subscription | `subscribe()` rechecks the pairing after every wait and unsubscribes only the subscription it made too late | `web-capture-forget` (rule removed: exit `1`) | `1` | `0` |
+| older: upload row | `stopUploads()` aborts each XHR and clears the map at Forget; a stopped upload says nothing | `web-capture-forget` (rule removed: exit `1`) | `1` | `0` |
+| older: upload cut on the hub | In-flight uploads are tracked and destroyed at Forget: request and file stream, part file cleared, the answer a refusal | `web-forget uploadCut` | `1` (base hub: no tracking) | `0` |
+
+The two "before" runs that are not the base page are the same test with the one rule removed from the fixed code (a scratch driver under `~/orca/tmp/webfix`); the base page cannot reach that assertion because an earlier one fails first. Every removal is listed below.
+
+## The eight rules the review found uncaught (each removed from the fixed code, then restored)
+
+| Rule removed | Test | Mutant | Restored |
+|---|---|---|---|
+| A new pairing clears the unpaired marker | `web-browser-a11y` | `1` | `0` |
+| The check after fetching a file in `shareFile` | `web-browser-a11y` | `1` | `0` |
+| Unread count in the bottom navigation | `web-browser-a11y` | `1` | `0` |
+| Camera dot in the side menu | `web-browser-a11y` | `1` | `0` |
+| The Lock button's permission on Overview | `web-browser-a11y` | `1` | `0` |
+| The Do Not Disturb switch changed on the computer | `web-browser-a11y` | `1` | `0` |
+| Return and Space on a row | `web-browser-a11y` | `1` | `0` |
+| `fileUrl` with no pairing | `web-browser-a11y` | `1` | `0` |
+
+## web-forget under load
+
+Not reproduced here: 3 serial runs, 12 parallel, and 16 parallel beside 8 CPU-burning Node processes all passed. The only load-sensitive waits in the file were fixed times: a 2 s drain timeout for a destroyed response, 200×10 ms polls for a held publish and its answer, and a 450 ms sleep for a state read the hub asks for after 400 ms. A loaded machine can miss all of those while the real event is still coming, so each now waits on its condition (`waitFor`, a 30 s guard on the drain) instead of the clock.
+
+## Exits
+
+| Check | Exit |
+|---|---|
+| All Web suites (`node shared/test/web-*.js`, 14 files, PATH and NODE_PATH as in the task) | `0` each |
+| `web-browser-refresh` with `WEB_MAIN_APP` at main (`20512ffa`) | `0` (160/160; without a baseline 77/77) |
+| `web-browser-a11y` | `0` (422/422; against `td/web724` `1`, 418/422) |
+| `node --check` on every changed JS | `0` |
+
+## Not checked
+
+- No real push service, permission prompt, phone or device: the page runs in headless Chrome with a made-up state, the worker in a VM with Cache Storage.
+- Storage events across real tabs are driven as the event in a VM, not with two windows.
+- The computer cannot be told when no tab is connected at Forget: the docs say the device stays there until it next hears from it; that path is not exercised.
+- The `viewer-*`, `remote-*` and other tests that only mention the shared `web/` assets, and the Mac packaging tests, are outside these two files and were not run.

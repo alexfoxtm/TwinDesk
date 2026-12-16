@@ -184,6 +184,7 @@ class WebHub extends EventEmitter {
     this.pending = new Set(); // sockets before hello/pair
     this.chats = new Map(); // device id -> [items], loaded on first use
     this.streams = new Set(); // open file downloads ({dev, rs, res}): stopped at Forget
+    this.uploads = new Set(); // uploads in flight ({dev, req, out, cut}): stopped at Forget
     this.notifs = []; // this computer's recent notifications, for the pages that show them
     this.clip = { text: '', at: 0, history: [] };
     this.screenDev = null; // the device the screen (or sound) goes to
@@ -510,9 +511,21 @@ class WebHub extends EventEmitter {
     const part = dest + '.twindesk-part';
     // Large chunks: the hub shares Electron's main thread; fewer, bigger writes keep it near the link's speed.
     const out = fs.createWriteStream(part, { highWaterMark: 4 << 20, flags: write ? 'wx' : 'w' });
+    const entry = { dev, req, out, cut: false };
+    this.uploads.add(entry);
     let size = 0, opened = false, error;
+    const untrack = () => this.uploads.delete(entry);
     const discard = (e) => {
-      const done = () => { write?.release(); fail(e); };
+      const done = () => {
+        untrack();
+        write?.release();
+        // Cut at Forget: the device is gone, so the answer is a refusal, not a server error.
+        if (entry.cut) {
+          if (!res.headersSent) { try { res.writeHead(401); res.end(); } catch (_) {} } else { try { res.destroy(); } catch (_) {} }
+          return;
+        }
+        fail(e);
+      };
       if (opened) fs.rm(part, { force: true }, done);
       else done();
     };
@@ -529,11 +542,13 @@ class WebHub extends EventEmitter {
         if (e) return discard(e);
         // The publish can wait too: the device may be gone by its answer.
         if (!this._live(dev)) {
+          untrack();
           write?.release();
           fs.rm(dest, { force: true }, () => {});
           if (!req.aborted) { res.writeHead(401); res.end(); }
           return;
         }
+        untrack();
         write?.release();
         if (req.aborted) return;
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1461,6 +1476,14 @@ class WebHub extends EventEmitter {
       this.streams.delete(s);
       try { s.rs.destroy(); } catch (_) {}
       try { s.res.destroy(); } catch (_) {}
+    }
+    // An upload still coming from this device stops here too: its request and file are cut, and its
+    // part file cleared by the same discard path as an ordinary abort.
+    for (const up of [...this.uploads]) if (up.dev.id === id) {
+      this.uploads.delete(up);
+      up.cut = true;
+      try { up.req.destroy(); } catch (_) {}
+      try { up.out.destroy(); } catch (_) {}
     }
     this.chats.delete(id);
     fs.rm(this._chatFile(id), { force: true }, () => {});

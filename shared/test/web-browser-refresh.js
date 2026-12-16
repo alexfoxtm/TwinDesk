@@ -7,8 +7,9 @@
 // computer, a reconnect, Forget, the message box growing and shrinking, and the Send and Camera
 // previews through start, new stream, stop, start again are checked too.
 // WEB_APP=<path> runs another copy of the page. With WEB_MAIN_APP=<path to main's web/app.js> the
-// same run happens on both and every result is
-// compared: main may write more and lose focus, nothing else may differ.
+// same run happens on both and every result is compared: the only differences allowed are the
+// accessibility attributes this change adds (role, tabindex and aria-*); main may write more and
+// lose focus; anything else fails.
 // Run with: node shared/test/web-browser-refresh.js
 // CHROME overrides the browser path. Skipped only without Chrome or without WebSocket.
 'use strict';
@@ -346,6 +347,19 @@ async function scenario() {
     for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) { const d = firstDiff(a[k], b[k], `${at}/${k}`); if (d) return d; }
     return null;
   };
+  // The intended differences from main, listed: this change adds accessibility attributes - roles,
+  // tab stops, names and states - to controls that had none. Exactly those attribute names are
+  // ignored when the two pages are compared; any other difference, a node, text or other attribute,
+  // still fails.
+  const A11Y_ATTR = (k) => k === 'role' || k === 'tabindex' || k.startsWith('aria-');
+  const intended = (n) => {
+    if (n === null || typeof n !== 'object') return n;
+    if (Array.isArray(n)) return n.map(intended);
+    const out = {};
+    for (const [k, v] of Object.entries(n)) out[k] = k === 'attrs' ? Object.fromEntries(Object.entries(v).filter(([a]) => !A11Y_ATTR(a))) : intended(v);
+    return out;
+  };
+  const same = (a, b) => JSON.stringify(intended(a)) === JSON.stringify(intended(b));
   let failed = 0, checks = 0;
   const check = (name, ok, detail) => { checks++; if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok || detail === undefined ? '' : '  ' + JSON.stringify(detail).slice(0, 400)}`); };
   try {
@@ -387,15 +401,15 @@ async function scenario() {
         check('main writes on the unchanged push (the check can see writes)', main.results.every((r) => r.same > 0), main.results.map((r) => [r.name, r.same]));
         for (let i = 0; i < cand.results.length; i++) {
           const a = main.results[i], b = cand.results[i];
-          check(`${b.name}: the first draw is main's`, JSON.stringify(a.draw) === JSON.stringify(b.draw), firstDiff(a.draw, b.draw));
+          check(`${b.name}: the first draw is main's`, same(a.draw, b.draw), firstDiff(a.draw, b.draw));
           for (const label of Object.keys(b.changes)) {
-            check(`${b.name}: ${label} is main's`, JSON.stringify(a.changes[label].snap) === JSON.stringify(b.changes[label].snap), { diff: firstDiff(a.changes[label].snap, b.changes[label].snap), mainStage: a.changes[label].stage, candStage: b.changes[label].stage });
+            check(`${b.name}: ${label} is main's`, same(a.changes[label].snap, b.changes[label].snap), { diff: firstDiff(a.changes[label].snap, b.changes[label].snap), mainStage: a.changes[label].stage, candStage: b.changes[label].stage });
           }
         }
-        check('another computer is main\'s', JSON.stringify(main.otherComputer) === JSON.stringify(cand.otherComputer));
-        check('offline is main\'s', JSON.stringify(main.offline) === JSON.stringify(cand.offline));
-        check('reconnected is main\'s', JSON.stringify(main.online) === JSON.stringify(cand.online));
-        check('Forget is main\'s', JSON.stringify(main.forgotten) === JSON.stringify(cand.forgotten));
+        check('another computer is main\'s', same(main.otherComputer, cand.otherComputer));
+        check('offline is main\'s', same(main.offline, cand.offline));
+        check('reconnected is main\'s', same(main.online, cand.online));
+        check('Forget is main\'s', same(main.forgotten, cand.forgotten));
         check('the Notifications switch is main\'s', JSON.stringify(main.notifOff) === JSON.stringify(cand.notifOff), { main: main.notifOff, cand: cand.notifOff });
         check('Ring is main\'s', JSON.stringify(main.ring) === JSON.stringify(cand.ring), { main: main.ring, cand: cand.ring });
         check('the message box heights are main\'s', JSON.stringify(main.grow) === JSON.stringify(cand.grow), { main: main.grow, cand: cand.grow });

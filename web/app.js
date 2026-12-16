@@ -186,12 +186,15 @@
     let r;
     if (onclick && ctl) {
       // The row holds real controls: it is not one button around them (a button in a button).
-      // The name and the action go on the text, and the controls stay their own.
+      // The name and the action go on the text, and the controls stay their own. The whole row
+      // still reacts to a tap, as it did before the text became the named control, except on a
+      // real control of its own: one press must act once, never twice (the text's click reaches
+      // the row too, so only the row acts on a pointer).
       text.setAttribute('role', 'button');
       text.setAttribute('tabindex', '0');
-      text.onclick = onclick;
       text.onkeydown = press;
-      r = el('div', { class: 'row click' }, [text, el('div', { class: 'ctl' }, [].concat(ctl))]);
+      const control = (n) => !!(n && n.closest && n.closest('.ctl') && n.closest('button,a[href],input,select,textarea,[role="switch"],[role="checkbox"],[role="radio"],[role="slider"],[tabindex]'));
+      r = el('div', { class: 'row click', onclick: (e) => { if (!control(e.target)) onclick(e); } }, [text, el('div', { class: 'ctl' }, [].concat(ctl))]);
     } else {
       // A row that does something is a control: in the Tab order, named by its text, and opened
       // by Return or Space as a button is.
@@ -260,7 +263,7 @@
       const back = again;
       for (const i of step) again = again && again.children[i];
       if (!again || !again.focus) again = back;
-      if (again) { again.focus(); if (sel && again.setSelectionRange) again.setSelectionRange(sel[0], sel[1], sel[2]); }
+      if (again) { again.focus({ preventScroll: true }); if (sel && again.setSelectionRange) again.setSelectionRange(sel[0], sel[1], sel[2]); }
     }
     if (box.scrollTop !== top) box.scrollTop = top;
   }
@@ -386,6 +389,24 @@
   // ---------------------------------------------------------------- the address: pairing, upgrade
   const hashParams = () => new URLSearchParams(location.hash.slice(1));
   const query = new URLSearchParams(location.search);
+  // A pairing this tab was told to leave ("Use another computer"): another tab that still has it
+  // must not write it back here, and this tab must not adopt it again on a reload. Kept for this
+  // tab only (session storage), hashed so no second copy of the key stays behind.
+  const FORGOT_KEY = 'twindesk.web.forgot';
+  function forgottenHere() { try { return JSON.parse(sessionStorage.getItem(FORGOT_KEY) || 'null'); } catch (_) { return null; } }
+  function keyHash(c) { return hex(sha256(utf8((c && c.key) || ''))); }
+  function isForgotten(c) { const f = forgottenHere(); return !!(f && c && c.id && f.id === c.id && f.keyHash === keyHash(c)); }
+  function rememberForgotten(c) {
+    try { if (c && c.id) sessionStorage.setItem(FORGOT_KEY, JSON.stringify({ id: c.id, keyHash: keyHash(c) })); } catch (_) {}
+  }
+  // Whether the pairing saved in this browser is the one this tab holds. Another tab may have
+  // forgotten it or paired this browser with another computer since: then what is saved, and the
+  // push subscription, marker and notifications with it, belongs to that other pairing, not this
+  // tab. Nothing saved claims nothing, so this tab's own leftovers are still its to clear.
+  function savedPairingIsMine() {
+    const saved = load().creds;
+    return !saved || !!(S.creds && saved.id === S.creds.id && saved.key === S.creds.key);
+  }
   // A .local name's first lookup can take a few seconds (mDNS); an address answers at once.
   async function reachable(base, ms = 2500) {
     const ctl = new AbortController();
@@ -499,6 +520,13 @@
     S.pc = stored.pc || null;
     S.pairCode = (h.get('pair') || '').replace(/\D/g, '').slice(0, 6);
     S.pairQk = (h.get('qk') || '').replace(/[^0-9a-f]/g, '').slice(0, 64); // the QR code's key with it
+    // A tab told to use another computer is not paired again by a reload: another tab may have
+    // written the old pairing back.
+    if (S.creds && isForgotten(S.creds)) {
+      const o = load();
+      if (isForgotten(o.creds)) { delete o.creds; save(o); }
+      S.creds = null;
+    }
   }
 
   // The address carries the pairing: the Home Screen app is added with it.
@@ -518,18 +546,23 @@
     // The pairing is gone: the viewer has nothing left to reconnect to, and what this device was
     // sharing (camera, microphone, screen) or hearing from the computer stops here too, quietly.
     // Its push subscription, shown notifications and badge go too; a computer that is only away
-    // keeps them (this is not the offline path).
+    // keeps them (this is not the offline path). Only while the saved pairing is this tab's own:
+    // another tab's newer pairing keeps its subscription, marker, notifications and saved record.
     closeOverlay(true);
     stopCam(true); stopMic(true); stopScr(true); stopListen(true);
-    // The worker is told first, so a push that arrives meanwhile shows nothing; then the
-    // subscription goes, then what was shown.
-    markPairing(false);
-    unsubscribePush();
-    clearShownNotifications();
+    stopUploads();
+    const mine = savedPairingIsMine();
+    if (mine) {
+      // The worker is told first, so a push that arrives meanwhile shows nothing; then the
+      // subscription goes, then what was shown.
+      markPairing(false);
+      unsubscribePush();
+      clearShownNotifications();
+      const o = load();
+      delete o.creds;
+      save(o);
+    }
     blobs.clear(); // a file fetched for the old pairing is not offered again
-    const o = load();
-    delete o.creds;
-    save(o);
     S.creds = null;
     S.chat = [];
     S.conn = 'pairing';
@@ -918,6 +951,21 @@
     }
   });
   addEventListener('online', () => { tries = 0; wakeSocket(); connect(); });
+  // Another tab of this browser forgot the pairing, or paired it with another computer. This tab
+  // drops it too, and never adopts what the other tab wrote: a tab the person told to use another
+  // computer keeps that choice across a reload. While a socket with that key is still here, the
+  // computer is told as well, so a Forget it never heard (it was away) still reaches it.
+  addEventListener('storage', (e) => {
+    if (e.key !== STORE) return;
+    const saved = load().creds;
+    if (forgottenHere()) {
+      if (isForgotten(saved)) { const o = load(); delete o.creds; save(o); }
+      return;
+    }
+    if (!S.creds || (saved && saved.id === S.creds.id && saved.key === S.creds.key)) return;
+    if (online()) send({ t: 'forget' });
+    dropCreds('');
+  });
 
   // ---------------------------------------------------------------- the frame
   const PAGES = [
@@ -1003,7 +1051,7 @@
           const p = PAGE[id] || { title: tr('More'), icon: 'more' };
           const count = id === 'more' && S.unseen ? el('i', { class: 'count', text: String(Math.min(99, S.unseen)) }) : null;
           const live = id === 'receive' && S.screen.on ? el('span', { class: 'dot' }) : null;
-          return el('button', { class: on ? 'on' : '', 'aria-current': on ? 'page' : undefined, onclick: () => (id === 'more' ? showMore() : show(id)) }, [
+          return el('button', { class: on ? 'on' : '', 'aria-current': on ? 'page' : undefined, 'data-more': id === 'more' ? '1' : undefined, onclick: () => (id === 'more' ? showMore() : show(id)) }, [
             el('span', { class: 'pill' }, [icon(p.icon, 24), count, live]), el('span', { text: p.short || p.title }),
           ]);
         }));
@@ -1079,7 +1127,7 @@
 
   // The menu keeps the keyboard: the first control takes focus when it opens, and Escape goes
   // back to the page with focus on the More button that opened it.
-  const moreButton = () => [...document.querySelectorAll('nav button, .side button')].find((n) => (n.textContent || '').trim() === tr('More'));
+  const moreButton = () => document.querySelector('nav button[data-more], .side button[data-more]');
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !more) return;
     e.preventDefault();
@@ -1717,7 +1765,8 @@
       x.from === 'pc' ? saveBtn(x) : el('span', { class: 'muted', text: '✓' }),
     ]);
     const ext = el('span', { class: 'ext', text: (x.file.name.split('.').pop() || 'file').slice(0, 4) });
-    if (isImage(x.file.name) && !/heic$/i.test(x.file.name)) ext.replaceChildren(el('img', { src: fileUrl(x, true), alt: '', loading: 'lazy', onerror: function () { this.remove(); } }));
+    const preview = isImage(x.file.name) && !/heic$/i.test(x.file.name) ? fileUrl(x, true) : '';
+    if (preview) ext.replaceChildren(el('img', { src: preview, alt: '', loading: 'lazy', onerror: function () { this.remove(); } }));
     r.prepend(ext);
     r.dataset.k = x.id;
     return r;
@@ -1730,7 +1779,13 @@
   // so a large one asks for a second tap.
   const blobs = new Map();
   function saveBtn(x) {
-    if (!(ME.mobile && navigator.canShare)) return el('a', { class: 'btn small soft', href: fileUrl(x), download: x.file.name, text: tr('Save') });
+    const href = fileUrl(x);
+    if (!href) { // no pairing: a Save would download the page itself under the file's name
+      const b = el('button', { class: 'btn small soft', type: 'button', text: tr('Save') });
+      b.disabled = true;
+      return b;
+    }
+    if (!(ME.mobile && navigator.canShare)) return el('a', { class: 'btn small soft', href, download: x.file.name, text: tr('Save') });
     const b = btn(tr('Save'), null, 'small soft');
     b.onclick = () => shareFile(x, b);
     return b;
@@ -1991,16 +2046,29 @@
     const files = () => S.chat.filter((x) => x.file && x.kind === 'files');
     const incoming = () => files().filter((x) => x.from === 'pc').reverse();
     // Save All: one download each on a computer; on a phone the share sheet takes them together.
+    // The pairing can be forgotten (or changed) while the files are fetched or between the
+    // downloads: each step asks whether it is still the one that started, and an empty link is
+    // never clicked (it would save the page itself under the file's name).
     saveAll.onclick = async () => {
+      const cred = S.creds;
       const list = incoming().filter((x) => !x.file.saved);
-      if (!list.length) return;
+      if (!cred || !list.length) return;
       if (ME.mobile && navigator.canShare) {
         try {
           const fs = await Promise.all(list.map(async (x) => new File([await (await fetch(fileUrl(x))).blob()], x.file.name)));
+          if (S.creds !== cred) return; // fetched for a pairing that is gone
           if (navigator.canShare({ files: fs })) return void (await navigator.share({ files: fs }));
-        } catch (e) { if (e && e.name === 'AbortError') return; }
+        } catch (e) { if (e && e.name === 'AbortError') return; if (S.creds !== cred) return; }
       }
-      list.forEach((x, i) => setTimeout(() => { const a = el('a', { href: fileUrl(x), download: x.file.name }); document.body.append(a); a.click(); a.remove(); }, i * 400));
+      list.forEach((x, i) => setTimeout(() => {
+        if (S.creds !== cred) return;
+        const href = fileUrl(x);
+        if (!href) return;
+        const a = el('a', { href, download: x.file.name });
+        document.body.append(a);
+        a.click();
+        a.remove();
+      }, i * 400));
     };
     let shown = '';
     let seen = 0;
@@ -2159,6 +2227,14 @@
   // Progress repaints at most 5 times a second: repainting on every event slows a phone's upload.
   let progT = null;
   const progressSoon = () => { if (!progT) progT = setTimeout(() => { progT = null; refresh('files', 'drop'); }, 200); };
+  // A lost pairing ends its uploads: the request is aborted and its row goes, so nothing keeps
+  // sending for a device that is gone and the row never shows under the next pairing.
+  function stopUploads() {
+    if (!S.uploads.size) return;
+    for (const u of S.uploads.values()) { try { if (u.x) u.x.abort(); } catch (_) {} }
+    S.uploads.clear();
+    refresh('files', 'drop');
+  }
   function upload(files, stay, to) {
     if (!needOnline()) return;
     if (!stay && cur !== 'files' && cur !== 'drop') go('files');
@@ -2167,10 +2243,12 @@
       const u = { name: f.name || 'photo.jpg', size: f.size, sent: 0, to: to === 'drop' ? 'drop' : 'files' };
       S.uploads.set(id, u);
       const x = new XMLHttpRequest();
+      u.x = x;
       x.open('POST', `/api/up?name=${encodeURIComponent(u.name)}&t=${encodeURIComponent(S.creds.token)}${to === 'drop' ? '&to=drop' : ''}`);
       x.upload.onprogress = (e) => { u.sent = e.loaded; progressSoon(); };
       x.onloadend = () => {
-        S.uploads.delete(id);
+        // Stopped at Forget (its row already gone): say nothing about it.
+        if (!S.uploads.delete(id)) return;
         if (x.status !== 200) toast(tr('Could not send {name}', { name: u.name }));
         else haptic();
         refresh('files', 'drop', 'overview');
@@ -2569,8 +2647,9 @@
 
   function forgetHere() {
     if (S.creds && online()) send({ t: 'forget' });
+    // This tab is told to use another computer: another tab must not bring the pairing back here.
+    rememberForgotten(S.creds);
     stopCam(true); stopMic(true); stopListen();
-    unsubscribePush();
     dropCreds('');
   }
 
@@ -2984,13 +3063,22 @@
   }
   async function subscribe(loud) {
     if (!canPush() || !S.pc || !S.pc.vapid) return false;
+    const cred = S.creds;
     try {
       const reg = swReg || (await navigator.serviceWorker.ready);
+      // A prompt or a worker start can wait: a pairing that is gone by now makes no subscription,
+      // and one made too late is removed again instead of outliving it.
+      if (S.creds !== cred) return false;
       let sub = await reg.pushManager.getSubscription();
+      if (S.creds !== cred) return false; // an existing one may belong to the newer pairing: leave it
       // A subscription for another computer's key (this page served by another one before): anew.
       const key = sub && sub.options && sub.options.applicationServerKey;
       if (sub && key && btoa(String.fromCharCode(...new Uint8Array(key))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== S.pc.vapid) { await sub.unsubscribe(); sub = null; }
-      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(S.pc.vapid) });
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(S.pc.vapid) });
+        if (S.creds !== cred) { await sub.unsubscribe().catch(() => {}); return false; }
+      }
+      if (S.creds !== cred) return false;
       send({ t: 'push.sub', sub: sub.toJSON(), alerts: S.alerts || undefined });
       if (loud) toast(tr('Push notifications from {name} are on', { name: pcName() }));
       return true;

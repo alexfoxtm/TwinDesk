@@ -2,7 +2,7 @@
 // What a Web Hub leaves when a device is forgotten while its work is still running: a Shortcuts
 // clipboard read answers nothing, a clipboard alert does not fire, a download is cut and records
 // nothing, another device's download still finishes, and waiting work commits nothing.
-// Run with: node shared/test/web-forget.js [shortcut|shortcutPost|alert|alertPush|download|range|other|devState|chatAdd|uploadPublish]
+// Run with: node shared/test/web-forget.js [shortcut|shortcutPost|alert|alertPush|download|range|other|devState|chatAdd|uploadPublish|uploadCut]
 'use strict';
 
 const assert = require('assert');
@@ -16,7 +16,7 @@ const { Readable, Writable } = require('stream');
 
 let WebHub;
 try {
-  ({ WebHub } = require('../web/webhub.js'));
+  ({ WebHub } = require(process.env.WEBHUB || '../web/webhub.js'));
 } catch (e) {
   // Only a missing ws (installed by the hosted job; a bare checkout may lack it) skips. Anything
   // else - the hub gone, a syntax error, a missing fork module - is a failure, never a skip.
@@ -28,6 +28,14 @@ try {
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-webforget-'));
 const tick = () => new Promise((r) => setImmediate(r));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Wait for the real condition, not a fixed sleep: a loaded machine only delays it.
+const waitFor = async (what, cond, ms = 30000) => {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(10);
+  }
+};
 
 function hubWith(opts = {}) {
   const hub = new WebHub({
@@ -64,6 +72,8 @@ function get(port, token, fid, headers = {}) {
 }
 
 // The end of a response: what was received, whether it was complete, and whether it never ended.
+// The guard is long: what matters is the close the destroyed stream sends, and a loaded machine
+// may take a while to deliver it, so it is not mistaken for a cut that never came.
 function drain(res) {
   return new Promise((resolve) => {
     let n = 0, done = false;
@@ -73,7 +83,7 @@ function drain(res) {
     res.on('close', () => end(false));
     res.on('error', () => end(false));
     res.resume();
-    setTimeout(() => end(true), 2000);
+    setTimeout(() => end(true), 30000);
   });
 }
 
@@ -295,8 +305,8 @@ async function devState() {
   hub._message(ws, { t: 'dev.do', do: 'ring' });
   assert.ok(answers.length >= 2, 'two state reads are waiting');
   hub.forget(dev.id);
-  for (const answer of answers) answer({ t: 'dev.state', can: {}, state: {} });
-  await sleep(450); // dev.do asks for its state after 400 ms
+  // dev.do asks for its state after 400 ms: wait for that read, however loaded the machine is.
+  await waitFor('the dev.do state read', () => answers.length >= 3);
   for (const answer of answers) answer({ t: 'dev.state', can: {}, state: {} });
   await sleep(100);
   assert.strictEqual(sentWs.filter((m) => m.t === 'dev.state').length, 0, 'no state to the waiting socket');
@@ -328,11 +338,10 @@ async function uploadPublish() {
     hub._upload(req, res, new URL('http://x' + req.url));
     req.push(Buffer.from('payload'));
     req.push(null);
-    for (let i = 0; i < 200 && !held; i++) await sleep(10);
-    assert.ok(held, 'the publish is waiting');
+    await waitFor('the publish', () => held);
     hub.forget(dev.id);
     held();
-    for (let i = 0; i < 200 && !res.done; i++) await sleep(10);
+    await waitFor('the refusal', () => res.done);
     assert.notStrictEqual(res.code, 200, 'the late upload is refused');
     assert.ok(!fs.existsSync(path.join(recv, 'late.txt')), 'and its file is not kept');
   } finally {
@@ -340,8 +349,32 @@ async function uploadPublish() {
   }
 }
 
+// 4: an upload still coming at Forget is cut: its request and file stream stop, its part file is
+// cleared, nothing is delivered, and the answer is a refusal.
+async function uploadCut() {
+  const { hub, dev } = hubWith();
+  const recv = fs.mkdtempSync(path.join(dir, 'recv-'));
+  hub.receivedDir = () => recv;
+  const req = new Readable({ read() {} });
+  req.headers = { 'x-twindesk-token': hub._token(dev), 'content-type': 'text/plain' };
+  req.url = '/api/upload?name=cut.txt';
+  const res = { headersSent: false, writeHead(code) { this.code = code; this.headersSent = true; }, end(body) { this.body = String(body || ''); this.done = true; }, destroy() { this.destroyed = true; } };
+  hub._upload(req, res, new URL('http://x' + req.url));
+  req.push(Buffer.from('payload'));
+  const part = path.join(recv, 'cut.txt.twindesk-part');
+  await waitFor('the part file', () => fs.existsSync(part));
+  assert.strictEqual(hub.uploads.size, 1, 'the upload is in flight');
+  hub.forget(dev.id);
+  assert.strictEqual(req.destroyed, true, 'its request is destroyed at Forget');
+  await waitFor('the answer', () => res.done || res.destroyed);
+  assert.notStrictEqual(res.code, 200, 'the cut upload is refused');
+  assert.ok(!fs.existsSync(path.join(recv, 'cut.txt')), 'nothing is delivered');
+  await waitFor('the part file to go', () => !fs.existsSync(part));
+  assert.strictEqual(hub.uploads.size, 0, 'and nothing stays tracked');
+}
+
 (async () => {
-  const all = { shortcut, shortcutPost, alert, alertPush, pushResult, restart, download, range, flush, other, devState, chatAdd, uploadPublish, streamError };
+  const all = { shortcut, shortcutPost, alert, alertPush, pushResult, restart, download, range, flush, other, devState, chatAdd, uploadPublish, uploadCut, streamError };
   const pick = process.argv[2];
   if (pick && !all[pick]) throw new Error(`unknown test ${pick}`);
   for (const [name, fn] of Object.entries(all)) if (!pick || pick === name) { await fn(); console.log(`web-forget ${name}: ok`); }
