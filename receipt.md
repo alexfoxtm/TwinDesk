@@ -13378,3 +13378,46 @@ The source commit tested on the host Node 26.15.0 because the 22.24.0 pin was no
 - Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
 - The scratch tree holds only `bd37254a`'s `shared/ui-pfiles.js` with this tree's test and `shared/ui-share-lists.js`, so it is not a full merge.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git actions are the fast-forward to `bd37254a` and one local commit.
+
+---
+
+# Receipt: Phone Files browser collection and inline-editor focus (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-8aeb2d44-8cf022e7f71f2629`, branch `t3/pfiles-receipt-abort`.
+- Base: `68c6082e`, clean.
+- Files: `shared/ui-pfiles.js`, `shared/test/ui-pfiles.js`, `docs/tests.md`, this receipt. No other runtime file.
+
+## Change
+
+- `shared/ui-pfiles.js`: the row-checkbox restore no longer calls `list.children.find`. A browser's `children` is an HTMLCollection without Array methods, so it iterates the collection instead, as the in-place selection update already did.
+- The inline editor's deferred `setTimeout` is gone. `paint()` focuses the rebuilt field synchronously after insertion, only when the field is newly opened or already had the keyboard, and only a newly opened field gets the default selection: a rebuild never moves the caret of the field being edited. This keeps focus through a listing that arrives before the first focus and through two successive listings, and still leaves the field alone once the person has moved elsewhere.
+- A focused row checkbox is restored even while another row's editor is open (the `!editing` guard is gone). The checkbox is restored first; a newly opened editor still takes the keyboard.
+- The editor state records the row's kind and closes when the same name comes back as the other kind, so a file that becomes a folder is not edited as one.
+
+## Regression first
+
+`shared/test/ui-pfiles.js`, in the two existing focus cases from `68c6082e`:
+
+- The same-folder row checkbox case wraps the list's `children` as a browser collection without `Array#find` (the fixture's plain Array hid the bug), and pins a focused checkbox restored while another row's editor is open.
+- The inline field case pins a listing before the field's first focus, two successive listings, and a file returning as a same-name folder closing its editor.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; host node v26.15.0; logs in `~/orca/tmp/t3-pfiles-hold-logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Base red, default (pinned), `68c6082e` source with this test | `node shared/test/ui-pfiles.js` | `1` (2 fail: `list.children.find is not a function`, and the field lost focus before its first timer) |
+| Mutant, `!editing` guard restored | `node shared/test/ui-pfiles.js` | `1` (`the checkbox keeps focus while another row is edited`) |
+| Mutant, kind check removed | `node shared/test/ui-pfiles.js` | `1` (`a same-name folder closes the stale editor`) |
+| Default, fixed (pinned) | `node shared/test/ui-pfiles.js` | `0` (13 tests: 12 pass, 0 fail, 1 skipped) |
+| Benchmark, fixed (pinned) | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (13 pass, 0 fail) |
+| Default, fixed (host 26.15.0) | `node shared/test/ui-pfiles.js` | `0` (12 pass, 0 fail, 1 skipped) |
+| Benchmark, fixed (host) | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (13 pass) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader; focus is the stub's `document.activeElement`. The browser collection is modeled by removing `find` from the fixture array, not by using a real HTMLCollection.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
+- The red and mutant trees hold only a copy of `shared/ui-pfiles.js` with this tree's `shared/ui-share-lists.js` and test, so they are not full merges.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
