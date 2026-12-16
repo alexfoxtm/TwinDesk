@@ -519,6 +519,12 @@ on Android): files sent while no device is connected, a batch's rest after Pause
 dropped connection cut off. Only the paths are kept, never copies. Nothing polls: the outbox is
 looked at when a device connects.
 
+On the computers, an entry is kept for one device and one pairing lifetime (`peer`, `pair` in the
+saved entry): a new pairing that takes the same device id in the session slot is offered, sent,
+resumed and settled nothing of it. Forget drops that device's entries and the last-connected record
+they would otherwise wait on. An entry saved before the pairing was recorded goes only to a session
+with no pairing identity to tell it apart. Android's `Files.Waiting` names only the computer.
+
 - **`file.cancel {id, pause: true}`:** the sender paused its batch. The receiver drops that file as
   for a cancel, ends the batch without `files.done` and remembers its folders.
 - **`file.offer {…, cont}`:** a batch that carries on an earlier one. `cont` is the first batch's id.
