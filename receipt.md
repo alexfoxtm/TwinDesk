@@ -19616,3 +19616,82 @@ case:
   its decisions only), and a real phone.
 - Every `shared/test/*.js` except `movebench.js` was run: all pass. `mac/mesh/test/phones.test.js`
   and `streams.test.js` pass with `NODE_PATH` set to the Mac checkout's `node_modules`.
+
+---
+
+# Receipt: ReZume round 2, lane 699 (private windows, the phone halves)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-05987fc1-a97a8de2b285631c`
+- Branch: `t3/699-rezume2`, from `t3/699-rezume` (`3c4f4551`).
+- Code head: `81caea91`; this receipt commit is on top.
+
+## Private windows (Mac)
+
+`mac/activity.js`:
+
+- The script's body is `front(argv, env)`, a plain function embedded in `SCRIPT`
+  (`const front = ${front};`); `run` calls it with the real `Application`, `$.NSWorkspace`,
+  `ObjC` and the two tables. A test therefore runs the same text osascript gets, in node's vm.
+- For the Chromium family (Chrome, Edge, Brave, Vivaldi, Opera, Arc, Chromium) the front window's
+  `mode` is read before its tab: `incognito` (or `private`) answers `{private: true}` with no url,
+  no title and no document, and returns before the System Events fallback.
+- `fromFront(r, …)` (the meaning of an answer, taken out of `detect`) refuses a private answer
+  first: nothing as a page, an app, a window or a document, and `tabOf` (session file or
+  History) is not asked.
+- A browser whose window has no `mode`, or one that throws, is read as before.
+- `mac/mesh/main.js` uses the same `create()`, so this covers both modes.
+
+Safari: `sdef /Applications/Safari.app` (read only) extends the standard window with `current tab`
+only; it has no private-window property. `docs/rezume.md` now says so, and says Firefox (read
+through System Events) can't be told apart either.
+
+Test `shared/test/activity-private.js` runs the whole `SCRIPT` in node's vm with fake
+`Application`, `$` and `ObjC`:
+
+| Tree | Exit |
+|---|---|
+| `3c4f4551` (before) | 1 |
+| this branch | 0 |
+| this branch, the private rule removed in a scratch copy | 1 (`AssertionError: com.google.Chrome`) |
+
+## The phone halves
+
+### Android (`Rezume.kt`, `Input.kt`, and the accessibility service)
+
+| Case | Verdict | Fix | Test | Before → after |
+|---|---|---|---|---|
+| Read while off here or there | Right for the pair's switch (`timers` already needed the computer's ReZume on); broken for Accessibility: the watch stayed armed and its 12 s safety read kept firing after the service left | `rezumeWantsWatch` also needs Accessibility; `InputService.onUnbind/onDestroy` calls `accessibilityChanged()` | `theWatchNeedsEverySwitchAndAccessibility` | no helper → ok |
+| A private/incognito tab offered | Broken: a private Chrome window's address was offered | Chrome's own incognito resource ids (address bar badge, private new-tab icon and title) refuse it; page text never counts | `aPrivateWindowIsOnlyWhatChromeMarks` | no helper → ok |
+| Sent after Forget or a reconnect | `onWelcome` clears `outId`, `outKey`, `seenKey`, `incoming`, tree cache; `last` and `dismissed` stay (as on the Mac, within TTL) | none | | |
+| Taken twice | The phone still sends `rz.take` twice for two taps; the computer (round 1) now answers once | none here | | |
+| Opened late after the switch went off | Broken: the arriving file still opened | `rezumeTakesFile` in `opened` | `aDocumentIsOpenedOnlyWhileOnAndReceiving` | no helper → ok |
+| A url or title in a log | Right: only the kind, the package, and view ids are logged | none | | |
+| A shared link from the share sheet | Broken: the raw regex match went, unnormalized (e.g. `https://` with no host, or over 8192) | `Rezume.linkIn` = the match through `normalize` | `RezumeLinkTest` (Robolectric, real `Uri`) | no helper → ok |
+| A loaded private Chrome page | Can't be seen: Chrome hides the badge there (its tab grid is the evidence, and that needs a tap) | documented in `docs/rezume.md` | | |
+
+Full unit suite through the compile slot (`andr.sh`, `:app:testFullDebugUnitTest --offline`):
+**561 tests, 0 failed, 1 skipped, exit 0** (with `@Config(sdk = [34], manifest = Config.NONE)`
+for `RezumeLinkTest`; the module's `targetSdk` 36 is beyond the installed Robolectric).
+
+A removed-rule run (the four call sites reverted in a scratch worktree, the helpers kept) still
+passed, so the decision tests alone don't notice a reverted call site. A source check,
+`theDecisionsAreTheOnesTheReaderUses`, was added to tie each helper to its call site, but it was
+**not run**: the compile-slot script was removed with its scratchpad before the next run. Its four
+strings were checked against `Rezume.kt` with grep, and its `File("src/main/...")` path follows
+`ProfileAppsTest`. Its exit code is a claim, not evidence.
+
+### iPhone
+
+`rg -i rezume ios` finds one line: `ios/TwinDesk/Core/Files.swift:354` allows `drop: 'rezume'` as a
+received file. The iPhone has no ReZume reader, offerer or policy, so the questions (read while
+off, a private tab, taken twice, opened late, timers, logs) have no code to apply to: it is a plain
+file receive with the same size and name checks as any drop. `python3 ios/test/run-files-transfer-typecheck.py`
+and `python3 ios/test/run-files-view.py` pass.
+
+## Not checked
+
+- The JXA at run time: no osascript against real apps, and nothing of this Mac's front app was read.
+- A real Android device or emulator: the incognito markers by Chrome version, the notification tap,
+  and the loaded private page. The tests are JVM only.
+- The iPhone on a device or simulator.
+- The source check above, unrun.
