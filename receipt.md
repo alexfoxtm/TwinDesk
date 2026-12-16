@@ -19521,3 +19521,21 @@ so they are only read, not tested.
 - Menus and NavigationLinks were read by hand but are outside the check.
 - The Deck (`DeckView.swift`), `ShareScreen.swift`, `DropIn.swift`, `ShareIn.swift` and the listed
   Core files were not changed; their faults go to their lanes.
+
+---
+
+# Receipt: who reviews, from 2026-12-16 11:25 AM ET
+
+- Owner's order: every Astra (reviewer) role runs on Opus 5.5 at high effort through Claude-Almatech
+  (`providerInstanceId: claudeAgent`, `model: claude-opus-5-5`). Never the OpenCode model
+  `openai/gpt-6.3-astra`, and never Claude-3205 (`claudeAgent_almatech`).
+- Writers stay SubQ Savant on OpenCode. One reviewer at a time, for major changes; a session never
+  reviews code it wrote.
+- This replaces the 11:17 AM ET note that allowed SubQ as the reviewer.
+- Why: the OpenCode `openai/*` route bills the owner's OpenAI API key.
+- Moved: review 668 (Web page and Android TV after Forget). It was stopped on the OpenCode route at
+  11:17 AM ET with no verdict; a SubQ session (670) took it over and was stopped at 11:25 AM ET, also
+  with no verdict. An Opus 5.5 high session on `claudeAgent` continues it at `5f3c7aba`. The notes,
+  probes and both threads are kept.
+- The Astra reviews finished earlier on 2026-12-16 (the last one is 667) ran on the OpenCode route.
+  Their findings stand.
