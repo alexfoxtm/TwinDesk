@@ -21394,10 +21394,15 @@ the trailing dots/spaces strip removed makes group 2 exit 1 (`../../evil.txt` ge
 
 ## Reported, not changed
 
-- **The route error log writes the whole request URL** (`_route`'s catch: `${req.method} ${req.url}`), so a
-  rejected upload would keep its `sessionId`, `fileId` and token. It is unreachable today (nothing in
-  `_route` throws for the upload route), so no failing test was written; the Android core already logs
-  `path` without the query (`LocalSendCore.kt:841,867`). Fixing it is `url.pathname` in that one line.
+- **The route error log wrote the whole request URL** (`_route`'s catch: `${req.method} ${req.url}`), so a
+  request that failed there kept its query: a `sessionId`, `fileId`, token and file name. It is reachable:
+  an absolute-form target with an out-of-range port makes `new URL` throw `ERR_INVALID_URL` in `_route`,
+  after `allow()`. Fixed: that line now logs the method and the path only (`requestPath(req.url)`).
+  `shared/test/localsend-hardening.js` group 7 sends
+  `http://127.0.0.1:99999/api/localsend/v2/upload?sessionId=s&fileId=f&token=TOKENMARKER12345` and a
+  `fileName=secret-file-name.txt` variant, gets 500 for each, and asserts the log holds neither marker;
+  with `req.url` restored the test exits 1. The Android core already logs `path` without the query
+  (`LocalSendCore.kt:841,867`).
 - **An empty `files` map in the 200 answer is shown as `done`** with nothing sent (`_run` subtracts each
   skipped file's size). The person sees a finished transfer with 0 bytes; the existing partial case is
   pinned as done too, so this is an owner's product decision, not a defensive fault.

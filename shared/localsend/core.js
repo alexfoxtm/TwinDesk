@@ -397,6 +397,16 @@ const hashFile = (file) => new Promise((resolve, reject) => {
   fs.createReadStream(file).on('data', (c) => h.update(c)).on('end', () => resolve(h.digest('hex'))).on('error', reject);
 });
 
+// The path of a request target, for a log line: the query is dropped (it can carry a session token
+// and a file name) and the raw target is never logged. new URL throws on an absolute-form target
+// with an out-of-range port (ERR_INVALID_URL), so the fallback strips the scheme and authority by
+// hand and keeps only the path.
+function requestPath(target) {
+  const raw = String(target == null ? '' : target);
+  try { return new URL(raw, 'https://localsend').pathname; } catch { /* unparseable target */ }
+  return raw.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '').split(/[?#]/)[0] || '/';
+}
+
 // ---- The node ----
 
 class LocalSend extends EventEmitter {
@@ -514,7 +524,7 @@ class LocalSend extends EventEmitter {
       });
       const server = https.createServer(tlsOptions, (req, res) => {
         this._route(req, res).catch((e) => {
-          this.o.log(`[localsend] ${req.method} ${req.url}: ${e.message}`);
+          this.o.log(`[localsend] ${req.method} ${requestPath(req.url)}: ${e.message}`);
           if (!res.headersSent) this._reply(res, 500, { message: 'error' });
           else res.destroy();
         });

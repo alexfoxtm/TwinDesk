@@ -616,6 +616,23 @@ async function group7() {
   unmarked.stop();
   assert.ok(lines.length >= 2, 'both were said');
   for (const line of lines) assert.ok(!line.includes(secret) && !line.includes(content), `the log keeps it: ${line}`);
+
+  // An absolute-form target with an out-of-range port makes new URL throw in _route, after allow();
+  // the catch that answers 500 logs the method and the path only, never the query (a session token,
+  // a file name) and never the raw target.
+  const routeLines = [];
+  const routed = node('RouteLog', { log: (l) => routeLines.push(String(l)) });
+  await routed.start();
+  const absolute = (query) => `http://127.0.0.1:99999${API}/upload?${query}`;
+  const token = await raw(routed.port, 'GET', absolute('sessionId=s&fileId=f&token=TOKENMARKER12345'));
+  const named = await raw(routed.port, 'GET', absolute('fileName=secret-file-name.txt'));
+  routed.stop();
+  assert.strictEqual(token.status, 500, 'an unparseable target is a server error');
+  assert.strictEqual(named.status, 500);
+  assert.ok(routeLines.length >= 2, `both were logged: ${routeLines.join(' | ')}`);
+  const routeLog = routeLines.join('\n');
+  assert.ok(!routeLog.includes('TOKENMARKER12345'), `the log keeps the token: ${routeLog}`);
+  assert.ok(!routeLog.includes('secret-file-name.txt'), `the log keeps the file name: ${routeLog}`);
   console.log('group 7 (privacy): ok');
 }
 
