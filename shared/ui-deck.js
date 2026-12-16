@@ -285,9 +285,12 @@
         n.replaceChildren(...parts);
       }
       function tileEl(tl, grid) {
+        // The selected class and aria-pressed come from the one answer. Every selection change
+        // redraws the grid, so a tile is never drawn with a stale pressed state.
+        const selected = tl.id === selId;
         const n = el('div', {
-          class: `deck-tile${tl.id === selId ? ' selected' : ''}${tl.w > 1 || tl.h > 1 ? ' big' : ''}${tl.w >= tl.h * 2 ? ' wide' : ''}`,
-          attrs: { tabindex: '0', role: 'button', 'aria-label': tl.label || t(C.name(tl.action, platform)) },
+          class: `deck-tile${selected ? ' selected' : ''}${tl.w > 1 || tl.h > 1 ? ' big' : ''}${tl.w >= tl.h * 2 ? ' wide' : ''}`,
+          attrs: { tabindex: '0', role: 'button', 'aria-label': tl.label || t(C.name(tl.action, platform)), 'aria-pressed': String(selected) },
         });
         n.style.gridArea = `${tl.y + 1} / ${tl.x + 1} / span ${tl.h} / span ${tl.w}`;
         n.style.setProperty('--tile', tl.color);

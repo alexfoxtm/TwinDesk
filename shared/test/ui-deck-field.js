@@ -2,6 +2,8 @@
 // shared/ui-deck.js's field(label, control, hint): a control that is itself an input, select or
 // textarea is named by the visible (translated) field label, unless it already has an explicit
 // name; a compound control (a slider row, a colour row, buttons and a path) is left alone.
+// And its tile buttons: aria-pressed says whether the tile is the selected one, in step with its
+// selected class from the first draw and after every selection change.
 // Run with: node shared/test/ui-deck-field.js
 'use strict';
 
@@ -164,4 +166,37 @@ test('a compound control is not named, and an explicit name is kept', () => {
   const kept = fieldFor(explicit.body, '⟨Rows⟩');
   assert.ok(kept);
   assert.equal(controlOf(kept).attrs['aria-label'], 'Kept name', 'an explicit name is not overwritten');
+});
+
+test('a tile says whether it is the selected one, in step with its selected class', () => {
+  const { body, render } = mount();
+  const layout = M.normalize({ spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', tiles: [
+    { id: 'one', x: 0, y: 0, label: 'One', action: { k: 'sys', what: 'lock' } },
+    { id: 'two', x: 1, y: 0, label: 'Two', action: { k: 'sys', what: 'lock' } },
+  ] }] }] });
+  render(state(layout));
+  // Each draw makes new tile nodes, so they are looked up again every time.
+  const tiles = () => flat(body).filter((n) => hasClass(n, 'deck-tile') && n.attrs.role === 'button');
+  const tile = (label) => tiles().find((n) => n.attrs['aria-label'] === label);
+  const pressed = () => Object.fromEntries(tiles().map((n) => [n.attrs['aria-label'], n.attrs['aria-pressed']]));
+  // The pressed state and the selected class always say the same thing.
+  const inStep = () => {
+    for (const n of tiles()) assert.equal(n.attrs['aria-pressed'], String(hasClass(n, 'selected')), `${n.attrs['aria-label']}: pressed matches selected`);
+  };
+  assert.deepEqual(Object.keys(pressed()), ['One', 'Two'], 'both tiles are drawn');
+  inStep();
+  assert.deepEqual(pressed(), { One: 'false', Two: 'false' }, 'nothing is selected at first');
+
+  tile('One').onclick();
+  inStep();
+  assert.deepEqual(pressed(), { One: 'true', Two: 'false' }, 'the picked tile is pressed');
+
+  tile('Two').onclick();
+  inStep();
+  assert.deepEqual(pressed(), { One: 'false', Two: 'true' }, 'the pressed state moves with the selection');
+
+  // A key that removes the selected tile clears the selection, and the pressed state with it.
+  tile('Two').onkeydown({ key: 'Delete', preventDefault() {} });
+  inStep();
+  assert.deepEqual(pressed(), { One: 'false' }, 'the remaining tile is not pressed');
 });
