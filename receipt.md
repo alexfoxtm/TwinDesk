@@ -19735,3 +19735,44 @@ so they are only read, not tested.
 - `Link.swift` was traced and typechecked, not driven: the welcome recommit and the reported `putHost` gap are reasoned from the code, and no pure fixture compiles Link.
 - The extensions' containers were read, not run; `ios/Share` is another lane's.
 - The full hosted gate and a release build were not run.
+
+# Receipt: iPhone unlock keys, round 2 (SubQ implementation sub-agent)
+
+- Date: 2026-12-16
+- Worktree: `.t3/worktrees/twindesk/t3-69754057-b0934ce13f69d749`, `git checkout -B t3/619-unlock2 td/unlock619` from a clean tree; HEAD `a8f98f78` (round 1's commit on main). One new commit on top.
+- Scope: `ios/TwinDesk/Core/Unlock.swift`, `Link.swift`, `Core.swift`, `Peer.swift`, `ios/test/unlock-forget.swift`, `docs/permissions.md`, `docs/tests.md`, this receipt. Files.swift, ShareOwner.swift, ShareIn and ios/Share were not touched. No device, simulator, signing, push, stash or delegation.
+
+## Item by item
+
+1. **High, staging and sending split.** `finish` now keeps the key it made in `made` and stages and sends inside one guarded main-queue block; a stale completion deletes only `made`, never `staged[host]`. Before, the staging block ran on its own and the later guarded block read `staged[host]`, so A could delete B's key. Fixture `staleEnrolmentKeepsOnlyTheNewKey`: with the final deletion removed (mutant m1) it fails, exit 133, `A's stale completion removes only A's key`.
+2. **Medium, Forget between `unlock.key` and `unlock.saved`.** `forget` calls `discard(id)`: the staged key's files are removed unless the key is the saved live key. Fixture `forgetDeletesTheKeys`: with `discard` removed (m5) it fails, exit 133, `Forget deletes both files`.
+3. **Medium, the fixture.** `Unlock` has four seams that production leaves nil: `keyFolder` (default Application Support/unlock), `enrollKeys` (default the Secure Enclave), `ask` (default LAContext) and `canBiometric`. The fixture sets a disposable folder, replaces the key maker and prompt, and holds a completion with a semaphore. Proven: Forget deletes both files; A held after Forget while B completes leaves B's files and removes A's; Forget before `unlock.saved` leaves no files; a late prompt answer refuses nothing for the new pairing; a half enrolment is removed; a re-pair drops the staged key; an answer after the link moved is refused; a reconnect keeps the staged key. Each guard and deletion was removed in turn:
+   | Mutant | Exit | Failing check |
+   |---|---|---|
+   | m1 final stale deletion | 133 | A's stale completion removes only A's key |
+   | m2 final generation | 133 | a stale completion with the same request id sends nothing |
+   | m3 prompt generation | 133 | a late prompt answer refuses nothing for the new pairing |
+   | m4 failure cleanup | 133 | a failed enrolment leaves no key file |
+   | m5 Forget's staged drop | 133 | Forget deletes both files |
+   | m6 welcome's changed-pair drop | 133 | a new pairing drops the old staged key |
+   | m7 saved-pair binding | 133 | an answer is only for the exact saved pairing |
+   The production fixture exits 0: `unlock forget: ok`.
+4. **Older, staged work across a session change.** `Staged` now keeps the fingerprint and token, and `unlock.saved` applies only while `core.link.host` is that exact saved pair. A welcome for the same pair (a plain reconnect) keeps the staged key: the computer may have saved it already, so its waiting `unlock.saved {ok}` still applies, and an `{ok: false}` removes the files. A welcome for a different pair under the same id drops the staged key with its files. A refused token now goes through `LinkEvents.linkRefused`: `Core.linkRefused` runs the same `forgetLocal` as a person's Forget (including `Unlock.forget`, so the key files go) and only then removes the store entry and `lastHost`; `Peer.linkRefused` reuses `Peer.forget`, which also drops the guest entry. An error after the key files were written removes them.
+5. **Docs.** `docs/permissions.md:62` now says which welcome branches recommit (ordinary Mac sessions, tailnet dials) and which do not (a fresh tailnet QR pairing, non-Mac hosts, `peerHosts`, both using `store.putHost`). `docs/tests.md` rows describe only what the fixture asserts and record the mutant check.
+
+## Commands
+
+| Command | Exit | Result |
+|---|---|---|
+| `xcrun swiftc ... Unlock.swift ios/test/unlock-forget.swift && ./unlock-forget` | 0 | `unlock forget: ok` |
+| Seven mutants above | 133 each | each fails on its named check |
+| `xcrun swiftc ... PairRun.swift ios/test/pair-run.swift && ./pair-run` | 0 | `pair run: ok` |
+| Full app typecheck from the brief, including untracked `PairRun.swift` | 0 | no errors; existing warnings only |
+| `git diff --check` | 0 | clean |
+
+## Not checked
+
+- No Secure Enclave key, real Face ID/Touch ID prompt, device, notification or Keychain was used; the seams replace them.
+- `Link.swift`, `Core.linkRefused` and `Peer.linkRefused` are typechecked only: no fixture drives the link's bad-token callback.
+- A computer that never answers `unlock.key` leaves the staged key in memory until Forget, a re-pair or a refused token; it is not persisted across a launch.
+- The hosted gate and a release build were not run.
