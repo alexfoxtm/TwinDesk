@@ -16022,3 +16022,31 @@ Same command: exit `0`, 8 pass, 0 fail.
 - No real clipboard, data, devices or screen input, contacts, signing, stash, push, delegation or heavy
   build was run, and no build output or DerivedData was produced.
 - Only these Node checks ran, not the full hosted gate. This receipt is the only kept evidence.
+
+---
+
+# Receipt: integrate 34ad3b2c..435ddc36 onto a8e98cfb (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-74bd1f32-13076df0b61308de`, branch `t3/recent-cleanup-focus-integration`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only a8e98cfb` to `a8e98cfb`. No push, no stash.
+- Integrated only `34ad3b2c..435ddc36` (`435ddc36`, one commit) by cherry-pick. No other commit or hunk from the range was taken. Local integration commit: `287d3084`.
+- `shared/ui-feed.js` and `shared/test/ui-feed-focus.js` are unchanged from `a8e98cfb`: the Recent focus restore is kept.
+- `docs/tests.md`: every fork row is kept; the delta appends exactly one row (Clipboard page repaint) and no existing row changed (`git diff a8e98cfb HEAD -- docs/tests.md` is one `+` line).
+- `receipt.md`: the `a8e98cfb` prefix (16024 lines, md5 `db1be24326707c12a50b9e788def8c40`) was byte-identical before this section was appended.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Clipboard page feed | `node mac/test/clipboard-page-feed.js` | `0` (`the feed repaints on data, and no detached Recent list rebuilds on the 15 s tick`) |
+| Feed focus | `node shared/test/ui-feed-focus.js` | `0` (8 tests: 8 pass, 0 fail) |
+| Feed rows | `node shared/test/ui-feed.js` | `0` (3 tests: 3 pass, 0 fail) |
+| Feed double-click | `node shared/test/ui-feed-dblclick.js` | `0` (4 tests: 4 pass, 0 fail) |
+| Mac features i18n | `node shared/test/i18n-mac-features.js` | `0` (`audio, notifications, mount, phone and clipboard rendering with literal data passed`) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is a synthetic stub in Node (vm): the suites read the nodes, attributes, labels and focus calls the pages make, not a rendered Mac window, a real focus ring, an accessibility tree, a screen reader or a real clipboard.
+- No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
+- No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
+- Only these Node checks ran, not the full hosted gate. No scratch log is kept; this receipt is the only kept evidence.
