@@ -22123,3 +22123,47 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: lane 795, Direct wol.info only from the live primary socket
+
+- When: 2026-12-16 17:47 ET.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b` (`t3/795-wake-info-live`).
+- Scope: `mac/wake.js` Direct WOL_INFO listener only. The mesh `if (bus)` path is unchanged and
+  `mac/main.js` was not edited.
+
+## Why
+
+`server.on(WOL_INFO, (m, ctx) => ctx && this._learn(ctx.deviceId, ctx, m))` accepted any
+authenticated context, and `_learn` saves settings. A socket that a newer client had replaced,
+or a resumed session's old fallback socket, could still write a wake peer.
+
+## What changed
+
+The listener now applies the same live-session predicate as the other socket guards:
+
+- `server.current` absent: a context that is not released may act.
+- `server.current` present: `ctx.ws` must be `server.current.ws`, and a provided `ws` must be
+  that same socket.
+- A replaced context and a fallback socket do nothing; a message with no `ws` for the live
+  context still acts.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| New wake info suite | `node mac/test/wake-info-replaced-socket.js` | 0 (`mac wake wol.info replaced-socket ok`) |
+| Scratch copy with the guard removed | `WAKE_MODULE=../.wake-scratch.js node mac/test/wake-info-replaced-socket.js` | 1 (`AssertionError: a replaced context does not learn`, `3 !== 2`) |
+
+The scratch copy was `mac/.wake-scratch.js`, deleted after the run. The suite stubs settings
+save and asserts it is not called for a replaced context, a fallback socket, or a released
+context with no tracked session, and is called for the live primary, a no-`ws` message on the
+live context, the newer session's own socket, and an unreleased context with no tracked
+session.
+
+## What was not checked
+
+- No Electron launch and no device: the server is an `EventEmitter`, the settings are a plain
+  object, and no socket is opened. `checkWomp` still calls the real `pmset` read.
+- No `docs/tests.md` row was added: no existing row names this check.
