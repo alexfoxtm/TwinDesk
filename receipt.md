@@ -1,3 +1,35 @@
+# Audit receipt: SubQ writer audit, round 2/3 (test-map coverage)
+
+- worktree: `~/orca/tmp/t3-docs-coverage-2`
+- branch: `t3-docs-coverage-2`, base `8bc38b07106e92347babcf3846695338b1d9c528` (integrated main, candidate 12f)
+- deliverable: `docs-coverage-audit.md` (this section is the receipt). No push, no rows written.
+- Run by: opencode-go/subq-savant-1.4-free in the OpenCode harness.
+
+## Commands (read-only)
+
+| Command | Result |
+|---|---|
+| `git worktree add -b t3-docs-coverage-2 ~/orca/tmp/t3-docs-coverage-2 8bc38b07` | exit 0 |
+| `git ls-tree -r --name-only HEAD`, filtered to test paths | 676 files; 12 support files (`lib/*`, `TestSupport.kt`, `replaykit-stub.swift`, vectors) dropped, 664 tests |
+| basename match against the table rows of `docs/tests.md` | 346 test files with no row: 248 in the hosted gate, 98 local only |
+| row test paths resolved against `git ls-tree HEAD` | no row cites a test file absent at HEAD |
+| `git blame --line-porcelain docs/tests.md` per row, `git log`/`git show` per cited test file (`--no-merges`) | 31 rows with assertion-bearing test changes after the row's last edit in commits that did not touch `docs/tests.md`; 144 rows under the wider rule |
+
+All Git commands exited 0. No test suite was run: this is a map-currency audit, not a test run.
+
+## Counts
+
+- No-row tests by area (gate/local): shared 206/1, mac 37/1, mac/mesh 0/27, android 1/48, android-tv 0/2, ios 0/6, mac-helper 0/11, network 4/0, tools 0/3, native 0/1.
+- Stale candidates (strict), 31 rows: 120, 125, 128, 129, 140, 141, 155, 157, 158, 159, 173, 176, 184, 186, 224, 225, 287, 297, 301, 303, 304, 307, 310, 311, 312, 314, 316, 334, 335, 347, 370.
+
+## Limits
+
+- A basename match counts a test as having a row; the three duplicate basenames (`text-focus.swift`, `deck-apps.js`, `file-shelf.js`) were checked by hand.
+- Stale detection locates rows whose tests moved; it does not judge whether the row text is still semantically right. Shared test files can attribute a change to a row that did not cause it, so each candidate needs a read in round 3.
+- Dates in the report are commit dates; comparisons use exact commit timestamps.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 12f)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-12f`
