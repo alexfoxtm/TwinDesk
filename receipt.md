@@ -13683,3 +13683,285 @@ Chrome's accessibility tree found one General group still unnamed in both modes 
 - The reference check is an external read-only harness in `~/orca/tmp`, not part of this repo; it was run against this checkout, not committed.
 - Only `en` and `zh-CN` run.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build; the Git actions are the fast-forward and one local commit.
+
+---
+
+# Receipt: Files focus ring on the Mac
+
+> Historical default-accent evidence only. This receipt records `c8dc65da`, whose ring was `color-mix(in srgb, var(--accent) 80%, var(--text))`. `f17c5f85` (R2) replaced that with `var(--text)`, so the accent figures below describe that earlier commit, not the integrated tree. Kept once, before the held-switch R3 receipt that follows.
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-b5c6e873-50f8e53d643b9ef8`
+- Branch: `t3/mac-files-focus-visibility`, code commit `c8dc65da` ("Files: keep the Mac focus ring visible on the Files page")
+- This commit adds this receipt section only: the code commit already carried its `docs/tests.md` coverage row, but no `receipt.md` entry.
+- Files in the code commit: `mac/control-pages.css`, `mac/mesh/control-pages.css`, `shared/test/ui-files-focus.js`, `docs/tests.md`. No code changed here.
+
+## What the code commit does
+
+The kit's focus indicator is a 3 px `box-shadow` in `--accent-soft` (12 % accent in light, 22 % in dark) with `outline: none` (`mac/control.css:141`, `mac/mesh/control.css:150`, `shared/ui-look.css:235` for tabs), about 1.2:1 on the Files surfaces. On `#page-files` only, the same 3 px extent is drawn in `color-mix(in srgb, var(--accent) 80%, var(--text))`, which darkens the ring in light mode and lightens it in dark mode.
+
+## Verification in the browser engine
+
+Scratch-only, under `~/orca/tmp/files-focus-ring-c8dc65da/` (nothing written to the repository):
+
+- `dev/fixture.html` is the existing reference fixture `~/orca/tmp/files-a11y-766c7c53/dev/fixture.html`, copied unchanged (read-only reference). It builds the real `mac/ui-files.js` Files page on the shipping UI kit with synthetic state only (`window.macshare` records calls and does nothing).
+- `dev/verify.js` injects the exact `<link>` list of `mac/control.html` (Direct) or `mac/mesh/control.html` (Multi-device) from this checkout, so production CSS applies; it launches headless Chrome 159.0.8154.108 over CDP, sets `prefers-color-scheme`, presses real Tab keys, and records for every focused stop: whether the browser's own `:focus-visible` matches, the computed `box-shadow`/`outline`, the colour the engine computes for the source `color-mix` from the live `:root` tokens, every `:focus`/`:focus-visible` rule in cascade order with a specificity estimate, and WCAG contrast of the ring over the composited ancestor backdrop.
+
+| Run | Exit |
+|---|---|
+| `REPO=<this checkout> node dev/verify.js` (Direct/Mesh × light/dark, 760×1000) | 0 (`EXIT=0`; every run: 0 `:focus-visible` misses, 0 ring mismatches, exactly one `#page-files :focus-visible` rule, spread 3 px) |
+| `node shared/test/ui-files-focus.js` on this tree (pinned Node v22.24.0) | 0 (2 tests, 2 pass) |
+| the same browser probe against the parent `d0cd996d` (`git archive d0cd996d mac shared` into a scratch tree, read-only) | 1 (0 `#page-files :focus-visible` rules; all 21 Direct and 19 Mesh stops mismatch; computed shadow is the kit halo `color(srgb 0.0392157 0.517647 1 / 0.22)` dark, `/ 0.12` light) |
+
+Measured in the engine on `c8dc65da`:
+
+- Computed ring, all four runs: `color(srgb 0.223529 0.606275 0.993725) 0px 0px 0px 3px` (dark) and `color(srgb 0.0541176 0.436863 0.824314) 0px 0px 0px 3px` (light), exactly equal to the engine's own `color-mix(in srgb, var(--accent) 80%, var(--text))`.
+- No later override: the one `#page-files :focus-visible` rule has specificity 100; every later focus rule that sets a ring has specificity 11 at most, including `.tab-btn:focus-visible` (`shared/ui-look.css`, loaded after the pages CSS) and `.switch/.btn/select:focus-visible` (`control.css`).
+- Contrast over the composited backdrop: minimum 4.07:1 dark, 3.49:1 light; over `--card` 5.43 / 4.97; over `--content` 6.15 / 4.45. The kit halo over the same backdrops is 1.29:1 dark and 1.12:1 light.
+
+## Source-level arithmetic distinction
+
+The unit test does arithmetic from tokens read out of `control.css` only: its weakest surface is 3.92:1 (dark, `--control` `#3a3a3c`) and 3.97:1 (light, tab bar as `--nav-hover` over `--content`). The live page resolves `--control` to `#2e2e32` (`shared/ui-device.css`'s dark block loads after `control.css`) and its active-tab backdrop carries layers the test approximates. So the source figures and the engine figures (3.92/3.97 vs 4.07/3.49) are not interchangeable, though every one stays above 3:1. The unit test checks the intended tokens; the browser probe checks what the shipping cascade computes.
+
+## Limits
+
+- Headless Chrome's desktop CSS engine, synthetic state, 760 px width only; no real device, transfer, folder, contact, credential or screen input, and no signing, stash, push, delegation or heavy build. Nothing is pushed.
+- Contrast is computed from the engine's computed ring colour over the composited ancestor backgrounds, not sampled from pixels; no accessibility tree or screen reader was run, and the native `<select>` popup cannot be opened headlessly.
+- The probe reads `:focus-visible` from real Tab presses; it does not judge how the ring looks to a person.
+
+---
+
+# Receipt: a held switch keeps the Files focus ring, round 1/3 (SubQ writer)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-3fbb74dc-e6ede5984677e15f`
+- Branch: current, base `f17c5f85` (Files: the focus ring no longer follows the accent)
+- Files: `mac/control.css`, `mac/mesh/control.css`, `shared/test/ui-files-focus.js`, `docs/tests.md`, this receipt. No push, no device, no input, no build.
+
+## Finding (R3 HOLD)
+
+With nothing connected, a switch that needs a device is held: still in the tab order, but dimmed by `opacity: 0.45` on the element (the `.no-peer` rule in `mac/control.css` and `mac/mesh/control.css`). The Files page draws its focus ring as a `box-shadow` on the same element (`#page-files :focus-visible`), so the element opacity composites the ring too: in light mode the 3 px `--text` ring over the card falls to 2.84:1, under the 3:1 a focus indicator needs. Reach and layout were fine; the dim was the problem.
+
+## Fix
+
+- Both `control.css`: the held-switch rule no longer sets element opacity. The knob (`::after`) is `opacity: 0.45`, the off track is `--track-off` at 45% and the checked track `--faint` at 45% (`color-mix(in srgb, ... 45%, transparent)`) - the same composited paint the element opacity produced. No `disabled` is added and no size changes, so the switch keeps its tab stop and the `FeatureArt` HELD click guard is untouched.
+- `shared/test/ui-files-focus.js`: the Glass tab bar is now measured as `--control` (`shared/ui-glass.css` repaints it), not `--nav-hover` (Simple's `shared/ui-look.css`). It also reads the `.no-peer` held-switch opacity from each window's `control.css` and measures the ring composited at it, so a dim on the element fails.
+
+## Tests (pinned Node 22.24.0, `~/orca/tmp/node-22.24.0/bin/node`)
+
+| Run | Exit |
+|---|---|
+| `shared/test/ui-files-focus.js`, this tree | 0 |
+| the same against `f17c5f85`'s two `control.css` (regression first) | 1, `simple light #0a84ff card: a held switch (opacity 0.45) drops the focus ring to 2.84:1, under 3:1` |
+| `node --check shared/test/ui-files-focus.js` | 0 |
+| `node mac/dev/files-layout-check.js` (synthetic fixtures, headless Chrome) | 0, every measurement kept at 760/1200 px English and 760 px German, Direct and Multi-device |
+| `check_reachable.py .` | 0 (27 docs, 27 reachable) |
+
+## Limits
+
+- Source-level CSS and contrast arithmetic plus a synthetic-fixed rendered layout check; no real browser focus state for every accent, mode and style, no accessibility tree, no device input.
+- The dim is reproduced as track alpha plus knob opacity, not asserted pixel-for-pixel against the old element opacity; the contrast arithmetic treats the ring as composited over the surface behind the switch.
+
+
+---
+
+# Receipt: integrate the Files focus net onto a4f8ec92 (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-41a062dd-8cef5d44cf431844`, branch `t3/integrate-files-focus-receipts`.
+- Base: fast-forward `94eb6cd1..a4f8ec92` on a clean checkout (no merge commit).
+- Integrated: the exact `e1df597d` blobs of `mac/control.css`, `mac/mesh/control.css`, `mac/control-pages.css`, `mac/mesh/control-pages.css` and `shared/test/ui-files-focus.js`, i.e. the net `d0cd996d..e1df597d` for those files. `a4f8ec92`'s copies were identical to `d0cd996d`'s, so these are the net blobs, checked with `git diff e1df597d -- <files>` (empty), not a re-derivation.
+- `docs/tests.md`: the one `Files focus ring on the Mac` row added after `Files long names on the Mac`; every other row kept.
+- `receipt.md`: the `c8dc65da` receipt from `03cf0324` appended once and marked historical default-accent evidence, before the held-switch `e1df597d` round-1/3 receipt. Both source receipts are verbatim; no other receipt changed.
+- No device or screen input, no real data, no signing, no stash, no push, no delegation, no heavy build.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; host node v26.15.0)
+
+| Run | Exit |
+|---|---|
+| `node shared/test/ui-files-focus.js`, this tree | 0 (2 tests, 2 pass) |
+| the same test against `f17c5f85`'s two `control.css` (red first) | 1 (2 fail, both modes: `simple light #0a84ff card: a held switch (opacity 0.45) drops the focus ring to 2.84:1, under 3:1`) |
+| `node --check shared/test/ui-files-focus.js` | 0 |
+| `node shared/test/ui-files-focus.js` on host Node 26.15.0 | 0 (2 tests, 2 pass) |
+| `node mac/dev/files-layout-check.js` (synthetic fixtures, headless Chrome) | 0 (760/1200 px English, 760 px German, Direct and Multi-device) |
+| `check_reachable.py .` | 0 (27 docs, 27 reachable) |
+
+## Limits
+
+- Source-level CSS and contrast arithmetic plus a synthetic rendered layout check: no real browser focus state for every accent, mode and style, and no accessibility tree.
+- The red tree is `git archive f17c5f85` with only the test file replaced by `e1df597d`'s, so it isolates the two `control.css`; it is not a full merge.
+- Only `shared/test/ui-files-focus.js` and `mac/dev/files-layout-check.js` ran; not the full hosted gate, and no Android, iOS or Mac build.
+- No device or screen input, contact, real data, signing, push, stash, delegation or heavy build. The Git actions are the fast-forward to `a4f8ec92` and one local commit.
+
+---
+
+# Receipt: a held switch is dimmed once, not twice (SubQ writer)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-3fbb74dc-e6ede5984677e15f`
+- Branch: current, base `e1df597d` (Files: a held switch keeps its focus ring)
+- Files: `mac/control.css`, `mac/mesh/control.css`, `shared/test/ui-files-focus.js`, `docs/tests.md`, this receipt. No push, no device, no input, no build.
+
+## Finding
+
+`e1df597d` moved the held-switch dim off the element onto the track and knob (45% each), so the Files focus ring stays at full strength. But `.switch:disabled { opacity: 0.45 }` is still on the element, so a switch that is both held (nothing connected) and disabled (e.g. Share screen while Screen Recording is denied, ReZume or Remote before their state arrives) is dimmed twice: 45% of 45% = 20.25%, not 45%. Its track and cursor were the held ones (`--track-off`/`--faint` at 45%, `not-allowed`).
+
+## Fix
+
+- Both `control.css`, beside the `.no-peer` block: `... .switch:disabled { opacity: 1 }` on the same two selectors. The track/knob dim above is then the only dim for a held switch, at 45%, and the held track and `not-allowed` cursor stay. No size, no attribute, no other rule changes, so the focus ring (element opacity 1 for every held switch) and the layout are as in `e1df597d`.
+- `shared/test/ui-files-focus.js`: a second check resolves the switch cascade by specificity (element opacity, `::after` opacity, track `color-mix`) for the Direct and free-page paths, on and off, disabled or not, and asserts the knob and track each paint at 45%, with the `.no-peer` track and the `not-allowed` cursor still winning. Written and run before the CSS fix.
+
+## Tests (Node v26.15.0)
+
+| Run | Exit |
+|---|---|
+| `node shared/test/ui-files-focus.js`, this tree | 0 (4 of 4) |
+| the same with the no-peer disabled rule removed, before the fix (regression first) | 1, `direct disabled off: the knob paints at 20.25%, not 45%` (Direct and Multi-device) |
+| `node --check shared/test/ui-files-focus.js` | 0 |
+
+## Limits
+
+- Source-level CSS cascade modelled for these selectors (classes, pseudo-classes, `:not`), not a rendered switch: no browser paint, no accessibility tree, no device input.
+- The cascade model covers the two `.no-peer` paths and the switch states; it does not model inherited opacity or every property.
+
+---
+
+# Receipt: integrate the Files focus ring and held-switch nets onto 4f0b2141 (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-8fad97b7-7d00c7883619b8d1`, branch `t3/integrate-files-focus-layout`.
+- Base: fast-forward `94eb6cd1..4f0b2141` on a clean checkout (no merge commit, no push).
+- Integrated: the exact `ec44cd97` blobs of `mac/control.css`, `mac/mesh/control.css`, `mac/control-pages.css`, `mac/mesh/control-pages.css` and `shared/test/ui-files-focus.js` - the net `a4f8ec92..1351dc6f` plus `e1df597d..ec44cd97`, checked with `git diff ec44cd97 -- <files>` (empty), not a re-derivation. `a4f8ec92..4f0b2141` changed none of those files, so no `4f0b2141` work is lost.
+- `docs/tests.md`: the one `Files focus ring on the Mac` row (the `ec44cd97` text) inserted after `Files long names on the Mac`; every other row kept, including the Drive and shared-folder rows.
+- `receipt.md`: both source deltas appended verbatim once each - `1351dc6f`'s (the `c8dc65da` historical default-accent receipt, the held-switch round-1/3 receipt, the focus-net integration receipt) and `ec44cd97`'s held-switch dimmed-once receipt. The `4f0b2141` receipt stays an exact prefix.
+- No device or screen input, no real data, no signing, no stash, no push, no delegation, no heavy build.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Focus and contrast | `node shared/test/ui-files-focus.js` | 0 (4 tests, 4 pass, 0 fail) |
+| Long names | `node shared/test/ui-files-narrow.js` | 0 (3 tests, 3 pass, 0 fail) |
+| Shared-folder editor | `node shared/test/ui-drive.js` | 0 (10 tests, 10 pass, 0 fail) |
+| Rendered layout | `node mac/dev/files-layout-check.js` | 0 (Chrome; 760/1200 px English, 760 px German, Direct and Multi-device) |
+
+## Limits
+
+- Source-level CSS and contrast arithmetic plus a synthetic rendered layout check: no real browser focus state for every accent, mode and style, and no accessibility tree.
+- Only these four checks ran; not the full hosted gate, and no Android, iOS or Mac build.
+- The receipt deltas are copied verbatim from their source commits; their own Limits sections still apply.
+
+---
+
+# Receipt: restore the held-switch paint, scope the Files ring fix to focused Files switches (SubQ writer)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-8df2bf2b-2322f6239f7a8093`
+- Branch: `t3/files-switch-ring-paint`, fast-forwarded to `ec44cd97` (Files: a held switch is dimmed once, not twice)
+- Files: `mac/control.css`, `mac/mesh/control.css`, `shared/test/ui-files-focus.js`, `docs/tests.md`, this receipt. No JS runtime, no device, no input, no signing, no build, no push.
+
+## Finding
+
+`e1df597d` moved the held-switch dim off the element and onto the track and knob for every held switch: `.no-peer .page:not(.free) ...` and `.no-peer .page.free .dir-card ...`. That kept the Files focus ring opaque, but it also repainted switches on every unrelated page and the free page's dir card (a `color-mix` track and a 45% knob instead of the element's 45%). `ec44cd97` then had to add `opacity: 1` for held disabled switches, because the track and knob dim stacked with `.switch:disabled`'s 45% (20.25%).
+
+## Fix
+
+- Both `control.css`: the `.no-peer` held rule is the pre-change one again - element `opacity: 0.45`, `not-allowed`, and `--faint` on a checked track - so every page paints exactly as `f17c5f85` did.
+- The Files page is the only place the ring is drawn on the switch (`#page-files :focus-visible`, `control-pages.css`), so only a focused (`:focus-visible`) held Files switch moves the dim: `#page-files` gives the override id specificity, the element is `opacity: 1`, and the track and knob carry the 45%. `opacity: 1` also outranks `.switch:disabled`, so a switch that is both is dimmed once, not 45% of 45%; the held track and cursor stay.
+- `shared/test/ui-files-focus.js`: the cascade model now counts ids, understands `#page-files` and `:focus-visible`, and walks a Files switch, another page and the free dir card, on/off, disabled or not, focused or not. It asserts the exact pre-change paint everywhere except a focused Files switch, which must be opaque with one 45% dim on the track and knob. The ring check measures the element opacity of that focused Files switch.
+
+## Tests (Node v26.15.0)
+
+| Run | Exit |
+|---|---|
+| `node shared/test/ui-files-focus.js`, before the CSS change (regression first) | 1, `files held off: the element paints at 1, not 45%` |
+| `node shared/test/ui-files-focus.js`, this tree | 0 (4 of 4) |
+| the same with the Files focused override removed | 1, `files held off focused: the element is at 0.45, so the focus ring fades`, and `simple light #0a84ff card: a held switch (opacity 0.45) drops the focus ring to 2.84:1, under 3:1` |
+| `node --check shared/test/ui-files-focus.js` | 0 |
+| `node mac/dev/files-layout-check.js` (synthetic fixture, headless Chrome) | 0, every measurement kept at 760/1200 px English and 760 px German, Direct and Multi-device |
+| headless Chrome probe of `mac/control.css` + `control-pages.css` with `body.no-peer` (disposable, `~/orca/tmp/switch-ring-compare`) | focused Files switch: `opacity: 1`, knob `0.45`, track 45% (`color(srgb 1 1 1 / 0.0723529)` off, `color(srgb 0.423529 0.423529 0.439216 / 0.45)` on), `not-allowed`; every other held switch: `opacity: 0.45`, knob `1`, full track |
+
+## Limits
+
+- Source-level CSS cascade plus contrast arithmetic, and a manual headless Chrome probe; not a committed rendered focus test for every accent, mode and style, and no accessibility tree or device input.
+- The cascade model covers these selectors (ids, classes, pseudo-classes, `:not`) and the switch states; it does not model inherited opacity or every property.
+
+---
+
+# Receipt: integrate the Files focus ring and held-switch nets onto bd37254a (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-14dce864-6940ecc68a63f373`, branch `t3/integrate-files-focus-tests`.
+- Base: fast-forward `94eb6cd1..bd37254a` on a clean checkout (no merge commit, no push).
+- Integrated: the exact `bcb5f198` blobs of `mac/control.css`, `mac/mesh/control.css`, `mac/control-pages.css`, `mac/mesh/control-pages.css` and `shared/test/ui-files-focus.js`, checked with `git diff bcb5f198 -- <files>` (empty), not a re-derivation. That is `4f0b2141..cd6107cf` plus `ec44cd97..bcb5f198`: `bd37254a`'s copies were the `4f0b2141` ones, and `bcb5f198`'s `control-pages.css` blobs are `cd6107cf`'s.
+- `docs/tests.md`: the one `Files focus ring on the Mac` row (the `bcb5f198` text) inserted after `Files long names on the Mac`; every other fork row kept.
+- `receipt.md`: both source deltas appended verbatim once each - `cd6107cf`'s (the `c8dc65da` historical default-accent receipt, the held-switch round-1/3 receipt, the focus-net integration receipt, the dimmed-once receipt) and `bcb5f198`'s (the focused-switch receipt). The `bd37254a` receipt stays an exact prefix.
+- No device or screen input, no real data, no signing, no stash, no push, no delegation, no heavy build.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Focus and contrast | `node shared/test/ui-files-focus.js` | 0 (4 tests, 4 pass, 0 fail) |
+| Long names | `node shared/test/ui-files-narrow.js` | 0 (3 tests, 3 pass, 0 fail) |
+| Rendered layout | `node mac/dev/files-layout-check.js` | 0 (Chrome; 760/1200 px English, 760 px German, Direct and Multi-device) |
+
+## Limits
+
+- Source-level CSS and contrast arithmetic plus a synthetic rendered layout check: no real browser focus state for every accent, mode and style, and no accessibility tree.
+- Only these three checks ran; not the full hosted gate, and no Android, iOS or Mac build.
+- The receipt deltas are copied verbatim from their source commits; their own Limits sections still apply.
+
+---
+
+# Receipt: a held Files switch drops its track transition, so focus and blur do not flash (SubQ test sub-agent)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-14dce864-6940ecc68a63f373`, clean at `93f967bd` before this change.
+- Files: `mac/control.css`, `mac/mesh/control.css`, `shared/test/ui-files-focus.js`, `docs/tests.md`, this receipt. No push, no device or screen input, no real data, no signing, no stash, no delegation, no heavy build.
+
+## Finding
+
+A focused held Files switch snaps its element opacity from 45% to 1 while its track moves to the 45% `color-mix` (`93f967bd`'s held-switch rules). `.switch` keeps `transition: background-color 0.22s`, so the track animates from the undimmed paint and the switch flashes bright for the first frames on focus, and the same transition runs back on blur. The knob is unaffected (`::after` has its own transform transition). Measured by sampling the `background-color` `CSSTransition` at paused `currentTime` in a synthetic DOM in headless Chrome: `93f967bd` flashes 16 held lines, for example `direct|light|files-on focus` `#a1a1a6 -> #d5d5d7` (alpha 1.000 -> 0.451) over 220 ms and `direct|light|files-on blur` `#ececed -> #d5d5d7` (0.203 -> 0.450).
+
+## Fix
+
+- Both `control.css`, in the `.no-peer #page-files` block: `.no-peer #page-files .switch:not(.local-setting) { transition: none; }`. It is scoped to the held Files switch, not to `:focus-visible`, so both focus and blur snap. It does not reach a local (`.local-setting`) switch, another page, the free dir card, or a connected page (the rule is under `.no-peer`), and it stops at the element, so the knob keeps its `::after` transition.
+- `shared/test/ui-files-focus.js`: a third check, written and run before the CSS fix, resolves the switch cascade (now modelling `.local-setting` and `no-peer`/connected states) and asserts `transition: none` for the held Files switch focused and not, on and off, disabled or not; `background-color` kept for a local switch, another page, the free dir card and a connected Files switch; `transform` kept on the knob.
+
+## Tests (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Focus and contrast, regression first | `node shared/test/ui-files-focus.js` before the CSS change | 1 (2 failed: `files held off unfocused: the track still transitions`, Direct and Multi-device) |
+| Focus and contrast | `node shared/test/ui-files-focus.js` | 0 (6 tests, 6 pass, 0 fail) |
+| Syntax | `node --check shared/test/ui-files-focus.js` | 0 |
+| Long names | `node shared/test/ui-files-narrow.js` | 0 (3 tests, 3 pass, 0 fail) |
+| Rendered layout | `node mac/dev/files-layout-check.js` | 0 (Chrome; 760/1200 px English, 760 px German, Direct and Multi-device) |
+| Transition harness, `93f967bd` as candidate | `TWINDESK_CSS_FROM=~/orca/tmp/t3-93f967bd-transition/css node ~/orca/tmp/t3-93f967bd-transition/check.js base base` | 1 (FLASH: 16 held lines) |
+| Transition harness, this tree | `TWINDESK_CSS_FROM=~/orca/tmp/t3-93f967bd-transition/css node ~/orca/tmp/t3-93f967bd-transition/check.js cand base` | 0 (NO FLASH; every held focus/blur leg is `0ms no transition`) |
+
+The harness is `~/orca/tmp/switch-ring-transition/check.js` copied to `~/orca/tmp/t3-93f967bd-transition/` so the shared scratch directory is not written to. Its CSS comes from snapshots in that copy's `css/base` (`git show 93f967bd`) and `css/cand` (this working tree) through `TWINDESK_CSS_FROM`; logs are `log-base-as-candidate.txt` and `log-cand.txt` there.
+
+## Limits
+
+- The transition sample is a synthetic DOM in headless Chrome, not the real app's focus animation; it proves the `background-color` transition is gone and the steady paint is unchanged, not the rendered app feel.
+- The pinned Node run covers the CSS cascade and the colour arithmetic, not a rendered focus state for every accent, mode and style, and no accessibility tree.
+- Only these checks ran: not the full hosted gate, and no Android, iOS or Mac build.
+
+---
+
+# Receipt: integrate the Files focus net onto 788415a5 (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-c5cc5bdd-ead6647e2ac17db9`, branch `t3/integrate-files-focus`.
+- Base: fast-forward `94eb6cd1..788415a5` on a clean checkout (`git merge --ff-only 788415a5`). No push, no stash.
+- Integrated: the exact `16225fd0` blobs of `mac/control.css`, `mac/mesh/control.css`, `mac/control-pages.css`, `mac/mesh/control-pages.css` and `shared/test/ui-files-focus.js`, checked with `git diff 16225fd0 -- <files>` (empty) after `git checkout 16225fd0 -- <files>`. `788415a5`'s copies were identical to `bd37254a`'s (`git diff bd37254a -- <files>` empty), so nothing from `788415a5` is lost and these are the net `bd37254a..16225fd0` blobs, not a re-derivation.
+- `docs/tests.md`: the one `Files focus ring on the Mac` row (the `16225fd0` text) inserted after `Files long names on the Mac`; every other row kept, including the retention, General and Shelf rows.
+- `receipt.md`: the `bd37254a..16225fd0` delta appended verbatim once (257 lines, eight sections); the `788415a5` receipt stays an exact prefix.
+- No device or screen input, no real data, no signing, no stash, no push, no delegation, no heavy build.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Focus and contrast | `node shared/test/ui-files-focus.js` | 0 (6 tests, 6 pass, 0 fail) |
+| Long names | `node shared/test/ui-files-narrow.js` | 0 (3 tests, 3 pass, 0 fail) |
+| Rendered layout | `node mac/dev/files-layout-check.js` | 0 (Chrome; 760/1200 px English, 760 px German, Direct and Multi-device) |
+
+## Limits
+
+- Source-level CSS and contrast arithmetic plus a synthetic rendered layout check: no real browser focus state for every accent, mode and style, and no accessibility tree.
+- Only these three checks ran; not the full hosted gate, and no Android, iOS or Mac build.
+- The receipt delta is copied verbatim from its source commits; their own Limits sections still apply.
