@@ -21174,45 +21174,6 @@ Full `./gradlew :app:testFullDebugUnitTest --offline`: exit `0`, 642 tests, 0 fa
 
 - Of the requested rule-removal tests, these were not made: the network re-pair lifetime (`Link.onPairOk` embedded branch), `asked()` refusing another pairing's capture, the capture service checking its owner at start, the refused guest welcome closing its socket (the socket state assertion did not distinguish it in the fixture), the stale `get(f)` guard, `keepRest` after Forget, and `finishPair` for a cancelled pairing. Each needs an interleaving or a live service the JVM fixture cannot drive without a production test hook. `Forget` clearing a pending unlock prompt is covered.
 - Robolectric only: no device, live peer, TLS handshake, MediaProjection prompt or real Keystore.
-On main (`d354e70b`, in a scratch copy with only the new helper copied in):
-`node mac/test/store-read.js` → 1 (the kept settings file is missing), `node shared/test/histkeep.js` → 1 (`the torn line stays`), `node shared/test/photo-backup.js` → 1 (`photo-backup.json.kept` missing).
-
-On the fix: `shared/test/safefile.js` 0, `mac/test/store-read.js` 0, `shared/test/histkeep.js` 0, `shared/test/photo-backup.js` 0, `mac/test/identity-startup.test.js` 0 (26/26). Every `shared/test/*.js` (except `movebench.js`) 0. Of `mac/test/*.js` and `mac/mesh/test/*.js`, 139 suites pass; `mac/test/network-cache.js` exits 124 (it hangs at the same lock test on main too: pre-existing, and it loads none of these modules).
-
-## Mutation results (scratch copy `~/orca/tmp/lane673-mut`, `cp`, no symlink)
-
-Each rule was removed alone and the test run:
-
-| Rule removed | Test | Exit |
-|---|---|---|
-| Keep a corrupt file | `shared/test/safefile.js` | 1 |
-| Do not overwrite an unreadable file | `shared/test/safefile.js`, `mac/test/store-read.js` | 1, 1 |
-| Reject the wrong type | `mac/test/store-read.js` | 1 |
-| fsync before the rename | `shared/test/safefile.js`, `mac/test/store-read.js` | 0, 0 (**not caught**: only a real power cut shows it) |
-| Scrub the kept copy on Forget | `mac/test/store-read.js` | 1 |
-| Keep a torn history line | `shared/test/histkeep.js` | 1 |
-| Leave an unreadable key file alone | `shared/test/histkeep.js` | 1 |
-| Keep the photo backup state | `shared/test/photo-backup.js` | 1 |
-
-## What I decided, and why
-
-- **A save while the file is unreadable:** rename the unreadable file to `<file>.kept`, then write. A rename needs no read permission, so the old bytes survive, and the new pairing or setting is saved instead of vanishing at quit. When the rename itself fails (read-only folder, I/O) the save throws and nothing changes; the values stay in memory.
-- **One kept copy per file**, `<file>.kept`, replaced by the next bad one: no pile. The mode comes from the rename; a kept token file stays as private as it was. It is beside the original in the app's own folder (not a synced one), and never logged.
-- **Forget:** `store.write` compares the new list with the last list this process read or wrote. Only a list that got shorter and holds only ids that were there counts as a removal: the removed ids are dropped from the kept copy, and it is deleted when empty. A list rebuilt after a bad read is longer or holds a new id, so its kept copy stays whole for recovery. If the kept copy cannot be rewritten, it stays as it was (an old credential may remain), which is the best a full disk allows.
-- **histkeep:** an unreadable key file blocks a new pair (only it can open the kept history); a log with any unopened line is not compacted; prune keeps lines it cannot parse; off removes kept key and history copies.
-- **No change:** `twindesk-notify` (read only), the receipt ledger (already refuses to save), and `shared/outbox.js` (lane 626).
-
-## What was not checked
-
-- fsync: a real power cut cannot be made in a test; the mutation shows the tests do not catch its removal.
-- The real app folder, the Keychain and a device were never opened; every test is synthetic.
-- The kept-copy paths of the web hub, phone bridges, LocalSend, chats and Drop have no new dedicated test: their existing suites pass, and the shared helper is covered.
-- Directory fsync is best effort: a system that refuses it is not reported.
-- `mac/test/network-cache.js` was not made to finish (it does not on main either).
-
-# Receipt: a cut-off kept copy at Forget (coordinator, on lane 673)
-
-Forget took an entry out of `<file>.kept` only when the copy parsed, and the usual reason for a copy is that it does not. A copy that cannot be parsed and names the forgotten device now goes whole; one that does not name it stays. `mac/test/store-read.js` exits 1 with the old `mac/store.js` (`Forget A with a cut-off copy`) and 0 with this one.
 
 # Receipt: notification input, rich fields and bounds (lane 716)
 
