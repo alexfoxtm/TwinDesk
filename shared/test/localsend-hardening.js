@@ -1,0 +1,163 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// shared/localsend/core.js and wire.js under an untrusted peer: consent, where a file lands, off,
+// limits, sending and discovery, over real loopback sockets on 127.0.0.1. Every request comes from
+// a stranger, so each group is a way one could try to get more than was agreed.
+// No multicast: an announce is handed to the node as the datagram it would have received.
+'use strict';
+
+const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const https = require('https');
+const os = require('os');
+const path = require('path');
+
+const ls = require('../localsend/core.js');
+const { API, PORT } = ls;
+
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-localsend-hard-')));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+const closers = [];
+
+async function until(fn, what, ms = 8000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+    await sleep(10);
+  }
+}
+
+function node(name, extra = {}) {
+  const save = path.join(tmp, `${name}-received`);
+  fs.mkdirSync(save, { recursive: true });
+  const n = new ls.LocalSend({ dir: path.join(tmp, `${name}-data`), alias: () => name, saveDir: () => save, port: 0, host: '127.0.0.1', multicast: false, cooldownMs: 300, log: process.env.LS_DEBUG ? console.error : () => {}, ...extra });
+  n.save = save;
+  n.offered = [];
+  n.ended = [];
+  n.policy = (o) => n.answer(o.id, true);
+  n.on('offer', (o) => { n.offered.push(o); n.policy(o); });
+  n.on('offerEnd', (e) => n.ended.push(e));
+  closers.push(() => n.stop());
+  return n;
+}
+
+// A request as the protocol text has it, with nothing of ours. o.identity: the client certificate
+// it presents. o.destroy: a promise; when it resolves the request is torn down (the sender giving
+// up). o.hold: a promise the second half of the body waits for.
+function raw(port, method, target, body, headers = {}, o = {}) {
+  return new Promise((resolve) => {
+    const data = body == null ? null : Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
+    const h = { ...headers };
+    if (data && !('Transfer-Encoding' in h) && !('Content-Length' in h)) h['Content-Length'] = data.length;
+    const mine = o.identity ? { key: o.identity.keyPem, cert: o.identity.certPem } : {};
+    const req = https.request({ host: '127.0.0.1', port, method, path: target, rejectUnauthorized: false, agent: false, headers: h, ...mine }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const buf = Buffer.concat(chunks);
+        let json = null;
+        try { json = JSON.parse(buf.toString()); } catch { /* no body */ }
+        resolve({ status: res.statusCode, body: buf, json });
+      });
+      res.on('error', () => resolve({ status: 0, error: true }));
+    });
+    req.on('error', () => resolve({ status: 0, error: true }));
+    if (o.destroy) o.destroy.then(() => req.destroy());
+    if (o.hold && data) { req.write(data.subarray(0, 10)); o.hold.then(() => req.end(data.subarray(10))); } else req.end(data || undefined);
+  });
+}
+
+const rawInfo = { alias: 'Raw Client', version: '2.1', deviceModel: 'Test', deviceType: 'headless', fingerprint: 'ab'.repeat(32), port: PORT, protocol: 'https', download: false };
+const offerOf = (files, info = rawInfo) => ({
+  info,
+  files: Object.fromEntries(files.map((f) => [f.id, { id: f.id, fileName: f.fileName, size: f.data.length, fileType: 'application/octet-stream', ...(f.sha256 ? { sha256: f.sha256 } : {}) }])),
+});
+const up = (port, s, id, tok, data, headers) => raw(port, 'POST', `${API}/upload?sessionId=${encodeURIComponent(s)}&fileId=${encodeURIComponent(id)}&token=${encodeURIComponent(tok)}`, data, headers);
+
+// ---- 1. Consent: nothing is written before the person accepts, and an accepted offer is only
+// what was offered, once, from the address that was answered. ----
+async function group1() {
+  const n = node('Consent');
+  await n.start();
+  const data = Buffer.from('consent bytes');
+  const other = Buffer.from('other file');
+  const files = [{ id: 'c1', fileName: 'consent.txt', data }, { id: 'c2', fileName: 'other.txt', data: other }];
+
+  // Nothing is written, no session exists and no token is given while the question waits.
+  n.policy = () => {};
+  const held = raw(n.port, 'POST', `${API}/prepare-upload`, offerOf(files));
+  await until(() => n.offers().length === 1, 'the offer is asked about');
+  assert.deepStrictEqual(fs.readdirSync(n.save), [], 'nothing is in the folder before the answer');
+  assert.strictEqual(n._sessions.size, 0, 'no session before the answer');
+  assert.ok(!fs.existsSync(path.join(n.o.dir, 'localsend-incoming')), 'no staging before the answer');
+  n.answer(n.offers()[0].id, true);
+  const prep = await held;
+  assert.strictEqual(prep.status, 200);
+  const sid = prep.json.sessionId;
+
+  // Only the files that were offered, each with its own token.
+  assert.deepStrictEqual(Object.keys(prep.json.files).sort(), ['c1', 'c2']);
+  assert.notStrictEqual(prep.json.files.c1, prep.json.files.c2);
+  // Another session id, a file id that wasn't offered, another file's token, and another address.
+  assert.strictEqual((await up(n.port, 'not-this-session', 'c1', prep.json.files.c1, data)).status, 403);
+  assert.strictEqual((await up(n.port, sid, 'c3', prep.json.files.c1, data)).status, 403);
+  assert.strictEqual((await up(n.port, sid, 'c1', prep.json.files.c2, data)).status, 403);
+  const session = n._sessions.get(sid);
+  const realIp = session.ip;
+  session.ip = '10.9.9.9';
+  assert.strictEqual((await up(n.port, sid, 'c1', prep.json.files.c1, data)).status, 403);
+  session.ip = realIp;
+  // The same bytes for the file, from the right place, with the right token: kept.
+  assert.strictEqual((await up(n.port, sid, 'c1', prep.json.files.c1, data)).status, 200);
+  assert.strictEqual(fs.readFileSync(path.join(n.save, 'consent.txt'), 'utf8'), 'consent bytes');
+  // The same file again: no.
+  assert.strictEqual((await up(n.port, sid, 'c1', prep.json.files.c1, data)).status, 403);
+  assert.strictEqual((await up(n.port, sid, 'c2', prep.json.files.c2, other)).status, 200);
+  await until(() => !n._sessions.has(sid), 'the session is over');
+  // The token outlives the session by nothing.
+  assert.strictEqual((await up(n.port, sid, 'c1', prep.json.files.c1, data)).status, 403);
+
+  // A changed file list is another question and another session: the first token means nothing in it.
+  n.policy = (o) => n.answer(o.id, true);
+  const changed = [{ id: 'c1', fileName: 'renamed.txt', data: Buffer.from('changed') }];
+  const prep2 = await raw(n.port, 'POST', `${API}/prepare-upload`, offerOf(changed));
+  assert.strictEqual(prep2.status, 200);
+  assert.notStrictEqual(prep2.json.sessionId, sid);
+  assert.strictEqual((await up(n.port, prep2.json.sessionId, 'c1', prep.json.files.c1, data)).status, 403);
+  assert.strictEqual((await up(n.port, prep2.json.sessionId, 'c1', prep2.json.files.c1, changed[0].data)).status, 200);
+  await until(() => !n._sessions.has(prep2.json.sessionId), 'the second session is over');
+
+  // The sender gives up while the question waits: the question goes away, and nothing is held
+  // against the address (it may ask again at once).
+  n.policy = () => {};
+  let destroy;
+  const gone = raw(n.port, 'POST', `${API}/prepare-upload`, offerOf([{ id: 'g', fileName: 'gone.txt', data }]), {}, { destroy: new Promise((r) => { destroy = r; }) });
+  await until(() => n.offers().length === 1, 'the second question');
+  destroy();
+  await gone;
+  await until(() => n.offers().length === 0, 'the question is gone');
+  assert.strictEqual(n.ended.at(-1).why, 'gone');
+  assert.deepStrictEqual(fs.readdirSync(n.save), ['consent.txt', 'other.txt', 'renamed.txt']);
+  n.policy = (o) => n.answer(o.id, true);
+  const again = await raw(n.port, 'POST', `${API}/prepare-upload`, offerOf([{ id: 'g2', fileName: 'again.txt', data }]));
+  assert.strictEqual(again.status, 200, 'a sender that gave up is not in a cooldown');
+  assert.strictEqual((await up(n.port, again.json.sessionId, 'g2', again.json.files.g2, data)).status, 200);
+  await until(() => !n._sessions.has(again.json.sessionId), 'the third session is over');
+  assert.deepStrictEqual(fs.readdirSync(n.save).sort(), ['again.txt', 'consent.txt', 'other.txt', 'renamed.txt']);
+  n.stop();
+  console.log('group 1 (consent): ok');
+}
+
+const groups = [group1];
+
+(async () => {
+  for (const group of groups) await group();
+  console.log('localsend-hardening: ok');
+})().then((code) => code, (e) => { console.error(e); return 1; }).then((code) => {
+  for (const c of closers) { try { c(); } catch { /* closed */ } }
+  fs.rmSync(tmp, { recursive: true, force: true });
+  process.exit(code);
+});
