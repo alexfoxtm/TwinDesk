@@ -166,6 +166,15 @@
           else next = at < 0 ? list.length - 1 : (at - 1 + list.length) % list.length;
           list[next].focus();
         };
+        // A newer modal (the update prompt) takes the keyboard over the menu. It calls this
+        // before it captures its opener, so the menu gives the keyboard back to its trigger:
+        // the modal then returns there, never to a menu item it detached or to the page body.
+        // A menu that is already closed keeps its state and the keyboard where it is.
+        menu.dismissForModal = () => {
+          if (!menu.classList.contains('open')) return;
+          setOpen(false);
+          b.focus();
+        };
         if (closeMenus) closeMenus();
         const shut = () => setOpen(false);
         const onScroll = () => { if (menu.classList.contains('open')) place(); };

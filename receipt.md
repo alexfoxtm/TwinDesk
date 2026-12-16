@@ -17731,3 +17731,49 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-ver
 - The Android Kotlin Desk tests need Gradle and were not run; this is a shared JS change and no heavy build was allowed.
 - No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed, and no build output or DerivedData was produced.
 - The commit is local and was not pushed (held for the coordinator).
+
+---
+
+# Receipt: Deck Add space menu hands off to the updater (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-5326b040-b840b954b2ffd064`, branch `t3/updater-menu-focus-handoff`, clean checkout fast-forwarded to `b3a1e8ff` (`git merge-base --is-ancestor HEAD b3a1e8ff` exited 0 first; `git merge --ff-only b3a1e8ff` exited 0). No push.
+- Files: `shared/ui-deck.js`, `shared/test/ui-deck-menu.js`, `docs/tests.md`, this receipt. Head: this commit (the receipt is committed with it). No device, no build, no signing.
+
+## Finding
+
+The updater page (`shared/ui-updater-modal.js`) captures its opener on first show. When the keyboard is on a menu item it first asks the focused `[role="menu"]` for `dismissForModal()` so the menu can hand the keyboard back to the control it came from. The Deck's Add space menu had no such hook, so the updater captured the menu item as its opener. On dismissal the keyboard went back to that item, which the menu had hidden or detached, instead of the Add space trigger. The Photos viewer menu already implements the contract (`shared/ui-media.js`: `box.dismissForModal = () => closeMenu(true)`).
+
+## Fix
+
+- `shared/ui-deck.js`: the Add space menu now defines `menu.dismissForModal`. It collapses the menu through the same `setOpen(false)` every other close uses (so the trigger's `aria-expanded` stays in step), focuses the trigger, and does nothing when the menu is already closed. The arrow, Home, End and Escape behavior, the item actions, and the size picker are unchanged.
+
+## Test (extended first, then red)
+
+`shared/test/ui-deck-menu.js`:
+
+- The synthetic DOM gained `closest`, attribute selectors (`[role="menu"]`, `[aria-modal="true"]`, `[hidden], [inert]`) next to the existing class form, and `document.getElementById` (the updater's banner finds no content and draws none). `mount()` also returns its vm context and window.
+- New case: open the menu, focus an item, load the real `shared/ui-updater-modal.js` in the same context, `UpdaterModal.show(...)`, assert the menu is collapsed, the trigger says `false`, and the dialog has the keyboard; then `UpdaterModal.hide()` and assert the keyboard is on the trigger, not the item.
+- Against `b3a1e8ff`'s `shared/ui-deck.js` the new case fails at `the menu steps aside` (`true !== false`).
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only b3a1e8ff` | `0` |
+| Red: new case against the unfixed page | `git show b3a1e8ff:shared/ui-deck.js > ~/orca/tmp/deck-old/ui-deck.js`, then `DECK_SRC=~/orca/tmp/deck-old/ui-deck.js node shared/test/ui-deck-menu.js` | `1` (5/6; `the menu steps aside`, `true !== false`) |
+| Older receipt, still true | `git show 4587f7f1:shared/ui-deck.js > ~/orca/tmp/deck-old/ui-deck-4587f7f1.js`, then `DECK_SRC=~/orca/tmp/deck-old/ui-deck-4587f7f1.js node shared/test/ui-deck-menu.js` | `1` (1/6; the disabled-item case passes for the wrong reason, since nothing moves) |
+| Correction: the fixed page | `node shared/test/ui-deck-menu.js` | `0` (6/6) |
+| Updater suite | `node shared/test/ui-updater-modal.js` | `0` (1/1) |
+| Deck suite | `node shared/test/ui-deck-field.js` | `0` (8/8) |
+| Deck suite | `node shared/test/ui-deck-grid.js` | `0` (5/5) |
+| Deck suite | `node shared/test/ui-deck-refresh.js` | `0` |
+| Photos/updater suite | `node shared/test/ui-media.js` | `0` |
+| Syntax | `node --check shared/ui-deck.js` · `node --check shared/test/ui-deck-menu.js` | `0` each |
+
+## Limits
+
+- Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: the menu, the dialog and the focus are modeled nodes, not a real focus ring. No screen reader ran.
+- No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed (`node_modules` was shared), and no build output or DerivedData was produced.
+- The commit is local and was not pushed (held for the coordinator).

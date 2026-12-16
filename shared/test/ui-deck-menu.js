@@ -29,15 +29,25 @@ function descendants(n, out = []) {
 }
 
 // The selectors ui-deck.js asks a menu for: '.deck-menu-item' and its ':not(:disabled)' form.
-function matchSel(n, sel) {
+// The updater loaded in one case asks for the focused menu's '[role="menu"]' and, handing the
+// keyboard back, for '[aria-modal="true"]' and '[hidden], [inert]'.
+function matchOne(n, sel) {
   let s = String(sel).trim();
   let enabledOnly = false;
   const notDisabled = ':not(:disabled)';
   if (s.endsWith(notDisabled)) { enabledOnly = true; s = s.slice(0, -notDisabled.length); }
-  if (!s.startsWith('.')) return false;
-  const has = String(n.className || '').split(/\s+/).includes(s.slice(1));
-  return has && (!enabledOnly || !n.disabled);
+  if (enabledOnly && n.disabled) return false;
+  if (s.startsWith('.')) return String(n.className || '').split(/\s+/).includes(s.slice(1));
+  const attr = s.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+  if (!attr) return false;
+  const name = attr[1];
+  const value = n.getAttribute(name);
+  if (value !== null) return attr[2] === undefined || value === attr[2];
+  // A property a page sets without writing the attribute, as a browser reflects hidden.
+  if (name === 'hidden') return n.hidden === true;
+  return false;
 }
+function matchSel(n, sel) { return String(sel).split(',').some((s) => matchOne(n, s)); }
 
 function makeNode(tag, doc) {
   const attrs = new Map();
@@ -79,6 +89,10 @@ function makeNode(tag, doc) {
     querySelectorAll(sel) { return descendants(n).filter((x) => matchSel(x, sel)); },
     contains(x) { return x === n || children.some((c) => c && typeof c.contains === 'function' && c.contains(x)); },
     matches(sel) { return matchSel(n, sel); },
+    closest(sel) {
+      for (let cur = n; cur; cur = cur.parentNode) if (cur.matches && cur.matches(sel)) return cur;
+      return null;
+    },
     getClientRects() { return []; },
     getBoundingClientRect() { return { left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 }; },
     addEventListener() {},
@@ -108,6 +122,8 @@ function makeDocument() {
     removeEventListener() {},
     querySelector() { return null; },
     querySelectorAll() { return []; },
+    // The updater's banner asks for it; no content here means it draws no banner.
+    getElementById() { return null; },
   };
   document.head = makeNode('head', document);
   document.body = makeNode('body', document);
@@ -175,7 +191,7 @@ function mount(rawLayout, caps = {}) {
   const trigger = () => byClass(body, 'deck-chip-add');
   const menu = () => document.body.children.find((n) => n && n.classList && n.classList.contains('deck-menu')) || null;
   const items = () => menu().querySelectorAll('.deck-menu-item');
-  return { document, saved, layout, body, trigger, menu, items };
+  return { document, saved, layout, body, trigger, menu, items, context, window };
 }
 
 const deckLayout = () => ({
@@ -261,4 +277,25 @@ test('an item still adds its space and closes the menu', async () => {
   await new Promise((r) => setTimeout(r, 350)); // the page saves a moment after the edit
   assert.equal(d.saved.length, 1, 'the new space was saved');
   assert.equal(d.saved[0].spaces.length, before + 1, 'Tile space added one space');
+});
+
+test('the updater opening above a focused item collapses the menu and keeps the trigger as its opener', () => {
+  const d = mount(deckLayout());
+  open(d);
+  const item = d.items().find((i) => !i.disabled);
+  assert.equal(d.document.activeElement, item, 'the menu item has the keyboard');
+  // The real updater page, in the same document: show() asks the focused menu to step aside
+  // before it captures its opener, then hide() gives the keyboard back to that opener.
+  vm.runInContext(fs.readFileSync(require.resolve('../ui-updater-modal.js'), 'utf8'), d.context);
+  const modal = d.window.UpdaterModal;
+  assert.ok(modal, 'the updater page publishes its modal');
+  modal.show({ latest: '3.3.5-1', current: '3.3.4-168', releaseNotes: 'x' });
+  const overlay = d.document.body.children.find((n) => n.classList.contains('updater-overlay'));
+  assert.ok(overlay && !overlay.hidden, 'the real updater is open above the menu');
+  assert.equal(d.menu().classList.contains('open'), false, 'the menu steps aside');
+  assert.equal(d.trigger().getAttribute('aria-expanded'), 'false', 'the trigger says it is collapsed');
+  assert.equal(d.document.activeElement, overlay._refs.updateBtn, 'the dialog took the keyboard');
+  modal.hide();
+  assert.equal(overlay.hidden, true, 'the dialog is closed');
+  assert.equal(d.document.activeElement, d.trigger(), 'the keyboard returns to the trigger, not to the item the dialog detached');
 });
