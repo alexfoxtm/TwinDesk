@@ -146,8 +146,11 @@ class Store(private val ctx: Context) {
     @Synchronized
     fun putHost(h: Host, key: String = "hosts", verifiedNode: String? = null) {
         val old = hosts(key)
+        // A new pairing under the same id inherits nothing of the old one: its alerts, its laptop
+        // watch and its shared switches are dropped with the pair they were saved for.
         if (key == "hosts" && old.any { it.id == h.id && !it.sameSavedPair(h) }) prefs.edit()
-            .remove("taskAlerts.${h.id}").remove("laptopPower.${h.id}").remove("laptopPower.fired.${h.id}").apply()
+            .remove("taskAlerts.${h.id}").remove("laptopPower.${h.id}").remove("laptopPower.fired.${h.id}")
+            .remove("sync.${h.id}").apply()
         val binding = if (key == "hosts" && h.os == "mac") verifiedNode ?:
             old.find { it.id == h.id && it.fp == h.fp && it.os == h.os }?.embeddedNode else null
         saveHosts(listOf(h.copy(embeddedNode = binding)) + old.filter { it.id != h.id }, key)
@@ -167,7 +170,8 @@ class Store(private val ctx: Context) {
 
     @Synchronized
     fun forgetHost(id: String, key: String = "hosts") {
-        if (key == "hosts") prefs.edit().remove("taskAlerts.$id").remove("laptopPower.$id").remove("laptopPower.fired.$id").apply()
+        if (key == "hosts") prefs.edit().remove("taskAlerts.$id").remove("laptopPower.$id")
+            .remove("laptopPower.fired.$id").remove("sync.$id").apply()
         saveHosts(hosts(key).filter { it.id != id }, key)
     }
 
