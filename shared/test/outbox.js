@@ -174,5 +174,30 @@ assert.ok(o.keep([{ path: a, rel: 'week.txt', size: 1 }], { why: 'paused', cont:
 now += 8 * 86400000; // … for a week
 assert.strictEqual(o.view.length, 0);
 
+// Upgrade: the last record was saved before pairing, but that device is still paired. Its current
+// stored credential proves the destination of a NEW send, so the entry carries that pairing and
+// goes when the same pairing connects.
+{
+  const legacy = path.join(dir, 'legacy-proven.json');
+  fs.writeFileSync(legacy, JSON.stringify({ entries: [], last: { id: 'pc1', name: 'Studio' } }));
+  let current = null;
+  const got = [];
+  const o5 = new Outbox({ file: legacy, hours: () => 24, peer: () => current, pairOf: (id) => (id === 'pc1' ? 'pair-current' : ''), now: () => now, send: (e) => { got.push(e); return true; } });
+  assert.strictEqual(o5.add([a]), 'queued', 'the still-paired device takes a new send');
+  assert.strictEqual(o5.entries[0].pair, 'pair-current', 'with the pairing the store proves now');
+  current = { id: 'pc1', name: 'Studio', pair: 'pair-current' };
+  o5.connected();
+  assert.strictEqual(got.length, 1, 'and it goes to that same pairing');
+  assert.strictEqual(o5.view.length, 0);
+}
+// The device is no longer paired: nothing is promised, and the stale last record stops saying it will go.
+{
+  const legacy = path.join(dir, 'legacy-unproven.json');
+  fs.writeFileSync(legacy, JSON.stringify({ entries: [], last: { id: 'pc1', name: 'Studio' } }));
+  const o6 = new Outbox({ file: legacy, hours: () => 24, peer: () => null, pairOf: () => '', now: () => now, send: () => true });
+  assert.strictEqual(o6.add([a]), null, 'an unproven destination is not promised a delivery');
+  assert.strictEqual(o6.last, null, 'and it is no longer where files sent while away wait');
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('outbox: ok');
