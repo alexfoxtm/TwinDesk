@@ -12,12 +12,16 @@
   UI.historyCard = function (what, { list = false } = {}) {
     const { el } = UI;
     const keep = UI.switch((v) => UI.api.history({ do: 'set', save: v }), { label: t('Keep history') });
+    const daysLabel = t('Keep for');
     const days = UI.select([
       { value: '1', label: t('A day') }, { value: '7', label: t('A week') },
       { value: '30', label: t('30 days') }, { value: '365', label: t('A year') },
     ], (v) => UI.api.history({ do: 'set', days: Number(v) }));
+    // UI.row's label is a plain span, not a <label> tied to this select, so nothing reached it
+    // as a name. Give it the same translated label the row shows.
+    (days.el || days).setAttribute('aria-label', daysLabel);
     const keepRow = UI.row(t('Keep history'), '', [keep.el]);
-    const daysRow = UI.row(t('Keep for'), t('Older items are deleted'), [days.el]);
+    const daysRow = UI.row(daysLabel, t('Older items are deleted'), [days.el]);
     const err = UI.note('warn', '', { literal: true });
     err.hidden = true;
     const items = list ? el('div', { class: 'history' }) : null;

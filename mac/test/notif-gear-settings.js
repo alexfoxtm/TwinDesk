@@ -27,7 +27,7 @@ function page() {
     api: { setNotifs: (change) => saved.push(change) },
     peer: () => ({ name: 'Phone' }),
     switch(fn, opts) { const sw = node('switch', { fn, opts, set(v) { this.value = v; } }); switches.push(sw); return sw; },
-    select: () => ({ options() {}, set() {} }),
+    select: () => ({ el: node('select'), options() {}, set() {} }),
     button(text) { return node('button', { text }); },
     keyRecorder: () => ({ el: node('button'), set() {} }),
     row(label, hint, controls) { return node('row', { label: node('label', { textContent: label }), hint, controls, setHint(v) { this.hint = v; } }); },

@@ -14161,3 +14161,34 @@ checks, including the runner, harness, README and evidence directory.
 - Other cases in `shared/test/applog.js` still use real waits and were left alone per scope.
 - Scratch: `~/orca/tmp/t3-64f94cda-applog/applog-normal.log` and `applog-mutant.log` are kept (cited above); the repeat logs and the temporary applog backup were deleted.
 - No device or screen input, real data, contacts, signing, push, stash, delegation, CPU stress or heavy build was used; the only Git actions are the fast-forward and one local commit.
+
+# Receipt: accessible names for the Silence shortcut selects and Keep for (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-789bd1fb-6c00acc7becfef85`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 488cfc9e` to `488cfc9e6edbcafa45009ed064f04d94ff4b3970`. Local branch `t3/mac-accessible-selector-names`. No push.
+- Task: the select controls in the Mac Notifications tab's Silence card and the shared history card's Keep for had no accessible name. `UI.row`'s label is a plain span, not a `<label>` tied to the select.
+
+## What changed
+
+- `shared/ui-history.js`: `Keep for` is translated once into `daysLabel`, put on the select with `(days.el || days).setAttribute('aria-label', daysLabel)`, and the row shows the same `daysLabel`.
+- `mac/ui-notifs.js`: the three Silence labels are translated once, each select gets its own label as `aria-label`, and the rows show the same labels. Same keys, so the translation routing is unchanged.
+- `mac/test/notif-gear-settings.js`: the select stub now returns an element (`el: node('select')`) like the real kit, so the page can name it.
+- `shared/test/a11y-silence-history-labels.js` (new): mounts the real `shared/ui-history.js` and `mac/ui-notifs.js` in a synthetic DOM with a German catalog, and asserts each select's `aria-label` equals its row's translated visible label.
+- `docs/tests.md`: one new row for the test above.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| New check, after the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/a11y-silence-history-labels.js` | `0` (`a11y-silence-history-labels: ok`) |
+| New check, before the fix | same, against the unfixed tree | `1` (`the Keep for select is named by its row’s translated label`, `undefined !== 'Aufbewahren für'`) |
+| Notification gear settings | `~/orca/tmp/node-22.24.0/bin/node mac/test/notif-gear-settings.js` | `0` (`notif-gear-settings: ok`) |
+| Notification permission | `~/orca/tmp/node-22.24.0/bin/node mac/test/notification-permission.js` | `0` (`notification-permission: ok`) |
+| Mac feature translations | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-mac-features.js` | `0` (rendering with literal data passed) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM in Node, not a real browser: no accessibility tree, screen reader, device or input is exercised. The test reads `aria-label` and the visible row text.
+- The shared UI kit is unchanged; each caller names its own select.
+- The German strings stand in for the catalogs: they prove the name comes from `I18n.t`, not that every catalog's text was reviewed.
+- No real notifications, device or screen input, data, signing, stash, push, delegation or heavy build was used. Scratch logs lived in `/tmp` and were removed; only this receipt is kept.
