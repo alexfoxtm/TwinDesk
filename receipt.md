@@ -17644,3 +17644,37 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-ver
 ## Limits
 
 Synthetic DOM in Node, not a real browser: it models focus, the detach blur and `contains` ancestry. No screen reader, device, real clipboard, signing or build ran. Activity and its chips were not touched; their suites are in the 396-file sweep. Nothing is pushed.
+
+---
+
+# Receipt: Deck add-space menu expanded state and keyboard walk (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-e6cd1500-dcc8bbe0d4c023d5`, branch `t3/deck-space-menu-keyboard`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 4587f7f1` to `4587f7f1`. No push.
+- Files: `shared/ui-deck.js` (the add-space menu only), `shared/test/ui-deck-menu.js`, `docs/tests.md`, `receipt.md`.
+
+## What changed
+
+- `shared/ui-deck.js` `addMenu()`: the trigger now carries `aria-expanded`, and one `setOpen(on)` helper writes both the menu's `open` class and that attribute on every path (trigger click, Escape, an item's action, an outside click, resize). The menu's `onkeydown` keeps Escape closing it and refocusing the trigger, and adds ArrowDown, ArrowUp, Home and End over the enabled items, wrapping at either end and skipping a disabled one. Nothing else was touched: the tile picker and the 3 s refresh are unchanged.
+- `shared/test/ui-deck-menu.js` mounts the real page in a synthetic DOM: the trigger's state on open, close and Escape, the focus returned to it, the walk with both items enabled and with Window space disabled, and Tile space still adding and saving a space.
+- `docs/tests.md`: one Deck add-space menu row.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit | Tests |
+|---|---|---|---|
+| Fast-forward | `git merge --ff-only 4587f7f1` | `0` | |
+| New menu suite | `node shared/test/ui-deck-menu.js` | `0` | 5/5 |
+| New suite against the old page | `DECK_SRC=<4587f7f1:shared/ui-deck.js> node shared/test/ui-deck-menu.js` | `1` | 1/5 (4 fail) |
+| Deck field | `node shared/test/ui-deck-field.js` | `0` | 3/3 |
+| Deck grid | `node shared/test/ui-deck-grid.js` | `0` | 5/5 |
+| Deck refresh | `node shared/test/ui-deck-refresh.js` | `0` | all pass |
+| Deck model | `node shared/test/deck.js` | `0` | all pass |
+| Deck catalog | `node shared/test/deck-catalog.js` | `0` | all pass |
+| Deck apps | `node shared/test/deck-apps.js` | `0` | all pass |
+| Syntax | `node --check shared/ui-deck.js` · `node --check shared/test/ui-deck-menu.js` | `0` | |
+
+## Limits
+
+- Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: the walk is modeled focus, not a real focus ring, and no device input was used.
+- No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed (`node_modules` was not used), and no build output or DerivedData was produced.
+- The commit is local and was not pushed (held for the coordinator).

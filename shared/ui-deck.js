@@ -54,6 +54,13 @@
       let apps = null; // the app picker's list, asked for once
       let dev = null; // sound devices, Bluetooth devices, displays, levels (deckState)
       let devKey = ''; // a digest of dev as the page now shows it; '' makes the next refresh draw
+      // A held gesture is never redrawn under the pointer: rebuilding the grid detaches the drag
+      // source (the browser then cancels the drag) and the resize handle. A changed fetch that
+      // lands meanwhile is remembered and drawn once the gesture ends.
+      let dragging = false;
+      let resizing = false;
+      let stale = false;
+      let dragBlur = null; // the window blur that ends a held drag if the window loses focus
       let can = [];
       let caps = {};
       let saveTimer = null;
@@ -92,6 +99,7 @@
         // claim the whole state (it reads dev's levels and states); a partial one leaves it
         // unknown, so the next refresh draws instead of trusting a mix of two states.
         devKey = withSide ? stateDigest(dev) : '';
+        if (withSide) stale = false;
       }
 
       // ---- spaces and pages ----
@@ -108,11 +116,17 @@
       let closeMenus = null;
       function addMenu() {
         const wrap = el('div', { class: 'deck-add' });
-        const b = el('button', { class: 'deck-chip deck-chip-add', attrs: { 'aria-haspopup': 'menu' } }, [el('span', { class: 'deck-chip-in' }, [el('span', { text: '+' }), el('span', { text: t('Add space') })])]);
+        const b = el('button', { class: 'deck-chip deck-chip-add', attrs: { 'aria-haspopup': 'menu', 'aria-expanded': 'false' } }, [el('span', { class: 'deck-chip-in' }, [el('span', { text: '+' }), el('span', { text: t('Add space') })])]);
         const menu = el('div', { class: 'deck-menu', attrs: { role: 'menu' } });
+        // Every open and close goes through here, so the trigger's answer never disagrees with
+        // the menu's class.
+        const setOpen = (on) => {
+          menu.classList.toggle('open', on);
+          b.setAttribute('aria-expanded', String(on));
+        };
         const item = (label, hint, fn, disabled) => {
           const i = el('button', { class: 'deck-menu-item', disabled: !!disabled, attrs: { role: 'menuitem' } }, [el('strong', { text: label }), el('span', { text: hint })]);
-          i.onclick = () => { menu.classList.remove('open'); fn(); };
+          i.onclick = () => { setOpen(false); fn(); };
           return i;
         };
         const hasWin = L.spaces.some((s) => s.kind === 'windows');
@@ -137,15 +151,30 @@
         };
         b.onclick = (e) => {
           e.stopPropagation();
-          if (menu.classList.contains('open')) { menu.classList.remove('open'); return; }
+          if (menu.classList.contains('open')) { setOpen(false); return; }
           place();
-          menu.classList.add('open');
+          setOpen(true);
           menu.querySelector('.deck-menu-item:not(:disabled)')?.focus();
         };
         menu.onclick = (e) => e.stopPropagation();
-        menu.onkeydown = (e) => { if (e.key === 'Escape') { menu.classList.remove('open'); b.focus(); } };
+        // Escape closes and gives the keyboard back to the trigger; the arrows, Home and End
+        // walk the enabled items (a disabled one is not a stop), wrapping at either end.
+        menu.onkeydown = (e) => {
+          if (e.key === 'Escape') { setOpen(false); b.focus(); return; }
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+          const list = [...menu.querySelectorAll('.deck-menu-item')].filter((i) => !i.disabled);
+          if (!list.length) return;
+          e.preventDefault();
+          const at = list.indexOf(document.activeElement);
+          let next;
+          if (e.key === 'Home') next = 0;
+          else if (e.key === 'End') next = list.length - 1;
+          else if (e.key === 'ArrowDown') next = at < 0 ? 0 : (at + 1) % list.length;
+          else next = at < 0 ? list.length - 1 : (at - 1 + list.length) % list.length;
+          list[next].focus();
+        };
         if (closeMenus) closeMenus();
-        const shut = () => menu.classList.remove('open');
+        const shut = () => setOpen(false);
         const onScroll = () => { if (menu.classList.contains('open')) place(); };
         document.addEventListener('click', shut);
         window.addEventListener('resize', shut);
@@ -309,8 +338,16 @@
         if (!runs(tl.action)) n.classList.add('cant');
         tileFace(tl, n);
         n.draggable = true;
-        n.ondragstart = (e) => { e.dataTransfer.setData('text/x-deck', tl.id); e.dataTransfer.effectAllowed = 'move'; n.classList.add('dragging'); };
-        n.ondragend = () => n.classList.remove('dragging');
+        n.ondragstart = (e) => {
+          e.dataTransfer.setData('text/x-deck', tl.id);
+          e.dataTransfer.effectAllowed = 'move';
+          n.classList.add('dragging');
+          dragging = true;
+          if (dragBlur) window.removeEventListener('blur', dragBlur);
+          dragBlur = () => endDrag();
+          window.addEventListener('blur', dragBlur);
+        };
+        n.ondragend = () => { n.classList.remove('dragging'); endDrag(); };
         n.onclick = () => { if (selId !== tl.id) tryNote = ''; selId = tl.id; draw(); focusSel(); };
         n.onkeydown = (e) => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); n.onclick(); }
@@ -335,21 +372,65 @@
         const r = grid.getBoundingClientRect();
         const cw = r.width / p.cols, ch = r.height / p.rows;
         let last = `${tl.w}x${tl.h}`;
+        // Only the pointer that started this session moves or ends it: another finger's
+        // pointermove, pointerup or pointercancel is ignored.
+        const pid = e.pointerId;
+        const mine = (ev) => pid == null || !ev || ev.pointerId == null || ev.pointerId === pid;
         const move = (ev) => {
+          if (!mine(ev)) return;
           const w = Math.max(1, Math.min(M.SPAN, Math.floor((ev.clientX - r.left) / cw) - tl.x + 1));
           const h = Math.max(1, Math.min(M.SPAN, Math.floor((ev.clientY - r.top) / ch) - tl.y + 1));
           if (`${w}x${h}` === last) return;
           last = `${w}x${h}`;
           change(() => { L = M.resize(L, tl.id, w, h); }, { side: false });
         };
-        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); drawSide(); };
+        function release() {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          window.removeEventListener('pointercancel', up);
+          window.removeEventListener('blur', blur);
+          resizing = false;
+        }
+        function up(ev) {
+          if (!mine(ev)) return;
+          release();
+          // A fetch deferred during the session is drawn through the normal guarded paint; if a
+          // field kept it for the next tick, the side is not rebuilt under that field either.
+          if (!flushStale() && !stale) drawSide();
+        }
+        // The window losing focus can swallow the pointer's end: release the handlers so the
+        // refresh is not held forever, and draw what was deferred.
+        function blur() { release(); flushStale(); }
+        resizing = true;
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', up);
+        window.addEventListener('blur', blur);
+      }
+      // End a held drag (dragend, a drop, or the window losing focus) and draw its deferred fetch.
+      function endDrag() {
+        dragging = false;
+        if (dragBlur) { window.removeEventListener('blur', dragBlur); dragBlur = null; }
+        flushStale();
+      }
+      // Draw a fetch that landed mid-gesture, once nothing is held any more. Returns whether it drew.
+      function flushStale() {
+        if (dragging || resizing || !stale) return false;
+        // The same guarded paint as the 3 s refresh: a field being typed in keeps the page, and
+        // the tile that had the keyboard gets it back. A refused draw keeps stale for the next tick.
+        return paint();
       }
       function dropTarget(node, onDrop) {
         node.ondragover = (e) => { if ([...e.dataTransfer.types].includes('text/x-deck')) { e.preventDefault(); node.classList.add('over'); } };
         node.ondragleave = () => node.classList.remove('over');
-        node.ondrop = (e) => { e.preventDefault(); node.classList.remove('over'); const id = e.dataTransfer.getData('text/x-deck'); if (id) onDrop(id); };
+        node.ondrop = (e) => {
+          e.preventDefault();
+          node.classList.remove('over');
+          const id = e.dataTransfer.getData('text/x-deck');
+          dragging = false;
+          if (id) onDrop(id);
+          endDrag();
+        };
       }
       function luminance(hex) {
         const n = parseInt(hex.slice(1), 16);
@@ -1155,24 +1236,32 @@
         }
         return `${s.length}:${(a >>> 0).toString(36)}:${(b >>> 0).toString(36)}`;
       }
+      // Draw a fetch the page has not shown yet. Shared by the 3 s refresh and the draw a held
+      // gesture deferred: a field being typed in is never replaced, and the tile that had the
+      // keyboard is focused again by its id on the new nodes (and nothing else is followed).
+      function paint() {
+        const typing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
+        if (!L || typing) return false;
+        const had = document.activeElement;
+        const tileId = had && had.getAttribute ? had.getAttribute('data-tile') : null;
+        draw();
+        if (tileId) {
+          const again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === tileId);
+          if (again) again.focus({ preventScroll: true });
+        }
+        return true;
+      }
       function refresh() {
         if (asking || !api.deckState) return;
         asking = true;
         const tl = sel();
         Promise.resolve(api.deckState(tl && tl.action.k === 'obs' ? true : tl && (tl.action.k === 'mix' || (tl.action.k === 'slider' && tl.action.what === 'app')) ? 'mix' : false)).then((s) => { dev = s || {}; }).catch(() => {}).finally(() => {
           asking = false;
-          const typing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
           const key = stateDigest(dev);
-          if (!L || typing || (key && key === devKey)) return;
-          // The redraw replaces every node: give the tile that had the keyboard its focus back,
-          // and nothing else (a control that was not a tile is not followed).
-          const had = document.activeElement;
-          const tileId = had && had.getAttribute ? had.getAttribute('data-tile') : null;
-          draw();
-          devKey = key;
-          if (!tileId) return;
-          const again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === tileId);
-          if (again) again.focus({ preventScroll: true });
+          if (!L || (key && key === devKey)) return;
+          // A drag or resize in progress keeps its nodes; the fetch is drawn when it ends.
+          if (dragging || resizing) { stale = true; return; }
+          paint();
         });
       }
 
