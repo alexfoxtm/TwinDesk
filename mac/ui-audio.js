@@ -46,14 +46,15 @@ UI.tab({
       if (!a) return;
       // A computer: the mixer; a phone: its sound here and ours there, as before.
       if (mix) mix.update(s); // computers, phones and TVs alike (shared/ui-sound-mix.js)
-      pair.hidden = !!mix;
+      if (pair.hidden !== !!mix) pair.hidden = !!mix;
       phoneCard.update(s);
       if (micCard) { micCard.update(s); }
       sendSw.set(a.send);
       mute.set(a.muteLocal);
       if (cap) cap.update(s);
       // Mute works only with the helper's capture (Capture engine).
-      muteRow.hidden = !!(s.web && s.web.audio && s.web.audio.engine !== 'helper');
+      const muteHide = !!(s.web && s.web.audio && s.web.audio.engine !== 'helper');
+      if (muteRow.hidden !== muteHide) muteRow.hidden = muteHide;
       recvSw.set(a.receive);
       vol.set(a.volume);
       const pc = UI.peer(s).name;

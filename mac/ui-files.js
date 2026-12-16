@@ -263,7 +263,8 @@ UI.tab({
     let progressKey = '';
     return (s) => {
       sharedState = s;
-      sharedCard.hidden = !api.manageSharedFolders || !Array.isArray(s.sharedFolderShares);
+      const sharedHide = !api.manageSharedFolders || !Array.isArray(s.sharedFolderShares);
+      if (sharedCard.hidden !== sharedHide) sharedCard.hidden = sharedHide;
       const nextSharedKey = JSON.stringify([s.sharedFolderShares, s.sharedFolderDevices]);
       if (nextSharedKey !== sharedKey) {
         sharedKey = nextSharedKey;
@@ -276,8 +277,8 @@ UI.tab({
       sections.spy();
       lastFiles = s;
       const inMesh = !!(UI.inMesh && UI.inMesh());
-      netFolders.hidden = inMesh; // Multi-device: Across devices says it per device
-      meshFolders.hidden = !inMesh;
+      if (netFolders.hidden !== inMesh) netFolders.hidden = inMesh; // Multi-device: Across devices says it per device
+      if (meshFolders.hidden !== !inMesh) meshFolders.hidden = !inMesh;
       // Unencrypted transfers (fxPlain) are one-to-one only: Multi-device's file engine has no
       // plain key (docs/mesh.md), so this switch could not change anything there. The row is
       // hidden when it is made; the window's mode is fixed, so only a differing value is written.
@@ -289,7 +290,7 @@ UI.tab({
       const pc = UI.peer(s).name;
       const fss = s.folderSync;
       fsApproval = fss?.pair ? { pair: fss.pair, sel: fss.selected } : null;
-      fsCard.hidden = !fss;
+      if (fsCard.hidden !== !fss) fsCard.hidden = !fss;
       if (fss) {
         fsSw.set(fss.on);
         // Approval is for the folder the Galaxy announced; nothing to approve until it does.
@@ -298,16 +299,17 @@ UI.tab({
           : fss.changed ? I18n.t('The Galaxy chose another folder. Turn this on to allow it.')
             : !fss.on && !fss.selected ? I18n.t('Turn on Folder sync on the Galaxy first.') : tilde(fss.folder));
         fsRow.hint.classList.toggle('bad', fss.on && !fss.approved);
-        fsNote.hidden = !fss.peer;
+        if (fsNote.hidden !== !fss.peer) fsNote.hidden = !fss.peer;
       }
       // Send files
       canSend = !!s.client;
       // Not connected: they wait for the device last connected (shared/outbox.js), when that's on.
       const later = !s.client && f.outboxHours !== 0 && !!f.outboxPeer;
       zone.classList.toggle('off', !canSend && !later);
-      zoneText.textContent = canSend ? I18n.t('Drop files or folders here') : later ? I18n.t('Drop files here: they go when {device} connects', { device: f.outboxPeer }) : I18n.t('Connect to send files');
+      const zoneTextNow = canSend ? I18n.t('Drop files or folders here') : later ? I18n.t('Drop files here: they go when {device} connects', { device: f.outboxPeer }) : I18n.t('Connect to send files');
+      if (zoneText.textContent !== zoneTextNow) zoneText.textContent = zoneTextNow;
       canSend = canSend || later;
-      sendBtn.disabled = !canSend;
+      if (sendBtn.disabled !== !canSend) sendBtn.disabled = !canSend;
       // A batch is one entry (mac/filesend.js): its files left and its bytes.
       const outB = f.outBatches || [];
       // A batch of one shows its file; of several, its item count. Two rows can read the same,
@@ -318,8 +320,9 @@ UI.tab({
       const pauseLabel = new Map(pausable.map((b, i) => [b.id, pausableLabels[i]]));
       const out = outB.reduce((a, b) => [a[0] + b.sent, a[1] + b.bytes], f.sending.reduce((a, r) => [a[0] + r.sent, a[1] + r.size], [0, 0]));
       const outCount = f.sending.length + (f.sendingMore || 0) + outB.reduce((n, b) => n + b.left, 0);
-      sendBar.hidden = !outCount;
-      cancelSendBtn.hidden = !(outB.length || f.sending.length || f.sendingMore);
+      if (sendBar.hidden !== !outCount) sendBar.hidden = !outCount;
+      const cancelHide = !(outB.length || f.sending.length || f.sendingMore);
+      if (cancelSendBtn.hidden !== cancelHide) cancelSendBtn.hidden = cancelHide;
       sendBar.firstChild.style.width = `${Math.floor((100 * out[0]) / Math.max(1, out[1]))}%`;
       sendRow.setHint(outCount ? I18n.t(outCount === 1 ? 'Sending {count} file to {device}' : 'Sending {count} files to {device}', { count: outCount, device: pc }) : canSend ? I18n.t('To {device}', { device: pc }) : '');
       // Shortcuts
@@ -339,13 +342,13 @@ UI.tab({
       dragRow.setHint(f.dragEdge !== false && !f.peerDrag ? I18n.t('Turned off on {device}', { device: pc }) : I18n.t('Drag through the screen edge and drop anywhere'));
       shareSw.set(m.sharing);
       shareSw.disable(m.shareBusy);
-      chooseBtn.disabled = m.shareBusy;
+      if (chooseBtn.disabled !== !!m.shareBusy) chooseBtn.disabled = !!m.shareBusy;
       shareRow.setHint(m.shareBusy ? I18n.t('Waiting for your password…')
         : m.shareError ? I18n.t('Couldn’t share: {error}', { error: m.shareError })
           : tilde(m.folder || m.defaultFolder));
       acceptSw.set(f.acceptDrops);
       pcSw.set(m.connectPc);
-      openBtn.hidden = !m.mounted && !m.wifi;
+      if (openBtn.hidden !== (!m.mounted && !m.wifi)) openBtn.hidden = !m.mounted && !m.wifi;
       drawDrives(api.openDrive && Array.isArray(m.drives) ? m.drives.filter((d) => (d.drive || d.path) && !d.selected) : []);
       pcRow.setHint(!m.connectPc ? ''
         : m.mounted ? I18n.t('In Finder’s sidebar')

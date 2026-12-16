@@ -9,6 +9,10 @@
 'use strict';
 
 (function () {
+  // Write only what changed: a state push repeats most of this page.
+  const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
+  const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
+  const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
   const D = UI.deviceParts;
   const { t } = D;
   const G = D.GLYPH;
@@ -35,7 +39,7 @@
       // or one-to-one with Allow computers on there. Shown only while that computer is locked.
       let unlockId = '';
       const unlockBtn = D.button(t('Unlock'), 'lock', () => unlockId && api.unlocker && api.unlocker('unlock', unlockId));
-      unlockBtn.hidden = true;
+      setHidden(unlockBtn, true);
       const wifi = D.wifi();
       const discBtn = D.button(t('Disconnect'), 'disconnect', () => api.disconnect());
       const hero = D.hero([unlockBtn, ring.btn, lockBtn, sleepBtn, wifi.btn, discBtn], ring.note);
@@ -53,6 +57,8 @@
       const pcVolRow = row(t('Volume'), '', [pcVol]);
       const pcCard = UI.card(t('Controls'), [pcBtRow, pcDndRow, pcVolRow]);
 
+      let screenTile = null; // the sidebar's screen page as a tile, kept while the pages it picks from are the same
+      let screenTileKey = '';
       const rezume = D.rezume();
       const lower = D.lower(row);
       // While this computer is a mesh manager: that computer's power actions and Unlock (shared/ui-meshmgr.js).
@@ -64,7 +70,7 @@
       return (s) => {
         const on = D.linked(s);
         notConnected.set(on ? '' : t('Nothing is connected. Connect a phone or computer on the Connection page.'));
-        for (const x of [hero.el, quick.el, media.el, pcCard, lower.el]) x.hidden = !on;
+        for (const x of [hero.el, quick.el, media.el, pcCard, lower.el]) setHidden(x, !on);
         if (!mgr && window.MeshManagers && MeshManagers.forDevice) { mgr = MeshManagers.forDevice(); mgrSlot.append(mgr.el); }
         if (mgr) mgr.render(on ? s : null, (s.peer && s.peer.id) || ((s.peers || []).find((x) => x && x.selected) || {}).id || '');
         if (!on) return;
@@ -75,30 +81,30 @@
 
         // hero
         const devName = (s.peer && s.peer.name) || (s.client && s.client.name) || p.name;
-        h1.textContent = devName;
-        hero.name.textContent = devName;
+        setText(h1, devName);
+        setText(hero.name, devName);
         hero.pic.className = 'device big ' + UI.osClass(p.ico || p.os);
         hero.pic.style.removeProperty('--phone-wall');
         const rtt = s.link ? s.link.rtt : s.client && s.client.rttMs;
         const via = D.viaOf(s);
-        desc.textContent = { mac: 'Mac', win: t('Windows PC'), linux: t('Linux computer') }[p.os] || '';
-        hero.sub.textContent = [t('Connected'), via, rtt != null ? t('{value} ms', { value: rtt }) : ''].filter(Boolean).join(', ');
+        setText(desc, { mac: 'Mac', win: t('Windows PC'), linux: t('Linux computer') }[p.os] || '');
+        setText(hero.sub, [t('Connected'), via, rtt != null ? t('{value} ms', { value: rtt }) : ''].filter(Boolean).join(', '));
         // The ping changes every second: this line alone is repainted, not the page.
         UI.rttView?.('device-pc-sub', (st) => {
           const cc = st.client;
           if (!cc) return;
-          hero.sub.textContent = [t('Connected'), D.viaOf(st), cc.rttMs != null ? t('{value} ms', { value: cc.rttMs }) : ''].filter(Boolean).join(', ');
+          setText(hero.sub, [t('Connected'), D.viaOf(st), cc.rttMs != null ? t('{value} ms', { value: cc.rttMs }) : ''].filter(Boolean).join(', '));
         });
         hero.battery(ctl && ctl.battery != null ? ctl.battery : null, !!(ctl && ctl.charging)); // a laptop's, from its dev.state
         ring.update(ctl);
-        lockBtn.hidden = !can('lock');
-        sleepBtn.hidden = !can('sleep');
+        setHidden(lockBtn, !can('lock'));
+        setHidden(sleepBtn, !can('sleep'));
         const selId = (s.peer && s.peer.id) || ((s.peers || []).find((x) => x && x.selected) || {}).id || '';
         const u = s.unlocker;
         const target = u && u.on && selId ? (u.targets || []).find((x) => x.id === selId) : null;
         unlockId = target && target.set && target.on && target.locked ? selId : '';
-        unlockBtn.hidden = !unlockId;
-        unlockBtn.disabled = !!(u && u.busy);
+        setHidden(unlockBtn, !unlockId);
+        setDisabled(unlockBtn, !!(u && u.busy));
         wifi.update(s);
         hero.setFacts([
           [t('System'), s.peer && s.peer.osVersion],
@@ -112,7 +118,9 @@
         const ringing = !!(ctl && ctl.ringing);
         const dnd = !!(ctl && ctl.dnd);
         const bt = !!(ctl && ctl.bluetooth);
-        const screen = ['mac-pc', 'pc-mac', 'mirror'].map((id) => D.pageTile(id, s)).find((x) => x && x.has);
+        const screenKey = JSON.stringify(['mac-pc', 'pc-mac', 'mirror'].map((id) => { const d = UI.tabs.find((x) => x.id === id); return d ? [id, !(d.hidden && d.hidden(s))] : null; }));
+        if (screenKey !== screenTileKey) { screenTileKey = screenKey; screenTile = ['mac-pc', 'pc-mac', 'mirror'].map((id) => D.pageTile(id, s)).find((x) => x && x.has); }
+        const screen = screenTile;
         quick.render([
           ...(screen ? [{ ...screen, id: 'p.screen', icon: G.screen, color: 'linear-gradient(#5ac8fa, #007aff)', state: devName }] : []),
           { id: 'lock', label: t('Lock'), icon: G.lock, color: 'linear-gradient(#8e8e93, #48484a)', has: can('lock'), state: devName, run: () => doIt({ do: 'lock' }) },
@@ -127,13 +135,13 @@
         media.update(s, ov);
 
         // its controls
-        pcCard.hidden = !(can('bluetooth') || can('dnd') || can('volume'));
+        setHidden(pcCard, !(can('bluetooth') || can('dnd') || can('volume')));
         if (!pcCard.hidden) {
-          pcBtRow.hidden = !can('bluetooth');
+          setHidden(pcBtRow, !can('bluetooth'));
           pcBt.set(!!ctl.bluetooth);
-          pcDndRow.hidden = !can('dnd');
+          setHidden(pcDndRow, !can('dnd'));
           pcDnd.set(!!ctl.dnd);
-          pcVolRow.hidden = !can('volume');
+          setHidden(pcVolRow, !can('volume'));
           if (ctl.volume != null) pcVol.set(Math.round(ctl.volume * 100));
         }
 

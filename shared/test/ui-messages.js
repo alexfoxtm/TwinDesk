@@ -44,6 +44,7 @@ function inbox(state, api = {}, globals = {}) {
       tag, ...props, children: children.filter(Boolean), attrs: { ...props.attrs },
       style: {}, dataset: {}, disabled: false, hidden: false,
       classList: { add() {}, toggle() {}, contains() { return false; } },
+      getAttribute(key) { return Object.prototype.hasOwnProperty.call(this.attrs, key) ? this.attrs[key] : null; },
       addEventListener(type, fn) { this.listeners = this.listeners || {}; (this.listeners[type] = this.listeners[type] || []).push(fn); },
       focus() { document.activeElement = this; },
       querySelectorAll(selector) { return queryAll(this, selector); },
@@ -185,9 +186,10 @@ test('Messages opens on All for recent notification chats and keeps the carrier 
 test('keeps RCS notification history without structured messaging, and hides it once the phone delivers it', () => {
   const el = (tag, props = {}, children = []) => ({
     tag, ...props, children: children.filter(Boolean), attrs: { ...props.attrs },
-    style: {}, classList: { add() {}, toggle() {} },
+    style: {}, classList: { add() {}, toggle() {}, contains() { return false; } },
     addEventListener() {}, focus() {},
     setAttribute(key, value) { this.attrs[key] = value; },
+    getAttribute(key) { return Object.prototype.hasOwnProperty.call(this.attrs, key) ? this.attrs[key] : null; },
     append(...nodes) { this.children.push(...nodes); },
     replaceChildren(...nodes) { this.children = nodes; },
   });

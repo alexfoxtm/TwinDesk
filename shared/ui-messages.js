@@ -565,7 +565,8 @@ UI.tab({
     let legendHead = null;
     const placeTransportLegend = () => {
       const head = pill === 'texts' ? textSideHead : chatSideHead;
-      transportLegend.hidden = !['all', 'texts', 'rcs'].includes(pill);
+      const legendHide = !['all', 'texts', 'rcs'].includes(pill);
+      if (transportLegend.hidden !== legendHide) transportLegend.hidden = legendHide;
       if (head === legendHead) return;
       legendHead = head;
       head.append(transportLegend);
@@ -701,11 +702,12 @@ UI.tab({
     gmRow?.hint?.setAttribute('role', 'status');
     function paintAccount(gm) {
       if (!gmCard) return;
-      gmCard.hidden = !gm;
+      if (gmCard.hidden !== !gm) gmCard.hidden = !gm;
       if (!gm) return;
       const busy = ['connecting', 'signing-in', 'confirm'].includes(gm.state);
-      gmConnect.hidden = busy || gm.state === 'connected' || gm.state === 'offline';
-      gmConnect.disabled = !gm.enabled || gmBusy;
+      const gmHide = busy || gm.state === 'connected' || gm.state === 'offline';
+      if (gmConnect.hidden !== gmHide) gmConnect.hidden = gmHide;
+      if (gmConnect.disabled !== (!gm.enabled || gmBusy)) gmConnect.disabled = !gm.enabled || gmBusy;
       gmDisconnect.disabled = gmBusy;
       const labels = {
         connected: tr('Connected'),
@@ -1148,8 +1150,9 @@ UI.tab({
       const on = !!s.ui?.chats || gm?.state === 'connected' ||
         (pill === 'all' && chatOpen.startsWith('contact:') && carrierSend(s));
       chatsSw.set(!!s.ui?.chats);
-      pills.hidden = !on;
-      chatsCard.hidden = !!s.ui?.chats || !api.setChats;
+      if (pills.hidden !== !on) pills.hidden = !on;
+      const chatsHide = !!s.ui?.chats || !api.setChats;
+      if (chatsCard.hidden !== chatsHide) chatsCard.hidden = chatsHide;
       if (!on && pill !== 'texts') {
         // Chats are out (no phone, or Google Messages is away): an open chat and its draft wait under
         // Texts and return with them. Only the user, another phone or another device closes it.
@@ -1162,16 +1165,21 @@ UI.tab({
       if (on && parkedPill) { pill = parkedPill; parkedPill = ''; }
       if (on && !chosePill) pill = 'all';
       for (const [id, b] of pillBtns) {
-        b.classList.toggle('on', id === pill);
-        b.setAttribute('aria-selected', String(id === pill));
-        b.hidden = hiddenApps.has(id) || (OPTIONAL.includes(id) && id !== pill && !all.some((t) => t.app === id));
+        const lit = id === pill;
+        if (b.classList.contains('on') !== lit) b.classList.toggle('on', lit);
+        const selected = String(lit);
+        if (b.getAttribute('aria-selected') !== selected) b.setAttribute('aria-selected', selected);
+        const hide = hiddenApps.has(id) || (OPTIONAL.includes(id) && id !== pill && !all.some((t) => t.app === id));
+        if (b.hidden !== hide) b.hidden = hide;
       }
-      appsBtn.hidden = !on;
-      if (!on) appsPanel.hidden = true;
-      shownCard.hidden = appsPanel.hidden;
-      chatNew.hidden = pill !== 'all' || !carrierSend(s);
-      chatLayout.hidden = pill === 'texts';
-      layout.hidden = pill !== 'texts' || !UI.hubReady(s, 'messages');
+      if (appsBtn.hidden !== !on) appsBtn.hidden = !on;
+      if (!on && !appsPanel.hidden) appsPanel.hidden = true;
+      if (shownCard.hidden !== appsPanel.hidden) shownCard.hidden = appsPanel.hidden;
+      const chatNewHide = pill !== 'all' || !carrierSend(s);
+      if (chatNew.hidden !== chatNewHide) chatNew.hidden = chatNewHide;
+      if (chatLayout.hidden !== (pill === 'texts')) chatLayout.hidden = pill === 'texts';
+      const layoutHide = pill !== 'texts' || !UI.hubReady(s, 'messages');
+      if (layout.hidden !== layoutHide) layout.hidden = layoutHide;
       placeTransportLegend();
       if (pill === 'texts') return;
       const shown = (pill === 'all' ? inbox : all.filter((t) => t.app === pill)).filter((t) =>
@@ -1752,7 +1760,8 @@ UI.tab({
       }
       paintChats(s);
       const ready = UI.hubReady(s, 'messages');
-      layout.hidden = !ready || pill !== 'texts';
+      const layoutHide = !ready || pill !== 'texts';
+      if (layout.hidden !== layoutHide) layout.hidden = layoutHide;
       syncReadBtn(s);
       retireReadMenu(s);
       if (!ready) { loaded = false; return; }

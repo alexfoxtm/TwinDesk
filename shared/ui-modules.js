@@ -49,7 +49,7 @@ UI.modulesCard = () => {
       for (const [id, sw] of Object.entries(sws)) {
         sw.set(!v.off.includes(id));
         const changed = v.off.includes(id) !== atStart.includes(id); // differs from what this run loaded
-        for (const e of needs[id]) e.hidden = !changed;
+        for (const e of needs[id]) { const show = changed; if (e.hidden !== !show) e.hidden = !show; }
       }
     },
   };

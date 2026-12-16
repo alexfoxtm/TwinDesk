@@ -7,7 +7,7 @@ const shortcut = require('../../mac/emergency-shortcut');
 for (const value of [shortcut.DEFAULT, 'Control+Alt+R', 'F14', 'Command+Shift+Left', 'Command+Escape']) assert.equal(shortcut.valid(value), value);
 for (const value of ['', 'R', 'Shift+R', 'Control+Control+R', 'Control+F24', 'Foo+R', null]) assert.equal(shortcut.valid(value), shortcut.DEFAULT);
 let handler, saved;
-const doc = { createElement() { return { classList: { toggle() {} }, setAttribute() {} }; } };
+const doc = { createElement() { return { classList: { contains() { return false; }, toggle() {} }, setAttribute() {} }; } };
 const ctx = { document: doc, MacShareProtocol: { HOTKEYS: [], hotkeyName: () => '' }, macshare: {}, I18n: { t: (s) => s },
   addEventListener(_, cb) { handler = cb; }, removeEventListener() { handler = null; } };
 ctx.window = ctx;

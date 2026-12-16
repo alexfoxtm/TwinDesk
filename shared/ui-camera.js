@@ -215,6 +215,11 @@
       else body.append(...cameraCards); // Keep Camera usable in windows without the controller or tab helper.
 
       let listed = false;
+      // Write only what changed: a state push repeats most of this page.
+      const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
+      const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
+      const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
+      const setTitle = (n, v) => { v = String(v == null ? '' : v); if (n.title !== v) n.title = v; };
       return (s) => {
         cur = s;
         if (pads) pads.update(s);
@@ -240,49 +245,49 @@
         else if (!phone && c.viewStatus === 'failed') text = tr('It didn’t start: {error}', { error: c.viewError || tr('unknown') });
         else if (!phone && c.viewStatus === 'ended') text = fillSrc(tr('{name} stopped its camera'));
         else if (!v.picture) text = phone ? tr('Starting the phone’s camera…') : fillSrc(tr('Asking {name} for its camera…'));
-        said.textContent = text;
-        said.hidden = !text;
-        img.hidden = !on || !!text;
+        setText(said, text);
+        setHidden(said, !text);
+        setHidden(img, !on || !!text);
         if (!on && url) {
           URL.revokeObjectURL(url);
           url = '';
           img.removeAttribute('src');
         }
-        startBtn.textContent = on ? tr('Stop') : tr('Start');
-        startBtn.disabled = !c.on || (!on && !!why);
-        startBtn.title = !on && why ? fillSrc(why) : '';
-        facingSeg.el.hidden = !phone;
+        setText(startBtn, on ? tr('Stop') : tr('Start'));
+        setDisabled(startBtn, !c.on || (!on && !!why));
+        setTitle(startBtn, !on && why ? fillSrc(why) : '');
+        setHidden(facingSeg.el, !phone);
         const connected = s.phone?.connected;
         const caps = s.phone?.info?.caps || [];
         const ios = UI.deviceKind(s) === 'ios' && connected?.os === 'ios';
         const phoneHere = !!(connected && (phone || (ios && caps.includes('capture'))));
         const reportsModes = ios && (caps.includes('capture.photo') || caps.includes('capture.scan'));
         photoRow.setHint(ios && !caps.includes('capture.bound') ? tr('Received files') : photoHint);
-        photoRow.hidden = !(phoneHere && api.takePhoto && (!reportsModes || caps.includes('capture.photo')));
-        scanRow.hidden = !(phoneHere && api.scanDocument && (!reportsModes || caps.includes('capture.scan')));
-        photoCard.hidden = photoRow.hidden && scanRow.hidden;
-        rotate.disabled = !on;
+        setHidden(photoRow, !(phoneHere && api.takePhoto && (!reportsModes || caps.includes('capture.photo'))));
+        setHidden(scanRow, !(phoneHere && api.scanDocument && (!reportsModes || caps.includes('capture.scan'))));
+        setHidden(photoCard, photoRow.hidden && scanRow.hidden);
+        setDisabled(rotate, !on);
         mirror.set(!!v.mirror);
-        qualityRow.hidden = !phone;
+        setHidden(qualityRow, !phone);
         quality.set(String((w && w.quality) || qual));
-        light.hidden = zoomOut.hidden = zoomIn.hidden = !phone;
-        light.disabled = zoomOut.disabled = zoomIn.disabled = snap.disabled = !on || !!text;
-        light.textContent = w && w.torch ? tr('Light ✓') : tr('Light');
-        phoneRow.hidden = !on;
-        phoneRow.label.textContent = phone ? tr('Light and zoom') : tr('Snapshot');
-        windowBtn.disabled = !on;
-        windowBtn.textContent = (phone ? w && w.shown : c.viewShown) ? tr('Window ✓') : tr('Window');
+        setHidden(light, !phone); setHidden(zoomOut, !phone); setHidden(zoomIn, !phone);
+        setDisabled(light, !on || !!text); setDisabled(zoomOut, !on || !!text); setDisabled(zoomIn, !on || !!text); setDisabled(snap, !on || !!text);
+        setText(light, w && w.torch ? tr('Light ✓') : tr('Light'));
+        setHidden(phoneRow, !on);
+        setText(phoneRow.label, phone ? tr('Light and zoom') : tr('Snapshot'));
+        setDisabled(windowBtn, !on);
+        setText(windowBtn, (phone ? w && w.shown : c.viewShown) ? tr('Window ✓') : tr('Window'));
         controls.setHint(on ? tr('Turned {degrees}°. Click the picture or Window for a window of its own', { degrees: v.rotate || 0 }) : '');
 
         // Virtual camera.
         virtual.set(!!v.on);
         virtual.disable(v.supported === false || !!v.busy);
-        vRemove.hidden = !v.installed || !!v.on || !!v.busy || v.removable === false;
-        vTargetRow.hidden = !(v.targets && v.targets.length > 1);
+        setHidden(vRemove, !v.installed || !!v.on || !!v.busy || v.removable === false);
+        setHidden(vTargetRow, !(v.targets && v.targets.length > 1));
         if (!vTargetRow.hidden) {
           vTarget.options(v.targets);
           vTarget.set(v.target || v.targets[0].value);
-          vTarget.el.disabled = !!v.busy;
+          setDisabled(vTarget.el, !!v.busy);
         }
         vRow.setHint(!v.checked ? tr('Checking…')
           : v.supported === false ? tr(v.message || '')
@@ -294,23 +299,24 @@
                       : tr(v.message || '') || tr('Off: the picture stays in TwinDesk. On: it’s also {camera}, a camera other apps can pick', { camera: vName }));
 
         // This computer's own camera (not with a phone).
-        ourCard.hidden = phone && !isMesh();
+        setHidden(ourCard, phone && !isMesh());
         // Receive: the picker at the top (Multi-device), whatever the sidebar selects.
         const meshOn = isMesh();
-        fromRow.hidden = !meshOn;
+        setHidden(fromRow, !meshOn);
         if (meshOn) {
           const list = sources(s);
           const p = picked(s);
           fromSel.options(list.length ? list.map((d) => ({ value: d.id, label: d.kind === 'computer' ? d.name : tr('{name} (phone)', { name: d.name }) })) : [{ value: '', label: tr('No camera shared with this computer') }]);
           fromSel.set(p ? p.id : '');
-          fromSel.el.disabled = !list.length;
+          setDisabled(fromSel.el, !list.length);
           relabel(controls, p ? tr('Camera on {device}', { device: sourceName(s) }) : tr('Camera'));
         } else relabel(controls, UI.fill(tr('Camera on {name}')), tr('Camera on {name}'));
-        facingSeg.el.setAttribute('aria-label', controls.label.textContent); // follows the row's label
+        const facingLabel = controls.label.textContent; // follows the row's label
+        if (facingSeg.el.getAttribute('aria-label') !== facingLabel) facingSeg.el.setAttribute('aria-label', facingLabel);
         // A phone shows only what it sends: this computer's camera never goes to a phone.
         if (meshOn || !phone) {
           share.set(!!c.share);
-          whoBtn.hidden = !(mesh() && c.share);
+          setHidden(whoBtn, !(mesh() && c.share));
           if (mesh()) relabel(shareRow, tr('Share this camera with other computers'));
           else relabel(shareRow, UI.fill(tr('Let {name} see this camera')), tr('Let {name} see this camera'));
           if (mesh() && c.share) {
@@ -320,8 +326,8 @@
           if (!(mesh() && c.share)) shareRow.setHint(tr(c.shareError || '') || (c.share ? tr('{name} can run it there. A popup says so here when it does') : tr('Off: nobody sees it')));
           device.options([{ value: '', label: tr('The default camera') }, ...(c.devices || []).map((d) => ({ value: d.id, label: d.label }))]);
           device.set(c.device || '');
-          deviceRow.hidden = !c.share;
-          liveRow.hidden = meshOn || !c.sending;
+          setHidden(deviceRow, !c.share);
+          setHidden(liveRow, meshOn || !c.sending);
           const viewers = meshOn ? c.sendingTo || [] : [];
           const lk = JSON.stringify(viewers);
           if (lk !== liveKey) {
@@ -338,8 +344,8 @@
         const message = v.ready
           ? tr(phone ? 'Apps here see it as {camera}: pick that one, not {me}’s own camera.' : 'Apps here see it as {camera}: pick that one, not {me}’s own camera. The picture goes straight between the two computers.', { camera: vName, me: UI.fill('{me}') })
           : tr(phone ? 'Turn on Virtual camera to use it as a real camera in other apps (Zoom, Teams, the browser…).' : 'Turn on Virtual camera to use it as a real camera in other apps (Zoom, Teams, the browser…). The picture goes straight between the two computers.');
-        note.textContent = message;
-        note.hidden = !message;
+        setText(note, message);
+        setHidden(note, !message);
       };
     },
   });
