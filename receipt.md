@@ -13976,3 +13976,29 @@ reply and checks timeout on a missing reply.
 Node 22.24.0 on the combined tree ran shared/test/deck.js and node --check
 shared/test/deck.js with exit 0 each. git diff --cached --check exited 0 for
 the fixture. Synthetic server and helper calls only. No live device or action.
+
+---
+
+# Receipt: Mac UI.segmented keyboard navigation (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-bc1849db-663eb4815a9f983d`, branch `t3/segmented-keyboard-navigation`.
+- Base: fast-forward `94eb6cd1..84b579d8` on a clean checkout (`git merge --ff-only 84b579d8`). No push, no stash.
+- `mac/control.js` `UI.segmented` (both shells load it: `mac/mesh/control.html` has `<base href="../">`); no caller changed. One roving tab stop: the checked radio when focus is outside, the focused radio while inside, back to the checked one on blur. Arrows/Home/End move focus only, wrapping, skipping a disabled radio, horizontal arrows following RTL. Enter and Space keep native activation, so `onChange` runs once. Only `set()` writes `aria-checked` and `.on`; `disable()` keeps its gate and a disabled group has no tab stop.
+- `shared/test/ui-segmented-keyboard.js`: one main case and one failure case, written and run before the change.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| New keyboard test, before the change | `node shared/test/ui-segmented-keyboard.js` | 1 (`one tab stop before a selection, on the first enabled radio`, actual 3 tab stops) |
+| New keyboard test | `node shared/test/ui-segmented-keyboard.js` | 0 (main and failure cases) |
+| Strict scratch contract | `node ~/orca/tmp/mac-ui-segmented-keyboard-safety.js --root . --rev HEAD --control mac/control.js --strict --quiet` | 0 (invariants 16 pass, 0 fail; keyboard spec 17 pass, 0 fail) |
+| Scratch at HEAD, before the change | the same without `--control` | 0 without `--strict` (3 spec pass, 14 fail); 1 with `--strict` |
+| Related suites | `node shared/test/look-still.js`; `node shared/test/i18n-mac.js`; `node shared/test/i18n-mac-general.js`; `node shared/test/ui-mac-shell-first-run.js`; `node shared/test/page-scripts.js` | 0 each |
+| Syntax | `node --check mac/control.js`; `node --check shared/test/ui-segmented-keyboard.js` | 0 each |
+
+## Limits
+
+- The test is a synthetic DOM in Node, not a real browser or an accessibility tree; it models focus, blur and native Enter/Space activation, not key repeat or screen-reader output.
+- No rendered layout check: this is a behaviour change and no CSS changed.
+- Only these checks ran; not the full hosted gate, and no Android, iOS or Mac build.

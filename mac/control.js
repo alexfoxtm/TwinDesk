@@ -99,20 +99,59 @@ const UI = {
     const el = UI.el('div', { class: 'seg', attrs: { role: 'radiogroup' } });
     const btns = options.map((o) => {
       const b = UI.el('button', { text: o.label, title: o.title || '', attrs: { role: 'radio' } });
-      b.onclick = () => onChange(o.value);
+      b.onclick = () => { if (!b.disabled) onChange(o.value); };
       el.append(b);
       return [o.value, b];
     });
-    return {
+    // Roving focus: one tab stop. Arrows move focus and the tab stop only; the
+    // checked state follows the host's set(), never an optimistic guess.
+    const enabled = (i) => i >= 0 && i < btns.length && !btns[i][1].disabled;
+    const checkedIndex = () => btns.findIndex(([, b]) => b.getAttribute('aria-checked') === 'true');
+    const focusedIndex = () => btns.findIndex(([, b]) => b === document.activeElement);
+    const firstEnabled = () => btns.findIndex((_, i) => enabled(i));
+    const lastEnabled = () => { for (let i = btns.length - 1; i >= 0; i--) if (enabled(i)) return i; return -1; };
+    function refresh() {
+      let i = focusedIndex();
+      if (!enabled(i)) i = checkedIndex();
+      if (!enabled(i)) i = firstEnabled();
+      for (let j = 0; j < btns.length; j++) btns[j][1].tabIndex = j === i ? 0 : -1;
+    }
+    function goTo(i) { if (enabled(i)) { btns[i][1].focus(); refresh(); } }
+    function move(from, step) {
+      for (let n = 0; n < btns.length; n++) {
+        const i = (from + step * (n + 1) + btns.length * (n + 1)) % btns.length;
+        if (enabled(i)) return goTo(i);
+      }
+    }
+    for (const [, b] of btns) {
+      b.onkeydown = (e) => {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        const i = btns.findIndex(([, x]) => x === b);
+        const rtl = typeof getComputedStyle === 'function' && getComputedStyle(el).direction === 'rtl';
+        if (e.key === 'ArrowRight') move(i, rtl ? -1 : 1);
+        else if (e.key === 'ArrowLeft') move(i, rtl ? 1 : -1);
+        else if (e.key === 'ArrowDown') move(i, 1);
+        else if (e.key === 'ArrowUp') move(i, -1);
+        else if (e.key === 'Home') goTo(firstEnabled());
+        else if (e.key === 'End') goTo(lastEnabled());
+        else return; // Enter, Space and Tab keep their native behaviour
+        e.preventDefault();
+      };
+      b.onblur = refresh; // focus left: the tab stop goes back to the checked radio
+    }
+    const api = {
       el,
       set(v) {
         for (const [val, b] of btns) {
           b.classList.toggle('on', val === v);
           b.setAttribute('aria-checked', String(val === v));
         }
+        refresh();
       },
-      disable: (d) => { for (const [, b] of btns) b.disabled = !!d; },
+      disable: (d) => { for (const [, b] of btns) b.disabled = !!d; refresh(); },
     };
+    api.set(); // every radio starts aria-checked=false, one tab stop
+    return api;
   },
 
   select(options, onChange) {
