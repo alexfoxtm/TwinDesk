@@ -609,19 +609,22 @@ final class Core: ObservableObject, LinkEvents {
 
     func forget(_ id: String) {
         forgetLocal(id)
+        // The record goes before this returns: a welcome already in flight has nothing to commit.
+        store.forgetHost(id)
         link.forget(id)
     }
 
     // Everything this app keeps for one computer, without touching the link. Every Forget route
     // uses it, a person's Forget and a refused token alike, so no per-id state outlives the pairing.
-    private func forgetLocal(_ id: String) {
+    // unlockKey: the saved key read before a Store retirement already cleared its pointer.
+    private func forgetLocal(_ id: String, unlockKey: String? = nil) {
         routeRevision += 1
         if resumeHost?.id == id { resumeHost = nil }
         if resumeLater?.id == id { resumeLater = nil }
         candidateOffset[id] = nil
         taskAlerts.forget(id)
         laptopPower.forget(id)
-        unlock.forget(id)
+        unlock.forget(id, key: unlockKey)
     }
 
     func dismissInvite() {
@@ -650,12 +653,15 @@ final class Core: ObservableObject, LinkEvents {
 
     func linkChanged() { refresh() }
 
-    // The computer refused our token (it forgot the pair): the same cleanup as Forget, then the
-    // store entry. It runs before the entry goes so Unlock can still delete the key files it names.
+    // The computer refused our token (it forgot the pair). Only that exact pairing is retired:
+    // a replacement that took the id keeps its unlock state and waiting files. The key is read
+    // before the store entry goes, so Unlock can still delete the files it names.
     func linkRefused(_ host: Computer) {
         DispatchQueue.main.async {
-            self.forgetLocal(host.id)
-            self.store.forgetHost(host.id)
+            guard let record = PairRecord(host) else { return }
+            let key = self.store.string(Unlock.preferenceKey(host.id), "")
+            guard self.store.forgetHost(record) else { return }
+            self.forgetLocal(host.id, unlockKey: key)
             if self.store.lastHostId == host.id { self.store.lastHostId = nil }
         }
     }
