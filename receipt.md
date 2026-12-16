@@ -13364,3 +13364,93 @@ The baseline runs used scratch copies; nothing in the worktree was checked out, 
 - The Chrome fixture confirms the DOM attribute only; its positive-control probe shows Chrome's
   AX tree does not surface `aria-valuetext` for a native range either.
 - No phone, media or user data was used, and nothing was installed, signed, pushed or delegated.
+
+---
+
+# Receipt: Now Playing stale native values and pointer ends (SubQ implementation sub-agent, R4)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-f0c7a831-3c805cb437674283`
+- Base: `fae89497` (R3: gestures bound to the track they began on), branch `t3/accessible-media-values`
+- Files: `shared/ui-nowplaying.js`, `shared/test/ui-nowplaying-a11y.js`, `docs/tests.md` and this receipt.
+- Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0, `.node-version`).
+- Reference (scratch, not a repository change): `~/orca/tmp/np-fix/patch.diff` and its `probe.js`, and the headless-Chrome fixture `~/orca/tmp/np-drag-regression`.
+- No real data, phone, device input, contacts, signing, stash, push, delegation or heavy build.
+
+## Findings (R4 HOLD, all reproduced on `fae89497`)
+
+1. A stale pointer drag left the native thumb at the old track's value: continued input on the
+   seek slider left `value 800` while the readout said the replacement's `0:30 / 3:00`, and on
+   the volume slider `value 90` while `aria-valuetext` said `20%`. The next key then sent the old
+   level (ArrowUp after the release sent `0.91`).
+2. `Shift` during a stale seek drag cleared the drag's owner (`keydown` cleared it for any key),
+   so the continued pointer input re-claimed the replacement and its release sought it.
+3. `pointercancel` left `dragging` true, so `tick()` kept returning and the bar froze: after a
+   cancel the same track at 15 s of 20 s still showed `400`, not `750`.
+4. A `pointerdown` whose pointer was released with no `change` (the browser sends one only when
+   the value moved) kept the pointer gesture open forever, so the first key that followed was
+   ignored.
+5. Release ordering: the browser sends `pointerup` before `change`, so ending the pointer
+   gesture at `pointerup` must not clear the generation the `change` still checks.
+
+## Fix
+
+`shared/ui-nowplaying.js`:
+
+- `seekPtr` / `volPtr` record that the gesture in flight is a pointer drag. `keydown` never takes
+  it over, and only a key that moves a range input (`MOVES`) starts a keyboard gesture, so Shift
+  alone is inert.
+- `pointerup` clears the pointer flag but not the generation: a no-change release no longer
+  strands the next key, and a `change` after it still sees the owner (stale stays stale,
+  same-track still routes).
+- `pointercancel` clears the owner, the pointer flag and `dragging`, then repaints, so the
+  track's position is no longer held back.
+- A stale volume input or release puts the thumb, fill and readout back to the level the current
+  track shows (`volShown`, also updated whenever the phone's level paints), so a following key
+  acts on what is displayed; a stale seek input repaints through `tick()`.
+- `trackKey`, `trackGen`, the pending-timer key guard and the no-owner rule are unchanged.
+
+## Red on baseline, green at the fix (exit read from the log)
+
+| Tree | Command | Exit |
+|---|---|---|
+| Baseline `fae89497` source with the extended test (scratch `~/orca/tmp/np-r4-mut/baseline`) | `node shared/test/ui-nowplaying-a11y.js` | 1 (`continued pointer input puts the bar back to the replacement`: `'800' !== '167'`) |
+| Fixed | the same | 0 (`ui-nowplaying-a11y: ok`) |
+
+## Each new case is load-bearing
+
+One part of the fix reverted in a scratch copy (`~/orca/tmp/np-r4-mut/<mutant>`), the same test:
+
+| Mutant | Caught by |
+|---|---|
+| `seekup`: seek `pointerup` handler removed | `a pointerup with no change does not strand the next key` |
+| `volup`: volume `pointerup` handler removed | `a volume pointerup with no change schedules the next key` |
+| `volrestore`: stale volume restore removed | `a stale pointer input puts the thumb back` |
+| `seekkey`: seek `keydown` back to clearing on any key | `Shift during a stale pointer drag never seeks the replacement` |
+| `cancel`: `pointercancel` no longer clears `dragging` and repaints | `after a pointercancel the bar follows the track again` |
+
+## Probes and a real browser
+
+| Check | Command | Exit |
+|---|---|---|
+| Scratch probe matrix, actual candidate | `node ~/orca/tmp/np-fix/probe.js "$PWD/shared/ui-nowplaying.js"` | 0 (10/10 pass: the 4 `hold:` and 6 `keep:` probes) |
+| Headless Chrome, actual candidate | `node ~/orca/tmp/np-drag-regression/run.js "$PWD/shared/ui-nowplaying.js"` | 0 (7/7 passed; real range inputs, synthetic pointer/input/change in browser order) |
+
+## Other checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Syntax | `node --check shared/ui-nowplaying.js` and `node --check shared/test/ui-nowplaying-a11y.js` | 0 each |
+| Play one | `node shared/test/play-one.js` | 0 (`play-one: passed`) |
+| Mac features render | `node shared/test/i18n-mac-features.js` | 0 |
+| Shared i18n | `node shared/test/i18n.js` | 0 (`3915 catalog entries passed`) |
+| Page scripts | `node shared/test/page-scripts.js` | 0 (`page-scripts: ok`) |
+| Mesh phones | `NODE_PATH=<coordinator worktree>/node_modules node mac/mesh/test/phones.test.js` | 0 (every case `passed: …`) |
+
+## Limits
+
+- The regression drives a synthetic DOM stub in Node: no browser, accessibility tree, screen
+  reader or real range gesture, and timers are fired by hand. The Chrome fixture covers the real
+  DOM but dispatches synthetic events.
+- Track identity is still the phone id plus the metadata the phone sends (there is no track id),
+  so a metadata change within one track also ends a gesture.
+- No phone, media or user data was used, and nothing was installed, signed, pushed or delegated.

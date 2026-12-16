@@ -38,7 +38,7 @@ function makeNode(tag, props = {}, kids = []) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
     },
-    dispatch(type) { for (const fn of (listeners.get(type) || []).slice()) fn({ type }); },
+    dispatch(type, ev = {}) { for (const fn of (listeners.get(type) || []).slice()) fn({ type, ...ev }); },
     append(c) { node.children.push(c); },
     appendChild(c) { node.children.push(c); },
     replaceChildren(...cs) { node.children = cs; },
@@ -146,6 +146,7 @@ const bReadout = seek.attrs['aria-valuetext'];
 assert.strictEqual(bReadout, '0:30 / 3:00', 'the replacement reads its own time and total');
 seek.value = '800';
 seek.dispatch('input');
+assert.strictEqual(seek.value, '167', 'continued pointer input puts the bar back to the replacement');
 assert.strictEqual(seek.attrs['aria-valuetext'], bReadout, 'continued pointer input does not adopt the replacement');
 seek.dispatch('change');
 assert.deepStrictEqual(sent, [], 'releasing the old drag does not seek the replacement');
@@ -229,6 +230,112 @@ vol.value = '55';
 vol.dispatch('input');
 assert.strictEqual(timeouts.length, timeoutsWithoutOwner, 'a volume input with no owner schedules nothing');
 assert.strictEqual(device.length, 1, 'a volume input with no owner sends nothing');
+
+// A modifier is not a keyboard gesture: Shift held during a stale pointer drag must not hand it
+// to the replacement (only a key that moves a range input does).
+card.update(state(A, { volume: 0.8 }, 'phone-a'));
+seek.dispatch('pointerdown');
+seek.value = '500';
+seek.dispatch('input');
+card.update(state(B, { volume: 0.8 }, 'phone-a'));
+sent.length = 0;
+seek.dispatch('keydown', { key: 'Shift' });
+seek.value = '700';
+seek.dispatch('input');
+seek.dispatch('change');
+assert.deepStrictEqual(sent, [], 'Shift during a stale pointer drag never seeks the replacement');
+
+// A cancelled pointer ends the drag, so the bar follows the track again instead of freezing.
+card.update(state(A, { volume: 0.8 }, 'phone-a'));
+seek.dispatch('pointerdown');
+seek.value = '400';
+seek.dispatch('input');
+seek.dispatch('pointercancel');
+card.update(state({ ...A, position: 15000 }, { volume: 0.8 }, 'phone-a'));
+assert.strictEqual(seek.value, '750', 'after a pointercancel the bar follows the track again');
+
+// The browser sends pointerup before change, and sends no change at all when the value did not
+// move. A pointerup must end the pointer gesture either way, or the next key is stranded.
+card.update(state(A, { volume: 0.8 }, 'phone-a'));
+sent.length = 0;
+seek.dispatch('pointerdown');
+seek.value = '250';
+seek.dispatch('input');
+seek.dispatch('pointerup');
+seek.dispatch('change');
+assert.deepStrictEqual(sent, [{ a: 'seek', pos: 5000 }], 'change after pointerup still seeks the same track');
+card.update(state(B, { volume: 0.8 }, 'phone-a'));
+seek.dispatch('pointerdown');
+seek.value = '500';
+seek.dispatch('input');
+card.update(state(A, { volume: 0.8 }, 'phone-a'));
+sent.length = 0;
+seek.dispatch('pointerup');
+seek.dispatch('change');
+assert.deepStrictEqual(sent, [], 'change after pointerup still sends nothing for a stale drag');
+card.update(state(B, { volume: 0.8 }, 'phone-a'));
+seek.dispatch('pointerdown');
+card.update(state(A, { volume: 0.8 }, 'phone-a'));
+seek.dispatch('pointerup'); // no change follows: the value did not move
+sent.length = 0;
+seek.dispatch('keydown', { key: 'ArrowRight' });
+seek.value = '500';
+seek.dispatch('input');
+seek.dispatch('change');
+assert.deepStrictEqual(sent, [{ a: 'seek', pos: 10000 }], 'a pointerup with no change does not strand the next key');
+
+// The same for the volume: the held pointer cannot leave the thumb at the replaced phone's
+// level, the release puts it back, and the next key acts on the replacement's level.
+card.update(state(A, { volume: 0.5 }, 'phone-a'));
+device.length = 0;
+vol.dispatch('pointerdown');
+vol.value = '90';
+vol.dispatch('input');
+card.update(state(B, { volume: 0.2 }, 'phone-a'));
+assert.strictEqual(vol.value, '20', 'the replacement shows its own level');
+vol.value = '90';
+vol.dispatch('input');
+assert.strictEqual(vol.value, '20', 'a stale pointer input puts the thumb back');
+assert.strictEqual(vol.attrs['aria-valuetext'], '20%', 'and its readout');
+vol.dispatch('change');
+assert.strictEqual(vol.value, '20', 'the stale release keeps it');
+vol.dispatch('keydown', { key: 'ArrowUp' });
+vol.value = '21';
+vol.dispatch('input');
+timeouts[timeouts.length - 1]();
+assert.deepStrictEqual(device, [{ do: 'volume', stream: 'media', level: 0.21 }], 'the next key acts on the replacement’s level');
+
+// A volume pointerup with no change ends the pointer gesture too.
+card.update(state(A, { volume: 0.5 }, 'phone-a'));
+device.length = 0;
+vol.dispatch('pointerdown');
+card.update(state(B, { volume: 0.2 }, 'phone-a'));
+vol.dispatch('pointerup');
+vol.dispatch('keydown', { key: 'ArrowUp' });
+vol.value = '21';
+const beforeUp = timeouts.length;
+vol.dispatch('input');
+assert.strictEqual(timeouts.length, beforeUp + 1, 'a volume pointerup with no change schedules the next key');
+timeouts[beforeUp]();
+assert.deepStrictEqual(device, [{ do: 'volume', stream: 'media', level: 0.21 }], 'a volume pointerup with no change does not strand the next key');
+
+// A cancelled volume drag also ends its ownership: the next key starts from the shown level.
+card.update(state(A, { volume: 0.5 }, 'phone-a'));
+device.length = 0;
+vol.dispatch('pointerdown');
+vol.value = '90';
+vol.dispatch('input');
+card.update(state(B, { volume: 0.2 }, 'phone-a'));
+vol.value = '90';
+vol.dispatch('input');
+vol.dispatch('pointercancel');
+vol.dispatch('keydown', { key: 'ArrowUp' });
+vol.value = '21';
+const beforeCancel = timeouts.length;
+vol.dispatch('input');
+assert.strictEqual(timeouts.length, beforeCancel + 1, 'after a volume cancel the next key schedules');
+timeouts[beforeCancel]();
+assert.deepStrictEqual(device, [{ do: 'volume', stream: 'media', level: 0.21 }], 'after a volume cancel the next key starts from the shown level');
 
 // No new controls and no automatic announcements: two sliders, and nothing live.
 assert.strictEqual(nodes.filter((n) => n.tag === 'input').length, 2, 'no new input controls');
