@@ -13349,3 +13349,41 @@ The outbox selector uses its row’s translated Keep files to send label. The sh
 - node shared/test/outbox.js exited 0.
 
 These checks cover the renderer fixture and outbox logic. They do not measure screen-reader speech or real transfers.
+
+---
+
+# Receipt: Phone Files focus across a same-folder rebuild, integrated (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-8aeb2d44-8cf022e7f71f2629`, branch `t3/pfiles-receipt-abort`.
+- Base: fast-forward `94eb6cd1..bd37254a` on a clean checkout (`git merge --ff-only bd37254a`). No push, no stash.
+- Integrated: only `4f0b2141..04bbc5c1`, the single commit `04bbc5c1` (`Keep Phone Files focus across a same-folder rebuild`), cherry-picked with no conflict. `4f0b2141` is an ancestor of `bd37254a`, so the range is that one commit.
+- Preserved: `679e0db4`'s opt-in 5000-entry benchmark in `shared/test/ui-pfiles.js`, and both `docs/tests.md` rows (the selection row still names `PFILES_BENCH=1`, and the focus row is renamed to cover the rebuild and inline edit).
+- Files: `shared/ui-pfiles.js`, `shared/test/ui-pfiles.js`, `docs/tests.md`, this receipt. No other runtime file.
+
+## Focus review
+
+- Identity: a row's `_fsId` is `{ device, folder, epoch, name, dir }`. `deviceKey` is the hub's `deviceId` and `session`; `listEpoch` is bumped when `open` changes the folder and when the device changes. A focused row checkbox comes back only when the epoch, device and folder still match and a row with the same name and kind exists. The tests pin another row, another kind, another folder and another device.
+- Stale callback: the editor's `setTimeout` captures `take` and returns when the field left the list, when the paint was not allowed to take focus, or when the person moved (the active element is neither the painted focus nor the field). The tests cover moving away before the rebuild and between the rebuild and its pending callback.
+- No regression found: the ordinary suite is green on both runtimes, and the change only restores focus after a rebuild; no row, selection or action path changed.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; host node v26.15.0; logs in `~/orca/tmp/t3-pfiles-receipt-abort-logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Default, integrated (pinned) | `node shared/test/ui-pfiles.js` | `0` (13 tests: 12 pass, 0 fail, 1 skipped) |
+| Benchmark, integrated (pinned) | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (13 pass, 0 fail) |
+| Default, integrated (host 26.15.0) | `node shared/test/ui-pfiles.js` | `0` (12 pass, 0 fail, 1 skipped) |
+| Benchmark, integrated (host) | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (13 pass) |
+| Scratch red, prior runtime (pinned), `bd37254a`'s `shared/ui-pfiles.js` with this tree's test | `node test/ui-pfiles.js` | `1` (10 pass, 2 fail: the two new focus tests) |
+| Scratch red, prior runtime (host 26.15.0) | same | `1` (10 pass, 2 fail, 1 skipped) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Whitespace | `git diff --cached --check` | `0` |
+
+The source commit tested on the host Node 26.15.0 because the 22.24.0 pin was not installed in its worktree; the pin is installed here, and the scratch mutant is red on both runtimes while the integrated tree is green on both.
+
+## Limits
+
+- The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader; focus is the stub's `document.activeElement`.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
+- The scratch tree holds only `bd37254a`'s `shared/ui-pfiles.js` with this tree's test and `shared/ui-share-lists.js`, so it is not a full merge.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git actions are the fast-forward to `bd37254a` and one local commit.
