@@ -18957,3 +18957,4 @@ It also never hands the keyboard behind a shown `[aria-modal="true"]` dialog, an
 
 - Synthetic DOM only: `activeElement` and modeled `hidden`, no paint, accessibility tree, speaker or sound. The real-engine check is the Deck browser harness (`shared/test/deck-browser-focus.js`, lane 599).
 
+
