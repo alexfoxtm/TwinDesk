@@ -20093,3 +20093,7 @@ Every new test fails at `c0d4734b` and passes here (scratch checkout `~/orca/tmp
 - No app was launched and no real clipboard touched, so helper Swift behaviour (RTF/HTML fallback, TIFF/HEIC conversion) is read, not proven.
 - No resume-session, Bluetooth, or large file transfer fixture ran.
 - `docs/tests.md` gained three rows; `docs/protocol.md` and `docs/permissions.md` had no false sentence to correct.
+
+# Receipt: a clipboard write asks again at its turn (coordinator, on lane 693)
+
+Lane 693 puts clipboard writes in one line. A clip that waits there could have been written after receiving was switched off, after Forget, or after a newer copy; text and pictures now check again at their turn, and a write that did not happen does not count as received. Tests `a clip waiting behind a picture write…` in `shared/test/mac-clipboard-repeat.js` and `shared/test/mac-mesh-clipboard.js`: 1 on the lane's commit, 0 here. All 21 clipboard, code and pool suites: 0.

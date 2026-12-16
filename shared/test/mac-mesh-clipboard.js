@@ -280,6 +280,25 @@ test('an older picture write that finishes last does not take the clipboard back
   assert.equal(clip.lastSync.received, 'after-pic');
 });
 
+test('a clip waiting behind a picture write is not written after receiving was switched off', async () => {
+  const { clip, clipboard, settings } = setup();
+  settings.clipboard.images = true;
+  let finishPicture;
+  const wrote = [];
+  clipboard.writeImage = () => new Promise((resolve) => { finishPicture = resolve; });
+  clipboard.writeText = async (value) => { wrote.push(value); };
+  clipboard.readText = async () => 'before';
+  incomingPicture(clip);
+  await tick();
+  const incoming = clip._onClip({ t: P.T.CLIP, text: 'too late' }, 'peer');
+  await tick();
+  settings.clipboard.receive = false;
+  finishPicture();
+  await incoming;
+  assert.deepEqual(wrote, []);
+  assert.notEqual(clip.lastSync.received, 'too late', 'and it does not count as received');
+});
+
 test('an empty clip changes nothing', async () => {
   const { clip, clipboard } = setup();
   clipboard.text = 'keep me';

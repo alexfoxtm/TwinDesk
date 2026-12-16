@@ -647,6 +647,25 @@ test('an older picture write that finishes last does not take the clipboard back
   assert.equal(c.lastReceived, 'after-pic');
 });
 
+test('a clip waiting behind a picture write is not written after receiving was switched off', async () => {
+  const { c } = setup();
+  c.images.policy({ images: true });
+  let finishPicture;
+  const wrote = [];
+  clipboard.writeImage = () => new Promise((resolve) => { finishPicture = resolve; });
+  clipboard.writeText = async (value) => { wrote.push(value); };
+  text = 'before';
+  c.images.header({ t: P.T.CLIP_IMAGE, id: 'pic', w: 4, h: 4, png: pngHead(4, 4).toString('base64') });
+  await tick();
+  const incoming = c._onClip({ text: 'too late' });
+  await tick();
+  c.cfg.receive = false;
+  finishPicture();
+  await incoming;
+  assert.deepEqual(wrote, []);
+  assert.notEqual(c.lastReceived, 'too late', 'and it does not count as received');
+});
+
 test('an empty clip changes nothing', async () => {
   const { c } = setup();
   text = 'keep me';

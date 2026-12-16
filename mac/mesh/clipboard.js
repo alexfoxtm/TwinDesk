@@ -171,10 +171,7 @@ class Clip extends EventEmitter {
       if (!valid()) return;
       const current = mayBeRemote ? null : await this._readText().catch(() => '');
       if (!valid()) return;
-      if (current !== text) {
-        require('../../shared/otp.js').invalidateQuietCopy();
-        await this._write(() => this.clipboard.writeText(text));
-      }
+      if (current !== text && !await this._writeText(text, valid)) return;
       if (sequence < this.lastAppliedText) return;
       this.lastAppliedText = sequence;
       ++this.readSequence;
@@ -197,6 +194,17 @@ class Clip extends EventEmitter {
     const run = this.writeChain.then(fn);
     this.writeChain = run.then(() => {}, () => {});
     return run;
+  }
+
+  // What was admitted is asked again at its turn: the switch, the pairing or a newer copy may have
+  // changed while it waited. false: nothing was written.
+  _writeText(text, valid) {
+    return this._write(async () => {
+      if (!valid()) return false;
+      require('../../shared/otp.js').invalidateQuietCopy();
+      await this.clipboard.writeText(text);
+      return true;
+    });
   }
 
   // Our pair with that device: our clipboard goes there / theirs is taken here (shared/consent.js).
@@ -393,10 +401,7 @@ class Clip extends EventEmitter {
       const write = mayBeRemote || (await this._readText()) !== text;
       if (!valid()) return;
       this.images.text(); // a picture still on its way either way is out of date
-      if (write) {
-        require('../../shared/otp.js').invalidateQuietCopy();
-        await this._write(() => this.clipboard.writeText(text));
-      }
+      if (write && !await this._writeText(text, valid)) return;
       const stillAdmitted = valid();
       // A newer clip may have been applied while this one was written.
       if (sequence < this.lastAppliedText) return;
