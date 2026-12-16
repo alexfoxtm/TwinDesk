@@ -15,6 +15,7 @@ const assert = require('assert');
 function makeNode(tag, props = {}, kids = []) {
   const attrs = new Map();
   const classes = new Set();
+  let text = '';
   const node = {
     tag,
     children: [],
@@ -23,7 +24,9 @@ function makeNode(tag, props = {}, kids = []) {
     checked: false,
     value: '',
     title: '',
-    textContent: '',
+    // Like the real DOM: setting textContent replaces the children.
+    get textContent() { return text; },
+    set textContent(v) { text = String(v); this.children.length = 0; },
     innerHTML: '',
     offsetParent: null,
     style: { setProperty(k, v) { node.style[k] = v; } },
@@ -61,7 +64,28 @@ const walk = (n, out = []) => {
 };
 
 const routes = [];
+const ownCalls = [];
 let state = null;
+
+// This computer's own audio outputs, synthetic: the default one (spk1) plus extras (spk2, spk3).
+// A device change re-reads them, exactly as the real mixer's devicechange listener does.
+const ownDevices = [
+  { kind: 'audiooutput', deviceId: 'default', label: 'Default - Desk speakers' },
+  { kind: 'audiooutput', deviceId: 'spk1', label: 'Desk speakers' },
+  { kind: 'audiooutput', deviceId: 'spk2', label: 'Studio display' },
+  { kind: 'audiooutput', deviceId: 'spk3', label: 'Bluetooth headset' },
+];
+const deviceChanges = [];
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    mediaDevices: {
+      enumerateDevices: async () => ownDevices.map((d) => ({ ...d })),
+      addEventListener(type, fn) { if (type === 'devicechange') deviceChanges.push(fn); },
+    },
+  },
+});
+
 global.I18n = { t: (k, v) => String(k).replace(/\{(\w+)\}/g, (m, key) => (v && key in v ? v[key] : m)) };
 global.UI = {
   el: makeNode,
@@ -84,6 +108,8 @@ global.UI = {
     setAudio() {},
     setConsent() {},
     soundRoute: (r) => routes.push(r),
+    soundOwn: (v) => ownCalls.push(v),
+    soundSpeakers() {},
   },
 };
 
@@ -194,4 +220,87 @@ assert.strictEqual(gears[0].getAttribute('aria-expanded'), 'false', 'the render 
 assert.strictEqual(rows[1].hidden, true, 'the unticked device hides every delay row');
 assert.strictEqual(gears[1].getAttribute('aria-expanded'), 'false', 'every gear follows its row');
 
-console.log('ok: Sync gear disclosure and speaker control names');
+// ---- This device's own extra speakers (From): a local speaker rename refreshes the row in place,
+// like a remote one, while a real topology change still rebuilds it. Synthetic outputs only: no
+// device, no playback. ----
+(async () => {
+  const ownState = (outs) => ({
+    link: { state: 'connected' },
+    peer: { name: 'Studio', os: 'mac' },
+    audio: { send: true, receive: false, own: { mode: 'custom', outs } },
+  });
+  // The mixer's own-box is the first .smx-outs: the self section is listed before every device.
+  const ownBox = () => walk(mixer.el).find((n) => n.className && n.className.split(' ').includes('smx-outs'));
+  const ownSpeakerRows = () => {
+    const box = ownBox();
+    return (box.children || [])
+      .filter((n) => n.className && n.className.split(' ').includes('smx-out'))
+      .map((row) => {
+        const line = row.children.find((c) => c.className && c.className.split(' ').includes('smx-line'));
+        const oname = line.children.find((c) => c.className && c.className.split(' ').includes('smx-oname'));
+        if (!oname) return null;
+        const check = line.children.find((c) => c.className && c.className.split(' ').includes('smx-check'));
+        const volEl = row.children.find((c) => c.className && c.className.split(' ').includes('smx-vol'));
+        const range = volEl.children.find((c) => c.className && c.className.split(' ').includes('smx-range'));
+        const gear = volEl.children.find((c) => c.tag === 'button');
+        const syncRow = box.children.find((n) => n.getAttribute && n.getAttribute('id') === gear.getAttribute('aria-controls'));
+        const delay = syncRow.children.find((c) => c.tag === 'input');
+        return { row, oname, check, range, gear, delay, syncRow };
+      })
+      .filter(Boolean);
+  };
+
+  state = ownState([{ id: 'spk2', vol: 0.6, delay: 40 }]);
+  mixer.update(state);
+  await deviceChanges[0](); // re-read the synthetic outputs: spk1 is the default, spk2 and spk3 are extras
+
+  const own = ownSpeakerRows();
+  assert.strictEqual(own.length, 2, 'one row per extra speaker on this device');
+  ['Studio display', 'Bluetooth headset'].forEach((name, i) => {
+    const x = own[i];
+    assert.strictEqual(x.oname.textContent, name, `this device's speaker ${i} shows its name`);
+    assert.strictEqual(x.check.getAttribute('aria-label'), 'Play on ' + name, `this device's tick ${i} names its action and speaker`);
+    assert.strictEqual(x.range.getAttribute('aria-label'), 'Volume: ' + name, `this device's volume ${i} names its action and speaker`);
+    assert.strictEqual(x.delay.getAttribute('aria-label'), 'Delay: ' + name, `this device's delay ${i} names its action and speaker`);
+    assert.strictEqual(x.gear.getAttribute('aria-label'), 'Sync: ' + name, `this device's gear ${i} names its action and speaker`);
+  });
+
+  // Open the first extra speaker's disclosure and start dragging its volume.
+  const before = own[0];
+  before.gear.onclick();
+  assert.strictEqual(before.syncRow.hidden, false, 'the gear opens its delay row');
+  assert.strictEqual(before.gear.getAttribute('aria-expanded'), 'true', 'the open gear says expanded');
+  before.range.value = '0.7';
+  before.range.oninput();
+  const ownCallsBeforeRename = ownCalls.length;
+
+  // Rename that speaker: same id, so the row must be kept and every name refreshed.
+  ownDevices[2].label = 'Studio monitor';
+  await deviceChanges[0]();
+  const after = ownSpeakerRows()[0];
+  assert.strictEqual(after.row, before.row, 'the local rename keeps the row');
+  assert.strictEqual(after.check, before.check, 'the local rename keeps the tick');
+  assert.strictEqual(after.range, before.range, 'the local rename keeps the volume');
+  assert.strictEqual(after.gear, before.gear, 'the local rename keeps the gear');
+  assert.strictEqual(after.delay, before.delay, 'the local rename keeps the delay');
+  assert.strictEqual(after.range.value, '0.7', 'a slider mid-drag keeps its value');
+  assert.strictEqual(after.oname.textContent, 'Studio monitor', 'the visible name follows the local rename');
+  assert.strictEqual(after.check.getAttribute('aria-label'), 'Play on Studio monitor', 'the tick follows the local rename');
+  assert.strictEqual(after.range.getAttribute('aria-label'), 'Volume: Studio monitor', 'the volume follows the local rename');
+  assert.strictEqual(after.delay.getAttribute('aria-label'), 'Delay: Studio monitor', 'the delay follows the local rename');
+  assert.strictEqual(after.gear.getAttribute('aria-label'), 'Sync: Studio monitor', 'the gear follows the local rename');
+  assert.strictEqual(after.syncRow.hidden, false, 'the open disclosure stays open across the rename');
+  assert.strictEqual(after.gear.getAttribute('aria-expanded'), 'true', 'the gear stays expanded across the rename');
+  assert.strictEqual(ownCalls.length, ownCallsBeforeRename, 'the local rename sends no route');
+
+  // A real topology change (a speaker removed) still rebuilds the rows, collapsed.
+  ownDevices.splice(3, 1);
+  await deviceChanges[0]();
+  const rebuilt = ownSpeakerRows();
+  assert.strictEqual(rebuilt.length, 1, 'the removed speaker drops its row');
+  assert.notStrictEqual(rebuilt[0].row, after.row, 'a topology change rebuilds the rows');
+  assert.strictEqual(rebuilt[0].syncRow.hidden, true, 'the rebuilt disclosure starts collapsed');
+  assert.strictEqual(rebuilt[0].gear.getAttribute('aria-expanded'), 'false', 'the rebuilt gear starts collapsed');
+
+  console.log('ok: Sync gear disclosure, speaker control names and this device speaker refresh');
+})().catch((e) => { console.error(e); process.exitCode = 1; });
