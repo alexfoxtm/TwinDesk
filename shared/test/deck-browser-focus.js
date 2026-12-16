@@ -2,13 +2,14 @@
 // Deck, Messages and Mixer keyboard focus in a real browser engine: the real shared builders
 // and stylesheets from this checkout, a fake bridge and fixture state, driven with real key and
 // mouse input in headless Chrome over the DevTools protocol (shared/test/deck-browser/).
-// A known focus fault is recorded as an expected failure: it does not fail the run, and one that
-// starts to pass is reported by name. A new failure fails the run. The whole run is bounded under
-// three minutes, and each case gets its own Chrome profile and a free port, so several suites can
-// run at once on one Mac.
+// A case passes only when it exits successfully and reports its full, expected number of checks:
+// an exception in the page, a missing report or a short report fails the run. A known focus fault
+// is an expected failure, reported by name when it starts to pass instead; a new one fails. The
+// whole run is bounded under three minutes, and each case gets its own Chrome profile and a free
+// port, so several suites can run at once on one Mac.
 // Run with: node shared/test/deck-browser-focus.js
-// CHROME overrides the browser path. Without Chrome, or on a Node without WebSocket, it prints
-// a skip and exits 0: a skipped run proves nothing.
+// CHROME overrides the browser path. Skipped only without Chrome or without WebSocket, and a
+// skipped run proves nothing.
 'use strict';
 
 const { spawnSync } = require('child_process');
@@ -23,7 +24,17 @@ if (typeof WebSocket !== 'function' || !fs.existsSync(CHROME)) {
 
 // Expected failures, by check name: none now. A fault found but not fixed yet goes here.
 const KNOWN = new Set([]);
-const CASES = ['deck-picker.js', 'deck-drag-resize.js', 'deck-menu-updater.js', 'messages-actions.js', 'mixer.js'];
+// The checks each case must report. A case that reports fewer (it threw halfway) or more (a new
+// check was added without updating this) is a failure, never a silent pass.
+const EXPECTED = {
+  'deck-picker.js': 14,
+  'deck-drag-resize.js': 15,
+  'deck-menu-updater.js': 10,
+  'messages-actions.js': 10,
+  'mixer.js': 12,
+  'stalled-load.js': 2,
+};
+const CASES = Object.keys(EXPECTED);
 const TOTAL_MS = 150000; // the whole suite, under 3 minutes
 const CASE_MS = 60000; // one case
 const root = path.resolve(__dirname, '..', '..');
@@ -41,17 +52,34 @@ for (const file of CASES) {
   const r = spawnSync(process.execPath, [path.join(__dirname, 'deck-browser', file)], {
     env: { ...process.env, TWINDESK: root }, encoding: 'utf8', timeout: Math.min(CASE_MS, left),
   });
-  process.stdout.write(r.stdout || '');
+  const out = r.stdout || '';
+  process.stdout.write(out);
   if (r.stderr) process.stderr.write(r.stderr);
-  for (const line of (r.stdout || '').split('\n')) {
-    const m = /^([a-zA-Z]+ \d+): (\d+)\/(\d+) passed/.exec(line);
-    if (m) { passed += Number(m[2]); total += Number(m[3]); }
+  const caseFresh = [];
+  const caseKnown = [];
+  let seen = 0;
+  let ok = 0;
+  let reported = false;
+  for (const line of out.split('\n')) {
+    const m = /^[a-zA-Z]+ \d+: (\d+)\/(\d+) passed/.exec(line);
+    if (m) { ok += Number(m[1]); seen += Number(m[2]); reported = true; }
     if (line.startsWith('FAIL')) {
       const name = line.slice(4).trim().split(/\s{2,}/)[0];
-      (KNOWN.has(name) ? known : fresh).push(name);
+      (KNOWN.has(name) ? caseKnown : caseFresh).push(name);
     }
+    if (line.startsWith('page errors:') && line.trim() !== 'page errors: none') caseFresh.push(`${file}: ${line.trim()}`);
   }
-  if (r.error) { complete = false; fresh.push(`${file}: ${r.error.message}`); }
+  passed += ok;
+  total += seen;
+  fresh.push(...caseFresh);
+  known.push(...caseKnown);
+  if (r.error) { complete = false; fresh.push(`${file}: ${r.error.message}`); continue; }
+  if (r.signal) { complete = false; fresh.push(`${file}: killed by ${r.signal}`); continue; }
+  // A nonzero exit is fine only when every failure it reported is a known one.
+  if (r.status !== 0 && (caseFresh.length || !caseKnown.length)) { complete = false; fresh.push(`${file}: exited ${r.status}`); }
+  if (!reported) { complete = false; fresh.push(`${file}: no report`); }
+  else if (seen !== EXPECTED[file]) { complete = false; fresh.push(`${file}: reported ${seen} checks, expected ${EXPECTED[file]}`); }
+  else if (ok !== seen && !caseFresh.length) { complete = false; fresh.push(`${file}: ${seen - ok} failed check(s) with no FAIL line`); }
 }
 
 // A known fault that no longer fails is good news, not a failure: say so by name.
@@ -59,7 +87,7 @@ if (complete) for (const name of KNOWN) if (!known.includes(name) && !fresh.incl
 if (notRun.length) console.error(`deck-browser-focus: not run in the ${TOTAL_MS / 1000} s budget: ${notRun.join('; ')}`);
 console.log(`deck-browser-focus: ${passed}/${total} checks passed, ${known.length} known fault(s)${known.length ? ` (${known.join('; ')})` : ''}, ${((Date.now() - started) / 1000).toFixed(1)} s`);
 if (fresh.length) {
-  console.error(`deck-browser-focus: new failure(s): ${fresh.join('; ')}`);
+  console.error(`deck-browser-focus: failure(s): ${fresh.join('; ')}`);
   process.exit(1);
 }
 if (notRun.length) process.exit(1);

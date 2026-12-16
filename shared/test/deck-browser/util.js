@@ -61,6 +61,9 @@ async function startDrag(h, selector) {
   const r = await rect(h, selector);
   if (!r) throw new Error(`no element for ${selector}`);
   const intercepted = cdp.waitEvent(conn, 'Input.dragIntercepted', sid, 5000);
+  // A mouse step below can throw while this is still pending: its later timeout must not be an
+  // unhandled rejection that exits Node before the browser is closed. The await still throws.
+  intercepted.catch(() => {});
   await cdp.mouse(conn, sid, 'mouseMoved', r.x, r.y, { button: 'none' });
   await cdp.mouse(conn, sid, 'mousePressed', r.x, r.y, { button: 'left', buttons: 1, clickCount: 1 });
   for (let i = 1; i <= 6; i++) await cdp.mouse(conn, sid, 'mouseMoved', r.x + i * 6, r.y + i * 3, { button: 'left', buttons: 1 });

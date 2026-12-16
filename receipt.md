@@ -19252,3 +19252,56 @@ to be done.
 ## Deck, Mixer and browser keyboard check on one tree (2026-12-16)
 
 Coordinator integration of the Deck picker, gesture, Add space and live-tile work, the Mixer Sync row hand-off and the Chrome keyboard check on fork main `72f444d0`. One change on top of the lanes: the Chrome check's only expected failure, "a chosen action lands the keyboard on the new tile", is fixed by the Deck work here, so it left the expected list and now fails the run if it comes back. The command's description in `docs/tests.md` no longer announces two expected faults.
+
+# Receipt: the Deck browser check proves what it reports, round 2 (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3c949637-f2e1f56d51ed49d3`, `git checkout -B t3/622-chrome td/deck634` from a clean tree, HEAD `e1343f71`. No push, no stash.
+
+## What was wrong and what changed
+
+- **The runner could pass on nothing** (`deck-browser-focus.js`). It ignored each case's exit status, so a broken Deck init gave `22/22` and exit 0, and `CHROME=/usr/bin/false` gave `0/0` and exit 0. A case now passes only when it exits successfully (or its only failures are known ones), prints its summary, and reports exactly its expected number of checks (`EXPECTED`, one entry per case); a page exception, a missing report, a short or long report is a failure. Skipping is still only for no Chrome or no WebSocket.
+- **A stalled navigation could orphan Chrome** (`cdp.js:133`). `Page.loadEventFired` was awaited apart from `Page.navigate`, so its later rejection was unhandled and Node exited before the case's `finally`. `openPage` now waits on lifecycle events with the `loaderId` the navigation returned (about:blank's own load can no longer be taken for it, which is also why the mount helpers were sometimes undefined), and both outcomes are always consumed. `startDrag` guards its intercepted-drag wait the same way. `launch` also registers an `exit` guard (and keeps the signal guard) that kills only the Chrome it started and removes its profile.
+- **Three cases claimed more than they did**: `mixer.js` faked a drop with the speaker list still present; `deck-drag-resize.js` pushed a layout it never asserted and ended with a check that passed on an earlier save; `messages-actions.js` said Enter and clicked. Each now asserts a fresh result, and `stalled-load.js` proves the stall and the exit guard.
+- `docs/tests.md`: the browser row now says what the cases do and that a case must report its full count.
+
+## Findings, none of them a Deck page fault
+
+- **Mixer drop.** With the real `remote: null` (no speaker list) three checks failed, as the review said. The page's documented behaviour is the honest one: a hidden gear is replaced by nothing, the device tick keeps the keyboard by identity, and a retired row's pending commit is dropped. The fixture was wrong, not the page, and is corrected. No fault to report.
+- **Resize push.** The pushed layout is intentionally ignored while a resize save is pending (`shared/ui-deck.js`: "the pending save would drop and then overwrite an incoming layout"). The case now lets that save land before pushing, then asserts the pushed label is painted. No fault.
+- **Final resize.** The last check read `saves.at(-1)`, which could be the earlier 2b save; it now reads only saves after the resize, and taking the resize out fails it (`14/15`).
+
+## Each case can fail (one mutation, scratch copy of the page)
+
+| Case | Mutation in a scratch copy | Result |
+|---|---|---|
+| `deck-picker.js` | the search field refuses focus | exit 1, 12/14 |
+| `deck-drag-resize.js` | `macshare.deckSave` records nothing | exit 1, 12/15 |
+| `deck-drag-resize.js` | the final resize taken out | exit 1, 14/15 (`resizing still works...`) |
+| `deck-menu-updater.js` | a capture Escape handler stops the updater closing | exit 1 |
+| `messages-actions.js` | the `sms.thread` hub reply dropped | exit 1, 9/10 |
+| `mixer.js` | after a render, focus the first range when the keyboard was lost | exit 1, 8/12 |
+| `stalled-load.js` | a normal page instead of the one that never loads | exit 1, 1/2 |
+
+## Item 1, the two runs
+
+| Check | Command | Exit |
+|---|---|---|
+| Broken Deck init, old runner | `node runner-old.js` (`e1343f71`'s runner, `pages.js` throwing in `__mountDeck`) | `0` (`22/22`, the review's finding) |
+| Broken Deck init, new runner | `node runner-new.js`, same page | `1` (three cases exited 1, reported 0 checks) |
+| No working browser | `CHROME=/usr/bin/false node shared/test/deck-browser-focus.js` | `1` (`0/0`, five cases exited 1 with no report) |
+
+## Full runs
+
+| Run | Exit | Time |
+|---|---|---|
+| Five in a row | `0` each (63/63) | 40 s, 51 s, 45 s, 56 s, 53 s |
+| Beside `nice -n 10 node shared/test/kvm-moves.js` | `0` (63/63) | 57 s (`kvm-moves` exit 0) |
+
+## No Chrome left
+
+After the runs: `ps -A -o pid,command | rg 'user-data-dir=.*/(deck|mixer|msg)-browser-case'` matched nothing (exit 1), so no Chrome of the harness was running. Each case's `close` removes its own `mkdtemp` profile; a few old `profile*` directories from earlier killed runs remain in the temp page directories, with no process using them.
+
+## Limits
+
+- Headless Chrome 159 on this Mac; the bridge is fake and every state is fixture data. No screen reader, accessibility tree or real audio device ran.
+- The exit guard was measured through a child process that exits at once, not through every possible crash path.

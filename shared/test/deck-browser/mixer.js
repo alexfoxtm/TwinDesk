@@ -52,29 +52,41 @@ const mixState = (clientId = 'peer-a', patch = {}) => ({
     const refresh = await evalIn(h, `({ same: document.activeElement === window.__kept, active: __describe(document.activeElement), listed: window.__log.speakers.at(-1)?.map((x) => x.name) })`);
     check('a speaker-list refresh keeps the focused slider on its own node', sliderBefore && refresh.same, { sliderBefore, ...refresh });
 
-    // --- drop and restore the same peer with focus on the gear ---
+    // --- a real link drop (no client and no speaker list: the receiver's routes reset) rebuilds
+    // the row. A gear whose speaker list went away is replaced by nothing; the device tick, which
+    // still exists, keeps the keyboard by identity.
     await mount(mixState());
     await mark('Desk speakers', 'harness-spk1');
     await clickSel(h, '.harness-spk1-out .smx-gear');
-    const gearBefore = await evalIn(h, `(() => { const n = document.activeElement; window.__gear = n; return n.__smxFocus; })()`);
-    await update(mixState(''));
-    const duringDrop = await active(h);
+    await update(mixState('', { remote: null }));
+    const gearDropped = await active(h);
+    check('a real drop hides the gear and hands the keyboard to nothing else', gearDropped.tag === 'BODY', gearDropped);
     await update(mixState('peer-a'));
-    const restored = await evalIn(h, `({ same: document.activeElement === window.__gear, active: __describe(document.activeElement) })`);
-    check('a peer drop keeps its row and the gear keeps the keyboard', gearBefore && duringDrop.focusId === gearBefore, { gearBefore, duringDrop });
-    check('restoring the same peer keeps the same gear node focused', restored.same, restored);
+    const gearBack = await active(h);
+    check('restoring the peer does not hand the lost gear’s keyboard to a control', gearBack.tag === 'BODY', gearBack);
 
-    // --- a delayed slider commit across a drop is still attempted for that device ---
+    await mount(mixState());
+    await mark('Desk speakers', 'harness-spk1');
+    const tickBefore = await evalIn(h, `(() => { const n = [...document.querySelectorAll('input[type="checkbox"]')].find((x) => x.getAttribute('aria-label') === 'Mac A'); n.focus(); return n.__smxFocus; })()`);
+    await update(mixState('', { remote: null }));
+    const tickDuring = await active(h);
+    check('a real drop keeps the focused device tick by identity', tickBefore === 'dev|peer-a|tick' && tickDuring.focusId === tickBefore, { tickBefore, tickDuring });
+    await update(mixState('peer-a'));
+    const tickBack = await active(h);
+    check('restoring the peer keeps the device tick focused', tickBack.focusId === tickBefore, tickBack);
+
+    // --- a delayed slider commit is bound to its row: a real drop retires it, so it is never
+    // written to the peer that comes back ---
     await mount(mixState());
     await mark('Desk speakers', 'harness-spk1');
     await clickSel(h, '.harness-spk1-out .smx-range');
     const beforeRoutes = (await routes()).length;
     await press(h, 'ArrowRight');
-    await update(mixState(''));
+    await update(mixState('', { remote: null }));
     await update(mixState('peer-a'));
-    await until(h, `window.__log.routes.length > ${beforeRoutes}`, 1000);
+    await until(h, `window.__log.routes.length > ${beforeRoutes}`, 500); // the 150 ms commit had time
     const keptRoutes = (await routes()).slice(beforeRoutes);
-    check('a slider commit survives the same peer’s drop and is written once', keptRoutes.length >= 1 && keptRoutes.every((r) => r.owner === 'peer-a'), keptRoutes);
+    check('a slider commit from the row a real drop retired is dropped', keptRoutes.length === 0, keptRoutes);
 
     // --- switch to a different peer with the same speaker ids, focus on a slider ---
     await mount(mixState());
