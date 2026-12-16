@@ -205,14 +205,11 @@ class Files(core: Core) : Feature(core) {
                 val items = (0 until its.length()).map { its.getJSONObject(it) }
                     .map { Item(Uri.parse(it.getString("uri")), it.getString("name"), it.getLong("size"), it.optString("rel")) }
                     .filter { readable(it.uri) }
-                // An entry saved by an older version names the token-derived value. It is converted
-                // once, and only for the pairing that record still proves.
-                var pair = o.optString("pair")
+                // An entry saved by an older version names the host only, or the token-derived
+                // value. It is converted once, and only for the pairing that record still proves.
                 val h = hosts.find { it.id == o.getString("host") }
-                if (pair.isNotEmpty() && h != null && h.pairLifetime.isNotEmpty() && pair == legacyPairOf(h)) {
-                    pair = h.pairLifetime
-                    converted = true
-                }
+                val (pair, migrated) = waitingPair(o.optString("pair"), o.has("pair"), h, h?.let { legacyPairOf(it) } ?: "")
+                if (migrated) converted = true
                 if (items.isNotEmpty()) waiting.add(Waiting(o.getString("id"), items, o.optString("name"), o.optString("cont"), o.getString("host"), o.optString("hostName"), o.optBoolean("paused"), o.getLong("at"), pair))
             }
             if (converted) saveWaiting()
@@ -1511,6 +1508,17 @@ class Files(core: Core) : Feature(core) {
 
         fun plural(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
         fun pct(a: Long, b: Long) = if (b <= 0) 100 else ((a * 100) / b).toInt().coerceIn(0, 100)
+
+        // The pairing a saved waiting entry goes to, and whether it was converted. The released app
+        // wrote the host id and no pair field at all: the saved record for that host is the only
+        // pairing it can mean, so it is adopted once. An entry the new app wrote with an empty
+        // pair stays empty (it waits for a Remove), and a token-derived value converts only for
+        // the record that still proves it.
+        fun waitingPair(saved: String, hasPairField: Boolean, host: Host?, legacy: String): Pair<String, Boolean> {
+            if (!hasPairField && host != null && host.pairLifetime.isNotEmpty()) return host.pairLifetime to true
+            if (saved.isNotEmpty() && host != null && host.pairLifetime.isNotEmpty() && saved == legacy) return host.pairLifetime to true
+            return saved to false
+        }
     }
 }
 
