@@ -18099,6 +18099,40 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-ver
 | Deck suite | `node shared/test/ui-deck-grid.js` | `0` |
 | Deck suite | `node shared/test/ui-deck-refresh.js` | `0` |
 | Syntax | `node --check shared/ui-deck.js` · `node --check shared/ui-updater-modal.js` · `node --check shared/test/ui-deck-menu.js` | `0` each |
+
+---
+
+# Receipt: the paired-peer half of the Local API's POST /v1/send (SubQ test sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-46ef7e82-9531b37326e79f72`, fast-forwarded to `a672d054` (`git merge --ff-only a672d05480b7d0f6f918b4c9f654bc2e2d995b14` exited 0; HEAD confirmed equal). No push.
+- Files: `mac/test/localapi-send-peer.test.js` (new), `docs/tests.md` (the Local API journey row), this receipt. Head: this commit (the receipt is committed with it). No device, no build, no signing.
+
+## Gap
+
+`shared/test/localapi.js` drives the real loopback server but its `send` action only records paths: no paired peer receives a file. No other test constructed a `LocalApi` over a real peer (`rg -l "new LocalApi" shared/test mac/test mac/mesh/test` found only stub-action suites), so the docs row was right and the gap is real.
+
+## Test
+
+- Two in-process Macs on loopback: the host (`Server` + `Pairing`) and the guest (`Link`), paired with the real 6-digit protocol (`pairing.respond(true)` + `confirmCode()`), each with the real one-to-one `Peer`.
+- The real `LocalApi` listens on 127.0.0.1 with an ephemeral port; its `send` action is the real `FileSend.send`; the guest runs the real `Drop` into a temp folder.
+- Asserts: connected send answers `{ok:true,status:"sent"}` and the received name and bytes match; away with Keep files to send on answers `queued`, then arrives exactly once after reconnect (a sentinel file proves the order on the socket); away with it off answers `{ok:false,status:"not sent"}` and never arrives; missing, wrong 48-hex and malformed bearer keys answer 401 and offer nothing; a raw client with a wrong token is refused and receives no file message while the paired peer keeps the send.
+- `TWINDESK_NO_FX2=1` keeps the files engine out (its idle stop holds the process 30 s); the transfer is the ordinary WSS chunk path.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH=~/Projects/mj/bobo-audio/twindesk/mac/node_modules`, each run under `timeout 300`.
+
+| Check | Command | Exit |
+|---|---|---|
+| New test, five runs in a row | `node --test mac/test/localapi-send-peer.test.js` (×5) | `0` each (6/6 passed each) |
+| Existing Local API suite | `node shared/test/localapi.js` | `0` (`localapi: ok`) |
+| Direct pairing fixture | `node --test mac/test/direct-pairing.test.js` | `0` (5/5) |
+| Sender offers | `node --test mac/test/filesend-offer.js` | `0` |
+| Sender session ownership | `node --test mac/test/filesend-owner.test.js` | `0` (5/5) |
+| Multi-device send set | `node --test mac/mesh/test/sendset.test.js` | `0` |
+| Multi-device receive set | `node --test mac/mesh/test/dropset.test.js` | `0` |
+| Mutant: API handler cut from the send path | temp worktree at `a672d054`, `shared/localapi.js` `POST /v1/send` answers `sent` without calling `actions.send`, then `node --test mac/test/localapi-send-peer.test.js` | `1` (6 fail; first `timed out waiting for a.txt to arrive`) |
+| Syntax | `node --check mac/test/localapi-send-peer.test.js` | `0` |
 | Whitespace | `git diff --check` | `0` |
 
 ## Limits
@@ -18601,3 +18635,8 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
 ### Integration note: the focused-volume guard was removed
 
 The coordinator dropped lane 594's rule that a focused system-volume slider skips the periodic read. A slider keeps the focus after a click, so the volume keys would have stopped moving it, and the next arrow key would have stepped from the stale value. The read now skips the slider only while it is being moved (`volume.set`'s existing rule), as on fork main. `shared/test/ui-sound-mix-gear.js` asserts both halves; with the guard put back it exits 1 (`a focused system volume follows the volume keys`).
+
+- Direct only. In Multi-device the Local API's send action is `() => null` (`mac/mesh/main.js`), so there is no real send path to drive; wiring it is product work, not this test.
+- Both peers are in-process loopback sockets, not two machines; the transport, pairing, token and receive code are real.
+- No product bug was found: every assertion passed on the first fixed harness run.
+- No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used; no npm install. The commit is local and was not pushed.
