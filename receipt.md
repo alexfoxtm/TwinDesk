@@ -21851,3 +21851,15 @@ Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 a
 After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
 
 OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
+
+## Lane 788: remote hello only from the live primary
+
+`mac/main.js`'s `REMOTE_HELLO` listener answered whoever sent it. Now it answers only when the sender context is `peer.current` and, when the message carries a socket, that socket is the session's primary (`peer.current.ws`). A replaced socket, an old fallback, or a message from a device that is no longer current gets nothing. A message with no ws for the live context still applies; no current session, a computer session, and an already loaded Remote page still send nothing. `shared/phone-remote.js` is unchanged.
+
+`mac/test/remote-hello-replaced-socket.js` slices that listener out of `mac/main.js` and runs it with `vm.runInNewContext`, no Electron and no `mac/main.js` require. It covers the live primary, no ws, an old fallback, a replaced context with and without ws, no current session, a computer session, and a loaded Remote page.
+
+- `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/remote-hello-replaced-socket.js`: exit 0 (`remote-hello-replaced-socket ok`).
+- `node --check` on `mac/main.js` and the test: exit 0 each.
+- Guard removed from a copy of `mac/main.js`, one at a time, each restored: `ctx === peer.current` removed → exit 1 (`a no-socket message from a replaced session gets no answer`); `(!ws || ws === peer.current.ws)` removed → exit 1 (`a fallback socket gets no answer`).
+
+`docs/tests.md` has no Mac remote-hello row, so no row was added. Nothing was pushed.

@@ -1369,7 +1369,10 @@ app.whenReady().then(() => {
     return svc.phoneRemote;
   };
   svc.remote = () => svc.phoneRemote || null;
-  peer.on(`t:${P.T.REMOTE_HELLO}`, () => !svc.phoneRemote && peer.current && P.isPhoneOs(peer.current.os)
+  // Only the live session's own hello asks for the Remote page's state: a replaced socket, an old
+  // fallback, or a message from a device that is no longer current must not get an answer.
+  peer.on(`t:${P.T.REMOTE_HELLO}`, (m, ctx, ws) => !svc.phoneRemote && peer.current && ctx === peer.current && P.isPhoneOs(peer.current.os)
+    && (!ws || ws === peer.current.ws)
     && peer.sendToClient({ t: P.T.REMOTE_STATE, allowed: false, off: true, why: 'Remote is off on this computer: turn it on in TwinDesk’s Remote page there', voice: false, voiceWhy: P.KEYBOARD_OFF }));
   svc.loadRemote();
   // The Deck (shared/deck.js): a phone's or web device's buttons run here. Not loaded at all while its
