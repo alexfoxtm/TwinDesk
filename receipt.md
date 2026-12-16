@@ -15812,3 +15812,25 @@ On `34ad3b2c` the first test failed (`covered cell 0,0 is not a tab stop`, actua
 - The drop test calls the cell's handler directly. In a browser the tile over the cell usually receives the pointer, so it pins that the drop target is not removed, not a real drag session.
 - Only these Node tests ran; not the full hosted gate or any Mac, Android or iOS build.
 - No device or screen input, contacts, real data, signing, stash, push, delegation or heavy build. No `node_modules` was needed. The Git actions are one fast-forward and two local commits.
+
+# Receipt: covered Deck grid cells integrated onto f584bb56 (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-cb49708d-d9000e8ac29a9a9b`, branch `t3/integrate-deck-tests`.
+- Base: clean checkout fast-forwarded `94eb6cd1..f584bb56` (`git merge --ff-only`). No push, no stash.
+- Integrated: only `34ad3b2c..b1b42e50` (`5e914437`, `b1b42e50`); no other commit. `b1b42e50`'s `receipt.md` conflicted and `docs/tests.md` and `shared/ui-deck.js` auto-merged.
+- Preserved: the `f584bb56` `receipt.md` prefix is unchanged (byte-compared, 1175569 bytes) and the covered-cells receipt is appended once; the sound-mode fragment that `b1b42e50` inherited from another lane was not imported. `docs/tests.md` keeps the Deck field names and Deck tile pressed state rows and gains the Deck grid cells row. `shared/ui-deck.js` differs from `f584bb56` only by the six-line grid hunk, so the field naming and `aria-pressed` code stay.
+- `shared/test/ui-deck-grid.js` matches `5e914437` by `git hash-object` (`e1cabf93`).
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `.lane-scratch/logs/`, deleted at finish; each check under `timeout 300`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Deck field | `node shared/test/ui-deck-field.js` | `0` (3 tests, 3 pass, 0 fail) |
+| Deck grid | `node shared/test/ui-deck-grid.js` | `0` (5 tests, 5 pass, 0 fail) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM and UI kit are synthetic: no real browser, accessibility tree or screen reader; not the full hosted gate.
+- Only the two `ui-deck*` Node tests ran; no Deck neighbour suite and no Mac, Android or iOS build.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. No `node_modules` was needed. The Git actions are one fast-forward, a cherry-pick of the two commits and this receipt commit.
