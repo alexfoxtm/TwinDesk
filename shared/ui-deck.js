@@ -119,6 +119,9 @@
           }
 
           api.deckSave(L);
+          // What was saved is what both sides have now: the next push is read from it, so a
+          // change the phone makes next is not taken for one already here.
+          base = M.normalize(L);
         }, 300);
       }
 
@@ -140,6 +143,20 @@
         theirs = null;
         return true;
       }
+      // A save still waiting when the Deck window is hidden or closed is sent now: the page may
+      // never be shown again to send it (a hidden tab waits for the tab; a hidden or closed
+      // window waits for nothing). What arrived meanwhile is merged first, as on showing.
+      function flushSave() {
+        if (!L || (!saveTimer && !saveWanted)) return;
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        saveWanted = false;
+        if (applyTheirs()) stale = true;
+        api.deckSave(L);
+        base = M.normalize(L);
+      }
+      document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
+      window.addEventListener('pagehide', flushSave);
 
       function draw(withSide = true, own = false) {
         // A held gesture keeps its nodes (see above): a draw from any route but the gesture
@@ -1668,12 +1685,20 @@
           // now; the latest push is always the newest, so one kept aside is replaced by it.
           if (typing() || heldGesture() || saveTimer) theirs = norm;
           else { L = M.merge(base, L, norm, 'mine'); base = norm; draw(); }
+        } else {
+          // The push is what this page already shows (the echo of a save, or the phone's own
+          // value): nothing waits to be merged any more, and it is the layout both sides have.
+          // Without this a push kept aside stays, and the next save merges a stale one: a tile
+          // deleted on the phone comes back, an undone rename returns.
+          theirs = null;
+          base = M.normalize(norm);
         }
         // A save due while the page was hidden: the push it never rendered is merged first.
         if (saveWanted && !offscreen()) {
           saveWanted = false;
           applyTheirs();
           api.deckSave(L);
+          base = M.normalize(L);
         }
       };
     },

@@ -849,6 +849,77 @@ async function check(name, fn) {
     });
   }
 
+  // 5. A save moves the base to what was saved: a rename the phone undoes next is not restored,
+  // and an echo push (the layout this page already shows) clears a push kept aside, so a tile
+  // deleted here stays deleted.
+  {
+    const h = mount();
+    h.render(state(twoPages()));
+    await h.settle();
+    typeLabel(h, 'Alpha', 'Mine');
+    h.document.activeElement = h.document.body; // the field is left
+    h.advance(300);
+    assert.equal(h.saves.length, 1, 'the rename is saved');
+    const pushed = twoPages(); // the phone puts the label back and edits another tile
+    pushed.spaces[0].pages[0].tiles[1].label = 'Beta phone';
+    h.render(state(pushed));
+    await h.settle();
+    typeLabel(h, 'Beta phone', 'Beta mine');
+    h.advance(300);
+    await check('a rename the phone undid is not restored by the next save', () => {
+      assert.equal(h.saves.length, 2);
+      assert.equal(byId(h, 'a', 1).label, 'Alpha');
+      assert.equal(byId(h, 'b', 1).label, 'Beta mine');
+    });
+  }
+  {
+    const h = mount();
+    h.render(state(twoPages()));
+    await h.settle();
+    typeLabel(h, 'Alpha', 'Mine'); // a local rename, the field keeps the keyboard
+    const deleted = twoPages();
+    deleted.spaces[0].pages[0].tiles = deleted.spaces[0].pages[0].tiles.filter((t) => t.id !== 'b');
+    h.render(state(deleted)); // the phone deletes Beta: kept aside while typing
+    await h.settle();
+    const back = twoPages();
+    back.spaces[0].pages[0].tiles[0].label = 'Mine';
+    // A push as the computer sends it is normalized, so this one is exactly what the page shows.
+    h.render(state(M.normalize(back))); // the phone puts Beta back
+    await h.settle();
+    h.document.activeElement = h.document.body;
+    h.advance(300);
+    await check('an echo push replaces one kept aside: the tile it had deleted stays', () => {
+      assert.ok(byId(h, 'b'), 'Beta is still there');
+      assert.equal(byId(h, 'a').label, 'Mine');
+    });
+  }
+
+  // 6. A save still waiting when the Deck window is hidden or closed is sent now: the page may
+  // never be shown again to send it.
+  {
+    const h = mount();
+    h.render(state(twoPages()));
+    await h.settle();
+    typeLabel(h, 'Alpha', 'Mine');
+    h.document.hidden = true;
+    h.docEvent('visibilitychange', {});
+    h.advance(300); // the timer was cleared: no second save
+    await check('a save due when the window is hidden is saved', () => {
+      assert.equal(h.saves.length, 1);
+      assert.equal(byId(h, 'a').label, 'Mine');
+    });
+    h.document.hidden = false;
+  }
+  {
+    const h = mount();
+    h.render(state(twoPages()));
+    await h.settle();
+    typeLabel(h, 'Alpha', 'Mine');
+    h.win('pagehide', {});
+    h.advance(300);
+    await check('a save due when the window closes is saved', () => assert.equal(h.saves.length, 1));
+  }
+
   const failed = results.filter((r) => !r.ok);
   for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.ok ? '' : `: ${r.why}`}`);
   if (failed.length) process.exit(1);

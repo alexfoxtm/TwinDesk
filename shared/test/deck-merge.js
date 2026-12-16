@@ -122,6 +122,91 @@ const page = (l, id) => l.spaces[0].pages.find((p) => p.id === id);
   assert.equal(page(out, 'p2').tiles[0].label, 'Two mine');
 }
 
+// A tile's place and size are one value: a move here and a resize there never mix into a
+// tile that lands on another one (which normalize() would drop).
+{
+  const b = M.normalize({ spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 4, rows: 4, tiles: [
+    { id: 'a', x: 0, y: 0, w: 1, h: 1, label: 'A', action: { k: 'none' } },
+    { id: 'c', x: 2, y: 0, w: 1, h: 1, label: 'C', action: { k: 'none' } },
+  ] }] }] });
+  const mine = clone(b); Object.assign(tile(mine, 'a'), { x: 1 });
+  const theirs = clone(b); Object.assign(tile(theirs, 'a'), { w: 2 });
+  const out = M.merge(b, mine, theirs, 'theirs');
+  assert.deepEqual([tile(out, 'a').x, tile(out, 'a').y, tile(out, 'a').w, tile(out, 'a').h], [0, 0, 2, 1], 'the winner\'s whole place and size');
+  assert.ok(tile(out, 'c'), 'the tile it would have landed on stays');
+  const own = M.merge(b, mine, theirs, 'mine');
+  assert.deepEqual([tile(own, 'a').x, tile(own, 'a').w], [1, 1], 'the other winner\'s whole place and size');
+  assert.ok(tile(own, 'c'));
+}
+
+// A page's grid is one value too: columns from one side and rows from the other are never mixed.
+{
+  const b = M.normalize({ spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 7, rows: 4, tiles: [
+    { id: 'a', x: 0, y: 0, w: 1, h: 1, label: 'A', action: { k: 'none' } },
+  ] }] }] });
+  const mine = clone(b); mine.spaces[0].pages[0].cols = 8;
+  const theirs = clone(b); theirs.spaces[0].pages[0].rows = 3;
+  const out = M.merge(b, mine, theirs, 'theirs');
+  assert.deepEqual([out.spaces[0].pages[0].cols, out.spaces[0].pages[0].rows], [7, 3], 'the winner\'s whole grid');
+  const own = M.merge(b, mine, theirs, 'mine');
+  assert.deepEqual([own.spaces[0].pages[0].cols, own.spaces[0].pages[0].rows], [8, 4]);
+}
+
+// A tile the merge displaces (a move here, a resize there, the page full) is put back on its
+// page, the losing resize undone: never dropped.
+{
+  const packed = () => {
+    const skip = new Set(['2,1', '3,1', '2,2', '3,2', '1,1']);
+    const tiles = [];
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 7; x++) if (!skip.has(`${x},${y}`)) tiles.push({ id: `c${x}${y}`, x, y, w: 1, h: 1, label: '', action: { k: 'none' } });
+    tiles.push({ id: 'c', x: 1, y: 1, w: 1, h: 1, label: 'C', action: { k: 'none' } });
+    tiles.push({ id: 'd', x: 2, y: 1, w: 1, h: 1, label: 'D', action: { k: 'none' } });
+    return M.normalize({ spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 7, rows: 4, tiles }] }] });
+  };
+  const b = packed();
+  const mine = clone(b); Object.assign(tile(mine, 'c'), { x: 3, y: 2 }); // onto a cell d's resize takes
+  const theirs = clone(b); Object.assign(tile(theirs, 'd'), { w: 2, h: 2 });
+  const out = M.merge(b, mine, theirs); // c is placed first, then d cannot be
+  assert.ok(tile(out, 'd'), 'the displaced tile is kept');
+  assert.deepEqual([tile(out, 'd').x, tile(out, 'd').y, tile(out, 'd').w, tile(out, 'd').h], [2, 1, 1, 1], 'the losing resize is undone');
+  assert.deepEqual([tile(out, 'c').x, tile(out, 'c').y], [3, 2], 'the move stays');
+  assert.equal(out.spaces[0].pages[0].tiles.length, b.spaces[0].pages[0].tiles.length, 'no tile is lost');
+  assert.deepEqual(M.normalize(out), out, 'normalized');
+}
+
+// A page order changed by the side that is not preferred is not put back.
+{
+  const b = M.normalize({ spaces: [{ id: 's', kind: 'tiles', pages: [
+    { id: 'p1', name: 'One', cols: 2, rows: 2 }, { id: 'p2', name: 'Two', cols: 2, rows: 2 },
+  ] }] });
+  const mine = clone(b); mine.spaces[0].pages.reverse();
+  const theirs = clone(b); theirs.spaces[0].pages[0].name = 'One phone';
+  const out = M.merge(b, mine, theirs, 'theirs');
+  assert.deepEqual(out.spaces[0].pages.map((p) => p.id), ['p2', 'p1'], 'the reorder stands');
+  assert.equal(page(out, 'p1').name, 'One phone');
+}
+
+// A tile moved to another page is matched by id across the whole layout: a relabel made where
+// it was lands on it, and a move onto a page since deleted keeps the tile.
+{
+  const b = M.normalize({ spaces: [{ id: 's', kind: 'tiles', pages: [
+    { id: 'p1', name: 'One', cols: 4, rows: 4, tiles: [{ id: 't', x: 0, y: 0, w: 1, h: 1, label: 'T', action: { k: 'none' } }] },
+    { id: 'p2', name: 'Two', cols: 4, rows: 4, tiles: [] },
+  ] }] });
+  const mine = clone(b);
+  const moved = mine.spaces[0].pages[0].tiles.pop();
+  moved.label = 'Mine';
+  mine.spaces[0].pages[1].tiles.push(moved);
+  const theirs = clone(b); page(theirs, 'p1').tiles[0].label = 'Phone';
+  const out = M.merge(b, mine, theirs, 'theirs');
+  assert.equal(page(out, 'p2').tiles.length, 1, 'one tile, on the page it moved to');
+  assert.equal(page(out, 'p2').tiles[0].label, 'Phone', 'the relabel made on the page it left is kept');
+  const cut = clone(b); cut.spaces[0].pages = cut.spaces[0].pages.filter((p) => p.id !== 'p2');
+  const out2 = M.merge(b, mine, cut, 'theirs');
+  assert.ok(M.find(out2, 't'), 'a move onto a page since deleted keeps the tile');
+  assert.equal(M.where(out2, 't').page.id, 'p1', 'back where it was');
+}
+
 console.log('deck-merge: model ok');
 
 // ---- the shared wire fixture, and the computer's phone save ----
@@ -237,6 +322,22 @@ console.log('deck-merge: model ok');
       assert.ok(M.find(settings.deck, 'z'), 'the added tile is taken');
       server.emit(`t:${T.DECK_SAVE}`, { layout: pushed.layout, base: pushed.rev });
       assert.equal(M.find(settings.deck, 'z'), null, 'the add then delete ends deleted');
+    }
+
+    // A phone's echo of an Open tile (a device gets no path: {k: open, set: true}) is not an
+    // edit: the Mac's change of that tile's action is not wiped.
+    {
+      const withPath = M.normalize({ spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 4, rows: 4, tiles: [
+        { id: 'o', x: 0, y: 0, w: 1, h: 1, label: 'Open', action: { k: 'open', path: '/tmp/x' } },
+        { id: 'b', x: 1, y: 0, w: 1, h: 1, label: 'B', action: { k: 'volume', what: 'up' } },
+      ] }] }] });
+      const { server, settings, d, pushed } = fresh(withPath);
+      const mac = JSON.parse(JSON.stringify(settings.deck));
+      M.find(mac, 'o').action = { k: 'media', what: 'next' };
+      d.setLayout(mac);
+      server.emit(`t:${T.DECK_SAVE}`, { layout: pushed.layout, base: pushed.rev });
+      assert.equal(M.find(settings.deck, 'o').action.k, 'media', 'the Mac\'s action change stays');
+      assert.equal(M.find(settings.deck, 'o').action.what, 'next');
     }
 
     for (const x of [...Deck.all]) x.shutdown();

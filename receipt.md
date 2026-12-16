@@ -20424,3 +20424,47 @@ Each mutation was restored and the file compared by md5 with its copy (one hash)
 - No device, screen, tap or drag ran. The tile editors' use of the patch is code-read and typechecked (all iOS sources) or compiled (Android), not driven through their Composables/SwiftUI views; the patch rule itself is tested on both platforms.
 - iOS `Deck.edit`'s no-op guard is code-read and typechecked; Android's is covered by `DeckSaveBaseTest.anEditThatWritesNothingSavesNothing`.
 - Multi-device is unchanged: each computer keeps its own Deck and `settings.deck`.
+
+# Receipt: lane 749, the Deck merge's six review findings (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-1e858f84-9753cac73a6ab4c5`, branch `t3/749-deck-merge`, switched from `974dc4eb` (`td/deck711`, the commit the review held). Clean before the work. No push, no fetch, no worktree, no stash, no reset.
+- Commits: this section's commit.
+
+## The six findings and their fixes
+
+1. **High, base and echo.** `shared/ui-deck.js`: every save now moves `base` to a copy of what was saved (`base = M.normalize(L)`, in the 300 ms timer, in the deferred save when the page shows again, and in the new flush), and every push moves it too: a push equal to the layout the page shows clears one kept aside (`theirs = null`) and sets `base` to it. Before, an equal echo left both stale, so the next save merged an older push: a tile deleted on the phone came back and an undone rename returned. A push that is not equal and is kept aside still replaces `theirs` only; `base` stays the common ancestor until `applyTheirs()` merges it, or the pushed edit would be hidden.
+2. **High, the Open tile's echo.** `shared/deck.js`: the phone's save is merged from normalized layouts on all three sides (`M.merge(M.normalize(known), M.normalize(current), fromPhone, 'theirs')`). A device gets a local tile's action without its path (`{k: open, set: true}`), which normalizes to `{k: open, path: ''}`; compared against the unnormalized base and current, the phone's echo of a tile it never touched looked like an edit and the computer's change of that tile's action was wiped. `fromDevice` still puts this computer's paths back after the merge.
+3. **High, place and size.** `shared/deck-model.js` `M.merge`: a tile's `x, y, w, h` and a page's `cols, rows, fit` are each merged as one value (a side that did not change it takes the other's, both changed it: the winner's), never field by field. A tile the merge displaces is put back by `settle()`: its own place and size, then any free cell, then the other sides' own place and size (the losing move or resize undone), then a row more, then a 1×1 cell, and a page of its own at worst. Both the tile dropped by `normalize()` after the merge and a tile moved onto a page are placed this way: a tile is never dropped silently.
+4. **Medium, hiding or closing.** `shared/ui-deck.js`: a save still waiting when the Deck window is hidden (`visibilitychange` with `document.hidden`) or closed (`pagehide`) is sent then, merging what arrived first, since the page may never be shown again to send it. A hidden tab still waits for the tab, as before.
+5. **Medium, order.** `M.merge`'s list merge keeps the order of the side that changed it relative to base, not the preferred side's: a page or tile reordered by the non-preferred side stays. Both changed it: the preferred side's.
+6. **Medium, tiles across pages.** `M.merge`: a tile id that is unique in every side and whose page changed is merged by id across the whole layout (its value from all three sides, its page from the three page ids), then placed on that page, or on the page it was on before the move when that page was deleted. A move plus a relabel keeps the relabel, and a move onto a page since deleted keeps the tile.
+
+## Tests and exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| The merge's model cases, the six new ones included | `node shared/test/deck-merge.js` | 0 (`model ok`, `save base ok`) |
+| The Deck page's merge cases, the three new ones included (34 checks) | `node shared/test/ui-deck-merge.js` | 0 |
+| The Chrome hidden-save case (4 checks) | `node shared/test/deck-browser/deck-hidden-save.js` | 0 (4/4) |
+| Every other Deck node test: `deck-android`, `deck-apps`, `deck-catalog`, `deck-ios`, `deck-look`, `deck-obs-ipc`, `deck`, `ui-deck-drag-refresh`, `ui-deck-field`, `ui-deck-grid`, `ui-deck-menu`, `ui-deck-picker`, `ui-deck-refresh` | `node <file>` | 0 each |
+
+## Mutations (one rule removed from a copy of the file, the test run, the file restored)
+
+| Rule removed | Test | Exit |
+|---|---|---|
+| `ui-deck.js`: `base = M.normalize(L)` after a save | `ui-deck-merge.js` | 1 (`a rename the phone undid is not restored by the next save`) |
+| `ui-deck.js`: the equal push clears `theirs` and moves `base` | `ui-deck-merge.js` | 1 (`an echo push replaces one kept aside: the tile it had deleted stays`) |
+| `ui-deck.js`: the flush on hide or close | `ui-deck-merge.js` | 1 (`a save due when the window is hidden is saved`) |
+| `deck-model.js`: `x, y, w, h` merged as one value | `deck-merge.js` | 1 (the tile's whole place and size) |
+| `deck-model.js`: `cols, rows, fit` merged as one value | `deck-merge.js` | 1 (the page's whole grid) |
+| `deck-model.js`: the order from the side that changed it | `deck-merge.js` | 1 (the reorder stands) |
+| `deck-model.js`: the rescue of a tile `normalize()` dropped | `deck-merge.js` | 1 (the displaced tile is kept) |
+| `deck-model.js`: the cross-page tile match | `deck-merge.js` | 1 (the relabel made on the page it left is kept) |
+| `deck.js`: the three sides normalized before the merge | `deck-merge.js` | 1 (the Mac's action change stays) |
+
+## What was not checked
+
+- The full suite was not run, as asked: only the Deck's own node tests and the one Chrome case above. The other Chrome cases, the Android and iOS suites, and the app builds were not run.
+- No device, screen, tap, drag or install ran; no real contacts were messaged.
+- The geometry placement is exercised on node fixtures only; a page whose every cell is taken falls back to a page of its own, which no test drives (it needs a merge that fills a page).
+- Nothing was pushed: the branch is local, as the task asked.
