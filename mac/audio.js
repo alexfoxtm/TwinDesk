@@ -137,7 +137,11 @@ class Audio extends EventEmitter {
       this.emit('change');
       await this._ensureWin();
       if (!this.sending || this.sending.session !== session) return;
-      if (!(await this.hub.acquire(this.capName, this.win.webContents))) {
+      const ok = await this.hub.acquire(this.capName, this.win.webContents);
+      // The switch may have gone off while the capture started: that wins. _stopSend already
+      // released the capture, and a newer start under the same name keeps its own.
+      if (!this.sending || this.sending.session !== session) return;
+      if (!ok) {
         this.sending = { session, status: `error: ${this.hub.error}` };
         return this.emit('change');
       }
@@ -180,9 +184,12 @@ class Audio extends EventEmitter {
   // w2m: the PC offers its sound.
   async _onOffer(m) {
     if (!this._on('receive')) return;
-    this.receiving = { session: m.session, status: 'connecting' };
+    const session = m.session;
+    this.receiving = { session, status: 'connecting' };
     await this._ensureWin();
-    this._toWin('recv', { session: m.session, sdp: m.sdp, ice: this.server.current?.embeddedIce || this.server.current?.ice || null });
+    // Off, disconnected, or a newer offer while the window loaded: that wins, nothing starts here.
+    if (!this.receiving || this.receiving.session !== session) return;
+    this._toWin('recv', { session, sdp: m.sdp, ice: this.server.current?.embeddedIce || this.server.current?.ice || null });
     this._syncAudioSticky();
     this.emit('change');
   }

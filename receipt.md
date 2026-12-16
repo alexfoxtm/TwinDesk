@@ -20973,3 +20973,40 @@ Each rule was removed alone and the test run:
 # Receipt: a cut-off kept copy at Forget (coordinator, on lane 673)
 
 Forget took an entry out of `<file>.kept` only when the copy parsed, and the usual reason for a copy is that it does not. A copy that cannot be parsed and names the forgotten device now goes whole; one that does not name it stays. `mac/test/store-read.js` exits 1 with the old `mac/store.js` (`Forget A with a cut-off copy`) and 0 with this one.
+
+# Receipt: sound, calls and camera start/stop races (lane 721)
+
+- Branch: `t3/721-sound-calls-camera` (from `td/store719`)
+
+## What was wrong
+
+Four places kept running, or came back, after the person had already turned the feature off:
+
+- **Sound, this Mac to the other (`mac/audio.js`):** Send off while `hub.acquire` was still starting the capture still sent `send-start` to the sound window afterwards: the microphone ran with no manager state to stop it, and a failed abandoned start could even set an error "sending" again. Receive off (or a disconnect, or a newer offer) while the offer's hidden window was loading still played the offer.
+- **Sound capture (`mac/audiohub.js`):** a consumer window destroyed without `release` (a renderer crash) was dropped from the map but the helper kept capturing, and this Mac stayed muted. The same for a release while the capture was still starting, and the mute stayed after the helper exited.
+- **Camera (`shared/camshare.js`):** on the first turn-on, macOS asks for the camera. Turning the switch off while that question was open was overwritten when the question was finally allowed, because the earlier call wrote `share = true` unconditionally.
+- **Calls (`shared/phonehub.js`):** turning Calls off during a call left the call in the hub and its always-on-top window open forever, with Answer/End/Mute buttons that `callAct` refuses to send. The phone stops sending call states once it hears `calls: false`, so nothing cleared it until the phone disconnected.
+
+## What changed
+
+- `mac/audio.js`: after `acquire` resolves, the start is kept only while it is still the current sending session; `_onOffer` starts playback only while its session is still the receiving one.
+- `mac/audiohub.js`: after a capture start, an empty consumer set turns it off again; a destroyed last consumer triggers `_sync`; a helper exit re-applies the mute.
+- `shared/camshare.js`: a click counter; a click that comes while the permission question is open wins.
+- `shared/phonehub.js`: `endCall()`, called when the Calls switch goes off: clears the call, records it as the call that ended, resets mute/pulled/hadHere and retires the call-start timer run.
+
+## Tests (each file alone, pinned Node 22.24.0)
+
+| Test | Before | After |
+|---|---|---|
+| `mac/test/audio-start-race.js` | 1 (`no microphone after the switch went off`) | 0 |
+| `mac/test/audiohub-consumer.js` | 1 (`the helper stops`) | 0 |
+| `shared/test/camshare-ask-race.js` | 1 (`the later off click wins over the earlier on`) | 0 |
+| `shared/test/phonehub-calls-off.js` | 1 | 0 |
+
+Existing suites touching the changed files also pass: `mac/mesh/test/audioset.test.js`, `mac/test/audio-route-owner.js`, `mac/test/sound-route-ipc.js`, `shared/test/cam-multi.test.js`, `shared/test/vcam.js`, `shared/test/sound-route.test.js`, `shared/test/sound-mesh.test.js`, `shared/test/mic.js`, `mac/test/stream-capture.js`, `mac/test/stream-retry.js`, `mac/test/displays-headless.js`, `shared/test/call-audio-hold.js`, `shared/test/call-start-hold.js`, `shared/test/callmedia.js`, `shared/test/callpause.js`, `shared/test/phonehub-current.js`, `shared/test/phonehub-readstate.js`, `shared/test/phonehub-link.test.js`, `mac/test/call-pause-owner.js`, `mac/mesh/test/call-pause.test.js`.
+
+## What was not checked
+
+- No real microphone, camera or speaker was opened, and the app was never launched: every test stubs Electron, the helper and osascript.
+- A renderer crash, sleep/wake, and a real Bluetooth call link are not reproduced here.
+- Reported, not changed (outside this lane or not provable headless): `PhoneHub.onCall` takes `call.state` without binding it to the current phone socket; `Mic`'s `mic.stop` carries no session, so a late stop could end a newer receive. Android and iOS were read only.
