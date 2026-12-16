@@ -144,6 +144,7 @@ final class Core: ObservableObject, LinkEvents {
 
     private init() {
         link.events = self
+        store.onForgetUnsaved = { [weak self] in self?.refresh() }
         embeddedNetwork.onChange = { [weak self] in
             guard let self else { return }
             self.link.setRouteNetwork(self.embeddedNetwork.state == .running)

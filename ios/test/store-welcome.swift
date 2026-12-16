@@ -101,11 +101,20 @@ struct StoreWelcomeTest {
         precondition(keychainIds().contains("mac-w"), "the Keychain still holds it")
         precondition(store.host("mac-w") == nil, "but no read gives it back")
         precondition(store.forgetUnsaved(), "and the person is still told")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        var told = 0
+        store.onForgetUnsaved = { told += 1 }
+        _ = store.hosts()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        precondition(told == 0, "a read that changes nothing says nothing")
         UserDefaults.standard.set("on", forKey: "sync.mac-w")
         keychainWriteFails = false
         precondition(!store.commitWelcome(w, from: PairRecord(w)!), "still refused")
         precondition(!keychainIds().contains("mac-w"), "and the removal is retried")
         precondition(!store.forgetUnsaved(), "nothing to tell once it is saved")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        precondition(told == 1, "and the app hears that at once, whichever read saved it")
+        store.onForgetUnsaved = nil
         precondition(UserDefaults.standard.string(forKey: "sync.mac-w") == nil, "what was kept for it goes with it")
 
         // An exact refusal whose write failed is retired in memory too.
