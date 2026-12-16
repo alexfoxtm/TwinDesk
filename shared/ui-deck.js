@@ -131,11 +131,16 @@
         const wrap = el('div', { class: 'deck-add' });
         const b = el('button', { class: 'deck-chip deck-chip-add', attrs: { 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-return-key': 'deck-add-space' } }, [el('span', { class: 'deck-chip-in' }, [el('span', { text: '+' }), el('span', { text: t('Add space') })])]);
         const menu = el('div', { class: 'deck-menu', attrs: { role: 'menu' } });
+        // A newer modal collapses every open menu through these hooks. A menu registers only
+        // while it is open: closing it leaves nothing behind for the modal to walk.
+        const dismissers = window.__menuDismissers || (window.__menuDismissers = new Set());
+        const dismissForModal = () => { if (menu.classList.contains('open')) setOpen(false); };
         // Every open and close goes through here, so the trigger's answer never disagrees with
         // the menu's class.
         const setOpen = (on) => {
           menu.classList.toggle('open', on);
           b.setAttribute('aria-expanded', String(on));
+          if (on) dismissers.add(dismissForModal); else dismissers.delete(dismissForModal);
         };
         const item = (label, hint, fn, disabled) => {
           const i = el('button', { class: 'deck-menu-item', disabled: !!disabled, attrs: { role: 'menuitem' } }, [el('strong', { text: label }), el('span', { text: hint })]);
@@ -196,17 +201,6 @@
           b.focus();
         };
         if (closeMenus) closeMenus();
-        // A newer modal collapses every open menu, wherever the keyboard is: a click on the
-        // menu's padding or a Tab away leaves it open with no item focused, and searching the
-        // page from the active element would miss it. The hook returns the trigger it
-        // collapsed, so the dialog knows what to give the keyboard back to.
-        const dismissers = window.__menuDismissers || (window.__menuDismissers = new Set());
-        const dismissForModal = () => {
-          if (!menu.classList.contains('open')) return null;
-          setOpen(false);
-          return { menu, trigger: b };
-        };
-        dismissers.add(dismissForModal);
         const shut = () => setOpen(false);
         const onScroll = () => { if (menu.classList.contains('open')) place(); };
         document.addEventListener('click', shut);

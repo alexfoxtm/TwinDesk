@@ -18990,3 +18990,30 @@ It also never hands the keyboard behind a shown `[aria-modal="true"]` dialog, an
 - Synthetic DOM and a stand-in UI kit in Node, not a browser: `activeElement` and the modeled parent chain, no paint, no accessibility tree, no device input.
 - With the fixture faithful, only tests 14, 15 and 16 had passed because of the stale parent pointer; the other 16 picker tests stayed green after detachment.
 - The hidden check alone was not observable while `closest('[hidden]')` also matched the node itself, so self and ancestors are now checked apart; this is a no-op in behavior, not a new rule.
+
+## Lane 608 B: Add-space menu and updater hand-off
+
+## What changed
+
+- `shared/ui-deck.js` (Add space menu): the `__menuDismissers` collapse hook is registered while the menu is open and removed when it closes (and on rebuild), so a closed menu leaves the set empty.
+- `shared/ui-updater-modal.js`: a hook that throws is skipped. The hook's returned `{menu, trigger}` is gone: the menu's `dismissForModal` already gives the keyboard back to its trigger, so the dialog reads the trigger from `document.activeElement` and the returned object was never used.
+- `shared/test/ui-deck-menu.js`: opening and closing leaves the hook set empty; a throwing hook neither stops the updater opening nor the hooks after it; the fallback trigger is tested when the live one is hidden, inside an inert ancestor or has no box. Its fake DOM reflects `inert` like `hidden`.
+- `docs/tests.md`: the Deck add-space menu row, which claimed a detached trigger used the fallback and cited an old test count.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Menu and updater | `node shared/test/ui-deck-menu.js` | `0` (12 pass) |
+| Against `b3a1e8ff`'s Deck | `DECK_SRC=<b3a1e8ff:shared/ui-deck.js> node shared/test/ui-deck-menu.js` | `1` (5 pass, 7 fail: updater handoff, hook set and fallback rows) |
+| Updater modal | `node shared/test/ui-updater-modal.js` | `0` |
+| Messages | `node shared/test/ui-messages.js` | `0` (55 pass) |
+| Media | `node shared/test/ui-media.js` | `0` (39 pass) |
+| Syntax | `node --check shared/ui-deck.js shared/ui-updater-modal.js shared/test/ui-deck-menu.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM and a stand-in UI kit, not a browser or an accessibility tree; no device input.
+- The fallback cases are the fixture's modeled `hidden`, `inert` and `getClientRects`, not real layout.
+- Only the named shared suites were run, not the hosted gate or any device suite.
