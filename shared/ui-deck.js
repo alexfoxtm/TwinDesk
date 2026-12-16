@@ -55,8 +55,9 @@
       let dev = null; // sound devices, Bluetooth devices, displays, levels (deckState)
       let devKey = ''; // a digest of dev as the page now shows it; '' makes the next refresh draw
       // A held gesture is never redrawn under the pointer: rebuilding the grid detaches the drag
-      // source (the browser then cancels the drag) and the resize handle. A changed fetch that
-      // lands meanwhile is remembered and drawn once the gesture ends.
+      // source (the browser then cancels the drag) and the resize handle. Every draw route (the
+      // 3 s refresh, a device layout push, a side's own async redraw) defers while one is held,
+      // and whatever landed meanwhile is remembered and drawn once the gesture ends.
       let dragging = false;
       let resizing = false;
       let stale = false;
@@ -87,12 +88,16 @@
         if (!L.spaces.some((s) => s.id === spaceId)) spaceId = L.spaces[0].id;
         const s = space();
         if (s.kind === 'tiles' && !s.pages.some((p) => p.id === pageId)) pageId = s.pages[0].id;
-        draw(redrawSide);
+        draw(redrawSide, true);
         clearTimeout(saveTimer);
         saveTimer = setTimeout(() => { saveTimer = null; sent = JSON.stringify(L); api.deckSave(L); }, 300);
       }
 
-      function draw(withSide = true) {
+      function draw(withSide = true, own = false) {
+        // A held gesture keeps its nodes (see above): a draw from any route but the gesture
+        // itself is remembered and painted once by flushStale(). `own` is set only by the
+        // gesture's own edit (a resize move), which must show at once.
+        if (!own && heldGesture()) { stale = true; return; }
         drawSpaces();
         if (space().kind === 'windows') drawWindowSpace(withSide);
         else { drawPages(); drawGrid(); if (withSide) drawSide(); }
@@ -102,6 +107,10 @@
         // unknown, so the next refresh draws instead of trusting a mix of two states.
         devKey = withSide ? stateDigest(dev) : '';
         if (withSide) stale = false;
+        // A draw that rebuilt the grid out from under a held drag anyway (a route that bypassed
+        // the guard) leaves a source the browser will never send dragend from: end it here. The
+        // draw has just painted, so nothing is flushed.
+        if (dragging && dragNode && !body.contains(dragNode)) clearDrag();
       }
 
       // ---- spaces and pages ----
@@ -433,15 +442,25 @@
       }
       // End a held drag (dragend, a drop, or the window losing focus) and draw its deferred fetch.
       function endDrag() {
+        clearDrag();
+        flushStale();
+      }
+      // End the drag state without drawing: a dragend, a drop, a blur, or a draw that detached the
+      // source (the browser fires no dragend on a source no longer in the page).
+      function clearDrag() {
         dragging = false;
-        // A blur can end the drag with no dragend to take the class off the source.
         if (dragNode) { dragNode.classList.remove('dragging'); dragNode = null; }
         if (dragBlur) { window.removeEventListener('blur', dragBlur); dragBlur = null; }
-        flushStale();
+      }
+      // Is a gesture holding the page? A drag whose source left the page is not: nothing will end
+      // it, so it is cleared here rather than holding every redraw forever.
+      function heldGesture() {
+        if (dragging && dragNode && !body.contains(dragNode)) clearDrag();
+        return dragging || resizing;
       }
       // Draw a fetch that landed mid-gesture, once nothing is held any more. Returns whether it drew.
       function flushStale() {
-        if (dragging || resizing || !stale) return false;
+        if (heldGesture() || !stale) return false;
         // The same guarded paint as the 3 s refresh: a field being typed in keeps the page, and
         // the tile or size radio that had the keyboard gets it back. A refused draw keeps stale
         // for the next tick.
@@ -834,6 +853,8 @@
       function gitHubField() {
         const box = el('div', { class: 'deck-path-row' });
         const draw = () => {
+          // A held gesture keeps its nodes: defer to the paint its end does.
+          if (heldGesture()) { stale = true; return; }
           if (!api.deckGitHub) return box.replaceChildren();
           if (ghHas === null) { api.deckGitHub().then((r) => { ghHas = !!(r && r.hasToken); draw(); }).catch(() => {}); return undefined; }
           const tok = el('input', { type: 'password', attrs: { placeholder: ghHas ? t('Saved') : t('Optional'), autocomplete: 'off', spellcheck: 'false' } });
@@ -1436,7 +1457,7 @@
           const key = stateDigest(dev);
           if (!L || (key && key === devKey)) return;
           // A drag or resize in progress keeps its nodes; the fetch is drawn when it ends.
-          if (dragging || resizing) { stale = true; return; }
+          if (heldGesture()) { stale = true; return; }
           paint();
         });
       }
