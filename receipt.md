@@ -21288,3 +21288,27 @@ Run: `cd android && ./gradlew :app:testStandardDebugUnitTest --tests "com.twinde
 ## Unresolved
 
 Nothing. Not pushed.
+# Receipt: Connection Doctor keeps a Check across a new socket (761)
+
+Worktree `~/.t3/worktrees/twindesk/t3-cb05be08-84706aa3ee0c8c6b`, branch `t3/761-doctor-socket`, base `61bcb525`. Head: this commit (the receipt is committed with it). No push, no PR, no device.
+
+The bug: `shared/ui-connection-doctor.js` `follow()` treated only the peer id as the session. A phone that reconnects keeps its id, so a successful round trip stayed on screen and Measure stayed enabled after its socket was gone. The Check and sample are pinned to a socket (`connection-doctor-session.js` `sameSession` compares `ws`), so the page must drop them when the socket changes.
+
+The fix: the state now carries `doctorEpoch`, the selected connection's generation, and the page compares it beside the id. The field is the session's existing `outboundEpoch`, already advanced on every primary socket change (`mac/server.js` on a resumed or fallback socket, `mac/mesh/session.js` `_trackOutbound`), so no protocol message and no `PROTOCOL_VERSION` change were needed. It is set at the three `doctorRoute` assignments: `mac/main.js` (both the background and the on-screen push, from the current ctx) and `mac/mesh/main.js` (from the selected mesh session). A state without the field compares equal to itself, so older pushes are still one session. The 5 s Check, the 8 s / 8 MiB sample, and the Bluetooth and relay refusal are unchanged.
+
+| Scenario | Before | After |
+|---|---|---|
+| A successful Check, then the same id on a new generation | Round-trip time 9 ms, Measure enabled | Not checked yet, Measure disabled |
+| A successful Check, then the same generation again | kept | kept |
+
+Commands and exits (Node v26.15.0 on this Mac; exit read from the log):
+
+| Check | Exit |
+|---|---|
+| `node shared/test/connection-doctor.js` | 0 |
+| same, with `epoch !== check.epoch` removed from `follow()` | 1 (`Round-trip time 9 ms` where `Not checked yet` was expected) |
+| same, after restoring the check | 0 |
+| `NODE_PATH=…/mac/node_modules node shared/test/connection-doctor-session.js` | 0 |
+| `node --check mac/main.js`, `mac/mesh/main.js`, `shared/ui-connection-doctor.js` | 0 each |
+
+Coverage row updated: `docs/tests.md` · Connection Doctor route.

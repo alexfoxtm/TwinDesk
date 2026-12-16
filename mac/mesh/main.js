@@ -254,6 +254,7 @@ function publishState() {
     const c = peer && peer.current;
     state.client = c ? { id: c.deviceId, name: c.name, os: c.os, role: c.role, address: c.address, rttMs: c.rttMs, transport: c.transport || 'ip', embedded: !!c.embeddedPeer && peer.outbound?.(c) === c.ws } : null;
     state.doctorRoute = meshSession(hub)?.route;
+    state.doctorEpoch = hub?.selected?.outboundEpoch || 0; // the connection generation: a replaced socket moves it
     const { helper, displays, stream, clipboard: clip, kvm } = svc || {};
     state.helper.running = !!(helper && helper.running);
     if (displays) {
