@@ -59,6 +59,8 @@ In Mesh, `share-folder` and `send-files` go through a second `open-url` listener
 
 Scope comes from the paired record on the host (`tokenHash` in `paired.json` or `paired-mesh.json`), not from a bearer token the client mints alone. The client presents the token; the host compares hashes.
 
+On iPhone and iPad the guest side keeps the same rule at the welcome: a session waits for the computer's answer, and `welcomeLocalMac` or `welcomeTailnet` compares the saved record's exact id, certificate and token again before it becomes the session. A computer forgotten or paired again during that wait closes instead (`Link.onWelcome`, `Store.sameMacPair`). Forget also drops the phone's per-computer state for that id: the biometric-unlock key and the Secure Enclave keys it names (`Unlock.forget`), the task-alert and laptop-battery choices, the saved pair-sync choices, and the last-computer selection. An unlock prompt or key write captures its pairing generation and cannot commit into a later pairing that reuses the id (`PairRun`); `Store.forgetHost` clears the unlock key pointer on every Forget route, including a refused token.
+
 Direct keeps the [profile inventory](profile-windows.md) separate from personal apps. Its staged
 profile open requires the current authenticated pairing, consent revision, catalog and ADB route.
 Android policy can refuse the explicit-user launch. The desktop launch and Android capability
