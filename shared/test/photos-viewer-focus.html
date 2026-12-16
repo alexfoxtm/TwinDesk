@@ -19,12 +19,18 @@
 
     What it proves that the node fixture (shared/test/ui-media.js) cannot: the tiles,
     viewer and controls are real DOM nodes, so focus(), blur on removal, and Escape
-    dispatched on the document are the browser's own. The open is a synthetic onclick(),
+    dispatched on the document are the browser's own, and with the shipped
+    shared/phonehub.css loaded the viewer's fixed layer and the Photos menu are laid out
+    for real. The open is a synthetic onclick(),
     not a real click, so nothing focuses the tile for us: the check focuses the opener
     explicitly, then asserts that opening moved the focus inside the viewer (to its Close
     control) and that the arrow keys leave it there. It checks the close order after arrow
     navigation to another picture, after the opener is removed while a third picture is
-    shown, and when the last tiles leave.
+    shown, after the menu's own picture is removed (the menu closes and its detached Save
+    cannot save the next one), and when the last tiles leave. It also checks that after a
+    4x pan the menu is a fixed layer above the viewer, inside the window on both axes with
+    its items on top at its center, and stays inside in a small window, and that a wheel
+    zoom still pins the point under the pointer.
   -->
   <style>
     body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 24px auto; max-width: 960px; padding: 0 18px; }
@@ -40,10 +46,13 @@
     #summary { font-weight: 600; }
     #metrics { background: #f6f6f8; border-radius: 8px; padding: 8px 10px; max-height: 320px; overflow: auto; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
   </style>
+  <!-- The shipped styles: the viewer's fixed layer and the Photos menu are measured as the
+       app renders them, not from a mock. -->
+  <link rel="stylesheet" href="../phonehub.css">
 </head>
 <body>
   <h1>Photos viewer close focus fixture</h1>
-  <p class="lead">The real Photos page from <code>shared/ui-media.js</code>, in a real browser DOM, with synthetic items.
+  <p class="lead">The real Photos page from <code>shared/ui-media.js</code> and the shipped <code>shared/phonehub.css</code>, in a real browser DOM, with synthetic items.
     Optional and manual: this page is not in the hosted test gate.</p>
 
   <div id="content">
@@ -189,6 +198,64 @@
     deliverList(['a', 'b', 'c'].map((id, i) => ({ id, video: false, at: noon - i * DAY, name: `${id}.jpg`, size: 10 })));
     eq(tileIds().join(','), 'a,b,c', 'three tiles loaded');
 
+    // ---- 0. the menu is a fixed layer above the viewer, clamped into the window ----
+    record('menu overlay: after a 4x pan the menu is fixed above the viewer and inside the window, and a wheel zoom pins the pointer', () => {
+      const a = tileById('a');
+      a.focus();
+      a.onclick();
+      const bigImg = viewer.querySelector('.hub-big');
+      const stage = viewer.querySelector('.hub-viewer-stage');
+      // No thumbnail arrives in this fixture: give the picture a size so the real layout,
+      // the pan and the anchor math run on it.
+      bigImg.style.width = '640px';
+      bigImg.style.height = '480px';
+      const box = () => bigImg.getBoundingClientRect();
+      const center = () => { const r = box(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }; };
+      const sr = stage.getBoundingClientRect();
+      const cx = sr.left + sr.width / 2;
+      const cy = sr.top + sr.height / 2;
+
+      // The pointer's point stays under it, as the fork's own zoom math already promises.
+      // Zoom 2x first, then pin an offset point: at a low zoom the pan clamp can bind and
+      // hold the picture centered, which is its own rule, not a pin.
+      stage.dispatchEvent(new WheelEvent('wheel', { deltaY: -240, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+      const p = { x: cx + 20, y: cy + 10 };
+      const imgPt = () => { const c = center(); return [(p.x - c.x) / c.w, (p.y - c.y) / c.h]; };
+      const before = imgPt();
+      stage.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: p.x, clientY: p.y, bubbles: true, cancelable: true }));
+      const after = imgPt();
+      ok(Math.abs(after[0] - before[0]) < 0.01 && Math.abs(after[1] - before[1]) < 0.01,
+        `the point under the pointer stays: ${JSON.stringify({ before, after })}`);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', ctrlKey: true, bubbles: true, cancelable: true }));
+
+      // 4x, then pan to the top-left corner: the picture's center leaves the window.
+      for (let i = 0; i < 3; i++) stage.dispatchEvent(new WheelEvent('wheel', { deltaY: -240, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+      stage.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 9, button: 0, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+      stage.dispatchEvent(new PointerEvent('pointermove', { pointerId: 9, clientX: -4000, clientY: -4000, bubbles: true }));
+      stage.dispatchEvent(new PointerEvent('pointerup', { pointerId: 9, bubbles: true }));
+      const c = center();
+      ok(c.x < 0 || c.y < 0 || c.x > window.innerWidth || c.y > window.innerHeight,
+        `the picture center is outside the window after the pan: ${JSON.stringify(c)}`);
+
+      key('ContextMenu');
+      const menu = document.querySelector('.hub-viewer-menu');
+      ok(menu, 'the menu opened');
+      const ms = getComputedStyle(menu);
+      const vs = getComputedStyle(viewer);
+      eq(ms.position, 'fixed', 'the menu has its own fixed layer');
+      ok(Number(ms.zIndex) > Number(vs.zIndex), `the menu stacks above the viewer: ${ms.zIndex} over ${vs.zIndex}`);
+      const r = menu.getBoundingClientRect();
+      ok(r.left >= 7.5 && r.top >= 7.5 && r.right <= window.innerWidth - 7.5 && r.bottom <= window.innerHeight - 7.5,
+        `the menu is inside the window: ${JSON.stringify({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, vw: window.innerWidth, vh: window.innerHeight })}`);
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      ok(hit && menu.contains(hit), `the menu is on top at its center: ${hit && (hit.className || hit.tagName)}`);
+      key('Escape');
+      eq(document.querySelector('.hub-viewer-menu'), null, 'Escape dismisses the menu');
+      key('Escape');
+      eq(viewer.hidden, true, 'the viewer closed');
+      return { menu: { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }, vw: window.innerWidth, vh: window.innerHeight };
+    });
+
     // ---- 1. the opener keeps the close focus after arrow navigation ----
     record('opener after arrow navigation: Escape returns to the tile that opened the viewer', () => {
       const a = tileById('a');
@@ -224,7 +291,29 @@
       return { afterRemove: who(afterRemove), afterEscape: who(document.activeElement) };
     });
 
-    // ---- 3. the last tiles leave while the viewer is open ----
+    // ---- 3. the menu belongs to the picture it opened on ----
+    record('owner replacement: the menu closes when its picture is removed, and its detached Save cannot save the next one', () => {
+      const b = tileById('b');
+      b.focus();
+      b.onclick();
+      key('ContextMenu');
+      const menu = document.querySelector('.hub-menu');
+      ok(menu, 'the menu opened');
+      const save = [...menu.querySelectorAll('button')].find((x) => x.textContent === 'Save');
+      ok(save && !save.disabled, 'the menu offers Save');
+      const saves = () => asked.filter((m) => m.t === 'media.save').length;
+      const before = saves();
+      deliverDelete({ ids: ['b'], failed: 0, confirm: 0 });
+      eq(document.querySelector('.hub-menu'), null, 'the menu closes when C replaces B');
+      eq(insideViewer(document.activeElement), true, 'the keyboard stays in the viewer');
+      save.click();
+      eq(saves(), before, 'the detached Save sends nothing for C');
+      key('Escape');
+      eq(viewer.hidden, true, 'the viewer closed');
+      return { active: who(document.activeElement) };
+    });
+
+    // ---- 4. the last tiles leave while the viewer is open ----
     record('empty fallback: with every tile removed the focus goes to Select, never the body', () => {
       const c = tileById('c');
       c.focus();
