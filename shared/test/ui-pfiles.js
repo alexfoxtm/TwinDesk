@@ -932,21 +932,85 @@ test('a kept draft applies only to the same editor, device, session, folder, nam
   field = f.inputByLabel('New name');
   assert.equal(field.value, 'a.txt', 'reopening starts from the name, not the old draft');
 
-  // Another session without a device-change event is another device for the draft.
+  // Another session without a device-change event is another owner: the editor closes and
+  // its draft is not carried over. The state push (render) is what a reconnect sends.
   field.focus();
   f.type(field, 'other.txt', 1, 3, 'backward');
   f.state.hub.session = 2;
+  f.render();
+  assert.equal(f.inputByLabel('New name'), undefined, 'a session change closes the editor');
   f.deliverList('', [{ name: 'a.txt', dir: false }]);
-  field = f.inputByLabel('New name');
-  assert.equal(field.value, 'a.txt', 'a session change retires the draft');
-  assert.deepEqual([field.selectionStart, field.selectionEnd, field.selectionDirection], [5, 5, 'none'], 'and its caret');
+  assert.equal(f.inputByLabel('New name'), undefined, 'its listing does not reopen it');
 
-  // Another editor on the same row does not inherit it either.
-  f.deliverList('', [{ name: 'a.txt', dir: false }]);
-  f.key(f.inputByLabel('New name'), 'Escape');
+  // A new editor on the same row starts fresh.
+  f.clickNode(f.rowByName('a.txt').label);
   f.clickNode(f.moveBtn);
   await f.tick();
   assert.equal(f.inputByLabel('Move to').value, '', 'Move starts empty');
+});
+
+test('a session change retires the list, editor, selection, anchor and an armed Delete before the next listing, and rejects their old actions', async () => {
+  const f = mountPfiles();
+  const fsDo = () => f.asked.filter((m) => m.t === 'fs.do');
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.deleteBtn);
+  assert.equal(f.deleteBtn.textContent, 'Delete a.txt?');
+  f.clickNode(f.moveBtn);
+  await f.tick();
+  const old = f.inputByLabel('Move to');
+  f.type(old, 'Docs', 4);
+
+  // The same device reconnects: a new session, and no twindesk-device event. An armed Delete
+  // clicked before the redraw belongs to the old owner and is refused.
+  f.state.hub.session = 8;
+  f.clickNode(f.deleteBtn);
+  assert.deepEqual(fsDo(), [], 'the armed Delete is refused across a session change');
+  assert.equal(f.deleteBtn.textContent, 'Delete', 'and it is disarmed');
+
+  // The state push (render) retires everything else before the listing arrives.
+  f.clickNode(f.deleteBtn); // arm it again for the new owner
+  f.render();
+  assert.equal(f.inputByLabel('Move to'), undefined, 'the editor is retired before the listing');
+  assert.equal(f.selBar.hidden, true, 'the selection is retired');
+  assert.equal(f.deleteBtn.textContent, 'Delete', 'Delete is disarmed');
+  assert.equal(f.deleteBtn.classList.contains('danger'), false);
+  f.key(old, 'Enter'); // the detached field's handler still runs
+  assert.deepEqual(fsDo(), [], 'the old Enter sends nothing');
+
+  // Its listing does not bring any of it back.
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  await f.tick();
+  assert.equal(f.inputByLabel('Move to'), undefined, 'the listing does not reopen the editor');
+  // The anchor went too: a Shift-click starts a new range instead of ranging from the old one.
+  f.clickNode(f.rowByName('b.txt').label, { shiftKey: true });
+  assert.deepEqual(f.chosenNames(), ['b.txt'], 'the old anchor is not ranged from');
+  // A new Move starts empty; the storage top is still a valid destination.
+  f.clickNode(f.moveBtn);
+  await f.tick();
+  const fresh = f.inputByLabel('Move to');
+  assert.equal(fresh.value, '', 'Move starts empty');
+  f.key(fresh, 'Enter');
+  const last = fsDo().at(-1);
+  assert.deepEqual([last.a, last.path, last.to], ['move', 'b.txt', ''], 'the fresh empty field still moves to the storage top');
+});
+
+test('a session change is rejected at submit even before its redraw', async () => {
+  const f = mountPfiles();
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.moveBtn);
+  await f.tick();
+  const field = f.inputByLabel('Move to');
+  f.type(field, 'Docs', 4);
+  f.state.hub.session = 8; // the state is already new; no render has run yet
+  f.key(field, 'Enter');
+  assert.deepEqual(f.asked.filter((m) => m.t === 'fs.do'), [], 'the old owner’s Enter is rejected');
+  assert.equal(f.inputByLabel('Move to'), undefined, 'and the stale editor is retired');
 });
 
 test('a chosen file that returns as a same-name folder leaves the selection, the anchor and an armed Delete', () => {

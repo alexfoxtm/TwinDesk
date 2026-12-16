@@ -41,11 +41,14 @@ UI.tab({
     let editorDraft = null; // { edit, id, value, start, end, direction }: what was typed, for the same field's rebuild
     let listEpoch = 0; // bumped when the device or folder changes: a name cannot carry focus across
     let refs = 0;
+    let ownerKey = null; // the device and session the rows, selection and editor belong to
+    let confirmOwner = null; // the owner an armed Delete was asked for
 
     function clearSelection() {
       chosen.clear();
       anchor = null;
       confirmDelete = false;
+      confirmOwner = null;
       editing = null;
     }
 
@@ -73,7 +76,10 @@ UI.tab({
     const renameBtn = UI.button(tr('Rename'), () => editChosen('rename'), 'small');
     const moveBtn = UI.button(tr('Move to…'), () => editChosen('move'), 'small');
     const deleteBtn = UI.button(tr('Delete'), () => {
-      if (!confirmDelete) { confirmDelete = true; return paint(); }
+      if (!confirmDelete) { confirmDelete = true; confirmOwner = deviceKey(); return paint(); }
+      // The rows it was armed for may belong to a phone or session that is gone, even before
+      // the next redraw: never delete from the one that replaced it.
+      if (confirmOwner !== deviceKey()) { confirmDelete = false; confirmOwner = null; return paintChosen(); }
       act({ a: 'delete', path: cwd, paths: [...chosen].map(join) });
       clearSelection();
       paintChosen();
@@ -168,6 +174,25 @@ UI.tab({
     const editorId = (edit) => ({ device: deviceKey(), folder: cwd, epoch: listEpoch, name: edit.name, dir: edit.dir, a: edit.a });
     const sameEditorId = (x, y) => !!x && !!y && x.device === y.device && x.folder === y.folder && x.epoch === y.epoch
       && x.name === y.name && x.dir === y.dir && x.a === y.a;
+    // Everything the page holds for a phone belongs to that phone and session. A reconnect is a
+    // new owner even when its device id is the same, and it sends no device-change event: the
+    // rows, the selection, the anchor, an armed Delete and the inline editor all go with it.
+    function retireOwner() {
+      ownerKey = deviceKey();
+      items = [];
+      listEpoch++;
+      clearSelection();
+      editorDraft = null;
+      newRow.hidden = true;
+      loaded = false;
+    }
+    function syncOwner() {
+      const key = deviceKey();
+      if (ownerKey === null) { ownerKey = key; return false; }
+      if (ownerKey === key) return false;
+      retireOwner();
+      return true;
+    }
 
     function open(path) {
       if (path !== cwd) { items = []; listEpoch++; } // the old rows belong to a different folder
@@ -267,7 +292,10 @@ UI.tab({
           ? { 'aria-label': tr('Move to'), placeholder: tr('Storage'), maxlength: '1000' }
           : { 'aria-label': tr('New name'), maxlength: '255' } });
         const done = (ok) => {
-          if (editing !== edit) return;
+          // A rebuild detaches the field, and a reconnect can retire it before the redraw:
+          // only the field still in the list and still belonging to this owner may act.
+          if (editing !== edit || !list.contains(input)) return;
+          if (!sameEditorId(input._editorId, editorId(edit))) { retireOwner(); paint(); return; }
           let back = null;
           if (ok && moving) {
             const to = input.value;
@@ -428,7 +456,11 @@ UI.tab({
 
     UI.hubOn('fs.list', (m) => {
       if ((m.path || '') !== cwd) return; // an answer for a folder left since
+      // An answer can arrive before the state push that announces a reconnect: the owner is
+      // checked here too, so nothing of the old one is left when its listing lands.
+      syncOwner();
       asking = '';
+      loaded = true; // this answer is for the folder that's open
       if (m.error) {
         items = [];
         clearSelection();
@@ -441,8 +473,9 @@ UI.tab({
         const wasDir = new Map(items.map((it) => [it.name, !!it.dir]));
         items = (m.items || []).filter((x) => x && typeof x.name === 'string' && x.name)
           .sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+        const byName = new Map(items.map((it) => [it.name, it])); // one pass, not a find per chosen name
         for (const name of chosen) {
-          const it = items.find((x) => x.name === name);
+          const it = byName.get(name);
           if (it && wasDir.get(name) === !!it.dir) continue;
           chosen.delete(name);
           if (name === anchor) anchor = null;
@@ -488,6 +521,7 @@ UI.tab({
     });
     paint();
     UI.onDeviceChange(() => { // another device: its folders, from the top
+      ownerKey = deviceKey(); // the event and the state that sent it agree
       cwd = '';
       items = [];
       listEpoch++;
@@ -499,6 +533,7 @@ UI.tab({
     });
 
     function render(s) {
+      syncOwner(); // a reconnect is a new owner, even without a device-change event
       const ble = UI.onBle(s);
       wifi.render(s, ble);
       if (s.hub?.files) art.seen();
