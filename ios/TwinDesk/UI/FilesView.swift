@@ -131,14 +131,21 @@ struct FilesView: View {
                 if !row.saved { Text(tr("Not saved")).font(.caption2).foregroundStyle(.orange) }
             }
             Spacer(minLength: 8)
-            Button(tr("Send…")) {
-                if core.files.sendWaitingNeedsConfirmation(row.id) { confirmSend = row } else { core.files.sendWaiting(row.id) }
-            }
-            .frame(minWidth: 44, minHeight: 44)
-            .accessibilityLabel(tr("Send {name}", ["name": core.host?.name ?? waitingComputer(row)]))
-            Button(tr("Remove"), role: .destructive) { core.files.removeWaiting(row.id) }
+            if row.state == "sending" {
+                // The transport may have it: no Send again and no Remove until files.done.
+                ProgressView()
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel(tr("Sending"))
+            } else {
+                Button(tr("Send…")) {
+                    if core.files.sendWaitingNeedsConfirmation(row.id) { confirmSend = row } else { core.files.sendWaiting(row.id) }
+                }
                 .frame(minWidth: 44, minHeight: 44)
-                .accessibilityLabel(tr("Remove {label}", ["label": row.name]))
+                .accessibilityLabel(tr("Send {name}", ["name": core.host?.name ?? waitingComputer(row)]))
+                Button(tr("Remove"), role: .destructive) { core.files.removeWaiting(row.id) }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel(tr("Remove {label}", ["label": row.name]))
+            }
         }
         .frame(minHeight: 44)
     }

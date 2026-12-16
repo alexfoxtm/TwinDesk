@@ -498,6 +498,21 @@ struct WaitingSharesTest {
             precondition(!exists(u) && record(h.store, u) == nil, "only files.done with ok ends it")
         }
 
+        // A sending entry is held: it cannot be chosen or sent again, and its record and copy
+        // stay as they are until files.done.
+        do {
+            let h = harness("sending-hold")
+            let u = copy(h.outbox, "u.txt")
+            h.w.queue([u], hosts: onlyA)
+            h.w.flush(hosts: onlyA, targets: false)
+            precondition(h.transport.sent.count == 1 && state(h.store, u) == "sending", "on its way")
+            precondition(!h.w.choose(u, owner: a) && h.w.prompt == nil, "a sending entry is not chosen")
+            precondition(!h.w.sendNow(u, owner: a), "nor sent again")
+            precondition(h.transport.sent.count == 1, "no second send")
+            precondition(exists(u) && state(h.store, u) == "sending", "its record and copy are untouched")
+            h.w.finished([u], ok: true)
+        }
+
         // Lane 745-3: a batch that failed or was cancelled keeps its copy and is a choice.
         do {
             let h = harness("failed-done")
@@ -564,6 +579,15 @@ struct WaitingSharesTest {
         precondition(files.contains("fileRouteSessionCurrent"), "a prompt send survives a transport move")
         precondition(files.contains("waiting.forget("), "Forget reaches the waiting list")
         precondition(view.contains("Waiting to send") && view.contains("Choose a computer"), "the list is on the Files page")
+        if let hold = view.range(of: "if row.state == \"sending\""),
+           let send = view.range(of: "Button(tr(\"Send…\"))"),
+           let remove = view.range(of: "Button(tr(\"Remove\"), role: .destructive)") {
+            precondition(hold.lowerBound < send.lowerBound && hold.lowerBound < remove.lowerBound
+                         && view[hold.upperBound..<send.lowerBound].contains("} else {"),
+                         "a sending row offers neither Send nor Remove")
+        } else {
+            preconditionFailure("the waiting row hides Send and Remove while sending")
+        }
         precondition(shareIn.contains("queue(files, owner: s.owner)") && shareIn.contains("queueAsking(files)"), "ShareIn keeps the capture")
         precondition(shareIn.contains("s.owner = st.2") && shareIn.contains("s.ownerKnown = st.3"), "ShareIn keeps what hello captured")
         precondition(dropIn.contains("adopt(u, owner: capture.owner)") && dropIn.contains("adoptAsking(u)"), "DropIn keeps the capture")

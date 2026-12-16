@@ -392,7 +392,8 @@ final class WaitingShares {
     // False: its record could not be written, or another prompt is open; it stays on the list.
     @discardableResult
     func choose(_ url: URL, owner: ShareOwner) -> Bool {
-        guard prompted.isEmpty, var e = entries.first(where: { $0.url == url }) else { return false }
+        // Sending: the transport may already have it, so it is neither chosen nor sent again.
+        guard prompted.isEmpty, var e = entries.first(where: { $0.url == url }), e.state != .sending else { return false }
         if e.owner != owner || e.state != .choice {
             guard write(&e, state: .choice, owner: owner, target: nil) else { return false }
         }
@@ -403,7 +404,8 @@ final class WaitingShares {
 
     @discardableResult
     func sendNow(_ url: URL, owner: ShareOwner) -> Bool {
-        guard var e = entries.first(where: { $0.url == url }) else { return false }
+        // Sending: the transport may already have it, so it is never sent a second time.
+        guard var e = entries.first(where: { $0.url == url }), e.state != .sending else { return false }
         if e.owner != owner {
             guard write(&e, state: .choice, owner: owner, target: nil) else { return false }
             replace(e)

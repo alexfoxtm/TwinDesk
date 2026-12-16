@@ -20666,3 +20666,24 @@ The "before" numbers are each new case run alone against the a73a5a1f sources, w
 - The whole-app typecheck stubs `CTwinDeskNetwork` (two C declarations): the real module is built from `network/`, which was not built. No error came from `Files`, `WaitingShares` or `ShareRecords`.
 - `ShareIn`'s selected-send path still removes its Outbox copies when the send is rejected. Those copies carry no record, so there is nothing to list or retry; the sheet path fixed here is `Files.sendShare` through `sendPrompt`.
 - The commit is local and not pushed.
+
+# Receipt: lane 745, a sending waiting file is held
+
+- Base: `5e696580` (`t3/745-ios-waiting`); one commit on top, and its SHA is what the reply returns.
+- Files: `ios/TwinDesk/Core/WaitingShares.swift`, `ios/TwinDesk/UI/FilesView.swift`, `ios/test/waiting-shares.swift`, `docs/tests.md`.
+- Not touched: `ios/TwinDesk/Core/Files.swift`, `ShareRecords.swift`, keychain, Linux, Windows.
+
+## Rule
+
+A waiting entry in `sending` may already be at the transport, so it is never chosen, never sent again, and its row offers neither Send nor Remove until files.done.
+
+## Change
+
+- `choose` and `sendNow` return false for a `sending` entry; the guard is in each one.
+- `waitingRow` shows a progress indicator labelled Sending for a `sending` row, and the Send… and Remove buttons only in the `else`.
+
+## Test
+
+`swiftc ios/TwinDesk/Core/ShareOwner.swift ios/TwinDesk/Core/ShareRecords.swift ios/TwinDesk/Core/WaitingShares.swift ios/test/waiting-shares.swift -o /tmp/waiting-shares && /tmp/waiting-shares` exits 0.
+
+The `sending-hold` case in `waiting-shares`: with the `choose` guard removed it exits 133 (`a sending entry is not chosen`); with the `sendNow` guard removed it exits 133 (`nor sent again`). A static check in the same test requires the Send… and Remove buttons after the `sending` branch, inside its `else`.
