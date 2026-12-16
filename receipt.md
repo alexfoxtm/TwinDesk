@@ -15295,3 +15295,46 @@ Node pinned to `~/orca/tmp/node-22.24.0/bin/node` (`v22.24.0`) for every check.
 - Runs were capped at `timeout 300` s for the camera test and `timeout 600` s for each translation suite, and all finished within them. No `node_modules` install was needed and no per-worktree install was made.
 - No camera use, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: the Audio mixer's volume and delay sliders read out what they show (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-ca6a79d7-6b49514643881cdb`, branch `t3/sync-volume-delay-aria`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 744ae44d` to `744ae44d`. No push, no stash.
+- Files: `shared/ui-sound-mix.js`, `shared/test/ui-sound-mix-aria.js`, `docs/tests.md`, this receipt.
+
+## Why
+
+The mixer's volume and delay sliders show a percentage or milliseconds beside the thumb (`out.textContent`), but neither range set `aria-valuetext`. A screen reader therefore read the raw range value (`0.5` on a 0–1 volume, `100` on a 0–500 delay) instead of the visible text. `selfCheck` is owned by an independent writer and was not touched.
+
+## What changed
+
+`shared/ui-sound-mix.js` (+3/−1): in `volume()`'s and `syncer()`'s `paint()`, after writing the visible readout, set the input's `aria-valuetext` to that same text. `paint()` is what `set()` (render) and `oninput` (input) already call, so both paths stay in sync. No timer, debounce, `onInput`, `onCommit` or route code changed.
+
+`shared/test/ui-sound-mix-aria.js` (new): a synthetic DOM loads the real module, renders a one-to-one state with one routed speaker, and asserts on render that the speaker volume (`50%`), its delay (`100 ms`) and the system volume (`30%`, after the `soundVolume` promise) each have an `aria-valuetext` equal to their visible readout. Moving the volume to 0.73 and the delay to 250 updates both readouts, schedules exactly one commit each, sends no route before the commit, and the commits still send the new level with the kept delay and the new delay with the kept level. A later render at 0.2 / 40 repaints both and schedules no commit.
+
+`docs/tests.md`: one coverage row, Audio mixer slider values.
+
+## Regression first
+
+With pinned node and the test in place but before the fix, it failed: exit 1, `AssertionError: the volume reads out its visible percent`, `undefined !== '50%'`. After the fix it passed: exit 0, `ui-sound-mix-aria: ok`.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| New test, before the fix | `node shared/test/ui-sound-mix-aria.js` | 1 (`the volume reads out its visible percent`, `undefined !== '50%'`) |
+| New test, after the fix | `node shared/test/ui-sound-mix-aria.js` | 0 (`ui-sound-mix-aria: ok`) |
+| Sound graph | `node shared/test/sound-mesh.test.js` | 0 |
+| Sound routes | `node shared/test/sound-route.test.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 |
+| Catalog selection and interpolation | `node shared/test/i18n.js` | 0 (3922 catalog entries) |
+| Syntax | `node --check shared/ui-sound-mix.js` and the test | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub: it proves the attribute values, not what VoiceOver speaks.
+- No sound was played and no device or screen reader was used.
+- Only these checks ran, not the full hosted gate.
+- No real data, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
