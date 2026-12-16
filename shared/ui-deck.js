@@ -192,7 +192,7 @@
         for (let y = 0; y < p.rows; y++) {
           for (let x = 0; x < p.cols; x++) {
             const under = covered.has(`${x},${y}`);
-            const cell = el('button', { class: 'deck-cell', attrs: under ? { tabindex: '-1', 'aria-hidden': 'true' } : { 'aria-label': t('Add a tile here') } });
+            const cell = el('button', { class: 'deck-cell', attrs: under ? { tabindex: '-1', 'aria-hidden': 'true' } : { 'aria-label': t('Add a tile here'), 'data-cell': `${p.id}:${x},${y}` } });
             cell.style.gridArea = `${y + 1} / ${x + 1}`;
             cell.onclick = () => picker(null, (a, entry) => change(() => {
               const id = M.newId();
@@ -841,6 +841,21 @@
       // computer can't do is shown with the reason, not offered.
       function picker(current, onPick, { forMacro = false } = {}) {
         const prev = document.activeElement;
+        // The page can redraw while the sheet is open (the 3 s refresh, a device state), which
+        // replaces the control it was opened from. Its exact equivalent is looked up at close
+        // time: the same tile, or the same cell of the same page.
+        const from = prev && prev.getAttribute ? { tile: prev.getAttribute('data-tile'), cell: prev.getAttribute('data-cell') } : {};
+        const opener = () => {
+          if (from.tile) {
+            const again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === from.tile);
+            if (again) return again;
+          }
+          if (from.cell) {
+            const again = [...stage.querySelectorAll('.deck-cell')].find((n) => n.getAttribute('data-cell') === from.cell);
+            if (again) return again;
+          }
+          return prev;
+        };
         let group = '';
         let q = '';
         const shade = el('div', { class: 'deck-sheet-shade' });
@@ -855,7 +870,7 @@
         const wasInert = behind.map((n) => n.inert);
         const inertOn = (on) => behind.forEach((n, i) => { n.inert = on ? true : wasInert[i]; });
         inertOn(true);
-        const close = () => { shade.remove(); document.removeEventListener('keydown', key, true); inertOn(false); if (prev && prev.focus) prev.focus(); };
+        const close = () => { shade.remove(); document.removeEventListener('keydown', key, true); inertOn(false); const back = opener(); if (back && back.focus) back.focus(); };
         const sheet = el('div', { class: 'deck-sheet', attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('Choose an action') } }, [
           el('header', {}, [el('h2', { text: forMacro ? t('Add a step') : current ? t('Change action') : t('New tile') }), search, UI.button(t('Cancel'), close, 'small')]),
           el('div', { class: 'deck-sheet-body' }, [groups, list]),
@@ -896,13 +911,13 @@
         }
         function key(e) {
           // A newer modal opened above the sheet owns the keyboard while it is up: its own
-          // Escape and Tab run, and this sheet's wait until it closes.
-          const active = document.activeElement;
-          if (active && active !== document.body) {
-            const newer = [...document.body.querySelectorAll('[aria-modal="true"]')]
-              .some((n) => n !== sheet && n.contains(active) && n.getClientRects().length);
-            if (newer) return;
-          }
+          // Escape and Tab run, and this sheet's wait until it closes. It is found whether or
+          // not it holds the focus (the updater can be up with nothing focused), and a key it
+          // already handled is left alone even when handling it hid the modal.
+          if (e.defaultPrevented) return;
+          const newer = [...document.body.querySelectorAll('[aria-modal="true"]')]
+            .some((n) => n !== sheet && !n.hidden && n.getClientRects().length);
+          if (newer) return;
           if (e.key === 'Escape') { e.preventDefault(); close(); return; }
           if (e.key === 'Tab') {
             // Tab and Shift+Tab wrap at the sheet's ends, so a stop behind the shade is never

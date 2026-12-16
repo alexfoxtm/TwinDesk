@@ -125,7 +125,8 @@
 .deck-preset .deck-mini { color: var(--accent); }
 
 /* The action picker */
-.deck-sheet-shade { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.32); display: flex; align-items: center; justify-content: center; padding: 24px; animation: deck-fade 0.12s ease-out; }
+/* Below the updater (updater.css, 1000): a software-update prompt can open over the sheet. */
+.deck-sheet-shade { position: fixed; inset: 0; z-index: 999; background: rgba(0, 0, 0, 0.32); display: flex; align-items: center; justify-content: center; padding: 24px; animation: deck-fade 0.12s ease-out; }
 @keyframes deck-fade { from { opacity: 0; } }
 @keyframes deck-rise { from { transform: translateY(8px) scale(0.99); opacity: 0; } }
 .deck-sheet { width: min(760px, 100%); height: min(600px, 100%); display: flex; flex-direction: column; border-radius: 14px; background: var(--card); color: var(--text); box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--line); overflow: hidden; animation: deck-rise 0.16s ease-out; }
