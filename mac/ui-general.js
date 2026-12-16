@@ -17,6 +17,17 @@ UI.tab({
   build(body) {
     const { el, api } = UI;
     const t = (...args) => I18n.t(...args);
+    // Write only what changed: a state push repeats most of this page, and an identical write can
+    // be taken by a screen reader for a change and announced again (the same rule as UI.row's hint).
+    const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
+    const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
+    const setSw = (sw, v) => { v = !!v; if (sw.el.checked !== v) sw.set(v); };
+    const setHint = (row, text) => {
+      text = text || '';
+      if (row.hint.textContent !== text) row.setHint(text);
+      else if (row.hint.hidden !== !text) row.setHint(text);
+    };
+    let lastAwake = null; // the Keep awake choice on screen
     const language = UI.select([
       { value: 'en', label: '🇬🇧 English' }, { value: 'zh-CN', label: '🇨🇳 简体中文' }, { value: 'zh-TW', label: '繁體中文' }, { value: 'ru', label: '🇷🇺 Русский' }, { value: 'tr', label: '🇹🇷 Türkçe' }, { value: 'pt-BR', label: '🇧🇷 Português (Brasil)' }, { value: 'de', label: '🇩🇪 Deutsch' }, { value: 'es', label: '🇪🇸 Español' }, { value: 'he', label: '🇮🇱 עברית' },
     ], (v) => api.setLanguage(v));
@@ -180,8 +191,8 @@ UI.tab({
       if (s.app) {
         const proto = s.app.inputProtocol === 'tcp' ? 'tcp' : 'udp';
         if (protoStart === null) protoStart = proto;
-        protoSel.set(proto);
-        protoRestart.hidden = proto === protoStart;
+        if (protoSel.el.value !== proto) protoSel.set(proto);
+        setHidden(protoRestart, proto === protoStart);
       }
       styleRow.render(s.look && s.look.style);
       themeRow.render(s.look && s.look.theme);
@@ -192,77 +203,78 @@ UI.tab({
       media.update(s);
       engines.update(s);
       modules.update(s);
-      wallSw.set(!s.phone || !s.phone.settings || s.phone.settings.wallpaper !== false);
+      setSw(wallSw, !s.phone || !s.phone.settings || s.phone.settings.wallpaper !== false);
       const ov = (s.ui && s.ui.overview) || {};
-      for (const k of Object.keys(partSw)) partSw[k].set(ov[k] !== false);
+      for (const k of Object.keys(partSw)) setSw(partSw[k], ov[k] !== false);
       for (const { p, pill, row, button, setRequest } of perms) {
         const v = p.state ? p.state(s) : s.permissions?.[p.kind];
         const ok = v === 'granted' || v === true;
-        row.hidden = p.kind === 'localNetwork' && !(v === false || s.discovery?.localNetworkWasBlocked);
+        setHidden(row, p.kind === 'localNetwork' && !(v === false || s.discovery?.localNetworkWasBlocked));
         if (p.kind === 'notifications') {
-          row.hidden = !s.notifs?.receive;
-          button.hidden = ok;
+          setHidden(row, !s.notifs?.receive);
+          setHidden(button, ok);
         }
         const location = p.kind === 'location';
         const pending = location && s.permissions?.locationPending;
-        if (location) button.disabled = !!pending;
+        if (location && button.disabled !== !!pending) button.disabled = !!pending;
         const unknown = v === null || v === undefined || v === 'unknown' || (location && v === 'notDetermined');
         const request = !ok && (['screen', 'accessibility', 'inputMonitoring', 'localNetwork', 'camera', 'microphone', 'location'].includes(p.kind)
           || (p.kind === 'notifications' && s.notifs?.nativeAccess?.authorization === 'not-determined'));
         setRequest(request);
-        button.textContent = t(request ? 'Allow' : 'Open');
-        pill.className = `pill ${pending || unknown ? 'muted' : ok ? 'good' : 'bad'}`;
+        setText(button, t(request ? 'Allow' : 'Open'));
+        const pillClass = `pill ${pending || unknown ? 'muted' : ok ? 'good' : 'bad'}`;
+        if (pill.className !== pillClass) pill.className = pillClass;
         // macOS counts Accessibility as enough for TwinDesk's keyboard tap: Input Monitoring reads
         // as allowed then, with its own switch in System Settings still off (that's fine).
         const viaAx = p.kind === 'inputMonitoring' && ok && s.permissions?.accessibility === true;
-        pill.hidden = unknown && !!p.state; // macOS doesn't tell: Open shows it
-        pill.textContent = pending ? t('Waiting for {name}…', { name: 'macOS' })
-          : unknown ? t('Unknown') : viaAx ? t('Allowed by Accessibility') : ok ? t('Allowed') : t('Not allowed');
+        setHidden(pill, unknown && !!p.state); // macOS doesn't tell: Open shows it
+        setText(pill, pending ? t('Waiting for {name}…', { name: 'macOS' })
+          : unknown ? t('Unknown') : viaAx ? t('Allowed by Accessibility') : ok ? t('Allowed') : t('Not allowed'));
       }
       if (s.app) {
-        loginSw.set(s.app.openAtLogin);
-        awakeSeg.set(s.app.keepAwake === false ? 'off' : s.app.keepAwakeAlways === true ? 'always' : 'connected');
-        proximityLockSw.set(s.app.proximityLock === true);
-        lockSw.set(s.app.lockTogether === true);
-        proximityLockSw.set(s.app.proximityLock === true);
-        hudSw.set(s.app.hud !== false);
-        pingSw.set(s.app.keepPinging === true);
-        apiRow.hidden = !s.localApi;
+        setSw(loginSw, s.app.openAtLogin);
+        const awake = s.app.keepAwake === false ? 'off' : s.app.keepAwakeAlways === true ? 'always' : 'connected';
+        if (awake !== lastAwake) { lastAwake = awake; awakeSeg.set(awake); }
+        setSw(proximityLockSw, s.app.proximityLock === true);
+        setSw(lockSw, s.app.lockTogether === true);
+        setSw(hudSw, s.app.hud !== false);
+        setSw(pingSw, s.app.keepPinging === true);
+        setHidden(apiRow, !s.localApi);
         notifyCmd = s.localApi?.on ? s.localApi.notifyCommand || '' : '';
-        notifyRow.hidden = !notifyCmd;
-        if (notifyCmd) notifyRow.setHint(t('Put {cmd} before a command in a terminal, and the phone tells you when it ends. Turn on Task alerts in the phone’s Notifications', { cmd: notifyCmd }));
+        setHidden(notifyRow, !notifyCmd);
+        if (notifyCmd) setHint(notifyRow, t('Put {cmd} before a command in a terminal, and the phone tells you when it ends. Turn on Task alerts in the phone’s Notifications', { cmd: notifyCmd }));
         if (s.localApi) {
-          apiSw.set(!!s.localApi.on);
-          apiRow.setHint(s.localApi.on ? t('For your own scripts here: its address and key are in {file}, and the key changes each time it starts', { file: s.localApi.file }) : t('Lets your own scripts on this computer send files and set the clipboard. Nothing from a browser'));
+          setSw(apiSw, !!s.localApi.on);
+          setHint(apiRow, s.localApi.on ? t('For your own scripts here: its address and key are in {file}, and the key changes each time it starts', { file: s.localApi.file }) : t('Lets your own scripts on this computer send files and set the clipboard. Nothing from a browser'));
         }
       }
       const w = s.wake || {};
-      wakeSw.set(w.womp === true);
+      setSw(wakeSw, w.womp === true);
       wakeSw.disable(w.womp == null);
-      wakeRow.setHint(w.womp == null ? t('Checking…') : t('Wake for network access. Asks for your password to change it'));
+      setHint(wakeRow, w.womp == null ? t('Checking…') : t('Wake for network access. Asks for your password to change it'));
       if (s.net) {
-        bleSw.set(s.net.ble);
-        blePcSw.set(s.net.blePc === true);
-        bleWifiSw.set(s.net.bleWifiOff !== false);
-        fallbackRow.hidden = typeof location !== 'undefined' && /\/mesh\//.test(location.pathname); // one-to-one for now
-        fallbackSw.set(s.net.fallback === true);
-        fallbackRow.setHint(s.net.fallback === true ? t('When the Wi-Fi drops, the phone makes a Wi-Fi Direct link and this computer joins it, so screens, sound and files go on. Back on the usual Wi-Fi when the phone sees it again')
+        setSw(bleSw, s.net.ble);
+        setSw(blePcSw, s.net.blePc === true);
+        setSw(bleWifiSw, s.net.bleWifiOff !== false);
+        setHidden(fallbackRow, typeof location !== 'undefined' && /\/mesh\//.test(location.pathname)); // one-to-one for now
+        setSw(fallbackSw, s.net.fallback === true);
+        setHint(fallbackRow, s.net.fallback === true ? t('When the Wi-Fi drops, the phone makes a Wi-Fi Direct link and this computer joins it, so screens, sound and files go on. Back on the usual Wi-Fi when the phone sees it again')
           : t('Off: when the Wi-Fi drops, the session goes on through Bluetooth only'));
-        tailSw.set(s.net.tailscale !== false);
-        tailRow.setHint(s.net.tailscale === false ? t('Off: only this network, Bluetooth and the cable') : t('When the other device isn’t on this network, TwinDesk tries its Tailscale address'));
-        tailHere.setHint((s.net.tailnet || []).length ? s.net.tailnet.join(', ') : t('Not on Tailscale now'));
+        setSw(tailSw, s.net.tailscale !== false);
+        setHint(tailRow, s.net.tailscale === false ? t('Off: only this network, Bluetooth and the cable') : t('When the other device isn’t on this network, TwinDesk tries its Tailscale address'));
+        setHint(tailHere, (s.net.tailnet || []).length ? s.net.tailnet.join(', ') : t('Not on Tailscale now'));
         if (relayCard) relayCard.update(s.net.relay);
-        bleWifiRow.setHint(s.net.bleWifiOff === false ? t('Bluetooth stays on beside the Wi-Fi, the way back if it drops')
+        setHint(bleWifiRow, s.net.bleWifiOff === false ? t('Bluetooth stays on beside the Wi-Fi, the way back if it drops')
           : s.net.bleOff ? t('Off now: the session is on the same Wi-Fi. Bluetooth comes back when it ends')
             : t('On the same Wi-Fi network (not Wi-Fi Direct), Bluetooth goes off until the session ends. With a computer, phones can’t find this one meanwhile'));
         const RADIO = { off: t('Bluetooth is off'), unauthorized: t('Allow TwinDesk in System Settings › Privacy & Security › Bluetooth'), unsupported: t('This Mac can’t advertise over Bluetooth') };
-        bleRow.setHint(!s.net.ble ? t('Only phones on this network or a USB cable connect')
+        setHint(bleRow, !s.net.ble ? t('Only phones on this network or a USB cable connect')
           : RADIO[s.net.radio] || t('Phones nearby connect over Bluetooth. Files and screens move to a direct Wi-Fi link for a while'));
-        blePcRow.setHint(s.net.blePc !== true ? t('Only computers on this network connect')
+        setHint(blePcRow, s.net.blePc !== true ? t('Only computers on this network connect')
           : RADIO[s.net.radio] || t('PCs nearby connect over Bluetooth. Files and screens move to a direct Wi-Fi link for a while'));
       }
-      helperVal.textContent = s.helper && s.helper.running ? t('Running') : t('Not running');
-      deviceName.textContent = s.macName || '';
+      setText(helperVal, s.helper && s.helper.running ? t('Running') : t('Not running'));
+      setText(deviceName, s.macName || '');
     };
   },
 });

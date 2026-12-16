@@ -18787,3 +18787,58 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
 - The `still()` test proves the owner identity is not moved by a detached control; it does not reproduce the reviewer's timer sequence, which is not reachable through the mixer's public updates (see above).
 - The IPC and `setRoute` tests stub Electron and the sound classes: they prove the hand-off, not a live Electron main process or audio output.
 - Multi-device drop state was read from `mac/mesh/audioset.js` and `shared/sound-mesh.js` (`mixOf` → `v.remote || null`); no mesh device was run.
+
+## Lane 618: a repeated state push on the shared pages
+
+Measured before changing anything: each page's real script in a synthetic DOM that counts nodes made, nodes dropped, and every write that set a value a node already had (text, attribute, value, hidden, disabled, checked). The same state was pushed twice and the second push recorded; then a push that changed only an unrelated field (the phone's battery). Harnesses were scratch scripts under `~/orca/tmp/measure`, built from the pages' existing test mounts where one existed (Phone Files, Drive, Photos, Now Playing, Notifications, File Shelf) and small stand-ins where none did (Matrix, General). Files is measured as the File Shelf tab, its shared surface; the Files page's Drive card is the Drive row.
+
+| Page (script) | 2nd identical push before: made / dropped / rewrote | After | Battery-only push before → after |
+|---|---|---|---|
+| File Shelf (`shared/ui-shelf.js`) | 0 / 0 / 1 | unchanged | 0 / 0 / 1 → same |
+| Phone Files (`shared/ui-pfiles.js`) | 0 / 0 / 2 | unchanged | 0 / 0 / 2 → same |
+| Drive (`shared/ui-drive.js`) | 0 / 0 / 3 | unchanged | 0 / 0 / 3 → same |
+| Photos (`shared/ui-media.js`) | 0 / 0 / 18 | unchanged | 0 / 0 / 18 → same |
+| Now Playing (`shared/ui-nowplaying.js`) | 2 / 2 / 17 | **0 / 0 / 0** | 2 / 2 / 17 → **0 / 0 / 0** |
+| Notifications (`shared/ui-feed.js`) | 0 / 0 / 5 | unchanged | 0 / 0 / 5 → same |
+| Matrix (`shared/ui-matrix.js`) | 0 / 0 / 0 | unchanged | 0 / 0 / 0 → same |
+| Arrange (`shared/ui-arrange.js`) | no pushed view (sort/hold helpers only): 0 | unchanged | 0 |
+| General / Settings (`mac/ui-general.js`) | 0 / 0 / 76 | **0 / 0 / 0** | 0 / 0 / 76 → **0 / 0 / 0** |
+
+The battery push equals the identical push on every page: none of them reads that field. Matrix was already silent on a content-equal push because its render keys on the whole matrix's JSON; a push that really adds a matrix field redraws it, as it should.
+
+The two worst pages were General (76 rewritten values) and Now Playing (2 nodes rebuilt, 2 dropped, 17 rewritten values).
+
+### Fixes
+
+- `mac/ui-general.js`: local `setText`, `setHidden`, `setSw` (compares the switch's input) and `setHint` (writes only when text or hidden differs); every per-push write in the render uses them, and the segmented Keep awake control is set only when its choice changes. No node is keyed differently and nothing time-based is skipped.
+- `shared/ui-nowplaying.js`: the same guarded write helpers; the Play/Pause and where-it-plays icons are kept and replaced only when their state changes; the seek bar and its readout are written only when the computed time changes, so it still moves every second while playing. Focus, drag guards and the 1500 ms volume hold are untouched.
+
+### Tests
+
+| Test | Against the old code | Against this change |
+|---|---|---|
+| `shared/test/ui-nowplaying-refresh.js` (new, `NP_SRC` points it at an older file) | `1` (2 nodes created on a repeated push) | `0` |
+| `shared/test/ui-general-refresh.js` (new, `GENERAL_SRC` points it at an older file) | `1` (76 unchanged writes) | `0` |
+
+Each also shows a real change reaching the screen (a new title, Pause name, icon, volume and seek time; a changed helper status, wake hint, login switch and permission pill), and Now Playing checks that a later clock still moves the seek bar.
+
+### Exits (read from the commands)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the existing `~/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Exit |
+|---|---|
+| `node --check` on both changed scripts and both new tests | `0` |
+| `shared/test/ui-nowplaying-a11y.js` | `0` |
+| `shared/test/page-scripts.js` | `0` |
+| `shared/test/ui-nowplaying-refresh.js` | `0` |
+| `shared/test/ui-general-refresh.js` | `0` |
+| `git diff --check` | `0` |
+
+### Limits
+
+- Synthetic DOMs and stub kits: the counts are avoided work, not milliseconds; no speed-up is claimed or measured.
+- No real browser, screen reader or accessibility tree is exercised.
+- `mac/ui-general.js` has no existing test, so the new test uses a stand-in kit that copies the real kit's habits; it proves the page's own writes, not the kit's.
+- The Matrix and Arrange numbers are from a small stand-in harness and from reading Arrange (a sort helper with no render), not from the app window.
+- Other lanes' files (`shared/ui-deck.js`, `ui-updater-modal.js`, `ui-messages.js`, `ui-sound-mix.js`, `outbox.js`) were not touched or measured.

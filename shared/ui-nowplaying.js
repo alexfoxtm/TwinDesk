@@ -149,6 +149,8 @@ UI.nowPlaying = () => {
   let volShown = 0; // the level the current track shows, put back after a stale input
   let trackGen = 0; // bumped when the phone or track changes: a gesture from an older one is not it
   let trackKey = null; // the phone and track the sliders belong to: a change resets them
+  let paintedPlaying = null; // the Play/Pause icon on screen
+  let paintedHere = null; // where the sound plays, as the icon on screen says
   // The keys that move a range input. Only they begin a keyboard gesture: Shift alone, held
   // during a stale pointer drag, must not hand that drag to the new track.
   const MOVES = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
@@ -400,6 +402,12 @@ UI.nowPlaying = () => {
   };
   window.addEventListener('td-np-tint', applyTint);
 
+  // Write only what changed: a state push repeats most of this card, and a screen reader can take
+  // an identical write for a change and announce it again (the same rule as UI.row's hint).
+  const setText = (n, v) => { v = String(v); if (n.textContent !== v) n.textContent = v; };
+  const setAttr = (n, k, v) => { v = String(v); if (n.getAttribute(k) !== v) n.setAttribute(k, v); };
+  const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
+  const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
   const clock = (ms) => {
     const s = Math.max(0, Math.round(ms / 1000));
     return s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0') : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
@@ -409,13 +417,13 @@ UI.nowPlaying = () => {
     if (!now || box.hidden || dragging) return;
     const d = now.duration;
     const p = Math.min(d || Infinity, Math.max(0, pos()));
-    posRow.hidden = !(d > 0 && now.position >= 0);
+    setHidden(posRow, !(d > 0 && now.position >= 0));
     const k = d > 0 ? p / d : 0;
-    seek.value = String(Math.round(k * 1000));
-    paint(seek, k);
-    gone.textContent = clock(p);
-    left.textContent = '−' + clock(Math.max(0, d - p));
-    seek.setAttribute('aria-valuetext', d > 0 ? `${clock(p)} / ${clock(d)}` : clock(p));
+    const sv = String(Math.round(k * 1000));
+    if (seek.value !== sv) { seek.value = sv; paint(seek, k); }
+    setText(gone, clock(p));
+    setText(left, '−' + clock(Math.max(0, d - p)));
+    setAttr(seek, 'aria-valuetext', d > 0 ? `${clock(p)} / ${clock(d)}` : clock(p));
   };
   setInterval(tick, 1000);
 
@@ -424,7 +432,7 @@ UI.nowPlaying = () => {
     update(s) {
       const m = s.phoneMedia;
       now = UI.isPhone(s) && m && m.now ? m.now : null;
-      box.hidden = !now;
+      setHidden(box, !now);
       // The phone and the track these sliders belong to. A new one (or none) repaints them at once,
       // drops a pending volume command, and leaves a gesture in flight bound to its old owner (it
       // ends on its own change or cancel) instead of handing it to the new phone or track.
@@ -447,32 +455,38 @@ UI.nowPlaying = () => {
         art.classList.toggle('none', !now.art);
         readTint(now.art);
       }
-      title.textContent = now.title;
-      sub.textContent = [now.artist, now.appName].filter(Boolean).join(', ');
-      play.replaceChildren(svg(now.playing ? PAUSE : PLAY));
-      play.title = now.playing ? t('Pause') : t('Play');
-      play.setAttribute('aria-label', play.title);
-      prev.disabled = !now.prev;
-      next.disabled = !now.next;
-      seek.disabled = !now.seek;
-      back.hidden = fwd.hidden = !now.seek;
-      const qs = (s.phone && s.phone.qs) || null;
-      volBox.hidden = !qs || qs.volume == null || !api.deviceDo;
-      if (!volBox.hidden && Date.now() - volAt > 1500) {
-        vol.value = String(Math.round(qs.volume * 100));
-        volShown = Number(vol.value);
-        paint(vol, qs.volume);
-        vol.setAttribute('aria-valuetext', vol.value + '%');
+      setText(title, now.title);
+      setText(sub, [now.artist, now.appName].filter(Boolean).join(', '));
+      if (paintedPlaying !== !!now.playing) { // keep the icon node: only a real change replaces it
+        paintedPlaying = !!now.playing;
+        play.replaceChildren(svg(now.playing ? PAUSE : PLAY));
       }
-      out.hidden = !api.setAudio || !s.audio;
+      const playLabel = now.playing ? t('Pause') : t('Play');
+      if (play.title !== playLabel) play.title = playLabel;
+      setAttr(play, 'aria-label', playLabel);
+      setDisabled(prev, !now.prev);
+      setDisabled(next, !now.next);
+      setDisabled(seek, !now.seek);
+      setHidden(back, !now.seek);
+      setHidden(fwd, !now.seek);
+      const qs = (s.phone && s.phone.qs) || null;
+      setHidden(volBox, !qs || qs.volume == null || !api.deviceDo);
+      if (!volBox.hidden && Date.now() - volAt > 1500) {
+        const vv = String(Math.round(qs.volume * 100));
+        if (vol.value !== vv) { vol.value = vv; paint(vol, qs.volume); }
+        volShown = Number(vol.value);
+        setAttr(vol, 'aria-valuetext', vol.value + '%');
+      }
+      setHidden(out, !api.setAudio || !s.audio);
       if (!out.hidden) {
         here = !!s.audio.receive;
-        out.replaceChildren(svg(here ? ON_HERE : ON_PHONE));
-        out.title = here ? t('Playing on this computer: click to play on the phone') : t('Playing on the phone: click to play on this computer');
-        out.setAttribute('aria-label', out.title);
+        if (paintedHere !== here) { paintedHere = here; out.replaceChildren(svg(here ? ON_HERE : ON_PHONE)); }
+        const outLabel = here ? t('Playing on this computer: click to play on the phone') : t('Playing on the phone: click to play on this computer');
+        if (out.title !== outLabel) out.title = outLabel;
+        setAttr(out, 'aria-label', outLabel);
         out.classList.toggle('on', here);
       }
-      more.hidden = !now.seek && volBox.hidden && out.hidden; // nothing to open
+      setHidden(more, !now.seek && volBox.hidden && out.hidden); // nothing to open
       tick();
     },
   };
