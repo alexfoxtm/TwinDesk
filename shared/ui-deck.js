@@ -380,7 +380,16 @@
         i.oninput = () => onInput(i.value);
         return i;
       };
-      const field = (label, control, hint) => el('div', { class: 'deck-field' }, [el('span', { class: 'deck-field-label', text: label }), control, hint ? el('span', { class: 'deck-field-hint', text: hint }) : null]);
+      // A field's control that is itself a form control takes the visible label as its name, unless
+      // it already has one. A compound control (a slider row, colours, buttons beside a path) has
+      // several parts, so naming it would name only the wrapper: it is left as its parts are.
+      const namedControl = (control, label) => {
+        if (!control || typeof control.matches !== 'function' || !control.matches('input, select, textarea')) return control;
+        if (control.getAttribute('aria-label') || control.getAttribute('aria-labelledby') || control.getAttribute('title') || (control.labels && control.labels.length)) return control;
+        control.setAttribute('aria-label', label);
+        return control;
+      };
+      const field = (label, control, hint) => el('div', { class: 'deck-field' }, [el('span', { class: 'deck-field-label', text: label }), namedControl(control, label), hint ? el('span', { class: 'deck-field-hint', text: hint }) : null]);
       const pick = (opts, value, onPick) => {
         const s = UI.select(opts, onPick);
         s.set(value);

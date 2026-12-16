@@ -15731,3 +15731,45 @@ The red tree held copies of `shared/phonehub.js` (from `8d7663a9`), `shared/prot
 
 - The DOM and sockets are synthetic: no real browser, phone, Electron, UI or screen reader; no Android/iOS/Mac build and not the full hosted gate.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. `mac/node_modules` is shared from the main checkout; these tests need no install. The Git actions are the fast-forward and one local commit.
+
+# Receipt: Deck field control names (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3ae1b736-f39d0ee47edf65d6`, branch `t3/deck-field-accessible-names`.
+- Base: clean checkout fast-forwarded `94eb6cd1..51509747` (`git merge --ff-only`). No push, no stash.
+- Changed: `shared/ui-deck.js` (`field()` names a direct control), `shared/test/ui-deck-field.js` (new), `docs/tests.md` (one row).
+
+## What changed
+
+`field(label, control, hint)` now passes its control through `namedControl`:
+
+- A control that is itself an `input`, `select` or `textarea` gets `aria-label` set to the field's visible label (already translated by `t()`).
+- A control with an explicit name is untouched: `aria-label`, `aria-labelledby`, `title`, or a native `labels` list.
+- A compound control (a slider row, colour swatches, a path row, buttons beside an input) is not a form control itself, so nothing is renamed; its parts keep their own names.
+
+## Regression first
+
+`shared/test/ui-deck-field.js` mounts the real `shared/ui-deck.js` in a `vm` with a synthetic DOM and a stand-in UI kit, and the app's translated labels (`⟨…⟩`):
+
+- main: the page and space Name inputs, the Rows select, and a selected text tile's Text textarea each read the label their field shows;
+- failure: a compound Colour and Shortcut wrapper has no name, and a select that arrives with `aria-label` keeps it.
+
+Red on the `51509747` source, green with the fix.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `.lane-scratch/logs/`, deleted at finish)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, base source with the new test | `node shared/test/ui-deck-field.js` | `1` (`AssertionError`: the page and space Name inputs, actual `undefined`, expected `'⟨Name⟩'`) |
+| Fixed, new test | `node shared/test/ui-deck-field.js` | `0` (2 tests, 2 pass, 0 fail) |
+| Fixed, Deck engine | `node shared/test/deck.js` | `0` |
+| Fixed, Deck catalog | `node shared/test/deck-catalog.js` | `0` |
+| Fixed, Deck look | `node shared/test/deck-look.js` | `0` |
+| Fixed, Deck apps | `node shared/test/deck-apps.js` | `0` |
+| Syntax | `node --check shared/ui-deck.js` and `node --check shared/test/ui-deck-field.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM and UI kit are synthetic: no real browser, accessibility tree or screen reader; not the full hosted gate.
+- Only the named Node tests ran; no Mac, Android or iOS build.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
