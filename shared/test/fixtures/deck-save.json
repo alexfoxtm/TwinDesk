@@ -1,0 +1,477 @@
+{
+  "rev": "r7",
+  "base": {
+    "v": 2,
+    "swipe": {
+      "pages": true,
+      "spaces": true
+    },
+    "orient": "landscape",
+    "look": {
+      "style": "solid",
+      "text": 1,
+      "gap": 8,
+      "radius": 16,
+      "bg": "",
+      "dim": 28,
+      "alpha": 0,
+      "blur": 0
+    },
+    "spaces": [
+      {
+        "id": "s",
+        "name": "Space 1",
+        "kind": "tiles",
+        "pages": [
+          {
+            "id": "p",
+            "name": "Main",
+            "cols": 7,
+            "rows": 4,
+            "fit": "landscape",
+            "tiles": [
+              {
+                "id": "a",
+                "x": 0,
+                "y": 0,
+                "w": 1,
+                "h": 1,
+                "label": "A",
+                "icon": "",
+                "color": "#2c2c2e",
+                "action": {
+                  "k": "media",
+                  "what": "playpause"
+                }
+              },
+              {
+                "id": "b",
+                "x": 1,
+                "y": 0,
+                "w": 1,
+                "h": 1,
+                "label": "B",
+                "icon": "",
+                "color": "#2c2c2e",
+                "action": {
+                  "k": "keys",
+                  "combo": "Mod+KeyB"
+                }
+              },
+              {
+                "id": "d",
+                "x": 2,
+                "y": 0,
+                "w": 1,
+                "h": 1,
+                "label": "D",
+                "icon": "",
+                "color": "#2c2c2e",
+                "action": {
+                  "k": "none"
+                }
+              },
+              {
+                "id": "g",
+                "x": 3,
+                "y": 0,
+                "w": 1,
+                "h": 1,
+                "label": "G",
+                "icon": "",
+                "color": "#2c2c2e",
+                "action": {
+                  "k": "none"
+                }
+              },
+              {
+                "id": "h",
+                "x": 0,
+                "y": 1,
+                "w": 1,
+                "h": 1,
+                "label": "H",
+                "icon": "",
+                "color": "#2c2c2e",
+                "action": {
+                  "k": "none"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "current": {
+    "v": 2,
+    "swipe": {
+      "pages": true,
+      "spaces": true
+    },
+    "orient": "landscape",
+    "look": {
+      "style": "solid",
+      "text": 1,
+      "gap": 12,
+      "radius": 20,
+      "bg": "",
+      "dim": 28,
+      "alpha": 0,
+      "blur": 0
+    },
+    "spaces": [
+      {
+        "id": "s",
+        "name": "Space 1",
+        "kind": "tiles",
+        "pages": [
+          {
+            "id": "p",
+            "name": "Main",
+            "cols": 7,
+            "rows": 4,
+            "fit": "landscape",
+            "tiles": [
+              {
+                "id": "a",
+                "x": 0,
+                "y": 0,
+                "w": 1,
+                "h": 1,
+                "label": "A mac",
+                "icon": "",
+                "color": "#2c2c2e",
+                "action": {
+                  "k": "media",
+                  "what": "playpause"
+                }
+              },
+              {
+                "id": "b",
+                "x": 2,
+                "y": 0,
+                "w": 1,
+                "h": 1,
+                "label": "B",
+                "icon": "",
+                "color": "#2c2c2e",
+                "action": {
+                  "k": "keys",
+                  "combo": "Mod+KeyB"
+                }
+              },
+              {
+                "id": "g",
+                "x": 3,
+                "y": 0,
+                "w": 1,
+                "h": 1,
+                "label": "G mac",
+                "icon": "",
+                "color": "#2c2c2e",
+                "action": {
+                  "k": "none"
+                }
+              },
+              {
+                "id": "e",
+                "x": 3,
+                "y": 1,
+                "w": 1,
+                "h": 1,
+                "label": "E",
+                "action": {
+                  "k": "none"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "edited": {
+    "v": 2,
+    "swipe": {
+      "pages": true,
+      "spaces": true
+    },
+    "orient": "landscape",
+    "look": {
+      "style": "solid",
+      "text": 1,
+      "gap": 8,
+      "radius": 24,
+      "bg": "",
+      "dim": 28,
+      "alpha": 0,
+      "blur": 0
+    },
+    "spaces": [
+      {
+        "id": "s",
+        "name": "Space 1",
+        "kind": "tiles",
+        "pages": [
+          {
+            "id": "p",
+            "name": "Main",
+            "cols": 7,
+            "rows": 4,
+            "fit": "landscape",
+            "tiles": [
+              {
+                "id": "a",
+                "x": 0,
+                "y": 0,
+                "w": 1,
+                "h": 1,
+                "label": "A phone",
+                "icon": "",
+                "color": "#2c2c2e",
+                "action": {
+                  "k": "media",
+                  "what": "playpause"
+                }
+              },
+              {
+                "id": "b",
+                "x": 1,
+                "y": 0,
+                "w": 1,
+                "h": 1,
+                "label": "B",
+                "icon": "",
+                "color": "#2c2c2e",
+                "action": {
+                  "k": "keys",
+                  "combo": "Mod+KeyB"
+                }
+              },
+              {
+                "id": "d",
+                "x": 2,
+                "y": 0,
+                "w": 1,
+                "h": 1,
+                "label": "D phone",
+                "icon": "",
+                "color": "#2c2c2e",
+                "action": {
+                  "k": "none"
+                }
+              },
+              {
+                "id": "h",
+                "x": 0,
+                "y": 1,
+                "w": 1,
+                "h": 1,
+                "label": "H phone",
+                "icon": "",
+                "color": "#2c2c2e",
+                "action": {
+                  "k": "none"
+                }
+              },
+              {
+                "id": "f",
+                "x": 0,
+                "y": 2,
+                "w": 1,
+                "h": 1,
+                "label": "F",
+                "action": {
+                  "k": "none"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "merged": {
+    "theirs": {
+      "v": 2,
+      "swipe": {
+        "pages": true,
+        "spaces": true
+      },
+      "orient": "landscape",
+      "look": {
+        "style": "solid",
+        "text": 1,
+        "gap": 12,
+        "radius": 24,
+        "bg": "",
+        "dim": 28,
+        "alpha": 0,
+        "blur": 0
+      },
+      "spaces": [
+        {
+          "id": "s",
+          "name": "Space 1",
+          "kind": "tiles",
+          "pages": [
+            {
+              "id": "p",
+              "name": "Main",
+              "cols": 7,
+              "rows": 4,
+              "fit": "landscape",
+              "tiles": [
+                {
+                  "id": "a",
+                  "x": 0,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "label": "A phone",
+                  "icon": "",
+                  "color": "#2c2c2e",
+                  "action": {
+                    "k": "media",
+                    "what": "playpause"
+                  }
+                },
+                {
+                  "id": "b",
+                  "x": 2,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "label": "B",
+                  "icon": "",
+                  "color": "#2c2c2e",
+                  "action": {
+                    "k": "keys",
+                    "combo": "Mod+KeyB"
+                  }
+                },
+                {
+                  "id": "f",
+                  "x": 0,
+                  "y": 2,
+                  "w": 1,
+                  "h": 1,
+                  "label": "F",
+                  "icon": "",
+                  "color": "#2c2c2e",
+                  "action": {
+                    "k": "none"
+                  }
+                },
+                {
+                  "id": "e",
+                  "x": 3,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "label": "E",
+                  "icon": "",
+                  "color": "#2c2c2e",
+                  "action": {
+                    "k": "none"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "mine": {
+      "v": 2,
+      "swipe": {
+        "pages": true,
+        "spaces": true
+      },
+      "orient": "landscape",
+      "look": {
+        "style": "solid",
+        "text": 1,
+        "gap": 12,
+        "radius": 20,
+        "bg": "",
+        "dim": 28,
+        "alpha": 0,
+        "blur": 0
+      },
+      "spaces": [
+        {
+          "id": "s",
+          "name": "Space 1",
+          "kind": "tiles",
+          "pages": [
+            {
+              "id": "p",
+              "name": "Main",
+              "cols": 7,
+              "rows": 4,
+              "fit": "landscape",
+              "tiles": [
+                {
+                  "id": "a",
+                  "x": 0,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "label": "A mac",
+                  "icon": "",
+                  "color": "#2c2c2e",
+                  "action": {
+                    "k": "media",
+                    "what": "playpause"
+                  }
+                },
+                {
+                  "id": "b",
+                  "x": 2,
+                  "y": 0,
+                  "w": 1,
+                  "h": 1,
+                  "label": "B",
+                  "icon": "",
+                  "color": "#2c2c2e",
+                  "action": {
+                    "k": "keys",
+                    "combo": "Mod+KeyB"
+                  }
+                },
+                {
+                  "id": "e",
+                  "x": 3,
+                  "y": 1,
+                  "w": 1,
+                  "h": 1,
+                  "label": "E",
+                  "icon": "",
+                  "color": "#2c2c2e",
+                  "action": {
+                    "k": "none"
+                  }
+                },
+                {
+                  "id": "f",
+                  "x": 0,
+                  "y": 2,
+                  "w": 1,
+                  "h": 1,
+                  "label": "F",
+                  "icon": "",
+                  "color": "#2c2c2e",
+                  "action": {
+                    "k": "none"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
