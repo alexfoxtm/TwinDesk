@@ -8,6 +8,7 @@
 // The synthetic DOM and stand-in UI kit follow shared/test/ui-deck-refresh.js.
 // Run with: node shared/test/ui-deck-picker.js
 // DECK_SRC points it at another ui-deck.js (a receipt against an older one: the checkout one otherwise).
+// DECK_CSS does the same for shared/ui-deck.css (the stacking check).
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -116,7 +117,7 @@ function makeNode(tag, props = {}, children = [], doc = () => null) {
 // The app's own I18n is a global; the text is already the English source.
 const I18n = { t: (text, vars) => String(text).replace(/\{(\w+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m)) };
 
-function mount({ updater = false } = {}) {
+function mount({ updater = false, deckState } = {}) {
   const tabs = [];
   const saves = [];
   const intervals = [];
@@ -142,7 +143,7 @@ function mount({ updater = false } = {}) {
     el,
     api: {
       deckSave(l) { saves.push(JSON.parse(JSON.stringify(l))); },
-      deckState: async () => ({}), deckPick: async () => null, deckRun: async () => ({ ok: true }),
+      deckState: deckState || (async () => ({})), deckPick: async () => null, deckRun: async () => ({ ok: true }),
       deckApps: async () => [], deckGitHub: async () => ({ hasToken: false }),
       deckObs: async () => null, deckSetObs: async () => ({}),
     },
@@ -201,7 +202,8 @@ function mount({ updater = false } = {}) {
   // What Tab may land on: the same rule the sheet uses, read here to check it.
   const stops = () => [...sheet().querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
     .filter((n) => !n.disabled && n.getAttribute('tabindex') !== '-1' && n.getClientRects().length);
-  return { body, render, document, window, saves, settle, advance, press, shade, sheet, stops, el };
+  const tick = () => { for (const fn of intervals) fn(); };
+  return { body, render, document, window, saves, settle, advance, tick, press, shade, sheet, stops, listeners, el };
 }
 
 const flat = (n) => [n, ...(n.children || []).filter((c) => c && c.children).flatMap(flat)];
@@ -319,4 +321,103 @@ test('a newer updater modal above the picker keeps its focus, Escape and Tab, th
   assert.equal(h.press('Escape'), true);
   assert.equal(h.shade(), null, 'the picker is the only modal again, so Escape closes it');
   assert.equal(h.document.activeElement, opener, 'and the opener has the focus back');
+});
+
+// The z-index a stylesheet gives a selector: its first block that sets one.
+function zIndex(css, selector) {
+  const re = new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`, 'g');
+  for (const m of css.matchAll(re)) {
+    const z = m[1].match(/z-index\s*:\s*(-?\d+)/);
+    if (z) return Number(z[1]);
+  }
+  return null;
+}
+
+test('the action picker is painted below the updater', () => {
+  const deckCss = fs.readFileSync(process.env.DECK_CSS ? path.resolve(process.env.DECK_CSS) : path.join(__dirname, '..', 'ui-deck.css'), 'utf8');
+  const updaterCss = fs.readFileSync(path.join(__dirname, '..', 'updater.css'), 'utf8');
+  const pick = zIndex(deckCss, '.deck-sheet-shade');
+  const up = zIndex(updaterCss, '.updater-overlay');
+  assert.equal(typeof pick, 'number', 'the shade has a stacking level');
+  assert.equal(typeof up, 'number', 'the updater has one');
+  assert.ok(pick < up, `the picker (${pick}) is painted below the updater (${up})`);
+});
+
+test('a visible updater owns Escape, Tab and arrows even with nothing focused', () => {
+  const h = mount({ updater: true });
+  h.render(state(layout()));
+  open(h);
+  h.window.UpdaterModal.show({ latest: '3.3.4-172', current: '3.3.4-168', releaseNotes: '' });
+  const overlay = h.document.body.children.find((n) => hasClass(n, 'updater-overlay'));
+  const buttons = overlay.querySelectorAll('button').filter((b) => !b.disabled && !b.hidden);
+  h.document.activeElement = h.document.body; // nothing focused
+
+  // An arrow never moves the picker's list while the updater is up.
+  assert.equal(h.press('ArrowDown'), false, 'the updater has no arrow handler, and the picker yields');
+  assert.equal(h.document.activeElement, h.document.body, 'the picker did not take the arrow');
+
+  assert.equal(h.press('Tab'), true, 'the updater takes Tab');
+  assert.equal(h.document.activeElement, buttons[0], 'and puts the focus on its first stop');
+
+  h.document.activeElement = h.document.body;
+  assert.equal(h.press('Escape'), true, 'Escape is handled');
+  assert.equal(overlay.hidden, true, 'it closed the updater');
+  assert.ok(h.shade(), 'not the picker');
+});
+
+test('the picker yields to a key the updater already handled, even after it hid itself', () => {
+  const h = mount({ updater: true });
+  h.render(state(layout()));
+  open(h);
+  h.window.UpdaterModal.show({ latest: '3.3.4-172', current: '3.3.4-168', releaseNotes: '' });
+  const overlay = h.document.body.children.find((n) => hasClass(n, 'updater-overlay'));
+
+  // The updater's own listener runs first (as if it were registered before the picker's) and
+  // hides the dialog; the picker then sees the same event.
+  const ev = { key: 'Escape', shiftKey: false, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+  const updaterKey = h.listeners.find((x) => x.type === 'keydown' && !x.capture);
+  assert.ok(updaterKey, 'the updater listens for keys');
+  updaterKey.fn(ev);
+  assert.equal(overlay.hidden, true, 'the updater hid itself first');
+  assert.equal(ev.defaultPrevented, true, 'and marked the key handled');
+  const pickerKey = h.listeners.find((x) => x.type === 'keydown' && x.capture);
+  assert.ok(pickerKey, 'the picker listens for keys');
+  pickerKey.fn(ev);
+  assert.ok(h.shade(), 'the picker did not also close');
+});
+
+test('a delayed deckState redraw keeps the opener: the same cell gets the focus back', async () => {
+  const pending = [];
+  const h = mount({ deckState: () => new Promise((res) => pending.push(res)) });
+  h.render(state(layout()));
+  const opener = open(h);
+  assert.equal(h.document.activeElement, h.sheet().querySelector('.deck-sheet-search'), 'the search field has the focus');
+
+  pending.shift()({ dark: true }); // the delayed state lands while the sheet is open
+  await h.settle();
+  const cell = () => flat(h.body).find((n) => hasClass(n, 'deck-cell') && n.getAttribute('aria-label') === 'Add a tile here');
+  assert.notEqual(cell(), opener, 'the redraw replaced the opener');
+
+  assert.equal(h.press('Escape'), true);
+  assert.equal(h.shade(), null, 'the sheet closes');
+  assert.equal(h.document.activeElement, cell(), 'the equivalent cell has the focus back');
+});
+
+test('the 3 s refresh redraw keeps the opener too', async () => {
+  let dev = {};
+  const h = mount({ deckState: async () => JSON.parse(JSON.stringify(dev)) });
+  const widget = M.normalize({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 4, rows: 4, tiles: [
+    { id: 'agents', x: 0, y: 0, w: 2, h: 2, label: 'Agents', action: { k: 'widget', what: 'agents' } },
+  ] }] }] });
+  h.render(state(widget));
+  await h.settle();
+  const opener = open(h);
+  dev = { dark: true }; // what the next 3 s fetch returns
+  h.tick();
+  await h.settle();
+  const cell = () => flat(h.body).find((n) => hasClass(n, 'deck-cell') && n.getAttribute('aria-label') === 'Add a tile here');
+  assert.notEqual(cell(), opener, 'the refresh redrew the grid');
+
+  assert.equal(h.press('Escape'), true);
+  assert.equal(h.document.activeElement, cell(), 'the equivalent cell has the focus back');
 });
