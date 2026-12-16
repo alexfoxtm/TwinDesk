@@ -14106,3 +14106,32 @@ So the preserved range catches both a pointer that never moves and one that is n
 
 - The test checks the catalog value and the row's label path through the real runtime, not a rendered Mac window or the native font menu.
 - Only these checks ran; not the full hosted gate, and no Android, iOS or Mac build.
+
+### 2026-12-15 — Alex’s standing TwinDesk disk rules
+
+Include these rules in every writer brief.
+
+1. When a lane merges, parks or drops, check that its worktree is clean and
+   its work is pushed. In that same step, remove its worktree with
+   `git worktree remove` without force, keep its branch and archive its threads.
+   Preserve dirty or unpushed work and report the blocker.
+2. Share the main repository’s node_modules, Go build cache and Gradle caches.
+   Install dependencies per worktree only when unavoidable.
+3. Remove the lane’s build output and DerivedData with its worktree. Keep only
+   the current and rollback builds.
+4. Put scratch files, logs and screenshots in a lane-specific folder. Delete
+   that folder when the lane finishes, preserving only evidence cited in receipt.md.
+5. Never remove another lane’s worktree or bulk-remove worktrees. Mac Studio
+   Tooling handles bulk cleanup after Alex approves.
+6. Every two hours, report TwinDesk’s linked worktree count and disk usage
+   together in one line. Exclude the primary checkout from both measurements.
+
+The coordinator handles removal and archival. Writers report their lane paths
+and share caches without changing other lanes. The two-hour report is scheduled
+in T3 Code. All eight active writers received the updated brief.
+
+Initial linked worktree measurement before lane cleanup was 446 worktrees
+and 39.63 GiB. The General font change f196bf8f passed 528 of 528 local
+checks. This follow-up changes only receipt.md. The Mesh Forget synthetic
+fixture in ~/orca/tmp/mesh-forget-fixture/ is retained for modal regression
+checks, including the runner, harness, README and evidence directory.
