@@ -99,10 +99,15 @@ class Notifs extends EventEmitter {
     this.guard = new NotifGuard(); // the same text from the same app within seconds goes once (a loop between devices)
     this.echoes = []; // {title, body, until}: shown here from another device, never sent back
     this.sentIds = new Map(); // id -> Set of peer ids that got it: only those may be taken back
+    this.relayedGone = new Map(); // "from\0id" -> peers this Mac relayed that notification to
 
     const bus = this.bus;
     bus.on(T.NOTIF, (m, from, _conn, ws) => this._show(m, from, ws));
-    bus.on('notif.gone', (m, from) => { if (m && typeof m === 'object') this._goneFrom(m.id, from); });
+    bus.on('notif.gone', (m, from) => {
+      if (!m || typeof m !== 'object') return;
+      this._goneFrom(m.id, from);
+      this._forwardGone(m.id, from); // a copy we relayed onward clears there too
+    });
     bus.on(T.NOTIF_POLICY, (m, from) => {
       if (!m || typeof m !== 'object') return; // a malformed peer message changes nothing
       const e = this.mesh.get(from);
@@ -113,6 +118,7 @@ class Notifs extends EventEmitter {
     bus.onPeer('welcome', (id) => {
       this._expireActions(id);
       this._dropSent(id);
+      this._dropRelayed(id);
       this.otp.clearPhone(id);
       const e = this.mesh.get(id);
       if (e) e.notifPool = false; // until its notif.policy says otherwise
@@ -122,6 +128,7 @@ class Notifs extends EventEmitter {
     bus.onPeer('closed', (id) => {
       this._expireActions(id);
       this._dropSent(id);
+      this._dropRelayed(id);
       this.otp.clearPhone(id);
       const e = this.mesh.get(id);
       if (e) e.notifPool = false;
@@ -130,6 +137,7 @@ class Notifs extends EventEmitter {
     bus.onPeer('forgotten', (id) => {
       this._expireActions(id);
       this._dropSent(id);
+      this._dropRelayed(id);
       this.otp.clearPhone(id);
     });
     this.helper.on('ready', () => this._watch());
@@ -551,6 +559,41 @@ class Notifs extends EventEmitter {
     const peers = id && this.sentIds.get(id);
     if (!peers) return;
     this.sentIds.delete(id);
+    this._sendGone(id, peers);
+  }
+
+  // Peers we forwarded this id to, for the computer it arrived from. Bounded like sentIds.
+  _markRelayed(from, id, peers) {
+    if (!from || !id || !peers || !peers.length) return;
+    const key = from + '\0' + id;
+    let set = this.relayedGone.get(key);
+    if (!set) {
+      set = new Set();
+      this.relayedGone.set(key, set);
+    }
+    for (const p of peers) if (p && p !== from) set.add(p);
+    while (set.size > 32) set.delete(set.values().next().value);
+    if (this.relayedGone.size > 200) this.relayedGone.delete(this.relayedGone.keys().next().value);
+  }
+
+  _dropRelayed(peerId) {
+    for (const [key, set] of this.relayedGone) {
+      if (key.startsWith(peerId + '\0')) { this.relayedGone.delete(key); continue; }
+      set.delete(peerId);
+      if (!set.size) this.relayedGone.delete(key);
+    }
+  }
+
+  // The computer that sent us this id took it back. The peers we relayed it to hear that too.
+  _forwardGone(id, from) {
+    const key = from + '\0' + str(id, 64);
+    const peers = from && this.relayedGone.get(key);
+    if (!peers) return;
+    this.relayedGone.delete(key);
+    this._sendGone(str(id, 64), peers);
+  }
+
+  _sendGone(id, peers) {
     const connected = this.bus.connectedIds();
     for (const pid of peers) {
       if (!connected.includes(pid) || !this._sendsTo(pid)) continue; // gone, or our switch to it is off
@@ -594,6 +637,7 @@ class Notifs extends EventEmitter {
     if (hidden(this, m, m.o || from)) return;
     const relay = this._canRelay(m, from);
     const r = this.pool.receive(from, m, { relay });
+    if (r.relayed && r.relayed.length) this._markRelayed(from, str(m.id, 64), r.relayed);
     if (r.fresh && r.msg.o && r.msg.o !== from && !this._takes(r.msg.o)) return; // relayed from a device whose notifications we don't take
     if (!r.fresh || !this.Notification || !this.Notification.isSupported()) return;
     const id = str(m.id, 200);

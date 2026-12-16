@@ -21309,3 +21309,15 @@ Mac (`mac/notifs.js`, `mac/mesh/notifs.js`):
   handle `notif.gone` from a computer yet (they are older peers); that is the
   phones' lane.
 - No device, real notification, app or helper launch, signing or push was used.
+
+## 716 relay follow-up
+
+A Multi-device Mac that relayed a computer notification now forwards
+`notif.gone` to those peers. The record is bounded like the direct one
+(200 ids, 32 peers) and dropped on welcome, close and Forget. A peer
+that is disconnected, no longer accepts notifications, or was forgotten
+is not told. A phone notification is still not relayed, so its removal
+is not forwarded.
+
+`shared/test/notif-mac-gone.js` exits 1 when the relay record is not
+kept, and exits 0 with it. No device, full suite, or push.

@@ -141,5 +141,68 @@ function mesh() {
   f.helperGone(null);
 }
 
+// A computer that relayed a notification also relays its removal. C is not A's direct peer.
+{
+  const relayed = [];
+  const gone = [];
+  const connected = new Set(['a', 'c']);
+  const m = new Mesh({ selfId: 'b' });
+  for (const id of ['a', 'c']) {
+    m.addPeer({
+      id, name: id, os: P.OS.MAC, mesh: true,
+      send: (msg) => { relayed.push({ id, msg }); return true; },
+    });
+  }
+  const bus = new EventEmitter();
+  const peerHandlers = new Map();
+  bus.onPeer = (event, fn) => { if (!peerHandlers.has(event)) peerHandlers.set(event, []); peerHandlers.get(event).push(fn); };
+  bus.peer = (event, id) => { for (const fn of peerHandlers.get(event) || []) fn(id); };
+  bus.connectedIds = () => [...connected];
+  bus.send = (id, msg) => { gone.push({ id, msg }); return connected.has(id); };
+  bus.replySocket = () => ({});
+  const helper = new EventEmitter();
+  helper.running = false;
+  helper.request = () => Promise.resolve({});
+  const settings = { notifs: { receive: true, send: true }, ui: { language: 'en' } };
+  const notifs = new MeshNotifs({ bus, mesh: m, helper, getSettings: () => settings, Notification: FakeNotification });
+  const accept = (id, on) => bus.emit(T.NOTIF_POLICY, { accept: on }, id);
+  accept('a', true);
+  accept('c', true);
+  const post = (id, from, extra) => bus.emit(T.NOTIF, Object.assign({
+    t: T.NOTIF, id, app: 'mail', appName: 'Mail', title: 't' + id, body: 'b', o: from, s: 1, d: ['b'], h: 0,
+  }, extra), from);
+
+  post('r1', 'a');
+  assert.deepStrictEqual(relayed.map((x) => x.id), ['c'], 'the far computer got the relay');
+  bus.emit('notif.gone', { id: 'r1' }, 'a');
+  assert.deepStrictEqual(gone.filter((x) => x.msg && x.msg.t === 'notif.gone'), [{ id: 'c', msg: { t: 'notif.gone', id: 'r1' } }], 'the relayed copy is cleared');
+  bus.emit('notif.gone', { id: 'r1' }, 'a');
+  assert.strictEqual(gone.filter((x) => x.msg && x.msg.id === 'r1').length, 1, 'once');
+
+  post('r2', 'a', { s: 2 });
+  accept('c', false);
+  bus.emit('notif.gone', { id: 'r2' }, 'a');
+  assert.strictEqual(gone.filter((x) => x.msg && x.msg.id === 'r2').length, 0, 'a far computer that stopped taking them gets nothing');
+
+  accept('c', true);
+  post('r3', 'a', { s: 3 });
+  connected.delete('c');
+  bus.emit('notif.gone', { id: 'r3' }, 'a');
+  assert.strictEqual(gone.filter((x) => x.msg && x.msg.id === 'r3').length, 0, 'a disconnected far computer gets nothing');
+  connected.add('c');
+
+  post('r4', 'a', { s: 4 });
+  bus.peer('forgotten', 'c');
+  bus.emit('notif.gone', { id: 'r4' }, 'a');
+  assert.strictEqual(gone.filter((x) => x.msg && x.msg.id === 'r4').length, 0, 'a forgotten far computer gets nothing');
+
+  m.addPeer({ id: 'phone', name: 'phone', os: P.OS.ANDROID, mesh: true, send: (msg) => { relayed.push({ id: 'phone', msg }); return true; } });
+  accept('phone', true);
+  post('r5', 'phone', { o: 'phone', s: 5, d: ['b'] });
+  const before = gone.length;
+  bus.emit('notif.gone', { id: 'r5' }, 'phone');
+  assert.strictEqual(gone.length, before, 'a phone notification is not relayed, so its removal is not forwarded');
+}
+
 Module._load = load;
 console.log('notif-mac-gone: ok');
