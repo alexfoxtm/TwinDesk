@@ -317,6 +317,18 @@ test('a rename keeps the keyboard on the same device, without scrolling', async 
   for (const id of [via.id, tv.id, a.id]) assert.equal(shell.tile(id).focused, undefined, `no other tile is focused (${id})`);
 });
 
+test('renaming another device keeps an unchanged sibling\'s keyboard on its new node', async () => {
+  const shell = await boot(state(a));
+  const keep = shell.tile(tv.id); // not the device that is renamed
+  keep.focus({ preventScroll: true });
+  shell.publish(state(a, [via, tv, a, { ...b, name: 'PC renamed' }]));
+  const after = shell.tile(tv.id);
+  assert.notEqual(after, keep, 'the renamed list is rebuilt');
+  assert.equal(after.focused, true, 'the unchanged sibling keeps the keyboard');
+  assert.equal(after.focusedWith && after.focusedWith.preventScroll, true, 'the restore does not scroll the list');
+  assert.equal(shell.tile(b.id).focused, undefined, 'the renamed device is not focused');
+});
+
 test('a control outside the list keeps its focus even when it carries a matching key', async () => {
   const shell = await boot(state(a));
   const outside = new Element('button', { class: 'outside' });
