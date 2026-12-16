@@ -689,10 +689,12 @@ assert.strictEqual(routes.length, beforeRebuild, 'a pending edit from a rebuilt 
   assert.strictEqual(afterAdd[0].oname.textContent, 'Studio monitor', 'it is the same speaker, not the new one');
   assert.strictEqual(ownCalls.length, ownCallsBeforeAdd, 'restoring focus sends no route');
 
-  // ---- The periodic system-volume read never refills the slider while it has the keyboard,
-  // and still follows the system once it does not. ----
+  // ---- The periodic system-volume read follows the system while the slider only has the keyboard
+  // (the volume keys may have moved it, and an arrow key steps from the value shown), and leaves it
+  // alone while the person is moving it. ----
   let sysReads = 0;
-  UI.api.soundVolume = () => { sysReads++; return Promise.resolve({ volume: 0.9 }); };
+  let sysNow = 0.9;
+  UI.api.soundVolume = () => { sysReads++; return Promise.resolve({ volume: sysNow }); };
   mixer.el.offsetParent = {}; // the page is shown, so render may poll the system volume
   const realNow = Date.now;
   Date.now = () => realNow() + 1e7;
@@ -700,13 +702,16 @@ assert.strictEqual(routes.length, beforeRebuild, 'a pending edit from a rebuilt 
   mixer.update(state);
   await Promise.resolve();
   assert.strictEqual(sysReads, 1, 'the refresh read the system volume');
-  assert.strictEqual(selfOf('range').value, '0.42', 'a focused system volume is not refilled under the person');
-  document.activeElement = null;
+  assert.strictEqual(selfOf('range').value, '0.9', 'a focused system volume follows the volume keys');
+  assert.strictEqual(document.activeElement, selfOf('range'), 'following the system keeps the keyboard on the slider');
+  selfOf('range').value = '0.3';
+  selfOf('range').oninput();
+  sysNow = 0.7;
   Date.now = () => realNow() + 2e7;
   mixer.update(state);
   await Promise.resolve();
   assert.strictEqual(sysReads, 2, 'the next refresh read it again');
-  assert.strictEqual(selfOf('range').value, '0.9', 'an unfocused system volume follows the system again');
+  assert.strictEqual(selfOf('range').value, '0.3', 'a system volume being moved is not refilled under the person');
   Date.now = realNow;
   mixer.el.offsetParent = null;
 
