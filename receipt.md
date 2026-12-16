@@ -20969,3 +20969,7 @@ Each rule was removed alone and the test run:
 - The kept-copy paths of the web hub, phone bridges, LocalSend, chats and Drop have no new dedicated test: their existing suites pass, and the shared helper is covered.
 - Directory fsync is best effort: a system that refuses it is not reported.
 - `mac/test/network-cache.js` was not made to finish (it does not on main either).
+
+# Receipt: a cut-off kept copy at Forget (coordinator, on lane 673)
+
+Forget took an entry out of `<file>.kept` only when the copy parsed, and the usual reason for a copy is that it does not. A copy that cannot be parsed and names the forgotten device now goes whole; one that does not name it stays. `mac/test/store-read.js` exits 1 with the old `mac/store.js` (`Forget A with a cut-off copy`) and 0 with this one.
