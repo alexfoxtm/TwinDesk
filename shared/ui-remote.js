@@ -44,7 +44,8 @@ UI.tab({
       const r = s.remote || {};
       const p = r.pad || {};
       padSwitch.set(p.on);
-      kindRow.hidden = !(p.kinds && p.kinds.length > 1);
+      const kindHide = !(p.kinds && p.kinds.length > 1);
+      if (kindRow.hidden !== kindHide) kindRow.hidden = kindHide;
       kindSel.set(p.kind || 'xbox');
       padSwitch.disable(!p.supported || !!p.busy);
       padRow.setHint(!p.supported ? tr('Not on this computer')

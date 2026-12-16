@@ -10,6 +10,10 @@
 'use strict';
 
 (function () {
+  // Write only what changed: a state push repeats most of this page.
+  const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
+  const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
+  const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
   const D = UI.deviceParts;
   const { t, glyph } = D;
   const PHONE_QS = [
@@ -78,7 +82,7 @@
         const c = ph.connected;
         const on = D.linked(s);
         notConnected.set(on ? '' : t('Nothing is connected. Connect a phone or computer on the Connection page.'));
-        for (const x of [hero.el, shortcuts.el, media.el, qsCard, lower.el]) x.hidden = !on;
+        for (const x of [hero.el, shortcuts.el, media.el, qsCard, lower.el]) setHidden(x, !on);
         if (!on) return;
         const p = UI.peer(s);
         const info = ph.info || {};
@@ -88,29 +92,30 @@
 
         // hero
         const devName = c ? c.name : (s.peer && s.peer.name) || (s.client && s.client.name) || p.name;
-        h1.textContent = devName;
-        hero.name.textContent = devName;
+        setText(h1, devName);
+        setText(hero.name, devName);
         D.phonePic(hero.pic, info);
         const rtt = c && c.rttMs;
         const via = c && c.usb ? 'USB' : D.viaOf(s);
-        desc.textContent = [info.maker && info.model ? `${info.maker} ${info.model}` : info.model, info.release && `Android ${info.release}`].filter(Boolean).join(', ');
-        hero.sub.textContent = [t('Connected'), via, rtt != null ? t('{value} ms', { value: rtt }) : ''].filter(Boolean).join(', ');
+        setText(desc, [info.maker && info.model ? `${info.maker} ${info.model}` : info.model, info.release && `Android ${info.release}`].filter(Boolean).join(', '));
+        setText(hero.sub, [t('Connected'), via, rtt != null ? t('{value} ms', { value: rtt }) : ''].filter(Boolean).join(', '));
         // The ping changes every second: this line alone is repainted, not the page.
         UI.rttView?.('device-android-sub', (st) => {
           const cc = st.phone && st.phone.connected;
           if (!cc) return;
           const v = cc.usb ? 'USB' : D.viaOf(st);
-          hero.sub.textContent = [t('Connected'), v, cc.rttMs != null ? t('{value} ms', { value: cc.rttMs }) : ''].filter(Boolean).join(', ');
+          setText(hero.sub, [t('Connected'), v, cc.rttMs != null ? t('{value} ms', { value: cc.rttMs }) : ''].filter(Boolean).join(', '));
         });
         hero.battery(info.battery, info.charging);
         const br = ph.bridge || {};
         const ready = br.state === 'ready';
-        showBtn.disabled = !ready;
-        showBtn.title = ready ? '' : t('Needs wireless debugging (Connection)');
+        setDisabled(showBtn, !ready);
+        const showTitle = ready ? '' : t('Needs wireless debugging (Connection)');
+        if (showBtn.title !== showTitle) showBtn.title = showTitle;
         ring.update(ctl);
-        lockBtn.hidden = !can('lock');
+        setHidden(lockBtn, !can('lock'));
         const { on: wifiOn, ble, n } = wifi.update(s);
-        hotspotBtn.hidden = wifiOn || n.state === 'hotspot' || !ble;
+        setHidden(hotspotBtn, wifiOn || n.state === 'hotspot' || !ble);
 
         const pi = (ctl && ctl.info) || {};
         const control = br.input === 'phone' ? t('Accessibility')
@@ -138,7 +143,7 @@
 
         // quick settings: only what the phone reports
         const qs = ph.qs;
-        qsCard.hidden = !qs || ov.qs === false;
+        setHidden(qsCard, !qs || ov.qs === false);
         if (qs) {
           qsTiles.render(PHONE_QS.map(([id, label, icon]) => {
             const detail = qs.detail && qs.detail[id];
@@ -148,9 +153,9 @@
               run: () => doIt({ do: 'qs', id, on: !qs[id] }),
             };
           }));
-          soundRow.hidden = qs.volume == null;
+          setHidden(soundRow, qs.volume == null);
           if (qs.volume != null) vol.set(Math.round(qs.volume * 100));
-          ringer.el.hidden = !qs.ringer;
+          setHidden(ringer.el, !qs.ringer);
           if (qs.ringer) ringer.set(qs.ringer);
         }
         pair.update(); // the quick settings shown or not: one column or two

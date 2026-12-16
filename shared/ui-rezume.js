@@ -74,7 +74,8 @@
       update(s, always) {
         const h = s.rezume;
         const i = h && h.on && h.receive && h.incoming;
-        wrap.hidden = !i || (!always && !h.tab);
+        const wrapHide = !i || (!always && !h.tab);
+        if (wrap.hidden !== wrapHide) wrap.hidden = wrapHide;
         if (!i) return;
         const k = JSON.stringify([i.id, i.icon ? i.icon.length : 0]);
         if (k !== key) {
@@ -184,7 +185,7 @@
         if (asking && (!mw || mw.with)) asking = false; // picked meanwhile (the picker below, or the other computer)
         const devs = asking ? mw.devices || [] : [];
         const k = asking ? JSON.stringify(devs) : '';
-        askCard.hidden = !asking;
+        if (askCard.hidden !== !asking) askCard.hidden = !asking;
         if (k === askKey) return;
         askKey = k;
         askList.replaceChildren(...devs.map((d) => UI.row(d.name, '', [UI.osIcon(UI.osOf ? UI.osOf(d) : d.os), UI.button(tr('Choose'), () => goWith(d.id), 'small primary')], { literal: true })));
@@ -218,8 +219,8 @@
           el: card,
           update(rows, on) {
             sw[newKey].disable(!on);
-            clear.disabled = !rows.length;
-            none.hidden = rows.length > 0;
+            if (clear.disabled !== !rows.length) clear.disabled = !rows.length;
+            if (none.hidden !== (rows.length > 0)) none.hidden = rows.length > 0;
             const k = JSON.stringify(rows.map((r) => [r.app, r.name, r.on, r.sent, r.last, r.icon ? r.icon.length : 0, on]));
             if (k === key) return;
             key = k;
@@ -262,13 +263,14 @@
           videoNote.textContent = tr('YouTube, Vimeo, Twitch and Dailymotion. Open TwinDesk on the receiving device to continue.');
         }
         videoTarget = nextVideoTarget;
-        sendVideo.disabled = !videoTarget;
-        videoSendRow.label.textContent = videoTarget && selected.name ? tr('Send to {name}', { name: selected.name }) : tr('Send video');
+        if (sendVideo.disabled !== !videoTarget) sendVideo.disabled = !videoTarget;
+        const videoLabel = videoTarget && selected.name ? tr('Send to {name}', { name: selected.name }) : tr('Send video');
+        if (videoSendRow.label.textContent !== videoLabel) videoSendRow.label.textContent = videoLabel;
         const h = s.rezume || {};
         const mw = h.meshWith;
         const p = mw ? partnerPeer(s, mw) : UI.peer(s);
         const fill = (t) => String(t).replace(/\{(\w+)\}/g, (m, k) => (k in p ? p[k] : m));
-        withCard.hidden = !mw;
+        if (withCard.hidden !== !mw) withCard.hidden = !mw;
         drawAsk();
         if (mw) {
           body.setAttribute('data-literal', '');
@@ -294,10 +296,13 @@
               : h.keyError ? tr(h.keyError) + ' ' + tr('Pick other keys.')
                 : ready ? tr('Press it anywhere to send what was in front here to {name}.', { name: p.name }) : why);
         }
-        shortcutRow.hidden = !mw;
-        out.label.textContent = fill(tr('Offered to {name}'));
-        outRow.label.textContent = fill(tr('Send to {name}'));
-        push.textContent = tr('Send');
+        if (shortcutRow.hidden !== !mw) shortcutRow.hidden = !mw;
+        const outLabel = fill(tr('Offered to {name}'));
+        if (out.label.textContent !== outLabel) out.label.textContent = outLabel;
+        const sendLabel = fill(tr('Send to {name}'));
+        if (outRow.label.textContent !== sendLabel) outRow.label.textContent = sendLabel;
+        const sendText = tr('Send');
+        if (push.textContent !== sendText) push.textContent = sendText;
         for (const k of Object.keys(sw)) {
           sw[k].set(h[k]);
           sw[k].disable(!h.on);
@@ -310,9 +315,11 @@
         fileList.update(Array.isArray(h.fileApps) ? h.fileApps : [], !!(h.on && h.docs));
         offer.update(s, true);
         const phone = !!h.phone;
-        appRow.hidden = mirrorRow.hidden = !phone;
-        liveRow.hidden = winRow.hidden = phone;
-        winList.el.hidden = phone || !h.windows;
+        if (appRow.hidden !== !phone) appRow.hidden = !phone;
+        if (mirrorRow.hidden !== !phone) mirrorRow.hidden = !phone;
+        if (liveRow.hidden !== phone) liveRow.hidden = phone;
+        if (winRow.hidden !== phone) winRow.hidden = phone;
+        if (winList.el.hidden !== (phone || !h.windows)) winList.el.hidden = phone || !h.windows;
         winRow.setHint(!h.windowsHere ? tr('This computer can’t send its windows (an Xorg session is needed)')
           : h.windows && h.connected && !phone && h.peerKnows && !h.peerWindows ? tr('Turn on App windows on {name} too')
             : tr('Show an app’s own window from the other computer, for apps without a document or web page'));
@@ -324,12 +331,13 @@
               : !h.peerOn ? tr('Off on {name}')
                 : phone && !h.peerDetects ? (h.mirrorReady ? tr('Ready') : tr('Ready · turn on Accessibility on the phone for its apps'))
                   : tr('Ready'));
-        out.hidden = !h.out;
+        if (out.hidden !== !h.out) out.hidden = !h.out;
         if (h.out) {
           out.setHint(h.out.title + (h.out.kind === 'web' ? ', ' + hostOf(h.out.url) : h.out.kind === 'doc' ? ', ' + h.out.name : h.out.kind === 'window' ? ', ' + tr('Window') : ''));
         }
-        outRow.hidden = !h.on || !h.connected;
-        push.disabled = !h.last;
+        const outRowHide = !h.on || !h.connected;
+        if (outRow.hidden !== outRowHide) outRow.hidden = outRowHide;
+        if (push.disabled !== !h.last) push.disabled = !h.last;
         outRow.setHint(h.last ? h.last.title : tr('Nothing to send yet'));
         // Multi-device (shared/rezume-solo.js): with the device picked above (an older app: only a phone alone).
         const meshWhy = h.mesh === 'pick' ? tr('Select a device under ReZume with.')
@@ -338,8 +346,8 @@
         note.set(meshWhy || (h.on ? tr(h.why || '') : ''));
         const template = h.message === '{name} has no ReZume yet: update TwinDesk there' || h.message === 'ReZume is off on {name}' || h.message === '{name} does not accept this item';
         const message = h.on ? (h.waiting ? tr('Getting {item}…', { item: h.waiting }) : template ? tr(h.message, { name: p.name }) : tr(h.message || '')) : '';
-        info.textContent = message;
-        info.hidden = !message;
+        if (info.textContent !== message) info.textContent = message;
+        if (info.hidden !== !message) info.hidden = !message;
         if (mw) fillAs(body, p);
       };
     },
