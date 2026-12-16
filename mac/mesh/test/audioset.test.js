@@ -37,6 +37,8 @@ class FakeAudio extends EventEmitter {
     else if (!want && this.sending) { this.sending = null; this.hub.release(this.capName); }
   }
   applySettings() { this.applied++; this.evaluate(); }
+  // The mixer's edit: AudioSet must forward the device that made it (setRoute's owner).
+  setRoute(dir, outs, owner) { this.routeCalls = (this.routeCalls || []).concat([[dir, outs, owner]]); return true; }
   get view() { return { peerAccepts: this.peerAccepts, sending: this.sending, receiving: null, error: '' }; }
 }
 
@@ -75,6 +77,12 @@ const stream = { audio: { on: false } };
   assert.strictEqual(r.offers.length, 1);
   assert.strictEqual(a.offers.length, 0);
   assert.strictEqual(r.capName, 'audio:ryzen');
+  // The mixer's edit keeps the device it was made on: a delayed one is refused by the receiver
+  // if another device is behind the route by then.
+  assert.strictEqual(set.setRoute('ryzen', 'out', [{ id: 'spk1', vol: 1 }], 'owner-a'), true);
+  assert.deepStrictEqual(r.routeCalls.pop(), ['out', [{ id: 'spk1', vol: 1 }], 'owner-a'], 'the edit names its device');
+  assert.strictEqual(a.routeCalls, undefined, 'and reaches no other device’s Audio');
+  assert.strictEqual(set.setRoute('nope', 'out', [], 'owner-a'), false, 'an unknown device has no route');
 }
 
 // Sound to several devices at once, none selected, each its own consumer of the capture; a device whose

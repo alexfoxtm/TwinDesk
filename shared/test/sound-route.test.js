@@ -90,6 +90,20 @@ G.r.onOuts({ t: T.AUDIO_OUTS, outs: [{ id: 'hdmi', name: 'TV (HDMI)', def: true 
 assert.ok(G.r.clear('A'), 'and its own (in)');
 assert.strictEqual(G.r.clearRemote(), true, 'an ownerless System default, as from an older app, applies as before');
 
+// The 'peer' sentinel is no identity (Direct routes with it): before a device id is known it is
+// treated as an ownerless edit, as an older app's is, so its route and System default are attempted.
+// Once an id is known, the sentinel is not it.
+const H = end('H', '');
+assert.strictEqual(H.r.owns('peer'), true, 'the sentinel is no identity');
+assert.strictEqual(H.r.setRemote([{ id: 'x', vol: 1 }], 'peer'), true, 'its route is attempted');
+assert.deepStrictEqual(H.sent.pop(), { t: T.AUDIO_ROUTE, outs: [{ id: 'x', vol: 1 }] });
+assert.strictEqual(H.r.clearRemote('peer'), true, 'and its System default');
+assert.deepStrictEqual(H.sent.pop(), { t: T.AUDIO_ROUTE, clear: true });
+const H2 = end('H2', 'A');
+assert.strictEqual(H2.r.owns('peer'), false, 'once a device id is known, the sentinel is not it');
+assert.strictEqual(H2.r.setRemote([{ id: 'x', vol: 1 }], 'peer'), false, 'so its route is refused');
+assert.strictEqual(H2.r.clearRemote('peer'), false, 'and its System default');
+
 // A garbled route changes nothing.
 B.r.onRoute({ t: T.AUDIO_ROUTE, outs: 'all' });
 assert.deepStrictEqual(B.cfg.routes.A, [{ id: 'usb', vol: 0.5 }]);

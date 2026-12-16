@@ -84,6 +84,9 @@ class FakeSound {
   view() {
     return { receiving: false, sending: this.sending, error: '', macAccepts: this.macAccepts };
   }
+
+  // The mixer's edit: SoundSet must forward the device that made it (setRoute's owner).
+  setRoute(dir, outs, owner) { this.routeCalls = (this.routeCalls || []).concat([[dir, outs, owner]]); return true; }
 }
 
 const settingsWith = (audio, pairSync = {}) => ({ audio: { send: true, receive: true, ...audio }, pairSync });
@@ -104,6 +107,12 @@ const settingsWith = (audio, pairSync = {}) => ({ audio: { send: true, receive: 
   // Our policy went to each device, from its own Sound.
   assert.ok(hub.sent.some(([id, m]) => id === 'ryzen' && m.t === 'audio.policy'));
   assert.ok(hub.sent.some(([id, m]) => id === 'amx' && m.t === 'audio.policy'));
+  // The mixer's edit keeps the device it was made on: a delayed one is refused by the receiver
+  // if another device is behind the route by then.
+  assert.strictEqual(set.setRoute('ryzen', 'out', [{ id: 'spk1', vol: 1 }], 'owner-a'), true);
+  assert.deepStrictEqual(r.routeCalls.pop(), ['out', [{ id: 'spk1', vol: 1 }], 'owner-a'], 'the edit names its device');
+  assert.strictEqual(a.routeCalls, undefined, 'and reaches no other device’s Sound');
+  assert.strictEqual(set.setRoute('nope', 'out', [], 'owner-a'), false, 'an unknown device has no route');
 }
 
 // Several devices take our sound at once, none of them selected; a device whose switch is off doesn't.
