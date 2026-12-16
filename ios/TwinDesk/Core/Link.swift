@@ -22,6 +22,9 @@ protocol LinkEvents: AnyObject {
     func linkWelcome(_ host: Computer, _ m: JSON)
     func linkMessage(_ t: String, _ m: JSON)
     func linkClosed(_ host: Computer, _ code: String?)
+    // The computer refused this session's token: it forgot the pairing. Its owner retires
+    // everything it keeps for that id, with the key files, before the store entry goes.
+    func linkRefused(_ host: Computer)
 }
 
 // Main can revoke a queued or in-flight attempt. Only Link's queue advances
@@ -1147,7 +1150,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
                 // Retain the rejected node so discovery cannot silently replace it. Repair uses QR.
             } else {
                 message = tr("{name} forgot this {device}. Pair again.", ["name": name, "device": Device.word])
-                if let h = host { store.forgetHost(h.id, list) }
+                if let h = host { events?.linkRefused(h) }
             }
         case Proto.E.busy: message = m.str("message").isEmpty ? tr("Busy with another device") : m.str("message")
         case Proto.E.replaced: message = m.str("message").isEmpty ? tr("Another device connected") : m.str("message")
