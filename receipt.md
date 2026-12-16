@@ -21354,3 +21354,66 @@ Existing suites touching the changed files also pass: `mac/mesh/test/audioset.te
 - No real microphone, camera or speaker was opened, and the app was never launched: every test stubs Electron, the helper and osascript.
 - A renderer crash, sleep/wake, and a real Bluetooth call link are not reproduced here.
 - Reported, not changed (outside this lane or not provable headless): `PhoneHub.onCall` takes `call.state` without binding it to the current phone socket; `Mic`'s `mic.stop` carries no session, so a late stop could end a newer receive. Android and iOS were read only.
+
+# Receipt: LocalSend under a stranger (lane 740, `t3/740-localsend`)
+
+- Branch: `t3/740-localsend`, from `td/small737` (`d54dc09c`).
+- Owned: `shared/localsend/**`, `mac/localsend.js` and their tests. Android and iPhone LocalSend were read, not edited.
+
+## What was wrong, and fixed
+
+1. **A failed upload never answered and held its connection for 30 s** (`shared/localsend/core.js`, `_upload`).
+   When the body was too long, endless or short, the pipeline destroyed the request stream; the code then
+   gave up because `req.socket` was gone, but the response could still be written. The sender sat on the
+   socket until the server's idle timeout reset it (measured: 30 006 ms, `ECONNRESET`). It now answers
+   `400 Size mismatch` (or `500 Upload interrupted`) in about 3 ms when the response is writable, and
+   destroys it when it is not.
+2. **The log kept the sender's file name** (`_upload`'s store failure, `_store`'s mark failure). Both lines
+   now log the error's code (or, for an app's own error, its message): `can't store a file: EACCES`,
+   `can't mark what arrived: no xattr`. The existing quarantine test still finds `no xattr`.
+
+## What was right, and is now pinned (`shared/test/localsend-hardening.js`)
+
+Each group runs the real `core.js` (and, for 1b, the real `wire.js`) over real loopback TLS sockets.
+
+| Group | What the test does | Verdict | Fix | Test | Exit before | Exit after |
+|---|---|---|---|---|---|---|
+| 1 Consent | Nothing written, staged or tokened before an answer; cross-session file id, token, address and post-session reuse are 403; a changed list is asked again; a sender that gives up ends the question with no cooldown | Right | none | group 1 | 1 (the test had to be fixed) | 0 |
+| 1b The question at the app | `wire.js` aborts the prompt's signal on sender gone, page answer and switch off | Right | none | group 1b | 0 | 0 |
+| 2 Where files go | `..`, separators, `:`, NUL, absolute, deep, 400-byte and composed names; an existing file is kept; two same names both arrive; a symlink to a file and to a folder is not written through | Right | none | group 2 | 0 | 0 |
+| 3 Off means off | Off in a held upload: no finish, no session, no timer, no part; port, announce and datagram silent; on again sweeps and the old token is 403 | Right | none | group 3 | 0 | 0 |
+| 4 Limits | Over-size and endless chunked bodies are 400 fast; short body; 30 s idle sender; four sessions then 409; 5 MB JSON; broken JSON; 5001 files; an unwritable folder; 120 connections | One fault | the failed upload's answer (above) | group 4 | 1 (`over: 0`, after 30 s) | 0 |
+| 5 Sending | Refused, redirect (not followed), takes none, vanishes mid-upload (cancel arrives, source bytes and time unchanged) | Right | none | group 5 | 0 | 0 |
+| 6 Discovery | Malformed, 9000-byte, echoed and spoofed datagrams; no rename of a proven device; it moves only after its certificate is seen at the new address; expiry | Right | none | group 6 | 0 | 0 |
+| 7 Privacy | `/info` and an announce carry only the protocol's fields, no home folder, computer name, peers or known list; a store or mark failure logs no file name and no file text | One fault (the log) | the log lines (above) | group 7 | 1 (`the log keeps it: ... can't store private-name.txt`) | 0 |
+
+Removed-rule proofs (scratch copies under `~/orca/tmp`, deleted file by file afterwards):
+`uniquePath`'s free check replaced by `() => true` makes group 2 exit 1 (`keep.txt` gets 500);
+the trailing dots/spaces strip removed makes group 2 exit 1 (`../../evil.txt` gets 500);
+`stop()`'s server close removed makes group 3 exit 1 (the old port still answers 403).
+
+## Reported, not changed
+
+- **The route error log writes the whole request URL** (`_route`'s catch: `${req.method} ${req.url}`), so a
+  rejected upload would keep its `sessionId`, `fileId` and token. It is unreachable today (nothing in
+  `_route` throws for the upload route), so no failing test was written; the Android core already logs
+  `path` without the query (`LocalSendCore.kt:841,867`). Fixing it is `url.pathname` in that one line.
+- **An empty `files` map in the 200 answer is shown as `done`** with nothing sent (`_run` subtracts each
+  skipped file's size). The person sees a finished transfer with 0 bytes; the existing partial case is
+  pinned as done too, so this is an owner's product decision, not a defensive fault.
+- **The Node core has no per-IP connection cap**; the Android core caps 12 per address
+  (`MAX_CONNECTIONS_PER_IP`). One address can hold all 64 connections here.
+- **Android's upload log keeps the exception text** (`LocalSendCore.kt:1080`, `upload: $e`), which for an
+  IO error can carry a MediaStore path with the received file's name - the fault fixed here, on Android.
+- **iOS**: `rg -i localsend ios` finds nothing. The iPhone has no LocalSend core; `Files.swift` only
+  receives a file as any drop. Nothing to compare.
+
+## Not checked
+
+- The Electron dialog: `mac/localsend.js` passes `signal` to `dialog.showMessageBox` (Electron 44); whether
+  that closes an open dialog was not run (the app is never launched here). The wire-level abort is tested.
+- Real devices, multicast on a real network, or the app's UI: all sockets are 127.0.0.1 and the announce
+  is handed to the node as a datagram.
+- A really full disk: an unwritable received folder was used instead (`statfs` can't be made to fail).
+- Open file descriptors after each case: checked as no session and no part file (and no transfer in the staging folder), not with `lsof`.
+- The 30 s idle timeout was exercised for real (one test), so the suite takes about 31 s.

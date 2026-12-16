@@ -101,6 +101,7 @@ loopback registration. This does not exercise multicast or either app's UI.
 ```
 node shared/test/localsend.js           # two Node nodes, a client and a receiver written from the protocol text
 node shared/test/localsend-android.js   # the Kotlin core on a JVM against the Node core (needs Java and Gradle's cache; skipped without)
+node shared/test/localsend-hardening.js # the same core under an untrusted peer: consent, names, off, limits, sending, discovery, privacy
 ```
 
 `core.js` and `LocalSendCore.kt` are TwinDesk's implementation of LocalSend Protocol v2.2
