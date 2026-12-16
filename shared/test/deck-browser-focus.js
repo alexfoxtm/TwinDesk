@@ -5,8 +5,8 @@
 // A case passes only when it exits successfully and reports its full, expected number of checks:
 // an exception in the page, a missing report or a short report fails the run. A known focus fault
 // is an expected failure, reported by name when it starts to pass instead; a new one fails. The
-// whole run is bounded under three minutes, and each case gets its own Chrome profile and a free
-// port, so several suites can run at once on one Mac.
+// whole run is bounded under three minutes, and each run has its own folder for its pages and Chrome
+// profiles, and each case a free port, so several suites can run at once on one Mac.
 // Run with: node shared/test/deck-browser-focus.js
 // CHROME overrides the browser path. Skipped only without Chrome or without WebSocket, and a
 // skipped run proves nothing.
@@ -14,6 +14,7 @@
 
 const { spawnSync } = require('child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -38,6 +39,9 @@ const CASES = Object.keys(EXPECTED);
 const TOTAL_MS = 150000; // the whole suite, under 3 minutes
 const CASE_MS = 60000; // one case
 const root = path.resolve(__dirname, '..', '..');
+// The cases write their pages under os.tmpdir(): a folder per run keeps two checkouts apart.
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'deck-browser-'));
+process.on('exit', () => { try { fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* the system clears it */ } });
 const started = Date.now();
 let passed = 0;
 let total = 0;
@@ -50,7 +54,7 @@ for (const file of CASES) {
   const left = TOTAL_MS - (Date.now() - started);
   if (left <= 0) { notRun.push(file); complete = false; continue; }
   const r = spawnSync(process.execPath, [path.join(__dirname, 'deck-browser', file)], {
-    env: { ...process.env, TWINDESK: root }, encoding: 'utf8', timeout: Math.min(CASE_MS, left),
+    env: { ...process.env, TWINDESK: root, TMPDIR: scratch, TMP: scratch, TEMP: scratch }, encoding: 'utf8', timeout: Math.min(CASE_MS, left),
   });
   const out = r.stdout || '';
   process.stdout.write(out);

@@ -19444,3 +19444,14 @@ After the runs: `ps -A -o pid,command | rg 'user-data-dir=.*/(deck|mixer|msg)-br
 
 - Headless Chrome 159 on this Mac; the bridge is fake and every state is fixture data. No screen reader, accessibility tree or real audio device ran.
 - The exit guard was measured through a child process that exits at once, not through every possible crash path.
+
+# Deck: the keyboard, gesture and no-op-save work without the edit merge (2026-12-16, coordinator)
+
+A review of the whole Deck stack held it for lane 635's second commit, which replayed local edits as functions on top of a pushed layout: a recorded macro, a duplicate, a template and a phone's cancelled tile could each be lost or come back wrong. That commit is left out here and is being redone as a comparison of layouts. So the old limit stands: a phone's push that arrives in the 300 ms before a local edit is saved is ignored, and the save replaces it.
+
+Kept from lane 635: a save is queued only when the layout really changed, the drops recheck their page and cell, a key move is refused during a gesture, and a push during typing is kept.
+
+Changed here:
+
+- Because a push during typing is now kept, the Name field could outlive its page, space or layout, and the next letter renamed another one. Each Name field now finds its own by id and does nothing when it is gone. Two new checks in `shared/test/ui-deck-merge.js`: exit `1` before, `0` after. The window-layout Name has the same change and no test of its own.
+- The Chrome check used fixed folders, so two checkouts testing at once could open each other's page. Each run now has its own folder, removed at the end.
