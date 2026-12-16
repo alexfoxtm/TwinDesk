@@ -847,7 +847,15 @@
         const search = el('input', { type: 'search', class: 'deck-sheet-search', attrs: { placeholder: t('Search actions'), 'aria-label': t('Search actions') } });
         const groups = el('nav', { class: 'deck-sheet-groups', attrs: { 'aria-label': t('Groups') } });
         const list = el('div', { class: 'deck-sheet-list', attrs: { role: 'listbox', 'aria-label': t('Actions') } });
-        const close = () => { shade.remove(); document.removeEventListener('keydown', key, true); if (prev && prev.focus) prev.focus(); };
+        // While the sheet is open it is the only thing the keyboard and the accessibility tree
+        // reach: every other child of body is inert, and Tab and Shift+Tab cycle its own controls.
+        // Each one's own inert value is put back when it closes. A modal root is not something
+        // behind the sheet: a newer modal can open above it, and it must keep its own focus.
+        const behind = [...document.body.children].filter((n) => n !== shade && n.getAttribute('aria-modal') !== 'true');
+        const wasInert = behind.map((n) => n.inert);
+        const inertOn = (on) => behind.forEach((n, i) => { n.inert = on ? true : wasInert[i]; });
+        inertOn(true);
+        const close = () => { shade.remove(); document.removeEventListener('keydown', key, true); inertOn(false); if (prev && prev.focus) prev.focus(); };
         const sheet = el('div', { class: 'deck-sheet', attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('Choose an action') } }, [
           el('header', {}, [el('h2', { text: forMacro ? t('Add a step') : current ? t('Change action') : t('New tile') }), search, UI.button(t('Cancel'), close, 'small')]),
           el('div', { class: 'deck-sheet-body' }, [groups, list]),
@@ -887,7 +895,28 @@
           }));
         }
         function key(e) {
+          // A newer modal opened above the sheet owns the keyboard while it is up: its own
+          // Escape and Tab run, and this sheet's wait until it closes.
+          const active = document.activeElement;
+          if (active && active !== document.body) {
+            const newer = [...document.body.querySelectorAll('[aria-modal="true"]')]
+              .some((n) => n !== sheet && n.contains(active) && n.getClientRects().length);
+            if (newer) return;
+          }
           if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+          if (e.key === 'Tab') {
+            // Tab and Shift+Tab wrap at the sheet's ends, so a stop behind the shade is never
+            // reached. What a person can reach is read on each press: a disabled action is not
+            // a stop, and neither is a hidden one.
+            const items = [...sheet.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+              .filter((n) => !n.disabled && n.getAttribute('tabindex') !== '-1' && n.getClientRects().length);
+            e.preventDefault();
+            if (!items.length) return;
+            const at = items.indexOf(document.activeElement);
+            const step = e.shiftKey ? -1 : 1;
+            (at < 0 ? (e.shiftKey ? items[items.length - 1] : items[0]) : items[(at + step + items.length) % items.length]).focus();
+            return;
+          }
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             const items = [...list.querySelectorAll('.deck-sheet-item:not(:disabled)')];
             if (!items.length) return;
