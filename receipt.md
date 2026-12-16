@@ -1,3 +1,13 @@
+# Audit receipt: permission-matrix audit, round 1/3
+
+- Worktree: `~/orca/tmp/t3-perm-audit`, branch `t3-perm-audit`, base `962b448f` (`docs: integrate the Release matrix row into candidate 6`).
+- Read: coordinator worktree `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-dec11-coordinator-ba-4c6183476d125dfa` (`AGENTS.md`, `docs/permissions.md`).
+- Output: `PERMISSION-AUDIT-R1.md`. This section is the only change to `receipt.md`; the earlier receipts below are kept.
+- Rows and verdicts: URL-scheme gate MATCH, screen sharing MATCH, file bytes MATCH, clipboard text MATCH. No drift.
+- No commit, no push. Checks were reads only (`grep`, `sed`, `git status`).
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 6)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-6`
