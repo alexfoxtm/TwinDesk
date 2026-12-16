@@ -18846,3 +18846,56 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the existing 
 ### Correction from the full suite (2026-12-16)
 
 The note above that `mac/ui-general.js` has no existing test is wrong: `shared/test/i18n-mac-general.js` builds and renders the real page. The full suite on `4f427dfb` gave 555 of 556, with that test at exit `1`: its stand-in switch had no `el`, while the real `UI.switch` (`mac/control.js`) returns `{ el, set, disable }`, and the guarded write reads `el.checked`. The stand-in now has the real shape and reports what its input shows. No page code changed. The test exits `0`.
+
+## Limits
+
+- Synthetic DOM and a stand-in UI kit, not a browser or an accessibility tree; no device input.
+- The fallback cases are the fixture's modeled `hidden`, `inert` and `getClientRects`, not real layout.
+- Only the named shared suites were run, not the hosted gate or any device suite.
+
+# Receipt: the Mixer's Sync row hands the keyboard back when it closes (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3c949637-f2e1f56d51ed49d3`, branch `t3/3c949637`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 5c77598f` to `5c77598f`. No push, no stash.
+- The commit touches only `shared/ui-sound-mix.js`, `shared/test/ui-sound-mix-gear.js`, its `docs/tests.md` row and this receipt, so it applies to `main` (`8a98f6a9`) on its own.
+
+## The fault
+
+A browser run showed that collapsing a speaker's Sync (delay) row while its delay slider had the keyboard left `document.activeElement` on `BODY`. Hiding a focused node blurs it; nothing then claimed the keyboard. The old `focusBack` mapped a hidden delay to its gear, but `.smx-vol` is hidden with the gear inside it when that speaker is switched off, so it found a hidden gear and focused nothing.
+
+## Every way the row closes
+
+| Route | Where the keyboard went before | Now |
+|---|---|---|
+| The gear, clicked to close with the keyboard in the delay | The gear on a real pointer click (the click focuses the button); `BODY` when the click did not focus it (a synthesized click, as a browser test sends) | The gear |
+| Escape from the delay or the gear | The gear (`onKey`) | The gear |
+| A state push that keeps the speaker ticked (render, no rebuild) | The gear (`focusBack` mapped delay to gear) | The gear |
+| A state push that switches the speaker off (the gear hides with `.smx-vol`) | Nothing: `BODY` | The device's tick |
+| A rebuild with the speaker still listed | The rebuilt gear | The rebuilt gear |
+| Opening another row | It is not a closing route: each disclosure is independent | Unchanged |
+
+It also never hands the keyboard behind a shown `[aria-modal="true"]` dialog, and never moves a keyboard that was elsewhere. For this computer's own extra speakers the fallback is that speaker's tick.
+
+## What changed
+
+- `shared/ui-sound-mix.js`: `syncer` takes the row's tick and a "dialog in front" predicate. `show(false)` remembers whether the delay had the keyboard first, and hands it to the gear if that is shown and enabled, else to the tick. `focusBack` does the same for a rebuilt delay, and both stop when a modal is in front.
+- `shared/test/ui-sound-mix-gear.js`: its stub browser now blurs what it hides, like a real one,
+  and new checks cover the gear's click, the speaker switched off, a rebuild, a dialog in front and a keyboard elsewhere.
+- `docs/tests.md`: the Sync gear disclosure row.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Before the fix (scratch copy of `5c77598f`'s mixer, same test) | `node shared/test/ui-sound-mix-gear.js` | `1` (gear click, then tick fallback, then dialog guard) |
+| Sync gear after the fix | `node shared/test/ui-sound-mix-gear.js` | `0` |
+| Mixer a11y | `node shared/test/ui-sound-mix-a11y.js` | `0` |
+| Mixer aria | `node shared/test/ui-sound-mix-aria.js` | `0` |
+| Sound via | `node shared/test/ui-sound-via.js` | `0` |
+| Sound mesh | `node shared/test/sound-mesh.test.js` | `0` |
+| Sound route | `node shared/test/sound-route.test.js` | `0` |
+| Syntax | `node --check shared/ui-sound-mix.js shared/test/ui-sound-mix-gear.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM only: `activeElement` and modeled `hidden`, no paint, accessibility tree, speaker or sound. The real-engine check is the Deck browser harness (`shared/test/deck-browser-focus.js`, lane 599).

@@ -57,7 +57,6 @@ function makeNode(tag, props = {}, kids = []) {
     tag,
     children: [],
     parentNode: null,
-    hidden: false,
     disabled: false,
     checked: false,
     value: '',
@@ -94,6 +93,12 @@ function makeNode(tag, props = {}, kids = []) {
     get attrs() { return Object.fromEntries(attrs); },
     append(...cs) { for (const c of cs) if (c != null) attach(node, c); },
   };
+  // Like a real browser: hiding a node blurs whatever had the keyboard inside it (to the body).
+  let hidden = false;
+  Object.defineProperty(node, 'hidden', {
+    get: () => hidden,
+    set(v) { hidden = !!v; if (hidden) blurWithin(node); },
+  });
   for (const [k, v] of Object.entries(props)) {
     if (k === 'class') node.className = v;
     else if (k === 'text') node.textContent = v;
@@ -478,6 +483,70 @@ assert.notStrictEqual(gearAfter, gearOpen, 'the added speaker rebuilt the gear')
 assert.ok(!visible(control('Delay: Studio monitor')), 'the rebuilt disclosure is collapsed');
 assert.strictEqual(document.activeElement, gearAfter, 'the collapsed delay hands focus to its surviving gear');
 assert.strictEqual(routes.length, routesBeforeCollapse, 'the fallback sends no route');
+
+// ---- Every way the Sync row closes while the keyboard is in it: the gear, Escape, a state push,
+// the speaker being switched off, and a rebuild. Focus never falls to the page body: it goes to
+// that row's gear while the gear is shown and enabled, else to the device's tick. A dialog in
+// front owns the keyboard, so nothing is handed back behind it. (Opening another row is not a way
+// this row closes: each disclosure is independent.)
+const gearNow = () => control('Sync: Studio monitor');
+const delayNow = () => control('Delay: Studio monitor');
+state = peerState(true, 'Studio monitor', 'peer-a');
+mixer.update(state);
+
+// The gear, closing its own row.
+gearNow().onclick();
+delayNow().focus();
+assert.strictEqual(document.activeElement, delayNow(), 'the open delay takes the keyboard');
+gearNow().onclick();
+assert.strictEqual(visible(delayNow()), false, 'the gear hides its row');
+assert.strictEqual(document.activeElement, gearNow(), 'a gear closing its row with the keyboard in it takes it back');
+
+// A state push that unt ticks the speaker hides the gear too: the device's tick gets it.
+gearNow().onclick();
+delayNow().focus();
+state = peerState(true, 'Studio monitor', 'peer-a');
+state.audio.remote.route = [{ id: 'spk1', vol: 0.5 }]; // spk2 switched off
+mixer.update(state);
+assert.strictEqual(visible(gearNow()), false, 'the switched-off speaker hides its gear');
+assert.strictEqual(document.activeElement, tickOf('Studio'), 'a hidden gear hands the keyboard to the device’s tick, never the body');
+
+// A rebuild with the speaker still ticked: the rebuilt gear is the landing place.
+state = peerState(true, 'Studio monitor', 'peer-a');
+mixer.update(state);
+gearNow().onclick();
+delayNow().focus();
+state = peerState(true, 'Studio monitor', 'peer-a');
+state.audio.remote.outs.push(speaker('spk7', 'AirPlay'));
+mixer.update(state);
+assert.ok(visible(gearNow()), 'the rebuilt gear is shown');
+assert.strictEqual(document.activeElement, gearNow(), 'a rebuild hands the keyboard to the rebuilt gear');
+
+// A dialog in front owns the keyboard: a rebuild that would otherwise hand it to the gear
+// leaves it alone.
+state = peerState(true, 'Studio monitor', 'peer-a');
+mixer.update(state);
+gearNow().onclick();
+delayNow().focus();
+assert.strictEqual(document.activeElement, delayNow(), 'the open delay takes the keyboard again');
+const modal = { hidden: false, getClientRects: () => [{}], contains: () => false };
+const realQsa = document.querySelectorAll;
+document.querySelectorAll = () => [modal];
+state = peerState(true, 'Studio monitor', 'peer-a');
+state.audio.remote.outs.push(speaker('spk8', 'AirPlay 2'));
+mixer.update(state);
+if (realQsa) document.querySelectorAll = realQsa; else delete document.querySelectorAll;
+assert.ok(visible(gearNow()), 'the rebuilt gear is shown');
+assert.notStrictEqual(document.activeElement, gearNow(), 'a dialog in front keeps the keyboard from the gear behind it');
+assert.notStrictEqual(document.activeElement, tickOf('Studio'), 'and from the device’s tick');
+
+// The keyboard elsewhere is never moved: collapsing a row leaves an outside control alone.
+const elsewhere = makeNode('button');
+elsewhere.focus();
+state = peerState(true, 'Studio monitor', 'peer-a');
+state.audio.remote.route = [{ id: 'spk1', vol: 0.5 }];
+mixer.update(state);
+assert.strictEqual(document.activeElement, elsewhere, 'a collapse never moves the keyboard that was elsewhere');
 
 // ---- This computer's Play on checkbox and system volume: their row is reparented into a new
 // section on every rebuild, which blurs them, but both keep their node, state and focus. ----

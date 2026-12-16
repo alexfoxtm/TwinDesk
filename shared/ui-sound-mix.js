@@ -76,7 +76,9 @@
 
   // A speaker's sync: a gear that opens a delay slider under the row (0–500 ms).
   let syncSeq = 0; // each gear's row gets its own id, so aria-controls names exactly one
-  function syncer(onCommit, name, bind) {
+  // fallback() is the tick of the row this speaker belongs to, blocked() says a dialog in front
+  // owns the keyboard. Hiding the row under the keyboard must never leave it on the page body.
+  function syncer(onCommit, name, bind, fallback, blocked) {
     let who = name || '';
     const rowId = 'smx-sync-' + (++syncSeq);
     const gear = UI.el('button', { class: 'smx-gear', attrs: { type: 'button', 'aria-label': spoken(t('Sync'), who), title: t('Sync'), 'aria-expanded': 'false', 'aria-controls': rowId } });
@@ -87,15 +89,30 @@
     let timer = null;
     let dragging = false;
     // The row's visibility and the gear's aria-expanded change together, from a click, a render or
-    // Escape. Escape collapses it and gives the keyboard back to the gear, never to a hidden slider.
-    const show = (on) => { row.hidden = !on; gear.classList.toggle('on', on); setAttr(gear, 'aria-expanded', on ? 'true' : 'false'); };
+    // Escape. Whenever the row closes with the keyboard in it, the keyboard goes to the gear if
+    // that is still shown and enabled, else to the row's tick, and never to a hidden slider. A
+    // dialog in front owns the keyboard, so nothing is handed back behind it.
+    const shown = (n) => { for (let x = n; x; x = x.parentNode) if (x.hidden) return false; return true; };
+    const handBack = () => {
+      const tick = fallback && fallback();
+      const to = shown(gear) && !gear.disabled ? gear : tick && shown(tick) && !tick.disabled ? tick : null;
+      if (to) to.focus();
+    };
+    const show = (on) => {
+      const had = !on && !row.hidden && typeof document !== 'undefined' && document.activeElement === input;
+      row.hidden = !on;
+      gear.classList.toggle('on', on);
+      setAttr(gear, 'aria-expanded', on ? 'true' : 'false');
+      if (had && !(blocked && blocked())) handBack();
+    };
     show(false);
     const paint = () => { setText(out, t('{ms} ms', { ms: input.value })); setAttr(input, 'aria-valuetext', out.textContent); input.style.setProperty('--fill', (Number(input.value) / 5) + '%'); };
     const onKey = (e) => {
       if (e.key !== 'Escape' || row.hidden) return;
       e.preventDefault();
+      const onInput = typeof document !== 'undefined' && document.activeElement === input;
       show(false);
-      gear.focus();
+      if (!onInput && shown(gear) && !gear.disabled) gear.focus();
     };
     gear.onclick = () => show(row.hidden);
     gear.onkeydown = onKey;
@@ -235,8 +252,18 @@
     const activeFocus = () => (typeof document !== 'undefined' && document.activeElement && document.activeElement.__smxFocus) || '';
     // A control is focusable only while it and its ancestors are shown, as a browser refuses hidden ones.
     const visible = (n) => { for (let x = n; x; x = x.parentNode) if (x.hidden) return false; return true; };
+    // A dialog in front (the update prompt, a sheet) owns the keyboard: never hand it back behind
+    // one. A dialog this mixer lives inside is not in front of it.
+    const modalInFront = () => {
+      if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return false;
+      try {
+        return [...document.querySelectorAll('[aria-modal="true"], dialog[open]')].some((m) => m && !m.hidden
+          && (!m.getClientRects || m.getClientRects().length)
+          && !(m.contains && m.contains(list)) && !(m.contains && list.contains && list.contains(m)));
+      } catch (_) { return false; }
+    };
     function focusBack(id) {
-      if (!id) return;
+      if (!id || modalInFront()) return;
       const find = (n, want) => {
         if (!n) return null;
         if (n.__smxFocus === want) return n;
@@ -246,11 +273,15 @@
         }
         return null;
       };
+      const usable = (n) => !!n && !!n.focus && visible(n) && !n.disabled;
       let el = find(list, id);
-      // A delay whose disclosure collapsed in the rebuild is hidden: its gear survives, so the keyboard
-      // goes there rather than nowhere.
-      if ((!el || !visible(el)) && /\|delay$/.test(id)) el = find(list, id.replace(/\|delay$/, '|gear'));
-      if (!el || !el.focus || !visible(el)) return;
+      // A delay whose disclosure collapsed is hidden: its gear takes the keyboard if it is still
+      // shown and enabled, else the tick of the row it belongs to (the speaker was switched off).
+      if (!usable(el) && /\|delay$/.test(id)) {
+        el = find(list, id.replace(/\|delay$/, '|gear'));
+        if (!usable(el)) el = find(list, /^dev\|/.test(id) ? id.replace(/\|spk:[^|]+\|delay$/, '|tick') : id.replace(/\|delay$/, '|check'));
+      }
+      if (!usable(el)) return;
       // Focus it again without scrolling the page to it (the same pattern as the mesh sidebar).
       try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
     }
@@ -324,7 +355,7 @@
           const bind = () => life;
           const c = checkbox((on) => set(on ? {} : null), playOn(o.name));
           const vol = volume(null, (v, at) => set({ vol: v }, at), spoken(t('Volume'), o.name), bind);
-          const sync = syncer((ms, at) => set({ delay: ms }, at), o.name, bind);
+          const sync = syncer((ms, at) => set({ delay: ms }, at), o.name, bind, () => c, modalInFront);
           markSpeaker('self', o, c, vol, sync);
           const volEl = UI.el('span', { class: 'smx-vol' }, [...vol.els, sync.gear]);
           const oname = UI.el('span', { class: 'smx-oname', text: o.name });
@@ -451,7 +482,7 @@
           if (!still(at)) return;
           route = route.map((r) => (r.id === o.id ? { ...r, delay: ms } : r));
           setRoute(d, route);
-        }, o.name, bind);
+        }, o.name, bind, () => check, modalInFront);
         const volEl = UI.el('span', { class: 'smx-vol' }, [...vol.els, sync.gear]);
         const oname = UI.el('span', { class: 'smx-oname', text: o.name });
         const r = UI.el('div', { class: 'smx-out' }, [UI.el('label', { class: 'smx-line' }, [c, oname]), volEl]);
