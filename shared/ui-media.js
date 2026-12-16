@@ -1048,7 +1048,11 @@ UI.tab({
         null,
         ...[[bigCopy, tr('Copy')], [bigOpen, tr('Open')], [bigOpenWith, tr('Open with…')], [bigShare, tr('Share')], [bigSave, bigSave.getAttribute('aria-label') || tr('Save')]]
           .filter(([b]) => !b.hidden).map(([b, label]) => [label, () => b.click(), b.disabled]),
-        ...(bigRemove.hidden ? [] : [null, [tr('Remove from the phone'), () => { confirmBig = true; bigRemove.click(); }]]),
+        ...(bigRemove.hidden ? [] : [null, [tr('Remove from the phone'), () => {
+          // The menu arms the toolbar's confirmation; it never removes. The armed toolbar button
+          // is the confirmation, so an already armed one is left alone instead of clicked again.
+          if (!confirmBig) bigRemove.click();
+        }]]),
       ];
       menuBack = back;
       menu = el('div', { class: 'hub-menu', attrs: { role: 'menu' } }, items.map((item) => {

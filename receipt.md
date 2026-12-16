@@ -70,3 +70,58 @@ Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run.
   install.
 - The Chrome profiles, DOM dumps and test logs live under `~/orca/tmp` and are deleted;
   this receipt is the only evidence kept.
+
+---
+
+# Receipt: Photos viewer menu Remove arms the toolbar confirmation
+
+- Branch: `t3/fix-menu-remove-confirmation`, fast-forwarded from `94eb6cd1` to `ae60c2cb`.
+- Base: `ae60c2cb`; the code diff below is on top of it.
+
+## Why
+
+The context menu's Remove item set `confirmBig = true` and then clicked the toolbar's
+`bigRemove`. That handler passes `confirmBig` to `confirmDeletion(ids, armed)`, which
+expects the armed state object `{ phone, trash, ids }`. A boolean is not that object:
+`samePhone(phone, true.phone)` is false, so the call returned `null`, the toolbar showed no
+confirmation, and the menu item silently did nothing. If the button had already been armed,
+the same click would instead have run the removal, skipping an explicit confirmation.
+
+## What changed
+
+`shared/ui-media.js`:
+
+- The menu item now only arms: it calls `bigRemove.click()` when `confirmBig` is empty, and
+  leaves an already armed button alone. The ordinary toolbar handler builds the armed state
+  and paints the prompt; the toolbar button's next click is the confirmation.
+
+`shared/test/ui-media.js`:
+
+- `Photos viewer menu: Remove arms the toolbar confirmation and never removes on its own`
+  (fails on the old code at the armed-label assertion: `Remove` instead of
+  `Remove from the phone?`). It asserts no `media.delete` is sent by the menu, that the
+  toolbar button shows the armed label and danger style, that a second menu use on an armed
+  button sends nothing, and that the toolbar click then sends the one `media.delete`.
+
+`docs/tests.md`: the Photos grid keyboard row now states the menu's Remove behavior.
+
+## Exits
+
+Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only ae60c2cb` (branch at `94eb6cd1`) | `0` |
+| Regression before the fix | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `1` (`33` pass, `1` fail) |
+| ui-media after the fix | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `0` (`34` pass, `0` fail) |
+| Syntax, page | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-media.js` | `0` |
+| Syntax, test | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/ui-media.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The regression is a synthetic DOM in a `vm`, not real browser focus or a real phone.
+- No real data, phone, provider, device, screen, input or contact was used. No signing,
+  stash, push, delegation, network or heavy build was used.
+- No per-worktree install was needed; nothing was built, so there is no build output or
+  DerivedData to remove.

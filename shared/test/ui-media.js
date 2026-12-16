@@ -903,6 +903,36 @@ test('Photos viewer keyboard: Shift+F10 and the Menu key open the context menu a
   assert.equal(f.doc.activeElement, f.closeBtn, 'the item gives the keyboard back before it acts');
 });
 
+test('Photos viewer menu: Remove arms the toolbar confirmation and never removes on its own', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList([{ id: 'a', video: false, at: day, name: 'A.jpg', size: 10 }]);
+  f.tileById('a').onclick();
+  const menu = () => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+  const removeItem = () => menu().querySelectorAll('button').find((b) => b.textContent === 'Remove from the phone');
+  const deletes = () => f.asked.filter((m) => m.t === 'media.delete');
+  const openMenu = () => { f.viewerStage.dispatch('contextmenu', { clientX: 10, clientY: 10 }); assert.ok(menu(), 'the menu opens'); };
+
+  // The menu item arms the ordinary toolbar confirmation: nothing goes to the phone, and the
+  // toolbar button is the one that now asks.
+  openMenu();
+  removeItem().onclick();
+  assert.equal(menu(), undefined, 'an item closes the menu');
+  assert.deepEqual(deletes(), [], 'the menu never removes without a confirmation');
+  assert.equal(f.bigRemove.textContent, 'Remove from the phone?');
+  assert.equal(f.bigRemove.classList.contains('danger'), true, 'the toolbar button shows the armed state');
+
+  // An already armed button is left armed, not clicked again: that second click is the removal.
+  openMenu();
+  removeItem().onclick();
+  assert.deepEqual(deletes(), [], 'the menu does not confirm an armed removal');
+  assert.equal(f.bigRemove.textContent, 'Remove from the phone?');
+
+  // The explicit confirmation is the toolbar button itself.
+  f.bigRemove.onclick();
+  assert.deepEqual(deletes(), [{ t: 'media.delete', ids: ['a'], phone: { deviceId: 'fixture-phone', session: 0 } }]);
+});
+
 test('Photos viewer keyboard: blur, a newer modal, or a closing viewer dismisses the context menu without pulling the keyboard', () => {
   const menu = (f) => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
   const open = (f) => { f.doc.dispatch('keydown', { key: 'ContextMenu' }); assert.ok(menu(f), 'the menu opens'); };
