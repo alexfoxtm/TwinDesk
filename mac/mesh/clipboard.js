@@ -16,7 +16,7 @@ const { Latest } = require('../../shared/clipsync.js');
 const { MeshClipImages, trimPictures } = require('../../shared/clipimage.js');
 const { trimHistory, rememberHistory, historyCopyItem, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned } = require('../clipboard-history.js');
 const { ingressOf, outboundOf } = require('../../shared/hub-route.js');
-const { bindSample, clipboardInfo, readSample } = require('../clipboard-sample.js');
+const { bindSample, clipboardInfo, readSample, readFormats } = require('../clipboard-sample.js');
 const { isSkippedApp } = require('../skip-apps.js');
 
 // A Universal Clipboard item read through the helper (#364): how long a read waits for it.
@@ -466,10 +466,20 @@ class Clip extends EventEmitter {
     const { info, sameItem } = sample;
     if (this._refused(info.changeCount)) return; // the skip list may have been saved during the read
     if (!sameItem() || (c.skipConcealed && typeof sample.concealed !== 'boolean')) return;
-    const text = item ? String(item.text || '') : await this._readText();
+    let text = item ? String(item.text || '') : await this._readText();
     if (!valid()) return;
     if (!item && !await sample.confirm(valid)) return;
     if (this._refused(info.changeCount)) return;
+    // Electron's clipboard read has plain text and PNG pictures. A copy that is only rich text,
+    // TIFF or HEIC looks empty there: the helper reads those forms (clipped the same way).
+    let formats = null;
+    if (!text && !item) {
+      formats = await readFormats(this, info, valid, {
+        picture: this.images.canSend, maxTextBytes: Math.min(P.CLIP_MAX_BYTES, Math.floor(c.maxKB * 1024)),
+      });
+      if (!valid() || !sameItem() || this._refused(info.changeCount)) return;
+      if (formats?.text) text = String(formats.text);
+    }
     if (item?.textBytes > 0) {
       if (this.cfg.skipConcealed && sample.concealed === true) return this._skip('skipped a password (concealed item)');
       return this._skip(`skipped ${Math.round(item.textBytes / 1024)} KB (over ${c.maxKB} KB)`);
@@ -478,7 +488,12 @@ class Clip extends EventEmitter {
       const guards = { sameItem, changeCount: info.changeCount,
         validateRead: () => sample.confirm(valid), validateStart: async () => await sample.confirmStart() && !this.receiving,
         validateSend: sample.confirm, concealment: () => sample.concealed };
-      if (!item) return this._picture(guards);
+      if (!item) {
+        if (formats?.png) return this._picture(guards, Buffer.from(formats.png, 'base64'));
+        if (formats?.pictureTooLarge && this.images.canSend) return this._skip(this.cfg.skipConcealed && sample.concealed === true
+          ? 'skipped a picture marked private' : `skipped a picture over ${P.CLIP_IMAGE_MAX_BYTES / 1048576} MB`);
+        return this._picture(guards);
+      }
       if (item.png) return this._picture(guards, Buffer.from(item.png, 'base64'));
       if (item.pictureTooLarge && this.images.canSend) return this._skip(this.cfg.skipConcealed && sample.concealed === true
         ? 'skipped a picture marked private' : `skipped a picture over ${P.CLIP_IMAGE_MAX_BYTES / 1048576} MB`);

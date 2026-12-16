@@ -15,7 +15,7 @@ const { ClipQueue } = require('../shared/clipqueue.js');
 const { connectionOf } = require('../shared/asked-send.js');
 const { keysLabel } = require('../shared/cursorlock.js');
 const Quiet = require('../shared/quiet.js');
-const { readSample } = require('./clipboard-sample.js');
+const { readSample, readFormats } = require('./clipboard-sample.js');
 const { isSkippedApp } = require('./skip-apps.js');
 
 // Electron 44's clipboard.readText() returns a Promise in the main process (older: a string).
@@ -325,10 +325,20 @@ class Clipboard extends EventEmitter {
     const { info, sameItem } = sample;
     if (this._refused(info.changeCount)) return; // the skip list may have been saved during the read
     if (!sameItem() || (c.skipConcealed && typeof sample.concealed !== 'boolean')) return;
-    const text = item ? String(item.text || '') : await readText();
+    let text = item ? String(item.text || '') : await readText();
     if (!valid()) return;
     if (!item && !await sample.confirm(valid)) return;
     if (this._refused(info.changeCount)) return;
+    // Electron's clipboard read has plain text and PNG pictures. A copy that is only rich text,
+    // TIFF or HEIC looks empty there: the helper reads those forms (clipped the same way).
+    let formats = null;
+    if (!text && !item) {
+      formats = await readFormats(this, info, valid, {
+        picture: this.images.canSend, maxTextBytes: Math.min(P.CLIP_MAX_BYTES, Math.floor(c.maxKB * 1024)),
+      });
+      if (!valid() || !sameItem() || this._refused(info.changeCount)) return;
+      if (formats?.text) text = String(formats.text);
+    }
     const otp = require('../shared/otp.js');
     if (otp.isQuiet(text)) return; // a code copied by itself (Notifications): kept here only
     if (text) otp.noteClipboardText(text);
@@ -353,7 +363,12 @@ class Clipboard extends EventEmitter {
         changeCount: info.changeCount, validateRead: () => sample.confirm(valid),
         validateStart: async () => await sample.confirmStart() && !this.receiving,
         validateSend: sample.confirm, concealment: () => sample.concealed };
-      if (!item) return this._picture(guards);
+      if (!item) {
+        if (formats?.png) return this._picture(guards, Buffer.from(formats.png, 'base64'));
+        if (formats?.pictureTooLarge && this.images.canSend) return this._skip(this.cfg.skipConcealed && sample.concealed === true
+          ? 'skipped a picture marked private' : `skipped a picture over ${P.CLIP_IMAGE_MAX_BYTES / 1048576} MB`);
+        return this._picture(guards);
+      }
       if (item.png) return this._picture(guards, Buffer.from(item.png, 'base64'));
       if (item.pictureTooLarge && this.images.canSend) return this._skip(this.cfg.skipConcealed && sample.concealed === true
         ? 'skipped a picture marked private' : `skipped a picture over ${P.CLIP_IMAGE_MAX_BYTES / 1048576} MB`);

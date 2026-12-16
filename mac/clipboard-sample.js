@@ -74,4 +74,18 @@ async function readSample(clip, why, allowed, options) {
   return { sample, item };
 }
 
-module.exports = { bindSample, clipboardInfo, readSample };
+// Electron's clipboard read has plain text and PNG pictures. The helper reads the same item's
+// other forms too: RTF or HTML as text (pasteboardPlainText), TIFF or HEIC as a PNG. Only asked
+// when the cheap read found neither, so an ordinary copy pays nothing. Null when the helper
+// isn't there or the item changed; an older helper's reply without text or png keeps the old
+// behaviour.
+async function readFormats(clip, info, allowed, { picture = false, maxTextBytes } = {}) {
+  if (!clip.helper?.running || !Number.isInteger(info?.changeCount)) return null;
+  const args = { picture: picture === true, checkFiles: false };
+  if (Number.isFinite(maxTextBytes)) args.maxTextBytes = maxTextBytes;
+  const item = await clip.helper.request('clipboardText', args).catch(() => null);
+  if (!allowed() || !item || item.changed || item.changeCount !== info.changeCount) return null;
+  return item;
+}
+
+module.exports = { bindSample, clipboardInfo, readSample, readFormats };

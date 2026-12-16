@@ -1035,3 +1035,28 @@ test('an out row with no recipients says Copied here, not the selected device', 
   assert.equal(UI.clipRecipientLabel({ dir: 'in', from: 'PC' }, 'Selected'), 'PC');
   assert.equal(UI.clipRecipientLabel({ dir: 'in' }, 'Selected'), 'Selected');
 });
+
+test('a mesh copy that is only RTF or HTML sends as its text', async () => {
+  const { clip, clipboard, helper, texts } = setup();
+  clipboard.text = '';
+  helper.request = async (cmd) => cmd === 'clipboardText'
+    ? { changeCount: 1, text: 'Hello rich' }
+    : localInfo;
+  await clip.sendIfChanged('instant');
+  assert.deepEqual(texts(), ['Hello rich'], 'the helper converts the rich form to text');
+});
+
+test('a mesh copy that is only TIFF or HEIC sends as a PNG picture', async () => {
+  const { clip, clipboard, helper, settings, bus } = setup();
+  settings.clipboard.images = true;
+  clip.images.policy({ images: true }, 'peer');
+  clipboard.text = '';
+  const frames = [];
+  bus.send = (_id, msg) => { frames.push(msg); return true; };
+  helper.request = async (cmd) => cmd === 'clipboardText'
+    ? { changeCount: 1, text: '', png: pngPicture.toString('base64') }
+    : localInfo;
+  await clip.sendIfChanged('instant');
+  assert.equal(frames.filter((m) => m.t === P.T.CLIP_IMAGE).length, 1, 'the picture header goes');
+  assert.equal(frames.filter((m) => m.t === P.T.CLIP).length, 0, 'no text message');
+});
