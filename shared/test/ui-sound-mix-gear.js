@@ -14,8 +14,29 @@
 
 const assert = require('assert');
 
-// The stub browser's focus: one control at a time, as document.activeElement is set here.
+// The stub browser's focus: one control at a time. Like a real browser it refuses to focus a hidden
+// control, and moving or removing a node blurs it (a reparent is a remove and an insert).
 globalThis.document = { activeElement: null };
+
+const walk = (n, out = []) => {
+  out.push(n);
+  for (const c of n.children || []) if (c && c.tag) walk(c, out);
+  return out;
+};
+const visible = (n) => { for (let x = n; x; x = x.parentNode) if (x.hidden) return false; return true; };
+const holds = (root, n) => !!n && walk(root).includes(n);
+const blurWithin = (root) => { if (holds(root, document.activeElement)) document.activeElement = null; };
+function attach(parent, child) {
+  if (!child || !child.tag) return;
+  if (child.parentNode) {
+    const old = child.parentNode;
+    const i = old.children.indexOf(child);
+    if (i >= 0) old.children.splice(i, 1);
+    blurWithin(child);
+  }
+  child.parentNode = parent;
+  parent.children.push(child);
+}
 
 // A minimal DOM: exactly what the mixer builds and updates.
 function makeNode(tag, props = {}, kids = []) {
@@ -25,15 +46,20 @@ function makeNode(tag, props = {}, kids = []) {
   const node = {
     tag,
     children: [],
+    parentNode: null,
     hidden: false,
     disabled: false,
     checked: false,
     value: '',
     title: '',
-    focus() { document.activeElement = node; },
+    focus() { if (visible(node)) document.activeElement = node; },
     // Like the real DOM: setting textContent replaces the children.
     get textContent() { return text; },
-    set textContent(v) { text = String(v); this.children.length = 0; },
+    set textContent(v) {
+      for (const c of node.children) blurWithin(c);
+      text = String(v);
+      node.children.length = 0;
+    },
     innerHTML: '',
     offsetParent: null,
     style: { setProperty(k, v) { node.style[k] = v; } },
@@ -52,7 +78,7 @@ function makeNode(tag, props = {}, kids = []) {
     getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
     hasAttribute: (k) => attrs.has(k),
     get attrs() { return Object.fromEntries(attrs); },
-    append(...cs) { for (const c of cs) if (c != null) node.children.push(c); },
+    append(...cs) { for (const c of cs) if (c != null) attach(node, c); },
   };
   for (const [k, v] of Object.entries(props)) {
     if (k === 'class') node.className = v;
@@ -60,15 +86,9 @@ function makeNode(tag, props = {}, kids = []) {
     else if (k === 'attrs') for (const [a, av] of Object.entries(v)) attrs.set(a, String(av));
     else node[k] = v;
   }
-  for (const c of [].concat(kids)) if (c != null && c !== false) node.children.push(c);
+  for (const c of [].concat(kids)) if (c != null && c !== false) attach(node, c);
   return node;
 }
-
-const walk = (n, out = []) => {
-  out.push(n);
-  for (const c of n.children || []) if (c && c.tag) walk(c, out);
-  return out;
-};
 
 const routes = [];
 const ownCalls = [];
@@ -124,9 +144,10 @@ require('../ui-sound-mix.js');
 const mixer = UI.soundMixer();
 
 const speaker = (id, name) => ({ id, name, def: id === 'spk1' });
-const peerState = (sendOn, secondName = 'Studio display') => ({
+const peerState = (sendOn, secondName = 'Studio display', clientId = 'peer-a') => ({
   link: { state: 'connected' },
   peer: { name: 'Studio', os: 'mac' },
+  client: { id: clientId, name: 'Studio', os: 'mac' },
   audio: {
     send: sendOn,
     receive: false,
@@ -261,6 +282,105 @@ state = peerState(true, 'Studio monitor');
 state.audio.remote.outs.push(speaker('spk3', 'USB speakers'));
 mixer.update(state);
 assert.strictEqual(document.activeElement, outside, 'a rebuild never steals focus from outside the mixer');
+
+// ---- Same speaker id, a different Direct peer: focus belongs to the real client id, not the
+// 'peer' routing sentinel, so a rebuild never hands one peer's tick or volume to another. ----
+const tickOf = (label) => walk(mixer.el).find((n) => n.tag === 'input' && n.getAttribute('type') === 'checkbox' && n.getAttribute('aria-label') === label);
+state = peerState(true, 'Studio monitor', 'peer-a');
+mixer.update(state);
+const tickA = tickOf('Studio');
+tickA.focus();
+assert.strictEqual(document.activeElement, tickA, 'the stub browser focuses the peer tick');
+const routesBeforePeer = routes.length;
+state = peerState(true, 'Studio monitor', 'peer-b');
+state.audio.remote.outs.push(speaker('spk3', 'USB speakers'));
+state.audio.remote.route.push({ id: 'spk3', vol: 1, delay: 0 });
+mixer.update(state);
+assert.notStrictEqual(tickOf('Studio'), tickA, 'the peer change and added speaker rebuilt the row');
+assert.strictEqual(document.activeElement, null, 'another peer’s tick never takes the focus');
+assert.strictEqual(routes.length, routesBeforePeer, 'losing focus sends no route');
+
+const volB = control('Volume: Studio monitor');
+volB.focus();
+assert.strictEqual(document.activeElement, volB, 'the stub browser focuses the peer volume');
+state = peerState(true, 'Studio monitor', 'peer-c');
+state.audio.remote.outs.push(speaker('spk4', 'HDMI'));
+mixer.update(state);
+assert.notStrictEqual(control('Volume: Studio monitor'), volB, 'the peer change rebuilt the volume');
+assert.strictEqual(document.activeElement, null, 'another peer’s volume never takes the focus');
+
+// ---- A focused delay whose disclosure collapses on the rebuild: the keyboard goes to its
+// surviving gear, never to the hidden slider. ----
+state = peerState(true, 'Studio monitor', 'peer-a');
+mixer.update(state);
+const gearOpen = control('Sync: Studio monitor');
+gearOpen.onclick();
+const delayOpen = control('Delay: Studio monitor');
+delayOpen.focus();
+assert.strictEqual(document.activeElement, delayOpen, 'the open delay takes the focus');
+const routesBeforeCollapse = routes.length;
+state = peerState(true, 'Studio monitor', 'peer-a');
+state.audio.remote.outs.push(speaker('spk3', 'USB speakers'));
+mixer.update(state);
+const gearAfter = control('Sync: Studio monitor');
+assert.notStrictEqual(gearAfter, gearOpen, 'the added speaker rebuilt the gear');
+assert.ok(!visible(control('Delay: Studio monitor')), 'the rebuilt disclosure is collapsed');
+assert.strictEqual(document.activeElement, gearAfter, 'the collapsed delay hands focus to its surviving gear');
+assert.strictEqual(routes.length, routesBeforeCollapse, 'the fallback sends no route');
+
+// ---- This computer's Play on checkbox and system volume: their row is reparented into a new
+// section on every rebuild, which blurs them, but both keep their node, state and focus. ----
+const selfRow = () => walk(mixer.el).find((n) => n.className && n.className.split(' ').includes('smx-self'));
+const selfOf = (type) => walk(selfRow()).find((n) => n.tag === 'input' && n.getAttribute('type') === type);
+state = peerState(true, 'Studio monitor', 'peer-a');
+mixer.update(state);
+const selfBox = selfOf('checkbox');
+const selfRange = selfOf('range');
+selfRange.value = '0.42';
+selfBox.focus();
+assert.strictEqual(document.activeElement, selfBox, 'the stub browser focuses this computer’s Play on checkbox');
+state = peerState(true, 'Studio monitor', 'peer-a');
+state.audio.remote.outs.push(speaker('spk5', 'Thunderbolt'));
+mixer.update(state);
+assert.strictEqual(selfOf('checkbox'), selfBox, 'the self checkbox is the same kept node');
+assert.strictEqual(document.activeElement, selfBox, 'the reparented self checkbox keeps the focus');
+selfRange.focus();
+assert.strictEqual(document.activeElement, selfRange, 'the stub browser focuses the system volume');
+state = peerState(true, 'Studio monitor', 'peer-a');
+state.audio.remote.outs.push(speaker('spk6', 'Virtual'));
+mixer.update(state);
+assert.strictEqual(selfOf('range'), selfRange, 'the system volume is the same kept node');
+assert.strictEqual(document.activeElement, selfRange, 'the reparented system volume keeps the focus');
+assert.strictEqual(selfRange.value, '0.42', 'the system volume keeps its value across the reparent');
+
+// ---- Multi-device: focus stays with its own edge and speaker across a rebuild; the Direct
+// sentinel plays no part there. ----
+const meshState = () => ({
+  link: { state: 'connected' },
+  peer: { name: 'Studio', os: 'mac' },
+  audio: {
+    edges: [
+      { id: 'dev-a', name: 'Alpha', os: 'mac', sendOn: true, recvOn: false,
+        remote: { choose: true, custom: true, outs: [speaker('spk1', 'Desk speakers'), speaker('spk2', 'Studio monitor')], route: [{ id: 'spk1', vol: 0.5, delay: 0 }, { id: 'spk2', vol: 0.8, delay: 120 }] } },
+      { id: 'dev-b', name: 'Beta', os: 'win', sendOn: true, recvOn: false,
+        remote: { choose: true, custom: true, outs: [speaker('spk1', 'Desk speakers')], route: [{ id: 'spk1', vol: 0.4, delay: 0 }] } },
+    ],
+  },
+});
+state = meshState();
+mixer.update(state);
+const meshVol = control('Volume: Studio monitor');
+meshVol.focus();
+assert.strictEqual(document.activeElement, meshVol, 'the stub browser focuses the mesh speaker volume');
+const routesBeforeMesh = routes.length;
+state = meshState();
+state.audio.edges[0].remote.outs.push(speaker('spk3', 'USB speakers'));
+state.audio.edges[0].remote.route.push({ id: 'spk3', vol: 1, delay: 0 });
+mixer.update(state);
+const meshVolAfter = control('Volume: Studio monitor');
+assert.notStrictEqual(meshVolAfter, meshVol, 'the added speaker rebuilt the edge’s row');
+assert.strictEqual(document.activeElement, meshVolAfter, 'a mesh edge keeps its own speaker’s focus');
+assert.strictEqual(routes.length, routesBeforeMesh, 'restoring mesh focus sends no route');
 
 // ---- This device's own extra speakers (From): a local speaker rename refreshes the row in place,
 // like a remote one, while a real topology change still rebuilds it. Synthetic outputs only: no
