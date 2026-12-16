@@ -22123,3 +22123,11 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: 801 unlock from the live socket
+
+- When: 2026-12-16.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b` on `t3/801-unlock-live`.
+- mac/main.js: the biometric-unlock link's `t:` arm applies a message only from the live session's primary socket. `welcome` and `closed` keep their arms. shared/unlock-client.js is unchanged.
+- mac/test/unlock-replaced-socket.js slices only that `link.on` from mac/main.js and runs it against a fake peer: no Electron, no main.js require. NODE_PATH=... node mac/test/unlock-replaced-socket.js exited 0. With the `t:` arm restored to `peer.on('t:' + ev, fn)` it exited 1 at "a replaced session does not".
+- docs/tests.md: no matching row, so none was added.
