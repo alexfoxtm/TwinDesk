@@ -159,7 +159,7 @@ final class ShareIn: Feature {
                         if !files.isEmpty {
                             // The owner decided at hello, not whoever is connected when the bytes end.
                             if s.ownerKnown { self.core.files.queue(files, owner: s.owner) }
-                            else { self.core.files.queue(files) }
+                            else { self.core.files.queueAsking(files) }
                         }
                         for t in texts { if on { self.core.clip.sendText(t) } else { self.pendingText.append(t) } }
                         if !files.isEmpty || !texts.isEmpty { self.core.changed() }
