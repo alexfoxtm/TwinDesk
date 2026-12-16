@@ -46,6 +46,8 @@ final class ShareIn: Feature {
         var files: [URL] = []
         var texts: [String] = []
         var route: Link.FileRoute?
+        var owner: ShareOwner?
+        var ownerKnown = true
         var targets = Set<String>()
         var selected = false
         var target = ""
@@ -103,14 +105,17 @@ final class ShareIn: Feature {
                 case "hello":
                     guard !s.hello else { return false }
                     s.hello = true
-                    let st = DispatchQueue.main.sync { () -> (Bool, String, Link.FileRoute?, [Files.ShareTarget]) in
-                        (self.core.connected, self.core.link.host?.name ?? Store.shared.hosts().first?.name ?? "",
-                         self.core.link.fileRoute(), self.core.files.shareTargets)
+                    let st = DispatchQueue.main.sync { () -> (Bool, String, ShareOwner?, Bool, Link.FileRoute?, [Files.ShareTarget]) in
+                        let capture = self.core.files.shareCapture()
+                        return (self.core.connected, self.core.link.host?.name ?? Store.shared.hosts().first?.name ?? "",
+                                capture.owner, capture.known, capture.route, self.core.files.shareTargets)
                     }
-                    s.route = st.2
-                    s.targets = Set(st.3.map(\.id))
+                    s.route = st.4
+                    s.owner = st.2
+                    s.ownerKnown = st.3
+                    s.targets = Set(st.5.map(\.id))
                     reply(["ok": true, "connected": st.0, "to": st.1,
-                           "targets": st.3.map { ["id": $0.id, "name": $0.name] }])
+                           "targets": st.5.map { ["id": $0.id, "name": $0.name] }])
                 case "select":
                     let target = o.str("to", max: 65)
                     let allowed = DispatchQueue.main.sync {
@@ -151,7 +156,11 @@ final class ShareIn: Feature {
                             for text in texts { self.core.clip.sendText(text) }
                             return (true, false)
                         }
-                        if !files.isEmpty { self.core.files.queue(files) }
+                        if !files.isEmpty {
+                            // The owner decided at hello, not whoever is connected when the bytes end.
+                            if s.ownerKnown { self.core.files.queue(files, owner: s.owner) }
+                            else { self.core.files.queueAsking(files) }
+                        }
                         for t in texts { if on { self.core.clip.sendText(t) } else { self.pendingText.append(t) } }
                         if !files.isEmpty || !texts.isEmpty { self.core.changed() }
                         return (on, false)

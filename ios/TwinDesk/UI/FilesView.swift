@@ -33,6 +33,14 @@ struct FilesView: View {
                     .glassCard(tint: .blue)
                 }
 
+                if !core.files.waitingRows.isEmpty {
+                    SectionTitle(text: tr("Waiting to send"))
+                    VStack(spacing: 10) {
+                        ForEach(core.files.waitingRows) { row in waitingRow(row) }
+                    }
+                    .glassCard()
+                }
+
                 Button { openReceived() } label: {
                     HStack {
                         Image(systemName: "folder.fill").foregroundStyle(.blue).glassChip(42, tint: .blue).accessibilityHidden(true)
@@ -106,6 +114,29 @@ struct FilesView: View {
             }
         }
         .disabled(!core.connected)
+    }
+
+    // One waiting share: its name, the computer it is for, and what a person can do with it.
+    private func waitingRow(_ row: WaitingShares.Row) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name).font(.body.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                Text(waitingComputer(row)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if !row.saved { Text(tr("Not saved")).font(.caption2).foregroundStyle(.orange) }
+            }
+            Spacer(minLength: 8)
+            Button(tr("Send…")) { core.files.sendWaiting(row.id) }
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel(tr("Send {name}", ["name": row.name]))
+            Button(tr("Remove"), role: .destructive) { core.files.removeWaiting(row.id) }
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel(tr("Remove {label}", ["label": row.name]))
+        }
+        .frame(minHeight: 44)
+    }
+
+    private func waitingComputer(_ row: WaitingShares.Row) -> String {
+        core.files.waitingComputer(row.computerId) ?? tr("Choose a computer")
     }
 
     private func transfer(_ b: Files.Batch, _ labels: TransferLabelMap) -> some View {

@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 enum DropIn {
     static func take(_ providers: [NSItemProvider], _ core: Core) {
         guard core.connected else { return }
+        // The owner is the one at the drop, not whoever is connected when the bytes are ready.
+        let capture = core.files.shareCapture()
         let group = DispatchGroup()
         var urls: [URL] = []
         let lock = NSLock()
@@ -26,7 +28,9 @@ enum DropIn {
             }
         }
         group.notify(queue: .main) {
-            for u in urls { core.files.adopt(u) }
+            for u in urls {
+                if capture.known { core.files.adopt(u, owner: capture.owner) } else { core.files.adoptAsking(u) }
+            }
             core.files.flushShares()
         }
     }
