@@ -137,9 +137,16 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     func cancelWait() { waitingFor = ""; changed() }
 
     func disconnect() {
-        resumeUntil = .distantPast
-        if role == "host", let w = hostWs { w.send(text(msg(Proto.T.bye))); w.close() }
-        else { link.disconnect() }
+        // Only this phone's resume window: ending B must leave A's alone (resumeFor says whose).
+        if resumeFor.isEmpty || resumeFor == peerId { resumeFor = ""; resumeUntil = .distantPast }
+        if role == "host", let w = hostWs {
+            // End the incoming session now, not when its socket's close callback arrives: a
+            // queued message from it must find no host session to act on.
+            hostWs = nil
+            w.send(text(msg(Proto.T.bye)))
+            w.close()
+            ended()
+        } else { link.disconnect() }
         if link.pair != nil { link.cancelPairing() }
     }
 
@@ -150,16 +157,20 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     }
 
     // Ends what one phone id keeps. A person's Forget ends both directions and any resume; a
-    // refused token ends only the saved pairing we connect with, never the guest token we issued
-    // for the other direction (the Mac's rule, Peer.linkRefused).
-    private func end(_ id: String, _ what: PairEnd) {
+    // refused token ends only the saved pairing that was refused, never the guest token we issued
+    // for the other direction, nor the incoming session that authenticated by itself.
+    private func end(_ id: String, _ what: PairEnd, refused: PairRecord? = nil) {
         if what.ends(resumeFor, id) { resumeFor = ""; resumeUntil = .distantPast }
         if what.ends(waitingFor, id) { waitingFor = "" }
-        if peerId == id && connected {
-            if what.guestRecord { send(msg("peer.forget")) }
+        // The saved record goes before this returns, so a welcome already queued has nothing to
+        // commit. A refusal removes only its exact record; a person's Forget removes the id's.
+        if let refused { _ = core.store.forgetHost(refused, Self.hostsList) }
+        else { core.store.forgetHost(id, Self.hostsList) }
+        if peerId == id && connected && what.guestRecord {
+            send(msg("peer.forget"))
             disconnect()
         }
-        if what.hostRecord { link.forget(id) }
+        if what.hostRecord { link.forget(id, matching: refused) }
         guests = what.guests(guests, id)
         changed()
     }
@@ -215,18 +226,19 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     // A refused token means the other phone forgot this pair: drop only the saved pairing that
     // was refused, not the guest token we issued for the other direction.
     func linkRefused(_ host: Computer) {
-        DispatchQueue.main.async { self.end(host.id, .refused) }
+        DispatchQueue.main.async { self.end(host.id, .refused, refused: PairRecord(host)) }
     }
 
     func linkWelcome(_ host: Computer, _ m: JSON) {
         DispatchQueue.main.async {
             // The welcome can outlive the pairing it belongs to (a Forget or a re-pairing landed
             // meanwhile): then nothing is written back, and a link still on that host ends.
-            guard PairRecord.allows(PairRecord(host), saved: self.core.store.host(host.id, Self.hostsList).flatMap { PairRecord($0) }) else {
+            guard let record = PairRecord(host) else { return }
+            guard PairRecord.allows(record, saved: self.core.store.host(host.id, Self.hostsList).flatMap { PairRecord($0) }) else {
                 if self.link.host?.id == host.id { self.link.disconnect() }
                 return
             }
-            self.resumeUntil = .distantPast
+            if self.resumeFor.isEmpty || self.resumeFor == host.id { self.resumeFor = ""; self.resumeUntil = .distantPast }
             self.role = "guest"
             self.peerId = host.id
             self.peerName = host.name
@@ -234,13 +246,16 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
             self.peerCaps = nil
             self.key = ""
             NSLog("TwinDesk: peer: session with %@", host.name)
-            // A token for the other way (it can connect to us later), and our certificate.
+            // A token for the other way (it can connect to us later), and our certificate. It is
+            // written under the store lock and only while the exact pairing it came from is still
+            // saved, so a Forget or a re-pairing in between cannot bring it back.
             if !self.myFp.isEmpty {
                 let token = Proto.randomHex(32)
                 var g = self.guests
                 g[host.id] = ["name": host.name, "tokenHash": Proto.sha256(Data(token.utf8)).hex, "at": Date().timeIntervalSince1970]
-                self.guests = g
-                self.send(msg("peer.rev", ["token": token, "fp": self.myFp, "port": Int(PeerServer.port)]))
+                if self.core.store.whileSaved(record, Self.hostsList, { self.guests = g }) {
+                    self.send(msg("peer.rev", ["token": token, "fp": self.myFp, "port": Int(PeerServer.port)]))
+                }
             }
             self.send(msg("peer.info", self.info()))
             self.takeOver()
