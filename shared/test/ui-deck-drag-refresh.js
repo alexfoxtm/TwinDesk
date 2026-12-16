@@ -3,9 +3,12 @@
 //   - a tile drag (HTML5 dragstart … drop / dragend) must not have its source detached by a
 //     refresh, or the browser cancels the drag;
 //   - a corner resize (pointerdown … pointermove … pointerup) must not be rebuilt by a refresh,
-//     and a canceled pointer must end the session;
+//     a canceled pointer must end the session, and only the pointer that started it may move
+//     or end it;
 //   - a changed fetch that lands during a gesture is deferred, not lost: it is drawn once the
-//     gesture ends, and an unchanged fetch still draws nothing.
+//     gesture ends through the normal guarded paint (a field being typed in is left alone, and
+//     the tile that had the keyboard gets it back), and an unchanged fetch still draws nothing;
+//   - the window losing focus releases the handlers instead of holding the refresh forever.
 // The synthetic DOM and stand-in UI kit follow shared/test/ui-deck-refresh.js.
 // Run with: node shared/test/ui-deck-drag-refresh.js
 // DECK_SRC points it at another ui-deck.js (a receipt against an older one: the checkout one otherwise).
@@ -343,6 +346,150 @@ async function check(name, fn) {
       const tl = h.page().tiles.find((t) => t.id === 'other');
       assert.deepEqual([tl.x, tl.y], [6, 0]);
     });
+  }
+
+  // 6. Only the pointer that started a resize session moves or ends it: a second finger's
+  //    move, up or cancel is ignored, and the first pointer's own release still ends it.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    h.tile('Mixer').onclick();
+    h.advance(0);
+    const handle = flat(h.tile('Mixer')).find((n) => hasClass(n, 'deck-resize'));
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 29 });
+    h.win('pointermove', { pointerId: 42, clientX: 300, clientY: 300 });
+    h.win('pointerup', { pointerId: 42 });
+    h.win('pointercancel', { pointerId: 42 });
+    h.advance(300);
+    await check('a second pointer cannot move or end the resize session', () => assert.equal(h.saves.length, 0));
+    h.win('pointermove', { pointerId: 29, clientX: 200, clientY: 200 });
+    h.advance(300);
+    await check('the pointer that started it still moves it', () => {
+      const tl = h.page().tiles.find((t) => t.id === 'mix');
+      assert.deepEqual([tl.w, tl.h], [3, 3]);
+    });
+    h.win('pointerup', { pointerId: 29 });
+    const saves = h.saves.length;
+    h.win('pointermove', { pointerId: 29, clientX: 300, clientY: 300 });
+    h.advance(300);
+    await check('and after its own release later moves change nothing', () => assert.equal(h.saves.length, saves));
+  }
+
+  // 7. A deferred draw is the normal guarded paint: it gives the tile that had the keyboard
+  //    its focus back on the new nodes, and shows the latest fetch, not the one that was
+  //    deferred first.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    h.tile('Mixer').onclick();
+    h.advance(0);
+    const src = h.tile('Mixer');
+    h.tile('Volume').focus();
+    src.ondragstart({ dataTransfer: h.transfer() });
+    h.dev().mix[0].level = 0.81;
+    h.tick();
+    await h.settle();
+    h.dev().mix[0].level = 0.61;
+    h.tick();
+    await h.settle();
+    src.ondragend({});
+    await check('a deferred draw keeps the keyboard on the tile that had it', () => {
+      assert.equal(h.document.activeElement.getAttribute('aria-label'), 'Volume');
+      assert.ok(h.stage().contains(h.document.activeElement), 'the focused tile is in the page');
+    });
+    await check('and draws the latest fetch, not the first deferred one', () => assert.equal(barWidth(h.tile('Mixer')), '61%'));
+  }
+
+  // 8. A field focused after the fetch landed is never replaced by the deferred draw; the
+  //    value is drawn on the next tick once the field is left.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    h.tile('Mixer').onclick();
+    h.advance(0);
+    const src = h.tile('Mixer');
+    src.ondragstart({ dataTransfer: h.transfer() });
+    h.dev().mix[0].level = 0.61;
+    h.tick();
+    await h.settle();
+    const label = flat(h.body).find((n) => n.tag === 'input' && n.getAttribute('aria-label') === 'Label');
+    assert.ok(label, 'the selected tile has a Label field');
+    label.focus();
+    src.ondragend({});
+    await check('a deferred draw leaves the field being typed in alone', () => {
+      assert.ok(h.document.activeElement === label, 'the field keeps the keyboard');
+      assert.ok(flat(h.body).includes(label), 'the field is still in the page');
+    });
+    h.document.activeElement = h.document.body;
+    h.tick();
+    await h.settle();
+    await check('and draws the deferred value once the field is left', () => assert.equal(barWidth(h.tile('Mixer')), '61%'));
+  }
+
+  // 9. A canceled resize before any move draws the latest fetch, saves nothing extra and
+  //    keeps the focused tile.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    h.tile('Mixer').onclick();
+    h.advance(0);
+    h.tile('Volume').focus();
+    const handle = flat(h.tile('Mixer')).find((n) => hasClass(n, 'deck-resize'));
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 29 });
+    h.dev().mix[0].level = 0.81;
+    h.tick();
+    await h.settle();
+    h.dev().mix[0].level = 0.61;
+    h.tick();
+    await h.settle();
+    const saves = h.saves.length;
+    h.win('pointercancel', { pointerId: 29 });
+    await check('a canceled resize before a move draws the latest value, saves nothing and keeps the focused tile', () => {
+      assert.equal(barWidth(h.tile('Mixer')), '61%');
+      assert.equal(h.saves.length, saves);
+      assert.equal(h.document.activeElement.getAttribute('aria-label'), 'Volume');
+    });
+  }
+
+  // 10. The window losing focus can swallow a pointer's end: it must release the handlers so
+  //     the refresh is not held forever, and draw what was deferred.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    h.tile('Mixer').onclick();
+    h.advance(0);
+    const handle = flat(h.tile('Mixer')).find((n) => hasClass(n, 'deck-resize'));
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 29 });
+    h.win('pointermove', { pointerId: 29, clientX: 200, clientY: 200 });
+    h.advance(300);
+    h.dev().mix[0].level = 0.9;
+    h.tick();
+    await h.settle();
+    const saves = h.saves.length;
+    h.win('blur', {});
+    await check('a window blur releases the resize handlers and draws the deferred state', () => {
+      assert.equal(barWidth(h.tile('Mixer')), '90%');
+      h.win('pointermove', { pointerId: 29, clientX: 300, clientY: 300 });
+      h.advance(300);
+      assert.equal(h.saves.length, saves);
+    });
+  }
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    const src = h.tile('Mixer');
+    src.ondragstart({ dataTransfer: h.transfer() });
+    h.dev().mix[0].level = 0.9;
+    h.tick();
+    await h.settle();
+    h.win('blur', {});
+    await check('a window blur during a tile drag releases it and draws the deferred state', () => assert.equal(barWidth(h.tile('Mixer')), '90%'));
   }
 
   const failed = results.filter((r) => !r.ok);

@@ -60,6 +60,7 @@
       let dragging = false;
       let resizing = false;
       let stale = false;
+      let dragBlur = null; // the window blur that ends a held drag if the window loses focus
       let can = [];
       let caps = {};
       let saveTimer = null;
@@ -316,8 +317,16 @@
         if (!runs(tl.action)) n.classList.add('cant');
         tileFace(tl, n);
         n.draggable = true;
-        n.ondragstart = (e) => { e.dataTransfer.setData('text/x-deck', tl.id); e.dataTransfer.effectAllowed = 'move'; n.classList.add('dragging'); dragging = true; };
-        n.ondragend = () => { n.classList.remove('dragging'); dragging = false; flushStale(); };
+        n.ondragstart = (e) => {
+          e.dataTransfer.setData('text/x-deck', tl.id);
+          e.dataTransfer.effectAllowed = 'move';
+          n.classList.add('dragging');
+          dragging = true;
+          if (dragBlur) window.removeEventListener('blur', dragBlur);
+          dragBlur = () => endDrag();
+          window.addEventListener('blur', dragBlur);
+        };
+        n.ondragend = () => { n.classList.remove('dragging'); endDrag(); };
         n.onclick = () => { if (selId !== tl.id) tryNote = ''; selId = tl.id; draw(); focusSel(); };
         n.onkeydown = (e) => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); n.onclick(); }
@@ -342,36 +351,65 @@
         const r = grid.getBoundingClientRect();
         const cw = r.width / p.cols, ch = r.height / p.rows;
         let last = `${tl.w}x${tl.h}`;
+        // Only the pointer that started this session moves or ends it: another finger's
+        // pointermove, pointerup or pointercancel is ignored.
+        const pid = e.pointerId;
+        const mine = (ev) => pid == null || !ev || ev.pointerId == null || ev.pointerId === pid;
         const move = (ev) => {
+          if (!mine(ev)) return;
           const w = Math.max(1, Math.min(M.SPAN, Math.floor((ev.clientX - r.left) / cw) - tl.x + 1));
           const h = Math.max(1, Math.min(M.SPAN, Math.floor((ev.clientY - r.top) / ch) - tl.y + 1));
           if (`${w}x${h}` === last) return;
           last = `${w}x${h}`;
           change(() => { L = M.resize(L, tl.id, w, h); }, { side: false });
         };
-        const up = () => {
+        function release() {
           window.removeEventListener('pointermove', move);
           window.removeEventListener('pointerup', up);
           window.removeEventListener('pointercancel', up);
+          window.removeEventListener('blur', blur);
           resizing = false;
-          if (!flushStale()) drawSide();
-        };
+        }
+        function up(ev) {
+          if (!mine(ev)) return;
+          release();
+          // A fetch deferred during the session is drawn through the normal guarded paint; if a
+          // field kept it for the next tick, the side is not rebuilt under that field either.
+          if (!flushStale() && !stale) drawSide();
+        }
+        // The window losing focus can swallow the pointer's end: release the handlers so the
+        // refresh is not held forever, and draw what was deferred.
+        function blur() { release(); flushStale(); }
         resizing = true;
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
         window.addEventListener('pointercancel', up);
+        window.addEventListener('blur', blur);
+      }
+      // End a held drag (dragend, a drop, or the window losing focus) and draw its deferred fetch.
+      function endDrag() {
+        dragging = false;
+        if (dragBlur) { window.removeEventListener('blur', dragBlur); dragBlur = null; }
+        flushStale();
       }
       // Draw a fetch that landed mid-gesture, once nothing is held any more. Returns whether it drew.
       function flushStale() {
         if (dragging || resizing || !stale) return false;
-        stale = false;
-        draw();
-        return true;
+        // The same guarded paint as the 3 s refresh: a field being typed in keeps the page, and
+        // the tile that had the keyboard gets it back. A refused draw keeps stale for the next tick.
+        return paint();
       }
       function dropTarget(node, onDrop) {
         node.ondragover = (e) => { if ([...e.dataTransfer.types].includes('text/x-deck')) { e.preventDefault(); node.classList.add('over'); } };
         node.ondragleave = () => node.classList.remove('over');
-        node.ondrop = (e) => { e.preventDefault(); node.classList.remove('over'); const id = e.dataTransfer.getData('text/x-deck'); dragging = false; if (id) onDrop(id); flushStale(); };
+        node.ondrop = (e) => {
+          e.preventDefault();
+          node.classList.remove('over');
+          const id = e.dataTransfer.getData('text/x-deck');
+          dragging = false;
+          if (id) onDrop(id);
+          endDrag();
+        };
       }
       function luminance(hex) {
         const n = parseInt(hex.slice(1), 16);
@@ -1177,26 +1215,32 @@
         }
         return `${s.length}:${(a >>> 0).toString(36)}:${(b >>> 0).toString(36)}`;
       }
+      // Draw a fetch the page has not shown yet. Shared by the 3 s refresh and the draw a held
+      // gesture deferred: a field being typed in is never replaced, and the tile that had the
+      // keyboard is focused again by its id on the new nodes (and nothing else is followed).
+      function paint() {
+        const typing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
+        if (!L || typing) return false;
+        const had = document.activeElement;
+        const tileId = had && had.getAttribute ? had.getAttribute('data-tile') : null;
+        draw();
+        if (tileId) {
+          const again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === tileId);
+          if (again) again.focus({ preventScroll: true });
+        }
+        return true;
+      }
       function refresh() {
         if (asking || !api.deckState) return;
         asking = true;
         const tl = sel();
         Promise.resolve(api.deckState(tl && tl.action.k === 'obs' ? true : tl && (tl.action.k === 'mix' || (tl.action.k === 'slider' && tl.action.what === 'app')) ? 'mix' : false)).then((s) => { dev = s || {}; }).catch(() => {}).finally(() => {
           asking = false;
-          const typing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
           const key = stateDigest(dev);
-          if (!L || typing || (key && key === devKey)) return;
+          if (!L || (key && key === devKey)) return;
           // A drag or resize in progress keeps its nodes; the fetch is drawn when it ends.
           if (dragging || resizing) { stale = true; return; }
-          // The redraw replaces every node: give the tile that had the keyboard its focus back,
-          // and nothing else (a control that was not a tile is not followed).
-          const had = document.activeElement;
-          const tileId = had && had.getAttribute ? had.getAttribute('data-tile') : null;
-          draw();
-          devKey = key;
-          if (!tileId) return;
-          const again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === tileId);
-          if (again) again.focus({ preventScroll: true });
+          paint();
         });
       }
 
