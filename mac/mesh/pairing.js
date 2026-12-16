@@ -96,6 +96,9 @@ class Pairing extends EventEmitter {
     this.paired.push(entry);
     this._save();
     console.log(`[pairing] introduced ${entry.name} (${id}) by the mesh`);
+    // The same pair, a new token: waiting files follow it (mac/mesh/sendset.js). None of the
+    // lifetimes a manual pairing or a Forget would leave behind is listed.
+    if (oldHashes.length) this.emit('grant', { id, oldPairs: oldHashes.map((h) => P.pairIdOfHash(h)), pair: P.pairIdOfHash(entry.tokenHash) });
     this.emit('change');
     return { token, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC, fp: this.id.fp };
   }
