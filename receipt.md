@@ -21275,6 +21275,23 @@ Run: `cd android && ./gradlew :app:testStandardDebugUnitTest --tests "com.twinde
 - `in.ku` with `mods: 8`: `{ t: 'in.ku', code: 'ControlLeft' }`.
 
 `docs/tests.md`'s existing Viewer key modifiers row now says the path is covered by this test, with the file in its command column; no second row.
+# Receipt: a link-local send failure stays quiet (#767)
+
+- Branch: `t3/767-discovery-log` (from fork main `61bcb525`)
+- Files: `mac/discovery.js`, `mac/test/permission-reset-entrypoints.js`, `docs/tests.md`, this receipt. No push, no device, no build.
+
+## Why
+
+`Discovery._send` printed every failed UDP send once, including a self-assigned link-local broadcast (`169.254.x.x`), which macOS answers with `EHOSTUNREACH` or `EHOSTDOWN` when it has no route. Those failures were already ignored for the Local Network flag (`lanBroadcast` is false for `169.254`), so the line was only noise.
+
+## What changed
+
+- `_send` reads `interfaces()` once. When the address is a link-local interface's broadcast and the code is `EHOSTUNREACH` or `EHOSTDOWN`, it returns before the log. Any other failure on that address still logs.
+- A real LAN broadcast failure is unchanged: it logs once (the `address:code` set) and, for a code in `LOCAL_NETWORK_ERRORS`, still sets `localNetwork` false. `EHOSTDOWN` was not added to that set.
+
+## Test
+
+`mac/test/permission-reset-entrypoints.js` gains `discoverySendLog()`, with `console.error` captured: link-local `EHOSTUNREACH` and `EHOSTDOWN` log nothing and leave `localNetwork` true; a LAN `EHOSTUNREACH` logs exactly one line and sets `localNetwork` false; the repeat logs no second line. `docs/tests.md` gains the Discovery send log row.
 
 ## Exits (read from the log)
 
@@ -21338,3 +21355,6 @@ Coverage row updated: `docs/tests.md` · Connection Doctor route.
 | `node shared/test/ci-ws-pin.js` after the workflow edit | 0: `both installs ws@8.23.0, 2 setup-node step(s) read .node-version (22.24.0)` |
 
 `node shared/test/toolchain-pins.js` also ran: it now lists both `test.yml` setup-node steps as `exact node-version = 22.24.0 [node-version-file .node-version]`, and it exits 1 only because this machine runs Node 26.15.0 against the 22.24.0 pin (no Node 22 is installed here), not because of a workflow disagreement.
+| Green | `node mac/test/permission-reset-entrypoints.js` | 0 |
+| Mutant: the link-local skip removed | the same | 1 (`a link-local EHOSTUNREACH is expected and not printed`) |
+| Syntax | `node --check` on both changed JS files | 0 each |

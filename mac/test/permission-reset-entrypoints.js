@@ -248,6 +248,46 @@ function discoveryInterfaceIndependence() {
   }
 }
 
+// A self-assigned link-local broadcast has no route, so its failed send is expected and stays
+// quiet. A real LAN broadcast failure is still printed once and still marks the LAN blocked.
+function discoverySendLog() {
+  const { Discovery } = require('../discovery');
+  const networkInterfaces = os.networkInterfaces;
+  os.networkInterfaces = () => ({
+    en0: [{ family: 'IPv4', address: '192.0.2.1', netmask: '255.255.255.0' }],
+    en1: [{ family: 'IPv4', address: '169.254.10.20', netmask: '255.255.0.0' }],
+  });
+  const logged = [];
+  const error = console.error;
+  console.error = (...args) => logged.push(args.join(' '));
+  try {
+    let reply = null;
+    const discovery = new Discovery({ macId: 'fixture' });
+    discovery.sock = { send(_payload, _port, address, cb) { cb(typeof reply === 'function' ? reply(address) : reply); } };
+
+    reply = { code: 'EHOSTUNREACH' };
+    discovery.probe('169.254.255.255');
+    assert.deepEqual(logged, [], 'a link-local EHOSTUNREACH is expected and not printed');
+    assert.equal(discovery.status.localNetwork, true, 'and it does not mark the LAN blocked');
+
+    reply = { code: 'EHOSTDOWN' };
+    discovery.probe('169.254.255.255');
+    assert.deepEqual(logged, [], 'a link-local EHOSTDOWN is expected and not printed');
+    assert.equal(discovery.status.localNetwork, true);
+
+    reply = { code: 'EHOSTUNREACH' };
+    discovery.probe('192.0.2.255');
+    assert.deepEqual(logged, ['[discovery] send to 192.0.2.255 failed: EHOSTUNREACH'], 'a LAN failure is printed once');
+    assert.equal(discovery.status.localNetwork, false, 'a LAN EHOSTUNREACH still marks access blocked');
+
+    discovery.probe('192.0.2.255');
+    assert.equal(logged.length, 1, 'the same LAN failure is not printed again');
+  } finally {
+    console.error = error;
+    os.networkInterfaces = networkInterfaces;
+  }
+}
+
 async function main() {
   for (const file of ['main.js', 'mesh/main.js']) await entrypoints(file, true);
   for (const file of ['ipc.js', 'mesh/ipc.js']) {
@@ -275,5 +315,6 @@ async function failure() {
   await failure();
   localNetworkEvidence();
   discoveryInterfaceIndependence();
+  discoverySendLog();
   console.log('permission entrypoints: app-owned grants, Location completion and Settings recovery, no automatic resets');
 })().catch((err) => { console.error(err); process.exitCode = 1; });
