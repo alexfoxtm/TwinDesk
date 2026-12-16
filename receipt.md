@@ -17731,3 +17731,55 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-ver
 - The Android Kotlin Desk tests need Gradle and were not run; this is a shared JS change and no heavy build was allowed.
 - No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed, and no build output or DerivedData was produced.
 - The commit is local and was not pushed (held for the coordinator).
+
+---
+
+# Receipt: Cursor arrival wiring and Doctor Link wiring (SubQ test sub-agent, lane 588)
+
+- Worktree: `.t3/worktrees/twindesk/t3-b4643a1b-0f220284b55b32cc`, branch `t3/b4643a1b`, clean checkout at `94eb6cd1` fast-forwarded to `b3a1e8ff` (`git merge --ff-only b3a1e8ff` exited 0). No push.
+- Files: `mac-helper/test/portal-arrival-wiring.swift`, `shared/test/ios-doctor-link-wiring.js`, `docs/tests.md`, this receipt. Head: this commit (the receipt is committed with it).
+
+## Row 1: Cursor portal quick return
+
+`portal-arrival-wiring.swift` compiles the real `Capture.swift` with the surrounding services stubbed (`Flash`, `WindowGrab`, `DragIn`, `Injector`, `Shake`, `emit`, `log`) plus the real pure helper sources, and drives `arrived`, `checkReturn` and `handle(.leftMouseDragged, …)` with in-memory points and `CGEvent`s. No OS event is posted.
+
+- An explicit portal return after 8 pt inward settles at the 40 ms floor; with no inward travel it waits out the cooldown (the deny case).
+- An ordinary edge stays closed 60 ms after a 10 pt inward move and crosses after the 250 ms cooldown (the deny case is the closed window).
+- One drag event is 4 pt, not 8; a second reaches 8. With file drags off the same event counts nothing.
+
+## Row 2: Connection Doctor Check on iPhone and iPad
+
+There is no iOS unit-test target (`ios/project.yml` has no test target), so this is the narrowest feasible check: `ios-doctor-link-wiring.js` reads `ios/TwinDesk/Core/Link.swift` and pins, in the production text, the route recheck, the refused second Check before any send, the opaque token ping and its route/token write, the deadline's fired instant, the arrival-timed pong on the current route before the numeric heartbeat, the refused-write failure, and the socketless/closed route deny.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0). Swift: `xcrun swiftc`, macOS.
+
+| Check | Command | Exit |
+|---|---|---|
+| Cursor wiring | `swiftc -o /tmp/portal-arrival-wiring <sources named in the test header> test/portal-arrival-wiring.swift && /tmp/portal-arrival-wiring` (from `mac-helper/`) | `0` (`portal arrival wiring: ok`) |
+| Doctor Link wiring | `node shared/test/ios-doctor-link-wiring.js` | `0` |
+| Mutant: remove the second `portalAdvanceArrival` | same compile with the scratch `Capture.swift` copy | `1` (early portal settle, ordinary edge after cooldown) |
+| Mutant: `let suppressed = false` (ordinary suppression for portals) | same | `1` (early portal settle, second drag event) |
+| Mutant: `false && portalDragCountsArrival(...)` | same | `1` (second drag event) |
+| Mutant: drop the start guard's `else { return }` | `node shared/test/ios-doctor-link-wiring.js` | `1` |
+| Mutant: `arrivedAt: 0` in the pong arm | same | `1` |
+| Mutant: remove the refused-write failure | same | `1` |
+| Mutant: move the pong after the heartbeat reading | same | `1` |
+| Syntax | `node --check shared/test/ios-doctor-link-wiring.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+All mutants were scratch edits reverted afterwards (`git diff` for `Link.swift` and `Capture.swift` is empty).
+
+## Final row status text
+
+- Cursor portal quick return: `existing` (the proof column keeps "the production call count per move (two overlapping rules at 4 pt) is not asserted").
+- Connection Doctor Check on iPhone and iPad: `existing (model; Link's socket wiring is pinned at source level, not run app-level)`.
+
+## Limits
+
+- No device or simulator, no screen input, no contacts messaged.
+- The ordinary-edge case finds a real outer edge on the running Mac's active displays; it needs at least one active display.
+- Row 2 opens no socket and does not run `Link`: only its source text is pinned. The app-level ping/pong delivery and a second-Check refusal on a live session remain unverified.
+- The two-overlapping-rule production call count is still not asserted: the new test drives the one-to-one helper path, not the Multi-device return list.
+- No package install, heavy build, stash, force, push or delegation. The commit is local.
