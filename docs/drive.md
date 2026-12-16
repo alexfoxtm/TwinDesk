@@ -64,6 +64,9 @@ Each file has an entry in the index: `{p, s, m, h, d, v, by}`.
   `name (conflict from Device YYYY-MM-DD HHMM).ext`, so nothing is lost. A deletion never wins
   against an edit.
 
+The same version with different content (only possible after an index was lost or rolled back) is
+treated as a conflict too, not as "nothing to do": both copies are kept and the devices agree again.
+
 Deleted files stay in the index as tombstones, so the deletion reaches devices that were away. They
 go to the Trash or Recycle Bin, never straight to deletion, and only when the file on disk is still
 the version that was seen. The same applies to the old version of an edited file.
@@ -74,7 +77,11 @@ device in the middle (A meets B, later B meets C).
 ## Scanning
 
 - Recursive `fs.watch`, debounced 1.5 s, plus a full scan every 60 s.
-- A file written in the last 2 s is still being written, so it's looked at again later.
+- A file written in the last 2 s is still being written, so it's looked at again later. That is
+  judged by its mtime; one hours ahead (another device's clock, an archive's timestamps) is not
+  held back forever.
+- A scan that could not see the whole folder (the folder unmounted or gone, a folder it may not
+  read, the file cap reached) records no deletions: what it did not see is not gone.
 - A file whose size and mtime match the index isn't hashed again.
 - Never synced: `.twindesk/`, `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, `Icon\r`, Office and
   LibreOffice lock files (`~$*`, `.~lock.*#`), unfinished downloads (`.crdownload`, `.part`,
@@ -133,7 +140,9 @@ again (`[drive] … came back 3 times within a minute` in the log).
 ### Downloads
 
 Up to 4 files move at once. A download goes to `.twindesk/` inside the Drive folder, is checked
-against its hash, and is renamed into place only if the file there didn't change meanwhile. A
+against its hash, and is renamed into place only if the file there didn't change meanwhile. A file
+already there (the old version, or one that came back while the index still had it deleted) goes to
+the Trash first; nothing is ever renamed over. A
 failed download is tried again with the next index (a `drive.hello` with `again` after 30 s, which
 gets what changed since the last place this side had everything, the failed file included).
 

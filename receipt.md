@@ -20973,3 +20973,52 @@ Each rule was removed alone and the test run:
 # Receipt: a cut-off kept copy at Forget (coordinator, on lane 673)
 
 Forget took an entry out of `<file>.kept` only when the copy parsed, and the usual reason for a copy is that it does not. A copy that cannot be parsed and names the forgotten device now goes whole; one that does not name it stays. `mac/test/store-read.js` exits 1 with the old `mac/store.js` (`Forget A with a cut-off copy`) and 0 with this one.
+
+# Receipt: Drive and shared folders, the faults that would lose a file (lane 705)
+
+- Branch: `t3/705-drive`, from `td/store701` (today's main plus reviewed-soon work).
+- Own files touched: `shared/drive.js`, `shared/foldershare.js`, `shared/test/drive-safety.js` (new), `shared/test/foldershare-multiple.js`. Docs: `docs/drive.md`, `docs/tests.md`.
+- No wire change, no new setting, no new screen. `shared/drive.js`'s bad-index handling (`Safe.writeJson` / `.kept`) is unchanged.
+
+## What was really broken
+
+1. **A scan that could not see everything recorded deletions.** `_scan` walks the folder, then tombstones every index entry it did not see. A `readdir` failure (the Drive folder unmounted or moved, a folder it may not read) just returned from `walk`, and the file cap stopped it, so the rest of the index became tombstones and went out to the peers, which trashed their copies. Fix: one `complete` flag; when the walk stopped for any of those reasons, no tombstones (`if (complete) for (…)`).
+2. **A download could rename over a live file with no expectation.** In `_place`, when the index still had the path deleted (`L.d`) and a file was there (written in the last 2 s, or left by a crash between the rename and the index save), the guard let the rename through and the local file was gone with no Trash copy. Fix: whatever is there goes to the Trash first; if that fails the pull is dropped, never overwritten.
+3. **An mtime hours ahead never settled.** `now - m < SETTLE_MS` is true for every future mtime, so a file from a device whose clock is ahead was never indexed and the 2.5 s retry ran forever. Fix: only a mtime near now counts as "just written" (`Math.abs(now - m) < SETTLE_MS`).
+4. **The same version with different content was "nothing to do".** After an index was lost, two devices can hold the same version vector with different files; `cmp` said `eq` and both kept different contents silently, forever. Fix: `eq` with a different hash or deletion state is treated as a conflict, so the loser is kept and both agree again.
+5. **The shared-folder PUT part file.** The check at line 115 was a fixed 20 ms wait for an asynchronous removal, so under load it checked too early (that was the real cause of the one failure). The cleanup could also run before the write stream's open created the file. Fix: the handler waits for the stream's `close` before removing; the test waits for the part file to appear and to be gone, each with a 5 s limit.
+
+## Before and after (scratch copy of `shared/` with td/store701's module, `cp`, no symlink)
+
+`node shared/test/drive-safety.js` on td/store701: 5 fail, 3 pass; on this branch: 8 pass, 0 fail.
+
+| Case | td/store701 | t3/705-drive |
+|---|---|---|
+| 1. Drive folder gone: no deletion | fail (tombstoned everything) | pass |
+| 2. Unreadable folder: no deletion | fail | pass |
+| 3. Returning file kept, not renamed over | fail (overwritten, no Trash copy) | pass |
+| 4. mtime hours ahead syncs; fresh waits | fail (never indexed) | pass |
+| 5. Power cut before the index save | pass (pin) | pass |
+| 6. Lost index, same version, other content | fail (silent divergence) | pass |
+| 7. Hard link: outside name kept | pass (pin) | pass |
+| 8. Long path, clutter, past-the-limit entry | pass (pin) | pass |
+
+`node --test shared/test/foldershare-multiple.js`: passes on both; the range test is new (206 with Content-Range, suffix and open-ended, 416 past the end and backwards) and the upload test no longer sleeps.
+
+## Scale (measured once, `~/orca/tmp`, not a test)
+
+50,000 small files: first scan 9.4 s (index 50,000 files), unchanged scan 1.4 s, scan after one edit 2.4 s, index 7.4 MB. No stall.
+
+## What belongs to another lane
+
+- `mac/drop.js` / `mac/folder-sync.js` (Galaxy → Mac folder sync) is not mine and was not changed; its test still passes.
+- `shared/ui-drive.js`, `shared/folders-host.js`, `mac/shared-folder-settings.js` are shared-folder UI; I read them and left them alone.
+- Nothing in `android/`, `ios/`, `web/`, `mac/mesh/main.js`, pairing, link or pairsync files was touched.
+
+## What was not checked
+
+- A real power cut and a real full disk: a crash is simulated by dropping the instance without its save; a full disk was not made.
+- A device returning after months, and a clock wrong by hours across a whole sync: the mtime-ahead case is tested on one engine; the conflict winner under skew is covered by the existing conflict tests.
+- Case-only renames, composed/decomposed accents and a three-device ring: a case-only rename was run by hand on this case-insensitive volume (old name to the Trash, content kept under the new one); no test was added, as these groups need a fix to justify one.
+- Group 5's watchers and timers after a switch-off: `stop()` closes the watcher and clears the timers in code; no new test asserts it.
+- `mac/test/*` beyond `shared-folder-settings.test.js` was not run.
