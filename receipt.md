@@ -22123,3 +22123,10 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: lane 805 share wake live socket
+
+- Branch: `t3/805-share-wake`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `mac/main.js` `setupHub`: `SHARE_OFFER`, `SHARE_SET`, `tether.state`, and `phonenet.state` load the hub only from the live primary socket. Direct rule matches `mac/input.js`: no session accepts an unreleased context; otherwise `ctx.ws` is the current socket and a carried `ws` is absent or that socket. Android-only and `m.can === true` stay. The `client` listener is unchanged.
+- Test: `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/share-wake-replaced-socket.js` exited 0 (7 pass).
+- `docs/tests.md` unchanged. Not pushed.
