@@ -717,6 +717,88 @@ test('Escape or Cancel closes an inline Rename or Move, sends nothing, keeps the
   }
 });
 
+test('a same-folder refresh returns a row checkbox to the same device, folder, row and kind', () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  const a = f.checkOf(f.rowByName('a.txt'));
+  a.focus();
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  const again = f.checkOf(f.rowByName('a.txt'));
+  assert.notEqual(again, a, 'the rebuild replaced the node');
+  assert.equal(f.document.activeElement, again, 'focus follows the same row into its new node');
+  assert.notEqual(f.document.activeElement, f.checkOf(f.rowByName('b.txt')), 'not a different row');
+
+  // A control outside the list keeps its keyboard.
+  f.saveBtn.focus();
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  assert.equal(f.document.activeElement, f.saveBtn, 'a control outside the list is never moved');
+
+  // The same name as another kind is not the same row.
+  f.checkOf(f.rowByName('a.txt')).focus();
+  f.deliverList('', [{ name: 'a.txt', dir: true }, { name: 'b.txt', dir: false }]);
+  assert.equal(f.document.activeElement, f.document.body, 'a name that changes kind is not followed');
+
+  // The same name in another folder is not the same row.
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'Sub', dir: true }]);
+  f.checkOf(f.rowByName('a.txt')).focus();
+  f.clickNode(f.rowByName('Sub').label);
+  f.deliverList('Sub', [{ name: 'a.txt', dir: false }]);
+  assert.equal(f.document.activeElement, f.document.body, 'a name in another folder is not followed');
+
+  // The same name after a device change is not the same row either.
+  f.deliverList('Sub', [{ name: 'a.txt', dir: false }]);
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.checkOf(f.rowByName('a.txt')).focus();
+  f.state.hub.deviceId = 'another-phone';
+  f.changeDevice();
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  assert.equal(f.document.activeElement, f.document.body, 'a name on another device is not followed');
+});
+
+test('a same-folder refresh never pulls the keyboard into an inline field from outside, even from a pending callback', async () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.clickNode(f.renameBtn);
+  await f.tick();
+  const input = f.inputByLabel('New name');
+  assert.equal(f.document.activeElement, input, 'opening the field focuses it');
+
+  // The field had the keyboard, so a rebuild keeps it there.
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  await f.tick();
+  const again = f.inputByLabel('New name');
+  assert.notEqual(again, input, 'the rebuild replaced the field');
+  assert.equal(f.document.activeElement, again, 'the keyboard follows the field that had it');
+
+  // The person moves away before the rebuild: the rebuilt field stays out of the way.
+  f.saveBtn.focus();
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  await f.tick();
+  assert.equal(f.document.activeElement, f.saveBtn, 'a rebuilt field does not take the keyboard back');
+
+  // Even when the person moves after the rebuild but before its pending callback runs.
+  const current = f.inputByLabel('New name');
+  current.focus();
+  f.deliverList('', [{ name: 'a.txt', dir: false }]);
+  f.saveBtn.focus();
+  await f.tick();
+  assert.equal(f.document.activeElement, f.saveBtn, 'a pending callback does not take the keyboard back');
+
+  // A valid submit still sends exactly one action and its refresh does not reopen the field.
+  const before = f.asked.filter((m) => m.t === 'fs.do').length;
+  const field = f.inputByLabel('New name');
+  field.focus();
+  field.value = 'b.txt';
+  f.key(field, 'Enter');
+  assert.equal(f.asked.filter((m) => m.t === 'fs.do').length, before + 1, 'a valid submit still sends one action');
+  assert.equal(f.inputByLabel('New name'), undefined, 'the field closes');
+  f.deliverList('', [{ name: 'b.txt', dir: false }]);
+  await f.tick();
+  assert.equal(f.inputByLabel('New name'), undefined, 'the refresh does not reopen it');
+  assert.equal(f.document.activeElement, f.document.body);
+});
+
 test('an invalid Rename stays open and focused, an unchanged name returns to Rename, and a pruned choice does not reopen', async () => {
   const f = mountPfiles();
   f.deliverList('', [{ name: 'a.txt', dir: false }]);
