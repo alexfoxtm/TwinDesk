@@ -20200,3 +20200,73 @@ Environment for every Gradle run: `ANDROID_HOME=$HOME/Library/Android/sdk`,
   `Files` waiting-files/onWelcome, `Link` onWelcome) were not edited. `Peer`'s ticker was read:
   it is already gated by `peerTimerNeeded`. No idle fix was found needed in them.
 - Manufacturer Bluetooth/radio behaviour is not observable in a unit test.
+## Lane 656: Android phone controls for TalkBack and large text (2026-12-16)
+
+- Worktree `.t3/worktrees/twindesk/t3-e5317795-...`, branch `t3/656-android-a11y`, base `a0a0439a` (current main).
+- Deliverable: `PageSemanticsTest.kt` (new, kept as a regression test), `ShadowEnvironmentManager.java` (the Robolectric shadow the test needs), the fixes below, and this receipt. No push, no device, no screen input.
+- Prior a11y work already on main was checked first and not redone: `e07d294f` (settings switches named), `b3d02ed2` (ToggleRow detail), `e34a0583` (media transport names), `56ec2918` (their merge). `62673380` (Deck grid tab order) is not on this base.
+
+### The measurement
+
+The real `App` shell (`App(core, 0, focusGains)`) is composed in a Robolectric `ComposeView` at 360dp width with a real `Core` and a synthetic connected computer (`Host` written into `Link`, `Deck.offered` on). Every `Tab` is opened in turn without and with that computer, and the Overview tile editor is opened by pressing its Edit button. The merged semantics tree is walked (what TalkBack sees), and each clickable, toggleable, tab or expandable node is checked for: a name that is not a bare glyph, a role (a toggle must be Switch/Checkbox/RadioButton; a tab must carry `selected`; an expander a role), a 48dp touch area, no partial overlap between two controls' touch areas (more than a quarter of the smaller one), and at font scale 2.0 no height overflow of a clickable's text. A node marked `InvisibleToUser` is not a stop. The frame clock is driven explicitly (`BroadcastFrameClock`), so the result does not depend on the order of the test methods.
+
+Exit code before the fixes (the same tree, fixes reversed): `1`.
+- Every main page, role/name/overlap: 66 findings (57 role, 5 name, 4 overlap).
+- Font scale 2.0: 86 findings (57 role, 5 name, 20 clip, 4 overlap).
+- `./gradlew :app:testFullDebugUnitTest --tests '*PageSemanticsTest' --offline` exit `1`.
+
+Exit code after: `0` for both test methods, and `0` for the whole Android unit suite (`./gradlew :app:testFullDebugUnitTest --offline --continue --max-workers=4`, BUILD SUCCESSFUL).
+
+### The list (each entry fixed, or left and why)
+
+Counts are occurrences across the two runs; the same site is counted once per run. All are fixed unless the line says otherwise.
+
+Name:
+- `[name] Cursor: <no name>` x6 - fixed. The four `LayoutPicker` slots are now `Role.Button`; the three empty ones are named by their side's arrow ("Left arrow", "Right arrow", "Up arrow", "Down arrow"), the chosen one by the computer's name.
+- `[name] Overview: <no name>` x4 - fixed. The tile editor's round buttons now pass a name ("Remove", "Add", "Left arrow", "Right arrow").
+
+Role and state:
+- `[role] Cursor: <no name>` x6 and `Cursor: Fixture Mac` x2 - fixed. Same `LayoutPicker` slot: `Role.Button`.
+- `[role] General: General / Connections / Permissions / Security / Appearance ...` x20 - fixed. The section row is `Role.Button`.
+- `[role] Media: Play` x8, `Devices` x4, `Previous` x4, `Next track` x4 - fixed. The Play/Devices pill uses `selectable(role = Role.Tab)`, so it also speaks which one is chosen; the transport buttons are `Role.Button`.
+- `[role] Notifications: Block list` x4, `Allow list` x4 - fixed. `Choice` uses `selectable(role = Role.Tab)`, so the chosen list is spoken.
+- `[role] Overview: Its screen / Voice typing / Touchpad / Send files` x4 each, and `Gamepad, Air mouse, Presentation, Send clipboard, Play, Next track, Sound, Webcam, Mouse, Open Deck, Share sound, Share mic, Notifications, Clipboard history, Notification history` x2 each - fixed. A shortcut tile is `Role.Button`. The same line covers the "Add" chips in the editor.
+- `[role] Overview: Remove Its screen / Send files / Touchpad / Voice typing` x2 each - **left, documented exception**. The 24dp corner badge is a visual shortcut for sighted users; growing it to 48dp would cover the tile and its neighbours (the overlap rule), so it is marked `InvisibleToUser` and the tile itself now offers the same `Remove` custom action to TalkBack.
+
+Overlap:
+- `[overlap] Overview: Its screen / Voice typing / Touchpad / Send files and Remove ...` x2 each - **left, same exception**. The badge's expanded 48dp touch area overlaps the tile; with the badge out of the accessibility tree there is no overlapping stop, and the visual shortcut stays 24dp.
+
+Text at font scale 2.0:
+- `[clip] Overview: Its screen / Voice typing / Touchpad / Send files` x2 each - fixed. The tile grid's cell grows with the system font scale, so the name has room.
+- `[clip] Clipboard: Open` x2, `Notifications: Open` x2 - fixed. The history Open button no longer forces a 40dp height; it grows with its text.
+- `[clip] Notifications: Block list` x2, `Allow list` x2 - fixed. `Choice` uses `heightIn(min = 36.dp)`.
+- `[clip] Media: Play` x2, `Devices` x2 - fixed. `Segments` uses `heightIn(min = 38.dp)`.
+
+### Fixes by file
+
+- `Ui.kt`: `LayoutPicker` slots are buttons named by side; `MacRow`'s clickable row is `Role.Button`.
+- `MainActivity.kt`: the General section row is `Role.Button`.
+- `AppCards.kt`: `Choice` is `selectable(role = Role.Tab)` and grows past 36dp.
+- `MediaPage.kt`: `Segments` is `selectable(role = Role.Tab)` and grows past 38dp; the transport `RoundButton` is `Role.Button`.
+- `HistoryView.kt`: the history `Open` button no longer fixes its height.
+- `Tiles.kt`: the tile grid follows the font scale; tiles and Add chips are `Role.Button`; the editor `RoundButton` is named and has an explicit 48dp touch area around its 38dp circle; the remove badge is `InvisibleToUser` and the tile carries the `Remove` custom action; the size `Segments` is `selectable(role = Role.Tab)`.
+
+New strings: none. Existing "Left arrow", "Right arrow", "Up arrow", "Down arrow", "Remove" and "Add" are reused, so no catalog changed.
+
+### Mutation table (one fix of each kind removed in a scratch copy)
+
+| Kind | Fix removed | Exit | What the test reported |
+|---|---|---|---|
+| 1 name | `LayoutPicker` slot's side description | `1` | 3 `[name]` (empty slots) |
+| 2 role/state | `Segments`' selected state (`selectable` -> `clickable(role = Role.Tab)`) | `1` | 4 `[role] ... is a tab without its selected state` |
+| 3 touch area | the remove badge's `InvisibleToUser` (kept named and roled) | `1` | 4 `[overlap]` at scale 1, 3 at scale 2 |
+| 4 large text | the tile grid's font-scale sizing | `1` | 8 `[clip]` in the font test; the other test passed |
+
+### Documented exceptions and limits
+
+- The remove badge is the one left: 24dp is its drawing, its touch area is the framework's 48dp expansion, and that expansion overlaps the tile. It is removed from the accessibility tree instead of being grown, and the tile's `Remove` action replaces it.
+- `SwitchRow` without `rowToggle` stays two stops (its text, then its named switch): the earlier a11y change (`e07d294f`) chose naming over merging, and this lane does not redo it.
+- Horizontal text overflow is not asserted: Robolectric's stand-in font has no real glyph widths, and it reports a width overflow even at font scale 1.0 where the text visibly fits. Only height overflow is checked. Ellipsized single-line labels at 2.0 are therefore not proven.
+- Nodes scrolled out of view (empty clipped touch bounds) are not judged for size.
+- Not opened: peer mode (another phone), the viewer activities (`ViewerActivity`, `RemoteActivity`, Deck full screen), dialogs and sheets that another action opens, the tablet/wide layout (the Dock), and the TV app. Those were checked by reading only.
+- No real TalkBack, device, emulator or screen input was used; the nine languages and RTL were not exercised. The test runs in English.

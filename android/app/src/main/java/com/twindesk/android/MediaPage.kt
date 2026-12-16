@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -50,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,16 +77,18 @@ fun MediaPage(core: Core, v: Int) {
     if (tab == "play") PlayTab(core, name) else DevicesTab(core, name)
 }
 
-// Two or more tabs in a pill, the selected one filled (TwinDesk's segmented control).
+// Two or more tabs in a pill, the selected one filled (TwinDesk's segmented control). Each is a
+// tab, so TalkBack says which one is chosen.
 @Composable
 private fun Segments(items: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(pal.chip).padding(4.dp)) {
         for ((id, label) in items) {
             val on = id == selected
             Box(
-                Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(50)).background(if (on) pal.card else Color.Transparent).clickable { onPick(id) },
+                Modifier.weight(1f).heightIn(min = 38.dp).clip(RoundedCornerShape(50)).background(if (on) pal.card else Color.Transparent)
+                    .selectable(selected = on, role = Role.Tab) { onPick(id) },
                 contentAlignment = Alignment.Center,
-            ) { Text(label, color = if (on) pal.text else pal.muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, fontSize = 14.sp) }
+            ) { Text(label, color = if (on) pal.text else pal.muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp)) }
         }
     }
 }
@@ -171,7 +176,7 @@ private fun RoundButton(icon: ImageVector, label: String, enabled: Boolean, big:
     Box(
         Modifier.size(width = if (big) 112.dp else size, height = size).clip(if (big) RoundedCornerShape(28.dp) else CircleShape)
             .background(if (big) pal.accent.copy(alpha = if (enabled) 1f else 0.35f) else pal.chip)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, tint = if (big) Color.White else pal.text.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(if (big) 30.dp else 24.dp)) }
 }
