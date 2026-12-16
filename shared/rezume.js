@@ -163,6 +163,7 @@ class ReZume extends EventEmitter {
   _reset(ended) {
     if (ended) {
       this.peerPolicy = null;
+      this.sent.clear(); // the offers of that session are gone: a take for one is answered as gone
       this._live('stop'); // what we shared, and what of theirs is mounted here
     }
     this.out = null;
@@ -185,9 +186,10 @@ class ReZume extends EventEmitter {
   }
 
   // Windows go between two computers, only while the switch is on and this side can stream them.
+  // A phone is not a computer (an iPhone's os is not Android, so it is left out by name).
   _windowsOn() {
     const peer = this.link.peer();
-    return !!(this.window && this.cfg().windows && peer && peer.os !== P.OS.ANDROID);
+    return !!(this.window && this.cfg().windows && peer && !P.isPhoneOs(peer.os));
   }
 
   _canSendWindows() {
@@ -271,7 +273,8 @@ class ReZume extends EventEmitter {
   apply() {
     const c = this.cfg();
     if (this.link.peer()) this.link.send(this._policyMsg());
-    if (!c.on || !c.receive) this._drop(true);
+    // Off (here or there): nothing of theirs is kept, and a document asked for is not opened late.
+    if (!c.on || !c.receive) { this._drop(true); this.waiting = null; }
     else if (this.incoming && !this._shows(this.incoming)) this._drop(true);
     if (this.out && !(c.on && c.send)) this._clearOut();
     if (this.out && this.out.kind === 'window' && !this._canSendWindows()) this._clearOut();
@@ -287,8 +290,9 @@ class ReZume extends EventEmitter {
   _timers() {
     const c = this.cfg();
     const peer = this.link.peer();
-    // Looking here: to offer (the other side takes them) or for the tray's Send to (push).
-    const look = !!(peer && c.on && c.send && ((this.peerPolicy && this.peerPolicy.on) || c.tray));
+    // Looking here: to offer (the other side takes them) or for the tray's Send to (push), and only
+    // while the other side's ReZume is on: off there, nothing is read here (nor for a phone off).
+    const look = !!(peer && c.on && c.send && this.peerPolicy && this.peerPolicy.on);
     const tick = () => this._tickNow();
     if (look && !this.timer && !this.watching) {
       if (this.watch) {
@@ -461,7 +465,20 @@ class ReZume extends EventEmitter {
     const peer = this.link.peer();
     const a = this.last && Date.now() - this.last.seenAt < TTL_MS ? this.last : null;
     if (!peer || !this.enabled || !a) return false;
+    const c = this.cfg();
     const pp = this.peerPolicy;
+    // Neither the Send switch nor the other side's ReZume being off is passed over, not even by a
+    // phone opened through wireless debugging.
+    if (!c.send) {
+      this.message = 'Sending from this computer is off';
+      this.emit('change');
+      return false;
+    }
+    if (!pp || !pp.on) {
+      this.message = !pp ? '{name} has no ReZume yet: update TwinDesk there' : 'ReZume is off on {name}';
+      this.emit('change');
+      return false;
+    }
     // A phone with wireless debugging opens a tab at once, whatever it can do itself.
     const adb = peer.os === P.OS.ANDROID && a.kind === 'web' ? this.adb() : null;
     if (adb && adb.ready) {
@@ -471,9 +488,9 @@ class ReZume extends EventEmitter {
         return true;
       } catch (_) { /* through the session below */ }
     }
-    const o = pp && pp.on ? this._pick(a) : null;
+    const o = this._pick(a);
     if (!o) {
-      this.message = !pp ? '{name} has no ReZume yet: update TwinDesk there' : !pp.on ? 'ReZume is off on {name}' : '{name} does not accept this item';
+      this.message = '{name} does not accept this item';
       this.emit('change');
       return false;
     }
@@ -488,6 +505,7 @@ class ReZume extends EventEmitter {
     const s = this.sent.get(id);
     const no = (why) => this.link.send({ t: T.RZ_DONE, id, ok: false, why });
     if (!s) return void no('It isn’t offered any more');
+    this.sent.delete(id); // one answer per offer: a second take is answered, never sent twice
     const c = this.cfg();
     if (!c.on || !c.send) return void no('ReZume is turned off on the other device');
     if (s.window || how === 'window') return void this._sendWindow(id, s).catch((e) => no(e.message || 'It couldn’t be sent'));
@@ -646,7 +664,11 @@ class ReZume extends EventEmitter {
       if (how === 'window') o = { ...o, kind: 'window', title: o.appName || o.title };
     }
     if (o.kind === 'web') {
-      await this.open.url(o.url);
+      try { await this.open.url(o.url); } catch (e) {
+        this.message = str(e && e.message, 200) || 'It couldn’t be opened';
+        this.emit('change');
+        return false;
+      }
       this.emit('opened', { title: o.title, how: 'web' });
     } else if (o.kind === 'app') {
       if (!this._canMirror()) {
@@ -728,6 +750,10 @@ class ReZume extends EventEmitter {
     let pkg = '';
     try { pkg = String((await adb.front()) || ''); } catch (_) { pkg = ''; } finally { this.asking = false; }
     if (!/^[\w.]{1,200}$/.test(pkg) || NOT_AN_APP.test(pkg)) return;
+    // Its id is the package, so a dismissal would keep it out for good: it is let go once the app
+    // was left (another came in front), and comes back when it is in front again.
+    if (this.adbFront && this.adbFront !== pkg) this.dismissed.delete('adb-' + this.adbFront);
+    this.adbFront = pkg;
     if (this.incoming && this.incoming.kind === 'app' && this.incoming.app === pkg) return;
     const o = { id: 'adb-' + pkg, kind: 'app', app: pkg, appName: '', title: '', icon: '', at: Date.now() };
     this._fill(o);
@@ -794,6 +820,13 @@ class ReZume extends EventEmitter {
     clearInterval(this.timer);
     clearInterval(this.adbTimer);
     clearTimeout(this.ttl);
+    clearTimeout(this.pokeTimer);
+    this.pokeTimer = null;
+    if (this.watching) { // the front watch is turned off here, not left to the helper
+      this.watching = false;
+      ++this.watchGen;
+      try { this.watch.stop(); } catch (_) {}
+    }
     this.timer = this.adbTimer = null;
   }
 }

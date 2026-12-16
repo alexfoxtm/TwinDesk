@@ -13,8 +13,9 @@ with nothing picked, a phone that is the only device connected is the one. Docum
 which is the selected device's, so the partner is selected while a document goes (as crossing to it
 with the pointer does). App windows and documents edited in place stay one-to-one.
 
-Off until it's turned on (the ReZume tab on a computer, the ReZume page on the phone). Until then
-nothing is read and no permission is asked. It's one switch for the pair: turned on or off on either
+Off until it's turned on (the ReZume tab on a computer, the ReZume page on the phone). Until the
+pair has it on, nothing is read and no permission is asked: while the other side has it off, the
+front app is not read here either. It's one switch for the pair: turned on or off on either
 side, the other follows while they're connected (`pair.sync`, key `rezume`).
 
 ## What goes
@@ -83,7 +84,8 @@ TwinDesk may show over other apps; otherwise its notification rings once.
 In Multi-device, a 2–4 key shortcut on the ReZume tab runs Send to for the device ReZume is with. It is
 registered only while that device is connected and ReZume is on. Clear stays available while a shortcut
 is saved, including when the row is dimmed. A jump shortcut or the cursor lock key is refused, and the
-row names it. A press sends nothing when there is no fresh item, or when ReZume is off on the other side.
+row names it. A press sends nothing when there is no fresh item, when Send from this computer is off, or when
+ReZume is off on the other side (not even a tab opened on a phone through wireless debugging).
 
 ## Protocol
 
@@ -93,4 +95,4 @@ is) (shared/protocol.js). A side offers only
 to one whose `rz.policy` says on, so an older app never gets any. Code: `shared/rezume.js` (core),
 `shared/rezume-shelf.js` (taskbar and notification), `shared/ui-rezume.js` (tab),
 `shared/browsertabs.js`, each platform's `activity.js`, Android's `Rezume.kt`. Live documents: `shared/rzlive.js`; the chooser: `shared/rzpick.js`. Tests:
-`node shared/test/rezume.js`, `node shared/test/rzlive.js`, `node shared/test/docfind.js`.
+`node shared/test/rezume.js`, `node shared/test/rezume-guards.js`, `node shared/test/rzlive.js`, `node shared/test/docfind.js`.

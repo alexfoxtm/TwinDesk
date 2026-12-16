@@ -148,4 +148,4 @@ function create({ cfg }) {
   };
 }
 
-module.exports = { create };
+module.exports = { create, SKIP };

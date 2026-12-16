@@ -404,9 +404,18 @@ const start = (p, a, b) => {
     await b.take();
     assert.deepStrictEqual(expected.slice(-1), [['rz-second', cache]], 'the copy goes to the cache');
     assert.ok(p.sent.b.some((m) => m.t === 'rz.take' && m.id === 'second' && m.how === 'copy'), 'asked for a copy');
-    // the sender's side of a copy: the file goes in the batch the other side expects
-    a._taken(offer.id, 'copy');
-    assert.deepStrictEqual(files.slice(-1), [[file, 'rz-' + offer.id]]);
+    // the sender's side of a copy: the file goes in the batch the other side expects (a fresh offer:
+    // the one above was already taken)
+    a.out = null;
+    await tick(a); now += STABLE_MS + 1; await tick(a);
+    const offer2 = p.sent.a.filter((m) => m.t === 'rz.offer').pop();
+    assert.notStrictEqual(offer2.id, offer.id, 'a new offer');
+    a._taken(offer2.id, 'copy');
+    assert.deepStrictEqual(files.slice(-1), [[file, 'rz-' + offer2.id]]);
+    // an offer answered twice: the second take is answered as gone, and nothing is sent again
+    a._taken(offer2.id, 'copy');
+    assert.deepStrictEqual(files.slice(-1), [[file, 'rz-' + offer2.id]], 'sent once');
+    assert.ok(p.sent.a.some((m) => m.t === 'rz.done' && m.id === offer2.id && m.ok === false), 'the second is answered as gone');
     // closed without an answer: nothing
     answer = null;
     p.bus.b.emit('rz.offer', { ...offer, id: 'third' });
