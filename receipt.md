@@ -15908,3 +15908,34 @@ Each exited 0. Synthetic DOM only. No device, audio or screen reader check.
 - No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. Runs were capped at `timeout 300` s each and finished within them.
 - No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
 - Only these checks ran, not the full hosted gate. Scratch logs were in `~/orca/tmp/t3-97b3d196-lane` and are deleted at finish; this receipt is the only kept evidence.
+
+---
+
+# Receipt: integrate 51509747..6cc775d1 and 51509747..3f49db35 onto 34ad3b2c (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-5c27c956-c1bb9edc01e03660`, branch `t3/integrate-pinned-sidebar-checks`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 34ad3b2c`. No push, no stash.
+- Integrated only `51509747..6cc775d1` (`a1534c57`, `80f85261`, `6cc775d1`) and `51509747..3f49db35` (`3f49db35`) by cherry-pick, in that order. No other commit or hunk from either range was taken. Local commits: `eae153c7`, `230ec396`, `caba1190`, `b7de3fbf`.
+- `receipt.md`: the `34ad3b2c` prefix (15741 lines, md5 `834e0fa684183affc873b5d8fe2bf65a`, ending with the "Phone sound mode group name" section) is byte-identical, and each delta is appended once after it (109 + 34 + 26 lines). No section is duplicated.
+- `docs/tests.md`: every fork row is kept. Three rows are appended once (Display Extend/Mirror, Mirroring mode, Cursor phone input) and the one existing row the delta rewrites (Mac Mesh sidebar focus across a rebuild) keeps its text and gains the new offline Forget sibling case, its receipt and limits. No row is removed or duplicated; the only `-` line in the diff from `34ad3b2c` is that row's old version.
+- Source blobs verified with `git hash-object` against each source commit's tree, all equal: `a1534c57` `mac/ui-display.js` `fe7fb3b0`, `mac/mesh/ui-display.js` `e893362c`, `shared/ui-mirror.js` `84f0597b`, `shared/test/i18n-mac-mirror.js` `a3ef8827`, `shared/test/ui-mac-screen-permission.js` `2b27b599`; `80f85261` `mac/ui-cursor.js` `af032b38`, `mac/mesh/ui-cursor.js` `40bc6f66`, `shared/test/ui-cursor-phone-input-label.js` `c2148815`; `3f49db35` `mac/mesh/test/sidebar-rest.test.js` `6c382325`.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; read from the logs; each check under `timeout 300`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Sidebar pin (offline Forget sibling across a rename) | `node mac/mesh/test/sidebar-rest.test.js` | `0` (11 tests: 11 pass, 0 fail) |
+| Forget | `node mac/mesh/test/forget.test.js` | `0` (9 pass, 0 fail) |
+| Display | `node shared/test/ui-mac-screen-permission.js` | `0` (7 tests: 7 pass, 0 fail) |
+| Mirror | `node shared/test/i18n-mac-mirror.js` | `0` (pass) |
+| Cursor | `node shared/test/ui-cursor-phone-input-label.js` | `0` (pass) |
+| Hotkey | `node shared/test/hotkey-picker.js` | `0` (pass) |
+| UI sound via | `node shared/test/ui-sound-via.js` | `0` (pass) |
+| Whitespace | `git diff --check` | `0` |
+| Conflict markers | `grep -c '^<<<<<<<\|^=======$\|^>>>>>>>' receipt.md docs/tests.md` | none (count `0`) |
+
+## Limits
+
+- The DOM and shell are synthetic (Node vm): the suites read the attributes, labels and focus calls the pages make, not a rendered Mac window, an accessibility tree, a screen reader or real Electron focus and CSS. The offline devices are synthetic peers.
+- No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. Each run finished well within its timeout.
+- No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
+- Only the named Node tests ran, not the full hosted gate or any Mac, Android or iOS build. Scratch logs are in `.lane-scratch/logs/` and are deleted at finish; this receipt is the only kept evidence.
