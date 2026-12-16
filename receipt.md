@@ -1,3 +1,36 @@
+# Assessment receipt: SubQ writer (round 1/3, transfer resume)
+
+- worktree: `~/orca/tmp/t3-resume-scope`
+- branch: `t3-resume-scope`, base `962b448f`
+- head: `962b448f` before this receipt (this receipt is not committed)
+- deliverable: `assess-496-185-resume.md`
+- verdict: **DECLINE-AS-FIX**, reframed as a feature ("Resume interrupted transfers across devices") needing an owner decision on A (Mac durability), B (Android sender) or C (full)
+- direction: assessment only. No code change, no commit, no push, no device.
+
+## What was read
+
+- `AGENTS.md` in the coordinator worktree `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-dec11-coordinator-ba-4c6183476d125dfa`.
+- Upstream #496 (open; the owner said he would work on it; no linked branch or PR).
+- Resume code: `shared/file-resume.js`, `shared/fastfile.js`, `shared/fx2-engine.js`, `shared/fx2.js`, `mac/filesend.js`, `mac/drop.js`, `shared/outbox.js`; `docs/protocol.md:515-531`; `docs/tests.md:205`.
+- Endpoints: `android/.../Files.kt`, `Fx2.kt`; `ios/TwinDesk/Core/Files.swift`, `Fx2.swift`; `android-tv/.../Files.kt`.
+
+## Test results (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| File resume unit | `node shared/test/file-resume.js` | 0 (`file-resume: ok`) |
+| fx2 unit, including the resumed PUT and GET | `node shared/test/fx2.js` | 0 (`fx2: ok`) |
+
+## Not done
+
+No code change, no commit, no push. The assessment is the new file only; this section is the only change to `receipt.md`, and the earlier receipts below are kept.
+
+## Unresolved
+
+The owner decides the scope (A/B/C). Phone-side resume has no test here and no device was used.
+
+---
+
 # Integration receipt: SubQ writer (round 1/3, integrated candidate 6)
 
 - worktree: `~/orca/tmp/t3-integrated-candidate-6`
