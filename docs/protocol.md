@@ -527,7 +527,12 @@ with no pairing identity to tell it apart. Android's `Files.Waiting` names only 
 On iPhone and iPad a waiting share also keeps the computer and pairing it was shared under (its
 id, fingerprint and token). It goes only to that same pair, an unowned share (none was paired) goes
 to the first one, and Forget drops the forgotten computer's shares with their copies in
-`Caches/Outbox`, never the person's original file.
+`Caches/Outbox`, never the person's original file. The waiting list survives a restart: each copy
+has a small record in Application Support holding the computer id and a salted SHA-256 of id,
+fingerprint and token, never the token itself. A record whose copy is gone, is damaged, or no
+longer matches a paired computer is never sent; only our copy is deleted. A record is removed when
+its share is sent, cancelled or forgotten, so a restart cannot send it twice. Cancelling an open
+share prompt deletes its copies too.
 
 - **`file.cancel {id, pause: true}`:** the sender paused its batch. The receiver drops that file as
   for a cancel, ends the batch without `files.done` and remembers its folders.

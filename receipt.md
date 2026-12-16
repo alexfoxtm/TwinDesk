@@ -17862,3 +17862,39 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH=$H
 - Cancelling an open SharePrompt still drops its files without deleting their `Caches/Outbox` copies (pre-existing). They cannot be sent elsewhere.
 - No full Xcode build, simulator, device, signing, `ForkBuild.xcconfig` change, push, stash or delegation was used. The Files logic is checked by the pure decision, a source check, a syntax parse and the FilesView typecheck; its flush/forget bodies were not executed on a device.
 - The commit is local and not pushed.
+
+# Receipt: lane 610, iPhone and iPad waiting shares across a restart
+
+- Base: `12ed17d6` (HEAD after `git merge --ff-only 12ed17d6`).
+- Finding: Medium, a waiting share survived only in memory; an app restart lost the list while its copies stayed in `Caches/Outbox`, and a cancelled SharePrompt left its copies forever.
+
+## Where the list was lost
+
+`ios/Share/ShareViewController.swift` stages what was shared in the extension's own temporary folder and streams it to the app on `127.0.0.1:47833` (`ShareIn.swift`). `ShareIn` writes each file into `Caches/Outbox/<uuid>/<name>` and, on `{"t":"end"}`, calls `Files.queue`. `queue` appended `PendingShare(url, owner)` to `Files.pendingShares`, which was memory only. Nothing read `Caches/Outbox` back at launch: `importInbox` reads only `Documents/Inbox`. When iOS ended the app, the list was gone and the copies were never sent, although the extension had already shown "Waiting to send" / "TwinDesk sends them once it's connected" (`ShareViewController.swift:315`). A SharePrompt's files had left `pendingShares` too, so a cancel (including a swipe of the sheet, through `RootView`'s binding setter) dropped the list entry and left the copies.
+
+## Fix
+
+- New pure `ios/TwinDesk/Core/ShareRecords.swift`: `ShareRecord {file, id, salt, proof}`, `ShareOwner.proof(salt:)` = SHA-256 over id, fingerprint, token and salt (newline-joined), `owns`, `record`, and `restore(record, fileExists, hosts)` → `.wait(owner)` only for the same id, fingerprint and token (an ownerless share goes to the first paired computer), else `.discard`. `ShareRecordStore` keeps one small JSON record per Outbox folder and treats an unreadable or implausible record (a path outside its folder, non-hex, wrong length) as damaged.
+- Where: `Library/Application Support/TwinDesk/ShareOutbox/<outbox-folder>.json`, written with `.completeFileProtectionUntilFirstUserAuthentication`. Application Support because iOS may purge Caches at any time; the record is the state that says what may still be sent, so it must not share Caches' fate. The protection is the after-first-unlock one because the app reconnects in the background while the phone is locked. The payload stays in `Caches/Outbox`, as `docs/protocol.md` says and as `discard` expects: if iOS purges Caches, the record's file is missing and the entry is dropped, never sent.
+- `ios/TwinDesk/Core/Files.swift`: `importInbox` restores the list once per process before flushing; `adopt` and `queue` write a record; `flushShares` and `sendShare` remove it after a successful send; `dismissShare` discards the prompt's own copies and records; `forget` drops the forgotten computer's records and copies. A record is kept while the files sit in an open prompt, so a restart asks again. `discard` uses the one `outboxDir`. A copy with no record (shared before records existed) is left as it was, today's behaviour.
+- `docs/protocol.md` and the `docs/tests.md` row say the list survives a restart and what a record holds.
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Before: new fixture without the record code | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/test/share-records.swift -o /tmp/share-records-before` | `1` (`ShareOwner` has no member `record`) |
+| After: new fixture | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/TwinDesk/Core/ShareRecords.swift ios/test/share-records.swift -o /tmp/share-records && /tmp/share-records` | `0` |
+| Share owner | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/test/share-owner.swift -o /tmp/share-owner && /tmp/share-owner` | `0` |
+| Share targets | `swiftc ios/TwinDesk/Core/FileShareTarget.swift ios/test/file-share-targets.swift -o /tmp/file-share-targets && /tmp/file-share-targets` | `0` |
+| Share session | `swiftc ios/Share/ShareSession.swift ios/test/share-session.swift -o /tmp/share-session && /tmp/share-session` | `0` |
+| Files transfer typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | `0` |
+| Syntax of the changed Swift | `swiftc -parse ios/TwinDesk/Core/Files.swift ios/TwinDesk/Core/ShareRecords.swift ios/TwinDesk/Core/ShareOwner.swift` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- No full Xcode build, simulator, device, signing or push was used. `Files.swift`'s restore, record and discard bodies were parsed and their decisions are exercised through `ShareRecords`, but they were not run end to end on iOS.
+- If iOS purges `Caches`, the waiting copy is gone: the record is dropped at the next start and nothing is sent. The payload was not moved out of Caches.
+- The copies of a successfully sent share stay until iOS purges Caches: the transfer owns them until it finishes (unchanged).
+- The commit is local and not pushed.
