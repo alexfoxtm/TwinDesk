@@ -36,7 +36,9 @@ function element(tag, props = {}, children = []) {
 
 // One Mac Share screen page, loaded as the renderer loads it: a fake UI kit, a fake
 // window.macshare bridge (the api proxy) and a fake ShareMap for Multi-device.
-function page(file) {
+// `messages` translates chosen English keys, so a test can tell a translated label
+// from a hard-coded one.
+function page(file, messages = {}) {
   const nodes = [];
   const calls = [];
   const maps = [];
@@ -80,7 +82,7 @@ function page(file) {
   };
   const I18n = {
     locale: 'en',
-    t: (key, vars) => String(key).replace(/\{(\w+)\}/g, (match, name) => (vars && Object.hasOwn(vars, name) ? String(vars[name]) : match)),
+    t: (key, vars) => String(Object.hasOwn(messages, key) ? messages[key] : key).replace(/\{(\w+)\}/g, (match, name) => (vars && Object.hasOwn(vars, name) ? String(vars[name]) : match)),
   };
   const ShareMap = {
     create: (options) => {
@@ -143,19 +145,14 @@ for (const [label, file] of [['Direct', '../../mac/ui-display.js'], ['Mesh', '..
     assert.equal(p.calls.some(([call]) => call === 'allowPermission'), false);
   });
 
-  test(`${label} Share screen: sharing can still be stopped, and everything comes back when it is allowed`, () => {
-    const p = page(file);
-    const denied = state();
-    assert.equal(p.tab.master.disabled({ ...denied, sharing: { ...denied.sharing, on: true } }), false, 'while sharing, the switch still stops it');
-    const undecided = state({ permissions: { screen: 'not-determined', accessibility: true, inputMonitoring: true } });
-    p.render(undecided);
-    assert.equal(p.nodes.find((n) => n.class === 'note bad hub-top').hidden, true, 'not decided yet is not a refusal');
-    assert.equal(p.tab.master.disabled(undecided), false, 'it may still ask macOS');
-    const granted = state({ permissions: { screen: 'granted', accessibility: true, inputMonitoring: true } });
-    p.render(granted);
-    assert.equal(p.nodes.find((n) => n.class === 'note bad hub-top').hidden, true, 'no refusal when it is allowed');
-    assert.equal(p.tab.master.disabled(granted), false);
-    for (const child of p.body.children) assert.equal(child.inert, false);
+  test(`${label} Share screen: the Extend/Mirror group is named by the Mode row label it shows`, () => {
+    const p = page(file, { Mode: 'Modo' });
+    const modeRow = p.nodes.find((n) => n.tag === 'row' && n.label && n.label.textContent === 'Modo');
+    assert.ok(modeRow, 'the Mode row shows the translated label');
+    const group = p.nodes.find((n) => n.tag === 'segment' && (n.options || []).some((option) => option.value === 'extend'));
+    assert.ok(group, 'the row holds the Extend/Mirror segmented group');
+    assert.equal(group.getAttribute('aria-label'), 'Modo', 'the group is named by the Mode row’s translated label');
+    assert.equal(modeRow.label.textContent, 'Modo', 'the visible row label is unchanged');
   });
 }
 

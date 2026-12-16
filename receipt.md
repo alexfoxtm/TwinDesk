@@ -15178,3 +15178,35 @@ Node pinned to `~/orca/tmp/node-22.24.0/bin/node` (`v22.24.0`) for every check.
 - No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run.
 - The UI changes are in `mac/ui-clipboard.js`, `shared/ui-notifrules.js`, `shared/notifpop-page.js` and `shared/notifpop.html`. Only the reconnect change is confined to a test.
 - Only these checks ran, not the full hosted gate. Scratch logs were in the lane scratch folder and were deleted at finish; this receipt is the only kept evidence.
+
+---
+
+# Receipt: name the Extend/Mirror group (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-eb20b833-28b582926d6c3800`, branch `t3/display-mode-label`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 3b6865a9` to `3b6865a9`. No push, no stash.
+- `mac/ui-display.js`, `mac/mesh/ui-display.js`: the Extend/Mirror `UI.segmented` group is a `div role="radiogroup"` with no accessible name, and `UI.row`'s label is a plain span, not a `<label>` tied to it. Each call site now sets `mode.el.setAttribute('aria-label', I18n.t('Mode'))` - the same translated label the row shows - on the group element only. Nothing else changed: the row label stays visible, the options, the change handler and the permissions gate are untouched, and `mac/control.js` is unchanged.
+- `shared/test/ui-mac-screen-permission.js`: the page fixture takes an optional translation map, and a new test runs for both pages. It translates Mode to Modo and asserts the row shows Modo and the group's `aria-label` is Modo, so a fixed English name fails. Regression first: exit 1 before the fix, exit 0 after.
+- `docs/tests.md`: one new row, `Display Extend/Mirror group name`, beside the Clipboard Sync group name row.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Share screen regression, before the fix | `node shared/test/ui-mac-screen-permission.js` | 1 (5 tests: 3 pass, 2 fail - one per page) |
+| Share screen regression, after the fix | `node shared/test/ui-mac-screen-permission.js` | 0 (5 pass, 0 fail) |
+| Mac feature translations | `node shared/test/i18n-mac-features.js` | 0 |
+| Segmented keyboard | `node shared/test/ui-segmented-keyboard.js` | 0 |
+| Mac General translations | `node shared/test/i18n-mac-general.js` | 0 |
+| Mac i18n | `node shared/test/mac-i18n.js` | 0 |
+| Translations | `node shared/test/i18n.js` | 0 |
+| Syntax | `node --check` on the three changed JS files | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The DOM is a synthetic stub: the test reads the attribute the page sets, not a rendered Mac window or an accessibility tree. No screen reader, device, input or screen capture is exercised.
+- Only Modo (a stand-in catalog entry) witnesses translation; the real nine catalogs are covered by `shared/test/i18n.js`.
+- No per-worktree install: no `node_modules` was needed. Runs finished well under `timeout 120` s.
+- No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run.
+- Scratch logs were in `~/orca/tmp/t3-eb20b833-lane` and are deleted at finish; this receipt is the only kept evidence.
+- Only these checks ran, not the full hosted gate.

@@ -62,6 +62,7 @@ UI.tab({
       { value: 'extend', label: I18n.t('Extend') },
       { value: 'mirror', label: I18n.t('Mirror') },
     ], (v) => api.setDisplayMode(v));
+    mode.el.setAttribute('aria-label', I18n.t('Mode')); // the row's label, as the group's name
     const modeRow = UI.row(I18n.t('Mode'), '', [mode]);
     const display = UI.select([], (v) => api.selectDisplay(v === 'virtual' ? null : Number(v)));
     const displayRow = UI.row(I18n.t('Display'), '', [display]);
