@@ -303,10 +303,9 @@ UI.tab({
     const readMenuItems = () => readMenu ? [...readMenu.querySelectorAll('[role="menuitem"]:not([disabled])')] : [];
     // The menu belongs to one conversation on one phone session, and only while the phone still
     // lets this page change read state. An item runs only while all of that is still true.
-    const readMenuCurrent = () => {
-      if (!readMenu || !readMenu.isConnected || !readMenuContext || !readStateOk(UI.state)) return false;
+    const readMenuCurrent = (menu, ctx) => {
+      if (!menu || !menu.isConnected || !ctx || !readStateOk(UI.state)) return false;
       const hub = UI.state.hub;
-      const ctx = readMenuContext;
       return (hub.deviceId || '') === ctx.deviceId && hub.session === ctx.session &&
         openId === ctx.openId && (thread()?.id ?? null) === ctx.threadId &&
         pill === 'texts' && !layout.hidden;
@@ -321,6 +320,16 @@ UI.tab({
       readBtn.setAttribute('aria-expanded', 'false');
       menu.remove();
       if (focus) readBtn.focus();
+    };
+    // A menu is a snapshot: it is retired, never kept across, when its page hides, the read
+    // permission goes (even if it comes back), or the phone, session or conversation changes.
+    const retireReadMenu = (s) => {
+      if (!readMenu) return;
+      const ctx = readMenuContext;
+      const hub = s?.hub || {};
+      if (!ctx || page.hidden || pill !== 'texts' || layout.hidden || !readStateOk(s) ||
+          (hub.deviceId || '') !== ctx.deviceId || hub.session !== ctx.session ||
+          openId !== ctx.openId || (thread()?.id ?? null) !== ctx.threadId) closeReadMenu();
     };
     const moveReadFocus = (step) => {
       const list = readMenuItems();
@@ -342,34 +351,47 @@ UI.tab({
       readMenu.style.left = Math.round(left) + 'px';
       readMenu.style.top = Math.round(top) + 'px';
     };
-    const readBtn = UI.button(tr('Actions'), () => {
+    // The menu is named by the trigger's own visible label: no second, uncatalogued key.
+    const readBtnLabel = tr('Actions');
+    const readBtn = UI.button(readBtnLabel, () => {
       if (readMenu) { closeReadMenu({ focus: true }); return; }
       if (!readStateOk(UI.state)) return;
       const t = thread();
       if (!t) return;
       const ask = (op, extra = {}) => carrierAsk({ t: 'sms.readstate', op, ...extra });
       const newest = () => items[items.length - 1];
-      readMenuContext = { deviceId: UI.state.hub.deviceId || '', session: UI.state.hub.session, openId, threadId: t.id };
+      const ctx = { deviceId: UI.state.hub.deviceId || '', session: UI.state.hub.session, openId, threadId: t.id };
       const acts = [
         [tr('Archive'), () => { const now = thread(); return now && ask('archive', { thread: now.id }); }, false],
         [tr('Mark read'), () => { const m = newest(); return m && ask('read', { id: m.id }); }, !newest()],
         [tr('Mark unread'), () => { const m = newest(); return m && ask('unread', { id: m.id }); }, !newest()],
         [tr('Mark all read'), () => ask('allRead'), false],
       ];
-      readMenu = el('div', { class: 'hub-menu msg-actions-menu', attrs: { role: 'menu', 'aria-label': tr('Message actions') } }, acts.map(([label, fn, off]) => {
+      const menu = el('div', { class: 'hub-menu msg-actions-menu', attrs: { role: 'menu', 'aria-label': readBtnLabel } }, acts.map(([label, fn, off]) => {
         const b = el('button', { class: 'hub-menu-item', text: label, attrs: { role: 'menuitem' } });
         b.disabled = !!off;
         b.onclick = () => {
-          if (b.disabled || !readMenuCurrent()) { closeReadMenu(); return; }
+          if (b.disabled) return;
+          // A menu that was replaced or detached is inert: its item acts only for its own
+          // conversation, and never closes the menu that replaced it.
+          if (readMenu !== menu) return;
+          if (!readMenuCurrent(menu, ctx)) { closeReadMenu(); return; }
           closeReadMenu();
           fn();
         };
         return b;
       }));
-      document.body.append(readMenu);
+      // The update prompt takes the keyboard over the menu. It calls this before capturing
+      // its opener, so the keyboard is back on the Actions button first: the prompt returns
+      // there, never to an item it detached.
+      menu.dismissForModal = () => closeReadMenu({ focus: true });
+      readMenu = menu;
+      readMenuContext = ctx;
+      document.body.append(menu);
       readBtn.setAttribute('aria-expanded', 'true');
       placeReadMenu();
-      readMenu.addEventListener('keydown', (e) => {
+      menu.addEventListener('keydown', (e) => {
+        if (readMenu !== menu) return;
         if (e.key === 'Escape') { e.preventDefault(); closeReadMenu({ focus: true }); }
         else if (e.key === 'Tab') closeReadMenu({ focus: true }); // Tab then moves on from the button
         else if (e.key === 'ArrowDown') { e.preventDefault(); moveReadFocus(1); }
@@ -377,14 +399,15 @@ UI.tab({
         else if (e.key === 'Home') { e.preventDefault(); readMenuItems()[0]?.focus(); }
         else if (e.key === 'End') { e.preventDefault(); readMenuItems().at(-1)?.focus(); }
       });
-      readMenu.addEventListener('focusout', (e) => {
-        if (e.relatedTarget && (readMenu.contains(e.relatedTarget) || e.relatedTarget === readBtn)) return;
+      menu.addEventListener('focusout', (e) => {
+        if (readMenu !== menu) return;
+        if (e.relatedTarget && (menu.contains(e.relatedTarget) || e.relatedTarget === readBtn)) return;
         // A click on an item can blur first and click after: close only once nothing inside has focus.
         clearTimeout(readMenuBlur);
         readMenuBlur = setTimeout(() => {
           const active = document.activeElement;
-          if (!readMenu) return;
-          if (active && (readMenu.contains(active) || active === readBtn)) return;
+          if (readMenu !== menu) return;
+          if (active && (menu.contains(active) || active === readBtn)) return;
           closeReadMenu();
         }, 0);
       });
@@ -413,7 +436,7 @@ UI.tab({
     const pills = el('div', { class: 'msg-pills', attrs: { role: 'tablist' } });
     const pillBtns = CHAT.map(([id, label]) => {
       const b = el('button', { class: 'msg-pill', text: label, attrs: { role: 'tab' } });
-      b.onclick = () => { chosePill = true; pill = id; closeChat(); chatKey = ''; paintChats(UI.state); if (UI.state) layout.hidden = pill !== 'texts' || !UI.hubReady(UI.state, 'messages'); };
+      b.onclick = () => { chosePill = true; pill = id; closeChat(); chatKey = ''; paintChats(UI.state); if (UI.state) layout.hidden = pill !== 'texts' || !UI.hubReady(UI.state, 'messages'); retireReadMenu(UI.state); };
       pills.append(b);
       return [id, b];
     });
@@ -1310,7 +1333,7 @@ UI.tab({
       const t = thread();
       const isNew = openId === '';
       // A menu left from another conversation, phone session or permission is closed, not reused.
-      if (readMenu && !readMenuCurrent()) closeReadMenu();
+      retireReadMenu(UI.state);
       conv.hidden = openId === null;
       empty.hidden = openId !== null;
       to.hidden = !isNew;
@@ -1591,7 +1614,7 @@ UI.tab({
       if (openId) loadThread(openId, false);
     };
     UI.onShown(page, (shown) => {
-      if (!shown) return;
+      if (!shown) { closeReadMenu(); return; }
       api.hub({ do: 'seen' });
       const t = selectedChat();
       if (t && googleOf(t)) markGoogleRead(googleOf(t));
@@ -1666,6 +1689,7 @@ UI.tab({
       paintChats(s);
       const ready = UI.hubReady(s, 'messages');
       layout.hidden = !ready || pill !== 'texts';
+      retireReadMenu(s);
       if (!ready) { loaded = false; return; }
       if (!loaded && carrierReady(s)) load();
       const canSend = carrierSend(s);
