@@ -18787,3 +18787,102 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
 - The `still()` test proves the owner identity is not moved by a detached control; it does not reproduce the reviewer's timer sequence, which is not reachable through the mixer's public updates (see above).
 - The IPC and `setRoute` tests stub Electron and the sound classes: they prove the hand-off, not a live Electron main process or audio output.
 - Multi-device drop state was read from `mac/mesh/audioset.js` and `shared/sound-mesh.js` (`mixOf` → `v.remote || null`); no mesh device was run.
+
+
+# Receipt: a forgotten device's waiting welcome (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d2160a0f-57a6a3fbd4b8805c`, branch `t3/d2160a0f`.
+- Start `94eb6cd1`; `git merge --ff-only 5a05c8b9` exited 0; HEAD is `5a05c8b9`.
+- One local commit holds the fix, the tests, the docs row and this receipt. No push, no stash, no force.
+
+## The bug and the fix
+
+A hello that passed the token check could wait for the files engine before its welcome. Forget during
+that wait compared only `deviceId`, and the waiting ctx had only `pendingId`; the deferred callback then
+committed the welcome without asking the store again.
+
+- `mac/server.js` and `mac/mesh/server.js`: `closeDevice` now also matches `pendingId`, and marks an
+  unauthenticated ctx `released` before failing it, so the deferred callback cannot run. `authenticate`
+  now calls a `credentialCheck` at the commit (after the wait, before eviction or welcome); a false is
+  the same `BAD_TOKEN` refusal an unknown token gets.
+- `mac/pairing.js` and `mac/mesh/pairing.js` set `credentialCheck` from the entry and token hash the
+  hello was accepted with. Direct requires that exact entry and hash; Mesh re-applies its own rule
+  (current or retained hash, and the witnessed node for an embedded peer), so rotation is unchanged.
+
+## Places with the same pattern
+
+| Place | Pattern | Verdict |
+|---|---|---|
+| Direct server, `mac/server.js` `authenticate` / `closeDevice` | token check, fast-files wait, commit; Forget looked only at `deviceId` | **Faulty, fixed** |
+| Multi-device hub, `mac/mesh/server.js` `authenticate` / `closeDevice` | same wait and same Forget gap | **Faulty, fixed** |
+| Direct dialling side, `mac/link.js` `_onWelcome` | fingerprint check, hello, welcome | Safe: `forget()` closes the socket, and the message handler is bound to that exact socket (`ws === this.ws`), so a late welcome is dropped |
+| Approving a new pairing, `mac/pairing.js` `respond` / `_maybeFinish` | code check, then commit | Safe: the check and the commit are synchronous, and `forget` clears the pending request and fails its ctx |
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
+`~/Projects/mj/bobo-audio/twindesk/mac/node_modules` (no install).
+
+| Check | Before (`5a05c8b9`) | After |
+|---|---|---|
+| `node --test mac/test/direct-pairing.test.js` | `1`: re-pair and forgotten timed out; still paired passed | `0` |
+| `node --test mac/mesh/test/pending-forget.test.js` (new) | `1`: both cases | `0` |
+| `node --test mac/test/peer-held-owner.test.js` | not changed | `0` |
+| `node --test mac/test/identity-startup.test.js` | not changed | `0` |
+| `node shared/test/netlink-regressions.js` | not changed | `0` |
+| `node mac/mesh/test/load-all.js` | not changed | `0` |
+| Every other test naming `server.js` or the hub (57 files) | not changed | `0` each |
+| `node --check` on each changed JS | | `0` |
+| `git diff --check` | | `0` |
+
+Mutation, in scratch copies (never a symlink into a checkout): removing only the pending-socket half
+makes the forgotten case fail in both suites; removing only the commit check makes the re-pair case
+fail in both suites.
+
+## Limits
+
+- Loopback sockets with a held readiness promise and raw clients; no phone, device, window or input.
+- The Mesh re-pair case replaces the stored entry directly, as `_maybeFinish` does; it does not run the
+  full Mesh pairing dialog.
+- No app was built or signed, and the commit was not pushed.
+
+# Receipt: lane 605, iPhone and iPad waiting shares across Forget and a new pairing
+
+- Base: `7623a3f5` (HEAD after `git merge --ff-only 7623a3f5`).
+- Finding: High, files waiting to be sent could go to a different device after Forget or a new pairing.
+
+## Routes into and out of `Files.pendingShares`
+
+- **In:** `adopt` from `onOpenURL` (`Core.openURL`), the Documents Inbox (`importInbox` at launch), the Files and Home document pickers, and `DropIn`; `queue` from `ShareIn` (the share extension's staged files in `Caches/Outbox`). Every route appended a bare URL, with no record of the computer or pairing current at the time.
+- **Out:** `flushShares` took the whole list and sent it to whichever computer was connected (`send(list)`), or put it in a `SharePrompt` for that computer. `waitingShares` counted the list.
+- **Switching computers / pairing a new one:** OPEN. A share taken while A was current but not flushed (no connection, or a SharePrompt already open, or the extension's "Waiting to send" path) went to B when B connected. A new pairing that reused A's device id took it too.
+- **Forget:** OPEN. `Core.forget` reached the Link and the Store only, so A's waiting shares and an open prompt for A stayed, and could be delivered to a later computer.
+- **SharePrompt left open while the computer changes:** the prompt's `FileRoute` is session-bound, so it could not send to another computer, but a failed `sendShare` dropped its files, and `onClosed` dropped them with only an error.
+- **Same pairing reconnect:** `onWelcome` calls `flushShares` after 0.5 s, so it still sends once.
+- **App restart:** the list is in memory only; a restart loses it (the copies stay in `Caches/Outbox`). It cannot send to another computer. Unchanged, and below.
+
+## Fix
+
+- New pure `ios/TwinDesk/Core/ShareOwner.swift`: `goes(owner, to: host)` sends only when the device id, fingerprint and token all match, and lets an ownerless share go first; `belongs(to:)` is the Forget match.
+- `ios/TwinDesk/Core/Files.swift`: each waiting share keeps its `ShareOwner?`, taken from the current host, else the last used or first paired computer (nil only when none is paired). `flushShares` sends only the shares that belong to the connected pairing, passing the captured route, and keeps the rest. The prompt keeps its owner, refuses another host, and puts its files back on a changed route/host or a close instead of dropping them. `forget` removes that computer's waiting shares and prompt and deletes only their `Caches/Outbox` copies (and empty per-share folders), never an original file.
+- `ios/TwinDesk/Core/Core.swift`: `forget` calls `files.forget(id)`.
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Before: new fixture against `7623a3f5`'s Files.swift (disposable tree) | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/test/share-owner.swift && ./share-owner` | `133` (precondition: Files.swift must ask ShareOwner) |
+| After: new fixture | `xcrun swiftc -o ~/orca/tmp/twindesk-share-owner/share-owner ios/TwinDesk/Core/ShareOwner.swift ios/test/share-owner.swift && ~/orca/tmp/twindesk-share-owner/share-owner` | `0` |
+| Share targets | `xcrun swiftc -o ~/orca/tmp/twindesk-share-owner/file-share-targets ios/TwinDesk/Core/FileShareTarget.swift ios/test/file-share-targets.swift && ~/orca/tmp/twindesk-share-owner/file-share-targets` | `0` |
+| Share session | `xcrun swiftc -o ~/orca/tmp/twindesk-share-owner/share-session ios/Share/ShareSession.swift ios/test/share-session.swift && ~/orca/tmp/twindesk-share-owner/share-session` | `0` |
+| Files transfer typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | `0` |
+| Syntax of the changed Swift | `xcrun swiftc -parse ios/TwinDesk/Core/Files.swift ios/TwinDesk/Core/Core.swift ios/TwinDesk/Core/ShareOwner.swift` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits and choices for Alex
+
+- The share extension still says "Waiting to send" / "TwinDesk sends them once it's connected" (`ShareViewController.swift:315`). That stays true: a waiting share does send on reconnect to its own computer. If the person Forgets that computer the share is removed rather than sent, which the message does not spell out; no new wording was added.
+- A restart still drops the in-memory waiting list (the files stay in `Caches/Outbox`). Persisting it would need owner metadata on disk, and the pairing token must not go in `UserDefaults`; left unchanged.
+- Cancelling an open SharePrompt still drops its files without deleting their `Caches/Outbox` copies (pre-existing). They cannot be sent elsewhere.
+- No full Xcode build, simulator, device, signing, `ForkBuild.xcconfig` change, push, stash or delegation was used. The Files logic is checked by the pure decision, a source check, a syntax parse and the FilesView typecheck; its flush/forget bodies were not executed on a device.
+- The commit is local and not pushed.

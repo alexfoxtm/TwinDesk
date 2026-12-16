@@ -519,6 +519,11 @@ on Android): files sent while no device is connected, a batch's rest after Pause
 dropped connection cut off. Only the paths are kept, never copies. Nothing polls: the outbox is
 looked at when a device connects.
 
+On iPhone and iPad a waiting share keeps the computer and pairing it was shared under (its
+id, fingerprint and token). It goes only to that same pair, an unowned share (none was paired) goes
+to the first one, and Forget drops the forgotten computer's shares with their copies in
+`Caches/Outbox`, never the person's original file.
+
 - **`file.cancel {id, pause: true}`:** the sender paused its batch. The receiver drops that file as
   for a cancel, ends the batch without `files.done` and remembers its folders.
 - **`file.offer {…, cont}`:** a batch that carries on an earlier one. `cont` is the first batch's id.
