@@ -13426,3 +13426,48 @@ The red proof ran in `~/orca/tmp/red-general-labels.SbRGpE`, a scratch copy of t
 - The reference check is an external read-only harness in `~/orca/tmp`, not part of this repo; it was run against this checkout, not committed.
 - Only `en` and `zh-CN` run, and only the General page's selects are covered; the adjacent unnamed `UI.segmented` radiogroup and the unassociated `UI.row` labels are out of scope.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build; the Git actions are the fast-forward and one local commit.
+
+---
+
+# Receipt: Mac General Appearance's Style and Theme segmented groups are named (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f133f931-5f9ddbcef44393f5`, branch `t3/translate-appearance-radio-labels`.
+- Base: fast-forward `94eb6cd1..99efd36e` on a clean checkout (`git merge --ff-only 99efd36e`). No push, no stash.
+- Files: `shared/ui-look.js`, `shared/test/i18n-mac-general.js`, `docs/tests.md`, this receipt.
+
+## Why
+
+`UI.segmented` (`mac/control.js:98`) draws a `div` with `role="radiogroup"` and no accessible name. The visible text beside it is `UI.row`'s sibling `<span class="label">`, and `UI.row` (`mac/control.js:169`) associates no label with its controls. So General › Appearance's Style and Theme groups were announced as an unnamed radiogroup. This is the `UI.segmented` gap the previous receipt left out of scope.
+
+## What changed
+
+- `shared/ui-look.js`: `seg.el.setAttribute('aria-label', t('Style'))` in `UI.styleRow`, and the same with `t('Theme')` in `UI.themeRow`. These are the translated row labels the two rows already show.
+- `shared/test/i18n-mac-general.js`: the small `ui-look.js` context gained a `segmented` stub returning the real shape, and one compact case asserts `styleRow.children[0].attrs['aria-label'] === t('Style')` and the Theme equivalent, in `en` and `zh-CN`. The existing App font select check is unchanged and still runs.
+- `docs/tests.md`: the Mac General translations row now states that Appearance's Style and Theme groups are named like the selects.
+
+## Actual API, verified
+
+- `UI.segmented(options, onChange)` returns `{ el, set, disable }`; it takes no label argument, and `el` is the `role="radiogroup"` element.
+- `el` is a real DOM element, so `setAttribute` is available (the file already does this for `aria-checked` and the accent group).
+- `UI.row` gives the group no `aria-labelledby`, so naming the group itself is the only in-call-site option.
+- `mac/control.js` is untouched: no global kit or behavior change, only an attribute on two groups.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Reference segmented check (read-only, before the fix) | `node ~/orca/tmp/mac-ui-segmented-check.js --root $PWD --rev HEAD` | 1 (5 passed, 11 failed; both group-name checks fail, the rest are kit behavior) |
+| Regression fixture, before the fix | `node shared/test/i18n-mac-general.js` | 1 (`AssertionError` at `shared/test/i18n-mac-general.js:179`, `undefined !== 'Style'`) |
+| Regression fixture, after the fix | same | 0 (`i18n-mac-general: ...`) |
+| Font row owner | `node shared/test/app-font.js` | 0 (`app-font: ok`) |
+| ui-look loader, peer labels | `node shared/test/peer-labels.test.js` | 0 (3 pass) |
+| ui-look loader, literal labels | `node shared/test/label-literal-files.js` | 0 (1 pass) |
+| Syntax | `node --check shared/ui-look.js` and on the test | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub; it proves the attribute value equals the translated row text, not what VoiceOver speaks.
+- The reference check is an external read-only harness in `~/orca/tmp`, not part of this repo. Its remaining failures (label argument, row association, initial `aria-checked`, roving tab stop, keyboard, click state) are in the shared kit and were left alone by instruction. Only the two `ui-look.js` groups are named here.
+- Only `en` and `zh-CN` run. `accentRow` was already named; `bigTextRow` is a switch.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build; the Git actions are the fast-forward and one local commit.

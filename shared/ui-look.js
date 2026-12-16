@@ -24,6 +24,7 @@
   // Glass (the default: the iPad app's look) or Simple (flat, as before).
   UI.styleRow = (onChange) => {
     const seg = UI.segmented([{ value: 'glass', label: t('look.glass') }, { value: 'simple', label: t('look.simple') }], onChange);
+    seg.el.setAttribute('aria-label', t('Style')); // the row's label, as the group's name
     const row = UI.row(t('Style'), t('Glass: soft colours from the accent behind translucent cards'), [seg.el]);
     row.render = (v) => seg.set(v === 'simple' ? 'simple' : 'glass');
     return row;
@@ -33,6 +34,7 @@
     const seg = UI.segmented([
       { value: 'system', label: t('System') }, { value: 'light', label: t('look.light') }, { value: 'dark', label: t('look.dark') },
     ], onChange);
+    seg.el.setAttribute('aria-label', t('Theme')); // the row's label, as the group's name
     const row = UI.row(t('Theme'), t('System follows this computer’s light or dark setting'), [seg.el]);
     row.render = (v) => seg.set(v || 'system');
     return row;

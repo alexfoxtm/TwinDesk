@@ -165,11 +165,19 @@ function render(locale) {
       node.el = node;
       return node;
     },
+    segmented: (options, change) => {
+      const node = lookEl('segmented', { options, change });
+      return { el: node, set(value) { this.value = value; } }; // the real UI.segmented returns { el, set, disable }
+    },
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../shared/ui-look.js'), 'utf8'),
     { UI: lookUI, window: { I18n: { t } }, document: {} });
   const fontRow = lookUI.fontRow(() => {});
   assert.strictEqual(fontRow.children[0].attrs['aria-label'], t('App font'));
+  // Appearance's Style and Theme radiogroups are named by the row label they already show.
+  const styleRow = lookUI.styleRow(() => {}), themeRow = lookUI.themeRow(() => {});
+  assert.strictEqual(styleRow.children[0].attrs['aria-label'], t('Style'));
+  assert.strictEqual(themeRow.children[0].attrs['aria-label'], t('Theme'));
 }
 render('en');
 render('zh-CN');
