@@ -16712,3 +16712,214 @@ Same command: exit `0`, 8 pass, 0 fail.
 - No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
 - No real data, devices or input, contacts, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
 - No scratch, log or shot files were kept; the test logs were temporary and removed.
+
+# Receipt: Deck field control names (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3ae1b736-f39d0ee47edf65d6`, branch `t3/deck-field-accessible-names`.
+- Base: clean checkout fast-forwarded `94eb6cd1..51509747` (`git merge --ff-only`). No push, no stash.
+- Changed: `shared/ui-deck.js` (`field()` names a direct control), `shared/test/ui-deck-field.js` (new), `docs/tests.md` (one row).
+
+## What changed
+
+`field(label, control, hint)` now passes its control through `namedControl`:
+
+- A control that is itself an `input`, `select` or `textarea` gets `aria-label` set to the field's visible label (already translated by `t()`).
+- A control with an explicit name is untouched: `aria-label`, `aria-labelledby`, `title`, or a native `labels` list.
+- A compound control (a slider row, colour swatches, a path row, buttons beside an input) is not a form control itself, so nothing is renamed; its parts keep their own names.
+
+## Regression first
+
+`shared/test/ui-deck-field.js` mounts the real `shared/ui-deck.js` in a `vm` with a synthetic DOM and a stand-in UI kit, and the app's translated labels (`⟨…⟩`):
+
+- main: the page and space Name inputs, the Rows select, and a selected text tile's Text textarea each read the label their field shows;
+- failure: a compound Colour and Shortcut wrapper has no name, and a select that arrives with `aria-label` keeps it.
+
+Red on the `51509747` source, green with the fix.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `.lane-scratch/logs/`, deleted at finish)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, base source with the new test | `node shared/test/ui-deck-field.js` | `1` (`AssertionError`: the page and space Name inputs, actual `undefined`, expected `'⟨Name⟩'`) |
+| Fixed, new test | `node shared/test/ui-deck-field.js` | `0` (2 tests, 2 pass, 0 fail) |
+| Fixed, Deck engine | `node shared/test/deck.js` | `0` |
+| Fixed, Deck catalog | `node shared/test/deck-catalog.js` | `0` |
+| Fixed, Deck look | `node shared/test/deck-look.js` | `0` |
+| Fixed, Deck apps | `node shared/test/deck-apps.js` | `0` |
+| Syntax | `node --check shared/ui-deck.js` and `node --check shared/test/ui-deck-field.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM and UI kit are synthetic: no real browser, accessibility tree or screen reader; not the full hosted gate.
+- Only the named Node tests ran; no Mac, Android or iOS build.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+# Receipt: covered Deck grid cells leave the tab order and accessibility tree (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f8d31be2-09b9c5f382a3c25f`, branch `t3/exclude-covered-grid-cells`.
+- Base: clean checkout fast-forwarded `94eb6cd1..34ad3b2c` (`git merge --ff-only`; no stash).
+- Code head: `5e914437` (one local commit); this receipt is on top.
+- Files: `shared/ui-deck.js`, `shared/test/ui-deck-grid.js`, `docs/tests.md` (a Deck grid cells row), this receipt.
+
+## Finding
+
+`drawGrid` draws one button per grid position for the whole page and appends the tiles after them. A cell under a tile stayed a focusable button named Add a tile here, so Tab walked through invisible cells and a screen reader announced controls the tile already covers.
+
+## Change
+
+- Before the cells, compute the covered positions from `p.tiles` (`x..x+w-1`, `y..y+h-1`).
+- A covered cell is created with `tabindex="-1"` and `aria-hidden="true"` and no name; an open cell keeps its `aria-label`.
+- Both kinds keep `dropTarget` (dragover, dragleave, drop) and their click handler. Tiles are unchanged: appended after the cells, `role="button"`, `tabindex="0"`, draggable, same grid areas. A page with no tiles draws every cell as before.
+
+## Regression first
+
+`shared/test/ui-deck-grid.js` mounts the real `shared/ui-deck.js` in a vm with a synthetic DOM and a stub UI kit, renders one Deck page, and checks five things: covered cells leave the tab order and accessibility tree; open cells keep their name, click and drop; covered cells keep their drag and drop targets and accept a dragged tile; tiles and the grid layout are unchanged; a drop on a covered cell still moves the tile and is saved after the page's delay.
+
+On `34ad3b2c` the first test failed (`covered cell 0,0 is not a tab stop`, actual `null`, expected `-1`) and the other four passed. With the fix all five pass.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `.lane-scratch/logs/`, deleted at finish)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, base source with the new test | `node shared/test/ui-deck-grid.js` | `1` (AssertionError: covered cell 0,0 is not a tab stop; `null !== '-1'`) |
+| Fixed, new test | `node shared/test/ui-deck-grid.js` | `0` (5 tests: 5 pass, 0 fail) |
+| Fixed, Deck neighbours | `node shared/test/deck.js`, `deck-android.js`, `deck-apps.js`, `deck-catalog.js`, `deck-ios.js`, `deck-look.js`, `deck-obs-ipc.js` | `0` each |
+| Syntax | `node --check shared/ui-deck.js` and `node --check shared/test/ui-deck-grid.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM and the UI kit are synthetic (`UI.el` and the controls are the test's own, modelled on `mac/control.js`): no real browser, Electron window, phone, screen reader or Deck device.
+- The drop test calls the cell's handler directly. In a browser the tile over the cell usually receives the pointer, so it pins that the drop target is not removed, not a real drag session.
+- Only these Node tests ran; not the full hosted gate or any Mac, Android or iOS build.
+- No device or screen input, contacts, real data, signing, stash, push, delegation or heavy build. No `node_modules` was needed. The Git actions are one fast-forward and two local commits.
+
+# Receipt: covered Deck grid cells integrated onto f584bb56 (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-cb49708d-d9000e8ac29a9a9b`, branch `t3/integrate-deck-tests`.
+- Base: clean checkout fast-forwarded `94eb6cd1..f584bb56` (`git merge --ff-only`). No push, no stash.
+- Integrated: only `34ad3b2c..b1b42e50` (`5e914437`, `b1b42e50`); no other commit. `b1b42e50`'s `receipt.md` conflicted and `docs/tests.md` and `shared/ui-deck.js` auto-merged.
+- Preserved: the `f584bb56` `receipt.md` prefix is unchanged (byte-compared, 1175569 bytes) and the covered-cells receipt is appended once; the sound-mode fragment that `b1b42e50` inherited from another lane was not imported. `docs/tests.md` keeps the Deck field names and Deck tile pressed state rows and gains the Deck grid cells row. `shared/ui-deck.js` differs from `f584bb56` only by the six-line grid hunk, so the field naming and `aria-pressed` code stay.
+- `shared/test/ui-deck-grid.js` matches `5e914437` by `git hash-object` (`e1cabf93`).
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `.lane-scratch/logs/`, deleted at finish; each check under `timeout 300`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Deck field | `node shared/test/ui-deck-field.js` | `0` (3 tests, 3 pass, 0 fail) |
+| Deck grid | `node shared/test/ui-deck-grid.js` | `0` (5 tests, 5 pass, 0 fail) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM and UI kit are synthetic: no real browser, accessibility tree or screen reader; not the full hosted gate.
+- Only the two `ui-deck*` Node tests ran; no Deck neighbour suite and no Mac, Android or iOS build.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. No `node_modules` was needed. The Git actions are one fast-forward, a cherry-pick of the two commits and this receipt commit.
+
+# Receipt: Deck refresh integrated onto 37a2f975 (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-54645281-724a7b716cb43add`, branch `t3/fast-forward-integration`.
+- Base: clean checkout fast-forwarded `94eb6cd1..37a2f975` (`git merge --ff-only`; no stash, no push).
+- Integrated: only `de26e6e5..1700d00f` (`1700d00f`); no other commit. `docs/tests.md` and `shared/ui-deck.js` conflicted; `shared/test/ui-deck-refresh.js` applied clean.
+- Preserved: `shared/ui-deck.js` keeps the field naming, the selected tile with `aria-pressed` and the covered grid cells, and gains the refresh digest and the `data-tile` focus restore. `docs/tests.md` keeps the Deck field names, Deck tile pressed state and Deck grid cells rows and gains the Deck widget refresh row (353 → 354 rows).
+- Receipt: this section is appended once; the `37a2f975` prefix is unchanged.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `~/orca/tmp/t3-deck-refresh-lane/logs/`, deleted at finish; each check under `timeout 300`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Deck field | `node shared/test/ui-deck-field.js` | `0` |
+| Deck grid | `node shared/test/ui-deck-grid.js` | `0` |
+| Deck refresh | `node shared/test/ui-deck-refresh.js` | `0` (`ui-deck-refresh: ok`) |
+| Deck engine | `node shared/test/deck.js` | `0` |
+| Deck Android | `node shared/test/deck-android.js` | `0` |
+| Deck apps | `node shared/test/deck-apps.js` | `0` |
+| Deck catalog | `node shared/test/deck-catalog.js` | `0` |
+| Deck iOS | `node shared/test/deck-ios.js` | `0` |
+| Deck look | `node shared/test/deck-look.js` | `0` |
+| Deck OBS IPC | `node shared/test/deck-obs-ipc.js` | `0` |
+| Red, refresh against `37a2f975`'s source | `DECK_SRC=…/ui-deck-37a2f975.js node shared/test/ui-deck-refresh.js` | `1` (an unchanged refresh still redrew) |
+| Syntax | `node --check shared/ui-deck.js`, `node --check shared/test/ui-deck-refresh.js` | `0` both |
+
+## Limits
+
+- The DOM and UI kit are synthetic: no real browser, accessibility tree or screen reader; not the full hosted gate.
+- Only the `ui-deck*` and `deck*` Node tests ran; no Mac, Android or iOS build.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. No `node_modules` was needed. The Git actions are one fast-forward, one cherry-pick and this receipt commit.
+
+# Receipt: resolve the Astra HOLD on the Deck refresh digest (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-224200a9-539159a8ecacfc9f`, branch `t3/fix-deck-refresh-digest`.
+- Base: clean checkout fast-forwarded `94eb6cd1..43b474d6` (`git merge --ff-only`). No push, no stash.
+- Changed: `shared/ui-deck.js` (the digest takes the drawn value), `shared/test/ui-deck-refresh.js` (a Mac-shaped case), `docs/tests.md` (one row), this receipt.
+
+## Why (the HOLD)
+
+`shared/deck-agents.js` recounts a session's `ago`, a quota's `left` and a build's `ago` on every poll, and `stateDigest` hashed the whole state. The 3 s refresh therefore rebuilt the page every time even when nothing drawn had changed: a session's age is not drawn at all, and a quota or build time is drawn by `dur()`'s minute bucket. `shown()` now digests what the page draws: a session keeps tool, project, branch, title and state but not its ago; a quota's left and a build's ago become their `dur()` text. Session state stays in the digest, so deck-agents' 10-minute working → idle transition still draws; a new minute changes the text, so it draws; and a partial draw still sets `devKey` to `''`, so the next refresh draws.
+
+## Regression first
+
+`shared/test/ui-deck-refresh.js` now mounts Mac-shaped `deckState`: two agent sessions, two usage windows and one build, with sessions' `ago`, usage `left` and build `ago` in ms as `shared/deck-agents.js` returns them. It checks: a 3 s poll that only recounts those times inside the same drawn minute creates and replaces nothing; the next usage minute and the next build minute each draw, and the usage text is the new one; a session state change draws; a session age alone (even an hour) draws nothing; a usage level change draws; and a partial draw (a page Name edit, `side: false`) leaves the digest unknown so the next refresh draws.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `.lane-scratch/logs/`, deleted at finish; each check under `timeout 300`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, Mac-shaped case against `43b474d6`'s source | `node shared/test/ui-deck-refresh.js` | `1` (AssertionError: an age or time left inside the drawn minute draws nothing; `{created: 195, replaced: 8}` against `{0, 0}`) |
+| Fixed, refresh | `node shared/test/ui-deck-refresh.js` | `0` (`ui-deck-refresh: ok`) |
+| Deck field | `node shared/test/ui-deck-field.js` | `0` |
+| Deck grid | `node shared/test/ui-deck-grid.js` | `0` |
+| Deck engine | `node shared/test/deck.js` | `0` (`deck: ok`) |
+| Deck Android | `node shared/test/deck-android.js` | `0` |
+| Deck apps | `node shared/test/deck-apps.js` | `0` |
+| Deck catalog | `node shared/test/deck-catalog.js` | `0` |
+| Deck iOS | `node shared/test/deck-ios.js` | `0` |
+| Deck look | `node shared/test/deck-look.js` | `0` |
+| Deck OBS IPC | `node shared/test/deck-obs-ipc.js` | `0` |
+| Syntax | `node --check shared/ui-deck.js`, `node --check shared/test/ui-deck-refresh.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM and UI kit are synthetic: no real browser, Electron window, phone, screen reader or Deck device. The counts are created nodes and replacements, not paint cost, and the focus is modeled.
+- That the Mac recounts a session's ago, a quota's left and a build's ago on every poll is read from `shared/deck-agents.js`'s source, not observed by the fixture; so is that its cached session path flips working → idle at 10 quiet minutes (the test sets the state directly).
+- Only the Deck Node tests ran; not the full hosted gate and no Mac, Android or iOS build.
+- No real data, device or screen input, contacts, signing, stash, push, delegation or heavy build. No `node_modules` was needed. The Git actions are one fast-forward and this local commit.
+
+# Receipt: integrate the Deck net delta onto fa8ad44e (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-8f7c0ae3-c9425e647bd8597a`, branch `t3/integrate-deck-net-delta`.
+- Base: clean checkout fast-forwarded `94eb6cd1..fa8ad44e` (`git merge --ff-only`). No push, no stash.
+- Integrated: only `a2246f1f..b363d159` (`b363d159`, "Stage the Deck changes from 51509747..e01ea615"); no other commit and no drag or picker delta.
+- Files: `shared/ui-deck.js`, `shared/test/ui-deck-field.js`, `shared/test/ui-deck-grid.js` and `shared/test/ui-deck-refresh.js` taken from the range; `docs/tests.md` gained its four Deck rows; `receipt.md` gained the range's five receipts once, then this one.
+
+## Preserved
+
+- `docs/tests.md`: the change against `fa8ad44e` is four insertions and no deletion, so every fork row stays; the new rows are Deck field names, Deck tile pressed state, Deck widget refresh and Deck grid cells.
+- `receipt.md`: the `fa8ad44e` prefix is unchanged (1252375 bytes, byte-compared) and the range's 173-line delta is appended once. None of its five receipt headers was already present.
+- Source blobs: `git diff --quiet b363d159 e01ea615` over the four files exits `0`; the blobs are `5e25cf05` (ui-deck.js), `7e82ce70` (ui-deck-field.js), `e1cabf93` (ui-deck-grid.js) and `e748537b` (ui-deck-refresh.js).
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `~/orca/tmp/t3-deck-net-delta/logs/`, deleted at finish; each test under `timeout 300`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Deck engine | `node shared/test/deck.js` | `0` (`deck: ok`) |
+| Deck Android | `node shared/test/deck-android.js` | `0` |
+| Deck apps | `node shared/test/deck-apps.js` | `0` |
+| Deck catalog | `node shared/test/deck-catalog.js` | `0` |
+| Deck iOS | `node shared/test/deck-ios.js` | `0` |
+| Deck look | `node shared/test/deck-look.js` | `0` |
+| Deck OBS IPC | `node shared/test/deck-obs-ipc.js` | `0` |
+| Deck field | `node shared/test/ui-deck-field.js` | `0` |
+| Deck grid | `node shared/test/ui-deck-grid.js` | `0` |
+| Deck refresh | `node shared/test/ui-deck-refresh.js` | `0` (`ui-deck-refresh: ok`) |
+| Syntax | `node --check` on the four files | `0` each |
+| Whitespace | `git diff --check` | `0` |
+| Blob match | `git diff --quiet b363d159 e01ea615` over the four files | `0` |
+
+## Limits
+
+- The Deck DOM and UI kit are synthetic: no browser, accessibility tree or screen reader; not the full hosted gate.
+- Only the ten Deck Node suites ran; no Mac, Android or iOS build.
+- No `node_modules` was needed, none was installed and the main checkout's was not used.
+- No real data, device or screen input, contacts, signing, stash, push, delegation or heavy build. The Git actions are one fast-forward and this local commit.
