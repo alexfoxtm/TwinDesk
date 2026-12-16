@@ -526,9 +526,16 @@ to the first one, and Forget drops the forgotten computer's shares with their co
 has a small record in Application Support holding the computer id and a salted SHA-256 of id,
 fingerprint and token, never the token itself. A record whose copy is gone, is damaged, or no
 longer matches a paired computer is never sent; only our copy is deleted. A record that cannot be
-read at that moment is left for the next start. A record is removed when
-its share is sent, cancelled or forgotten, so a restart cannot send it twice. Cancelling an open
-share prompt deletes its copies too.
+read at that moment is left for the next start; when the pairing store itself cannot be read,
+nothing is deleted and no owner is guessed, and it is tried again later. A copy already in an open
+prompt or a transfer is not restored again. A computer that still holds the session after Forget
+is not taken as a new share's owner. Only staging files (Documents/Inbox, the app's temporary
+folder) are moved into the outbox; anything else is copied, so a cancel or Forget never deletes the
+person's file. An ownerless share shown in a prompt becomes that computer's on its record too. A
+record is removed before a send, so a restart cannot send it twice, and if that removal fails the
+send does not happen. A record is removed when its share is sent, cancelled or forgotten.
+Cancelling an open share prompt deletes its copies too. A refused send is retried while the
+computer stays connected.
 
 - **`file.cancel {id, pause: true}`:** the sender paused its batch. The receiver drops that file as
   for a cancel, ends the batch without `files.done` and remembers its folders.

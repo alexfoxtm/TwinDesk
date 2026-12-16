@@ -25,15 +25,16 @@ struct ShareOwnerTest {
         precondition(a.belongs(to: "mac-a") && !a.belongs(to: "mac-b"), "only the forgotten one's shares go")
         print("share owner: same pairing sends, another computer or pairing never does, unowned goes first")
 
-        // Files.swift keeps the owner with each waiting share and Files.swift's flush asks this
-        // decision; Core's Forget drops that computer's waiting shares.
+        // WaitingShares keeps the owner with each waiting share and asks this decision; Files
+        // flushes it, and Core's Forget drops that computer's waiting shares.
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let files = (try? String(contentsOf: root.appendingPathComponent("ios/TwinDesk/Core/Files.swift"), encoding: .utf8)) ?? ""
+        let waiting = (try? String(contentsOf: root.appendingPathComponent("ios/TwinDesk/Core/WaitingShares.swift"), encoding: .utf8)) ?? ""
         let core = (try? String(contentsOf: root.appendingPathComponent("ios/TwinDesk/Core/Core.swift"), encoding: .utf8)) ?? ""
         precondition(files.contains("ShareOwner.goes("), "Files.swift must ask ShareOwner whether a waiting share may go")
-        precondition(files.contains("let owner: ShareOwner?"), "every waiting share must keep its owner")
+        precondition(waiting.contains("var owner: ShareOwner?"), "every waiting share must keep its owner")
         precondition(files.contains("func forget(_ id: String)"), "Files must drop a forgotten computer's waiting shares")
         precondition(core.contains("files.forget(id)"), "Core's Forget must reach Files")
-        print("share owner: Files.swift uses it and Core's Forget reaches it")
+        print("share owner: WaitingShares uses it and Core's Forget reaches it")
     }
 }

@@ -86,11 +86,24 @@ final class Store {
     }
 
     private func readHosts(_ list: String = "hosts") -> [Computer] {
+        readHostsOrNil(list) ?? []
+    }
+
+    // nil when the Keychain could not be read now (locked, an error, unreadable data): not the
+    // same as "no computer paired".
+    func hostsRead(_ list: String = "hosts") -> [Computer]? {
+        lock.lock(); defer { lock.unlock() }
+        return readHostsOrNil(list)
+    }
+
+    private func readHostsOrNil(_ list: String = "hosts") -> [Computer]? {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: list, kSecReturnData as String: true]
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return [] }
-        return (try? JSONDecoder().decode([Computer].self, from: data)) ?? []
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let data = out as? Data else { return nil }
+        return (try? JSONDecoder().decode([Computer].self, from: data)) ?? nil
     }
 
     @discardableResult
