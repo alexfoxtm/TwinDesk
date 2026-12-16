@@ -17835,3 +17835,45 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
 - The IPC test stubs Electron and the ctx; it proves the handler hand-off, not a live Electron main process.
 - `mac/audio.js`'s null branch is covered through `Routes.clear`/`clearRemote` and the IPC pass-through, not a live `Audio` and sound device.
 - No device, audio playback, signing, package install or heavy build was used. The commit is local and was not pushed.
+
+# Receipt: Messages read state reaches the window (host bridge)
+
+- Worktree: `.t3/worktrees/twindesk/t3-fddfc712-627eae6f543bd1be`, branch `t3/sms-readstate-contract`.
+- Checkout: clean, fast-forwarded to `00dde3bf` (`git merge-base --is-ancestor HEAD 00dde3bf` exited 0, then `git merge --ff-only 00dde3bf` exited 0).
+- Files: `shared/phonehub.js`, `shared/test/phonehub-readstate.js`, `shared/protocol.js` (one comment), `docs/capabilities.md`, `docs/permissions.md`, `docs/tests.md`, this receipt. Head: this commit (the receipt is committed with it). No push, no device, no build, no signing.
+
+## Finding
+
+The Android side already had the `sms.readstate` contract: `Hub.kt` sends `messages.readState` in `hub.state`, `Messages.readState` writes the provider only while the phone holds the texting-app role, and `shared/ui-messages.js` shows its Actions menu only when that role arrives. The host bridge in `shared/phonehub.js` carried none of it: `hub.state` dropped `messages.readState` (so the menu never appeared), `SMS_READ_STATE` was not in `ASKS` (so every request was refused), and `SMS_READ_STATE_DONE` was not in `ANSWERS` (so the receipt never reached the page). No wire message, phone code or page changed.
+
+## Fix
+
+- `hub.state` maps `messages.readState` with `!!(m.messages && m.messages.readState === true)`: false for absent and for a non-boolean.
+- `ASKS` and `ANSWERS` gain `sms.readstate` / `sms.readstate.done` under `messages`, so Messages off refuses both, and `sms.readstate` joins the carrier requests that must name the current phone and session.
+- `ask()` accepts `sms.readstate` only when `this.state.messages.readState` is true and `samePhone(m.phone)` holds, with `op` one of `archive`, `read`, `unread`, `allRead`. Archive forwards a positive numeric `thread`; read and unread forward an `s`/`m` row `id`; all read forwards neither, even if they were sent. A string `ref` is bounded to 60 and passed, a non-string is not. Every other action or field is refused with `false`, nothing sent.
+- `onAnswer()` delivers `sms.readstate.done` only through `livePhone` (the former `liveFilePhone`, renamed because its rule now covers this receipt too): the current phone, the same connection, and a live outbound socket when the route names one. A reply from another phone, another or a replaced socket, a released session, or a closing connection is dropped.
+
+## Test (written first, red)
+
+`shared/test/phonehub-readstate.js` uses the real `PhoneHub` and a fake event emitter with stand-in sockets (no socket, phone, Electron or UI). It pins the role mapping (true only for boolean true), the four accepted actions and their exact forwarded fields, the dropped extras, the bounded ref, every refusal (Messages off, no role, no role field, earlier session, another phone, no phone, no phone field, unknown op, malformed/missing/zero thread or id, and nothing sent), and the receipt from the current phone in Direct and Mesh versus another phone, another socket, a replaced socket, a released session, a closing connection and Messages off.
+
+Against the unfixed `shared/phonehub.js` it failed at the first assertion, `the role is shown to the page` (exit 1). With the fix it exits 0.
+
+## Exits (read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin). Shared modules: `NODE_PATH` at the main checkout's `mac/node_modules`; no per-worktree install.
+
+| Check | Command | Exit |
+|---|---|---|
+| Mutant: unfixed source, new test | `node shared/test/phonehub-readstate.js` | 1 (`the role is shown to the page`) |
+| Fixed | the same | 0 |
+| Existing PhoneHub replies suite | `node shared/test/phonehub-current.js` | 0 |
+| Related shared suites | `asked-send`, `call-start-hold`, `callmedia`, `carrier-ask-phone`, `phonehub-link.test`, `photo-alerts`, `photo-backup-lazy`, `photo-move`, `ui-media`, `ui-messages` | 0 each |
+| Full shared fixture | every `shared/test/*.js` except `movebench.js` (404 files) | 0 (404 run, 0 failed) |
+| Related Mac suites | `node --test mac/test/photo-move.test.js`, `mac/test/photo-save-as.test.js`, `mac/test/otp-privacy.test.js`, `node mac/mesh/test/phones.test.js` | 0 each |
+| Syntax | `node --check` on both changed `.js` | 0 each |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+The bridge is exercised with a fake event emitter and stand-in sockets: no real socket, phone, Electron, UI, or Android provider write. The phone-side role check and provider writes are `MessagesReadStateTest.kt`'s (Robolectric), not rerun here. The page's own menu gating in `shared/ui-messages.js` was not rerun in a browser; its suite is in the 404-file sweep. Nothing is pushed or merged: HOLD candidate.
