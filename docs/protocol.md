@@ -566,6 +566,14 @@ records the computer and its pairing lifetime the same way.
 An Android record from an older version gets a random id at its first
 read, saved before it is used, and a waiting entry bound to the token-derived value is moved to it
 once, only when the saved record still proves that value.
+On Android an entry (`Files.Waiting`) names the computer and one pairing lifetime id: a random value
+saved in that computer's record, kept through a token renewal of the same pairing. A new pairing that
+takes the same device id gets a new one and nothing of the old one's files; Forget drops the
+computer's entries. A record from an older version gets its id at the first read, saved before it is
+used. An entry the released app wrote names the computer only and is given that computer's saved
+pairing once; one bound to the token-derived value of an unreleased version is moved to the id once,
+only when the saved record still proves that value. Any other entry without a pairing stays listed
+for a Remove.
 
 - **`file.cancel {id, pause: true}`:** the sender paused its batch. The receiver drops that file as
   for a cancel, ends the batch without `files.done` and remembers its folders.
