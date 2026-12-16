@@ -1198,5 +1198,7 @@
   "Saved for {name}. Turn it off to stop its alerts.": "Salvo para {name}. Desligue para interromper os alertas.",
   "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "O TwinDesk pode mostrar este alerta sem som: permita Sons em Ajustes para ouvi-lo também.",
   "As {name} last saw them.": "Como {name} os viu pela última vez.",
-  "Refresh {name}": "Atualizar {name}"
+  "Refresh {name}": "Atualizar {name}",
+  "No computer is connected.": "Nenhum computador está conectado.",
+  "Send to {name}": "Enviar para {name}"
 }

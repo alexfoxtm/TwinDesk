@@ -1198,5 +1198,7 @@
   "Saved for {name}. Turn it off to stop its alerts.": "Für {name} gespeichert. Ausschalten, um die Meldungen zu beenden.",
   "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk kann diese Meldung ohne Ton anzeigen: erlaube in den Einstellungen Töne, um sie auch zu hören.",
   "As {name} last saw them.": "Wie {name} sie zuletzt gesehen hat.",
-  "Refresh {name}": "{name} auffrischen"
+  "Refresh {name}": "{name} auffrischen",
+  "No computer is connected.": "Kein Computer ist verbunden.",
+  "Send to {name}": "An {name} senden"
 }

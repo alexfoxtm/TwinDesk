@@ -672,7 +672,7 @@ final class Files: Feature {
         super.init(core)
         waiting = WaitingShares(outbox: Self.outboxDir, inbox: Self.inboxDir,
                                 temporary: FileManager.default.temporaryDirectory, records: records)
-        waiting.transport = { [weak self] urls, _ in (self?.send(urls) ?? false) ? .accepted : .refused }
+        waiting.transport = { [weak self] urls, _ in (self?.send(urls, outboxCopies: true) ?? false) ? .accepted : .refused }
         // Read the waiting list back before any new share is accepted. If the pairing store
         // cannot be read now (locked), nothing is deleted and the next flush tries again.
         waiting.restore(hosts: shareHosts())
@@ -737,6 +737,8 @@ final class Files: Feature {
     }
 
     func flushShares() {
+        // Nothing waits: no Keychain read, no timer.
+        if waitingShares == 0 && sharePrompt == nil { retryFlush?.cancel(); retryFlush = nil; return }
         let session = core.link.fileSession()
         let hosts = shareHosts(session)
         let route = session?.route
@@ -783,10 +785,32 @@ final class Files: Feature {
     var waitingShares: Int { waiting.waitingCount }
     var waitingRows: [WaitingShares.Row] { waiting.rows }
     func waitingComputer(_ id: String) -> String? { id.isEmpty ? nil : core.store.host(id)?.name }
-    func sendWaiting(_ url: URL) {
-        if shareTargets.isEmpty { waiting.sendNow(url) } else { waiting.choose(url) }
+    // Send… names where it goes: the connected computer. A row for another computer is first
+    // confirmed for that one (the sheet asks), and then belongs to it.
+    func sendWaiting(_ url: URL, confirmed: Bool = false) {
+        guard let row = waitingRows.first(where: { $0.id == url }) else { return }
+        guard let connected = shareHosts().connected else {
+            shareError = tr("No computer is connected.")
+            core.changed()
+            return
+        }
+        let reown = !row.computerId.isEmpty && row.computerId != connected.id
+        if reown && !confirmed { return } // the sheet asks first
+        if shareTargets.isEmpty {
+            guard waiting.sendNow(url, owner: reown ? connected : nil) else {
+                shareError = tr("Not saved")
+                core.changed()
+                return
+            }
+        } else {
+            waiting.choose(url, owner: reown ? connected : nil)
+        }
         flushShares()
         core.changed()
+    }
+    func sendWaitingNeedsConfirmation(_ url: URL) -> Bool {
+        guard let row = waitingRows.first(where: { $0.id == url }), let c = shareHosts().connected else { return false }
+        return !row.computerId.isEmpty && row.computerId != c.id
     }
     func removeWaiting(_ url: URL) {
         waiting.remove(url)
@@ -803,7 +827,7 @@ final class Files: Feature {
 
     // Files picked here (document picker, photos, the share sheet's inbox): offered to the computer.
     @discardableResult
-    func send(_ urls: [URL], kind: String = "send", rels: [String]? = nil, to: String = "", route: Link.FileRoute? = nil, batchID: String? = nil, deadline: TimeInterval? = nil, fence: ((() -> Bool) -> Bool)? = nil, cleanup: (() -> Void)? = nil) -> Bool {
+    func send(_ urls: [URL], kind: String = "send", rels: [String]? = nil, to: String = "", route: Link.FileRoute? = nil, batchID: String? = nil, deadline: TimeInterval? = nil, fence: ((() -> Bool) -> Bool)? = nil, cleanup: (() -> Void)? = nil, outboxCopies: Bool = false) -> Bool {
         guard core.connected, !urls.isEmpty, cleanup == nil || urls.count == 1 else { return false }
         if let route, !core.link.fileRouteCurrent(route) { return false }
         if let fence, !fence({ true }) { return false }
@@ -836,7 +860,8 @@ final class Files: Feature {
             let id = UUID().uuidString
             let leaf = (it.1 as NSString).lastPathComponent
             let file = Outgoing(id: id, url: it.0, name: leaf, size: it.2, batch: batch, route: route, deadline: deadline, fence: fence)
-            file.cleanup = cleanup
+            // A waiting copy lives as long as its transfer: the Outgoing removes it at the end.
+            file.cleanup = cleanup ?? (outboxCopies ? { [weak self] in self?.waiting.discard(it.0) } : nil)
             outgoing.append(file)
             var fields: JSON = ["id": id, "name": leaf, "size": it.2, "drop": kind, "batch": batch, "rel": it.1,
                                 "index": index, "count": items.count, "bytes": bytes]

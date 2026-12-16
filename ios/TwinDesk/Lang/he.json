@@ -1198,5 +1198,7 @@
   "Saved for {name}. Turn it off to stop its alerts.": "נשמר עבור {name}. כבה כדי להפסיק את ההתראות.",
   "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk עשוי להציג התראה זו בלי צליל: אפשר צלילים בהגדרות כדי לשמוע אותה גם כן.",
   "As {name} last saw them.": "כפי ש-{name} ראה אותן לאחרונה.",
-  "Refresh {name}": "רענן {name}"
+  "Refresh {name}": "רענן {name}",
+  "No computer is connected.": "לא מחובר מחשב.",
+  "Send to {name}": "שלח אל {name}"
 }

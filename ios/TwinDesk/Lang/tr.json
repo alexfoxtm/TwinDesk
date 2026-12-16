@@ -1198,5 +1198,7 @@
   "Saved for {name}. Turn it off to stop its alerts.": "{name} için kaydedildi. Uyarıları durdurmak için kapatın.",
   "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk bu uyarıyı sessiz gösterebilir: duymak için Ayarlar'dan Seslere izin verin.",
   "As {name} last saw them.": "{name} bunları en son gördüğü haliyle.",
-  "Refresh {name}": "{name} uygulamasını yenile"
+  "Refresh {name}": "{name} uygulamasını yenile",
+  "No computer is connected.": "Bağlı bir bilgisayar yok.",
+  "Send to {name}": "{name} bilgisayarına gönder"
 }

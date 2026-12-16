@@ -1198,5 +1198,7 @@
   "{name} (connected)": "{name} (connected)",
   "{name} doesn’t see this {device} for installing right now. It looks again when a refresh starts; if it still can’t, connect the cable once, unlock and tap Trust, and turn on Wi-Fi sync.": "{name} doesn’t see this {device} for installing right now. It looks again when a refresh starts; if it still can’t, connect the cable once, unlock and tap Trust, and turn on Wi-Fi sync.",
   "As {name} last saw them.": "如 {name} 上次所見。",
-  "Refresh {name}": "重新整理 {name}"
+  "Refresh {name}": "重新整理 {name}",
+  "No computer is connected.": "沒有連接電腦。",
+  "Send to {name}": "傳送到 {name}"
 }

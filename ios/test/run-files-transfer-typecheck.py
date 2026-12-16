@@ -96,7 +96,8 @@ __BATCH__
     func cancel(_ id: String) {}
     var waitingRows: [WaitingShares.Row] = []
     func waitingComputer(_ id: String) -> String? { nil }
-    func sendWaiting(_ url: URL) {}
+    func sendWaiting(_ url: URL, confirmed: Bool = false) {}
+    func sendWaitingNeedsConfirmation(_ url: URL) -> Bool { false }
     func removeWaiting(_ url: URL) {}
 }
 

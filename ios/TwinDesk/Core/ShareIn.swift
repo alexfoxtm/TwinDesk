@@ -152,7 +152,7 @@ final class ShareIn: Feature {
                         if s.selected {
                             guard let route = s.route, self.core.link.fileRouteCurrent(route),
                                   s.target.isEmpty || texts.isEmpty else { return (false, true) }
-                            if !files.isEmpty, !self.core.files.send(files, to: s.target, route: route) { return (false, true) }
+                            if !files.isEmpty, !self.core.files.send(files, to: s.target, route: route, outboxCopies: true) { return (false, true) }
                             for text in texts { self.core.clip.sendText(text) }
                             return (true, false)
                         }

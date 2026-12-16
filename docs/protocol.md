@@ -530,8 +530,11 @@ to its former state; if that write fails, `sending` stays. After a restart `send
 file: no file's failure changes another file's record, and there is no rollback of several
 records. `choice` never becomes `waiting` without a person. When the pairing store cannot be read,
 nothing is sent, even while connected, until a readable store proves the owner; what cannot be
-proved is a `choice`. Records from before these states existed, and Outbox copies from the
-released app with no record, are read as `choice`. The Files page lists each waiting share with its
+proved is a `choice`. Records from before these states existed are read as `choice`; a copy
+with no record (the released app's leftovers) is deleted at start, never listed, and a damaged
+record with its file is shown as `choice`. The Outbox copy lives as long as its record or its
+running transfer: the transfer removes it when it ends, and Remove, Forget and Cancel remove it
+too. The Files page lists each waiting share with its
 name, its computer (or Choose a computer), Send… and Remove. The record keeps the copy's file name
 and the computer id in clear, and a salted SHA-256 of the id, fingerprint and token, never the
 token. Only staging files (Documents/Inbox, the app's temporary folder) are moved into the

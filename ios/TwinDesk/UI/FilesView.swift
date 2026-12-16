@@ -11,6 +11,7 @@ struct FilesView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var picking = false
     @State private var photos: [PhotosPickerItem] = []
+    @State private var confirmSend: WaitingShares.Row?
 
     var body: some View {
         // PageScroll measures the page, so a resized Split View picks one column or two (and an
@@ -83,6 +84,11 @@ struct FilesView: View {
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
             if case .success(let urls) = r { for u in urls { core.files.adopt(u) }; core.files.flushShares() }
         }
+        .alert(tr("Send to {name}", ["name": core.host?.name ?? tr("the computer")]), isPresented: Binding(
+            get: { confirmSend != nil }, set: { if !$0 { confirmSend = nil } })) {
+            Button(tr("Cancel"), role: .cancel) { confirmSend = nil }
+            Button(tr("Send")) { if let row = confirmSend { core.files.sendWaiting(row.id, confirmed: true) }; confirmSend = nil }
+        }
         .onChange(of: photos) { items in
             guard !items.isEmpty else { return }
             photos = []
@@ -125,9 +131,11 @@ struct FilesView: View {
                 if !row.saved { Text(tr("Not saved")).font(.caption2).foregroundStyle(.orange) }
             }
             Spacer(minLength: 8)
-            Button(tr("Send…")) { core.files.sendWaiting(row.id) }
-                .frame(minWidth: 44, minHeight: 44)
-                .accessibilityLabel(tr("Send {name}", ["name": row.name]))
+            Button(tr("Send…")) {
+                if core.files.sendWaitingNeedsConfirmation(row.id) { confirmSend = row } else { core.files.sendWaiting(row.id) }
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .accessibilityLabel(tr("Send {name}", ["name": core.host?.name ?? waitingComputer(row)]))
             Button(tr("Remove"), role: .destructive) { core.files.removeWaiting(row.id) }
                 .frame(minWidth: 44, minHeight: 44)
                 .accessibilityLabel(tr("Remove {label}", ["label": row.name]))
