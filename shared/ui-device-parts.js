@@ -662,6 +662,20 @@
           const ck = JSON.stringify([recent.map((h) => [h.historyId, h.at, h.dir, h.truncated, h.clipped, !!(h.image && h.image.copy)]), cb.historySize, devName, Math.floor(Date.now() / 15000)]);
           if (!clipCard.hidden && ck !== clipKey) {
             clipKey = ck;
+            // The "ago" hints refresh on a 15 s tick that replaces every row. Keep the focus on
+            // the same Copy/Open action of the same item when it was in this list and is still
+            // drawn: a card beside the list, or a control outside the page, keeps its own focus.
+            const active = typeof document !== 'undefined' ? document.activeElement : null;
+            const was = active && active.dataset && active.dataset.hist && clipList.contains && clipList.contains(active)
+              ? `${active.dataset.hist}:${active.dataset.act}` : '';
+            const kept = new Map();
+            const action = (h, kind, label, run) => {
+              const b = UI.button(label, run, 'small');
+              b.dataset.hist = String(h.historyId);
+              b.dataset.act = kind;
+              kept.set(`${h.historyId}:${kind}`, b);
+              return b;
+            };
             clipList.replaceChildren(...(recent.length ? recent.map((h) => el('div', { class: 'hist-item' }, [
               el('span', { class: 'hist-dir ' + h.dir, title: t(h.dir === 'out' ? 'Sent to {name}' : 'From {name}', { name: devName }) }, [UI.icon(h.dir === 'out' ? 'up' : 'down')]),
               h.image && h.image.thumb ? el('img', { class: 'hist-thumb', src: h.image.thumb, alt: '' }) : null,
@@ -671,10 +685,11 @@
               ]),
               (() => { // Open / Email / Call for a link, an address, a number (shared/clipact.js)
                 const a = !h.image && !h.truncated && !h.clipped && api.openClip && window.ClipAct && ClipAct.of(h.text);
-                return a ? UI.button(t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip({ id: h.historyId }), 'small') : null;
+                return a ? action(h, 'open', t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip({ id: h.historyId })) : null;
               })(),
-              (h.image ? h.image.copy : !h.truncated) ? UI.button(t('Copy'), () => api.copyHistory({ id: h.historyId }), 'small') : null,
+              (h.image ? h.image.copy : !h.truncated) ? action(h, 'copy', t('Copy'), () => api.copyHistory({ id: h.historyId })) : null,
             ])) : [row(cb.historySize === 0 ? t('Recent items are off') : t('Nothing yet'), cb.historySize === 0 ? t('Turn them on in Clipboard') : t('What’s copied on either side shows here'))]));
+            if (was && kept.has(was)) kept.get(was).focus();
           }
 
           // send files: while sending files is on (the Mac has no switch for it: always)
