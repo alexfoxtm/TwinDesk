@@ -22123,3 +22123,42 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: Mesh phone audio and mirror state stay with the driven phone (lane 807)
+
+- Worktree: `.t3/worktrees/twindesk/t3-63b2b796-9abeb35563867f61`
+- Branch: `t3/807-mesh-audio`, base `5f2aad93` (fork main)
+- Files: `mac/mesh/phone-bridge.js`, `mac/test/phone-bridge-audio-owner.js`, this receipt. No push, no device, no build.
+- Direction: own only the five listeners (`PHONE_MIRROR_STATE`, `PHONE_SOUND_STATE`, `PHONE_SOUND`, `PHONE_MIC`, `PHONE_MIC_STATE`); leave `PHONE_INPUT`, `ADB_PAIR`, the client/closed/transport handlers and the Direct `mac/phone-bridge.js` as they are.
+
+## Why
+
+On a mesh route every message arrives with a new view object, so a listener that compares identity, or only checks the OS, accepts a message from another phone. The five audio and mirror listeners checked only the OS (and, for an iPhone's mirror state, the device id). A replaced or non-current phone could change `netSound` or `iosMic`, play sound or mic audio, or feed mirror state to the native screen.
+
+## What changed
+
+- A local `mine(ctx)` in the constructor: an Android context counts when `drives(ctx.deviceId)` (the current phone's device id, never object identity); an iOS context counts when the current view is iOS and has that same device id. `drives()` counts only an Android phone, so an iPhone's current view needs the id match to keep its microphone and mirror state working.
+- `PHONE_MIRROR_STATE`: `mine(ctx)` plus the existing `P.isPhoneOs` and, for iOS, the live socket (`ctx.conn`).
+- `PHONE_SOUND_STATE`, `PHONE_SOUND`: still `isPhone(ctx)` (Android), now also `drives(ctx.deviceId)`.
+- `PHONE_MIC`, `PHONE_MIC_STATE`: still iOS-only, now also `mine(ctx)`.
+- Direct already gates these (`_currentPhone`, `_iosLive`); it was not edited.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH` at `Projects/mj/bobo-audio/twindesk/mac/node_modules`:
+
+| Check | Command | Exit |
+|---|---|---|
+| New owner test | `node mac/test/phone-bridge-audio-owner.js` | 0 (`mesh phone audio owner ok`) |
+| Mutant: a copy of the bridge with the five new gates removed | `PHONE_BRIDGE=../mesh/phone-bridge-copy.js node mac/test/phone-bridge-audio-owner.js` | 1 (`another phone’s mirror state changes nothing`); the copy was deleted |
+| Mesh phone bridge suite | `node --test mac/test/phone-bridge-takeover.js` | 0 (10 pass, 0 fail) |
+| Mesh phone set | `node mac/mesh/test/phones.test.js` | 0 |
+| Syntax | `node --check` on both changed `.js` | 0 each |
+
+The new test stubs Electron, adb, scrcpy and the native screen, follows `mac/test/input-replaced-socket.js` in style, and asserts: a fresh view of the driven phone is delivered; another phone's device id is not; an iPhone's mirror state needs its live socket; the microphone stays iOS-only; sound stays Android-only; with no phone current nothing is delivered.
+
+`docs/tests.md`: no row matches these five listeners (the Mesh phone input owner row covers input and ADB pairing), so it was left alone.
+
+## Unresolved
+
+None. Nothing is pushed.
