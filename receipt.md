@@ -21851,3 +21851,24 @@ Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 a
 After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
 
 OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
+
+
+---
+
+# Receipt: SCREEN_CTL only from the live primary socket (lane 787)
+
+- Branch: `t3/787-screen-ctl-live`, base `1f27c1e` (coordinator commit)
+- Files: `mac/main.js` (the SCREEN_CTL listener only), `mac/test/screen-ctl-replaced-socket.js`, this receipt. No push, no device, no Electron.
+
+## Change
+
+The listener reads the context and socket `peer` already passes. It calls `onScreenCtl(m)` only when the context is `peer.current` and, if a socket is named, that socket is the live primary (`live.ws`). A replaced socket and the fallback are dropped; a promoted fallback is heard once it is the primary. A message with no socket is still heard. With no live session it keeps the old behavior except that a released context is dropped.
+
+## Tests
+
+| Check | Command | Exit |
+|---|---|---|
+| Green | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/screen-ctl-replaced-socket.js` | 0 (8 pass) |
+| Mutant: listener restored to `(m) => onScreenCtl(m)` | same | 1 |
+
+The test slices the listener out of `mac/main.js` and runs it with `vm.runInNewContext`; it loads neither `mac/main.js` nor Electron.

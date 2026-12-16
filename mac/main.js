@@ -1481,7 +1481,13 @@ app.whenReady().then(() => {
   const blockEdge = svc.kvm.blockEdge;
   svc.kvm.blockEdge = () => blockEdge() || svc.phoneViews.focused; // moving inside the phone window never crosses
   svc.apps.setSharing = (on, by) => actions.setSharing(on, by);
-  peer.on(`t:${P.T.SCREEN_CTL}`, (m) => onScreenCtl(m));
+  // Only the live session's primary socket may drive sharing. A replaced socket, or the
+  // fallback once it is no longer the primary, speaks for a session that has moved on.
+  peer.on(`t:${P.T.SCREEN_CTL}`, (m, ctx, ws) => {
+    const live = peer.current;
+    if (live ? ctx !== live || (ws && ws !== live.ws) : ctx && ctx.released === true) return;
+    onScreenCtl(m);
+  });
   // Two-way switches shared with the other computer, per pair (pairsync.js).
   const SYNC_ACTIONS = {
     clipboard: (dir, on) => actions.setClipboard({ [dir === 'out' ? 'send' : 'receive']: on }),
