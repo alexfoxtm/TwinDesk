@@ -304,6 +304,55 @@ class LinkReconnectTest {
         }
     }
 
+    // The resume welcome publishes the session inside the same lock as its saved-pair check, so a
+    // Forget cannot land between them. The old socket's cancel blocks here: with the publish after
+    // it, the test would read the old socket while holding the lock.
+    @Test fun aResumePublishesTheSessionBeforeItCanBeForgotten() {
+        val core = core()
+        val h = Host("mac-promote", "Mac", "mac", "127.0.0.1", lan.localPort, "pin", "token", 0)
+        core.store.putHost(h)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val oldWs = object : WebSocket {
+            override fun request() = okhttp3.Request.Builder().url("wss://127.0.0.1").build()
+            override fun queueSize() = 0L
+            override fun send(text: String) = true
+            override fun send(bytes: okio.ByteString) = false
+            override fun close(code: Int, reason: String?) = true
+            override fun cancel() { entered.countDown(); release.await() }
+        }
+        val newWs = object : WebSocket {
+            override fun request() = okhttp3.Request.Builder().url("wss://127.0.0.1").build()
+            override fun queueSize() = 0L
+            override fun send(text: String) = true
+            override fun send(bytes: okio.ByteString) = false
+            override fun close(code: Int, reason: String?) = true
+            override fun cancel() {}
+        }
+        core.link.write("host", h)
+        core.link.write("ws", oldWs)
+        core.link.write("alt", oldWs)
+        core.link.write("ble", false)
+        core.link.write("state", "connected")
+        val promote = Link::class.java.getDeclaredMethod("promote", WebSocket::class.java, JSONObject::class.java)
+            .apply { isAccessible = true }
+        val dial = Thread { promote.invoke(core.link, newWs, msg(Proto.T.WELCOME, "resumed" to true)) }
+        try {
+            dial.start()
+            assertTrue("the old socket was not cancelled", entered.await(5, TimeUnit.SECONDS))
+
+            val published = synchronized(core.store) { core.link.read("ws") }
+
+            assertTrue("the session was published after the lock was released", published === newWs)
+        } finally {
+            release.countDown()
+            dial.join(5_000)
+            (core.link.read("exec") as ScheduledExecutorService).shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
     @Test fun normalDropStillResumes() {
         val core = core()
         val h = host()

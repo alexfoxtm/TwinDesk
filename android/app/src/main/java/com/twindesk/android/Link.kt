@@ -1410,16 +1410,27 @@ class Link(
         pending = null
         val h = host
         val address = endOf[w]
+        var retired: WebSocket? = null
+        // Lock order: store, then roundTripLock (inside the ws setter). Nothing takes them the
+        // other way: matches() reads the fields without the store, and Forget takes store first.
         val admitted = synchronized(store) {
             val saved = h?.let { store.savedPair(it, hostsKey) }
             if (parting || saved == null) false else {
                 if (address != null && (saved.address != address.first || saved.port != address.second)) {
                     store.putHost(saved.copy(address = address.first, port = address.second), hostsKey)
                 }
+                // Publish the session before releasing the lock: Forget takes the same lock, so
+                // it cannot land between the saved-pair check and this publish.
+                retired = alt
+                alt = ws
+                altBle = ble
+                ws = w
+                ble = false
                 true
             }
         }
         if (!admitted) { w.cancel(); return }
+        retired?.cancel()
         // A resume belongs to the authenticated session identified by its secret and pinned certificate.
         // Older hosts send only resumed:true. If identity or role is supplied, it must agree.
         if ((welcome.has("macId") && welcome.opt("macId") != h?.id) ||
@@ -1429,12 +1440,7 @@ class Link(
         lanOffer = null
         lanAskAfter = 0L
         resumeTried.clear()
-        alt?.cancel()
-        alt = ws
-        altBle = ble
-        ws = w
         lockTunnel.get()?.takeIf { it.marker === alt }?.cancel()
-        ble = false
         requestMacNode()
         movedAt = System.currentTimeMillis()
         address?.let { (ip, port) ->
