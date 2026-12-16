@@ -18002,3 +18002,50 @@ The Actions menu in a Texts conversation was a snapshot of one conversation on o
 - Only these suites ran, not the full hosted gate. No real data, messages, devices, screen or input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed, and no build output or DerivedData was produced.
 - The scratch pre-fix copy in `~/orca/tmp/astra-menu-red` and the run logs are deleted at finish; this receipt is the only kept evidence.
 - Held for the coordinator; nothing was pushed.
+---
+
+# Receipt: Messages Actions on the host-guarded read-state route, one phone identity (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-7a70d548-29f1de518d62d104`, branch `t3/7a70d548`, clean at `94eb6cd1`. Fast-forwarded with `git merge --ff-only 9d887f96` (exit `0`); `git merge-base --is-ancestor b3a1e8ff HEAD` exits `0`. No push, no stash, no force.
+- Delta: the renderer menu work `a3770e1c` and `60b109a0` (base `4587f7f1`, an ancestor of main) cherry-picked on top: `8f25e23f` and `31786fe3`. `receipt.md` conflicted in the first pick (an append-only log) and both sides were kept, separated by `---`; the second pick merged cleanly. Then the seam fix below, committed locally.
+- Pinned Node: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), reused; `NODE_PATH` the shared Mac `node_modules`; no per-worktree install.
+
+## Why
+
+The independent review of the host route (`9d887f96`, passed) found a seam it cannot close on the host: `ask()` checks only that `m.phone` is the phone and session connected now, but it cannot tell which phone a thread or row id was read from. The menu was a snapshot of one conversation on one phone session, yet its items let `carrierAsk` derive the phone again at click time, so the identity the host validates was not the identity the menu checked. The receipt `sms.readstate.done` also arrives untagged (the host forwards it as it is, unlike media answers), so a receipt from a replaced phone could still refresh whichever phone was current.
+
+## What changed
+
+- `shared/ui-messages.js`: the menu context (phone `deviceId`, `session`, `openId`, `threadId`) is captured when the menu opens, and every action now re-reads the live pair once, refuses locally and retires the menu if it moved, and sends the captured pair the host validates. Each action carries its own `ref`, kept with that pair in `readAsks`; Archive sends the captured thread id. `sms.readstate.done` is matched by `ref` alone: only a receipt for a ref this page sent, while that same phone and session are still shown, refreshes the thread list and open thread. It never applies its op, row or result to the current phone, and an unknown ref does nothing. `readAsks` is cleared with the phone's data.
+- `shared/test/ui-messages.js` (+4 tests): the captured-pair race (the live pair moves between the menu's check and the request: no request, menu retired), a stale Archive after its conversation disappears, an action after release, and the receipt rules (same phone refreshes only; replaced phone and unknown ref ask nothing).
+- `docs/tests.md`: the Messages Actions menu row states the captured pair, the per-action ref and the receipt rules.
+- `docs/permissions.md`: the Message read state row names the pair the menu opened on, still connected now, and the receipt's phone rule.
+
+## Routes that receive the pair
+
+The menu's `sms.readstate` message goes `UI.hubAsk` → `UI.api.hub({do:'send', msg})` → the Mac preload allowlist (`mac/preload-control.js`, `mac/mesh/preload-control.js`, both just `invoke`) → `mac/ipc.js` `hub(r)` → `ctx.hub().act(r)` (Direct) and `mac/mesh/ipc.js` `hub(r)` → `ctx.phoneHub().act(r)` (Mesh) → `shared/phonehub.js` `act`/`ask`. Both IPC routes forward the same object to the same `ask` guard; neither drops or rewrites `phone`, `ref`, `op`, `thread` or `id`, and the host checks `samePhone(m.phone)` and `livePhoneNow()` there. No preload or IPC change was needed.
+
+## Exits (pinned Node; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 9d887f96` | `0` |
+| Ancestor | `git merge-base --is-ancestor b3a1e8ff HEAD` | `0` |
+| Cherry-pick | `a3770e1c` (receipt conflict, both kept) then `60b109a0` | `0` after resolution |
+| Red run, pre-fix source | the new `shared/test/ui-messages.js` against `HEAD`'s `shared/ui-messages.js` in a scratch copy (`/tmp/td-red`) | `1` (tests `51` and `54` fail; `52` and `53` pass as pins; test `25` also fails only because the scratch copy has no `shared/phonehub.css`) |
+| Messages page after the fix | `node shared/test/ui-messages.js` | `0` (`55` tests, `55` pass) |
+| Phone hub current | `node shared/test/phonehub-current.js` | `0` |
+| Phone hub read state | `node shared/test/phonehub-readstate.js` | `0` |
+| Phone hub link | `node shared/test/phonehub-link.test.js` | `0` |
+| Google Messages | `node mac/test/google-messages.js` | `0` |
+| Mesh phones | `node mac/mesh/test/phones.test.js` | `0` |
+| Updater modal | `node shared/test/ui-updater-modal.js` | `0` |
+| Syntax | `node --check` on `shared/ui-messages.js` and `shared/test/ui-messages.js` (each) | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is a synthetic stub in Node (vm): it reads the nodes, focus calls and sent messages the page makes, not a rendered Mac window or a real phone. Peers are synthetic; no device, message, contact or signing was touched.
+- The captured-pair test injects the switch between the menu's check and its request with a counting getter on `session`; it proves the two reads, not a real scheduler. Tests `52` and `53` pin behavior that was already correct (`60b109a0` and the host's live check), so they are green before and after; only `51` and `54` were red first.
+- The host guards were not changed: no test showed a host gap. The phone-side write and role checks are `MessagesReadStateTest.kt`'s (Robolectric) and were not rerun here.
+- Only these suites ran, not the full hosted gate. No push, stash, force, device, package install, delegation or heavy build. Committed locally only.
