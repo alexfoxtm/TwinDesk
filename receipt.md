@@ -13232,3 +13232,36 @@ touched.
 - The editor is still rebuilt when the host changes its device list while it is open (`drawPopup`
   keys on `fv.devices`); that pre-existing focus loss is outside these findings.
 - No folder on disk was read or written, no device was touched, and nothing was pushed.
+
+---
+
+# Receipt: media slider readouts verified (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-f0c7a831-3c805cb437674283`
+- Branch: `t3/accessible-media-values`, head `3f2184c9` (Read out the media card's seek time and volume percentage)
+- Files: this receipt only. No code, docs or test change; no device, input, real data, signing, stash, push, delegation or heavy build.
+- Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0).
+- `NODE_PATH=/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-dec11-coordinator-ba-4c6183476d125dfa/node_modules` (the coordinator worktree's `node_modules`, for `ws`; no install here).
+
+## Red on baseline, green at head
+
+| Tree | Command | Exit |
+|---|---|---|
+| Baseline `4f0b2141` source, new test | scratch copy of `HEAD~1:shared/ui-nowplaying.js` plus `shared/test/ui-nowplaying-a11y.js`, run from `~/orca/tmp/np-baseline.*` | 1 (`AssertionError: seek reads the time gone`: actual `undefined`, expected `'0:05'`, at line 108) |
+| Head `3f2184c9` | `node shared/test/ui-nowplaying-a11y.js` | 0 (`ui-nowplaying-a11y: ok`) |
+
+The baseline run used the pre-change `shared/ui-nowplaying.js` with the new test beside it in a scratch directory; the worktree was not checked out, stashed or reverted.
+
+## Other suites
+
+| Check | Command | Exit |
+|---|---|---|
+| Play one | `node shared/test/play-one.js` | 0 (`play-one: passed`) |
+| Mac features render | `node shared/test/i18n-mac-features.js` | 0 (`audio, notifications, mount, phone and clipboard rendering with literal data passed`) |
+| Mesh phones | `node mac/mesh/test/phones.test.js` | 0 (every case `passed: …`; only Mesh server/pairing log lines) |
+
+## Limits
+
+- The now-playing check drives a synthetic DOM stub in Node; no browser, accessibility tree or screen reader is involved, and nothing here is evidence about how a screen reader actually speaks the values. It asserts the `aria-valuetext` attributes only.
+- `phones.test.js` is a two-process loopback simulation with fake phones; no device was touched.
+- No real phone, media or user data was used; no build, signing, install or push ran.
