@@ -15731,3 +15731,11 @@ The red tree held copies of `shared/phonehub.js` (from `8d7663a9`), `shared/prot
 
 - The DOM and sockets are synthetic: no real browser, phone, Electron, UI or screen reader; no Android/iOS/Mac build and not the full hosted gate.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. `mac/node_modules` is shared from the main checkout; these tests need no install. The Git actions are the fast-forward and one local commit.
+
+## Phone sound mode group name
+
+Applied the 744ae44d..4fa2bc4b delta on 51509747. The group uses the
+translated row label. The options and soundVia callback are unchanged.
+Pinned Node 22.24.0 ran shared/test/ui-sound-via.js, shared/test/play-one.js
+and shared/test/ui-nowplaying-a11y.js on both source and integration trees.
+Each exited 0. Synthetic DOM only. No device, audio or screen reader check.
