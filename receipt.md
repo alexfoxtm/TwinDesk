@@ -14746,3 +14746,33 @@ Node pinned to `~/orca/tmp/node-22.24.0/bin/node` (`v22.24.0`) for every check.
 - The app and device names are synthetic; no real notification, app, contact or device data was used, and no device, screen input, signing, push, stash, delegation or heavy build was run. No build output or DerivedData was produced.
 - "Displayed app" is taken to be the whole app line the window shows, app and device. If only the app name is meant, that is the single expression to narrow.
 - Only these checks ran; not the full hosted gate.
+
+# Receipt: the pop-up Reply field named by the app alone (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-67b3958e-d31dc6192286236a`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 1bc52b74` to `1bc52b742f4e6ec0aa01ab44a76df0e39b2430f4`.
+- Branch: `t3/popup-reply-aria-label`. No push, no stash.
+- Code head: `6f1fc4cc`. The receipt commit is on top; the code diff against `1bc52b74` is three files.
+- Task: correct the pop-up Reply field's accessible name to the translated Reply plus the app only. The device (`from`) is excluded even when no app is shown. The displayed app line is unchanged.
+
+## What changed
+
+- `shared/notifpop-page.js`: `render()` still shows the header line `[st.app, st.from].filter(Boolean).join(' · ')` as before, but the reply field's `aria-label` is now `st.app ? t('Reply') + ' · ' + st.app : t('Reply')`. It no longer reads the app line, so the device is never in the name, and with no app the plain translated `Reply` remains even when a device is shown.
+- `shared/test/notifpop-escape.js` (updated first): a WhatsApp notification on Pixel 9 must name the field `Reply · WhatsApp` while the app line still reads `WhatsApp · Pixel 9`; the name must not carry `Pixel 9`, the title or the body; an in-place update renames it `Reply · WhatsApp Business` while the line reads `WhatsApp Business · Pixel 9`; a device-only item (app line `Pixel 9`) keeps `Reply`; a no-app, no-device item keeps `Reply`. It failed before the source change at the first device assertion.
+- `docs/tests.md`: the TwinDesk pop-up Reply field name row now says app alone, device excluded, displayed line unchanged.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression first (source unchanged) | `~/orca/tmp/node-22.24.0/bin/node shared/test/notifpop-escape.js` | `1` (`AssertionError`: the field is named by Reply and the app, not the device; actual `'Reply · WhatsApp · Pixel 9'`, expected `'Reply · WhatsApp'`) |
+| After the fix | same | `0` (`notifpop escape ok`) |
+| Related notification suites, 13 files | `for f in shared/test/notif*.js; do ~/orca/tmp/node-22.24.0/bin/node "$f"; done` | `0` each |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check shared/notifpop-page.js`, `--check shared/test/notifpop-escape.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The test stubs the DOM, window, IPC and Electron; it checks the `aria-label` attribute the page sets, not the browser's accessible-name computation, a rendered window or a screen reader.
+- The app and device names are synthetic; no real notification, app, contact or device data was used.
+- No device, screen input, contact, signing, push, stash, delegation or heavy build was run; no build output or DerivedData was produced, and no `node_modules` install was needed.
+- Only these checks ran; not the full hosted gate.
