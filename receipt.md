@@ -19225,3 +19225,7 @@ Pinned `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the existing `~/Projects/
 - The Direct `_freshPair` applies only after a Forget; an ordinary first pairing still starts from the settings, as before.
 - A `BAD_TOKEN` answer from a host still drops only the outbound credential, so a pair kept for that id survives until it is forgotten; the same goes for a pairing replaced without Forget.
 - The iossign map (6b) is unfixed.
+
+### Coordinator correction: the remaining direction goes on syncing (2026-12-16)
+
+The round above kept the pair on a one-direction Forget but still put the id in `gone`, so the remaining direction's live session had its `pair.sync` ignored, and its own switch changes were not sent or saved, until the next welcome. That direction is still paired, so there is nothing to refuse. `forget(id, {drop: false})` now returns before it marks the id, in `mac/pairsync.js` and `shared/pairsync-mesh.js`. The three tests that pinned the silence now assert that the live session is heard; they fail with the two lines in the old order.

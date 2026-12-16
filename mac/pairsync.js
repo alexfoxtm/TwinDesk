@@ -258,9 +258,9 @@ class PairSync {
   forget(id, { drop = true } = {}) {
     const peer = String(id || '');
     if (!peer) return;
+    if (!drop) return; // still paired the other way: that session, maybe live now, goes on syncing
     this.gone.add(peer);
     if (this.peerId === peer) this.last = null;
-    if (!drop) return;
     const all = this.getSettings().pairSync;
     if (!all || !Object.hasOwn(all, peer)) return;
     delete all[peer];

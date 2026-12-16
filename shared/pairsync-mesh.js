@@ -197,8 +197,8 @@ class PairSyncMesh {
   // other direction is still paired (a one-direction Forget keeps them for its next session).
   forget(id, { drop = true } = {}) {
     if (!id) return;
+    if (!drop) return; // still paired the other way: that session, maybe live now, goes on syncing
     this.gone.add(id);
-    if (!drop) return;
     const s = this.settings();
     let changed = false;
     if (s.pairSync && Object.hasOwn(s.pairSync, id)) { delete s.pairSync[id]; changed = true; }
