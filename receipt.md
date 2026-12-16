@@ -19036,6 +19036,7 @@ Deleting the key before the rename, and skipping the cleanup only for a fresh id
 The full suite found one more test that needed the change: `mac/mesh/test/switch.test.js` starts the real `main.js` with a stand-in `electron` whose `decryptString` returned a stub, so the fresh identity failed its read-back and the one-to-one app never loaded. The stand-in now has a reversible `safeStorage`. Exit `1` before, `0` after; the product code is unchanged.
 
 
+
 # Receipt: a forgotten device's waiting welcome (SubQ implementation sub-agent)
 
 - Worktree: `.t3/worktrees/twindesk/t3-d2160a0f-57a6a3fbd4b8805c`, branch `t3/d2160a0f`.
@@ -19405,3 +19406,4 @@ Node: `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH=$HOME/Projects/mj/bobo-audi
 - The Electron `ipc.js`/services layer is not instantiated; the hub and link paths it calls are.
 - `notif-launch.test.js`'s fixture now names the saved lifetime; it passes on the base too, since the base derives the same value from the token hash.
 - `android/` was not edited (Lane 632 owns it).
+
