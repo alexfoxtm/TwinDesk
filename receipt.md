@@ -14710,3 +14710,32 @@ track.
 - The test stubs the DOM and the `UI` kit; it checks the attribute the card sets, not a rendered Mac window or the browser's accessible-name computation.
 - App names come from the existing synthetic state; no real notifications, apps or device data were used, and no device, screen input, signing, push, stash, delegation or heavy build was run.
 - Only these checks ran; not the full hosted gate.
+
+---
+
+# Receipt: hotkey picker DOM stub getAttribute (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-98ff2a8f-b352f4f372921cd1`, branch `t3/fix-hotkey-picker-dom-stub`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 067cb178` to `067cb178`. No push, no stash.
+- Task: fix only the `shared/test/hotkey-picker.js` DOM stub that lacks `getAttribute`, which the real segmented kit calls at `mac/control.js:111`. No runtime edits, every assertion preserved.
+
+## What changed
+
+- `shared/test/hotkey-picker.js`: the stub `Element` gains `getAttribute(name)`, returning the stored string from `setAttribute` when the attribute is present and `null` otherwise, like the DOM. Nothing else in the stub or the test changed.
+- `mac/control.js:111`: `checkedIndex` reads `b.getAttribute('aria-checked')` from the segmented radios that `api.set()` writes; the stub had `setAttribute` but no reader, so `stopOutside()` threw during the first `render`.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Reproduce first (stub unchanged) | `node shared/test/hotkey-picker.js` | `1` (`TypeError: b.getAttribute is not a function`, `mac/control.js:111` via `shared/test/hotkey-picker.js:219` and `:289`) |
+| After the fix | same | `0` (`hotkey picker: keyboard switching is one-to-one; the saved shortcut stays on Mouse for direct and mesh`) |
+| Syntax | `node --check shared/test/hotkey-picker.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+The nearby gate log `~/orca/tmp/td-coord-backlog.0l8rGw/segmented439-gate/shared_test_hotkey-picker.js.log` has the identical stub failure at the same stack, and its `results` file lists `shared/test/hotkey-picker.js` as the only failure out of 531 entries, so there was no second instance of this cause to fix.
+
+## Limits
+
+- The stub DOM models only the attribute reader the kit uses; it is not a browser or an accessibility tree.
+- No real keys, device or screen input, user data, signing, stash, push, delegation or heavy build was run, and no runtime file changed.
+- Only these checks ran, not the full hosted gate.
