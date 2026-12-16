@@ -166,8 +166,11 @@ function mountFiles({ mesh, rememberedTab = null }) {
       b.onclick = onclick;
       return b;
     },
-    switch(_change, { label = '' } = {}) {
-      const e = UI.el('input', { type: 'checkbox', attrs: { 'aria-label': label } });
+    // mac/control.js's switch: a checkbox with role switch, its change the only thing that calls
+    // back (a programmatic set moves the shown value and saves nothing).
+    switch(change, { label = '' } = {}) {
+      const e = UI.el('input', { type: 'checkbox', attrs: { role: 'switch', 'aria-label': label } });
+      e.onchange = () => change(e.checked);
       return { el: e, set: (v) => { e.checked = !!v; }, disable: (d) => { e.disabled = !!d; } };
     },
     row(label, hint, controls = [], { literal = false, literalHint = literal } = {}) {
@@ -439,6 +442,32 @@ for (const mesh of [false, true]) {
   render(state({ files: { plain: true } }));
   assert.equal(encryptSw().checked, false, `${mode}: the switch shows plain transfers off`);
   assert.equal(encryptRow().hidden, mesh, `${mode}: the row stays ${mesh ? 'hidden' : 'shown'} with plain on`);
+
+  // The Settings tab remembered from an earlier session shows the Settings view before any state
+  // render. A value that changes in that gap (the host pushed it, or the phone followed its
+  // computer) must be what the first render shows, never the one the page was built with; reading
+  // it again must not save it back. The switch's checked state is what a screen reader reads for
+  // its role switch, so it is asserted directly. An explicit activation still saves once.
+  {
+    const { document: sdoc, body: sbody, render: srender, calls: scalls } = mountFiles({ mesh, rememberedTab: 'settings' });
+    const srow = () => sbody.querySelectorAll('.row').find((r) => r.querySelector('.label')?.textContent === 'Encrypt file transfers');
+    const ssw = () => srow()?.querySelector('input');
+    assert.ok(srow(), `${mode}: the remembered Settings view built the Encrypt row`);
+    assert.equal(ssw().getAttribute('role'), 'switch', `${mode}: the Encrypt control is a switch`);
+    assert.equal(srow().hidden, mesh, `${mode}: before the first render the remembered Settings view ${mesh ? 'hides' : 'shows'} the Encrypt row`);
+    ssw().focus();
+    // The remembered value changes before the first render: unencrypted transfers were turned on.
+    srender(state({ files: { plain: true } }));
+    assert.equal(ssw().checked, false, `${mode}: the first render shows the changed value, not the one at construction`);
+    assert.equal(srow().hidden, mesh, `${mode}: the row stays ${mesh ? 'hidden' : 'shown'} with the changed value`);
+    assert.ok(sdoc.activeElement === ssw(), `${mode}: the render keeps the keyboard on the switch`);
+    assert.deepEqual(scalls.filter((c) => c[0] === 'setFiles'), [], `${mode}: showing the changed value queues no save`);
+    ssw().checked = true;
+    ssw().onchange();
+    const saved = scalls.filter((c) => c[0] === 'setFiles');
+    assert.equal(saved.length, 1, `${mode}: the switch saves once`);
+    assert.equal(saved[0][1].plain, false, `${mode}: the switch saves only what the person changed`);
+  }
 }
 
 // ---- the outbox's Resume button (shared/ui-outbox.js) ----

@@ -18351,6 +18351,46 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH` t
 | Deck suite | `node shared/test/deck-obs-ipc.js` | 0 |
 | Deck suite | `node shared/test/deck.js` | 0 |
 | Syntax | `node --check shared/ui-deck.js` · `node --check shared/test/ui-deck-drag-refresh.js` | 0 each |
+
+# Receipt: finding 285, the remembered Settings view and the value set at construction (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-b771ad53-e50cc58bf4bc0621`, lane 587.
+- Base: checkout `94eb6cd1`, fast-forwarded to fork main `b3a1e8ff` (`git merge --ff-only`). No push.
+- Finding 285: "HOLD confirmed before first render Settings remembered, set at construction." The
+  Files Settings view can be shown before any state render because its tab is remembered
+  (`shared/ui-look.js` `UI.tabbed` reads `td.tab.files` when the page is built). The Encrypt file
+  transfers row was hid only in the render, so at first paint Search and the person saw the row in
+  Multi-device, where unencrypted transfers cannot work (`docs/mesh.md`). Its fix is on fork main
+  (`8e7c2a1e`, applying `981e48c1`): `mac/ui-files.js` hides the row where it is built, from the
+  fixed window mode. Proved fixed, not reopened.
+
+## What changed
+
+- `shared/test/ui-files-transfer-focus.js`: the stand-in switch now matches `mac/control.js` (a
+  checkbox with `role="switch"`, whose change is the only thing that calls back). A new block per
+  mode mounts the real `mac/ui-files.js` with the Settings tab remembered, then pushes a changed
+  `files.plain` before the first render. It asserts the row's visibility at construction and after
+  the render, that the switch's checked state (what its role switch reads) is the changed value,
+  that the keyboard stays on the switch, that the re-read queues no `setFiles` save, and that only
+  an explicit activation saves once.
+- `docs/tests.md`: the Files transfer focus and labels row records the new checks.
+- No runtime file changed.
+
+## Tests (exit read from the log; pinned `~/orca/tmp/node-22.24.0/bin/node`, Node 22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| New block before the fix | `node shared/test/ui-files-transfer-focus.js` against `d31730f1`'s `mac/ui-files.js` in `~/orca/tmp/td-285-prefix`, with the already-known Search and pre-render checks removed so it reaches the new block | 1 (`Multi-device: before the first render the remembered Settings view hides the Encrypt row`, `false !== true`); Direct passed |
+| Full fixture before the fix | the same test unchanged against `d31730f1` | 1 (the earlier `Multi-device: Search does not offer Encrypt file transfers before the Files page renders`) |
+| Fixture after, on main | `node shared/test/ui-files-transfer-focus.js` | 0 (`ui-files-transfer-focus: Pause, Resume and Remove keep their own transfer across a redraw`) |
+| Segmented keyboard | `node shared/test/ui-segmented-keyboard.js` | 0 |
+| Debug settings | `node shared/test/debug-settings.js` | 0 (`debug-settings: ok`) |
+| Emergency shortcut settings | `node shared/test/emergency-shortcut-settings.js` | 0 |
+| Crossing modifier settings | `node shared/test/crossing-modifier-settings.js` | 0 |
+| Device tiles keyboard | `node shared/test/device-tiles-keyboard.js` | 0 |
+| Mesh switch | `node mac/mesh/test/switch.test.js` | 0 |
+| Overview recent clips focus | `node shared/test/device-overview-focus.js` | 0 |
+| Syntax | `node --check shared/test/ui-files-transfer-focus.js` | 0 |
 | Whitespace | `git diff --check` | 0 |
 
 ## Limits
@@ -18368,3 +18408,12 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH` t
 - The pre-fix exits are per case (`--test-name-pattern`), not one full-file run; the six older cases were green in each run.
 - No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No install was needed, and no build output or DerivedData was produced.
 - The commit is local and was not pushed (held for the coordinator).
+
+- The DOM is synthetic and the UI kit is a stand-in: the switch is a modeled checkbox, not a real
+  browser control, and no accessibility tree or screen reader ran. The accessibility claim is the
+  native checked state behind `role="switch"`, which is what the Mac kit builds.
+- The remembered tab is the fixture's `localStorage` stub, as in the earlier Search check; the real
+  `UI.tabbed` was exercised by the Search receipt, not here.
+- The pre-fix run used a scratch copy outside the worktree.
+- No real data, transfer, device or screen input, install, signing, push, stash, delegation or heavy
+  build was used. The only Git action is a local commit.
