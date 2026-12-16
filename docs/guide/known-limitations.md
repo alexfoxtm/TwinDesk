@@ -5,9 +5,6 @@ issue when there is one.
 
 ## Every platform
 
-- **Not code-signed.** macOS and Windows ask once before opening TwinDesk (see
-  [Getting started](getting-started.md#2-first-launch)), and some antivirus engines flag the
-  unsigned installer (#12).
 - **Away from home needs Tailscale.** Off the local network, devices reach each other over a
   Tailscale tailnet, Bluetooth, Wi-Fi Direct or a cable. There's no TwinDesk relay server.
 - **Pairing tokens are files** protected by your account's file permissions, not the keychain
@@ -15,6 +12,9 @@ issue when there is one.
 
 ## Windows
 
+- **Not code-signed.** Windows asks once before opening TwinDesk (see
+  [Getting started](getting-started.md#2-first-launch)), and some antivirus engines flag the
+  unsigned installer (#12).
 - **UAC prompts and the lock screen** are on Windows' secure desktop, which normal apps can't reach.
   The mouse from another computer stops there until you use the PC's own (#210).
 - **Windows on ARM: no Extend.** Windows' code integrity rejects the virtual display driver (#14).
