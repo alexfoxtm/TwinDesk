@@ -531,9 +531,16 @@ nothing is deleted and no owner is guessed, and it is tried again later. A copy 
 prompt or a transfer is not restored again. A computer that still holds the session after Forget
 is not taken as a new share's owner. Only staging files (Documents/Inbox, the app's temporary
 folder) are moved into the outbox; anything else is copied, so a cancel or Forget never deletes the
-person's file. An ownerless share shown in a prompt becomes that computer's on its record too. A
-record is removed before a send, so a restart cannot send it twice, and if that removal fails the
-send does not happen. A record is removed when its share is sent, cancelled or forgotten.
+person's file. An ownerless share shown in a prompt becomes that computer's on its record too. An
+entry that needs an explicit choice keeps that need in its record through a failed choice, a
+closed or reopened prompt, a dropped connection and a restart; only a successful choice clears
+it, and such an entry does not hold back other shares that may go. New targets are a reason to
+flush. The computer seen when the share was taken stays with it: if the pairing store could not be
+read then, it waits for that identity to be checked, or asks, and a computer that connects later
+never takes it; the share extension and a drop do not choose again when the bytes arrive. A record
+is removed before a send, so a restart cannot send it twice; if that removal fails the send does
+not happen, and a send refused before the transport accepted it puts the record back with the same
+owner and choice need. A record is removed when its share is sent, cancelled or forgotten.
 Cancelling an open share prompt deletes its copies too. A refused send is retried while the
 computer stays connected.
 

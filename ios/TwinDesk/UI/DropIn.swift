@@ -29,7 +29,7 @@ enum DropIn {
         }
         group.notify(queue: .main) {
             for u in urls {
-                if capture.known { core.files.adopt(u, owner: capture.owner) } else { core.files.adopt(u) }
+                if capture.known { core.files.adopt(u, owner: capture.owner) } else { core.files.adoptAsking(u) }
             }
             core.files.flushShares()
         }
