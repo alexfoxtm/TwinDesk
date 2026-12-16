@@ -118,11 +118,13 @@
     const a = s.audio || {};
     if (Array.isArray(a.edges)) return a.edges.filter((e) => dir === 'out' || !/^(android|ios)$/.test(e.os || ''));
     // One-to-one: the other device, a phone or TV too, connected or not (its switches work either way).
+    // 'peer' stays the IPC sentinel this row routes with; its focus identity is the real client id, so
+    // a rebuild after the peer changes never hands one peer's control to another with the same speaker id.
     const p = UI.peer(s);
     const connected = s.client !== undefined ? !!s.client : !!(s.link && s.link.state === 'connected');
     if (!p || !p.name) return [];
     return [{ connected, phone: !!p.phone,
-      id: 'peer', name: p.name, os: p.os, sendOn: !!a.send, recvOn: !!a.receive, sending: live(a.sending), receiving: live(a.receiving),
+      id: 'peer', focusId: (s.client && s.client.id) || '', name: p.name, os: p.os, sendOn: !!a.send, recvOn: !!a.receive, sending: live(a.sending), receiving: live(a.receiving),
       accepts: a.macAccepts !== undefined ? !!a.macAccepts : !!a.peerAccepts, remote: a.remote || null, local: a.local || null,
     }];
   }
@@ -190,21 +192,27 @@
     // changes, so the focused control is found again by what it is (device, speaker, action), never by
     // its old node. A control whose speaker went away matches nothing, and nothing takes its place;
     // focus outside the mixer is left alone. Focusing sends no route.
+    const ownerOf = (d) => d.focusId || d.id; // a real device id; 'peer' only when Direct has no client yet
     const focusable = (el, id) => { el.__smxFocus = id; return el; };
     const activeFocus = () => (typeof document !== 'undefined' && document.activeElement && document.activeElement.__smxFocus) || '';
+    // A control is focusable only while it and its ancestors are shown, as a browser refuses hidden ones.
+    const visible = (n) => { for (let x = n; x; x = x.parentNode) if (x.hidden) return false; return true; };
     function focusBack(id) {
       if (!id) return;
-      const find = (n) => {
+      const find = (n, want) => {
         if (!n) return null;
-        if (n.__smxFocus === id) return n;
+        if (n.__smxFocus === want) return n;
         for (const c of n.children || []) {
-          const hit = find(c);
+          const hit = find(c, want);
           if (hit) return hit;
         }
         return null;
       };
-      const el = find(list);
-      if (!el || !el.focus) return;
+      let el = find(list, id);
+      // A delay whose disclosure collapsed in the rebuild is hidden: its gear survives, so the keyboard
+      // goes there rather than nowhere.
+      if ((!el || !visible(el)) && /\|delay$/.test(id)) el = find(list, id.replace(/\|delay$/, '|gear'));
+      if (!el || !el.focus || !visible(el)) return;
       // Focus it again without scrolling the page to it (the same pattern as the mesh sidebar).
       try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
     }
@@ -222,6 +230,10 @@
     let sysVol = null;
     const selfCheck = checkbox((on) => api.setAudio({ muteLocal: !on }), UI.fill(t('Play on {me} too')));
     const selfVol = volume(null, (v) => api.soundVolume && api.soundVolume(v).then((r) => { sysVol = r && r.volume; }), t('Volume'));
+    // This row is moved into a new section on every rebuild, which blurs a focused child in a real
+    // browser: both controls carry an identity so they are found again after that reparent.
+    focusable(selfCheck, 'self|sys|check');
+    focusable(selfVol.els[0], 'self|sys|vol');
     const selfName = UI.el('span', { class: 'smx-name' });
     const selfSub = UI.el('span', { class: 'smx-sub', text: t('System default') });
     const ownBox = UI.el('div', { class: 'smx-outs' });
@@ -353,8 +365,12 @@
         setRoute(d, route.length ? route : def ? [{ id: def.id, vol: 1 }] : []);
       });
       const modeRow = UI.el('div', { class: 'smx-mode' }, [modeSeg.el]);
-      focusable(check, 'dev|' + d0.id + '|tick');
-      [...modeSeg.el.children].forEach((b, i) => focusable(b, 'dev|' + d0.id + '|mode:' + (i ? 'custom' : 'system')));
+      // Re-marked on every update: the row can outlive a change of the owner behind it.
+      const markRow = () => {
+        focusable(check, 'dev|' + ownerOf(d) + '|tick');
+        [...modeSeg.el.children].forEach((b, i) => focusable(b, 'dev|' + ownerOf(d) + '|mode:' + (i ? 'custom' : 'system')));
+      };
+      markRow();
       const row = UI.el('div', { class: 'smx-dev' }, [
         UI.el('div', { class: 'smx-top' }, [UI.el('label', { class: 'smx-line' }, [check, name, sub]), st]), modeRow, outsEl,
       ]);
@@ -381,14 +397,15 @@
         const oname = UI.el('span', { class: 'smx-oname', text: o.name });
         const r = UI.el('div', { class: 'smx-out' }, [UI.el('label', { class: 'smx-line' }, [c, oname]), volEl]);
         outsEl.append(r, sync.row);
-        markSpeaker('dev|' + d.id, o, c, vol, sync);
+        markSpeaker('dev|' + ownerOf(d), o, c, vol, sync);
         return {
-          update(rt, devOn, name) {
+          update(rt, devOn, name, owner) {
             // The row is kept while the speaker's id stays, so every name follows a rename here.
             c.setAttribute('aria-label', playOn(name));
             oname.textContent = name;
             vol.setName(name);
             sync.setName(name);
+            markSpeaker('dev|' + owner, o, c, vol, sync);
             const hit = devOn ? rt.find((x) => x.id === o.id) : null;
             c.checked = !!hit;
             volEl.hidden = !hit;
@@ -424,9 +441,10 @@
           const def = outs.find((o) => o.def);
           if (!choose && def && !st.textContent) st.textContent = t('Plays on {speaker}', { speaker: def.name });
           if (!outs.length && d.connected !== false) st.textContent = st.textContent || t('Its speakers show once it says them (an older TwinDesk there: once the sound plays)');
+          markRow();
           for (const o of outs) {
             if (!outRows.has(o.id)) outRows.set(o.id, outRow(o));
-            outRows.get(o.id).update(route, on, o.name);
+            outRows.get(o.id).update(route, on, o.name, ownerOf(d));
           }
           const ticked = on && custom ? route.filter((r) => outs.some((o) => o.id === r.id)) : [];
           for (const [id, x] of outRows) x.lock(ticked.length === 1 && ticked[0].id === id); // the last one can't go
