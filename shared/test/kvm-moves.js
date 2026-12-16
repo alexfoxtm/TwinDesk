@@ -55,19 +55,61 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   }
 
   // Backed up for good: one goes every maxWait, so the pointer still moves.
+  // This case only runs on a virtual clock and virtual timers: on real ones a loaded machine
+  // starved the 2 ms retries (3 messages twice under load, 2 on an isolated run), so the count
+  // measured the machine instead of maxWait.
   {
     const out = [];
-    const m = new KvmMoves({ send: (x) => out.push({ ...x }), backlog: () => 1e6, limit: () => 16384, maxWait: () => 16 });
-    const end = Date.now() + 200;
-    let added = 0; // Windows' timers tick every ~15.6 ms, so how many went in depends on the OS
-    while (Date.now() < end) {
-      m.add(1, 0);
-      added++;
-      await wait(1);
+    const real = { now: Date.now, setTimeout, clearTimeout, setImmediate, clearImmediate };
+    let now = 0;
+    let seq = 0;
+    const timers = new Map(); // id -> { at, seq, fn }
+    const arm = (fn, ms) => {
+      const id = { n: ++seq };
+      timers.set(id, { at: now + Math.max(0, ms), seq: id.n, fn });
+      return id;
+    };
+    // Fire every timer due by now + ms, earliest first (scheduling order breaks a tie), then move on.
+    const advance = (ms) => {
+      const target = now + ms;
+      for (;;) {
+        let next = null;
+        for (const [id, t] of timers) {
+          if (t.at > target) continue;
+          if (!next || t.at < next[1].at || (t.at === next[1].at && t.seq < next[1].seq)) next = [id, t];
+        }
+        if (!next) break;
+        timers.delete(next[0]);
+        now = next[1].at;
+        next[1].fn();
+      }
+      now = target;
+    };
+    Date.now = () => now;
+    global.setTimeout = (fn, ms) => arm(fn, ms);
+    global.clearTimeout = (id) => timers.delete(id);
+    global.setImmediate = (fn) => arm(fn, 0);
+    global.clearImmediate = (id) => timers.delete(id);
+    try {
+      const m = new KvmMoves({ send: (x) => out.push({ ...x }), backlog: () => 1e6, limit: () => 16384, maxWait: () => 16 });
+      const end = now + 200;
+      let added = 0;
+      while (now < end) {
+        m.add(1, 0);
+        added++;
+        advance(1);
+      }
+      advance(30);
+      // 4-16: one per maxWait over 200 ms is about 13; the range catches a stuck or a never-held pointer.
+      assert.ok(out.length >= 4 && out.length <= 16, `about one per 16 ms (${out.length})`);
+      assert.strictEqual(out.reduce((s, x) => s + x.dx, 0), added, 'nothing lost');
+    } finally {
+      Date.now = real.now;
+      global.setTimeout = real.setTimeout;
+      global.clearTimeout = real.clearTimeout;
+      global.setImmediate = real.setImmediate;
+      global.clearImmediate = real.clearImmediate;
     }
-    await wait(30);
-    assert.ok(out.length >= 4 && out.length <= 16, `about one per 16 ms (${out.length})`); // 4: a 16 ms timer is two of Windows ~15.6 ms ticks
-    assert.strictEqual(out.reduce((s, x) => s + x.dx, 0), added, 'nothing lost');
   }
 
   // Through Bluetooth: every delay ms, and held (no maxWait) while the radio is behind.
