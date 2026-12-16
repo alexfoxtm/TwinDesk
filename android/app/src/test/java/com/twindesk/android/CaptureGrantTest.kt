@@ -48,9 +48,9 @@ class CaptureGrantTest {
     @Test fun anOldCaptureServiceCannotPassWithANewGrant() {
         val newer = CaptureGrant("phone-a", "proof-two")
         assertFalse("the old service borrowed the new grant",
-            captureOwnedBy(asked, newer, connected = true, peer = "phone-a", proof = "proof-two"))
-        assertTrue(captureOwnedBy(asked, asked, connected = true, peer = "phone-a", proof = "proof-one"))
-        assertFalse(captureOwnedBy(asked, newer, connected = false, peer = "phone-a", proof = "proof-two"))
-        assertFalse(captureOwnedBy(null, newer, connected = true, peer = "phone-a", proof = "proof-two"))
+            captureOwnedBy(asked, connected = true, peer = "phone-a", proof = "proof-two"))
+        assertTrue(captureOwnedBy(asked, connected = true, peer = "phone-a", proof = "proof-one"))
+        assertFalse(captureOwnedBy(asked, connected = false, peer = "phone-a", proof = "proof-two"))
+        assertFalse(captureOwnedBy(null, connected = true, peer = "phone-a", proof = "proof-two"))
     }
 }

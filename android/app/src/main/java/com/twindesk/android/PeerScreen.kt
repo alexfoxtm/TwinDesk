@@ -93,6 +93,13 @@ object PeerScreen {
     @Volatile private var grant: CaptureGrant? = null
     internal fun currentGrant(peer: Peer) = captureGrantCurrent(grant, peer.connected, peer.peerId, peer.pairingProof())
     internal fun grantNow(): CaptureGrant? = grant
+    // The consent activity carries the request it was opened for, so a restored activity or a
+    // notification tap cannot adopt a newer pairing's grant.
+    private fun consentIntent(ctx: Context): Intent =
+        Intent(ctx, PeerGrantActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(GRANT_PEER, grant?.peer)
+            .putExtra(GRANT_PROOF, grant?.proof)
     private fun rememberGrant(peer: Peer) { grant = CaptureGrant(peer.peerId, peer.pairingProof()) }
     @Volatile var remoteSoundOn = false
 
@@ -150,8 +157,10 @@ object PeerScreen {
             pendingRemoteUdpPort = remotePort
             pendingRemoteUdpToken = remoteToken
             pendingRemoteUdpKey = remoteKey
+            // The consent answer is checked against the pairing that asked, so bind it here too.
+            rememberGrant(peer)
             val ctx = peer.core.ctx
-            val i = Intent(ctx, PeerGrantActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            val i = consentIntent(ctx)
             if (android.provider.Settings.canDrawOverlays(ctx) || MainActivity.shown) runCatching { ctx.startActivity(i) }
             val pi = PendingIntent.getActivity(ctx, 19, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             Notify.peer(
@@ -226,7 +235,7 @@ object PeerScreen {
         if (reuse) {
             c?.update()
         } else {
-            val i = Intent(ctx, PeerGrantActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            val i = consentIntent(ctx)
             runCatching { ctx.startActivity(i) }
         }
         tellSoundState(peer)
@@ -290,7 +299,7 @@ object PeerScreen {
         pendingRemoteUdpToken = remoteToken
         pendingRemoteUdpKey = remoteKey
         val ctx = peer.core.ctx
-        val i = Intent(ctx, PeerGrantActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val i = consentIntent(ctx)
         if (android.provider.Settings.canDrawOverlays(ctx) || MainActivity.shown) runCatching { ctx.startActivity(i) }
         val pi = PendingIntent.getActivity(ctx, 19, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         Notify.peer(
@@ -435,6 +444,9 @@ object PeerScreen {
 // change it.
 internal data class CaptureGrant(val peer: String, val proof: String)
 
+internal const val GRANT_PEER = "grantPeer"
+internal const val GRANT_PROOF = "grantProof"
+
 internal fun captureGrantCurrent(grant: CaptureGrant?, connected: Boolean, peer: String, proof: String): Boolean =
     grant != null && connected && grant.peer.isNotEmpty() && grant.peer == peer &&
         grant.proof.isNotEmpty() && grant.proof == proof
@@ -444,11 +456,11 @@ internal fun captureGrantCurrent(grant: CaptureGrant?, connected: Boolean, peer:
 internal fun captureReusable(existing: CaptureGrant?, connected: Boolean, peer: String, proof: String): Boolean =
     captureGrantCurrent(existing, connected, peer, proof)
 
-// A capture service answers only for the exact grant it was started with, and only while that
-// grant is still current and still proves the connected peer. A service from an older pairing
-// therefore cannot pass with a newer pairing's grant, even while it is shutting down.
-internal fun captureOwnedBy(serviceGrant: CaptureGrant?, current: CaptureGrant?, connected: Boolean, peer: String, proof: String): Boolean =
-    serviceGrant != null && serviceGrant == current && captureGrantCurrent(serviceGrant, connected, peer, proof)
+// A capture service or consent prompt answers only for the pairing it was started for. The proof
+// is the pairing's, so a reconnect of the same pairing keeps it while a newer pairing under the
+// same id never passes.
+internal fun captureOwnedBy(serviceGrant: CaptureGrant?, connected: Boolean, peer: String, proof: String): Boolean =
+    captureGrantCurrent(serviceGrant, connected, peer, proof)
 
 // Android's prompt for the screen capture, then the service with its answer.
 class PeerGrantActivity : Activity() {
@@ -457,19 +469,34 @@ class PeerGrantActivity : Activity() {
     private var askedFor: CaptureGrant? = null
 
     private fun stillOurs(peer: Peer) =
-        captureOwnedBy(askedFor, PeerScreen.grantNow(), peer.connected, peer.peerId, peer.pairingProof())
+        captureOwnedBy(askedFor, peer.connected, peer.peerId, peer.pairingProof())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        askedFor = PeerScreen.grantNow()
-        Notify.cancelPeer(this)
+        // The request that opened this prompt, kept across recreation: never whatever pairing is
+        // current when Android restores it. A reconnect of the same pairing still matches by proof.
+        askedFor = savedInstanceState?.let { s ->
+            CaptureGrant(s.getString(GRANT_PEER).orEmpty(), s.getString(GRANT_PROOF).orEmpty())
+        }?.takeIf { it.peer.isNotEmpty() && it.proof.isNotEmpty() }
+            ?: intent?.let { i ->
+                CaptureGrant(i.getStringExtra(GRANT_PEER).orEmpty(), i.getStringExtra(GRANT_PROOF).orEmpty())
+            }?.takeIf { it.peer.isNotEmpty() && it.proof.isNotEmpty() }
+            ?: PeerScreen.grantNow()
+        if (askedFor == PeerScreen.grantNow()) Notify.cancelPeer(this)
         val peer = Core.get(this).peer
         val mic = Manifest.permission.RECORD_AUDIO
+        if (!stillOurs(peer)) { finish(); return }
         if (PeerScreen.wantsAudio(peer) && RuntimeGrant.requestable(this, peer.core.store, listOf(mic)).isNotEmpty()) {
             requestPermissions(arrayOf(mic), 2)
         } else {
             continueGrant(peer)
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(GRANT_PEER, askedFor?.peer)
+        outState.putString(GRANT_PROOF, askedFor?.proof)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -483,6 +510,7 @@ class PeerGrantActivity : Activity() {
     }
 
     private fun continueGrant(peer: Peer) {
+        if (!stillOurs(peer)) { finish(); return }
         val wantsAudio = PeerScreen.wantsAudio(peer)
         val audioAllowed = PeerScreen.canCaptureAudio(peer, this)
         if (wantsAudio && !audioAllowed) {
@@ -582,8 +610,17 @@ class PeerCaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         peer = Core.get(this).peer
-        startedFor = CaptureGrant(intent?.getStringExtra("grantPeer").orEmpty(), intent?.getStringExtra("grantProof").orEmpty())
-        if (intent?.action == STOP) { stopSelf(); return START_NOT_STICKY }
+        // STOP is a second intent on an already started service: it must not overwrite the grant
+        // this service was started for, or its destruction would skip the cleanup it owns.
+        if (intent?.action == STOP) {
+            if (captureOwnedBy(startedFor, peer.connected, peer.peerId, peer.pairingProof())) {
+                PeerScreen.standaloneSoundActive = false
+                PeerScreen.tellSoundState(peer)
+            }
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startedFor = CaptureGrant(intent?.getStringExtra(GRANT_PEER).orEmpty(), intent?.getStringExtra(GRANT_PROOF).orEmpty())
         val n = buildNotification()
         val fgsType = if (android.os.Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
         try {
@@ -813,7 +850,7 @@ class PeerCaptureService : Service() {
     }
 
     private fun owned(): Boolean = ::peer.isInitialized &&
-        captureOwnedBy(startedFor, PeerScreen.grantNow(), peer.connected, peer.peerId, peer.pairingProof())
+        captureOwnedBy(startedFor, peer.connected, peer.peerId, peer.pairingProof())
 
     private fun endAudio() {
         capturingAudio = false
