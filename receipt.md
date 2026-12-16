@@ -14710,3 +14710,39 @@ track.
 - The test stubs the DOM and the `UI` kit; it checks the attribute the card sets, not a rendered Mac window or the browser's accessible-name computation.
 - App names come from the existing synthetic state; no real notifications, apps or device data were used, and no device, screen input, signing, push, stash, delegation or heavy build was run.
 - Only these checks ran; not the full hosted gate.
+
+# Receipt: the pop-up Reply field named by Reply and the displayed app (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-b0db00e8-664a3de2bde21dca`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 067cb178` to `067cb17865de8dedc6ef6db08a0110ab19b0e965`.
+- Branch: `t3/translated-app-reply-label`. No push, no stash.
+- Code head: `6a3c972146c9e664b5f1addd82b57158bc1372bb`. This receipt commit is on top; the code diff against `067cb178` is four files.
+- Task: check `shared/notifpop.html` and its renderer for the app name available at reply time; if available, name the reply field with the translated Reply and the displayed app only, never notification content; keep the fallback and the reply routing.
+
+## What changed
+
+- `shared/notifpop-page.js`: `render()` computes the app line once (`[st.app, st.from].filter(Boolean).join(' · ')`), shows it in the header as before, and sets the reply field's `aria-label` to `t('Reply') · <app line>`; with no app line it sets plain `t('Reply')`. The name is recomputed on every state update and on language change (the existing `i18n.onChange` calls `render`). The reply path (`api.reply` → `notifpop:reply` → `opts.reply(w.item, text)`), the expired/refused notices and Send's disabled state are untouched.
+- `shared/notifpop.html`: the input keeps `placeholder="Reply"`, `data-i18n-placeholder="Reply"` and the static `aria-label="Reply"` fallback; `data-i18n-label` is removed because `render()` now owns the accessible name.
+- `shared/test/notifpop-escape.js`: the synthetic element records attributes; through the real page, preload and manager it asserts the name is `Reply · WhatsApp · Pixel 9` for a synthetic WhatsApp notification from a synthetic Pixel 9, matching the displayed app line; an in-place update renames it to `Reply · WhatsApp Business · Pixel 9`; the title and body never appear; a no-app item keeps `Reply`.
+- `docs/tests.md`: a new TwinDesk pop-up Reply field name row.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression first (source unchanged) | `~/orca/tmp/node-22.24.0/bin/node shared/test/notifpop-escape.js` | `1` (`AssertionError`: the field is named by Reply and the displayed app line, actual `null`, expected `'Reply · WhatsApp · Pixel 9'`) |
+| After the fix | same | `0` (`notifpop escape ok`) |
+| Related notification suites, 13 files | `for f in shared/test/notif*.js; do ~/orca/tmp/node-22.24.0/bin/node "$f"; done` | `0` each |
+| i18n catalogs | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n.js` | `0` (3919 catalog entries) |
+| Player language forwarding | `~/orca/tmp/node-22.24.0/bin/node shared/test/i18n-player-owners.js` | `0` |
+| Language picker pages | `~/orca/tmp/node-22.24.0/bin/node shared/test/lang-pick.js` | `0` (10 pages) |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check shared/notifpop-page.js`, then `--check shared/test/notifpop-escape.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+Node pinned to `~/orca/tmp/node-22.24.0/bin/node` (`v22.24.0`) for every check.
+
+## Limits
+
+- The test stubs the DOM, window, IPC and Electron; it checks the `aria-label` attribute the page sets, not the browser's accessible-name computation, a rendered window or a screen reader.
+- The app and device names are synthetic; no real notification, app, contact or device data was used, and no device, screen input, signing, push, stash, delegation or heavy build was run. No build output or DerivedData was produced.
+- "Displayed app" is taken to be the whole app line the window shows, app and device. If only the app name is meant, that is the single expression to narrow.
+- Only these checks ran; not the full hosted gate.
