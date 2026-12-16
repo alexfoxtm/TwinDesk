@@ -22394,3 +22394,20 @@ Mutations, one guard removed at a time from a copy of `mac/pcview.js`, the test 
 | the stop's `live(ctx, ws) &&` | 1 |
 
 Not pushed: `t3/784-pcview-live` is local, as the task asked.
+
+## Lane 785: PC apps hear only the live socket
+
+`mac/pcapps.js` applies six peer messages: `PAPPS_RESULT` (the app list), `PAPP_LAUNCHED` (the launch result), `PAPP_WINDOWS` (the window list), `RTC2_OFFER`, `RTC2_ICE` and `RTC2_STOP`. Each now first checks that its context is the live session's primary socket (`ctx.ws === server.current.ws`, and `ws` absent or the same socket), as `mac/input.js` does. A newer client replaces the old session and a resumed session keeps its old socket as a fallback: neither may change what this Mac shows. A message with no `ws` for the live context still applies, and with no live session (`server.current` absent) a context that is not released is accepted, so the stub-server tests keep their behavior. `m.win === 'view'` stays filtered in ICE, STOP and `_onOffer`; the ipc and client/closed handlers are unchanged.
+
+`mac/test/pcapps-replaced-socket.js` stubs electron and the Dock stubs, opens no window and touches no network. For each of the six it sends the message from a replaced context and from the live session's older fallback socket, asserting no change, then from the live context with no `ws`, asserting the change. It also checks the `view` filter for ICE and STOP and the no-live-session released/not-released rule.
+
+Checks in this worktree:
+
+| Check | Command | Exit |
+|---|---|---|
+| The new test | `NODE_PATH=…/mac/node_modules node mac/test/pcapps-replaced-socket.js` | 0 (`pcapps replaced socket: ok`) |
+| Syntax | `node --check mac/pcapps.js mac/test/pcapps-replaced-socket.js` | 0 |
+
+Mutants: one guard removed at a time from a copy of `mac/pcapps.js`, the test run, the file restored (`cmp` matched). Each of the six exits 1 with an `AssertionError`: `PAPPS_RESULT`, `PAPP_LAUNCHED`, `PAPP_WINDOWS`, `RTC2_OFFER`, `RTC2_ICE`, `RTC2_STOP`.
+
+`docs/tests.md` has no row whose command is a Mac test of `mac/pcapps.js`, so no row was added. Nothing was pushed; the branch is local.
