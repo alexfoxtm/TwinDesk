@@ -1669,3 +1669,41 @@ Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
 
+
+---
+
+# Receipt: input-path audit (SubQ writer AUDIT, round 1/3, no code changes)
+
+- worktree: `~/orca/tmp/t3-audit-input`
+- branch: `t3-audit-input`, base `8bc38b07` (candidate 12f)
+- head: this working tree (nothing committed; no push)
+- scope: one findings document, `input-audit-172.md`, and this receipt. No code changed, no
+  build, no install, no device input, no screenshots.
+
+## What was audited
+
+The 172 build's input paths on the iPhone Duo, the MJ iPad and the Galaxy, read from code:
+touch handling (tap vs long-press vs drag), software-keyboard avoidance, external/hardware
+keyboards, and iOS key-modifier parity in real use beyond `shared/test/viewer-key-mods-parity.js`.
+71 paths were enumerated and checked per device (213 device cells).
+
+## Result
+
+12 findings: 1 HIGH (non-US soft-keyboard text is silently dropped in the screen viewer,
+`viewer.js:1349-1352`, `Screen.swift:677-688`), 4 MEDIUM (hold hijacks drag; no two/three-finger
+tap; Remote autorepeat dropped; iOS HID map gaps), 6 LOW and 1 UNVERIFIED. The
+keyboard-avoidance paths were checked and are handled (`safeDrawingPadding` includes the IME;
+the viewer bar moves out of the IME-covered pane; the iOS viewer ignores the keyboard on purpose
+with a hide button on a folded Duo).
+
+## Checks
+
+None run: the audit changes no code and runs no device. Every claim cites `file:line` in the
+findings document; the open questions that need a device are listed there.
+
+## Unresolved
+
+1. "172 input paths" was read as the 172 build's input paths; no 172-item inventory exists in
+   the tree, so the audit enumerated 71 surfaces from code.
+2. Three items need a device check (offscreen input focus pan, iPad Command-key delivery,
+   UIKit key repeat) and are not claimed either way.
