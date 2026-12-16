@@ -402,7 +402,13 @@
     // its own, not the one the person came from.
     if (overlay.hidden) {
       const active = document.activeElement;
-      opener = active && active !== document.body && typeof active.focus === 'function' ? active : null;
+      // A menu is a snapshot of the control it came from. It dismisses itself for the dialog
+      // first, handing the keyboard back to that control, so the opener captured below is one
+      // that stays, never a menu item this dialog detached or the page body.
+      const menu = active && typeof active.closest === 'function' ? active.closest('[role="menu"]') : null;
+      if (menu && typeof menu.dismissForModal === 'function') menu.dismissForModal();
+      const now = document.activeElement;
+      opener = now && now !== document.body && typeof now.focus === 'function' ? now : null;
     }
     overlay.hidden = false;
     updateBtn.focus();

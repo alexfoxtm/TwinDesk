@@ -15308,3 +15308,56 @@ Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run.
 - The source commits are not kept as separate commits: the code change is one cherry-pick, and the source's receipt was rewritten into this appended ledger entry.
 - No real data, contacts, device, screen or input, signing, stash, push, delegation or heavy build was used. `mac/node_modules` is shared from the main checkout; no per-worktree install was needed.
 - No build output or DerivedData was produced by this task, so there is none to remove.
+
+---
+
+# Receipt: the Photos menu yields to the update prompt and the prompt returns to its control
+
+- Worktree: `.t3/worktrees/twindesk/t3-8f17b36b-e44a47f6c66181fe`
+- Branch: `t3/photos-updater-focus`, fast-forwarded to `0e7929bf` first
+- Files: `shared/ui-media.js`, `shared/ui-updater-modal.js`, `shared/test/ui-media.js`, `docs/tests.md`, this receipt
+- Head: this commit (the receipt is committed with it)
+
+## Why
+
+The Photos viewer's context menu is a snapshot of the viewer bar, and the update prompt can open over it (an update state sync calls `show()`). The prompt took the keyboard to Update Now but left the menu open. On Escape the prompt returned the keyboard to its captured opener, the menu's first item (Zoom): when the menu had been dismissed meanwhile that item was detached, so the browser left the keyboard on the page body (and the synthetic fixture, which models focusable detached nodes, put it back on the item itself). The HOLD asked for both halves: the menu dismisses when the prompt opens without taking the keyboard, and the prompt's Escape never returns to the detached item or the body.
+
+## What changed
+
+`shared/ui-media.js` (+5): the menu element carries `dismissForModal()`, which closes it and gives the keyboard back to the control it took it from (`closeMenu(true)`). Nothing calls it yet except the prompt.
+
+`shared/ui-updater-modal.js` (+7/−1): on its first open, `show()` looks for a `[role="menu"]` holding the keyboard and calls its `dismissForModal()` before capturing the opener. That control, not a menu item, is what `restoreOpener()` later focuses. A menu without the hook keeps the old behavior; the capture, `preventScroll`, newer-modal and hidden/inert rules are unchanged.
+
+`shared/test/ui-media.js` (+42): one regression, run in both listener orders (the prompt's keydown handler first and the viewer's first). It opens the viewer from a tile, opens the menu from ContextMenu (Close is the anchor, Zoom the first item), shows the real updater, and asserts the prompt holds the keyboard, the menu is gone, and the dismissal does not give the keyboard to Close. Escape then closes the prompt and must land on Close, not the detached Zoom item and not the body, with the viewer still open; the viewer's next Escape still closes it and returns to the tile.
+
+`docs/tests.md`: the Photos grid keyboard row states the prompt-over-menu dismissal and its return target; the Updater modal row states that a menu holding the keyboard is dismissed first and its control becomes the opener.
+
+## Exits
+
+Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run; exit read from the log.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 0e7929bf` (branch at `94eb6cd1`) | `0` |
+| Regression before the fix | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `1` (`37` pass, `1` fail: `the menu dismisses (the prompt listener first)`) |
+| ui-media after the fix | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `0` (`38` tests, `38` pass, `0` fail) |
+| Updater and updater-adjacent suites | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-updater-modal.js shared/test/updater-precedence.js shared/test/ui-glass-updater-banner.js shared/test/web-fork-links.js` | `0` (`7` tests, `7` pass) |
+| Viewer-adjacent suites | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/photo-move.js shared/test/viewer-viewport.js shared/test/viewer-hold-drag.js shared/test/viewer-key-mods-parity.js` | `0` (`6` tests, `6` pass) |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check` on `shared/ui-media.js`, `shared/ui-updater-modal.js`, `shared/test/ui-media.js` (each) | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Mutants (each applied alone to the worktree, run, then the original restored from a scratch copy)
+
+| Mutant | Exit | Caught by |
+|---|---|---|
+| `dismissForModal` does nothing | `1` | `the menu dismisses` |
+| `dismissForModal` closes the menu without giving the keyboard back | `1` | `the keyboard does not fall to the body` |
+| The prompt never calls `dismissForModal` | `1` | `the menu dismisses` |
+
+## Limits
+
+- Synthetic DOM in a `vm` with the real `shared/ui-media.js` and `shared/ui-updater-modal.js`: focus, focusability and the blur on removal are modelled, but it is not real browser focus, a real menu or native Tab. The optional browser fixture `shared/test/photos-viewer-focus.html` does not open the updater and was not run.
+- The two files agree on one property of the menu element (`dismissForModal`); another menu that does not set it keeps the old return behavior.
+- No real data, phone, provider, device, screen, input or contact was used. No signing, stash, push, delegation, network or heavy build was used.
+- No per-worktree install was needed; nothing was built, so there is no build output or DerivedData to remove.
+- Scratch logs and the mutant copies in `~/orca/tmp` were deleted at finish; this receipt is the only kept evidence.

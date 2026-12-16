@@ -1076,6 +1076,11 @@ UI.tab({
       }));
       menuBack = back;
       menu = box;
+      // A newer modal (the update prompt) takes the keyboard over the menu. It calls this
+      // before it captures its opener, so the menu gives the keyboard back to the control it
+      // came from: the modal then returns there, never to a menu item it detached or to the
+      // page body.
+      box.dismissForModal = () => closeMenu(true);
       document.body.append(menu);
       const r = menu.getBoundingClientRect();
       menu.style.left = Math.min(x, window.innerWidth - r.width - 8) + 'px';

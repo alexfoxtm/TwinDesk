@@ -1162,6 +1162,48 @@ test('Photos viewer keyboard: an update prompt opened over it owns Tab and Escap
   assert.equal(f.doc.activeElement, f.tileById('a'), 'Escape still returns to the opener');
 });
 
+test('Photos viewer keyboard: an update prompt over the open menu dismisses it without taking the keyboard, and its Escape returns to a control still there', () => {
+  const day = localTs(2026, 11, 27, 12);
+  for (const updaterAfterPage of [false, true]) {
+    const order = updaterAfterPage ? 'the viewer listener first' : 'the prompt listener first';
+    const f = mountMedia({ canRemove: true, updater: true, updaterAfterPage });
+    f.deliverList([{ id: 'a', video: false, at: day, name: 'A.jpg', size: 10 }]);
+    const menu = () => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+
+    f.tileById('a').focus();
+    f.tileById('a').onclick();
+    assert.equal(f.doc.activeElement, f.closeBtn, 'the viewer opens on Close');
+    f.doc.dispatch('keydown', { key: 'ContextMenu' });
+    assert.ok(menu(), `the menu opens (${order})`);
+    const zoom = menu().querySelectorAll('button')[0];
+    assert.equal(f.doc.activeElement, zoom, `the menu's first item holds the keyboard (${order})`);
+
+    // The update prompt opens over the menu, as a state sync does. It takes the keyboard,
+    // so the menu must go, and its dismissal must not pull the keyboard back out.
+    f.win.UpdaterModal.show({ latest: '3.3.4-172', current: '3.3.4-168', releaseNotes: '' });
+    const updateBtn = f.updaterOverlay._refs.updateBtn;
+    assert.equal(f.doc.activeElement, updateBtn, `the prompt takes the keyboard (${order})`);
+    assert.equal(menu(), undefined, `the menu dismisses (${order})`);
+    assert.notEqual(f.doc.activeElement, f.closeBtn, `the dismissal does not give the keyboard away (${order})`);
+
+    // Escape closes the prompt. Its opener was the menu item, which is detached now: the
+    // keyboard must go to the control the menu came from, never to that item or the body.
+    const esc = f.doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(esc.defaultPrevented, true, `the prompt handles Escape (${order})`);
+    assert.equal(f.updaterOverlay.hidden, true, `Escape closes the prompt (${order})`);
+    assert.notEqual(f.doc.activeElement, zoom, `the keyboard does not return to the detached item (${order})`);
+    assert.notEqual(f.doc.activeElement, f.doc.body, `the keyboard does not fall to the body (${order})`);
+    assert.equal(f.doc.activeElement, f.closeBtn, `the keyboard returns to the menu's control (${order})`);
+    assert.equal(f.viewer.hidden, false, `the viewer stays open (${order})`);
+    assert.equal(menu(), undefined, `the menu stays dismissed (${order})`);
+
+    // The viewer's own Escape still closes it and returns to the tile that opened it.
+    f.doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(f.viewer.hidden, true, `the viewer's Escape still closes it (${order})`);
+    assert.equal(f.doc.activeElement, f.tileById('a'), `and returns to the opener tile (${order})`);
+  }
+});
+
 test('Photos viewer keyboard: a control hidden or disabled by the next picture hands the focus to one still there, both ways', () => {
   const f = mountMedia({ canRemove: true });
   const day = localTs(2026, 11, 27, 12);
