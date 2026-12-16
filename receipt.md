@@ -17731,3 +17731,63 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-ver
 - The Android Kotlin Desk tests need Gradle and were not run; this is a shared JS change and no heavy build was allowed.
 - No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed, and no build output or DerivedData was produced.
 - The commit is local and was not pushed (held for the coordinator).
+
+---
+
+# Receipt: mixer owner candidate HOLD (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d0930943-827e22d4cc7fee4a`, branch `t3/d0930943`.
+- Start `94eb6cd1`; `git merge --ff-only 1d75067f` exited 0; `git merge-base --is-ancestor b3a1e8ff HEAD` exited 0.
+- Code and test commit `ff2c64a4`; this receipt is the next commit. No push, no stash, no force.
+
+## Findings and fixes
+
+1. **MEDIUM, link drop of the same peer lost focus.** In `shared/ui-sound-mix.js` the row identity was
+   `d.focusId || d.id`, so an empty client fell back to `'peer'`, changed the rebuild key, and rebuilt
+   the row: focus on `dev|peer-y|tick` became null, and a slider mid-drag was replaced. `ownerOf` now
+   keeps the last real client id (`peerOwner`) while the client is empty. The same peer's row, focus
+   and drag survive the flap; a different peer still changes the key, rebuilds, and inherits no focus.
+   The other guarantees are unchanged: the speaker list, direction and row lifetime still key the
+   rebuild, and focus is still re-found by device, speaker and action only.
+2. **LOW, stale System default click.** `Routes.clear` and `Routes.clearRemote` now take the owner and
+   run `owns(owner)` before clearing anything; `mac/audio.js` passes the owner in both branches (the
+   route branch already did). `mac/mesh/audioset.js` and `shared/sound-mesh.js` already forward it.
+   An incoming clear from the peer (`onRoute`) has no owner and applies as before, and so does an
+   older app's edit.
+3. **LOW, untested IPC hand-off.** New `mac/test/sound-route-ipc.js` stubs Electron and a recording
+   `ctx.audio`, registers the real `setupIpc` for Direct (`mac/ipc.js`) and Multi-device
+   (`mac/mesh/ipc.js`), and asserts `setRoute` receives the owner, for a route and for System default.
+   Removing `, o.owner` from either handler makes it fail.
+
+## Choice for pending edits across a link drop
+
+The row is kept across a transient drop, so a pending volume/delay commit is **attempted once for the
+same owner**. The receiver's `Routes.owns(owner)` applies it only if that same device is still behind
+the route; if a different peer follows the drop, the row is retired first and the commit is dropped in
+the mixer. If the outage outlives the timer and no peer is behind the route, the receiver drops it
+too. This choice is stated in the `shared/ui-sound-mix.js` header and in `docs/tests.md`.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
+`~/Projects/mj/bobo-audio/twindesk/mac/node_modules` (no install).
+
+| Check | Before | After |
+|---|---|---|
+| `shared/test/ui-sound-mix-gear.js` | `1` against `1d75067f`'s page (`a link drop keeps the same peer’s tick`) | `0` |
+| `shared/test/sound-route.test.js` | `1` against `1d75067f`'s route (`another device’s System default (out) is refused`) | `0` |
+| `mac/test/sound-route-ipc.js` (new) | `0` at `1d75067f` (the hand-off was right but untested); `1` against a mutant that drops `o.owner` in both handlers | `0` |
+| `shared/test/ui-sound-mix-a11y.js` | `0` | `0` |
+| `shared/test/ui-sound-mix-aria.js` | `0` | `0` |
+| `shared/test/ui-sound-via.js` | `0` | `0` |
+| `shared/test/sound-mesh.test.js` | `0` | `0` |
+| `mac/mesh/test/audioset.test.js` | `0` | `0` |
+| `node --check` on each changed JS | `0` | `0` |
+| `git diff --check` | `0` | `0` |
+
+## Limits
+
+- Synthetic DOM and a stub browser focus in Node: no real browser, focus ring, screen reader or accessibility tree.
+- The IPC test stubs Electron and the ctx; it proves the handler hand-off, not a live Electron main process.
+- `mac/audio.js`'s null branch is covered through `Routes.clear`/`clearRemote` and the IPC pass-through, not a live `Audio` and sound device.
+- No device, audio playback, signing, package install or heavy build was used. The commit is local and was not pushed.
