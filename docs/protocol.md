@@ -519,6 +519,54 @@ on Android): files sent while no device is connected, a batch's rest after Pause
 dropped connection cut off. Only the paths are kept, never copies. Nothing polls: the outbox is
 looked at when a device connects.
 
+On iPhone and iPad the record on disk is the waiting share's only truth. Each file's record is
+`waiting` (for one exact computer and pairing), `choice` (a person must pick) or `sending` (a
+target was picked). The record is written before the entry exists in memory; if that write fails
+the entry is shown as not saved and only a person's tap can send it. Opening the prompt writes
+`choice` first. Only a successful write of `sending`, with the chosen target, lets the transport
+start. The record is deleted only after the transport accepted the file. A refused send goes back
+to its former state; if that write fails, `sending` stays. After a restart `sending` becomes
+`choice`, because it may already have gone, and is never sent by itself. A batch is one record per
+file: no file's failure changes another file's record, and there is no rollback of several
+records. `choice` never becomes `waiting` without a person. When the pairing store cannot be read,
+nothing is sent, even while connected, until a readable store proves the owner; what cannot be
+proved is a `choice`. Records from before these states existed are read as `choice`; a copy
+with no record (the released app's leftovers) is deleted at start, never listed, and a damaged
+record with its file is shown as `choice`. The Outbox copy lives as long as its record or its
+running transfer: the transfer removes it when it ends, and Remove, Forget and Cancel remove it
+too. The Files page lists each waiting share with its
+name, its computer (or Choose a computer), Send… and Remove. The record keeps the copy's file name
+and the computer id in clear, and a salted SHA-256 of the id, fingerprint and token, never the
+token. Only staging files (Documents/Inbox, the app's temporary folder) are moved into the
+outbox; anything else is copied, so a cancel or Forget never deletes the person's file. Forget
+drops that computer's records and copies. A choice need does not hold back other shares that may
+go, and new targets are a reason to flush. The share extension and a drop keep the computer seen
+when the share was taken, not whoever is connected when the bytes arrive.
+An entry names one device **and** one pairing lifetime id (`peer`, `pair` in the saved entry): a
+random value made when a person pairs the two devices and saved in the pairing record
+(`paired.json` on the side that accepts, `hosts.json` on the side that dials). A new pairing that
+takes the same device id is offered, sent, resumed and settled nothing of the old one's files, Pause
+then Resume goes back to the exact lifetime that kept the batch, and Forget drops that device's
+entries from the saved list too. The id survives a grant (the mesh introducing the same pair again)
+only with proof that it is the same installation: a live authenticated session under the old
+credential on the host, or the same saved certificate fingerprint on the guest. Without that proof a
+grant starts a new id, and the old files do not go to it. A manual pairing again, or a QR pairing,
+always starts a new id, and Forget removes it. The two directions of one pair are two saved records;
+they share one id only with such proof, which the host record does not keep (it saves no peer
+fingerprint), so a file queued in one direction stays visibly waiting when the other is connected
+and Resume reports no success. Forget also retires the batches the device had on their way (so the
+closing socket writes no remainder back) and clears the last-connected record they would otherwise
+wait on. A new send while nothing is connected carries a lifetime only when the saved record proves
+that destination; an old last-connected record it cannot prove is not promised a delivery. An entry
+saved before the pairing was recorded has no lifetime: it stays listed for a Remove and goes only to
+a session with no pairing identity to tell it apart, never on a guess. An entry saved by the
+unreleased token-hash version keeps its value; an upgraded record takes that same value as its id
+once, so those entries still match, and any other entry stays waiting. Android's `Files.Waiting`
+records the computer and its pairing lifetime the same way.
+An Android record from an older version gets a random id at its first
+read, saved before it is used, and a waiting entry bound to the token-derived value is moved to it
+once, only when the saved record still proves that value.
+
 - **`file.cancel {id, pause: true}`:** the sender paused its batch. The receiver drops that file as
   for a cancel, ends the batch without `files.done` and remembers its folders.
 - **`file.offer {…, cont}`:** a batch that carries on an earlier one. `cont` is the first batch's id.
