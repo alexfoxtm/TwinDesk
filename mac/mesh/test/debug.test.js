@@ -98,6 +98,23 @@ test('a 5 MB log through B comes whole, and every link stays up while it goes', 
   }
 });
 
+test('a forgotten device asks for Debug again, even with no phone grant', async () => {
+  const N = await world({ A: {}, C: {} }, [['A', 'C']]);
+  const { A, C } = N;
+  try {
+    allow(C, A);
+    assert.strictEqual((await A.dbg.debug.ask(C.id, 'hello')).data.allowed, true);
+    C.hub.forgetPeer(A.id);
+    await waitFor(() => !C.pairing.list().some((x) => x.id === A.id) && !A.links.get(C.id), 'both directions gone');
+    assert.deepStrictEqual(C.settings.mesh.debug.allow, [], 'the permission went with the pairing');
+    await pair(A, C); // the same device id, a new pairing
+    await waitFor(() => linked(A, C), 'linked again');
+    assert.strictEqual(await code(A.dbg.debug.ask(C.id, 'status')), 'not allowed', 'it must ask again');
+  } finally {
+    close(...Object.values(N));
+  }
+});
+
 test('a device without Debug (an older app) is "no answer", not a hang', async () => {
   const N = await world({ A: {}, B: { debug: false } }, [['A', 'B']]);
   const { A, B } = N;
