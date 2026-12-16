@@ -1877,7 +1877,8 @@ test('the Actions menu is named, focuses its first enabled item, moves with the 
 
   assert.ok(menu, 'the menu is in the document');
   assert.equal(menu.attrs.role, 'menu');
-  assert.equal(menu.attrs['aria-label'], 'Message actions', 'the menu is named');
+  assert.equal(menu.attrs['aria-label'], trigger.text, 'the menu is named by its trigger\'s visible label');
+  assert.equal(menu.attrs['aria-label'], 'Actions', 'and that label is the translated one, not a second key');
   assert.equal(trigger.attrs['aria-haspopup'], 'menu');
   assert.equal(trigger.attrs['aria-expanded'], 'true');
   assert.equal(page.document.activeElement, menu.children[0], 'the first enabled item takes focus');
@@ -1965,4 +1966,89 @@ test('an Actions menu never acts after its conversation, phone, permission or no
   detachedMenu.remove();
   detachedAll.onclick();
   assert.equal(reads().length, 1, 'a detached menu sends nothing');
+});
+
+test('a replaced Actions menu is inert: its Archive never sends for the next conversation and never closes the menu that replaced it', () => {
+  const state = actionsState();
+  const page = inbox(state);
+  const reads = () => page.asked.filter((msg) => msg.t === 'sms.readstate');
+  const menuIn = () => page.document.body.children.find((node) => String(node.class).includes('msg-actions-menu'));
+
+  const { trigger, menu } = openActions(page, state);
+  const staleArchive = menu.children[0];
+  fire(menu, 'keydown', { key: 'Escape', preventDefault() {} });
+  assert.equal(menuIn(), undefined, 'Escape closes the first menu');
+
+  // The second conversation and its menu replace the first.
+  page.texts.children[0].children[1].children[1].onclick();
+  page.received.get('sms.thread')({ id: 't2', items: [{ id: 'm2', at: 200 }] });
+  trigger.onclick();
+  const replacement = menuIn();
+  assert.ok(replacement, 'the second menu is open');
+
+  staleArchive.onclick();
+  assert.equal(reads().length, 0, 'the detached Archive sends nothing, for t2 or otherwise');
+  assert.equal(menuIn(), replacement, 'and it does not close the menu that replaced it');
+
+  replacement.children[0].onclick();
+  assert.equal(reads().length, 1, 'the replacement menu still acts');
+  assert.equal(reads()[0].op, 'archive');
+  assert.equal(reads()[0].thread, 't2', 'for its own conversation');
+});
+
+test('an Actions menu retires on page hide, read-permission loss even if restored, and a phone, session or conversation change', () => {
+  const menuIn = (page) => page.document.body.children.find((node) => String(node.class).includes('msg-actions-menu'));
+
+  { // the page hides
+    const state = actionsState();
+    const page = inbox(state);
+    openActions(page, state);
+    assert.ok(menuIn(page));
+    page.show(false);
+    assert.equal(menuIn(page), undefined, 'hiding the page closes it');
+    page.show(true);
+    assert.equal(menuIn(page), undefined, 'showing it again does not bring it back');
+  }
+
+  { // the read permission goes, then comes back
+    const state = actionsState();
+    const page = inbox(state);
+    openActions(page, state);
+    state.hub.perm.messages.readState = false;
+    page.paint(state);
+    assert.equal(menuIn(page), undefined, 'losing the read permission closes it');
+    state.hub.perm.messages.readState = true;
+    page.paint(state);
+    assert.equal(menuIn(page), undefined, 'restoring it does not bring the menu back');
+  }
+
+  for (const [what, change] of [
+    ['phone', (state) => { state.hub.deviceId = 'other-phone'; }],
+    ['session', (state) => { state.hub.session = 2; }],
+  ]) {
+    const state = actionsState();
+    const page = inbox(state);
+    openActions(page, state);
+    change(state);
+    page.paint(state);
+    assert.equal(menuIn(page), undefined, `a ${what} change closes it`);
+  }
+
+  { // another conversation
+    const state = actionsState();
+    const page = inbox(state);
+    openActions(page, state);
+    page.texts.children[0].children[1].children[1].onclick();
+    assert.equal(menuIn(page), undefined, 'opening another conversation closes it');
+  }
+});
+
+test('the update prompt hands the keyboard off before it captures its opener', () => {
+  const state = actionsState();
+  const page = inbox(state);
+  const { trigger, menu } = openActions(page, state);
+  assert.equal(typeof menu.dismissForModal, 'function', 'the menu offers the handoff');
+  menu.dismissForModal();
+  assert.equal(page.document.body.children.includes(menu), false, 'the handoff closes it');
+  assert.equal(page.document.activeElement, trigger, 'and gives the keyboard back to the Actions button');
 });

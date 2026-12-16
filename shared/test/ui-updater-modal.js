@@ -305,6 +305,24 @@ unreachableCase('a hidden ancestor', (wrap) => { wrap.hidden = true; });
 unreachableCase('a disabled control', (wrap, btn) => { btn.disabled = true; });
 unreachableCase('an inert subtree', (wrap) => { wrap.setAttribute('inert', ''); });
 
+// A menu is a snapshot of the control it came from. The prompt asks it to dismiss before it
+// captures the opener, so Escape returns to that control, never to a detached menu item.
+const menuOpener = el('button');
+body.append(menuOpener);
+const menu = el('div');
+menu.setAttribute('role', 'menu');
+const menuItem = el('button');
+menu.append(menuItem);
+body.append(menu);
+menuItem.focus();
+let menuDismissed = false;
+menu.dismissForModal = () => { menuDismissed = true; menu.remove(); menuOpener.focus(); };
+modal.show({ latest: '3.3.5-1', releaseNotes: 'x' });
+assert.equal(menuDismissed, true, 'the menu is dismissed before the opener is captured');
+assert.equal(document.activeElement, refs().updateBtn, 'the dialog takes the keyboard');
+press('Escape');
+assert.equal(document.activeElement, menuOpener, 'Escape returns to the menu\'s control, not its item');
+
 // focus({ preventScroll }) is not everywhere: a control that rejects the option still gets
 // the plain focus rather than losing it.
 const plain = el('button');
