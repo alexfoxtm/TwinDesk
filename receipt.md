@@ -15308,3 +15308,56 @@ Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run.
 - The source commits are not kept as separate commits: the code change is one cherry-pick, and the source's receipt was rewritten into this appended ledger entry.
 - No real data, contacts, device, screen or input, signing, stash, push, delegation or heavy build was used. `mac/node_modules` is shared from the main checkout; no per-worktree install was needed.
 - No build output or DerivedData was produced by this task, so there is none to remove.
+
+---
+
+# Receipt: Photos viewer menu above the viewer and inside the window (SubQ implementation sub-agent)
+
+- Branch: `t3/photos-overlay-pan-clamp`, fast-forwarded to `0e7929bf`.
+- Base: `0e7929bf` (the Photos viewer menu keyboard walk and owner fence, integrated).
+
+## Why
+
+The Photos menu HOLD: `openMenu` appends `.hub-menu` to the page body, outside the fixed `.hub-viewer` (`z-index: 20`), and the shipped `shared/phonehub.css` no longer styles it at all - upstream's `.hub-menu` block (added at `9d822f25`, last seen at `78debb13`) was dropped in integration - so `left`/`top` were ignored and the menu sat in the page flow under the viewer. Placement was `Math.min(x, innerWidth - width - 8)` with no lower bound, so after a 4x pan, where the picture's center can leave the window, the keyboard anchor could open the menu offscreen at a negative edge; a window smaller than the menu could be pushed offscreen the same way.
+
+## What changed
+
+`shared/ui-media.js` (+22/-4):
+
+- The Photos menu carries `hub-viewer-menu` beside `hub-menu`, so the overlay style is scoped to Photos and Messages' own `.hub-menu` is untouched.
+- `menuPoint` pins the anchor into the window on both axes: a pointer is already there, while the keyboard anchor is the picture's center, which a deep pan can put outside.
+- Placement clamps left and top into `[8, window - size - 8]`, and `Math.max(8, ...)` keeps the top-left visible when the menu is larger than the window. Without a window size (a test mock) the upper bound stays open.
+
+`shared/phonehub.css` (+14): the Photos-scoped menu style restored - `position: fixed; z-index: 21` (above the viewer's 20 and below a newer modal's 1000), the upstream look, and size caps (`max-width: min(320px, calc(100vw - 16px))`, `max-height: calc(100vh - 16px)`, scrolling items) for small windows.
+
+`shared/test/ui-media.js` (+38): one regression. After two wheel zooms (4x) and a pan to the top-left corner, the picture center is (-300, -250); the keyboard menu must land at (8, 8), not (-300, -250), and in a 200x150 window both axes must stay inside. It fails before the fix and passes after.
+
+`shared/test/photos-viewer-focus.html` (+70/-2): the fixture now loads the shipped `shared/phonehub.css` and checks real rendered layout after a 4x pan - the menu is `position: fixed`, stacks above the viewer, stays inside the window on both axes, is the topmost element at its center, and a wheel zoom still pins the point under the pointer. Run at 800x600 and 360x320.
+
+`docs/tests.md`: the Photos grid keyboard row states the Photos-scoped fixed layer, its stacking between the viewer and a newer modal, the two-axis clamp with the 8 px margin and the small-window behavior, and the fixture's rendered checks; its Where column adds `shared/phonehub.css`.
+
+## Exits
+
+Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 0e7929bf` | `0` |
+| ui-media | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `0` (38 tests, 38 pass, 0 fail) |
+| photo-move | `~/orca/tmp/node-22.24.0/bin/node shared/test/photo-move.js` | `0` (3 tests, 3 pass, 0 fail) |
+| Syntax, page | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-media.js` | `0` |
+| Syntax, test | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/ui-media.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+| Chrome fixture, 800x600 | `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --virtual-time-budget=5000 --window-size=800,600 --dump-dom "file://$PWD/shared/test/photos-viewer-focus.html"` | Chrome `0`; `#summary` `PASS - 5 passed, 0 failed` |
+| Chrome fixture, 360x320 | the same at `--window-size=360,320` | Chrome `0`; `#summary` `PASS - 5 passed, 0 failed` |
+| Regression before the fix, node | the new test against `0e7929bf`'s sources | `1` (1 fail: left `-300`, top `-250`, expected `8`, `8`) |
+| Regression before the fix, Chrome | the fixture with the fixed `shared/ui-media.js` and `0e7929bf`'s `shared/phonehub.css`, in a scratch copy | Chrome `0`; `#summary` `FAIL` (`the menu has its own fixed layer: expected "fixed", got "static"`) |
+
+## Limits
+
+- The Chrome fixture is optional and not in the hosted gate; its verdict is the `#summary` line, and Chrome's own exit stays `0` either way.
+- At 360x240 the viewer's own bar leaves no usable stage, so the pointer-pin check cannot run there; the small-window run is 360x320, and the node regression covers a 200x150 window.
+- The node fixture's menu has no measured size in the synthetic DOM, so the `max(8, ...)` branch for a menu larger than the window is covered by the CSS caps and the rendered run, not by a node assertion.
+- No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was used. No install was needed (`mac/node_modules` was not touched).
+- The scratch pre-fix Chrome copy in `~/orca/tmp` was deleted at finish; this receipt is the only kept evidence.
+- No build output or DerivedData was produced, so there is none to remove.

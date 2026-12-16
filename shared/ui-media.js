@@ -1018,11 +1018,17 @@ UI.tab({
     let menuBack = null; // the control that had the keyboard when the menu opened
 
     function menuPoint(clientX, clientY) {
-      if (Number.isFinite(clientX) && Number.isFinite(clientY) && (clientX || clientY)) return [clientX, clientY];
+      // A pointer is already in the window. The keyboard's anchor is the picture's center, and
+      // a deep pan can put that outside the window: pin both axes to the nearest edge so the
+      // menu never opens offscreen (and a small window still shows it).
+      const vw = window.innerWidth || Infinity;
+      const vh = window.innerHeight || Infinity;
+      const pin = (v, max) => Math.max(0, Math.min(max, v));
+      if (Number.isFinite(clientX) && Number.isFinite(clientY) && (clientX || clientY)) return [pin(clientX, vw), pin(clientY, vh)];
       const ir = typeof bigImg.getBoundingClientRect === 'function' ? bigImg.getBoundingClientRect() : null;
-      if (ir && ir.width > 0 && ir.height > 0) return [ir.left + ir.width / 2, ir.top + ir.height / 2];
+      if (ir && ir.width > 0 && ir.height > 0) return [pin(ir.left + ir.width / 2, vw), pin(ir.top + ir.height / 2, vh)];
       const sr = typeof viewerStage.getBoundingClientRect === 'function' ? viewerStage.getBoundingClientRect() : null;
-      if (sr && sr.width > 0 && sr.height > 0) return [sr.left + sr.width / 2, sr.top + sr.height / 2];
+      if (sr && sr.width > 0 && sr.height > 0) return [pin(sr.left + sr.width / 2, vw), pin(sr.top + sr.height / 2, vh)];
       return [0, 0];
     }
 
@@ -1063,7 +1069,7 @@ UI.tab({
           if (!confirmBig) bigRemove.click();
         }]]),
       ];
-      const box = el('div', { class: 'hub-menu', attrs: { role: 'menu' } }, items.map((item) => {
+      const box = el('div', { class: 'hub-menu hub-viewer-menu', attrs: { role: 'menu' } }, items.map((item) => {
         if (!item) return el('div', { class: 'hub-menu-sep' });
         const b = el('button', { class: 'hub-menu-item', text: item[0], attrs: { role: 'menuitem' } });
         b.disabled = !!item[2];
@@ -1077,9 +1083,17 @@ UI.tab({
       menuBack = back;
       menu = box;
       document.body.append(menu);
+      // The menu is fixed above the viewer (shared/phonehub.css): keep it inside the window on
+      // both axes, and when the window is smaller than the menu the margin wins so its top-left
+      // stays visible instead of the clamp pushing it offscreen.
       const r = menu.getBoundingClientRect();
-      menu.style.left = Math.min(x, window.innerWidth - r.width - 8) + 'px';
-      menu.style.top = Math.min(y, window.innerHeight - r.height - 8) + 'px';
+      const vw = window.innerWidth || Infinity;
+      const vh = window.innerHeight || Infinity;
+      const margin = 8;
+      const maxX = Math.max(margin, vw - r.width - margin);
+      const maxY = Math.max(margin, vh - r.height - margin);
+      menu.style.left = Math.max(margin, Math.min(x, maxX)) + 'px';
+      menu.style.top = Math.max(margin, Math.min(y, maxY)) + 'px';
       const first = Array.from(menu.querySelectorAll('button')).find((b) => !b.disabled);
       if (first) first.focus();
     }
