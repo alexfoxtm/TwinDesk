@@ -551,6 +551,21 @@ class WebHub extends EventEmitter {
     req.pipe(out);
   }
 
+  // One device's file response, remembered so Forget can end it: its bytes already sent cannot be
+  // taken back, but the rest is not read or written. The response says when it is done, not the
+  // read stream: the stream can close while up to a buffer still waits for a slow client.
+  _streamFile(dev, rs, res) {
+    const entry = { dev, rs, res };
+    this.streams.add(entry);
+    let done = false;
+    const end = () => { if (done) return; done = true; this.streams.delete(entry); };
+    res.on('finish', end);
+    res.on('close', end);
+    // The file can vanish between stat and open (or mid-read): answer with a close, not a throw.
+    rs.on('error', () => { end(); try { res.destroy(); } catch (_) {} });
+    rs.pipe(res);
+  }
+
   _download(req, res, u, fid) {
     const dev = this._byToken(req);
     if (!dev) { res.writeHead(401); return res.end(); }
@@ -566,16 +581,7 @@ class WebHub extends EventEmitter {
       'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=3600',
       'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`,
     };
-    // A stream of this device, remembered so Forget can end it: its bytes already sent cannot be
-    // taken back, but the rest is not read or written.
-    const pipe = (rs) => {
-      const entry = { dev, rs, res };
-      this.streams.add(entry);
-      const done = () => this.streams.delete(entry);
-      rs.on('close', done);
-      res.on('close', done);
-      rs.pipe(res);
-    };
+    const pipe = (rs) => this._streamFile(dev, rs, res);
     // Ranges: a video plays (and seeks) in the page; a big download resumes.
     const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
     if (range && (range[1] || range[2])) {

@@ -19657,3 +19657,81 @@ so they are only read, not tested.
   probes and both threads are kept.
 - The Astra reviews finished earlier on 2026-12-16 (the last one is 667) ran on the OpenCode route.
   Their findings stand.
+
+# Receipt: Lane 641 round 3 · the HOLD findings, Web and Android TV
+
+- Branch `t3/641-forget3` from `td/batch674` (`996ed865`), in the lane's own worktree. The previous lane commits stay on `t3/641-web-tv`.
+- No push, stash, reset --hard, device, signing, app launch or subagent. TV tests held the compile slot with my own token (removed); the shared Gradle cache is broken, so `GRADLE_USER_HOME=~/orca/tmp/twindesk-gradle-home` was used and nothing in the shared one was deleted. Scratch is under `~/orca/tmp`, cleaned with `find -delete`.
+
+## The findings
+
+| Finding | What changed | Test that fails without it |
+|---|---|---|
+| 1 · update loses saved choices | `Store.migrate()` runs once: the released global `sound`, `mode`, `volume`, `value.*` are copied to every computer paired at that moment, then removed; a later pairing starts at defaults | `StorePairingTest.anUpdateKeepsTheReleasedChoicesForEveryPairedComputerOnce` (writes the released layout directly, as `v3.3.4-168`'s `Store.kt` did) |
+| 2 · the manual-pairing flag stays behind | The flag and `begin/endPairing` are gone. `putHost(h, newPairing)` is told by its caller; only `Link.onPairOk` passes true | `StorePairingTest.aManualPairingInheritsNothing`; `StorePairingTest.anAbandonedPairingDoesNotClearAOnReconnect` documents that starting a pairing touches nothing now |
+| 3 · a prompt open at Forget still starts | `shareRun` counts each capture request; `stillMine(cred, run, kind)` checks the same credentials object and the same request after every await in `startCam`, `startMic`, `startScr` and `switchScr`, and stops that answer's own tracks. `stop*` moves the run on. Share another keeps the bar. | `web-capture-forget.js` (four rules) |
+| 4 · the read stream's close drops the response | `_streamFile` tracks a response until `res` finishes or closes, not when `rs` closes; Forget destroys both; a read error closes the response | `web-forget.js flush` and `streamError` |
+| 5 · the download test proved nothing | `web-forget.js` now runs real HTTP on 127.0.0.1 with a slow client, checks the response is incomplete, covers ranges and another device's whole file, and the other waiting paths | `web-forget.js` (11 checks) |
+| Low · `PairingRun` does nothing | Deleted with `PairState.run`, its checks, `PairingRun.kt` and `PairRunTest.kt`; no claim is left in the docs | none (removed) |
+| Low · `tests.md` joined two rows | Split into TV viewer session end and TV file picker | none (docs) |
+| Low · `permissions.md` rows disagreed | The pairing answer row no longer claims a run; it states the pending pairing and the settings rule | none (docs) |
+| Low · `activeId` dropped when any computer was forgotten | `forgetHost` removes it only when it is that computer's | `StorePairingTest.forgettingAnotherComputerKeepsTheActiveOnesSettings` |
+| Low · `pickerFor` lost on recreation | Saved in `onSaveInstanceState` and read in `onCreate` | none (Activity wiring, read) |
+| Low · `Screen.playing` stayed true | `Screen.onClosed` clears it | `ScreenCloseTest` |
+| Older · ENOENT between stat and open | `_streamFile` closes the response on a read error | `web-forget.js streamError` |
+| Older · `shareFile` after Forget | `blobs.clear()` in `dropCreds`, `fileUrl` empty with no credentials, and the fetched blob is not shared after a changed pairing | `web-capture-forget.js` (blobs cleared) |
+
+## Mutation table
+
+Each rule was removed in a scratch copy, its check run, and the file restored.
+
+| Rule removed | Check | Mutant | Restored |
+|---|---|---|---|
+| `_live` after the clipboard read | `web-forget shortcut` | `1` | `0` |
+| `_live` in the download `tell` | `web-forget download` | `1` | `0` |
+| `rs.destroy()` at Forget | `web-forget download` | `1` | `0` |
+| `res.destroy()` at Forget | `web-forget download` | `1` | `0` |
+| only this device's stream | `web-forget other` | `1` | `0` |
+| range responses tracked | `web-forget range` | `1` | `0` |
+| response tracked until `res` ends | `web-forget flush` | `1` | `0` |
+| POST body recheck | `web-forget shortcutPost` | `1` | `0` |
+| push answer recheck | `web-forget alertPush` | `1` | `0` |
+| upload recheck after publish | `web-forget uploadPublish` | `1` | `0` |
+| `_chatAdd` guard | `web-forget chatAdd` | `1` | `0` |
+| alert timer cleared | `web-forget alert` | `1` | `0` |
+| read error handler | `web-forget streamError` | `1` | `0` |
+| welcome state recheck | `web-forget devState` | `1` | `0` |
+| dev.get state recheck | `web-forget devState` | `1` | `0` |
+| dev.do state recheck | `web-forget devState` | `1` | `0` |
+| quiet `stopListen` | `web-viewer-reconnect` | `1` | `0` |
+| camera recheck | `web-capture-forget` | `1` | `0` |
+| microphone recheck | `web-capture-forget` | `1` | `0` |
+| screen recheck | `web-capture-forget` | `1` | `0` |
+| Share another recheck | `web-capture-forget` | `1` | `0` |
+| fetched blob cleared | `web-capture-forget` | `1` | `0` |
+| new-pairing clear | `StorePairingTest.aManualPairingInheritsNothing` | `1` | `0` |
+| Forget clear | `StorePairingTest.forgetGoesWithItsSettings` | `1` | `0` |
+| value per computer | `StorePairingTest.eachComputerKeepsItsOwn` | `1` | `0` |
+| reconnect keeps | `StorePairingTest.aReconnectOrARenewedRecordKeepsItsSettings` | `1` | `0` |
+| migration runs | `StorePairingTest.anUpdate…Once` | `1` | `0` |
+| migration reaches every host | `StorePairingTest.anUpdate…Once` | `1` | `0` |
+| legacy keys removed | `StorePairingTest.anUpdate…Once` | `1` | `0` |
+| active id kept for another computer | `StorePairingTest.forgettingAnotherComputer…` | `1` | `0` |
+| session end moves the generation | `ViewerInputTest.sessionEndMovesTheGenerationOn` | `1` | `0` |
+| picker owner checked | `ViewerInputTest.pickerOwner` | `1` | `0` |
+| playing cleared | `ScreenCloseTest` | `1` | `0` |
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| All TV unit tests | `android-tv/`: `./gradlew :app:testDebugUnitTest --offline` | `0` (11 StorePairing, 6 ViewerInput, 2 AboutVersion, 1 ScreenClose) |
+| All Web suites | `node shared/test/web-*.js` | `0` each (10 files) |
+| Syntax | `node --check` on the changed JS | `0` |
+
+## Left, and why
+
+- `pickerFor` across an Activity recreation and the `Link`/`Screen` wiring are only read: they need a real Activity, WebView or socket, which this lane does not run.
+- The "abandoned pairing" case is now structural: starting a pairing writes nothing to `Store`, so there is no flag to leave behind. Its test asserts A's choices survive a reconnect; the old behaviour was the `beginPairing` flag, which no longer exists.
+- A transfer already streaming keeps the bytes already sent; Forget stops the rest and the token stops matching.
+- The browser push subscription is still not unsubscribed when the Mac forgets the page; the Mac sends no new pushes.
