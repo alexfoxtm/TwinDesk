@@ -22123,3 +22123,24 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: Silence together takes messages only from the live socket
+
+- Branch: `t3/804-silence-live`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Why: the Silence together link's message arm forwarded every `t:` event to
+  `shared/silence.js`, which checks the context it is handed but has no fallback
+  socket of its own. A replaced socket, or a resumed session's fallback, could
+  still drive the session.
+- What changed: `mac/main.js`'s `SilenceSync` `link.on` keeps `welcome` on
+  `peer.on('client')` and `closed` on `peer.on('closed')`. Its `t:` arm now calls
+  `fn(m, ctx)` only when `ctx.ws === peer.current.ws` and a carried `ws` is that
+  same socket (or is absent). With no live session, an unreleased context still
+  passes and a released one does not. `ctx` is passed through, so
+  `shared/silence.js` keeps its own check.
+- Test: `mac/test/silence-replaced-socket.js` slices only that `link.on` and runs
+  it with a stub `peer`; it exits 0 on this file and 1 on the old
+  `peer.on('t:' + ev, fn)` arm.
+- Command: `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/silence-replaced-socket.js`
+- Exit code: 0.
+- `docs/tests.md` is unchanged: no row matched this link's socket.
+- Not changed: `shared/silence.js`, `mac/silence-mac.js`, the devctl and iossign links, every other listener.
