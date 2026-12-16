@@ -17755,6 +17755,25 @@ The updater page (`shared/ui-updater-modal.js`) captures its opener on first sho
 - New case: open the menu, focus an item, load the real `shared/ui-updater-modal.js` in the same context, `UpdaterModal.show(...)`, assert the menu is collapsed, the trigger says `false`, and the dialog has the keyboard; then `UpdaterModal.hide()` and assert the keyboard is on the trigger, not the item.
 - Against `b3a1e8ff`'s `shared/ui-deck.js` the new case fails at `the menu steps aside` (`true !== false`).
 
+# Receipt: Deck picker containment and stacking onto b3a1e8ff (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-53b47dbb-e5d4f9ed5a0591d9`, branch `t3/deck-picker-integration`, clean at `94eb6cd1`. `git merge-base --is-ancestor HEAD b3a1e8ff` exited 0 first; `git merge --ff-only b3a1e8ff` exited 0. No push.
+- Integrated net: `0f828a54..e17652b9` (2 commits: `e965ca05` picker focus containment, `e17652b9` picker below the updater and opener restore). Applied as `git apply --3way ~/orca/tmp/deck-picker-net.patch`, exit 0.
+- Files: `shared/ui-deck.js`, `shared/ui-deck.css`, `shared/test/ui-deck-picker.js` (new), `docs/tests.md`, this receipt. Head: this commit (the receipt is committed with it).
+
+## What changed
+
+- `shared/ui-deck.js`: an open grid cell carries `data-cell` (`<pageId>:<x>,<y>`); the picker records the opener as its tile or cell identity and looks that exact equivalent up again at close time, so a redraw while the sheet is open still returns focus; every child of body except the sheet (and a modal root) is made inert while it is open and each one's own inert value is restored on close; `key` yields to a newer visible `aria-modal` and to a key already `defaultPrevented`, and Tab/Shift+Tab wrap over the sheet's enabled, visible stops.
+- `shared/ui-deck.css`: `.deck-sheet-shade` z-index `1000` → `999`, below the updater overlay's `1000`, with a comment saying why.
+- `shared/test/ui-deck-picker.js`: 9 TAP tests mounting the real `shared/ui-deck.js` (and the real `shared/ui-updater-modal.js`) in a synthetic DOM.
+- `docs/tests.md`: one Deck action picker containment and stacking row, placed after Deck widget refresh and before Deck catalog. The fork rows (Deck size radios, Deck add-space menu, …) are kept as they were.
+
+## Exactness
+
+- `git apply --reverse --check` passes for `shared/ui-deck.js`, `shared/ui-deck.css` and `shared/test/ui-deck-picker.js`: the working tree holds exactly the net patch for them.
+- `docs/tests.md` cannot reverse-check because the fork rows around it shifted the context; the added row line is byte-identical to the net patch's added line (diff of the `+` lines: empty).
+- The fork features are outside every hunk and still present: size radios (`sizeFocus`, `.deck-sizes`, the no-op early return) and the Add space menu (`aria-expanded`, the arrow/Home/End walk).
+
 ## Exits (read from the logs)
 
 Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
@@ -17776,6 +17795,43 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-ver
 
 - Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: the menu, the dialog and the focus are modeled nodes, not a real focus ring. No screen reader ran.
 - No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed (`node_modules` was shared), and no build output or DerivedData was produced.
+
+| Check | Command | Exit | Tests |
+|---|---|---|---|
+| Fast-forward | `git merge --ff-only b3a1e8ff` | `0` | |
+| Net patch | `git apply --3way ~/orca/tmp/deck-picker-net.patch` | `0` | |
+| Picker suite | `node shared/test/ui-deck-picker.js` | `0` | 9/9 |
+| Mutant: picker suite against `e965ca05`'s page | `DECK_SRC=~/orca/tmp/ui-deck-e965ca05.js node shared/test/ui-deck-picker.js` | `1` | 5 pass, 4 fail (not ok 6-9) |
+| Mutant: picker suite against `e965ca05`'s stylesheet | `DECK_CSS=~/orca/tmp/ui-deck-e965ca05.css node shared/test/ui-deck-picker.js` | `1` | 8 pass, 1 fail (not ok 5: the picker is painted below the updater) |
+| Deck field | `node shared/test/ui-deck-field.js` | `0` | 8/8 |
+| Deck grid | `node shared/test/ui-deck-grid.js` | `0` | 5/5 |
+| Deck menu | `node shared/test/ui-deck-menu.js` | `0` | 5/5 |
+| Deck refresh | `node shared/test/ui-deck-refresh.js` | `0` | all pass |
+| Deck model | `node shared/test/deck.js` | `0` | all pass |
+| Deck apps | `node shared/test/deck-apps.js` | `0` | all pass |
+| Deck catalog | `node shared/test/deck-catalog.js` | `0` | all pass |
+| Deck Android | `node shared/test/deck-android.js` | `0` | all pass |
+| Deck iOS | `node shared/test/deck-ios.js` | `0` | all pass |
+| Deck look | `node shared/test/deck-look.js` | `0` | 4/4 |
+| Deck OBS IPC | `node shared/test/deck-obs-ipc.js` | `0` | 4/4 |
+| Mac Deck apps | `node mac/test/deck-apps.js` | `0` | `mac deck-apps: ok` |
+| Updater modal | `node shared/test/ui-updater-modal.js` | `0` | all pass |
+| Updater precedence | `node shared/test/updater-precedence.js` | `0` | 3/3 |
+| Updates | `node shared/test/updates.js` | `0` | all pass |
+| Updates install race | `node shared/test/updates-install-race.js` | `0` | all pass |
+| Self-update download | `node shared/test/selfupdate-download.js` | `0` | all pass |
+| Self-update started | `node shared/test/selfupdate-started.js` | `0` | all pass |
+| Self-update Mac check | `node shared/test/selfupdate-mac-check.js` | `0` | all pass |
+| Self-update Mac version | `node shared/test/selfupdate-mac-version.js` | `0` | all pass |
+| Updater banner | `node shared/test/ui-glass-updater-banner.js` | `0` | 2/2 |
+| Update notification i18n | `node shared/test/i18n-update-notifications.js` | `0` | all pass |
+| Debug/local update | `node shared/test/debuglocal-update.js` | `0` | all pass |
+| Syntax | `node --check shared/ui-deck.js` · `node --check shared/test/ui-deck-picker.js` | `0` each | |
+
+## Limits
+
+- Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: the focus model is the harness's `activeElement`, the updater's Tab is only observed where it preventDefaults, and the z-index is read from the stylesheet text rather than a painted stack. No screen reader ran.
+- No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed (`node_modules` was not used), and no build output or DerivedData was produced.
 - The commit is local and was not pushed (held for the coordinator).
 
 # Receipt: mixer owner candidate HOLD (SubQ implementation sub-agent)
