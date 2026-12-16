@@ -1714,5 +1714,6 @@
   "1 day ago": "há 1 dia",
   "{count} days ago": "há {count} dias",
   "Not seen yet": "Ainda não visto",
-  "Disconnected just now": "Desconectado agora mesmo"
+  "Disconnected just now": "Desconectado agora mesmo",
+  "From an earlier pairing": "De um emparelhamento anterior"
 }

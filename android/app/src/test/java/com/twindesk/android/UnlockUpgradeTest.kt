@@ -46,13 +46,15 @@ class UnlockUpgradeTest {
         return socket.frames.map { JSONObject(it) }.first { it.optString("t") == Unlock.HI }
     }
 
+    private fun stop(core: Core) {
+        (core.link.read("exec") as ExecutorService).shutdownNow()
+        core.bg.shutdownNow()
+        core.timers.shutdownNow()
+    }
+
     private fun use(block: (Core) -> Unit) {
         val core = core()
-        try { block(core) } finally {
-            (core.link.read("exec") as ExecutorService).shutdownNow()
-            core.bg.shutdownNow()
-            core.timers.shutdownNow()
-        }
+        try { block(core) } finally { stop(core) }
     }
 
     @Test fun aReleasedKeyIsAdoptedOnceForTheSavedPairing() = use { core ->
@@ -77,14 +79,34 @@ class UnlockUpgradeTest {
         assertNull(unlockPrefs().getString("hostProof.${host.id}", null))
     }
 
-    @Test fun aDifferentPairingsProofIsNeverAdopted() = use { core ->
+    @Test fun aProofForAnotherPairingOfTheSameKeyIsNeverAdopted() = use { core ->
         seedHosts(host)
-        seedUnlock("k-old", proof = "a-different-proof")
+        seedUnlock("k-old", proof = "k-old|a-different-proof")
 
         assertEquals("", hi(core).optString("key"))
 
         assertNull("the pointer goes first", unlockPrefs().getString("host.${host.id}", null))
         assertNull(unlockPrefs().getString("hostProof.${host.id}", null))
+    }
+
+    // The key id is saved beside the proof. A downgraded install that pairs again and enrols a
+    // new key leaves the old proof behind; the next upgrade must adopt the new key, not delete it.
+    @Test fun aDowngradedNewKeyIsAdoptedNotDeleted() {
+        seedHosts(host)
+        seedUnlock("k-old")
+        val first = core()
+        try { assertEquals("k-old", hi(first).optString("key")) } finally { stop(first) }
+        assertTrue(unlockPrefs().getString("hostProof.${host.id}", "")!!.startsWith("k-old|"))
+
+        val again = host.copy(token = "token-two")
+        seedHosts(again)
+        unlockPrefs().edit().putString("host.${host.id}", "k-new").commit()
+
+        val second = core()
+        try {
+            assertEquals("the good new key was deleted", "k-new", hi(second).optString("key"))
+        } finally { stop(second) }
+        assertTrue(unlockPrefs().getString("hostProof.${host.id}", "")!!.startsWith("k-new|"))
     }
 
     @Test fun aMatchingProofStillSendsTheKey() = use { core ->

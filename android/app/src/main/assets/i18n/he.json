@@ -1714,5 +1714,6 @@
   "1 day ago": "לפני יום",
   "{count} days ago": "לפני {count} ימים",
   "Not seen yet": "טרם נראה",
-  "Disconnected just now": "התנתק עכשיו"
+  "Disconnected just now": "התנתק עכשיו",
+  "From an earlier pairing": "מהצימוד הקודם"
 }
