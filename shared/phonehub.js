@@ -220,8 +220,19 @@ class PhoneHub extends EventEmitter {
       if (peer && sameConnection(peer, connectionOf(ctx, ws))) this.photoMove.answer(m);
     });
     on(T.CALL_STATE, (m, ctx, ws) => this.onCall(m, ctx, ws));
-    on(T.SHARE_OFFER, (m) => { if (this.share) { this.share.onOffer(m); this.share.host(); } });
-    on(T.SHARE_SET, (m) => this.share && this.share.act('serve', { on: !!m.serve })); // switched on the phone
+    // A folder offer and this computer's folder on the phone: a replaced socket must not. Its offer
+    // names the phone's server, and host() serves this computer's folder to it. Same guard as HUB_BT.
+    on(T.SHARE_OFFER, (m, ctx, ws) => {
+      if (!this.livePhone(ctx, ws)) return;
+      if (this.share) {
+        this.share.onOffer(m);
+        this.share.host();
+      }
+    });
+    on(T.SHARE_SET, (m, ctx, ws) => { // switched on the phone
+      if (!this.livePhone(ctx, ws)) return;
+      if (this.share) this.share.act('serve', { on: !!m.serve });
+    });
     for (const t of Object.keys(ANSWERS)) on(t, (m, ctx, ws) => this.onAnswer(m, ctx, ws));
     server.on(`t:${T.MEDIA_NEW}`, (m, ctx) => this.onMediaNew(m, ctx));
     // Photo backup's answers stay on that object. The fork's media-alert path above is separate.

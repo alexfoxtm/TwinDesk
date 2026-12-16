@@ -197,6 +197,64 @@ function btUnpair() {
   clearInterval(f.hub.pairTimer);
 }
 
+// ---- a folder offer or share switch: only the phone connected now, on its current socket ----
+function share() {
+  const fake = () => ({
+    offers: [], served: [], hosts: 0,
+    started() {}, stopped() {},
+    onOffer(m) { this.offers.push(m); },
+    host() { this.hosts++; },
+    act(a, r) { this.served.push([a, r]); },
+  });
+  const offer = { t: T.SHARE_OFFER, on: true, port: 1234, secret: 'a'.repeat(16), name: 'Pixel' };
+  for (const outbound of [false, true]) {
+    const f = setup({ outbound });
+    const s = fake();
+    f.hub.share = s;
+    const old = f.phone;
+    const oldWs = f.ws;
+    const newWs = sock();
+    const replacement = phoneOf(newWs);
+    f.server.current = replacement;
+    f.server.emit('client', replacement);
+
+    f.from(offer, old, oldWs);
+    f.from({ t: T.SHARE_SET, serve: true }, old, oldWs);
+    assert.equal(s.offers.length, 0, 'a replaced socket does not offer a folder');
+    assert.equal(s.hosts, 0, 'a replaced socket does not host a folder');
+    assert.equal(s.served.length, 0, 'a replaced socket does not turn serve on');
+
+    const other = phoneOf(sock(), 'phone-2');
+    f.from(offer, other, other.ws);
+    f.from({ t: T.SHARE_SET, serve: true }, other, other.ws);
+    assert.equal(s.offers.length, 0, 'another phone does not offer a folder');
+    assert.equal(s.hosts, 0, 'another phone does not host a folder');
+    assert.equal(s.served.length, 0, 'another phone does not turn serve on');
+
+    f.from(offer, replacement, newWs);
+    assert.deepEqual(s.offers.at(-1), offer, "the replacement phone's own offer is passed on");
+    assert.equal(s.hosts, 1, "the replacement phone's own offer hosts the folder");
+    f.from({ t: T.SHARE_SET, serve: true }, replacement, newWs);
+    assert.deepEqual(s.served.at(-1), ['serve', { on: true }], "the replacement phone's own switch turns serve on");
+  }
+
+  // A truly socketless link: its own session still offers and switches; another phone does not.
+  const f = setup({ outbound: false });
+  const s = fake();
+  f.hub.share = s;
+  const bare = { deviceId: 'phone-3', name: 'Pixel', os: P.OS.ANDROID, authed: true };
+  f.server.current = bare;
+  const stranger = { deviceId: 'phone-4', name: 'Other', os: P.OS.ANDROID, authed: true };
+  f.from(offer, stranger);
+  f.from({ t: T.SHARE_SET, serve: true }, stranger);
+  assert.equal(s.offers.length + s.served.length + s.hosts, 0, "a socketless link ignores another phone's offer and switch");
+  f.from(offer, bare);
+  f.from({ t: T.SHARE_SET, serve: true }, bare);
+  assert.equal(s.offers.length, 1, "a socketless link's own offer is passed on");
+  assert.equal(s.hosts, 1, "a socketless link's own offer hosts the folder");
+  assert.deepEqual(s.served.at(-1), ['serve', { on: true }], "a socketless link's own switch turns serve on");
+}
+
 // A link with no socket still accepts its own session's switch, and nobody else's.
 function socketlessSwitch() {
   const f = setup({ outbound: false, calls: true });
@@ -217,4 +275,5 @@ socketless();
 calls();
 btUnpair();
 socketlessSwitch();
-console.log('phonehub replies: the current phone and socket are delivered; a replaced socket, another phone, no phone and a released or closing connection are dropped; a call state follows the same rule; a replaced socket cannot turn Calls off, replace the window state, or deliver a call reply; a Bluetooth unpair from a replaced socket or another phone does not unpair call audio, while the phone connected now can; Photos and a socketless link keep their rules');
+share();
+console.log('phonehub replies: the current phone and socket are delivered; a replaced socket, another phone, no phone and a released or closing connection are dropped; a call state follows the same rule; a replaced socket cannot turn Calls off, replace the window state, or deliver a call reply; a Bluetooth unpair from a replaced socket or another phone does not unpair call audio, while the phone connected now can; a folder offer or share switch from a replaced socket or another phone neither offers, hosts nor turns serve on, while the phone connected now can; Photos and a socketless link keep their rules');

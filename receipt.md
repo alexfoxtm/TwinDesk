@@ -21119,3 +21119,24 @@ Fix: the handler passes `ctx` and `ws` and returns unless `livePhone(ctx, ws)`, 
 | `node shared/test/phonehub-calls-off.js` | 0 |
 
 The mutant was restored. Not checked: no device, no full suite, no push.
+
+# Receipt: a folder offer or share switch only from the phone connected now (lane 766, `t3/766-share-live`)
+
+- Base: `bc7784c1` (`t3/764-hub-bt`, fork main plus the Phone hub guards).
+- Claim checked: `docs/tests.md`, Phone hub replies: "Only the phone connected now, on the connection it is on now, reaches the window".
+
+`PhoneHub` registered `share.offer` and `share.set` without looking at which connection they came from (`on(T.SHARE_OFFER, (m) => ...)`, `on(T.SHARE_SET, (m) => ...)`), and the wrapper only checks that the sender is a phone. In Direct, `mac/server.js` emits from any authed socket, so a queued offer from the socket the phone already replaced still reached `share.onOffer(m)` and `share.host()`: it could point the folder mount at an old server and serve this computer's folder to it. A replaced socket could also call `share.act('serve', ...)`.
+
+Fix: both handlers take `(m, ctx, ws)` and return unless `livePhone(ctx, ws)`, the same guard `HUB_BT` uses. The phone connected now, on its live connection, can still offer and switch; another phone cannot; a socketless link's own session still can.
+
+`shared/test/phonehub-current.js` gains a `share` case with a stand-in share object, in Direct and Mesh (with and without `outbound()`), plus the socketless link.
+
+| Check | Exit |
+|---|---|
+| `node shared/test/phonehub-current.js` | 0 |
+| `node shared/test/phonehub-readstate.js` | 0 |
+| `node shared/test/phonehub-calls-off.js` | 0 |
+| Mutant: the `share.offer` guard removed | 1 (`a replaced socket does not offer a folder`) |
+| Mutant: the `share.set` guard removed | 1 (`a replaced socket does not turn serve on`) |
+
+Each mutant was restored. Not checked: no device, no full suite, no push.
