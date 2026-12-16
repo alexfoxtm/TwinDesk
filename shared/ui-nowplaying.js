@@ -153,7 +153,7 @@ UI.nowPlaying = () => {
   const play = btn(PLAY, t('Play'), () => api.phoneMedia({ a: 'toggle' }));
   const next = btn('<path d="M15 4.5v11 M4.5 4.5v11L13 10z"/>', t('Next'), () => api.phoneMedia({ a: 'next' }));
   const fwd = btn(FWD, t('Forward 10 seconds'), () => jump(10000), 'np-skip');
-  // The seek bar: a range input, so it drags, takes the arrow keys and reads out its place.
+  // The seek bar: a range input, so it drags, takes the arrow keys and reads out its place as the time gone.
   const seek = el('input', { type: 'range', class: 'np-range', attrs: { min: '0', max: '1000', step: '1', value: '0', 'aria-label': t('Position') } });
   const gone = el('span', { class: 'np-time' });
   const left = el('span', { class: 'np-time' });
@@ -161,7 +161,11 @@ UI.nowPlaying = () => {
   seek.addEventListener('input', () => {
     dragging = true;
     paint(seek, seek.value / 1000);
-    if (now && now.duration > 0) gone.textContent = clock(now.duration * seek.value / 1000);
+    if (now && now.duration > 0) {
+      const at = clock(now.duration * seek.value / 1000);
+      gone.textContent = at;
+      seek.setAttribute('aria-valuetext', at); // the time, not 0–1000
+    }
   });
   seek.addEventListener('change', () => {
     dragging = false;
@@ -172,12 +176,13 @@ UI.nowPlaying = () => {
     tick();
   });
   const posRow = el('div', { class: 'np-pos' }, [gone, seek, left]);
-  // Under the buttons: the volume, and where the sound plays (one button: the phone or this computer).
-  const vol = el('input', { type: 'range', class: 'np-range np-vol', attrs: { min: '0', max: '100', step: '1', value: '0', 'aria-label': t('Media volume') } });
+  // Under the buttons: the volume (read out as a percentage), and where the sound plays (one button: the phone or this computer).
+  const vol = el('input', { type: 'range', class: 'np-range np-vol', attrs: { min: '0', max: '100', step: '1', value: '0', 'aria-label': t('Media volume'), 'aria-valuetext': '0%' } });
   let volAt = 0;
   vol.addEventListener('input', () => {
     volAt = Date.now();
     paint(vol, vol.value / 100);
+    vol.setAttribute('aria-valuetext', vol.value + '%'); // the level, not 0–100
     clearTimeout(vol.timer);
     vol.timer = setTimeout(() => api.deviceDo && api.deviceDo({ do: 'volume', stream: 'media', level: vol.value / 100 }), 80);
   });
@@ -255,6 +260,7 @@ UI.nowPlaying = () => {
     paint(seek, k);
     gone.textContent = clock(p);
     left.textContent = '−' + clock(Math.max(0, d - p));
+    seek.setAttribute('aria-valuetext', clock(p));
   };
   setInterval(tick, 1000);
 
@@ -285,6 +291,7 @@ UI.nowPlaying = () => {
       if (!volBox.hidden && Date.now() - volAt > 1500) {
         vol.value = String(Math.round(qs.volume * 100));
         paint(vol, qs.volume);
+        vol.setAttribute('aria-valuetext', vol.value + '%');
       }
       out.hidden = !api.setAudio || !s.audio;
       if (!out.hidden) {
