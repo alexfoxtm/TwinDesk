@@ -21980,6 +21980,19 @@ The Direct listener applied every `pair.sync` that reached it, whoever sent it. 
 
 `mac/test/pairsync-replaced-socket.js` (new): a real `PairSync` over a fake `EventEmitter` transport (`current`, `send`, `sendToClient`), no Electron, socket or settings file. It sends the same pace value from the resume fallback (same `ctx`, `ws = ctx.alt`), from a replaced context, and from the live socket; it asserts the first two change nothing and call no action, the live one applies (`sharing.pace` fast → steady), and the fallback stays refused afterwards.
 
+# Receipt: lane 777, clipboard pictures from a replaced socket (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-0663c9ff-a527d5d629035323`, branch `t3/777-clip-image-live`, switched from `1f27c1ef` (the coordinator commit) before any work. Clean before the work. No push, no fetch, no merge, no rebase, no PR.
+- Commits: this section's commit.
+
+## What changed
+
+`mac/clipboard.js` only. The `clip.image`, `clip.image.part` and `clip.policy` listeners now begin with `if (!this._live(ctx, ws)) return;`. `_live` is true only for the current context (`ctx === this.server.current`) on a socket that is not detached and is still that context's connection (`connectionOf(ctx, ws)`, the same checks `clip.request` already made). An injected message has no socket and belongs to the live session, as with `clip.request`. So a replaced socket can no longer start a picture, add a piece, or change `peerAccepts`/`peerImages`, while the live session's own messages still apply. The `clip`, `clip.queue` and `clip.request` listeners are unchanged.
+
+`mac/test/clipboard-image-replaced-socket.js` (new): a fake server and helper with a live context and socket, then each of the three listeners fed first from a replaced (detached) socket and then from the live one. It asserts the stale message changes nothing and the live message does.
+
+`docs/tests.md` is unchanged: no clipboard-image row exists for this rule (its rows cover receive order, formats and history, not socket liveness).
+
 ## Tests and exits (read from the logs)
 
 | Check | Command | Exit |
@@ -22235,3 +22248,18 @@ toast. B's policy and notification apply, on `B.ws` and on `B.alt`.
 
 Synthetic contexts, a stub server and helper, Electron's `Notification` stubbed. No phone, real
 notification, device input, build or signing ran.
+
+| The new test, 3 cases | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/clipboard-image-replaced-socket.js` | 0 (3 pass, 0 fail) |
+
+## Mutations (one guard removed from a copy of the file, the test run, the file restored)
+
+| Guard removed | Failing cases | Exit |
+|---|---|---|
+| `clip.image` | 1 (`a replaced socket does not start a picture`) | 1 |
+| `clip.image.part` | 1 (`a replaced socket does not add a piece`) | 1 |
+| `clip.policy` | 1 (`a replaced socket does not change what the peer accepts`) | 1 |
+
+## What was not checked
+
+- The full suite was not run. No device, screen, tap or install ran; no real contacts were messaged.
+- Only the listener entry points are exercised on the fake server; a real resume or BLE-to-Wi-Fi socket swap was not driven.

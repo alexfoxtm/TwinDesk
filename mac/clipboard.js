@@ -102,13 +102,16 @@ class Clipboard extends EventEmitter {
     });
     server.on(`t:${P.T.CLIP}`, (msg, ctx, ws) => this._onClip(msg, ctx, ws));
     server.on(`t:${P.T.CLIP_QUEUE}`, (msg, ctx, ws) => this._onQueue(msg, ctx, ws));
-    server.on(`t:${P.T.CLIP_IMAGE}`, (msg) => {
+    server.on(`t:${P.T.CLIP_IMAGE}`, (msg, ctx, ws) => {
+      if (!this._live(ctx, ws)) return;
       if (this.images.accept) this.images.header(msg);
     });
-    server.on(`t:${P.T.CLIP_IMAGE_PART}`, (msg) => {
+    server.on(`t:${P.T.CLIP_IMAGE_PART}`, (msg, ctx, ws) => {
+      if (!this._live(ctx, ws)) return;
       if (this.images.accept) this.images.part(msg);
     });
     server.on(`t:${P.T.CLIP_POLICY}`, (msg, ctx, ws) => {
+      if (!this._live(ctx, ws)) return;
       this.peerAccepts = msg.accept !== false;
       this.images.policy(msg);
       if (msg.queue === true && msg.accept !== false) this._flushQueue(ctx, ws);
@@ -474,6 +477,13 @@ class Clipboard extends EventEmitter {
     this.queue.clear();
     this._watch();
     this.emit('change');
+  }
+
+  // A message is the live session's only on the current context and a socket that has not been
+  // replaced. An injected message has no socket and belongs to the live session. A replaced
+  // socket must not start a picture, add a piece, or change what the peer accepts.
+  _live(ctx, ws) {
+    return ctx === this.server.current && (!ws || (!ws.detached && !!connectionOf(ctx, ws)));
   }
 
   _outboundIs(ctx, ws) {
