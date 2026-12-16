@@ -454,6 +454,7 @@
     // sharing (camera, microphone, screen) or hearing from the computer stops here too, quietly.
     closeOverlay(true);
     stopCam(true); stopMic(true); stopScr(true); stopListen(true);
+    blobs.clear(); // a file fetched for the old pairing is not offered again
     const o = load();
     delete o.creds;
     save(o);
@@ -1607,7 +1608,7 @@
     r.prepend(ext);
     return r;
   }
-  const fileUrl = (x, view) => `/api/f/${encodeURIComponent(x.file.fid)}?t=${encodeURIComponent(S.creds.token)}${view ? '&view=1' : ''}`;
+  const fileUrl = (x, view) => (S.creds ? `/api/f/${encodeURIComponent(x.file.fid)}?t=${encodeURIComponent(S.creds.token)}${view ? '&view=1' : ''}` : '');
   const isImage = (n) => /\.(jpe?g|png|gif|webp|heic|bmp)$/i.test(n);
 
   // Saving a file: on a phone, the share sheet (Save Image puts a photo in Photos; Save to Files);
@@ -1621,18 +1622,22 @@
     return b;
   }
   async function shareFile(x, b) {
+    const cred = S.creds;
+    if (!cred) return;
     // A big file goes straight to the browser's downloads (Files on an iPhone): read into memory for
     // the share sheet first, it would take as long again and may not fit.
     if (x.file.size > 80 * 1024 * 1024 && !/\.(jpe?g|png|gif|webp|heic|mov|mp4)$/i.test(x.file.name)) { location.href = fileUrl(x); return; }
     const ready = blobs.get(x.file.fid);
     if (ready) {
-      try { await navigator.share({ files: [ready] }); } catch (e) { if (e.name !== 'AbortError') location.href = fileUrl(x); }
+      if (S.creds !== cred) return; // forgotten, or paired again, while the sheet was coming
+      try { await navigator.share({ files: [ready] }); } catch (e) { if (e.name !== 'AbortError' && S.creds === cred) location.href = fileUrl(x); }
       return;
     }
     if (b) b.textContent = '…';
     try {
       const r = await fetch(fileUrl(x));
       const blob = await r.blob();
+      if (S.creds !== cred) return; // the file was fetched for a pairing that is gone
       const f = new File([blob], x.file.name, { type: blob.type || 'application/octet-stream' });
       if (!navigator.canShare({ files: [f] })) { location.href = fileUrl(x); return; }
       blobs.set(x.file.fid, f);
@@ -1640,10 +1645,10 @@
         await navigator.share({ files: [f] });
       } catch (e) {
         if (e.name === 'NotAllowedError') toast(tr('Ready. Tap Save again.'));
-        else if (e.name !== 'AbortError') location.href = fileUrl(x);
+        else if (e.name !== 'AbortError' && S.creds === cred) location.href = fileUrl(x);
       }
     } catch (_) {
-      location.href = fileUrl(x);
+      if (S.creds === cred) location.href = fileUrl(x);
     } finally {
       if (b) b.textContent = tr('Save');
     }
@@ -2885,6 +2890,11 @@
 
   // ---------------------------------------------------------------- this device's camera and microphone
   const outs = { cam: null, mic: null, scr: null };
+  // The latest request of each capture. A prompt can wait a long time: when its answer comes, it
+  // belongs to the pairing and the request that asked for it, or its own tracks stop at once.
+  const shareRun = { cam: 0, mic: 0, scr: 0 };
+  const stopTracks = (stream) => { if (stream) stream.getTracks().forEach((t) => t.stop()); };
+  const stillMine = (cred, run, kind) => S.creds === cred && run === shareRun[kind];
   // This device's screen on the computer (browsers that share a screen: Android Chrome, desktop browsers).
   const CAN_SHARE = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !ME.apple;
   // As Meet and Teams share: the browser's picker (a screen, a window or a tab, with its sound where the
@@ -2905,14 +2915,18 @@
   };
   async function startScr() {
     if (!S.secure && location.hostname !== 'localhost') return toast(tr('Sharing the screen requires a secure connection. Set it up under Connection.'));
+    const cred = S.creds, run = ++shareRun.scr;
     try {
       const stream = await pickScreen();
+      if (!stillMine(cred, run, 'scr')) { stopTracks(stream); return presentBar(); }
       S.scr = { on: true, stream, status: 'connecting' };
       const vt = stream.getVideoTracks()[0];
       if (vt) { vt.contentHint = 'detail'; vt.onended = () => stopScr(); }
       await offerOut('scr', stream);
+      if (!stillMine(cred, run, 'scr')) { if (S.scr.stream === stream) stopScr(true); else stopTracks(stream); return presentBar(); }
       haptic();
     } catch (e) {
+      if (!stillMine(cred, run, 'scr')) return;
       if (e.name !== 'NotAllowedError' && e.name !== 'AbortError') toast(tr('Screen: {error}', { error: e.message }));
       stopScr(true);
     }
@@ -2920,28 +2934,39 @@
     presentBar();
   }
   // Another screen, window or tab, on the same connection (replaceTrack: the computer's window stays).
+  // The bar stays while the old share is still live, and a cancelled picker changes nothing.
   async function switchScr() {
     const o = outs.scr;
     if (!o || !S.scr.on) return startScr();
+    const cred = S.creds, run = ++shareRun.scr;
     let stream;
     try { stream = await pickScreen(); } catch (e) { if (e.name !== 'NotAllowedError' && e.name !== 'AbortError') toast(tr('Screen: {error}', { error: e.message })); return; }
+    if (!stillMine(cred, run, 'scr')) { stopTracks(stream); return presentBar(); }
     const old = S.scr.stream;
     const senders = o.pc.getSenders();
     let renegotiate = false;
     for (const kind of ['video', 'audio']) {
       const t = stream.getTracks().find((x) => x.kind === kind) || null;
       const sd = senders.find((x) => x.track && x.track.kind === kind) || senders.find((x) => !x.track && x._kind === kind);
-      if (sd) { sd._kind = kind; await sd.replaceTrack(t).catch(() => {}); } else if (t) { o.pc.addTrack(t, stream); renegotiate = true; }
+      if (sd) {
+        sd._kind = kind;
+        await sd.replaceTrack(t).catch(() => {});
+        if (!stillMine(cred, run, 'scr')) { stopTracks(stream); return presentBar(); }
+      } else if (t) { o.pc.addTrack(t, stream); renegotiate = true; }
     }
     const vt = stream.getVideoTracks()[0];
     if (vt) { vt.contentHint = 'detail'; vt.onended = () => stopScr(); }
     S.scr.stream = stream;
     if (old) old.getTracks().forEach((t) => { t.onended = null; t.stop(); });
-    if (renegotiate) await offerOut('scr', stream);
+    if (renegotiate) {
+      await offerOut('scr', stream);
+      if (!stillMine(cred, run, 'scr')) { if (S.scr.stream === stream) stopScr(true); else stopTracks(stream); return presentBar(); }
+    }
     refresh('send', 'overview');
     presentBar();
   }
   function stopScr(quiet) {
+    shareRun.scr++;
     if (!S.scr.on && !S.scr.stream) return;
     if (!quiet) send({ t: 'scr.stop' });
     if (outs.scr) outs.scr.pc.close();
@@ -2999,19 +3024,26 @@
 
   async function startCam() {
     if (!S.secure) return toast(tr('The camera requires a secure connection. Set it up under Connection.'));
+    const cred = S.creds, run = ++shareRun.cam;
+    let stream;
     try {
       if (S.cam.stream) S.cam.stream.getTracks().forEach((t) => t.stop());
-      S.cam.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: S.cam.facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false });
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: S.cam.facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false });
+      if (!stillMine(cred, run, 'cam')) { stopTracks(stream); return; }
+      S.cam.stream = stream;
       S.cam.on = true;
       S.cam.status = 'connecting';
-      await offerOut('cam', S.cam.stream);
+      await offerOut('cam', stream);
+      if (!stillMine(cred, run, 'cam')) { if (S.cam.stream === stream) stopCam(true); else stopTracks(stream); return; }
     } catch (e) {
+      if (!stillMine(cred, run, 'cam')) { stopTracks(stream); return; }
       toast(e.name === 'NotAllowedError' ? tr('Allow camera access for this site in Settings') : tr('Camera: {error}', { error: e.message }));
       stopCam();
     }
     refresh('camera', 'overview');
   }
   function stopCam(quiet) {
+    shareRun.cam++;
     if (!S.cam.on && !S.cam.stream) return;
     if (!quiet) send({ t: 'cam.stop' });
     if (outs.cam) outs.cam.pc.close();
@@ -3022,18 +3054,25 @@
   }
   async function startMic() {
     if (!S.secure) return toast(tr('The microphone requires a secure connection. Set it up under Connection.'));
+    const cred = S.creds, run = ++shareRun.mic;
+    let stream;
     try {
-      S.mic.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      if (!stillMine(cred, run, 'mic')) { stopTracks(stream); return; }
+      S.mic.stream = stream;
       S.mic.on = true;
       S.mic.status = 'connecting';
-      await offerOut('mic', S.mic.stream);
+      await offerOut('mic', stream);
+      if (!stillMine(cred, run, 'mic')) { if (S.mic.stream === stream) stopMic(true); else stopTracks(stream); return; }
     } catch (e) {
+      if (!stillMine(cred, run, 'mic')) { stopTracks(stream); return; }
       toast(e.name === 'NotAllowedError' ? tr('Allow microphone access for this site in Settings') : tr('Microphone: {error}', { error: e.message }));
       stopMic();
     }
     refresh('sound');
   }
   function stopMic(quiet) {
+    shareRun.mic++;
     if (!S.mic.on && !S.mic.stream) return;
     if (!quiet) send({ t: 'mic.stop' });
     if (outs.mic) outs.mic.pc.close();

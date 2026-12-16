@@ -21291,3 +21291,159 @@ Full `./gradlew :app:testFullDebugUnitTest --offline`: exit `0`, 642 tests, 0 fa
 
 - No real TV, computer, browser profile or device; Robolectric for `Store`, the Node vm and hub fixtures for Web.
 - The Activity, WebView and WebRTC wiring is only read, as above.
+
+## Lane 659: spoken names, roles and tap targets in the iPhone app (2026-12-16)
+
+Branch `t3/659-ios-a11y`, cut from `a0a0439a` (main). The commit SHA is in the hand-off report; this
+section is part of that commit, so the receipt names the branch instead of a SHA it would change.
+
+The new source check is `ios/test/control-labels.swift`. It parses `ios/TwinDesk/UI/*.swift`
+structurally (comments and the whole of every string literal masked, braces and parentheses
+matched) and judges each `Button` and each `.onTapGesture` view as a whole, not one line at a time:
+an icon-only `Button` (its label draws only an `Image`, with no `Text`, `Label` or other text) must
+chain `.accessibilityLabel`, and a view that handles taps itself must have both
+`.accessibilityLabel` and `.accessibilityAddTraits(.isButton)`. `DeckView.swift` is skipped with a
+reason in the test: lane 649 owns the Deck's files.
+
+### Measured, per kind of fault
+
+| Kind | In scope: found | Fixed | Left, and why |
+|---|---|---|---|
+| 1. No spoken name | 21 icon-only Buttons; 4 unnamed (`DropView.swift:79`, `PeerViews.swift:565`, `Tiles.swift:249`, `:251`); 1 unnamed tappable image (`PeerViews.swift:370`); `Dock.swift:47` already named | 5 (`DropView:79` Clear; `PeerViews:565` Send; `Tiles:249/:251` Previous/Next; `PeerViews:370` the photo grid, now one element per photo) | `DeckView.swift:732, :761` unnamed icon Buttons, and `:458, :522, :863, :1430, :1552, :1627, :1824, :1882` tappable views with no name or no button trait: lane 649 owns them. `DropView.swift:29`'s gear is named "Devices" (not a fault of kind 1; its name is broad, not a symbol name) |
+| 2. State or role not spoken | Hand-drawn tabs and tiles read one by one: `Dock.swift:117-127`, `Pages.swift:160-167`, `RootView.swift:548-552`, `:778-789`, `Glass.swift:130-149` already add `.isSelected`; the quick-action tile (`Tiles.swift:158-200`), the language row (`SettingsView.swift:325-338`) and the photo (`PeerViews.swift:370-378`) did not; the signing step (`SignerView.swift:155-164`) kept its state only in an icon | 4 (tile `Tiles:200`; language `SettingsView:337`; photo `PeerViews:377`; step value `SignerView:162`) | `SignerView.swift:352` "How this works" still does not say expanded/collapsed: the honest value needs new strings ("Expanded"/"Collapsed"), and none exists. `RootView.swift:757` keeps its 64 pt tab bar, like the system bar |
+| 3. Tap area under 44 pt | 9 controls: `Glass.swift:142` swatch (36), `Tiles.swift:207` remove badge (22), `Tiles.swift:249/:251` move chevrons, `DropView.swift:79` clear (13), `PeerViews.swift:135` refresh, `:565` send, `SignerView.swift:330` refresh, `HomeView.swift:396-401` and `Pages.swift:827-833` media buttons | 9 | Nothing else measured under 44 among controls; sizes that come from text or variables were not measured (no renderer here) |
+| 4. Text cut at large sizes | 4 `lineLimit(1)` labels with no fallback in the quick-action tiles (`Tiles.swift:173, :184, :241`); the rest of the UI's `lineLimit(1)` sites | 3 (`.minimumScaleFactor(0.8)` on the tile labels) | `RootView.swift:782` and `PeerViews.swift:252` already have a fallback; `ActivityView.swift:76`, `HistoryView.swift:29, :121` and `Glass.swift:211` truncate by design with no fixed height and stay usable; none was checked in a simulator |
+| 5. Decorative image read aloud | 32 image sites in 12 files, plus the Mirror guide drawing | 32 `.accessibilityHidden(true)` (`Glass.swift` FeatureIcon, DenseRow icon, LiveDot; `Tiles.swift` badge; `ClipboardView.swift` 2; `DropView.swift` 3; `FilesView.swift` 3; `HomeView.swift` 3; `Pages.swift` 3; `RootView.swift` 4; `SearchView.swift` 4; `SettingsView.swift` 2; `SignerView.swift` 4) and `MirrorGuide.swift` made one labelled element | Images that are a named Button's content stay readable as content (e.g. `HomeView.swift:471`, `Pages.swift:150`); `SignerView` progress views stay (they carry state); `ShareScreen.swift`, `DropIn.swift` and the Deck are other lanes |
+
+Two sliders were also unnamed (`HomeView.swift:120-126`, `Pages.swift:836-842`): the speaker icons
+around them were read and the slider itself had no name. Both are now `.accessibilityLabel(tr("Sound"))`
+(an existing key), with the icons hidden.
+
+No new English string was added, so no catalog changed. `node shared/test/ios-i18n.js` exits `0`.
+
+### Exit codes (read from the logs)
+
+| Check | Before | After |
+|---|---|---|
+| `xcrun swiftc -o "$d/control-labels" ios/test/control-labels.swift && "$d/control-labels" .` | exit `1`: 5 unnamed | exit `0`: 0 unnamed |
+| `xcrun swiftc -typecheck … $(git ls-files 'ios/TwinDesk/*.swift')` | | exit `0` after each batch |
+| `node shared/test/ios-i18n.js` | | exit `0` |
+
+### Mutations
+
+Each fix was removed alone in a scratch copy of `ios/TwinDesk/UI`, and the check re-run on it.
+
+| Removed | Result |
+|---|---|
+| `DropView.swift` `.accessibilityLabel(tr("Clear"))` | FAIL icon-only Button, exit `1` |
+| `PeerViews.swift` `.accessibilityLabel(tr("Photos"))` | FAIL onTapGesture with no accessibility label, exit `1` |
+| `PeerViews.swift` `.accessibilityAddTraits(.isButton)` | FAIL onTapGesture with no button trait, exit `1` |
+
+The kind-2, kind-3 and kind-4 fixes are not covered by this check (it checks names and roles only),
+so they are only read, not tested.
+
+### Limits
+
+- No simulator, device or renderer here: no VoiceOver, no touch hit test, no Dynamic Type render and
+  no visual check. Dynamic Type and touch sizes were reasoned from the source.
+- Only `ios/TwinDesk/UI` is checked by the source test. View code elsewhere under `ios/TwinDesk`
+  (WebIOS, the extensions) was not audited.
+- Menus and NavigationLinks were read by hand but are outside the check.
+- The Deck (`DeckView.swift`), `ShareScreen.swift`, `DropIn.swift`, `ShareIn.swift` and the listed
+  Core files were not changed; their faults go to their lanes.
+
+---
+
+# Receipt: who reviews, from 2026-12-16 11:25 AM ET
+
+- Owner's order: every Astra (reviewer) role runs on Opus 5.5 at high effort through Claude-Almatech
+  (`providerInstanceId: claudeAgent`, `model: claude-opus-5-5`). Never the OpenCode model
+  `openai/gpt-6.3-astra`, and never Claude-3205 (`claudeAgent_almatech`).
+- Writers stay SubQ Savant on OpenCode. One reviewer at a time, for major changes; a session never
+  reviews code it wrote.
+- This replaces the 11:17 AM ET note that allowed SubQ as the reviewer.
+- Why: the OpenCode `openai/*` route bills the owner's OpenAI API key.
+- Moved: review 668 (Web page and Android TV after Forget). It was stopped on the OpenCode route at
+  11:17 AM ET with no verdict; a SubQ session (670) took it over and was stopped at 11:25 AM ET, also
+  with no verdict. An Opus 5.5 high session on `claudeAgent` continues it at `5f3c7aba`. The notes,
+  probes and both threads are kept.
+- The Astra reviews finished earlier on 2026-12-16 (the last one is 667) ran on the OpenCode route.
+  Their findings stand.
+
+# Receipt: Lane 641 round 3 · the HOLD findings, Web and Android TV
+
+- Branch `t3/641-forget3` from `td/batch674` (`996ed865`), in the lane's own worktree. The previous lane commits stay on `t3/641-web-tv`.
+- No push, stash, reset --hard, device, signing, app launch or subagent. TV tests held the compile slot with my own token (removed); the shared Gradle cache is broken, so `GRADLE_USER_HOME=~/orca/tmp/twindesk-gradle-home` was used and nothing in the shared one was deleted. Scratch is under `~/orca/tmp`, cleaned with `find -delete`.
+
+## The findings
+
+| Finding | What changed | Test that fails without it |
+|---|---|---|
+| 1 · update loses saved choices | `Store.migrate()` runs once: the released global `sound`, `mode`, `volume`, `value.*` are copied to every computer paired at that moment, then removed; a later pairing starts at defaults | `StorePairingTest.anUpdateKeepsTheReleasedChoicesForEveryPairedComputerOnce` (writes the released layout directly, as `v3.3.4-168`'s `Store.kt` did) |
+| 2 · the manual-pairing flag stays behind | The flag and `begin/endPairing` are gone. `putHost(h, newPairing)` is told by its caller; only `Link.onPairOk` passes true | `StorePairingTest.aManualPairingInheritsNothing`; `StorePairingTest.anAbandonedPairingDoesNotClearAOnReconnect` documents that starting a pairing touches nothing now |
+| 3 · a prompt open at Forget still starts | `shareRun` counts each capture request; `stillMine(cred, run, kind)` checks the same credentials object and the same request after every await in `startCam`, `startMic`, `startScr` and `switchScr`, and stops that answer's own tracks. `stop*` moves the run on. Share another keeps the bar. | `web-capture-forget.js` (four rules) |
+| 4 · the read stream's close drops the response | `_streamFile` tracks a response until `res` finishes or closes, not when `rs` closes; Forget destroys both; a read error closes the response | `web-forget.js flush` and `streamError` |
+| 5 · the download test proved nothing | `web-forget.js` now runs real HTTP on 127.0.0.1 with a slow client, checks the response is incomplete, covers ranges and another device's whole file, and the other waiting paths | `web-forget.js` (11 checks) |
+| Low · `PairingRun` does nothing | Deleted with `PairState.run`, its checks, `PairingRun.kt` and `PairRunTest.kt`; no claim is left in the docs | none (removed) |
+| Low · `tests.md` joined two rows | Split into TV viewer session end and TV file picker | none (docs) |
+| Low · `permissions.md` rows disagreed | The pairing answer row no longer claims a run; it states the pending pairing and the settings rule | none (docs) |
+| Low · `activeId` dropped when any computer was forgotten | `forgetHost` removes it only when it is that computer's | `StorePairingTest.forgettingAnotherComputerKeepsTheActiveOnesSettings` |
+| Low · `pickerFor` lost on recreation | Saved in `onSaveInstanceState` and read in `onCreate` | none (Activity wiring, read) |
+| Low · `Screen.playing` stayed true | `Screen.onClosed` clears it | `ScreenCloseTest` |
+| Older · ENOENT between stat and open | `_streamFile` closes the response on a read error | `web-forget.js streamError` |
+| Older · `shareFile` after Forget | `blobs.clear()` in `dropCreds`, `fileUrl` empty with no credentials, and the fetched blob is not shared after a changed pairing | `web-capture-forget.js` (blobs cleared) |
+
+## Mutation table
+
+Each rule was removed in a scratch copy, its check run, and the file restored.
+
+| Rule removed | Check | Mutant | Restored |
+|---|---|---|---|
+| `_live` after the clipboard read | `web-forget shortcut` | `1` | `0` |
+| `_live` in the download `tell` | `web-forget download` | `1` | `0` |
+| `rs.destroy()` at Forget | `web-forget download` | `1` | `0` |
+| `res.destroy()` at Forget | `web-forget download` | `1` | `0` |
+| only this device's stream | `web-forget other` | `1` | `0` |
+| range responses tracked | `web-forget range` | `1` | `0` |
+| response tracked until `res` ends | `web-forget flush` | `1` | `0` |
+| POST body recheck | `web-forget shortcutPost` | `1` | `0` |
+| push answer recheck | `web-forget alertPush` | `1` | `0` |
+| upload recheck after publish | `web-forget uploadPublish` | `1` | `0` |
+| `_chatAdd` guard | `web-forget chatAdd` | `1` | `0` |
+| alert timer cleared | `web-forget alert` | `1` | `0` |
+| read error handler | `web-forget streamError` | `1` | `0` |
+| welcome state recheck | `web-forget devState` | `1` | `0` |
+| dev.get state recheck | `web-forget devState` | `1` | `0` |
+| dev.do state recheck | `web-forget devState` | `1` | `0` |
+| quiet `stopListen` | `web-viewer-reconnect` | `1` | `0` |
+| camera recheck | `web-capture-forget` | `1` | `0` |
+| microphone recheck | `web-capture-forget` | `1` | `0` |
+| screen recheck | `web-capture-forget` | `1` | `0` |
+| Share another recheck | `web-capture-forget` | `1` | `0` |
+| fetched blob cleared | `web-capture-forget` | `1` | `0` |
+| new-pairing clear | `StorePairingTest.aManualPairingInheritsNothing` | `1` | `0` |
+| Forget clear | `StorePairingTest.forgetGoesWithItsSettings` | `1` | `0` |
+| value per computer | `StorePairingTest.eachComputerKeepsItsOwn` | `1` | `0` |
+| reconnect keeps | `StorePairingTest.aReconnectOrARenewedRecordKeepsItsSettings` | `1` | `0` |
+| migration runs | `StorePairingTest.anUpdate…Once` | `1` | `0` |
+| migration reaches every host | `StorePairingTest.anUpdate…Once` | `1` | `0` |
+| legacy keys removed | `StorePairingTest.anUpdate…Once` | `1` | `0` |
+| active id kept for another computer | `StorePairingTest.forgettingAnotherComputer…` | `1` | `0` |
+| session end moves the generation | `ViewerInputTest.sessionEndMovesTheGenerationOn` | `1` | `0` |
+| picker owner checked | `ViewerInputTest.pickerOwner` | `1` | `0` |
+| playing cleared | `ScreenCloseTest` | `1` | `0` |
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| All TV unit tests | `android-tv/`: `./gradlew :app:testDebugUnitTest --offline` | `0` (11 StorePairing, 6 ViewerInput, 2 AboutVersion, 1 ScreenClose) |
+| All Web suites | `node shared/test/web-*.js` | `0` each (10 files) |
+| Syntax | `node --check` on the changed JS | `0` |
+
+## Left, and why
+
+- `pickerFor` across an Activity recreation and the `Link`/`Screen` wiring are only read: they need a real Activity, WebView or socket, which this lane does not run.
+- The "abandoned pairing" case is now structural: starting a pairing writes nothing to `Store`, so there is no flag to leave behind. Its test asserts A's choices survive a reconnect; the old behaviour was the `beginPairing` flag, which no longer exists.
+- A transfer already streaming keeps the bytes already sent; Forget stops the rest and the token stops matching.
+- The browser push subscription is still not unsubscribed when the Mac forgets the page; the Mac sends no new pushes.

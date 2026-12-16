@@ -194,6 +194,15 @@ function run() {
       assert.deepEqual(stopped.sort(), ['cam', 'mic', 'scr'], 'the camera, microphone and screen stop');
       assert.equal(audioClosed, true, 'the sound from the computer stops');
       assert.equal(S.listening, false, 'the page is no longer listening');
+
+      // A forgotten socket is told nothing: the quiet stop sends no screen.stop.
+      reconnect();
+      const fourth = WebSocket.last;
+      fourth.open();
+      S.listening = true;
+      lpc = { close() {} };
+      fourth.receive({ t: 'forgotten' });
+      assert.ok(!fourth.sent.some((m) => m.t === 'screen.stop'), 'a forgotten socket is told nothing');
     })();
   `;
 
