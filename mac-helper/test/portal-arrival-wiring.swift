@@ -1,11 +1,13 @@
 // TwinDesk — Copyright (C) 2026 pengusto. GPL-3.0, see LICENSE.
 // The production edge/portal wiring: Capture.swift's own arrival guard and push path, driven with
-// synthetic moves (no OS event is posted). Run from mac-helper/:
+// synthetic moves (no OS event is posted). Run from mac-helper/, once per helper build:
 //   swiftc -o /tmp/portal-arrival-wiring Sources/macshare-helper/Capture.swift \
 //     Sources/macshare-helper/{PortalEdge,Screens,PortalDeadline,KeyCodes,SyntheticMods}.swift \
 //     Sources/macshare-helper/{CrossingModifier,PortalReturnChord,EmergencyShortcut,EmergencyInputGate}.swift \
 //     Sources/macshare-helper/{FullscreenGuard,ModSettle,InputSourceShortcut}.swift \
 //     test/portal-arrival-wiring.swift && /tmp/portal-arrival-wiring
+//   The same command with -D MULTI before -o and a different output name runs the Multi-device
+//   helper's shapes: several watched edges and several overlapping return rules.
 import Cocoa
 
 // ---- The few surrounding services Capture.swift calls, stubbed: no window, no tap, no input. ----
@@ -25,11 +27,11 @@ final class Flash {
 
 final class WindowGrab {
   static let shared = WindowGrab()
-  var activeWindowID: CGWindowID = 0
-  var pid: Int32 = 0
+  var activeWindowID: Int = 0
+  var pid: Int = 0
   var grabbing = false
   var upPending = false
-  func take(keepUp: Bool) -> CGWindowID { 0 }
+  func take(keepUp: Bool) -> Int { 0 }
   func tryGrab(at p: CGPoint, flags: UInt64) -> Bool { false }
   func up() {}
   func move(to p: CGPoint) {}
@@ -66,6 +68,15 @@ func expect(_ condition: Bool, _ what: String) {
 func sleep(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
 func returns() -> Int { emitted.filter { $0["event"] as? String == "return" }.count }
 
+// The guard Capture keeps is private; Mirror reads the stored value without a production hook.
+// It is the recorded inward travel, so a move counted once per rule would read 8 after 4 pt.
+func arrivalInward() -> Double {
+  for child in Mirror(reflecting: c).children where child.label == "arrival" {
+    if let guardValue = child.value as? PortalArrivalGuard { return guardValue.inward }
+  }
+  return -1
+}
+
 func inwardDelta(_ side: String) -> (Double, Double) {
   switch side {
   case "left": return (10, 0)
@@ -95,6 +106,84 @@ let c = Capture.shared
 @main
 struct PortalArrivalWiring {
   static func main() {
+#if MULTI
+    multiDevice()
+#else
+    direct()
+#endif
+    if failures > 0 { exit(1) }
+    print("portal arrival wiring: ok")
+  }
+
+#if MULTI
+  // Multi-device: several return rules can overlap on one edge, and the arrival guard is advanced
+  // once per pointer event, before the rule loop, so both rules read the same travel.
+  static func multiDevice() {
+    let mainBounds = CGDisplayBounds(CGMainDisplayID())
+    let portalPoint = CGPoint(x: mainBounds.maxX - 1, y: mainBounds.midY)
+    let center = CGPoint(x: mainBounds.midX, y: mainBounds.midY)
+    let rule = Capture.PortalReturn(display: CGMainDisplayID(), side: "right", from: 0, to: 1)
+    c.takeBack = false // armReturn must not start the local take-back watch
+    c.remoteCrossingFlags = [.maskCommand] // a return with the crossing modifier held pushes without resistance
+    func arm() {
+      c.configure(sides: ["right"], resistance: 120, edgeEnabled: true, keyboard: true, dragFiles: true,
+                  hotkey: "AltRight", cooldown: 0.25)
+      c.arrived(side: "right")
+      c.armReturn(on: true, sides: ["right"], resistance: 120)
+      c.portalReturns = [rule, rule] // two overlapping rules on the same edge
+    }
+    func drag(_ dx: Double) {
+      guard let e = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged,
+                            mouseCursorPosition: center, mouseButton: .left) else {
+        expect(false, "could not build an in-memory drag event")
+        return
+      }
+      e.setDoubleValueField(.mouseEventDeltaX, value: dx)
+      _ = c.handle(.leftMouseDragged, e)
+    }
+
+    // ---- 1. One injected move is counted once, however many rules read it ----
+
+    arm()
+    var before = returns()
+    expect(arrivalInward() == 0, "the arrival guard starts at 0 pt")
+    c.checkReturn(portalPoint, dx: -4, dy: 0, flags: [])
+    expect(arrivalInward() == 4, "one 4 pt move is recorded as 4 pt for two overlapping rules, not 8")
+    sleep(0.06)
+    c.checkReturn(portalPoint, dx: 5, dy: 0, flags: [])
+    expect(returns() == before, "one 4 pt move does not settle the portal return")
+    c.checkReturn(portalPoint, dx: -4, dy: 0, flags: [])
+    expect(arrivalInward() == 8, "the second 4 pt move brings the recorded travel to 8 pt")
+    sleep(0.06)
+    c.checkReturn(portalPoint, dx: 5, dy: 0, flags: [])
+    expect(returns() == before + 1, "8 pt inward settles the explicit portal return")
+
+    // ---- 2. A local file drag counts its inward travel once per event too ----
+
+    arm()
+    before = returns()
+    drag(-4)
+    expect(arrivalInward() == 4, "one 4 pt drag event is 4 pt with two overlapping rules")
+    sleep(0.06)
+    c.checkReturn(portalPoint, dx: 5, dy: 0, flags: [])
+    expect(returns() == before, "one drag event does not settle the portal return")
+    drag(-4)
+    expect(arrivalInward() == 8, "a second drag event adds its own 4 pt")
+    sleep(0.06)
+    c.checkReturn(portalPoint, dx: 5, dy: 0, flags: [])
+    expect(returns() == before + 1, "two drag events reach 8 pt and settle")
+
+    // A drag that could not be handed off (file drags off) adds nothing.
+    c.configure(sides: ["right"], resistance: 120, edgeEnabled: true, keyboard: true, dragFiles: false,
+                hotkey: "AltRight", cooldown: 0.25)
+    c.arrived(side: "right")
+    c.armReturn(on: true, sides: ["right"], resistance: 120)
+    c.portalReturns = [rule, rule]
+    drag(-4)
+    expect(arrivalInward() == 0, "a drag with file drags off counts no inward travel")
+  }
+#else
+  static func direct() {
 
   // ---- 1. An explicit portal return settles early only after deliberate inward travel ----
 
@@ -176,8 +265,6 @@ struct PortalArrivalWiring {
   sleep(0.06)
   c.checkReturn(portalPoint, dx: 5, dy: 0, flags: [])
   expect(returns() == before, "a drag with file drags off counts no inward travel")
-
-  if failures > 0 { exit(1) }
-  print("portal arrival wiring: ok")
   }
+#endif
 }

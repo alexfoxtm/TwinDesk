@@ -18512,3 +18512,55 @@ All mutants were scratch edits reverted afterwards (`git diff` for `Link.swift` 
 - Row 2 opens no socket and does not run `Link`: only its source text is pinned. The app-level ping/pong delivery and a second-Check refusal on a live session remain unverified.
 - The two-overlapping-rule production call count is still not asserted: the new test drives the one-to-one helper path, not the Multi-device return list.
 - No package install, heavy build, stash, force, push or delegation. The commit is local.
+
+# Receipt: Cursor arrival call count with overlapping rules (SubQ test sub-agent, lane 600)
+
+- Worktree: `.t3/worktrees/twindesk/t3-662b6cc8-8b227c1b41b7f819`, branch `t3/662b6cc8`, clean checkout fast-forwarded from `94eb6cd1` to `53450c43` (`git merge --ff-only 53450c43` exited 0, `git rev-parse HEAD` = `53450c439683761799b4f6fc172bf0f88cd6ebf5`). No push.
+- Files: `mac-helper/test/portal-arrival-wiring.swift`, `docs/tests.md`, this receipt. Head: this commit (the receipt is committed with it).
+
+## Question: is one pointer move counted more than once when two edge rules overlap?
+
+No. `portalAdvanceArrival` runs once per pointer event, before any rule is read, and each rule's `push` only reads the resulting guard.
+
+Routes from one mouse event to the three calls in `Capture.swift`:
+
+| Route | Mode | Call | Times per event |
+|---|---|---|---|
+| Local `mouseMoved` through `onMouse`: `checkReturn` at line 1339 (portal covers the point, then `return false`) or line 1351 (otherwise) | Direct | 703 | 1 (the two are exclusive) |
+| Local `mouseMoved` through `onMouse`: `checkReturn` at line 1351 | Multi-device | 597 | 1 |
+| Injected relative move: `InjectRelative.moveRel` calls `Capture.shared.checkReturn` (line 59); the posted event carries the injected marker, so the tap passes it without a second call | both | 703 / 597 | 1 |
+| Local `leftMouseDragged` with file drags on, edge open and crossing allowed: `portalDragCountsArrival` advance at line 1280 | both | 1280 | 1 (no `checkReturn` on dragged events) |
+| Other local down/up/drag events | Multi-device | `updateReturnPosition` only | 0 for the arrival call |
+
+Inside `checkReturn` the advance is before the `for` loop over rules (`evaluatePortalReturn` in `PortalReturnChord.swift`), and `push` never advances the guard, so two overlapping rules see the same 4 pt as 4 pt.
+
+## Change
+
+- Extended `portal-arrival-wiring.swift` to build in both modes. The Multi-device section arms two identical return rules on one edge, then: one 4 pt move leaves the guard at 4 pt and the return waiting, the second reaches 8 pt and settles; a local file drag is 4 pt per event and settles after two; a drag with file drags off counts nothing. The guard is read with `Mirror` (no production accessor added).
+- No production fix: there is no double count. The temporary mutant proves the test would catch one.
+- Updated the `Cursor portal quick return` row in `docs/tests.md`: the former "production call count ... is not asserted" text now states the once-per-event assertion.
+
+## Exits (read from the logs)
+
+Pinned node: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH=~/Projects/mj/bobo-audio/twindesk/mac/node_modules`. Swift: `xcrun swiftc`, macOS. Every command under `timeout 300`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Direct wiring | `swiftc` on the sources in the test header, then the binary | `0` (`portal arrival wiring: ok`) |
+| Multi-device wiring | same with `-D MULTI` | `0` (`portal arrival wiring: ok`) |
+| Mutant: advance moved into the per-rule `pushPortal` closure | same `-D MULTI` compile with a scratch `Capture.swift` copy | `1` (`one 4 pt move is recorded as 4 pt for two overlapping rules, not 8`; `one 4 pt move does not settle the portal return`) |
+| Portal deadline | `swiftc -o /tmp/portal-deadline .../PortalDeadline.swift test/portal-deadline.swift` and run | `0` |
+| Portal edge | `.../PortalEdge.swift .../Screens.swift test/portal-edge.swift` and run | `0` |
+| Portal return chord | the header's command, and run | `0` |
+| Portal return key | `.../CrossingModifier.swift test/portal-return-key.swift` and run | `0` |
+| Node: cursor portals KVM | `node shared/test/cursor-portals-kvm.js` | `0` |
+| Node: crossing modifier settings | `node shared/test/crossing-modifier-settings.js` | `0` |
+| Node: mesh KVM portals | `node mac/mesh/test/kvm-portals.test.js` | `0` |
+| Node: mesh KVM portal return | `node mac/mesh/test/kvm-portal-return.test.js` | `0` |
+
+## Limits
+
+- Synthetic in-memory events only: no OS event posted, no cursor moved, no real mouse or keyboard.
+- The Multi-device build is driven on Capture directly, not through a live tap or mesh session; the Node mesh suites cover the helper JSON around it.
+- The guard is read through `Mirror` because it is private; that reads the stored value but adds no production hook.
+- No real device, app build, signing, package install, stash, force or push. The commit is local.
