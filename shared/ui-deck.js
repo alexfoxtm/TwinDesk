@@ -87,13 +87,17 @@
       const tileHere = (id) => { const p = page(); return !!(p && p.tiles.some((x) => x.id === id)); };
 
       // An edit: applied, normalized, drawn and saved (a moment later, once per burst of typing).
+      // The save is queued only when the layout really changed: a control acting on a page, tile
+      // or cell the layout no longer has must not save an unchanged layout over a newer push.
       function change(fn, { side: redrawSide = true } = {}) {
+        const before = JSON.stringify(L);
         fn();
         L = M.normalize(L);
         if (!L.spaces.some((s) => s.id === spaceId)) spaceId = L.spaces[0].id;
         const s = space();
         if (s.kind === 'tiles' && !s.pages.some((p) => p.id === pageId)) pageId = s.pages[0].id;
         draw(redrawSide, true);
+        if (JSON.stringify(L) === before) return;
         clearTimeout(saveTimer);
         saveTimer = setTimeout(() => { saveTimer = null; sent = JSON.stringify(L); api.deckSave(L); }, 300);
       }
@@ -233,7 +237,12 @@
         plus.setAttribute('aria-label', t('Add a page'));
         pagesBar.replaceChildren(...s.pages.map((p) => {
           const b = chip(p.name, p.id === page().id, () => { pageId = p.id; selId = ''; draw(); });
-          dropTarget(b, (id) => { if (!tileHere(id)) return; change(() => { L = M.move(L, id, p.id); }); });
+          dropTarget(b, (id) => {
+            // The tab can outlive its page (a push deleted it during the drag): a drop there
+            // would save an unchanged layout and drop that push's next one.
+            if (!tileHere(id) || !space().pages.some((x) => x.id === p.id)) return;
+            change(() => { L = M.move(L, id, p.id); });
+          });
           return b;
         }), plus);
       }
@@ -267,7 +276,16 @@
               // takes the keyboard, so choosing an action never leaves the focus on the body.
               focusSel();
             });
-            dropTarget(cell, (id) => { if (!tileHere(id)) return; change(() => { L = M.move(L, id, p.id, x, y); }); });
+            dropTarget(cell, (id) => {
+              // What the cell holds now can differ from what was drawn: a tile that arrived
+              // meanwhile was never seen, so a drop here must not swap with it unseen. Only a
+              // cell that was occupied when drawn may swap; an unchanged move saves nothing.
+              const now = L.spaces.flatMap((s) => s.pages || []).find((q) => q.id === p.id);
+              if (!now || !M.where(L, id)) return;
+              const taken = now.tiles.some((v) => v.id !== id && v.x <= x && x < v.x + v.w && v.y <= y && y < v.y + v.h);
+              if (taken && !under) return;
+              change(() => { L = M.move(L, id, p.id, x, y); });
+            });
             grid.append(cell);
           }
         }
@@ -391,7 +409,18 @@
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); n.onclick(); }
           if ((e.key === 'Delete' || e.key === 'Backspace') && tl.id === selId) { e.preventDefault(); remove(tl.id); }
           const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-          if (d && tl.id === selId) { e.preventDefault(); change(() => { L = M.move(L, tl.id, page().id, tl.x + d[0], tl.y + d[1]); }); focusSel(); }
+          if (d && tl.id === selId) {
+            e.preventDefault();
+            // A held gesture owns the page, and a tile a push deleted is gone: either one
+            // would save an unchanged layout and drop that push's next one.
+            if (heldGesture() || !tileHere(tl.id)) return;
+            change(() => {
+              const at = M.where(L, tl.id);
+              const cur = at && at.page.tiles.find((v) => v.id === tl.id);
+              if (cur) L = M.move(L, tl.id, at.page.id, cur.x + d[0], cur.y + d[1]);
+            });
+            focusSel();
+          }
         };
         if (tl.id === selId) {
           const handle = el('span', { class: 'deck-resize', attrs: { 'aria-hidden': 'true', title: t('Drag to resize') } });
@@ -1571,11 +1600,14 @@
         where.textContent = d.surface && d.surface.length ? t('On {names}. Changes show there at once.', { names: d.surface.join(', ') }) : '';
         const incoming = JSON.stringify(d.layout);
         const editing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
-        if (!L || (incoming !== sent && incoming !== JSON.stringify(L) && !editing && !saveTimer)) {
+        if (!L || (incoming !== sent && incoming !== JSON.stringify(L) && !saveTimer)) {
           const first = !L;
           L = M.normalize(d.layout);
           sent = incoming;
-          draw();
+          // A field being typed in is never replaced under the keyboard: the pushed layout is
+          // kept and the page drawn once the field is left (paint() refuses while it has it).
+          if (editing) stale = true;
+          else draw();
           if (first) refresh();
         }
       };
