@@ -608,6 +608,13 @@ final class Core: ObservableObject, LinkEvents {
     func cancelPairing() { routeRevision += 1; link.cancelPairing() }
 
     func forget(_ id: String) {
+        forgetLocal(id)
+        link.forget(id)
+    }
+
+    // Everything this app keeps for one computer, without touching the link. Every Forget route
+    // uses it, a person's Forget and a refused token alike, so no per-id state outlives the pairing.
+    private func forgetLocal(_ id: String) {
         routeRevision += 1
         if resumeHost?.id == id { resumeHost = nil }
         if resumeLater?.id == id { resumeLater = nil }
@@ -615,7 +622,6 @@ final class Core: ObservableObject, LinkEvents {
         taskAlerts.forget(id)
         laptopPower.forget(id)
         unlock.forget(id)
-        link.forget(id)
     }
 
     func dismissInvite() {
@@ -643,6 +649,16 @@ final class Core: ObservableObject, LinkEvents {
     // ---- LinkEvents (link queue) ----
 
     func linkChanged() { refresh() }
+
+    // The computer refused our token (it forgot the pair): the same cleanup as Forget, then the
+    // store entry. It runs before the entry goes so Unlock can still delete the key files it names.
+    func linkRefused(_ host: Computer) {
+        DispatchQueue.main.async {
+            self.forgetLocal(host.id)
+            self.store.forgetHost(host.id)
+            if self.store.lastHostId == host.id { self.store.lastHostId = nil }
+        }
+    }
 
     func linkWelcome(_ host: Computer, _ m: JSON) {
         NSLog("TwinDesk: session with %@", host.name)
@@ -686,8 +702,7 @@ final class Core: ObservableObject, LinkEvents {
         }
     }
 
-    func linkClosed(_ host: Computer, _ code: String?) {
-        DispatchQueue.main.async {
+    func linkClosed(_ host: Computer, _ code: String?) {        DispatchQueue.main.async {
             for f in self.features { f.onClosed() }
             if code == "tailnet-dropped" || code == "tailnet-ended" {
                 self.refresh()
