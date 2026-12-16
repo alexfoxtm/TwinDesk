@@ -8,9 +8,11 @@
 // This device: the system's own output, and (Windows) more of its speakers at once (windows/own-sound.js).
 //
 // UI.soundMixer() → {el, update(state)}. Rows are kept while the devices and speakers stay the same,
-// so a slider being dragged isn't rebuilt under the pointer. When a speaker is added or removed they
-// are rebuilt, and the focused control is found again by its device, speaker and action, so the
-// keyboard stays where it was while that control still exists (never moved to another one).
+// so a slider being dragged isn't rebuilt under the pointer. When a speaker is added or removed, or
+// the device behind a row changes, they are rebuilt, and the focused control is found again by its
+// device, speaker and action, so the keyboard stays where it was while that control still exists
+// (never moved to another one). A slider's delayed commit is bound to the row that made it: if that
+// row is rebuilt, or its device or direction changes, the edit is dropped, never written elsewhere.
 'use strict';
 
 (function () {
@@ -29,8 +31,10 @@
     return el;
   }
 
-  // A range with its percentage; onInput(v) at once, onCommit(v) shortly after the last move.
-  function volume(onInput, onCommit, label) {
+  // A range with its percentage; onInput(v) at once, onCommit(v, at) shortly after the last move, `at`
+  // being what bind() returned at that move (where the edit was made, so a commit that outlives its
+  // row is dropped instead of written to whatever is there now).
+  function volume(onInput, onCommit, label, bind) {
     const input = UI.el('input', { class: 'smx-range', attrs: { type: 'range', min: '0', max: '1', step: '0.01', 'aria-label': label || t('Volume') } });
     const out = UI.el('span', { class: 'smx-pct' });
     let timer = null;
@@ -45,7 +49,8 @@
       paint();
       if (onInput) onInput(Number(input.value));
       clearTimeout(timer);
-      timer = setTimeout(() => { dragging = false; onCommit(Number(input.value)); }, 150);
+      const at = bind && bind();
+      timer = setTimeout(() => { dragging = false; onCommit(Number(input.value), at); }, 150);
     };
     return {
       els: [input, out],
@@ -60,7 +65,7 @@
 
   // A speaker's sync: a gear that opens a delay slider under the row (0–500 ms).
   let syncSeq = 0; // each gear's row gets its own id, so aria-controls names exactly one
-  function syncer(onCommit, name) {
+  function syncer(onCommit, name, bind) {
     let who = name || '';
     const rowId = 'smx-sync-' + (++syncSeq);
     const gear = UI.el('button', { class: 'smx-gear', attrs: { type: 'button', 'aria-label': spoken(t('Sync'), who), title: t('Sync'), 'aria-expanded': 'false', 'aria-controls': rowId } });
@@ -75,7 +80,13 @@
     show(false);
     const paint = () => { out.textContent = t('{ms} ms', { ms: input.value }); input.setAttribute('aria-valuetext', out.textContent); input.style.setProperty('--fill', (Number(input.value) / 5) + '%'); };
     gear.onclick = () => show(row.hidden);
-    input.oninput = () => { dragging = true; paint(); clearTimeout(timer); timer = setTimeout(() => { dragging = false; onCommit(Number(input.value)); }, 200); };
+    input.oninput = () => {
+      dragging = true;
+      paint();
+      clearTimeout(timer);
+      const at = bind && bind();
+      timer = setTimeout(() => { dragging = false; onCommit(Number(input.value), at); }, 200);
+    };
     return {
       gear,
       row,
@@ -270,24 +281,28 @@
       const k = extra.map((o) => o.id).join('|') + '|' + !!own;
       if (k !== ownKey) {
         ownKey = k;
+        for (const x of ownRows.values()) x.retire();
         ownRows.clear();
         ownBox.textContent = '';
         for (const o of extra) {
-          const set = (patch) => {
+          const life = { on: true }; // until this row is rebuilt
+          const set = (patch, at) => {
+            if (at && !at.on) return; // the row that made this edit is gone: never write it elsewhere
             const cur = ((s && s.audio && s.audio.own) || {}).outs || [];
             const next = cur.filter((x) => x.id !== o.id);
             if (patch) next.push({ id: o.id, vol: 1, delay: 0, ...(cur.find((x) => x.id === o.id) || {}), ...patch });
             api.soundOwn && api.soundOwn(next);
           };
+          const bind = () => life;
           const c = checkbox((on) => set(on ? {} : null), playOn(o.name));
-          const vol = volume(null, (v) => set({ vol: v }), spoken(t('Volume'), o.name));
-          const sync = syncer((ms) => set({ delay: ms }), o.name);
+          const vol = volume(null, (v, at) => set({ vol: v }, at), spoken(t('Volume'), o.name), bind);
+          const sync = syncer((ms, at) => set({ delay: ms }, at), o.name, bind);
           markSpeaker('self', o, c, vol, sync);
           const volEl = UI.el('span', { class: 'smx-vol' }, [...vol.els, sync.gear]);
           const oname = UI.el('span', { class: 'smx-oname', text: o.name });
           const r = UI.el('div', { class: 'smx-out' }, [UI.el('label', { class: 'smx-line' }, [c, oname]), volEl]);
           ownBox.append(r, sync.row);
-          ownRows.set(o.id, { c, vol, sync, volEl, r, oname });
+          ownRows.set(o.id, { c, vol, sync, volEl, r, oname, retire() { life.on = false; } });
         }
       }
       for (const o of extra) {
@@ -319,8 +334,10 @@
     readVolume();
 
     // outs null: the device's System default (no route: its default speaker, as before the mixer).
+    // The write names the device it was made on: Direct routes with the 'peer' sentinel, so a peer
+    // change that the shown state hasn't caught up with yet must not take this edit (sound-route.js).
     function setRoute(d, outs) {
-      if (api.soundRoute) api.soundRoute({ id: d.id, dir: tab, outs });
+      if (api.soundRoute) api.soundRoute({ id: d.id, dir: tab, outs, owner: ownerOf(d) });
     }
 
     function onOf(d) { return tab === 'out' ? d.sendOn : d.recvOn; }
@@ -347,6 +364,12 @@
 
     function deviceRow(d0) {
       let d = d0;
+      // A delayed slider commit is bound to this row: its device, the direction shown then, and the
+      // row's lifetime. A rebuild retires the row, and a commit from a retired row (or from another
+      // device or direction) is dropped instead of writing its value to whatever is there now.
+      const life = { on: true };
+      const bind = () => ({ owner: ownerOf(d), dir: tab, life });
+      const still = (at) => !!at && at.life.on && at.owner === ownerOf(d) && at.dir === tab;
       const check = checkbox((on) => setOn(d, on), d.name);
       const name = UI.el('span', { class: 'smx-name', text: d.name });
       const sub = UI.el('span', { class: 'smx-sub' });
@@ -385,14 +408,16 @@
           if (on && !onOf(d)) setOn(d, true); // a speaker ticked: this device plays (or sends) it
           setRoute(d, next);
         }, playOn(o.name));
-        const vol = volume(null, (v) => {
+        const vol = volume(null, (v, at) => {
+          if (!still(at)) return;
           route = route.map((r) => (r.id === o.id ? { ...r, vol: v } : r));
           setRoute(d, route);
-        }, spoken(t('Volume'), o.name));
-        const sync = syncer((ms) => {
+        }, spoken(t('Volume'), o.name), bind);
+        const sync = syncer((ms, at) => {
+          if (!still(at)) return;
           route = route.map((r) => (r.id === o.id ? { ...r, delay: ms } : r));
           setRoute(d, route);
-        }, o.name);
+        }, o.name, bind);
         const volEl = UI.el('span', { class: 'smx-vol' }, [...vol.els, sync.gear]);
         const oname = UI.el('span', { class: 'smx-oname', text: o.name });
         const r = UI.el('div', { class: 'smx-out' }, [UI.el('label', { class: 'smx-line' }, [c, oname]), volEl]);
@@ -418,6 +443,7 @@
       }
       return {
         el: row,
+        retire() { life.on = false; },
         update(next) {
           d = next;
           const on = onOf(d);
@@ -463,13 +489,16 @@
       toBtn.textContent = t('To this device');
       title.textContent = tab === 'out' ? t('Play this device’s sound on') : t('Play on this device');
       seg.el.setAttribute('aria-label', title.textContent); // the heading, as the From/To group's name
-      // Rebuilt only when what's listed changes (devices, their switch, their speakers).
+      // Rebuilt only when what's listed changes (the device behind a row, its switch, its speakers).
+      // The owner, not the routing id: Direct lists every peer as 'peer', so keying by that would keep
+      // one peer's row (and a focused control in it) when another peer with the same speakers arrives.
       const key = tab + '|' + devs.map((d) => {
         const side = sideOf(d);
-        return d.id + ':' + ((side && side.outs) || []).map((o) => o.id).join(',');
+        return ownerOf(d) + ':' + ((side && side.outs) || []).map((o) => o.id).join(',');
       }).join('|');
       if (key !== shape) {
         shape = key;
+        for (const r of rows.values()) r.retire();
         rows.clear();
         secs.clear();
         list.textContent = '';
@@ -477,15 +506,15 @@
         if (selfSec) list.append(selfSec.el);
         for (const d of devs) {
           const r = deviceRow(d);
-          rows.set(d.id, r);
+          rows.set(ownerOf(d), r);
           const sec = section(d.name, OSNAME[d.os] || '', r.el);
-          secs.set(d.id, sec);
+          secs.set(ownerOf(d), sec);
           list.append(sec.el);
         }
       }
       // A device can be renamed without changing id, so its header follows it in place.
       if (selfSec) selfSec.setName(t('This device'), me);
-      for (const d of devs) secs.get(d.id).setName(d.name, OSNAME[d.os] || '');
+      for (const d of devs) secs.get(ownerOf(d)).setName(d.name, OSNAME[d.os] || '');
       // The system output can be unticked (muted while sending) only while something else plays this sound:
       // another device, or a speaker picked here. Else it's ticked and stays so (unticking would do nothing).
       const elsewhere = devs.some((d) => d.sendOn) || !!(a.own && a.own.mode === 'custom' && (a.own.outs || []).length);
@@ -495,7 +524,7 @@
       selfCheck.title = elsewhere ? '' : t('Plays here while nothing else plays this sound');
       if (tab === 'out') paintOwn();
       if (tab === 'out' && Date.now() - volAt > 1500 && el.offsetParent) readVolume(); // the slider follows Windows' volume
-      for (const d of devs) rows.get(d.id).update(d);
+      for (const d of devs) rows.get(ownerOf(d)).update(d);
       empty.hidden = devs.length > 0;
       empty.textContent = tab === 'out' ? t('No other computer is connected: its speakers show here once it is.') : t('No computer is connected.');
       syncCard.hidden = tab !== 'out' || !devs.length;

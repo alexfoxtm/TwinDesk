@@ -64,6 +64,18 @@ B.sent.length = 0;
 assert.ok(B.r.setLocal([{ id: 'usb', vol: 0.5 }]));
 assert.deepStrictEqual(B.sent[0].route, [{ id: 'usb', vol: 0.5 }]);
 
+// A route edit names the device it was made on: another device's edit is never applied here
+// (Direct routes with the 'peer' sentinel, so the name is the real client id, not the sentinel).
+const F = end('F', 'A');
+assert.strictEqual(F.r.setRemote([{ id: 'hdmi', vol: 0.5 }], 'B'), false, 'another device’s edit is refused');
+assert.strictEqual(F.sent.length, 0, 'and nothing is sent');
+assert.strictEqual(F.r.setLocal([{ id: 'hdmi', vol: 0.5 }], 'B'), false, 'in either direction');
+assert.deepStrictEqual(F.cfg.routes, {}, 'and nothing is kept');
+assert.strictEqual(F.r.setRemote([{ id: 'hdmi', vol: 0.5 }], 'peer'), false, 'the routing sentinel is no identity');
+assert.ok(F.r.setRemote([{ id: 'hdmi', vol: 0.5 }], 'A'), 'its own device’s edit applies');
+assert.ok(F.r.setLocal([{ id: 'hdmi', vol: 0.5 }], 'A'), 'and the local one');
+assert.ok(F.r.setRemote([{ id: 'hdmi', vol: 0.5 }]), 'an ownerless edit, as from an older app, applies as before');
+
 // A garbled route changes nothing.
 B.r.onRoute({ t: T.AUDIO_ROUTE, outs: 'all' });
 assert.deepStrictEqual(B.cfg.routes.A, [{ id: 'usb', vol: 0.5 }]);

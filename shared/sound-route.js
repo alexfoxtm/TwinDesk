@@ -107,8 +107,16 @@ class Routes {
     this.tell(true);
   }
 
+  // A mixer edit names the device it was made on: 'peer' is Direct's routing sentinel, no identity.
+  // Never apply it to another device; without a name (an older app) it applies as before.
+  owns(owner) {
+    if (!owner) return true;
+    return (owner === 'peer' ? '' : owner) === (this.peerId() || '');
+  }
+
   // Our own page's pick (To this computer), or the sender's: kept, played, said.
-  setLocal(outs) {
+  setLocal(outs, owner) {
+    if (!this.owns(owner)) return false;
     const id = this.peerId();
     const n = normOuts(outs);
     if (!id || !n) return false;
@@ -183,8 +191,10 @@ class Routes {
     this.send(m);
   }
 
-  // From the sender's mixer: the receiver's speakers for our sound.
-  setRemote(outs) {
+  // From the sender's mixer: the receiver's speakers for our sound. `owner` is the device the edit
+  // was made on, so a delayed one is never applied after the peer behind this Routes changed.
+  setRemote(outs, owner) {
+    if (!this.owns(owner)) return false;
     const n = normOuts(outs);
     if (!n) return false;
     if (this.remote) this.remote = { ...this.remote, route: n }; // shown at once; the receiver confirms

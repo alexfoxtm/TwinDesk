@@ -180,7 +180,7 @@ async function main() {
   assert.equal(liveTimers(), 1, 'the volume input schedules one commit');
   assert.equal(routeCalls.length, 0, 'the route waits for the commit');
   runLast();
-  assert.deepEqual(routeCalls.at(-1), { id: 'peer', dir: 'out', outs: [{ id: 'spk1', vol: 0.73, delay: 100 }] }, 'the volume commit still sends the new level');
+  assert.deepEqual(routeCalls.at(-1), { id: 'peer', dir: 'out', outs: [{ id: 'spk1', vol: 0.73, delay: 100 }], owner: 'peer-1' }, 'the volume commit still sends the new level');
 
   delayIn.value = '250';
   delayIn.dispatch('input');
@@ -188,7 +188,7 @@ async function main() {
   assert.equal(delayIn.attrs['aria-valuetext'], '250 ms', 'the delay reads out the dragged milliseconds');
   assert.equal(liveTimers(), 1, 'the delay input schedules one commit');
   runLast();
-  assert.deepEqual(routeCalls.at(-1), { id: 'peer', dir: 'out', outs: [{ id: 'spk1', vol: 0.73, delay: 250 }] }, 'the delay commit still sends the new milliseconds');
+  assert.deepEqual(routeCalls.at(-1), { id: 'peer', dir: 'out', outs: [{ id: 'spk1', vol: 0.73, delay: 250 }], owner: 'peer-1' }, 'the delay commit still sends the new milliseconds');
 
   // A later render repaints both, with no commit of its own.
   state.audio.remote.route = [{ id: 'spk1', vol: 0.2, delay: 40 }];
