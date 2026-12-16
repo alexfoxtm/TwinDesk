@@ -79,6 +79,7 @@ class Hub extends EventEmitter {
     links.on('remove', () => this._change());
     links.on('change', () => this._change());
     links.on('rtt', (link, rtt) => this._rtt(link && link.pairing ? link.pairing.macId : null, rtt)); // a guest link's pong
+    links.on('paired', (info) => { if (this.server) this.server.emit('paired', info); }); // a guest link's new pairing
 
     this.sessions.on('session', (s) => this._attach(s));
     for (const s of this.sessions.list()) this._attach(s);

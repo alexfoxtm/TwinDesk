@@ -344,3 +344,29 @@ console.log('pairsync: passed');
   assert.deepStrictEqual([settings.terminal.allowPc, settings.terminal.connectPc], [true, true],
     'an existing pair with no saved record keeps its switches');
 }
+
+// A grant renewal: the marker names the lifetime the receiver can prove back to. A proved one
+// keeps the switches, also with a new PairSync instance between the grant and the hello (a
+// restart); an unproved one and a new pairing start fresh.
+for (const [name, pairId, expected] of [
+  ['proved renewal', 'life-old', true],
+  ['unproved renewal', 'life-new', false],
+  ['new pairing', 'life-2', false],
+]) {
+  const settings = base();
+  settings.terminal = { allowPc: true, connectPc: true };
+  settings.pairSync = {};
+  const server = new EventEmitter();
+  server.current = { deviceId: 'peer', os: P.OS.MAC, role: 'host' };
+  server.send = () => {};
+  server.sendToClient = () => {};
+  const mk = () => new MacSync({ server, getSettings: () => settings, saveSettings() {}, apply: () => {} });
+  mk(); // the app that heard the grant
+  if (name === 'new pairing') server.emit('paired', { id: 'peer', lifetime: 'life-2' });
+  else server.emit('paired', { id: 'peer', lifetime: 'life-new', provedFrom: 'life-old' });
+  mk(); // a restart between the grant and the first hello
+  server.current.pairId = pairId;
+  server.emit('client', { ...server.current });
+  assert.strictEqual(settings.terminal.allowPc, expected, `${name}: Terminal ${expected ? 'kept' : 'off'}`);
+  assert.strictEqual(settings.pairSync.peer.fresh, undefined, `${name}: the marker is consumed`);
+}

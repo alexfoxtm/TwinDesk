@@ -62,7 +62,8 @@ It is off by default, and while it is off TwinDesk runs exactly the code it runs
   credential may prove continuity and move it back (docs/protocol.md). Forget drops that
   direction's entries (`mac/mesh/sendset.js`, `mac/mesh/ipc.js`). The Direct and Multi-device modes
   share `outbox.json`, so an entry for the other mode's pairing waits for that mode instead of going
-  to a look-alike id.
+  to a look-alike id. A proved renewal keeps that pair's two-way switches and the selection; an unproved
+  grant and a new manual or QR pairing start with the guarded switches off.
 - The design: [mesh.md](mesh.md) and [screen-mesh.md](screen-mesh.md).
 
 See [the test commands](tests.md) for shared and Mac Mesh tests. `switch.test.js` checks mode handover and
