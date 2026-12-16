@@ -14739,3 +14739,35 @@ The nearby gate log `~/orca/tmp/td-coord-backlog.0l8rGw/segmented439-gate/shared
 - The stub DOM models only the attribute reader the kit uses; it is not a browser or an accessibility tree.
 - No real keys, device or screen input, user data, signing, stash, push, delegation or heavy build was run, and no runtime file changed.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: Clipboard Sync group name (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-5c6d4b59-3c8e4eb456098f87`, branch `t3/clipboard-group-label`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 0e571b28` (410 commits) to `0e571b28`.
+- Task: name only the Clipboard tab's Sync segmented group with its translated visible row label; keep clipboard behavior unchanged.
+
+## What changed
+
+- `mac/ui-clipboard.js`: after `UI.segmented` builds the mode group, `mode.el.setAttribute('aria-label', I18n.t('Sync'))`. The shared kit (`mac/control.js`) is unchanged; the name is set at this call site only.
+- `shared/test/i18n-mac-features.js`: the stub records `setAttribute` and the segmented options, the zh-CN fixture carries `Sync: 同步`, and the test asserts both the group's `aria-label` and the row's visible label read 同步.
+- `docs/tests.md`: a clipboard Sync group row.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Reproduce first (fix absent) | `node shared/test/i18n-mac-features.js` | `1` (`AssertionError: the Sync group is named by its row’s translated label`, `undefined !== '同步'`, `shared/test/i18n-mac-features.js:108`) |
+| After the fix | same | `0` (`i18n-mac-features: audio, notifications, mount, phone and clipboard rendering with literal data passed`) |
+| Clipboard history | `node --test mac/test/clipboard-history.test.js` | `0` |
+| Feed | `node shared/test/ui-feed.js` | `0` |
+| Timeline | `node shared/test/timeline.js` | `0` |
+| Syntax | `node --check mac/ui-clipboard.js` · `node --check shared/test/i18n-mac-features.js` | `0` · `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM in Node's `vm`; no real clipboard, accessibility tree, screen reader, device, screen input or contacts.
+- The runtime change is the accessible name only: the group's options, change handler and the rest of the clipboard wiring are untouched.
+- No real data, signing, stash, push, delegation or heavy build was run.
+- Only these checks ran, not the full hosted gate.

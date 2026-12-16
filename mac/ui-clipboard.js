@@ -25,6 +25,7 @@ UI.tab({
       { value: 'switch', label: I18n.t('When you switch') },
       { value: 'instant', label: I18n.t('Instantly') },
     ], (v) => set({ mode: v }));
+    mode.el.setAttribute('aria-label', I18n.t('Sync')); // the row's label, as the group's name
     const modeRow = UI.row(I18n.t('Sync'), '', [mode]);
     const concealed = UI.switch((v) => set({ skipConcealed: v }), { label: I18n.t('Skip passwords') });
     // The apps whose copies stay here (mac/skip-apps.js): bundle ids, comma separated.
