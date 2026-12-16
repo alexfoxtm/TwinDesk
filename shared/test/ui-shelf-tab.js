@@ -123,6 +123,21 @@ test('the steps describe what the Mac shelf does, not the retired holding shelf'
   }
 });
 
+// mac/file-shelf-receipts.js pins the latest backed-up photo first whatever its time, and alone it
+// does not leave the edge mark (a photo row counts only when it was also received). The steps must
+// say so: the order belongs to the received files, and the mark is for a received file.
+test('the steps qualify the order and the edge mark to received files', () => {
+  const { steps } = mount();
+  const order = steps.find((s) => /newest first/i.test(s.textContent));
+  assert.ok(order, 'a step gives the order');
+  assert.match(order.textContent, /received files/i, 'the order is the received files');
+  assert.match(order.textContent, /photo/i, 'the pinned backed-up photo is named');
+  const mark = steps.find((s) => /right edge/i.test(s.textContent));
+  assert.ok(mark, 'a step gives the mark');
+  assert.match(mark.textContent, /received file/i, 'the mark is for a received file');
+  assert.doesNotMatch(mark.textContent, /holds something/i, 'not for anything the shelf shows');
+});
+
 test('Shake to open still reads and writes the setting', () => {
   const { tab, switches, saved } = mount();
   assert.equal(switches.length, 1);

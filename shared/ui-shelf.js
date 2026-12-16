@@ -73,9 +73,9 @@
     const demo = UI.el('div', { class: 'shelf-demo-wrap' }, [drawing()]);
     const steps = UI.el('ul', { class: 'shelf-steps' }, [
       I18n.t('Shake a file: the shelf opens in the top-right corner'),
-      I18n.t('It lists what TwinDesk already received, newest first'),
+      I18n.t('It lists received files newest first, with the latest backed-up photo at the top'),
       I18n.t('Drag an item out to another app, or use Show in Finder'),
-      I18n.t('A mark on the right edge stays while the shelf holds something'),
+      I18n.t('A mark on the right edge stays while the shelf holds a received file'),
     ].map((text) => UI.el('li', { text })));
     const card = UI.card(I18n.t('File Shelf'), [
       demo, steps,

@@ -3,7 +3,8 @@
 // Rendered regression for the File Shelf tab's drawing: mac/dev/shelf-rendered.html builds the real
 // shared/ui-shelf.js tab with the real shared/ui-shelf.css, and this check lays it out in headless
 // Chrome at the drawing's maximum width and two narrower ones it really sees in the control window.
-// Every painted box (stroke included, as Chrome measures it) must stay inside the 320x170 viewBox;
+// Every painted box as Chrome lays it out (its bounding rect, which leaves out a stroke's width) must
+// stay inside the 320x170 viewBox;
 // each received row and the open slot must stay inside the shelf panel; the dragged file must be out
 // to the left of it; and the edge mark must touch the desk's right edge. The drawing is static, so
 // the fixture has no animation to settle. Synthetic state only: no window, shelf, file or device.

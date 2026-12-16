@@ -12823,7 +12823,7 @@ for (const k of ["Saving","Sending…","That didn’t work"]) {
 - `shared/ui-shelf.css`: the new shapes styled from the control window's own tokens (`--card`, `--content`, `--line`, `--control-line`, `--text`, `--muted`, `--accent`). Every `sh-` keyframe, animation rule and the Reduce-motion override are removed; nothing moves, so there is no reduced-motion variant to keep.
 - `shared/ui-away.css`: its five shelf pause selectors removed with the animations. `shared/test/ui-away.js` drops the retired `sh-dev` note and lowers its endless-animation floor from 15 to 14.
 - `shared/test/ui-shelf-tab.js`: three new regressions. The drawing is static (no SVG animation element, no `sh-` keyframes, no shelf selector in `ui-away.css`); it shows received rows, a drag out, the pointer and the edge mark, and none of the retired shapes; and every rect, line and translate stays in the 320x170 frame, with each row and the open slot inside the panel and the rows not overlapping.
-- `mac/dev/shelf-layout-check.js` + `mac/dev/shelf-rendered.html`: the rendered check. The real `shared/ui-shelf.js` tab is built with the real `shared/ui-shelf.css` in headless Chrome at 380 px (the drawing's maximum), 300 and 240 px. It fails if the drawing is not the container's width up to 380 with its 320:170 height, a painted box (stroke included) leaves the frame, a received row or the open slot leaves the panel, the dragged file is not left of the panel, or the edge mark does not touch the desk's right edge.
+- `mac/dev/shelf-layout-check.js` + `mac/dev/shelf-rendered.html`: the rendered check. The real `shared/ui-shelf.js` tab is built with the real `shared/ui-shelf.css` in headless Chrome at 380 px (the drawing's maximum), 300 and 240 px. It fails if the drawing is not the container's width up to 380 with its 320:170 height, a painted box (as Chrome lays it out; a stroke's width is not included) leaves the frame, a received row or the open slot leaves the panel, the dragged file is not left of the panel, or the edge mark does not touch the desk's right edge.
 - `docs/tests.md`: the File Shelf tab row now covers the drawing, and a paragraph runs the rendered check.
 
 ## The right-edge mark and the four steps, against the Mac
@@ -12848,3 +12848,49 @@ for (const k of ["Saving","Sending…","That didn’t work"]) {
 - The drawing shows two received rows, not the window's eight-item list: it shows the shape of the list, not a count.
 - The rendered check measures the drawing alone. The steps list's wrapping in the real control window and the dark theme were not rendered.
 - No device or screen input, real data, signing, stash, push, delegation or heavy build was used. The only Git action is a local commit on top of `f1fff393`.
+
+# Receipt R6: qualify the shelf's order and mark steps, and the stroke wording (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-6f1f415f-ac55e1e18167f8d5`, branch `t3/refresh-received-items-illustration`, base `2b1b5ecf`. Local commit only; no push.
+- HOLD: `mac/file-shelf-receipts.js:35–45` pins a backed-up photo first without edge mark.
+- Scope: the nine `shared/lang/*.js` catalogs, `shared/ui-shelf.js`, `shared/test/ui-shelf-tab.js`, `mac/test/file-shelf-receipts.js`, a comment in `mac/file-shelf-receipts.js`, `mac/dev/shelf-layout-check.js`, `docs/tests.md`, this receipt. No shelf, transport, IPC or window behaviour changed.
+
+## HOLD
+
+`_candidates()` sorts the received rows (Recent and LocalSend receipts) by `at`, newest first, then pins the latest backed-up photo in front of them whatever its time; `_holds()` leaves that photo row out of the edge mark unless the same file was also received. Both are kept as they are. What was wrong was the tab's words: the order step said the whole list was newest first, and the mark step said the mark stays while the shelf holds something, which the pinned photo alone contradicts.
+
+- `It lists what TwinDesk already received, newest first` → `It lists received files newest first, with the latest backed-up photo at the top` (all nine catalogs and `shared/ui-shelf.js`).
+- `A mark on the right edge stays while the shelf holds something` → `A mark on the right edge stays while the shelf holds a received file`.
+- `mac/file-shelf-receipts.js`: a comment at the pin says the sort is the received files' and the photo sits outside it.
+- `mac/test/file-shelf-receipts.js`: the bounded-list assertions now say the photo stays first even when every received file is newer, and that the received rows after it are newest first.
+
+## Stroke wording
+
+`mac/dev/shelf-layout-check.js` measures with `getBoundingClientRect()`, and Chrome returns the geometry box there, without a stroke's width (checked in headless Chrome: a 100x100 rect with a 20 px stroke measures 100x100). The `(stroke included)` claim was removed from the check's header, the `docs/tests.md` paragraph and the R5 receipt line above; the check itself is unchanged.
+
+## Regression first (AGENTS 1.4)
+
+`shared/test/ui-shelf-tab.js` gains `the steps qualify the order and the edge mark to received files`. Before the catalog change it failed: exit 1, `AssertionError: the order is the received files`, actual `It lists what TwinDesk already received, newest first`. After: exit 0, 7 pass, 0 fail.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0, the `.node-version` pin). Logs in `~/orca/tmp/t3-shelf-qualify-logs`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Shelf tab (regression) | `node shared/test/ui-shelf-tab.js` | 1 before the change (1 fail), 0 after (7 pass, 0 fail) |
+| i18n catalogs | `node shared/test/i18n.js` | 0 (3919 catalog entries passed) |
+| Mac texts | `node shared/test/mac-i18n.js` | 0 |
+| Web, Android, iOS i18n | `node shared/test/web-i18n.js`, `android-i18n.js`, `ios-i18n.js` | 0 each |
+| Mac feature catalogs | `node shared/test/i18n-mac-features.js`, `i18n-mac-general.js`, `i18n-mac-shell.js`, `i18n-mac-window.js` | 0 each |
+| Mac shelf receipts | `node mac/test/file-shelf-receipts.js` | 0 (6 pass, 0 fail) |
+| Mac shelf | `node mac/test/file-shelf.js` | 0 (5 pass, 0 fail) |
+| Rendered shelf drawing | `node mac/dev/shelf-layout-check.js` | 0 (380, 300 and 240 px: 34 painted boxes, 2 received rows, no overflow) |
+| Syntax | `node --check` on the 14 changed `.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The eight translations are new text checked by the key and placeholder tests, not by native speakers.
+- The rendered check was run on this Mac's Chrome only; Chrome is local, not hosted CI.
+- No device or screen input, real data, signing, stash, push, delegation or heavy build was used. The only Git action is a local commit on top of `2b1b5ecf`.

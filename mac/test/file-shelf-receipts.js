@@ -153,8 +153,10 @@ test('completed LocalSend receipts show on the shelf and in activity from histor
     drop.recent = [];
     const bounded = read(shelf);
     assert.equal(bounded.items.length, 8);
-    assert.equal(bounded.items[0].id, photoId);
-    assert.deepEqual(bounded.items.slice(1).map((item) => item.name), [11, 10, 9, 8, 7, 6, 5].map((i) => `many-${i}.txt`));
+    // The photo is pinned first, outside the received order: every received file here is newer.
+    assert.equal(bounded.items[0].id, photoId, 'the backed-up photo is pinned first even when every received file is newer');
+    assert.deepEqual(bounded.items.slice(1).map((item) => item.name), [11, 10, 9, 8, 7, 6, 5].map((i) => `many-${i}.txt`),
+      'the received files after it are newest first');
     const boundedIds = bounded.items.map((item) => item.id);
     shelf.refresh();
     assert.deepEqual(read(shelf).items.map((item) => item.id), boundedIds);
