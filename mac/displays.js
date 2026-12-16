@@ -385,10 +385,16 @@ class Displays extends EventEmitter {
     const prior = [...this.retiringExtras].filter((old) => old.id === id && old.instance < x.instance);
     // A predecessor can disappear while its unresolved replacement is still fenced.
     x.predecessors = [...new Set(prior.flatMap((old) => [old, ...old.predecessors]))];
+    // A resize retires this slot's old allocation and the new one comes back under another id.
+    // Streams that still name the old id follow the new one, so a reused id is not shown.
+    const moved = this.extras.get(x.slot) === x
+      ? [...this.retiringExtras].filter((old) => old !== x && old.slot === x.slot && Number.isSafeInteger(old.id) && old.id > 0 && old.id !== id)
+      : [];
     x.id = id;
     x.existingIds = null;
     x.enumerated = false;
     this._observeExtraDisplay(screen.getAllDisplays().find((d) => d.id === id));
+    for (const old of moved) this.emit('extra-moved', old.id, id);
   }
 
   _reconcileRetirements() {

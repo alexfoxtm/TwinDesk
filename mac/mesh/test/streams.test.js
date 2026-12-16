@@ -128,11 +128,53 @@ test('a viewer that takes extra streams is recorded, and removing an added displ
     const r = set.setTarget(phone.id, { add: true, mode: 'mirror', displayId: String(extra.id) });
     assert.deepStrictEqual([r.ok, r.ch], [true, 1]);
     const x = set.extras.get(phone.id).get(1);
-    assert.deepStrictEqual(x.choice, { mode: 'mirror', displayId: extra.id });
+    assert.deepStrictEqual(x.choice, { mode: 'mirror', displayId: extra.id, slot: 1 });
 
     actions.removeVirtual(1);
     assert.strictEqual(x.choice.mode, 'none', 'the removed display takes its extra stream with it');
     assert.deepStrictEqual(set.extrasOf(phone.id), []);
+  } finally { close(A); }
+});
+
+test('an extra stream ends when its slot is removed after the allocation is gone, and follows a replaced display id', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    settings.virtuals = [
+      { slot: 1, width: 1280, height: 720 },
+      { slot: 2, width: 1280, height: 720 },
+    ];
+    await displays.applyVirtual();
+    const phone = await pairPhone(A, { name: 'Galaxy' });
+    await helloPhone(phone.client, phone);
+    await waitFor(() => set.byId.has(phone.id), 'the phone has a stream');
+    const st = set.byId.get(phone.id);
+    phone.client.send({ t: T.SCREEN_POLICY, accept: true, multi: true });
+    await waitFor(() => st.multi === true, 'the viewer takes extra streams');
+    const first = displays.extraDisplay(1);
+    const second = displays.extraDisplay(2);
+    assert.strictEqual(set.setTarget(phone.id, { add: true, mode: 'mirror', displayId: String(first.id) }).ok, true);
+    assert.strictEqual(set.setTarget(phone.id, { add: true, mode: 'mirror', displayId: String(second.id) }).ok, true);
+    const kept = set.extras.get(phone.id).get(1);
+    const other = set.extras.get(phone.id).get(2);
+    const oldId = first.id;
+    const retiring = { slot: 1, id: oldId, instance: 1, predecessors: [], destroyed: true };
+    const fresh = { slot: 1, id: null, instance: 99, predecessors: [], process: displays.helper.proc };
+    displays.extras.delete(1);
+    displays.retiringExtras.add(retiring);
+    displays.extras.set(1, fresh);
+    displays._identifyExtra(fresh, oldId + 7, { bounds: { width: 1280, height: 720 }, pixelWidth: 1280, pixelHeight: 720 });
+    assert.strictEqual(kept.choice.displayId, oldId + 7, 'a replaced virtual display id follows the new one');
+    assert.strictEqual(kept.choice.slot, 1, 'the slot stays on the choice');
+    assert.strictEqual(other.choice.displayId, second.id, 'another slot is not rewritten');
+
+    displays.extras.clear();
+    displays.retiringExtras.clear();
+    displays.extraDisplay = () => null;
+    set.removeExtra(1);
+    assert.strictEqual(kept.choice.mode, 'none', 'the slot ends the stream after the allocation is gone');
+    assert.strictEqual(other.choice.mode, 'mirror', 'the other slot’s stream stays');
   } finally { close(A); }
 });
 

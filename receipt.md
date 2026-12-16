@@ -20717,3 +20717,11 @@ before the change. `node --check` on the three changed source files is clean.
 - The lock, another user, and a real network loss were read in the code (`lockInput` in `mac/mesh/main.js`,
   `mac/services.js`'s embedded `locked`) but not driven end to end.
 - The capture-announcement fault above is reported, not fixed, because it is in `mac/mesh/main.js`.
+
+## 708 extra-stream follow-up
+
+Muse held `4f5658c7` because `removeExtra` ended an extra stream only when its display id was still on the allocation, in `retiringExtras`, or in settings. After sharing is turned off, or after a resize replaces the id, that set is empty or holds the new id, and the stream kept mirroring the old one. A reused id could then show the wrong screen. The `extra-moved` listener in `mac/mesh/streams.js` had no emitter.
+
+An extra stream's choice now stores the virtual-display slot. `removeExtra` stops a mirror of that slot even when the allocation is gone. When a new allocation for the same slot is identified under another id, `mac/displays.js` emits `extra-moved(oldId, newId)` and the existing listener rewrites the choice's display id. The slot stays, so a later removal still finds it.
+
+`mac/mesh/test/streams.test.js` covers a replaced id and a removal after `extras`, `retiringExtras` and `extraDisplay` no longer name the display. Another slot's stream is left mirroring. Ignoring the stored slot fails the removal assertion. Removing the emit fails the replaced-id assertion. The full file then exits 0 (Node v26.15.0). The parent is not in `61bcb525`. Not pushed.

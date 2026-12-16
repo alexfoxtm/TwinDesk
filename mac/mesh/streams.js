@@ -22,6 +22,16 @@ const { ScopedPhonePeer: ScopedPeer } = require('./phones.js');
 const { channel, MAX: MAX_CH } = require('../../shared/screen-ch.js');
 const { outboundOf } = require('../../shared/hub-route.js');
 
+// The added-virtual slot showing this display id, or 0. Stored on an extra stream's choice so
+// removing the slot still finds the stream after the allocation and its id are gone.
+function extraSlotOf(displays, displayId) {
+  if (displays && displays.extras) {
+    for (const [slot, extra] of displays.extras) if (extra && Number(extra.id) === displayId) return slot;
+  }
+  const listed = displays && typeof displays.list === 'function' && displays.list().find((d) => d && d.extra && Number(d.id) === displayId);
+  return listed ? listed.extra : 0;
+}
+
 class StreamSet extends EventEmitter {
   // hub: hub.js; server: the Server; make(peer) -> Stream; displays: Displays (model()).
   constructor({ hub, server, make, displays, input, swapKeys, startSlot }) {
@@ -135,7 +145,8 @@ class StreamSet extends EventEmitter {
       this.all.push(x);
       map.set(n, x);
     }
-    x.choice = { mode: 'mirror', displayId, ...(typeof choice.place === 'string' && choice.place ? { place: choice.place.slice(0, 40) } : {}) };
+    const extraSlot = extraSlotOf(this.displays, displayId);
+    x.choice = { mode: 'mirror', displayId, ...(extraSlot ? { slot: extraSlot } : {}), ...(typeof choice.place === 'string' && choice.place ? { place: choice.place.slice(0, 40) } : {}) };
     if (fresh) x.peer.bind(id);
     if (base.hostSharing) x.startFromHost(base.peer.current.conn);
     else if (!fresh) x.restart('target choice');
@@ -492,7 +503,9 @@ class StreamSet extends EventEmitter {
     // A device taking several screens gets one on an extra stream (ch), whose own choice names the
     // display by id. Removing the display takes that stream too, or a reused id would show another.
     for (const map of this.extras.values()) for (const x of map.values()) {
-      if (x.choice?.mode !== 'mirror' || !ids.has(String(x.choice.displayId))) continue;
+      // The allocation, its retirement and the settings can already be gone (sharing off,
+      // or a resize that replaced the display id). The slot stored on the choice still names it.
+      if (x.choice?.mode !== 'mirror' || (x.choice.slot !== slot && !ids.has(String(x.choice.displayId)))) continue;
       x.choice = { mode: 'none' };
       x.stop('off for this device');
       this.emit('change');
