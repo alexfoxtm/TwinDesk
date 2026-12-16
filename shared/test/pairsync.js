@@ -159,14 +159,37 @@ function pcs(a, b, savedA, savedB, only) {
   server.emit('client', server.current);
   assert.strictEqual(s.terminal.allowPc, true, 'a reconnect restores its pair, as before');
   sync.forget('peer');
-  s.terminal.allowPc = false;
-  s.terminal.connectPc = false;
-  server.emit(`t:${P.T.PAIR_SYNC}`, { feature: 'terminal', dir: 'out', on: true }); // in flight at Forget
+  server.emit(`t:${P.T.PAIR_SYNC}`, { key: 'gestures', value: false }); // in flight at Forget
   server.emit('closed');
   assert.strictEqual(s.pairSync.peer, undefined, 'Forget removes it, and the close does not write it back');
-  assert.deepStrictEqual([s.terminal.allowPc, s.terminal.connectPc], [false, false], 'a late pair.sync applies nothing');
+  assert.strictEqual(s.kvm.gestures, true, 'a late pair.sync applies nothing');
   server.emit('client', { ...server.current });
   assert.deepStrictEqual([s.terminal.allowPc, s.terminal.connectPc], [false, false], 'a new pairing of that id starts without the old grants');
+  assert.strictEqual(s.pairSync.peer, undefined, 'and none is saved for it');
+}
+
+// A Forget that leaves the other direction paired keeps the pair, but the live session's sync is
+// ignored until it welcomes again.
+{
+  const server = new EventEmitter();
+  server.current = { deviceId: 'peer', os: P.OS.MAC, role: 'guest' };
+  server.send = () => {};
+  server.sendToClient = () => {};
+  const s = base({ on: true });
+  s.terminal = { allowPc: true, connectPc: true };
+  s.pairSync.peer = { terminal: { out: true, in: true }, values: { keyboard: false } };
+  const sync = new MacSync({ server, getSettings: () => s, saveSettings() {}, apply: () => {} });
+  server.emit('client', server.current);
+  sync.forget('peer', { drop: false });
+  assert.ok(s.pairSync.peer, 'the pair is kept while the other direction is paired');
+  server.emit(`t:${P.T.PAIR_SYNC}`, { key: 'gestures', value: false });
+  assert.strictEqual(s.kvm.gestures, true, 'its live session changes nothing');
+  server.emit('closed');
+  assert.ok(s.pairSync.peer, 'nor does its close');
+  server.emit('client', { ...server.current }); // the next welcome
+  assert.strictEqual(s.kvm.keyboard, false, 'the kept pair is restored');
+  assert.strictEqual(s.kvm.gestures, true);
+  assert.strictEqual(s.terminal.allowPc, true);
 }
 
 // The Galaxy's Screen page offers that same pace, and its local Screen Smooth switch stays separate.
