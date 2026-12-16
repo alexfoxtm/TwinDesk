@@ -915,6 +915,9 @@ UI.tab({
       paintBig();
       if (!it) {
         bigImg.removeAttribute('src');
+        // The menu lives on the body, outside the viewer: closing the viewer by any route
+        // (Escape, the Close control, a removal) takes it with it.
+        closeMenu();
         if (wasOpen) returnViewerFocus(last);
         return;
       }
@@ -1035,9 +1038,11 @@ UI.tab({
       if (drag && e.key === 'Escape') { cancelDrag(); return; }
       if (viewer.hidden) return;
       if (e.key === 'Tab') { if (menu) closeMenu(); trapViewerTab(e); }
-      else if (e.key === 'Escape') view(null);
-      else if (e.key === 'ArrowLeft') step(-1);
-      else if (e.key === 'ArrowRight') step(1);
+      // The menu owns Escape and the step arrows while it is open: the first Escape dismisses
+      // it, the next one closes the viewer. Nothing steps the picture behind the menu.
+      else if (e.key === 'Escape') { if (menu) closeMenu(); else view(null); }
+      else if (e.key === 'ArrowLeft') { if (!menu) step(-1); }
+      else if (e.key === 'ArrowRight') { if (!menu) step(1); }
     });
 
     // While the viewer is open it is the only thing the keyboard can reach: Tab and Shift+Tab

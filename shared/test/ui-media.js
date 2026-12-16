@@ -800,6 +800,51 @@ test('Photos viewer keyboard: a tile focused behind the viewer does not take the
   assert.equal(f.doc.activeElement, f.tileById('b'), 'closing goes to the opener, not the tile focused behind it');
 });
 
+test('Photos viewer keyboard: an open context menu takes Escape and the arrows before the viewer', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList(['a', 'b', 'c'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
+
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  const menu = () => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+  const asks = () => f.asked.length;
+
+  // Right click opens the menu and moves the keyboard to its first item.
+  const ev = f.viewerStage.dispatch('contextmenu', { clientX: 10, clientY: 10 });
+  assert.equal(ev.defaultPrevented, true, 'the viewer takes the right click');
+  assert.ok(menu(), 'the menu opens');
+  const first = menu().querySelectorAll('button').find((b) => !b.disabled);
+  // The synthetic DOM has no :not() selector, so the page's own first-item focus cannot be
+  // replayed by opening; put the keyboard where a browser would.
+  first.focus();
+  assert.equal(f.doc.activeElement, first, 'the menu takes the keyboard');
+
+  // The arrows do not step the picture behind the menu.
+  const before = asks();
+  f.doc.dispatch('keydown', { key: 'ArrowRight' });
+  f.doc.dispatch('keydown', { key: 'ArrowLeft' });
+  assert.equal(asks(), before, 'no picture change behind the menu');
+  assert.equal(f.asked.at(-1).id, 'a', 'the viewer still shows A');
+
+  // The first Escape dismisses the menu only; the next one closes the viewer and returns
+  // the keyboard to the opener, as it does without a menu.
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(menu(), undefined, 'the first Escape dismisses the menu');
+  assert.equal(f.viewer.hidden, false, 'the viewer stays open');
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.viewer.hidden, true, 'the second Escape closes the viewer');
+  assert.equal(f.doc.activeElement, f.tileById('a'), 'the close focus still goes to the opener');
+
+  // Closing the viewer by another route (the last pictures removed) removes the menu too.
+  f.tileById('a').onclick();
+  f.viewerStage.dispatch('contextmenu', { clientX: 10, clientY: 10 });
+  assert.ok(menu(), 'the menu opens again');
+  f.deliverDelete({ ids: ['a', 'b', 'c'], failed: 0, confirm: 0 });
+  assert.equal(f.viewer.hidden, true, 'the removal closed the viewer');
+  assert.equal(menu(), undefined, 'no orphan menu is left behind');
+});
+
 test('Photos viewer keyboard: opening moves the focus into the viewer and Tab cycles there, never behind it', () => {
   const f = mountMedia({ canRemove: true });
   const day = localTs(2026, 11, 27, 12);
