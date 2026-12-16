@@ -346,7 +346,7 @@ test('the production Mesh predicate retires a click at Forget and at release, an
   const store = { paired: [] };
   const s = new Session('mac-2', {});
   s.link = { authed: true, pairing: { token: 'b'.repeat(64) }, ws: { readyState: 1 } };
-  const linkPair = P.sha256Hex('notif pair:' + 'b'.repeat(64));
+  const linkPair = P.sha256Hex('notif pair:' + P.sha256Hex('b'.repeat(64)));
   const guest = meshPairLiveFrom({ sessions: new Map([['mac-2', s]]) }, { pairIdOf: (id) => MeshPairing.prototype.pairIdOf.call(store, id) });
   assert.equal(guest('mac-2', linkPair), true, 'a guest link is unchanged');
 
