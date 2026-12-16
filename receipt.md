@@ -18428,6 +18428,7 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH` t
 | Mesh switch | `node mac/mesh/test/switch.test.js` | 0 |
 | Overview recent clips focus | `node shared/test/device-overview-focus.js` | 0 |
 | Syntax | `node --check shared/test/ui-files-transfer-focus.js` | 0 |
+
 | Whitespace | `git diff --check` | 0 |
 
 ## Limits
@@ -19047,6 +19048,7 @@ A review of round 3 (`d6521404`) found no fault in `mac/identity.js`. Two correc
 Deleting the key before the rename, and skipping the cleanup only for a fresh identity or only for a denied decrypt, passed before these tests. Each now exits `1`.
 
 The full suite found one more test that needed the change: `mac/mesh/test/switch.test.js` starts the real `main.js` with a stand-in `electron` whose `decryptString` returned a stub, so the fresh identity failed its read-back and the one-to-one app never loaded. The stand-in now has a reversible `safeStorage`. Exit `1` before, `0` after; the product code is unchanged.
+
 
 
 

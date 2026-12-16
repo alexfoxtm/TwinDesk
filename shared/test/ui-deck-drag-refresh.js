@@ -8,6 +8,9 @@
 //   - a changed fetch that lands during a gesture is deferred, not lost: it is drawn once the
 //     gesture ends through the normal guarded paint (a field being typed in is left alone, and
 //     the tile that had the keyboard gets it back), and an unchanged fetch still draws nothing;
+//   - every other redraw route is deferred the same way while a gesture is held (a device
+//     layout push, a side's async redraw), and a drag source that left the page is cleared
+//     instead of holding the refresh forever;
 //   - a resize that changed the size updates the side's Size controls when it ends by release,
 //     cancel or blur, without replacing a Label field focused meanwhile: the checked size and
 //     the single tab stop move with it, picking the size it just set queues no save, and the
@@ -202,6 +205,11 @@ const layout = () => ({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles', 
 // the side.
 const plain = () => ({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 4, rows: 4, tiles: [
   { id: 'other', x: 0, y: 0, w: 2, h: 2, label: 'Volume', action: { k: 'volume', what: 'up' } },
+] }] }] });
+// A build tile: its side asks deckGitHub() once, whose answer arrives asynchronously.
+const withBuild = () => ({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 4, rows: 4, tiles: [
+  { id: 'bld', x: 0, y: 0, w: 2, h: 2, label: 'Build', action: { k: 'widget', what: 'build' } },
+  { id: 'mix', x: 2, y: 2, w: 2, h: 2, label: 'Mixer', action: { k: 'widget', what: 'mixer' } },
 ] }] }] });
 const state = (l) => ({ deck: { layout: l, can: [], caps: {}, platform: 'mac', surface: ['Pixel'] } });
 const barWidth = (n) => { const bar = flat(n).find((x) => hasClass(x, 'deck-tile-bar')); return bar && bar.firstChild && bar.firstChild.style.width; };
@@ -699,6 +707,89 @@ async function check(name, fn) {
       assert.deepEqual([h.page().tiles[0].w, h.page().tiles[0].h], [4, 3], 'the move saved 4×3');
       assert.deepEqual(checkedRadios(h.body).map(radioLabel), [], 'no radio claims a size it does not show');
       assert.deepEqual(tabStops(h.body).map(radioLabel), ['1×1'], 'the first usable size is the tab stop');
+    });
+  }
+
+  // 19. A device layout push is a redraw route too: during a held tile drag it is deferred like
+  //     the 3 s refresh, so the drag source is not detached (the browser would fire no dragend
+  //     on it). Ending the gesture draws the pushed layout, and a resize starts again.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    const src = h.tile('Volume');
+    src.ondragstart({ dataTransfer: h.transfer() });
+    const pushed = layout();
+    pushed.spaces[0].pages[0].tiles[1].label = 'Vol2';
+    h.reset();
+    h.render(state(pushed));
+    await h.settle();
+    await check('a layout push during a tile drag draws nothing and keeps the source', () => {
+      assert.deepEqual(h.counts(), { created: 0, replaced: 0 });
+      assert.ok(h.stage().contains(src), 'the drag source is still in the page');
+    });
+    // No dragend comes from a held drag: the window losing focus ends it, as it would in a browser.
+    h.win('blur', {});
+    await check('after the drag ends the pushed layout is drawn', () => assert.ok(h.tile('Vol2'), 'the pushed label is in the page'));
+    h.tile('Mixer').onclick();
+    h.advance(0);
+    const handle = flat(h.tile('Mixer')).find((n) => hasClass(n, 'deck-resize'));
+    const before = h.winCount('pointermove');
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 7 });
+    await check('and a resize still starts after it', () => assert.equal(h.winCount('pointermove'), before + 1));
+    h.win('pointercancel', { pointerId: 7 });
+    h.dev().mix[0].level = 0.9;
+    h.reset();
+    h.tick();
+    await h.settle();
+    await check('and the next changed refresh paints', () => assert.equal(barWidth(h.tile('Mixer')), '90%'));
+  }
+
+  // 20. A side's async redraw (the GitHub token field asks deckGitHub once) is deferred too: it
+  //     must not replace nodes under a held drag. Its answer is painted with the next draw.
+  {
+    const h = mount();
+    h.render(state(withBuild()));
+    await h.settle();
+    h.tile('Build').onclick(); // selects it: its side asks deckGitHub, unanswered until settle
+    h.advance(0);
+    const src = h.tile('Build');
+    src.ondragstart({ dataTransfer: h.transfer() });
+    h.reset();
+    await h.settle(); // the answer arrives mid-drag
+    await check('a deckGitHub draw during a tile drag draws nothing', () => assert.deepEqual(h.counts(), { created: 0, replaced: 0 }));
+    h.win('blur', {});
+    await check('and the drag ends, so a resize starts', () => {
+      const handle = flat(h.tile('Build')).find((n) => hasClass(n, 'deck-resize'));
+      const before = h.winCount('pointermove');
+      handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 8 });
+      assert.equal(h.winCount('pointermove'), before + 1);
+      h.win('pointercancel', { pointerId: 8 });
+    });
+    h.dev().mix[0].level = 0.9;
+    h.reset();
+    h.tick();
+    await h.settle();
+    await check('and the next changed refresh paints', () => assert.equal(barWidth(h.tile('Mixer')), '90%'));
+  }
+
+  // 21. A drag source that left the page (no dragend will ever come) is cleared by the next
+  //     refresh instead of holding it forever: the changed fetch paints and the blur handler
+  //     is released.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    const src = h.tile('Volume');
+    src.ondragstart({ dataTransfer: h.transfer() });
+    src.remove();
+    h.dev().mix[0].level = 0.9;
+    h.reset();
+    h.tick();
+    await h.settle();
+    await check('a detached drag source is cleared and the changed refresh paints', () => {
+      assert.equal(barWidth(h.tile('Mixer')), '90%');
+      assert.equal(h.winCount('blur'), 0, 'the drag blur handler is released');
     });
   }
 
