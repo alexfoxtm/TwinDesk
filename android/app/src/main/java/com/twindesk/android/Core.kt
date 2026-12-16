@@ -183,6 +183,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
     val taskAlerts = TaskAlerts(this) // terminal task alerts from the computer (TaskAlerts.kt, docs/local-api.md)
     val laptopPower = LaptopPower(this) // opt-in low laptop battery from the paired Mac (LaptopPower.kt)
     init { link.laptopPower = laptopPower }
+    init { link.pairForgotten = { files.forgetHost(it) } }
     // Connect with Android: another phone, on a session of its own beside the computer's (Peer.kt).
     // Not a Feature: the computer's messages never reach it, nor its the computer.
     val peer = Peer(this)
@@ -954,6 +955,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
         // A person's Forget drops every direction: the reverse guest token and the peer session
         // too, not only the computer's own saved pair.
         peer.forget(id)
+        files.forgetHost(id)
         synchronized(store) {
             if (returnHost()?.id == id || embeddedTargetId == id) stopReturn()
             link.disconnectEmbedded(id)
