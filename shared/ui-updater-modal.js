@@ -407,11 +407,53 @@
       // that stays, never a menu item this dialog detached or the page body.
       const menu = active && typeof active.closest === 'function' ? active.closest('[role="menu"]') : null;
       if (menu && typeof menu.dismissForModal === 'function') menu.dismissForModal();
+      // Menus also register a collapse hook, because the keyboard need not be on an item: a
+      // click on the menu's padding or a Tab away leaves it open with nothing focused inside.
+      // The hook returns the trigger it collapsed.
+      let collapsed = null;
+      const dismissers = window.__menuDismissers;
+      if (dismissers && typeof dismissers.forEach === 'function') {
+        dismissers.forEach((fn) => { try { const r = fn(); if (r) collapsed = r; } catch (_) {} });
+      }
       const now = document.activeElement;
-      opener = now && now !== document.body && typeof now.focus === 'function' ? now : null;
+      // The trigger is the return target only when the keyboard was inside that menu or on
+      // the trigger itself; from anywhere else the dialog gives it back where it found it.
+      const wasOnMenu = collapsed && (active === collapsed.trigger
+        || (collapsed.menu && typeof collapsed.menu.contains === 'function' && collapsed.menu.contains(active)));
+      const back = wasOnMenu ? collapsed.trigger : now;
+      opener = back && back !== document.body && typeof back.focus === 'function' ? back : null;
     }
     overlay.hidden = false;
     updateBtn.focus();
+  }
+
+  const RETURN_KEY = 'data-return-key';
+  const RETURN_FALLBACK = 'data-return-fallback';
+
+  // A control a redraw rebuilds (the Deck's Add space trigger) is found again by its stable
+  // key, never by the node captured before the redraw. When that control is detached, hidden,
+  // disabled or has no box, a marked control that is still in the page takes the keyboard
+  // instead; the page body never does.
+  function returnTarget(node) {
+    if (!node || typeof node.getAttribute !== 'function') return node;
+    const key = node.getAttribute(RETURN_KEY);
+    if (!key) return node;
+    if (typeof document.querySelector !== 'function') return null;
+    const quoted = String(key).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    const live = document.querySelector(`[${RETURN_KEY}="${quoted}"]`);
+    if (canFocus(live)) return live;
+    const fallback = document.querySelector(`[${RETURN_FALLBACK}="${quoted}"]`);
+    return canFocus(fallback) ? fallback : null;
+  }
+
+  function canFocus(node) {
+    if (!node || typeof node.focus !== 'function') return false;
+    if (typeof node.isConnected === 'boolean') { if (!node.isConnected) return false; }
+    else if (typeof document.contains === 'function' && !document.contains(node)) return false;
+    if (node.disabled) return false;
+    if (typeof node.closest === 'function' && node.closest('[hidden], [inert]')) return false;
+    if (typeof node.getClientRects === 'function' && node.getClientRects().length === 0) return false;
+    return true;
   }
 
   // A modal dialog gives the keyboard back when it leaves. The opener may have been replaced
@@ -419,7 +461,7 @@
   // A newer modal (the Photos viewer is underneath, but another prompt can be above) that
   // holds the keyboard keeps it.
   function restoreOpener() {
-    const target = opener;
+    let target = opener;
     opener = null;
     if (!target) return;
 
@@ -433,6 +475,9 @@
         if (modals.some((m) => m !== overlay && shown(m) && typeof m.contains === 'function' && m.contains(active))) return;
       }
     }
+
+    target = returnTarget(target);
+    if (!target) return;
 
     let connected = true;
     if (typeof target.isConnected === 'boolean') connected = target.isConnected;

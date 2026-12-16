@@ -17777,3 +17777,55 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-ver
 - Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: the menu, the dialog and the focus are modeled nodes, not a real focus ring. No screen reader ran.
 - No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed (`node_modules` was shared), and no build output or DerivedData was produced.
 - The commit is local and was not pushed (held for the coordinator).
+
+---
+
+# Receipt: Deck Add space menu / updater hand-off, two review gaps (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-98e9ae3c-3719b76a31195717`, branch `t3/98e9ae3c`. Start checkout `94eb6cd1`; `git merge --ff-only a672d054` exited 0; `git merge-base --is-ancestor b3a1e8ff HEAD` exited 0 before any edit. No push.
+- Files: `shared/ui-deck.js`, `shared/ui-updater-modal.js`, `shared/test/ui-deck-menu.js`, `docs/tests.md`, this receipt. No device, no build, no signing.
+
+## Findings
+
+1. The updater found a menu only through `activeElement.closest('[role="menu"]')`. With the menu open but the keyboard elsewhere (a click on the menu padding, a Tab away), it never collapsed: `open` and `aria-expanded="true"` stayed under the dialog, no opener was captured, and closing the dialog left the keyboard on the page body.
+2. `draw()` → `drawSpaces()` rebuilds the Add space trigger, including from a refresh, while the dialog is open. `restoreOpener` then saw a detached opener and returned without focusing anything.
+
+## Fix
+
+- `shared/ui-deck.js`: the Add space menu registers a collapse hook in `window.__menuDismissers` (removed when the menu is rebuilt or closed). The hook collapses through `setOpen(false)` and returns `{ menu, trigger }`. The trigger carries `data-return-key="deck-add-space"`; the spaces bar carries `data-return-fallback="deck-add-space"` and `tabindex="-1"`. `dismissForModal` from `a672d054` and the picker's Escape handling are unchanged.
+- `shared/ui-updater-modal.js`: on first show it runs the registered hooks wherever the keyboard is, then keeps the trigger as the return target only when the keyboard was inside that menu or on the trigger. On close, a keyed opener is resolved again from the live page; if the live control is detached, hidden, disabled or has no box, the marked fallback in the Deck takes the keyboard. A keyed opener never falls back to the page body. General openers keep the old connected/disabled checks.
+
+## Test (extended first, then red)
+
+`shared/test/ui-deck-menu.js` now models `isConnected` from the parent chain, detaches children on `replaceChildren`, gives connected visible nodes a box, and implements `document.querySelector`/`querySelectorAll`/`contains`. New cases:
+
+- A dialog opens while the menu is open and the keyboard is on another control: the menu collapses and the dismissal returns to that control, not the trigger.
+- A redraw replaces the trigger under the dialog: the dismissal goes to the live trigger, not the detached node.
+- The live trigger is disabled: the dismissal goes to the Deck fallback, never the page body.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin). `NODE_PATH` was the shared `mac/node_modules`; no install.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only a672d054` | `0` |
+| Ancestry | `git merge-base --is-ancestor b3a1e8ff HEAD` | `0` |
+| Red, gap 1 | `node --test-name-pattern "keyboard is elsewhere" shared/test/ui-deck-menu.js` | `1` (`the open menu steps aside anyway`, `true !== false`) |
+| Red, gap 2 live trigger | `node --test-name-pattern "live trigger" shared/test/ui-deck-menu.js` | `1` (`the keyboard goes to the live trigger, not the detached one`, `false !== true`) |
+| Red, gap 2 fallback | `node --test-name-pattern "falls back inside" shared/test/ui-deck-menu.js` | `1` (`the Deck marks a fallback`) |
+| Green, all menu cases | `node shared/test/ui-deck-menu.js` | `0` (9/9) |
+| Older source | `DECK_SRC=~/orca/tmp/deck-old/ui-deck-b3a1e8ff.js node shared/test/ui-deck-menu.js` | `1` (5 pass, 4 fail) |
+| Updater suite | `node shared/test/ui-updater-modal.js` | `0` |
+| Deck suite | `node shared/test/ui-deck-field.js` | `0` |
+| Deck suite | `node shared/test/ui-deck-grid.js` | `0` |
+| Deck suite | `node shared/test/ui-deck-refresh.js` | `0` |
+| Syntax | `node --check shared/ui-deck.js` · `node --check shared/ui-updater-modal.js` · `node --check shared/test/ui-deck-menu.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM and a stand-in UI kit in Node, not a browser or an accessibility tree: focus, `isConnected` and boxes are modeled, not a real focus ring. No screen reader ran.
+- The pre-fix exits are per case (`--test-name-pattern`), not one full-file run; the six older cases were green in each run.
+- No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used. No install was needed, and no build output or DerivedData was produced.
+- The commit is local and was not pushed (held for the coordinator).
