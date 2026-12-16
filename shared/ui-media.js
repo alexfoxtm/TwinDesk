@@ -122,8 +122,12 @@ UI.tab({
     const bigImg = el('img', { class: 'hub-big', alt: '', draggable: false });
     const bigName = el('div', { class: 'hub-big-name', attrs: { 'data-literal': '' } });
     const bigSub = el('div', { class: 'hint', attrs: { 'data-literal': '' } });
+    // The glyphs are the visible labels; the names are the translated words, so a screen
+    // reader says Previous and Next instead of the brackets.
     const prev = UI.button('‹', () => step(-1));
+    prev.setAttribute('aria-label', tr('Previous'));
     const next = UI.button('›', () => step(1));
+    next.setAttribute('aria-label', tr('Next'));
     const bigSave = UI.button(tr('Save'), () => viewing && save([viewing.id]), 'primary');
     const bigSaveAs = UI.button(tr('Save As…'), () => {
       if (viewing && !viewing.video && viewing.saveKey && !moveActive()) {
@@ -582,11 +586,23 @@ UI.tab({
       paint();
     }
 
+    // A file's own name, without the folder it came from: a tile names what it shows.
+    function fileName(name) {
+      const text = String(name || '');
+      const cut = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'));
+      return cut >= 0 ? text.slice(cut + 1) : text;
+    }
+
     function tile(it) {
       const img = el('img', { alt: '', draggable: false });
       if (thumbs.get(it.id)) img.src = thumbs.get(it.id);
-      const t = el('button', { class: 'hub-tile', attrs: { 'data-literal': '' }, title: `${it.name}\n${new Date(it.at).toLocaleString()}` }, [img,
-        it.video ? el('span', { class: 'hub-dur', text: it.dur ? UI.duration(it.dur / 1000) : tr('Video') }) : null,
+      // What the tile shows is what it is called: the file, and for a video its duration or
+      // the Video fallback. The visible span keeps that same text.
+      const durText = it.video ? (it.dur ? UI.duration(it.dur / 1000) : tr('Video')) : '';
+      const name = fileName(it.name) || (it.video ? tr('Video') : tr('Photos'));
+      const label = it.video && durText !== name ? `${name}, ${durText}` : name;
+      const t = el('button', { class: 'hub-tile', attrs: { 'data-literal': '', 'aria-label': label }, title: `${it.name}\n${new Date(it.at).toLocaleString()}` }, [img,
+        it.video ? el('span', { class: 'hub-dur', text: durText }) : null,
         el('span', { class: 'hub-check' })]);
       t.dataset.id = it.id;
       t.onclick = (e) => {
@@ -907,6 +923,10 @@ UI.tab({
     function view(it) {
       const wasOpen = !viewer.hidden;
       const last = viewing;
+      // The menu is a snapshot of the bar for the picture it was opened on: a new picture
+      // (a removal switching to the next, a step) replaces its owner, so it closes first. A
+      // closing viewer gives no keyboard back here; the close order below owns it.
+      if (it !== viewing) closeMenu(!!it);
       resetZoom();
       viewing = it;
       viewer.hidden = !it;
@@ -915,6 +935,9 @@ UI.tab({
       paintBig();
       if (!it) {
         bigImg.removeAttribute('src');
+        // The menu lives on the body, outside the viewer: closing the viewer by any route
+        // (Escape, the Close control, a removal) takes it with it.
+        closeMenu();
         if (wasOpen) returnViewerFocus(last);
         return;
       }
@@ -987,36 +1010,126 @@ UI.tab({
       if (i + d >= items.length - 6 && more && !asking) page1();
     }
 
-    // Right click: what the bar does, and zoom.
+    // Right click or the keyboard's context menu key: what the bar does, and zoom. The menu
+    // is anchored at the pointer, or at the picture's center when the keyboard opened it
+    // (a keyboard event has no pointer position), and dismissing it gives the keyboard back
+    // to the control it took it from, never to the viewer when that is closing or covered.
     let menu = null;
-    const closeMenu = () => { if (menu) { menu.remove(); menu = null; } };
-    viewerStage.addEventListener('contextmenu', (e) => {
+    let menuBack = null; // the control that had the keyboard when the menu opened
+
+    function menuPoint(clientX, clientY) {
+      // A pointer is already in the window. The keyboard's anchor is the picture's center, and
+      // a deep pan can put that outside the window: pin both axes to the nearest edge so the
+      // menu never opens offscreen (and a small window still shows it).
+      const vw = window.innerWidth || Infinity;
+      const vh = window.innerHeight || Infinity;
+      const pin = (v, max) => Math.max(0, Math.min(max, v));
+      if (Number.isFinite(clientX) && Number.isFinite(clientY) && (clientX || clientY)) return [pin(clientX, vw), pin(clientY, vh)];
+      const ir = typeof bigImg.getBoundingClientRect === 'function' ? bigImg.getBoundingClientRect() : null;
+      if (ir && ir.width > 0 && ir.height > 0) return [pin(ir.left + ir.width / 2, vw), pin(ir.top + ir.height / 2, vh)];
+      const sr = typeof viewerStage.getBoundingClientRect === 'function' ? viewerStage.getBoundingClientRect() : null;
+      if (sr && sr.width > 0 && sr.height > 0) return [pin(sr.left + sr.width / 2, vw), pin(sr.top + sr.height / 2, vh)];
+      return [0, 0];
+    }
+
+    function closeMenu(giveBack) {
+      if (!menu) return;
+      const back = menuBack;
+      menuBack = null;
+      menu.remove();
+      menu = null;
+      if (!giveBack) return;
+      // Escape or an item: back to the control the menu took the keyboard from. A menu that
+      // closes with the viewer, a window blur or a newer modal leaves the keyboard where it
+      // is: the close order (returnViewerFocus) or that modal owns it.
+      if (viewer.hidden || otherModalOpen()) return;
+      const controls = viewerControls();
+      if (back && controls.includes(back)) back.focus();
+      else if (controls.length) (controls.includes(closeBtn) ? closeBtn : controls[0]).focus();
+    }
+
+    function openMenu(clientX, clientY) {
       if (viewer.hidden || !viewing) return;
-      e.preventDefault();
+      const back = menu ? menuBack : document.activeElement;
       closeMenu();
+      // The items act on the picture they were opened for, through the bar's buttons, which
+      // are one set reused by every picture. They are fenced to this menu and this owner:
+      // once the menu is detached (a new picture, a newer menu, a close) an item does nothing,
+      // so a queued or late activation cannot save or remove the next picture instead.
+      const owner = viewing;
+      const [x, y] = menuPoint(clientX, clientY);
       const items = [
-        [zoom > MIN_ZOOM ? tr('Actual size') : tr('Zoom in'), () => (zoom > MIN_ZOOM ? resetZoom() : zoomAt(2, e.clientX, e.clientY))],
+        [zoom > MIN_ZOOM ? tr('Actual size') : tr('Zoom in'), () => (zoom > MIN_ZOOM ? resetZoom() : zoomAt(2, x, y))],
         null,
         ...[[bigCopy, tr('Copy')], [bigOpen, tr('Open')], [bigOpenWith, tr('Open with…')], [bigShare, tr('Share')], [bigSave, bigSave.getAttribute('aria-label') || tr('Save')]]
           .filter(([b]) => !b.hidden).map(([b, label]) => [label, () => b.click(), b.disabled]),
-        ...(bigRemove.hidden ? [] : [null, [tr('Remove from the phone'), () => { confirmBig = true; bigRemove.click(); }]]),
+        ...(bigRemove.hidden ? [] : [null, [tr('Remove from the phone'), () => {
+          // The menu arms the toolbar's confirmation; it never removes. The armed toolbar button
+          // is the confirmation, so an already armed one is left alone instead of clicked again.
+          if (!confirmBig) bigRemove.click();
+        }]]),
       ];
-      menu = el('div', { class: 'hub-menu', attrs: { role: 'menu' } }, items.map((x) => {
-        if (!x) return el('div', { class: 'hub-menu-sep' });
-        const b = el('button', { class: 'hub-menu-item', text: x[0], attrs: { role: 'menuitem' } });
-        b.disabled = !!x[2];
-        b.onclick = () => { closeMenu(); x[1](); };
+      const box = el('div', { class: 'hub-menu hub-viewer-menu', attrs: { role: 'menu' } }, items.map((item) => {
+        if (!item) return el('div', { class: 'hub-menu-sep' });
+        const b = el('button', { class: 'hub-menu-item', text: item[0], attrs: { role: 'menuitem' } });
+        b.disabled = !!item[2];
+        b.onclick = () => {
+          if (menu !== box || viewing !== owner) return;
+          closeMenu(true);
+          item[1]();
+        };
         return b;
       }));
+      menuBack = back;
+      menu = box;
+      // A newer modal (the update prompt) takes the keyboard over the menu. It calls this
+      // before it captures its opener, so the menu gives the keyboard back to the control it
+      // came from: the modal then returns there, never to a menu item it detached or to the
+      // page body.
+      box.dismissForModal = () => closeMenu(true);
       document.body.append(menu);
+      // The menu is fixed above the viewer (shared/phonehub.css): keep it inside the window on
+      // both axes, and when the window is smaller than the menu the margin wins so its top-left
+      // stays visible instead of the clamp pushing it offscreen.
       const r = menu.getBoundingClientRect();
-      menu.style.left = Math.min(e.clientX, window.innerWidth - r.width - 8) + 'px';
-      menu.style.top = Math.min(e.clientY, window.innerHeight - r.height - 8) + 'px';
-      const first = menu.querySelector('button:not([disabled])');
+      const vw = window.innerWidth || Infinity;
+      const vh = window.innerHeight || Infinity;
+      const margin = 8;
+      const maxX = Math.max(margin, vw - r.width - margin);
+      const maxY = Math.max(margin, vh - r.height - margin);
+      menu.style.left = Math.max(margin, Math.min(x, maxX)) + 'px';
+      menu.style.top = Math.max(margin, Math.min(y, maxY)) + 'px';
+      const first = Array.from(menu.querySelectorAll('button')).find((b) => !b.disabled);
       if (first) first.focus();
+    }
+
+    // The menu's enabled items, in order: the up/down arrows, Home and End move the keyboard
+    // between them, and Enter or Space then activates the focused one natively (it is a
+    // button), so the menu needs no activation code of its own.
+    function menuItems() {
+      return menu ? Array.from(menu.querySelectorAll('button')).filter((b) => !b.disabled) : [];
+    }
+
+    function moveMenuItem(key) {
+      const list = menuItems();
+      if (!list.length) return;
+      const at = list.indexOf(document.activeElement);
+      let next;
+      if (key === 'Home') next = 0;
+      else if (key === 'End') next = list.length - 1;
+      else if (key === 'ArrowDown') next = at < 0 ? 0 : (at + 1) % list.length;
+      else next = at < 0 ? list.length - 1 : (at - 1 + list.length) % list.length;
+      list[next].focus();
+    }
+
+    viewerStage.addEventListener('contextmenu', (e) => {
+      if (viewer.hidden || !viewing) return;
+      e.preventDefault();
+      openMenu(e.clientX, e.clientY);
     });
     document.addEventListener('mousedown', (e) => { if (menu && !menu.contains(e.target)) closeMenu(); }, true);
-    window.addEventListener('blur', closeMenu);
+    // A blur takes the window away: the menu goes, but the keyboard is not pulled back.
+    window.addEventListener('blur', () => closeMenu());
 
     // A modal opened above the viewer (the update prompt) owns the keyboard while it is shown:
     // its own controls take Tab and Escape, not the viewer's behind it. Visibility comes from
@@ -1024,6 +1137,15 @@ UI.tab({
     // count and the answer does not depend on where the focus is (the body included).
     function otherModalOpen() {
       return Array.from(document.querySelectorAll('[aria-modal="true"]')).some((m) => m !== viewer && m.getClientRects().length);
+    }
+
+    // A text field keeps its own Ctrl/Cmd keys: the photos page is not the only place a key can
+    // land, and an input, textarea, select or editable element is editing text, not viewing.
+    function textTarget(t) {
+      if (!t) return false;
+      if (t.isContentEditable) return true;
+      const tag = String(t.tagName || t.tag || '').toLowerCase();
+      return tag === 'input' || tag === 'textarea' || tag === 'select';
     }
 
     document.addEventListener('keydown', (e) => {
@@ -1034,10 +1156,26 @@ UI.tab({
       if (otherModalOpen()) return;
       if (drag && e.key === 'Escape') { cancelDrag(); return; }
       if (viewer.hidden) return;
+      // Ctrl/Cmd with +, - or 0 zooms the shown photo, as the wheel and a double click do
+      // (upstream InukaAsith/TwinDesk). The fork's own zoom math and limits apply. A video
+      // keeps its still, a menu or a text field keeps the key, and the page never zooms too.
+      if ((e.ctrlKey || e.metaKey) && viewing && !viewing.video && !menu && !textTarget(document.activeElement)) {
+        if (e.key === '=' || e.key === '+') { e.preventDefault(); zoomAt(zoom * 1.25); return; }
+        if (e.key === '-') { e.preventDefault(); zoomAt(zoom / 1.25); return; }
+        if (e.key === '0') { e.preventDefault(); resetZoom(); return; }
+      }
       if (e.key === 'Tab') { if (menu) closeMenu(); trapViewerTab(e); }
-      else if (e.key === 'Escape') view(null);
-      else if (e.key === 'ArrowLeft') step(-1);
-      else if (e.key === 'ArrowRight') step(1);
+      // The menu owns Escape and the step arrows while it is open: the first Escape dismisses
+      // it, the next one closes the viewer. Nothing steps the picture behind the menu.
+      else if (e.key === 'Escape') { if (menu) closeMenu(true); else view(null); }
+      // With the menu open the up/down arrows, Home and End walk its enabled items, so Save is
+      // reachable without a pointer; Enter or Space then activates the focused one natively.
+      else if (menu && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End')) { e.preventDefault(); moveMenuItem(e.key); }
+      else if (e.key === 'ArrowLeft') { if (!menu) step(-1); }
+      else if (e.key === 'ArrowRight') { if (!menu) step(1); }
+      // Shift+F10 and the Menu key are the keyboard's context menu: the same menu as a right
+      // click, anchored at the picture because there is no pointer.
+      else if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') { e.preventDefault(); openMenu(); }
     });
 
     // While the viewer is open it is the only thing the keyboard can reach: Tab and Shift+Tab
