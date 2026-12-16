@@ -157,7 +157,7 @@
     // while sending) at the system volume, then every other speaker of this computer, each a copy of its sound
     // with its own volume and delay (windows/own-sound.js; never from a capture that hears TwinDesk: no echo).
     let sysVol = null;
-    const selfCheck = checkbox((on) => api.setAudio({ muteLocal: !on }), t('Play on {me} too'));
+    const selfCheck = checkbox((on) => api.setAudio({ muteLocal: !on }), UI.fill(t('Play on {me} too')));
     const selfVol = volume(null, (v) => api.soundVolume && api.soundVolume(v).then((r) => { sysVol = r && r.volume; }), t('Volume'));
     const selfName = UI.el('span', { class: 'smx-name' });
     const selfSub = UI.el('span', { class: 'smx-sub', text: t('System default') });
@@ -379,6 +379,7 @@
       // The system output can be unticked (muted while sending) only while something else plays this sound:
       // another device, or a speaker picked here. Else it's ticked and stays so (unticking would do nothing).
       const elsewhere = devs.some((d) => d.sendOn) || !!(a.own && a.own.mode === 'custom' && (a.own.outs || []).length);
+      selfCheck.setAttribute('aria-label', UI.fill(t('Play on {me} too'))); // follows a rename
       selfCheck.checked = !a.muteLocal || !elsewhere;
       selfCheck.disabled = !elsewhere;
       selfCheck.title = elsewhere ? '' : t('Plays here while nothing else plays this sound');
