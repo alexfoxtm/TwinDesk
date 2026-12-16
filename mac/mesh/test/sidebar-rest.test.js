@@ -45,7 +45,7 @@ class Element {
     const cls = selector.startsWith('.') ? selector.slice(1) : null;
     if (!cls) return null;
     for (const child of this.children) {
-      const found = child.find((el) => el.class === cls);
+      const found = child.find((el) => el.class && el.class.split(/\s+/).includes(cls));
       if (found) return found;
     }
     return null;
@@ -166,7 +166,7 @@ async function boot(initial) {
     heading: () => nav.children.find((li) => li.id === 'mesh-rest-heading'),
     use: (name) => node('pages').find((el) => el.label?.text === name)
       .find((el) => el.tag === 'button' && el.text === 'Use'),
-    tile: (id) => node('phones').children.find((button) => button.dataset.id === id),
+    tile: (id) => node('phones').children.find((node) => node.dataset.id === id)?.querySelector('.phone-tile'),
     list: () => node('phones'),
     web: () => webClick('browser'),
     advance(ms) {

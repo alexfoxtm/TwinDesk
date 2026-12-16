@@ -244,7 +244,10 @@
   // Tiles of the selected device's sections: lit while one of its own sections is open.
   function markTiles() {
     const scoped = !!(current && M.isScoped(current.def.id));
-    for (const t of $('phones').children) t.classList.toggle('active', scoped && !UI.webDev && t.dataset.selected === '1');
+    for (const item of $('phones').children) { // the wrapper holds the device; the tile keeps the classes readers know
+      const tile = item.querySelector && item.querySelector('.phone-tile');
+      if (tile) tile.classList.toggle('active', scoped && !UI.webDev && item.dataset.selected === '1');
+    }
   }
 
   // A tile was clicked: a connected device becomes the selected one (hub.select) and its sections
@@ -355,6 +358,9 @@
   // Offline devices fold away behind Show more (shared/sidebar-model.js fold), remembered in this window.
   let foldOpen = false;
   let lastPhones = null;
+  let lastTiles = []; // the tiles of the last render: what an open Forget question re-checks its group against
+  let forgetOpen = false; // a Forget question is on screen
+  let forgetPending = null; // { id, index, ids, returnTo }: the group whose answer is being forgotten
   try { foldOpen = localStorage.getItem('td.sidebar.more') === '1'; } catch (_) { /* no storage */ }
   // When each device was last connected (this window's memory): with nothing connected, the three most recent show.
   let seen = {};
@@ -398,6 +404,87 @@
     return null;
   }
 
+  // Forget: one native control beside the tile (never inside it), and one question for the whole
+  // group of saved pairings behind it. The answer is checked against the list as it is now, so a
+  // device that reconnected (or whose group changed) while the question was open is not forgotten.
+  const forgetItems = () => [...$('phones').children].filter((n) => n.classList && n.classList.contains('phone-item'));
+  const forgetIds = (ids) => [...new Set(ids || [])].sort();
+  const sameIds = (a, b) => a.length === b.length && a.every((id, i) => id === b[i]);
+  function focusBack(node) {
+    if (!node || node.isConnected === false || typeof node.focus !== 'function') return false;
+    try { node.focus({ preventScroll: true }); } catch (_) { node.focus(); }
+    return true;
+  }
+  // A render replaces every tile, so the opener captured when the question opened may be detached.
+  // Its focus key finds the control for the same device in the list as it is now; the old node is
+  // used only while it is still in the document.
+  function focusOpener(opener) {
+    const key = opener && opener.dataset && opener.dataset.focusKey;
+    return focusBack((key && findByFocusKey($('phones'), key)) || opener);
+  }
+  // Nothing of that group is left to return to: the next device, else the one before it, else
+  // Show more, else a visible section. The list itself is skipped when it is empty (CSS hides it).
+  function focusNear(index) {
+    const all = forgetItems();
+    const next = all[index] || all[index - 1] || null;
+    const more = [...$('phones').children].find((n) => n.classList && n.classList.contains('phones-more'));
+    if (focusBack(next && (next.querySelector('.phone-tile') || next))) return;
+    if (focusBack(more)) return;
+    const sections = [...$('nav').querySelectorAll('.nav-item')];
+    if (focusBack(sections.find((n) => n.classList.contains('active')) || sections[0])) return;
+    focusBack($('phones').children.length ? $('phones') : null);
+  }
+  // After a render: the group is gone, so the keyboard moves to the next device (else the one before
+  // it, else Show more, else a visible section). A group that changed under the answer is dropped.
+  function settleForget() {
+    if (!forgetPending) return;
+    const p = forgetPending;
+    const item = forgetItems().find((n) => n.dataset.id === p.id) || null;
+    if (item) {
+      const now = lastTiles.find((t) => t.id === p.id);
+      if (now && now.state === 'offline' && sameIds(forgetIds(now.forget), p.ids)) return;
+      forgetPending = null;
+      if (!focusOpener(p.returnTo)) focusNear(p.index);
+      return;
+    }
+    forgetPending = null;
+    focusNear(p.index);
+  }
+  function askForget(t, opener) {
+    const ids = forgetIds(t.forget);
+    if (forgetOpen || forgetPending || !ids.length || t.state !== 'offline') return false;
+    if (!(window.MeshIntro && window.MeshIntro.ask)) return false; // no question, no Forget: never forget directly
+    forgetOpen = true;
+    window.MeshIntro.ask({
+      title: tr('Forget {name}?', { name: t.name }),
+      lines: [
+        ...(ids.length > 1 ? [tr('{count} saved pairings for this device are removed.', { count: ids.length })] : []),
+        tr('This removes the pairing on this device.'),
+      ],
+      ok: tr('Forget'),
+      danger: true,
+    }, () => {
+      forgetOpen = false;
+      const now = lastTiles.find((x) => x.id === t.id);
+      if (!now || now.state !== 'offline' || !sameIds(forgetIds(now.forget), ids)) { // changed meanwhile: forget nothing
+        if (!focusOpener(opener)) focusNear(0); // its control may be gone: the first device, else a section
+        return;
+      }
+      forgetPending = { id: t.id, index: forgetItems().findIndex((n) => n.dataset.id === t.id), ids, returnTo: opener };
+      const results = ids.map((id) => Promise.resolve(api.forgetPeer(id)).then(() => true, () => false));
+      Promise.all(results).then((ok) => {
+        if (ok.some(Boolean) || !forgetPending || forgetPending.id !== t.id) return; // some went: the next render settles it
+        forgetPending = null;
+        const item = forgetItems().find((n) => n.dataset.id === t.id) || null; // every id failed: stay on the control
+        if (!focusBack(item && item.querySelector('.tile-forget')) && !focusOpener(opener)) focusNear(0);
+      });
+    }, () => {
+      forgetOpen = false;
+      if (!focusOpener(opener)) focusNear(forgetItems().findIndex((n) => n.dataset.id === t.id)); // Cancel and Escape put the keyboard back where it was, on the control as it is now
+    });
+    return true;
+  }
+
   function renderPhones(s) {
     lastPhones = s;
     const ph = s.phone || { nearby: [] };
@@ -420,9 +507,10 @@
     // The ping numbers alone can change: write the tile subtitles in place, no rebuild.
     const paintSubs = (st) => {
       const p = st.phone || { nearby: [] };
-      for (const b of $('phones').children) {
-        const id = b.dataset.id;
-        const sub = id && b.querySelector('.phone-sub');
+      for (const item of $('phones').children) {
+        const b = item.querySelector && item.querySelector('.phone-tile');
+        const id = b && b.dataset.id;
+        const sub = b && b.querySelector('.phone-sub');
         if (!sub) continue;
         const d = (p.nearby || []).find((x) => x.id === id);
         let text = null;
@@ -445,9 +533,11 @@
             : peer.state === 'identity_changed' ? tr('Identity changed') : tr('Not connected');
       return { ...tile, sub };
     });
+    lastTiles = tiles; // the question's re-check reads the list as it is now
     const key = JSON.stringify([tiles.map((t) => [t.id, t.kind, t.name, t.os, t.state, t.selected, t.action, t.via, t.forget]), ph.held, ph.activeId, (ph.phones || []).map((x) => [x.id, x.colors, x.platform, x.display]), colors, info.platform, info.display, ph.iosPreviews, UI.phoneWall ? UI.phoneWall.length : 0, current && current.def.id, foldOpen]);
     if (key === phonesKey) {
       paintSubs(s);
+      settleForget();
       return;
     }
     markSeen(tiles);
@@ -486,14 +576,19 @@
       b.dataset.selected = t.selected ? '1' : '';
       if (t.action === 'none' && !t.cable) b.setAttribute('aria-disabled', 'true');
       b.onclick = () => pick(t);
-      if (t.forget && t.forget.length) { // paired but offline: forget it (right-click, or the x on hover); a stale twin goes too
-        const forget = () => { for (const id of t.forget) Promise.resolve(api.forgetPeer(id)).catch(() => {}); };
-        const x = el('span', { class: 'tile-x', role: 'button', title: tr('Forget {name}', { name: t.name }), text: '×', onclick: (e) => { e.stopPropagation(); forget(); } });
-        x.dataset.focusKey = `forget:${t.id}`;
-        b.appendChild(x);
-        b.oncontextmenu = (e) => { e.preventDefault(); forget(); };
+      const item = el('div', { class: 'phone-item' }); // owns the device's place; the tile stays the button Aurora and the pages read
+      item.dataset.id = t.id;
+      item.dataset.selected = t.selected ? '1' : '';
+      item.append(b);
+      if (t.forget && t.forget.length) { // paired but offline (waiting and a changed identity too): one Forget for the group
+        const label = tr('Forget {name}', { name: t.name });
+        const forget = el('button', { class: 'tile-forget', type: 'button', text: '×', attrs: { 'aria-label': label, 'aria-haspopup': 'dialog', title: label } });
+        forget.dataset.focusKey = `forget:${t.id}`;
+        forget.onclick = (e) => { e.stopPropagation(); askForget(t, forget); };
+        item.append(forget);
+        b.oncontextmenu = (e) => { e.preventDefault(); askForget(t, b); }; // the existing Menu key / right-click path, now asking
       }
-      return b;
+      return item;
     });
     const list = $('phones');
     const keep = focusKeyIn(list, document.activeElement);
@@ -504,6 +599,7 @@
         try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); }
       }
     }
+    settleForget();
     phonesKey = key;
     markTiles();
   }
