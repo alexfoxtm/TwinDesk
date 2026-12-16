@@ -15939,3 +15939,27 @@ Each exited 0. Synthetic DOM only. No device, audio or screen reader check.
 - No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. Each run finished well within its timeout.
 - No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
 - Only the named Node tests ran, not the full hosted gate or any Mac, Android or iOS build. Scratch logs are in `.lane-scratch/logs/` and are deleted at finish; this receipt is the only kept evidence.
+
+---
+
+# Receipt: fix the Share screen card stub in `shared/test/sharemap-default.js` (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-fa024667-c71621415612b776`, branch `t3/fix-sharemap-segmented-stub`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 574c21fd` (422 commits, no conflicts, no stash, no push).
+- Fix: the UI stub's `segmented` returned a bare element, but `mac/mesh/ui-display.js` reads `mode.el` before `setAttribute` (line 65) and calls `mode.set` on render (line 270). It now returns the element with `el` pointing at itself; the `el()` stub already carries `setAttribute` and `set`. The test's assertions are unchanged.
+- Red before the fix: exit `1`, `Cannot read properties of undefined (reading 'setAttribute')` at `Object.build (../../mac/mesh/ui-display.js:65:13)`.
+- Green after the fix: exit `0`.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Share map default | `node shared/test/sharemap-default.js` | `0` (1 test: 1 pass, 0 fail) |
+| Display | `node shared/test/ui-mac-screen-permission.js` | `0` (7 tests: 7 pass, 0 fail) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is a synthetic stub in Node (vm): the suites read the attributes and labels the pages set, not a rendered Mac window, an accessibility tree or a screen reader.
+- No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
+- No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
+- Only these two Node checks ran, not the full hosted gate. This receipt is the only kept evidence.
