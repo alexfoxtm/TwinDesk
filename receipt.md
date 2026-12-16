@@ -21904,3 +21904,24 @@ Mutation table (scratch copy of `mac/input.js` and the test, one guard removed a
 
 - Offline stub server and helper: no real WebSocket, Electron, helper, device or input.
 - The guard is about socket tenure; it does not add authorization for a live but unpermitted viewer (the existing enabled, grant and embedded checks stay).
+
+# Receipt: lane 771, a replaced socket cannot take, link or lay out (SubQ implementation sub-agent)
+
+Branch `t3/771-kvm-live`, from `1f27c1ef`. In the one-to-one `mac/kvm.js`, the `kvm.take`, `kvm.link` and `kvm.layout` listeners now act only when the message's `ctx` is the live session (`ctx === server.current`). A socket replaced after a reconnect can still be open, and `peer.js` delivers its messages; without the guard it could take input, switch mouse and keyboard sharing, or move the crossing side. `kvm.displays`, `kvm.identify`, caps, accept, refuse and the other handlers are unchanged.
+
+New `mac/test/kvm-replaced-socket.js` builds a real Kvm with a fake server, helper and settings (electron's screen and store stubbed): no device, Electron or network.
+
+## Tests and exits (read from the logs)
+
+- `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/kvm-replaced-socket.js`: exit 0, `kvm replaced socket: only the live session takes, links or lays out`.
+
+## Mutations (one guard removed at a time, then restored and compared by md5)
+
+- take guard removed: exit 1, `a replaced socket cannot take` (actual 1, expected 0).
+- link guard removed: exit 1, `a replaced socket cannot unlink` (actual false, expected true).
+- layout guard removed: exit 1, `a replaced socket cannot change the layout` (actual 'left', expected 'right').
+
+## What was not checked
+
+- No device, screen or app build ran; the test drives node fixtures only.
+- `docs/tests.md` was not changed: its KVM rows cover `mac/mesh/kvm.js`, and no row covers the one-to-one Kvm.

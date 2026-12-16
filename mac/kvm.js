@@ -140,11 +140,13 @@ class Kvm extends EventEmitter {
     // Onto Bluetooth with Over Bluetooth off: everything home; back on Wi-Fi it crosses again.
     server.on('transport', () => this._bleCheck());
     const on = (t, fn) => server.on(`t:${t}`, fn);
-    on(P.T.KVM_TAKE, (m) => this._onTake(m));
-    on(P.T.KVM_LINK, (m) => this.setLinked(m.on !== false, false));
+    // Only the live session may take, link or lay out: a replaced socket's late message is ignored.
+    on(P.T.KVM_TAKE, (m, ctx) => { if (ctx === server.current) this._onTake(m); });
+    on(P.T.KVM_LINK, (m, ctx) => { if (ctx === server.current) this.setLinked(m.on !== false, false); });
     // kvm.layout {pcSide, along} = the sender's crossing side and where we are along it; ours is the
     // opposite side and -along (no echo). An older sender has no along: a new side starts centred.
-    on(P.T.KVM_LAYOUT, (m) => {
+    on(P.T.KVM_LAYOUT, (m, ctx) => {
+      if (ctx !== server.current) return;
       const side = P.opposite(m.pcSide);
       if (!side) return;
       const k = this.cfg;
