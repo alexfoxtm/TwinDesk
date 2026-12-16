@@ -14786,3 +14786,41 @@ The nearby gate log `~/orca/tmp/td-coord-backlog.0l8rGw/segmented439-gate/shared
 - The facing group is named by the Camera row, so when that row shows a device name the group carries it; the quality group's name is the static Quality row.
 - Only these checks ran, not the full hosted gate.
 - No camera use, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; the Git actions are the fast-forward and one local commit.
+
+---
+
+# Receipt: Camera label test resolves the visible row label (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-9cd827fe-b744042e2f6b90ec`, branch `t3/fix-camera-ui-test-labels`.
+- Base: fast-forward `94eb6cd1..a27c37f3` on a clean checkout (`git merge --ff-only a27c37f3`). No push, no stash.
+- Files: `shared/test/ui-camera.js`, `docs/tests.md`, this receipt.
+
+## Why
+
+`a27c37f3` added a test asserting the facing group's `aria-label` is the literal template `Camera on {name}`. In the app that row label is translated (`I18n.t`) and then filled (`UI.fill`, `{name}`/`{me}` from the peer), and the render path relabels it on every render. The literal only matches when both steps are identity and the device name never changes, so the test could not tell the render-path update from the build-time one.
+
+## What changed
+
+- `shared/test/ui-camera.js`: the fixture's `UI.fill` resolves `{name}` and friends from a mutable names map, every `UI.row` is recorded with its children, and the segmented controls are collected. An optional `I18n` stub translates labels for the new case only; the existing cases pass none and keep their English labels.
+- The new case renders once with `Pixel 9` and once with `iPhone 17`. It finds the facing group by its Front option and the quality group by 4K, asserts each group's `aria-label` equals its row's visible `textContent` (translated and filled), asserts the Camera row reads `⟨Camera on Pixel 9⟩` and then `⟨Camera on iPhone 17⟩` on the second render, and that the Quality row is `⟨Quality⟩`.
+- `docs/tests.md`: the Camera and Controller row states the translated, filled label across renders.
+
+## Mutant proof
+
+`shared/ui-camera.js` and the test were copied to `~/orca/tmp/camera-label-mutant.cN9Fbs`, and only the render-path `facingSeg.el.setAttribute('aria-label', controls.label.textContent); // follows the row's label` was removed; the build-time line stayed. Pinned node exited 1: `not ok 3`, expected `⟨Camera on Pixel 9⟩`, actual `⟨Camera on {name}⟩`. The scratch copy was deleted afterwards.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Camera page, corrected test | `node shared/test/ui-camera.js` | 0 (3 pass) |
+| Mutant without the facing render update | `node <scratch>/shared/test/ui-camera.js` | 1 (`not ok 3`, expected `⟨Camera on Pixel 9⟩`, actual `⟨Camera on {name}⟩`) |
+| Syntax | `node --check shared/test/ui-camera.js` | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub: it proves the attribute values, not what VoiceOver speaks.
+- Only these checks ran, not the full hosted gate.
+- No runtime file changed: `shared/ui-camera.js` was read and copied for the mutant only, and no concrete defect was found.
+- No camera use, real data, devices or input, contacts, signing, stash, push, delegation or heavy build; the Git actions are the fast-forward and one local commit.
