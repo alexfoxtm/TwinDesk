@@ -139,4 +139,31 @@ class MessagesReadStateTest {
             f.core.timers.shutdownNow()
         }
     }
+
+    // One shared fixture (android/app/src/test/resources/messages-readstate.json) holds the real
+    // messages, and shared/test/phonehub-readstate.js reads the same file: a field renamed on
+    // either side of the wire fails here or there.
+    @Test fun theSharedFixtureAgreesWithTheWire() {
+        val f = fixture(true)
+        try {
+            val text = requireNotNull(javaClass.classLoader?.getResourceAsStream("messages-readstate.json")).bufferedReader().readText()
+            val shared = JSONObject(text)
+            val requests = shared.getJSONArray("requests")
+            val receipts = shared.getJSONArray("replies")
+            for (i in 0 until requests.length()) {
+                val request = requests.getJSONObject(i)
+                f.service.readState(request, f.route)
+                val done = replies(f.socket).last()
+                val receipt = receipts.getJSONObject(i)
+                for (key in receipt.keys()) {
+                    assertEquals("$key of ${request.optString("op")}", receipt.opt(key), done.opt(key))
+                }
+                assertEquals("the receipt names its request", request.optString("ref"), done.optString("ref"))
+            }
+            assertEquals("archive and read each wrote once", 2, updates.size)
+        } finally {
+            f.core.bg.shutdownNow()
+            f.core.timers.shutdownNow()
+        }
+    }
 }

@@ -17991,3 +17991,72 @@ The menu's `sms.readstate` message goes `UI.hubAsk` → `UI.api.hub({do:'send', 
 - The captured-pair test injects the switch between the menu's check and its request with a counting getter on `session`; it proves the two reads, not a real scheduler. Tests `52` and `53` pin behavior that was already correct (`60b109a0` and the host's live check), so they are green before and after; only `51` and `54` were red first.
 - The host guards were not changed: no test showed a host gap. The phone-side write and role checks are `MessagesReadStateTest.kt`'s (Robolectric) and were not rerun here.
 - Only these suites ran, not the full hosted gate. No push, stash, force, device, package install, delegation or heavy build. Committed locally only.
+---
+
+# Receipt: Messages read-state wire agreement, Mac and Android (SubQ test sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3d29642b-eeacd25f2634a32e`, branch `t3/3d29642b`, clean at `94eb6cd1`. Fast-forwarded with `git merge --ff-only 97e73beb` (exit `0`), HEAD is `97e73bebc1a86215fba920487dad39f2098c5e70`, and `git merge-base --is-ancestor a672d054 HEAD` exits `0`. No push, no stash, no force.
+- The Messages candidate's menu and host guards were not changed: no test showed a wire mismatch.
+- Pinned Node: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0); `NODE_PATH` the shared Mac `node_modules`; no per-worktree install. Gradle ran offline under `~/orca/tmp/twindesk-compile-slot`, taken and released by the same protocol as `tools/build/local-build.sh` (mkdir lock, own token file, bounded 300 s wait, only its own token removed).
+
+## Why
+
+The Mac side changed after the Android handler was written: each read-state action now carries its own `ref`, and the host forwards `sms.readstate.done` as it is (untagged), so the page matches a receipt by `ref` alone. The Android read-state tests had not been rerun since. This lane checks both ends of that wire and makes a future drift fail a test on both sides.
+
+## Field table (file:line)
+
+Mac to phone, `sms.readstate` (request):
+
+| Field | Mac sends | Android reads |
+|---|---|---|
+| `t` | `'sms.readstate'` (`shared/protocol.js:432`, `shared/phonehub.js:563`) | dispatch (`android/app/src/main/java/com/twindesk/android/Hub.kt:131`, `Proto.kt:177`) |
+| `op` | required: `archive`, `read`, `unread` or `allRead` (`shared/phonehub.js:597-599`; the page at `shared/ui-messages.js:374`) | `m.str("op", 20)` then `ReadStateOp.of` (`Messages.kt:560-561`, `608-611`) |
+| `ref` | optional string, at most 60; the page always sends one, `read-<seq>-<ms>` (`shared/ui-messages.js:373`, `shared/phonehub.js:600-601`) | `m.str("ref", 60)`, echoed in the reply (`Messages.kt:559`, `565`) |
+| `thread` | archive only: `^\d{1,19}$`, positive, at most Long.MAX (`shared/phonehub.js:602-604`) | `m.str("thread", 20).toLongOrNull()` (`Messages.kt:562`) |
+| `id` | read and unread only: `[sm]\d{1,19}`, positive (`shared/phonehub.js:605-608`) | `m.str("id", 40)`; `messageWrite` needs length 2..20, a `s` or `m` prefix and a positive Long (`Messages.kt:563`, `643-648`) |
+| `phone` | routing only, consumed by `hub.act`, never put on the wire (`shared/phonehub.js:567`) | not read |
+
+Phone to Mac, `sms.readstate.done` (reply):
+
+| Field | Android sends | Mac reads |
+|---|---|---|
+| `t` | `Proto.T.SMS_READ_STATE_DONE` (`Messages.kt:565`; the Messages-off answer at `Hub.kt:132`) | `UI.hubOn` (`shared/ui-messages.js:1573`), forwarded by phonehub (`shared/phonehub.js:55`, `792`) |
+| `ref` | echo of the request's, at most 60 (`Messages.kt:559`, `565`) | the only tag: `m.ref` (`shared/ui-messages.js:1574-1576`) |
+| `op` | `op.wire`, or the raw ask when unknown (`Messages.kt:565`) | ignored |
+| `thread` | raw echo, always present even as `""` (`Messages.kt:566`) | ignored |
+| `id` | echo, at most 40 (`Messages.kt:566`) | ignored |
+| `ok` | boolean (`Messages.kt:566`) | only a true one refreshes (`shared/ui-messages.js:1577`) |
+| `error` | optional (`Messages.kt:567-568`; `Hub.kt:132` sends `"off"`) | ignored |
+
+What one side sends and the other ignores: the reply's `op`, `thread`, `id` and `error` reach the window but the page reads none of them, by design, since the receipt is untagged and matched by `ref`. No type disagreement: `thread` and `id` are decimal strings on both sides, and the Mac's bounds fit Android's parsers. No real mismatch was found.
+
+## What changed
+
+- `android/app/src/test/resources/messages-readstate.json` (new): the real archive and read requests, and their receipts, in one file both tests read.
+- `shared/test/phonehub-readstate.js`: a `fixture()` case sends each shared request through the real `PhoneHub.act` and requires it forwarded field for field, then requires each receipt to name its request's `ref` and carry a boolean `ok`, and forwards it through the hub.
+- `android/app/src/test/java/com/twindesk/android/MessagesReadStateTest.kt`: `theSharedFixtureAgreesWithTheWire` runs each shared request through the real `Messages.readState` (Robolectric providers, role held), and requires each reply to match its receipt field for field and to name its request's `ref`.
+- `docs/tests.md`: the Message read state bridge and Message read state rows now state the shared fixture, and the Android row lists the file.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 97e73beb` | `0` |
+| Ancestor | `git merge-base --is-ancestor a672d054 HEAD` | `0` |
+| Node before (phonehub-readstate) | `node shared/test/phonehub-readstate.js` | `0` |
+| Node before (ui-messages) | `node shared/test/ui-messages.js` | `0` |
+| Node before (phonehub-link) | `node shared/test/phonehub-link.test.js` | `0` |
+| Gradle before | `./gradlew :app:testFullDebugUnitTest --tests '*MessagesReadStateTest' --tests '*MessagesDispatchPolicyTest' --offline` | `0` |
+| Node after | the same three Node suites | `0` |
+| Gradle after | the same Gradle command | `0` (the new test ran and passed) |
+| Drift mutant, Node | request `ref` renamed to `refId` in a temporary copy of the shared fixture | `1` (`deepEqual` on the forwarded request) |
+| Drift mutant, Gradle | the same temporary copy | `1` (`MessagesReadStateTest > theSharedFixtureAgreesWithTheWire FAILED`) |
+| Restored | the fixture copied back, then the Node suite | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Gradle ran the two named test classes only, offline, not the whole Android suite or the full hosted gate.
+- The request/reply messages are synthetic fixture values shaped like the real ones (a thread id 7, row `s12`, a page-style `ref`); no real message, contact, device or provider was read, and no device was contacted.
+- The Kotlin test uses Robolectric's ContentProvider shadow, so it asserts the URIs and values written, not Android's real SMS provider enforcement.
+- The Mac page's `ref`-matching handler is asserted by `shared/test/ui-messages.js` (existing coverage), not by this fixture; the fixture pins the message shape both sides exchange.
