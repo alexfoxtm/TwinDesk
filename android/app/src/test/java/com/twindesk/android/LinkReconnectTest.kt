@@ -263,6 +263,47 @@ class LinkReconnectTest {
         }
     }
 
+    // The welcome can be queued behind other link work; Forget can run meanwhile. The commit asks
+    // the store again, so the refused welcome never becomes a session.
+    @Test fun aWelcomeAfterForgetIsRefused() {
+        val store = Store(context)
+        var welcomed = false
+        val link = Link(store, object : Link.Events {
+            override fun onChange() {}
+            override fun onWelcome(host: Host) { welcomed = true }
+            override fun onMessage(m: JSONObject, route: Link.TrustedRoute?, source: WebSocket) {}
+            override fun onClosed(host: Host, code: String?) {}
+        })
+        val exec = link.read("exec") as ScheduledExecutorService
+        var cancelled = false
+        val socket = Proxy.newProxyInstance(WebSocket::class.java.classLoader, arrayOf(WebSocket::class.java)) { _, method, _ ->
+            when (method.name) {
+                "hashCode" -> 1
+                "cancel" -> { cancelled = true; null }
+                else -> error(method.name)
+            }
+        } as WebSocket
+        try {
+            val h = Host("mac-forgotten", "Mac", "mac", "127.0.0.1", lan.localPort, "pin", "token", 0)
+            store.putHost(h)
+            link.write("state", "connecting")
+            link.write("mode", "session")
+            link.write("helloSent", true)
+            link.write("host", h)
+            link.write("ws", socket)
+            val welcome = Link::class.java.getDeclaredMethod("onWelcome", JSONObject::class.java).apply { isAccessible = true }
+
+            store.forgetHost(h.id)
+            welcome.invoke(link, msg(Proto.T.WELCOME, "os" to "mac", "macId" to h.id))
+
+            assertTrue("the forgotten pairing's welcome was not refused", cancelled)
+            assertFalse("the forgotten pairing became a session", link.connected)
+            assertFalse("the features were told about a forgotten welcome", welcomed)
+        } finally {
+            exec.shutdownNow()
+        }
+    }
+
     @Test fun normalDropStillResumes() {
         val core = core()
         val h = host()

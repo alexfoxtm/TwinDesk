@@ -87,6 +87,12 @@ object PeerScreen {
     @Volatile var screenActive = false
     @Volatile var remoteWantsAudio = false
     @Volatile var standaloneSoundActive = false
+    // The peer session that asked for the screen or the sound. Android's consent answer can
+    // arrive after that session ended or after another pairing took the same id; the grant below
+    // is checked again at every commit, never just at the request.
+    @Volatile private var grant: CaptureGrant? = null
+    internal fun currentGrant(peer: Peer) = captureGrantCurrent(grant, peer.connected, peer.peerId, peer.pairingProof())
+    private fun rememberGrant(peer: Peer) { grant = CaptureGrant(peer.peerId, peer.pairingProof()) }
     @Volatile var remoteSoundOn = false
 
     // ---- sound playback and capture controls ----
@@ -206,6 +212,7 @@ object PeerScreen {
 
     fun startStandaloneSound(peer: Peer, ctx: Context) {
         if (!peer.connected || !peer.shareSound) return
+        rememberGrant(peer)
         standaloneSoundActive = true
         soundError = ""
         val c = capture
@@ -221,6 +228,7 @@ object PeerScreen {
 
     fun stopStandaloneSound(peer: Peer) {
         standaloneSoundActive = false
+        if (!screenActive) grant = null
         val c = capture
         if (c != null) {
             if (!screenActive) c.stopSelf() else c.update()
@@ -253,9 +261,15 @@ object PeerScreen {
     fun asked(peer: Peer, size: Int, audio: Boolean = true, remotePort: Int = 0, remoteToken: Long = 0L, remoteKey: ByteArray? = null) {
         maxSize = size.coerceIn(480, 2400)
         remoteWantsAudio = audio
-        screenActive = true
         val c = capture
-        if (c != null) {
+        // A running capture belongs to the pairing that consented to it. Reuse it only for that
+        // same pairing (a reconnect included); another pairing gets Android's prompt again.
+        if (c == null || !currentGrant(peer)) {
+            c?.stopSelf()
+            rememberGrant(peer)
+        }
+        screenActive = true
+        if (c != null && currentGrant(peer)) {
             if (remotePort > 0 && remoteToken != 0L && remoteKey != null) {
                 peer.peerAddress()?.let { addr -> c.setRemoteUdp(addr, remotePort, remoteToken, remoteKey) }
             }
@@ -303,6 +317,7 @@ object PeerScreen {
 
     // Capture started: the bytes go to the host (we're the guest), or the host says screen.ready.
     fun capturing(peer: Peer) {
+        if (!currentGrant(peer)) return
         queue.clear(); queued.set(0)
         tell(peer, true)
         if (peer.role == "host") { peer.send(msg("screen.ready")); return }
@@ -344,6 +359,7 @@ object PeerScreen {
     // The other phone closed its window (or the session ended).
     fun remoteStop(peer: Peer) = main.post {
         screenActive = false
+        if (!standaloneSoundActive) grant = null
         val c = capture
         if (c != null) {
             if (!standaloneSoundActive) c.stopSelf()
@@ -355,6 +371,7 @@ object PeerScreen {
         screenActive = false
         standaloneSoundActive = false
         remoteWantsAudio = false
+        grant = null
         capture?.stopSelf()
         viewer?.finish()
         stopAudio()
@@ -404,6 +421,16 @@ object PeerScreen {
     }
 }
 
+// The pairing that asked for a screen or sound grant. Android's consent answer can arrive long
+// after the ask, so the answer is committed only for the same peer and the same pairing proof;
+// a reconnect of that pairing keeps the proof, while Forget and a new pairing under the same id
+// change it.
+internal data class CaptureGrant(val peer: String, val proof: String)
+
+internal fun captureGrantCurrent(grant: CaptureGrant?, connected: Boolean, peer: String, proof: String): Boolean =
+    grant != null && connected && grant.peer.isNotEmpty() && grant.peer == peer &&
+        grant.proof.isNotEmpty() && grant.proof == proof
+
 // Android's prompt for the screen capture, then the service with its answer.
 class PeerGrantActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -434,7 +461,7 @@ class PeerGrantActivity : Activity() {
         if (wantsAudio && !audioAllowed) {
             Toast.makeText(this, tr("Allow Microphone in General › Permissions to share this {device}’s sound", "device" to "phone"), Toast.LENGTH_LONG).show()
         }
-        if (peer.connected && (audioAllowed || PeerScreen.screenActive)) ask() else finish()
+        if (PeerScreen.currentGrant(peer) && (audioAllowed || PeerScreen.screenActive)) ask() else finish()
     }
 
     private fun ask() {
@@ -446,7 +473,7 @@ class PeerGrantActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val peer = Core.get(this).peer
-        if (requestCode == 1 && resultCode == RESULT_OK && data != null && peer.connected) {
+        if (requestCode == 1 && resultCode == RESULT_OK && data != null && PeerScreen.currentGrant(peer)) {
             if (PeerScreen.canCaptureAudio(peer, this) || PeerScreen.screenActive) {
                 startForegroundService(Intent(this, PeerCaptureService::class.java).putExtra("code", resultCode).putExtra("data", data))
             }
@@ -539,7 +566,7 @@ class PeerCaptureService : Service() {
         }
         @Suppress("DEPRECATION") val data: Intent? = intent?.getParcelableExtra("data")
         val code = intent?.getIntExtra("code", 0) ?: 0
-        if (data == null || (!PeerScreen.canCaptureAudio(peer, this) && !PeerScreen.screenActive)) {
+        if (data == null || !PeerScreen.currentGrant(peer) || (!PeerScreen.canCaptureAudio(peer, this) && !PeerScreen.screenActive)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -566,6 +593,12 @@ class PeerCaptureService : Service() {
 
     fun update() {
         val p = projection ?: return
+        if (!PeerScreen.currentGrant(peer)) {
+            PeerScreen.screenActive = false
+            PeerScreen.standaloneSoundActive = false
+            stopSelf()
+            return
+        }
         val wantAudio = PeerScreen.canCaptureAudio(peer, this)
         val wantScreen = PeerScreen.screenActive
         if (!wantAudio && !wantScreen) {
