@@ -138,39 +138,41 @@ assert.match(linkForget, /_ = self\.store\.forgetHost\(refused, self\.list\)/,
 const commit = declaration(STORE, '    func commitWelcome(_ h: Computer, _ list: String = "hosts", from started: PairRecord?) -> Bool {');
 assert.equal(count(commit, /readHostsOrNil\(/g), 1, 'commitWelcome reads once');
 assert.ok(!/readHosts\(/.test(commit), 'no second read that could come back empty');
-assert.match(commit, /guard let hosts = readHostsOrNil\(list\), mayCommitLocked\(started, list, hosts\) else \{ return false \}/,
+assert.match(commit, /guard let hosts = readHostsOrNil\(list\) else \{ return false \}/,
   'a failed read refuses instead of writing');
 assert.match(commit, /lock\.lock\(\); defer \{ lock\.unlock\(\) \}\n\s+guard let hosts = readHostsOrNil/,
   'the read, the decision and the write are under the store lock');
 assert.match(commit, /return putHostLocked\(h, list, hosts: hosts\) != nil/,
   'the real write result is returned, not true');
 assert.match(commit, /guard PairRecord\.allows\(started, saved:/, 'the commit guard is the check itself, not `true ||` it');
-assert.match(commit, /mayCommitLocked\(started, list, hosts\)/, 'an ended pairing refuses the commit');
+
+// Every read goes through the one place that leaves ended pairings out (ios/test/store-welcome.swift
+// runs it): only that place and the two Forgets may see what the Keychain really holds.
+assert.equal(count(STORE, /keychainHosts\(/g), 4, 'no other route reads past an ended pairing');
 
 const putLocked = declaration(STORE, '    private func putHostLocked(_ h: Computer, _ list: String, newPairing: Bool = false, hosts: \[Computer\]) -> Computer? {');
 assert.ok(!/readHosts/.test(putLocked), 'putHostLocked writes the snapshot it was given, never a fresh read');
-assert.match(putLocked, /guard writeHosts\(/, 'it returns the write result, nil on failure');
+assert.match(putLocked, /guard !isEnded\(h\), writeHosts\(/, 'it never saves an ended pairing, and returns nil when the write fails');
 assert.match(putLocked, /return saved/, 'and the record it wrote');
 
 const forgetHost = declaration(STORE, '    func forgetHost(_ id: String, _ list: String = "hosts") -> Bool {');
-assert.match(forgetHost, /guard let hosts = readHostsOrNil\(list\) else \{/,
+assert.match(forgetHost, /guard let hosts = keychainHosts\(list\) else \{/,
   'a failed read never drops the other computers');
 assert.match(forgetHost, /ended\.formUnion\(/, 'the records are ended in memory before the write');
-assert.match(forgetHost, /if ok \{ ending\.remove\(id\) \} else \{ ending\.insert\(id\) \}/,
-  'a removal that did not save stays queued for a retry');
+assert.match(forgetHost, /if ok \{ ending\.remove\(endKey\(id, list\)\) \}/, 'a saved removal ends the retry');
 
 const forgetExact = declaration(STORE, '    func forgetHost(_ record: PairRecord, _ list: String = "hosts") -> Bool {');
 assert.match(forgetExact, /PairRecord\(id: \$0\.id, fp: \$0\.fp, token: \$0\.token\)[^\n]*== record/,
   'a refusal compares id, certificate and token under the lock');
-assert.ok(forgetExact.indexOf('ended.insert(record)') < forgetExact.indexOf('guard let hosts = readHostsOrNil'),
+assert.ok(forgetExact.indexOf('ended.insert(record)') < forgetExact.indexOf('guard let hosts = keychainHosts'),
   'the refused record is ended in memory before the disk is read');
-assert.match(forgetExact, /guard let hosts = readHostsOrNil\(list\)/, 'the exact removal needs a successful read');
+assert.match(forgetExact, /guard let hosts = keychainHosts\(list\)/, 'the exact removal needs a successful read');
 assert.match(forgetExact, /writeHosts\(hosts\.filter/, 'it writes from that one snapshot');
 assert.match(forgetExact, /forgetDefaults\(record\.id, list\)/, 'only the removed record\'s defaults go');
 
 const whileSaved = declaration(STORE, '    func whileSaved(_ record: PairRecord, _ list: String = "hosts", _ write: \(\) -> Void\) -> Bool {');
 assert.match(whileSaved, /== record else \{ return false \}/, 'the reverse write needs the exact saved record');
-assert.match(whileSaved, /mayCommitLocked\(record, list, hosts\)/, 'and no ended pairing writes it');
+assert.match(whileSaved, /readHostsOrNil\(list\)/, 'and no ended pairing writes it: this read leaves them out');
 assert.match(whileSaved, /write\(\)/, 'and runs the reverse write only then');
 
 const defaults = declaration(STORE, '    private func forgetDefaults(_ id: String, _ list: String) {');

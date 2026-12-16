@@ -62,6 +62,19 @@ struct StoreWelcomeTest {
                  fp: String(repeating: fp, count: 64), token: token, lastSeen: 1)
     }
 
+    // What the in-memory Keychain really holds, past the Store's own reads.
+    static func keychainIds(_ list: String = "hosts") -> [String] {
+        (keychain[list].flatMap { try? JSONDecoder().decode([Computer].self, from: $0) } ?? []).map(\.id)
+    }
+
+    // Every route that writes to a saved Mac after its welcome (Link.onWelcome, discovery, a node).
+    static let routes: [(Store, Computer) -> Bool] = [
+        { $0.welcomeLocalMac($1) },
+        { $0.welcomeTailnet($1, node: "node-1") },
+        { $0.refreshMacNode($1, node: "node-1") },
+        { $0.updateHostAddress($1, "10.0.0.9", 47800) != nil },
+    ]
+
     static func reset() {
         keychain = [:]
         keychainReadFails = false
@@ -85,10 +98,11 @@ struct StoreWelcomeTest {
         keychainWriteFails = true
         precondition(!store.forgetHost("mac-w"), "the failed removal is reported")
         precondition(!store.commitWelcome(w, from: PairRecord(w)!), "an ended pairing never commits again")
-        precondition(store.host("mac-w") != nil, "the Keychain still holds it")
+        precondition(keychainIds().contains("mac-w"), "the Keychain still holds it")
+        precondition(store.host("mac-w") == nil, "but no read gives it back")
         keychainWriteFails = false
         precondition(!store.commitWelcome(w, from: PairRecord(w)!), "still refused")
-        precondition(store.host("mac-w") == nil, "and the removal is retried")
+        precondition(!keychainIds().contains("mac-w"), "and the removal is retried")
 
         // An exact refusal whose write failed is retired in memory too.
         reset()
@@ -107,7 +121,56 @@ struct StoreWelcomeTest {
         precondition(!store.forgetHost("mac-r"), "the unreadable removal is reported")
         keychainReadFails = false
         precondition(!store.commitWelcome(r, from: PairRecord(r)!), "the queued welcome is refused after the retry")
-        precondition(store.host("mac-r") == nil, "the record is removed on the retry")
+        precondition(!keychainIds().contains("mac-r"), "the record is removed on the retry")
+
+        // The Mac welcome routes: no commit after a Forget whose read or write failed.
+        for (n, failRead) in [true, false].enumerated() {
+            for (k, route) in routes.enumerated() {
+                reset()
+                let m = mac("mac-m\(n)\(k)", "a", "token-m\(n)\(k)")
+                _ = store.putHost(m)
+                precondition(route(store, m), "the route commits a live pairing")
+                keychainReadFails = failRead
+                keychainWriteFails = !failRead
+                precondition(!store.forgetHost(m.id), "the failed removal is reported")
+                keychainReadFails = false
+                precondition(!route(store, m), "route \(k): an ended pairing never commits")
+                keychainWriteFails = false
+                precondition(!route(store, m), "route \(k): still not")
+                precondition(!keychainIds().contains(m.id), "and the record is removed")
+                // Pairing again takes a new token and is not held back, whatever was ended.
+                let again = mac(m.id, "a", "again-\(n)\(k)")
+                precondition(store.commitWelcome(again, from: PairRecord(store.host(m.id))), "a new pairing commits at once")
+                precondition(route(store, again), "and goes on working")
+            }
+        }
+
+        // The same while the old record is still in the Keychain: the new pairing starts from nothing
+        // saved (a Tailscale pairing reads its record first) and replaces it at the first try.
+        reset()
+        let t = mac("mac-t", "b", "token-t")
+        _ = store.putHost(t)
+        keychainReadFails = true
+        _ = store.forgetHost("mac-t")
+        keychainReadFails = false
+        keychainWriteFails = true
+        let started = PairRecord(store.host("mac-t"))
+        precondition(started == nil, "the ended record is not what it starts from")
+        keychainWriteFails = false
+        let t2 = mac("mac-t", "b", "token-t2")
+        precondition(store.commitWelcome(t2, from: started), "the first try is not refused")
+        precondition(store.host("mac-t")?.token == "token-t2", "and it is the saved one")
+        precondition(store.putHost(t) == nil, "a late save of the ended record is refused")
+        precondition(store.host("mac-t")?.token == "token-t2", "and the new one stays")
+
+        // A phone of the same id in the other list is another pairing.
+        reset()
+        let p1 = mac("same-id", "c", "token-p1")
+        _ = store.putHost(p1, "peerHosts")
+        keychainReadFails = true
+        _ = store.forgetHost("same-id")
+        keychainReadFails = false
+        precondition(store.host("same-id", "peerHosts")?.token == "token-p1", "the other list keeps its own")
 
         // A replacement pairing is untouched by the old record's refusal.
         reset()
@@ -117,6 +180,15 @@ struct StoreWelcomeTest {
         precondition(!store.forgetHost(PairRecord(old)!), "an old record cannot remove a replacement")
         precondition(store.host("mac-y")?.token == "token-new", "the replacement stays")
         precondition(store.commitWelcome(repaired, from: PairRecord(repaired)!), "and still commits")
+
+        // A welcome that started from the record another pairing replaced writes nothing back.
+        reset()
+        let before = mac("mac-q", "a", "token-before")
+        let after = mac("mac-q", "a", "token-after")
+        _ = store.putHost(after)
+        precondition(!store.commitWelcome(before, from: PairRecord(before)!), "a replaced pairing's welcome is refused")
+        precondition(!store.commitWelcome(before, from: nil), "and so is one that started with nothing saved")
+        precondition(store.host("mac-q")?.token == "token-after", "the replacement stays")
 
         // A failed read never drops the other computers.
         reset()

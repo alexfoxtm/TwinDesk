@@ -20124,3 +20124,21 @@ The earlier receipt said ending a pairing ends only that phone's resume. That wa
 - `store-welcome` uses the real `UserDefaults` for settings, with unique ids; it does not model a Keychain that succeeds at a write it did not save.
 - The `Core.linkRefused` cleanup still runs just after the exact removal on main; `PairRefusal` closes the named window (a replacement already saved during the retirement), not a replacement saved after its read.
 - Android was read, not run.
+
+# iPhone pairing and unlock, without the waiting files (coordinator, after review Opus 678)
+
+The review of the whole iPhone stack (`d5c78de0`) was HOLD. Its waiting-files findings go back to that lane; the pairing and unlock commits are here alone on `c0d4734b`.
+
+- Finding 4 (medium): after a Forget whose Keychain read failed, `welcomeLocalMac` and `welcomeTailnet` still committed. Every read of the saved pairings now leaves ended ones out in one place (`Store.readHostsOrNil`), so every route that reads before it writes is covered, also `refreshMacNode` and `updateHostAddress`, which had no check. `putHost` refuses an ended record. The retry key holds the list too, so a phone's record is not ended by a computer's Forget.
+- A Tailscale pairing after such a Forget was refused once; it now starts from nothing saved and is accepted at the first try.
+
+| Check | Exit |
+|---|---|
+| `store-welcome` (Swift, real `Store`, in-memory Keychain) | `0` |
+| `pair-run`, `pair-commit`, `unlock-forget`, `control-labels` | `0` |
+| `node shared/test/ios-pair-lifecycle.js`, `ios-i18n.js` | `0` |
+| `python3 ios/test/run-files-transfer-typecheck.py`, whole-app typecheck | `0` |
+
+Removed one at a time in a scratch copy, `store-welcome` fails each time: the filter in `readHostsOrNil`, ending an unreadable record when it shows up, the check in `putHost`, the list in the retry key, the repeated removal.
+
+Limits: no Xcode build, simulator, device or real Keychain. The ended set lives for the process: if the removal never succeeds before the app is closed, the record is back at the next start (the person was told it could not be removed).

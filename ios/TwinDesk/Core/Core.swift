@@ -657,7 +657,7 @@ final class Core: ObservableObject, LinkEvents {
     func linkChanged() { refresh() }
 
     // The computer refused our token (it forgot the pair). Only that exact pairing is retired:
-    // a replacement that took the id keeps its unlock state and waiting files, and a connection
+    // a replacement that took the id keeps its unlock state, and a connection
     // being made to another computer is not cancelled. The key is read before the store entry
     // goes, so Unlock can still delete the files it names.
     func linkRefused(_ host: Computer) {
