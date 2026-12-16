@@ -18899,3 +18899,82 @@ It also never hands the keyboard behind a shown `[aria-modal="true"]` dialog, an
 ## Limits
 
 - Synthetic DOM only: `activeElement` and modeled `hidden`, no paint, accessibility tree, speaker or sound. The real-engine check is the Deck browser harness (`shared/test/deck-browser-focus.js`, lane 599).
+
+# Receipt: iPhone and iPad Forget, pairing lifetimes and per-id state (SubQ implementation sub-agent)
+
+- Date: 2026-12-16
+- Worktree: `.t3/worktrees/twindesk/t3-69754057-b0934ce13f69d749`, branch `t3/69754057`, fast-forwarded from a clean tree to `8a98f6a9` (`git merge --ff-only`, exit 0).
+- Scope: `ios/TwinDesk/Core/Core.swift`, `Store.swift`, `Unlock.swift`, the new `PairRun.swift`, the new tests `ios/test/pair-run.swift` and `ios/test/unlock-forget.swift`, `docs/permissions.md`, `docs/tests.md`, this receipt. No device, simulator, signing, push, stash or delegation. `Files.swift`, `ShareOwner.swift`, `ShareIn` and `ios/Share` belong to lanes 605/610 and were not touched.
+- Read first: `AGENTS.md`, `docs/permissions.md`, `docs/protocol.md` (hello/welcome), `docs/tests.md`.
+
+## Table 1: a check, then a wait, then live or a credential write
+
+| Where | What waits | Forget does | Verdict |
+|---|---|---|---|
+| `Link.open` → hello → `onWelcome` (`Link.swift:1017`) | hello timer and the welcome | `Link.forget` (`Link.swift:357`) closes the socket when `host?.id` matches; the Mac welcome recommits through `welcomeLocalMac` (`Store.swift:159`) or `welcomeTailnet` (`Store.swift:146`), which compare exact id, certificate and token | bound; no fault |
+| `Link.openEmbedded` (`Link.swift:551`) | bridge dial and pinned TLS | `clearEmbeddedSocket` drops `embeddedDial`/`embeddedTarget`; `TailnetDial.allows` (`Link.swift:50`) rechecks the saved pair at ready | bound; no fault |
+| `Link.move`/`receivePending` → `promote` (`Link.swift:375`, `427`) | the resumed socket's welcome | `closeSocket` calls `dropPending(false)` (`Link.swift:1254`) and pending identity is checked (`Link.swift:428`) | bound; no fault |
+| `Link.hello` timeout (`Link.swift:715`) | the hello answer | `closeSocket` cancels `helloTimer`; the timer also checks state | bound; no fault |
+| `Link.connectTailnet` (`Link.swift:298`) | the dial's node batch | `TailnetDial.allows` needs the saved pair and `lastHostId`; Forget removes both | bound; no fault |
+| Pairing over LAN/BLE/USB (`Link.swift:480`, `502`; `Usb.swift:282`) | pair code, then `onPairOk` | pairing is offered only for an id that is not saved (`Ble.unpaired` filters saved hosts, USB `unpaired`, `openURL` connects a saved one), so there is no saved pairing to Forget; the tailnet QR pair is cancelled through `embeddedTarget` | no forgettable target |
+| `Link.onPairOk` (`Link.swift:933`) | the pairing wait, then the Keychain write | it runs on the link queue; a Forget queued before it has closed the socket or embedded target, a Forget after it removes the write | bound; no fault |
+| `Link.onWelcome` else branch, `store.putHost` (`Link.swift:1045`) | the welcome, then the write | no recommit: this branch is non-Mac hosts and `peerHosts`. A Forget queued before `connect` can still be followed by a welcome that writes the old credential back | **fault, reported, not fixed** (untested without compiling Link) |
+| `Link.onError` bad token (`Link.swift:1144`) | the refusal, then `store.forgetHost` | bypasses `Core.forget`: the new `Store.forgetHost` clears the unlock pointer, but the Secure Enclave files it named stay; `Peer.guests` keeps its entry | **partly fixed, remainder reported** |
+| `Unlock.prompt` → Face ID → `finish` (`Unlock.swift:205`, `245`) | the biometric prompt and the key work | before this change nothing was cleared: `pending` survived, `hostId` was only the id, and the finished operation sent to a re-paired same id | **fixed** with `PairRun` |
+| `LaptopPower` pending/submitted (`LaptopPower.swift:225`, `414`) | the OS answer and the add | `forget` retires the generation and cancels; the choice is the pair's fingerprint and is written only with `ifSavedPair` | bound; no fault |
+| `TaskAlerts` choice (`Notifs.swift:100`) | the computer's task alert | the choice is the pair's fingerprint; `forget` clears it | bound; no fault |
+| `Files.pendingShares` | the waiting share | lane 605/610 (not this lane) | not checked here |
+
+## Table 2: kept per id, and whether it outlives Forget
+
+| Item | Where | Cleared by Forget? | New pairing with the same id |
+|---|---|---|---|
+| Saved computer, Keychain | `Store.swift:114`, `175` | yes | starts fresh |
+| `lastHost` | `Store.swift:217` | yes on a person's Forget (`Link.swift:368`); no on a bad token | set again at the next welcome anyway; no access |
+| `lastHostTailnet` | `Store.swift` flag | no | global, not per id; no access |
+| `sync.<id>` | `Store.swift:178`, `213` | yes | none |
+| `taskAlerts.<id>` | `Notifs.swift:104` | yes (`Core.swift:615`, `Store.swift:180`) | bound to the fingerprint |
+| `laptopPower.<id>`, `.fired.<id>` | `LaptopPower.swift:109` | yes (`Core.swift:616`, `Store.swift:181`) | bound to the fingerprint |
+| `unlock.host.<id>` | `Unlock.swift:60` | **no before; yes now** (`Unlock.swift:78`, `Core.swift:617`, `Store.swift:185`) | **inherited the old key before the fix** |
+| Secure Enclave key files `Application Support/unlock/<key>.sign/.open` | `Unlock.swift:176` | **no before; yes now** (`Unlock.forget` removes them) | orphaned only on the bad-token route, where the pointer is gone |
+| In-memory `states/staged/refusals/quiet` | `Unlock.swift:22` | **no before; yes now** | could suppress a prompt or keep a staged key before the fix |
+| `ble.known` (peripheral UUID → id) | `Ble.swift:86` | no | relinks the same physical Mac and can wake the app; the session still needs the new token and pinned certificate: no access inheritance |
+| `ble.noAds` (host ids) | `Ble.swift:65` | no | changes only whether we advertise; filtered by `Store.host != nil` (`Ble.swift:156`): no access |
+| `peer.guests` (peer id → token hash) | `Peer.swift:72` | yes through `Peer.forget` (`Peer.swift:150`); no on a bad token | bad-token route keeps the entry: **reported** |
+| Drop room and files | `Drop.swift:39`, `44` | no | the conversation is addressed by device id, so a re-paired id can read old messages; no credential: **reported** |
+| Delivered notifications and their actions | `Notifier.swift:196` | no | an old Copy/Save/Open can still act by its stored id; it starts no session and writes no credential: **reported** |
+| Now Playing | `Media.swift:84` | through the feature's `onClosed` when the session closes | none |
+| Widgets, Live Activities | none in the app (no WidgetKit/ActivityKit) | n/a | n/a |
+| Share and broadcast extension container | `ios/Share`, `ios/Broadcast` | no shared container exists (no App Group; loopback ports 47832/47833) | nothing per computer id |
+| Unfinished downloads | `Files.swift` | lane 605/610 | not checked here |
+| Push/wake registration | `Ble.swift:97` | the BLE restore id `td.ble` is global, not per id | covered by `ble.known` |
+| Clipboard/notification history | `History.swift:39` | no | global, local display only; no access |
+
+## Fixes
+
+1. `Unlock.forget(id)` and `Core.forget` calling it, plus the `Store.forgetHost` backstop: the saved unlock key is kept by id alone, so it and the Secure Enclave files it names now go with the pairing. `ios/test/unlock-forget.swift` compiles the production `Unlock` with a synthetic Core; it asserts that a reconnect still sends the saved key, Forget removes it, and the next welcome for the same id sends an empty key. Against a copy of `Unlock.swift` with `setKey(id, nil)` removed it fails on `Forget drops the saved key` (exit 133).
+2. `PairRun` (generation) used by `Unlock` at the prompt answer, the catch, and the final send: a prompt or key write started for one pairing cannot commit into a later pairing that reuses the id. `ios/test/pair-run.swift` covers Forget, a re-pair with the same id, another id's Forget, and a switch to another id. With `owns` reduced to the id check it fails on `a prompt or write waiting at Forget must not commit` (exit 133).
+
+## Remaining findings (exact sequence)
+
+- `Link.onWelcome` (`Link.swift:1045`): a computer/peer is saved, a connect is queued, the person taps Forget (the `link.forget` runs before the queued connect), then the connect opens and the welcome takes the else branch (`peerHosts`, or a non-Mac host) and `store.putHost` writes the old token back. Fix would be a recommit (`store.host(h.id, list) != nil`) before that write, with a test.
+- Bad token (`Link.swift:1150`): the Mac forgot this phone; `store.forgetHost` runs without `Core.forget`. The unlock pointer is now cleared by Store but its Secure Enclave files stay, and `Peer.guests` keeps the peer's token hash (`Peer.swift:72`). A later pairing with the same id starts with no usable unlock key but an orphaned key file, and a re-paired peer id inherits the guest entry.
+- BLE wake (`Ble.swift:86`): `ble.known` keeps reconnecting to a forgotten Mac's peripheral and can wake the app. The session still authenticates with the current token and pin, so this is churn, not access.
+
+## Checks
+
+| Command | Exit | Result |
+|---|---|---|
+| `xcrun swiftc ... ios/test/pair-run.swift` (pure) | 0 | `pair run: ok` |
+| Same against a mutant `owns` that ignores the generation | 133 | precondition failed: a prompt or write waiting at Forget must not commit |
+| `xcrun swiftc ... Unlock.swift ios/test/unlock-forget.swift` | 0 | `unlock forget: ok` |
+| Same against a mutant `Unlock.swift` without `setKey(id, nil)` | 133 | precondition failed: Forget drops the saved key |
+| Full app typecheck from the brief, with `PairRun.swift` added | 0 | no errors; the existing warnings only |
+| `git diff --check` | 0 | clean |
+
+## Not checked
+
+- No simulator, device, signing, real biometric prompt, real Secure Enclave key, or real notification was used.
+- `Link.swift` was traced and typechecked, not driven: the welcome recommit and the reported `putHost` gap are reasoned from the code, and no pure fixture compiles Link.
+- The extensions' containers were read, not run; `ios/Share` is another lane's.
+- The full hosted gate and a release build were not run.
