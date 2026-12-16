@@ -69,8 +69,12 @@ struct ShareRecordsTest {
         let bad = ShareRecord(file: "../other.txt", id: "mac-a", salt: salt, proof: a.proof(salt: salt))
         try! JSONEncoder().encode(bad).write(to: base.appendingPathComponent("folder-4.json"))
         let after = ShareRecordStore(dir: base).load()
-        precondition(after.first(where: { $0.key == "folder-3" })?.record == nil, "an unreadable record is damaged")
+        precondition(after.first(where: { $0.key == "folder-3" })?.record == nil, "a record that is not JSON is damaged")
         precondition(after.first(where: { $0.key == "folder-4" })?.record == nil, "a record naming another folder is damaged")
+
+        // A record that cannot be read now is not damage: it is left alone for the next start.
+        try! fm.createDirectory(at: base.appendingPathComponent("folder-5.json"), withIntermediateDirectories: true)
+        precondition(!ShareRecordStore(dir: base).load().contains { $0.key == "folder-5" }, "a record that cannot be read is neither sent nor deleted")
 
         // Files.swift is where this decision is used: restored at start, recorded when waiting,
         // dropped when sent, cancelled or forgotten.

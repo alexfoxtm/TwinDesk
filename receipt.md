@@ -19844,3 +19844,18 @@ fail in both suites.
 - If iOS purges `Caches`, the waiting copy is gone: the record is dropped at the next start and nothing is sent. The payload was not moved out of Caches.
 - The copies of a successfully sent share stay until iOS purges Caches: the transfer owns them until it finishes (unchanged).
 - The commit is local and not pushed.
+
+## iPhone waiting shares: a record that cannot be read is kept (2026-12-16, coordinator correction)
+
+Lane 610 treated a record it could not read (file protection, a read error) as damaged, and a damaged
+record deletes its waiting copy. Not readable now is not damage: `ShareRecordStore.load` leaves such a
+record for the next start, so nothing is sent and nothing is deleted.
+
+| Check | Exit |
+|---|---|
+| `ios/test/share-records.swift` with the new case | 0 |
+| Same test against lane 610's `ShareRecords.swift` | 133 |
+| `ios/test/share-owner.swift` · `ios/test/run-files-transfer-typecheck.py` | 0 · 0 |
+| `swiftc -typecheck` of every `ios/TwinDesk` source, iOS 16 simulator SDK | 0 |
+
+No Xcode build, simulator or device run.
