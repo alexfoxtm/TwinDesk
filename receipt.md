@@ -22123,3 +22123,41 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: lane 797, an iPhone's microphone only from its live socket
+
+- Branch: `t3/797-phone-mic-live`, based on `5f2aad93` (fork main).
+- Code files: `mac/phone-bridge.js`, `mac/test/phone-mic-replaced-socket.js`.
+
+## What was wrong
+
+`phone.mic` and `phone.mic.state` were accepted from any iOS context. After an iPhone
+reconnect, the replaced context could still play microphone audio and change `iosMic`;
+a resumed session's fallback socket could do the same on the same context.
+
+## What changed
+
+A new `_iosLive(ctx, ws)` guard, used by both listeners in the Direct `mac/phone-bridge.js`:
+the context must be iOS, and it must be the live primary socket. With `server.current`
+absent, an unreleased context may act; when it exists, `ctx.ws` must be
+`server.current.ws`, and a provided `ws` must be that same socket. A message with no
+`ws` from the live iPhone still applies. The other phone listeners (input, ADB pair,
+mirror, sound) and `mac/mesh/phone-bridge.js` are unchanged.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`),
+`NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules`:
+
+| Check | Command | Exit |
+|---|---|---|
+| New regression | `node mac/test/phone-mic-replaced-socket.js` | 0 (`phone mic replaced socket: only the live iPhone socket plays or changes iosMic`) |
+| Same test, iOS guard removed in a scratch copy | `node mac/test/phone-mic-scratch.js` | 1 |
+| Same test, live-socket guard removed in a scratch copy | `node mac/test/phone-mic-scratch.js` | 1 |
+
+Both scratch copies were discarded. No `docs/tests.md` row names this check, so none was added.
+
+## What was not checked
+
+- No Electron launch and no device: Electron, adb, scrcpy and the phone hub are stubbed,
+  and `views` is a plain object that records `netMicAudio`.
