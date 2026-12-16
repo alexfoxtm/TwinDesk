@@ -24,7 +24,7 @@ const C = { made: 0, dropped: 0, rewrote: 0, wrote: 0, moved: 0 };
 const count = (equal) => { if (equal) C.rewrote++; else C.wrote++; };
 
 class Text {
-  constructor(text) { this.text = String(text); this.parent = null; }
+  constructor(text) { this.text = String(text); this.parentNode = null; }
   get textContent() { return this.text; }
   set textContent(v) { v = String(v); count(this.text === v); this.text = v; }
 }
@@ -33,13 +33,12 @@ class Element {
   constructor(tag) {
     this.tagName = String(tag).toUpperCase();
     this.children = [];
-    this.parent = null;
+    this.parentNode = null;
     this._text = '';
     this._class = '';
     this._attrs = {};
     this._hidden = false; this._checked = false; this._disabled = false; this._value = '';
     this.dataset = {};
-    this.listeners = {};
     this.scrollTop = 0; this.scrollHeight = 100; this.clientHeight = 100; this.offsetWidth = 100;
     this.open = false;
     C.made++;
@@ -75,10 +74,10 @@ class Element {
       if (raw == null) continue;
       const n = raw instanceof Element || raw instanceof Text ? raw : new Text(raw);
       if (n instanceof Element) {
-        if (n.parent === this) { C.moved++; this.children = this.children.filter((c) => c !== n); }
-        else if (n.parent) { C.moved++; n.parent.children = n.parent.children.filter((c) => c !== n); }
+        if (n.parentNode === this) { C.moved++; this.children = this.children.filter((c) => c !== n); }
+        else if (n.parentNode) { C.moved++; n.parentNode.children = n.parentNode.children.filter((c) => c !== n); }
       }
-      n.parent = this;
+      n.parentNode = this;
       this.children.push(n);
     }
   }
@@ -92,13 +91,13 @@ class Element {
   }
   remove() {
     if (active && this.contains(active)) active = null;
-    if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this);
-    this.parent = null;
+    if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+    this.parentNode = null;
   }
-  addEventListener(n, f) { (this.listeners[n] = this.listeners[n] || []).push(f); }
+  addEventListener(n, f) { const m = listeners.get(this) || {}; (m[n] = m[n] || []).push(f); listeners.set(this, m); }
   removeEventListener() {}
-  contains(n) { for (let x = n; x; x = x.parent) if (x === this) return true; return false; }
-  closest(sel) { for (let x = this; x; x = x.parent) if (matches(x, sel)) return x; return null; }
+  contains(n) { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
+  closest(sel) { for (let x = this; x; x = x.parentNode) if (matches(x, sel)) return x; return null; }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   querySelectorAll(sel) {
     const out = [];
@@ -124,6 +123,7 @@ function matches(e, sel) {
   return e.tagName.toLowerCase() === sel;
 }
 let active = null;
+const listeners = new WeakMap();
 
 function run() {
   const timers = [];
@@ -140,6 +140,7 @@ function run() {
     get activeElement() { return active; },
     createElement: (tag) => new Element(tag),
     createElementNS: (_, tag) => new Element(tag),
+    createTextNode: (text) => new Text(text),
     getElementById: (id) => { if (!byId.has(id)) byId.set(id, new Element(id)); return byId.get(id); },
     querySelectorAll: () => [],
     addEventListener() {},

@@ -224,7 +224,7 @@
     const keyed = inside && a.closest && a.closest('[data-k]');
     const k = keyed && box.contains(keyed) ? keyed.dataset.k : '';
     const step = [];
-    for (let n = keyed ? a : null; n && n !== keyed; n = n.parent) step.unshift([...n.parent.children].indexOf(n));
+    for (let n = keyed ? a : null; n && n !== keyed; n = n.parentNode) step.unshift([...n.parentNode.children].indexOf(n));
     const sel = inside && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd, a.selectionDirection] : null;
     const top = box.scrollTop;
     rebuild();
@@ -1499,7 +1499,7 @@
         const A = (online() ? [
           btn(tr('Show screen'), () => openViewer(), 'primary', 'display'),
           btn(tr('Send files'), () => pickFiles(), '', 'up'),
-          can.ring && btn(ringing ? tr('Stop ringing') : tr('Ring'), () => { haptic(); send({ t: 'dev.do', do: ringing ? 'ringStop' : 'ring' }); st.ringing = !ringing; renderPage(); }, ringing ? 'on' : '', 'ring'),
+          can.ring && btn(ringing ? tr('Stop ringing') : tr('Ring'), () => { haptic(); send({ t: 'dev.do', do: ringing ? 'ringStop' : 'ring' }); S.devs = { ...S.devs, state: { ...(S.devs.state || {}), ringing: !ringing } }; renderPage(); }, ringing ? 'on' : '', 'ring'),
           can.lock && btn(tr('Lock'), () => { haptic(); send({ t: 'dev.do', do: 'lock' }); toast(tr('Locking {name}', { name: pcName() })); }, '', 'lock'),
           can.sleep && btn(tr('Sleep'), () => { haptic(); send({ t: 'dev.do', do: 'sleep' }); toast(tr('Putting {name} to sleep', { name: pcName() })); }, '', 'sleep'),
           btn(tr('Disconnect'), () => disconnectHere(), '', 'stop'),
@@ -1794,22 +1794,23 @@
     const body = el('div');
     page.append(hd, body);
     // The share panel is made once and then updated: the preview video keeps playing through a push.
-    const shareSlot = el('div');
-    const restSlot = el('div');
-    body.append(shareSlot, restSlot);
-    let stage, prev, live, liveDot, liveText, idleTile, idleB, idleDesc;
-    let audio, audioRow, shareB, stopB, startB, ctl, showRow, shareBox;
+    // It is the same wrapper main has, and everything after it is rebuilt without touching it.
+    const shareWrap = ME.apple ? null : el('div');
+    if (shareWrap) body.append(shareWrap);
+    let restNodes = [];
+    const setRest = (...nodes) => { for (const n of restNodes) n.remove(); restNodes = nodes; body.append(...nodes); };
+    let stage, prev, live, liveDot, liveWords = '', idleTile, idleB, idleDesc;
+    let audio, audioRow, shareB, stopB, startB, ctl, showRow, shareCard, shareBody, shareBuilt = false;
     let restName = null;
     function buildShare() {
       prev = el('video', { class: 'present-prev', muted: true, playsinline: true, autoplay: true });
       prev.muted = true;
       liveDot = el('span', { class: 'dot' });
-      liveText = el('span');
-      live = el('div', { class: 'present-live' }, [liveDot, liveText]);
+      live = el('div', { class: 'present-live' }, [liveDot]);
       idleTile = tile('share', PAGE.send.c, 54);
       idleB = el('b');
       idleDesc = el('span', { class: 'muted' });
-      stage = el('div', { class: 'present-stage idle', onclick: () => { if (!S.scr.on && needOnline()) startScr(); } }, [prev, live, idleTile, idleB, idleDesc]);
+      stage = el('div', { class: 'present-stage idle', onclick: () => { if (!S.scr.on && needOnline()) startScr(); } });
       audio = sw((on) => { prefs.scrAudio = on; savePrefs(); });
       audioRow = row(tr('Share audio'), '', [audio]);
       shareB = btn(tr('Share another'), () => switchScr(), 'big', 'display');
@@ -1817,46 +1818,57 @@
       startB = btn(tr('Start presenting'), () => { if (needOnline()) startScr(); }, 'primary big', 'share');
       ctl = el('div', { style: 'margin:14px 0 18px;display:grid' }, [shareB, stopB, startB]);
       showRow = row(tr('Showing'), '');
-      shareBox = el('div', {}, [stage, ctl, card('', [audioRow, showRow])]);
-      shareSlot.append(shareBox);
+      shareCard = card('', [audioRow]);
+      shareBody = shareCard.lastChild;
+      shareWrap.append(stage, ctl, shareCard);
+      shareBuilt = true;
     }
     function updateShare() {
       const name = pcName();
       const on = S.scr.on;
       const vt = on && S.scr.stream && S.scr.stream.getVideoTracks()[0];
       setClass(stage, `present-stage${on ? '' : ' idle'}`);
-      setHidden(prev, !on);
-      setHidden(live, !on);
-      setHidden(idleTile, on);
-      setHidden(idleB, on);
-      setHidden(idleDesc, on);
-      // The same video element stays; only a new stream is put in it.
-      if (prev.srcObject !== (S.scr.stream || null)) {
-        prev.srcObject = S.scr.stream || null;
-        if (S.scr.stream) prev.play().catch(() => {});
+      // The page holds what main holds: the preview and the live line while presenting, the idle
+      // text when not. A redraw while presenting keeps the same preview element; it is taken out
+      // only when presenting stops.
+      if (on) {
+        if (prev.parentNode !== stage) stage.replaceChildren(prev, live);
+      } else if (idleTile.parentNode !== stage) {
+        stage.replaceChildren(idleTile, idleB, idleDesc);
       }
-      setOn(liveDot, S.scr.status === 'live');
-      setText(liveText, S.scr.status === 'live' ? tr('Live on {name}', { name }) : tr('Connecting…'));
-      setText(idleB, tr('Present to {name}', { name }));
-      setText(idleDesc, ME.os === 'android' ? tr('Shares this phone’s screen in a window there.') : tr('Choose a screen, a window or a tab. It opens in a window there.'));
-      setHidden(shareB, !on || ME.mobile);
-      setHidden(stopB, !on);
-      setHidden(startB, on);
+      if (on) {
+        // The same video element stays; only a new stream is put in it.
+        if (prev.srcObject !== S.scr.stream) {
+          prev.srcObject = S.scr.stream;
+          prev.play().catch(() => {});
+        }
+        setOn(liveDot, S.scr.status === 'live');
+        const words = S.scr.status === 'live' ? tr('Live on {name}', { name }) : tr('Connecting…');
+        if (words !== liveWords) { liveWords = words; live.replaceChildren(liveDot, words); }
+      } else {
+        setText(idleB, tr('Present to {name}', { name }));
+        setText(idleDesc, ME.os === 'android' ? tr('Shares this phone’s screen in a window there.') : tr('Choose a screen, a window or a tab. It opens in a window there.'));
+      }
+      // The buttons in the page are the ones main would have, in its order, so a push that keeps
+      // the same set keeps the same elements (and the keyboard on one).
+      const want = on ? (ME.mobile ? [stopB] : [shareB, stopB]) : [startB];
+      if (want.length !== ctl.children.length || want.some((n, i) => ctl.children[i] !== n)) ctl.replaceChildren(...want);
       setClass(ctl, on && !ME.mobile ? 'two' : 'one');
       setChecked(audio, prefs.scrAudio !== false);
       setDisabled(audio, on);
       audioRow.setHint(on ? (S.scr.stream && S.scr.stream.getAudioTracks().length ? tr('Sound is going. Change it next time you start.') : tr('No sound in this share. Change it next time you start.')) : ME.os === 'android' ? tr('Where Android allows it (Android 10 and later, for apps that let it).') : tr('The tab’s sound, or the whole computer’s where the browser offers it (Chrome and Edge on Windows and ChromeOS).'));
-      setHidden(showRow, !vt);
+      if (vt && showRow.parentNode !== shareBody) shareBody.append(showRow);
+      else if (!vt && showRow.parentNode) showRow.remove();
       if (vt) showRow.setHint(scrWhat(vt).replace(/^./, (c) => c.toUpperCase()));
     }
     return () => {
       const name = pcName();
       hd.desc(tr('Show this {device}’s screen on {name}.', { device: ME.kind, name }));
-      if (CAN_SHARE && !shareBox) buildShare();
+      if (CAN_SHARE && !shareBuilt) buildShare();
       if (restName === name) { if (CAN_SHARE) updateShare(); return; }
       restName = name;
       if (!CAN_SHARE && !ME.apple) {
-        shareSlot.replaceChildren(...(!window.isSecureContext
+        shareWrap.replaceChildren(...(!window.isSecureContext
           // Browsers hide screen sharing on a plain http page: it's the connection, not the browser.
           // The same panel as when it can present, with what it takes: the secure page.
           ? [el('div', { class: 'present-stage idle', onclick: () => go('connection') }, [tile('share', PAGE.send.c, 54), el('b', { text: tr('Present to {name}', { name }) }), el('span', { class: 'muted', text: tr('Browsers allow screen sharing only on a secure page. Set it up once, then choose a screen, a window or a tab here.') })]),
@@ -1864,7 +1876,7 @@
           : [card('', [row(tr('This browser can’t share its screen'), ME.os === 'android' ? tr('Use Chrome for Android, or AirPlay or screen casting if the computer has it turned on.') : tr('Use Chrome, Edge or Firefox, or AirPlay if this {device} has it.', { device: ME.kind }))])]));
       }
       if (ME.apple) {
-        restSlot.replaceChildren(
+        setRest(
           el('div', { class: 'hero', style: 'padding:26px 20px;text-align:center' }, [tile('cast', PAGE.send.c, 56), el('h2', { style: 'margin:14px 0 4px;font-size:20px', text: tr('AirPlay to {name}', { name }) }), el('div', { class: 'muted', text: S.pc && S.pc.os === 'mac' ? tr('{name} receives AirPlay when AirPlay Receiver is on in its System Settings.', { name }) : tr('{name} appears as an AirPlay receiver when AirPlay is enabled in TwinDesk.', { name }) })]),
           card(tr('Mirror your screen'), [el('ol', { class: 'steps' }, [
             el('li', { html: tr('Open <b>Control Center</b>.') }),
@@ -1879,7 +1891,7 @@
           card('', [row(tr('{name} is not listed', { name }), S.pc && S.pc.os === 'mac' ? tr('On {name}, open System Settings › General › AirDrop & Handoff and turn on AirPlay Receiver (Allow AirPlay for: Current User, or Everyone on the same network). Both devices must be on the same network.', { name }) : tr('Enable AirPlay in TwinDesk on {name} (AirPlay & SMB). Both devices must be on the same network, or connected with a cable.', { name }))]),
         );
       } else if (ME.os === 'android') {
-        restSlot.replaceChildren(
+        setRest(
           card('', [row(tr('TwinDesk for Android'), tr('Shares this phone’s screen and audio with {name}, and lets {name} control it.', { name }), [el('a', { class: 'btn small primary', href: 'https://github.com/alexfoxtm/TwinDesk/releases/latest', target: '_blank', rel: 'noopener', text: tr('Download') })])]),
           card(tr('Screen casting'), [el('ol', { class: 'steps' }, [
             el('li', { html: tr('Open Quick Settings and tap <b>Screen cast</b> (or Smart View).') }),
@@ -1887,13 +1899,13 @@
           ])]),
         );
       } else if (ME.os === 'mac') {
-        restSlot.replaceChildren(card('', [row(
+        setRest(card('', [row(
           tr('Install TwinDesk on this computer'),
           tr('TwinDesk shares this screen with {name} as an extended or mirrored display, with keyboard and mouse.', { name }),
           [el('a', { class: 'btn small primary', href: 'https://github.com/alexfoxtm/TwinDesk/releases', target: '_blank', rel: 'noopener', text: tr('Download') })],
         )]));
       } else {
-        restSlot.replaceChildren();
+        setRest();
       }
       if (CAN_SHARE) updateShare();
     };
@@ -2010,10 +2022,17 @@
     const ta = el('textarea', { rows: '1', placeholder: tr('Message'), enterkeyhint: 'send' });
     const sendB = el('button', { class: 'round go', type: 'submit', 'aria-label': tr('Send'), disabled: true }, [icon('send')]);
     const form = el('form', { class: 'composer' }, [el('button', { class: 'round', type: 'button', 'aria-label': tr('Attach files'), onclick: () => pickFiles(null, true) }, [icon('plus')]), ta, sendB]);
-    let grown = '';
+    let grown = '', grownFor = null;
     const grow = () => {
-      const h = Math.min(120, ta.scrollHeight) + 'px';
-      if (h !== grown) { grown = h; ta.style.height = 'auto'; ta.style.height = h; }
+      // A textarea never reports a content height below its own box, so a fixed height has to be
+      // let go before it can be measured down again. Only when the text itself changed: a state
+      // push leaves both the text and the height alone.
+      if (ta.value !== grownFor) {
+        grownFor = ta.value;
+        ta.style.height = 'auto';
+        grown = Math.min(120, ta.scrollHeight) + 'px';
+        ta.style.height = grown;
+      }
       const d = !ta.value.trim() || !online();
       if (sendB.disabled !== d) sendB.disabled = d;
     };
@@ -2203,7 +2222,7 @@
       setDisabled(on, !online());
       bg.setHint(S.alerts && S.alerts.notifs && notifPerm() === 'granted' ? tr('On. Notifications also arrive when TwinDesk is closed.') : tr('Receive these notifications when TwinDesk is closed'));
       const items = S.notifs;
-      const k = JSON.stringify(items.map((n) => [n.id, n.at, n.appName, n.app, n.title, n.subtitle, n.body, n.icon, ago(n.at)]));
+      const k = JSON.stringify([load().notifs, items.map((n) => [n.id, n.at, n.appName, n.app, n.title, n.subtitle, n.body, n.icon, ago(n.at)])]);
       if (k === listKey) return;
       listKey = k;
       keepFocus(list, () => list.replaceChildren(...(items.length ? items.map((n) => {
