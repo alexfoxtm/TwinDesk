@@ -18013,6 +18013,7 @@ The red run (exit `1`, 46 pass, 2 fail) is recorded in the source lane commit `c
 | Syntax | `node --check shared/ui-messages.js` | `0` |
 
 
+
 ---
 
 # Receipt: Deck Add space menu / updater hand-off, two review gaps (SubQ implementation sub-agent)
@@ -18090,6 +18091,7 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), `NODE_PATH=~/
 | Multi-device receive set | `node --test mac/mesh/test/dropset.test.js` | `0` |
 | Mutant: API handler cut from the send path | temp worktree at `a672d054`, `shared/localapi.js` `POST /v1/send` answers `sent` without calling `actions.send`, then `node --test mac/test/localapi-send-peer.test.js` | `1` (6 fail; first `timed out waiting for a.txt to arrive`) |
 | Syntax | `node --check mac/test/localapi-send-peer.test.js` | `0` |
+
 | Whitespace | `git diff --check` | `0` |
 
 ## Limits
@@ -19048,6 +19050,7 @@ A review of round 3 (`d6521404`) found no fault in `mac/identity.js`. Two correc
 Deleting the key before the rename, and skipping the cleanup only for a fresh identity or only for a denied decrypt, passed before these tests. Each now exits `1`.
 
 The full suite found one more test that needed the change: `mac/mesh/test/switch.test.js` starts the real `main.js` with a stand-in `electron` whose `decryptString` returned a stub, so the fresh identity failed its read-back and the one-to-one app never loaded. The stand-in now has a reversible `safeStorage`. Exit `1` before, `0` after; the product code is unchanged.
+
 
 
 

@@ -84,7 +84,13 @@ function makeNode(tag, doc) {
         if (c && typeof c === 'object') { c.parentNode = n; children.push(c); } else children.push(String(c));
       }
     },
-    replaceChildren(...items) { children.length = 0; n.append(...items); },
+    // Removing a child detaches it, as the real DOM does: an isConnected walk must not reach
+    // the document through a stale parent pointer.
+    replaceChildren(...items) {
+      for (const c of children) if (c && typeof c === 'object') c.parentNode = null;
+      children.length = 0;
+      n.append(...items);
+    },
     querySelector(sel) { return n.querySelectorAll(sel)[0] || null; },
     querySelectorAll(sel) { return descendants(n).filter((x) => matchSel(x, sel)); },
     contains(x) { return x === n || children.some((c) => c && typeof c.contains === 'function' && c.contains(x)); },
@@ -93,7 +99,16 @@ function makeNode(tag, doc) {
       for (let cur = n; cur; cur = cur.parentNode) if (cur.matches && cur.matches(sel)) return cur;
       return null;
     },
-    getClientRects() { return []; },
+    // Connected means the whole parent chain ends at the document's body or head, as in a
+    // browser; a node a redraw replaced is detached even if something still points at it.
+    get isConnected() {
+      let cur = n;
+      while (cur.parentNode) cur = cur.parentNode;
+      const doc = n.ownerDocument;
+      return !!doc && (cur === doc.body || cur === doc.head);
+    },
+    // A browser gives a box to a connected, visible node and none to a detached or hidden one.
+    getClientRects() { return n.hidden || !n.isConnected ? [] : [{}]; },
     getBoundingClientRect() { return { left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 }; },
     addEventListener() {},
     removeEventListener() {},
@@ -120,8 +135,12 @@ function makeDocument() {
     createElement: (tag) => makeNode(tag, document),
     addEventListener() {},
     removeEventListener() {},
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
+    querySelector(sel) { return document.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) { return [...descendants(document.body), ...descendants(document.head)].filter((x) => matchSel(x, sel)); },
+    contains(x) {
+      for (let cur = x; cur; cur = cur.parentNode) if (cur === document.body || cur === document.head) return true;
+      return false;
+    },
     // The updater's banner asks for it; no content here means it draws no banner.
     getElementById() { return null; },
   };
@@ -185,13 +204,16 @@ function mount(rawLayout, caps = {}) {
   });
   vm.runInContext(fs.readFileSync(filename, 'utf8'), context);
   const body = makeNode('div', document);
-  def.build(body)({ deck: { layout, can: [], caps, platform: 'mac', surface: ['Pixel'] } });
+  document.body.append(body);
+  const update = def.build(body);
+  const state = (layoutNow, capsNow = caps) => ({ deck: { layout: layoutNow, can: [], caps: capsNow, platform: 'mac', surface: ['Pixel'] } });
+  update(state(layout));
   const byClass = (root, c) => descendants(root).find((n) => n.classList.contains(c)) || null;
   // The menu lives on <body>; a redraw replaces both it and the trigger inside the spaces bar.
   const trigger = () => byClass(body, 'deck-chip-add');
   const menu = () => document.body.children.find((n) => n && n.classList && n.classList.contains('deck-menu')) || null;
   const items = () => menu().querySelectorAll('.deck-menu-item');
-  return { document, saved, layout, body, trigger, menu, items, context, window };
+  return { document, saved, layout, body, trigger, menu, items, context, window, update, state };
 }
 
 const deckLayout = () => ({
@@ -203,6 +225,10 @@ const deckLayout = () => ({
 });
 
 const open = (d) => { d.trigger().onclick({ stopPropagation() {} }); };
+const loadUpdater = (d) => {
+  vm.runInContext(fs.readFileSync(require.resolve('../ui-updater-modal.js'), 'utf8'), d.context);
+  return d.window.UpdaterModal;
+};
 
 test('the add-space trigger says whether its menu is open', () => {
   const d = mount(deckLayout());
@@ -298,4 +324,54 @@ test('the updater opening above a focused item collapses the menu and keeps the 
   modal.hide();
   assert.equal(overlay.hidden, true, 'the dialog is closed');
   assert.equal(d.document.activeElement, d.trigger(), 'the keyboard returns to the trigger, not to the item the dialog detached');
+});
+
+test('a dialog opening while the menu is open collapses it even when the keyboard is elsewhere', () => {
+  const d = mount(deckLayout());
+  open(d);
+  // Tabbed out of the menu: the menu is still open, but no item has the keyboard.
+  const elsewhere = d.body.querySelectorAll('[role="tab"]')[0];
+  elsewhere.focus();
+  assert.equal(d.document.activeElement === elsewhere, true, 'a page control has the keyboard');
+  const modal = loadUpdater(d);
+  modal.show({ latest: '3.3.5-1', current: '3.3.4-168', releaseNotes: 'x' });
+  assert.equal(d.menu().classList.contains('open'), false, 'the open menu steps aside anyway');
+  assert.equal(d.trigger().getAttribute('aria-expanded'), 'false', 'the trigger says it is collapsed');
+  modal.hide();
+  assert.equal(d.document.activeElement === elsewhere, true, 'the keyboard returns where it was, not to the trigger');
+});
+
+test('a dialog returns to the live trigger after a redraw replaced the one it captured', () => {
+  const d = mount(deckLayout());
+  open(d);
+  const old = d.trigger();
+  const modal = loadUpdater(d);
+  modal.show({ latest: '3.3.5-1', current: '3.3.4-168', releaseNotes: 'x' });
+  const next = deckLayout();
+  next.spaces[0].name = 'Renamed';
+  d.update(d.state(next));
+  const live = d.trigger();
+  // Nodes are compared by identity as booleans: a failed assert.equal on two node graphs
+  // spends its time formatting them instead of reporting the failure.
+  assert.equal(live !== old, true, 'the redraw rebuilt the trigger');
+  assert.equal(old.isConnected, false, 'the captured trigger is detached');
+  assert.equal(live.isConnected, true, 'the live trigger is in the page');
+  modal.hide();
+  assert.equal(d.document.activeElement === live, true, 'the keyboard goes to the live trigger, not the detached one');
+});
+
+test('a dialog with no usable trigger falls back inside the Deck, never the page body', () => {
+  const d = mount(deckLayout());
+  open(d);
+  const modal = loadUpdater(d);
+  modal.show({ latest: '3.3.5-1', current: '3.3.4-168', releaseNotes: 'x' });
+  const next = deckLayout();
+  next.spaces[0].name = 'Renamed';
+  d.update(d.state(next));
+  d.trigger().disabled = true; // the live trigger is there but cannot take the keyboard
+  modal.hide();
+  const fallback = d.body.querySelector('[data-return-fallback]');
+  assert.ok(fallback, 'the Deck marks a fallback');
+  assert.equal(d.document.activeElement === fallback, true, 'a visible Deck control takes the keyboard');
+  assert.equal(d.document.activeElement === d.document.body, false, 'never the page body');
 });
