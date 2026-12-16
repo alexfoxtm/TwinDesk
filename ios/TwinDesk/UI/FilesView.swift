@@ -62,11 +62,11 @@ struct FilesView: View {
                 }
             } right: {
                 if !core.files.batches.isEmpty {
-                    // Built once here, not once per row: each Cancel is then a lookup.
-                    let cancels = cancelLabels()
+                    // Built once here, not once per row: each Cancel and progress bar is then a lookup.
+                    let labels = transferLabels()
                     SectionTitle(text: tr("Transfers"))
                     VStack(spacing: 14) {
-                        ForEach(core.files.batches.prefix(30), id: \.rowID) { b in transfer(b, cancels) }
+                        ForEach(core.files.batches.prefix(30), id: \.rowID) { b in transfer(b, labels) }
                     }
                     .glassCard()
                 }
@@ -108,7 +108,7 @@ struct FilesView: View {
         .disabled(!core.connected)
     }
 
-    private func transfer(_ b: Files.Batch, _ cancels: [UUID: String]) -> some View {
+    private func transfer(_ b: Files.Batch, _ labels: TransferLabelMap) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             // The name gives way first; the state and Cancel keep their size. When even those do
             // not fit (an accessibility size in a narrow Split View), they move under the name.
@@ -118,7 +118,7 @@ struct FilesView: View {
                     transferName(b)
                     Spacer(minLength: 8)
                     transferState(b).fixedSize()
-                    transferCancel(b, cancels).fixedSize()
+                    transferCancel(b, labels.cancel).fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -128,11 +128,16 @@ struct FilesView: View {
                     HStack(spacing: 8) {
                         transferState(b)
                         Spacer(minLength: 8)
-                        transferCancel(b, cancels)
+                        transferCancel(b, labels.cancel)
                     }
                 }
             }
-            if !b.finished { ProgressView(value: b.progress) }
+            if !b.finished {
+                // The native progress value stays; only the label is ours, so VoiceOver says
+                // which transfer this bar belongs to and still reads the percentage.
+                ProgressView(value: b.progress)
+                    .accessibilityLabel(labels.progress[b.rowID] ?? tr("Transfers"))
+            }
             Text(ByteCountFormatter.string(fromByteCount: b.bytes, countStyle: .file) + (b.count > 1 ? tr(" · {count} items", ["count": b.count]) : ""))
                 .font(.caption2).foregroundStyle(.secondary)
         }
@@ -169,10 +174,16 @@ struct FilesView: View {
         }
     }
 
-    // The accessibility label for every running send, in one pass per page render: the rows
-    // then look theirs up instead of rebuilding the group for each Cancel. Leaf only, oldest
-    // first, and numbered when two sends' labels would otherwise read alike.
-    private func cancelLabels() -> [UUID: String] {
+    // What one row's controls read: the Cancel label (outgoing only) and the progress bar's.
+    struct TransferLabelMap {
+        var cancel: [UUID: String] = [:]
+        var progress: [UUID: String] = [:]
+    }
+
+    // The labels for every running transfer, in one pass per page render: the rows then look
+    // theirs up instead of rebuilding the group for each control. Leaf only, oldest first, and
+    // numbered when two transfers would otherwise read alike.
+    private func transferLabels() -> TransferLabelMap {
         let leaf: (Files.Batch) -> String = { batch in
             let name = (batch.name as NSString).lastPathComponent
             return name.isEmpty ? batch.name : name
@@ -183,38 +194,62 @@ struct FilesView: View {
         let spoken: (String) -> String = { text in
             text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         }
-        // Oldest first, so a number is the send's place in the order they started.
-        let active = Array(core.files.batches.filter { $0.dir == "out" && !$0.finished }.reversed())
-        // One leaf read per send, then counts and places by spoken name. A label is a lookup,
-        // never a rescan of every send.
-        let leaves = Dictionary(active.map { ($0.rowID, leaf($0)) }, uniquingKeysWith: { first, _ in first })
-        let keys = leaves.mapValues(spoken)
-        let counts = keys.values.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
-        var seen: [String: Int] = [:]
-        let places = active.reduce(into: [UUID: Int]()) { places, batch in
-            let key = keys[batch.rowID] ?? spoken(leaf(batch))
-            let place = (seen[key] ?? 0) + 1
-            seen[key] = place
-            places[batch.rowID] = place
+        // Oldest first, so a number is the transfer's place in the order it started. One leaf
+        // read per transfer, then counts and places by spoken name: a label is a lookup, never
+        // a rescan of every transfer.
+        func named(_ active: [Files.Batch]) -> [(batch: Files.Batch, name: String, place: Int, same: Int)] {
+            let leaves = Dictionary(active.map { ($0.rowID, leaf($0)) }, uniquingKeysWith: { first, _ in first })
+            let keys = leaves.mapValues(spoken)
+            let counts = keys.values.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+            var seen: [String: Int] = [:]
+            let places = active.reduce(into: [UUID: Int]()) { places, batch in
+                let key = keys[batch.rowID] ?? spoken(leaf(batch))
+                let place = (seen[key] ?? 0) + 1
+                seen[key] = place
+                places[batch.rowID] = place
+            }
+            return active.map { batch in
+                let name = leaves[batch.rowID] ?? leaf(batch)
+                return (batch, name, places[batch.rowID] ?? 1, counts[keys[batch.rowID] ?? spoken(name)] ?? 1)
+            }
         }
-        // Two sends can share a leaf name (or an item count), so number those that do.
-        let base: (Files.Batch) -> String = { batch in
-            let name = leaves[batch.rowID] ?? leaf(batch)
-            let plain = tr("Cancel sending {name}", ["name": name])
-            guard let same = counts[keys[batch.rowID] ?? spoken(name)], same > 1, let place = places[batch.rowID] else { return plain }
-            return tr("Cancel sending {name} ({index} of {count})", ["name": name, "index": place, "count": same])
+        // Two transfers can share a leaf name (or an item count), so number those that do.
+        // `render` is the template the collision check compares, so each control is numbered
+        // by the labels it will actually read: a numbered name can equal another transfer's
+        // plain name ("2 items (1 of 2)"), and then every transfer is numbered by its place.
+        func rendered(_ rows: [(batch: Files.Batch, name: String, place: Int, same: Int)],
+                      render: (String, (Int, Int)?) -> String) -> [(batch: Files.Batch, name: String, ordinal: (Int, Int)?)] {
+            let ordinal: (Int, Int) -> (Int, Int)? = { place, same in same > 1 ? (place, same) : nil }
+            let bases = rows.map { render($0.name, ordinal($0.place, $0.same)) }
+            let renumbered = Set(bases.map(spoken)).count < bases.count
+            return rows.enumerated().map { index, row in
+                (row.batch, row.name, renumbered ? (index + 1, rows.count) : ordinal(row.place, row.same))
+            }
         }
-        let bases = active.map(base)
-        // A numbered name can equal another send's plain name ("2 items (1 of 2)"), so when
-        // any two labels collide once whitespace is collapsed, number every active send by
-        // its unique place.
-        let renumbered = Set(bases.map(spoken)).count < bases.count
-        return active.enumerated().reduce(into: [UUID: String]()) { labels, pair in
-            let (index, batch) = pair
-            labels[batch.rowID] = renumbered
-                ? tr("Cancel sending {name} ({index} of {count})", ["name": leaf(batch), "index": index + 1, "count": active.count])
-                : bases[index]
+        let running: (String) -> [Files.Batch] = { dir in
+            Array(core.files.batches.filter { $0.dir == dir && !$0.finished }.reversed())
         }
+        let progress: (String, String, (Int, Int)?) -> String = { dir, name, ordinal in
+            let base = dir == "in" ? tr("Receiving {file}", ["file": name]) : tr("Sending {file}", ["file": name])
+            guard let ordinal = ordinal else { return base }
+            return base + tr(" ({index} of {count})", ["index": ordinal.0, "count": ordinal.1])
+        }
+        let cancelling: (String, (Int, Int)?) -> String = { name, ordinal in
+            guard let ordinal = ordinal else { return tr("Cancel sending {name}", ["name": name]) }
+            return tr("Cancel sending {name} ({index} of {count})", ["name": name, "index": ordinal.0, "count": ordinal.1])
+        }
+        var labels = TransferLabelMap()
+        let sends = named(running("out"))
+        for row in rendered(sends, render: cancelling) {
+            labels.cancel[row.batch.rowID] = cancelling(row.name, row.ordinal)
+        }
+        for row in rendered(sends, render: { progress("out", $0, $1) }) {
+            labels.progress[row.batch.rowID] = progress("out", row.name, row.ordinal)
+        }
+        for row in rendered(named(running("in")), render: { progress("in", $0, $1) }) {
+            labels.progress[row.batch.rowID] = progress("in", row.name, row.ordinal)
+        }
+        return labels
     }
 
     // The Files app at our folder (its shareddocuments:// address).

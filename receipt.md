@@ -14018,3 +14018,55 @@ So the preserved range catches both a pointer that never moves and one that is n
 - Only that case is deterministic. The other cases in the file, including the Bluetooth case with 25/80 ms waits, still use real timers and can be slow or flaky under load; they were left alone per scope.
 - The count (13) is observed, not pinned; the preserved 4-16 range is the assertion.
 - No devices or screen input, contacts, real data, signing, push, stash, delegation or heavy builds. The Git actions are the fast-forward and one local commit.
+
+# Receipt: iOS Files progress bars name their transfer (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-b880dd30-b0f18d5e5de0d43e`, clean at `94eb6cd1` and fast-forwarded to `f3fa942e` before the change. Local branch `t3/localized-batch-progress-label`. No push.
+- Task: the progress indicator in `ios/TwinDesk/UI/FilesView.swift` had no accessibility label, so VoiceOver read a bare percentage for every running transfer. Verified missing first: no `ProgressView` in the file carried `.accessibilityLabel`, and the new fixture assertion failed at the base source before any Swift changed.
+
+## What changed
+
+- `ios/TwinDesk/UI/FilesView.swift`: `cancelLabels() -> [UUID: String]` became `transferLabels() -> TransferLabelMap` with a `cancel` map and a `progress` map. The leaf-name, whitespace-collapsed count, place and collision-renumber logic is one shared pass (`named` then `rendered`), so the outgoing group is read once and both controls are numbered from the same leaves. Cancel renders from the same two templates as before; the progress bar renders `Sending {file}` or `Receiving {file}`, plus ` ({index} of {count})` only when the transfer is numbered. Incoming transfers are numbered among themselves with the same logic. `transfer` takes the map, and the `ProgressView(value: b.progress)` keeps SwiftUI's native value; only `.accessibilityLabel` was added.
+- `ios/TwinDesk/Lang/*.json` (8 catalogs): the ordinal suffix ` ({index} of {count})`, using the translations the shared catalogs already ship (Chinese and Turkish keep the slash form their numbered Cancel template uses).
+- `ios/test/run-files-view.py`: the regression, written first. It shadows `accessibilityLabel` on the recording `ProgressView` so progress labels are recorded apart from Cancel labels. It asserts the bar keeps its native value, names its send or receive by leaf, never a path or row id, numbers same-named transfers per direction (`1 of 2`, `2 of 2`), keeps a send and a receive of one name apart, numbers whitespace twins distinctly once collapsed, and draws no label for a finished transfer. Per shipped catalog it asserts the exact progress label from the raw catalog templates, independently of `tr`, for a plain send, a folder path, an incoming transfer, three whitespace twins and two shared leaves, and that the labels stay distinct once whitespace is collapsed. Existing Cancel assertions are unchanged.
+- `ios/test/run-files-transfer-typecheck.py`: the pinned row declarations follow the new names.
+- `docs/tests.md`: the two Files rows now describe `transferLabels`, the progress label and the untouched native value; the translation row's text count is 1196.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Red at the base source | `python3 ios/test/run-files-view.py` with the new assertion | `1` (one FAIL: the progress bar is labelled for its transfer; all other checks passed) |
+| iOS Files fixture | `python3 ios/test/run-files-view.py` | `0` |
+| Files page typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | `0` |
+| iOS translations | `~/orca/tmp/node-22.24.0/bin/node shared/test/ios-i18n.js` | `0` (`1196 texts in 8 languages, placeholders checked`) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- SwiftUI is stubbed in the fixture: no layout, rendering, spoken VoiceOver, real progress announcement, device or Split View resize is exercised. The label and the retained native value are asserted, not heard.
+- The ordinal suffix is a new iOS catalog entry filled with the shared catalogs' existing translations; no native speaker reviewed it. German and Turkish word order around the suffix differs from their Cancel template, which is why each control runs its own collision check.
+- Only the three checks above ran, not the full hosted gate.
+- No device or screen input, real data, contact, signing, push, stash, delegation or heavy build was used; the only scratch is the fixture's own temporary harness under `~/orca/tmp`.
+
+# Receipt: iOS Files progress labels integrated onto the fork release branch (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-f78470cc-c8fbb2e01bcb15bd`, clean at `94eb6cd1` and fast-forwarded with `git merge --ff-only 9f3522f4` to `9f3522f4`. Local branch `t3/ios-files-progress-labels`. No push.
+- Integrated only the reviewed `f3fa942e..bf0ec0b9` iOS Files progress-labels delta, as exact blobs from `bf0ec0b9` (`git checkout bf0ec0b9 -- …`), verified with `git hash-object` against `git rev-parse bf0ec0b9:<path>` for all 11 files: `ios/TwinDesk/UI/FilesView.swift`, `ios/test/run-files-view.py`, `ios/test/run-files-transfer-typecheck.py` and the 8 `ios/TwinDesk/Lang/*.json` catalogs.
+- Kept every fork doc and receipt already on the branch: the source `docs/tests.md` file was not checked out. Its three iOS Files rows were updated in place (`transferLabels` and its map; the translation count 1196), with one clarification: a reachable literal ordinal-looking name is exact-asserted for Cancel only, while its progress labels are checked for uniqueness. The source receipt section was appended to `receipt.md` once.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| iOS Files fixture | `python3 ios/test/run-files-view.py` | `0` |
+| Files page typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | `0` |
+| iOS translations | `~/orca/tmp/node-22.24.0/bin/node shared/test/ios-i18n.js` | `0` (`1196 texts in 8 languages, placeholders checked`) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- SwiftUI is stubbed in the fixture: no layout, rendering, spoken VoiceOver, real progress announcement, device or Split View resize is exercised.
+- The translation count is a source scan; the ordinal suffix's wording was not reviewed by a native speaker.
+- Only the three checks above ran, not the full hosted gate.
+- No device or screen input, real data, contacts, signing, push, stash, delegation or heavy build was used; the only Git actions are the fast-forward and one local commit.

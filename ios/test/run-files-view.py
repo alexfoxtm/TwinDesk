@@ -10,13 +10,13 @@ body itself is pinned in the production text: it must keep PageScroll, and the R
 folder caption must keep wrapping with no line limit.
 
 What the stubs can see: which views are built, the whole name handed to Text, the two-line
-limit and middle truncation, every Cancel button and the batch it cancels, the state words and
-the progress value. The Cancel rows also run once per shipped catalog (Lang/<code>.json) against
-the production tr, so the localized templates are exercised, not only English; the expected
-labels are filled from the raw catalog templates here, independently of tr, so a tr that
-returns its key cannot move the expectation with the actual label. What they cannot: layout,
-rendering, VoiceOver, a device or a Split View resize. Those stay in the receipt as visual
-limits.
+limit and middle truncation, every Cancel button and the batch it cancels, the progress bar's
+native value and its label, the state words. The row labels also run once per shipped catalog
+(Lang/<code>.json) against the production tr, so the localized templates are exercised, not only
+English; the expected labels are filled from the raw catalog templates here, independently of
+tr, so a tr that returns its key cannot move the expectation with the actual label. What they
+cannot: layout, rendering, VoiceOver, a device or a Split View resize. Those stay in the receipt
+as visual limits.
 
 Run from the repository root: python3 ios/test/run-files-view.py
 """
@@ -35,12 +35,13 @@ LANG = os.path.join(ROOT, "ios", "TwinDesk", "Lang")
 # exactly four spaces and a brace.
 DECLARATIONS = {
     "sendButtons": "    private var sendButtons: some View {",
-    "transfer": "    private func transfer(_ b: Files.Batch, _ cancels: [UUID: String]) -> some View {",
+    "transfer": "    private func transfer(_ b: Files.Batch, _ labels: TransferLabelMap) -> some View {",
     "transferIcon": "    private func transferIcon(_ b: Files.Batch) -> some View {",
     "transferName": "    private func transferName(_ b: Files.Batch) -> some View {",
     "transferState": "    private func transferState(_ b: Files.Batch) -> some View {",
     "transferCancel": "    @ViewBuilder private func transferCancel(_ b: Files.Batch, _ cancels: [UUID: String]) -> some View {",
-    "cancelLabels": "    private func cancelLabels() -> [UUID: String] {",
+    "TransferLabelMap": "    struct TransferLabelMap {",
+    "transferLabels": "    private func transferLabels() -> TransferLabelMap {",
 }
 
 # The page body is pinned in the production text, not compiled: the harness stubs only the
@@ -190,6 +191,7 @@ struct Spacer: View {
 struct ProgressView: View {
     init(value: Double) { events.append("progress:\(value)") }
     var body: some View { EmptyView() }
+    func accessibilityLabel(_ label: String) -> ProgressView { events.append("progressLabel:\(label)"); return self }
 }
 
 struct HStack<Content: View>: View {
@@ -271,6 +273,8 @@ struct Harness {
 
 __SEND_BUTTONS__
 
+__TRANSFER_LABEL_MAP__
+
 __TRANSFER__
 
 __TRANSFER_ICON__
@@ -281,15 +285,17 @@ __TRANSFER_STATE__
 
 __TRANSFER_CANCEL__
 
-__CANCEL_LABELS__
+__TRANSFER_LABELS__
 }
 
 extension Harness {
     func testSendButtons() -> some View { sendButtons }
-    func testTransfer(_ b: Files.Batch) -> some View { transfer(b, cancelLabels()) }
-    func testTransfer(_ b: Files.Batch, _ labels: [UUID: String]) -> some View { transfer(b, labels) }
-    func testCancel(_ b: Files.Batch) -> some View { transferCancel(b, cancelLabels()) }
-    func testCancelLabels() -> [UUID: String] { cancelLabels() }
+    func testTransfer(_ b: Files.Batch) -> some View { transfer(b, transferLabels()) }
+    func testTransfer(_ b: Files.Batch, _ labels: TransferLabelMap) -> some View { transfer(b, labels) }
+    func testCancel(_ b: Files.Batch) -> some View { transferCancel(b, transferLabels().cancel) }
+    func testTransferLabels() -> TransferLabelMap { transferLabels() }
+    func testProgressLabels() -> [UUID: String] { transferLabels().progress }
+    func testCancelLabels() -> [UUID: String] { transferLabels().cancel }
 }
 
 var failures = 0
@@ -323,6 +329,7 @@ check(events.filter { $0 == "text:\(longName)" }.count == 2, "the whole 194-unit
 check(events.filter { $0 == "lineLimit:Optional(2)" }.count == 2, "the name is limited to two lines in both variants")
 check(events.filter { $0 == "truncate:middle" }.count == 2, "the name truncates in the middle, keeping the extension")
 check(events.contains("progress:0.25"), "the progress bar follows the batch")
+check(events.contains { $0.hasPrefix("progressLabel:") }, "the progress bar is labelled for its transfer")
 check(events.contains("text:25%"), "the state shows the truncated percent")
 check(buttonLabels == ["Cancel", "Cancel"], "each row variant offers Cancel for an unfinished send")
 for action in buttonActions { action() }
@@ -462,15 +469,15 @@ let listReads: (Int) -> Int = { n in
     }
     core.files.batches = Array(sends.reversed()) // newest first, as the page keeps them
     nameReads = 0
-    let labels = h.testCancelLabels()
+    let labels = h.testTransferLabels()
     for b in sends { _ = h.testTransfer(b, labels) }
     core.files.batches = []
     return nameReads
 }
 // A row also reads its own name for the two variants' Text, so the budget is one leaf per send
 // plus two names per row in the ordinary case, where no two labels collide; a labels pass
-// rebuilt per row would read a leaf per row per send. A collision rereads each leaf once more,
-// which the +4 slack and the two-per-send bounds above cover.
+// rebuilt per row would read a leaf per row per send. The +4 slack covers the collision branch,
+// which reuses the cached leaves and never rescans the list.
 let list30 = listReads(30)
 let list60 = listReads(60)
 print("measured: \(list30) leaf reads for the 30-row list, \(list60) for 60")
@@ -478,10 +485,10 @@ check(list30 <= 30 + 2 * 30 + 4, "30 rows: the list reads each leaf once, not on
 check(list60 <= 60 + 2 * 60 + 4, "60 rows: the list reads each leaf once, not once per row")
 check(list60 <= 2 * list30 + 4, "list leaf reads grow with the sends, not rows times sends")
 
-// ---- colliding labels: the renumber branch rereads each leaf, still two per send ----
+// ---- colliding labels: the renumber branch reuses the cached leaves, two per send at most ----
 // A numbered name can equal another send's plain name ("2 items (1 of 2)"), which turns on the
-// renumber-everything branch. That pass reads each leaf again, so the ordinary one-read claim
-// does not hold there; the bound is the same two per send the single-Cancel checks allow.
+// renumber-everything branch. It reuses the names read once above, so the bound stays the same
+// two per send the single-Cancel checks allow.
 let collisionReads: (Int) -> Int = { n in
     var sends = (0..<(n - 3)).map { i in
         Files.Batch(id: "out-other-\(i)", dir: "out", name: "folder\(i)/file\(i).bin", count: 1, bytes: 10)
@@ -532,10 +539,53 @@ _ = h.testTransfer(incoming)
 check(buttonLabels.isEmpty, "an incoming batch offers no Cancel")
 check(events.filter { $0.hasPrefix("image:arrow.down") }.count == 2, "an incoming batch shows its direction")
 
+// ---- progress bars name their transfer, keep the native value, and never a path ----
+// The bar keeps SwiftUI's own value (the percentage VoiceOver reads); only its label is ours.
+let progressOf: (Files.Batch) -> [String] = { b in
+    events = []
+    _ = h.testTransfer(b)
+    return events.filter { $0.hasPrefix("progressLabel:") }.map { String($0.dropFirst("progressLabel:".count)) }
+}
+var barSend = Files.Batch(id: "out-bar", dir: "out", name: "Photos/IMG_0001.HEIC", count: 1, bytes: 100)
+barSend.got = 25
+core.files.batches = [barSend]
+let barLabels = progressOf(barSend)
+check(barLabels == ["Sending IMG_0001.HEIC"], "a progress bar names its send by leaf")
+check(events.contains("progress:0.25"), "a labelled progress bar keeps its native value")
+check(!barLabels.contains { $0.contains("/") || $0.contains("out-bar") }, "a progress label never exposes a path or id")
+
+var barTwinA = Files.Batch(id: "out-bar-a", dir: "out", name: "IMG_0001.HEIC", count: 1, bytes: 10)
+var barTwinB = Files.Batch(id: "out-bar-b", dir: "out", name: "Backup/IMG_0001.HEIC", count: 1, bytes: 10)
+core.files.batches = [barTwinB, barTwinA] // newest first; barTwinA started first
+check(progressOf(barTwinA) == ["Sending IMG_0001.HEIC (1 of 2)"], "the first of two same-named sends is 1 of 2")
+check(progressOf(barTwinB) == ["Sending IMG_0001.HEIC (2 of 2)"], "the second of two same-named sends is 2 of 2")
+check(progressOf(barTwinA) != progressOf(barTwinB), "two same-named sends have different progress labels")
+
+var barInA = Files.Batch(id: "in-bar-a", dir: "in", name: "photo.heic", count: 1, bytes: 10)
+var barInB = Files.Batch(id: "in-bar-b", dir: "in", name: "photo.heic", count: 1, bytes: 10)
+core.files.batches = [barInB, barInA]
+check(progressOf(barInA) == ["Receiving photo.heic (1 of 2)"], "an incoming progress bar says Receiving, 1 of 2")
+check(progressOf(barInB) == ["Receiving photo.heic (2 of 2)"], "the second incoming is 2 of 2")
+
+var mixOut = Files.Batch(id: "out-mix", dir: "out", name: "same.bin", count: 1, bytes: 10)
+var mixIn = Files.Batch(id: "in-mix", dir: "in", name: "same.bin", count: 1, bytes: 10)
+core.files.batches = [mixIn, mixOut]
+check(progressOf(mixOut) == ["Sending same.bin"] && progressOf(mixIn) == ["Receiving same.bin"],
+      "a send and a receive of one name read differently")
+
+core.files.batches = [q1c, q1b, q1a] // newest first; q1a started first
+check(Set([progressOf(q1a), progressOf(q1b), progressOf(q1c)].compactMap { $0.first }.map(flat)).count == 3,
+      "whitespace twins get three progress labels once collapsed")
+core.files.batches = []
+
+var barDone = Files.Batch(id: "out-bar-done", dir: "out", name: "done.pdf", count: 1, bytes: 10)
+barDone.finished = true
+check(progressOf(barDone).isEmpty, "a finished transfer has no progress label")
+
 // ---- localized Cancel labels: the shipped catalogs and the production tr ----
 // The checks above run English through the production tr with an empty catalog. From here
 // tr() reads ios/TwinDesk/Lang/<code>.json through the catalog stub. Only the label map
-// cancelLabels() returns is exercised, not the Cancel Button or its fallback, and every send's
+// transferLabels() returns is exercised, not the Cancel Button or its fallback, and every send's
 // exact label is asserted by rowID: a template replaced by English fails even though it still
 // contains the file name.
 let langDir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : ""
@@ -571,7 +621,7 @@ let fill: (String, [String: String]) -> String = { template, vars in
     return out + String(rest)
 }
 // The exact label the shipped catalog gives a send, built from the raw catalog template with
-// the substitution above, not from tr() and not from cancelLabels()'s own template choices.
+// the substitution above, not from tr() and not from transferLabels()'s own template choices.
 let plainLabel: (String) -> String = { name in fill(catalogText(plainKey), ["name": name]) }
 let numberedLabel: (String, Int, Int) -> String = { name, index, count in
     fill(catalogText(numberedKey), ["name": name, "index": String(index), "count": String(count)])
@@ -606,6 +656,46 @@ let literalSuffix: (String) -> String? = { name in
     }
     return nil
 }
+let sendingKey = "Sending {file}"
+let receivingKey = "Receiving {file}"
+let ordinalKey = " ({index} of {count})"
+// The exact progress label the shipped catalog gives a running transfer: its own
+// Sending/Receiving template, then the ordinal suffix only when the transfer is numbered.
+let progressLabel: (String, String, (Int, Int)?) -> String = { dir, name, ordinal in
+    let base = fill(catalogText(dir == "in" ? receivingKey : sendingKey), ["file": name])
+    guard let ordinal = ordinal else { return base }
+    return base + fill(catalogText(ordinalKey), ["index": String(ordinal.0), "count": String(ordinal.1)])
+}
+// Every running transfer must have exactly one progress entry, none missing, and it must read
+// the expected label. The expected label comes from the raw catalog, so an English-only label
+// fails.
+let exactProgress: (String, String, [String], [(Int, Int)?]) -> Void = { code, dir, names, ordinals in
+    let rows = names.enumerated().map {
+        Files.Batch(id: "progress-\(code)-\(dir)-\($0.offset)", dir: dir, name: $0.element, count: 1, bytes: 10)
+    }
+    core.files.batches = Array(rows.reversed()) // newest first, as the page keeps them
+    let map = h.testProgressLabels()
+    core.files.batches = []
+    let missing = rows.enumerated().filter { map[$0.element.rowID] == nil }.map { $0.offset }
+    check(missing.isEmpty && map.count == rows.count,
+          "\(code): \(dir) progress labels every rowID once, none missing")
+    for (i, batch) in rows.enumerated() {
+        let expected = progressLabel(dir, leafOf(batch.name), ordinals[i])
+        check(map[batch.rowID] == expected, "\(code): \(dir) progress row \(i) reads exactly \(expected)")
+    }
+}
+// No two running transfers may read alike once a screen reader collapses their whitespace.
+let progressDistinct: (String, [String]) -> Void = { code, names in
+    let rows = names.enumerated().map {
+        Files.Batch(id: "progress-distinct-\(code)-\($0.offset)", dir: "out", name: $0.element, count: 1, bytes: 10)
+    }
+    core.files.batches = Array(rows.reversed())
+    let map = h.testProgressLabels()
+    core.files.batches = []
+    let heard = rows.compactMap { map[$0.rowID] }.map(flat)
+    check(heard.count == rows.count && Set(heard).count == rows.count,
+          "\(code): progress labels for \(names) stay distinct once collapsed")
+}
 
 for code in ["de", "es", "he", "pt-BR", "ru", "tr", "zh-CN", "zh-TW"] {
     loadCatalog(code)
@@ -619,8 +709,16 @@ for code in ["de", "es", "he", "pt-BR", "ru", "tr", "zh-CN", "zh-TW"] {
                 [numberedLabel(twins[0], 1, 3), numberedLabel(twins[1], 2, 3), numberedLabel(twins[2], 3, 3)])
     let shared = ["IMG_0001.HEIC", "IMG_0001.HEIC"]
     exactLabels(code, "ordinal", shared, [numberedLabel(shared[0], 1, 2), numberedLabel(shared[1], 2, 2)])
+    check(catalogText(ordinalKey) != ordinalKey, "\(code): the catalog translates the ordinal suffix")
+    exactProgress(code, "out", ["report.pdf"], [nil])
+    exactProgress(code, "out", ["Photos/IMG_0001.HEIC"], [nil])
+    exactProgress(code, "in", ["photo.heic"], [nil])
+    exactProgress(code, "out", twins, [(1, 3), (2, 3), (3, 3)])
+    exactProgress(code, "in", shared, [(1, 2), (2, 2)])
+    progressDistinct(code, shared)
     if let literal = literalSuffix("2 items") {
         let names = ["2 items", "2 items", literal]
+        progressDistinct(code, names)
         let leaves = names.map(leafOf)
         let bases = [numberedLabel(leaves[0], 1, 2), numberedLabel(leaves[1], 2, 2), plainLabel(leaves[2])]
         let renumbered = Set(bases.map(flat)).count < bases.count
@@ -659,9 +757,11 @@ def main():
         ("sendButtons", "VStack(spacing: 12) { buttons }", "the send row stacks at an accessibility size"),
         ("sendButtons", "HStack(spacing: 12) { buttons }", "the send row stays side by side otherwise"),
         ("transfer", "transferState(b).fixedSize()", "the state keeps its size beside the name"),
-        ("transfer", "transferCancel(b, cancels).fixedSize()", "Cancel keeps its size beside the name"),
-        ("page", "let cancels = cancelLabels()", "the page builds the Cancel labels once"),
-        ("page", "transfer(b, cancels)", "each row gets the shared Cancel labels"),
+        ("transfer", "transferCancel(b, labels.cancel).fixedSize()", "Cancel keeps its size beside the name"),
+        ("transfer", "ProgressView(value: b.progress)", "the progress bar keeps its native value"),
+        ("transfer", ".accessibilityLabel(labels.progress[b.rowID]", "the progress bar is labelled per transfer"),
+        ("page", "let labels = transferLabels()", "the page builds the row labels once"),
+        ("page", "transfer(b, labels)", "each row gets the shared row labels"),
         ("transferName", ".lineLimit(2)", "the name keeps two lines"),
         ("transferName", ".truncationMode(.middle)", "the name truncates in the middle"),
         ("transferCancel", ".controlSize(.small)", "Cancel is a small control"),
@@ -678,19 +778,19 @@ def main():
     # A substring pin still passes when the line moves inside the row loop, so pin the shape:
     # exactly one labels pass, and it comes strictly before the ForEach that draws the rows.
     # Count occurrences, not lines that hold one: a single line such as
-    # `let cancels = cancelLabels().isEmpty ? [:] : cancelLabels()` calls it twice.
+    # `let labels = transferLabels().isEmpty ? ... : transferLabels()` calls it twice.
     page_lines = page.splitlines()
-    calls = [(i, line.count("cancelLabels()")) for i, line in enumerate(page_lines) if "cancelLabels()" in line]
+    calls = [(i, line.count("transferLabels()")) for i, line in enumerate(page_lines) if "transferLabels()" in line]
     total = sum(count for _, count in calls)
     loops = [i for i, line in enumerate(page_lines) if "ForEach(" in line]
     if total != 1:
         failed = True
-        print(f"FAIL: the page calls cancelLabels() {total} times; build the labels exactly once")
+        print(f"FAIL: the page calls transferLabels() {total} times; build the labels exactly once")
     elif not loops or calls[0][0] >= loops[0]:
         failed = True
-        print("FAIL: the page builds the Cancel labels inside the row loop; build them once before it")
+        print("FAIL: the page builds the row labels inside the row loop; build them once before it")
     else:
-        print("ok: the page builds the Cancel labels exactly once, before the rows")
+        print("ok: the page builds the row labels exactly once, before the rows")
 
     # The Received caption ends with the destination, so a line limit truncates it away at a
     # large German size in a 320 pt column. Pin the real page body's caption chain.

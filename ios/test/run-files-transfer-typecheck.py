@@ -10,10 +10,10 @@ FilesView declaration, body and transfer rows together, then typechecks it for t
 iPhoneOS SDK against the real SwiftUI, PhotosUI and UIKit.
 
 What is production: the whole FilesView (body, sendButtons, every transfer row,
-cancelLabels, openReceived), Device from Proto.swift, PickedFile from HomeView.swift,
-all of Glass.swift (PageScroll, Columns, SectionTitle and the button/card modifiers),
-tr from I18n.swift, and Files.Batch from Files.swift. What is a minimal stand-in: only
-the app objects the page reads, a Core with connected, state, host, fclip and files, a
+transferLabels and its map, openReceived), Device from Proto.swift, PickedFile from
+HomeView.swift, all of Glass.swift (PageScroll, Columns, SectionTitle and the button/card
+modifiers), tr from I18n.swift, and Files.Batch from Files.swift. What is a minimal stand-in:
+only the app objects the page reads, a Core with connected, state, host, fclip and files, a
 Host with a name, an Fclip offer with save, and a Files with the batch list, cancel,
 adopt, flushShares and the Received folder. Offline and lightweight: -typecheck
 compiles, never links or runs, so it needs no device, simulator or signing.
@@ -41,12 +41,13 @@ FILES_VIEW = "struct FilesView: View {"
 # The transfer rows the page draws. They are inside that declaration, so keep them pinned:
 # a renamed or deleted row fails here with its own message, not only in run-files-view.py.
 ROW_DECLARATIONS = (
-    "    private func transfer(_ b: Files.Batch, _ cancels: [UUID: String]) -> some View {",
+    "    private func transfer(_ b: Files.Batch, _ labels: TransferLabelMap) -> some View {",
     "    private func transferIcon(_ b: Files.Batch) -> some View {",
     "    private func transferName(_ b: Files.Batch) -> some View {",
     "    private func transferState(_ b: Files.Batch) -> some View {",
     "    @ViewBuilder private func transferCancel(_ b: Files.Batch, _ cancels: [UUID: String]) -> some View {",
-    "    private func cancelLabels() -> [UUID: String] {",
+    "    struct TransferLabelMap {",
+    "    private func transferLabels() -> TransferLabelMap {",
 )
 
 BATCH = "    struct Batch {"
