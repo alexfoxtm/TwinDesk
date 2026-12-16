@@ -20876,3 +20876,50 @@ Runs took the compile slot at `~/orca/tmp/twindesk-compile-slot` with their own 
 - `UnlockForgetTest` exercises the saved pointer and the staged-key reply. The biometric prompt itself is not entered; `PairRunTest` covers the generation the prompt's answer is checked against.
 - The hello test covers the record and pending-socket classes plus `Peer.forget`; no real TLS handshake runs.
 - Capture and files decisions are tested as functions; no Activity, MediaProjection, live socket or device.
+
+# Receipt: Android pairing at the commit, round 3 (lane 617)
+
+- Worktree: `.t3/worktrees/twindesk/t3-dc9f2aa2-e2569a80c54bc518`, branch `t3/dc9f2aa2`.
+- Base: `5c53dc8a`. No push, stash, device, signing or emulator. `Files.kt` and the token-renewal path in `Link.kt`/`Core.kt` were not touched.
+
+## 1. Guest welcome
+
+Fault: `Peer.onWelcome` set the session and wrote the reverse token and `peer.rev` without asking the saved pair again, so a Forget or a re-pair between the welcome and the write let the old connection commit.
+
+Fix: the reverse token, the session identity and the guest record are written in one `synchronized(store)` step, only while `store.savedPair(host, HOSTS)` still matches the exact pair that authenticated the connection. Otherwise the link is disconnected and nothing is sent. A first pairing and a reconnect of the same pair still write. Test: `PeerGuestWelcomeTest`.
+
+## 2. Resume welcome trust
+
+Fault: `ws = w` was published inside the lock, but `macWelcomed = false` and `diagnosticPair = null` for a disagreeing welcome were still set after it, so another thread could see the new socket with the old trust.
+
+Fix: both are narrowed before the publish, inside the same lock. Test: `LinkReconnectTest.aResumeNarrowsTrustBeforePublishingTheSocket`, which blocks the old socket's cancel and reads the socket, `macWelcomed` and `diagnosticPair` under the lock.
+
+## 3. Refused token and directions
+
+Checked: `Core.forget` (a person) now also calls `peer.forget(id)`, so it drops the reverse guest token and the peer session, not only the computer's saved pair. A `BAD_TOKEN` close keeps the reverse direction, and `Unlock.forgetRefused(host)` drops the unlock key only when its stored pairing proof is that host's. Tests: `ForgetDirectionsTest`, `UnlockForgetTest.aRefusedTokenKeepsANewerPairingsKey`.
+
+## 4. Unlock staging
+
+Faults: a stale enrolment deleted whatever was staged now under the id, `finish` returned without deleting its own key, and a plain reconnect retired the staged key.
+
+Fix: `StagedKey` keeps the key with the saved-pair proof and the delete action. A late answer or a failed prompt deletes only the key it names and removes it from the map only if it is still the staged one. `finish` for a stale pairing abandons its own key. The proof is the saved host's fingerprint and token hash, so a reconnect keeps the staged key while a re-pair or Forget retires it. Tests: `StagedKeyTest`, `UnlockForgetTest.aKeyReplyAfterAReconnectOfTheSamePairIsKept`.
+
+## Lock order relied on
+
+`store` → `roundTripLock` (the `ws` setter), `store` → Peer monitor (`hosting()` from `ended()`), and Core monitor → `store` (`Core.forget`). Nothing takes them the other way: `matches`, `sendForLive`, `terminalPrimary` and `checkRoundTrip` hold `roundTripLock` and read fields without the store; Peer's synchronized methods do not read the store; `PairRun` and `StagedKey` hold no store lock while calling out.
+
+## Exits
+
+| Check | Before | After |
+|---|---|---|
+| Ten-class run with the protections mutated back (unconditional guest write, trust after publish, no `peer.forget`, unconditional refused-token forget, staged-key ownership removed, proof ignored) | `1` (8 of 48 failed: `PeerGuestWelcomeTest.aWelcomeFromAForgottenPairWritesNothing`, `aWelcomeFromAnOldPairingDoesNotOverwriteTheNewOne`; `LinkReconnectTest.aResumeNarrowsTrustBeforePublishingTheSocket`; `ForgetDirectionsTest.aPersonsForgetDropsEveryDirection`; `UnlockForgetTest.aRefusedTokenKeepsANewerPairingsKey`, `aKeyReplyFromTheOldPairingIsNotWrittenIntoTheNewOne`; `StagedKeyTest.aStaleEnrolmentDeletesOnlyItsOwnKey`, `aNewPairingRetiresTheStagedKey`) | - |
+| The same ten-class run, fixed | - | `0` |
+| `git diff --check` | - | `0` |
+
+Runs took the compile slot at `~/orca/tmp/twindesk-compile-slot` with their own token and released only it. `GRADLE_USER_HOME` stayed isolated at `~/orca/tmp/twindesk-gradle-home`.
+
+## Limits
+
+- The guest and direction tests are Robolectric at SDK 29 (SDK 34's `Environment.isExternalStorageManager` crashes without storage volumes) and call the production `Peer.onWelcome`, `Peer.forget`, `Core.forget` and `Core.onClosed`; no TLS handshake, phone or reverse connection runs.
+- The unlock tests cover the saved pointer, the staged-key ownership and the prompt answer through a fake signature. The real biometric prompt and Android Keystore are not entered.
+- Trust ordering is read under the store lock while a socket cancel is held; it is not a live resume.
