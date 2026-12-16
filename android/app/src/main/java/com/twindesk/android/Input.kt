@@ -58,6 +58,7 @@ class InputService : AccessibilityService() {
         val core = Core.get(this)
         core.pointer.onInputServiceChanged(leaving = this)
         core.input.changed()
+        core.rezume.accessibilityChanged()
         super.onDestroy()
     }
 
@@ -66,6 +67,7 @@ class InputService : AccessibilityService() {
         val core = Core.get(this)
         core.pointer.onInputServiceChanged(leaving = this)
         core.input.changed()
+        core.rezume.accessibilityChanged()
         return super.onUnbind(intent)
     }
 
