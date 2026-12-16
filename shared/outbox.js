@@ -191,6 +191,19 @@ class Outbox extends EventEmitter {
     if (n !== this.entries.length) this._changed();
   }
 
+  // A grant gave the same pair a new token: the entries of that device at the pairing lifetimes it
+  // replaces move with it, so they are not stranded. Only a grant calls this: a manual pairing again,
+  // or Forget and pair, starts with no entry of the old pair (and Forget removed them).
+  rebind(id, oldPairs, pair) {
+    if (typeof id !== 'string' || !id || typeof pair !== 'string' || !pair) return;
+    const from = new Set((oldPairs || []).filter((p) => typeof p === 'string' && p && p !== pair));
+    if (!from.size) return;
+    let moved = 0;
+    for (const e of this.entries) if (e.peer === id && from.has(e.pair)) { e.pair = pair; moved++; }
+    if (this.last && this.last.id === id && from.has(this.last.pair)) { this.last.pair = pair; moved++; }
+    if (moved) this._changed();
+  }
+
   // The device was forgotten: nothing it queued may go to it, or to a later device that takes its
   // id, and it is no longer where files sent while away wait. Its entries' paths leave the file.
   forgetDevice(id) {
