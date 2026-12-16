@@ -11,7 +11,7 @@ const os = require('os');
 const path = require('path');
 const Module = require('module');
 const P = require('../../../shared/protocol.js');
-const { node, close, waitFor, pairPhone, helloPhone } = require('./lib/mesh.js');
+const { node, close, waitFor, pair, pairPhone, helloPhone } = require('./lib/mesh.js');
 const { runTests } = require('./lib/run.js');
 
 const load = Module._load;
@@ -120,6 +120,77 @@ test('each device’s drag.policy is its own, and the selection’s is the Files
   } finally {
     for (const c of clients) c.close();
     close(A);
+  }
+});
+
+test('the outbox pairing identity is one value for the same pairing, whichever side dialled', async () => {
+  const A = await node('A');
+  const B = await node('B');
+  try {
+    const settings = { files: { dragEdge: true, outboxHours: 24 } };
+    const setA = new SendSet({ hub: A.hub, server: A.server, FileSend, getSettings: () => settings });
+    const setB = new SendSet({ hub: B.hub, server: B.server, FileSend, getSettings: () => settings });
+    await pair(A, B); // A dials B: A is the guest of this pairing, B its host
+    assert.ok(A.hub.sessions.get(B.id).connected && B.hub.sessions.get(A.id).connected, 'both directions are up');
+    // The host derives it from the stored token hash, the guest from the token it dials with:
+    // the outbox must see the same value on both sides or a queued file would never follow.
+    assert.strictEqual(setA._pairOf(B.id), setB._pairOf(A.id), 'the guest and the host agree');
+  } finally {
+    close(A, B);
+  }
+});
+
+test('forgetting a device drops the files waiting for it', async () => {
+  const A = await node('A');
+  const clients = [];
+  try {
+    const settings = { files: { dragEdge: true, outboxHours: 24 } };
+    const set = new SendSet({ hub: A.hub, server: A.server, FileSend, getSettings: () => settings });
+    const p1 = await pairPhone(A, { name: 'One' });
+    clients.push(p1.client);
+    await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
+    await waitFor(() => set.byId.has(p1.id), 'a FileSend for One');
+    set.box.viewFor(p1.id).keep([{ path: __filename, rel: 'f.js', size: 1 }], { why: 'cut', cont: 'b1' });
+    assert.strictEqual(set.outbox.view.length, 1, 'a file waits for One');
+    A.hub.forgetPeer(p1.id);
+    assert.deepStrictEqual(set.outbox.view, [], 'Forget drops it');
+    assert.strictEqual(set.outbox.last, null, 'and nothing is queued for that id again');
+  } finally {
+    for (const c of clients) c.close();
+    close(A);
+  }
+});
+
+test('Pause then Resume goes back to the same connected device', async () => {
+  const A = await node('A');
+  const clients = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sendset-pause-'));
+  try {
+    const settings = { files: { dragEdge: true, outboxHours: 24 } };
+    const set = new SendSet({ hub: A.hub, server: A.server, FileSend, getSettings: () => settings });
+    const p1 = await pairPhone(A, { name: 'One' });
+    clients.push(p1.client);
+    await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
+    await waitFor(() => set.byId.has(p1.id), 'a FileSend for One');
+    assert.ok(A.hub.select(p1.id));
+    const src = path.join(dir, 'two');
+    fs.mkdirSync(src);
+    fs.writeFileSync(path.join(src, 'a.bin'), crypto.randomBytes(1000));
+    fs.writeFileSync(path.join(src, 'b.bin'), crypto.randomBytes(1000));
+    const sent = set.sendBatch([src], 'send');
+    assert.ok(sent && sent.batch);
+
+    // Paused at once, before the receiver answered: the rest of the batch is kept for One.
+    assert.ok(set.pause(sent.batch), 'the batch pauses');
+    const entry = set.outbox.view[0];
+    assert.strictEqual(entry.state, 'paused');
+
+    assert.strictEqual(set.resume(entry.id), true);
+    assert.deepStrictEqual(set.outbox.view, [], 'Resume goes back to the same pairing, not just the id');
+  } finally {
+    for (const c of clients) c.close();
+    close(A);
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
