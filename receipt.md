@@ -20670,3 +20670,50 @@ Each rule was removed alone and the test run:
 # Receipt: a cut-off kept copy at Forget (coordinator, on lane 673)
 
 Forget took an entry out of `<file>.kept` only when the copy parsed, and the usual reason for a copy is that it does not. A copy that cannot be parsed and names the forgotten device now goes whole; one that does not name it stays. `mac/test/store-read.js` exits 1 with the old `mac/store.js` (`Forget A with a cut-off copy`) and 0 with this one.
+
+# Receipt: screen sharing and remote control, Mac Direct and Multi-device (lane 708)
+
+A bug hunt over the capture, stream, viewer and remote-input sessions (`mac/stream.js`,
+`mac/mesh/stream.js`, `mac/mesh/streams.js`, `mac/input.js`, `shared/screen-*.js`,
+`shared/viewer-pointer.js`, `shared/mac-spaces.js`, `shared/slot-shape.js`, `shared/screencodec.js`)
+with the existing suites all green. Three rules were not held by the code.
+
+## Item, before, after, test
+
+| Item | Before | After | Test |
+|---|---|---|---|
+| A display report with several `primary: true` entries (an untrusted peer's `hello`/`welcome displays`) | every marked entry stayed primary, though the comment says the first wins | only the first valid one is primary; the rest are not, even one at (0, 0); with none marked the (0, 0) display, else the first, is primary | `shared/test/screen-mesh.js` |
+| A viewer's `screen.policy {multi: true}` (it opens a window per extra stream) | never recorded (`this.multi` had no writer since be5658a0), so `_setExtra` always refused with `multi` | recorded on that device's stream, withdrawn by a policy without it, reset on a new connection and on close | `mac/mesh/test/streams.test.js` |
+| Removing an added virtual display while a device has it on an extra (ch) stream | `removeExtra` only looked at stream 0's slot choice; the ch stream kept its mirror choice for the removed id, and a reused id would show another display | the ch stream assigned to that display is set to none and stopped | `mac/mesh/test/streams.test.js` |
+
+## Exit codes
+
+Scratch copy of `td/store701` (`git archive` into `~/orca/tmp/708-before`, no symlink), with only the new test code copied in:
+`node shared/test/screen-mesh.js` -> 1 (primary array mismatch); `node mac/mesh/test/streams.test.js` -> 1
+(timed out waiting for `the viewer takes extra streams`); with only the `multi` fix copied in, the same suite -> 1
+(`the removed display takes its extra stream with it`, `'mirror' !== 'none'`).
+
+On the fix: `shared/test/screen-mesh.js` 0; `mac/mesh/test/streams.test.js` 0 (41 passed). Also 0:
+`shared/test/screen-ch.test.js`, `screen-pick.js`, `screen-place.test.js`, `viewer-pointer.js`,
+`layout-phones.test.js`, `mac/test/stream-capture.js`, `stream-retry.js`, `mac/mesh/test/deck-apps.test.js`,
+`switch.test.js`. Every `shared/test/*.js` (except `movebench.js`) and every `mac/mesh/test/*.js` was green
+before the change. `node --check` on the three changed source files is clean.
+
+## Found outside this lane (left alone)
+
+- `mac/mesh/main.js` `sendScreenState()`: be5658a0 sent a `screen.state` with `ch` for each extra stream
+  (`for (const pid of ids) for (const [ch, x] of svc.stream.extras.get(pid) || new Map()) per.push(...)`),
+  so the viewing Mac's `extraViews` (`mac/mesh/services.js`) could open its window per ch. That block is
+  gone now, so a ch stream never announces itself to a Mac viewer and its window is never made. The
+  `multi` opt-in is recorded again after this lane, but that announcement is the main.js owner's to restore.
+- `shared/screen-place.js` `grid`: its comment says the grid with the fewest empty cells (3 windows would
+  be one row), the code makes a near-square one (2 x 2). Only the comment and the code disagree; the
+  layout was not changed.
+
+## What was not checked
+
+- No real capture, Electron window, helper, signing or device: the native helper and Electron capture
+  are faked at their edge, as the existing fixtures do.
+- The lock, another user, and a real network loss were read in the code (`lockInput` in `mac/mesh/main.js`,
+  `mac/services.js`'s embedded `locked`) but not driven end to end.
+- The capture-announcement fault above is reported, not fixed, because it is in `mac/mesh/main.js`.

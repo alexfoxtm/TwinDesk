@@ -129,6 +129,7 @@ class Stream extends EventEmitter {
       this.viewerSocket = null;
       this.viewerUsesInputEpoch = false;
       this.viewerUsesDisplayPicker = false;
+      this.multi = false;
       this.waitingPolicy = true;
       clearTimeout(this.policyTimer);
       this.policyTimer = setTimeout(() => {
@@ -162,6 +163,9 @@ class Stream extends EventEmitter {
       this.waitingPolicy = false;
       clearTimeout(this.policyTimer);
       this.viewerFull = on && msg.full === true; // only a full-screen viewer gets the pointer overlay
+      // It takes more screens of this computer (screen.policy multi, shared/screen-ch.js): only then may
+      // StreamSet give it extra streams of its own (_setExtra). A policy without it withdraws that.
+      this.multi = msg.multi === true;
       // Its Apps row: only an Android viewer that says it has one, on the primary socket it arrived on.
       const dock = on && msg.dockApps === 1 && !!c && c.os === P.OS.ANDROID && this._currentViewerMessage(ctx);
       this._dockPolicy = dock ? { socket: c.conn, epoch: this._outboundEpoch() } : null;
@@ -194,6 +198,7 @@ class Stream extends EventEmitter {
       this.viewerSocket = null;
       this.viewerUsesInputEpoch = false;
       this.viewerUsesDisplayPicker = false;
+      this.multi = false;
       this.waitingPolicy = false;
       this._releasePane();
       if (!server.current) this._stopWindow('nothing connected');

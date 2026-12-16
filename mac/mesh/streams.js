@@ -480,9 +480,22 @@ class StreamSet extends EventEmitter {
   }
 
   removeExtra(slot) {
+    // The settings may already have dropped the slot, which hides it from list(): the allocation
+    // still up (or retiring) keeps the id the extra streams were given.
+    const ids = new Set([this.displays.extraDisplay?.(slot)?.id, this.displays.extras?.get(slot)?.id,
+      ...[...(this.displays.retiringExtras || [])].filter((x) => x.slot === slot).map((x) => x.id)]
+      .filter((v) => v != null).map(String));
     for (const [id, st] of this.byId) {
       if (st.pendingDisplayPick?.slot === slot) st.cancelDisplayPick();
       if (st.choice?.extra === slot) this.setTarget(id, { mode: 'none' });
+    }
+    // A device taking several screens gets one on an extra stream (ch), whose own choice names the
+    // display by id. Removing the display takes that stream too, or a reused id would show another.
+    for (const map of this.extras.values()) for (const x of map.values()) {
+      if (x.choice?.mode !== 'mirror' || !ids.has(String(x.choice.displayId))) continue;
+      x.choice = { mode: 'none' };
+      x.stop('off for this device');
+      this.emit('change');
     }
   }
 

@@ -36,6 +36,7 @@ function fromElectron(screen) {
 function normalizeDisplays(list) {
   const out = [];
   const seen = new Set();
+  let primary = false;
   if (!Array.isArray(list)) return out;
   for (const d of list) {
     if (out.length >= MAX_DISPLAYS) break;
@@ -45,6 +46,8 @@ function normalizeDisplays(list) {
     if (!isInt(d.x, -POS_LIMIT, POS_LIMIT) || !isInt(d.y, -POS_LIMIT, POS_LIMIT)) continue;
     if (!isInt(d.w, MIN_SIZE, MAX_SIZE) || !isInt(d.h, MIN_SIZE, MAX_SIZE)) continue;
     const scale = typeof d.scale === 'number' && d.scale > 0 && d.scale <= 4 ? d.scale : 1;
+    const isPrimary = !primary && d.primary === true;
+    if (isPrimary) primary = true;
     seen.add(id);
     out.push({
       id,
@@ -54,7 +57,7 @@ function normalizeDisplays(list) {
       w: d.w,
       h: d.h,
       scale,
-      primary: d.primary === true,
+      primary: isPrimary,
     });
   }
   if (out.length && !out.some((d) => d.primary)) {

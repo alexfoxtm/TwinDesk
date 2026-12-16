@@ -108,6 +108,34 @@ test('a stream per device, choices of their own, the single-stream API follows t
   }
 });
 
+test('a viewer that takes extra streams is recorded, and removing an added display ends its extra stream', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, actions } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    settings.virtuals = [{ slot: 1, width: 1280, height: 720 }];
+    await displays.applyVirtual();
+    const phone = await pairPhone(A, { name: 'Galaxy' });
+    await helloPhone(phone.client, phone);
+    await waitFor(() => set.byId.has(phone.id), 'the phone has a stream');
+    const st = set.byId.get(phone.id);
+    const extra = displays.extraDisplay(1);
+    assert.ok(extra, 'the added display is there');
+    assert.strictEqual(set.setTarget(phone.id, { add: true, mode: 'mirror', displayId: String(extra.id) }).error, 'multi',
+      'an extra stream only after its viewer says it takes them');
+    phone.client.send({ t: T.SCREEN_POLICY, accept: true, multi: true });
+    await waitFor(() => st.multi === true, 'the viewer takes extra streams');
+    const r = set.setTarget(phone.id, { add: true, mode: 'mirror', displayId: String(extra.id) });
+    assert.deepStrictEqual([r.ok, r.ch], [true, 1]);
+    const x = set.extras.get(phone.id).get(1);
+    assert.deepStrictEqual(x.choice, { mode: 'mirror', displayId: extra.id });
+
+    actions.removeVirtual(1);
+    assert.strictEqual(x.choice.mode, 'none', 'the removed display takes its extra stream with it');
+    assert.deepStrictEqual(set.extrasOf(phone.id), []);
+  } finally { close(A); }
+});
+
 function receiveFixture(A, { realDisplays = false, beforeSlotStart, headless = false } = {}) {
   const screen = new EventEmitter();
   const nativeDisplays = new Map();

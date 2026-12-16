@@ -34,6 +34,14 @@ const PC = [
   // no primary marked: the display at (0,0) is primary
   const np = S.normalizeDisplays([{ id: 'x', x: -10, y: 0, w: 100, h: 100 }, { id: 'y', x: 0, y: 0, w: 100, h: 100 }]);
   assert.deepStrictEqual(np.map((d) => d.primary), [false, true]);
+  // several marked primary (an untrusted report): the first valid one wins, the rest are not primary
+  const two = S.normalizeDisplays([{ id: 'p', x: 0, y: 0, w: 100, h: 100, primary: true },
+    { id: 'q', x: 100, y: 0, w: 100, h: 100, primary: true }]);
+  assert.deepStrictEqual(two.map((d) => d.primary), [true, false]);
+  // ... even when a later one sits at (0,0): it does not take the mark from the first
+  const late = S.normalizeDisplays([{ id: 'r', x: 100, y: 0, w: 100, h: 100, primary: true },
+    { id: 's', x: 0, y: 0, w: 100, h: 100, primary: true }]);
+  assert.deepStrictEqual(late.map((d) => d.primary), [true, false]);
   // at most MAX_DISPLAYS
   const many = Array.from({ length: 20 }, (_, i) => ({ id: 'd' + i, x: i * 100, y: 0, w: 100, h: 100 }));
   assert.strictEqual(S.normalizeDisplays(many).length, S.MAX_DISPLAYS);
