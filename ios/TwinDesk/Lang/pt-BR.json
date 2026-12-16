@@ -1,6 +1,7 @@
 {
   " · tap to copy": " · toque para copiar",
   " · {count} items": " · {count} itens",
+  " ({index} of {count})": " ({index} de {count})",
   "1 file": "1 arquivo",
   "1 item": "1 item",
   "1 word typed on {name}": "1 palavra digitada em {name}",

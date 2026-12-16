@@ -1,6 +1,7 @@
 {
   " · tap to copy": " · kopyalamak için dokunun",
   " · {count} items": " · {count} öğe",
+  " ({index} of {count})": " ({index}/{count})",
   "1 file": "1 dosya",
   "1 item": "1 öğe",
   "1 word typed on {name}": "{name} üzerinde 1 kelime yazıldı",

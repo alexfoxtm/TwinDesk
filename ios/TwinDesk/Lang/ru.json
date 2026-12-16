@@ -1,6 +1,7 @@
 {
   " · tap to copy": " · нажмите, чтобы скопировать",
   " · {count} items": " · элементов: {count}",
+  " ({index} of {count})": " ({index} из {count})",
   "1 file": "1 файл",
   "1 item": "1 элемент",
   "1 word typed on {name}": "1 слово набрано на {name}",

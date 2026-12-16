@@ -1,6 +1,7 @@
 {
   " · tap to copy": " · הקש להעתקה",
   " · {count} items": " · {count} פריטים",
+  " ({index} of {count})": " ({index} מתוך {count})",
   "1 file": "קובץ אחד",
   "1 item": "פריט אחד",
   "1 word typed on {name}": "מילה אחת הוקלדה ב-{name}",
