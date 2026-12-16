@@ -248,5 +248,48 @@ const barWidth = (n) => { const bar = flat(n).find((x) => hasClass(x, 'deck-tile
     assert.equal(h.saves[0].spaces[0].pages[0].name, 'Renamed');
   }
 
+  // A fetch that lands while a field has the keyboard is still counted once an edit draws it:
+  // the compare follows what the page shows, so the older value is drawn after the blur instead
+  // of being skipped as unchanged.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    assert.equal(barWidth(h.tile('Mixer')), '40%', 'the first fetch is shown');
+    const name = flat(h.body).find((n) => n.tag === 'input' && n.getAttribute('aria-label') === 'Name');
+    name.focus();
+    h.dev().mix[0].level = 0.9;
+    h.tick();
+    await h.settle();
+    assert.equal(barWidth(h.tile('Mixer')), '40%', 'the fetch while typing draws nothing');
+    name.value = 'Renamed';
+    name.oninput();
+    assert.equal(barWidth(h.tile('Mixer')), '90%', 'the edit draws the newer fetch');
+    h.document.activeElement = h.document.body; // the field loses the keyboard
+    h.dev().mix[0].level = 0.4;
+    h.tick();
+    await h.settle();
+    assert.equal(barWidth(h.tile('Mixer')), '40%', 'after the blur the older fetch is drawn, not skipped as unchanged');
+  }
+
+  // perf (cpu, ram, temp) changes on every fetch and nothing on this page draws it: it alone
+  // never rebuilds the page, while a change the page does show still does.
+  {
+    const h = mount();
+    h.dev().perf = { cpu: 0.1, ram: 0.2, temp: 40 };
+    h.render(state(layout()));
+    await h.settle();
+    h.stats.created = 0; h.stats.replaced = 0;
+    h.dev().perf = { cpu: 0.8, ram: 0.5, temp: 61 };
+    h.tick();
+    await h.settle();
+    assert.deepEqual(h.stats, { created: 0, replaced: 0 }, 'a perf-only change draws nothing');
+    h.dev().mix[0].level = 0.7;
+    h.tick();
+    await h.settle();
+    assert.ok(h.stats.created > 0, 'a change the page shows still draws');
+    assert.equal(barWidth(h.tile('Mixer')), '70%', 'and the widget shows it');
+  }
+
   console.log('ui-deck-refresh: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

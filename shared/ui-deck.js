@@ -53,7 +53,7 @@
       let layoutId = ''; // the window space's layout being edited
       let apps = null; // the app picker's list, asked for once
       let dev = null; // sound devices, Bluetooth devices, displays, levels (deckState)
-      let devKey = ''; // a digest of dev as refresh last drew it; '' makes the next refresh draw
+      let devKey = ''; // a digest of dev as the page now shows it; '' makes the next refresh draw
       let can = [];
       let caps = {};
       let saveTimer = null;
@@ -88,6 +88,10 @@
         if (space().kind === 'windows') drawWindowSpace(withSide);
         else { drawPages(); drawGrid(); if (withSide) drawSide(); }
         drawGestures();
+        // What this draw shows, for refresh's compare. Only a draw that painted the side too may
+        // claim the whole state (it reads dev's levels and states); a partial one leaves it
+        // unknown, so the next refresh draws instead of trusting a mix of two states.
+        devKey = withSide ? stateDigest(dev) : '';
       }
 
       // ---- spaces and pages ----
@@ -408,6 +412,9 @@
       function remove(id) { change(() => { const p = page(); p.tiles = p.tiles.filter((x) => x.id !== id); selId = ''; }); }
 
       function drawSide() {
+        // This paints only the side. draw() records what the whole page shows once it is done;
+        // called alone, it leaves the record unknown so the next refresh draws fully.
+        devKey = '';
         const tl = sel();
         const p = page();
         if (!p) return;
@@ -680,7 +687,6 @@
               if (!result || result.refused) return;
               ghHas = result.hasToken;
               dev = null;
-              devKey = '';
               draw();
               refresh();
             } catch {
@@ -706,7 +712,6 @@
           pass.value = '';
           obsCfg = api.deckObs ? await api.deckObs() : obsCfg;
           dev = { ...(dev || {}), obs: r };
-          devKey = ''; // drawn now, but not by refresh: ask it to draw this state again
           save.disabled = false;
           draw();
         }, 'small');
@@ -1122,9 +1127,12 @@
       let asking = false;
       // A short digest of the widget state, so an unchanged 3 s fetch draws nothing. It is a
       // digest, never the state: deckState can carry app, session, build and device names.
+      // perf (cpu, ram, temp) is left out: it moves on every fetch and nothing on this page
+      // draws it (the CPU, Memory and Temperature tiles show it on the phone), so counting it
+      // would rebuild the page every 3 s while nothing visible changed.
       function stateDigest(v) {
         let s = '';
-        try { s = JSON.stringify(v || {}); } catch { return ''; }
+        try { const { perf, ...rest } = v || {}; s = JSON.stringify(rest); } catch { return ''; }
         let a = 0x811c9dc5;
         let b = 5381;
         for (let i = 0; i < s.length; i++) {
