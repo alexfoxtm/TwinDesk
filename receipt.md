@@ -18903,3 +18903,82 @@ fail in both suites.
 - The Mesh re-pair case replaces the stored entry directly, as `_maybeFinish` does; it does not run the
   full Mesh pairing dialog.
 - No app was built or signed, and the commit was not pushed.
+
+# Receipt: a revoked session, resumed (SubQ implementation sub-agent, lane 612 round 2)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d2160a0f-57a6a3fbd4b8805c`, branch `t3/d2160a0f`.
+- On top of `c7480510`. One local commit holds the fix, the tests, the docs and this receipt. No push,
+  no stash, no force.
+
+## The gap and the fix
+
+An authenticated session could survive Forget through a transport move. `fail()` starts the close,
+but until its callback runs the context stayed registered, unreleased, with its resume key, so
+`_resume()` admitted it again and the features kept their authority. A re-pair also replaced the
+stored credential without retiring the live session.
+
+- `mac/server.js`, `mac/mesh/server.js`: `_revokeCtx` marks the context released, clears its resume
+  key and removes it from `current` / `clients` before `fail()`. `revokeDevice` applies it to a
+  device's live and pending sockets; `closeDevice` (Forget) also ends that phone's grace. A re-pair
+  calls `revokeDevice` without emitting Forget.
+- `_resume` in both servers now refuses a session that is closing (`expectedClose` / `released`) and
+  one whose stored pairing no longer matches, revoking it if it does not.
+- `mac/pairing.js`: the phone/takeover yield and grace end moved into the commit gate, so they run
+  only after the final credential check.
+- `mac/mesh/pairing.js`: `pairId` is set at the commit from the stored entry, and a finished re-pair
+  retires the live session.
+
+## Places and verdicts
+
+| Place | Verdict |
+|---|---|
+| Direct `_resume` and `closeDevice` | Faulty, fixed |
+| Mesh `_resume` and `closeDevice` | Faulty, fixed |
+| Direct re-pair (`_maybeFinish`) | Faulty, fixed |
+| Mesh re-pair (`_maybeFinish`) | Faulty, fixed |
+| Direct phone/takeover yield (`_hello`) | Faulty order, fixed |
+| Mesh `pairId` before the wait | Faulty, fixed |
+| Direct phone grace after Forget | Faulty, fixed |
+| Direct dialling side (`mac/link.js`) | Safe: Forget closes the socket and handlers are bound to it |
+| Approving a pairing (`respond` / `_maybeFinish`) | Safe: check and commit are synchronous; the re-pair retirement is the part that was missing |
+
+Files touched in the other lanes' areas: `shared/test/qr-pairing.js` only, its fake server gained a
+no-op `revokeDevice`. `mac/ipc.js`, `mac/mesh/ipc.js`, `mac/mesh/session.js` and `mac/link.js` were not
+edited.
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
+`~/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Before (`c7480510`) | After |
+|---|---|---|
+| `node --test mac/test/direct-pairing.test.js` | `1`: all six new cases failed (resume after Forget, release, changed credential, re-pair retirement, grace, yield order) | `0` |
+| `node --test mac/mesh/test/pending-forget.test.js` | `1`: resume after Forget, re-pair resume, `pairId` at commit, re-pair retirement failed; retained-hash rotation passed | `0` |
+| Every test naming `server.js`, the hub or resume (108 JS files) | not changed | `0` each |
+| `shared/test/qr-pairing.js` | `1`: its fake server had no `revokeDevice` | `0` |
+| `node --check` on each changed JS | | `0` |
+| `git diff --check` | | `0` |
+
+Mutation, in one scratch copy and restored between runs (no symlink into a checkout), each removed
+alone:
+
+| Removed protection | Exit | Failing test |
+|---|---|---|
+| Clearing `current` at revocation | `1` | Direct: authority gone before the close event |
+| `_resume` closing check | `1` | Direct: a released session cannot resume |
+| `_resume` credential check | `1` | Direct: a replaced credential cannot resume |
+| `onCommit` for Mesh `pairId` | `1` | Mesh: `pairId` is the stored entry's |
+| Yield moved back before the check | `1` | Direct: a refused phone hello yields nothing |
+| Ending the grace in `revokeDevice` | `1` | Direct: Forget ends a running grace |
+| `revokeDevice` after a re-pair | `1` | Direct and Mesh: the re-pair retires the live session |
+
+## Limits
+
+- Loopback sockets, raw clients, a held readiness promise and the real server/pairing classes. No
+  phone, device, window or input.
+- The resume is driven by calling the real `_resume` on a real second socket; the close handshake
+  timing is the one the test controls.
+- The full Mesh pairing dialog is exercised for the re-pair retirement, but the credential-replacement
+  resume case writes the stored entry directly, as `_maybeFinish` does.
+- No app was built or signed, and the commit was not pushed.

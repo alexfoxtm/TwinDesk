@@ -207,6 +207,9 @@ class Pairing extends EventEmitter {
       ...(p.embeddedNonce ? { tailNode: p.ctx.embeddedPeer } : {}),
     });
     this._save();
+    // A re-pair replaces the credential: the session already live under this id loses its authority
+    // now, not when its socket closes. It is not a Forget, so no 'forget' event.
+    this.server.revokeDevice(p.id, P.E.BAD_TOKEN, 'This Mac paired again');
     this.fails.clear(p.ctx.address);
     this.server.send(p.ctx, { t: P.T.PAIR_OK, token, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC });
     console.log(`[pairing] paired with ${p.name} (${p.id})`);
@@ -241,15 +244,22 @@ class Pairing extends EventEmitter {
         (this.server.phoneGrace && this.server.phoneGrace.id !== e.id))) {
       return this.server.fail(ctx, P.E.BUSY, 'The Mac is in use by another device');
     }
+    let gate;
     if (phone || takeover) {
-      this.expected = null;
-      if (this.busy()) this.yieldTo();
-      if (this.server.phoneGrace && this.server.phoneGrace.id !== e.id) this.server.endPhoneGrace();
+      // Yield the session (and end another phone's grace) only at the commit: a hello whose
+      // credential changed while its welcome waited is refused first, and must not have ended
+      // another session on its way in.
+      gate = () => {
+        this.expected = null;
+        if (this.busy()) this.yieldTo();
+        if (this.server.phoneGrace && this.server.phoneGrace.id !== e.id) this.server.endPhoneGrace();
+        return { ok: true };
+      };
     } else if (this.server.phoneHolds()) {
       return this.server.fail(ctx, P.E.BUSY, `In use by ${this._phoneName()}`);
     } else if (this.busy()) return this.server.fail(ctx, P.E.BUSY, 'Connected to another device');
     else if (held) return this.server.fail(ctx, P.E.BUSY, `In use by ${held.name || 'another device'}`);
-    this._accept(ctx, msg, e);
+    this._accept(ctx, msg, e, gate);
   }
 
   // What is true right now. Called before the fast-files wait and again at the commit.
