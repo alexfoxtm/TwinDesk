@@ -19340,3 +19340,7 @@ to be done.
 
 - Headless Chrome 159 on this Mac; the bridge is fake and every state is fixture data. No screen reader, accessibility tree or real audio device ran.
 - A timeout path was not exercised: the budget and signal cleanup are code-read, not measured by a run that timed out.
+
+## Deck, Mixer and browser keyboard check on one tree (2026-12-16)
+
+Coordinator integration of the Deck picker, gesture, Add space and live-tile work, the Mixer Sync row hand-off and the Chrome keyboard check on fork main `72f444d0`. One change on top of the lanes: the Chrome check's only expected failure, "a chosen action lands the keyboard on the new tile", is fixed by the Deck work here, so it left the expected list and now fails the run if it comes back. The command's description in `docs/tests.md` no longer announces two expected faults.
