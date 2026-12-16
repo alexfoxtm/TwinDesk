@@ -218,9 +218,29 @@ function guards() {
   assert.equal(r.data.length, before, 'a released same-object socketless receipt reaches nothing');
 }
 
+// ---- the wire agrees with Android: one shared fixture, read by the Kotlin test too ----
+function fixture() {
+  const file = require('path').join(__dirname, '../../android/app/src/test/resources/messages-readstate.json');
+  const F = JSON.parse(require('fs').readFileSync(file, 'utf8'));
+  const f = setup();
+  f.state({ perm: 'ok', readState: true });
+  F.requests.forEach((request, i) => {
+    assert.equal(f.send(request), true, `${request.op} from the shared fixture is accepted`);
+    assert.deepEqual(f.asks().at(-1), request, `${request.op} forwards every shared field unchanged`);
+    const receipt = F.replies[i];
+    // What the page relies on (shared/ui-messages.js): the receipt's ref is the only tag, and
+    // ok is the only result it reads.
+    assert.equal(receipt.ref, request.ref, 'the receipt names the request it answers');
+    assert.equal(typeof receipt.ok, 'boolean', 'the receipt says whether it worked');
+    f.from(receipt);
+    assert.deepEqual(f.data.at(-1), receipt, 'the shared receipt reaches the window');
+  });
+}
+
 role();
 accepted();
 refused();
 answers();
 guards();
+fixture();
 console.log('phonehub read state: the role is shown only from the live Android connection with the read permission, only a held role with Messages on and the current phone and session sends a valid 19-digit-safe action, and only that phone on its live connection gets the reply');
