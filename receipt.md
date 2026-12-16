@@ -19030,3 +19030,93 @@ It also never hands the keyboard behind a shown `[aria-modal="true"]` dialog, an
 - No in-tree test was added: the harness is too large for `shared/test` and needs Chrome, so it
   stays outside the repository. `docs/tests.md` is unchanged: its coverage rows are only for tests
   in this tree, and none asserts these checks.
+
+# Receipt: lane 599 wrap-up - the browser keyboard harness moved into the tree
+
+The Deck code this harness checked (`52ff6bd4`) was replaced after the run, and an independent
+browser review already covered it. No Deck check was started against the new code: the harness is
+committed as it stands, and the results in the section above (on `52ff6bd4`) stay as its recorded
+baseline.
+
+## What is committed
+
+- `shared/test/deck-browser-focus.js`: the runner. It runs the five cases as child processes,
+  reads their PASS/FAIL lines, expects the two known faults, fails on any other, and prints a skip
+  and exits 0 when Chrome is missing or Node has no WebSocket.
+- `shared/test/deck-browser/`: `cdp.js` (Chrome launch and DevTools input), `pages.js` (the real
+  shared builders and stylesheets, a fake bridge, fixture state), `util.js`,
+  and `deck-picker.js`, `deck-drag-resize.js`, `deck-menu-updater.js`, `messages-actions.js`,
+  `mixer.js`.
+- `docs/tests.md`: the `Deck, Messages and Mixer keyboard focus in a browser` row and its run
+  paragraph.
+
+## How to run
+
+`node shared/test/deck-browser-focus.js` from the repository root. `CHROME` overrides the browser
+path; `TWINDESK` points the pages at another checkout (default: this repository root). Without
+Chrome it prints `deck-browser-focus: skipped …` and exits 0.
+
+## What it proved (on 52ff6bd4)
+
+55 of 57 checks passed. The two failures are the known faults kept as expected: choosing an action
+in the Deck picker leaves focus on the body, and a collapsing Mixer Sync row leaves it there
+instead of its gear. The passing checks cover picker containment and opener return after a redraw
+or a disabled opener, a held drag and resize across a layout push, the 3 s refresh and a
+`deckGitHub` answer, a drag source removed mid-drag (no `dragend`), the Add space menu with the
+update prompt, the Messages Actions menu (thread and phone switch, updater over it), and Mixer
+focus across a speaker refresh, a peer drop and a peer switch. Removing the picker's opener
+re-lookup failed two checks that pass with it.
+
+## Not rerun after the move
+
+Only the skip path and `node --check` were run after moving the harness, because the brief said to
+start no new Deck checks against the replaced code. The case scripts are unchanged apart from
+their location and the default checkout path, so the first full run in the new location is still
+to be done.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Skip path | `CHROME=/nonexistent node shared/test/deck-browser-focus.js` | 0 (`deck-browser-focus: skipped …`) |
+| Syntax | `node --check` on the runner and each file under `shared/test/deck-browser/` | 0 each |
+
+## Limits
+
+- The browser run recorded above was on `52ff6bd4`; the replaced Deck code has not been measured
+  with this harness here.
+- The bridge is fake and every state is fixture data; focus means `document.activeElement`, not
+  the accessibility tree or the painted ring.
+
+# Receipt: the Deck browser keyboard harness run in full from its new place (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-3c949637-f2e1f56d51ed49d3`, branch `t3/3c949637`, clean at `5c77598f` (lane 622's Mixer fix is `fdc7968e`). No push, no stash.
+- Cherry-picked lane 599's `acebff64` (receipt only; `receipt.md` conflicts kept both sides) and `dec6c7b8` (the harness).
+
+## Full run and what it found
+
+`node shared/test/deck-browser-focus.js`: 58/58 checks, exit 0, 43.7 s. The first run from the new place found the Mixer check expecting the gear while the corrected Mixer hands a switched-off speaker's collapse to the device's tick (`dev|peer-a|tick`), and a case 2 check reading the last save before the drop's async save landed. Both were harness expectations, not page faults; no true Deck fault was found. The Deck pages and Deck tests were not edited (lane 621 owns `shared/ui-deck.js`).
+
+## Harness changes (not the pages)
+
+- `cdp.js`: each launch makes its own `mkdtemp` profile under the case's directory (so concurrent runs never share one) and Chrome picks a free port with `--remote-debugging-port=0`; `--headless=new`; `Emulation.setFocusEmulationEnabled` (without it a headless input event could wait seconds for a frame); on close it removes its profile, and on a runner signal or a launch failure it kills only the Chrome it started and removes that profile.
+- `util.js`: `settle` (two animation frames) and `until` (a polled in-page condition with a bound) replace fixed sleeps; every case now waits on a condition where one exists.
+- `deck-browser-focus.js`: a 150 s total budget and 60 s per case, so the suite is bounded under three minutes; a known fault that starts to pass is reported by name and does not fail; the Mixer entry is gone from the known set.
+- `mixer.js`: the collapsed delay check accepts the gear or the device's tick, and a rebuild check expects the rebuilt gear.
+- `docs/tests.md`: the browser row (one known fault watched, the skip proves nothing).
+
+## Exits (read from the logs)
+
+| Check | Command | Exit / time |
+|---|---|---|
+| Full run | `node shared/deck-browser-focus.js` | `0`, 43.7 s |
+| Five in a row | the same | `0` each: 44 s, 36 s, 39 s, 39 s, 44 s |
+| Under load | the same while `nice -n 10 node shared/test/kvm-moves.js` | `0`, 47 s (`kvm-moves` `0`) |
+| Without Chrome | `CHROME=/nonexistent/chrome node shared/test/deck-browser-focus.js` | `0` (skip, proves nothing) |
+| Syntax | `node --check` on every changed harness file | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Headless Chrome 159 on this Mac; the bridge is fake and every state is fixture data. No screen reader, accessibility tree or real audio device ran.
+- A timeout path was not exercised: the budget and signal cleanup are code-read, not measured by a run that timed out.
