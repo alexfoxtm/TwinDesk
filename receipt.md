@@ -17542,3 +17542,35 @@ Each file whose a2246f1f blob is the range preimage now matches 5bd0f2b0 exactly
 - No per-worktree install was needed; no `node_modules` was used.
 - No real data, device, screen input, contacts, signing, stash, push, delegation or heavy build was used, and no build output or DerivedData was produced.
 - The commit is local and was not pushed (held for review).
+
+---
+
+# Receipt: correct the Photos and Updater focus-return claims in docs/tests.md (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-2ea4f601-f95f2d5fcba2c3b4`, branch `t3/docs-focus-return-guarantees`, fast-forwarded from `94eb6cd1` to `5bd0f2b0` (`git merge --ff-only`, clean before it). No production file changed.
+- Files: `docs/tests.md` (the Photos grid keyboard and Updater modal rows), `receipt.md`.
+
+## Why
+
+Both rows promised the page body could never keep the keyboard, which is more than the code does.
+
+- `shared/ui-media.js`: `returnViewerFocus()` returns before focusing when `page.hidden` (line 916) or when a newer modal is open (`otherModalOpen()`, line 919). The grid fallback focuses `selectBtn` (line 896), which a hidden page cannot take. The row now says the close goes to the opener tile, else the picture last shown, else Select, and places no focus when the page itself is hidden or a newer modal owns the keyboard.
+- `shared/ui-updater-modal.js`: `restoreOpener()` skips an opener that is detached (`isConnected`, line 440), disabled, or under a `[hidden]`/`[inert]` ancestor (line 441), and keeps a newer shown modal's focus (lines 427-435). The row now says the return needs a still reachable opener, that a skipped one leaves nothing focused (the body can keep it), and that the Tab handler traps only at the dialog's ends: a middle Tab is left to the browser, and once a viewer control gets the keyboard back the viewer's own Tab trap takes over.
+
+## Exits
+
+Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), exit read from the log.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 5bd0f2b0` | `0` |
+| Updater suite | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-updater-modal.js` | `0` (1 test, 1 pass, 0 fail) |
+| Photos suite | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `0` (39 tests, 39 pass, 0 fail) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Docs only: the rows were corrected against the source. No behavior changed and no test was added, so the suites above show the described tests still pass, not that the corrected wording is itself asserted.
+- The node suites use a synthetic/fake DOM, not real browser focus or native Tab.
+- No real data, device, screen or input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed (`node_modules` was not used), and no build output or DerivedData was produced.
+- Held for the coordinator; nothing was pushed.
