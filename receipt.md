@@ -18186,6 +18186,7 @@ The menu's `sms.readstate` message goes `UI.hubAsk` → `UI.api.hub({do:'send', 
 - Only these suites ran, not the full hosted gate. No push, stash, force, device, package install, delegation or heavy build. Committed locally only.
 
 
+
 ## Deck picker opener: integrate 21350844 and close two focus gaps
 
 Base: lane 576, starting checkout `94eb6cd1`; `git merge --ff-only b1dbffa9` (fast-forward, exit `0`), and `git merge-base --is-ancestor b3a1e8ff HEAD` exits `0`. `21350844`'s net delta over `e17652b9` was applied by hand against the current `shared/ui-deck.js` (its parents are already in `b1dbffa9`), then two reviewer-confirmed gaps were closed.
@@ -18955,3 +18956,4 @@ It also never hands the keyboard behind a shown `[aria-modal="true"]` dialog, an
 ## Limits
 
 - Synthetic DOM only: `activeElement` and modeled `hidden`, no paint, accessibility tree, speaker or sound. The real-engine check is the Deck browser harness (`shared/test/deck-browser-focus.js`, lane 599).
+
