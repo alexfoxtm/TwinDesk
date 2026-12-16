@@ -18899,3 +18899,41 @@ It also never hands the keyboard behind a shown `[aria-modal="true"]` dialog, an
 ## Limits
 
 - Synthetic DOM only: `activeElement` and modeled `hidden`, no paint, accessibility tree, speaker or sound. The real-engine check is the Deck browser harness (`shared/test/deck-browser-focus.js`, lane 599).
+
+## Lane 630: the one-time move of the Mac TLS identity to the sealed file (2026-12-16)
+
+Branch `t3/630-identity` from `alexfoxtm/main` (`72f444d0`; the brief said `8a98f6a9`, which is now its parent).
+
+### What can lose the identity
+
+| Failure | On `alexfoxtm/main` | After |
+|---|---|---|
+| A Keychain that seals but will not open | **Loses it.** `encryptString` succeeds, `store.write` publishes `tls.json`, and `key.pem` is deleted without ever decrypting what was written. If the Keychain will not open that ciphertext, the next launch has neither a readable key nor the legacy one. | The file on disk is read back, decrypted and checked against its certificate before the key goes. On failure the unverified `tls.json` is removed and `key.pem` is kept: a legacy pair still starts, a fresh identity fails with the existing dialog. |
+| Crash between the write and the delete | Cannot lose it. `store.write` is temp + rename, so a crash leaves either no `tls.json` (key still there) or a complete one; the next load opens it and removes the key, and a denied decrypt still finds the key. | Same, now pinned by a test. |
+| A failed or partial write | Cannot lose it. A throw from `writeFileSync(tmp)` or `renameSync` leaves `tls.json` absent and `key.pem` untouched; a half-written temp is never renamed into place. | Same, now also pinned for a half-written temp. |
+| A second copy of the app | Cannot happen for one data folder. Both mains take `app.requestSingleInstanceLock()` before `identity.loadForStartup` (`mac/main.js:84` vs `:839`, `mac/mesh/main.js:47` vs `:712`), and `userData` is the identity folder's parent (`store.profilePath`). Another profile has another identity folder. | Same; one comment in `identity.js` says so, and a source test pins the order. |
+
+A certificate is never advertised without its key: every pairing goes through `checkedIdentity` (`X509Certificate.checkPrivateKey`) on the saved, fallback and legacy paths.
+
+### The change
+
+`mac/identity.js` only, in the migration tail: after `store.write`, read `tls.json` back, decrypt it, check it against the certificate it holds, and only then `rmSync(key.pem)`. On a failed read-back, remove the copy just written and keep the legacy pair (or throw when there is no legacy certificate). Taken from the earlier attempt (`aeb38943`, `909cb321`, `b06c8a7e`): the read-back before retirement and keeping `key.pem` on failure. Not taken, because one copy runs: the exclusive hard-link publish, the inode check, error tagging and restore-on-failure rollback. The user-visible text is unchanged; the existing Keychain dialog is accurate for a decrypt denial, and only a key/cert mismatch would still name the Keychain.
+
+### Tests
+
+| Test | Before | After |
+|---|---|---|
+| `node --test mac/test/identity-startup.test.js` | 17 tests, 16 pass, 1 fail, exit `1` | 17 pass, exit `0` |
+| `node --test mac/test/identity-storage.test.js` | 10 pass, exit `0` | 10 pass, exit `0` |
+| `node mac/test/fork-identity.js` | ok, exit `0` | ok, exit `0` |
+| `node --check mac/identity.js`, `node --check mac/test/identity-startup.test.js` | | exit `0` |
+| `git diff --check` | | exit `0` |
+
+The one failure before is `a sealed copy that cannot be read back is never trusted, and the legacy key is kept`: after the first load it throws `ENOENT ... identity/key.pem`, because main already deleted the key. The before run was made from `git archive alexfoxtm/main` in `~/orca/tmp` with this test file copied in; the other new tests (crash window, partial temp, lock order) pass on main too, since they pin behaviour that is already safe.
+
+### Limits
+
+- Synthetic `safeStorage` and keys in a temporary folder only; no real Keychain, signed app or device.
+- The read-back proves what the filesystem returns, not what survives a power loss: nothing is fsynced.
+- A legacy key with no `cert.pem` still gets a new certificate, and so a new fingerprint, because the old fingerprint is only remembered by paired devices. Unchanged.
+- The read-back's mismatch case is unreachable with one writer (the certificate read is the one written), so it shares the denial test.

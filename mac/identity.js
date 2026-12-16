@@ -76,8 +76,22 @@ function loadTlsIdentity() {
     if (legacyCert === null) throw err;
     return identity;
   }
-  // Publish the encrypted key and its certificate together before removing the old key.
+  // Publish the sealed key and its certificate, then prove the file on disk reads back as
+  // this identity before retiring the plaintext key. A Keychain that seals but will not open,
+  // or a write that lands wrong, must not leave the Mac with neither copy. One copy migrates
+  // at a time: both mains take the single-instance lock before this runs, per data folder.
   store.write(identityFile, { encryptedKey, certPem });
+  try {
+    const saved = JSON.parse(readOptional(store.filePath(identityFile)));
+    const readBack = safeStorage.decryptString(Buffer.from(saved.encryptedKey, 'base64'));
+    checkedIdentity(readBack, saved.certPem); // the saved certificate is the one just written
+  } catch (err) {
+    // Drop the copy that did not verify. The legacy pair is kept and still starts; a fresh
+    // identity has nothing to fall back to, so it fails instead of keeping a dead seal.
+    try { fs.rmSync(store.filePath(identityFile), { force: true }); } catch { /* key stays */ }
+    if (legacyCert === null) throw err;
+    return identity;
+  }
   fs.rmSync(legacyKeyPath, { force: true });
   return identity;
 }
