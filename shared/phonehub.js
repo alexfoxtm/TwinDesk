@@ -233,6 +233,17 @@ class PhoneHub extends EventEmitter {
     return phone;
   }
 
+  // A file reply also needs a live connection: a route that names its socket
+  // (server.outbound) has none while that socket is released or closing, so a late listing
+  // or completion is dropped even when ctx is the phone's own session object. A link with
+  // no outbound() at all (truly socketless) keeps the session check alone.
+  liveFilePhone(ctx, ws) {
+    const phone = this.currentPhone(ctx, ws);
+    if (!phone) return null;
+    if (typeof this.server.outbound === 'function' && !this.server.outbound(phone)) return null;
+    return phone;
+  }
+
   // A phone's session started (or this was loaded while one is connected).
   started() {
     this.revokePhotoMove();
@@ -728,9 +739,10 @@ class PhoneHub extends EventEmitter {
       const phone = this.currentPhone(ctx, ws);
       if (!phone) return;
       m = { ...m, phone: { deviceId: phone.deviceId, session: this.phoneSession } };
-    } else if (ANSWERS[m.t] === 'files' && !this.currentPhone(ctx, ws)) {
-      // A late listing or completion from a session the phone has replaced is dropped here;
-      // the page also checks the owner and folder its request was made for.
+    } else if (ANSWERS[m.t] === 'files' && !this.liveFilePhone(ctx, ws)) {
+      // A late listing or completion from a session the phone has replaced, or from a
+      // connection that is released or closing, is dropped here; the page also checks the
+      // owner and folder its request was made for.
       return;
     }
     if (m.t === T.MEDIA_LIST && this.savePhotoAs) {

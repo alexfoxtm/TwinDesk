@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // PhoneHub's replies to the window: fs.list and fs.done reach it only from the phone
-// connected now, on the connection it is on now. Media keeps the same rule and its own
-// annotation. A fake event emitter and stand-in sockets: no socket, phone, Electron or UI.
+// connected now, on the connection it is on now, and only while a socket-backed route has
+// a live outbound socket. Media keeps its own rule and its own annotation. A fake event
+// emitter and stand-in sockets: no socket, phone, Electron or UI.
 // Run: node shared/test/phonehub-current.js
 'use strict';
 
@@ -85,6 +86,39 @@ function failure() {
   }
 }
 
+// ---- a released or closing connection: a socket-backed route has no live outbound ----
+function closing() {
+  for (const why of ['a closing socket', 'a null outbound', 'a released session']) {
+    const f = setup({ outbound: true });
+    if (why === 'a closing socket') f.ws.readyState = 2; // CLOSING: close() has begun
+    if (why === 'a released session') f.phone.released = true;
+    // What the routes return: the socket while it is live, else null.
+    f.server.outbound = (ctx) => (ctx === f.server.current && ctx.released !== true && ctx.ws.readyState === 1 && ctx.ws.released !== true ? ctx.ws : null);
+    if (why === 'a null outbound') f.server.outbound = () => null;
+
+    const before = f.data.length;
+    f.from({ t: T.FS_LIST, path: '', items: [{ name: 'late.txt' }] }, f.phone, f.ws);
+    f.from({ t: T.FS_DONE, ok: true, path: '' }, f.phone, f.ws);
+    assert.equal(f.data.length, before, `a listing and completion with ${why} reach nothing`);
+
+    // Photos keeps the rule it had; only Files gained the live check.
+    f.from({ t: T.MEDIA_LIST, items: [] }, f.phone, f.ws);
+    assert.equal(f.data.length, before + 1, `Photos still hears the current phone with ${why}`);
+  }
+}
+
+// ---- a truly socketless link: no outbound() at all, the session itself is the address ----
+function socketless() {
+  const f = setup({ outbound: false });
+  const bare = { deviceId: 'phone-3', name: 'Pixel', os: P.OS.ANDROID, authed: true }; // no socket
+  f.server.current = bare;
+  const list = { t: T.FS_LIST, path: '', items: [] };
+  f.from(list, bare);
+  assert.deepEqual(f.data.at(-1), list, "a socketless link still delivers its session's own reply");
+}
+
 main();
 failure();
-console.log('phonehub replies: the current phone and socket are delivered; a replaced socket, another phone and no phone are dropped');
+closing();
+socketless();
+console.log('phonehub replies: the current phone and socket are delivered; a replaced socket, another phone, no phone and a released or closing connection are dropped; Photos and a socketless link keep their rules');

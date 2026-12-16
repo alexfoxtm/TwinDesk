@@ -13635,3 +13635,53 @@ The red tree held copies of `shared/phonehub.js`, `shared/protocol.js`, `shared/
 - The hub check is about the phone's connection; the page's own owner, folder and generation checks are covered by the Phone file selection row.
 - Only the named Node tests ran; not the full hosted gate or any Mac, Android or iOS build.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+
+# Receipt: Phone Files replies need a live connection (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-4ffbcf1c-9c50b9946dd1402f`, branch `t3/fix-phonehub-file-replies`.
+- Base: `8d7663a9` (`Fence Phone Files replies to the current phone connection`), fast-forwarded clean from `94eb6cd1` (`git merge --ff-only`, no stash).
+- Files: `shared/phonehub.js`, `shared/test/phonehub-current.js`, `docs/tests.md`, this receipt. No other runtime file.
+
+## Finding
+
+- `currentPhone(ctx, ws)` compares the reply's connection with `connectionOf(phone, server.outbound(phone))`. When `outbound(phone)` returns null because the connection is released or closing, that comparison has nothing, and the check fell back to `ctx !== phone`. A late `fs.list` or `fs.done` whose ctx was the phone's own session object therefore still reached the window on a connection that was going away.
+- `connectionOf` deliberately treats a released ctx or a non-OPEN socket as no connection (`shared/asked-send.js`), so the null was real, not a missing socket.
+
+## Change
+
+- New `liveFilePhone(ctx, ws)`: `currentPhone` first, then, only when the route names its socket (`typeof server.outbound === 'function'`), it requires `server.outbound(phone)` to be non-null. Every production `outbound()` (Direct `mac/peer.js`, Mesh `mac/mesh/peer.js` through `hub-route.js`) already returns only an OPEN, unreleased socket, so non-null is the live connection.
+- `fs.list` and `fs.done` use `liveFilePhone`; a reply from a released or closing connection is dropped. They are still forwarded unchanged: no field is added or removed and no wire message changes.
+- Legacy kept: a link with no `outbound()` at all (truly socketless) still falls back to `ctx === phone`, as before.
+- Photos is untouched: it keeps `currentPhone` alone, its phone/session annotation, and the save/move route checks. The test pins that a Photos reply from the current phone still reaches the window in the released/closing cases while Files does not.
+
+## Regression first
+
+`shared/test/phonehub-current.js` gained, with the same fake event emitter and stand-in sockets:
+
+- closing: with the phone's socket CLOSING, its session released, or `outbound()` returning null, a late `fs.list` and `fs.done` from the phone's own ctx reach nothing, while a Photos reply still does;
+- socketless: a server with no `outbound()` and a phone with no socket still delivers the session's own reply.
+
+Red on the `8d7663a9` source, green with the fix.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, `8d7663a9` source with the new test | `node shared/test/phonehub-current.js` | `1` (`AssertionError`: a listing and completion with a closing socket reach nothing; actual `2`, expected `0`) |
+| Fixed, new test | `node shared/test/phonehub-current.js` | `0` |
+| Fixed, Photos and hub neighbours | `node shared/test/ui-media.js` | `0` |
+| Fixed, media alerts | `node shared/test/photo-alerts.js` | `0` |
+| Fixed, asks | `node shared/test/carrier-ask-phone.js` | `0` |
+| Fixed, asked sends | `node shared/test/asked-send.js` | `0` |
+| Syntax | `node --check shared/phonehub.js` and `node --check shared/test/phonehub-current.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+The red tree held copies of `shared/phonehub.js` (from `8d7663a9`), `shared/protocol.js`, `shared/asked-send.js` and the test under a disposable directory, so it is not a full merge.
+
+## Limits
+
+- The server is a fake event emitter and the sockets are plain objects: no real socket, phone, Electron, UI or transfer is exercised.
+- `outbound()` is trusted to return only a live socket when non-null, as all production implementations do; a route that returned a CLOSING socket from `outbound()` is not separately modelled.
+- The hub check is about the phone's connection; the page's own owner, folder and generation checks are covered by the Phone file selection row.
+- Only the named Node tests ran; not the full hosted gate or any Mac, Android or iOS build.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
