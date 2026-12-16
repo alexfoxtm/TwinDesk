@@ -8,6 +8,7 @@ const assert = require('assert');
 const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
+const { EventEmitter } = require('events');
 const R = require('../relay.js');
 
 const PORT = 47000 + Math.floor(Math.random() * 900);
@@ -62,6 +63,56 @@ function client(id, key, send) {
 
     host.stop();
     stub.close();
+
+    // A key the wire cannot spell: shared/relay.js strips whitespace before sending, so the
+    // relay must strip it too, or a key like "two words" could never match.
+    const spacedPort = PORT + 1;
+    const spaced = spawn(process.execPath, [path.join(__dirname, '../../relay/twindesk-relay.js'),
+      '--port', String(spacedPort), '--host', '127.0.0.1', '--key', 'two words'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    await new Promise((r) => spaced.stdout.once('data', r));
+    try {
+      const spacedStub = net.createServer();
+      const spacedHost = new R.RelayHost({ server: { https: spacedStub }, addr: `127.0.0.1:${spacedPort}`, key: 'two words', id: R.idOf('spaced') });
+      const spacedState = new Promise((resolve) => spacedHost.on('state', (v) => (v.state === 'ready' || v.state === 'failed') && resolve(v)));
+      spacedHost.start();
+      assert.strictEqual((await spacedState).state, 'ready');
+      spacedHost.stop();
+      spacedStub.close();
+    } finally {
+      spaced.kill();
+    }
+
+    // Switching the relay off while a phone connection is still being taken must not hand it
+    // to the server afterwards.
+    await new Promise((resolve, reject) => {
+      const https = new EventEmitter();
+      let delivered = 0;
+      https.on('connection', () => delivered++);
+      const stubRelay = net.createServer((s) => {
+        s.on('error', () => {});
+        s.once('data', (d) => {
+          if (d.toString().startsWith('TDR1 host')) {
+            s.write('ok\n');
+            s.write('call 1\n');
+          } else {
+            setTimeout(() => { if (!s.destroyed) s.write('ok\n'); }, 300);
+          }
+        });
+      });
+      stubRelay.listen(0, '127.0.0.1', async () => {
+        try {
+          const midDial = new R.RelayHost({ server: { https }, addr: `127.0.0.1:${stubRelay.address().port}`, id: R.idOf('mid-dial') });
+          await new Promise((r) => { midDial.on('state', (v) => v.state === 'ready' && r()); midDial.start(); });
+          await new Promise((r) => setTimeout(r, 120)); // the take is connected and waiting for ok
+          midDial.stop();
+          await new Promise((r) => setTimeout(r, 500)); // the delayed ok would have landed by now
+          assert.strictEqual(delivered, 0);
+          stubRelay.close();
+          resolve();
+        } catch (e) { reject(e); }
+      });
+    });
+
     console.log('relay: ok');
   } finally {
     relay.kill();

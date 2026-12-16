@@ -23,7 +23,9 @@ const arg = (name, env, d) => {
 };
 const PORT = Number(arg('port', 'RELAY_PORT', 47100));
 const HOST = arg('host', 'RELAY_HOST', '0.0.0.0');
-const KEY = String(arg('key', 'RELAY_KEY', '')).slice(0, 128);
+// The wire cannot carry whitespace or non-ASCII in a key, and shared/relay.js strips exactly
+// those before sending one. Strip the same characters here or such a key matches nothing.
+const KEY = String(arg('key', 'RELAY_KEY', '')).replace(/[^\x21-\x7e]/g, '').slice(0, 128);
 const MAX_HOSTS = 1000, MAX_WAITING = 64, JOIN_MS = 15000, IDLE_MS = 180000, MAX_CONNS = 4000;
 
 const hosts = new Map(); // id → control socket

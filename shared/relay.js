@@ -86,6 +86,7 @@ class RelayHost extends EventEmitter {
     this.error = '';
     this.wait = 5000;
     this.timer = null;
+    this.takes = new Set();
     this.running = false;
   }
 
@@ -103,6 +104,9 @@ class RelayHost extends EventEmitter {
     clearInterval(this.ping);
     if (this.ctl) this.ctl.destroy();
     this.ctl = null;
+    // A phone connection still being taken must not reach the server after the switch is off.
+    for (const s of this.takes) s.destroy();
+    this.takes.clear();
     this._set('off');
   }
 
@@ -164,12 +168,15 @@ class RelayHost extends EventEmitter {
 
   // A phone asked: a connection of its own, handed to the session's server once spliced.
   _take(n) {
+    if (!this.running) return;
     const s = net.connect({ host: this.to.host, port: this.to.port });
+    this.takes.add(s);
+    s.once('close', () => this.takes.delete(s));
     s.setNoDelay(true);
     s.once('connect', () => s.write(`TDR1 take ${this.id} ${n} ${this.key}\n`));
     s.on('error', () => s.destroy());
     readLine(s, TAKE_MS, (err, line, rest) => {
-      if (err || line !== 'ok' || !this.server || !this.server.https) return s.destroy();
+      if (!this.running || err || line !== 'ok' || !this.server || !this.server.https) return s.destroy();
       if (rest.length) s.unshift(rest);
       if (s.remoteAddress) RelayHost.addrs.add(s.remoteAddress.replace(/^::ffff:/i, '').toLowerCase()); // never a local path (Biometric unlock)
       this.server.https.emit('connection', s);
