@@ -14980,3 +14980,35 @@ The assertion was written before the production change. On `3ba40f6f`'s code it 
 - English/Russian and German are the only catalogs witnessed; the rest are covered only by `shared/test/i18n.js`.
 - No real permissions, notifications, device or screen input, data, contacts, signing, stash, push, delegation, network or heavy build. `mac/node_modules` is shared from the main checkout, so no per-worktree install.
 - Scratch log `/tmp/td-lane-test.log` was deleted at finish; this receipt is the only kept evidence.
+
+# Receipt: the viewer context menu takes Escape and the arrows first (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-24b48a85-755ce52edba7edbd`, branch `t3/media-viewer-escape-menu`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only b13b68a7` to `b13b68a796b57337a3f45d7670439ee77dd0f2fc`. No push.
+- Code commit: `57392ca441e7be211b0be488539176cac31ec549` on top of that head.
+- No upstream port: `UPSTREAMS.md` has no row for this menu behavior, so the fix is fork-local.
+
+## Why
+
+The viewer's right-click menu is appended to the document body, outside the viewer. With it open, Escape ran the viewer's handler and closed the viewer while the menu stayed on the page, and ArrowLeft/ArrowRight stepped the picture behind the menu.
+
+## What changed
+
+- `shared/ui-media.js`: the viewer key handler gives the open menu the keyboard first. Escape dismisses the menu and only the next Escape closes the viewer; the step arrows do nothing while the menu is open. `view(null)` removes the menu on every close route (Escape, Close, a removal, a device change), before the existing focus return. Tab still closes the menu before trapping, and `otherModalOpen()`, drag-cancel, focus return and every behavior outside the menu are unchanged.
+- `shared/test/ui-media.js`: one regression test. It opens the viewer and the menu, checks the arrows ask for no other picture, checks the first Escape leaves the viewer open with the menu gone and the second closes it with the opener focused, then reopens the menu and checks a removal that closes the viewer leaves no menu. The synthetic DOM has no `:not()` selector, so the test puts the focus on the first enabled item itself; the page does that in a browser.
+- `docs/tests.md`: the Photos grid keyboard row now states the menu order.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only b13b68a7` | `0` |
+| New check, before the fix | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` against `b13b68a7`'s `shared/ui-media.js` in a scratch copy | `1` (`29` pass, `1` fail: the new context-menu test) |
+| New check, after the fix | `~/orca/tmp/node-22.24.0/bin/node --test shared/ui-media.js` | `0` (`30` pass) |
+| Photos fixtures | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js shared/test/photo-move.js` | `0` (`33` pass) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM in a Node `vm`, not a real browser: menu placement, real key event order and real focus on removal are modeled, not observed. The fixture's selector engine does not implement `:not()`, so the menu's own first-item focus is only asserted by setting it in the test.
+- The regression proof ran in a throwaway copy of `shared/` in the lane folder; it was deleted afterwards. Only this receipt is kept.
+- No real data, device or screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed.
