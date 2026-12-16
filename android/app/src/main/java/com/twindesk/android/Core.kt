@@ -221,6 +221,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
     private var returnTimerGeneration = 0L
     private var bleTimer: java.util.concurrent.ScheduledFuture<*>? = null
     private var bleState: List<Boolean>? = null
+    private var performanceTimer: java.util.concurrent.ScheduledFuture<*>? = null
     private val timerLock = Any()
     private val timerRefreshQueued = java.util.concurrent.atomic.AtomicBoolean()
     private val advertisingSettled = Runnable { requestTimers() }
@@ -286,6 +287,20 @@ class Core private constructor(val ctx: Context) : Link.Events {
                 timers.scheduleWithFixedDelay(job, 0, 2, TimeUnit.SECONDS)
             } else { timers.execute(job); null }
         }
+        // The locks are renewed every 2 s only while a network session is up with the setting on;
+        // with no reason for them the tick stops, and one last run lets go of what it held.
+        if (performanceTimerNeeded(performance, link.connected, link.ble)) {
+            if (performanceTimer == null) {
+                performanceTimer = timers.scheduleWithFixedDelay(
+                    { runCatching { performanceTick() }.onFailure { Log.e("TwinDesk", "performance", it) } },
+                    2, 2, TimeUnit.SECONDS,
+                )
+            }
+        } else if (performanceTimer != null) {
+            performanceTimer?.cancel(false)
+            performanceTimer = null
+            performanceTick()
+        }
     }
     private fun start() {
         if (started || store.flag("exited", false)) return
@@ -300,7 +315,6 @@ class Core private constructor(val ctx: Context) : Link.Events {
         updates.start()
         if (!cableOnly && store.flag("remote.btpad", false)) btPad.start()
         runCatching { bank.start() }.onFailure { Log.e("TwinDesk", "bank", it) }
-        bg.scheduleWithFixedDelay({ runCatching { performanceTick() }.onFailure { Log.e("TwinDesk", "performance", it) } }, 2, 2, TimeUnit.SECONDS)
         // Quiet links (Link.kt, shared/quiet.js, #143): what keeps the session pinging every second.
         // Clipboard, notifications and cursor sharing switched on don't: their messages go when
         // something happens, and a message makes the link active at once.
