@@ -55,6 +55,16 @@ self.addEventListener('fetch', (e) => {
   if (e.request.mode === 'navigate' || FILES.includes(u.pathname)) e.respondWith(fresh(e.request));
 });
 
+// Whether the page still has a pairing. The page writes it here (Cache Storage, shared with it)
+// when it pairs, and clears it on Forget, so a push queued before that shows nothing of its own.
+const PAIRING_CACHE = 'twindesk-pairing';
+async function pairingOn() {
+  try { const c = await caches.open(PAIRING_CACHE); const r = await c.match('/paired'); return !!r && (await r.text()) === '1'; } catch (_) { return false; }
+}
+async function setPairing(on) {
+  try { const c = await caches.open(PAIRING_CACHE); if (on) await c.put('/paired', new Response('1')); else await c.delete('/paired'); } catch (_) {}
+}
+
 self.addEventListener('message', (e) => {
   const m = e.data || {};
   if (m.t === 'take-shared') {
@@ -62,6 +72,7 @@ self.addEventListener('message', (e) => {
     shared = null;
     e.source && e.source.postMessage({ t: 'shared', item: s });
   }
+  if (m.t === 'pairing') e.waitUntil(setPairing(!!m.on));
   if (m.t === 'badge') setBadge(m.n);
 });
 
@@ -76,6 +87,13 @@ self.addEventListener('push', (e) => {
   let m = {};
   try { m = e.data ? e.data.json() : {}; } catch (_) { m = { title: 'TwinDesk', body: e.data ? e.data.text() : '' }; }
   e.waitUntil((async () => {
+    // No pairing left here: a push can still be queued at the push service after Forget. Show
+    // nothing it carried. The browser requires a visible notification for a delivered push, so
+    // the least it can say is the app's name, with no body, no tag of a real alert and no action.
+    if (!(await pairingOn())) {
+      await self.registration.showNotification('TwinDesk', { body: '', icon: '/icon.png', badge: '/icon.png', data: {}, silent: true });
+      return;
+    }
     // A page in front shows it itself (the computer only pushes when none is: this is a race).
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     if (wins.some((w) => w.visibilityState === 'visible') && m.kind !== 'test') return;
