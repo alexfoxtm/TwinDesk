@@ -24,7 +24,8 @@
     explicitly, then asserts that opening moved the focus inside the viewer (to its Close
     control) and that the arrow keys leave it there. It checks the close order after arrow
     navigation to another picture, after the opener is removed while a third picture is
-    shown, and when the last tiles leave.
+    shown, after the menu's own picture is removed (the menu closes and its detached Save
+    cannot save the next one), and when the last tiles leave.
   -->
   <style>
     body { font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 24px auto; max-width: 960px; padding: 0 18px; }
@@ -224,7 +225,29 @@
       return { afterRemove: who(afterRemove), afterEscape: who(document.activeElement) };
     });
 
-    // ---- 3. the last tiles leave while the viewer is open ----
+    // ---- 3. the menu belongs to the picture it opened on ----
+    record('owner replacement: the menu closes when its picture is removed, and its detached Save cannot save the next one', () => {
+      const b = tileById('b');
+      b.focus();
+      b.onclick();
+      key('ContextMenu');
+      const menu = document.querySelector('.hub-menu');
+      ok(menu, 'the menu opened');
+      const save = [...menu.querySelectorAll('button')].find((x) => x.textContent === 'Save');
+      ok(save && !save.disabled, 'the menu offers Save');
+      const saves = () => asked.filter((m) => m.t === 'media.save').length;
+      const before = saves();
+      deliverDelete({ ids: ['b'], failed: 0, confirm: 0 });
+      eq(document.querySelector('.hub-menu'), null, 'the menu closes when C replaces B');
+      eq(insideViewer(document.activeElement), true, 'the keyboard stays in the viewer');
+      save.click();
+      eq(saves(), before, 'the detached Save sends nothing for C');
+      key('Escape');
+      eq(viewer.hidden, true, 'the viewer closed');
+      return { active: who(document.activeElement) };
+    });
+
+    // ---- 4. the last tiles leave while the viewer is open ----
     record('empty fallback: with every tile removed the focus goes to Select, never the body', () => {
       const c = tileById('c');
       c.focus();

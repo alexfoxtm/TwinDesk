@@ -120,6 +120,8 @@ function mountMedia({ canRemove = true, canTrash = false, deviceId = 'fixture-ph
       },
       focus() { if (this.tabIndex >= 0) focusState.active = this; },
       blur() { if (focusState.active === this) focusState.active = null; },
+      // A browser button's click: nothing happens while it is disabled.
+      click() { if (!this.disabled && typeof this.onclick === 'function') this.onclick(); },
       getBoundingClientRect() { return typeof this._rect === 'function' ? this._rect() : (this._rect || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }); },
       // Visibility as the layout reports it: nothing in a hidden subtree. The real
       // shared/ui-media.js reads it through getClientRects, as ui-search.js reads its dialogs.
@@ -800,6 +802,258 @@ test('Photos viewer keyboard: a tile focused behind the viewer does not take the
   assert.equal(f.doc.activeElement, f.tileById('b'), 'closing goes to the opener, not the tile focused behind it');
 });
 
+test('Photos viewer keyboard: an open context menu takes Escape and the arrows before the viewer', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList(['a', 'b', 'c'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
+
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  const menu = () => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+  const asks = () => f.asked.length;
+
+  // Right click opens the menu and moves the keyboard to its first item.
+  const ev = f.viewerStage.dispatch('contextmenu', { clientX: 10, clientY: 10 });
+  assert.equal(ev.defaultPrevented, true, 'the viewer takes the right click');
+  assert.ok(menu(), 'the menu opens');
+  const first = menu().querySelectorAll('button').find((b) => !b.disabled);
+  // The synthetic DOM has no :not() selector, so the page's own first-item focus cannot be
+  // replayed by opening; put the keyboard where a browser would.
+  first.focus();
+  assert.equal(f.doc.activeElement, first, 'the menu takes the keyboard');
+
+  // The arrows do not step the picture behind the menu.
+  const before = asks();
+  f.doc.dispatch('keydown', { key: 'ArrowRight' });
+  f.doc.dispatch('keydown', { key: 'ArrowLeft' });
+  assert.equal(asks(), before, 'no picture change behind the menu');
+  assert.equal(f.asked.at(-1).id, 'a', 'the viewer still shows A');
+
+  // The first Escape dismisses the menu only; the next one closes the viewer and returns
+  // the keyboard to the opener, as it does without a menu.
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(menu(), undefined, 'the first Escape dismisses the menu');
+  assert.equal(f.viewer.hidden, false, 'the viewer stays open');
+  f.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(f.viewer.hidden, true, 'the second Escape closes the viewer');
+  assert.equal(f.doc.activeElement, f.tileById('a'), 'the close focus still goes to the opener');
+
+  // Closing the viewer by another route (the last pictures removed) removes the menu too.
+  f.tileById('a').onclick();
+  f.viewerStage.dispatch('contextmenu', { clientX: 10, clientY: 10 });
+  assert.ok(menu(), 'the menu opens again');
+  f.deliverDelete({ ids: ['a', 'b', 'c'], failed: 0, confirm: 0 });
+  assert.equal(f.viewer.hidden, true, 'the removal closed the viewer');
+  assert.equal(menu(), undefined, 'no orphan menu is left behind');
+});
+
+test('Photos viewer keyboard: Shift+F10 and the Menu key open the context menu at the picture center, and a pointer click keeps its own anchor', () => {
+  const f = mountMedia({ canRemove: true });
+  bindViewerRects(f);
+  f.win.innerWidth = 800;
+  f.win.innerHeight = 600;
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList([{ id: 'a', video: false, at: day, name: 'A.jpg', size: 10 }]);
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+
+  const menu = () => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+  const first = () => menu().querySelectorAll('button').find((b) => !b.disabled);
+
+  // The keyboard has no pointer position: both keys open the menu at the picture's center
+  // (the 400×300 stage at 100,50, so 300,200), never at 0,0.
+  for (const key of [{ key: 'F10', shiftKey: true }, { key: 'ContextMenu' }]) {
+    const ev = f.doc.dispatch('keydown', key);
+    assert.equal(ev.defaultPrevented, true, `${key.key} is taken by the viewer`);
+    assert.ok(menu(), `${key.key} opens the menu`);
+    assert.equal(menu().style.left, '300px', `${key.key} anchors at the picture center, x`);
+    assert.equal(menu().style.top, '200px', `${key.key} anchors at the picture center, y`);
+    assert.equal(f.doc.activeElement, first(), `${key.key} moves the keyboard to the first item`);
+    f.doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(menu(), undefined, `${key.key} menu dismisses on Escape`);
+    assert.equal(f.doc.activeElement, f.closeBtn, 'Escape gives the keyboard back to Close');
+  }
+
+  // Zoom in from the keyboard menu is centered on the picture too: no pan.
+  f.doc.dispatch('keydown', { key: 'ContextMenu' });
+  first().onclick();
+  assert.deepEqual(parseTransform(f.bigImg.style.transform), { x: 0, y: 0, z: 2 }, 'the keyboard zoom is centered on the picture');
+  assert.equal(f.doc.activeElement, f.closeBtn, 'activating an item gives the keyboard back too');
+
+  // A pointer right click keeps its own anchor, and its zoom keeps that point pinned.
+  f.doc.dispatch('keydown', { key: 'ContextMenu' });
+  first().onclick(); // Actual size
+  assert.equal(f.bigImg.style.transform, '');
+  const ev = f.viewerStage.dispatch('contextmenu', { clientX: 400, clientY: 200, button: 2 });
+  assert.equal(ev.defaultPrevented, true, 'the viewer takes the right click');
+  assert.equal(menu().style.left, '400px');
+  assert.equal(menu().style.top, '200px');
+  first().onclick();
+  const z = parseTransform(f.bigImg.style.transform);
+  assert.equal(z.z, 2);
+  assert.ok(Math.abs(300 + z.x + z.z * 100 - 400) < 1, 'the point under the pointer stays under it');
+
+  // The items still act through the bar's own buttons, and give the keyboard back first.
+  f.deliverView({ id: 'a', data: 'data:image/jpeg;base64,AAAA' });
+  f.doc.dispatch('keydown', { key: 'ContextMenu' });
+  const saveItem = menu().querySelectorAll('button').find((b) => b.textContent === 'Save');
+  assert.ok(saveItem && !saveItem.disabled, 'the menu offers Save');
+  saveItem.onclick();
+  assert.deepEqual(f.asked.at(-1), { t: 'media.save', ids: ['a'] });
+  assert.equal(f.doc.activeElement, f.closeBtn, 'the item gives the keyboard back before it acts');
+});
+
+test('Photos viewer menu: Remove arms the toolbar confirmation and never removes on its own', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList([{ id: 'a', video: false, at: day, name: 'A.jpg', size: 10 }]);
+  f.tileById('a').onclick();
+  const menu = () => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+  const removeItem = () => menu().querySelectorAll('button').find((b) => b.textContent === 'Remove from the phone');
+  const deletes = () => f.asked.filter((m) => m.t === 'media.delete');
+  const openMenu = () => { f.viewerStage.dispatch('contextmenu', { clientX: 10, clientY: 10 }); assert.ok(menu(), 'the menu opens'); };
+
+  // The menu item arms the ordinary toolbar confirmation: nothing goes to the phone, and the
+  // toolbar button is the one that now asks.
+  openMenu();
+  removeItem().onclick();
+  assert.equal(menu(), undefined, 'an item closes the menu');
+  assert.deepEqual(deletes(), [], 'the menu never removes without a confirmation');
+  assert.equal(f.bigRemove.textContent, 'Remove from the phone?');
+  assert.equal(f.bigRemove.classList.contains('danger'), true, 'the toolbar button shows the armed state');
+
+  // An already armed button is left armed, not clicked again: that second click is the removal.
+  openMenu();
+  removeItem().onclick();
+  assert.deepEqual(deletes(), [], 'the menu does not confirm an armed removal');
+  assert.equal(f.bigRemove.textContent, 'Remove from the phone?');
+
+  // The explicit confirmation is the toolbar button itself.
+  f.bigRemove.onclick();
+  assert.deepEqual(deletes(), [{ t: 'media.delete', ids: ['a'], phone: { deviceId: 'fixture-phone', session: 0 } }]);
+});
+
+test('Photos viewer keyboard: blur, a newer modal, or a closing viewer dismisses the context menu without pulling the keyboard', () => {
+  const menu = (f) => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+  const open = (f) => { f.doc.dispatch('keydown', { key: 'ContextMenu' }); assert.ok(menu(f), 'the menu opens'); };
+  const day = localTs(2026, 11, 27, 12);
+
+  // Window blur: the menu goes with the window, and the keyboard is not put back into the
+  // viewer on the way out.
+  const f = mountMedia({ canRemove: true });
+  f.deliverList([{ id: 'a', video: false, at: day, name: 'A.jpg', size: 10 }]);
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  open(f);
+  f.win.dispatch('blur');
+  assert.equal(menu(f), undefined);
+  assert.notEqual(f.doc.activeElement, f.closeBtn, 'blur does not give the keyboard to Close');
+
+  // A newer modal owns the keyboard: closing the viewer under it leaves that focus alone.
+  const g = mountMedia({ canRemove: true, updater: true });
+  g.deliverList([{ id: 'b', video: false, at: day, name: 'B.jpg', size: 10 }]);
+  g.tileById('b').focus();
+  g.tileById('b').onclick();
+  open(g);
+  g.win.UpdaterModal.show({ latest: '3.3.4-172', current: '3.3.4-168', releaseNotes: '' });
+  const updateBtn = g.updaterOverlay._refs.updateBtn;
+  assert.equal(g.doc.activeElement, updateBtn, 'the prompt takes the keyboard');
+  g.deliverDelete({ ids: ['b'], failed: 0, confirm: 0 });
+  assert.equal(g.viewer.hidden, true);
+  assert.equal(menu(g), undefined);
+  assert.equal(g.doc.activeElement, updateBtn, 'the closing viewer does not steal the prompt focus');
+
+  // With no modal, the close order still runs: the grid gets the keyboard, not Close.
+  const h = mountMedia({ canRemove: true });
+  h.deliverList([{ id: 'c', video: false, at: day, name: 'C.jpg', size: 10 }]);
+  h.tileById('c').focus();
+  h.tileById('c').onclick();
+  open(h);
+  h.deliverDelete({ ids: ['c'], failed: 0, confirm: 0 });
+  assert.equal(h.viewer.hidden, true);
+  assert.equal(menu(h), undefined);
+  assert.equal(h.doc.activeElement, h.selectBtn, 'the keyboard returns to the grid');
+});
+
+test('Photos viewer keyboard: ArrowDown, ArrowUp, Home and End reach every enabled menu item, Save included, and Tab still leaves', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList([{ id: 'a', video: false, at: day, name: 'A.jpg', size: 10 }]);
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  const menu = () => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+  const items = () => menu().querySelectorAll('button').filter((b) => !b.disabled);
+  const labels = () => items().map((b) => b.textContent);
+
+  f.doc.dispatch('keydown', { key: 'ContextMenu' });
+  const list = labels();
+  assert.equal(f.doc.activeElement, items()[0], 'the first enabled item has the keyboard');
+  assert.ok(list.includes('Save'), 'Save is one of the enabled items');
+
+  // ArrowDown walks every enabled item in order and wraps; ArrowUp wraps the other way.
+  const down = [];
+  for (let i = 1; i <= list.length; i++) {
+    const ev = f.doc.dispatch('keydown', { key: 'ArrowDown' });
+    assert.equal(ev.defaultPrevented, true, 'ArrowDown is taken by the menu, not left to scroll the page');
+    down.push(f.doc.activeElement.textContent);
+  }
+  assert.deepEqual(down, [...list.slice(1), list[0]], 'ArrowDown reaches each item once and wraps');
+  f.doc.dispatch('keydown', { key: 'ArrowUp' });
+  assert.equal(f.doc.activeElement.textContent, list[list.length - 1], 'ArrowUp from the first wraps to the last');
+  f.doc.dispatch('keydown', { key: 'Home' });
+  assert.equal(f.doc.activeElement.textContent, list[0], 'Home goes to the first item');
+  f.doc.dispatch('keydown', { key: 'End' });
+  assert.equal(f.doc.activeElement.textContent, list[list.length - 1], 'End goes to the last item');
+
+  // Save is reachable by the arrows, and Enter keeps the browser's native button activation
+  // instead of being swallowed; that activation clicks the focused item.
+  f.doc.dispatch('keydown', { key: 'Home' });
+  for (let i = 0; i < list.length && f.doc.activeElement.textContent !== 'Save'; i++) f.doc.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(f.doc.activeElement.textContent, 'Save', 'the arrows reach Save');
+  const save = f.doc.activeElement;
+  const enter = f.doc.dispatch('keydown', { key: 'Enter' });
+  assert.equal(enter.defaultPrevented, false, 'Enter keeps the button’s native activation');
+  save.click();
+  assert.deepEqual(f.asked.at(-1), { t: 'media.save', ids: ['a'] }, 'activating Save saves the shown picture');
+  assert.equal(menu(), undefined, 'the item closes the menu');
+
+  // Tab exits the menu and stays trapped in the viewer, as before.
+  f.doc.dispatch('keydown', { key: 'ContextMenu' });
+  assert.ok(menu(), 'the menu reopens');
+  const tab = f.doc.dispatch('keydown', { key: 'Tab' });
+  assert.equal(tab.defaultPrevented, true, 'the viewer still handles Tab');
+  assert.equal(menu(), undefined, 'Tab dismisses the menu');
+  let inside = false;
+  for (let cur = f.doc.activeElement; cur; cur = cur.parentNode) if (cur === f.viewer) inside = true;
+  assert.equal(inside, true, 'Tab keeps the keyboard in the viewer');
+});
+
+test('Photos viewer keyboard: the menu closes when its picture is replaced, and a detached item cannot act on the next one', () => {
+  const f = mountMedia({ canRemove: true });
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList(['a', 'b'].map((id) => ({ id, video: false, at: day, name: `${id}.jpg`, size: 10 })));
+  const menu = () => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+
+  f.tileById('a').focus();
+  f.tileById('a').onclick();
+  f.doc.dispatch('keydown', { key: 'ContextMenu' });
+  assert.ok(menu(), 'the menu opens on A');
+  const staleSave = menu().querySelectorAll('button').find((b) => b.textContent === 'Save');
+  assert.ok(staleSave && !staleSave.disabled, 'the menu offers Save for A');
+
+  // A is removed: the viewer switches to B, so the menu built for A must not stay.
+  f.deliverDelete({ ids: ['a'], failed: 0, confirm: 0 });
+  assert.equal(f.viewer.hidden, false, 'the viewer stays open on B');
+  assert.equal(menu(), undefined, 'the menu for A closes when B replaces it');
+
+  // Even called directly on the detached item, Save must not reach the bar's live button,
+  // which now saves B.
+  const saves = () => f.asked.filter((m) => m.t === 'media.save').length;
+  const before = saves();
+  staleSave.onclick();
+  assert.equal(saves(), before, 'the detached Save sends nothing for B');
+});
+
 test('Photos viewer keyboard: opening moves the focus into the viewer and Tab cycles there, never behind it', () => {
   const f = mountMedia({ canRemove: true });
   const day = localTs(2026, 11, 27, 12);
@@ -1459,6 +1713,61 @@ test('Viewer supports cursor-centered wheel zoom, double-click fit/reset, clampe
   assert.equal(f.viewer.hidden, true, 'Escape closes viewer');
 });
 
+test('Viewer keyboard: Ctrl/Cmd +, - and 0 zoom the shown photo only, never a video, a menu or a text field', () => {
+  const f = mountMedia();
+  bindViewerRects(f);
+  f.deliverList([
+    { id: 'p1', video: false, at: localTs(2026, 11, 27, 12), name: 'P1.jpg', size: 100 },
+    { id: 'v1', video: true, at: localTs(2026, 11, 27, 11), name: 'V1.mp4', size: 100 },
+  ]);
+  f.tileById('p1').onclick();
+  const z = () => parseTransform(f.bigImg.style.transform).z;
+  const approx = (a, b, why) => assert.ok(Math.abs(a - b) < 0.01, `${why}: ${a} vs ${b}`);
+
+  // Ctrl/Cmd with + (or =) and - steps the zoom, and 0 goes back to fit.
+  const plus = f.doc.dispatch('keydown', { key: '=', ctrlKey: true });
+  assert.equal(plus.defaultPrevented, true, 'the handled key does not also zoom the page');
+  approx(z(), 1.25, 'Ctrl+= zooms in');
+  f.doc.dispatch('keydown', { key: '+', metaKey: true });
+  approx(z(), 1.563, 'Cmd++ zooms in again');
+  f.doc.dispatch('keydown', { key: '-', metaKey: true });
+  approx(z(), 1.25, 'Cmd+- zooms out');
+  f.doc.dispatch('keydown', { key: '0', metaKey: true });
+  assert.equal(f.bigImg.style.transform, '');
+  assert.equal(f.viewerStage.classList.contains('zoomed'), false, 'Cmd+0 returns to fit');
+  f.doc.dispatch('keydown', { key: '-', ctrlKey: true });
+  assert.equal(f.bigImg.style.transform, '', '- at fit stays at fit');
+  f.doc.dispatch('keydown', { key: '=' }); // no modifier
+  assert.equal(f.bigImg.style.transform, '', 'a bare = is not a zoom key');
+
+  // A video's still is never zoomed by the keys.
+  f.tileById('v1').onclick();
+  f.doc.dispatch('keydown', { key: '=', metaKey: true });
+  assert.equal(f.bigImg.style.transform, '', 'a video is not zoomed from the keyboard');
+  f.tileById('p1').onclick();
+
+  // The right-click menu owns the keyboard while it is open.
+  f.viewerStage.dispatch('contextmenu', { target: f.bigImg, clientX: 300, clientY: 200 });
+  const menu = () => f.doc.body.children.find((n) => n.classList && n.classList.contains('hub-menu'));
+  assert.ok(menu(), 'the right-click menu opened');
+  f.doc.dispatch('keydown', { key: '=', ctrlKey: true });
+  assert.equal(f.bigImg.style.transform, '', 'no zoom while the menu is open');
+  f.win.dispatch('blur');
+  assert.equal(menu(), undefined, 'blur closes the menu');
+
+  // A text field keeps its own keys.
+  const input = f.doc.createElement('input');
+  f.doc.body.append(input);
+  input.focus();
+  assert.equal(f.doc.activeElement, input);
+  f.doc.dispatch('keydown', { key: '=', ctrlKey: true });
+  assert.equal(f.bigImg.style.transform, '', 'no zoom while a text field has the keyboard');
+  input.remove();
+  f.closeBtn.focus();
+  f.doc.dispatch('keydown', { key: '=', metaKey: true });
+  approx(z(), 1.25, 'the viewer controls do not block the keys');
+});
+
 test('Viewer ignores drag at 1x, cancels pan on pointercancel, and clears zoom on load/close/filter/album/device changes', () => {
   const f = mountMedia();
   bindViewerRects(f);
@@ -1623,6 +1932,36 @@ test('Photo Move starts from gallery selection and shows Trash only for an all-v
   assert.deepEqual(s.acted[1], { do: 'move', a: 'trash', op: 'op', key: 'current-key', phone });
   s.deliverMove({ op: 'op', state: 'armed', done: 1, total: 1, folder: '/fixture' });
   assert.equal(s.moveTrash.textContent, 'Move 1 original to Trash on the phone?');
+});
+
+test('Photos tile and step button names: a tile is named by its file, a video keeps its duration or Video, and the steps use the translated Previous and Next', () => {
+  const f = mountMedia();
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList([
+    { id: 'p1', video: false, at: day, name: '/sdcard/DCIM/Camera/IMG_1.jpg', size: 10 },
+    { id: 'p2', video: false, at: day, name: 'IMG_2.jpg', size: 10 },
+    { id: 'v1', video: true, at: day, name: 'VID_1.mp4', size: 20, dur: 4000 },
+    { id: 'v2', video: true, at: day, name: 'VID_2.mp4', size: 20 },
+  ]);
+
+  // A tile's name is the file it shows, never its path.
+  assert.equal(f.tileById('p1').getAttribute('aria-label'), 'IMG_1.jpg');
+  assert.equal(f.tileById('p2').getAttribute('aria-label'), 'IMG_2.jpg');
+  // A video keeps what the tile shows: its duration, or the Video fallback with none.
+  assert.equal(f.tileById('v1').getAttribute('aria-label'), 'VID_1.mp4, 0:04');
+  assert.equal(f.tileById('v2').getAttribute('aria-label'), 'VID_2.mp4, Video');
+  const durText = (id) => f.tileById(id).children.find((n) => n.classList && n.classList.contains('hub-dur')).textContent;
+  assert.equal(durText('v1'), '0:04', 'the visible duration stays');
+  assert.equal(durText('v2'), 'Video', 'the visible Video fallback stays');
+
+  // The step buttons keep their glyphs and are named by the existing translated keys.
+  assert.equal(f.prevBtn.textContent, '‹');
+  assert.equal(f.nextBtn.textContent, '›');
+  assert.equal(f.prevBtn.getAttribute('aria-label'), 'Previous');
+  assert.equal(f.nextBtn.getAttribute('aria-label'), 'Next');
+  const ru = mountMedia({ locale: 'ru' });
+  assert.equal(ru.prevBtn.getAttribute('aria-label'), 'Назад', 'the name is translated, not hardcoded');
+  assert.equal(ru.nextBtn.getAttribute('aria-label'), 'Далее');
 });
 
 test('Photo Move hides for mixed selections, stale listings and partial verification', () => {

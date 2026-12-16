@@ -15963,3 +15963,331 @@ Each exited 0. Synthetic DOM only. No device, audio or screen reader check.
 - No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
 - No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
 - Only these two Node checks ran, not the full hosted gate. This receipt is the only kept evidence.
+
+# Receipt: the viewer context menu takes Escape and the arrows first (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-24b48a85-755ce52edba7edbd`, branch `t3/media-viewer-escape-menu`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only b13b68a7` to `b13b68a796b57337a3f45d7670439ee77dd0f2fc`. No push.
+- Code commit: `57392ca441e7be211b0be488539176cac31ec549` on top of that head.
+- No upstream port: `UPSTREAMS.md` has no row for this menu behavior, so the fix is fork-local.
+
+## Why
+
+The viewer's right-click menu is appended to the document body, outside the viewer. With it open, Escape ran the viewer's handler and closed the viewer while the menu stayed on the page, and ArrowLeft/ArrowRight stepped the picture behind the menu.
+
+## What changed
+
+- `shared/ui-media.js`: the viewer key handler gives the open menu the keyboard first. Escape dismisses the menu and only the next Escape closes the viewer; the step arrows do nothing while the menu is open. `view(null)` removes the menu on every close route (Escape, Close, a removal, a device change), before the existing focus return. Tab still closes the menu before trapping, and `otherModalOpen()`, drag-cancel, focus return and every behavior outside the menu are unchanged.
+- `shared/test/ui-media.js`: one regression test. It opens the viewer and the menu, checks the arrows ask for no other picture, checks the first Escape leaves the viewer open with the menu gone and the second closes it with the opener focused, then reopens the menu and checks a removal that closes the viewer leaves no menu. The synthetic DOM has no `:not()` selector, so the test puts the focus on the first enabled item itself; the page does that in a browser.
+- `docs/tests.md`: the Photos grid keyboard row now states the menu order.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only b13b68a7` | `0` |
+| New check, before the fix | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` against `b13b68a7`'s `shared/ui-media.js` in a scratch copy | `1` (`29` pass, `1` fail: the new context-menu test) |
+| New check, after the fix | `~/orca/tmp/node-22.24.0/bin/node --test shared/ui-media.js` | `0` (`30` pass) |
+| Photos fixtures | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js shared/test/photo-move.js` | `0` (`33` pass) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM in a Node `vm`, not a real browser: menu placement, real key event order and real focus on removal are modeled, not observed. The fixture's selector engine does not implement `:not()`, so the menu's own first-item focus is only asserted by setting it in the test.
+- The regression proof ran in a throwaway copy of `shared/` in the lane folder; it was deleted afterwards. Only this receipt is kept.
+- No real data, device or screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed.
+
+# Receipt: Photos tile and step names (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-c1e057c6-ebc40369571d61ac`, branch `t3/integrate-photos-receipts`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only c99c5974` to `c99c5974bbe47ec1d5c952901c914ac1289e12ee`. No push.
+- Integrated only `b13b68a7..2ec1c08d`: that range held one commit, `2ec1c08d`, cherry-picked as `9f03799a`. `b13b68a7` and the media viewer menu commits were already in the base.
+- No upstream port: `UPSTREAMS.md` has no row for these labels, so the change is fork-local.
+
+## Why
+
+A Photos tile had no name of its own for a screen reader, only a `title` holding the path and date, and the viewer's Previous and Next buttons were named by their glyphs. A video tile also had to keep saying what it shows, its duration or Video.
+
+## What changed
+
+- `shared/ui-media.js`: a tile's `aria-label` is its file name, never the folder, and a video adds the duration or the Video fallback, the same text its visible span shows. Previous and Next keep their glyphs and get `aria-label` from the existing translated `Previous` and `Next` keys. The open context menu's Escape and arrow handling from the base is untouched.
+- `shared/test/ui-media.js`: one test, with both Photos tests kept: the context-menu test from the base and the new tile and step names, including the Russian names.
+- `docs/tests.md`: the new Photos tile and step names row. The cherry-pick conflicted here because the base's Photos grid keyboard row also states the context-menu order; the resolution kept that row from the base and added the new row.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only c99c5974` | `0` |
+| Integrate | `git cherry-pick 2ec1c08d` | `1` (one conflict, `docs/tests.md`, resolved; `0` after `--continue`) |
+| ui-media | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `0` (`31` pass, `0` fail) |
+| photo-move | `~/orca/tmp/node-22.24.0/bin/node shared/test/photo-move.js` | `0` (`3` pass, `0` fail) |
+| Whitespace | `git diff --check c99c5974..HEAD` | `0` |
+
+## Limits
+
+- Synthetic DOM in a Node `vm`, not a real browser: tile names and focus are modeled, not observed by a screen reader. The counts are synthetic data only.
+- `photo-move` runs real local file I/O on a synthetic route, with no phone, provider or device.
+- English, Russian and German are the only catalogs witnessed here; the other catalogs are covered by the shared i18n suites.
+- No real data, device or screen input, contacts, signing, stash, push, delegation, network or heavy build was used. `mac/node_modules` is shared from the main checkout, so no per-worktree install.
+- No scratch files were kept; this receipt is the only evidence.
+
+# Receipt: visible photo keyboard zoom (SubQ implementation sub-agent)
+
+- Lane branch `t3/upstream-keyboard-zoom-integration`, checkout clean and fast-forwarded to `472ab989` (`git merge --ff-only 472ab989`).
+- Integrated only `b13b68a7..6a024ede`: that range held one commit, `6a024ede`. Its JS hunks (`shared/ui-media.js`, `shared/test/ui-media.js`) applied with `git apply`; `docs/tests.md` and `receipt.md` did not apply and were resolved by hand onto the base's own Photos rows and receipts, keeping the tile-names row, the menu ownership and this receipt's heading.
+- Upstream source: [9d822f25](https://github.com/InukaAsith/TwinDesk/commit/9d822f25), [@InukaAsith](https://github.com/InukaAsith): the Ctrl/Cmd `+`/`=`/`-`/`0` viewer zoom in `shared/ui-media.js`. UPSTREAMS rule 2 (port, don't merge) and rule 3 (fork features win). DuoDesk main `50125ca0` has no viewer zoom, so TwinDesk is the only source for it.
+- Fork adaptation in `shared/ui-media.js`: the keys call the fork's own `zoomAt`/`resetZoom` (1.25 step, the fork's `MIN_ZOOM = 1` to `MAX_ZOOM = 4` clamp), only while a photo is shown (`viewing && !viewing.video`), with no right-click menu open and no text field (`input`/`textarea`/`select`/editable) holding the keyboard. A handled key is `preventDefault`ed. The menu's existing ownership of Escape and the step arrows, and the labels, were not touched.
+- Commit made with a heredoc message (`git commit -F -`); no push.
+
+## Regression first
+
+The new test in `shared/test/ui-media.js` ("Viewer keyboard: Ctrl/Cmd +, - and 0 zoom the shown photo only, never a video, a menu or a text field") was written first and failed before the fix, run against the fast-forwarded base's `shared/ui-media.js` and restored after:
+
+```
+not ok 26 - Viewer keyboard: Ctrl/Cmd +, - and 0 zoom the shown photo only, never a video, a menu or a text field
+  error: the handled key does not also zoom the page
+  false !== true
+```
+
+The other 31 tests passed in that run (`# tests 32`, `# pass 31`, `# fail 1`, exit `1`).
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Node pinned | `~/orca/tmp/node-22.24.0/bin/node --version` | `0` (`v22.24.0`) |
+| Viewer suite after fix | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `0` (`32` tests, `32` pass, `0` fail) |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-media.js` | `0` |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/ui-media.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+| Forward only | `git merge-base --is-ancestor 472ab989 HEAD` | `0` |
+
+## Limits
+
+- Synthetic DOM only: the test runs in the existing `vm` fixture, which models focus, hidden and events. No real Chromium, browser page zoom, menu or IME path was exercised.
+- The photo-only guard is checked with a `video: true` item; the existing wheel and double-click zoom are unchanged and still not restricted to photos.
+- The regression run reused this worktree: `shared/ui-media.js` was copied to the lane folder, the base file checked out, the suite run, and the fixed file copied back. The lane copy was deleted at finish.
+- No device, screen input, contacts, real data, signing, stash, push, delegation or heavy build. No per-worktree install was needed.
+- Scratch logs, the two patch files and the temporary fixed-file copy in the lane folder were deleted at finish; this receipt is the only kept evidence.
+- The UPSTREAMS ledger row for `9d822f25` is part of this change, since this lane ports only its keyboard zoom.
+
+# Receipt: Photos viewer context menu from the keyboard
+
+- Branch: `t3/photos-viewer-keyboard-context` (from fork main `472ab989`)
+- Code head: `a29a213c492e2190f7bfd5e45f8c6a8ade369f82`
+- This receipt commit is on top; the code diff vs `472ab989` is three files.
+
+## Why
+
+The Photos viewer's context menu was only reachable by a pointer right click on the
+viewer stage. Shift+F10 and the Menu key from Close, or any other control in the viewer's
+bar, did nothing: the stage is not an ancestor of the bar, and the menu was built only by
+the stage's `contextmenu` listener. A keyboard context menu also has no pointer position
+(0,0), so anchoring the menu and its Zoom in there would zoom the picture into a corner
+instead of its center. Dismissing the menu dropped the keyboard to the page body.
+
+## What changed (code commit `a29a213c`)
+
+`shared/ui-media.js` (+71/−16):
+
+- One `openMenu(clientX, clientY)` for both routes. The stage's `contextmenu` listener
+  keeps the pointer path; Shift+F10 and the Menu key call it from the existing keydown
+  handler, so they work from Close or any control.
+- `menuPoint` uses the pointer when it is real, else the picture's center (the stage's
+  center when the picture has no layout). The same point feeds Zoom in.
+- `closeMenu(giveBack)` returns the keyboard to the control the menu took it from on
+  Escape or an item, falling back to Close or the first available viewer control. It does
+  not when the viewer is closing, the window blurs, or a newer modal owns the keyboard.
+- The first enabled item is focused with `Array.from(...).find` instead of a `:not()`
+  selector, which the synthetic DOM cannot match.
+
+`shared/test/ui-media.js` (+100):
+
+- `Photos viewer keyboard: Shift+F10 and the Menu key open the context menu at the
+  picture center, and a pointer click keeps its own anchor` (fails on the old code at the
+  first keydown: `defaultPrevented` is false).
+- `Photos viewer keyboard: blur, a newer modal, or a closing viewer dismisses the context
+  menu without pulling the keyboard` (fails on the old code: no menu opens).
+- The synthetic element's `click()` runs its `onclick` only when not disabled, so a menu
+  item is exercised the way a browser button click runs it.
+
+`docs/tests.md`: the Photos grid keyboard row now states the keyboard invocation, the two
+anchors, the centered keyboard zoom, the pointer-pinned zoom, and the focus hand-back.
+
+## Exits
+
+Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 472ab989` | `0` |
+| Regression before the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-media.js` | `1` (`31` pass, `2` fail) |
+| ui-media after the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-media.js` | `0` (`33` pass, `0` fail) |
+| photo-move | `~/orca/tmp/node-22.24.0/bin/node shared/test/photo-move.js` | `0` (`3` pass, `0` fail) |
+| Mac photo tests | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/photo-move.test.js mac/test/photo-save-as.test.js` | `0` (`26` pass, `0` fail) |
+| Photos viewer browser fixture | headless Chrome `--dump-dom` of `shared/test/photos-viewer-focus.html` | Chrome `0`; `#summary` `PASS` (`3` passed, `0` failed) |
+| Photos day picker browser fixture | headless Chrome `--dump-dom` of `shared/test/photos-day-picker.html` | Chrome `0`; `#summary` `PASS` (`7` passed, `0` failed) |
+| Syntax, page | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-media.js` | `0` |
+| Syntax, test | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/ui-media.js` | `0` |
+| Whitespace | `git diff --check 472ab989..HEAD` | `0` |
+
+## Limits
+
+- The node fixture is a synthetic DOM in a `vm`, not real browser focus. The two browser
+  fixtures are real Chrome DOM, but they are optional and not in the hosted gate. Chrome's
+  own exit is `0` even on a failing fixture, so the `#summary` line is the verdict.
+- The keyboard menu's focus, anchor and zoom are asserted on synthetic items and one
+  picture. No phone, provider, device, screen or input was used.
+- No real data, contacts, signing, stash, push, delegation, network or heavy build was
+  used. `mac/node_modules` is shared from the main checkout, so there was no per-worktree
+  install.
+- The Chrome profiles, DOM dumps and test logs live under `~/orca/tmp` and are deleted;
+  this receipt is the only evidence kept.
+
+---
+
+# Receipt: Photos viewer menu Remove arms the toolbar confirmation
+
+- Branch: `t3/fix-menu-remove-confirmation`, fast-forwarded from `94eb6cd1` to `ae60c2cb`.
+- Base: `ae60c2cb`; the code diff below is on top of it.
+
+## Why
+
+The context menu's Remove item set `confirmBig = true` and then clicked the toolbar's
+`bigRemove`. That handler passes `confirmBig` to `confirmDeletion(ids, armed)`, which
+expects the armed state object `{ phone, trash, ids }`. A boolean is not that object:
+`samePhone(phone, true.phone)` is false, so the call returned `null`, the toolbar showed no
+confirmation, and the menu item silently did nothing. If the button had already been armed,
+the same click would instead have run the removal, skipping an explicit confirmation.
+
+## What changed
+
+`shared/ui-media.js`:
+
+- The menu item now only arms: it calls `bigRemove.click()` when `confirmBig` is empty, and
+  leaves an already armed button alone. The ordinary toolbar handler builds the armed state
+  and paints the prompt; the toolbar button's next click is the confirmation.
+
+`shared/test/ui-media.js`:
+
+- `Photos viewer menu: Remove arms the toolbar confirmation and never removes on its own`
+  (fails on the old code at the armed-label assertion: `Remove` instead of
+  `Remove from the phone?`). It asserts no `media.delete` is sent by the menu, that the
+  toolbar button shows the armed label and danger style, that a second menu use on an armed
+  button sends nothing, and that the toolbar click then sends the one `media.delete`.
+
+`docs/tests.md`: the Photos grid keyboard row now states the menu's Remove behavior.
+
+## Exits
+
+Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only ae60c2cb` (branch at `94eb6cd1`) | `0` |
+| Regression before the fix | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `1` (`33` pass, `1` fail) |
+| ui-media after the fix | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `0` (`34` pass, `0` fail) |
+| Syntax, page | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-media.js` | `0` |
+| Syntax, test | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/ui-media.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The regression is a synthetic DOM in a `vm`, not real browser focus or a real phone.
+- No real data, phone, provider, device, screen, input or contact was used. No signing,
+  stash, push, delegation, network or heavy build was used.
+- No per-worktree install was needed; nothing was built, so there is no build output or
+  DerivedData to remove.
+
+# Receipt: Integrate the Photos viewer keyboard menu onto the keyboard zoom guard
+
+- Branch: `t3/integrate-keyboard-zoom-guard` (fast-forwarded to fork main `b45825eb`)
+- Integrated range: `472ab989..9ef018ce` (3 commits, source head `9ef018ce`), `receipt.md` excluded
+- Code diff vs `b45825eb`: `docs/tests.md`, `shared/ui-media.js`, `shared/test/ui-media.js`
+
+## Why
+
+The source lane was cut from `472ab989`, before `b45825eb` ported the Photos viewer
+keyboard zoom, so it has no zoom guard and the two keydown edits sit close together.
+Its receipt commit `ae60c2cb` replaced the whole 15048-line receipt with a 127-line
+receipt instead of appending, so the range's `receipt.md` change is excluded here:
+the `b45825eb` receipt is kept byte for byte, the source's 127 lines are appended
+once, and this integration is recorded after them.
+
+## What changed
+
+- `shared/ui-media.js` (+77/−16): the source's menu work applied on top of the
+  `b45825eb` zoom guard, which is retained unchanged: Ctrl/Cmd `+`, `=`, `-` and `0`
+  still zoom the shown photo inside the fork's 1 to 4 clamp, never a video, a menu or
+  a text field.
+- `docs/tests.md` (1 row): the conflict on the Photos grid keyboard row was resolved
+  to the source's menu text with the zoom sentence kept, so both rules are described.
+- `shared/test/ui-media.js` (+130): the source's menu tests added beside the 55 zoom
+  lines already there.
+
+## Checks
+
+Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run.
+
+| Check | Command | Exit |
+|---|---|---|
+| Node pinned | `~/orca/tmp/node-22.24.0/bin/node --version` | `0` (`v22.24.0`) |
+| ui-media suite | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `0` (`35` tests, `35` pass, `0` fail) |
+| Photo Move tests | `~/orca/tmp/node-22.24.0/bin/node --test --test-name-pattern "Photo Move" shared/test/ui-media.js` | `0` (`2` tests, `2` pass, `0` fail) |
+| Syntax, page | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-media.js` | `0` |
+| Syntax, test | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/ui-media.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM only: the suite runs in the existing `vm` fixture, which models focus, hidden and events. No real Chromium, browser page zoom, menu or IME path was exercised.
+- The range was applied as one non-receipt diff and resolved by hand only in `docs/tests.md`; the source commits are not kept as separate commits.
+- Menu arrows and stale handlers are another lane's work and stay on HOLD here.
+- No real data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed.
+- Scratch diff, logs and extracted rows in `~/orca/tmp` were deleted at finish; this receipt is the only kept evidence.
+
+---
+
+# Receipt: Photos viewer menu keyboard walk and owner fence, integrated
+
+- Branch: `t3/integrate-fast-forward-changes`, fast-forwarded to `347e720e`.
+- Integrated range: `ae60c2cb..a871d10c` (2 commits: `902a0a35` code, `a871d10c` receipt); the source receipt is rewritten into this appended ledger entry.
+- Code head: `25738838` (the `902a0a35` change cherry-picked onto `347e720e`).
+- The receipts above are unchanged.
+
+## Why
+
+The Astra review held `a29a213c`: with the context menu open, ArrowDown, ArrowUp, Home and End reached nothing, so Save was not reachable from the keyboard. The menu also outlived the picture it was built for: removing A switched the viewer to B and the menu's Save then saved B through the bar's one reused button. A detached item could still act.
+
+## What changed (code commit `25738838`, from `902a0a35`)
+
+`shared/ui-media.js` (+42/−5):
+
+- `view(it)` closes the menu first when the shown picture changes (`closeMenu(!!it)`): a replacement gives the keyboard back to the viewer, a close leaves it to the close order.
+- The item callback is fenced to its menu element and its owner picture: once the menu is detached or the picture replaced, the item returns without acting.
+- ArrowDown and ArrowUp walk the enabled menu items in order and wrap; Home and End jump to the first and last. Enter and Space are not handled, so the focused button activates natively. Tab keeps its old path (dismiss the menu, trap in the viewer).
+- The earlier Remove confirmation (the menu only arms the toolbar) and the Ctrl/Cmd zoom guard are kept unchanged.
+
+`shared/test/ui-media.js` (+79): two regressions.
+`shared/test/photos-viewer-focus.html` (+27): a real-DOM check that removing the menu's picture closes the menu, keeps the keyboard in the viewer, and leaves the detached Save inert (optional fixture, not run here).
+`docs/tests.md`: the Photos grid keyboard row states the new rules beside the Remove and zoom sentences.
+
+## Exits
+
+Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 347e720e` | `0` |
+| ui-media | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `0` (`37` tests, `37` pass, `0` fail) |
+| photo-move | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/photo-move.js` | `0` (`3` tests, `3` pass, `0` fail) |
+| Syntax, page | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-media.js` | `0` |
+| Syntax, test | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/ui-media.js` | `0` |
+| Syntax, photo-move | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/photo-move.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The node fixture is a synthetic DOM; native Enter/Space activation is asserted by its not being swallowed and by clicking the focused item, as a browser button does. The optional Chrome fixture covers real-DOM focus of owner replacement and was not run here.
+- The source commits are not kept as separate commits: the code change is one cherry-pick, and the source's receipt was rewritten into this appended ledger entry.
+- No real data, contacts, device, screen or input, signing, stash, push, delegation or heavy build was used. `mac/node_modules` is shared from the main checkout; no per-worktree install was needed.
+- No build output or DerivedData was produced by this task, so there is none to remove.
