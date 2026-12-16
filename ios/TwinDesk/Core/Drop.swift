@@ -285,7 +285,12 @@ final class Drop: Feature {
     }
 
     private func safeName(_ n: String) -> String {
-        var s = String(n.prefix(200)).replacingOccurrences(of: "[\\\\/:*?\"<>|\\u0000-\\u001f]", with: "_", options: .regularExpression)
+        // As shared/drop.js: bidi overrides and invisible marks go, so a name cannot read as a
+        // different one ("Report\u{202e}fdp.exe" would show as "Reportexe.pdf"); controls and
+        // separators become "_" (DEL included, as there).
+        var s = String(n.prefix(200))
+            .replacingOccurrences(of: "[\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2060}-\u{2069}\u{feff}\u{061c}]", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "[\\\\/:*?\"<>|\\u0000-\\u001f\\u007f]", with: "_", options: .regularExpression)
         s = s.replacingOccurrences(of: "^\\.+", with: "_", options: .regularExpression).trimmingCharacters(in: .whitespaces)
         return s.isEmpty ? "file" : s
     }

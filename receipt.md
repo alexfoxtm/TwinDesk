@@ -21851,3 +21851,29 @@ Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 a
 After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
 
 OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
+
+# Receipt: iPhone Drop cleans a received name (lane 758, `t3/758-ios-one-gap`)
+
+- Base: `1f27c1ef` on `t3/758-ios-one-gap`.
+- Files: `ios/TwinDesk/Core/Drop.swift`, `ios/test/drop-receipts.swift`, `docs/tests.md`, this receipt. No device, no push, no PR.
+
+## The doc sentence and the code
+
+`shared/drop.js` is the Drop contract, and its name rule says: "Bidi overrides and invisible characters are removed so a name cannot read as a different one ("Report\u202efdp.exe" would show as "Reportexe.pdf")". `docs/localsend.md` states the same rule for file and device names: characters "that are not shown or that turn the text around (the right-to-left override in `invoice‮fdp.exe`) are taken out".
+
+`ios/TwinDesk/Core/Drop.swift` `safeName` did the other: it replaced only `\\/:*?"<>|` and C0 controls, so a received file kept the bidi override, the zero-width marks and DEL in its saved name (and in the name the page and the file path use). A peer could name a file `invoice‮fdp.exe` and it would show as `invoiceexe.pdf`, the deceptive case the doc names.
+
+## What changed
+
+`safeName` now removes the same invisible range as `shared/drop.js` (`U+200B-200F`, `U+202A-202E`, `U+2060-2069`, `U+FEFF`, `U+061C`) and replaces DEL (`U+007F`) with `_` as the C0 controls already were. The leading-dot and whitespace handling is unchanged.
+
+`ios/test/drop-receipts.swift` gains `cleansIncomingNames`: a received attachment named `invoice\u{202E}fdp\u{200B}.txt\u{007F}` is stored as `invoicefdp.txt_` and its bytes are intact. `docs/tests.md`'s iOS Drop receipts row says so.
+
+## Tests
+
+`python3 ios/test/run-drop-receipts.py`
+
+- Before the fix, with `Drop.swift` at `1f27c1ef`: exit 1 (precondition "cleaned name, got invoice‮fdp​.txt").
+- After the fix: exit 0, three PASS lines (`deliveryPersistenceAndRetry`, `refusesStaleWrongOrUnretainedReceipts`, `cleansIncomingNames`).
+
+Not checked: Android's `safeName` in `Drop.kt` has the same gap (it matches the old iOS regex); Android belongs to another lane and was only read. No device, Files app rendering or VoiceOver was exercised.
