@@ -224,9 +224,9 @@ class Audio extends EventEmitter {
     this.routes.setOwn(list);
   }
 
-  setRoute(dir, outs) {
+  setRoute(dir, outs, owner) {
     if (outs === null) return dir === 'in' ? this.routes.clear() : this.routes.clearRemote(); // System default
-    return dir === 'in' ? this.routes.setLocal(outs) : this.routes.setRemote(outs);
+    return dir === 'in' ? this.routes.setLocal(outs, owner) : this.routes.setRemote(outs, owner);
   }
 }
 

@@ -90,9 +90,9 @@ class SoundSet {
   }
 
   // The mixer: device id's speakers for our sound ('out'), or ours for its ('in').
-  setRoute(id, dir, outs) {
+  setRoute(id, dir, outs, owner) {
     const snd = this.byId.get(id);
-    return !!snd && snd.setRoute(dir, outs);
+    return !!snd && snd.setRoute(dir, outs, owner);
   }
 
   // This computer's speakers (the settings window's list): every device's mixer shows them.

@@ -309,6 +309,19 @@ mixer.update(state);
 assert.notStrictEqual(control('Volume: Studio monitor'), volB, 'the peer change rebuilt the volume');
 assert.strictEqual(document.activeElement, null, 'another peer’s volume never takes the focus');
 
+// The same speakers and no added speaker: only the device behind the row changed. The row still
+// belongs to its owner, so it is rebuilt for the new one and no focused control carries over.
+state = peerState(true, 'Studio monitor', 'peer-a');
+mixer.update(state);
+const sameA = control('Volume: Studio monitor');
+sameA.focus();
+assert.strictEqual(document.activeElement, sameA, 'the stub browser focuses the peer volume');
+state = peerState(true, 'Studio monitor', 'peer-b'); // identical speakers: only the peer changed
+mixer.update(state);
+const sameB = control('Volume: Studio monitor');
+assert.notStrictEqual(sameB, sameA, 'the owner change rebuilds the row even when the speakers are the same');
+assert.strictEqual(document.activeElement, null, 'a same-id control of another peer never takes the focus');
+
 // ---- A focused delay whose disclosure collapses on the rebuild: the keyboard goes to its
 // surviving gear, never to the hidden slider. ----
 state = peerState(true, 'Studio monitor', 'peer-a');
@@ -381,6 +394,66 @@ const meshVolAfter = control('Volume: Studio monitor');
 assert.notStrictEqual(meshVolAfter, meshVol, 'the added speaker rebuilt the edge’s row');
 assert.strictEqual(document.activeElement, meshVolAfter, 'a mesh edge keeps its own speaker’s focus');
 assert.strictEqual(routes.length, routesBeforeMesh, 'restoring mesh focus sends no route');
+
+// ---- A slider's delayed commit (150 ms for volume, 200 ms for delay) is bound to the row and the
+// device that made it: a peer change inside that hold never writes the old peer's value to the new.
+// A live row still commits, and onto the route as it is then, not a snapshot of the drag.
+const clock = [];
+let clockId = 0;
+const realSet = globalThis.setTimeout;
+const realClear = globalThis.clearTimeout;
+const fakeClock = () => {
+  globalThis.setTimeout = (fn, ms) => { const id = ++clockId; clock.push({ id, fn, ms }); return id; };
+  globalThis.clearTimeout = (id) => { const i = clock.findIndex((x) => x.id === id); if (i >= 0) clock.splice(i, 1); };
+};
+const realClock = () => { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; clock.length = 0; };
+const tick = (ms) => { for (const x of clock.filter((x) => x.ms <= ms)) { clock.splice(clock.indexOf(x), 1); x.fn(); } };
+
+fakeClock();
+state = peerState(true, 'Studio monitor', 'peer-a');
+mixer.update(state);
+const pendingVol = control('Volume: Studio monitor');
+pendingVol.value = '0.47';
+pendingVol.oninput();
+control('Sync: Studio monitor').onclick();
+const pendingDelay = control('Delay: Studio monitor');
+pendingDelay.value = '150';
+pendingDelay.oninput();
+const beforePending = routes.length;
+state = peerState(true, 'Studio monitor', 'peer-b'); // same speakers, another device
+mixer.update(state);
+tick(200);
+assert.strictEqual(routes.length, beforePending, 'a pending volume or delay never lands on another peer');
+
+// The same row, still live: the commit lands, onto the live route.
+mixer.update(peerState(true, 'Studio monitor', 'peer-b'));
+const liveVol = control('Volume: Studio monitor');
+liveVol.value = '0.33';
+liveVol.oninput();
+const next = peerState(true, 'Studio monitor', 'peer-b');
+next.audio.remote.route = [{ id: 'spk1', vol: 0.2, delay: 0 }, { id: 'spk2', vol: 0.8, delay: 120 }];
+mixer.update(next);
+const beforeLive = routes.length;
+tick(150);
+realClock();
+assert.strictEqual(routes.length, beforeLive + 1, 'a live row still commits once');
+assert.deepStrictEqual(routes[routes.length - 1].outs,
+  [{ id: 'spk1', vol: 0.2, delay: 0 }, { id: 'spk2', vol: 0.33, delay: 120 }], 'the commit applies to the live route');
+
+// The same device, but the rows were rebuilt for a new speaker: the pending edit dies with its row.
+fakeClock();
+state = peerState(true, 'Studio monitor', 'peer-b');
+mixer.update(state);
+const rebuiltVol = control('Volume: Studio monitor');
+rebuiltVol.value = '0.21';
+rebuiltVol.oninput();
+const beforeRebuild = routes.length;
+state = peerState(true, 'Studio monitor', 'peer-b');
+state.audio.remote.outs.push(speaker('spk3', 'USB speakers'));
+mixer.update(state);
+tick(150);
+realClock();
+assert.strictEqual(routes.length, beforeRebuild, 'a pending edit from a rebuilt row is dropped');
 
 // ---- This device's own extra speakers (From): a local speaker rename refreshes the row in place,
 // like a remote one, while a real topology change still rebuilds it. Synthetic outputs only: no
