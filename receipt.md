@@ -15834,3 +15834,34 @@ On `34ad3b2c` the first test failed (`covered cell 0,0 is not a tab stop`, actua
 - The DOM and UI kit are synthetic: no real browser, accessibility tree or screen reader; not the full hosted gate.
 - Only the two `ui-deck*` Node tests ran; no Deck neighbour suite and no Mac, Android or iOS build.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. No `node_modules` was needed. The Git actions are one fast-forward, a cherry-pick of the two commits and this receipt commit.
+
+# Receipt: Deck refresh integrated onto 37a2f975 (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-54645281-724a7b716cb43add`, branch `t3/fast-forward-integration`.
+- Base: clean checkout fast-forwarded `94eb6cd1..37a2f975` (`git merge --ff-only`; no stash, no push).
+- Integrated: only `de26e6e5..1700d00f` (`1700d00f`); no other commit. `docs/tests.md` and `shared/ui-deck.js` conflicted; `shared/test/ui-deck-refresh.js` applied clean.
+- Preserved: `shared/ui-deck.js` keeps the field naming, the selected tile with `aria-pressed` and the covered grid cells, and gains the refresh digest and the `data-tile` focus restore. `docs/tests.md` keeps the Deck field names, Deck tile pressed state and Deck grid cells rows and gains the Deck widget refresh row (353 → 354 rows).
+- Receipt: this section is appended once; the `37a2f975` prefix is unchanged.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `~/orca/tmp/t3-deck-refresh-lane/logs/`, deleted at finish; each check under `timeout 300`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Deck field | `node shared/test/ui-deck-field.js` | `0` |
+| Deck grid | `node shared/test/ui-deck-grid.js` | `0` |
+| Deck refresh | `node shared/test/ui-deck-refresh.js` | `0` (`ui-deck-refresh: ok`) |
+| Deck engine | `node shared/test/deck.js` | `0` |
+| Deck Android | `node shared/test/deck-android.js` | `0` |
+| Deck apps | `node shared/test/deck-apps.js` | `0` |
+| Deck catalog | `node shared/test/deck-catalog.js` | `0` |
+| Deck iOS | `node shared/test/deck-ios.js` | `0` |
+| Deck look | `node shared/test/deck-look.js` | `0` |
+| Deck OBS IPC | `node shared/test/deck-obs-ipc.js` | `0` |
+| Red, refresh against `37a2f975`'s source | `DECK_SRC=…/ui-deck-37a2f975.js node shared/test/ui-deck-refresh.js` | `1` (an unchanged refresh still redrew) |
+| Syntax | `node --check shared/ui-deck.js`, `node --check shared/test/ui-deck-refresh.js` | `0` both |
+
+## Limits
+
+- The DOM and UI kit are synthetic: no real browser, accessibility tree or screen reader; not the full hosted gate.
+- Only the `ui-deck*` and `deck*` Node tests ran; no Mac, Android or iOS build.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. No `node_modules` was needed. The Git actions are one fast-forward, one cherry-pick and this receipt commit.
