@@ -125,5 +125,10 @@ test('Direct mode pairing', async (t) => {
     assert.strictEqual(guest.authed, true, 'the guest is authenticated');
     assert.strictEqual(guest.host.id, hostId, 'the guest is connected to this host');
     assert.strictEqual(guest.host.token, stored.token, 'the connected host is the stored one');
+
+    // Each saved record has its own lifetime id, and the live session carries the record's.
+    assert.ok(stored.lifetime && kept.lifetime, 'both records saved a lifetime id');
+    assert.strictEqual(guest.ctx.pairId, stored.lifetime, 'the guest session reads the saved host lifetime');
+    assert.strictEqual(pairing.pairIdOf(guestId), kept.lifetime, 'the host predicate reads the saved paired lifetime');
   });
 });

@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const P = require('../../../shared/protocol.js');
 const I = require('../../../shared/intro.js');
 const { runTests } = require('./lib/run.js');
-const { node, close, waitFor, pair, linked, socketCount, pairPhone, helloPhone, rawConnect } = require('./lib/mesh.js');
+const { node, close, waitFor, pair, linked, socketCount, pairPhone, helloPhone, rawConnect, memoryStorage } = require('./lib/mesh.js');
 const { AutoJoin } = require('../autojoin.js');
 
 // A node with the auto-join wired as main.js does (autoJoin: the setting; introduce: false = host/guest only).
@@ -184,6 +184,30 @@ test('addGrant: stored like a pairing, once, and the list is capped', async () =
     assert.strictEqual(M.storage.read('hosts.json', []).length, 1);
     for (let i = 2; i < 30; i++) M.links.addGrant(g(i));
     assert.strictEqual(M.links.list().length, P.MAX_DEVICES);
+  } finally {
+    close(M);
+  }
+});
+
+test('addGrant keeps the saved lifetime, and a save that does not happen leaves no window', async () => {
+  const g = { macId: 'id-1', macName: 'N1', os: 'win', address: '10.0.0.1', port: 8443, fp: 'AB:'.repeat(31) + 'AB', token: 'ab'.repeat(16) };
+  const storage = memoryStorage();
+  // An entry saved before the lifetime id: it gets one once, from the old pairing value, saved.
+  storage.write('hosts.json', [{ ...g, fp: P.normFingerprint(g.fp), lastSeen: 1 }]);
+  const M = await node('M', { storage });
+  try {
+    const life = M.links.get('id-1').pairing.lifetime;
+    assert.strictEqual(life, P.pairIdOfToken(g.token), 'the old pairing value becomes the id');
+    assert.strictEqual(storage.read('hosts.json', [])[0].lifetime, life, 'and it is saved before use');
+
+    // A grant gives a new token. A quit between the change and its save must not strand anything:
+    // the lifetime is not part of that change, in memory or on disk.
+    const write = storage.write;
+    let fail = true;
+    storage.write = (...a) => { if (fail) { fail = false; throw new Error('quit'); } return write(...a); };
+    assert.throws(() => M.links.addGrant({ ...g, token: 'cd'.repeat(16) }));
+    assert.strictEqual(M.links.get('id-1').pairing.lifetime, life, 'the in-memory lifetime is unchanged');
+    assert.strictEqual(storage.read('hosts.json', [])[0].lifetime, life, 'the saved one too');
   } finally {
     close(M);
   }
