@@ -114,6 +114,64 @@ class PeerForgetTest {
         }
     }
 
+    @Test fun turningPhonesOffEndsAPendingResume() {
+        val core = core()
+        try {
+            core.peer.write("resumeUntil", System.currentTimeMillis() + 60_000)
+
+            core.peer.setOn(false)
+
+            assertEquals("the delayed dial still had a window", 0L, core.peer.read("resumeUntil"))
+        } finally {
+            (core.link.read("exec") as ExecutorService).shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    @Test fun aReverseTokenAfterForgetIsNotSavedAgain() {
+        val core = core()
+        try {
+            val peer = core.peer
+            val ws = PeerServer.Ws(Socket(), ByteArrayOutputStream())
+            peer.write("hostWs", ws)
+            peer.write("role", "host")
+            peer.write("peerId", "phone-a")
+
+            peer.onText(ws, reverseToken())
+
+            assertTrue("a peer.rev after Forget saved the phone again", core.store.hosts(Peer.HOSTS).isEmpty())
+        } finally {
+            (core.link.read("exec") as ExecutorService).shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    @Test fun aReverseTokenForALiveGuestIsSaved() {
+        val core = core()
+        try {
+            val peer = core.peer
+            val ws = PeerServer.Ws(Socket(), ByteArrayOutputStream())
+            peer.write("hostWs", ws)
+            peer.write("role", "host")
+            peer.write("peerId", "phone-a")
+            core.store.setPrefsString("peerGuests", JSONObject().put("phone-a",
+                JSONObject().put("name", "Phone").put("tokenHash", "h").put("at", 0)).toString())
+
+            peer.onText(ws, reverseToken())
+
+            assertEquals(1, core.store.hosts(Peer.HOSTS).size)
+        } finally {
+            (core.link.read("exec") as ExecutorService).shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
+    private fun reverseToken() = JSONObject().put("t", "peer.rev")
+        .put("token", "a".repeat(64)).put("fp", "b".repeat(64)).put("port", PeerServer.PEER_PORT).toString()
+
     private fun setFinal(target: Any, field: java.lang.reflect.Field, value: Any?) {
         field.isAccessible = true
         try {

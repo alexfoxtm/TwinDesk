@@ -138,10 +138,12 @@ class Store(private val ctx: Context) {
     @Synchronized
     fun saveHosts(list: List<Host>, key: String = "hosts") {
         val encoded = jsonArray(list.map { it.json() }).toString()
+        // hosts() takes the store lock: read it before widgetPairLock (see the order there).
+        val old = if (key == "hosts") hosts(key) else emptyList()
         synchronized(widgetPairLock) {
             val edit = prefs.edit().putString(key, encoded)
             if (key == "hosts") {
-                for (h in hosts(key)) {
+                for (h in old) {
                     if (list.none { it.id == h.id && it.fp == h.fp }) LockVault(ctx).forget(h.id)
                     // The lifetime, not the token: a renewal keeps the widget's pairing.
                     if (h.os == "mac" && list.none {
@@ -156,15 +158,22 @@ class Store(private val ctx: Context) {
 
     // Widgets hold a random reference that disappears in the same preferences edit as the old
     // saved pair. Renames and route/address updates keep it.
-    internal fun bindWidgetPair(host: Host): String? = synchronized(widgetPairLock) {
-        if (host.fp.isBlank() || host.token.isBlank() || hosts().none { it.sameWidgetPair(host) }) return null
-        val key = widgetPairKey(host.id)
-        prefs.getString(key, null) ?: Proto.randomHex(16).also { prefs.edit().putString(key, it).apply() }
+    internal fun bindWidgetPair(host: Host): String? {
+        if (host.fp.isBlank() || host.token.isBlank()) return null
+        // hosts() takes the store lock: read it before widgetPairLock (see the order there).
+        if (hosts().none { it.sameWidgetPair(host) }) return null
+        return synchronized(widgetPairLock) {
+            val key = widgetPairKey(host.id)
+            prefs.getString(key, null) ?: Proto.randomHex(16).also { prefs.edit().putString(key, it).apply() }
+        }
     }
 
-    internal fun widgetPair(id: String, revision: String): Host? = synchronized(widgetPairLock) {
-        if (prefs.getString(widgetPairKey(id), null) != revision) return null
-        hosts().firstOrNull { it.id == id && it.os == "mac" && it.fp.isNotBlank() && it.token.isNotBlank() }
+    internal fun widgetPair(id: String, revision: String): Host? {
+        // hosts() takes the store lock: read it before widgetPairLock (see the order there).
+        val host = hosts().firstOrNull { it.id == id && it.os == "mac" && it.fp.isNotBlank() && it.token.isNotBlank() }
+        return synchronized(widgetPairLock) {
+            if (prefs.getString(widgetPairKey(id), null) != revision) null else host
+        }
     }
 
     internal fun hasWidgetPair(id: String, revision: String) =
@@ -173,6 +182,9 @@ class Store(private val ctx: Context) {
     companion object {
         private const val PREFS = "twindesk"
         private const val PROFILE_APPS_REVISION = "profileApps.revision"
+        // Lock order for the whole file: the store monitor (hosts(), saveHosts() and their
+        // @Synchronized callers) first, widgetPairLock second. No path may take the store lock
+        // while it already holds widgetPairLock.
         private val widgetPairLock = Any()
         private val profileAppsLock = Any()
         private fun widgetPairKey(id: String) = "widget.pair.$id"
