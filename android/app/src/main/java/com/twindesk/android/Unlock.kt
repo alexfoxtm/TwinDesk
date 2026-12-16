@@ -342,6 +342,13 @@ class Unlock(core: Core) : Feature(core) {
             core.changed()
             return
         }
+        // The person turned Unlock off while the prompt was up: no key, no signature, no answer.
+        if (!on) {
+            if (p.enroll) staged.abandon(p.host, keyId)
+            if (pending === p) pending = null
+            core.changed()
+            return
+        }
         try {
             s.update("$PREFIX\n${p.user}\n${p.nonce}".toByteArray(Charsets.UTF_8))
             val sig = b64(s.sign())
