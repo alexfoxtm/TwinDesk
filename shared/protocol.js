@@ -702,6 +702,12 @@
       return a.length === b.length && nodeCrypto.timingSafeEqual(a, b);
     };
 
+    // The pairing lifetime a device's current credential proves: one value both sides can compute,
+    // from the stored token hash (the host) or the token itself (a guest's saved credential), and
+    // never the token in any stored or logged form.
+    P.pairIdOfHash = (tokenHash) => P.sha256Hex('notif pair:' + tokenHash);
+    P.pairIdOfToken = (token) => (typeof token === 'string' && token ? P.pairIdOfHash(P.sha256Hex(token)) : '');
+
     // Clipboard text that may be sent (UTF-8 size limit).
     P.clipAllowed = (text) =>
       typeof text === 'string' && Buffer.byteLength(text, 'utf8') <= P.CLIP_MAX_BYTES;

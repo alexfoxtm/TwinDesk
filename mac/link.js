@@ -104,6 +104,9 @@ class Link extends EventEmitter {
   }
 
   forget(hostId) {
+    // Before the close: what this device had on its way is retired, so the close's keep-the-rest
+    // handler cannot put it back into the outbox after it was cleared.
+    this.emit('forget', hostId);
     if (this.host && this.host.id === hostId) this._closeSocket();
     this.hosts = this.hosts.filter((h) => h.id !== hostId);
     this._save();
@@ -295,6 +298,9 @@ class Link extends EventEmitter {
     this._save();
     this.ctx = {
       ws: this.ws, authed: true, deviceId: h.id, name: h.name, os: msg.os || P.OS.MAC, role: 'host',
+      // The same pairing lifetime the host records, from our stored credential: no token is kept
+      // or logged here in any other form.
+      pairId: h.token ? P.pairIdOfToken(h.token) : '',
       address: this.address, lastRx: Date.now(), rttMs: null,
       fx: typeof msg.fx === 'string' && /^[0-9a-f]{32}$/.test(msg.fx) ? msg.fx : '', // fast files (shared/fastfile.js); older hosts: none
       il: msg.il && typeof msg.il === 'object' ? msg.il : null, // the input lane (shared/inputlane.js); older hosts: none
