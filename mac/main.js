@@ -986,7 +986,14 @@ app.whenReady().then(() => {
     settings, save: () => store.saveSettings(settings), me: id.macId, meName: id.macName, userData: app.getPath('userData'),
     trash: (p) => require('electron').shell.trashItem(p),
     adapter: {
-      on: (t, fn) => peer.on(`t:${t}`, (m) => fn(m)),
+      // Only the live session's primary socket delivers Drive messages: a newer client
+      // replaces the old session, and a resumed session keeps its old socket as a fallback.
+      // Messages the app delivers itself carry no ws; the live context still decides those.
+      on: (t, fn) => peer.on(`t:${t}`, (m, ctx, ws) => {
+        const c = peer.current;
+        if (c ? !ctx || ctx.ws !== c.ws || (ws != null && ws !== c.ws) : ctx && ctx.released) return;
+        fn(m);
+      }),
       onUp: (fn) => peer.on('client', () => fn()),
       onDown: (fn) => peer.on('closed', () => !peer.current && fn()),
       onMoved: (fn) => peer.on('transport', () => fn()),
