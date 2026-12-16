@@ -42,6 +42,10 @@ test.after(() => { Module._load = load; });
 
 const T = P.T;
 
+// A full suite on a loaded machine can delay a reconnect or a transfer by seconds. Every wait
+// for something to finish gets this guard; none of them sleeps for a fixed time.
+const LONG = 30000;
+
 function post(port, key, body) {
   return new Promise((resolve, reject) => {
     const data = body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body);
@@ -111,11 +115,11 @@ async function desk(t) {
 
 async function pair(d) {
   d.link.startPairing({ address: '127.0.0.1', port: d.hostPort, name: 'Host Mac' });
-  await waitFor(() => d.link.pairState && d.link.pairState.phase === 'code' && d.pairing.pending && d.pairing.pending.code, 'the pairing codes');
+  await waitFor(() => d.link.pairState && d.link.pairState.phase === 'code' && d.pairing.pending && d.pairing.pending.code, 'the pairing codes', LONG);
   assert.equal(d.link.pairState.code, d.pairing.pending.code, 'both sides show the same 6-digit code');
   d.pairing.respond(true);
   d.link.confirmCode();
-  await waitFor(() => d.link.authed && d.hostPeer.current && d.guestPeer.current, 'the pair to finish and connect');
+  await waitFor(() => d.link.authed && d.hostPeer.current && d.guestPeer.current, 'the pair to finish and connect', LONG);
 }
 
 function source(dir, name, text) {
@@ -136,16 +140,18 @@ test('Local API send over a real paired Direct peer', async (t) => {
     const f = source(files, 'a.txt', 'paired-peer bytes\n');
     const r = await post(d.info.port, d.info.key, { paths: [f] });
     assert.deepEqual(r.body, { ok: true, status: 'sent' });
-    await waitFor(() => fs.existsSync(receivedAt(d, 'a.txt')), 'a.txt to arrive');
+    // The file exists as soon as its first chunk is written, and a batch still open when the
+    // next case cuts the link keeps its remainder in the outbox: wait for the whole send to
+    // finish (the receiver answers FILES_DONE only after writing every byte), then read it.
+    await waitFor(() => d.fileSend.batches.size === 0 && d.fileSend.outbox.view.length === 0,
+      'the send to finish with an empty outbox', LONG);
     assert.deepEqual(fs.readFileSync(receivedAt(d, 'a.txt')), fs.readFileSync(f), 'the received bytes match');
-    // The file is there before its batch is settled; the next case cuts the link.
-    await waitFor(() => d.fileSend.batches.size === 0, 'the send to settle');
   });
 
   await t.test('away, Keep files to send on: "queued", and it arrives once after reconnect', async () => {
     d.settings.files.outboxHours = 24;
     d.link.disconnect();
-    await waitFor(() => !d.hostPeer.current, 'the host to see the peer go');
+    await waitFor(() => !d.hostPeer.current, 'the host to see the peer go', LONG);
     const f = source(files, 'b.txt', 'kept while away\n');
     const r = await post(d.info.port, d.info.key, { paths: [f] });
     assert.deepEqual(r.body, { ok: true, status: 'queued' });
@@ -153,13 +159,17 @@ test('Local API send over a real paired Direct peer', async (t) => {
     assert.equal(d.fileSend.outbox.view.length, 1, 'one file waits in the outbox');
 
     d.link.connect();
-    await waitFor(() => d.hostPeer.current && d.guestPeer.current, 'the peer to come back');
+    await waitFor(() => d.hostPeer.current && d.guestPeer.current, 'the peer to come back', LONG);
+    // The outbox goes out once the session is up: wait for that entry to leave it, so the
+    // sentinel below really comes after the queued file instead of before it.
+    await waitFor(() => d.fileSend.outbox.view.length === 0, 'the queued file to leave the outbox', LONG);
     // A sentinel after it: messages keep their order on the socket, so once it arrives the
     // queued file has had its only chance.
     const sentinel = source(files, 'b-sentinel.txt', 'sentinel\n');
     assert.deepEqual((await post(d.info.port, d.info.key, { paths: [sentinel] })).body, { ok: true, status: 'sent' });
-    await waitFor(() => fs.existsSync(receivedAt(d, 'b-sentinel.txt')), 'the sentinel to arrive');
-    await waitFor(() => d.fileSend.batches.size === 0, 'both sends to settle');
+    await waitFor(() => fs.existsSync(receivedAt(d, 'b-sentinel.txt')), 'the sentinel to arrive', LONG);
+    await waitFor(() => d.fileSend.batches.size === 0, 'both sends to settle', LONG);
+    await waitFor(() => fs.existsSync(receivedAt(d, 'b.txt')), 'the queued file to arrive', LONG);
     assert.deepEqual(fs.readFileSync(receivedAt(d, 'b.txt')), fs.readFileSync(f), 'the queued file arrived with its bytes');
     assert.equal(d.offers.filter((n) => n === 'b.txt').length, 1, 'exactly one offer for the queued file');
     assert.equal(d.fileSend.outbox.view.length, 0, 'the outbox is empty again');
@@ -168,17 +178,19 @@ test('Local API send over a real paired Direct peer', async (t) => {
   await t.test('away, Keep files to send off: "not sent", and nothing arrives on reconnect', async () => {
     d.settings.files.outboxHours = 0;
     d.link.disconnect();
-    await waitFor(() => !d.hostPeer.current, 'the host to see the peer go');
+    await waitFor(() => !d.hostPeer.current, 'the host to see the peer go', LONG);
     const f = source(files, 'c.txt', 'not kept\n');
     const r = await post(d.info.port, d.info.key, { paths: [f] });
     assert.deepEqual(r.body, { ok: false, status: 'not sent' }, 'the documented result when nothing can be kept');
     assert.equal(d.fileSend.outbox.view.length, 0, 'nothing waits in the outbox');
 
     d.link.connect();
-    await waitFor(() => d.hostPeer.current && d.guestPeer.current, 'the peer to come back');
+    await waitFor(() => d.hostPeer.current && d.guestPeer.current, 'the peer to come back', LONG);
     const sentinel = source(files, 'c-sentinel.txt', 'sentinel\n');
     assert.deepEqual((await post(d.info.port, d.info.key, { paths: [sentinel] })).body, { ok: true, status: 'sent' });
-    await waitFor(() => fs.existsSync(receivedAt(d, 'c-sentinel.txt')), 'the sentinel to arrive');
+    await waitFor(() => fs.existsSync(receivedAt(d, 'c-sentinel.txt')), 'the sentinel to arrive', LONG);
+    // Settle before the negative: a late offer of the dropped file would then still be seen.
+    await waitFor(() => d.fileSend.batches.size === 0, 'the sentinel to settle', LONG);
     assert.equal(d.offers.includes('c.txt'), false, 'the dropped file was never offered');
     assert.equal(fs.existsSync(receivedAt(d, 'c.txt')), false, 'and never written');
     d.settings.files.outboxHours = 24;
@@ -192,7 +204,7 @@ test('Local API send over a real paired Direct peer', async (t) => {
     assert.equal((await post(d.info.port, 'nope', { paths: [f] })).code, 401, 'a malformed key');
     // The same file with the real key: only now may an offer go.
     assert.deepEqual((await post(d.info.port, d.info.key, { paths: [f] })).body, { ok: true, status: 'sent' });
-    await waitFor(() => fs.existsSync(receivedAt(d, 'd.txt')), 'd.txt to arrive');
+    await waitFor(() => fs.existsSync(receivedAt(d, 'd.txt')), 'd.txt to arrive', LONG);
     assert.deepEqual(d.offers.slice(before), ['d.txt'], 'only the authorised call offered anything');
   });
 
@@ -203,7 +215,7 @@ test('Local API send over a real paired Direct peer', async (t) => {
 
     const f = source(files, 'e.txt', 'for the paired peer only\n');
     assert.deepEqual((await post(d.info.port, d.info.key, { paths: [f] })).body, { ok: true, status: 'sent' });
-    await waitFor(() => fs.existsSync(receivedAt(d, 'e.txt')), 'e.txt to arrive at the paired peer');
+    await waitFor(() => fs.existsSync(receivedAt(d, 'e.txt')), 'e.txt to arrive at the paired peer', LONG);
     const fileMessages = intruder.client.inbox.filter((m) => [T.FILE_OFFER, T.FILE_CHUNK, T.FILE_END, T.FILES_DONE].includes(m.t));
     assert.deepEqual(fileMessages, [], 'no file message reached the unpaired peer');
     intruder.client.close();
