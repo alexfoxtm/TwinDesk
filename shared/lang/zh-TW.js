@@ -2925,7 +2925,7 @@
   "Receive {name}’s clipboard": "Receive {name}’s clipboard",
   "Text copied on this computer appears on {name}’s Clipboard page, and as an alert when TwinDesk Web is in the background.": "Text copied on this computer appears on {name}’s Clipboard page, and as an alert when TwinDesk Web is in the background.",
   "Text and photos sent from {name} (its Clipboard page or a Shortcut) are placed on this computer’s clipboard.": "Text and photos sent from {name} (its Clipboard page or a Shortcut) are placed on this computer’s clipboard.",
-  "App font": "App font",
+  "App font": "應用程式字體",
   "The text of TwinDesk’s own window. The Deck keeps its own text size": "The text of TwinDesk’s own window. The Deck keeps its own text size",
   "Bigger text": "Bigger text",
   "Larger text everywhere, without changing the font": "Larger text everywhere, without changing the font",
