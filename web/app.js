@@ -156,8 +156,9 @@
   }
   const tile = (name, colors, size = 30) => el('span', { class: 'tile', style: `width:${size}px;height:${size}px;border-radius:${Math.round(size * 0.27)}px;background:linear-gradient(${colors[0]},${colors[1]})` }, [icon(name, Math.round(size * 0.62))]);
   const btn = (label, onclick, cls = '', ico) => el('button', { class: `btn ${cls}`.trim(), onclick, type: 'button' }, [ico ? icon(ico) : null, label]);
-  function sw(onchange) {
+  function sw(onchange, label) {
     const i = el('input', { type: 'checkbox', class: 'sw', role: 'switch' });
+    if (label) i.setAttribute('aria-label', label);
     i.onchange = () => onchange(i.checked);
     return i;
   }
@@ -180,13 +181,30 @@
     const h = el('span', { class: 'hint', text: hint || '' });
     if (!hint) h.hidden = true;
     const l = el('span', { class: 'label', text: label });
-    // A row that does something is a control: in the Tab order, named by its text, and opened
-    // by Return or Space as a button is.
-    const r = el('div', {
-      class: `row${onclick ? ' click' : ''}`, onclick,
-      ...(onclick ? { role: 'button', tabindex: '0' } : {}),
-    }, [el('div', { class: 'text' }, [l, h]), ctl ? el('div', { class: 'ctl' }, [].concat(ctl)) : null]);
-    if (onclick) r.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onclick(e); } };
+    const text = el('div', { class: 'text' }, [l, h]);
+    const press = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onclick(e); } };
+    let r;
+    if (onclick && ctl) {
+      // The row holds real controls: it is not one button around them (a button in a button).
+      // The name and the action go on the text, and the controls stay their own.
+      text.setAttribute('role', 'button');
+      text.setAttribute('tabindex', '0');
+      text.onclick = onclick;
+      text.onkeydown = press;
+      r = el('div', { class: 'row click' }, [text, el('div', { class: 'ctl' }, [].concat(ctl))]);
+    } else {
+      // A row that does something is a control: in the Tab order, named by its text, and opened
+      // by Return or Space as a button is.
+      r = el('div', {
+        class: `row${onclick ? ' click' : ''}`, onclick,
+        ...(onclick ? { role: 'button', tabindex: '0', onkeydown: press } : {}),
+      }, [text, ctl ? el('div', { class: 'ctl' }, [].concat(ctl)) : null]);
+    }
+    // A switch, slider or field beside its label is named by that label, not left unnamed.
+    for (const n of (r.querySelectorAll ? r.querySelectorAll('input,select,textarea') : [])) {
+      if (!label || n.getAttribute('aria-label') || n.getAttribute('aria-labelledby') || (n.labels && n.labels.length)) continue;
+      n.setAttribute('aria-label', label);
+    }
     r.setHint = (t) => { t = t || ''; setText(h, t); setHidden(h, !t); };
     r.setLabel = (t) => setText(l, t);
     return r;
@@ -503,9 +521,11 @@
     // keeps them (this is not the offline path).
     closeOverlay(true);
     stopCam(true); stopMic(true); stopScr(true); stopListen(true);
+    // The worker is told first, so a push that arrives meanwhile shows nothing; then the
+    // subscription goes, then what was shown.
+    markPairing(false);
     unsubscribePush();
     clearShownNotifications();
-    markPairing(false);
     blobs.clear(); // a file fetched for the old pairing is not offered again
     const o = load();
     delete o.creds;
@@ -2237,7 +2257,7 @@
 
   // ---- Notifications ----
   BUILD.notifications = (page) => {
-    const on = sw((v) => { const o = load(); o.notifs = v; save(o); S.notifsOn = v; send({ t: 'notifs', on: v }); if (!v) S.notifs = []; renderPage(); });
+    const on = sw((v) => { const o = load(); o.notifs = v; save(o); S.notifsOn = v; send({ t: 'notifs', on: v }); if (!v) S.notifs = []; renderPage(); }, tr('Notifications'));
     const hd = head(tr('Notifications'), on);
     const bg = row(tr('Lock screen alerts'), '', [chev()], () => go('background'));
     const list = el('div');
@@ -2323,8 +2343,8 @@
 
   // ---- Sound ----
   BUILD.sound = (page) => {
-    const listen = sw((v) => (v ? startListen() : stopListen()));
-    const micSw = sw((v) => (v ? startMic() : stopMic()));
+    const listen = sw((v) => (v ? startListen() : stopListen()), tr('Sound'));
+    const micSw = sw((v) => (v ? startMic() : stopMic()), tr('Microphone'));
     const lr = row('', '', [listen]);
     const mr = row('', '', [micSw]);
     const hd = head(tr('Sound'));
@@ -2348,7 +2368,7 @@
 
   // ---- Camera ----
   BUILD.camera = (page) => {
-    const camSw = sw((v) => (v ? startCam() : stopCam()));
+    const camSw = sw((v) => (v ? startCam() : stopCam()), tr('Camera'));
     const flip = btn(tr('Switch camera'), () => { S.cam.facing = S.cam.facing === 'user' ? 'environment' : 'user'; if (S.cam.on) startCam(); }, 'small');
     const r = row('', '', [flip, camSw]);
     const prev = el('video', { playsinline: true, muted: true, autoplay: true });
@@ -2997,8 +3017,10 @@
     try {
       if (typeof caches !== 'undefined') {
         const c = await caches.open('twindesk-pairing');
-        if (on) await c.put('/paired', new Response('1'));
-        else await c.delete('/paired');
+        // Only the unpaired state is written: a missing marker means paired, so an updated worker
+        // does not hide a paired page's pushes before the page has had a chance to say anything.
+        if (on) await c.delete('/paired');
+        else await c.put('/paired', new Response('0'));
       }
     } catch (_) {}
     try {

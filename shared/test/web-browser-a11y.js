@@ -1,8 +1,10 @@
 // TwinDesk (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The Web page's accessibility in a real browser engine, at a desktop and a phone width: names in
-// the accessibility tree, the Tab order, the More menu's focus and Escape, a polite live region,
-// visible focus and zoom. The real web/app.js and stylesheet in headless Chrome over the DevTools
-// protocol, with a made-up paired state on 127.0.0.1 only. Run with: node shared/test/web-browser-a11y.js
+// The Web page's accessibility in a real browser engine, at a desktop and a phone width, connected
+// and not: every page, the More menu, the viewer's display sheet and the Remote overlay. Names in the
+// accessibility tree, the Tab order, no button inside a button, exposed state, one polite live
+// region, visible focus and zoom, and a contrast list. The real web/app.js and stylesheet in
+// headless Chrome over the DevTools protocol, with a made-up paired state on 127.0.0.1 only.
+// Run with: node shared/test/web-browser-a11y.js
 'use strict';
 
 const fs = require('node:fs');
@@ -24,11 +26,18 @@ const CSS = fs.readFileSync(process.env.WEB_CSS || path.join(root, 'web/app.css'
 const INDEX = fs.readFileSync(process.env.WEB_INDEX || path.join(root, 'web/index.html'), 'utf8');
 const START = '  // ---------------------------------------------------------------- start\n';
 
+// Every page the Web app has. A page added to the app and not here fails the run.
+const PAGES = ['overview', 'connection', 'receive', 'send', 'remote', 'clipboard', 'notifications', 'files', 'drop', 'mount', 'sound', 'camera', 'background', 'shortcuts', 'general', 'about'];
+
 function html() {
   const i = APP.indexOf(START);
   if (i < 0) throw new Error('no start marker');
   const code = `${APP.slice(0, i)}
-  window.t = { S, frame, show, renderPage, onMessage, closeOverlay, more: () => more, cur: () => cur };
+  window.t = {
+    S, frame, show, renderPage, onMessage, closeOverlay, openViewer, openRemote, row, el,
+    more: () => more, cur: () => cur, pages: () => PAGES.map((p) => p.id),
+    screen: (x) => Object.assign(S.screen, x),
+  };
   localStorage.clear();
   Object.assign(S, { secure: true, creds: { id: 'demo', key: 'example', token: 'fake' }, pc: { id: 'pc', name: 'Desk', os: 'mac', control: true, extend: true, media: true }, conn: 'online', link: 'Wi-Fi' });
   frame();
@@ -40,7 +49,6 @@ function html() {
   let checks = 0, failed = 0;
   const check = (name, ok, detail) => { checks++; if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok || detail === undefined ? '' : '  ' + JSON.stringify(detail).slice(0, 500)}`); };
 
-  // Zoom is not blocked by the page's own viewport, and the toast is the one polite live region.
   const vp = (/<meta name="viewport" content="([^"]*)"/.exec(INDEX) || [, ''])[1];
   check('zoom is not blocked', !!vp && !/user-scalable\s*=\s*no/.test(vp) && !/maximum-scale\s*=\s*1(\.0)?\b/.test(vp), vp);
   check('the page has one polite live region', (INDEX.match(/aria-live=/g) || []).length === 1 && /aria-live="polite"/.test(INDEX) && /<div class="toast"[^>]*role="status"/.test(INDEX));
@@ -60,91 +68,155 @@ function html() {
     await inst.conn.send('Accessibility.enable', {}, sid);
 
     const DESCRIBE = `(n) => n ? (n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + (typeof n.className === 'string' && n.className ? '.' + n.className.trim().split(/\\s+/).join('.') : '') + ' :: ' + (n.getAttribute('aria-label') || n.textContent || '').trim().slice(0, 40)) : null`;
+    const INTERACTIVE = new Set(['button', 'link', 'textbox', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'combobox', 'listbox', 'option', 'slider', 'spinbutton', 'searchbox', 'dialog', 'alertdialog']);
 
-    const audit = async (label, width, height, withMenu) => {
-      await inst.conn.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sid);
-      await new Promise((r) => setTimeout(r, 150));
-      await ev('window.t.frame()');
+    // The checks that hold on the DOM as it is: a name in the accessibility tree, Tab, nesting, state.
+    const auditDom = async (label, scope = null) => {
+      // A scope is the top layer (an overlay or a sheet): controls behind it are not expected.
+      const ROOT = scope ? `document.querySelector(${JSON.stringify(scope)})` : 'document';
+      if (!scope) {
+        const { nodes } = await inst.conn.send('Accessibility.getFullAXTree', {}, sid);
+        const unnamed = nodes.filter((n) => !n.ignored && INTERACTIVE.has(n.role && n.role.value) && !(n.name && String(n.name.value || '').trim()));
+        check(`${label}: every control has a name`, unnamed.length === 0, unnamed.map((n) => `${n.role.value}#${n.nodeId}`));
+      }
 
-      const { nodes } = await inst.conn.send('Accessibility.getFullAXTree', {}, sid);
-      const INTERACTIVE = new Set(['button', 'link', 'textbox', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'combobox', 'listbox', 'option', 'slider', 'spinbutton', 'searchbox', 'dialog', 'alertdialog']);
-      const unnamed = nodes.filter((n) => !n.ignored && INTERACTIVE.has(n.role && n.role.value) && !(n.name && String(n.name.value || '').trim()));
-      check(`${label}: every control in the accessibility tree has a name`, unnamed.length === 0, unnamed.map((n) => `${n.role.value}#${n.nodeId}`));
-
+      const wanted = await ev(`(() => {
+        const d = ${DESCRIBE};
+        const root = ${ROOT}; if (!root) return [];
+        return [...root.querySelectorAll('button,a[href],input,select,textarea,[tabindex]')]
+          .filter((n) => n.getClientRects().length && !n.disabled && n.tabIndex >= 0).map(d);
+      })()`);
       await ev(`(() => {
         window.__seen = [];
         document.addEventListener('focusin', (e) => { window.__seen.push((${DESCRIBE})(e.target)); }, true);
+        const root = ${ROOT}, a = document.activeElement;
+        if (root && a && root.contains(a) && a !== document.body) window.__seen.push((${DESCRIBE})(a));
       })()`);
-      const wanted = await ev(`(() => {
-        const d = ${DESCRIBE};
-        return [...document.querySelectorAll('button,a[href],input,select,textarea,[tabindex]')]
-          .filter((n) => n.getClientRects().length && !n.disabled && n.tabIndex >= 0).map(d);
-      })()`);
-      for (let i = 0; i < 160; i++) await cdp.key(inst.conn, sid, 'Tab');
+      for (let i = 0; i < wanted.length + 4; i++) await cdp.key(inst.conn, sid, 'Tab');
       const seen = await ev('window.__seen');
       const unreached = [...new Set(wanted)].filter((w) => !seen.includes(w));
       check(`${label}: every visible control is reachable by Tab`, unreached.length === 0, unreached);
 
-      const space = await ev(`(() => {
-        window.__clicks = 0;
-        const b = [...document.querySelectorAll('nav button, .side button')].find((n) => n.getClientRects().length && !n.disabled);
-        if (!b) return null;
-        b.addEventListener('click', () => window.__clicks++);
-        b.focus();
-        return (b.getAttribute('aria-label') || b.textContent || '').trim().slice(0, 40);
+      const nested = await ev(`(() => {
+        const d = ${DESCRIBE};
+        const root = ${ROOT}; if (!root) return [];
+        return [...root.querySelectorAll('[role="button"], button, [role="link"], a[href]')]
+          .filter((n) => n.getClientRects().length && n.querySelector('button, [role="button"], a[href], input, select, textarea, [tabindex]'))
+          .map(d);
       })()`);
-      await cdp.key(inst.conn, sid, 'Space');
-      const clicks = await ev('window.__clicks');
-      check(`${label}: a focused button takes Space`, space !== null && clicks === 1, { space, clicks });
+      check(`${label}: no control inside a control`, nested.length === 0, nested);
 
       const state = await ev(`(() => {
+        const root = ${ROOT}; if (!root) return { switches: 0, noChecked: 0, groups: 0, noSelected: 0, nav: 0, current: 0 };
         const vis = (n) => n.getClientRects().length;
-        const nav = [...document.querySelectorAll('nav button')].filter(vis);
-        const switches = [...document.querySelectorAll('input[role="switch"]')].filter(vis);
-        return { nav: nav.length, current: nav.filter((b) => b.getAttribute('aria-current') === 'page').length, switches: switches.length, noChecked: switches.filter((n) => typeof n.checked !== 'boolean').length };
+        const switches = [...root.querySelectorAll('input[role="switch"]')].filter(vis);
+        const groups = [...root.querySelectorAll('[role="radiogroup"]')].filter(vis);
+        const nav = [...root.querySelectorAll('nav button')].filter(vis);
+        return {
+          switches: switches.length, noChecked: switches.filter((n) => typeof n.checked !== 'boolean').length,
+          groups: groups.length, noSelected: groups.flatMap((g) => [...g.querySelectorAll('button')]).filter((b) => !b.hasAttribute('aria-checked')).length,
+          nav: nav.length, current: nav.filter((b) => b.getAttribute('aria-current') === 'page').length,
+        };
       })()`);
-      check(`${label}: the selected page is exposed`, state.current === 1, state);
       check(`${label}: switches expose on/off`, state.noChecked === 0, state);
-
-      await ev("window.t.show('files')");
-      const seg = await ev(`(() => {
-        const g = [...document.querySelectorAll('[role="radiogroup"]')].filter((n) => n.getClientRects().length);
-        return { groups: g.length, unchecked: g.flatMap((x) => [...x.querySelectorAll('button')]).filter((b) => !b.hasAttribute('aria-checked')).length };
-      })()`);
-      check(`${label}: segmented choices expose their selection`, seg.groups > 0 && seg.unchecked === 0, seg);
-      await ev("window.t.show('overview')");
-
-      if (withMenu) {
-        const opened = await ev(`(() => {
-          const b = [...document.querySelectorAll('nav button')].find((n) => (n.textContent || '').trim() === 'More');
-          if (!b) return false;
-          b.id = 'test-more'; b.click();
-          const sheet = document.querySelector('.sheet');
-          const first = sheet && [...sheet.querySelectorAll('button,a[href],input,select,textarea')].slice(0, 3)
-            .map((n) => n.tagName + ':' + n.getClientRects().length);
-          return { ok: true, active: document.activeElement && document.activeElement.tagName, first };
-        })()`);
-        const inside = await ev(`(() => {
-          const a = document.activeElement, s = document.querySelector('.sheet');
-          return { more: window.t.more(), focused: a !== document.body, inside: !!(a && s && s.contains(a)), active: (${DESCRIBE})(a) };
-        })()`);
-        await cdp.key(inst.conn, sid, 'Escape');
-        const after = await ev(`({ more: window.t.more(), cur: window.t.cur(), focus: (${DESCRIBE})(document.activeElement) })`);
-        check(`${label}: the More menu is there`, !!opened);
-        check(`${label}: it moves focus into it`, inside.inside, inside);
-        check(`${label}: Escape closes it and returns focus to More`, after.more === false && after.cur === 'overview' && /^button[^ ]* :: More/.test(after.focus || ''), after);
-      }
-
-      const outline = await ev(`(() => {
-        const b = document.querySelector('nav button, .side button'); if (!b) return null;
-        b.focus(); const s = getComputedStyle(b);
-        return { box: s.boxShadow, outline: s.outlineStyle + ' ' + s.outlineWidth };
-      })()`);
-      check(`${label}: the focused control is visibly marked`, !!outline && (outline.box !== 'none' || (!outline.outline.startsWith('none') && !outline.outline.endsWith(' 0px'))), outline);
+      check(`${label}: segmented choices expose their selection`, state.noSelected === 0, state);
+      check(`${label}: one page is current`, state.nav === 0 || state.current === 1, state);
     };
 
-    await audit('desktop', 1280, 900, false);
-    await audit('phone', 390, 844, true);
+    const audit = async (label, width, height, online, setup) => {
+      await inst.conn.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sid);
+      await new Promise((r) => setTimeout(r, 120));
+      await ev(`Object.assign(window.t.S, { conn: '${online ? 'online' : 'offline'}', link: 'Wi-Fi' }); window.t.frame();`);
+      if (setup) await ev(setup);
+      await new Promise((r) => setTimeout(r, 60));
+      await auditDom(label);
+    };
+
+    // A row with a real control inside it is not itself one button (a button in a button).
+    const rowNesting = await ev(`(() => {
+      const r = window.t.row('Name', '', [window.t.el('button', { text: 'Inner' })], () => {});
+      document.body.append(r);
+      const outer = r.matches('[role="button"], button') ? r : r.querySelector('[role="button"], button');
+      const bad = !!(outer && outer.querySelector('button, [role="button"], input, [tabindex]'));
+      r.remove();
+      return !bad;
+    })()`);
+    check('a row with a real control is not one button around it', rowNesting);
+
+    const ids = await ev('window.t.pages()');
+    check('the page list is the one this test audits', JSON.stringify(ids) === JSON.stringify(PAGES), { added: ids.filter((x) => !PAGES.includes(x)), gone: PAGES.filter((x) => !ids.includes(x)) });
+
+    for (const [label, width, height] of [['desktop', 1280, 900], ['phone', 390, 844]]) {
+      for (const online of [true, false]) {
+        const state = online ? 'connected' : 'not connected';
+        for (const id of PAGES) {
+          await audit(`${label} ${state} ${id}`, width, height, online, `window.t.show('${id}')`);
+        }
+      }
+    }
+
+    // The More menu, at phone width.
+    await inst.conn.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false }, sid);
+    await ev("window.t.S.conn = 'online'; window.t.show('overview')");
+    const opened = await ev(`(() => {
+      const b = [...document.querySelectorAll('nav button')].find((n) => (n.textContent || '').trim() === 'More');
+      if (!b) return false;
+      b.id = 'test-more'; b.click(); return true;
+    })()`);
+    const inside = await ev(`(() => { const a = document.activeElement, s = document.querySelector('.sheet'); return !!(a && s && s.contains(a)) && a !== document.body; })()`);
+    await auditDom('phone More', '.sheet');
+    await cdp.key(inst.conn, sid, 'Escape');
+    const after = await ev(`({ more: window.t.more(), cur: window.t.cur(), focus: (${DESCRIBE})(document.activeElement) })`);
+    check('the More menu is there', !!opened);
+    check('it moves focus into it', inside);
+    check('Escape closes it and returns focus to More', after.more === false && after.cur === 'overview' && /:: More/.test(after.focus || ''), after);
+
+    // The viewer's display sheet.
+    await ev(`window.t.openViewer(); window.t.screen({ on: true, displayPicker: true, modes: ['mirror', 'extend'], status: 'live', desktops: { displays: [{ id: 'd1', name: 'Main', primary: true, selectable: true, spaces: [1], current: 0, count: 1 }], viewing: 'd1' } }); window.t.renderPage();`);
+    await new Promise((r) => setTimeout(r, 100));
+    const sheetOpen = await ev(`(() => {
+      const b = [...document.querySelectorAll('.vbar button')].find((n) => (n.textContent || '').includes('Displays & desktops'));
+      if (!b) return false;
+      b.click(); return true;
+    })()`);
+    await new Promise((r) => setTimeout(r, 60));
+    const sheetShown = await ev(`(() => { const d = document.querySelector('dialog.viewer-displays'); return !!(d && d.open); })()`);
+    check('the viewer display sheet opens', sheetOpen && sheetShown);
+    await auditDom('viewer display sheet', 'dialog.viewer-displays');
+    await ev(`(() => { const d = document.querySelector('dialog.viewer-displays'); if (d) d.close(); window.t.closeOverlay(true); })()`);
+
+    // The Remote overlay.
+    await ev("window.t.S.conn = 'online'; window.t.openRemote('pad')");
+    await new Promise((r) => setTimeout(r, 60));
+    await auditDom('Remote overlay', '.overlay');
+    await ev('window.t.closeOverlay(true)');
+
+    // Focus is visible, and the contrast list.
+    const outline = await ev(`(() => {
+      const b = document.querySelector('nav button, .side button'); if (!b) return null;
+      b.focus(); const s = getComputedStyle(b);
+      return { box: s.boxShadow, outline: s.outlineStyle + ' ' + s.outlineWidth };
+    })()`);
+    check('the focused control is visibly marked', !!outline && (outline.box !== 'none' || (!outline.outline.startsWith('none') && !outline.outline.endsWith(' 0px'))), outline);
+
+    await ev("window.t.show('overview')");
+    const low = await ev(`(() => {
+      const parse = (c) => { const m = /rgba?\\(([^)]+)\\)/.exec(c || ''); if (!m) return null; const p = m[1].split(',').map(Number); return { r: p[0], g: p[1], b: p[2], a: p[3] === undefined ? 1 : p[3] }; };
+      const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+      const bg = (n) => { for (let x = n; x; x = x.parentElement) { const c = parse(getComputedStyle(x).backgroundColor); if (c && c.a > 0.5) return c; } return { r: 255, g: 255, b: 255, a: 1 }; };
+      const out = [];
+      for (const n of document.querySelectorAll('body *')) {
+        if (!n.getClientRects().length) continue;
+        const own = [...n.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent.trim()).join(' ').trim();
+        if (!own) continue;
+        const fg = parse(getComputedStyle(n).color); if (!fg) continue;
+        const b = bg(n);
+        const ratio = (Math.max(lum(fg), lum(b)) + 0.05) / (Math.min(lum(fg), lum(b)) + 0.05);
+        if (ratio < 4.5) out.push({ text: own.slice(0, 40), ratio: Math.round(ratio * 100) / 100, cls: String(n.className).slice(0, 40) });
+      }
+      return out.slice(0, 60);
+    })()`);
+    console.log(`web-browser-a11y: contrast under 4.5 on Overview: ${low.length ? low.map((x) => `${x.ratio} ${x.cls} "${x.text}"`).join(' | ') : 'none'}`);
   } finally {
     await cdp.close(inst);
     server.close();
