@@ -143,6 +143,14 @@ const settle = (b) => new Promise((resolve) => {
   assert.strictEqual(folderName('..', 'X'), 'X');
   assert.strictEqual(folderName('CON', 'X'), 'X');
 
+  // A state file that cannot be used is kept as .kept, not replaced by the default: the phone's
+  // album choices and what was already backed up can be recovered from it.
+  const broken = path.join(tmp, 'broken-state.json');
+  fs.writeFileSync(broken, '{"phones":');
+  assert.deepStrictEqual(PhotoBackup.read(broken), { phones: {} });
+  assert.strictEqual(fs.readFileSync(broken + '.kept', 'utf8'), '{"phones":');
+  assert.ok(!fs.existsSync(broken), 'the bad file is out of the way');
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('photo-backup: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

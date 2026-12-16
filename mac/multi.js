@@ -5,18 +5,18 @@
 // the Multi-device tab (settings ui.tab).
 'use strict';
 
-const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
+const Safe = require('../shared/safefile.js');
 
 const FILE = 'multi.json'; // the mesh keeps its own settings here too (mesh/store.js)
+const file = () => path.join(app.getPath('userData'), FILE);
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
+// Read before store.init, so straight from userData. A file that cannot be used is kept as
+// multi.json.kept; one that cannot be read is not replaced by a later write (shared/safefile.js).
 function read() {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), FILE), 'utf8')) || {};
-  } catch (e) {
-    return {};
-  }
+  return Safe.readJson(file(), {}, { label: FILE, valid: isObject }).value;
 }
 
 function on() {
@@ -27,7 +27,7 @@ function on() {
 function set(value) {
   const m = read();
   if ((m.on === true) === !!value) return false;
-  require('./store').write(FILE, { ...m, on: !!value });
+  require('./store').write(FILE, { ...m, on: !!value }); // store.write keeps an unreadable file aside first
   app.relaunch();
   app.quit();
   return true;

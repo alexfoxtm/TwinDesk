@@ -23,10 +23,9 @@
 // chat.conv is kept under its own id, each connected phone is told chat.want, and who() (the phone
 // the Messages page shows) is the one answered, as the page's texts are.
 'use strict';
-const AtomicFile = require('./atomicfile.js');
 
-const fs = require('fs');
 const path = require('path');
+const Safe = require('./safefile.js');
 const { messagePeerOf } = require('./notifacts');
 
 const T = { WANT: 'chat.want', CONV: 'chat.conv', GONE: 'chat.gone', MATCH: 'chat.match', PIC: 'chat.pic', PICD: 'chat.picd' };
@@ -64,11 +63,9 @@ class Chats {
     this.heard = false; // the phone sent one this session: it knows chat.conv
     this.messageReplies = new Map(); // live notification tokens, never from disk
     this.matchCount = 0;
-    try {
-      const j = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      if (j && typeof j.phones === 'object') this.phones = j.phones;
-      if (j && j.messaging && typeof j.messaging === 'object') this.messagingPhones = j.messaging;
-    } catch {}
+    const { value: j } = Safe.readJson(this.file, null, { valid: (v) => v === null || (typeof v === 'object' && !Array.isArray(v)) });
+    if (j && typeof j.phones === 'object') this.phones = j.phones;
+    if (j && j.messaging && typeof j.messaging === 'object') this.messagingPhones = j.messaging;
     for (const [dev, convs] of Object.entries(this.phones)) {
       if (convs && Object.values(convs).some((c) => MESSAGING.test(c.app))) this.messagingPhones[dev] = true;
     }
@@ -344,10 +341,8 @@ class Chats {
   _save() {
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => {
-      const tmp = this.file + '.tmp';
       try {
-        fs.writeFileSync(tmp, JSON.stringify({ phones: this.phones, messaging: this.messagingPhones }));
-        fs.renameSync(tmp, this.file);
+        Safe.writeJson(this.file, { phones: this.phones, messaging: this.messagingPhones });
       } catch (e) {
         console.log('[chats] save: ' + e.message);
       }
@@ -416,7 +411,7 @@ class Chats {
 
   stop() {
     clearTimeout(this.saveTimer);
-    try { AtomicFile.write(this.file, JSON.stringify({ phones: this.phones, messaging: this.messagingPhones })); } catch {} // at quit: a kill now can't cut it short
+    try { Safe.writeJson(this.file, { phones: this.phones, messaging: this.messagingPhones }); } catch {} // at quit: a kill now can't cut it short
   }
 }
 
