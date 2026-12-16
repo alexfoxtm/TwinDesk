@@ -22362,3 +22362,16 @@ Every apps message was registered as `on(t, fn)` with no socket check: a newer c
 
 - No capture window, display, device, screen, tap or network was used; Electron and the audio module are stubs.
 - Nothing was pushed: the branch is local, as the task asked.
+
+## Lane 783, phoneview live socket
+
+`mac/phoneview.js`: the active-app, camera and dragged-file messages now check the socket first, as `PHONE_MIRROR`, `PHONE_MIRROR_STATE`, `PHONE_AWAKE` and `PHONE_INFO` already do. Only the live session's primary socket (`server.outbound`) counts, so a replaced session's socket and the fallback kept after a resume change nothing. A message with no ws still applies to the live context, and with no live session an unreleased context still applies. `mac/test/phoneview-replaced-socket.js` is the new test; `docs/tests.md` names it on the existing Mac phone camera row.
+
+| Check | Command | Exit |
+|---|---|---|
+| The new test | `NODE_PATH=…/mac/node_modules node mac/test/phoneview-replaced-socket.js` | 0 (3 tests) |
+| Active-app guard removed | same | 1 (`the active app changes only from the live primary socket`) |
+| Camera guard removed | same | 1 (`the camera opens and closes only from the live primary socket`) |
+| Dragged-file guard removed | same | 1 (`a dragged file is noted only from the live primary socket`) |
+
+Each mutant was restored before the next, and the file was compared with its saved copy afterward. Not run: the full Mac suite, a build, a device, or a screen.
