@@ -22442,3 +22442,15 @@ The listener reads the context and socket `peer` already passes. It calls `onScr
 | Mutant: listener restored to `(m) => onScreenCtl(m)` | same | 1 |
 
 The test slices the listener out of `mac/main.js` and runs it with `vm.runInNewContext`; it loads neither `mac/main.js` nor Electron.
+
+## Lane 788: remote hello only from the live primary
+
+`mac/main.js`'s `REMOTE_HELLO` listener answered whoever sent it. Now it answers only when the sender context is `peer.current` and, when the message carries a socket, that socket is the session's primary (`peer.current.ws`). A replaced socket, an old fallback, or a message from a device that is no longer current gets nothing. A message with no ws for the live context still applies; no current session, a computer session, and an already loaded Remote page still send nothing. `shared/phone-remote.js` is unchanged.
+
+`mac/test/remote-hello-replaced-socket.js` slices that listener out of `mac/main.js` and runs it with `vm.runInNewContext`, no Electron and no `mac/main.js` require. It covers the live primary, no ws, an old fallback, a replaced context with and without ws, no current session, a computer session, and a loaded Remote page.
+
+- `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/remote-hello-replaced-socket.js`: exit 0 (`remote-hello-replaced-socket ok`).
+- `node --check` on `mac/main.js` and the test: exit 0 each.
+- Guard removed from a copy of `mac/main.js`, one at a time, each restored: `ctx === peer.current` removed → exit 1 (`a no-socket message from a replaced session gets no answer`); `(!ws || ws === peer.current.ws)` removed → exit 1 (`a fallback socket gets no answer`).
+
+`docs/tests.md` has no Mac remote-hello row, so no row was added. Nothing was pushed.
