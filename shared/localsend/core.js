@@ -57,6 +57,7 @@ const MAX_OFFERING = 2; // per address: offers still being read
 const MAX_KNOWN = 256; // devices remembered as ones the person here exchanged files with
 const MAX_SESSIONS = 4;
 const MAX_CONNECTIONS = 64;
+const MAX_CONNECTIONS_PER_IP = 12; // one address can't hold every connection (see Connections)
 const MAX_VERIFYING = 8; // TLS checks of announced devices at one time
 const SPACE_MARGIN = 64 * 1024 * 1024;
 const HASH_UP_TO = 16 * 1024 * 1024; // files we send up to this size carry their SHA-256
@@ -397,6 +398,34 @@ const hashFile = (file) => new Promise((resolve, reject) => {
   fs.createReadStream(file).on('data', (c) => h.update(c)).on('end', () => resolve(h.digest('hex'))).on('error', reject);
 });
 
+// The connections a server has open, by the address they came from: at most MAX_CONNECTIONS in all
+// and at most MAX_CONNECTIONS_PER_IP from one address, the numbers the Android core uses too. One
+// stranger can't take every connection the server accepts and keep everyone else out. take() when a
+// connection comes in, drop() when its socket closes.
+class Connections {
+  constructor(max = MAX_CONNECTIONS, perAddress = MAX_CONNECTIONS_PER_IP) {
+    this.max = max;
+    this.perAddress = perAddress;
+    this.total = 0;
+    this.byAddress = new Map();
+  }
+
+  take(address) {
+    const held = this.byAddress.get(address) || 0;
+    if (this.total >= this.max || held >= this.perAddress) return false;
+    this.total++;
+    this.byAddress.set(address, held + 1);
+    return true;
+  }
+
+  drop(address) {
+    const held = (this.byAddress.get(address) || 0) - 1;
+    if (held > 0) this.byAddress.set(address, held);
+    else this.byAddress.delete(address);
+    if (this.total > 0) this.total--;
+  }
+}
+
 // ---- The node ----
 
 class LocalSend extends EventEmitter {
@@ -527,7 +556,14 @@ class LocalSend extends EventEmitter {
       server.on('tlsClientError', () => {});
       // The port is open on every network this computer is on; a connection that came in on an
       // address that isn't a local one (a public one) is closed before a byte of it is read.
-      server.on('connection', (s) => { if (!this.o.allowLocal(v4(s.localAddress))) s.destroy(); });
+      const conns = new Connections(); // this server's open connections, by the address they came from
+      server.on('connection', (s) => {
+        if (!this.o.allowLocal(v4(s.localAddress))) { s.destroy(); return; }
+        // One address can't hold every connection (and so keep everyone else out).
+        const from = v4(s.remoteAddress);
+        if (!conns.take(from)) { s.destroy(); return; }
+        s.once('close', () => conns.drop(from));
+      });
       let settled = false;
       const finish = (result) => { if (!settled) { settled = true; resolve(result); } };
       server.once('error', (e) => {
@@ -1140,6 +1176,6 @@ class LocalSend extends EventEmitter {
 }
 
 module.exports = {
-  LocalSend, LsError, PORT, GROUP, VERSION, API,
+  LocalSend, LsError, Connections, PORT, GROUP, VERSION, API,
   makeIdentity, loadIdentity, fingerprintOf, splitName, cleanSegment, uniquePath, isLocalAddress, peerFrom, downgrades, versionWhy, planFiles, request, skeleton,
 };

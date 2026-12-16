@@ -485,6 +485,50 @@ async function main() {
     assert.ok((await raw(wan.port, 'GET', `${API}/info`)).error);
   }
 
+  // ---- one address can't hold every connection ----
+  // The counter the server keeps an address in: two addresses, so another is still let in while
+  // the first is full, and a closed connection gives its place back. Every socket here comes from
+  // 127.0.0.1 (127.0.0.2 can't be bound on this Mac), so the two-address part is pinned here.
+  {
+    const counts = new ls.Connections();
+    for (let i = 1; i <= 12; i++) assert.ok(counts.take('127.0.0.1'), `connection ${i} from one address`);
+    assert.ok(!counts.take('127.0.0.1'), 'the 13th from one address is refused');
+    assert.ok(counts.take('192.168.1.9'), 'another address is still let in while the first is full');
+    counts.drop('127.0.0.1');
+    assert.ok(counts.take('127.0.0.1'), 'a closed connection gives its place back');
+    // And with real sockets: twelve from loopback stay open, the thirteenth is dropped, and after
+    // one closes another is taken.
+    const cap = node('Connection cap');
+    await cap.start();
+    const held = [];
+    const open = () => new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
+      const c = tls.connect({ host: '127.0.0.1', port: cap.port, rejectUnauthorized: false }, () => finish(c));
+      const timer = setTimeout(() => { c.destroy(); finish(null); }, 5000);
+      c.on('error', () => finish(null));
+    });
+    try {
+      for (let i = 1; i <= 12; i++) {
+        const c = await open();
+        assert.ok(c, `loopback connection ${i}`);
+        held.push(c);
+      }
+      assert.ok((await open()) === null, 'the thirteenth connection from loopback is dropped');
+      held.pop().destroy();
+      let later = null;
+      const end = Date.now() + 5000;
+      while (!later && Date.now() < end) {
+        later = await open();
+        if (!later) await sleep(20);
+      }
+      assert.ok(later, 'a closed connection gives its place back to a later one');
+      held.push(later);
+    } finally {
+      for (const c of held) c.destroy();
+    }
+  }
+
   // ---- macOS: what arrives is marked as downloaded, the file and the folder made for it ----
   if (process.platform === 'darwin') {
     const q = node('Quarantine', { mark: quarantine });

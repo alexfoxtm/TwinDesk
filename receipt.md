@@ -21184,3 +21184,48 @@ The Swift test uses named pasteboards only. It proves RTF-only and HTML-only bec
 
 - Copies made while away go through the away queue and the away poll, which still read Electron's text only. A rich-only copy made then is not queued. That is a separate queue path; this lane fixes live sending.
 - `shared/clipimage.js` `readClipImage` still takes `image/png` only. On the Mac the helper now does the conversion; the non-Mac picture path is unchanged.
+# Receipt: LocalSend connections, one address at a time
+
+- Branch: `t3/755-localsend-per-ip` (from `61bcb525`).
+- Head: this commit (code, test, docs and this receipt together).
+- Not pushed, signed or installed. No Android, iOS or Kotlin file touched.
+
+## Why
+
+The Node LocalSend server had the global cap (`server.maxConnections = 64`) and no per-address
+cap, so one stranger on the network could take every connection the Mac accepts and keep everyone
+else out. Android's `LocalSendCore.kt` already caps one address at `MAX_CONNECTIONS_PER_IP = 12`
+beside the global 64 and drops the count when the socket closes; its comment names no different
+product number, so the Node core uses 12.
+
+## What changed
+
+`shared/localsend/core.js`:
+
+- `MAX_CONNECTIONS_PER_IP = 12`, beside `MAX_CONNECTIONS`.
+- `Connections`: open connections by address, under both caps. `take(address)` when a connection
+  comes in, `drop(address)` when its socket closes. Exported for the test.
+- `_listen`'s `connection` handler keeps the local-address check, then closes an address with no
+  room and counts each socket until its `close`.
+
+`docs/localsend.md`: the Limits bullet names the 12 per address and 64 in all.
+
+`shared/test/localsend.js`: the cap section (counter with two addresses, then real loopback
+sockets).
+
+Not changed: upload status codes, the upload error log and file-name logging (lane 740).
+
+## Tests
+
+| Suite | Command | Result |
+|---|---|---|
+| `shared/test/localsend.js` | `node shared/test/localsend.js` | `localsend: ok`, exit 0 |
+| Mutation: per-address check removed from `Connections.take` | same | fails `the 13th from one address is refused` |
+| Mutation: `conns.take` removed from the server handler | same | fails `the thirteenth connection from loopback is dropped` |
+
+The two-address case is pinned on `Connections` with two addresses passed in: on this Mac every
+loopback socket is 127.0.0.1 (`127.0.0.2` is `EADDRNOTAVAIL`), so a real second address can't be
+opened without inventing a listener. The socket part still proves the server's own counting: twelve
+loopback TLS connections stay open, the thirteenth is dropped, and one more is taken after one
+closes.
+
