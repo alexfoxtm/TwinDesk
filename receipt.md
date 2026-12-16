@@ -22494,3 +22494,40 @@ Command (this worktree):
   fallback socket and the replaced socket/old context), then the fix was restored.
 
 `docs/tests.md` was not changed: no row there names a Mac test of this policy listener.
+
+# Receipt: lane 790, Drive messages only from the live primary socket (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-8a849316-890569deb9c9068c`, branch `t3/790-drive-live`, switched from the published fork main `5f2aad93` (`Log the six gated lanes on fork main`). No push, no fetch, no merge, no rebase, no PR.
+- Edits: `mac/main.js` (only `svc.loadDrive`'s `adapter.on`), new `mac/test/drive-replaced-socket.js`, this section. `docs/tests.md` unchanged: no row names this Drive socket check.
+
+## Why
+
+The Drive adapter forwarded every `t:<type>` message that reached `peer.on`, whoever sent it. A resume keeps the session's old socket as the fallback, and a newer authenticated client replaces the old context; either could still deliver a Drive message after the session moved on. The rule is the one `mac/input.js` uses: only the live primary socket acts.
+
+## What changed
+
+`mac/main.js`, `svc.loadDrive`'s adapter `on` callback (one guard; `onUp`, `onDown`, `onMoved`, `send` and every other listener untouched):
+
+- `peer.current` present: `ctx` must be that context (`ctx.ws === c.ws`), and a provided `ws` must be that same socket. A replaced context and a resumed fallback socket do nothing; a message with no `ws` for the live context still delivers.
+- `peer.current` absent: a context that is not released may act, as in `mac/input.js`.
+
+`mac/test/drive-replaced-socket.js` (new): the callback is sliced out of `mac/main.js` with `fs` and run through `vm.runInNewContext` over an `EventEmitter` peer (as `mac/test/control-visible.js` slices a listener). No Electron and no `mac/main.js` require. It asserts a replaced socket delivers nothing, the live primary delivers, a no-socket message for the live context delivers, the fallback socket delivers nothing, and with no current session an unreleased context delivers while a released one does not.
+
+## Tests and exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| The new Drive socket test | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/drive-replaced-socket.js` | 0 (`mac Drive replaced-socket delivery ok`) |
+| `node --check mac/main.js`, `mac/test/drive-replaced-socket.js` | | 0 each |
+
+## Mutation (guard line removed in a scratch copy of `mac/main.js` and the test, the copy run, then discarded)
+
+| Check removed | Test | Exit |
+|---|---|---|
+| `if (c ? !ctx || ctx.ws !== c.ws || (ws != null && ws !== c.ws) : ctx && ctx.released) return;` | `mac/test/drive-replaced-socket.js` | 1 (`a replaced socket delivers nothing`, actual `[ { n: 1 } ]`) |
+
+## What was not checked
+
+- No app build, device, screen, tap or install ran; no Electron was launched.
+- The full suite was not run; only the node test above.
+- Nothing was pushed: the branch is local, as the task asked.
