@@ -137,8 +137,9 @@ UI.nowPlaying = () => {
   let now = null;
   let lastArt = null;
   let dragging = false;
-  let dragGen = null; // the drag in flight, by the generation it started in
-  let trackGen = 0; // bumped when the phone or track changes: a release from an older one is not it
+  let seekGen = null; // the seek gesture in flight, by the generation it began in
+  let volGen = null; // the volume gesture in flight, by the generation it began in
+  let trackGen = 0; // bumped when the phone or track changes: a gesture from an older one is not it
   let trackKey = null; // the phone and track the sliders belong to: a change resets them
   const pos = () => (now.playing ? now.position + (Date.now() - now.at) * (now.speed || 1) : now.position);
   const jump = (ms) => {
@@ -161,22 +162,29 @@ UI.nowPlaying = () => {
   const gone = el('span', { class: 'np-time' });
   const left = el('span', { class: 'np-time' });
   const paint = (r, k) => r.style.setProperty('--np-k', (k * 100).toFixed(1) + '%');
+  // A gesture belongs to the track it began on until it ends (change) or is cancelled (pointercancel,
+  // or a keydown starting keyboard input). A phone or track change in between does not move it to the
+  // new one: its continued input and its release are ignored, so it never seeks the replacement. A
+  // fresh gesture (a new pointerdown or keydown, then input) belongs to whatever is current then.
+  seek.addEventListener('pointerdown', () => { seekGen = trackGen; });
+  seek.addEventListener('pointercancel', () => { seekGen = null; });
+  seek.addEventListener('keydown', () => { seekGen = null; });
   seek.addEventListener('input', () => {
+    if (seekGen == null) seekGen = trackGen;
+    if (seekGen !== trackGen) return; // the phone or track changed under this gesture
     dragging = true;
-    dragGen = trackGen;
     paint(seek, seek.value / 1000);
     if (now && now.duration > 0) {
       const at = clock(now.duration * seek.value / 1000);
       gone.textContent = at;
-      seek.setAttribute('aria-valuetext', at); // the time, not 0–1000
+      // The time gone and the whole track, in a neutral pair (no translated word between them).
+      seek.setAttribute('aria-valuetext', `${at} / ${clock(now.duration)}`);
     }
   });
   seek.addEventListener('change', () => {
     dragging = false;
-    // A release from a drag that began on another track or phone (no input since the replacement):
-    // its thumb was never the new one's, so it seeks nothing. A change with no drag at all routes.
-    const stale = dragGen != null && dragGen !== trackGen;
-    dragGen = null;
+    const stale = seekGen != null && seekGen !== trackGen;
+    seekGen = null;
     if (stale || !now || !now.seek || !(now.duration > 0)) return tick();
     const p = Math.round(now.duration * seek.value / 1000);
     api.phoneMedia({ a: 'seek', pos: p });
@@ -187,7 +195,15 @@ UI.nowPlaying = () => {
   // Under the buttons: the volume (read out as a percentage), and where the sound plays (one button: the phone or this computer).
   const vol = el('input', { type: 'range', class: 'np-range np-vol', attrs: { min: '0', max: '100', step: '1', value: '0', 'aria-label': t('Media volume'), 'aria-valuetext': '0%' } });
   let volAt = 0;
+  // The same ownership for the volume: a drag begun on one phone keeps that owner, and an input
+  // with no current owner (no phone or track) sends nothing.
+  vol.addEventListener('pointerdown', () => { volGen = trackGen; });
+  vol.addEventListener('pointercancel', () => { volGen = null; });
+  vol.addEventListener('keydown', () => { volGen = null; });
+  vol.addEventListener('change', () => { volGen = null; });
   vol.addEventListener('input', () => {
+    if (volGen == null) volGen = trackGen;
+    if (volGen !== trackGen || trackKey == null || !now) return; // a stale gesture, or no owner
     volAt = Date.now();
     paint(vol, vol.value / 100);
     vol.setAttribute('aria-valuetext', vol.value + '%'); // the level, not 0–100
@@ -198,7 +214,7 @@ UI.nowPlaying = () => {
     const level = vol.value / 100;
     vol.timer = setTimeout(() => {
       vol.timer = null;
-      if (key !== trackKey) return;
+      if (key == null || key !== trackKey) return;
       if (api.deviceDo) api.deviceDo({ do: 'volume', stream: 'media', level });
     }, 80);
   });
@@ -276,7 +292,7 @@ UI.nowPlaying = () => {
     paint(seek, k);
     gone.textContent = clock(p);
     left.textContent = '−' + clock(Math.max(0, d - p));
-    seek.setAttribute('aria-valuetext', clock(p));
+    seek.setAttribute('aria-valuetext', d > 0 ? `${clock(p)} / ${clock(d)}` : clock(p));
   };
   setInterval(tick, 1000);
 
@@ -286,9 +302,9 @@ UI.nowPlaying = () => {
       const m = s.phoneMedia;
       now = UI.isPhone(s) && m && m.now ? m.now : null;
       box.hidden = !now;
-      // The phone and the track these sliders belong to. A new one (or none) ends a drag that was
-      // in flight, drops a pending volume command, and shows the new phone's level at once
-      // instead of holding the old one for the debounce's quiet period.
+      // The phone and the track these sliders belong to. A new one (or none) repaints them at once,
+      // drops a pending volume command, and leaves a gesture in flight bound to its old owner (it
+      // ends on its own change or cancel) instead of handing it to the new phone or track.
       const phoneId = (s.phone && s.phone.connected && s.phone.connected.id) || '';
       const key = now ? [phoneId, now.app, now.title, now.artist, now.album, now.duration].join('\n') : null;
       if (key !== trackKey) {

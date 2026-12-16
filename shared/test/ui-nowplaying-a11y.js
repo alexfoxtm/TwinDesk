@@ -104,87 +104,131 @@ const track = {
 };
 card.update(state(track));
 
-// The value a screen reader hears is the time gone, not 250 of 1000.
-assert.strictEqual(seek.attrs['aria-valuetext'], '0:05', 'seek reads the time gone');
+// The value a screen reader hears is the time gone and the whole track, not 250 of 1000.
+assert.strictEqual(seek.attrs['aria-valuetext'], '0:05 / 0:20', 'seek reads the time gone and the total');
 // The volume reads the phone's level as a percentage, not 40 of 100.
 assert.strictEqual(vol.attrs['aria-valuetext'], '40%', 'volume reads a percentage');
 
-// A drag: the readout follows the thumb, the drag guard still holds the bar, and change routes.
+// A pointer drag: the readout follows the thumb, the drag guard still holds the bar, and change routes.
+seek.dispatch('pointerdown');
 seek.value = '500';
 seek.dispatch('input');
-assert.strictEqual(seek.attrs['aria-valuetext'], '0:10', 'seek reads the dragged time');
+assert.strictEqual(seek.attrs['aria-valuetext'], '0:10 / 0:20', 'seek reads the dragged time and total');
 card.update(state({ ...track, position: 15000 }));
 assert.strictEqual(seek.value, '500', 'a state push does not move the bar under a drag');
 seek.dispatch('change');
 assert.deepStrictEqual(sent, [{ a: 'seek', pos: 10000 }], 'change still asks the phone to seek');
-assert.strictEqual(seek.attrs['aria-valuetext'], '0:10', 'seek keeps the readout after change');
+assert.strictEqual(seek.attrs['aria-valuetext'], '0:10 / 0:20', 'seek keeps the readout after change');
 
 // Volume: the readout follows, and the debounced device command still routes.
+vol.dispatch('pointerdown');
 vol.value = '70';
 vol.dispatch('input');
 assert.strictEqual(vol.attrs['aria-valuetext'], '70%', 'volume reads the dragged percentage');
 assert.strictEqual(device.length, 0, 'the volume command waits for the debounce');
 timeouts[timeouts.length - 1]();
 assert.deepStrictEqual(device, [{ do: 'volume', stream: 'media', level: 0.7 }], 'volume still asks the phone');
+vol.dispatch('change');
 
-// A track replaced under a drag: the old drag ends, the bar shows the replacement, and releasing
-// the old drag seeks nothing. A drag on the replacement still routes.
+// A track replaced under a pointer drag keeps the drag's owner: the bar shows the replacement at
+// once, but the continued input neither reads out nor seeks it, and the release sends nothing.
 const A = { ...track, app: 'a.app', title: 'A', duration: 20000, position: 10000 };
 const B = { ...track, app: 'b.app', title: 'B', duration: 180000, position: 30000 };
 card.update(state(A, { volume: 0.8 }, 'phone-a'));
+sent.length = 0;
+seek.dispatch('pointerdown');
 seek.value = '500';
 seek.dispatch('input');
-assert.strictEqual(seek.attrs['aria-valuetext'], '0:10', 'a drag on A reads A’s time');
-sent.length = 0;
+assert.strictEqual(seek.attrs['aria-valuetext'], '0:10 / 0:20', 'a drag on A reads A’s time and total');
 card.update(state(B, { volume: 0.8 }, 'phone-a'));
 assert.strictEqual(seek.value, '167', 'the replacement repaints over the stale drag');
+const bReadout = seek.attrs['aria-valuetext'];
+assert.strictEqual(bReadout, '0:30 / 3:00', 'the replacement reads its own time and total');
+seek.value = '800';
+seek.dispatch('input');
+assert.strictEqual(seek.attrs['aria-valuetext'], bReadout, 'continued pointer input does not adopt the replacement');
 seek.dispatch('change');
 assert.deepStrictEqual(sent, [], 'releasing the old drag does not seek the replacement');
+
+// A fresh keyboard gesture belongs to the replacement and seeks normally.
+seek.dispatch('keydown');
 seek.value = '500';
 seek.dispatch('input');
 seek.dispatch('change');
-assert.deepStrictEqual(sent, [{ a: 'seek', pos: 90000 }], 'the replacement drags and seeks normally');
+assert.deepStrictEqual(sent, [{ a: 'seek', pos: 90000 }], 'a fresh keyboard gesture on the replacement seeks');
 
-// The track goes away under a drag: the bar and the drag guard reset too.
+// A cancelled drag ends its ownership: the next input belongs to the current track again.
+seek.dispatch('pointerdown');
+seek.value = '250';
+seek.dispatch('input');
+seek.dispatch('pointercancel');
+card.update(state(A, { volume: 0.8 }, 'phone-a'));
+sent.length = 0;
+seek.value = '500';
+seek.dispatch('input');
+seek.dispatch('change');
+assert.deepStrictEqual(sent, [{ a: 'seek', pos: 10000 }], 'after a cancel a new gesture seeks the current track');
+
+// A release with no input since the replacement is stale too.
+card.update(state(B, { volume: 0.8 }, 'phone-a'));
+seek.value = '500';
+seek.dispatch('input');
+card.update(state(A, { volume: 0.8 }, 'phone-a'));
+seek.dispatch('change');
+assert.deepStrictEqual(sent, [{ a: 'seek', pos: 10000 }], 'a release with no input since the replacement sends nothing');
+
+// The track goes away under a drag: the release sends nothing and a returning track paints itself.
+card.update(state(A, { volume: 0.8 }, 'phone-a'));
+seek.dispatch('pointerdown');
 seek.value = '250';
 seek.dispatch('input');
 card.update(state(null, { volume: 0.8 }, 'phone-a'));
 seek.dispatch('change');
-assert.deepStrictEqual(sent, [{ a: 'seek', pos: 90000 }], 'with no track a release sends nothing');
+assert.deepStrictEqual(sent, [{ a: 'seek', pos: 10000 }], 'with no track a release sends nothing');
 card.update(state(A, { volume: 0.8 }, 'phone-a'));
 assert.strictEqual(seek.value, '500', 'a returning track paints its own position');
 
-// Another phone on the same track also ends the drag.
-seek.value = '400';
-seek.dispatch('input');
-card.update(state(A, { volume: 0.8 }, 'phone-b'));
-assert.strictEqual(seek.value, '500', 'a phone change repaints the bar');
-seek.dispatch('change');
-assert.deepStrictEqual(sent, [{ a: 'seek', pos: 90000 }], 'the replaced phone gets no stale seek');
-
-// A pending volume debounce belongs to the phone it was dragged on: it is dropped when that phone
-// is replaced, and the new phone's own level shows at once instead of the old one.
+// A volume drag belongs to the phone it began on: after a replacement the continued input
+// schedules nothing, the old debounce is dropped, and a fresh gesture on the new phone sends.
 card.update(state(A, { volume: 0.8 }, 'phone-a'));
+device.length = 0;
+vol.dispatch('pointerdown');
 vol.value = '80';
 vol.dispatch('input');
 const staleVol = timeouts[timeouts.length - 1];
 card.update(state(A, { volume: 0.2 }, 'phone-b'));
 assert.strictEqual(vol.value, '20', 'the replaced phone shows its own level at once');
+const timeoutsAfterReplace = timeouts.length;
+vol.value = '90';
+vol.dispatch('input');
+assert.strictEqual(timeouts.length, timeoutsAfterReplace, 'continued pointer input schedules nothing on the new phone');
+assert.strictEqual(vol.attrs['aria-valuetext'], '20%', 'continued pointer input does not read out a level for the new phone');
 staleVol();
-assert.deepStrictEqual(device, [{ do: 'volume', stream: 'media', level: 0.7 }], 'the replaced phone gets no stale level');
-// The new phone's own drag still debounces and sends.
+assert.deepStrictEqual(device, [], 'the replaced phone gets no stale level');
+vol.dispatch('change');
+vol.dispatch('keydown');
 vol.value = '30';
 vol.dispatch('input');
 timeouts[timeouts.length - 1]();
-assert.deepStrictEqual(device, [{ do: 'volume', stream: 'media', level: 0.7 }, { do: 'volume', stream: 'media', level: 0.3 }], 'the new phone sends its own level');
+assert.deepStrictEqual(device, [{ do: 'volume', stream: 'media', level: 0.3 }], 'a fresh gesture on the new phone sends its own level');
 
-// The phone goes away with a level pending: it is dropped, not sent to whatever comes next.
+// The phone goes away with a level pending: it is dropped, and a late input has no owner to send for.
+vol.dispatch('pointerdown');
 vol.value = '60';
 vol.dispatch('input');
 const goneVol = timeouts[timeouts.length - 1];
 card.update(state(null, { volume: 0.6 }, 'phone-b'));
 goneVol();
-assert.strictEqual(device.length, 2, 'a pending level is dropped when the phone goes away');
+assert.strictEqual(device.length, 1, 'a pending level is dropped when the phone goes away');
+const timeoutsWithoutOwner = timeouts.length;
+vol.value = '55';
+vol.dispatch('input');
+assert.strictEqual(timeouts.length, timeoutsWithoutOwner, 'a late volume input in the old drag schedules nothing');
+vol.dispatch('change');
+vol.value = '55';
+vol.dispatch('input');
+assert.strictEqual(timeouts.length, timeoutsWithoutOwner, 'a volume input with no owner schedules nothing');
+assert.strictEqual(device.length, 1, 'a volume input with no owner sends nothing');
 
 // No new controls and no automatic announcements: two sliders, and nothing live.
 assert.strictEqual(nodes.filter((n) => n.tag === 'input').length, 2, 'no new input controls');
